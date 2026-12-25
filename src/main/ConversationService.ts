@@ -25,7 +25,8 @@ import { ATTACHMENT_IMAGE_REF, CHAT_TURN_LIMIT, CHAT_TURN_MAX, chatAgentOf, driv
 // the chat's own functions (pure): a phone may open what the chat shows as a link, by the same reading
 import { addLinkedText, mentionedPaths } from '../renderer/src/components/ChatView/chatMentions'
 import { opencodeAwaitsSecondEsc, rowsThroughInputBox, rowsWithoutSnow, screenAgentMode, screenBackground, screenRetry, screenShowsBusy, screenShowsCodexPrompt, screenShowsInputBox } from './screenLines'
-import { answerSteps, confirmTarget, KEYS, PromptAnswerError, readPrompt } from './promptScreen'
+import { answerSteps, confirmTarget, KEYS, PromptAnswerError, readPrompt, withPlanText } from './promptScreen'
+import { isPartOf, readPlanFile } from './planFile'
 import type { TranscriptReader } from './TranscriptReader'
 import { holdsOnly, holdsWords, showsTailOf } from './TerminalMirror'
 import { chatAttachmentRoot, readChatAttachmentImage } from './chatAttachments'
@@ -95,6 +96,8 @@ function questionOf(menu: PromptMenu): string {
  */
 const CONFIRM_MS = 1500
 const CONFIRM_POLL_MS = 40
+/** Claude writes a plan's file before it draws the approval; file times are coarser than the clock. */
+const PLAN_WRITTEN_BEFORE_MS = 1000
 /** `type` returned false: Enter was pressed (and retried) but the text is still in the agent's input box. */
 const NOT_SUBMITTED: ChatSendResult = {
     status: 'rejected',
@@ -238,6 +241,10 @@ export interface ConversationServiceDeps {
     remoteBotName?(id: string): string | undefined
     reader: TranscriptReader
     mirror: ConversationMirror
+    /** where Claude Code keeps its plan files on this Mac */
+    planFolder?(): string
+    /** the conversation of the Claude running in the session's terminal, when it is known to be one */
+    liveConversation?(id: string): string | null
     hasTerminal(id: string): boolean
     /** the terminal host took the session's shell down and Enter there starts a new one (TerminalManager) */
     awaitsNewShell?(id: string): boolean
@@ -310,6 +317,8 @@ interface Watched {
     /** what was last reported, to tell a change */
     lastKey: string
     lastScreenAt: number
+    /** whose plan file that read could take */
+    liveConversation?: string | null
     shownKey?: string
     shownChangedAt?: number
     working: boolean
@@ -326,6 +335,8 @@ interface Watched {
     /** background shells and agents the screen counts (screenBackground), or null */
     background?: { shells: number; agents: number } | null
     prompt: PromptMenu | null
+    /** the file of the plan on screen that is longer than it: another one while these rows are still its own was written over */
+    cutPlan?: string
     /** Claude's dim next-prompt suggestion the box may show (chatSuggestion), or null */
     suggestion?: string | null
     queue: QueueItem[]
@@ -1498,7 +1509,7 @@ export class ConversationService {
         await this.deps.mirror.flush(sessionId)
         const driven = drivenAgentOf(this.deps.session(sessionId))
         // agy's and OpenCode's dialogs have no card yet (no reader for them): answered in the terminal
-        const current = readsOnly(agentOf(this.deps.session(sessionId))) ? null : readPrompt(this.deps.mirror.screen(sessionId), driven ?? 'claude')
+        const current = readsOnly(agentOf(this.deps.session(sessionId))) ? null : this.promptOn(sessionId, this.deps.mirror.screen(sessionId), driven ?? 'claude')
         const alreadyAnswered = current !== null && this.stillAnswered(sessionId, current)
         if (!current || current.signature !== answer.signature || alreadyAnswered) {
             const entry = this.entry(sessionId)
@@ -1555,6 +1566,27 @@ export class ConversationService {
         return { status: 'answered' }
     }
 
+    /** The question on these rows. A plan the screen holds only a part of is read from its file, when that is this plan's. */
+    private promptOn(sessionId: string, rows: string[], agent: ConversationAgent): PromptMenu | null {
+        const menu = readPrompt(rows, agent)
+        const entry = this.watched.get(sessionId)
+        if (!menu?.plan || menu.plan.whole) {
+            if (entry) entry.cutPlan = undefined
+            return menu && withPlanText(menu, null)
+        }
+        const { fileNameEnd } = menu.plan
+        // another Mac's session has its plan file there
+        const readable = this.deps.planFolder && fileNameEnd && !this.deps.session(sessionId)?.remoteHost
+        const file = readable ? readPlanFile(this.deps.planFolder!(), fileNameEnd, this.deps.liveConversation?.(sessionId) ?? '') : null
+        if (!file) return withPlanText(menu, null)
+        const before = entry?.cutPlan
+        // 0: nothing was printed since the app took the terminal over, so when the dialog was drawn is not known
+        const drawnAt = this.deps.mirror.lastOutputAt(sessionId)
+        const changed = (before !== undefined && before !== file.text && isPartOf(before, menu.plan)) || (drawnAt > 0 && file.writtenAt > drawnAt + PLAN_WRITTEN_BEFORE_MS)
+        if (entry && !changed) entry.cutPlan = file.text
+        return withPlanText(menu, changed ? null : file.text)
+    }
+
     /**
      * Whether the screen shows `menu` (the same dialog) with option `target` highlighted
      * (-1: a multiple choice's Next/Submit row), waiting up to CONFIRM_MS for the agent to draw the
@@ -1565,12 +1597,12 @@ export class ConversationService {
         const deadline = Date.now() + CONFIRM_MS
         for (;;) {
             await this.deps.mirror.flush(sessionId)
-            const now = readPrompt(this.deps.mirror.screen(sessionId), agent)
+            const now = this.promptOn(sessionId, this.deps.mirror.screen(sessionId), agent)
             const same =
                 now !== null &&
                 now.question === menu.question &&
-                // an approval of another command asks the same question with the same options
-                (now.kind !== 'permission' || now.dialog === menu.dialog) &&
+                // an approval of another command or plan asks the same question with the same options
+                ((now.kind !== 'permission' && now.kind !== 'plan') || now.dialog === menu.dialog) &&
                 now.options.length === menu.options.length &&
                 now.options.every((option, index) => option.label === menu.options[index].label)
             if (!same) return false
@@ -1849,7 +1881,7 @@ export class ConversationService {
         const held = this.lastAnswer.get(sessionId)
         if (!held) return
         const rows = this.deps.mirror.screen(sessionId)
-        const shown = readPrompt(rows, drivenAgentOf(this.deps.session(sessionId)) ?? 'claude')
+        const shown = this.promptOn(sessionId, rows, drivenAgentOf(this.deps.session(sessionId)) ?? 'claude')
         const gone = shown ? questionOf(shown) !== held.question : screenShowsBusy(rows) || screenShowsInputBox(rows) || screenShowsCodexPrompt(rows)
         if (gone) this.letAnswerGo(sessionId)
     }
@@ -1910,10 +1942,12 @@ export class ConversationService {
         const mirror = this.deps.mirror
         const outputAt = mirror.outputCount ? mirror.outputCount(sessionId) : mirror.lastOutputAt(sessionId)
         const exited = mirror.hasExited(sessionId) ? (this.deps.awaitsNewShell?.(sessionId) ? 'host' : this.deps.session(sessionId)?.cliSessionId ? 'resumable' : 'shell') : undefined
-        if (!force && outputAt === entry.lastScreenAt && exited === entry.exited) return
+        const live = this.deps.liveConversation?.(sessionId)
+        if (!force && outputAt === entry.lastScreenAt && exited === entry.exited && live === entry.liveConversation) return
         await mirror.flush(sessionId)
         entry.exited = exited
         entry.lastScreenAt = outputAt
+        entry.liveConversation = live
         this.settleUnsent(sessionId)
         const screen = this.deps.mirror.screen(sessionId)
         const shownKey = rowsThroughInputBox(rowsWithoutSnow(screen)).join('\n')
@@ -1926,7 +1960,7 @@ export class ConversationService {
         // readPrompt reads a turn in progress only from the dialog's own rows: a dialog drawn last is what the
         // agent waits on, whatever its words above it say (f7bff999 — «(esc to interrupt)» in them hid the card).
         // agy's and OpenCode's dialogs have no card reader yet: none, and the chat says to answer in the terminal.
-        entry.prompt = exited || readsOnly(reading) ? null : readPrompt(screen, agent ?? 'claude')
+        entry.prompt = exited || readsOnly(reading) ? null : this.promptOn(sessionId, screen, agent ?? 'claude')
         const asked = mirror.asksQuestion?.(sessionId)
         entry.working = !exited && entry.prompt === null && asked !== true && screenShowsBusy(screen)
         entry.inputShown = !exited && reading !== null && this.agentInputShown(sessionId)
@@ -1949,7 +1983,7 @@ export class ConversationService {
     private noteState(sessionId: string, entry: Watched): void {
         const unsent = (this.unsent.get(sessionId) ?? []).map((row) => `${row.id}:${row.message}`)
         entry.catchingUpWith = this.deps.catchingUpWith?.(sessionId)
-        const key = JSON.stringify([entry.catchingUpWith ?? null, this.deps.session(sessionId)?.cliSessionId ?? null, entry.working, entry.inputShown === true, entry.exited ?? null, entry.retry ?? null, entry.screenMode ?? null, entry.background ?? null, entry.prompt?.signature ?? null, entry.suggestion ?? null, entry.queue.map((message) => message.id), unsent, entry.queue.length > 0 ? (entry.queueHeld?.reason ?? null) : null])
+        const key = JSON.stringify([entry.catchingUpWith ?? null, this.deps.session(sessionId)?.cliSessionId ?? null, entry.working, entry.inputShown === true, entry.exited ?? null, entry.retry ?? null, entry.screenMode ?? null, entry.background ?? null, entry.prompt?.signature ?? null, entry.prompt?.answerable ?? null, entry.suggestion ?? null, entry.queue.map((message) => message.id), unsent, entry.queue.length > 0 ? (entry.queueHeld?.reason ?? null) : null])
         if (key === entry.lastKey) return
         entry.lastKey = key
         this.bump(sessionId, entry)

@@ -2064,7 +2064,11 @@ const remoteFiles = new RemoteFiles({
     mentioned: (sessionId, cwd) => conversationService.remoteMentionedPaths(sessionId, cwd)
 })
 
+let liveClaudeConversation: (terminalId: string) => string | null = () => null
+
 const conversationService: ConversationService = new ConversationService({
+    planFolder: () => path.join(claudeConfigDir(), 'plans'),
+    liveConversation: (id) => liveClaudeConversation(id),
     session: (id) => {
         const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
         for (const workspace of workspaces) {
@@ -3758,6 +3762,7 @@ app.whenReady().then(async () => {
         opencodeSessionSync.forget(id)
     }
     firstPromptFiles.clear()
+    liveClaudeConversation = (id) => claudeSessionSync.conversationOf(id)
     claudeSessionSync.start()
     agySessionSync.start()
     opencodeSessionSync.start()

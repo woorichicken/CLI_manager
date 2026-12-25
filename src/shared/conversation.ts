@@ -217,6 +217,8 @@ export interface PromptMenu {
      * choice): the card then only offers "Answer in Terminal".
      */
     answerable: boolean
+    /** Main only, no view is sent it: a plan approval's rows on screen, all of them or not, and the end of its file's name. */
+    plan?: { whole: boolean; rows: string[]; first: boolean; last: boolean; fileNameEnd: string | null }
     /** This dialog whichever option is highlighted — a hash, like `signature`: the words may carry a key. */
     dialog: string
     signature: string

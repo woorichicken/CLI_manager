@@ -597,7 +597,7 @@ async function handleChat(
             case 'conversation': {
                 const limit = Number(url.searchParams.get('limit'))
                 const snapshot = await c.getConversation(sessionId, Number.isFinite(limit) && limit > 0 ? limit : undefined)
-                answer(maskSnapshot(snapshot, deps.maskLine))
+                answer(maskSnapshot(snapshot, deps.maskLine, deps.maskLines))
                 return
             }
             case 'image': {
@@ -761,27 +761,28 @@ async function handleChat(
  * report's lines. The signature stays as main computed it, so an answer still matches —
  * it is a hash of the unmasked words (promptScreen.ts), so it carries none of them.
  */
-export function maskSnapshot(snapshot: ConversationSnapshot, maskLine: (text: string) => string): ConversationSnapshot {
+export function maskSnapshot(snapshot: ConversationSnapshot, maskLine: (text: string) => string, maskLines = (lines: string[]): string[] => lines.map(maskLine)): ConversationSnapshot {
     if (snapshot.conversationId !== undefined) {
         const { conversationId: _macOnly, ...rest } = snapshot
-        return maskSnapshot(rest, maskLine)
+        return maskSnapshot(rest, maskLine, maskLines)
     }
     const masked = snapshot.retry ? { ...snapshot, retry: { ...snapshot.retry, reason: maskLine(snapshot.retry.reason) } } : snapshot
-    return maskPrompt(masked, maskLine)
+    return maskPrompt(masked, maskLine, maskLines)
 }
 
-function maskPrompt(snapshot: ConversationSnapshot, maskLine: (text: string) => string): ConversationSnapshot {
+function maskPrompt(snapshot: ConversationSnapshot, maskLine: (text: string) => string, maskLines: (lines: string[]) => string[]): ConversationSnapshot {
     if (!snapshot.prompt) return snapshot
     const prompt: PromptMenu = {
         ...snapshot.prompt,
         question: maskLine(snapshot.prompt.question),
-        context: snapshot.prompt.context.map(maskLine),
+        // a key of several lines hides whole only when its lines are read together
+        context: maskLines(snapshot.prompt.context),
         options: snapshot.prompt.options.map((option) => ({
             ...option,
             label: maskLine(option.label),
             ...(option.description ? { description: maskLine(option.description) } : {})
         })),
-        ...(snapshot.prompt.preview ? { preview: snapshot.prompt.preview.map(maskLine) } : {})
+        ...(snapshot.prompt.preview ? { preview: maskLines(snapshot.prompt.preview) } : {})
     }
     return { ...snapshot, prompt }
 }

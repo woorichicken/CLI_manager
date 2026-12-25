@@ -85,6 +85,8 @@ export class ClaudeSessionSync {
     private readonly reported = new Map<string, string>()
     /** the process (`pid:startedAt`) each last report came from */
     private readonly reportedFrom = new Map<string, string>()
+    /** the one Claude each terminal had at the last pass */
+    private inTerminals = new Map<string, RegistryEntry>()
 
     constructor(private readonly deps: ClaudeSessionSyncDeps) {}
 
@@ -103,6 +105,12 @@ export class ClaudeSessionSync {
     forget(terminalId: string): void {
         this.reported.delete(terminalId)
         this.reportedFrom.delete(terminalId)
+    }
+
+    /** The conversation of the Claude running in `terminalId` now, or null: none is known, or more than one. */
+    conversationOf(terminalId: string): string | null {
+        const entry = this.inTerminals.get(terminalId)
+        return entry && isAlive(entry.pid) ? entry.sessionId : null
     }
 
     async tick(): Promise<void> {
@@ -140,17 +148,19 @@ export class ClaudeSessionSync {
         }
 
         const terminals = new Set(ptyPids.values())
-        const best = new Map<string, { sessionId: string; depth: number; tied: boolean; process: string }>()
+        const best = new Map<string, { entry: RegistryEntry; sessionId: string; depth: number; tied: boolean; process: string }>()
         for (const entry of live) {
             const placement = this.placements.get(placementKey(entry))
             if (!placement || !terminals.has(placement.terminalId)) continue
             const current = best.get(placement.terminalId)
             if (!current || placement.depth < current.depth) {
-                best.set(placement.terminalId, { sessionId: entry.sessionId, depth: placement.depth, tied: false, process: placementKey(entry) })
+                best.set(placement.terminalId, { entry, sessionId: entry.sessionId, depth: placement.depth, tied: false, process: placementKey(entry) })
             } else if (placement.depth === current.depth && entry.sessionId !== current.sessionId) {
                 current.tied = true
             }
         }
+
+        this.inTerminals = new Map([...best].filter(([, choice]) => !choice.tied).map(([terminalId, choice]) => [terminalId, choice.entry]))
 
         // the saved links, read once and only when a repeat is about to be skipped
         let links: ReadonlyMap<string, StoredLink> | undefined | null = null

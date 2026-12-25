@@ -1,0 +1,43 @@
+
+  ⎿  /plan to preview
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+   Ready to code?
+   Here is Claude's plan:
+
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+   Plan: create and check bye.txt
+
+   Context
+
+   You asked for a file bye.txt
+   containing bye, confirmed by reading
+   it back. This replaces the earlier
+   hello.txt plan.
+
+   Steps
+
+   1. Create bye.txt in the working
+      directory (/private/tmp/claude-501/
+      -Users-user-projects-examplesss/000
+      00000-0000-4000-8000-000000000000/s
+      cratchpad/plan/work-short) with the
+      content bye.
+   2. Read bye.txt back.
+
+   Verification
+
+   The read in step 2 shows bye.
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+
+  ────────────────────────────────────────
+   Would you like to proceed?
+
+   ❯ 1. Yes, and use auto mode
+     2. Yes, manually approve edits
+     3. Tell Claude what to change
+        shift+tab to approve with this
+        feedback
+
+   ctrl+g to edit in Vim · …00000000.md ·
+   esc to cancel

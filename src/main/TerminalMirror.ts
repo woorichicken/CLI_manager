@@ -11,7 +11,7 @@ import { serializeTerminal } from '../shared/terminalSnapshot'
 import { runStyle, sameRunStyle, trimLineEnd, lineText, STYLED_LINE_CELLS, type CellColor, type CellStyle, type StyledLine, type TailLine } from '../shared/terminalStyle'
 import { TerminalManager } from './TerminalManager'
 import { codexWorkingRow, isAgyCancelFooter, isBusyRow, isInputBoxRule, rowsWithoutSnow, ScreenSummary, screenRetry, screenShowsBusy, screenShowsIdleInputBox, screenShowsUnusedInputBox, screenSummary } from './screenLines'
-import { readPrompt, readTimedApproval, type TimedApproval } from './promptScreen'
+import { asksToProceed, readPrompt, readTimedApproval, type TimedApproval } from './promptScreen'
 import type { AgentRetry } from '../shared/conversation'
 import { resizeKeepingBottom } from '../shared/terminalResize'
 import { wrappedRowCells } from '../shared/terminalWrap'
@@ -952,7 +952,7 @@ export class TerminalMirror {
         const lines = this.screen(id)
         const own = typed?.replace(/[\s│┃]+/g, '')
         const region = questionRegion(lines).filter((row) => /\b(?:enter|esc)\b/i.test(row) || !own?.includes(row.replace(/^[\s│┃]*[❯›>]|[\s│┃]+/g, '')))
-        if (codexQuestion(lines, region) !== null) return true
+        if (codexQuestion(lines, region) !== null || asksToProceed(linesUnderInputBox(lines))) return true
         if (!showsQuestion(region)) return false
         if (purpose === 'guard') return true
         const working = codexWorkingRow(lines)
@@ -977,7 +977,7 @@ export class TerminalMirror {
         const lines = this.screen(id)
         const under = linesUnderInputBox(lines)
         const region = questionRegion(under)
-        const asked = showsQuestion(region)
+        const asked = showsQuestion(region) || asksToProceed(under)
         if (asked && under === lines && asksInItsOwnWords(lines)) return { busy: false, question: questionLine(region) }
         if (screenShowsBusy(asked && under === lines ? region : lines)) {
             const retry = screenRetry(lines)
@@ -1225,7 +1225,7 @@ function questionRegion(screen: string[]): string[] {
 function asksInItsOwnWords(screen: string[]): boolean {
     const lastOption = screen.findLastIndex((line) => /^\s*(?:❯\s*)?\d+\.\s/.test(line))
     if (lastOption < 0 || screen.slice(lastOption).some(isBusyRow)) return false
-    return readPrompt(screen.map((line) => (isBusyRow(line) ? '' : line)), 'claude')?.answerable === true
+    return asksToProceed(screen) || readPrompt(screen.map((line) => (isBusyRow(line) ? '' : line)), 'claude')?.answerable === true
 }
 
 // Codex request_user_input ends in “esc to interrupt”, like a running turn. Only a live
