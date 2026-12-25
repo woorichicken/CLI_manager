@@ -33,8 +33,18 @@ const ZOOM_KEY = 'phone-terminal-zoom'
 /**
  * Each session's unsent input line, kept while this page is open (ovis terminalDraft.ts keeps one per
  * owner): another session's terminal starts with its own line, and coming back finds this one's.
+ * `onScreen` is the line as it was when the Mac's screen was last there to type under.
  */
-const drafts = new Map<string, string>()
+interface Draft {
+    line: string
+    onScreen: string
+}
+const drafts = new Map<string, Draft>()
+
+function keepDraft(sessionId: string, draft: Draft): void {
+    if (draft.line || draft.onScreen) drafts.set(sessionId, draft)
+    else drafts.delete(sessionId)
+}
 
 function readZoom(): number | null {
     try {
@@ -70,14 +80,14 @@ export function PhoneTerminal({ sessionId, deviceRole }: { sessionId: string; de
     const [typing, setTyping] = useState(false)
     const [ctrl, setCtrl] = useState(false)
     // one PhoneTerminal per session (keyed by it in SessionScreen): Type and Ctrl start fresh, the line is this session's
-    const [line, setLineState] = useState(() => drafts.get(sessionId) ?? '')
+    const [line, setLineState] = useState(() => drafts.get(sessionId)?.line ?? '')
+    const { drawn } = term
     const setLine = useCallback(
         (next: string) => {
-            if (next) drafts.set(sessionId, next)
-            else drafts.delete(sessionId)
+            keepDraft(sessionId, { line: next, onScreen: drawn > 0 && termHandle.current.isDrawn() ? next : (drafts.get(sessionId)?.onScreen ?? '') })
             setLineState(next)
         },
-        [sessionId]
+        [sessionId, drawn]
     )
     const pinch = useRef<{ distance: number; scale: number } | null>(null)
     const swipe = useRef<{ y: number } | null>(null)
@@ -160,21 +170,29 @@ export function PhoneTerminal({ sessionId, deviceRole }: { sessionId: string; de
     // A password prompt on the cursor's row (sudo, ssh …): the input line becomes a password field
     // whose value never enters React state (PhoneSecretInput, after ovis SecretInput.tsx).
     const [secret, setSecret] = useState<string | null>(null)
-    useEffect(() => {
-        const read = (): void => {
+    useLayoutEffect(() => {
+        const read = (): string | null => {
             const xterm = termHandle.current.terminal()
-            if (!xterm) return
+            if (!xterm) return null
             const buffer = xterm.buffer.active
             const cursorRow = buffer.baseY + buffer.cursorY
             const rows: string[] = []
             for (let row = Math.max(0, cursorRow - SECRET_PROMPT_ROWS + 1); row <= cursorRow; row++) {
                 rows.push(buffer.getLine(row)?.translateToString(true) ?? '')
             }
-            setSecret(secretPrompt(cursorRowsText(rows), xterm.cols))
+            const prompt = secretPrompt(cursorRowsText(rows), xterm.cols)
+            setSecret(prompt)
+            return prompt
         }
-        read()
+        if (drawn > 0) {
+            // What was typed while connecting is settled by the screen it was typed for.
+            const { line: typed, onScreen } = drafts.get(sessionId) ?? { line: '', onScreen: '' }
+            const kept = read() === null ? typed : onScreen
+            keepDraft(sessionId, { line: kept, onScreen: kept })
+            setLineState(kept)
+        }
         return subscribe(read)
-    }, [subscribe, term.status])
+    }, [subscribe, drawn, sessionId])
 
     const sendKey = useCallback((item: KeyBarItem) => {
         if (item.type === 'modifier') {
@@ -186,11 +204,12 @@ export function PhoneTerminal({ sessionId, deviceRole }: { sessionId: string; de
     }, [term, ctrl])
 
     // only a live connection takes input: while it reconnects the line keeps its text (ovis useTerminalSends.ts:158)
-    const connected = term.status === 'live'
+    const connected = term.status === 'live' && (drawn > 0 || term.late)
     const sendLine = useCallback(() => {
-        if (!term.sendLine(line, ENTER_GAP_MS)) return
-        setLine('')
-    }, [line, term, setLine])
+        if (!connected || !term.sendLine(line, ENTER_GAP_MS)) return
+        keepDraft(sessionId, { line: '', onScreen: '' })
+        setLineState('')
+    }, [connected, line, term, sessionId])
 
     const lineSelection = useRef<LineSelection>({ from: 0, to: 0 })
     const lineField = useRef<HTMLInputElement>(null)
