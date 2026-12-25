@@ -29,6 +29,8 @@ const CLAUDE_HOOK_EVENTS = [
 /** Hook scripts finish in microseconds; a short timeout bounds any pathology. */
 const HOOK_TIMEOUT_SECONDS = 5
 
+const CODEX_BACKUP = 'codex-config.toml'
+
 interface PersistedState {
     /** statusLine command that existed before we wrapped it. */
     claudeStatusLineOriginal?: string
@@ -59,6 +61,11 @@ export class HookInstaller {
 
     get codexNotifyScriptPath(): string {
         return join(this.hooksDir, 'codex-notify.sh')
+    }
+
+    /** What `notify` runs while the hooks are on. */
+    private get ourNotify(): string[] {
+        return ['/bin/sh', this.codexNotifyScriptPath]
     }
 
     // ------------------------------------------------------------------
@@ -261,7 +268,7 @@ export class HookInstaller {
      * replacing a notifier we did not capture would lose it for good.
      */
     private setCodexNotify(lines: string[], value: string[] | null): { lines: string[]; previous?: string[] } {
-        const serialized = value ? `notify = [${value.map((v) => JSON.stringify(v)).join(', ')}]` : null
+        const serialized = value ? this.notifyLine(value) : null
         const { boundary, existingIndex } = this.findCodexNotify(lines)
 
         if (existingIndex === -1) {
@@ -281,14 +288,7 @@ export class HookInstaller {
             throw new Error('notify spans multiple lines; refusing to edit config.toml automatically')
         }
 
-        let previous: string[] | undefined
-        try {
-            const rhs = existingLine.slice(existingLine.indexOf('=') + 1).trim()
-            const parsed = JSON.parse(rhs)
-            if (Array.isArray(parsed)) previous = parsed.map(String)
-        } catch {
-            // Not JSON (single quotes, a comment after it, a comma at the end).
-        }
+        const previous = this.wordsOnLine(existingLine)
         if (!previous && !this.isOurNotify(lines, existingIndex)) {
             throw new Error('notify is written in a form that cannot be read here; refusing to edit config.toml automatically')
         }
@@ -300,6 +300,42 @@ export class HookInstaller {
             next.splice(existingIndex, 1)
         }
         return { lines: next, previous }
+    }
+
+    private notifyLine(words: string[]): string {
+        return `notify = [${words.map((word) => JSON.stringify(word)).join(', ')}]`
+    }
+
+    private wordsOnLine(line: string): string[] | undefined {
+        try {
+            const parsed = JSON.parse(line.slice(line.indexOf('=') + 1).trim())
+            return Array.isArray(parsed) ? parsed.map(String) : undefined
+        } catch {
+            // Not JSON (single quotes, a comment after it, a comma at the end).
+            return undefined
+        }
+    }
+
+    /**
+     * 1.62.0 took the first line that begins with `notify =`, also inside a long text: it wrote our line there and
+     * remembered the words of the text. The lines with those words back in the text, or null when there is nothing to put back.
+     */
+    private withTextPutBack(lines: string[], remembered: string[] | undefined): string[] | null {
+        const inside = this.linesInsideValue(lines)
+        const at = lines.findIndex((line, i) => inside[i] && line === this.notifyLine(this.ourNotify))
+        if (at === -1 || !remembered) return null
+        return lines.map((line, i) => (i === at ? this.notifyLine(remembered) : line))
+    }
+
+    /** Whether the person's `notify` ran this before the hooks were first turned on. */
+    private wasTheirNotify(words: string[] | undefined): boolean {
+        try {
+            const lines = readFileSync(join(this.backupsDir, `${CODEX_BACKUP}.original`), 'utf-8').split('\n')
+            const { existingIndex } = this.findCodexNotify(lines)
+            return existingIndex !== -1 && this.wordsOnLine(lines[existingIndex])?.join('\n') === words?.join('\n')
+        } catch {
+            return false
+        }
     }
 
     /** Where the root keys end, and the lines a root-level `notify` starts on: the first (-1: none), and all (a file can hold two by mistake). */
@@ -375,13 +411,21 @@ export class HookInstaller {
                 return { installed: false, skipped: true, skipReason: 'Codex is not installed on this machine' }
             }
 
-            this.backupOnce(this.codexConfigPath, 'codex-config.toml')
+            this.backupOnce(this.codexConfigPath, CODEX_BACKUP)
             const state = this.readState()
-            const raw = readFileSync(this.codexConfigPath, 'utf-8')
-            const lines = raw.split('\n')
+            const written = readFileSync(this.codexConfigPath, 'utf-8').split('\n')
+            const { existingIndex } = this.findCodexNotify(written)
 
-            const ourValue = ['/bin/sh', this.codexNotifyScriptPath]
-            const { lines: nextLines, previous } = this.setCodexNotify(lines, ourValue)
+            // With `notify` ours as well, the words remembered may be its own: they stay until the hooks are turned off.
+            const isOurs = existingIndex !== -1 && this.isOurNotify(written, existingIndex)
+            const mended = isOurs ? null : this.withTextPutBack(written, state.codexNotifyOriginal)
+            if (mended) {
+                writeFileSync(this.codexConfigPath, mended.join('\n'), 'utf-8')
+                delete state.codexNotifyOriginal
+                this.writeState(state)
+            }
+
+            const { lines: nextLines, previous } = this.setCodexNotify(this.withoutSecondNotify(mended ?? written), this.ourNotify)
 
             // Same self-chaining guard as the status line.
             if (previous && !previous.some((part) => part.includes(HOOK_MARKER) || part === this.codexNotifyScriptPath)) {
@@ -492,9 +536,13 @@ export class HookInstaller {
             if (existsSync(this.codexConfigPath)) {
                 const raw = readFileSync(this.codexConfigPath, 'utf-8')
                 const written = raw.split('\n')
-                const lines = this.withoutSecondNotify(written)
+                const { existingIndex: key } = this.findCodexNotify(written)
+                const isTheirs = key !== -1 && this.isOurNotify(written, key) && this.wasTheirNotify(state.codexNotifyOriginal)
+                const mended = isTheirs ? null : this.withTextPutBack(written, state.codexNotifyOriginal)
+                const lines = this.withoutSecondNotify(mended ?? written)
                 const { existingIndex } = this.findCodexNotify(lines)
-                const namesOurs = raw.includes(this.codexNotifyScriptPath) || raw.includes(HOOK_MARKER)
+                const now = lines.join('\n')
+                const namesOurs = now.includes(this.codexNotifyScriptPath) || now.includes(HOOK_MARKER)
 
                 // Only touch `notify` when it is ours. Without this check an
                 // uninstall deletes whatever the user had configured — and the
@@ -502,11 +550,11 @@ export class HookInstaller {
                 // switching the integration on destroyed their notify program.
                 // With no `notify` left (ours was commented out by hand) the one we displaced still goes back.
                 if (existingIndex === -1 ? namesOurs : this.isOurNotify(lines, existingIndex)) {
-                    const restore = state.codexNotifyOriginal ?? null
+                    const restore = (mended ? null : state.codexNotifyOriginal) ?? null
                     const { lines: nextLines } = this.setCodexNotify(lines, restore)
                     writeFileSync(this.codexConfigPath, nextLines.join('\n'), 'utf-8')
-                } else if (lines.length < written.length) {
-                    writeFileSync(this.codexConfigPath, lines.join('\n'), 'utf-8')
+                } else if (now !== raw) {
+                    writeFileSync(this.codexConfigPath, now, 'utf-8')
                 }
             }
         } catch (error) {

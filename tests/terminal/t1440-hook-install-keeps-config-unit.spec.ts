@@ -169,6 +169,67 @@ for (const [what, broken] of [
     }
 })
 
+/** The file and the notes 1.62.0 left when it was turned on: it took the first line that begins with `notify =`, in a text or not. */
+function leftBy1620(installer: HookInstaller, before: string, taken: string | null): void {
+    const notes = path.join(home, '.climanager')
+    fs.mkdirSync(path.join(notes, 'backups'), { recursive: true })
+    fs.writeFileSync(path.join(notes, 'backups', 'codex-config.toml.original'), before)
+    fs.writeFileSync(path.join(notes, 'hook-state.json'), JSON.stringify(taken === null ? {} : { codexNotifyOriginal: JSON.parse(taken.slice(taken.indexOf('['))) }, null, 2))
+    fs.writeFileSync(codexFile(), taken === null ? `${OURS(installer)}\n${before}` : before.replace(taken, OURS(installer)))
+}
+const remembered = (): Record<string, unknown> => JSON.parse(fs.readFileSync(path.join(home, '.climanager', 'hook-state.json'), 'utf8'))
+const IN_A_TEXT = 'notify = ["afplay", "/x/Glass.aiff"]'
+const TEXT = `developer_instructions = """\nTo be told of a turn, put this in config.toml:\n${IN_A_TEXT}\n"""\n`
+
+for (const [which, before] of [
+    ['no notifier', `${TEXT}model = "m"\n\n[tui]\ntheme = "dark"\n`],
+    ['a notifier below', `${TEXT}${PERSONS}\n\n[tui]\ntheme = "dark"\n`]
+] as const) for (const starts of [0, 1, 2]) test(`T1440 words that 1.62.0 took out of a text go back into it, with ${which}, ${starts ? `after ${starts} start(s) of this version` : 'when it is turned off at once'}`, () => {
+    const installer = new HookInstaller()
+    leftBy1620(installer, before, IN_A_TEXT)
+    for (let i = 0; i < starts; i++) {
+        expect.soft(installer.install(ALL).codexNotify.installed).toBe(true)
+        expect.soft(notifies()).toEqual(which === 'no notifier' ? [OURS(installer), IN_A_TEXT] : [IN_A_TEXT, OURS(installer)])
+        const script = fs.readFileSync(installer.codexNotifyScriptPath, 'utf8')
+        expect.soft([script.includes('afplay'), script.includes('/opt/some-tool/notifier')]).toEqual([false, which === 'a notifier below'])
+    }
+    installer.uninstall()
+    expect(fs.readFileSync(codexFile(), 'utf8')).toBe(before)
+    expect(remembered()).toEqual({})
+})
+
+test('T1440 a text that has our own line in it, by the hand of the person, keeps it, and the notifier goes back to its place', () => {
+    const installer = new HookInstaller()
+    const text = TEXT.replace(IN_A_TEXT, OURS(installer))
+    leftBy1620(installer, `${text}${PERSONS}\n`, PERSONS)
+    installer.install(ALL)
+    expect.soft(fs.readFileSync(installer.codexNotifyScriptPath, 'utf8')).toContain('/opt/some-tool/notifier')
+    installer.uninstall()
+    expect(fs.readFileSync(codexFile(), 'utf8')).toBe(`${text}${PERSONS}\n`)
+})
+
+test('T1440 words that 1.62.0 took from a text written after it was turned on do not become the notifier', () => {
+    const installer = new HookInstaller()
+    leftBy1620(installer, `${PERSONS}\n`, PERSONS)
+    // the text is put above, and the next start takes its line as well
+    fs.writeFileSync(codexFile(), `${TEXT.replace(IN_A_TEXT, OURS(installer))}${OURS(installer)}\n`)
+    fs.writeFileSync(path.join(home, '.climanager', 'hook-state.json'), JSON.stringify({ codexNotifyOriginal: ['afplay', '/x/Glass.aiff'] }))
+    installer.install(ALL)
+    installer.uninstall()
+    expect(fs.readFileSync(codexFile(), 'utf8')).toBe(TEXT)
+})
+
+test('T1440 a file that 1.62.0 left with two notifiers is mended when the app starts, and is as it was after turning off', () => {
+    const before = `developer_instructions = """\n[Style]\nShort answers.\n"""\n${PERSONS}\n`
+    const installer = new HookInstaller()
+    leftBy1620(installer, before, null)
+    expect.soft(installer.install(ALL).codexNotify.installed).toBe(true)
+    expect.soft(notifies()).toEqual([OURS(installer)])
+    expect.soft(fs.readFileSync(installer.codexNotifyScriptPath, 'utf8')).toContain('/opt/some-tool/notifier')
+    installer.uninstall()
+    expect(fs.readFileSync(codexFile(), 'utf8')).toBe(before)
+})
+
 test('T1440 turning off while the settings file cannot be read does not forget the status line', () => {
     fs.writeFileSync(claudeFile(), JSON.stringify({ statusLine: { type: 'command', command: '/usr/local/bin/my-hud' } }))
     const installer = new HookInstaller()
