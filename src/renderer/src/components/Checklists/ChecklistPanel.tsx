@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronLeft, ChevronRight, Copy, Plus, Trash2, X } from 'lucide-react'
 import type { Workspace } from '../../../../shared/types'
 import type { CurrentChecklist, HeaderChecklist } from '../../hooks/useChecklists'
@@ -48,12 +48,14 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
     const { shown: current, readOnly, ops, problem, asked, titleWhole, itemWhole } = useChecklistOps(picked)
     const titleSeenRef = useRef<{ title: string; rev: string | undefined }>({ title: '', rev: undefined })
     // one edit of the deadline can save more than once: each starts from what the one before it left
-    const dueEditRef = useRef<{ seen: string | undefined; saved: Promise<void>; changed?: boolean }>({ seen: undefined, saved: Promise.resolve() })
+    const dueEditRef = useRef<{ of?: string | null; seen: string | undefined; saved: Promise<void>; refused?: boolean }>({ seen: undefined, saved: Promise.resolve() })
+    const [dueRefusals, setDueRefusals] = useState(0)
     // two Macs set up from one copy can hold checklists of the same id
     const shownKey = current && `${other?.mac.id ?? ''}/${current.id}`
     const ref = useRef<HTMLDivElement>(null)
     const addRef = useRef<HTMLInputElement>(null)
     const newRef = useRef<HTMLInputElement>(null)
+    const problemRef = useRef<HTMLParagraphElement>(null)
     const [creating, setCreating] = useState(false)
     const [newTitle, setNewTitle] = useState('')
     const [itemDraft, setItemDraft] = useState('')
@@ -122,6 +124,11 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
         }
     }
 
+    // Arrows meant for the date that was being typed do not turn to another checklist.
+    const keepArrows = (e: React.KeyboardEvent): void => {
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') e.stopPropagation()
+    }
+
     // Esc in a field: first leaves an edit, else closes the panel.
     const fieldKeys = (e: React.KeyboardEvent<HTMLInputElement>, onEscape: () => void): void => {
         e.stopPropagation()
@@ -155,27 +162,28 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
         if (current && title && title !== titleSeenRef.current.title) void ops.update({ title }, titleSeenRef.current.rev)
     }
 
-    // Told that it changed, the day picked next is about the checklist as it is shown by then. Seen to at the pick: a day
-    // is saved a moment after it, and one picked before the person was told must not go over what changed.
-    const pickDue = (): void => {
-        const edit = dueEditRef.current
-        const shown = ops.headSeen()
-        if (!edit.changed || !shown) return
-        edit.seen = shown
-        edit.changed = false
-    }
-
+    // The open field shows only the day picked in it. Told that it changed, the person is to see what the deadline is now:
+    // the field closes, and a day not sent from it yet goes with it. So does one opened again on the same old deadline.
     const saveDue = (due: string | null): void => {
         const edit = dueEditRef.current
         const save = async (): Promise<void> => {
-            // asking again takes the refusal off the panel
-            edit.changed = false
+            if (edit.refused) return
             const answer = await ops.update({ due }, edit.seen)
             if (answer.ok && answer.headRev) edit.seen = answer.headRev
-            if (!answer.ok && answer.changed) edit.changed = true
+            if (answer.ok || !answer.changed) return
+            edit.refused = true
+            const open = dueEditRef.current
+            if (open.of !== edit.of || open.seen !== edit.seen) return
+            open.refused = true
+            setDueRefusals((n) => n + 1)
         }
         edit.saved = edit.saved.then(save, save)
     }
+
+    // the keyboard was in the field that closed: it goes to the refusal, just under it — never from where someone types by now
+    useLayoutEffect(() => {
+        if (dueRefusals > 0 && document.activeElement === document.body) (problemRef.current ?? ref.current)?.focus()
+    }, [dueRefusals])
 
     const copyForAgent = async (): Promise<void> => {
         if (!current) return
@@ -266,7 +274,7 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
                             <X size={12} />
                         </button>
                     </div>
-                    <div onChange={pickDue} className="flex flex-wrap items-center gap-1.5 px-3 pt-1 pb-2 text-[11px] text-gray-400">
+                    <div className="flex flex-wrap items-center gap-1.5 px-3 pt-1 pb-2 text-[11px] text-gray-400">
                         {other && <OwnerMacMark mac={other.mac} />}
                         {other && other.project && <span data-testid="checklist-project-name" className="max-w-[9rem] truncate" title={`Project on ${other.mac.name}`}>{other.project}</span>}
                         {!other && <select
@@ -283,13 +291,13 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
                             ))}
                         </select>}
                         {readOnly ? current.due && <span>{current.due}</span> : <DueEditor
-                            key={shownKey}
+                            key={`${shownKey}/${dueRefusals}`}
                             due={current.due}
                             todayKey={todayKey}
                             complete={complete}
                             disabled={!titleWhole}
                             onStart={() => {
-                                dueEditRef.current = { seen: ops.headSeen(), saved: Promise.resolve() }
+                                dueEditRef.current = { of: shownKey, seen: ops.headSeen(), saved: Promise.resolve() }
                             }}
                             onSave={saveDue}
                         />}
@@ -306,7 +314,7 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
                             <span data-testid="checklist-maker" className="truncate">by {maker}</span>
                         ))}
                     </div>
-                    {problem && <p data-testid="checklist-owner-problem" role="alert" className="mx-3 mb-1.5 text-[11px] leading-4 text-amber-300">{problem}</p>}
+                    {problem && <p ref={problemRef} tabIndex={-1} onKeyDown={keepArrows} data-testid="checklist-owner-problem" role="alert" className="outline-none mx-3 mb-1.5 text-[11px] leading-4 text-amber-300">{problem}</p>}
                     <div className="h-[3px] mx-3 mb-1 rounded bg-white/10" title={`${done} of ${total} checked`}>
                         <div className="h-full rounded bg-emerald-500 transition-all" style={{ width: total ? `${(done / total) * 100}%` : 0 }} />
                     </div>
