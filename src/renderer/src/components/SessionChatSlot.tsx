@@ -1,6 +1,6 @@
 import { MessageSquareText, X } from 'lucide-react'
 import type { ChatPreferences, ThreadOrigin } from '../../../shared/conversation'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { forgetReturnedPrompt } from './ChatView'
 import { ThreadSessionChat } from './ChatView/ThreadSessionChat'
 import { setSessionPeek, setSessionViewMode, useSessionPeek, useSessionViewMode } from '../hooks/useSessionViewMode'
@@ -21,6 +21,7 @@ export function SessionChatSlot({
     sessionId,
     threadOrigin,
     visible,
+    shouldFocusOnShow,
     enabled,
     fontSize,
     preferences,
@@ -33,6 +34,8 @@ export function SessionChatSlot({
     /** a reply thread's parent and fork: its chat starts there */
     threadOrigin?: ThreadOrigin
     visible: boolean
+    /** false: the Control API put the session on screen, and the keyboard stays where the person has it */
+    shouldFocusOnShow?: () => boolean
     /** the session runs Claude Code or Codex (isAgentSession) */
     enabled: boolean
     fontSize?: number
@@ -50,6 +53,10 @@ export function SessionChatSlot({
     useEffect(() => () => forgetReturnedPrompt(sessionId), [sessionId])
     const mode = useSessionViewMode(sessionId)
     const peek = useSessionPeek(sessionId)
+    // a switch from its terminal while it is on screen is the person's, whoever put it there
+    const terminalSeen = useRef(false)
+    if (!visible) terminalSeen.current = false
+    else if (enabled && mode !== 'chat') terminalSeen.current = true
     if (!visible || !enabled) return null
     if (mode !== 'chat') {
         if (!peek) return null
@@ -78,6 +85,7 @@ export function SessionChatSlot({
             onRenameSession={onRenameSession}
             onEndSession={onEndSession}
             isThread={isThread}
+            focusOnShow={terminalSeen.current || (shouldFocusOnShow?.() ?? true)}
             onOpenSessionTerminal={(childId, command) => {
                 setSessionViewMode(childId, 'terminal')
                 if (command) setSessionPeek(childId, command)

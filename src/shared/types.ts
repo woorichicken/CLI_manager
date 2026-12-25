@@ -1272,6 +1272,8 @@ export interface ControlApiSessionChange {
     folder?: WorkspaceFolder
     /** 'opened': also select the new session in the main window. */
     focus?: boolean
+    /** 'focus', or 'opened' with `focus`: the person asked for it (an alert, the Loop tab): it gets the keyboard. Else an AI did. */
+    byPerson?: true
     /** 'focus': also switch the session to its terminal (the Loop tab's Autocron Chat sent a terminal-only command). */
     terminal?: { command?: string }
     /**

@@ -1110,9 +1110,10 @@ its Enter submits both. After `written: true`, read the screen before sending ag
 switch itself has a price that cannot be engineered away: a terminal inside a hidden container is
 blurred by the browser, so whatever the user was typing in loses the caret. Measured 2026-09-25.
 
-So `focus` defaults to false, and the app makes sure the **newly shown terminal does not pick the
-caret up** — otherwise the user's next keystrokes would land in the agent's prompt. Use `focus` only
-when the user asked to watch. `t16-api-focus.spec.ts` holds both halves.
+So `focus` defaults to false, and the app makes sure the **newly shown session does not pick the
+caret up**, on its terminal or its Chat — otherwise the user's next keystrokes would land in the agent's
+prompt. It gets the caret once the user picks it. Use `focus` only when the user asked to watch.
+`t16-api-focus.spec.ts` holds both halves for a terminal, `t1516-api-focus-chat.spec.ts` for the Chat and for a page tab in front.
 
 ### Opening with a prompt
 

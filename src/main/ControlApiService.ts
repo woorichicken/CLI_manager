@@ -51,6 +51,7 @@ import {
     LoopProject, LoopState,
     UsageSnapshot,
     visibleAiControl,
+    ControlApiSessionChange,
     ControlApiSessionEvent,
     DEFAULT_CONTROL_API,
     OrchestratorInfo,
@@ -471,6 +472,8 @@ export interface OpenSessionInput {
     aiMark?: boolean
     /** Internal: the person opens it: a folder registered for it is theirs, at the top level, not the API's to clean up. */
     byPerson?: true
+    /** Internal: `focus` is the person's own press, though the session is not theirs (a scheduled run opened again). */
+    focusByPerson?: true
     /** Internal: the session whose chat the person opened it from: drawn under it, but not that session's to close. */
     openedFrom?: string
     /** Internal: another Mac opened it (decision 0024). */
@@ -1456,7 +1459,8 @@ export class ControlApiService {
             session,
             ...(created ? { workspace: { ...workspace, sessions: [session] } } : {}),
             ...(newFolder ? { folder: newFolder } : {}),
-            focus: input.focus === true
+            focus: input.focus === true,
+            ...(input.byPerson || input.focusByPerson ? { byPerson: true as const } : {})
         })
         if (caller) {
             this.recordOpened(caller, session.id, input.client)
@@ -2225,10 +2229,11 @@ export class ControlApiService {
         return { ...output, timedOut, waitedMs: Date.now() - started, sleptMs }
     }
 
-    focusSession(sessionId: string, client?: string, caller?: string, terminal?: { command?: string }): ApiSession {
+    /** `asked`: internal, never from the API. */
+    focusSession(sessionId: string, client?: string, caller?: string, asked: Pick<ControlApiSessionChange, 'byPerson' | 'terminal'> = {}): ApiSession {
         const { workspace, session } = this.markAiControlled(sessionId, client)
         this.revealSession(sessionId)
-        this.emit({ type: 'focus', workspaceId: workspace.id, sessionId, ...(terminal ? { terminal } : {}) })
+        this.emit({ type: 'focus', workspaceId: workspace.id, sessionId, ...asked })
         return this.describe(workspace, session)
     }
 

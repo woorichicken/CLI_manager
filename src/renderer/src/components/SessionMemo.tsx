@@ -7,6 +7,7 @@ import { memoWriteOf, noteMemoWrite, subscribeMemoWrites } from '../utils/memoWr
 import { MEMOS_TAB_ID, requestAppPageTab } from '../hooks/usePluginTabs'
 import { memoDrawnAt, useMemoHost } from './memoHosts'
 import { pageTabInFront } from '../hooks/usePageTabFocus'
+import { inputOf } from '../utils/sessionInputFocus'
 import { MemoCommandMenu, useMemoCommands, useMemoReadCommands } from './MemoCommandMenu'
 import { commandPieces } from './ChatView/chatLib'
 import type { ChatCommand } from '../../../shared/conversation'
@@ -149,12 +150,6 @@ function focusChatBox(place: HTMLElement): void {
     box.focus()
 }
 
-// Focus the xterm terminal in the same container
-function focusTerminal(sessionId: string): void {
-    const xtermEl = document.querySelector(`[data-session-id="${sessionId}"] .xterm textarea`) as HTMLElement | null
-    xtermEl?.focus()
-}
-
 export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
     function SessionMemo({ sessionId, workspaceId, initialMemo, initialMemoPages, visible, paper, remote, hostMemo }, ref) {
         const [isOpen, setIsOpen] = useState(false)
@@ -167,7 +162,7 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
         const shown = visible || hostElement !== null
         const hostElementRef = useRef(hostElement)
         hostElementRef.current = hostElement
-        // Read by closeMemo's delayed terminal focus: a memo reopened meanwhile keeps the focus.
+        // Read by closeMemo's delayed focus: a memo reopened meanwhile keeps the focus.
         const isOpenRef = useRef(isOpen)
         isOpenRef.current = isOpen
         // Pages instead of one sheet split by "-----" lines (report 533a22ba). Page 1 is what older builds show.
@@ -303,8 +298,8 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
 
         const closeMemo = useCallback(() => {
             setIsOpen(false)
-            // Return focus to terminal — unless a shortcut opened the memo again in the meantime. In a thread card
-            // the thread's terminal is hidden: the card's chat box takes it.
+            // Return focus to the session's input on screen — its terminal, or the Chat over it — unless a shortcut
+            // opened the memo again in the meantime. In a thread card the card's chat box takes it.
             setTimeout(() => {
                 if (isOpenRef.current) return
                 // something to type in took the keyboard meanwhile (another memo, the chat box): leave it there.
@@ -313,7 +308,7 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
                 if (active instanceof HTMLElement && (active.matches('textarea, input, [contenteditable="true"]'))) return
                 const place = hostElementRef.current
                 if (place?.isConnected) focusChatBox(place)
-                else if (!pageTabInFront()) focusTerminal(sessionId)
+                else if (!pageTabInFront()) inputOf(sessionId)?.focus()
             }, 50)
         }, [sessionId])
 
