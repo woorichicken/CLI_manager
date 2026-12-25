@@ -1,6 +1,7 @@
 import { execFile } from 'child_process'
 import { realpathSync, statSync } from 'fs'
 import path from 'path'
+import { storedArguments } from '../shared/agentCommand'
 import type { StoredLink } from './ClaudeSessionSync'
 
 /**
@@ -56,8 +57,12 @@ const LOCK = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.l
 /** agy subcommands and one-shot flags: no conversation of their own on screen. */
 const NOT_INTERACTIVE = new Set(['acp', 'agent', 'agents', 'changelog', 'help', 'install', 'mcp', 'mic-serve', 'models', 'plugin', 'plugins', 'remote-control', 'update', '-p', '--print', '--prompt', '-h', '--help', '--version', '-v'])
 
-/** agy 1.5.16 options that take a value (`agy --help`), so the value is kept with its option. */
-const VALUE_FLAGS = new Set(['--add-dir', '--agent', '--effort', '--input-format', '--json-schema', '--log-file', '--mode', '--model', '--output-format', '--print-timeout', '--project', '--settings'])
+/** agy 1.5.32 options that take a value (`agy --help`), so the value is kept with its option. */
+const VALUE_FLAGS = new Set(['--add-dir', '--agent', '--effort', '--hub-port', '--input-format', '--json-schema', '--log-file', '--mode', '--model', '--output-format', '--print-timeout', '--project', '--settings'])
+/** The conversation to open, which is this session's to name. */
+const CONVERSATION_FLAGS = new Set(['--conversation', '-r', '--resume'])
+/** What follows is the first prompt. */
+const PROMPT_FLAG = /^(?:--$|(?:-i|--prompt-interactive)(?:=|$))/
 
 export class AgySessionSync {
     private timer: NodeJS.Timeout | null = null
@@ -164,7 +169,15 @@ function words(args: string): string[] {
 /** An agy that holds a conversation on screen: not a subcommand, not a one-shot print. */
 export function isInteractiveAgy(args: string): boolean {
     const rest = agyArguments(args)
-    return rest !== null && !rest.some((word) => NOT_INTERACTIVE.has(word.split('=')[0]))
+    if (rest === null || rest.some((word) => word.startsWith('-') && NOT_INTERACTIVE.has(word.split('=')[0]))) return false
+    return !NOT_INTERACTIVE.has(rest[promptStart(rest)] ?? '')
+}
+
+/** Where the first prompt begins: at its option, or at the first word that is no option nor the value of one. */
+function promptStart(rest: readonly string[]): number {
+    let at = 0
+    while (at < rest.length && rest[at].startsWith('-') && !PROMPT_FLAG.test(rest[at])) at += VALUE_FLAGS.has(rest[at]) || CONVERSATION_FLAGS.has(rest[at]) ? 2 : 1
+    return Math.min(at, rest.length)
 }
 
 /** The words after the agy program — a native `agy`, or an `agy` script run by node/bun — or null. */
@@ -178,27 +191,35 @@ function agyArguments(args: string): string[] | null {
 
 /**
  * The command that started agy, without the conversation it named, so `--conversation <id>` can be
- * added: `--conversation X` · `--conversation=X` · `-r X` · `--resume X` · `-c` · `--continue` go. A
- * command line `ps` cannot hand back word for word (quotes, braces) is reduced to plain `agy`.
+ * added: `--conversation X` · `--conversation=X` · `-r X` · `--resume X` · `-c` · `--continue` go. From the first
+ * prompt on, `ps` prints no quotes and a word cannot be told from an option: only what holds agy back is kept there.
+ * Options `ps` cannot hand back word for word (quotes, braces) reduce it to plain `agy`; the prompt is not looked at.
  */
 export function resumableCommand(args: string): string {
     const rest = agyArguments(args)
-    if (rest === null || /["'{}\\$`]/.test(args)) return 'agy'
+    if (rest === null) return 'agy'
+    const options = rest.slice(0, promptStart(rest))
+    const all = words(args)
+    const beforeThePrompt = all.slice(0, all.length - rest.length + options.length)
+    if (beforeThePrompt.some((word) => /["'{}\\$`]/.test(word))) return 'agy'
     const kept: string[] = ['agy']
-    for (let i = 0; i < rest.length; i++) {
-        const word = rest[i]
+    for (let i = 0; i < options.length; i++) {
+        const word = options[i]
         if (word === '-c' || word === '--continue') continue
-        if (word === '--conversation' || word === '-r' || word === '--resume') {
+        if (CONVERSATION_FLAGS.has(word)) {
             i++
             continue
         }
         if (/^--(?:conversation|resume)=/.test(word)) continue
-        // a bare word is no option: a first prompt (`agy fix the bug`) would be sent again on every restart
-        if (!word.startsWith('-')) continue
         kept.push(word)
-        if (VALUE_FLAGS.has(word) && i + 1 < rest.length) kept.push(rest[++i])
+        if (VALUE_FLAGS.has(word) && i + 1 < options.length) kept.push(options[++i])
     }
-    return kept.join(' ')
+    return [...kept, ...restraints(rest.slice(options.length))].join(' ')
+}
+
+function restraints(rest: readonly string[]): string[] {
+    const plan = rest.some((word, i) => word === '--mode=plan' || (word === '--mode' && rest[i + 1] === 'plan'))
+    return [...(rest.includes('--sandbox') ? ['--sandbox'] : []), ...(plan ? ['--mode', 'plan'] : [])]
 }
 
 function terminalOf(pid: number, parents: Map<number, number>, ptyPids: Map<number, string>): string | null {
@@ -237,10 +258,20 @@ function readOpenFiles(pid: number): Promise<string[]> {
 }
 
 /**
- * The stored start command, when it is one `resumableCommand` could have made: `agy` and plain flags.
- * Anything else (it is typed into the shell on restart) falls back to plain `agy`.
+ * The stored start command: `agy` and its plain options, without the first prompt, which may be quoted.
+ * Anything else, and a one-shot run, (it is typed into the shell on restart) falls back to plain `agy`.
  */
 export function agyStartCommand(stored: string | undefined): string {
     // single spaces only: `\s` would take a newline, and the shell runs what follows it (review 11-25)
-    return stored && /^agy(?: [A-Za-z0-9_.:=/@+,-]+)*$/.test(stored.trim()) ? stored.trim() : 'agy'
+    const command = stored?.trim() ?? ''
+    if (/^agy(?: [A-Za-z0-9_.:=/@+,-]+)*$/.test(command)) return interactiveOnly(resumableCommand(command))
+    const rest = storedArguments(command, 'agy') ?? []
+    const start = promptStart(rest)
+    const options = rest.slice(0, start)
+    if (!options.every((word) => /^[A-Za-z0-9_.:=/@+,-]+$/.test(word))) return 'agy'
+    return interactiveOnly(resumableCommand(['agy', ...options, ...restraints(rest.slice(start))].join(' ')))
+}
+
+function interactiveOnly(command: string): string {
+    return isInteractiveAgy(command) ? command : 'agy'
 }

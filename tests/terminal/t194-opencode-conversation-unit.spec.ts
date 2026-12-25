@@ -172,6 +172,31 @@ test.describe('T194 OpenCode command lines', () => {
         expect(opencodeStartCommand(undefined)).toBe('opencode')
     })
 
+    test('no word of a first prompt comes back as an option, nor is read as a subcommand', () => {
+        for (const made of [resumableCommand, opencodeStartCommand]) {
+            expect(made('opencode --agent plan --prompt explain what --print-logs does')).toBe('opencode --agent plan')
+            expect(made('opencode --prompt=what --print-logs does')).toBe('opencode')
+        }
+        expect(opencodeStartCommand('opencode /w/proj --prompt fix it')).toBe('opencode /w/proj')
+    })
+
+    test('a stored command keeps its folder and names no conversation of its own', () => {
+        expect(opencodeStartCommand('opencode ~/proj --model a/b')).toBe('opencode ~/proj --model a/b')
+        expect(opencodeStartCommand('opencode --model a/b /w/proj')).toBe('opencode --model a/b /w/proj')
+        for (const own of ['-s ses_1', '--session ses_1', '--session=ses_1', '-c', '--continue']) {
+            expect(opencodeStartCommand(`opencode /w/proj ${own}`)).toBe('opencode /w/proj')
+        }
+        for (const ran of ['run fix it', 'serve', 'session list', '--version']) expect(opencodeStartCommand(`opencode ${ran}`)).toBe('opencode')
+        for (const screen of ['attach http://localhost:4096 --dir /w/p', 'mini', '--model a/b mini', '--print-logs attach http://localhost:4096']) {
+            expect(opencodeStartCommand(`opencode ${screen}`)).toBe(`opencode ${screen}`)
+            expect(opencodeStartCommand(`opencode ${screen} -s ses_1`)).toBe(`opencode ${screen}`)
+        }
+        expect(opencodeStartCommand(opencodeStartCommand('opencode ~/proj -c --prompt fix it'))).toBe('opencode ~/proj')
+        expect(isInteractiveOpencode('opencode --prompt run the tests with --help')).toBe(true)
+        expect(isInteractiveOpencode('opencode --agent plan --prompt=run the tests')).toBe(true)
+        expect(isInteractiveOpencode('opencode --agent plan run hello')).toBe(false)
+    })
+
     test('ps etime and lsof -Ffn', () => {
         expect(etimeSeconds('05:07')).toBe(307)
         expect(etimeSeconds('01:02:03')).toBe(3723)
