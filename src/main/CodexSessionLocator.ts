@@ -144,9 +144,12 @@ export function parseAgentProcesses(stdout: string): AgentProcess[] | null {
     return rows.length ? rows : null
 }
 
+/** `ps` with an English `lstart` and words outside ASCII as they are: in the C locale it prints `M-kM-!M^\\` for `로`. */
+export const PS_ENV: NodeJS.ProcessEnv = { ...process.env, LC_ALL: '', LC_TIME: 'C', LC_CTYPE: process.platform === 'darwin' ? 'UTF-8' : 'C.UTF-8' }
+
 export async function readAgentProcesses(run: AgentCommandRunner = runAgentCommand): Promise<AgentProcess[] | null> {
     try {
-        const { stdout } = await run('/bin/ps', ['-axo', 'pid=,ppid=,pgid=,tpgid=,lstart=,args='], { timeout: 2_000, maxBuffer: 2 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' } })
+        const { stdout } = await run('/bin/ps', ['-axo', 'pid=,ppid=,pgid=,tpgid=,lstart=,args='], { timeout: 2_000, maxBuffer: 2 * 1024 * 1024, env: PS_ENV })
         return parseAgentProcesses(stdout)
     } catch { return null }
 }
