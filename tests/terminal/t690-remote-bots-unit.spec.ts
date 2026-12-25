@@ -215,8 +215,8 @@ test.describe('T690 bots on another Mac (unit)', () => {
 
     test('review (1): an answer lost after the host may have typed it is «maybe sent», never a refusal', async () => {
         for (const lost of [
-            async () => { throw new RemoteApiError(504, 'remote_timeout', 'No answer from Mac mini june in time.') },
-            async () => { throw new RemoteApiError(502, 'remote_too_large', 'too large') },
+            async () => { throw new RemoteApiError(504, 'remote_timeout', 'No answer from Mac mini june in time.', undefined, true) },
+            async () => { throw new RemoteApiError(502, 'remote_too_large', 'too large', undefined, true) },
             async () => { throw new RemoteApiError(502, 'ssh_failed', 'Connection closed', undefined, true) },
             async () => json(500, { error: { code: 'internal', message: 'boom' } }),
             async () => ({ status: 200, body: Buffer.from('not json') })

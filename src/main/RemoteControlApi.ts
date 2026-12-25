@@ -22,8 +22,11 @@ const STDERR_TAIL_BYTES = 4_096
 const SSH_EXIT_GRACE_MS = 1_000
 const REMOTE_PORT_PATTERN = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/
 const REMOTE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,256}$/
-/** ssh's words when the host has no listener on the forwarded port (`-W` implies ExitOnForwardFailure). */
-const FORWARD_REFUSED = /open failed|stdio forwarding failed/i
+/**
+ * ssh's last words when the host has no listener on the forwarded port (`-W` implies ExitOnForwardFailure): over a
+ * connection of its own, and over the one that is kept open.
+ */
+const FORWARD_REFUSED = /^(stdio forwarding failed|Stdio forwarding request failed: .*)$/
 /** How a group's gate on the host ends a connection it does not let in (decision 0035): before anything reaches the API. */
 const GATE_REFUSED = 77
 
@@ -39,9 +42,24 @@ const NEVER_CONNECTED = /^(ssh: (connect to host .* port|Could not resolve hostn
  */
 const NO_GREETING = /^(kex_exchange_identification: .*|Connection timed out during banner exchange)$/
 const CONNECTION_ENDED = /^Connection ((closed|reset) by \S+ port \d+|to \S+ port \d+ timed out)$/
+/** What ssh adds, once per hop, when the ssh it goes through (ProxyJump) ended: that one has said why on the lines before. */
+const HOP_ENDED = 'Connection closed by UNKNOWN port 65535'
+/** ssh's exit code for a failure of its own; a forwarding that was open and then closed ends with 0. */
+const SSH_FAILED = 255
 
-function neverConnected(stderr: string): boolean {
-    const [before = '', last] = ['', ...stderr.trim().split(/\r?\n/)].slice(-2).map((line) => line.trim())
+/** The last two lines ssh said when it failed. Empty when it did not: an earlier way in may have said why it did not work. */
+function lastWords(stderr: string, code: number | null): [before: string, last: string] {
+    const lines = code === SSH_FAILED ? stderr.split(/\r?\n/).map((line) => line.trim()).filter(Boolean) : []
+    while (lines.at(-1) === HOP_ENDED) lines.pop()
+    return [lines.at(-2) ?? '', lines.at(-1) ?? '']
+}
+
+function forwardRefused(stderr: string, code: number | null): boolean {
+    return FORWARD_REFUSED.test(lastWords(stderr, code)[1])
+}
+
+function neverConnected(stderr: string, code: number | null): boolean {
+    const [before, last] = lastWords(stderr, code)
     return NEVER_CONNECTED.test(last) || (CONNECTION_ENDED.test(last) && NO_GREETING.test(before))
 }
 
@@ -223,7 +241,8 @@ function notRedirect(response: RemoteApiResponse, label: string): RemoteApiRespo
     throw redirectRefused(response.status, label)
 }
 
-const aborted = (): RemoteApiError => new RemoteApiError(499, 'aborted', 'The caller went away; nothing was sent to the host.')
+const aborted = (sending = false): RemoteApiError =>
+    new RemoteApiError(499, 'aborted', sending ? 'The caller went away before the host answered.' : 'The caller went away; nothing was sent to the host.', undefined, sending)
 
 /**
  * Calls CLI Manager's Control API on another Mac over ssh, with no port listening on either side: the host's port
@@ -369,8 +388,8 @@ export class RemoteControlApi {
 
     private sshFailure(label: string, stderr: string, code: number | null, sending = false): RemoteApiError {
         const last = lastStderrLine(stderr)
-        const why = last ? maskSshLine(last) : code === 255 ? 'ssh could not connect.' : `ssh ended (exit ${code ?? 'signal'}).`
-        return new RemoteApiError(502, 'ssh_failed', `Could not reach ${label}: ${why}`, undefined, sending && code !== GATE_REFUSED && !neverConnected(stderr))
+        const why = last ? maskSshLine(last) : code === SSH_FAILED ? 'ssh could not connect.' : `ssh ended (exit ${code ?? 'signal'}).`
+        return new RemoteApiError(502, 'ssh_failed', `Could not reach ${label}: ${why}`, undefined, sending && code !== GATE_REFUSED && !neverConnected(stderr, code))
     }
 
     private send(destination: string, label: string, credentials: Credentials, request: RemoteApiRequest, deadline: number): Promise<SendOutcome> {
@@ -405,7 +424,7 @@ export class RemoteControlApi {
                 endGroup(child, this.killGraceMs())
                 run()
             }
-            const onAbort = (): void => finish(() => reject(aborted()))
+            const onAbort = (): void => finish(() => reject(aborted(true)))
             const timer = setTimeout(() => finish(() => reject(new RemoteApiError(504, 'remote_timeout', `No answer from ${label} in time.`, undefined, true))), Math.max(0, deadline - Date.now()))
             child.once('error', (error) => finish(() => reject(new RemoteApiError(502, 'ssh_failed', `Could not run ssh: ${lastStderrLine(error.message)}`))))
             if (!child.stdout || !child.stdin || !child.stderr) return
@@ -464,7 +483,7 @@ export class RemoteControlApi {
                 // the HTTP side broke before an answer: what ssh said decides why
                 void Promise.race([closed, new Promise((done) => setTimeout(done, SSH_EXIT_GRACE_MS))]).then(() => {
                     // nc says nothing when the port is closed, and ends with 1; ssh's own failure is 255, the gate's 77
-                    if (group.length ? child.exitCode === 1 : FORWARD_REFUSED.test(stderr)) finish(() => resolve({ kind: 'refused' }))
+                    if (group.length ? child.exitCode === 1 : forwardRefused(stderr, child.exitCode)) finish(() => resolve({ kind: 'refused' }))
                     else finish(() => reject(this.sshFailure(label, stderr, child.exitCode, true)))
                 })
             })

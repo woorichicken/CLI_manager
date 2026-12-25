@@ -20,9 +20,11 @@ const COUNT_MAX = 9_999
 export const REMOTE_BOT_LOOK_AGAIN_MS = 2_000
 /** A send whose answer was lost: it may have been typed there — the Chat says so and keeps no draft to send twice. */
 export const OUTCOME_UNKNOWN_CODE = 'outcome_unknown'
-const SENT_MAYBE_CODES: ReadonlySet<string> = new Set(['remote_timeout', 'remote_too_large'])
-/** A RemoteControlApi failure after the request may have reached the host: a connection cut before the answer is one. */
-const mayHaveReached = (error: unknown): boolean => error instanceof RemoteApiError && (error.mayHaveReached || SENT_MAYBE_CODES.has(error.code))
+/**
+ * A RemoteControlApi failure after the request may have reached the host. Its code does not tell: a timeout can also be
+ * the token read's, before anything was sent.
+ */
+const mayHaveReached = (error: unknown): boolean => error instanceof RemoteApiError && error.mayHaveReached
 /** The name the host sees in `X-Client-Name` (`bots@<this Mac>`). */
 export const REMOTE_BOTS_CLIENT = 'bots'
 

@@ -161,7 +161,7 @@ test.describe('T740 bot items list (unit)', () => {
         expect(await remote.answer('h-june', 'event', 'c1', 'i1', 'Seoul', 'ask-1')).toEqual({ ok: false, message: 'Mac mini june: The question changed — read it again.' })
         answer = async () => json(502, { error: { code: 'x', message: 'bad gateway' } })
         expect(await remote.answer('h-june', 'event', 'c1', 'i1', 'Seoul', 'ask-1')).toMatchObject({ ok: false, unknown: true })
-        answer = async () => { throw new RemoteApiError(504, 'remote_timeout', 'timed out') }
+        answer = async () => { throw new RemoteApiError(504, 'remote_timeout', 'timed out', undefined, true) }
         expect(await remote.answer('h-june', 'event', 'c1', 'i1', 'Seoul', 'ask-1')).toMatchObject({ ok: false, unknown: true })
         answer = async () => { throw new RemoteApiError(502, 'ssh_failed', 'Connection closed', undefined, true) }
         expect(await remote.answer('h-june', 'event', 'c1', 'i1', 'Seoul', 'ask-1')).toMatchObject({ ok: false, unknown: true })
