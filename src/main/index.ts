@@ -9,6 +9,7 @@ import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, 
 import { CHORD_TIMEOUT_MS, chordDigit, frameShortcutFor, type KeyPress } from '../shared/shortcutKeys'
 import { v4 as uuidv4 } from 'uuid'
 import { simpleGit } from 'simple-git'
+import { CurrentBranches } from './currentBranch'
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, readFileSync } from 'fs'
 import { open } from 'fs/promises'
 import { exec, execFile, execFileSync } from 'child_process'
@@ -4783,7 +4784,28 @@ app.whenReady().then(async () => {
         }
     })
 
+    const askGitForBranch = async (folder: string): Promise<string | null> => {
+        const git = simpleGit(folder)
+        return (await git.checkIsRepo()) ? (await git.branch()).current : null
+    }
+    const currentBranches = new CurrentBranches({
+        askGit: askGitForBranch,
+        onError: (e) => console.error('Git current branch error:', e)
+    })
+    ipcMain.handle('git-current-branches', (_, folders: string[]) => currentBranches.read(folders))
+
+    // A branch about to be merged: git itself, never a name read earlier
+    ipcMain.handle('git-ask-current-branch', async (_, folder: string) => {
+        try {
+            return await askGitForBranch(folder)
+        } catch (e) {
+            console.error('Git current branch error:', e)
+            throw e
+        }
+    })
+
     ipcMain.handle('git-list-branches', async (_, workspacePath: string) => {
+        if (!existsSync(workspacePath)) return null
         try {
             const git = simpleGit(workspacePath)
             const isRepo = await git.checkIsRepo()

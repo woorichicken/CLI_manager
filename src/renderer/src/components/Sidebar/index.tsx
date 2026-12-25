@@ -4,6 +4,7 @@ import { Reorder, useDragControls } from 'framer-motion'
 import { Workspace, WorkspaceFolder, SessionFolder, SessionRelation, TerminalSession, SessionStatus, HooksSettings, SplitTerminalLayout, AgentStatusSource, SHOW_PLAYGROUND_DEFAULT, SHOW_BOTS_DEFAULT } from '../../../../shared/types'
 import type { SessionFolderActions } from '../../hooks/useSessionFolders'
 import { useWorkspaceBranches } from '../../hooks/useWorkspaceBranches'
+import { useBranchMenu } from '../../hooks/useBranchMenu'
 import { useTemplates } from '../../hooks/useTemplates'
 import { useSidebarCollapseAll } from '../../hooks/useSidebarCollapseAll'
 import { WorkspaceItem } from './WorkspaceItem'
@@ -285,18 +286,16 @@ export function Sidebar({
 }: SidebarProps) {
     // 커스텀 훅으로 상태 관리
     const customTemplates = useTemplates(settingsOpen)
-    const { workspaceBranches, setWorkspaceBranches } = useWorkspaceBranches(workspaces)
+    const { branchNames, refreshBranchNames } = useWorkspaceBranches(workspaces)
 
     // UI 상태
     const [expanded, setExpanded] = useState<Set<string>>(new Set())
     const [menuOpen, setMenuOpen] = useState<{ x: number, y: number, workspaceId: string, workspacePath: string } | null>(null)
     const [worktreeMenuOpen, setWorktreeMenuOpen] = useState<{ x: number, y: number, workspace: Workspace } | null>(null)
-    const [branchMenuOpen, setBranchMenuOpen] = useState<{ x: number, y: number, workspaceId: string, workspacePath: string } | null>(null)
     const [sessionMenuOpen, setSessionMenuOpen] = useState<{ x: number, y: number, workspaceId: string, sessionId: string } | null>(null)
     const [conversationSessionId, setConversationSessionId] = useState<string | null>(null)
     const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null)
     const [showPrompt, setShowPrompt] = useState<{ workspaceId: string } | null>(null)
-    const [branchLoading, setBranchLoading] = useState(false)
     const [folderMenuOpen, setFolderMenuOpen] = useState<{ x: number, y: number, folderId: string } | null>(null)
     // The one "new folder" box serves both views: a workspace folder, or a session folder in All sessions.
     const [showFolderPrompt, setShowFolderPrompt] = useState<false | 'workspace' | 'session'>(false)
@@ -604,18 +603,24 @@ export function Sidebar({
         prevWorkspaceIdsRef.current = currentIds
     }, [workspaces])
 
+    const branchMenu = useBranchMenu({
+        onBranchesRead: refreshBranchNames,
+        onCheckoutFailed: () => void showAlert('Checkout Failed', 'Failed to checkout branch. Make sure you have no uncommitted changes.', 'error')
+    })
+    const closeBranchMenu = branchMenu.close
+
     // 메뉴 외부 클릭 시 닫기
     useEffect(() => {
         const handleClick = () => {
             setMenuOpen(null)
-            setBranchMenuOpen(null)
+            closeBranchMenu()
             setWorktreeMenuOpen(null)
             setSessionMenuOpen(null)
             setFolderMenuOpen(null)
         }
         window.addEventListener('click', handleClick)
         return () => window.removeEventListener('click', handleClick)
-    }, [])
+    }, [closeBranchMenu])
 
     const toggleExpand = (id: string) => {
         // Ignore toggle if workspace is being dragged
@@ -653,65 +658,7 @@ export function Sidebar({
         e.preventDefault()
         e.stopPropagation()
 
-        const branches = workspaceBranches.get(workspace.id)
-        if (!branches) return
-
-        setBranchMenuOpen({
-            x: e.clientX,
-            y: e.clientY,
-            workspaceId: workspace.id,
-            workspacePath: workspace.path
-        })
-    }
-
-    const handleBranchCheckout = async (branchName: string) => {
-        if (!branchMenuOpen) return
-
-        try {
-            await window.api.gitCheckout(branchMenuOpen.workspacePath, branchName)
-
-            // 브랜치 정보 재로드
-            const branches = await window.api.gitListBranches(branchMenuOpen.workspacePath) as { current: string; all: string[]; branches: any; worktreeBranches?: string[] } | null
-            if (branches) {
-                setWorkspaceBranches(prev => {
-                    const next = new Map(prev)
-                    next.set(branchMenuOpen.workspaceId, {
-                        current: branches.current,
-                        all: branches.all.filter((b: string) => !b.startsWith('remotes/')),
-                        worktreeBranches: branches.worktreeBranches ?? []
-                    })
-                    return next
-                })
-            }
-        } catch (err) {
-            console.error('Failed to checkout branch:', err)
-            await showAlert('Checkout Failed', 'Failed to checkout branch. Make sure you have no uncommitted changes.', 'error')
-        }
-    }
-
-    // Refresh branch list for current workspace
-    const handleBranchRefresh = async () => {
-        if (!branchMenuOpen) return
-
-        setBranchLoading(true)
-        try {
-            const branches = await window.api.gitListBranches(branchMenuOpen.workspacePath) as { current: string; all: string[]; branches: any; worktreeBranches?: string[] } | null
-            if (branches) {
-                setWorkspaceBranches(prev => {
-                    const next = new Map(prev)
-                    next.set(branchMenuOpen.workspaceId, {
-                        current: branches.current,
-                        all: branches.all.filter((b: string) => !b.startsWith('remotes/')),
-                        worktreeBranches: branches.worktreeBranches ?? []
-                    })
-                    return next
-                })
-            }
-        } catch (err) {
-            console.error('Failed to refresh branches:', err)
-        } finally {
-            setBranchLoading(false)
-        }
+        branchMenu.openAt(e.clientX, e.clientY, workspace)
     }
 
     // Local Git handlers
@@ -749,6 +696,7 @@ export function Sidebar({
             // First, checkout the base branch in parent workspace
             console.log('[handleMergeToMain] Checking out base branch:', baseBranch)
             await window.api.gitCheckout(parentWorkspace.path, baseBranch)
+            refreshBranchNames()
 
             console.log('[handleMergeToMain] Calling gitMerge...')
             console.log('[handleMergeToMain] - path:', parentWorkspace.path)
@@ -800,8 +748,13 @@ export function Sidebar({
             return
         }
 
-        const parentBranches = workspaceBranches.get(parentWorkspace.id)
-        const mainBranch = parentBranches?.current || 'main'
+        let mainBranch: string
+        try {
+            mainBranch = (await window.api.gitAskCurrentBranch(parentWorkspace.path)) || 'main'
+        } catch {
+            await showAlert('Pull Failed', `Could not read which branch "${parentWorkspace.name}" is on. Nothing was merged.`, 'error')
+            return
+        }
 
         console.log('[handlePullFromMain] ========== START ==========')
         console.log('[handlePullFromMain] Worktree:', worktreeMenuOpen.workspace.name)
@@ -1319,17 +1272,18 @@ export function Sidebar({
                 />
             )}
 
-            {branchMenuOpen && (
+            {branchMenu.menu && (
                 <BranchMenu
-                    x={branchMenuOpen.x}
-                    y={branchMenuOpen.y}
-                    branches={workspaceBranches.get(branchMenuOpen.workspaceId)?.all || []}
-                    currentBranch={workspaceBranches.get(branchMenuOpen.workspaceId)?.current || ''}
-                    worktreeBranches={workspaceBranches.get(branchMenuOpen.workspaceId)?.worktreeBranches || []}
-                    loading={branchLoading}
-                    onCheckout={handleBranchCheckout}
-                    onRefresh={handleBranchRefresh}
-                    onClose={() => setBranchMenuOpen(null)}
+                    x={branchMenu.menu.x}
+                    y={branchMenu.menu.y}
+                    branches={branchMenu.menu.all}
+                    currentBranch={branchMenu.menu.current}
+                    worktreeBranches={branchMenu.menu.worktreeBranches}
+                    loading={branchMenu.menu.state === 'loading'}
+                    failed={branchMenu.menu.state === 'failed'}
+                    onCheckout={branchMenu.checkout}
+                    onRefresh={branchMenu.refresh}
+                    onClose={closeBranchMenu}
                 />
             )}
 
@@ -1627,7 +1581,7 @@ export function Sidebar({
                                     : []}
                                 expanded={expanded.has(workspace.id)}
                                 expandedSet={expanded}
-                                branchInfo={workspaceBranches.get(workspace.id)}
+                                currentBranch={branchNames.get(workspace.id)}
                                 activeSessionId={activeSessionId}
                                 sessionStatuses={sessionStatuses}
                                 hooksSettings={hooksSettings}
@@ -1759,7 +1713,7 @@ export function Sidebar({
                             childWorktrees={[]}
                             expanded={expanded.has(homeWorkspace.id)}
                             expandedSet={expanded}
-                            branchInfo={workspaceBranches.get(homeWorkspace.id)}
+                            currentBranch={branchNames.get(homeWorkspace.id)}
                             activeSessionId={activeSessionId}
                             sessionStatuses={sessionStatuses}
                             hooksSettings={hooksSettings}
@@ -1801,7 +1755,7 @@ export function Sidebar({
                                         childWorktrees={childWorktrees}
                                         expanded={expanded.has(workspace.id)}
                                         expandedSet={expanded}
-                                        branchInfo={workspaceBranches.get(workspace.id)}
+                                        currentBranch={branchNames.get(workspace.id)}
                                         activeSessionId={activeSessionId}
                                         sessionStatuses={sessionStatuses}
                                         hooksSettings={hooksSettings}
@@ -1928,7 +1882,7 @@ export function Sidebar({
                                                         childWorktrees={childWorktrees}
                                                         expanded={expanded.has(workspace.id)}
                                                         expandedSet={expanded}
-                                                        branchInfo={workspaceBranches.get(workspace.id)}
+                                                        currentBranch={branchNames.get(workspace.id)}
                                                         activeSessionId={activeSessionId}
                                                         sessionStatuses={sessionStatuses}
                                                         hooksSettings={hooksSettings}
@@ -1992,7 +1946,7 @@ export function Sidebar({
                                         childWorktrees={childWorktrees}
                                         expanded={expanded.has(workspace.id)}
                                         expandedSet={expanded}
-                                        branchInfo={workspaceBranches.get(workspace.id)}
+                                        currentBranch={branchNames.get(workspace.id)}
                                         activeSessionId={activeSessionId}
                                         sessionStatuses={sessionStatuses}
                                         hooksSettings={hooksSettings}
@@ -2069,7 +2023,7 @@ export function Sidebar({
                                     childWorktrees={[]}
                                     expanded={expanded.has(workspace.id)}
                                     expandedSet={expanded}
-                                    branchInfo={workspaceBranches.get(workspace.id)}
+                                    currentBranch={branchNames.get(workspace.id)}
                                     activeSessionId={activeSessionId}
                                     sessionStatuses={sessionStatuses}
                                     hooksSettings={hooksSettings}

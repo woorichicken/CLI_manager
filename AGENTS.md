@@ -275,7 +275,8 @@ pnpm build && pnpm test:term
    - `components/AgentIntegrationSettings.tsx`: Settings > Agents 패널
    - `components/Settings.tsx`: 설정 화면 — 왼쪽 목록은 묶음 다섯(App: General·Keyboard·Sidebar / Sessions: Terminal·Chat·Templates·Agents / Connections: Phone·Git (Local)·GitHub·Port Monitoring·Loop / Editor / Help: Guide — What's new 표·Show me·Open Keyboard, fb-1212 aaf7f12a), 제보 e3ac1981. 사이드바·헤더에 무엇을 보일지(글자 크기·세션 수·Home Workspace·Playground·탭·나무·Source Control·상태 점·Show Worktrees)는 Sidebar, Chat 설정은 Chat, 터미널 링크 둘(File Links·App Links)은 Terminal, 옛 Hooks 칸(Session Monitoring)은 Agents 맨 아래. Notifications 칸(Coming Soon 뿐)은 뺐다. 저장 키는 그대로 — 칸만 옮겼다 왼쪽 목록 위 검색칸(74c893e6, ⌘F — `SettingsCategoryList.tsx`): 낱말 모두·낱말 앞부분 일치로 칸을 거르고 맞은 설정 1~2개를 흐리게, Enter·누름이 그 칸을 열어 그 설정으로 스크롤·잠깐 강조. 찾을 설정은 `settingsIndex.ts` 표 한 곳(칸 id·그려지는 제목·낱말 — T208 이 제목이 실제로 그려지는지 본다). 단축키는 `SHORTCUT_LABELS` 에서 줄마다 항목이 저절로 생기고(이름·설명·묶음으로 찾음, fb-1201 16b8be39) 결과 끝 「Shortcuts」 묶음에 따로 나온다 — 줄마다 지금 키(Settings 가 들고 있는 값, 저장 전에 녹음한 키도) 또는 「Not set」, 누르면 Keyboard 칸의 그 줄로(r2 `searchShortcuts`). 한 칸에 맞은 설정이 2개를 넘으면 「+N more」를 눌러 전부 펼친다. Sidebar 의 「Header buttons」(d5efaf86, `HeaderButtonsSetting.tsx`) — 헤더 오른쪽 버튼마다 스위치(`hiddenHeaderButtons`, Source Control 은 옛 `showSourceControl`, Settings 는 끌 수 없음, 단축키는 숨겨도 동작 — `headerButtonShown` 은 `shared/types.ts`. Related 는 2026-12-02 에 뺐다가 2026-12-04 에 아이콘 하나로 돌아왔다 — 저장 id 는 옛 `'related'` 그대로라 그 전에 끈 사람은 꺼진 채, 0017)
    - `hooks/`: **커스텀 훅**
-     - `useWorkspaceBranches.ts`: 워크스페이스별 브랜치 정보 관리
+     - `useWorkspaceBranches.ts` · main `currentBranch.ts`: 사이드바의 브랜치 이름 — 목록이 바뀔 때마다 모든 폴더를 IPC `git-current-branches` 한 번으로 읽는다(한 번에 한 바퀴, 도는 동안 바뀐 것은 다음 바퀴 하나로). 이름은 저장소의 `HEAD`·refs 파일에서 읽고 git 은 띄우지 않는다. 파일로 알 수 없는 꼴(분리된 HEAD·rebase·서브모듈·reftable·남의 저장소 …)만 git 에 묻고, 그 답이 기대는 것(그 폴더의 git 파일 · 마지막 checkout 이 이름 댄 ref · 못 쓰는 `.git` 이면 바깥 저장소)이 바뀔 때까지 답을 기억한다. 없는 폴더는 조용히 「이름 없음」
+     - `useBranchMenu.ts`: 「Switch Branch」 메뉴 — 브랜치·워크트리 목록(`git-list-branches`)은 메뉴를 열거나 새로 고칠 때만 git 에 묻는다. Pull from main 은 누를 때 부모의 브랜치를 git 에 새로 묻는다(기억한 이름을 안 씀, `git-ask-current-branch`) — 못 읽으면 합치지 않고 말한다
      - `useTemplates.ts`: 커스텀 터미널 템플릿 관리
      - `useSidebarCollapseAll.ts`: 사이드바 전체 접기 — 접기 직전 펼침 상태를 기억했다가 다음 누름에 그대로 복원
      - `useSessionScreenStatus.ts`: 사이드바 상태 점의 모듈 저장소(`useSyncExternalStore`) — 줄마다 자기 항목만 고르므로 점 하나가 바뀌면 그 줄만 다시 그린다(App 상태에 두면 App 과 모든 줄이 다시 그려진다). 설정이 켜져 있으면 옛 배지(Settings › Agents › Session Monitoring 의 화면 추측·hook)를 대신한다
@@ -324,7 +325,7 @@ pnpm build && pnpm test:term
    - `WorktreeItem`: Worktree 전용 렌더링 로직
 
 2. **로직 분리**: 커스텀 훅으로 비즈니스 로직 추출
-   - `useWorkspaceBranches`: 브랜치 정보 로딩 및 상태 관리
+   - `useWorkspaceBranches`: 브랜치 이름 읽기
    - `useTemplates`: 템플릿 로딩 및 설정 변경 감지
 
 3. **재사용성**: 공통 로직은 유틸리티로 분리
@@ -1281,6 +1282,9 @@ main 이 로드 중 죽고 앱 구동 시험마다 `electron.launch` 가 180초�
   - T1542 폰 Terminal 이 묻는 암호를 다른 앱에서 가져옴 — 부품만 띄운 창: 5초 넘게 떠났다 와도(그사이 연결이 끊겨도 · 「Wrap to screen」 도) 암호 칸이 다시 있고, 보낸 것은 새 연결로 한 번만 감 · 반쯤 친 것은 아무 데도 안 가고 다시 칠 수 있음. 전의 코드에서 4건 중 3건 실패
   - T1540 숨긴 세션이 아래에 있는 끝내기 — 유닛: 어느 깊이·프로젝트든 사람이 숨긴 것만 세고, 전부터 묻던 창에만 「2 hidden sessions under it keep running.」 한 줄이 붙음 · 숨긴 것뿐이면 전처럼 안 물음 · 「End All N」 에는 안 셈 · 숨긴 것이 없으면 묻는 글이 전과 같음. 부품 창(App 전체, 키보드 ⌘W): 어느 단추로도 숨긴 세션은 안 끝남 · 숨긴 것뿐이면 묻지 않고 그 세션만 끝남 · Cancel · 아래가 없음. 전의 코드에서 유닛은 못 읽고 창 5건 중 2건 실패
   - T1544 밝은 화면의 폰 Terminal 대비 앱(390) — 켜짐·꺼짐·누름의 View · Type · Wrap, 키 열 개와 Ctrl, 입력 줄과 암호 칸(글·안내 글·커서), 지난 기록 줄, Wrap 의 흐린 글(제 바탕이 있는 것도)과 커서(흐린 글자 위도), 「Reconnecting…」 을 실제로 겹친 바탕까지 셈해 4.5(커서 3) 이상 · 도구 줄과 기록 줄은 두 화면에서 같은 색 · 어두운 화면의 대비는 전과 같음. 전의 밝은 화면에서 실패. `T1544_SHOTS`·`T1544_LABEL`
+  - T1556 사이드바 브랜치 이름 유닛 — 폴더 꼴마다(하위 폴더·워크트리·커밋 없는 저장소·분리된 HEAD·rebase·서브모듈·reftable·bare …) git 에 묻던 때와 같은 이름이고, 보통 저장소는 git 을 안 부름 · 터미널에서 바꾼 브랜치가 다음 읽기에 보임 · 없는 폴더는 조용함 · git 이 못 읽는 저장소의 오류는 1분에 한 번까지 남음 · 분리된 HEAD 가 선 ref 가 움직이거나(fetch·다른 워크트리의 커밋·태그 지움) 못 쓰는 `.git` 의 바깥 저장소가 바뀌면 이름이 따라옴
+  - T1557 같은 것의 바퀴(부품 창) — 도는 동안 스무 번 바뀌어도 겹쳐 안 돌고, 늦게 끝난 옛 답이 새 이름을 안 덮고, 실패한 바퀴는 보이던 이름을 둠. 전의 코드에서 4건 중 3건 실패
+  - T1558 같은 것 앱 — 저장소 20 · 없는 폴더 10 에서 목록을 20번 바꾸는 동안 뜬 git 을 셈(PATH 맨 앞의 셈하는 `git`) · 브랜치 메뉴는 열 때의 목록이고 워크트리에 나간 브랜치는 못 고름 · 터미널에서 부모의 브랜치를 바꾼 뒤 Pull from main 은 지금 브랜치로 합침(부모가 `origin/main` 에 분리된 채 fetch 해도), 부모를 못 읽으면 합치지 않음
   - T1400 터미널이 안 받은 Chat 의 글 유닛 — 연결이 끊겼거나 새 셸을 기다리는 터미널이면 「보냄」·「멈춤」·「답함」이라고 안 하고 글이 사람에게 남음 · 터미널이 돌아오면 한 번 감 · Terminal ↔ Chat 에서 못 지운 초안은 터미널에만. 전의 코드에서 12건 중 8건 실패
   - T1402 사람이 봇에게 쓴 줄 유닛 — Wake… 와 첫 Chat 말은 이 맥에서도 다른 맥에서도 Chat 에 사람 말로 보이고, 에이전트가 깨운 말은 아님
   - T1403 다른 맥 봇 화면에서 쓰던 새 작업 — 부품만 띄운 창: 앞서 누른 Edit 의 답이 늦게 와도 쓰던 새 작업과 깨우기 줄이 남음 · 저장됐고 지금 실행의 답을 못 받은 것은 아는 만큼만 말함 · 지난 거절 문구는 안 남음

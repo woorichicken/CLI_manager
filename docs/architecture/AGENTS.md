@@ -413,7 +413,9 @@ User Action (Renderer)
 - `get-settings` · `save-settings`(통째 저장 — main `commitSettings` 가 적용, 바로 적용되는 넷(`LIVE_SETTINGS` — phone·controlApi·agentHooks·usageAlerts)은 main 값 유지) · `settings-changed`(main → 창, Control API `PATCH /v1/settings` 뒤에만 — `{ changed, settings, previous }`. 메인 창·열린 Settings 가 바뀐 키만 받는다: 둘 다 설정을 통째로 다시 저장하므로 안 받으면 옛 값을 되돌린다. 창이 저장한 것은 방송하지 않는다)
 
 #### Git Operations
-- `git-list-branches`: 브랜치 목록 조회
+- `git-list-branches`: 브랜치 목록 조회 (브랜치 메뉴)
+- `git-current-branches`: 여러 폴더의 지금 브랜치 이름 — 저장소 파일에서 읽고, 파일로 알 수 없을 때만 git
+- `git-ask-current-branch`: 폴더 하나의 지금 브랜치를 git 에 새로 묻기 (Pull from main)
 - `git-checkout`: 브랜치 전환
 - `git-status`: Git 상태 조회
 - `git-commit`, `git-push`, `git-pull`: Git 기본 작업
