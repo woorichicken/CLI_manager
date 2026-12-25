@@ -49,6 +49,8 @@ test('T1510 an unsent answer stays with its item', async () => {
         const openPanel = async (): Promise<void> => {
             await page.getByTestId('checklist-chip').click()
             await expect(panel).toBeVisible()
+            // it takes the keys a moment after it is drawn: an Esc before that is the button's that opened it
+            await expect(panel.getByTestId('checklist-add-input')).toBeFocused()
         }
         const close = async (): Promise<void> => {
             await page.keyboard.press('Escape')
