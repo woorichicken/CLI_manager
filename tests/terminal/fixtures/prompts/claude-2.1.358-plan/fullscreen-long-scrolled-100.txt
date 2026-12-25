@@ -1,0 +1,43 @@
+
+  ⎿  /plan to preview
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+   We want a small command line todo app that supports four commands: add, list, done and remove.  ↑
+   Tasks must persist between runs in a JSON file.
+   The goal is a dependency-free tool that is easy to read, test and extend.
+   Per the request, no research was done and no existing code was inspected.
+
+   Assumptions
+
+   - Python 3.9 or newer, standard library only.
+   - Default data file is ~/.todo.json, overridable with the TODO_FILE environment variable.
+   - IDs are positive integers. A new ID is the current maximum plus one.
+   - Single user; no locking against concurrent writers.
+
+   Files
+
+   - todo.py: CLI, commands and storage.
+   - test_todo.py: unittest tests.
+   - README.md: short usage notes.
+
+   Steps
+
+   1. Set up the project skeleton
+      - Create todo.py with a main(argv=None) -> int entry point and a __main__ guard.
+      - Create empty test_todo.py and README.md alongside it.
+   2. Define the data model
+      - Store a JSON object: {"tasks": [...]}.
+      - Each task has id (int), text (str) and done (bool).
+   3. Resolve the data file path
+      - Add data_path() that reads TODO_FILE, falling back to ~/.todo.json.
+      - Expand ~ with pathlib.Path.expanduser.
+   4. Implement loading
+      - load_tasks(path) returns an empty list when the file does not exist.                       ↓
+  ────────────────────────────────────────────────────────────────────────────────────────────────
+   Would you like to proceed?
+
+   ❯ 1. Yes, and use auto mode
+     2. Yes, manually approve edits
+     3. Tell Claude what to change
+        shift+tab to approve with this feedback
+
+   ctrl+g to edit in Vim · …dular-kite-of-00000000-0000-0000-0000-000000000000.md · esc to cancel

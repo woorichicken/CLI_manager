@@ -1,6 +1,7 @@
 import { createHash } from 'crypto'
 import type { ConversationAgent, PromptAnswer, PromptKind, PromptMenu, PromptOption, PromptStep } from '../shared/conversation'
 import { cutText } from '../shared/cutText'
+import { isPartOf } from './planFile'
 import { INPUT_BOX_RULE, isBusyRow, isInputBoxRule } from './screenLines'
 
 /**
@@ -123,13 +124,38 @@ const REVIEW_OPTIONS = ['Submit answers', 'Cancel']
 /** the most answers a review card lists (one line each) */
 const REVIEW_MAX_LINES = 12
 
-/** Claude's plan approval (ExitPlanMode, 2.1.319) and its typed-feedback row */
+/**
+ * Claude's plan approval (ExitPlanMode). 2.1.319 asks «Claude has written up a plan and is ready to execute. Would you
+ * like to proceed?»; 2.1.351 on ask only its last sentence, so its typed-feedback row or its key hint names it.
+ */
 const PLAN_QUESTION = /written up a plan and is ready to execute/i
+const PLAN_ASKS = /\bWould you like to proceed\?$/i
+const PLAN_ASKED = /\bWould\s+you\s+like\s+to\s+proceed\?\n(?=(?:❯\s*)?1\.\s)/gi
+/** right under a dialog's options or in the last rows, however wrapped: its keys, or the plan's file they open */
+const DIALOG_KEYS = /\b(?:esc|tab|enter)\b|\bctrl\+|\.md$/i
+const DIALOG_KEYS_ROWS = { first: 6, last: 3 }
 const PLAN_CUSTOM = /^Tell Claude what to change$/i
-/** the most plan lines a card carries — the card scrolls; the whole plan is in the terminal */
-const PLAN_MAX_LINES = 40
+/** the most plan lines a card carries — the card scrolls */
+const PLAN_MAX_LINES = 400
 /** what may stand under a plan's options: its key hint and the plan file */
-const PLAN_FOOTER = /ctrl\+g to edit|Esc to/i
+const PLAN_FOOTER = /^\S+(?: \S+)? to edit\b|Esc to/i
+/** 2.1.358 inline: how much of a dialog taller than the pane is above it, drawn between the options and the hint */
+const PLAN_MORE_ROWS = /^↑ \d+ more lines?$/
+const PLAN_TITLE = /^Ready to code\?$/i
+const PLAN_INTRO = /^Here is Claude's plan:?$/i
+/** the dashed rules over and under the plan */
+const PLAN_EDGE = /^╌{6,}$/
+/** the end of the plan file's name in the hint row, which a narrow pane cuts from the left */
+const PLAN_FILE_NAME = /(?:…|\/)([^\s/…]+\.md)(?=\s|$)/
+/** 2.1.358 fullscreen: the plan scrolls inside the dialog, and an arrow ends the row there is more behind */
+const PLAN_SCROLL_ARROW = /\s{2,}[↑↓]\s*$/
+/** the key hint of a plan approval (`ctrl+g to edit in Vim · …<name>.md`): other questions offer that key too, but name no file */
+const planHintFile = (rows: string[]): string | null => {
+    const hintAt = findLast(rows, (row) => /^\S+(?: \S+)? to edit\b/i.test(row.trim()))
+    return hintAt < 0 ? null : (PLAN_FILE_NAME.exec(rows.slice(hintAt).map((row) => row.trim()).join(' '))?.[1] ?? null)
+}
+const PLAN_CUT_NOTE = '… This plan is longer than the screen, and the rest of it could not be checked. Read it and answer it in the terminal.'
+const PLAN_LONG_NOTE = '… This plan is longer than this card. Read the rest and answer it in the terminal.'
 
 /** Codex's approval question (its first row — a narrow pane wraps it), the hint that closes it, the key after each option */
 const CODEX_APPROVAL = /^Would you like to (run|make|apply)\b/i
@@ -179,6 +205,8 @@ const APPROVAL_MAX_LINES = 60
  * indented like the rest of the dialog's words (recorded, 2.1.357), so it is no edge.
  */
 const DIALOG_TOP = /^[─━]{8,}\s*$/
+/** The same edge in the fullscreen layout, whose dialog is indented under it (2.1.358). */
+const FULLSCREEN_DIALOG_TOP = /^▔{8,}\s*$/
 
 function clean(line: string): string {
     return line.replace(BOX_BORDER, ' ').replace(/\s+$/, '')
@@ -453,7 +481,8 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
     for (let row = codexFrom; row >= 0 && row < above.length && row < codexFrom + QUESTION_WRAP_ROWS && codexAt < 0; row++) {
         if (/\?\s*$/.test(above[row].trim())) codexAt = row
     }
-    const asked = agent === 'claude' && !confirm && firstOptionRow > 0 ? claudeQuestionRows(above, quoted) : -1
+    const plan = agent === 'claude' && !confirm && firstOptionRow > 0 ? readPlan(below, rows.length - firstOptionRow) : null
+    const asked = agent === 'claude' && !confirm && !plan && firstOptionRow > 0 ? claudeQuestionRows(above, quoted) : -1
     // the review without its question (2.1.335+): its heading stands for it, the answers are under it
     const foundHeading = !confirm && agent === 'claude' && options.map((option) => option.label).join('\n') === REVIEW_OPTIONS.join('\n') &&
         !above.some((line) => REVIEW_QUESTION.test(line.trim()))
@@ -477,7 +506,7 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
         if (headingAt >= 0) return headingAt
         if (askReviewAt >= 0) return above.length - 1
         if (codexAt >= 0) return codexAt
-        if (asked >= 0) return above.length - 1
+        if (asked >= 0 || plan) return above.length - 1
         for (let row = above.length - 1; row >= 0; row--) if (/[?？]\s*$/.test(above[row].trim())) return row
         for (let row = above.length - 1; row >= 0; row--) if (MENU_MARKERS.some((marker) => marker.test(above[row]))) return row
         return -1
@@ -494,18 +523,17 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
         questionLine = joined(codexFrom)
         questionStart = codexFrom
     }
-    for (let back = 1; back < QUESTION_WRAP_ROWS && questionAt - back >= 0 && !PLAN_QUESTION.test(questionLine); back++) {
-        if (PLAN_QUESTION.test(joined(questionAt - back))) {
-            questionLine = joined(questionAt - back)
-            questionStart = questionAt - back
-        }
+    if (plan) {
+        questionLine = plan.question
+        questionStart = Math.max(0, questionAt - plan.questionRows + 1)
     }
     // the card asks what the old review asked: the heading is a title, not a question
     if (headingAt >= 0 || askReviewAt >= 0) questionLine = 'Ready to submit your answers?'
     const questionMax = asked >= 0 ? ASKED_QUESTION_MAX : QUESTION_MAX
     const question = questionLine.length > questionMax ? `${cutText(questionLine, questionMax - 1)}…` : questionLine
     const review = !confirm && REVIEW_QUESTION.test(questionLine)
-    const plan = !confirm && agent === 'claude' && PLAN_QUESTION.test(questionLine)
+    // a plan approval not read as one shows no plan: its answer belongs in the terminal
+    const planUnread = agent === 'claude' && !plan && !confirm && asked < 0 && (PLAN_ASKS.test(questionLine) || planHintFile(rows.slice(firstOptionRow + 1)) !== null)
     const steps = readSteps(above, questionAt)
 
     // The rows between the dialog's top edge (a full rule, or the prompt above it) and the question:
@@ -524,7 +552,7 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
         : review
           ? reviewAnswers(above, headingAt >= 0 || askReviewAt >= 0 ? above.length : questionAt)
           : plan
-            ? planLines(above, questionStart)
+            ? plan.lines.slice(0, PLAN_MAX_LINES)
             : codexAt >= 0
               ? above.slice(codexAt + 1).map((line) => line.trim()).filter(Boolean).slice(0, CONTEXT_MAX_LINES)
               : (questionAt > 0 && edgeFound ? above.slice(top + 1, questionStart) : [])
@@ -538,7 +566,8 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
     const tail = lastOptionRow >= 0 ? rows.slice(lastOptionRow + 1) : []
     if (review && (options.map((option) => option.label).join('\n') !== REVIEW_OPTIONS.join('\n') || tail.length > 0 && !(FOOTER.test(tail[0]) && menuIsLast(rows, lastOptionRow, false)))) return null
     // (its hint and plan file, wrapped over a few rows by a narrow pane)
-    if (plan && tail.length > 0 && !(tail.length <= 3 && PLAN_FOOTER.test(tail[0]))) return null
+    const planTail = tail.filter((line) => !PLAN_MORE_ROWS.test(line.trim()))
+    if (plan && planTail.length > 0 && !(planTail.length <= 3 && PLAN_FOOTER.test(planTail[0].trim()))) return null
 
     // An answered menu stays on screen above what came next ("● Done.", the welcome banner): open only
     // while nothing but its own key hint (wrapped, perhaps) and a rule sits under its hint row.
@@ -562,7 +591,7 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
     const highlighted = options.some((option) => option.selected)
     // A multiple choice is answered only in the layout captured: tick boxes and the Next/Submit row under them.
     // a delete whose command the card cannot show whole is answered in the terminal, where it can be read
-    const claudeAnswerable = agent === 'claude' && options.length > 0 && !(approval?.deletes && !approval.whole) && (multi ? submitRow !== undefined && (highlighted || submitRow.selected) : highlighted)
+    const claudeAnswerable = agent === 'claude' && options.length > 0 && !(approval?.deletes && !approval.whole) && !planUnread && !(plan && !plan.whole) && (multi ? submitRow !== undefined && (highlighted || submitRow.selected) : highlighted)
     // Codex: its command and edit approvals, closed by their own hint and nothing after it (ovis codex.ts:147-166)
     // (the hint alone under the options, wrapped by a narrow pane perhaps)
     const codexAnswerable = agent === 'codex' && kind === 'permission' && codexAt >= 0 && highlighted &&
@@ -575,10 +604,44 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
     // A hash, not the words: the card goes to a phone with its words masked (maskSnapshot), and a plain
     // JSON signature carried the unmasked command — a key in it — right beside them (ovis dialogs/shared.ts:331).
     // Ticks are left out: the answer names the rows to leave ticked, read again when it is sent.
-    const dialog = hashOf([agent, kind, question, approval ? approval.words : context, options.map((option) => approval ? [option.label, option.description ?? ''].join(' ').trim() : option.label)])
+    const dialog = hashOf([agent, kind, question, approval ? approval.words : plan ? plan.words : context, options.map((option) => approval ? [option.label, option.description ?? ''].join(' ').trim() : option.label)])
     const signature = hashOf([dialog, selected, submitRow?.selected ?? null])
     const shownPreview = preview && previewLines.length > 0 ? { preview: previewLines } : {}
-    return { agent, kind, question, context, options, multi, ...(submitRow ? { submitRow } : {}), ...(steps ? { steps } : {}), ...shownPreview, answerable, dialog, signature }
+    return { agent, kind, question, context, options, multi, ...(submitRow ? { submitRow } : {}), ...(steps ? { steps } : {}), ...shownPreview, answerable, dialog, signature, ...(plan ? { plan: { whole: plan.whole, rows: plan.rows, first: plan.first, last: plan.last, fileNameEnd: plan.fileNameEnd } } : {}) }
+}
+
+/**
+ * The card of a plan approval. It takes an answer only when it shows the whole plan. One that is all on screen is what the
+ * screen says; of one that is cut off, `file` holds the rest — null when it cannot be read or is not that plan's for sure.
+ */
+export function withPlanText(menu: PromptMenu, file: string | null): PromptMenu {
+    const { plan, ...shown } = menu
+    if (!plan) return menu
+    const inTerminal = (context: string[], note: string): PromptMenu => ({ ...shown, context: [...context, note], answerable: false })
+    if (plan.whole) return plan.rows.length > PLAN_MAX_LINES ? inTerminal(shown.context, PLAN_LONG_NOTE) : shown
+    if (file === null || !isPartOf(file, plan)) return inTerminal(shown.context, PLAN_CUT_NOTE)
+    const lines = file.split('\n').map((line) => line.trimEnd()).filter(Boolean)
+    if (lines.length > PLAN_MAX_LINES) return inTerminal(lines.slice(0, PLAN_MAX_LINES), PLAN_LONG_NOTE)
+    const selected = shown.options.findIndex((option) => option.selected)
+    const dialog = hashOf([shown.agent, shown.kind, shown.question, shown.options.map((option) => option.label), file])
+    return { ...shown, context: lines, answerable: selected >= 0, dialog, signature: hashOf([dialog, selected]) }
+}
+
+/** More rows than a dialog, its keys and a status line have below the last option: it is only quoted there, unless its keys still end the screen under long feedback. */
+const ROWS_DRAWN_UNDER_A_DIALOG = 12
+
+/** Whether a plan approval is on these rows, at any width and read as one or not: what is typed there answers it. */
+export function asksToProceed(rows: string[]): boolean {
+    const text = rows.map((row) => clean(row).trim()).filter(Boolean).join('\n')
+    return [...text.matchAll(PLAN_ASKED)].some((asked) => {
+        const under = text.slice(asked.index + asked[0].length).split('\n')
+        const nextBox = under.findIndex((row, at) => /^[─━]{8,}/.test(row) && /^❯/.test(under[at + 1] ?? ''))
+        if (nextBox >= 0) under.length = nextBox
+        const below = under.slice(findLast(under, (row) => /^(?:❯\s*)?\d+\.\s/.test(row)) + 1)
+        if (below.length > ROWS_DRAWN_UNDER_A_DIALOG && !/\besc to cancel$/i.test(below.slice(-DIALOG_KEYS_ROWS.last).join(' '))) return false
+        // the same words in an agent's text have no option highlighted, and its next words under them
+        return under.some((row) => /^❯\s*\d+\.\s/.test(row)) && (below.length === 0 || [below.slice(0, DIALOG_KEYS_ROWS.first), below.slice(-DIALOG_KEYS_ROWS.last)].some((shown) => DIALOG_KEYS.test(shown.join(' '))))
+    })
 }
 
 function hashOf(value: unknown): string {
@@ -815,18 +878,67 @@ function reviewAnswers(above: string[], questionAt: number): string[] {
     return items.slice(0, REVIEW_MAX_LINES)
 }
 
-/** The plan over its question, from "Ready to code?" (or what is left of the panel) down to the rule above the question. */
-function planLines(above: string[], questionAt: number): string[] {
-    let row = questionAt - 1
-    while (row >= 0 && INPUT_BOX_RULE.test(above[row].trim())) row--
-    const lines: string[] = []
-    for (; row >= 0; row--) {
-        const line = above[row].trim()
-        if (/^Ready to code\?$/i.test(line) || INPUT_BOX_RULE.test(line) || /^[⏺●❯]/.test(line)) break
-        if (!line || DIVIDER.test(line) || SEPARATOR.test(line) || /^Here is Claude's plan:?$/i.test(line)) continue
-        lines.unshift(line)
+interface PlanApproval {
+    question: string
+    /** the rows a narrow pane wrapped the question over */
+    questionRows: number
+    /** The plan's rows as the card shows them. */
+    lines: string[]
+    /** The same rows as drawn, a table's columns still apart. */
+    rows: string[]
+    /** Every word of the plan on screen, its lines as they were before the pane wrapped them. */
+    words: string
+    /** The plan is on screen from its first row to its last: the dialog's edge and title over it, both its rules, and no sign of more. */
+    whole: boolean
+    /** the rows begin, end where the plan does */
+    first: boolean
+    last: boolean
+    fileNameEnd: string | null
+}
+
+/** Claude's plan approval, or null when the dialog on screen is another one. `optionRows`: the drawn rows from its first option down. */
+function readPlan(screen: string[], optionRows: number): PlanApproval | null {
+    const rows = screen.map(clean)
+    const drawnRows = rows.flatMap((row, at) => (row.trim() ? [at] : []))
+    const firstOption = drawnRows.at(-optionRows) ?? -1
+    if (firstOption < 0) return null
+    const under = rows.slice(firstOption).map((row) => row.trim())
+    const fileNameEnd = planHintFile(under)
+    const rule = findLast(rows.slice(0, firstOption), (row) => INPUT_BOX_RULE.test(row.trim()))
+    const asking = rows.slice(rule < 0 ? Math.max(0, firstOption - QUESTION_WRAP_ROWS) : rule + 1, firstOption).map((row) => row.trim()).filter(Boolean)
+    const from = rule < 0 ? Math.max(0, findLast(asking, (row) => /^(?:Would you|Claude has)\b/i.test(row))) : 0
+    const question = asking.slice(from).join(' ')
+    const named = PLAN_QUESTION.test(question) || fileNameEnd !== null || under.some((row) => PLAN_CUSTOM.test(NUMBERED_OPTION.exec(row)?.[3] ?? ''))
+    if (!named || !PLAN_ASKS.test(question)) return null
+
+    const panel = screen.slice(0, rule < 0 ? firstOption : rule).filter((row) => row.trim())
+    const isTop = (row: string): boolean => DIALOG_TOP.test(row) || FULLSCREEN_DIALOG_TOP.test(row)
+    const top = findLast(panel, isTop)
+    // a plan may quote such a dialog: with two of them, where this one begins is not known
+    const tops = panel.filter((row, at) => isTop(row) && PLAN_TITLE.test(panel[at + 1]?.trim() ?? '')).length
+    // only the dialog's own title stands right under its edge, or first on the screen; the plan may hold the same words
+    const titled = PLAN_TITLE.test(panel[top + 1]?.trim() ?? '')
+    const body = panel.slice(top + (titled ? 2 : 1))
+    if (PLAN_INTRO.test(body[0]?.trim() ?? '')) body.shift()
+    const isEdge = (row: string | undefined): boolean => PLAN_EDGE.test(row?.trim() ?? '')
+    // Claude draws its arrows on the first and the last row it shows of the plan; others are the plan's own
+    const isScrollMark = (row: string, at: number): boolean => PLAN_SCROLL_ARROW.test(row) && (at === panel.length - 1 || (at > 0 && isTop(panel[at - 1])))
+    const cutOff = under.some((row) => PLAN_MORE_ROWS.test(row)) || panel.some(isScrollMark)
+    const [first, last] = [titled && isEdge(body[0]), body.length > 1 && isEdge(body.at(-1))]
+    const bodyFrom = panel.length - body.length
+    const text = body.map((row, at) => (isScrollMark(row, bodyFrom + at) ? row.replace(PLAN_SCROLL_ARROW, '') : row))
+    const written = text.filter((row) => clean(row).trim() && !DIVIDER.test(clean(row)) && !SEPARATOR.test(clean(row).trim()))
+    return {
+        question,
+        questionRows: asking.length - from,
+        lines: written.map((row) => clean(row).trim()),
+        rows: written,
+        words: unwrap(text),
+        whole: first && last && tops === 1 && !cutOff,
+        first,
+        last,
+        fileNameEnd
     }
-    return lines.slice(0, PLAN_MAX_LINES)
 }
 
 export const KEYS = {
