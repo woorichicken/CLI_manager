@@ -269,3 +269,10 @@ html[data-phone-theme='light'] .phone-line input::placeholder {
 html[data-phone-theme='light'] .phone-line button:disabled {
     color: var(--text-secondary);
 }
+html[data-phone-theme='light'] .phone-fold-line [style*='color-mix(in srgb, #e0e0e0 50%'] {
+    color: var(--text-secondary) !important;
+}
+html[data-phone-theme='light'] .phone-fold-cursor {
+    color: var(--ph-bg-0f0f12) !important;
+    background: var(--ph-fg-e0e0e0) !important;
+}
