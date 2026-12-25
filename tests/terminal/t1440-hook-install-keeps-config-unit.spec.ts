@@ -18,6 +18,7 @@ let kept: { HOME?: string; CLIMANAGER_HOME?: string }
 const claudeFile = (): string => path.join(home, '.claude', 'settings.json')
 const codexFile = (): string => path.join(home, '.codex', 'config.toml')
 const readClaude = (): Record<string, any> => JSON.parse(fs.readFileSync(claudeFile(), 'utf8'))
+const remember = (notes: Record<string, unknown>): void => fs.writeFileSync(path.join(home, '.climanager', 'hook-state.json'), JSON.stringify(notes, null, 2))
 const remembered = (): Record<string, unknown> => JSON.parse(fs.readFileSync(path.join(home, '.climanager', 'hook-state.json'), 'utf8'))
 
 test.beforeEach(() => {
@@ -88,7 +89,7 @@ test('T1440 the options are still remembered after turning off failed', () => {
 test('T1440 what 1.62.0 remembered is only the command, and it is put back', () => {
     const installer = new HookInstaller()
     installer.install(ALL)
-    fs.writeFileSync(path.join(home, '.climanager', 'hook-state.json'), JSON.stringify({ claudeStatusLineOriginal: FULL.command }))
+    remember({ claudeStatusLineOriginal: FULL.command })
     installer.install(ALL)
     installer.uninstall()
     expect(readClaude().statusLine).toEqual({ type: 'command', command: FULL.command })
@@ -107,7 +108,7 @@ test('T1440 1.62.0 finds the command where it looks for it, and its newer note i
     expect.soft(readClaude().statusLine).toEqual(FULL)
 
     fs.writeFileSync(claudeFile(), JSON.stringify({ statusLine: { type: 'command', command: ours } }))
-    fs.writeFileSync(path.join(home, '.climanager', 'hook-state.json'), JSON.stringify({ ...notes, claudeStatusLineOriginal: '/usr/local/bin/other-hud' }))
+    remember({ ...notes, claudeStatusLineOriginal: '/usr/local/bin/other-hud' })
     installer.uninstall()
     expect(readClaude().statusLine).toEqual({ type: 'command', command: '/usr/local/bin/other-hud' })
 })
@@ -234,23 +235,42 @@ for (const [what, broken] of [
     }
 })
 
-/** The file and the notes 1.62.0 left when it was turned on: it took the first line that begins with `notify =`, in a text or not. */
-function leftBy1620(installer: HookInstaller, before: string, taken: string | null): void {
+/**
+ * One start of 1.62.0 with the hooks on, as far as Codex's file goes: the first line that begins with `notify =` becomes
+ * ours, in a text or not, and its words are remembered when they are JSON; without one our line goes to the top.
+ */
+function start1620(installer: HookInstaller): void {
     const notes = path.join(home, '.climanager')
-    fs.mkdirSync(path.join(notes, 'backups'), { recursive: true })
-    fs.writeFileSync(path.join(notes, 'backups', 'codex-config.toml.original'), before)
-    fs.writeFileSync(path.join(notes, 'hook-state.json'), JSON.stringify(taken === null ? {} : { codexNotifyOriginal: JSON.parse(taken.slice(taken.indexOf('['))) }, null, 2))
-    fs.writeFileSync(codexFile(), taken === null ? `${OURS(installer)}\n${before}` : before.replace(taken, OURS(installer)))
+    const backup = path.join(notes, 'backups', 'codex-config.toml.original')
+    fs.mkdirSync(path.dirname(backup), { recursive: true })
+    if (!fs.existsSync(backup)) fs.copyFileSync(codexFile(), backup)
+    const lines = fs.readFileSync(codexFile(), 'utf8').split('\n')
+    const table = lines.findIndex((line) => /^\s*\[/.test(line))
+    const at = lines.slice(0, table === -1 ? undefined : table).findIndex((line) => /^\s*notify\s*=/.test(line))
+    if (at === -1) lines.splice(lines.findIndex((line) => !/^\s*(#|$)/.test(line)), 0, OURS(installer))
+    else {
+        let words: string[] = []
+        try { words = JSON.parse(lines[at].slice(lines[at].indexOf('=') + 1)) } catch { /* not remembered */ }
+        if (words.length > 0 && !words.includes(installer.codexNotifyScriptPath)) remember({ codexNotifyOriginal: words })
+        lines[at] = OURS(installer)
+    }
+    fs.writeFileSync(codexFile(), lines.join('\n'))
 }
+const edit = (change: (file: string) => string): void => fs.writeFileSync(codexFile(), change(fs.readFileSync(codexFile(), 'utf8')))
+
 const IN_A_TEXT = 'notify = ["afplay", "/x/Glass.aiff"]'
-const TEXT = `developer_instructions = """\nTo be told of a turn, put this in config.toml:\n${IN_A_TEXT}\n"""\n`
+const textWith = (line: string): string => `developer_instructions = """\nTo be told of a turn, put this in config.toml:\n${line}\n"""\n`
+const TEXT = textWith(IN_A_TEXT)
+/** 1.62.0 writes over these words without remembering them. */
+const UNREAD_TEXT = textWith("notify = ['afplay', '/x/Glass.aiff']")
 
 for (const [which, before] of [
     ['no notifier', `${TEXT}model = "m"\n\n[tui]\ntheme = "dark"\n`],
     ['a notifier below', `${TEXT}${PERSONS}\n\n[tui]\ntheme = "dark"\n`]
 ] as const) for (const starts of [0, 1, 2]) test(`T1440 words that 1.62.0 took out of a text go back into it, with ${which}, ${starts ? `after ${starts} start(s) of this version` : 'when it is turned off at once'}`, () => {
     const installer = new HookInstaller()
-    leftBy1620(installer, before, IN_A_TEXT)
+    fs.writeFileSync(codexFile(), before)
+    start1620(installer)
     for (let i = 0; i < starts; i++) {
         expect.soft(installer.install(ALL).codexNotify.installed).toBe(true)
         expect.soft(notifies()).toEqual(which === 'no notifier' ? [OURS(installer), IN_A_TEXT] : [IN_A_TEXT, OURS(installer)])
@@ -262,47 +282,134 @@ for (const [which, before] of [
     expect(remembered()).toEqual({})
 })
 
-test('T1440 a text that has our own line in it, by the hand of the person, keeps it, and the notifier goes back to its place', () => {
-    const installer = new HookInstaller()
-    const text = TEXT.replace(IN_A_TEXT, OURS(installer))
-    leftBy1620(installer, `${text}${PERSONS}\n`, PERSONS)
-    installer.install(ALL)
-    expect.soft(fs.readFileSync(installer.codexNotifyScriptPath, 'utf8')).toContain('/opt/some-tool/notifier')
-    installer.uninstall()
-    expect(fs.readFileSync(codexFile(), 'utf8')).toBe(`${text}${PERSONS}\n`)
-})
+/** What our script on `notify` still runs when a turn ends: the lines the person's program wrote. */
+function endTurn(installer: HookInstaller): string {
+    const heard = path.join(home, 'heard')
+    fs.rmSync(heard, { force: true })
+    execFileSync('/bin/sh', [installer.codexNotifyScriptPath, '{"type":"agent-turn-complete"}'], { env: { ...process.env, CLIMANAGER_SPOOL: installer.spoolDir } })
+    return fs.existsSync(heard) ? fs.readFileSync(heard, 'utf8') : ''
+}
+const writesTurn = (name: string): string[] => ['/bin/sh', '-c', `echo ${name} >> ${path.join(home, 'heard')}`]
+const lineOf = (words: string[]): string => `notify = [${words.map((word) => JSON.stringify(word)).join(', ')}]`
 
-test('T1440 words that 1.62.0 took from a text written after it was turned on do not become the notifier', () => {
-    const installer = new HookInstaller()
-    leftBy1620(installer, `${PERSONS}\n`, PERSONS)
-    // the text is put above, and the next start takes its line as well
-    fs.writeFileSync(codexFile(), `${TEXT.replace(IN_A_TEXT, OURS(installer))}${OURS(installer)}\n`)
-    fs.writeFileSync(path.join(home, '.climanager', 'hook-state.json'), JSON.stringify({ codexNotifyOriginal: ['afplay', '/x/Glass.aiff'] }))
-    installer.install(ALL)
-    installer.uninstall()
-    expect(fs.readFileSync(codexFile(), 'utf8')).toBe(TEXT)
-})
+/** Our line is on `notify` and in a text, and whose words are remembered cannot be known: nothing is written, nothing forgotten. */
+function expectToldAndLeft(installer: HookInstaller): void {
+    const file = fs.readFileSync(codexFile(), 'utf8')
+    const notes = remembered()
+    const { error } = installer.uninstall().codexNotify
+    // Settings shows both places the command may be in, and not the command
+    expect(error).toContain('~/.climanager/hook-state.json')
+    expect(error).toContain('~/.climanager/backups/codex-config.toml.original')
+    expect(error).not.toMatch(/some-tool|afplay|echo/)
+    expect(fs.readFileSync(codexFile(), 'utf8')).toBe(file)
+    expect(remembered()).toEqual(notes)
+}
 
-for (const starts of [0, 1, 2]) test(`T1440 a notifier written above such a text while 1.62.0 was on is there again, turned off after ${starts} start(s) of this version`, () => {
-    const installer = new HookInstaller()
-    leftBy1620(installer, TEXT, IN_A_TEXT)
-    // the notifier is put above the text, and the next start of 1.62.0 takes that line, the first there is now
-    fs.writeFileSync(codexFile(), `${OURS(installer)}\n${fs.readFileSync(codexFile(), 'utf8')}`)
-    fs.writeFileSync(path.join(home, '.climanager', 'hook-state.json'), JSON.stringify({ codexNotifyOriginal: ['/opt/some-tool/notifier', 'turn-ended'] }))
-    for (let i = 0; i < starts; i++) {
+/** Ways to our line in both places. `now` is the notifier the person has last; `remembers` what the notes hold in the end. */
+const BOTH: Array<[string, (installer: HookInstaller, now: string[]) => void, 'theirs' | 'words of the text']> = [
+    ['a notifier written above the text while 1.62.0 was on', (installer, now) => {
+        fs.writeFileSync(codexFile(), TEXT)
+        start1620(installer)
+        edit((file) => `${lineOf(now)}\n${file}`)
+        start1620(installer)
+    }, 'theirs'],
+    ['a notifier written above a text that 1.62.0 could not read', (installer, now) => {
+        fs.writeFileSync(codexFile(), UNREAD_TEXT)
+        start1620(installer)
+        edit((file) => `${lineOf(now)}\n${file}`)
         installer.install(ALL)
-        expect.soft(fs.readFileSync(installer.codexNotifyScriptPath, 'utf8')).toContain('/opt/some-tool/notifier')
-    }
-    installer.uninstall()
-    // 1.62.0 forgot the words of the text at that start: our line is all that is left there
-    expect(fs.readFileSync(codexFile(), 'utf8')).toBe(`${PERSONS}\n${TEXT.replace(IN_A_TEXT, OURS(installer))}`)
+    }, 'theirs'],
+    ['a notifier below such a text, changed while 1.62.0 was on', (installer, now) => {
+        fs.writeFileSync(codexFile(), `${UNREAD_TEXT}${PERSONS}\n`)
+        start1620(installer)
+        edit((file) => file.replace(PERSONS, lineOf(now)))
+        installer.install(ALL)
+    }, 'theirs'],
+    ['a notifier changed after going back to 1.62.0 and here again', (installer, now) => {
+        fs.writeFileSync(codexFile(), `${UNREAD_TEXT}${PERSONS}\n`)
+        installer.install(ALL)
+        edit((file) => file.replace(OURS(installer), lineOf(now)))
+        installer.install(ALL)
+        start1620(installer)
+    }, 'theirs'],
+    ['a notifier changed while the hooks were off, and a text that 1.62.0 could not read above it later', (installer, now) => {
+        fs.writeFileSync(codexFile(), `${PERSONS}\n`)
+        installer.install(ALL)
+        installer.uninstall()
+        fs.writeFileSync(codexFile(), `${lineOf(now)}\n`)
+        installer.install(ALL)
+        edit((file) => `${UNREAD_TEXT}${file}`)
+        start1620(installer)
+    }, 'theirs'],
+    ['a text written above the notifier, whose words 1.62.0 remembers instead', (installer, now) => {
+        fs.writeFileSync(codexFile(), `${lineOf(now)}\n`)
+        start1620(installer)
+        edit((file) => `${TEXT}${file}`)
+        start1620(installer)
+    }, 'words of the text']
+]
+for (const [what, arrive, remembers] of BOTH) test(`T1440 ${what}: turning off says that it cannot tell, and loses nothing`, () => {
+    const installer = new HookInstaller()
+    const now = writesTurn('now')
+    arrive(installer, now)
+    const both = fs.readFileSync(codexFile(), 'utf8')
+    expect(both.split(OURS(installer))).toHaveLength(3)
+    expect(remembered().codexNotifyOriginal).toEqual(remembers === 'theirs' ? now : ['afplay', '/x/Glass.aiff'])
+
+    // turned off, started, turned off again and on, any number of times
+    expectToldAndLeft(installer)
+    installer.install(ALL)
+    installer.install(ALL)
+    expectToldAndLeft(installer)
+    if (remembers === 'theirs') expect(endTurn(installer)).toBe('now\n')
+
+    // Codex alone is turned off: it is told. Another one is turned off: Codex is on, and nothing is said of it
+    expect(installer.change({ ...ALL, codexNotify: false }).codexNotify.error).toContain('hook-state.json')
+    expect(installer.change({ ...ALL, claudeHooks: false }).codexNotify).toEqual({ installed: true, wrapped: expect.anything() })
+    expect(installer.change(ALL).codexNotify.error).toBeUndefined()
+    expect(fs.readFileSync(codexFile(), 'utf8')).toBe(both)
+    expectToldAndLeft(installer)
+    if (remembers === 'theirs') expect(endTurn(installer)).toBe('now\n')
+})
+
+test('T1440 when the person takes our line out of the text, there is one place left and the notifier goes back to it', () => {
+    const installer = new HookInstaller()
+    BOTH[0][1](installer, ['/opt/some-tool/notifier', 'turn-ended'])
+    expectToldAndLeft(installer)
+    edit(() => `${OURS(installer)}\n${TEXT}`)
+    expect(installer.uninstall().codexNotify.error).toBeUndefined()
+    expect(fs.readFileSync(codexFile(), 'utf8')).toBe(`${PERSONS}\n${TEXT}`)
+    expect(remembered()).toEqual({})
+})
+
+test('T1440 our line written into a text by the hand of the person: it is told as well', () => {
+    const installer = new HookInstaller()
+    fs.writeFileSync(codexFile(), `${textWith(OURS(installer))}${PERSONS}\n`)
+    installer.install(ALL)
+    expectToldAndLeft(installer)
+    expect(remembered().codexNotifyOriginal).toEqual(['/opt/some-tool/notifier', 'turn-ended'])
+})
+
+for (const [how, gone] of [
+    ['deleted', (file: string, ours: string) => file.replace(`${ours}\n`, '')],
+    ['commented out', (file: string, ours: string) => file.replace(ours, `# ${ours}`)]
+] as const) for (const text of ['', TEXT]) test(`T1440 our line ${how} by the person comes back at the next start, and turning off gives back the notifier from before${text && ', below a text'}`, () => {
+    const installer = new HookInstaller()
+    fs.writeFileSync(codexFile(), `${text}${PERSONS}\nmodel = "m"\n`)
+    installer.install(ALL)
+    edit((file) => gone(file, OURS(installer)))
+    installer.install(ALL)
+    expect.soft(notifies()).toContain(OURS(installer))
+    expect(installer.uninstall().codexNotify.error).toBeUndefined()
+    expect(notifies()).toEqual(text ? [PERSONS, IN_A_TEXT] : [PERSONS])
     expect(remembered()).toEqual({})
 })
 
 test('T1440 a file that 1.62.0 left with two notifiers is mended when the app starts, and is as it was after turning off', () => {
     const before = `developer_instructions = """\n[Style]\nShort answers.\n"""\n${PERSONS}\n`
     const installer = new HookInstaller()
-    leftBy1620(installer, before, null)
+    fs.writeFileSync(codexFile(), before)
+    start1620(installer)
     expect.soft(installer.install(ALL).codexNotify.installed).toBe(true)
     expect.soft(notifies()).toEqual([OURS(installer)])
     expect.soft(fs.readFileSync(installer.codexNotifyScriptPath, 'utf8')).toContain('/opt/some-tool/notifier')

@@ -34,8 +34,6 @@ interface StatusLine {
     [option: string]: unknown
 }
 
-const CODEX_BACKUP = 'codex-config.toml'
-
 interface PersistedState {
     /** statusLine command that existed before we wrapped it. */
     claudeStatusLineOriginal?: string
@@ -334,33 +332,19 @@ export class HookInstaller {
      * remembered the words of the text. The lines with those words back in the text, or null when there is nothing to put back.
      */
     private withTextPutBack(lines: string[], remembered: string[] | undefined): string[] | null {
-        const at = this.ourLineInText(lines)
+        const inside = this.linesInsideValue(lines)
+        const at = lines.findIndex((line, i) => inside[i] && line === this.notifyLine(this.ourNotify))
         if (at === -1 || !remembered) return null
         return lines.map((line, i) => (i === at ? this.notifyLine(remembered) : line))
     }
 
-    private ourLineInText(lines: string[]): number {
-        const inside = this.linesInsideValue(lines)
-        return lines.findIndex((line, i) => inside[i] && line === this.notifyLine(this.ourNotify))
-    }
-
-    /**
-     * With our line on `notify` and in a text: whether the words remembered are the notifier's. 1.62.0 looked no further
-     * than the first of the two. With the text first they may still be, when they ran before the hooks were turned on.
-     */
-    private isNotifierRemembered(lines: string[], notifyAt: number, remembered: string[] | undefined): boolean {
-        return notifyAt < this.ourLineInText(lines) || this.wasTheirNotify(remembered)
-    }
-
-    /** Whether the person's `notify` ran this before the hooks were first turned on. */
-    private wasTheirNotify(words: string[] | undefined): boolean {
-        try {
-            const lines = readFileSync(join(this.backupsDir, `${CODEX_BACKUP}.original`), 'utf-8').split('\n')
-            const { existingIndex } = this.findCodexNotify(lines)
-            return existingIndex !== -1 && this.wordsOnLine(lines[existingIndex])?.join('\n') === words?.join('\n')
-        } catch {
-            return false
-        }
+    /** Our line is on `notify` and in a text, and one command is remembered: a guess could lose the person's, or run words of the text. */
+    private whoseCommandIsUnknown(): string {
+        const shown = (file: string): string => file.replace(homedir(), '~')
+        return (
+            "CLI Manager's line is in config.toml twice, as the notifier and in a longer text, so where your command goes back to is not known. " +
+            `It may be in ${shown(this.statePath)}, or in ${shown(join(this.backupsDir, 'codex-config.toml.original'))}, the file from before this was first turned on.`
+        )
     }
 
     /** Where the root keys end, and the lines a root-level `notify` starts on: the first (-1: none), and all (a file can hold two by mistake). */
@@ -436,12 +420,12 @@ export class HookInstaller {
                 return { installed: false, skipped: true, skipReason: 'Codex is not installed on this machine' }
             }
 
-            this.backupOnce(this.codexConfigPath, CODEX_BACKUP)
+            this.backupOnce(this.codexConfigPath, 'codex-config.toml')
             const state = this.readState()
             const written = readFileSync(this.codexConfigPath, 'utf-8').split('\n')
             const { existingIndex } = this.findCodexNotify(written)
 
-            // With `notify` ours as well, the words remembered may be its own: they stay until the hooks are turned off.
+            // With `notify` ours as well, the words remembered may be its own: they stay remembered.
             const isOurs = existingIndex !== -1 && this.isOurNotify(written, existingIndex)
             const mended = isOurs ? null : this.withTextPutBack(written, state.codexNotifyOriginal)
             if (mended) {
@@ -564,8 +548,8 @@ export class HookInstaller {
                 const written = raw.split('\n')
                 const { existingIndex: notifyAt } = this.findCodexNotify(written)
                 const isOurs = notifyAt !== -1 && this.isOurNotify(written, notifyAt)
-                const staysOut = isOurs && this.isNotifierRemembered(written, notifyAt, state.codexNotifyOriginal)
-                const mended = staysOut ? null : this.withTextPutBack(written, state.codexNotifyOriginal)
+                const mended = this.withTextPutBack(written, state.codexNotifyOriginal)
+                if (isOurs && mended) throw new Error(this.whoseCommandIsUnknown())
                 const lines = this.withoutSecondNotify(mended ?? written)
                 const { existingIndex } = this.findCodexNotify(lines)
                 const now = lines.join('\n')
