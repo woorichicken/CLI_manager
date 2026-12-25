@@ -90,7 +90,7 @@ import { AgySessionSync, agyStartCommand } from './AgySessionSync'
 import { OpencodeSessionSync, opencodeStartCommand } from './OpencodeSessionSync'
 import { opencodeDatabasePath, OPENCODE_SESSION_ID } from './transcript/opencodeTranscript'
 import { CONTROL_API_SESSION_CHANNEL, ControlApiError, ControlApiService } from './ControlApiService'
-import { ControlApiServer } from './ControlApiServer'
+import { ControlApiServer, testRunWithoutIsolatedHome } from './ControlApiServer'
 import { AgentStarts, FirstPromptFiles, isProcessAlive, readClaudeRegistry } from './firstPrompt'
 import { SessionRelations, SESSION_RELATIONS_CHANNEL, localBotKey } from './SessionRelations'
 import { remoteBotKey } from '../shared/remoteBots'
@@ -6498,7 +6498,8 @@ app.whenReady().then(async () => {
     // of throwing, so a broken integration can never stop the app from booting.
     // ---------------------------------------------------------------------
     try {
-        hookInstaller.pruneSpool()
+        const isSpoolOurs = !testRunWithoutIsolatedHome()
+        if (isSpoolOurs) hookInstaller.pruneSpool()
 
         const hookSettings = getHookSettings()
         if (hookSettings.enabled && hookIntegrationAllowed()) {
@@ -6506,7 +6507,7 @@ app.whenReady().then(async () => {
             console.log('[agent-hooks] Install state:', JSON.stringify(state))
         }
 
-        agentHookBridge.start()
+        if (isSpoolOurs) agentHookBridge.start()
         usageTracker.setAlertSettings(getUsageAlertSettings())
         usageTracker.start()
     } catch (error) {

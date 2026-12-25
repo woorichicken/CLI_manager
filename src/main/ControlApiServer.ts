@@ -154,7 +154,7 @@ function optionalBoolean(body: Record<string, unknown>, key: string): boolean | 
     return value
 }
 
-function testRunWithoutIsolatedHome(): boolean {
+export function testRunWithoutIsolatedHome(): boolean {
     return Boolean(process.env.CLIMANGER_TEST_USERDATA && !process.env.CLIMANAGER_HOME)
 }
 

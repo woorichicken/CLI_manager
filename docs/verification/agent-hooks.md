@@ -32,7 +32,7 @@ Settings › Agents 에서 Claude Code·Codex 의 공식 훅을 켜면, 앱이 �
 
 ## 몰아보는 법
 
-**이번 회차(2026-12-05)엔 손으로 몰지 않았다.** 손으로 몰면 실제 `~/.claude` 를 고친다 — 그래서 시험 모드에서는 설치 자체가 거부된다(`hookIntegrationAllowed()`).
+**이번 회차(2026-12-05)엔 손으로 몰지 않았다.** 손으로 몰면 실제 `~/.claude` 를 고친다 — 시험 모드에서 거부되는 것은 켤 때의 설치뿐이다(`hookIntegrationAllowed()`). Settings 의 스위치는 막히지 않는다.
 몰려면 **가짜 `$HOME` 과 함께만** `CLIMANAGER_ALLOW_HOOK_INSTALL=1` 을 준다(Electron `userData` 는 `$HOME` 을 안 따르므로 `CLIMANGER_TEST_USERDATA` 도 따로). T11 이 바로 그 왕복이다 — 손 대신 T11 을 돌린다.
 
 ## 증명
