@@ -2117,7 +2117,8 @@ const conversationService: ConversationService = new ConversationService({
     mirror: terminalMirror,
     hasTerminal: (id) => terminalManager.hasTerminal(id),
     awaitsNewShell: (id) => terminalManager.awaitsNewShell(id),
-    writeInput: (id, data) => terminalManager.writeInput(id, data),
+    // words for the agent wait for no shell that is still starting
+    writeInput: (id, data) => terminalManager.hasTerminal(id) && terminalManager.writeInput(id, data),
     attachedPty: (id) => terminalManager.attachedPty(id),
     inputRefusal: (id) => remoteRefusal(id),
     catchingUpWith: (id) => {
@@ -6512,7 +6513,10 @@ app.whenReady().then(async () => {
 
     ipcMain.handle('send-text-to-terminal', (_e, terminalId: string, text: string): IPCResult<null> => {
         try {
-            terminalManager.writeInput(terminalId, text)
+            // gone with its host, exited, still starting, or the connection to the host is down
+            if (!terminalManager.isAlive(terminalId) || !terminalManager.writeInput(terminalId, text)) {
+                return { success: false, error: 'The terminal takes no text now. Nothing was sent.', errorType: 'UNKNOWN_ERROR' }
+            }
             return { success: true, data: null }
         } catch (e: any) {
             return { success: false, error: e.message, errorType: 'UNKNOWN_ERROR' }

@@ -59,6 +59,8 @@ interface HeldInput {
 const FOCUS_REPORTS = new Set(['\x1b[I', '\x1b[O'])
 /** One SGR report of the pointer moving with no button held (35, plus Shift 4, Alt 8, Ctrl 16): Codex 0.178.0 turns ?1003 on. No key sends these bytes. */
 const POINTER_MOVE_REPORT = /^\x1b\[<(?:35|39|43|47|51|55|59|63);\d+;\d+M$/
+/** Any report of the mouse, in the encodings xterm sends: SGR, its default, and urxvt's. No key sends these bytes. */
+const MOUSE_REPORT = /^\x1b\[(?:<\d+;\d+;\d+[Mm]|M[^]{3}|\d+;\d+;\d+M)$/
 /** How long a daemon that is there but silent is waited for at startup before the sessions start without it. */
 /** A host this slow to answer is said to the person waiting on its session, with a way out (followup8 #2). */
 const HOST_WAIT_NOTICE_MS = 1_500
@@ -313,9 +315,9 @@ export class TerminalManager {
     /** The last screen of a daemon pty found ended at takeover, for the history of the shell that starts in its place. */
     private lastScreens: Map<string, { data: string; cols: number; rows: number; exitedAt?: number }> = new Map()
     /**
-     * Input for a pty the daemon is still starting (the first one also waits for the daemon process, ~0.5s), sent
-     * once it runs. A view or the Control API may type as soon as the view exists; a pty in this process starts
-     * within the same tick, so it never needed this.
+     * Input for a pty that is still starting, sent once it runs, here or in the daemon: from the Enter that starts a
+     * shell in the place of a lost one (the view is there already, and its history is laid down first), else while the
+     * daemon is asked (the first one also waits for the daemon process, ~0.5s). Gone with the start it was typed for.
      */
     private daemonStartInput: Map<string, Array<{ data: string; source: InputSource | 'raw' }>> = new Map()
     /**
@@ -1547,12 +1549,17 @@ export class TerminalManager {
         }
         this.terminals.delete(id)
         this.remotePtys.delete(id)
+        // Not for another Mac: what answers there may be the program that ran on, on a screen nobody has seen yet.
+        if (!route) this.daemonStartInput.set(id, [])
         const start = (route ? this.openRemotePty(id, route, size.cols, size.rows) : this.spawnWithHistory(id, opened.cwd, size.cols, size.rows, opened.shell))
             .then((tookOver) => {
                 if (route && !tookOver && this.terminals.has(id)) this.onRemoteRestarted?.(id)
             })
             .catch((e) => console.warn(`[TerminalManager] new shell after host loss (${id}) failed:`, e))
-            .finally(() => this.spawning.delete(id))
+            .finally(() => {
+                this.spawning.delete(id)
+                this.cancelledStarts.delete(id)
+            })
         this.spawning.set(id, start)
         await start
     }
@@ -1667,6 +1674,14 @@ export class TerminalManager {
 
     /** Starts a new pty; true only when the daemon already ran one with this id and it was taken over instead (R8). */
     private async spawnWithHistory(id: string, cwd: string, cols: number, rows: number, shell?: string, options: { inApp?: boolean } = {}): Promise<boolean> {
+        try {
+            return await this.startUnderHistory(id, cwd, cols, rows, shell, options)
+        } finally {
+            this.daemonStartInput.delete(id)
+        }
+    }
+
+    private async startUnderHistory(id: string, cwd: string, cols: number, rows: number, shell: string | undefined, options: { inApp?: boolean }): Promise<boolean> {
         const lastScreen = this.lastScreens.get(id)
         this.lastScreens.delete(id)
         try {
@@ -1675,6 +1690,7 @@ export class TerminalManager {
             // History is a convenience; a session must start without it.
             console.warn(`[TerminalManager] history prepare(${id}) failed:`, e)
         }
+        if (this.cancelledStarts.has(id)) return false
         if (this.daemon && this.daemonSpawnsNew && !options.inApp) {
             try {
                 await this.createDaemonTerminal(id, cwd, cols, rows, shell)
@@ -1699,13 +1715,12 @@ export class TerminalManager {
                 return false
             }
         }
-        if (this.cancelledStarts.has(id)) return false
         this.createTerminal(id, cwd, cols, rows, shell)
         this.flushStartInput(id)
         return false
     }
 
-    /** Input queued while a daemon spawn was asked goes to the pty the session got (here or in the daemon). */
+    /** Input queued while its pty started goes to the one the session got (here or in the daemon). */
     private flushStartInput(id: string): void {
         const leftover = this.daemonStartInput.get(id)
         this.daemonStartInput.delete(id)
@@ -1715,7 +1730,7 @@ export class TerminalManager {
 
     private async createDaemonTerminal(id: string, cwd: string, cols: number, rows: number, requestedShell?: string): Promise<void> {
         const { file, args, env } = this.spawnSpec(id, requestedShell)
-        this.daemonStartInput.set(id, [])
+        if (!this.daemonStartInput.has(id)) this.daemonStartInput.set(id, [])
         try {
             // The daemon's copy of the history starts where main's does (a previous run's saved scrollback).
             const history = (await this.history?.snapshot(id).catch(() => null))?.data
@@ -1728,19 +1743,16 @@ export class TerminalManager {
             }
             this.registerPty(id, daemonPty, cols, rows, false)
         } finally {
-            const queued = this.daemonStartInput.get(id) ?? []
-            this.daemonStartInput.delete(id)
-            // A failed daemon spawn falls back to a pty here (spawnWithHistory), which then gets the input instead.
-            if (this.terminals.has(id)) {
-                for (const { data, source } of queued) source === 'raw' ? this.writeToTerminal(id, data) : this.writeInput(id, data, source)
-            } else if (queued.length > 0) this.daemonStartInput.set(id, queued)
+            // A failed daemon spawn falls back to a pty here (startUnderHistory), which then gets the input instead.
+            if (this.terminals.has(id)) this.flushStartInput(id)
         }
     }
 
-    /** True when the input waits for a daemon pty that is starting (see `daemonStartInput`). */
+    /** True when the input waits for a pty that is starting (see `daemonStartInput`). */
     private queueDaemonStartInput(id: string, data: string, source: InputSource | 'raw'): boolean {
         const queued = this.daemonStartInput.get(id)
-        if (!queued) return false
+        // what a program that ended had asked the view to report is nothing to the shell that comes
+        if (!queued || TERMINAL_ANSWER.test(data) || MOUSE_REPORT.test(data)) return false
         queued.push({ data, source })
         return true
     }
