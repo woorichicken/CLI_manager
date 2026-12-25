@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type SyntheticEvent } from 'react'
 import { ArrowDownToLine, ChevronsDown, ChevronsUp, Eye, Keyboard, Maximize2, Minus, Plus, Send, WrapText } from 'lucide-react'
 import '@xterm/xterm/css/xterm.css'
 import type { PhoneRole } from '../../../shared/phone'
-import { KEY_BAR_ITEMS, controlCharacter, createKeyRepeat, isRepeatable, keyBarLabel, keySequence, typedCharacter, type KeyBarItem } from './keyBar'
+import { KEY_BAR_ITEMS, controlCharacter, createKeyRepeat, isRepeatable, keyBarLabel, keySequence, maybeTyped, typedCharacter, type KeyBarItem, type LineSelection } from './keyBar'
 import { PhoneSecretInput } from './PhoneSecretInput'
 import { PhoneTerminalFold } from './PhoneTerminalFold'
 import { PhoneTerminalHistory } from './PhoneTerminalHistory'
@@ -192,9 +192,14 @@ export function PhoneTerminal({ sessionId, deviceRole }: { sessionId: string; de
         setLine('')
     }, [line, term, setLine])
 
-    const onLineChange = (next: string): void => {
+    const lineSelection = useRef<LineSelection>({ from: 0, to: 0 })
+    const readLineSelection = ({ currentTarget: field }: SyntheticEvent<HTMLInputElement>): void => {
+        lineSelection.current = { from: field.selectionStart ?? 0, to: field.selectionEnd ?? 0 }
+    }
+    const onLineChange = ({ target: field, nativeEvent }: ChangeEvent<HTMLInputElement>): void => {
+        const next = field.value
         // Ctrl held + one typed character = that control key (Ctrl+R, Ctrl+D …), sent at once
-        const typed = ctrl ? typedCharacter(line, next) : null
+        const typed = ctrl && maybeTyped(nativeEvent as InputEvent) ? typedCharacter(line, next, lineSelection.current, field.selectionStart) : null
         const control = typed && controlCharacter(typed)
         if (control) {
             term.send(control)
@@ -331,7 +336,9 @@ export function PhoneTerminal({ sessionId, deviceRole }: { sessionId: string; de
                         <input
                             data-testid="phone-terminal-line"
                             value={line}
-                            onChange={(event) => onLineChange(event.target.value)}
+                            onSelect={readLineSelection}
+                            onKeyDown={readLineSelection}
+                            onChange={onLineChange}
                             placeholder={ctrl ? 'Ctrl + a letter…' : 'Type, then send (adds Enter)'}
                             autoCapitalize="off"
                             autoCorrect="off"

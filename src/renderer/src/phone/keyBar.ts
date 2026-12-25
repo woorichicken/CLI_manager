@@ -78,15 +78,25 @@ export function controlCharacter(text: string): string | null {
     return null
 }
 
-/** The one character that turned `before` into `after`, wherever the caret stood or whatever it replaced; null for any other change. */
-export function typedCharacter(before: string, after: string): string | null {
-    const shorter = Math.min(before.length, after.length)
-    let start = 0
-    while (start < shorter && before[start] === after[start]) start++
-    let end = 0
-    while (end < shorter - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end++
-    const typed = after.slice(start, after.length - end)
-    return typed.length === 1 ? typed : null
+/** Where the caret stood in the line, or what was selected in it. */
+export interface LineSelection {
+    from: number
+    to: number
+}
+
+/** Letters are typed as these two; what is taken away, pasted, or put in as a whole word is no typed letter. */
+export function maybeTyped({ inputType, data }: Pick<InputEvent, 'inputType' | 'data'>): boolean {
+    return inputType === 'insertCompositionText' || (inputType === 'insertText' && (data?.length ?? 0) <= 1)
+}
+
+/**
+ * The one character that went in at `selected` and left the caret right behind it; null for any other change, such as
+ * a word the keyboard corrects by one letter.
+ */
+export function typedCharacter(before: string, after: string, selected: LineSelection, caret: number | null): string | null {
+    const typed = after.slice(selected.from, selected.from + 1)
+    const inPlace = typed !== '' && caret === selected.from + 1 && after === before.slice(0, selected.from) + typed + before.slice(selected.to)
+    return inPlace ? typed : null
 }
 
 // ---- hold to repeat (ovis keyRepeat.ts; checked there by scripts/key-bar-hold-repeat-regression.ts) ----
