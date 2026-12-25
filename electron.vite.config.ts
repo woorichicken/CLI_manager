@@ -6,8 +6,6 @@ import { defineConfig } from 'electron-vite'
  * (entries under src/, `dependencies` left external). The renderer gets a second entry:
  * the phone page (Settings › Phone), which the phone server serves with only the chunks
  * Vite's manifest says phone.html loads — never the desktop app's own.
- *
- * (`electron-vite.config.ts` beside this file has never been loaded — wrong name.)
  */
 export default defineConfig({
   main: {
