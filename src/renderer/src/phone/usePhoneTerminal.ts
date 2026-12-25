@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/xterm'
 import type { PhoneRole, PhoneTerminalClientMessage, PhoneTerminalServerMessage } from '../../../shared/phone'
 import { PHONE_API, PHONE_MAX_INPUT_LENGTH } from '../../../shared/phone'
 import { socketUrl } from './api'
+import { keepDrawing } from '../../../shared/terminalCopy'
 import { keepViewportInSync } from './xtermViewportSync'
 
 /**
@@ -87,6 +88,9 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
     const termRef = useRef<Terminal | null>(null)
     const listeners = useRef(new Set<() => void>())
     const socketRef = useRef<WebSocket | null>(null)
+    /** Lines whose Enter is still to go on this connection. */
+    const entersDue = useRef(0)
+    const afterEnters = useRef<(() => void) | null>(null)
     const [status, setStatus] = useState<TerminalStatus>('connecting')
     const [drawn, setDrawn] = useState(0)
     const drawnRef = useRef(0)
@@ -116,6 +120,13 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
             disableStdin: true,
             cursorBlink: false,
             allowProposedApi: true
+        })
+        const copy = keepDrawing(term, () => {
+            const socket = socketRef.current
+            const anew = (): void => { if (socketRef.current === socket) connectAnew() }
+            // on another connection the Enter would not follow its text
+            if (entersDue.current > 0) afterEnters.current = anew
+            else anew()
         })
         term.open(element)
         termRef.current = term
@@ -171,12 +182,18 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
                 }
                 switch (message.type) {
                     case 'snapshot': {
-                        // read further up: as far from the end after the new history as before it, as the chat keeps its place
-                        const above = term.buffer.active.baseY - term.buffer.active.viewportY
+                        let above = 0
                         filling = true
                         drawWait = window.setTimeout(() => setLate(true), DRAW_WAIT_MS)
-                        term.reset()
-                        term.resize(message.cols, message.rows)
+                        // what was still waiting to be drawn belongs to the screen before
+                        term.write('', () => {
+                            if (termRef.current !== term) return
+                            // read further up: as far from the end after the new history as before it, as the chat keeps its place
+                            above = term.buffer.active.baseY - term.buffer.active.viewportY
+                            term.reset()
+                            term.resize(message.cols, message.rows)
+                            copy.restored(null)
+                        })
                         term.write(message.data, () => {
                             if (termRef.current !== term) return
                             filling = false
@@ -197,7 +214,7 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
                         term.write(message.data)
                         break
                     case 'size':
-                        term.resize(message.cols, message.rows)
+                        term.write('', () => term.resize(message.cols, message.rows))
                         setSize({ cols: message.cols, rows: message.rows })
                         break
                     case 'exit':
@@ -222,6 +239,17 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
             }
         }
         open()
+        const connectAnew = (): void => {
+            const old = socketRef.current
+            if (stopped || retry !== null) return
+            if (old) {
+                old.onclose = null
+                old.onmessage = null
+                old.close()
+            }
+            liveSince = 0
+            open()
+        }
         // Back on the page or the network: a waiting retry goes now. Back after a while away, the socket may look open and
         // be dead (Android froze the page): a line typed into it was cleared from the box and never reached the Mac.
         let hiddenAt: number | null = null
@@ -237,16 +265,7 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
                 window.clearTimeout(retry)
                 retry = null
                 open()
-            } else if (away) {
-                const old = socketRef.current
-                if (old) {
-                    old.onclose = null
-                    old.onmessage = null
-                    old.close()
-                }
-                liveSince = 0
-                open()
-            }
+            } else if (away) connectAnew()
         }
         document.addEventListener('visibilitychange', now)
         window.addEventListener('online', now)
@@ -295,8 +314,13 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
         }
         input(text)
         // the program sees the text land before its Enter, as typed
+        entersDue.current++
         window.setTimeout(() => {
             if (socketRef.current === socket && socket.readyState === WebSocket.OPEN) input('\r')
+            if (--entersDue.current > 0) return
+            const then = afterEnters.current
+            afterEnters.current = null
+            then?.()
         }, gapMs)
         return true
     }, [showNotice])

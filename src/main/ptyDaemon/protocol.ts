@@ -20,6 +20,8 @@
  * any other incarnation of the id (Orca detaches the earlier attach). `shutdown` carries a `rid` and is answered once
  * every pty has been ended (Orca answers shutdown after disposing — daemon-shutdown-requests.ts).
  */
+import type { CopyDamage } from '../../shared/terminalCopy'
+
 export const PTY_DAEMON_PROTOCOL = 3
 
 /**
@@ -27,8 +29,9 @@ export const PTY_DAEMON_PROTOCOL = 3
  * instead of assuming): `meta` on spawn and list, and `shutdown { keepForeign }` (decision 0024). Sent in the hello.
  * `host-sessions` (0024 slice 3b): another Mac lists, reads and types into the host's own ptys (`hostOwn` in its list).
  * `mouse-encoding`: an attach snapshot carries the mouse encoding (SGR ?1006h) as well as the tracking mode.
+ * `copy-damage`: an attach says when the daemon's own copy is not the program's screen.
  */
-export const PTY_DAEMON_FEATURES = ['meta', 'foreign', 'host-sessions', 'mouse-encoding'] as const
+export const PTY_DAEMON_FEATURES = ['meta', 'foreign', 'host-sessions', 'mouse-encoding', 'copy-damage'] as const
 
 /**
  * What a daemon needs for another Mac to open sessions in it at all — the bridge refuses one without these. Later
@@ -209,6 +212,8 @@ export interface PtyDaemonAttach {
      * attach, daemon-create-or-attach-result.ts). Absent when the pty never printed one, and from older daemons.
      */
     remote?: PtyDaemonRemoteState
+    /** Feature `copy-damage`: `snapshot` may differ from the program's screen (terminalCopy). Absent when it does not. */
+    damage?: CopyDamage
 }
 
 export interface PtyDaemonRemoteState {

@@ -607,7 +607,10 @@ const scrollbackStore = new ScrollbackStore(
 terminalManager.setHistoryProvider({
     prepare: async (id, cols, rows, lastScreen) => {
         // A mirror that is still here (the pty was restarted in this run) already holds the history.
-        if (terminalMirror.has(id)) return
+        if (terminalMirror.has(id)) {
+            if (await terminalMirror.startOver(id)) terminalManager.redrawViews(id)
+            return
+        }
         if (lastScreen?.data) {
             await terminalMirror.seed(id, { cols, rows }, lastScreen.data, restoredHistoryMarker(lastScreen.exitedAt ?? Date.now(), 'ended'), {
                 cols: lastScreen.cols,
@@ -628,7 +631,7 @@ terminalManager.setHistoryProvider({
         scrollbackStore.markDirty(id)
     },
     adopt: async (id, snapshot) => {
-        await terminalMirror.adopt(id, { cols: snapshot.cols, rows: snapshot.rows }, snapshot.data, snapshot.title ?? null)
+        await terminalMirror.adopt(id, { cols: snapshot.cols, rows: snapshot.rows }, snapshot.data, snapshot.title ?? null, snapshot.damage ?? null)
         terminalEventLog.record(id, 'adopted', `pid ${ptyDaemon.daemon?.pid ?? '?'}`)
         // Output the daemon kept while no app ran is in no disk copy yet; with the switch off next time the disk copy is
         // the only history (0008).

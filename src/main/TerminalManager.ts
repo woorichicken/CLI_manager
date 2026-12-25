@@ -17,6 +17,7 @@ import { hostRefusalOf, remoteDaemonRefusal, remoteDaemonRefusalLine } from './p
 import type { HostRefusal } from '../shared/hostCatalog'
 import { remoteDaemonAccountShell, type RemoteClaudeAccount } from '../shared/remoteSession'
 import { localClaudeAccountShell } from '../shared/localClaudeAccount'
+import type { CopyDamage } from '../shared/terminalCopy'
 const pty = require('node-pty')
 
 // Default shell based on platform
@@ -111,14 +112,14 @@ export interface TerminalHistoryProvider {
      */
     prepare(id: string, cols: number, rows: number, lastScreen?: { data: string; cols: number; rows: number; exitedAt?: number }): Promise<void>
     /** Everything printed so far, as escape sequences that redraw it, with the size to replay them at. */
-    snapshot(id: string): Promise<{ data: string; cols: number; rows: number } | null>
+    snapshot(id: string): Promise<{ data: string; cols: number; rows: number; damage?: CopyDamage } | null>
     /** The user cleared the terminal (Cmd+K). */
     clear(id: string): void
     /**
      * A pty the terminal daemon kept from the previous app run (decision 0023) is taken over: lay its history,
      * serialized by the daemon, into a fresh mirror before its held output is released.
      */
-    adopt?(id: string, snapshot: { data: string; cols: number; rows: number; title?: string | null }): Promise<void>
+    adopt?(id: string, snapshot: { data: string; cols: number; rows: number; title?: string | null; damage?: CopyDamage }): Promise<void>
 }
 
 /**
@@ -589,7 +590,7 @@ export class TerminalManager {
             this.deliverOutput(id, FOREIGN_GONE_LINE)
             return false
         }
-        await this.history?.adopt?.(id, { data: taken.attach.snapshot, cols: taken.attach.cols, rows: taken.attach.rows, title: taken.attach.title ?? null }).catch(() => undefined)
+        await this.history?.adopt?.(id, { data: taken.attach.snapshot, cols: taken.attach.cols, rows: taken.attach.rows, title: taken.attach.title ?? null, damage: taken.attach.damage }).catch(() => undefined)
         if (this.cancelledStarts.has(id)) {
             daemon!.detach(taken.pty)
             return true
@@ -634,7 +635,7 @@ export class TerminalManager {
         try {
             const taken = await client.attach(id)
             if (taken && !taken.attach.exited) {
-                await this.history?.adopt?.(id, { data: taken.attach.snapshot, cols: taken.attach.cols, rows: taken.attach.rows, title: taken.attach.title ?? null }).catch(() => undefined)
+                await this.history?.adopt?.(id, { data: taken.attach.snapshot, cols: taken.attach.cols, rows: taken.attach.rows, title: taken.attach.title ?? null, damage: taken.attach.damage }).catch(() => undefined)
                 if (this.cancelledStarts.has(id)) {
                     if (route.attachOnly) client.detach(taken.pty)
                     else this.endCancelled(id, taken.pty, client)
@@ -715,10 +716,7 @@ export class TerminalManager {
             await this.restartAfterHostLoss(id)
             // An open view still shows the frame from before: draw it again from the mirror the attach refilled.
             if (this.remotePtys.has(id)) {
-                this.flushOutput(id)
-                for (const win of BrowserWindow.getAllWindows()) {
-                    if (!win.isDestroyed()) win.webContents.send(`terminal-redraw-${id}`)
-                }
+                this.redrawViews(id)
             }
             return
         }
@@ -1042,6 +1040,14 @@ export class TerminalManager {
     /** How often that Mac's daemon said a size for this session; compared, never read. */
     hostSizesTold(id: string): number {
         return this.hostSizeWords.get(id) ?? 0
+    }
+
+    /** Open views draw this terminal again from the history, once the output queued for them has gone. */
+    redrawViews(id: string): void {
+        this.flushOutput(id)
+        for (const win of BrowserWindow.getAllWindows()) {
+            if (!win.isDestroyed()) win.webContents.send(`terminal-redraw-${id}`)
+        }
     }
 
     /** Draw another Mac's session again from its daemon's copy, at the size it has there. */
@@ -1484,7 +1490,7 @@ export class TerminalManager {
         // in the history too, so the new view gets it from the snapshot.
         this.flushOutput(id)
         const attachToken = this.holdOutput(id)
-        let snapshot: { data: string; cols: number; rows: number } | null = null
+        let snapshot: { data: string; cols: number; rows: number; damage?: CopyDamage } | null = null
         try {
             snapshot = (await this.history?.snapshot(id)) ?? null
         } catch (e) {
@@ -1495,6 +1501,7 @@ export class TerminalManager {
             existed,
             snapshot: snapshot?.data ?? null,
             snapshotSize: snapshot ? { cols: snapshot.cols, rows: snapshot.rows } : null,
+            ...(snapshot?.damage ? { damage: snapshot.damage } : {}),
             // the snapshot's own size: a later one is queued behind this answer, in its place in the output
             ...(this.attachOnlyPtys.has(id) || this.lentSizes.has(id) ? { hostSize: this.hostSizeOf(id, snapshot ?? this.sizes.get(id)) } : {}),
             attachToken
@@ -1644,7 +1651,7 @@ export class TerminalManager {
             return true
         }
         try {
-            await this.history?.adopt?.(id, { data: attach.snapshot, cols: attach.cols, rows: attach.rows, title: attach.title ?? null })
+            await this.history?.adopt?.(id, { data: attach.snapshot, cols: attach.cols, rows: attach.rows, title: attach.title ?? null, damage: attach.damage })
         } catch (e) {
             console.warn(`[TerminalManager] history adopt(${id}) failed:`, e)
         }
@@ -2126,7 +2133,7 @@ export class TerminalManager {
                 if (attach.remote) this.events.emit('adopted', id, attach.remote)
                 this.keysRefusedTold.delete(id)
                 try {
-                    await this.history?.adopt?.(id, { data: attach.snapshot, cols: attach.cols, rows: attach.rows, title: attach.title ?? null })
+                    await this.history?.adopt?.(id, { data: attach.snapshot, cols: attach.cols, rows: attach.rows, title: attach.title ?? null, damage: attach.damage })
                 } catch (e) {
                     console.warn(`[TerminalManager] history adopt(${id}) after reattach failed:`, e)
                 }
@@ -2136,7 +2143,7 @@ export class TerminalManager {
                 // was dropped, so the pty is asked again now. Otherwise another app may have resized it meanwhile, and
                 // what getSize answers (phone, Control API) is the pty's.
                 // Not only dropped (unsentSize): one written into a dying connection never got a confirmation either.
-                const unsent = daemonPty.unsentSize ?? daemonPty.requestedSize
+                const unsent = daemonPty.wantedSize
                 daemonPty.unsentSize = null
                 if (unsent && (unsent.cols !== attach.cols || unsent.rows !== attach.rows)) {
                     daemonPty.resize(unsent.cols, unsent.rows)
@@ -2145,10 +2152,7 @@ export class TerminalManager {
                 } else this.sizes.set(id, { cols: attach.cols, rows: attach.rows })
                 // An open view still shows what it had: draw it again from the refilled mirror, as a view attaching now
                 // would (snapshot → attached → live, invariant 6). Output queued before this goes first.
-                this.flushOutput(id)
-                for (const win of BrowserWindow.getAllWindows()) {
-                    if (!win.isDestroyed()) win.webContents.send(`terminal-redraw-${id}`)
-                }
+                this.redrawViews(id)
             }
             ptyProcess.onData((data: string) => {
                 if (this.terminals.get(id) === ptyProcess) this.deliverOutput(id, data)

@@ -14,6 +14,7 @@ import { codexWorkingRow, isAgyCancelFooter, isBusyRow, isInputBoxRule, rowsWith
 import { asksToProceed, readPrompt, readTimedApproval, type TimedApproval } from './promptScreen'
 import type { AgentRetry } from '../shared/conversation'
 import { resizeKeepingBottom } from '../shared/terminalResize'
+import { keepDrawing, type CopyDamage, type TerminalCopy } from '../shared/terminalCopy'
 import { wrappedRowCells } from '../shared/terminalWrap'
 import { EraseStatsWindow, type EraseStatsSnapshot, formatEraseStats, formatEraseStatsForResize } from './eraseStats'
 import type { ResizeBufferDelta } from './TerminalEventLog'
@@ -190,10 +191,16 @@ export interface Flushes {
     flush(id: string): Promise<boolean | void>
 }
 
+const damageOf = ({ copy }: Mirror): { damage?: CopyDamage } => {
+    const damage = copy.damage()
+    return damage ? { damage } : {}
+}
+
 const isStalled = (mirror: Mirror): boolean => mirror.stalledAt !== null && mirror.stalledAt === mirror.parsedCount
 
 interface Mirror {
     term: HeadlessTerminal
+    copy: TerminalCopy
     serializer: SerializeAddon
     lastOutputAt: number
     lastScreenChangeAt: number
@@ -247,6 +254,7 @@ export interface TerminalSnapshot {
     data: string
     cols: number
     rows: number
+    damage?: CopyDamage
 }
 
 export class TerminalMirror {
@@ -325,7 +333,7 @@ export class TerminalMirror {
         term.loadAddon(serializer)
         const eraseStats = new EraseStatsWindow()
         const mirror: Mirror = {
-            term, serializer, lastOutputAt: 0, outputCount: 0, parsedCount: 0, stalledAt: null, awaitingSince: null,
+            term, copy: keepDrawing(term, undefined, this.now), serializer, lastOutputAt: 0, outputCount: 0, parsedCount: 0, stalledAt: null, awaitingSince: null,
             lastScreenChangeAt: 0, screenText: '', rowsScrolled: false, lastRepaintAt: 0, exited: false,
             partial: this.terminals.hasTerminal(id), title: null, eraseStats, seeding: false, adopted: 0
         }
@@ -413,13 +421,11 @@ export class TerminalMirror {
      * daemon's copy, becomes this mirror's starting point — no marker and no clear, because the program is still
      * running and its screen is current. Resolves once parsed; the caller releases the held output after that.
      */
-    adopt(id: string, size: { cols: number; rows: number }, history: string, title: string | null = null): Promise<void> {
-        const existing = this.mirrors.get(id)
-        if (existing) existing.term.reset()
+    adopt(id: string, size: { cols: number; rows: number }, history: string, title: string | null = null, damage: CopyDamage | null = null): Promise<void> {
+        const isRefilled = this.mirrors.has(id)
         this.attach(id, size)
         const mirror = this.mirrors.get(id)
         if (!mirror) return Promise.resolve()
-        this.resize(mirror, size.cols, size.rows)
         // The serialized history has no title in it: OpencodeSessionSync reads OpenCode's session name there (R4).
         mirror.title = title
         mirror.adopted++
@@ -427,13 +433,67 @@ export class TerminalMirror {
         mirror.awaitingSince = null
         mirror.seeding = true
         return new Promise((resolve) => {
+            // in the queue: output still waiting there belongs to the screen this one replaces
+            mirror.term.write('', () => {
+                if (isRefilled) mirror.term.reset()
+                this.resize(mirror, size.cols, size.rows)
+                mirror.copy.restored(null)
+            })
             mirror.term.write(history, () => {
+                if (damage) mirror.copy.restored(damage)
                 this.refreshScreen(id, mirror)
                 mirror.seeding = false
                 mirror.eraseStats.reset()
                 resolve()
             })
         })
+    }
+
+    /**
+     * A new program starts where the last one's screen stands: what a failed step left unknown was about that one. The
+     * history stays. True when it was how things are drawn: the text was laid down again without it, and the views have to
+     * be drawn again too.
+     */
+    async startOver(id: string): Promise<boolean> {
+        const mirror = this.mirrors.get(id)
+        if (!mirror) return false
+        await this.flush(id)
+        return new Promise((resolve) => {
+            // a disposed mirror never calls back, and the new shell waits for this
+            const timer = setTimeout(() => resolve(false), FLUSH_TIMEOUT_MS)
+            const done = (relaid: boolean): void => {
+                clearTimeout(timer)
+                resolve(relaid)
+            }
+            mirror.term.write('', () => {
+                const damage = mirror.copy.damage()
+                if (!damage) return done(false)
+                const history = damage === 'modes' ? this.serialize(mirror, { forDisk: true }).data : null
+                if (history !== null) mirror.term.reset()
+                mirror.copy.restored(null)
+                if (history === null) return done(false)
+                mirror.seeding = true
+                mirror.term.write(history, () => {
+                    this.refreshScreen(id, mirror)
+                    mirror.seeding = false
+                    mirror.eraseStats.reset()
+                    done(true)
+                })
+            })
+        })
+    }
+
+    private serialize(mirror: Mirror, options: SnapshotOptions = {}): TerminalSnapshot {
+        return {
+            data: serializeTerminal(mirror.serializer, mirror.term, {
+                scrollback: MIRROR_SCROLLBACK,
+                excludeModes: options.forDisk,
+                excludeAltBuffer: options.forDisk
+            }),
+            cols: mirror.term.cols,
+            rows: mirror.term.rows,
+            ...damageOf(mirror)
+        }
     }
 
     /**
@@ -445,15 +505,7 @@ export class TerminalMirror {
     snapshot(id: string, options: SnapshotOptions = {}): Promise<TerminalSnapshot | null> {
         const mirror = this.mirrors.get(id)
         if (!mirror) return Promise.resolve(null)
-        const serialize = (): TerminalSnapshot => ({
-            data: serializeTerminal(mirror.serializer, mirror.term, {
-                scrollback: MIRROR_SCROLLBACK,
-                excludeModes: options.forDisk,
-                excludeAltBuffer: options.forDisk
-            }),
-            cols: mirror.term.cols,
-            rows: mirror.term.rows
-        })
+        const serialize = (): TerminalSnapshot => this.serialize(mirror, options)
         return new Promise((resolve) => {
             // A mirror disposed mid-flush never calls back; serialize what it has.
             const timer = setTimeout(() => resolve(this.mirrors.has(id) ? serialize() : null), FLUSH_TIMEOUT_MS)
@@ -475,20 +527,22 @@ export class TerminalMirror {
     /** True when output is missing from it: printed before the mirror was attached, or received and not parsed any more. */
     isPartial(id: string): boolean {
         const mirror = this.mirrors.get(id)
-        return !!mirror && (mirror.partial || isStalled(mirror) || this.awaitsScreen(id))
+        return !!mirror && (mirror.partial || isStalled(mirror) || !mirror.copy.isCurrent() || this.awaitsScreen(id))
     }
 
     /** Output was received that the mirror does not show yet. */
     isBehind(id: string): boolean {
         const mirror = this.mirrors.get(id)
-        return !!mirror && (mirror.parsedCount !== mirror.outputCount || isStalled(mirror) || this.awaitsScreen(id))
+        return !!mirror && (mirror.parsedCount !== mirror.outputCount || isStalled(mirror) || !mirror.copy.isCurrent() || this.awaitsScreen(id))
     }
 
-    /** Since when the screen shown is older than the terminal: its last output, or when its host was first seen owing the screen. Null: it is not. */
+    /** Since when the screen shown is not the terminal's: a step of it was lost, its host was first seen owing the screen, or its last output. Null: it is. */
     behindSince(id: string): number | null {
         if (!this.isBehind(id)) return null
         const mirror = this.mirrors.get(id)!
-        return mirror.awaitingSince ?? mirror.lastOutputAt
+        // neither moves on with the output that still comes
+        const since = [mirror.awaitingSince, mirror.copy.lostSince()].filter((at) => at !== null)
+        return since.length > 0 ? Math.min(...since) : mirror.lastOutputAt
     }
 
     private awaitsScreen(id: string): boolean {
@@ -1106,7 +1160,7 @@ export class TerminalMirror {
             })
         })
         // the host may have begun to owe it meanwhile
-        return parsed && this.screenArrived(id, mirror)
+        return parsed && (await this.screenArrived(id, mirror)) && mirror.copy.isCurrent()
     }
 
     disposeAll(): void {
