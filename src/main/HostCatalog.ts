@@ -460,7 +460,7 @@ export class HostCatalog {
     }
 
     /** The Mac an entry leads to; null: nobody answered yet, or not since the person changed its address. */
-    private leadsTo(host: HostSessionsHost): string | null {
+    private leadsTo(host: Pick<HostSessionsHost, 'hostId' | 'target'>): string | null {
         const entry = this.entries.get(host.hostId)
         return entry && entry.macTarget === host.target ? entry.macId : null
     }
@@ -553,8 +553,8 @@ export class HostCatalog {
         return holds
     }
 
-    /** Whose apps the windows were last told do not answer. */
-    private toldApiDown = ''
+    /** Whom the windows were last told cannot be asked now: their app does not answer, or their address was changed. */
+    private toldNotAsked = ''
 
     private noteItems(): void {
         this.itemsDirty = this.dirty = true
@@ -972,12 +972,13 @@ export class HostCatalog {
 
     /** Sends the state when it differs from the last sent (sessions here or dismissals may have changed too). */
     emit(): void {
-        const down = [...this.entries.keys()].filter((hostId) => this.apiDown(hostId)).join()
-        if (down !== this.toldApiDown) {
-            this.toldApiDown = down
+        const state = this.state()
+        const moved = state.hosts.filter((host) => this.entries.get(host.hostId)?.macId && this.leadsTo(host) === null).map((host) => `${host.hostId} moved`)
+        const notAsked = [...[...this.entries.keys()].filter((hostId) => this.apiDown(hostId)), ...moved].join()
+        if (notAsked !== this.toldNotAsked) {
+            this.toldNotAsked = notAsked
             this.deps.onItemsChange?.()
         }
-        const state = this.state()
         const text = JSON.stringify(state)
         if (text === this.lastSent) return
         this.lastSent = text

@@ -245,6 +245,32 @@ test.describe('T880 copies between Macs', () => {
         expect(catalog(b).hostOf('mac-nobody')).toBeNull()
     })
 
+    test('the same Mac at a new address: when it answers there the windows are told it can be asked again, once', async () => {
+        const a = net.add('a')
+        const b = net.add('b', { items: sharedItems('b', { crons: 1, items: 0 }) })
+        net.link('a', 'b')
+        const [exchange, macOf] = [net.exchange.bind(net), net.macOf.bind(net)]
+        const known = (target: string): string => target.replace('.local', '')
+        net.exchange = (from, host, request) => exchange(from, { ...host, target: known(host.target) }, request)
+        net.macOf = (target) => macOf(known(target))
+        await rounds(net, 3)
+        const stands = () => catalog(a).otherMacs().map((mac) => [mac.id, mac.reachable])
+        expect(stands()).toEqual([[catalog(b).macId, true]])
+
+        a.hosts = [{ ...a.hosts[0], target: 'b.local' }]
+        const told = () => a.itemsTold + a.sent.length
+        const before = told()
+        catalog(a).emit()
+        expect(stands()).toEqual([[catalog(b).macId, false]])
+        const away = told()
+        expect(away).toBeGreaterThan(before)
+        await net.round()
+        expect(stands()).toEqual([[catalog(b).macId, true]])
+        expect(told(), 'nothing of its rows or items changed, and still they are told').toBe(away + 1)
+        await rounds(net, 3)
+        expect(told()).toBe(away + 1)
+    })
+
     test('an entry pointed at a Mac on an app too old to say who it is: a notice for its sessions is typed from here, and the first Mac is gone', async () => {
         const a = net.add('a')
         for (const name of ['b', 'c']) net.add(name, { rows: sessionRows(name, 2), items: sharedItems(name, { crons: 1, items: 0 }) })
@@ -270,6 +296,20 @@ test.describe('T880 copies between Macs', () => {
         await rounds(net, 2)
         expect(catalog(a).listedMacs()).toMatchObject([{ id: catalog(c).macId, reachable: true, current: true }])
         expect(jobs(a)).toEqual(['c:c job 0 of the morning round'])
+    })
+
+    test('looking whether the windows are to be told reads the list of hosts once: it is in the settings file', async () => {
+        const { a } = chain()
+        await rounds(net, 3)
+        let { hosts } = a
+        let reads = 0
+        Object.defineProperty(a, 'hosts', { get: () => { reads += 1; return hosts }, set: (next) => { hosts = next } })
+        catalog(a).emit()
+        expect(reads).toBe(1)
+        hosts = [{ ...hosts[0], target: 'c' }]
+        reads = 0
+        catalog(a).emit()
+        expect(reads, 'also when its address was changed').toBe(1)
     })
 
     test('pushed against what this Mac held before it lost it: not taken as whole, and all of it comes', async () => {
