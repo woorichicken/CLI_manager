@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { SystemInfo } from '../../../../shared/types'
-import { diskWords, LOW_DISK_BYTES, memoryWords, type ResourceHistoryView, type ResourcesNow } from '../../../../shared/resources'
+import { diskWords, LOW_DISK_BYTES, memoryWords, type ResourceHistoryView, type ResourcesNow, type ResourceTotals } from '../../../../shared/resources'
 import { tilesNow } from './nowWords'
 
 interface ResourceTilesProps {
@@ -15,12 +15,13 @@ interface ResourceTilesProps {
 /** Free disk against the first of the range: worth a word from a gigabyte on. */
 const DISK_CHANGE_BYTES = 1000 ** 3
 
-function diskChange(history: ResourceHistoryView | null): string | null {
-    const known = (history?.points ?? []).filter((point) => point.diskFreeBytes !== null)
-    if (known.length < 2) return null
-    const change = known[known.length - 1].diskFreeBytes! - known[0].diskFreeBytes!
+/** `now`: the same reading as the tile's large number; with no recording that is known by its words only, and nothing is compared. */
+function diskChange(history: ResourceHistoryView | null, now: ResourceTotals | null): string | null {
+    const first = history?.points.find((point) => point.diskFreeBytes !== null)
+    if (!first || !now) return null
+    const change = now.disk.freeBytes - first.diskFreeBytes!
     if (Math.abs(change) < DISK_CHANGE_BYTES) return null
-    const hours = (known[known.length - 1].at - known[0].at) / 3_600_000
+    const hours = (now.at - first.at) / 3_600_000
     const since = hours >= 36 ? `${Math.round(hours / 24)} days ago` : hours >= 0.95 ? `${Math.round(hours)} h ago` : `${Math.max(1, Math.round(hours * 60))} min ago`
     return `${diskWords(Math.abs(change))} ${change < 0 ? 'less' : 'more'} than ${since}`
 }
@@ -48,7 +49,7 @@ export function ResourceTiles({ now, info, history, wide }: ResourceTilesProps) 
             <Tile
                 name="disk" label="Free disk" bad={disk !== undefined && disk.freeBytes < LOW_DISK_BYTES}
                 value={disk ? `${diskWords(disk.freeBytes)} of ${diskWords(disk.totalBytes)}` : info ? `${info.disk.available} of ${info.disk.total}` : '—'}
-                detail={diskChange(history) ?? (info ? `${info.disk.used} used` : disk ? `${diskWords(disk.totalBytes - disk.freeBytes)} used` : '')}
+                detail={diskChange(history, now?.now ?? null) ?? (info ? `${info.disk.used} used` : disk ? `${diskWords(disk.totalBytes - disk.freeBytes)} used` : '')}
             />
             <Tile
                 name="sessions" label="Sessions" value={agents ? `${agents} agent${agents === 1 ? '' : 's'} running` : !sessions ? '—' : `${total} session${total === 1 ? '' : 's'}`}

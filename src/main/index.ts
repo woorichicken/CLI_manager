@@ -446,10 +446,17 @@ registerStatusCommandIpc(statusService)
 
 const testNumber = (name: string): number | undefined => (process.env.CLIMANGER_TEST_USERDATA && Number(process.env[name])) || undefined
 const thisMacName = (): string => (process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_MAC_NAME) || os.hostname().replace(/\.local$/, '')
+function loopTerminalName(id: string): string | undefined {
+    const { projects, sessions } = loopManager.getState()
+    const projectId = sessions.find((loop) => loop.terminalId === id)?.loopProjectId
+    const name = projects.find((project) => project.id === projectId)?.name
+    return name ? `Loop · ${name}` : undefined
+}
 const resourceSessions = new SessionsByPid({
     shells: () => terminalManager.listPtyPids(),
     hosted: () => terminalManager.hostedShells(),
-    workspaces: () => storedWorkspaces()
+    workspaces: () => storedWorkspaces(),
+    nameOf: loopTerminalName
 })
 // Decision 0038. A test app records only when its spec asks for it (CLIMANAGER_TEST_RESOURCES_MS).
 const resourceHistory = new ResourceHistory({
@@ -459,7 +466,7 @@ const resourceHistory = new ResourceHistory({
     macName: thisMacName,
     sessions: () => resourceSessions.read(),
     activity: (ids) => sessionActivityHere(terminalMirror, shownHookStatus, ids),
-    knownAtStart: () => storedWorkspaces().flatMap((w) => (w.sessions ?? []).map((s) => s.id)),
+    knownAtStart: () => [...storedWorkspaces().flatMap((w) => (w.sessions ?? []).map((s) => s.id)), ...loopManager.getState().sessions.map((loop) => loop.terminalId)],
     tickMs: testNumber('CLIMANAGER_TEST_RESOURCES_MS'),
     reportsDir: (process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_REPORTS_DIR) || undefined
 })
@@ -933,10 +940,8 @@ terminalManager.setLocalSessionMeta((id) => {
     const session = sessionById(id)
     if (session) return !session.remote && !session.fromOtherMac ? { name: session.name, ...openedByMeta(id) } : undefined
     // a loop's terminal is no session here, but shows as one on the other Macs
-    const { projects, sessions } = loopManager.getState()
-    const projectId = sessions.find((loop) => loop.terminalId === id)?.loopProjectId
-    const name = projects.find((project) => project.id === projectId)?.name
-    return name ? { name: `Loop · ${name}` } : undefined
+    const name = loopTerminalName(id)
+    return name ? { name } : undefined
 })
 terminalManager.events.on('output', (id: string, data: string) => {
     if (remoteSessions.noteOutput(id, data)) noteTmuxStart(id)
