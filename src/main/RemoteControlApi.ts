@@ -44,13 +44,19 @@ const NO_GREETING = /^(kex_exchange_identification: .*|Connection timed out duri
 const CONNECTION_ENDED = /^Connection ((closed|reset) by \S+ port \d+|to \S+ port \d+ timed out)$/
 /** What ssh adds, once per hop, when the ssh it goes through (ProxyJump) ended: that one has said why on the lines before. */
 const HOP_ENDED = 'Connection closed by UNKNOWN port 65535'
+/**
+ * What the ssh it goes through says, once per hop, when the one it carried has ended before it (10.5: at LogLevel
+ * VERBOSE): that one hangs it up (SIGHUP), so the number is always 1. Another number is an ssh that was ended from
+ * outside, maybe after it had sent.
+ */
+const HOP_HUNG_UP = 'Killed by signal 1.'
 /** ssh's exit code for a failure of its own; a forwarding that was open and then closed ends with 0. */
 const SSH_FAILED = 255
 
 /** The last two lines ssh said when it failed. Empty when it did not: an earlier way in may have said why it did not work. */
 function lastWords(stderr: string, code: number | null): [before: string, last: string] {
     const lines = code === SSH_FAILED ? stderr.split(/\r?\n/).map((line) => line.trim()).filter(Boolean) : []
-    while (lines.at(-1) === HOP_ENDED) lines.pop()
+    while (lines.at(-1) === HOP_ENDED || lines.at(-1) === HOP_HUNG_UP) lines.pop()
     return [lines.at(-2) ?? '', lines.at(-1) ?? '']
 }
 
@@ -298,6 +304,14 @@ export class RemoteControlApi {
         this.retainLive()
     }
 
+    /**
+     * The address may be an old one, in words of ssh not known here: the next call reads it again. This call is not made
+     * again, and what another call has read since stays.
+     */
+    private forget(destination: string, used: Credentials): void {
+        if (this.credentials.get(destination) === used) this.credentials.delete(destination)
+    }
+
     /** Drops the tokens of hosts no longer on (`liveDestinations`). */
     private retainLive(): void {
         if (!this.options.liveDestinations) return
@@ -484,7 +498,10 @@ export class RemoteControlApi {
                 void Promise.race([closed, new Promise((done) => setTimeout(done, SSH_EXIT_GRACE_MS))]).then(() => {
                     // nc says nothing when the port is closed, and ends with 1; ssh's own failure is 255, the gate's 77
                     if (group.length ? child.exitCode === 1 : forwardRefused(stderr, child.exitCode)) finish(() => resolve({ kind: 'refused' }))
-                    else finish(() => reject(this.sshFailure(label, stderr, child.exitCode, true)))
+                    else finish(() => {
+                        this.forget(destination, credentials)
+                        reject(this.sshFailure(label, stderr, child.exitCode, true))
+                    })
                 })
             })
             req.end(request.body)

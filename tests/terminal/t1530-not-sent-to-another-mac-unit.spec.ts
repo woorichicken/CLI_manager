@@ -24,6 +24,15 @@ const REFUSED = 'ssh: connect to host jump port 22: Connection refused'
 const HOP = 'Connection closed by UNKNOWN port 65535'
 const KEPT = 'Stdio forwarding request failed: Session open refused by peer'
 const CUT = 'Connection to mini closed by remote host.'
+const HUNG_UP = 'Killed by signal 1.'
+/** ssh 10.5 through a host on the way at LogLevel VERBOSE, the port on the Mac behind it closed. */
+const REFUSED_VERBOSE = [
+    'Authenticated to 127.0.0.1 ([127.0.0.1]:57148) using "publickey".',
+    'Authenticated to 127.0.0.1 (via proxy) using "publickey".',
+    'channel 0: open failed: connect failed: Connection refused',
+    'stdio forwarding failed',
+    HUNG_UP
+].join('\n')
 const NO_GREETING = 'kex_exchange_identification: read: Connection reset by peer\nConnection reset by 192.0.2.1 port 22'
 
 test.describe('T1530 what is said of a call to another Mac that did not come back', () => {
@@ -38,9 +47,10 @@ test.describe('T1530 what is said of a call to another Mac that did not come bac
     const file = (name: string): string => path.join(box.root, name)
     const discovery = (): string => path.join(box.home, '.climanager', 'control-api.json')
     const forwards = (): number => fs.readFileSync(file('forwards'), 'utf8').length
-    /** From now on a passed-on call ends like this: ssh's exit code, and its words. */
-    const ends = (code: number, words: string): void => {
+    /** From now on a passed-on call ends like this, or only one to that port does: ssh's exit code, and its words. */
+    const ends = (code: number, words: string, port = ''): void => {
         fs.writeFileSync(file('words'), `${words}\n`)
+        fs.writeFileSync(file('port'), port)
         fs.writeFileSync(file('code'), String(code))
         fs.writeFileSync(file('forwards'), '')
     }
@@ -60,6 +70,13 @@ test.describe('T1530 what is said of a call to another Mac that did not come bac
         fs.mkdirSync(path.dirname(discovery()), { recursive: true })
         fs.writeFileSync(discovery(), JSON.stringify({ url: `http://127.0.0.1:${(made.address() as AddressInfo).port}`, token }))
     }
+    /** The app there is started again; the port it had. */
+    async function appMoves(): Promise<string> {
+        const port = String((server?.address() as AddressInfo).port)
+        await appEnds(true)
+        await appStarts()
+        return port
+    }
     /** A forced end leaves the file with the address behind. */
     async function appEnds(forced: boolean): Promise<void> {
         const ending = server
@@ -75,7 +92,7 @@ test.describe('T1530 what is said of a call to another Mac that did not come bac
         fs.writeFileSync(file('forwards'), '')
         fs.writeFileSync(ssh, [
             '#!/bin/sh',
-            `case "$*" in *"-W "*) printf x >> '${file('forwards')}'; if [ -f '${file('code')}' ]; then cat '${file('words')}' >&2; sleep 0.1; exit "$(cat '${file('code')}')"; fi ;; *) [ -f '${file('no-read')}' ] && exec sleep 30 ;; esac`,
+            `case "$*" in *"-W "*) printf x >> '${file('forwards')}'; if [ -f '${file('code')}' ]; then case "$*" in *"-W 127.0.0.1:$(cat '${file('port')}')"*) cat '${file('words')}' >&2; sleep 0.1; exit "$(cat '${file('code')}')" ;; esac; fi ;; *) [ -f '${file('no-read')}' ] && exec sleep 30 ;; esac`,
             `exec '${path.join(box.bin, 'ssh')}' "$@"`,
             ''
         ].join('\n'))
@@ -192,6 +209,9 @@ test.describe('T1530 what is said of a call to another Mac that did not come bac
             }
         }
         for (const words of [KEPT, `stdio forwarding failed\n${HOP}`]) {
+            // an address is kept again
+            fs.rmSync(file('code'), { force: true })
+            await bots.list()
             ends(255, words)
             const error = await fails()
             // the address is read again and asked once more
@@ -199,6 +219,35 @@ test.describe('T1530 what is said of a call to another Mac that did not come bac
             fs.rmSync(file('code'))
             expect((await bots.wake('h-mini', 'event', 'look')).ok).toBe(true)
         }
+    })
+
+    test('ssh that tells more of a host on the way: its line after the refusal does not hide it', async () => {
+        ends(255, REFUSED_VERBOSE, await appMoves())
+        expect(await say()).toEqual({ status: 'sent' })
+        expect([wakes, forwards()]).toEqual([1, 2])
+
+        for (const [words, reached] of [
+            [`someone@127.0.0.1: Permission denied (publickey).\n${HUNG_UP}`, false],
+            [`${REFUSED}\n${HOP}\n${HUNG_UP}`, false],
+            [HUNG_UP, true],
+            [`${CUT}\n${HUNG_UP}`, true],
+            // the way in that worked said so
+            [`stdio forwarding failed\nAuthenticated to 127.0.0.1 ([127.0.0.1]:57148) using "publickey".\n${HUNG_UP}`, true],
+            // ended from outside
+            [`${REFUSED}\nKilled by signal 15.\n${HUNG_UP}`, true]
+        ] as const) {
+            ends(255, words)
+            const error = await fails()
+            expect([error.code, error.mayHaveReached, forwards()], words).toEqual(['ssh_failed', reached, 1])
+        }
+    })
+
+    test('words of ssh that are not known: that call is not made again, and the next one finds the app at its new address', async () => {
+        ends(255, 'the port over there is shut, in the words of another version', await appMoves())
+        expect(await say()).toEqual({ status: 'sent', notice: expect.stringContaining('may or may not have gone') })
+        expect([wakes, forwards()]).toEqual([0, 1])
+        expect(await say()).toEqual({ status: 'sent' })
+        expect([wakes, forwards()]).toEqual([1, 2])
     })
 
     test('a caller that leaves: only before the call goes out is it said that nothing was sent', async () => {
