@@ -51,6 +51,7 @@ export interface AgySessionSyncDeps {
 
 const DEFAULT_INTERVAL_MS = 5_000
 const DEFAULT_FULL_SCAN_MS = 30_000
+const COMMAND_LIMIT = { timeout: 10_000, killSignal: 'SIGKILL' } as const
 /** An agy run deeper under the shell than this is not the terminal's agent (a tool it started, say). */
 const MAX_DEPTH = 4
 const LOCK = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.lock$/i
@@ -236,7 +237,7 @@ function terminalOf(pid: number, parents: Map<number, number>, ptyPids: Map<numb
 
 function readProcesses(): Promise<AgyProcess[]> {
     return new Promise((resolve) => {
-        execFile('ps', ['-axww', '-o', 'pid=,ppid=,args='], { maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => {
+        execFile('ps', ['-axww', '-o', 'pid=,ppid=,args='], { maxBuffer: 16 * 1024 * 1024, ...COMMAND_LIMIT }, (error, stdout) => {
             if (error) return resolve([])
             const rows: AgyProcess[] = []
             for (const line of stdout.split('\n')) {
@@ -250,7 +251,8 @@ function readProcesses(): Promise<AgyProcess[]> {
 
 function readOpenFiles(pid: number): Promise<string[]> {
     return new Promise((resolve) => {
-        execFile('lsof', ['-a', '-p', String(pid), '-Fn'], { maxBuffer: 8 * 1024 * 1024 }, (_error, stdout) => {
+        execFile('lsof', ['-a', '-p', String(pid), '-Fn'], { maxBuffer: 8 * 1024 * 1024, ...COMMAND_LIMIT }, (error, stdout) => {
+            if (error?.killed) return resolve([])
             // lsof exits 1 when some descriptors could not be read: what it printed still counts
             resolve((stdout ?? '').split('\n').filter((line) => line.startsWith('n')).map((line) => line.slice(1)))
         })

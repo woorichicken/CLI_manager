@@ -71,6 +71,7 @@ const DEFAULT_FULL_SCAN_MS = 30_000
 const MAX_DEPTH = 4
 /** ps prints whole seconds: a session made in the process's first second still counts. */
 const START_SLACK_MS = 2_000
+const PS_TIMEOUT_MS = 10_000
 /** lsof must not hold a tick forever (a network volume): the tick gives up, the next tries again. */
 const LSOF_TIMEOUT_MS = 10_000
 
@@ -294,7 +295,7 @@ export function etimeSeconds(value: string): number {
 
 function readProcesses(): Promise<OpencodeProcess[]> {
     return new Promise((resolve) => {
-        execFile('ps', ['-axww', '-o', 'pid=,ppid=,etime=,args='], { maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => {
+        execFile('ps', ['-axww', '-o', 'pid=,ppid=,etime=,args='], { maxBuffer: 16 * 1024 * 1024, timeout: PS_TIMEOUT_MS, killSignal: 'SIGKILL' }, (error, stdout) => {
             if (error) return resolve([])
             const rows: OpencodeProcess[] = []
             for (const line of stdout.split('\n')) {
@@ -309,7 +310,9 @@ function readProcesses(): Promise<OpencodeProcess[]> {
 /** The process's folder (`cwd`) and its open files, from one `lsof`. */
 function readOpenFiles(pid: number): Promise<{ cwd: string | null; files: string[] }> {
     return new Promise((resolve) => {
-        execFile('lsof', ['-a', '-p', String(pid), '-Ffn'], { maxBuffer: 8 * 1024 * 1024, timeout: LSOF_TIMEOUT_MS }, (_error, stdout) => {
+        execFile('lsof', ['-a', '-p', String(pid), '-Ffn'], { maxBuffer: 8 * 1024 * 1024, timeout: LSOF_TIMEOUT_MS, killSignal: 'SIGKILL' }, (error, stdout) => {
+            // the folder alone, without the store it holds open, would be looked for in the usual store
+            if (error?.killed) return resolve({ cwd: null, files: [] })
             // lsof exits 1 when some descriptors could not be read: what it printed still counts
             resolve(parseOpenFiles(stdout ?? ''))
         })

@@ -33,6 +33,7 @@ Any session may append to `## Open` without running a curation skill.
 - **OpenCode 2.x 를 `-p` 로 연 세션은 다시 열 때 대화를 잇지 못할 수 있음** (2026-12-25 회사 맥의 2.5.1 도움말로 확인, 재현 안 함) — 2.x 에서 `-p` 는 `--prompt` 의 짧은 꼴인데 `src/shared/agentCommand.ts` 는 모른다. 되살리는 명령에 `-p` 가 남으면 뒤의 `--session` 을 제 값으로 먹는다. 1.x 의 `attach` 에서는 `-p` 가 비밀번호라 그냥 더하면 안 된다. 2.5.1 의 `opencode --help` 에는 `--agent`·`--model` 도 없다. 트리거: OpenCode 되살리기를 다시 만질 때, 또는 다시 켠 뒤 새 대화로 열렸다는 제보.
 - **다른 맥의 백그라운드 예약 세션에 Mac 앱에서 글을 써도 그 맥이 10분 뒤 닫을 수 있음** (2026-12-24 폰 쪽을 고치며 코드로 확인, 재현 안 함) — 사이드바 검색이나 인박스 요청으로 연 경우다. `src/main/index.ts` 의 `push-recent-session` 은 이 맥의 숨김만 풀고, `shared-inbox-open` 은 이미 목록에 있는 세션이면 그 맥에 부탁하지 않는다. Loop 탭의 「Open session」은 부탁한다. 트리거: 다른 맥 세션에서 이야기하던 중 세션이 사라졌다는 제보, 또는 그 두 IPC 를 다시 만질 때. 방향: 폰이 쓰는 `src/main/HostSessionKeeper.ts` `written()` 을 Mac Chat 보내기에서도 부른다.
 - **폰 Usage 화면이 글 없이 빈 채로 열릴 수 있음** (2026-12-25 PR 리뷰에서 코드로 확인, 재현 안 함) — `src/renderer/src/phone/PhoneUsagePanel.tsx` 의 `nothing` 은 Claude 값이 있기만 하면 「있음」으로 본다. 5시간·주간 창이 모두 끝나 빠졌거나 API 키를 써서 처음부터 없으면 막대도 안내 글도 안 나온다. Codex 와 agent-swap 의 값도 없을 때다. 트리거: Usage 가 비어 있다는 제보, 또는 그 화면을 다시 만질 때. 방향: 그릴 창이 하나도 없으면 「No usage yet」 안내를 보인다.
+- **앞에서 도는 프로그램을 묻는 `ps` 에는 시간 제한이 없음** (2026-12-26 코드로 확인, 겪은 적 없음) — `src/main/TerminalManager.ts` `frontProgram`·`shellName`·`foregroundProgram`·`processAgeSeconds`. 답이 안 오면 그 세션에 글을 넣는 일이 기다린다. 한 프로세스만 묻는 `ps -p` 라 멈출 일은 드물다. 트리거: 한 세션만 글이 안 들어간다는 제보. 방향: 대화 찾기의 `ps` 처럼 `timeout`·`killSignal` 을 주고, 넘으면 지금의 「모름」으로 답한다.
 - **폰에서 닫힌 예약 세션을 다시 열 수 없음** (2026-12-24) — Autocron 실행 줄에 「Closed」만 보인다. Mac 은 대화를 이어 새 세션으로 연다. 폰이 세션을 새로 여는 일이라 결정 0009 를 먼저 고쳐야 한다. 트리거: 밖에서 지난 실행의 대화를 잇고 싶다는 요청.
 - **다른 맥이 안 닿을 때 지운 메모가 되살아날 수 있음** (2026-12-24 PR 리뷰에서 재현, 전부터) — 그 맥에 못 전한 지우기는 이 맥의 세션 기록(`hostMemo.unsent`)에만 있는데, `src/main/ClosedMemos.ts` `keep` 은 빈 메모를 보관하지 않는다. 그 세션이 목록에서 빠졌다가 다시 보이면 지웠다는 것을 잊고 그 맥의 옛 글을 받는다. Memos 카드에 휴지통이 생겨(ad465d91) 만나기 쉬워졌다. 트리거: 지운 메모가 돌아왔다는 제보, 또는 `ClosedMemos`·`HostMemos` 를 다시 만질 때. 방향: 못 전한 지우기면 빈 메모도 `base` 와 함께 남겼다가 다시 보일 때 먼저 보낸다.
 - **낮은 창에서 위로 밀린 메뉴도 창 끌기 영역에 걸려 안 눌릴 수 있음** (2026-12-24 6e36cb4e 를 고치며 코드로 확인, 재현 안 함) — 세션 우클릭 메뉴와 봇 메뉴는 창 위쪽 y 8 까지 올라가고 헤더의 끌기 영역은 y 9~49 다: `Sidebar/ContextMenus.tsx`, `SidebarBotMenu.tsx`, `SidebarRemoteBotMenu.tsx`, `PageSessionMenu.tsx`. 트리거: 메뉴 위쪽 줄이 안 눌린다는 제보. 방향: 봇 일감 목록에 한 것처럼 그 메뉴들을 끌기 영역에서 뺀다.
@@ -1089,14 +1090,6 @@ Any session may append to `## Open` without running a curation skill.
 - 제안(대화에서 낸 것): 숫자 출처를 하나로 — agent-swap 이 있으면 그것, 없으면 앱 값을 같은 모양으로. 계정마다 한 줄(「work 98% · 리셋 · n분 전」), 데스크톱·폰이 같은 데이터를 쓴다. 앱 값만 따로 있는 칸은 없앤다.
 - Why deferred: 사람 결정 11-27 — 「플러그인으로 해결해 보고 싶다, 플러그인 작업 이후로」.
 - Trigger: 플러그인 작업이 끝나 사용량을 플러그인이 낼 수 있게 되면 — 이 제안을 그 설계에 맞춰 다시 본다. codex·muse 시간 초과는 agent-swap 쪽 몫(agent-swap 팀장).
-- Owner: 없음
-
-### agy 동기화의 `lsof` 에 시간 제한이 없다 — 한 번 걸리면 agy 대화 찾기가 멈춘다
-- PR 2026-12-12 night-1212: #343 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
-- Discovered: 2026-11-25 v1.38.0 릴리즈 전 독립 리뷰(harsh-critic, v1.37.0..35e7914 전체 diff — `~/Downloads/_batches/rel-1380/review-harsh-critic.md`).
-- Evidence: `src/main/AgySessionSync.ts:201` `readOpenFiles` 의 `execFile('lsof', …)` 에 `timeout` 이 없다. 응답이 안 오면 `running` 래치가 true 로 남아 다음 틱이 모두 건너뛴다. `ClaudeSessionSync` 도 같은 꼴(기존 설계)이라 실제로 걸린 사례는 아직 없음 — lsof 가 멈추는 건 대개 네트워크 마운트.
-- Why deferred: 릴리즈를 막는 결함이 아니고(BLOCK 0) 실측 사례가 없다.
-- Trigger: 「agy 세션 재시작 resume·Chat 이 어느 순간부터 안 된다」 제보, 또는 이 Mac 에 네트워크 볼륨을 붙여 쓰게 될 때 — 두 동기화 모두 `execFile` 에 `timeout: 10_000` 과 실패 시 래치 해제를 넣는다.
 - Owner: 없음
 
 ### agy 판정 다듬기 — 점자 스피너 범위 · `>` 프롬프트 셸의 흐린 글 · 복원 감시 60초 · 목록의 hidden 표시
