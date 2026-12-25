@@ -53,6 +53,10 @@ export function EndedSessionsBand() {
                         <span className="min-w-0 break-words" data-undo-failed>
                             <span className="text-white">{row.name}</span> could not be put back in the list. It has not been ended. Press Undo to try again.
                         </span>
+                    ) : row.endFailed ? (
+                        <span className="min-w-0 break-words" data-end-failed>
+                            <span className="text-white">{row.name}</span> has not been {row.runsOn ? 'closed here' : 'ended'} yet: the settings could not be read or saved. Trying again. Press Undo to keep it.
+                        </span>
                     ) : (
                         <>
                             <TimeLeft endsAt={row.endsAt} />
