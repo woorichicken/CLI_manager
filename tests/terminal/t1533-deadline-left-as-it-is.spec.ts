@@ -85,6 +85,12 @@ const openField = async ({ id, show }: (typeof LISTS)[number], due: string | nul
     await by(due ? 'checklist-due' : 'checklist-set-due').click()
     await expect(field()).toBeFocused()
 }
+const takeOutParts = async (count: number): Promise<void> => {
+    for (let part = 0; part < count; part++) {
+        if (part > 0) await view.page.keyboard.press('ArrowRight')
+        await view.page.keyboard.press('Backspace')
+    }
+}
 
 for (const list of LISTS) {
     for (const [how, leave] of [['Enter', () => field().press('Enter')], ['a press elsewhere in the panel', () => by('checklist-add-input').click()]] as const) {
@@ -128,6 +134,30 @@ for (const list of LISTS) {
         await view.page.waitForTimeout(SAVED_BY_MS)
         expect(await world()).toMatchObject({ due: { [list.id]: THEIRS }, sent: [] })
     })
+
+    // in the real date field: its parts are month, day and year, in the order of the window's language
+    for (const [how, leave] of [['left with Enter', () => field().press('Enter')], ['the panel closed under it', () => by('elsewhere').click()]] as const) {
+        for (const parts of [1, 2]) {
+            test(`T1533 ${list.where}: ${parts} of the 3 parts of the day taken out, ${how}: the deadline stays`, async () => {
+                await openField(list, THEIRS)
+                await takeOutParts(parts)
+                await view.page.waitForTimeout(SAVED_BY_MS)
+                await leave()
+                await expect(field()).toHaveCount(0)
+                await view.page.waitForTimeout(SAVED_BY_MS)
+                expect(await world()).toMatchObject({ due: { [list.id]: THEIRS }, sent: [] })
+            })
+        }
+
+        test(`T1533 ${list.where}: all parts of the day taken out, ${how}: the deadline is taken off`, async () => {
+            await openField(list, THEIRS)
+            await takeOutParts(3)
+            await leave()
+            await expect(field()).toHaveCount(0)
+            await expect.poll(async () => (await world()).sent).toEqual([null])
+            expect((await world()).due[list.id]).toBeNull()
+        })
+    }
 
     test(`T1533 ${list.where}: a day taken back with Esc is not saved when the panel closes`, async () => {
         await openField(list)

@@ -16,6 +16,9 @@ function isSettledDue(value: string): boolean {
     return match !== null && Number(match[1]) >= 1000
 }
 
+/** What the field says, or null while a part of the day is missing: the browser gives an empty value for that too. */
+const dueIn = (input: HTMLInputElement): string | null => (input.validity.badInput ? null : input.value)
+
 interface DueEditorProps {
     due?: string
     todayKey: string
@@ -43,6 +46,7 @@ export function DueEditor({ due, todayKey, complete, onSave, onStart, disabled =
     const savedRef = useRef(due ?? '')
     savedRef.current = due ?? ''
     const openedWithRef = useRef('')
+    const readRef = useRef<string | null>('')
     // sent and not back yet (another Mac takes a second): the blur after a picked day must not send it twice
     const sentRef = useRef<string | null>(null)
     const saveDraftRef = useRef(() => {})
@@ -73,10 +77,14 @@ export function DueEditor({ due, todayKey, complete, onSave, onStart, disabled =
     }
     saveDraftRef.current = () => save(draft)
 
-    const change = (value: string): void => {
-        setDraft(value)
+    // also after each key: the last part taken out of a day empties the field without a change event
+    const read = (input: HTMLInputElement): void => {
+        const value = dueIn(input)
+        if (value === readRef.current) return
+        readRef.current = value
+        setDraft(input.value)
         if (timerRef.current) clearTimeout(timerRef.current)
-        timerRef.current = isSettledDue(value) ? setTimeout(() => {
+        timerRef.current = value !== null && isSettledDue(value) ? setTimeout(() => {
             timerRef.current = null
             save(value)
         }, DUE_SAVE_DELAY_MS) : null
@@ -91,7 +99,8 @@ export function DueEditor({ due, todayKey, complete, onSave, onStart, disabled =
             discardRef.current = false
             return
         }
-        if (isSettledDue(draft)) save(draft)
+        const value = inputRef.current && dueIn(inputRef.current)
+        if (value !== null && isSettledDue(value)) save(value)
     }
 
     const keys = (e: React.KeyboardEvent<HTMLInputElement>): void => {
@@ -106,6 +115,7 @@ export function DueEditor({ due, todayKey, complete, onSave, onStart, disabled =
     const start = (): void => {
         setDraft(due ?? '')
         openedWithRef.current = due ?? ''
+        readRef.current = due ?? ''
         sentRef.current = null
         onStart?.()
         setEditing(true)
@@ -118,7 +128,8 @@ export function DueEditor({ due, todayKey, complete, onSave, onStart, disabled =
                 type="date"
                 data-testid="checklist-due-input"
                 value={draft}
-                onChange={(e) => change(e.target.value)}
+                onChange={(e) => read(e.target)}
+                onKeyUp={(e) => read(e.currentTarget)}
                 onBlur={commit}
                 onKeyDown={keys}
                 className="w-[7.5rem] max-w-full bg-white/10 rounded px-1 text-[11px] text-gray-100 outline-none [color-scheme:dark]"
