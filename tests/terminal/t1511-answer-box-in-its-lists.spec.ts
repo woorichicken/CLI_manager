@@ -96,6 +96,20 @@ for (const where of ['here', 'bots'] as const) {
     })
 }
 
+test('Esc closes the checklist panel after a refused deadline took its field away, and the words in the box stay', async () => {
+    await show('other')
+    await give({ ok: false, took: false, changed: true, message: 'It was changed on Mini meanwhile.' })
+    await box().fill('ship it')
+    await view.page.getByTestId('checklist-set-due').click()
+    await view.page.getByTestId('checklist-due-input').fill('2027-01-05')
+    await expect(view.page.getByTestId('checklist-due-input')).toHaveCount(0)
+    await expect(view.page.getByTestId('checklist-owner-problem')).toBeVisible()
+    await view.page.keyboard.press('Escape')
+    await expect(panel()).toHaveCount(0)
+    await view.page.getByRole('button', { name: 'open', exact: true }).click()
+    await expect(box()).toHaveValue('ship it')
+})
+
 for (const where of ['other', 'bots'] as const) {
     test(`an answer another Mac may have taken: to be checked, not «unsent» — ${where === 'bots' ? 'the bot’s list' : 'the checklist panel'}`, async () => {
         await show(where)
