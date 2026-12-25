@@ -19,6 +19,7 @@ const ALIASES = new Map([
     ['plain', 'cldo --verbose'],
     ['ping', 'pong'],
     ['pong', 'ping --dangerously-skip-permissions'],
+    ['east', 'export REGION=eu; claude --dangerously-skip-permissions'],
     ['newer', 'claude --dangerously-skip-permissions --an-option-of-tomorrow']
 ])
 const resolve = (name: string): string | undefined => ALIASES.get(name)
@@ -58,6 +59,19 @@ test.describe('T1495 a thread starts in its parent\'s mode', () => {
         for (const command of ['A=1 cldy', 'work', 'ready']) expect(thread(command, null)).toBe(`${command} ${WHOLE}`)
     })
 
+    test('a thread that skips the questions too keeps every alias as the person wrote it', () => {
+        for (const command of ['cldy', 'A=1 cldy --model opus', 'work', 'deep', 'ready', 'outer', 'east']) {
+            expect(thread(command, 'bypassPermissions')).toBe(`${command} --permission-mode bypassPermissions ${WHOLE}`)
+            const kept = withPermissionMode(forkBaseCommand('claude', command, resolve).stored, 'bypassPermissions', resolve)
+            expect(kept).toBe(`${command} --permission-mode bypassPermissions`)
+            // its restart, and a thread of the thread
+            expect(forkBaseCommand('claude', kept, resolve)).toEqual({ input: kept, stored: kept })
+            expect(thread(kept, 'bypassPermissions')).toBe(`${kept} ${WHOLE}`)
+            expect(thread(kept)).toBe(thread(command))
+        }
+        expect(thread('east')).toBe(`export REGION=eu; claude --permission-mode plan ${WHOLE}`)
+    })
+
     test('aliases that call each other end', () => {
         expect(thread('ping')).toBe(`claude --permission-mode plan ${WHOLE}`)
         expect(withPermissionMode('pong', 'plan', resolve)).toBe('ping --permission-mode plan')
@@ -95,6 +109,14 @@ test.describe('T1495 an alias named claude', () => {
     test('one that cannot be read to the end leaves the program alone', () => {
         for (const alias of [`${SKIPS} --an-option-of-tomorrow`, `${SKIPS} "a prompt"`, `${SKIPS} | tee log`]) {
             expect(threadOf(alias, 'claude --model opus')).toBe(`'claude' --permission-mode plan ${WHOLE}`)
+        }
+    })
+
+    test('one the app cannot use leaves the program alone', () => {
+        for (const alias of ["$'claude --dangerously-skip-permissions\\n'", "$'claude\\t--dangerously-skip-permissions'"]) {
+            expect(threadOf(alias, 'claude --model opus', 'default')).toBe(`'claude' --permission-mode default ${WHOLE}`)
+            expect(threadOf(alias, 'cldo', 'default')).toBe(`'claude' --permission-mode default ${WHOLE}`)
+            expect(threadOf(alias, 'claude --model opus', 'bypassPermissions')).toBe(`claude --model opus --permission-mode bypassPermissions ${WHOLE}`)
         }
     })
 
