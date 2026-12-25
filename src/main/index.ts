@@ -6511,18 +6511,6 @@ app.whenReady().then(async () => {
         controlApiService.peekSessions(Array.isArray(sessionIds) ? sessionIds.filter((id) => typeof id === 'string') : [])
     )
 
-    ipcMain.handle('send-text-to-terminal', (_e, terminalId: string, text: string): IPCResult<null> => {
-        try {
-            // gone with its host, exited, still starting, or the connection to the host is down
-            if (!terminalManager.isAlive(terminalId) || !terminalManager.writeInput(terminalId, text)) {
-                return { success: false, error: 'The terminal takes no text now. Nothing was sent.', errorType: 'UNKNOWN_ERROR' }
-            }
-            return { success: true, data: null }
-        } catch (e: any) {
-            return { success: false, error: e.message, errorType: 'UNKNOWN_ERROR' }
-        }
-    })
-
     // ---------------------------------------------------------------------
     // Agent integration startup
     //

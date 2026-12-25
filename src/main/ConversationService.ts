@@ -104,6 +104,11 @@ const NOT_SUBMITTED: ChatSendResult = {
     reason: 'not_submitted',
     message: 'The message is in the terminal input line but was not submitted. Press Enter there, or clear it.'
 }
+const ASKED_BEFORE_SUBMIT = {
+    status: 'rejected',
+    reason: 'not_submitted',
+    message: 'The message was typed, but a question came up in the terminal before it was sent. Answer the question first, then look at the terminal input line: press Enter there if the message is still in it, or clear it.'
+} as const satisfies ChatSendResult
 const NOT_TAKING_INPUT = 'The terminal is not taking input right now. Look at it, then try again.'
 /** A phone device disconnected (or the phone switched off) while its request waited (F02). */
 const REVOKED = {
@@ -962,7 +967,7 @@ export class ConversationService {
                 if (now) return now
                 const submitted = await this.typeChat(sessionId, text, sender?.allowed)
                 this.bump(sessionId, entry)
-                return submitted ? ({ status: 'sent' } as ChatSendResult) : NOT_SUBMITTED
+                return submitted ? ({ status: 'sent' } as ChatSendResult) : this.notSubmitted(sessionId)
             } catch (error) {
                 if ((error as { code?: string }).code === OUTCOME_UNKNOWN_CODE) {
                     this.bump(sessionId, entry)
@@ -1000,13 +1005,27 @@ export class ConversationService {
         return dropped
     }
 
+    /** Enter in the terminal would answer a question that is open there: the person is told of it first. */
+    private notSubmitted(sessionId: string): ChatSendResult {
+        return this.asksNow(sessionId) ? ASKED_BEFORE_SUBMIT : NOT_SUBMITTED
+    }
+
+    private notSubmittedWords(sessionId: string): string {
+        return this.asksNow(sessionId) ? ASKED_BEFORE_SUBMIT.message : UNSENT_MESSAGES.not_submitted
+    }
+
+    private asksNow(sessionId: string): boolean {
+        const { mirror } = this.deps
+        return mirror.asksQuestion ? mirror.asksQuestion(sessionId) : mirror.showsAwaitingInput(sessionId)
+    }
+
     /** A queued message that did not go: kept as a «Not sent» row with why (019248e1), never typed again on its own. */
     private markUnsent(sessionId: string, message: QueueItem, reason: UnsentMessage['reason'], detail?: string): void {
         const row: UnsentItem = {
             id: message.id,
             text: message.text,
             reason,
-            message: detail ? `${UNSENT_MESSAGES[reason]} ${detail}` : UNSENT_MESSAGES[reason],
+            message: detail ? `${UNSENT_MESSAGES[reason]} ${detail}` : reason === 'not_submitted' ? this.notSubmittedWords(sessionId) : UNSENT_MESSAGES[reason],
             ...(message.origin !== undefined ? { origin: message.origin } : {}),
             ...(message.allowed ? { allowed: message.allowed } : {}),
             ...(reason === 'not_submitted' ? this.boxMark(sessionId, message.text) : {})
@@ -1015,9 +1034,9 @@ export class ConversationService {
         this.setUnsent(sessionId, [...(this.unsent.get(sessionId) ?? []), row])
     }
 
-    /** How a not-submitted text shows in the input box now: its first words, and the paste placeholders there. None by an old screen: `settleUnsent` takes it once the screen is followed again. */
+    /** How a not-submitted text shows in the input box now: its first words, and the paste placeholders there. None by an old screen, or by a question in the box's place: `settleUnsent` takes it once the box is read again. */
     private boxMark(sessionId: string, text: string): Pick<UnsentItem, 'box'> {
-        if (this.deps.mirror.isBehind?.(sessionId)) return {}
+        if (this.deps.mirror.isBehind?.(sessionId) || this.asksNow(sessionId)) return {}
         const typed = this.deps.mirror.inputBox(sessionId)?.typed ?? ''
         return { box: { head: text.replace(/\s+/g, ' ').trim().slice(0, BOX_HEAD_CHARS), placeholders: typed.match(PASTE_PLACEHOLDERS)?.length ?? 0 } }
     }
@@ -1026,7 +1045,8 @@ export class ConversationService {
     private leftBox(sessionId: string, row: UnsentItem): boolean {
         if (!row.box) return false
         const box = this.deps.mirror.inputBox(sessionId)
-        if (!box) return false
+        // a question stands in the box's place, and its edge reads as a box cut off by the screen: neither shows what the box holds
+        if (!box || box.clipped || this.asksNow(sessionId)) return false
         if (holdsWords(box, row.box.head) || showsTailOf(box, row.text)) return false
         return row.box.placeholders === 0 || (box.typed.match(PASTE_PLACEHOLDERS)?.length ?? 0) < row.box.placeholders
     }
@@ -1039,8 +1059,13 @@ export class ConversationService {
         const rows = this.unsent.get(sessionId)
         if (!rows?.some((row) => row.reason === 'not_submitted')) return
         let changed = false
-        const next = rows.map((row) => {
-            if (row.reason !== 'not_submitted') return row
+        const words = this.notSubmittedWords(sessionId)
+        const next = rows.map((held) => {
+            if (held.reason !== 'not_submitted') return held
+            // what to do about it follows the screen: answer the question first, or press Enter
+            const saysWhatToDo = held.message === ASKED_BEFORE_SUBMIT.message || held.message === UNSENT_MESSAGES.not_submitted
+            const row = saysWhatToDo && held.message !== words ? { ...held, message: words } : held
+            changed ||= row !== held
             if (!row.box) {
                 const marked = this.boxMark(sessionId, row.text)
                 changed ||= marked.box !== undefined
@@ -1227,7 +1252,7 @@ export class ConversationService {
             // type it twice — a «Not sent» row keeps it, retried only by the person
             if (!(await this.typeChat(sessionId, message.text, allowed))) {
                 this.markUnsent(sessionId, message, 'not_submitted')
-                return NOT_SUBMITTED
+                return this.notSubmitted(sessionId)
             }
             this.noteTerminalCommand(sessionId, entry, message)
             return { status: 'sent' }

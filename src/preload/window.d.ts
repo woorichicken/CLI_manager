@@ -345,7 +345,6 @@ declare global {
             // Diff review
             getDiffSummary: (workspaceId: string, base: DiffBase) => Promise<IPCResult<DiffSummary>>
             getFileDiff: (workspaceId: string, filePath: string, base: DiffBase) => Promise<IPCResult<FileDiff>>
-            sendTextToTerminal: (terminalId: string, text: string) => Promise<IPCResult<null>>
 
             // AI Control API
             getControlApiState: () => Promise<ControlApiState>

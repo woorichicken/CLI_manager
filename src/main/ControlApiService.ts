@@ -544,8 +544,6 @@ export interface SendInputInput {
     requireForeground?: boolean | 'not-shell'
     /** Internal (bots): asked right before the text is typed; false → 409 superseded and nothing is typed. */
     stillWanted?: () => boolean
-    /** Internal (answers): no text and no Enter into a question that came up after the first look. */
-    refuseNewQuestion?: true
     /** Nothing goes into a shell the agent left. `known`: nor where the session's Mac does not say, this time, what is in front. */
     holdFromShell?: 'sure' | 'known'
     /** Internal: with `known`, when the answer is due, however long the input waited before it was asked. */
@@ -1652,7 +1650,7 @@ export class ControlApiService {
             const typedAt = Date.now()
             result.messageSent = await this.typeAndSubmit(session.id, { text: input.prompt, submit: true, generation }, input.allowed, (id) => this.deps.mirror.asksQuestion(id))
             if (input.aiClient && result.messageSent) this.deps.noteApiInput?.(session.id, input.prompt, { client: input.aiClient }, typedAt)
-            if (!result.messageSent) result.note = 'The first message is in the new session\'s input box but was not submitted. Press Enter there.'
+            if (!result.messageSent) result.note = 'The first message is in the new session\'s input box but was not submitted. Look there: answer a question first if one is open, then press Enter.'
         } catch (error) {
             if (error instanceof ControlApiError && error.code === 'revoked') throw error
             const written = error instanceof ControlApiError && error.details?.written === true
@@ -1856,20 +1854,23 @@ export class ControlApiService {
         await this.settleAfterEscape(terminalId)
         const looked = await this.lookBeforeWrite(terminalId, async () => !(await shellLeft()))
         if (looked !== 'ready') return looked === 'behind' ? 'behind' : 'ended'
+        if (this.deps.mirror.showsAwaitingInput(terminalId)) return 'asking'
         const typedAt = Date.now()
         if (!write(line)) return stopped() ?? 'gone'
         await sleep(submitDelay(line.length))
+        let asked = false
         const enter = async (): Promise<boolean> => {
             const seen = await this.lookBeforeWrite(terminalId, async () => !(await shellLeft()))
             if (seen === 'behind') throw screenBehind(true)
-            return seen === 'ready' && write('\r')
+            asked = seen === 'ready' && this.deps.mirror.showsAwaitingInput(terminalId, 'guard', line, { agent })
+            return seen === 'ready' && !asked && write('\r')
         }
         const entered = await enter().catch((error: unknown) => {
             if (error instanceof ControlApiError && error.code === SCREEN_BEHIND_CODE) return null
             throw error
         })
         if (entered === null) return 'stuck'
-        if (!entered) return stopped() === 'released' ? 'released' : 'lost'
+        if (!entered) return stopped() === 'released' ? 'released' : asked ? 'asked' : 'lost'
         const submitted = await this.confirmSubmitted(terminalId, line, enter, readsKeys, agent, plainLoop).catch((error: unknown) => {
             if (error instanceof ControlApiError && error.code === OUTCOME_UNKNOWN_CODE) return null
             throw error
@@ -1878,7 +1879,7 @@ export class ControlApiService {
         // A new or closed terminal, or a shell, also has an empty box. That does not confirm the old prompt.
         const after = stopped() ?? ((await shellLeft()) ? 'gone' : null)
         if (after) return after === 'gone' ? 'lost' : after
-        if (!submitted) return 'stuck'
+        if (!submitted) return asked ? 'asked' : 'stuck'
         this.deps.noteApiInput?.(terminalId, line, { client: 'autocron' }, typedAt)
         return 'submitted'
     }
@@ -1962,20 +1963,23 @@ export class ControlApiService {
         }
         this.refuseRemote(sessionId, written)
         const refuseQuestion = (): void => {
-            if (asks(sessionId)) {
-                throw new ControlApiError(
-                    409,
-                    'awaiting_input',
-                    'The screen shows a question or menu, where Enter would pick the highlighted option. ' +
-                        'Read the screen and answer with keys, or pass force: true to type text anyway.'
-                )
-            }
+            if (!asks(sessionId)) return
+            throw input.force ? newQuestion() : inputStopped(
+                'awaiting_input',
+                'The screen shows a question or menu, where Enter would pick the highlighted option. ' +
+                    'Read the screen and answer with keys, or pass force: true to type text anyway.',
+                false
+            )
         }
+        const newQuestion = (): ControlApiError =>
+            inputStopped('awaiting_input', `A question or menu came up on the screen after this was sent${written ? ', so Enter was not pressed' : '. Nothing was typed'}. Read the screen and answer it with keys first.`, written)
 
         if (input.checkCronTarget) await this.deps.aliasesReady?.().catch(() => undefined)
         const readScreen = async (): Promise<void> => {
             if (!input.force) await this.requireCaughtUp(sessionId, written)
         }
+        /** `force` is for the question that was up when it was sent. By a screen that is behind, whether one was is not known. */
+        let knowsScreen = true
         if (!input.force) {
             await readScreen()
             stillAllowed()
@@ -1983,8 +1987,8 @@ export class ControlApiService {
                 refuseQuestion()
                 this.refuseUnwanted(sessionId, input, agent)
             }
-        } else if (input.holdFromShell) {
-            await this.deps.mirror.flush(sessionId)
+        } else {
+            knowsScreen = (await this.deps.mirror.flush(sessionId)) !== false
             stillAllowed()
         }
         const hadQuestion = asks(sessionId)
@@ -2036,12 +2040,15 @@ export class ControlApiService {
                 target = current
             }
             stillAllowed()
-            this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent)
+            this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent, written)
         }
         const finalCheck = { refuseDraft: input.refuseDraft && !input.force, stillWanted: input.stillWanted }
         const refreshBeforeWrite = async (program = !!input.requireForeground): Promise<void> => {
+            if (input.force) {
+                knowsScreen = knowsScreen && (await this.deps.mirror.flush(sessionId)) !== false
+                return program ? checkBot() : undefined
+            }
             if (!program) return readScreen()
-            if (input.force) return checkBot()
             const looked = await this.lookBeforeWrite(sessionId, async () => {
                 await checkBot()
                 return true
@@ -2063,11 +2070,13 @@ export class ControlApiService {
             if (!hadQuestion) refuseQuestion()
             if (text && !hadDraft && this.holdsDraft(sessionId, agent)) throw inputBusy(DRAFT_WOULD_MIX)
         }
-        const refuseNewQuestion = async (text: string): Promise<void> => {
-            if (!input.refuseNewQuestion) return
-            await readScreen()
-            if (written ? this.deps.mirror.showsAwaitingInput(sessionId, 'guard', text) : asks(sessionId)) throw inputStopped('awaiting_input', 'A question came up on the screen.', written)
+        /** Right after `beforeWrite`, which leaves the screen read: nothing is waited for between the last check and the key. */
+        const refuseNewQuestion = (text: string): void => {
+            if (hadQuestion || !knowsScreen) return
+            const asked = written ? this.deps.mirror.showsAwaitingInput(sessionId, 'guard', text, { agent: agent ?? this.agentOf(sessionId) }) : asks(sessionId)
+            if (asked) throw newQuestion()
         }
+        let unsent = ''
         let submitted = true
         if (input.text !== undefined) {
             const submit = input.submit !== false
@@ -2085,15 +2094,16 @@ export class ControlApiService {
                 if (text.length > 0) {
                     await this.settleAfterEscape(sessionId)
                     await beforeWrite(text)
-                    await refuseNewQuestion(text)
+                    refuseNewQuestion(text)
                     stillAllowed()
                     this.refuseUnwanted(sessionId, finalCheck, agent)
                     write(this.encodeText(sessionId, text, !!input.checkCronTarget))
                     typed = true
+                    if (!submit) unsent = text
                 }
                 const pressEnter = async (): Promise<void> => {
                     await beforeWrite()
-                    await refuseNewQuestion(text)
+                    refuseNewQuestion(text)
                     stillAllowed()
                     if (text.length === 0) this.refuseUnwanted(sessionId, finalCheck, agent)
                     write('\r')
@@ -2123,7 +2133,10 @@ export class ControlApiService {
             // Escape twice stays fast: Claude Code reads a double Escape as its own gesture.
             if (key !== ESCAPE) await this.settleAfterEscape(sessionId)
             await beforeWrite('', input.requireForeground === 'not-shell')
+            // the first keys after text that was not submitted are for that text; what a key opened, the next ones answer
+            if (unsent) refuseNewQuestion(unsent)
             write(key)
+            unsent = unsent && EDITS_THE_LINE.test(key) ? unsent + key.trim() : ''
         }
 
         return submitted
@@ -2152,10 +2165,10 @@ export class ControlApiService {
     }
 
     /** refuseDraft: text left in the input box → 409 input_busy. stillWanted false → 409 superseded. Reads the mirror as flushed. */
-    private refuseUnwanted(sessionId: string, input: Pick<SendInputInput, 'refuseDraft' | 'stillWanted'>, agent?: string): void {
+    private refuseUnwanted(sessionId: string, input: Pick<SendInputInput, 'refuseDraft' | 'stillWanted'>, agent?: string, written = false): void {
         if (input.refuseDraft && this.boxHoldsText(sessionId, agent ?? this.agentOf(sessionId))) throw inputBusy(DRAFT_WOULD_MIX)
         if (input.stillWanted && !input.stillWanted()) {
-            throw new ControlApiError(409, 'superseded', 'A newer request replaced this one before it was typed.')
+            throw inputStopped('superseded', 'A newer request replaced this one before it was sent.', written)
         }
     }
 
@@ -2929,7 +2942,7 @@ export class ControlApiService {
         let wake: ChecklistAnswerWake
         try {
             if (assignee.kind === 'bot') {
-                const result = await this.botService().wake(assignee.name, line, 'answer', { client, ...(caller ? { caller } : {}) }, { stillWanted, refuseNewQuestion: true })
+                const result = await this.botService().wake(assignee.name, line, 'answer', { client, ...(caller ? { caller } : {}) }, { stillWanted })
                 wake = { status: result.status, sessionId: result.sessionId, ...(result.note ? { note: result.note } : {}), at: Date.now() }
                 if (!result.promptSent) wake = { ...wake, status: 'failed', note: result.note ?? 'The answer was not typed.' }
             } else {
@@ -2937,7 +2950,7 @@ export class ControlApiService {
                 if (!this.hasSession(sessionId)) {
                     wake = { status: 'failed', sessionId, note: 'The assignee session is closed.', resend: true, at: Date.now() }
                 } else {
-                    const submitted = await this.typeAndSubmit(sessionId, { text: line, submit: true, caller, refuseDraft: true, stillWanted, refuseNewQuestion: true, holdFromShell: 'sure' })
+                    const submitted = await this.typeAndSubmit(sessionId, { text: line, submit: true, caller, refuseDraft: true, stillWanted, holdFromShell: 'sure' })
                     if (submitted) this.deps.noteApiInput?.(sessionId, line, { caller, client }, Date.now())
                     wake = submitted
                         ? { status: 'typed', sessionId, at: Date.now() }
@@ -4590,8 +4603,11 @@ const SCREEN_BEHIND_KEEPS_SESSION = "This app's copy of the screen has not caugh
 const DRAFT_KEEPS_SESSION = 'The input box has text someone was typing, so the session was not closed. Send or clear it first. '
     + 'To discard it, only if the user agreed: force: true (MCP), --force (clim), or no refuseDraft (REST).'
 
+/** A key that adds to the line in the input, or completes it. */
+const EDITS_THE_LINE = /^[\t\p{L}\p{N}\p{P}\p{S} ]$/u
+
 function inputBusy(message: string): ControlApiError {
-    return new ControlApiError(409, 'input_busy', message)
+    return new ControlApiError(409, 'input_busy', message, { written: false })
 }
 
 const PROMPT_ALREADY_GIVEN = 'Not typed: this is the first prompt the session was opened with, and it goes in by itself. If the screen shows it never did, send it once more.'

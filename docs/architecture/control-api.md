@@ -707,7 +707,7 @@ The cliCommand response is the remembered value and may contain unrecognized ori
 it is not a promise that the same text was typed. Startup never repairs it in storage. Immediately
 before restart input, desktop IPC applies the same read-only policy after aliases are ready.
 That startup write bypasses manual CLI recapture, so observing the safe input cannot overwrite
-the remembered raw options. Normal typing, pasted commands, Diff review send-text-to-terminal and Control API input still use input tracking.
+the remembered raw options. Normal typing, pasted commands and Control API input still use input tracking.
 Startup restoration keeps its existing submitted Enter, but main checks pending user input just
 before writing; a draft skips that write and notifies the desktop without clearing the draft.
 Only the decided input base and checked UUID are typed, without CR/LF. API input records its client and caller relation.
@@ -930,6 +930,13 @@ Set `refuseDraft: true` to leave an existing draft untouched. The check defaults
 - `POST /v1/sessions` (`prompt`) returns HTTP 200 with the newly opened `session`, `promptSent: false`
   and `promptRefused: { status: 409, code: "input_busy", message }`. The session stays open.
   Use `session.id` to send the prompt once the draft is clear.
+
+A question or menu on the screen stops text with `409 awaiting_input`, whenever it comes up. `written` says how far the
+input got: `false`, nothing was typed; `true`, the text is typed and Enter was not pressed — answer the question, read the
+input box, and do not send the text again unseen. `force: true` is for the question that was up when it was sent. Words that
+only read like a menu, in the text itself or in what the agent said above its input, stop nothing. Keys sent with
+`submit: false` text go by the same rule until one of them is more than a letter or Tab; every other key is an answer.
+`409 input_busy` always has `written: false`.
 
 An agent that did not start, or ended, leaves its shell in front, and a line typed there runs as a command. The app
 asks who is in front (`TerminalManager.foregroundBotProcess`) before the text, before each Enter and once more after it:

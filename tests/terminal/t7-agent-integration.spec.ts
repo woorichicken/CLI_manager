@@ -4,6 +4,7 @@ import os from 'os'
 import path from 'path'
 import { execFileSync } from 'child_process'
 import { REPO_ROOT, SEEN_ALL_WHATS_NEW, waitForBufferText } from './helpers'
+import type { ChatSendResult } from '../../src/shared/conversation'
 import type { AgentStatusUpdate, UsageSnapshot, IPCResult, DiffSummary, FileDiff, SessionStatus, AgentStatusSource } from '../../src/shared/types'
 
 /**
@@ -16,7 +17,7 @@ interface TestApi {
     getUsageSnapshot: () => Promise<UsageSnapshot>
     getDiffSummary: (workspaceId: string, base: 'head' | 'base-branch') => Promise<IPCResult<DiffSummary>>
     getFileDiff: (workspaceId: string, filePath: string, base: 'head' | 'base-branch') => Promise<IPCResult<FileDiff>>
-    sendTextToTerminal: (terminalId: string, text: string) => Promise<IPCResult<null>>
+    sendChatMessage: (sessionId: string, text: string) => Promise<ChatSendResult>
 }
 
 /**
@@ -348,7 +349,7 @@ test.describe('T7 agent integration', () => {
         }
     })
 
-    test('review comment reaches the agent terminal with file and line', async () => {
+    test('a review comment is not typed into a session whose shell is all there is', async () => {
         const repo = makeGitRepo()
         const ctx = await launch({ workspacePath: repo, sessionCwd: repo })
 
@@ -365,22 +366,16 @@ test.describe('T7 agent integration', () => {
 
             const marker = `REVIEW-${Date.now()}`
             const sent = await ctx.page.evaluate(
-                ({ text }) => (window as unknown as BridgeWindow).api.sendTextToTerminal('sess-a', text),
+                ({ text }) => (window as unknown as BridgeWindow).api.sendChatMessage('sess-a', text),
                 { text: `# existing.ts:2 ${marker}` }
             )
-            expect(sent.success).toBe(true)
-
-            // The prompt must land in the terminal the reviewer targeted, and it
-            // must NOT be submitted for them — no trailing newline is sent.
-            await waitForBufferText(ctx.page, 'sess-a', marker, 20_000)
+            expect(sent).toMatchObject({ status: 'rejected', reason: 'no_agent' })
+            await ctx.page.waitForTimeout(500)
             const text = await ctx.page.evaluate(() => {
                 const dbg = (window as unknown as { __termDebug?: { text: (id: string) => string } }).__termDebug
                 return dbg?.text('sess-a') ?? ''
             })
-            // Rows are joined with '\n' and right-trimmed, so a soft wrap splits the line. On a CI
-            // runner the prompt alone is ~90 columns (`runner@<uuid-host> <dir> %`) and the wrap
-            // landed inside "existing.ts" — drop row breaks before looking for it.
-            expect(text.replace(/\n/g, '')).toContain('existing.ts:2')
+            expect(text.replace(/\n/g, '')).not.toContain(marker)
         } finally {
             await close(ctx)
             fs.rmSync(repo, { recursive: true, force: true })

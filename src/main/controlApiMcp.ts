@@ -1323,7 +1323,7 @@ async function callTool(
                 caller
             }
             const waitMs = seconds(num(args, 'wait_seconds'), 0)
-            const note = 'The text is still in the input box (not submitted). Do not send it again: press Enter with keys ["enter"], or clear it.'
+            const note = 'The text is still in the input box (not submitted). Do not send it again: read the screen, answer a question first if one is open, then press Enter with keys ["enter"], or clear it.'
             if (waitMs > 0) {
                 const { output, submitted, restarted, note: about } = await service.sendInputAndWait(sessionId, input, waitMs, signal)
                 if (restarted) return `restarted: true. ${about ?? 'A new shell runs here.'}\n\n${formatScreen(output)}`

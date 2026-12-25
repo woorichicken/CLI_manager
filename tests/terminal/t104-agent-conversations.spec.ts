@@ -188,12 +188,13 @@ for (const name of ['paste-newline', 'hist-verify', 'half-and']) {
     })
 }
 
-test('T104 fix3 N15: Diff text enters the same input tracker', async () => {
+test('T104 fix3 N15: a review comment does not go into a shell, and typed text enters the input tracker', async () => {
     const x = reviewHome()
     reviewRollout(x, ID)
     result = await launchAppWithWorkspaces([{ id: 'diff-input', name: 'Diff input', path: x.project, sessions: [{ id: 'diff-input', name: 'Diff', cliToolName: 'codex', cliCommand: '/missing/codex' }] }], { env: x.env })
     await waitForBufferText(result.page, 'diff-input', 'READY>', 5000)
-    expect(await result.page.evaluate(() => window.api.sendTextToTerminal('diff-input', 'touch M_diff; true '))).toMatchObject({ success: true })
+    expect(await result.page.evaluate(() => window.api.sendChatMessage('diff-input', 'touch M_diff; true '))).toMatchObject({ status: 'rejected', reason: 'no_agent' })
+    await result.page.evaluate(() => window.api.writeTerminal('diff-input', 'touch M_diff; true '))
     const response = await result.page.evaluate((id) => window.api.connectAgentConversation('diff-input', { agent: 'codex', id, resume: true }), ID)
     expect(response).toMatchObject({ error: { code: 'input_busy' } })
     expect(fs.existsSync(path.join(x.project, 'M_diff'))).toBe(false)

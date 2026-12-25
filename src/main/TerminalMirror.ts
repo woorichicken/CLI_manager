@@ -1054,16 +1054,72 @@ export class TerminalMirror {
      * answer. Only the bottom of the screen counts: an open question sits where
      * the input would be, while one that was already answered and scrolled up
      * is history. Rows of `typed`, the text just typed, ask nothing; key hints stay, it may quote a menu's.
+     *
+     * `into`: the Enter of `typed` is next. With the agent's input on screen that is where it goes, so only the rows
+     * under the input can ask: what the agent said above it, and what `typed` itself says, is no menu.
      */
-    showsAwaitingInput(id: string, purpose: 'guard' | 'status' = 'guard', typed?: string): boolean {
-        const lines = this.screen(id)
-        const own = typed?.replace(/[\s│┃]+/g, '')
+    showsAwaitingInput(id: string, purpose: 'guard' | 'status' = 'guard', typed?: string, into?: { agent?: string }): boolean {
+        let lines = this.screen(id)
+        const own = typed === undefined ? undefined : withoutSpaces(typed)
+        if (into && own !== undefined) {
+            const under = this.rowsUnderInput(id, lines, own, into.agent)
+            if (under) return asksToProceed(under) || codexQuestion(lines, questionRegion(under)) !== null || showsQuestion(questionRegion(under))
+            lines = this.withoutTypedLine(id, lines, own)
+        }
         const region = questionRegion(lines).filter((row) => /\b(?:enter|esc)\b/i.test(row) || !own?.includes(row.replace(/^[\s│┃]*[❯›>]|[\s│┃]+/g, '')))
         if (codexQuestion(lines, region) !== null || asksToProceed(linesUnderInputBox(lines))) return true
         if (!showsQuestion(region)) return false
         if (purpose === 'guard') return true
         const working = codexWorkingRow(lines)
         return working < 0 || showsQuestion(questionRegion(lines.slice(working)))
+    }
+
+    /** The rows under the agent's input, or null when it is not on screen: a menu took its place, or it was not drawn yet. */
+    private rowsUnderInput(id: string, lines: string[], own: string, agent?: string): string[] | null {
+        const isOurs = (rows: string[]): boolean => {
+            const shown = withoutSpaces(rows.join('')).replace(/^[❯›>]/, '')
+            return shown !== '' && own.includes(shown)
+        }
+        if (agent === 'opencode') {
+            const end = lines.findLastIndex((row) => OPENCODE_COMPOSER_END.test(row))
+            return end < 0 ? null : lines.slice(end + 1)
+        }
+        if (agent === 'codex') {
+            const buffer = this.mirrors.get(id)?.term.buffer.active
+            const cell = buffer?.getNullCell()
+            let end = lines.findLastIndex((row, at) =>
+                row.startsWith(CODEX_PROMPT_GLYPH) && !buffer?.getLine(buffer.viewportY + at)?.getCell(0, cell)?.isDim())
+            // a menu highlights its option with the same glyph; in the input that row is the beginning of the text
+            if (end < 0 || (/^›\s*\d+\.\s/.test(lines[end]) && !own.startsWith(withoutSpaces(lines[end]).slice(1)))) return null
+            while (end + 1 < lines.length && (lines[end + 1].trim() === '' || isOurs([lines[end + 1]]))) end++
+            return lines.slice(end + 1)
+        }
+        const rules = lines.flatMap((row, at) => (isInputBoxRule(row.trim()) ? [at] : [])).slice(-2)
+        const bottom = rules.at(-1)
+        if (bottom === undefined) return null
+        // one rule: a draft taller than the screen pushed the upper one off
+        const held = lines.slice(rules.length === 2 ? rules[0] + 1 : 0, bottom).filter((row) => row.trim() !== '')
+        const isPrompt = rules.length === 2 && PROMPT_LINE.test(held[0]?.trim() ?? '')
+        return isPrompt || isOurs(rules.length === 2 ? held : held.slice(-1)) ? lines.slice(bottom + 1) : null
+    }
+
+    /** The screen without `own` where the cursor's line ends in the whole of it, after a prompt: a shell's, not a menu's. */
+    private withoutTypedLine(id: string, lines: string[], own: string): string[] {
+        const buffer = this.mirrors.get(id)?.term.buffer.active
+        if (!buffer || !own) return lines
+        const cursorRow = buffer.cursorY
+        let shown = withoutSpaces(buffer.getLine(buffer.baseY + cursorRow)?.translateToString(true, 0, buffer.cursorX) ?? '')
+        if (!shown) return lines
+        let first = cursorRow
+        while (first > 0 && !shown.endsWith(own) && own.endsWith(shown)) shown = withoutSpaces(lines[--first] ?? '') + shown
+        const promptLength = shown.length - own.length
+        if (promptLength <= 0 || !shown.endsWith(own)) return lines
+        let prompt = ''
+        for (const char of lines[first]) {
+            if (withoutSpaces(prompt).length >= promptLength) break
+            prompt += char
+        }
+        return [...lines.slice(0, first), prompt, ...lines.slice(cursorRow + 1)]
     }
 
     /**
@@ -1216,6 +1272,11 @@ function cursorBelowContent(term: HeadlessTerminal): string {
     }
     // CSI row;col H is 1-based; \r\n from the last row scrolls instead of overwriting.
     return lastRow < 0 ? '\x1b[0m\x1b[1;1H' : `\x1b[0m\x1b[${lastRow + 1};1H\r\n`
+}
+
+/** Text to compare with what the screen shows of it, however it wrapped there and with a box drawn around it. */
+function withoutSpaces(text: string): string {
+    return text.replace(/[\s│┃]+/g, '')
 }
 
 function collapseSpaces(text: string): string {
