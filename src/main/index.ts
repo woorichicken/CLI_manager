@@ -3553,7 +3553,7 @@ app.whenReady().then(async () => {
         if (!entry) return { connected: false, error: 'That host is no longer in the list.', tookMs: 0 }
         // a host that is off can still be checked: Check is how the person sees whether to turn it back on
         const destination = remoteHostDestination(entry.target)
-        return destination ? checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName }) : { connected: false, error: 'Not a valid ssh destination.', tookMs: 0 }
+        return destination ? checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName, keepPartial: true }) : { connected: false, error: 'Not a valid ssh destination.', tookMs: 0 }
     })
     // Settings › Remote hosts › My Macs (decision 0035): only the person, in the app's own window
     const fromMainWindow = (event: Electron.IpcMainInvokeEvent): void => {
