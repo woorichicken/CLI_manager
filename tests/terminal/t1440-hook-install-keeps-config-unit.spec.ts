@@ -301,6 +301,7 @@ function expectToldAndLeft(installer: HookInstaller): void {
     expect(error).toContain('~/.climanager/hook-state.json')
     expect(error).toContain('~/.climanager/backups/codex-config.toml.original')
     expect(error).not.toMatch(/some-tool|afplay|echo/)
+    expect(error).toMatch(/Write it on the notify line that is not in the text, then turn this on and off once\.$/)
     expect(fs.readFileSync(codexFile(), 'utf8')).toBe(file)
     expect(remembered()).toEqual(notes)
 }
@@ -394,6 +395,14 @@ for (const [what, arrive, remembers] of BOTH) test(`T1440 ${what}: turning off s
     expect(fs.readFileSync(codexFile(), 'utf8')).toBe(both)
     expectToldAndLeft(installer)
     if (remembers === 'theirs') expect(endTurn(installer)).toBe('now\n')
+
+    // the person does what the words say
+    edit((file) => file.split('\n').map((line, i, all) => (line === OURS(installer) && !all[i - 1]?.startsWith('To be told') ? lineOf(now) : line)).join('\n'))
+    expect(installer.change(ALL).codexNotify.error).toBeUndefined()
+    expect(installer.uninstall().codexNotify.error).toBeUndefined()
+    expect(notifies().filter((line) => line === lineOf(now)).length).toBeGreaterThan(0)
+    expect(fs.readFileSync(codexFile(), 'utf8')).not.toContain('codex-notify.sh')
+    expect(fs.readFileSync(codexFile(), 'utf8').replace(/"""[^]*?"""/g, '')).toContain(lineOf(now))
 })
 
 test('T1440 when the person takes our line out of the text, there is one place left and the notifier goes back to it', () => {
