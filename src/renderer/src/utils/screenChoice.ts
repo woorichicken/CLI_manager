@@ -1,6 +1,6 @@
 let choices = 0
 
-/** The person chose what to show: a session (sidebar row, tab, link, ⌘[ ]), a split pane, a page tab or Settings. */
+/** The person chose what to show: a session (sidebar row, tab, link, ⌘[ ], a new one started), a split pane, a page tab, another bot on the bot screen or Settings. */
 export function noteScreenChoice(): void {
     choices++
 }

@@ -1795,6 +1795,7 @@ function App() {
     }
 
     const handleAddSession = async (workspaceId: string, type: 'regular' | 'worktree' = 'regular', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host?: string; hostId?: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }): Promise<TerminalSession | undefined> => {
+        noteScreenChoice()
         const result = await window.api.addSession(workspaceId, type, branchName, initialCommand, sessionName, templateId, remote)
         if (!result) return undefined
 
