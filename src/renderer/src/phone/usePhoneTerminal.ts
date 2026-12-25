@@ -29,6 +29,8 @@ const RECONNECT_MAX_MS = 5000
 const STABLE_MS = 10_000
 /** Away from the page this long, the socket is not trusted on return — the chat's rule (phoneChatTransport.ts). */
 const STALE_AFTER_MS = 5_000
+/** A screen that takes longer than this to draw no longer keeps a line from being sent. */
+const DRAW_WAIT_MS = 3_000
 export const FONT_SIZE = 13
 /** before the bundled font has loaded, and for what it does not hold (box drawing, symbols) */
 const FALLBACK_FONT = 'Menlo, "SF Mono", Monaco, "Courier New", monospace'
@@ -51,6 +53,12 @@ function bundledFontLoaded(): boolean {
 
 export interface PhoneTerminalHandle {
     status: TerminalStatus
+    /** the number of the connection whose screen is on the grid; 0 until this one's is, when it holds the last one's or nothing */
+    drawn: number
+    /** the same, right now: a key pressed before React has drawn a lost connection asks here */
+    isDrawn(): boolean
+    /** this connection's screen came and is still not drawn after DRAW_WAIT_MS */
+    late: boolean
     size: { cols: number; rows: number } | null
     /** what the server says this device may do */
     role: PhoneRole | null
@@ -80,6 +88,9 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
     const listeners = useRef(new Set<() => void>())
     const socketRef = useRef<WebSocket | null>(null)
     const [status, setStatus] = useState<TerminalStatus>('connecting')
+    const [drawn, setDrawn] = useState(0)
+    const drawnRef = useRef(0)
+    const [late, setLate] = useState(false)
     const [size, setSize] = useState<{ cols: number; rows: number } | null>(null)
     const [role, setRole] = useState<PhoneRole | null>(null)
     const [notice, setNotice] = useState<string | null>(null)
@@ -136,8 +147,19 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
         let retry: number | null = null
         let retries = 0
         let liveSince = 0
+        let connection = 0
+        let drawWait: number | null = null
+        const markDrawn = (value: number): void => {
+            if (drawWait !== null) window.clearTimeout(drawWait)
+            drawWait = null
+            drawnRef.current = value
+            setDrawn(value)
+            setLate(false)
+        }
         const open = (): void => {
             setStatus('connecting')
+            markDrawn(0)
+            const number = ++connection
             const socket = new WebSocket(socketUrl(`${PHONE_API.terminal}?session=${encodeURIComponent(sessionId)}`))
             socketRef.current = socket
             socket.onmessage = (event) => {
@@ -152,12 +174,17 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
                         // read further up: as far from the end after the new history as before it, as the chat keeps its place
                         const above = term.buffer.active.baseY - term.buffer.active.viewportY
                         filling = true
+                        drawWait = window.setTimeout(() => setLate(true), DRAW_WAIT_MS)
                         term.reset()
                         term.resize(message.cols, message.rows)
                         term.write(message.data, () => {
                             if (termRef.current !== term) return
                             filling = false
                             if (above > 0) term.scrollLines(-above)
+                            // after what arrived with it: the output held for this view follows its snapshot at once
+                            term.write('', () => {
+                                if (termRef.current === term && socketRef.current === socket) markDrawn(number)
+                            })
                             changed()
                         })
                         setSize({ cols: message.cols, rows: message.rows })
@@ -185,6 +212,7 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
                 if (socketRef.current === socket) socketRef.current = null
                 if (stopped) return
                 setStatus((current) => (current === 'exited' ? current : 'closed'))
+                markDrawn(0)
                 if (liveSince && Date.now() - liveSince >= STABLE_MS) retries = 0
                 liveSince = 0
                 retry = window.setTimeout(() => {
@@ -231,6 +259,7 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
             window.removeEventListener('pageshow', now)
             if (retry !== null) window.clearTimeout(retry)
             if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current)
+            if (drawWait !== null) window.clearTimeout(drawWait)
             if (frame) window.cancelAnimationFrame(frame)
             for (const watcher of watchers) watcher.dispose()
             socketRef.current?.close()
@@ -281,6 +310,9 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
 
     return {
         status,
+        drawn,
+        isDrawn: () => drawnRef.current > 0,
+        late,
         size,
         role,
         notice,
