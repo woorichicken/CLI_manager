@@ -23,6 +23,13 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### 🐛 훅 연동 — 1.62.0 이 가져간 긴 글의 말이, 바로 끄면 진짜 알림이 될 수 있다
+- Date: 2026-12-25
+- Where: `src/main/HookInstaller.ts` `uninstall` 의 Codex 칸.
+- What: 1.62.0 이 `config.toml` 의 긴 글 속 `notify = …` 를 앱의 줄로 바꾼 뒤(진짜 알림은 없음), 사람이 그 말을 되돌려 적고 앱의 줄은 주석·`[표]` 안·메모로 남겨 둔 채 앱을 시작하지 않고 바로 끄면, 글의 말이 진짜 `notify` 가 된다. 말하지 않는다. 1.62.0 끼리는 안 생긴다. 앱을 한 번 시작한 뒤 끄거나 앱의 줄을 안 남겼으면 맞다.
+- Surfaced by: Codex 알림 고침의 리뷰 뒤 다른 조건을 재다가, 임시 HOME 에서 재현. 알고 받아들였다.
+- Fix direction: [`backlog.md`](backlog.md) 「기억해 둔 알림이 긴 글의 말인지, 끌 때에도 …」.
+
 ### 🐛 분할 — 문서·플러그인 칸의 × 를 누르면 활성이 쓰던 칸이 아닌 칸으로 간다
 - Date: 2026-12-25
 - Where: `src/renderer/src/components/HtmlDoc/DocSplitPane.tsx` · `Plugins/PluginSplitPane.tsx` 의 `onMouseDown={onActivate}`.
