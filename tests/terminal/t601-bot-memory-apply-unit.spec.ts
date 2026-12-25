@@ -55,6 +55,9 @@ const DRAFT = {
     add: ['2026-12-17 Likes a summary table first']
 }
 
+/** «주인: 아침에 보고» as an editor saves it in CP949. */
+const OWNER_CP949 = Buffer.from([0xc1, 0xd6, 0xc0, 0xce, 0x3a, 0x20, 0xbe, 0xc6, 0xc4, 0xa7, 0xbf, 0xa1, 0x20, 0xba, 0xb8, 0xb0, 0xed, 0x0a])
+
 function makeBot(memory = MEMORY): string {
     const root = tempDir()
     const made = createBotHome(root, { name: 'scout', soul: 'I scout.' })
@@ -683,7 +686,7 @@ test.describe('T601 second review', () => {
 const DRAFT_NORMAL = { keep: DRAFT.keep, merge: DRAFT.merge, retire: DRAFT.retire, add: DRAFT.add }
 
 test.describe('T601 second review — Autocron over a real home', () => {
-    function realHarness(home: string, wake: () => void | Promise<void> = () => {}) {
+    function realHarness(home: string, wake: () => void | Promise<void> = () => {}, now?: () => number) {
         const store = new CronStore(fakeStore())
         const made = store.create({ name: 'Night', schedule: '0 3 * * *', mode: 'bot', bot: 'scout', task: 'tidy' }, 'app')
         if (!made.ok) throw new Error(made.message)
@@ -699,6 +702,7 @@ test.describe('T601 second review — Autocron over a real home', () => {
             apiOn: () => false,
             notify: () => {},
             focusSession: () => true,
+            now,
             timing: { tidyWaitMs: 1_500, tidyPollMs: 20, tidySettleMs: 60, tidyBadSettleMs: 400 },
             bots: {
                 wake: async () => {
@@ -716,6 +720,50 @@ test.describe('T601 second review — Autocron over a real home', () => {
         return { store, service }
     }
     const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+    test('MEMORY.md that is not UTF-8: a night asks the bot once and says why, ten such nights switch the job off, and saved as UTF-8 it goes again', async () => {
+        const home = makeBot()
+        const broken = Buffer.concat([OWNER_CP949, Buffer.from(MEMORY)])
+        fs.writeFileSync(path.join(home, 'MEMORY.md'), broken)
+        const NIGHTS = Array.from({ length: BOT_TIDY_FAILURE_LIMIT + 2 }, (_, i) => new Date(2027, 0, i + 1, 3, 0).getTime())
+        const HOUR = 3_600_000
+        let startedAt = Date.now()
+        let shown = NIGHTS[0] - HOUR
+        let asked = 0
+        // each draft is another file, as a bot's is
+        const h = realHarness(home, () => writeDraft(home, { ...DRAFT, add: [`2027-01-01 Night ${++asked}`] }), () => shown + Date.now() - startedAt)
+        const at = async (time: number): Promise<void> => {
+            shown = time
+            startedAt = Date.now()
+            await h.service.tick()
+        }
+        const settled = () => expect.poll(() => h.store.runs()[0]?.note ?? '', { timeout: 5_000 }).not.toContain('waiting for its draft')
+        await at(shown)
+
+        await at(NIGHTS[0] + 1_000)
+        await settled()
+        expect(h.store.runs()[0]).toMatchObject({ status: 'failed', trigger: 'scheduled', note: expect.stringMatching(/^draft refused: not_editable — MEMORY\.md is not plain UTF-8 text/) })
+        for (const later of [60_000, HOUR, 20 * HOUR]) await at(NIGHTS[0] + later)
+        expect(asked, 'not again before the next night').toBe(1)
+
+        for (const night of NIGHTS.slice(1)) {
+            await at(night + 1_000)
+            await settled()
+        }
+        expect(asked, 'nor once it is switched off').toBe(BOT_TIDY_FAILURE_LIMIT)
+        const stopped = h.service.get('Night')!
+        expect(stopped.enabled).toBe(false)
+        expect(stopped.problem).toContain('MEMORY.md is not plain UTF-8 text')
+        expect(botMemoryView(home).lastRefusal).toMatchObject({ code: 'not_editable' })
+        expect(fs.readFileSync(path.join(home, 'MEMORY.md')).equals(broken)).toBe(true)
+
+        fs.writeFileSync(path.join(home, 'MEMORY.md'), `주인: 아침에 보고\n${MEMORY}`)
+        h.service.update('Night', { enabled: true })
+        await h.service.runNow('Night')
+        await settled()
+        expect(h.store.runs()[0]).toMatchObject({ status: 'started', note: expect.stringMatching(/^tidied: /) })
+        expect(botMemoryView(home).lastRefusal).toBeNull()
+    })
 
     test('review2 2 — a job removed while its run waits: a draft written after it is not applied', async () => {
         const home = makeBot()
@@ -947,9 +995,6 @@ test.describe('T601 last review', () => {
         expect(fs.existsSync(path.join(home, '.climanager/tidy/applied'))).toBe(false)
     })
 })
-
-/** «주인: 아침에 보고» as an editor saves it in CP949. */
-const OWNER_CP949 = Buffer.from([0xc1, 0xd6, 0xc0, 0xce, 0x3a, 0x20, 0xbe, 0xc6, 0xc4, 0xa7, 0xbf, 0xa1, 0x20, 0xba, 0xb8, 0xb0, 0xed, 0x0a])
 
 test.describe('T601 a file that is not UTF-8', () => {
     const bytes = (home: string, rel: string): Buffer => fs.readFileSync(path.join(home, rel))
