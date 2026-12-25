@@ -123,16 +123,29 @@ for (const list of LISTS) {
         expect((await world()).sent).toEqual([MINE])
     })
 
-    test(`T1533 ${list.where}: a day picked that was the deadline already is not saved over a later one when the panel closes`, async () => {
+    for (const [how, leave] of [['the panel closed', () => by('elsewhere').click()], ['Enter', () => field().press('Enter')], ['a press elsewhere in the panel', () => by('checklist-add-input').click()]] as const) {
+        test(`T1533 ${list.where}: a day picked that was the deadline already is not saved over a later one, ended with ${how}`, async () => {
+            await openField(list)
+            await someoneSets(list.id, MINE)
+            await field().fill(MINE)
+            await view.page.waitForTimeout(SAVED_BY_MS)
+            await someoneSets(list.id, THEIRS)
+            await leave()
+            await expect(field()).toHaveCount(0)
+            await view.page.waitForTimeout(SAVED_BY_MS)
+            expect(await world()).toMatchObject({ due: { [list.id]: THEIRS }, sent: [] })
+        })
+    }
+
+    test(`T1533 ${list.where}: a day picked that was the deadline already, then the field emptied: that is sent`, async () => {
         await openField(list)
         await someoneSets(list.id, MINE)
         await field().fill(MINE)
         await view.page.waitForTimeout(SAVED_BY_MS)
-        await someoneSets(list.id, THEIRS)
-        await by('elsewhere').click()
-        await expect(by('checklist-title')).toHaveCount(0)
-        await view.page.waitForTimeout(SAVED_BY_MS)
-        expect(await world()).toMatchObject({ due: { [list.id]: THEIRS }, sent: [] })
+        await field().fill('')
+        await field().press('Enter')
+        await expect(field()).toHaveCount(0)
+        expect((await world()).sent).toEqual([null])
     })
 
     // in the real date field: its parts are month, day and year, in the order of the window's language

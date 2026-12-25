@@ -45,10 +45,11 @@ export function DueEditor({ due, todayKey, complete, onSave, onStart, disabled =
     // The delayed save compares with the deadline main sent last, not the one this render saw.
     const savedRef = useRef(due ?? '')
     savedRef.current = due ?? ''
-    const openedWithRef = useRef('')
+    /** What this edit last did with a day: it opened with it, sent it, or found it set already. Only another one is the person's. */
+    const settledRef = useRef('')
     const readRef = useRef<string | null>('')
-    // sent and not back yet (another Mac takes a second): the blur after a picked day must not send it twice
-    const sentRef = useRef<string | null>(null)
+    // what was sent takes a second to come back from another Mac: until then the deadline shown is an old one
+    const hasSentRef = useRef(false)
     const saveDraftRef = useRef(() => {})
 
     // the panel can close under the field, which then hears no blur: a day picked just before is saved all the same
@@ -70,9 +71,10 @@ export function DueEditor({ due, todayKey, complete, onSave, onStart, disabled =
     }, [editing])
 
     const save = (value: string): void => {
-        const isUnchanged = sentRef.current === null ? value === openedWithRef.current || value === savedRef.current : value === sentRef.current
-        if (isUnchanged) return
-        sentRef.current = value
+        if (value === settledRef.current) return
+        settledRef.current = value
+        if (!hasSentRef.current && value === savedRef.current) return
+        hasSentRef.current = true
         onSave(value || null)
     }
     saveDraftRef.current = () => save(draft)
@@ -114,9 +116,9 @@ export function DueEditor({ due, todayKey, complete, onSave, onStart, disabled =
 
     const start = (): void => {
         setDraft(due ?? '')
-        openedWithRef.current = due ?? ''
+        settledRef.current = due ?? ''
         readRef.current = due ?? ''
-        sentRef.current = null
+        hasSentRef.current = false
         onStart?.()
         setEditing(true)
     }
