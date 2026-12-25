@@ -171,9 +171,10 @@ export function PhoneTerminal({ sessionId, deviceRole }: { sessionId: string; de
     // whose value never enters React state (PhoneSecretInput, after ovis SecretInput.tsx).
     const [secret, setSecret] = useState<string | null>(null)
     useLayoutEffect(() => {
-        const read = (): string | null => {
+        /** Whether the cursor still stands on the prompt's own row, one that wrapped included. */
+        const read = (): boolean => {
             const xterm = termHandle.current.terminal()
-            if (!xterm) return null
+            if (!xterm) return false
             const buffer = xterm.buffer.active
             const cursorRow = buffer.baseY + buffer.cursorY
             const rows: string[] = []
@@ -182,12 +183,13 @@ export function PhoneTerminal({ sessionId, deviceRole }: { sessionId: string; de
             }
             const prompt = secretPrompt(cursorRowsText(rows), xterm.cols)
             setSecret(prompt)
-            return prompt
+            const isOnItsRow = rows[rows.length - 1].trim() !== '' || buffer.getLine(cursorRow)?.isWrapped === true
+            return prompt !== null && isOnItsRow
         }
         if (drawn > 0) {
             // What was typed while connecting is settled by the screen it was typed for.
             const { line: typed, onScreen } = drafts.get(sessionId) ?? { line: '', onScreen: '' }
-            const kept = read() === null ? typed : onScreen
+            const kept = read() ? onScreen : typed
             keepDraft(sessionId, { line: kept, onScreen: kept })
             setLineState(kept)
         }
@@ -353,7 +355,7 @@ export function PhoneTerminal({ sessionId, deviceRole }: { sessionId: string; de
                         ))}
                     </div>
                     {secret !== null ? (
-                        <PhoneSecretInput key={secret} prompt={secret} connected={connected} onSend={(value) => term.sendLine(value, ENTER_GAP_MS)} />
+                        <PhoneSecretInput key={secret} prompt={secret} connected={connected && drawn > 0} onSend={(value) => term.sendLine(value, ENTER_GAP_MS)} />
                     ) : (
                     <form
                         className="phone-line"
