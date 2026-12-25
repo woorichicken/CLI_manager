@@ -72,7 +72,14 @@ export function MemoCard({ item, state, paper, ago, query, editing, startsColumn
         unsaved.current = { pages: next, seen: unsaved.current?.seen ?? item.pages, timer: setTimeout(saveNow, SAVE_DELAY_MS) }
         setDraft(next)
     }
-    useEffect(() => saveNow, [saveNow])
+    // when the card goes away, and when the window closes or reloads (nothing goes away then)
+    useEffect(() => {
+        window.addEventListener('pagehide', saveNow)
+        return () => {
+            window.removeEventListener('pagehide', saveNow)
+            saveNow()
+        }
+    }, [saveNow])
 
     const [turnedTo, setTurnedTo] = useState(0)
     const [drawn, setDrawn] = useState(pages)
