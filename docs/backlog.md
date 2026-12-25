@@ -171,9 +171,7 @@ Any session may append to `## Open` without running a curation skill.
   - 다른 맥이 한 번 답을 못 하면 체크리스트가 읽기 전용으로 바뀌며 쓰던 답이 사라진다(`ChecklistItemRow.tsx` `ItemAskBox`). 409 로 거절된 항목·제목의 고친 글도 버려진다 — 0034 는 다시 저장할 수 있다고 적었다.
   - 공지 `macs: "this"` 에 다른 맥 세션을 이름으로 주면 만들었다고 답하고 아무 데도 안 간다(`ControlApiService.ts` `checkMacs`). 방향: 빠진 세션을 답에 적거나 거절.
   - userData 를 복제한 맥이 `noticeOriginIds` 를 물려받아, 원래 맥이 새로 만든 공지를 셋째 맥에서 지우게 할 수 있다(`NoticeStore.ts` `originIds`·`keepCopies`).
-  - Loop 의 셸이 끝난 뒤 다시 켤 때 옛 `lastOutputAt` 이 남아 셸 준비 확인이 바로 통과한다(`LoopLauncher.ts`). T898 의 틀이 이 값을 비워서 안 보인다.
   - Loop 의 `problem` 이 그 Loop 를 가진 맥의 Loop 화면에는 안 보이고, 다음 회차가 돌면 사라진다.
-  - Loop 를 지우는 동안 시작이 줄에서 기다리면 새 셸이 남을 수 있다(`LoopLauncher.ts`).
   - 지운 맥의 인박스 요청을 셋째 맥이 계속 전하면, 읽은 것이 다시 안 읽음으로 돌아올 수 있다(`SharedInbox.ts`).
 - 트리거 — 누가 이 중 하나를 겪거나 그 파일을 다시 고칠 때. 쓰던 답이 사라지는 첫 줄부터.
 
