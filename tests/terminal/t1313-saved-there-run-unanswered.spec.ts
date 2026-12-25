@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import path from 'path'
 import { withTwoMacs } from './fixtures/two-macs'
 import { openLoopTab } from './helpers'
 
@@ -16,7 +17,8 @@ test('T1313 saved on another Mac and its run not answered: it is not said that i
         await form.getByTestId('autocron-mac').selectOption({ label: 'Mini' })
         await form.getByTestId('autocron-name').fill('Digest')
         await form.getByTestId('autocron-schedule').fill('0 8 1 1 *')
-        await form.getByTestId('autocron-agent').fill('claude')
+        // never a word of this field's list: Electron dies when a datalist opens in a hidden window (docs/found-defects.md)
+        await form.getByTestId('autocron-agent').fill(path.join(miniHome, 'claude'))
         await form.getByTestId('autocron-cwd').fill(miniHome)
         await form.getByTestId('autocron-prompt').fill('hello')
         await mac.app.evaluate(({ ipcMain }, message) => {
