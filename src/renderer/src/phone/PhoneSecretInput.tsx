@@ -12,6 +12,7 @@ import { validSecret } from './secretPrompt'
 export function PhoneSecretInput({ prompt, connected, onSend }: { prompt: string; connected: boolean; onSend: (value: string) => boolean }) {
     const input = useRef<HTMLInputElement>(null)
     const [error, setError] = useState<string | null>(null)
+    const [isSent, setIsSent] = useState(false)
 
     useEffect(() => {
         const clear = (): void => {
@@ -36,6 +37,7 @@ export function PhoneSecretInput({ prompt, connected, onSend }: { prompt: string
         () => () => {
             if (input.current) input.current.value = ''
             setError(null)
+            setIsSent(false)
         },
         [prompt, connected]
     )
@@ -50,12 +52,14 @@ export function PhoneSecretInput({ prompt, connected, onSend }: { prompt: string
                 if (!field || !connected) return
                 let value = field.value
                 field.value = ''
+                setIsSent(false)
                 if (!validSecret(value)) {
                     setError('Enter a single-line password or PIN.')
                     return
                 }
                 const sent = onSend(value)
                 value = ''
+                setIsSent(sent)
                 setError(sent ? null : 'Not sent — check the terminal before entering it again.')
             }}
         >
@@ -84,6 +88,11 @@ export function PhoneSecretInput({ prompt, connected, onSend }: { prompt: string
             {error && (
                 <p className="phone-secret-error" role="status">
                     {error}
+                </p>
+            )}
+            {isSent && (
+                <p className="phone-secret-sent" role="status" data-testid="phone-terminal-secret-sent">
+                    Sent. Type it again only if the terminal asks.
                 </p>
             )}
         </form>
