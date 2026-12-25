@@ -153,7 +153,7 @@ for (const older of OLD_SRC ? ['', 'Studio', 'Office', 'Office Studio'] : ['']) 
     /** The ids of the groups that are made, in this order: which of two is the lower one decides whose stays. */
     const ids = (order: readonly string[]): void => {
         let made = 0
-        ;(g('Book') as unknown as { deps: { newGroupId: () => string } }).deps.newGroupId = () => order[made++] ?? `group-z${made}`
+        for (const { group } of sim.macs.values()) (group as unknown as { deps: { newGroupId: () => string } }).deps.newGroupId = () => order[made++] ?? `group-z${made}`
     }
     const group = async (...names: string[]): Promise<void> => {
         for (const name of names) add(name)
@@ -256,6 +256,136 @@ for (const older of OLD_SRC ? ['', 'Studio', 'Office', 'Office Studio'] : ['']) 
             expect(sim.members('Studio')).toBeNull()
             expect(sim.members('Book')).toBeNull()
             expect(sim.view('Book').leaving).toEqual([])
+        })
+    }
+
+    for (const order of [['group-aaaa', 'group-bbbb'], ['group-bbbb', 'group-aaaa']]) {
+        const lower = order[0] < order[1] ? 'the old id stays' : 'the new id stays'
+        /** Book and Studio were a group; Studio was taken out while it was away, and has not heard. */
+        const stale = async (...names: string[]): Promise<void> => {
+            for (const name of names) add(name)
+            ids(order)
+            both('Book', 'Studio')
+            await sim.round(3)
+            expect(await sim.confirm('Book', 'Studio')).toEqual({ ok: true })
+            await sim.round(3)
+            await away('Studio', true)
+            g('Book').remove(sim.id('Studio'))
+            await sim.round(44)
+        }
+        const inAgain = async (): Promise<void> => {
+            shut.add('Studio>Book')
+            sim.link('Book', 'Studio')
+            await away('Studio', false)
+            expect(sim.members('Studio'), 'it has not heard').toEqual(['Book', 'Studio'])
+            expect(await sim.confirm('Book', 'Studio')).toEqual({ ok: true })
+        }
+        /** Out of the group for good, and said to be so only then. */
+        const isOut = async (from: string, name: string, stay: string[] | null): Promise<void> => {
+            for (let i = 0; i < 120; i++) {
+                await sim.round(1)
+                if (!sim.view(from).leaving.some((left) => left.id === sim.id(name) && left.itself !== 'done')) expect(sim.members(name), `«done» in round ${i}`).toBeNull()
+            }
+            expect(sim.members(name)).toBeNull()
+            expect(sim.members(from)).toEqual(stay)
+            expect(sim.view(from).leaving).toEqual([])
+        }
+
+        for (const gap of ['asleep by then', 'before its next look', 'a minute later']) {
+            test(`in again, and then it takes out the Mac that added it, ${gap}: they are not a group again (${lower})`, async () => {
+                await stale('Book', 'Studio')
+                await inAgain()
+                both('Book', 'Studio')
+                await g('Book').look()
+                sim.readTold()
+                shut.clear()
+                if (gap === 'asleep by then') await away('Book', true)
+                if (gap === 'a minute later') await sim.round(6)
+                expect(sim.members('Studio')).toEqual(['Book', 'Studio'])
+                expect(g('Studio').remove(sim.id('Book'))).toEqual({ ok: true })
+                if (gap === 'asleep by then') await away('Book', false)
+                both('Book', 'Studio')
+                await isOut('Studio', 'Book', null)
+            })
+        }
+
+        test(`a member that was off while the ids became one is taken out: it hears, whoever had added it (${lower})`, async () => {
+            await stale('Book', 'Office', 'Studio')
+            both('Book', 'Office')
+            await sim.round(3)
+            expect(await sim.confirm('Office', 'Book')).toEqual({ ok: true })
+            await sim.round(3)
+            await away('Office', true)
+            await inAgain()
+            shut.clear()
+            await sim.round(6)
+            expect(g('Book').remove(sim.id('Office'))).toEqual({ ok: true })
+            shut.add('Office>Book').add('Office>Studio')
+            await sim.round(3)
+            sim.macs.get('Office')!.sim.down = false
+            await isOut('Book', 'Office', ['Book', 'Studio'])
+        })
+
+        test(`one that never heard of the Mac that takes it out hears of it too (${lower})`, async () => {
+            await stale('Book', 'Office', 'Studio', 'Mini')
+            both('Mini', 'Office')
+            both('Mini', 'Book')
+            both('Book', 'Office')
+            await sim.round(3)
+            expect(await sim.confirm('Mini', 'Office')).toEqual({ ok: true })
+            await sim.round(3)
+            await away('Office', true)
+            expect(await sim.confirm('Mini', 'Book')).toEqual({ ok: true })
+            await sim.round(3)
+            both('Mini', 'Studio')
+            await inAgain()
+            shut.clear()
+            await sim.round(6)
+            expect(sim.members('Office'), 'it does not know of Book').toEqual(['Mini', 'Office'])
+            expect(g('Book').remove(sim.id('Office'))).toEqual({ ok: true })
+            shut.add('Office>Book').add('Office>Studio').add('Office>Mini')
+            await sim.round(3)
+            sim.macs.get('Office')!.sim.down = false
+            await isOut('Book', 'Office', ['Book', 'Mini', 'Studio'])
+        })
+
+        test(`a Mac that was out and off for long does not take back one that was in two groups since (${lower})`, async () => {
+            for (const name of ['Book', 'Office', 'Studio']) add(name)
+            ids(order)
+            sim.linkAll('Book', 'Office', 'Studio')
+            await sim.round(3)
+            expect(await sim.confirm('Book', 'Office', 'Studio')).toEqual({ ok: true })
+            await sim.round(4)
+            // with a card of its own to tell, as one the app made logins for
+            const studio = g('Studio') as unknown as { kept: { group: { cards?: Record<string, unknown> } } }
+            studio.kept.group = { ...studio.kept.group, cards: { [sim.id('Studio')]: { rev: 1, user: 'june', port: 22, hosts: ['Studio.local'], hostKey: `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI${'A'.repeat(43)}` } } }
+            await away('Studio', true)
+            g('Book').remove(sim.id('Studio'))
+            await sim.round(4)
+            // Office takes Book out, the word does not get through, and it adds Book again
+            const { deps } = g('Office') as unknown as { deps: { tell: (host: { target: string }, told: unknown) => Promise<void> } }
+            const { tell } = deps
+            deps.tell = async () => { throw new Error('Connection closed by remote host') }
+            shut.add('Book>Office')
+            g('Office').remove(sim.id('Book'))
+            both('Office', 'Book')
+            await sim.round(2)
+            expect(sim.members('Book'), 'it has not heard').toEqual(['Book', 'Office'])
+            if (older.includes('Office')) {
+                // the older app takes nobody in that still says it is in a group
+                expect(await sim.confirm('Office', 'Book')).toMatchObject({ ok: false, message: expect.stringContaining('Take it out there first') })
+                return
+            }
+            expect(await sim.confirm('Office', 'Book')).toEqual({ ok: true })
+            deps.tell = tell
+            shut.clear()
+            await sim.round(6)
+            expect(sim.members('Book')).toEqual(['Book', 'Office'])
+            g('Book').remove(sim.id('Office'))
+            await sim.round(45)
+            await away('Studio', false)
+            await sim.round(60)
+            for (const name of ['Book', 'Office', 'Studio']) expect(sim.members(name), name).toBeNull()
         })
     }
 

@@ -111,10 +111,11 @@ side is cleaned last, by the Mac that removed it, and when it is off, once it an
 address changed) still says it is in the group: «Add a Mac» takes it in again when that group is this one, or holds nobody
 that is not in this one. Its old group may have another id than this one and counted its versions by itself; the two are
 merged under the lower id. So the row of **every** member is written above what any old word says of it, not only the new
-one's: a member left at its version would be thrown out by the older word. A Mac that is out again before the merged id was
-heard is told once more under the id it says, and «done» is said only when it is out.
+one's: a member left at its version would be thrown out by the older word. Each Mac keeps every id its
+group went by (`aliases`): a member that was off through the merge still has the other one. A Mac that is taken out is told
+again under the id it says, a Mac that says it left under any of them is out, and «done» is said only when it is out.
 An entry whose address the person changed leads to nobody known until somebody answers there: it stays when the old Mac is
-taken out, nothing meant for that Mac is sent there, and what waits for it (requests read here) is kept.
+taken out, whoever answers there is first asked as a Mac never seen, and what waits for it (requests read here) is kept.
 
 - **Taking the line out does not end a connection that is open** (measured below). Each member also takes the Mac off the
   gate's list, so the next command on such a connection is refused, and ends the connections the gate wrote down for it: only

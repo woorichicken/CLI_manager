@@ -5,7 +5,7 @@ import type { HostCatalog } from '../../src/main/HostCatalog'
 import { INBOX_READS_KEY, SharedInbox } from '../../src/main/SharedInbox'
 import { readSharedItem, type SharedInbox as InboxItem } from '../../src/shared/sharedWork'
 import { GroupSshNet } from './fixtures/group-ssh-net'
-import { CatalogNet, sessionRows } from './fixtures/host-catalog-net'
+import { CatalogNet, sessionRows, sharedItems } from './fixtures/host-catalog-net'
 
 /**
  * T1503 — a Remote hosts entry whose address the person changed is no longer the Mac that answered at the old one: taking
@@ -158,6 +158,49 @@ test.describe('T1503 what waits for a Mac whose address was changed', () => {
             await net.round()
             await net.round()
             expect(catalog.otherMacs().map((mac) => mac.name)).toEqual(['Other'])
+        })
+    })
+
+    test('the first question to a changed address is one to a Mac never seen: a healthy Mac there keeps its id, and gets none of the other one\'s items', async () => {
+        const net = new CatalogNet()
+        let office = ''
+        // Book is in a group with Office alone, which does not list Book: what is new for it goes with Book's own question
+        net.extras = (sim) => (sim.name === 'Book' ? { group: { shares: (id) => id === office, members: () => ['mac-Book', office], mark: () => 'm' } } : {})
+        const book = net.add('Book', { rows: sessionRows('Book', 1), items: sharedItems('Book', { crons: 1, items: 0 }) })
+        const cat = (name: string): HostCatalog => net.macs.get(name)!.catalog as unknown as HostCatalog
+        net.add('Office', { rows: sessionRows('Office', 1) })
+        net.add('Other', { rows: sessionRows('Other', 1) })
+        office = cat('Office').me.id
+        const other = cat('Other').me.id
+        book.hosts.push({ target: 'Office', hostId: 'h-1', name: 'Office' })
+        try {
+            for (let i = 0; i < 12; i++) await net.round()
+            net.macs.get('Office')!.down = true
+            await net.round()
+            book.items = sharedItems('Book', { crons: 3, items: 2 }, 7)
+            cat('Book').ownChanged()
+            change(net, 'Other')
+            net.wire.length = 0
+            await net.round()
+            const [{ to, asked }] = net.wire.filter((entry) => entry.from === 'Book')
+            expect([to, asked.yourPulse, asked.since, asked.shared.items]).toEqual(['Other', 0, 0, []])
+            await net.round()
+            expect(cat('Other').me.id).toBe(other)
+        } finally {
+            net.close()
+        }
+    })
+
+    test('two names of one Mac, one of them pointed at another Mac: the Mac the other name leads to is not forgotten', async () => {
+        await moved(['Office'], async (net, catalog) => {
+            const id = (net.macs.get('Office')!.catalog as unknown as HostCatalog).me.id
+            net.macs.get('Book')!.hosts.push({ target: 'Office', hostId: 'h-again', name: 'Again' })
+            await net.round()
+            change(net, 'Other')
+            net.macs.get('Office')!.down = true
+            await net.round()
+            expect(catalog.otherMacs().map((mac) => mac.name).sort()).toEqual(['Office', 'Other'])
+            expect(catalog.hostsOf(id).map((host) => host.hostId)).toEqual(['h-again'])
         })
     })
 

@@ -645,12 +645,16 @@ export class HostCatalog {
         }
         this.store.pulse(this.now(), false, resting)
         const pushedSeq = this.store.seq
-        const since = entry.needFull ? 0 : entry.since
-        const push = this.store.delta(entry.pushed, entry.macId)
-        const yourPulse = entry.macId ? this.store.mac(entry.macId)?.pulse ?? 0 : 0
+        // whoever is at a changed address is asked as a Mac never seen: what was kept for the one before is not for it, nor that one's own rows, which it would pass back
+        const macId = this.leadsTo(host)
+        const isNew = macId === null
+        const since = isNew || entry.needFull ? 0 : entry.since
+        const push = this.store.delta(isNew ? 0 : entry.pushed, entry.macId)
+        const yourPulse = macId ? this.store.mac(macId)?.pulse ?? 0 : 0
         // a Mac whose entry is refused here (its clock is a day ahead) is asked for no items: they could not be kept
-        const refused = entry.macId !== null && !this.store.mac(entry.macId)
-        const shared: SharedPart = entry.macId !== null && !this.ownGroupHas(entry.macId) ? this.nothingShared() : { kinds: refused ? [] : SHARED_KINDS, holds: this.holdsFor(entry.macId, entry.kinds, true), ...this.shared.newerThan(entry.holds, entry.kinds), away: this.awayHere() }
+        const refused = macId !== null && !this.store.mac(macId)
+        const [kinds, held] = isNew ? [[], {}] : [entry.kinds, entry.holds]
+        const shared: SharedPart = macId !== null && !this.ownGroupHas(macId) ? this.nothingShared() : { kinds: refused ? [] : SHARED_KINDS, holds: this.holdsFor(macId, kinds, true), ...this.shared.newerThan(held, kinds), away: this.awayHere() }
         const body = Buffer.from(JSON.stringify({ mac: { id: this.store.me.id, name: this.store.me.name }, since, yourPulse, resting, macs: push.macs, rows: push.rows, whole: push.whole, shared }))
         let answer: { status: number; body: Buffer }
         try {
@@ -691,7 +695,9 @@ export class HostCatalog {
             const before = this.store.mac(entry.macId)
             entry.former = sameAddress && before ? { id: before.id, name: before.name, sessions: new Set(this.store.liveRows(before.id).map((row) => row.id)) } : null
             // another Mac at that address (a lost store there, or the entry now points elsewhere): start over both ways
-            if (this.store.forgetMac(entry.macId)) this.markDirty(true)
+            // one that another entry still leads to is not gone
+            const isListed = this.deps.hosts().some((other) => other.hostId !== host.hostId && this.leadsTo(other) === entry.macId)
+            if (!isListed && this.store.forgetMac(entry.macId)) this.markDirty(true)
             entry.was = entry.macId
             changedMac = true
         }
