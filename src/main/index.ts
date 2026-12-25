@@ -2034,6 +2034,7 @@ const dictationLog = new DictationLog({
 const dictation = new DictationService({
     helperPath: dictationHelperPath,
     recorder: dictationLog,
+    locale: () => (store.get('settings') as UserSettings | undefined)?.chat?.dictationLocale,
     send: (owner, event) => {
         const target = webContents.fromId(owner)
         if (target && !target.isDestroyed()) target.send('dictation-event', event)
@@ -6099,6 +6100,7 @@ app.whenReady().then(async () => {
     // Chat dictation. A run belongs to the window that started it and ends when it goes away or reloads.
     const dictationOwners = new Set<number>()
     ipcMain.handle('dictation-status', () => dictation.status())
+    ipcMain.handle('dictation-locales', () => dictation.locales())
     ipcMain.handle('dictation-start', (event, context: unknown) => {
         const sender = event.sender
         if (!dictationOwners.has(sender.id)) {

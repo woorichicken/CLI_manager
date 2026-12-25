@@ -34,7 +34,7 @@ import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCa
 import type { SessionTabsState } from '../shared/sessionTabs'
 import type { AgentCli, AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
 import type { OnboardingFinish, OnboardingState, SkillInstallResult } from '../shared/onboarding'
-import type { DictationCancelReason, DictationEvent, DictationOutcome, DictationStartContext, DictationStartResult, DictationStatus } from '../shared/dictation'
+import type { DictationCancelReason, DictationEvent, DictationLocalesResult, DictationOutcome, DictationStartContext, DictationStartResult, DictationStatus } from '../shared/dictation'
 
 // Custom APIs for renderer
 const browser: BrowserWindowApi = {
@@ -758,6 +758,7 @@ const api = {
     openDocPreview: (target: string): Promise<DocPreviewOpenResult> => ipcRenderer.invoke('doc-preview-open', target),
     // Chat dictation (macOS): src/main/Dictation.ts
     dictationStatus: (): Promise<DictationStatus> => ipcRenderer.invoke('dictation-status'),
+    dictationLocales: (): Promise<DictationLocalesResult> => ipcRenderer.invoke('dictation-locales'),
     startDictation: (context?: DictationStartContext): Promise<DictationStartResult> => ipcRenderer.invoke('dictation-start', context ?? {}),
     stopDictation: (id: number): Promise<void> => ipcRenderer.invoke('dictation-stop', id),
     cancelDictation: (id: number, reason?: DictationCancelReason): Promise<void> => ipcRenderer.invoke('dictation-cancel', id, reason),

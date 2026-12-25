@@ -18,7 +18,7 @@ import type { RemoteBotAnswerResult, RemoteBotItems } from '../shared/botItems'
 import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginInstallPreview, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { AgentCli, AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
 import type { OnboardingFinish, OnboardingState, SkillInstallResult } from '../shared/onboarding'
-import type { DictationCancelReason, DictationEvent, DictationOutcome, DictationStartContext, DictationStartResult, DictationStatus } from '../shared/dictation'
+import type { DictationCancelReason, DictationEvent, DictationLocalesResult, DictationOutcome, DictationStartContext, DictationStartResult, DictationStatus } from '../shared/dictation'
 
 declare global {
     interface Window {
@@ -497,6 +497,7 @@ declare global {
             openChatPath: (target: string, sessionId?: string) => Promise<{ success: boolean; error?: string }>
             openDocPreview: (target: string) => Promise<DocPreviewOpenResult>
             dictationStatus: () => Promise<DictationStatus>
+            dictationLocales: () => Promise<DictationLocalesResult>
             startDictation: (context?: DictationStartContext) => Promise<DictationStartResult>
             stopDictation: (id: number) => Promise<void>
             cancelDictation: (id: number, reason?: DictationCancelReason) => Promise<void>

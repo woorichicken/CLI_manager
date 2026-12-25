@@ -15,6 +15,7 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+- **고른 받아쓰기 언어가 이 맥에 없으면 Chat 의 마이크 단추가 까닭 없이 사라짐** (2026-12-25 PR 리뷰에서 코드로 확인) — `src/renderer/src/components/ChatView/useDictation.ts` 는 main 이 「못 한다」고 답하면 단추를 그리지 않는다. 저장값은 그대로 남고 Settings › Chat 「Dictation language」에는 「(not on this Mac)」이 보이지만, Chat 에서는 이유를 알 수 없다. 트리거: 같은 제보, 또는 설정이 맥 사이에 옮겨지게 될 때. 방향: 단추를 남기고, 누르면 까닭을 말한다.
 - **Autocron 폼에서 쓰던 글이나 남이 고친 것을 잃는 길 셋** (2026-12-25 PR 리뷰, 전부터) — ① 이 맥 예약의 Save 는 그사이 폰·에이전트·다른 창이 고친 것을 말없이 덮는다(`src/renderer/src/components/LoopDashboard/AutocronPanel.tsx`, 재현). 다른 맥 예약은 판을 견줘 막는다 ② 폼을 쓰다 목록의 다른 줄이나 다른 봇을 누르면 묻지 않고 글이 사라진다(두 리뷰어가 따로 봄) ③ 이 맥의 폴더 고르개를 연 채 맥을 바꾸고 고르면 이 맥의 폴더가 다른 맥 예약에 들어간다(드묾, 칸에는 보임). 트리거: 예약이 옛 내용으로 돌아갔거나 쓰던 폼이 사라졌다는 제보, 또는 이 폼을 다시 만질 때. 방향: 이 맥 것도 연 때의 판과 견주고, 고친 폼은 다른 줄을 누를 때 남겨 둔다.
 - **닫힌 세션의 메모에서 글을 잃을 수 있는 드문 길 둘** (2026-12-25 PR 리뷰에서 실제 화면 부품과 저장 모듈로 재현, 전부터) — ① Memos 카드를 고치는 채로 두고 세션이 50개 더 닫히면, 그 뒤 친 글이 말없이 저장되지 않는다: `src/main/ClosedMemos.ts` 는 최근에 닫힌 50개만 기억하고, `MemoCard.tsx` 는 거절을 읽지 않는다 ② 다른 맥 세션의 카드에 치는 0.5초 사이에 그 맥의 새 글이 오고 세션이 닫혔다 돌아오면 그 맥의 글이 없어진다: `src/main/index.ts` 의 `update-session-memo` 가 `lateSave` 에 보고 있던 글(`seen`)을 넘기지 않는다. 트리거: 메모가 옛 글로 돌아갔다는 제보, 또는 `ClosedMemos` 를 다시 만질 때(「다른 맥이 안 닿을 때 지운 메모」 항목과 함께). 방향: 남아 있는 닫힌 메모에는 늦은 저장도 받되 지운 메모는 되살리지 않는다. `seen` 을 넘겨 다르면 둘 다 남긴다.
 - **터미널 기록이 사라질 수 있는 좁은 길 둘** (2026-12-25 #579 리뷰에서 두 리뷰어가 유닛으로 재현, 전부터 — 실제로 겪은 사람은 없음) — `src/main/ScrollbackStore.ts` ① `load()` 가 읽기 오류도 「기록 없음」으로 돌려준다. 시작할 때 한 번 못 읽으면 다음 저장이 옛 기록을 덮는다 ② `run()` 의 `mirror.snapshot()` 이 `try` 밖이라 한 터미널의 읽기가 던지면(해석 안 된 출력이 50MB 넘게 밀릴 때) 같은 회차의 다른 세션 글도 저장되지 않는다. 트리거: 다시 켠 뒤 터미널 기록이 비었다는 제보, 또는 이 파일을 다시 만질 때. 방향: 못 읽은 것과 없는 것을 가르고, 못 읽었으면 그 세션은 덮어쓰지 않는다. 읽기는 세션마다 따로 잡는다.
@@ -1370,15 +1371,6 @@ Any session may append to `## Open` without running a curation skill.
 - Why deferred: 음성 AI 가 셸에 입력하는 길이 하나 더 생긴다 — API 키 비용·클라우드로 나가는 음성·위험 동작 확인(Hark R0~R3 같은)을 설계해야 한다. 앱에 「메인 에이전트」가 없어 누가 지휘하는지도 정해야 한다.
 - Trigger: 받아쓰기를 쓰면서 「말로 시키고 싶다」는 요구가 나올 때, 또는 사람이 시작하자고 할 때. Hark형(질문에 답)이 재료가 더 많이 있어 먼저 볼 후보다.
 - Fix direction(미정): Hark형 — 질문 대기가 뜨면 TTS 로 읽고, 받아쓰기 헬퍼로 답을 듣고, 질문 카드 경로로 보낸다. herdr형 — 실시간 음성 클라이언트가 Control API MCP 를 도구로 쓴다.
-- Owner: 없음
-
-### 받아쓰기 — 듣는 언어를 고르는 설정
-- PR 2026-12-12 night-1212: #359 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
-- Discovered: 2026-11-08 Chat 받아쓰기 시범.
-- Evidence: 헬퍼는 Mac 의 언어로 듣는다(`SFSpeechRecognizer()`, `native/dictation/main.swift`). `--locale` 은 받지만 앱이 넘기지 않는다.
-- Why deferred: 시범이라 가장 좁게 시작했다. 한국어 Mac 에서 영어로 말하면 한국어로 받아 적힌다.
-- Trigger: 시스템 언어와 다른 언어로 받아 적고 싶다는 말이 나올 때.
-- Fix direction: Settings › Terminal(Chat) 에 언어 선택, `dictation-start` 가 locale 을 넘기고 `status` 도 그 locale 로 기기 안 지원을 다시 본다.
 - Owner: 없음
 
 ### 보낸 기기에 맞춘 답변 형태(폰/컴퓨터)
