@@ -40,7 +40,7 @@ Object.assign(window, { saves, api: {
 function Page() {
     const [active, setActive] = useState(true)
     const [, redraw] = useState(0)
-    Object.assign(window, { show: setActive, closed: () => closed, end: (id = 's1') => new Promise<void>((done) => {
+    Object.assign(window, { show: setActive, closedMemos: () => closed, end: (id = 's1') => new Promise<void>((done) => {
         // the closed memos first, then the session leaves App's list
         closedOnce[id] = { sessionId: id, name: sessions.find((s) => s.id === id)!.name, folder: 'W', closedAt: 99 }
         keepClosed(id)
@@ -157,7 +157,7 @@ interface Page {
     back(memo?: string, id?: string): void
     order(ids: string[]): void
     alone(id: string): void
-    closed(): { sessionId: string; pages: string[] }[]
+    closedMemos(): { sessionId: string; pages: string[] }[]
     saves: string[][]
     kept?: Element | null
 }
@@ -173,7 +173,7 @@ const closeElsewhere = async (id: string): Promise<void> => {
     await view.page.evaluate((given) => (window as unknown as Page).end(given), id)
     await expect(view.page.locator(`[data-memo-card="${id}"][data-closed]`)).toHaveCount(1)
 }
-const closedPages = (id: string): Promise<string[] | undefined> => view.page.evaluate((given) => (window as unknown as Page).closed().find((memo) => memo.sessionId === given)?.pages, id)
+const closedPages = (id: string): Promise<string[] | undefined> => view.page.evaluate((given) => (window as unknown as Page).closedMemos().find((memo) => memo.sessionId === given)?.pages, id)
 const savedFor = (): Promise<string[]> => view.page.evaluate(() => [...new Set((window as unknown as Page).saves.map(([id]) => id!))])
 
 for (const shown of ['open', 'folded', 'found', 'the only memo'] as const) {
