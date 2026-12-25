@@ -51,6 +51,8 @@ export function PhoneSecretInput({ prompt, connected, onSend }: { prompt: string
                 const field = input.current
                 if (!field || !connected) return
                 let value = field.value
+                // the second press of a double tap on Send
+                if (isSent && !value) return
                 field.value = ''
                 setIsSent(false)
                 if (!validSecret(value)) {
@@ -92,7 +94,7 @@ export function PhoneSecretInput({ prompt, connected, onSend }: { prompt: string
             )}
             {isSent && (
                 <p className="phone-secret-sent" role="status" data-testid="phone-terminal-secret-sent">
-                    Sent. Type it again only if the terminal asks.
+                    Type it again only if the terminal asks.
                 </p>
             )}
         </form>
