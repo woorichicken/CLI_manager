@@ -3194,8 +3194,11 @@ export class ControlApiService {
         try {
             return await this.deps.remoteApi(destination, entry.name, { method, path, body: input.body, contentType: input.contentType, client: input.client, signal: input.signal })
         } catch (error) {
-            if (error instanceof RemoteApiError) throw new ControlApiError(error.status, error.code, error.message, error.details)
-            throw error
+            if (!(error instanceof RemoteApiError)) throw error
+            // a read may be sent again as it is
+            if (!error.mayHaveReached || method === 'GET') throw new ControlApiError(error.status, error.code, error.message, error.details)
+            const said = /[.!?]$/.test(error.message) ? error.message : `${error.message}.`
+            throw new ControlApiError(error.status, error.code, `${said} The request may have reached it — look before sending it again.`, { ...error.details, mayHaveReached: true })
         }
     }
 
