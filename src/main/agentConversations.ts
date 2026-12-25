@@ -277,9 +277,9 @@ async function readCandidate(file: string, agent: ConversationAgent, targetCwd?:
 /** Saved commands retain uncertain syntax; only the input field is used to start an agent. */
 function commandFor(session: TerminalSession, agent: ConversationAgent, front: AgentConversationFront, resolveAlias?: AliasResolver): AgentCommandDecision {
     if (session.cliToolName === agent && session.cliCommand) return decideAgentCommand(session.cliCommand, agent, resolveAlias)
-    for (const candidate of [session.initialCommand, front.kind === agent ? front.argv : undefined]) {
+    for (const [candidate, source] of [[session.initialCommand, 'line'], [front.kind === agent ? front.argv : undefined, 'process']] as const) {
         if (!candidate) continue
-        const decision = decideAgentCommand(candidate, agent, resolveAlias)
+        const decision = decideAgentCommand(candidate, agent, resolveAlias, source)
         if (decision.recognized) return decision
     }
     return decideAgentCommand(agent, agent, resolveAlias)

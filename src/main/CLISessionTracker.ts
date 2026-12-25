@@ -458,7 +458,7 @@ export class CLISessionTracker {
         if (last.words.some(({ text }) => PRIVATE_VALUE.test(text)) || maskSecretLines([line]).masked > 0) return undefined
         const { confident, inputCommand } = decideAgentCommand(line, 'claude', (name) => this.aliases.get(name))
         const command = confident ? this.withPathsOnly(inputCommand) : undefined
-        // An option behind the first words went with them, the second `--permission-mode` of a line too
+        // `withPathsOnly` ends at a word that is no path: an option behind it went too
         return command && this.optionsOf(line).length === this.optionsOf(command).length ? command : undefined
     }
 

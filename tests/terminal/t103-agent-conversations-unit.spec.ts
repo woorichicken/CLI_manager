@@ -332,7 +332,7 @@ test.describe('T103 agent conversations', () => {
         expect((await service.connect('terminal', { agent: 'codex', id: uuid(1) })).cliCommand).toBe('codex --model gpt-6.1')
         sessions[0].cliCommand = undefined
         front.argv = 'node /usr/local/bin/codex --model $(touch /tmp/unsafe)'
-        expect((await service.connect('terminal', { agent: 'codex', id: uuid(1) })).cliCommand).toBe(front.argv)
+        expect((await service.connect('terminal', { agent: 'codex', id: uuid(1) })).cliCommand).toBe('codex')
         expect(decideAgentCommand(front.argv, 'codex').inputCommand).toBe('codex')
     })
     test('does not inspect heads after the 2000-file or 90-day discovery budget', async () => {
