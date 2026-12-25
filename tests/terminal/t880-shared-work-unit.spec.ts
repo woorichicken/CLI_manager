@@ -7,6 +7,8 @@ import { HOST_CATALOG_TOMBSTONE_MS, readHostCatalogRows } from '../../src/shared
 import { readSharedItem, readSharedKinds, SHARED_ITEMS_MAX, SHARED_KINDS, SHARED_TEXT_MAX, type SharedCron, type SharedItem } from '../../src/shared/sharedWork'
 import type { Checklist, InboxRequest, LoopState } from '../../src/shared/types'
 import type { HostCatalog } from '../../src/main/HostCatalog'
+import { NoticeShare } from '../../src/main/NoticeShare'
+import { typedFromHere, type NoticeStore } from '../../src/main/NoticeStore'
 import { maskSecretLines } from '../../src/main/maskSecrets'
 import { checklistItemRev, checklistRev, cronRev, SHARED_ROWS_REFRESH_MS, SharedWorkRows, type SharedWorkSources } from '../../src/main/sharedWorkRows'
 import { BASE_TIME, CatalogNet, sessionRows, sharedItems, type SimMac } from './fixtures/host-catalog-net'
@@ -241,6 +243,33 @@ test.describe('T880 copies between Macs', () => {
         expect(jobs(b)).toContain('c:renamed')
         expect(catalog(b).hostOf(catalog(c).macId)).toMatchObject({ host: { hostId: 'h-c' }, reachable: true })
         expect(catalog(b).hostOf('mac-nobody')).toBeNull()
+    })
+
+    test('an entry pointed at a Mac on an app too old to say who it is: a notice for its sessions is typed from here, and the first Mac is gone', async () => {
+        const a = net.add('a')
+        for (const name of ['b', 'c']) net.add(name, { rows: sessionRows(name, 2), items: sharedItems(name, { crons: 1, items: 0 }) })
+        const c = net.macs.get('c')!
+        const updated = c.catalog.answer
+        net.link('a', 'b')
+        await rounds(net, 3)
+        expect(jobs(a)).toEqual(['b:b job 0 of the morning round'])
+
+        c.catalog.answer = undefined
+        a.hosts = [{ ...a.hosts[0], target: 'c' }]
+        await rounds(net, 1)
+        expect(catalog(a).listedMacs()).toMatchObject([{ id: null, targets: ['c'], reachable: true, current: false }])
+        const share = new NoticeShare({ store: {} as NoticeStore, me: () => ({ id: catalog(a).macId, name: 'a' }), macs: () => catalog(a).listedMacs(), call: async () => ({ status: 404, body: Buffer.from('{}') }) })
+        expect(typedFromHere({ macs: 'all' }, { id: 'c-s0000', name: '', workspaceName: '', agent: true, runsOn: 'c' }, share.macs())).toBe(true)
+        // five minutes on: not one more Mac in the list, that cannot be reached
+        await rounds(net, 30)
+        expect(catalog(a).state().hosts.map((host) => [host.hostId, host.unreachable, host.rows.map((row) => row.id)])).toEqual([['h-b', false, ['c-s0000', 'c-s0001']]])
+        expect(catalog(a).otherMacs()).toEqual([])
+        expect(jobs(a)).toEqual([])
+
+        c.catalog.answer = updated
+        await rounds(net, 2)
+        expect(catalog(a).listedMacs()).toMatchObject([{ id: catalog(c).macId, reachable: true, current: true }])
+        expect(jobs(a)).toEqual(['c:c job 0 of the morning round'])
     })
 
     test('pushed against what this Mac held before it lost it: not taken as whole, and all of it comes', async () => {

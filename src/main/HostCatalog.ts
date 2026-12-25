@@ -720,9 +720,7 @@ export class HostCatalog {
             const before = this.store.mac(entry.macId)
             entry.former = sameAddress && before ? { id: before.id, name: before.name, sessions: new Set(this.store.liveRows(before.id).map((row) => row.id)) } : null
             // another Mac at that address (a lost store there, or the entry now points elsewhere): start over both ways
-            // one that another entry still leads to is not gone
-            const isListed = this.deps.hosts().some((other) => other.hostId !== host.hostId && this.leadsTo(other) === entry.macId)
-            if (!isListed && this.store.forgetMac(entry.macId)) this.markDirty(true)
+            this.forgetUnlisted(entry.macId, host)
             entry.was = entry.macId
             changedMac = true
         }
@@ -758,6 +756,12 @@ export class HostCatalog {
         this.dirty = true
     }
 
+    /** The Mac an entry led to until another one answered there. One that another entry still leads to is not gone. */
+    private forgetUnlisted(macId: string, host: HostSessionsHost): void {
+        const isListed = this.deps.hosts().some((other) => other.hostId !== host.hostId && this.leadsTo(other) === macId)
+        if (!isListed && this.store.forgetMac(macId)) this.markDirty(true)
+    }
+
     private async readLegacy(host: HostSessionsHost, entry: HostEntry): Promise<void> {
         const failed = (): void => {
             entry.catalog = 'down'
@@ -779,6 +783,11 @@ export class HostCatalog {
         }
         if (this.entries.get(host.hostId) !== entry) return
         const now = this.now()
+        if (entry.macId !== null && this.leadsTo(host) === null) {
+            // it does not say who it is, but the Mac known here answered at another address
+            this.forgetUnlisted(entry.macId, host)
+            Object.assign(entry, { macId: null, macTarget: null, since: 0, pushed: 0, kinds: [], holds: {}, needFull: false, was: entry.macId, former: null } satisfies Partial<HostEntry>)
+        }
         entry.groupMark = null
         entry.legacy = { readAt: now, sessions: rows }
         entry.readAt = now
