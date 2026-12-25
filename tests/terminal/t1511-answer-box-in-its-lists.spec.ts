@@ -3,7 +3,8 @@ import { openComponentPage, type ComponentPage } from './fixtures/component-page
 
 /**
  * T1511 — the answer box where it is really used, the checklist panel and the bot's list of the sidebar: Esc closes
- * either whatever has the keys, and an answer another Mac may have taken is not shown as one that did not go.
+ * either whatever has the keys, and an answer another Mac may have taken is not shown as one that did not go. What was
+ * being typed in «Add an item…» stays with its own checklist until it was added.
  */
 
 const ENTRY = `
@@ -18,18 +19,22 @@ let result: unknown = { ok: true }
 let draw = () => {}
 const ask = () => ({ id: 'q1', text: 'Ship it?', replies: [], at: 1 })
 const itemNow = () => ({ id: 'one', text: 'Build', createdAt: 1, status: state, assignee: { kind: 'bot', name: 'scout' }, ask: ask() })
-const listNow = () => ({ id: 'a', title: 'Release', client: 'app', createdAt: 1, updatedAt: 1, items: [itemNow()] })
+let added: string[] = []
+const adds: Array<{ text: string; end: (answer: unknown) => void }> = []
+const listNow = () => ({ id: 'a', title: 'Release', client: 'app', createdAt: 1, updatedAt: 1, items: [itemNow(), ...added.map((text, n) => ({ id: 'added' + n, text, createdAt: 1 }))] })
+const second = { id: 'b', title: 'Second', client: 'app', createdAt: 1, updatedAt: 1, items: [] }
 const answered = async () => { state = (result as any).took === false ? state : 'working'; setTimeout(() => draw(), 0); return result }
 const api = {
     getChecklists: async () => [],
     answerChecklistItem: answered,
-    editOwnerChecklist: answered,
+    editOwnerChecklist: (_mac: string, _id: string, edit: { kind: string; text: string }) => edit.kind === 'add-item' ? new Promise((end) => adds.push({ text: edit.text, end })) : answered(),
     answerRemoteBotItem: answered,
-    getOwnerChecklist: async () => ({ ok: true, value: { checklist: listNow(), revs: { rev: 'r', headRev: 'h', itemRevs: { one: 'i' } } } }),
+    getOwnerChecklist: async (_mac: string, id: string) => ({ ok: true, value: { checklist: id === 'b' ? second : listNow(), revs: { rev: 'r', headRev: 'h', itemRevs: { one: 'i' } } } }),
     listRemoteBotItems: async () => ({ items: [{ checklistId: 'a', checklistTitle: 'Release', itemId: 'one', n: 1, text: 'Build', state, wait: null, ask: ask(), answer: null, closedAt: null }], problem: null, readAt: 1 })
 }
 Object.assign(window, {
     give: (given: unknown) => { result = given },
+    adds, has: (text: string) => { added = [...added, text]; draw() },
     api: new Proxy(api, { get: (all: any, name: string) => all[name] ?? (name.startsWith('on') ? () => () => {} : async () => null) })
 })
 const mac = { id: 'mini', name: 'Mini', hostIds: [], direct: true, reachable: true, older: false, asOf: null }
@@ -37,8 +42,10 @@ const hosts = [{ hostId: 'mini', hostName: 'Mini', host: 'mini', bots: [{ name: 
 const nothing = () => {}
 function Panel({ there }: { there: boolean }) {
     const [open, setOpen] = useState(false)
-    const list = there ? { ...listNow(), other: { mac, rev: 'r' + state, itemRevs: { one: 'i' }, project: null, assigneeNames: {}, sessionNames: {} } } : listNow()
-    const nav = { checklists: [list], all: [list], current: list, macs: [], onMac: null, setOnMac: nothing, index: 0, page: nothing, select: nothing }
+    const [index, setIndex] = useState(0)
+    const onMini = (list: object) => ({ ...list, other: { mac, rev: 'r' + state + added.length, itemRevs: { one: 'i' }, project: null, assigneeNames: {}, sessionNames: {} } })
+    const lists = there ? [onMini(listNow()), onMini(second)] : [listNow()]
+    const nav = { checklists: lists, all: lists, current: lists[index], macs: [], onMac: null, setOnMac: nothing, index, page: () => setIndex((now) => 1 - now), select: nothing }
     return <><button onClick={() => setOpen(true)}>open</button>{open && <ChecklistPanel nav={nav as never} workspaces={[]} todayKey="2026-12-24" onClose={() => setOpen(false)} style={{ position: 'fixed', top: 60, left: 10, width: 320 }} />}</>
 }
 function Page() {
@@ -122,6 +129,7 @@ test('Esc closes the checklist panel after a refused deadline took its field awa
     await show('other')
     await give({ ok: false, took: false, changed: true, message: 'It was changed on Mini meanwhile.' })
     await box().fill('ship it')
+    await view.page.getByTestId('checklist-add-input').fill('write the caption')
     await view.page.getByTestId('checklist-set-due').click()
     await view.page.getByTestId('checklist-due-input').fill('2027-01-05')
     await expect(view.page.getByTestId('checklist-due-input')).toHaveCount(0)
@@ -130,6 +138,70 @@ test('Esc closes the checklist panel after a refused deadline took its field awa
     await expect(panel()).toHaveCount(0)
     await view.page.getByRole('button', { name: 'open', exact: true }).click()
     await expect(box()).toHaveValue('ship it')
+    await expect(view.page.getByTestId('checklist-add-input')).toHaveValue('write the caption')
+})
+
+test.describe('an item being added on another Mac', () => {
+    const add = (): Locator => view.page.getByTestId('checklist-add-input')
+    const reopen = (): Promise<void> => view.page.getByRole('button', { name: 'open', exact: true }).click()
+    const adds = (): Promise<string[]> => view.page.evaluate(() => (window as unknown as { adds: Array<{ text: string }> }).adds.map((one) => one.text))
+    const end = (n: number, answer: unknown): Promise<void> => view.page.evaluate(([at, given]) => (window as unknown as { adds: Array<{ end: (answer: unknown) => void }> }).adds[at as number].end(given), [n, answer] as [number, unknown])
+    const has = (text: string): Promise<void> => view.page.evaluate((words) => (window as unknown as { has: (text: string) => void }).has(words), text)
+
+    test('added after the panel was closed: not in the field when it opens again', async () => {
+        await show('other')
+        await add().fill('write the caption')
+        await add().press('Enter')
+        await box().press('Escape')
+        await expect(panel()).toHaveCount(0)
+        await end(0, { ok: true, value: null })
+        await reopen()
+        await expect(add()).toBeFocused()
+        await expect(add()).toHaveValue('')
+    })
+
+    test('opened again while it is on its way: it is not sent twice, and goes once it was added', async () => {
+        await show('other')
+        await add().fill('write the caption')
+        await add().press('Enter')
+        await box().press('Escape')
+        await reopen()
+        await expect(add()).toHaveValue('write the caption')
+        await add().press('Enter')
+        await end(0, { ok: true, value: null })
+        await expect(add()).toHaveValue('')
+        expect(await adds()).toEqual(['write the caption'])
+    })
+
+    test('half written, it is not in the field of another checklist', async () => {
+        await show('other')
+        await add().fill('for Release')
+        await box().press('Escape')
+        await reopen()
+        await view.page.getByTestId('checklist-next').click()
+        await expect(view.page.getByTestId('checklist-title')).toHaveText('Second')
+        await expect(add()).toHaveValue('')
+        await add().fill('buy milk')
+        await add().press('Enter')
+        await view.page.getByTestId('checklist-next').click()
+        await expect(add()).toHaveValue('for Release')
+        expect(await adds()).toEqual(['buy milk'])
+    })
+
+    test('nobody knows whether it was added: it stays, until the checklist has one more that says the same', async () => {
+        await show('other')
+        await has('write the caption')
+        await add().fill('write the caption')
+        await add().press('Enter')
+        await end(0, { ok: false, unknown: true, message: 'No answer came back from Mini.' })
+        await expect(view.page.getByText('No answer came back from Mini.')).toBeVisible()
+        await expect(add()).toHaveValue('write the caption')
+        await box().press('Escape')
+        await reopen()
+        await expect(add()).toHaveValue('write the caption')
+        await has('write the caption')
+        await expect(add()).toHaveValue('')
+    })
 })
 
 for (const where of ['other', 'bots'] as const) {
