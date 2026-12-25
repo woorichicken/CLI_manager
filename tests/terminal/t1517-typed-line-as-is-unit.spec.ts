@@ -36,7 +36,11 @@ const AS_TYPED: Record<string, string[]> = {
     'after a paste': ['\x1b[200~cd one\x1b[201~', ...' && cd two && claude'],
     'a letter erased with Ctrl+D': [...'cd one', '\x04', ...' && cd two && claude'],
     'a Korean option value': [...'cldy --add-dir ~/문서'],
-    'a Korean letter erased': [...'cd ~/작', '\x7f', ...'a && claude']
+    'a word erased with Option+Backspace': [...'cd one && cldx', '\x1b\x7f', ...'cldy'],
+    'an arrow, then the agent': [...'cd one && ', '\x1b[D', '\x1b[C', ...'cldy'],
+    'a pasted end of the command before it': [...'cd ', '\x1b[200~one &&\x1b[201~', ...' cldy'],
+    'found with Ctrl+R': ['\x12', ...'cldy'],
+    'a combining letter erased': [...'cd e', '\u0301', '\x7f', ...' && claude']
 }
 
 for (const [name, keys] of Object.entries(AS_TYPED)) {
@@ -49,6 +53,8 @@ const ANEW: Record<string, [string[], string]> = {
     'claude': [[...'claude'], 'claude'],
     'an alias after a setup command': [[...'glm-on && cldy'], 'glm-on && cldy'],
     'a letter erased': [[...'cd onee', '\x7f', ...' && claude'], 'cd one && claude'],
+    'Korean letters erased': [[...'치요', '\x7f', '\x7f', ...'cldy'], 'cldy'],
+    'a Korean letter erased in the middle': [[...'cd ~/작', '\x7f', ...'a && claude'], 'cd ~/a && claude'],
     'after an arrow': [['\x1b[A', '\x1b[B', ...'cldy --model opus'], 'cldy --model opus'],
     'after Ctrl+U': [[...'cd 작업', '\x15', ...'cd one && claude'], 'cd one && claude'],
     'after Ctrl+C': [[...'cd 작업', '\x03', ...'cd one && claude'], 'cd one && claude'],

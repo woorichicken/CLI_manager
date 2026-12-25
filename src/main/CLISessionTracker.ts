@@ -22,6 +22,10 @@ function lastCommandText(commandLine: string): string {
     return (last ? commandLine.slice(last.start) : commandLine.split(/&&|;/).pop() ?? '').trim()
 }
 
+const NOT_ASCII = /[^\x20-\x7e]/
+const IS_CONTROL = /[\x00-\x1f\x7f-\x9f]/
+const COMBINES = /\p{M}/u
+
 export interface CLIToolConfig {
     name: string
     commands: string[]
@@ -87,9 +91,9 @@ const DEFAULT_CLI_TOOLS: CLIToolConfig[] = [
 export class CLISessionTracker {
     private lineBuffers: Map<string, string> = new Map()
     /**
-     * Lines whose buffer is not all of what the shell holds. `before`: something unseen comes ahead of it (a paste, a
-     * recalled command). `inside`: something typed between is not in it as the shell has it (a completion, a key that
-     * moves or erases, a letter outside ASCII). Until the line is sent or dropped.
+     * Lines whose buffer is not all of what the shell holds. `before`: something unseen may come ahead of it (a paste, a
+     * recalled command). `inside`: letters already typed were moved, erased or completed by a key not followed here, or
+     * the line was searched for. Until the line is sent or dropped.
      */
     private lineGaps = new Map<string, 'before' | 'inside'>()
     private resumeBuffers = new Map<string, string>()
@@ -267,9 +271,10 @@ export class CLISessionTracker {
         // Multi-byte data (paste, escape sequences) pass through
         if (data.length > 1 && data !== '\r' && data !== '\n') {
             // Could be paste or escape sequence - clear buffer as it's unreliable
+            const isSent = /[\r\n\x03]$/.test(data) && !this.pasting.has(terminalId)
+            if (isSent) this.lineGaps.delete(terminalId)
+            else this.markGap(terminalId)
             this.lineBuffers.delete(terminalId)
-            if (/[\r\n\x03]$/.test(data) && !this.pasting.has(terminalId)) this.lineGaps.delete(terminalId)
-            else this.lineGaps.set(terminalId, 'before')
             return false
         }
 
@@ -278,7 +283,7 @@ export class CLISessionTracker {
         // Ctrl+C or Ctrl+D - clear buffer
         if (char === '\x03' || char === '\x04') {
             // Ctrl+D with letters on the line edits it; on an empty one it ends the program that had the keys
-            if (char === '\x04' && this.lineBuffers.get(terminalId)) this.lineGaps.set(terminalId, 'before')
+            if (char === '\x04' && this.lineBuffers.get(terminalId)) this.markGap(terminalId)
             else this.lineGaps.delete(terminalId)
             this.lineBuffers.delete(terminalId)
             return false
@@ -303,7 +308,8 @@ export class CLISessionTracker {
         // Enter
         if (char === '\r' || char === '\n') {
             const buffer = (this.lineBuffers.get(terminalId) || '').trim()
-            const gap = this.lineGaps.get(terminalId)
+            // A letter outside ASCII may not be one key to erase, nor come back as it was: such a line is not typed anew
+            const gap = NOT_ASCII.test(buffer) ? 'inside' : this.lineGaps.get(terminalId)
             this.lineBuffers.delete(terminalId)
             if (!this.pasting.has(terminalId)) this.lineGaps.delete(terminalId)
 
@@ -340,12 +346,18 @@ export class CLISessionTracker {
         // Ctrl+L draws the screen again and leaves the line
         if (char === '\x0c') return false
 
-        const buf = this.lineBuffers.get(terminalId) || ''
-        const isControl = char < ' ' || (char > '~' && char < '\xa0')
-        if (!isControl) this.lineBuffers.set(terminalId, buf + char)
-        if (isControl || char > '~') this.lineGaps.set(terminalId, buf || !isControl ? 'inside' : this.lineGaps.get(terminalId) ?? 'before')
+        if (IS_CONTROL.test(char)) this.markGap(terminalId, char === '\x12' ? 'inside' : undefined)
+        else {
+            this.lineBuffers.set(terminalId, (this.lineBuffers.get(terminalId) || '') + char)
+            if (COMBINES.test(char)) this.lineGaps.set(terminalId, 'inside')
+        }
 
         return false
+    }
+
+    /** Something this buffer cannot follow happened to the line: `inside` when it already held letters. */
+    private markGap(terminalId: string, gap: 'before' | 'inside' = this.lineBuffers.get(terminalId) ? 'inside' : 'before'): void {
+        if (this.lineGaps.get(terminalId) !== 'inside') this.lineGaps.set(terminalId, gap)
     }
 
     /**
