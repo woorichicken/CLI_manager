@@ -55,6 +55,9 @@ const DRAFT = {
     add: ['2026-12-17 Likes a summary table first']
 }
 
+/** «주인: 아침에 보고» as an editor saves it in CP949. */
+const OWNER_CP949 = Buffer.from([0xc1, 0xd6, 0xc0, 0xce, 0x3a, 0x20, 0xbe, 0xc6, 0xc4, 0xa7, 0xbf, 0xa1, 0x20, 0xba, 0xb8, 0xb0, 0xed, 0x0a])
+
 function makeBot(memory = MEMORY): string {
     const root = tempDir()
     const made = createBotHome(root, { name: 'scout', soul: 'I scout.' })
@@ -683,7 +686,7 @@ test.describe('T601 second review', () => {
 const DRAFT_NORMAL = { keep: DRAFT.keep, merge: DRAFT.merge, retire: DRAFT.retire, add: DRAFT.add }
 
 test.describe('T601 second review — Autocron over a real home', () => {
-    function realHarness(home: string, wake: () => void | Promise<void> = () => {}) {
+    function realHarness(home: string, wake: () => void | Promise<void> = () => {}, now?: () => number) {
         const store = new CronStore(fakeStore())
         const made = store.create({ name: 'Night', schedule: '0 3 * * *', mode: 'bot', bot: 'scout', task: 'tidy' }, 'app')
         if (!made.ok) throw new Error(made.message)
@@ -699,6 +702,7 @@ test.describe('T601 second review — Autocron over a real home', () => {
             apiOn: () => false,
             notify: () => {},
             focusSession: () => true,
+            now,
             timing: { tidyWaitMs: 1_500, tidyPollMs: 20, tidySettleMs: 60, tidyBadSettleMs: 400 },
             bots: {
                 wake: async () => {
@@ -716,6 +720,50 @@ test.describe('T601 second review — Autocron over a real home', () => {
         return { store, service }
     }
     const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+    test('MEMORY.md that is not UTF-8: a night asks the bot once and says why, ten such nights switch the job off, and saved as UTF-8 it goes again', async () => {
+        const home = makeBot()
+        const broken = Buffer.concat([OWNER_CP949, Buffer.from(MEMORY)])
+        fs.writeFileSync(path.join(home, 'MEMORY.md'), broken)
+        const NIGHTS = Array.from({ length: BOT_TIDY_FAILURE_LIMIT + 2 }, (_, i) => new Date(2027, 0, i + 1, 3, 0).getTime())
+        const HOUR = 3_600_000
+        let startedAt = Date.now()
+        let shown = NIGHTS[0] - HOUR
+        let asked = 0
+        // each draft is another file, as a bot's is
+        const h = realHarness(home, () => writeDraft(home, { ...DRAFT, add: [`2027-01-01 Night ${++asked}`] }), () => shown + Date.now() - startedAt)
+        const at = async (time: number): Promise<void> => {
+            shown = time
+            startedAt = Date.now()
+            await h.service.tick()
+        }
+        const settled = () => expect.poll(() => h.store.runs()[0]?.note ?? '', { timeout: 5_000 }).not.toContain('waiting for its draft')
+        await at(shown)
+
+        await at(NIGHTS[0] + 1_000)
+        await settled()
+        expect(h.store.runs()[0]).toMatchObject({ status: 'failed', trigger: 'scheduled', note: expect.stringMatching(/^draft refused: not_editable — MEMORY\.md is not plain UTF-8 text/) })
+        for (const later of [60_000, HOUR, 20 * HOUR]) await at(NIGHTS[0] + later)
+        expect(asked, 'not again before the next night').toBe(1)
+
+        for (const night of NIGHTS.slice(1)) {
+            await at(night + 1_000)
+            await settled()
+        }
+        expect(asked, 'nor once it is switched off').toBe(BOT_TIDY_FAILURE_LIMIT)
+        const stopped = h.service.get('Night')!
+        expect(stopped.enabled).toBe(false)
+        expect(stopped.problem).toContain('MEMORY.md is not plain UTF-8 text')
+        expect(botMemoryView(home).lastRefusal).toMatchObject({ code: 'not_editable' })
+        expect(fs.readFileSync(path.join(home, 'MEMORY.md')).equals(broken)).toBe(true)
+
+        fs.writeFileSync(path.join(home, 'MEMORY.md'), `주인: 아침에 보고\n${MEMORY}`)
+        h.service.update('Night', { enabled: true })
+        await h.service.runNow('Night')
+        await settled()
+        expect(h.store.runs()[0]).toMatchObject({ status: 'started', note: expect.stringMatching(/^tidied: /) })
+        expect(botMemoryView(home).lastRefusal).toBeNull()
+    })
 
     test('review2 2 — a job removed while its run waits: a draft written after it is not applied', async () => {
         const home = makeBot()
@@ -945,5 +993,77 @@ test.describe('T601 last review', () => {
         expect(fs.existsSync(path.join(home, 'memory'))).toBe(false)
         expect(fs.existsSync(path.join(home, '.climanager/tidy/history'))).toBe(false)
         expect(fs.existsSync(path.join(home, '.climanager/tidy/applied'))).toBe(false)
+    })
+})
+
+test.describe('T601 a file that is not UTF-8', () => {
+    const bytes = (home: string, rel: string): Buffer => fs.readFileSync(path.join(home, rel))
+    /** Every file of the home but the tidy log, with what is in it. */
+    const all = (home: string): Record<string, string> =>
+        Object.fromEntries((fs.readdirSync(home, { recursive: true }) as string[]).filter((rel) => fs.statSync(path.join(home, rel)).isFile() && !rel.endsWith('log.jsonl')).map((rel) => [rel, bytes(home, rel).toString('hex')]))
+
+    test('MEMORY.md with a line that is not: no tidy-up, dry or not, and nothing but the refusal is written; saved as UTF-8 it goes', () => {
+        const home = makeBot()
+        fs.writeFileSync(path.join(home, 'MEMORY.md'), Buffer.concat([OWNER_CP949, Buffer.from(MEMORY)]))
+        writeDraft(home, DRAFT)
+        const before = all(home)
+        expect(codeOf(() => tidyBotMemory(home, { dry: true, now: NOW }))).toBe('409 not_editable')
+        expect(fs.existsSync(path.join(home, '.climanager/tidy/log.jsonl'))).toBe(false)
+        expect(codeOf(() => tidyBotMemory(home, { now: NOW }))).toBe('409 not_editable')
+        expect(codeOf(() => tidyBotMemory(home, { draft: DRAFT, now: NOW }))).toBe('409 not_editable')
+        expect(all(home), 'the draft is still there too').toEqual(before)
+        expect(logLines(home).map((line) => [line.kind, line.code])).toEqual([['refused', 'not_editable'], ['refused', 'not_editable']])
+        expect(botMemoryView(home)).toMatchObject({ canUndo: false, tidiedAt: null, lastRefusal: { code: 'not_editable' } })
+        expect(botTidyRequest(home), 'the bot is not to write it again itself').toContain('the bot leaves it as it is')
+
+        const utf8 = `주인: 아침에 보고\n${MEMORY}`
+        fs.writeFileSync(path.join(home, 'MEMORY.md'), utf8)
+        expect(tidyBotMemory(home, { now: NOW }).applied).toBe(true)
+        undoBotMemoryTidy(home)
+        expect(read(home, 'MEMORY.md')).toBe(utf8)
+    })
+
+    test('memory/archive.md that is not: a tidy-up that would add to it is refused, one that takes nothing out is not; nor is it rewritten by Undo', () => {
+        const home = makeBot()
+        fs.mkdirSync(path.join(home, 'memory'))
+        fs.writeFileSync(path.join(home, 'memory/archive.md'), OWNER_CP949)
+        const before = all(home)
+        for (const dry of [true, false]) expect(codeOf(() => tidyBotMemory(home, { draft: DRAFT, dry, now: NOW }))).toBe('409 not_editable')
+        expect(all(home)).toEqual(before)
+        const keep = MEMORY.split('\n').filter((line) => line.startsWith('- ')).map((line) => line.slice(2))
+        expect(tidyBotMemory(home, { draft: { keep, retire: [], merge: [], add: DRAFT.add }, now: NOW }).applied).toBe(true)
+        expect(bytes(home, 'memory/archive.md').equals(OWNER_CP949)).toBe(true)
+
+        const later = makeBot()
+        tidyBotMemory(later, { draft: DRAFT, now: NOW })
+        fs.appendFileSync(path.join(later, 'memory/archive.md'), OWNER_CP949)
+        const tidied = all(later)
+        expect(codeOf(() => undoBotMemoryTidy(later))).toBe('409 not_editable')
+        expect(all(later)).toEqual(tidied)
+    })
+
+    test('a character put back by hand is a change, though both read as the same text: Undo, and a tidy-up under way, leave it', () => {
+        const broken = `He lives in \uFFFD\n${MEMORY}`
+        const putBack = (home: string): Buffer => {
+            const file = path.join(home, 'MEMORY.md')
+            const now = fs.readFileSync(file)
+            const at = now.indexOf('\uFFFD')
+            const mended = Buffer.concat([now.subarray(0, at), Buffer.from([0xb0]), now.subarray(at + 3)])
+            expect(mended.toString('utf-8')).toBe(now.toString('utf-8'))
+            fs.writeFileSync(file, mended)
+            return mended
+        }
+        const home = makeBot(broken)
+        tidyBotMemory(home, { draft: DRAFT, now: NOW })
+        expect(botMemoryView(home).canUndo).toBe(true)
+        const mended = putBack(home)
+        expect(botMemoryView(home)).toMatchObject({ canUndo: false, changedSinceTidy: true })
+        expect(codeOf(() => undoBotMemoryTidy(home))).toBe('409 memory_changed')
+        expect(bytes(home, 'MEMORY.md').equals(mended)).toBe(true)
+
+        const during = makeBot(broken)
+        let kept: Buffer = Buffer.alloc(0)
+        expect(codeOf(() => tidyBotMemory(during, { draft: DRAFT, now: NOW, afterCheck: () => { kept = putBack(during) } }))).toBe('409 memory_changed')
+        expect(bytes(during, 'MEMORY.md').equals(kept)).toBe(true)
     })
 })
