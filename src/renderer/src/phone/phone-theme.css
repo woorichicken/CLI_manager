@@ -276,3 +276,7 @@ html[data-phone-theme='light'] .phone-fold-cursor {
     color: var(--ph-bg-0f0f12) !important;
     background: var(--ph-fg-e0e0e0) !important;
 }
+html[data-phone-theme='light'] .phone-line input {
+    border-color: var(--ph-ln-255-255-255-018);
+    background: var(--background-color);
+}
