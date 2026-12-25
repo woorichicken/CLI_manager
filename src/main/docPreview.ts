@@ -179,7 +179,10 @@ export const DOC_PREVIEW_BRIDGE = String.raw`(function () {
         return !!el.isContentEditable
     }
     var textOf = function (el) { return String((typeof el.value === 'string' ? el.value : el.innerText || el.textContent) || '') }
-    var holdsText = function (el) { return textOf(el).trim().length > 0 }
+    // Fields typed in, each with its words as last typed: a page that draws a field anew or empties it takes them off the page.
+    var isThere = function (field) { return field.el.isConnected !== false && textOf(field.el).trim().length > 0 }
+    var wordsOf = function (field) { return isThere(field) ? textOf(field.el) : field.typed }
+    var holdsText = function (field) { return wordsOf(field).trim().length > 0 }
     var setDirty = function (next) {
         if (next === dirty) return
         dirty = next
@@ -187,18 +190,23 @@ export const DOC_PREVIEW_BRIDGE = String.raw`(function () {
     }
     document.addEventListener('input', function (event) {
         if (!event.isTrusted || !editable(event.target)) return
-        if (touched.indexOf(event.target) < 0) touched.push(event.target)
+        var field = touched.filter(function (known) { return known.el === event.target })[0]
+        if (!field) touched.push(field = { el: event.target })
+        field.typed = textOf(event.target)
         setDirty(touched.some(holdsText))
     }, true)
     // A copy takes the fields whose words are in it, line by line: review kits indent the lines or write them as JSON.
-    // A field the page has drawn anew is gone from the page: any copy takes it.
+    // A copy with none of the typed words in it changes nothing. One that has some also takes the fields gone from the page:
+    // their words may have been written over since, in the field drawn in their place.
     var copied = function (text) {
         text = String(text)
         var isIn = function (line) {
             line = line.trim()
             return text.indexOf(line) >= 0 || text.indexOf(JSON.stringify(line).slice(1, -1)) >= 0
         }
-        touched = touched.filter(function (el) { return el.isConnected !== false && !textOf(el).split('\n').every(isIn) })
+        var isTaken = function (field) { return holdsText(field) && wordsOf(field).split('\n').every(isIn) }
+        if (!touched.some(isTaken)) return
+        touched = touched.filter(function (field) { return isThere(field) && !isTaken(field) })
         setDirty(touched.some(holdsText))
     }
     // on the window and last, after the page's own copy handler has put its words in

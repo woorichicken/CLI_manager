@@ -3,7 +3,8 @@ import { DOC_PREVIEW_BRIDGE } from '../../src/main/docPreview'
 
 /**
  * T1538 (unit) — comments typed in a document of the app are asked about when it closes, until a copy has them in it. A copy
- * of something else (a word of the text, the page's command button) does not count. T175 has the question itself in the app.
+ * of something else (a word of the text, the page's command button) does not count, also when the page has since drawn the
+ * comment's field anew or emptied it. T175 has the question itself in the app.
  */
 
 interface Field { nodeType: 1; tagName: string; value: string; selectionStart: number; selectionEnd: number; isConnected: boolean }
@@ -108,5 +109,85 @@ test('T1538 a field that the page drew anew does not keep the question after a c
     page.type('A first try.').isConnected = false
     page.type(FIRST)
     await page.copyButton(FIRST)
+    expect(page.asks()).toBe(false)
+})
+
+/** A review kit that shows one screen at a time: going on draws the field anew, with the words it had. */
+function openScreens() {
+    const page = openDocument()
+    const kept: Record<number, string> = {}
+    let shown: Field | undefined
+    return {
+        ...page,
+        write(screen: number, words: string): void {
+            shown = page.type(words)
+            kept[screen] = words
+        },
+        turn(): void {
+            if (shown) shown.isConnected = false
+            shown = undefined
+        },
+        copyReport: () => page.copyButton(Object.values(kept).map((words) => `- Comment: ${words}`).join('\n'))
+    }
+}
+
+const OTHERS: Array<[string, (page: ReturnType<typeof openDocument>) => unknown]> = [
+    ['a word of the text', (page) => page.copyText('Autumn')],
+    ['the command button', (page) => page.copyButton('pnpm preview')]
+]
+for (const [what, copy] of OTHERS) {
+    test(`T1538 a comment on a screen that was turned is asked about after a copy of ${what}`, async () => {
+        const page = openScreens()
+        page.write(1, FIRST)
+        page.turn()
+        await copy(page)
+        expect(page.asks()).toBe(true)
+    })
+}
+
+test('T1538 a comment on each of three screens: asked about after the command button, not after the report', async () => {
+    const page = openScreens()
+    for (const [screen, words] of [FIRST, SECOND, 'Fine.'].entries()) {
+        page.write(screen, words)
+        page.turn()
+    }
+    await page.copyButton('pnpm preview')
+    expect(page.asks()).toBe(true)
+    await page.copyReport()
+    expect(page.asks()).toBe(false)
+})
+
+test('T1538 a comment on a screen that was turned, then the report copied: not asked about', async () => {
+    const page = openScreens()
+    page.write(1, FIRST)
+    page.turn()
+    await page.copyReport()
+    expect(page.asks()).toBe(false)
+})
+
+test('T1538 back on the screen the comment is written over: the report has the new words, and nothing is asked', async () => {
+    const page = openScreens()
+    page.write(1, FIRST)
+    page.turn()
+    page.write(1, 'Leave the photo as it is.')
+    page.turn()
+    await page.copyReport()
+    expect(page.asks()).toBe(false)
+})
+
+test('T1538 a box that the page empties on «Save» is asked about until its words are copied', async () => {
+    const page = openDocument()
+    const box = page.type(SECOND)
+    box.value = ''
+    await page.copyButton('pnpm preview')
+    expect(page.asks()).toBe(true)
+    await page.copyButton(`- Comment: ${SECOND}`)
+    expect(page.asks()).toBe(false)
+})
+
+test('T1538 a comment that the person deletes is not asked about', () => {
+    const page = openDocument()
+    const field = page.type(FIRST)
+    page.type('', field)
     expect(page.asks()).toBe(false)
 })
