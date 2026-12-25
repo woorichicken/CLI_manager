@@ -23,6 +23,20 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### 🐛 분할 — 문서·플러그인 칸의 × 를 누르면 활성이 쓰던 칸이 아닌 칸으로 간다
+- Date: 2026-12-25
+- Where: `src/renderer/src/components/HtmlDoc/DocSplitPane.tsx` · `Plugins/PluginSplitPane.tsx` 의 `onMouseDown={onActivate}`.
+- What: 누르는 순간 그 칸이 활성이 되고 나서 빠진다. [A 쓰는 중 · B · 문서]에서 문서를 닫으면 B 가 활성이라 다음 ⌘W 가 B 를 끝낸다. 세션 칸의 × 는 쓰던 칸을 지킨다(T1504).
+- Surfaced by: 분할의 활성 칸 고침(T1504)의 리뷰, 칸을 빼는 함수로 확인.
+- Fix direction: × 에서 누름이 칸까지 가지 않게 한다.
+
+### 🐛 분할 — Chat 답 안에 펼친 HTML 문서를 눌러도 그 칸이 활성이 안 된다
+- Date: 2026-12-25
+- Where: `src/renderer/src/components/ChatView/InlineDocuments.tsx` 의 `HtmlDocView`(기본 꺼짐인 「Show documents in the chat」).
+- What: iframe 안의 누름은 앱에 안 올라온다. 문서 칸은 `onFrameFocus` 로 받는데 여기는 넘기지 않는다.
+- Surfaced by: 같은 리뷰, 코드로 확인.
+- Fix direction: `onFrameFocus` 로 그 칸을 활성으로 한다.
+
 ### 🐛 4줄 이상인 `/스킬` 메시지는 진짜 Claude Code 가 명령으로 읽지 않는다 — Send to agent 는 늘 그렇다
 - Date: 2026-12-24
 - Where: `src/renderer/src/utils/sendToAgent.ts` `sendToAgentText`(말 + 빈 줄 + 세션 정보 2~3줄) · Chat 에 사람이 직접 쓴 4줄 이상의 `/스킬 …`.

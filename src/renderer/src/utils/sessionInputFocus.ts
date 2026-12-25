@@ -79,13 +79,18 @@ export function sessionInputOnScreen(sessionId?: string | null): HTMLElement | n
     if (onScreen(lastInput)) {
         // split view: the pane the person made active since (its header, a tab) — not the one typed in before; a pane
         // the Control API made active gets nothing (as in single view)
-        if (activeSplitSession && activeSplitSession !== apiShownSession && sessionOf(lastInput) !== activeSplitSession) {
+        if (activeSplitSession && activeSplitSession !== apiShownSession && (sessionPaneOf(lastInput) ?? sessionOf(lastInput)) !== activeSplitSession) {
             return inputOf(activeSplitSession) ?? lastInput
         }
         return lastInput
     }
     if (!sessionId) return null
     return inputOf(sessionId)
+}
+
+/** The session whose pane this is in. App marks the element that holds all of a pane: its terminal, its Chat with any thread's card, its memo. */
+export function sessionPaneOf(target: EventTarget | null): string | null {
+    return target instanceof Element ? target.closest('[data-session-pane]')?.getAttribute('data-session-pane') ?? null : null
 }
 
 function sessionOf(input: HTMLElement): string | null {

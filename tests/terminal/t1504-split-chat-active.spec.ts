@@ -7,8 +7,8 @@ import { chooseSidebarView, closeApp, launchAppWithWorkspaces, resizeMainWindow,
 
 /**
  * T1504 — a press in a split pane's Chat, on its Reply or in its memo makes that pane the active one, so ⌘W ends the session the
- * person is in. The keyboard moving by itself (a Chat coming on screen) does not, and a thread's card belongs to the pane it is
- * drawn in. On the build before it ⌘W ended the other pane's session.
+ * person is in. A button that leaves the keyboard in the pane being typed in does not, nor the keyboard moving by itself (a Chat
+ * coming on screen). A thread's card belongs to the pane it is drawn in, and the keyboard comes back to it. On the build before it ⌘W ended the other pane's session.
  */
 
 const MEMO_WORDS = 'typed in the other pane'
@@ -110,6 +110,21 @@ test('T1504 the memo and Tab reach the other pane too; the keyboard moved by the
     await expect.poll(() => activeTab(page), { message: 'Tab' }).toBe(THREAD_CHILD)
 })
 
+test('T1504 ★ pressed in the other pane while typing here: the words and ⌘W stay with this pane', async () => {
+    const page = await openSplit()
+    const box = pane(page, THREAD_PARENT).locator('textarea[data-app-shortcuts="true"]')
+    await box.click()
+    await page.keyboard.type('one ')
+    const star = pane(page, THREAD_CHILD).getByTestId('chat-turn').last().getByTestId('chat-star')
+    await star.click()
+    await expect(star).toHaveAttribute('aria-pressed', 'true')
+    expect(await activeTab(page), 'the press alone').toBe(THREAD_PARENT)
+    await page.keyboard.type('two')
+    await expect(box).toHaveValue('one two')
+    expect(await activeTab(page)).toBe(THREAD_PARENT)
+    await closeKeyEnds(page, THREAD_PARENT, THREAD_CHILD)
+})
+
 test('T1504 a thread\'s card in the parent\'s Chat is the parent\'s pane, also with the thread in a pane of its own', async () => {
     const page = await open(true)
     await row(page, THREAD_PARENT).first().click()
@@ -130,6 +145,15 @@ test('T1504 a thread\'s card in the parent\'s Chat is the parent\'s pane, also w
 
     await page.locator(`[data-pane-header="${THREAD_CHILD}"] [data-crumb="session"]`).click()
     await expect.poll(() => activeTab(page)).toBe(THREAD_CHILD)
-    await card.locator('textarea[data-app-shortcuts="true"]').click()
+    const cardBox = card.locator('textarea[data-app-shortcuts="true"]')
+    await cardBox.click()
     await expect.poll(() => activeTab(page)).toBe(THREAD_PARENT)
+
+    // back from the Map the keyboard is in the card again: the next words are the thread's, not the parent's
+    await page.keyboard.type('for the thread')
+    await page.keyboard.press('Meta+5')
+    await expect(page.locator('[data-map-page]')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(cardBox).toBeFocused({ timeout: 5_000 })
+    await expect(cardBox).toHaveValue('for the thread')
 })
