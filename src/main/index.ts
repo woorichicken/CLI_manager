@@ -18,6 +18,7 @@ import { rgPath } from '@vscode/ripgrep'
 
 import { appLog } from './appLog'
 import { startAppLog } from './appLogSetup'
+import { tidyAtStart } from './tidyAtStart'
 import { TerminalManager, processAgeSeconds } from './TerminalManager'
 import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
@@ -6470,19 +6471,19 @@ app.whenReady().then(async () => {
     // Before the window loads and before anything is pruned: what waited to end when the last run died (decision 0036).
     endedSessions.recover()
     // Before the window loads, so the sidebar never shows a leftover scratch registration.
-    controlApiService.pruneSpentEphemeral()
+    tidyAtStart('scratch-workspaces', () => controlApiService.pruneSpentEphemeral())
     const existingSessionIds = new Set(
         ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => (w.sessions ?? []).map((s) => s.id)).concat(endedSessions.ids())
     )
-    sessionRelations.prune(existingSessionIds)
-    recentSessions.prune(existingSessionIds)
-    sessionTabs.prune(existingSessionIds)
-    inbox.prune(existingSessionIds)
-    notices.prune(existingSessionIds)
+    tidyAtStart('relations', () => sessionRelations.prune(existingSessionIds))
+    tidyAtStart('recent-sessions', () => recentSessions.prune(existingSessionIds))
+    tidyAtStart('tabs', () => sessionTabs.prune(existingSessionIds))
+    tidyAtStart('inbox', () => inbox.prune(existingSessionIds))
+    tidyAtStart('notices', () => notices.prune(existingSessionIds))
     noticeDelivery?.poke()
-    finishedSessions?.prune(existingSessionIds)
-    finishedSessions?.poke()
-    checklists.prune(new Set(((store.get('workspaces') as Workspace[] | undefined) ?? []).map((w) => w.id)))
+    tidyAtStart('finished', () => finishedSessions?.prune(existingSessionIds))
+    tidyAtStart('finished-off', () => finishedSessions?.poke())
+    tidyAtStart('checklists', () => checklists.prune(new Set(((store.get('workspaces') as Workspace[] | undefined) ?? []).map((w) => w.id))))
     // prune() only announces a change; the badge must show what survived the restart either way.
     updateInboxBadge(everyInbox().filter((r) => !r.readAt).length)
 
