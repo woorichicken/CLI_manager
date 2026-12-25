@@ -691,15 +691,6 @@ Any session may append to `## Open` without running a curation skill.
 - Fix direction: 단위(app 안 띄우는) 스펙 t75 · t79 부터 ci.yml 에 더하고 시간을 잰다. 앱을 띄우는 t15 · t74 · t76 은 따로 판단.
 - Owner: 없음
 
-### Control API 의 deprecated `orchestrator` 필드를 뺀다(결정 0020)
-- PR 2026-12-12 night-1212: #346 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
-- Discovered: 2026-12-04 release-todos 처리(v1.45.0 설치 뒤 `climanager-session` 스킬에 `clim relate`·`unrelate`·`hosts` 를 넣음).
-- Evidence: `climanager-session` 스킬(clim.mjs·watch-sessions.sh·orch-board 등)은 `orchestrator` 를 읽지 않는다 — `grep -rn orchestrator` 에 걸리는 것은 옛 시범 기록 파일 이름뿐. 연 세션 수는 `openedBy` 와 Related `opened` 짝으로 센다. `docs/architecture/control-api.md` 70줄은 「kept one release for the skill」.
-- Why deferred: 앱 코드 변경이라 문서 PR 과 따로 간다(제품 코드는 그 PR 의 승인으로).
-- Trigger: 다음 앱 PR 이 `ControlApiService.describe`·`ApiSession` 을 만질 때, 또는 v1.46 준비.
-- Fix direction: `ControlApiService.describe`·`ApiSession` 의 `orchestrator` 와 `ORCHESTRATOR_IDLE_MS` 추적을 빼고, `control-api.md` 의 그 줄·T22·T290 의 `orchestrator` 단언을 고친다.
-- Owner: 없음
-
 ### 폰 ↔ Mac 격차 — 메모를 한눈에 보는 화면이 폰에 없다 (Mac 짝: Memos 탭)
 - Discovered: 2026-12-23 Memos 탭(`app:memos`)과 닫은 세션의 메모 보관(`closedMemos`).
 - Evidence: 폰은 세션마다 메모를 읽고 쓰지만(T256) 모아 보는 화면이 없고, 닫은 세션의 메모는 폰 경로(`/api/phone/memo/<id>`)로 닿지 않는다.

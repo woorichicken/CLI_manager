@@ -1938,7 +1938,7 @@ export class TerminalManager {
                 ...process.env,
                 TERM_PROGRAM: 'CLImanger',
                 // Lets an agent running here identify itself to the Control API
-                // (X-Caller-Session), so the sidebar can mark it as an orchestrator.
+                // (X-Caller-Session): what it opens is then known to be its own.
                 // Same id on recreate: the terminal id is the session id.
                 [SESSION_ID_ENV]: id,
                 // Disable zsh's partial line indicator (the % that appears when no newline at end)
