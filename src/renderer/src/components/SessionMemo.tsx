@@ -189,7 +189,6 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
             setPages(drawn)
             shownRef.current.index = typingInEmpty ? drawn.length - 1 : followPage(before, shown.index, next)
             setPageIndex(shownRef.current.index)
-            if (typingInEmpty) savePages(drawn)
         }
         const [confirmingDelete, setConfirmingDelete] = useState(false)
         const confirmTimerRef = useRef<NodeJS.Timeout | null>(null)
@@ -256,13 +255,17 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
             saveTimerRef.current = setTimeout(save, SAVE_DEBOUNCE_MS)
         }, [workspaceId, sessionId])
 
-        // Cleanup timer on unmount — the text typed just before is saved, not dropped
+        // The text typed just before is saved, not dropped: on unmount, and when the window closes or reloads (no unmount then)
         useEffect(() => {
+            const saveWaiting = (): void => {
+                if (!saveTimerRef.current) return
+                clearTimeout(saveTimerRef.current)
+                pendingSaveRef.current?.()
+            }
+            window.addEventListener('pagehide', saveWaiting)
             return () => {
-                if (saveTimerRef.current) {
-                    clearTimeout(saveTimerRef.current)
-                    pendingSaveRef.current?.()
-                }
+                window.removeEventListener('pagehide', saveWaiting)
+                saveWaiting()
                 if (copiedTimerRef.current) {
                     clearTimeout(copiedTimerRef.current)
                 }
