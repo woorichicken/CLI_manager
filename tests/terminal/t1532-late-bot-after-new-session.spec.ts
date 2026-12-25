@@ -76,7 +76,7 @@ type Shown = Window & { onScreen(): string; everShown(id: string): boolean; botI
 const SETTLED_MS = 250
 let view: ComponentPage
 test.beforeAll(async () => {
-    view = await openComponentPage(ENTRY)
+    view = await openComponentPage(ENTRY, { appStyles: true })
     view.page.setDefaultTimeout(5_000)
 })
 test.beforeEach(async () => {
