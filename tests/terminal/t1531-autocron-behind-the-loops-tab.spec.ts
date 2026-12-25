@@ -4,7 +4,7 @@ import { openComponentPage, type ComponentPage } from './fixtures/component-page
 /**
  * T1531 — What was asked for on Autocron is answered while the person is on the Loops tab: a run of another Mac's job
  * that opens takes neither the screen nor the keyboard, and why one did not is there to read on Autocron. A job that
- * could not be read is read again when Autocron is looked at again.
+ * could not be read is read again when Autocron is looked at again. A new job saved to run now is run then, once.
  */
 
 const ENTRY = `
@@ -20,15 +20,23 @@ const mini = { id: 'mini', name: 'Mini', hostIds: ['h'], direct: true, reachable
 const run = { id: 'run-1', cronId: 'job', plannedAt: 1, at: 1, status: 'started', trigger: 'schedule', missedCount: 0, sessionId: 'there', note: null }
 const theirs = { id: 'job', name: 'Night build', enabled: true, mode: 'new', agent: 'claude', cwd: '/mini/work', prompt: 'build', schedule: '0 8 * * *', missed: { policy: 'once', withinMinutes: 360 }, createdBy: 'app', nextRunAt: null, lastRun: run }
 const copy = { kind: 'cron', id: 'job', rev: 'r1', name: 'Night build', enabled: true, schedule: '0 8 * * *', mode: 'new', runs: 'claude', folder: 'work', tidy: false, prompt: 'build', createdBy: 'app', nextRunAt: null, lastRun: run, problem: null }
+const mine: unknown[] = []
 Object.assign(window, { did, answer: (value: unknown) => answer(value), setReadable: (value: boolean) => { readable = value }, jobReads: () => jobReads, api: {
     listLoops: async () => ({ success: true, data: { projects: [], sessions: [] } }), onLoopUpdate: off,
-    listCrons: async () => ({ success: true, data: { crons: [], runs: [] } }), onCronState: off,
+    listCrons: async () => ({ success: true, data: { crons: [...mine], runs: [] } }), onCronState: off,
     getSharedWork: async (kind: string) => ({ macs: [mini], items: kind === 'cron' ? [{ owner: 'mini', item: copy }] : [] }), onSharedWork: off, onHostCatalog: off,
     getOwnerCron: async () => { jobReads++; return readable ? { ok: true, value: { cron: theirs, runs: [run], rev: 'r1' } } : { ok: false, message: 'Mini did not answer.' } },
     getOwnerCronChoices: async () => ({ ok: true, value: { folders: [{ path: '/mini/work', name: 'Work' }], bots: [], loops: [] } }),
     openOwnerCronRun: late,
     // the app puts the session in front, with the keyboard in it
     openCronSession: async (id: string) => { did.push('shown ' + id); document.getElementById('session')!.focus(); return { success: true, data: true } },
+    createCron: async (input: object) => {
+        const cron = { ...input, id: 'made', enabled: true, createdBy: 'app', nextRunAt: null, lastRun: null }
+        await late()
+        mine.push(cron)
+        return { success: true, data: cron }
+    },
+    runCron: async (id: string) => { did.push('run ' + id); return { success: true } },
     getSettings: async () => ({}), onSettingsChanged: off, getWorkspaces: async () => [], listBots: async () => ({ bots: [], root: '' })
 } })
 const root = createRoot(document.getElementById('root')!)
@@ -136,4 +144,22 @@ test('a job that could not be read is read once more each time Autocron is looke
     await page.getByTestId('loop-tab-autocron').click()
     await settled()
     expect(await reads()).toBe(before + 2)
+})
+
+test('a new job saved to run now runs once, though its answer comes on the Loops tab', async () => {
+    const { page } = view
+    await page.getByTestId('autocron-new').click()
+    await page.getByTestId('autocron-name').fill('Morning plan')
+    await page.getByTestId('autocron-cwd').fill('/here/work')
+    await page.getByTestId('autocron-prompt').fill('plan the day')
+    await page.getByTestId('autocron-save-run').click()
+    await writeOnLoops('look at the queue')
+    await answer(undefined)
+    await settled()
+    expect(await did()).toEqual(['run made'])
+    expect(await keyboardIn()).toBe('loop-form-prompt')
+    await page.getByTestId('loop-tab-autocron').click()
+    await page.getByTestId('autocron-item').click()
+    await settled()
+    expect(await did()).toEqual(['run made'])
 })

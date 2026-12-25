@@ -604,6 +604,8 @@ function CronDetail({ cron, runs, onEdit, runOnOpen, onRanOnOpen, onShowLoop }: 
 
 export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: LoopLayout; loopProjects: LoopProject[]; onShowLoop: (loopProjectId: string) => void }) {
     const active = useLoopPageActive()
+    const inFront = useRef(active)
+    inFront.current = active
     const { crons, runs } = useCrons()
     const others = useSharedCrons(active)
     // null: every Mac · 'this': this one
@@ -757,7 +759,10 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
                             setSelectedId(id)
                             if (there) setAwaitedId(id)
                             setSavedThere(there ? { key: id, detail: there.detail, problem: there.problem } : null)
-                            if (runNow && !there) setRunOnOpenId(id)
+                            if (!runNow || there) return
+                            if (inFront.current) setRunOnOpenId(id)
+                            // behind the Loops tab no detail opens to run it: now, not whenever its row is looked at
+                            else void window.api.runCron(id)
                         }}
                     />
                 ) : selected ? (
