@@ -93,7 +93,7 @@ export interface AgentStartDeps {
     /** the linked conversation holds words of the person's written at or after `since` */
     spokeSince: (sessionId: string, since: number) => boolean
     screen: {
-        flush(sessionId: string): Promise<void>
+        flush(sessionId: string): Promise<boolean | void>
         showsAwaitingInput(sessionId: string): boolean
         showsBusy(sessionId: string): boolean
         showsUnusedInputBox(sessionId: string): boolean
@@ -250,7 +250,7 @@ export class AgentStarts {
 
     private async look(sessionId: string, handover: Handover): Promise<'taken' | 'ended' | 'question' | 'untouched' | 'unused' | null> {
         const { kind, pid } = await this.deps.front(sessionId)
-        await this.deps.screen.flush(sessionId)
+        const caughtUp = (await this.deps.screen.flush(sessionId)) !== false
         const running = kind === handover.agent
         if (running && pid !== undefined && handover.agentPid === undefined) {
             handover.agentPid = pid
@@ -266,6 +266,7 @@ export class AgentStarts {
         if (handover.agentPid !== undefined && !this.deps.isAlive(handover.agentPid)) return 'ended'
         if ((entry?.promptedAt ?? 0) >= since) return 'taken'
         if (kind === 'shell' || kind === 'none' || kind === 'unknown') return null
+        if (!caughtUp) return null
         if (this.deps.screen.showsAwaitingInput(sessionId)) return 'question'
         if (this.deps.screen.showsBusy(sessionId)) return 'taken'
         if (!running || !this.deps.screen.showsUnusedInputBox(sessionId)) return null

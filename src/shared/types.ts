@@ -4,6 +4,7 @@ import { sameChord } from './shortcutKeys'
 import type { MacMentionSetting } from './macMention'
 import type { SessionWorkRole } from './sessionLabels'
 import { remoteHostLabel, type RemoteTarget } from './remoteSession'
+import type { CopyDamage } from './terminalCopy'
 export type NotificationStatus = 'none' | 'info' | 'error' | 'success' | 'warning'
 
 // Session status for Claude Code monitoring (claude-squad 방식)
@@ -1303,6 +1304,8 @@ export interface TerminalAttachResult {
      * at another row count, history lands on screen where the next agent repaint erases it.
      */
     snapshotSize: { cols: number; rows: number } | null
+    /** The snapshot may differ from the program's screen (terminalCopy); absent when it does not. */
+    damage?: CopyDamage
     /** The size another Mac gave this session: the view draws it instead of its box's (decision 0024). */
     hostSize?: HostSize
     attachToken: number
@@ -1564,6 +1567,8 @@ export type NoticeWaitReason =
     | 'not_running'
     | 'exited'
     | 'remote_disconnected'
+    /** the app's copy of its screen has not caught up with the terminal */
+    | 'screen_behind'
     | 'failed'
 
 /** One push of a notice (or of its release line) into one session. */

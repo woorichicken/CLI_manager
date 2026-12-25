@@ -21,8 +21,9 @@ import {
     debugCountWrite,
     debugCountWriteError
 } from '../utils/terminalDebug'
-import { SessionStatus, HooksSettings } from '../../../shared/types'
+import { SessionStatus, HooksSettings, type TerminalAttachResult } from '../../../shared/types'
 import { resizeKeepingBottom } from '../../../shared/terminalResize'
+import { keepDrawing } from '../../../shared/terminalCopy'
 import { fontToFitHostSize, type GridSize } from '../utils/hostSizedTerminal'
 import { isMenuPress } from '../utils/platform'
 import type { HostSize } from '../../../shared/types'
@@ -263,6 +264,8 @@ export function TerminalView({
 
     // 마지막으로 PTY에 전달한 터미널 크기 (중복 호출 방지)
     const lastPtySizeRef = useRef<{ cols: number; rows: number } | null>(null)
+    /** What the box last gave this view, a new object each time: a copy laid over it may be of the size before. */
+    const fittedRef = useRef<GridSize | null>(null)
 
     // A hidden terminal takes a font change only when it is shown. Setting the font
     // re-measures the cell and re-renders every row, hidden or not: with 39 sessions
@@ -344,6 +347,7 @@ export function TerminalView({
             return
         }
 
+        fittedRef.current = { cols: dimensions.cols, rows: dimensions.rows }
         let didResize = false
         if (terminal.cols !== dimensions.cols || terminal.rows !== dimensions.rows) {
             // Rows leave from the top and come back from the scrollback, the way the
@@ -632,6 +636,7 @@ export function TerminalView({
 
         const fitAddon = new FitAddon()
         term.loadAddon(fitAddon)
+        const copy = keepDrawing(term, () => drawAgain('if-current'))
 
         // URL links addon (http://, https://, localhost, etc.)
         const webLinksAddon = new WebLinksAddon((event, uri) => {
@@ -719,9 +724,71 @@ export function TerminalView({
         // into disposed xterm instances.
         let dataCleanup: (() => void) | null = null
         let redrawCleanup: (() => void) | null = null
-        // Between main's «draw again» and the new snapshot: what arrives is in that snapshot.
-        let redrawing = false
+        /** While main is asked for a copy. What arrives meanwhile is in that copy, or drawn after all when this view does not take it. */
+        let redrawing: 'always' | 'if-current' | null = null
+        const arrived: string[] = []
+        let receive: ((data: string) => void) | null = null
+        let askedMeanwhile = false
         let drawings = 0
+        /** In its place among what is still waiting to be drawn, which the copy replaces. */
+        const layOver = (attach: TerminalAttachResult, fittedWhenAsked: GridSize | null): void => {
+            hostSizeRef.current = attach.hostSize ?? hostSizeRef.current
+            const size = attach.hostSize ?? attach.snapshotSize
+            term.write('', () => {
+                if (disposed) return
+                term.reset()
+                if (size && (term.cols !== size.cols || term.rows !== size.rows)) term.resize(size.cols, size.rows)
+                copy.restored(null)
+            })
+            term.write(attach.snapshot ?? '', () => {
+                if (attach.damage) copy.restored(attach.damage)
+                // the box changed since main was asked, and the pty with it
+                const fitted = fittedRef.current
+                if (disposed || hostSizeRef.current || !fitted || fitted === fittedWhenAsked) return
+                if (term.cols !== fitted.cols || term.rows !== fitted.rows) resizeKeepingBottom(term, fitted.cols, fitted.rows)
+            })
+        }
+        const goOn = (): void => {
+            arrived.forEach((data) => receive?.(data))
+        }
+        /** From main's copy; `if-current`: only one that shows the program's screen, else this view goes on with its own. */
+        const drawAgain = (take: 'always' | 'if-current'): void => {
+            if (redrawing === 'if-current' && take === 'always') askedMeanwhile = true
+            if (disposed || redrawing || !receive) return
+            redrawing = take
+            const done = (): void => {
+                redrawing = null
+                arrived.length = 0
+                if (disposed || !askedMeanwhile) return
+                askedMeanwhile = false
+                drawAgain('always')
+            }
+            const fittedWhenAsked = fittedRef.current
+            window.api.createTerminal(id, cwd, term.cols, term.rows, shell).then((again) => {
+                if (!disposed && take === 'if-current' && again.damage) {
+                    goOn()
+                    const { hostSize } = again
+                    if (hostSize) {
+                        hostSizeRef.current = hostSize
+                        term.write('', () => { if (!disposed) applyHostSize(term, hostSize) })
+                    }
+                } else if (!disposed) {
+                    try {
+                        drawings++
+                        layOver(again, fittedWhenAsked)
+                    } catch (e) {
+                        console.error(`[Terminal ${id.slice(0, 8)}] redraw failed:`, e)
+                    }
+                }
+                window.api.terminalAttached(id, again.attachToken)
+                if (!disposed && again.hostSize) requestResize({ immediate: true })
+                done()
+            }, (e) => {
+                console.error(`[Terminal ${id.slice(0, 8)}] redraw attach failed:`, e)
+                if (!disposed) goOn()
+                done()
+            })
+        }
         const hostSizeCleanup = window.api.onTerminalHostSize(id, (size) => {
             if (redrawing) return
             const drawing = drawings
@@ -784,7 +851,7 @@ export function TerminalView({
                 if (size && (term.cols !== size.cols || term.rows !== size.rows)) {
                     term.resize(size.cols, size.rows)
                 }
-                if (attach.snapshot) term.write(attach.snapshot)
+                if (attach.snapshot) term.write(attach.snapshot, () => { if (attach.damage) copy.restored(attach.damage) })
             } catch (e) {
                 console.error(`[Terminal ${id.slice(0, 8)}] history restore failed:`, e)
             }
@@ -830,12 +897,15 @@ export function TerminalView({
             })
 
             // Handle output
-            dataCleanup = window.api.onTerminalData(id, (data) => {
-                if (redrawing) return
+            let received = 0
+            let drawn = 0
+            receive = (data) => {
                 debugCountWrite(id, data.length)
                 const shouldRefreshViewport = VIEWPORT_REFRESH_ANSI_REGEX.test(data)
                 try {
+                    received++
                     term.write(data, () => {
+                        drawn++
                         if (!visibleRef.current) return
 
                         if (pendingViewportRefreshWritesRef.current > 0) {
@@ -861,32 +931,10 @@ export function TerminalView({
                 } catch (e) {
                     console.error('Failed to detect terminal notification', e)
                 }
-            })
+            }
+            dataCleanup = window.api.onTerminalData(id, (data) => (redrawing ? void arrived.push(data) : receive?.(data)))
             // The terminal daemon dropped output this view never got; main's history has it again (decision 0023).
-            redrawCleanup = window.api.onTerminalRedraw(id, () => {
-                if (disposed || redrawing) return
-                redrawing = true
-                window.api.createTerminal(id, cwd, term.cols, term.rows, shell).then((again) => {
-                    if (!disposed) {
-                        try {
-                            drawings++
-                            term.reset()
-                            hostSizeRef.current = again.hostSize ?? hostSizeRef.current
-                            const size = again.hostSize ?? again.snapshotSize
-                            if (size && (term.cols !== size.cols || term.rows !== size.rows)) term.resize(size.cols, size.rows)
-                            if (again.snapshot) term.write(again.snapshot)
-                        } catch (e) {
-                            console.error(`[Terminal ${id.slice(0, 8)}] redraw failed:`, e)
-                        }
-                    }
-                    redrawing = false
-                    window.api.terminalAttached(id, again.attachToken)
-                    if (!disposed && again.hostSize) requestResize({ immediate: true })
-                }, (e) => {
-                    redrawing = false
-                    console.error(`[Terminal ${id.slice(0, 8)}] redraw attach failed:`, e)
-                })
-            })
+            redrawCleanup = window.api.onTerminalRedraw(id, () => drawAgain('always'))
             window.api.terminalAttached(id, attach.attachToken)
 
             // Execute initial/resume command if provided (only once)
@@ -923,7 +971,7 @@ export function TerminalView({
                             window.api.writeRestoredTerminal(id, command + '\n')
                             // A restored agent can stop on a startup question: Claude's folder
                             // trust (cursor on "No, exit") or Codex's update offer (cursor on "Update now").
-                            watchStartupPrompts(term, (key) => window.api.writeTerminal(id, key))
+                            watchStartupPrompts(term, (key) => window.api.writeTerminal(id, key), () => received === drawn && copy.isCurrent())
                         } catch (error) {
                             console.error(`[Terminal ${id.slice(0, 8)}] resume command unavailable:`, error)
                         }

@@ -157,10 +157,11 @@ export class AgentConversations {
             : commandFor(session, input.agent, front, this.deps.resolveAlias)
         const cliCommand = command.storedCommand
         if (input.resume) {
-            await this.deps.beforeResume(sessionId)
             const latest = await this.deps.foreground(sessionId)
             // The process may have changed while the disk and process checks were in flight.
             if (front.kind !== 'shell' || latest.kind !== 'shell') throw new AgentConversationError(409, 'not_shell', 'Resume requires an idle shell.')
+            // Last: the screen is read as it is once the program was looked at.
+            await this.deps.beforeResume(sessionId)
         }
         // Recheck the mutable store after the final await, before persisting or typing.
         this.session(sessionId)

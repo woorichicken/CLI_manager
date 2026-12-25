@@ -131,9 +131,10 @@ function screenLines(term: PromptWatchTerminal): string[] {
 /**
  * Watches a just-restored session and answers each known startup question once
  * the screen settles. Stops after STARTUP_PROMPT_WATCH_MS or MAX_ANSWERS
- * answers. Returns a stop function.
+ * answers. Returns a stop function. `isCaughtUp`: false while output was handed
+ * to the terminal and is not on it yet — what it shows then answers nothing.
  */
-export function watchStartupPrompts(term: PromptWatchTerminal, send: (key: string) => void): () => void {
+export function watchStartupPrompts(term: PromptWatchTerminal, send: (key: string) => void, isCaughtUp: () => boolean = () => true): () => void {
     let done = false
     let answers = 0
     let settleTimer: ReturnType<typeof setTimeout> | undefined
@@ -145,7 +146,7 @@ export function watchStartupPrompts(term: PromptWatchTerminal, send: (key: strin
         subscription.dispose()
     }
     const answerIfAsked = (): void => {
-        if (done) return
+        if (done || !isCaughtUp()) return
         const keys = startupPromptAnswer(screenLines(term))
         if (!keys) return
         if (answers >= MAX_ANSWERS) {
@@ -153,7 +154,11 @@ export function watchStartupPrompts(term: PromptWatchTerminal, send: (key: strin
             return
         }
         answers++
-        keys.forEach((key, index) => setTimeout(() => send(key), index * KEY_GAP_MS))
+        let unread = false
+        keys.forEach((key, index) => setTimeout(() => {
+            unread ||= index > 0 && !isCaughtUp()
+            if (!unread) send(key)
+        }, index * KEY_GAP_MS))
         // Look again after the keys went out, even if the program prints nothing.
         clearTimeout(settleTimer)
         settleTimer = setTimeout(answerIfAsked, keys.length * KEY_GAP_MS + SETTLE_MS)

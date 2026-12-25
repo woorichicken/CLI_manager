@@ -34,7 +34,8 @@ export interface FinishedSessionsDeps {
     enabled(): boolean
     session(id: string): FinishedSessionInfo | undefined
     related(parent: string, child: string): boolean
-    settle(id: string): Promise<void>
+    /** False: its screen is behind its terminal, so what it does is not known. */
+    settle(id: string): Promise<boolean | void>
     activity(id: string): { state: FinishedActivity; changedAt: number }
     lastWords(id: string): Promise<{ text: string; error?: boolean }>
     attempt(sessionId: string, text: string, quietMs: number): Promise<NoticeAttempt>
@@ -134,7 +135,7 @@ export class FinishedSessions {
     private async finishedRequests(): Promise<FinishedRequest[]> {
         const finished: FinishedRequest[] = []
         for (const child of new Set(this.requests.map((request) => request.child))) {
-            await this.deps.settle(child)
+            if ((await this.deps.settle(child)) === false) continue
             const now = this.now()
             const { state, changedAt } = this.deps.activity(child)
             if (state === 'busy') this.restored.delete(child)

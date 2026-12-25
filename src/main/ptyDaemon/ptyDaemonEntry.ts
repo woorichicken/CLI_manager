@@ -28,6 +28,7 @@ import { randomBytes } from 'crypto'
 import { Terminal } from '@xterm/headless/lib-headless/xterm-headless.js'
 import { SerializeAddon } from '@xterm/addon-serialize/lib/addon-serialize.js'
 import { serializeTerminal } from '../../shared/terminalSnapshot'
+import { keepDrawing, type TerminalCopy } from '../../shared/terminalCopy'
 import { RemoteStateScanner } from '../../shared/remoteSession'
 import { checkSocketFolder } from './socketFolder'
 import { SCREEN_WIPE_HOLD_MS, ScreenWipeGuard } from '../screenWipeGuard'
@@ -110,6 +111,7 @@ interface Hosted {
     gen: string
     pty: any
     mirror: Terminal
+    copy: TerminalCopy
     serializer: SerializeAddon
     guard: ScreenWipeGuard
     guardTimer: NodeJS.Timeout | null
@@ -437,6 +439,7 @@ function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>)
     })
     const serializer = new SerializeAddon()
     mirror.loadAddon(serializer as any)
+    const copy = keepDrawing(mirror)
     // History the app laid into its own mirror before this pty starts (a previous run's saved scrollback):
     // the daemon's copy starts the same, so a later attach gets it back.
     if (m.history) mirror.write(m.history)
@@ -446,6 +449,7 @@ function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>)
         gen: isGen(m.gen) ? m.gen : randomBytes(8).toString('hex'),
         pty: p,
         mirror,
+        copy,
         serializer,
         guard: new ScreenWipeGuard(m.rows),
         guardTimer: null,
@@ -655,6 +659,7 @@ function handle(client: net.Socket, m: ClientMessage): void {
             // holds — exactly what was queued before the later turn was asked for (invariant 6).
             let turns = 0
             const answer = (): void => {
+                const damage = h.copy.damage()
                 if (hosted.get(h.id) === h && !h.exited && (h.mirror.cols !== h.cols || h.mirror.rows !== h.rows) && turns++ < 3) {
                     const included = d.items.length
                     h.mirror.write('', () => {
@@ -688,7 +693,8 @@ function handle(client: net.Socket, m: ClientMessage): void {
                         rows: h.mirror.rows,
                         exited: h.exited,
                         title: h.title,
-                        ...(h.remote ? { remote: h.remote } : {})
+                        ...(h.remote ? { remote: h.remote } : {}),
+                        ...(damage ? { damage } : {})
                     }
                 })
             }

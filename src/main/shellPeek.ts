@@ -1,6 +1,6 @@
 import type { ShellPeek, StyledLine, StyledRun, TailLine } from '../shared/terminalStyle'
 import { keepLineEnd, lineText, sameRunStyle, STYLED_LINE_CELLS } from '../shared/terminalStyle'
-import type { TerminalMirror } from './TerminalMirror'
+import type { Flushes, TerminalMirror } from './TerminalMirror'
 import { keepLastLines, maskSecretLines, PRIVATE_KEY_LINES, type MaskOptions } from './maskSecrets'
 
 /** As many logical lines as a feedback report carries: about four screens. */
@@ -9,7 +9,7 @@ export const SHELL_PEEK_LINES = 200
 const MAX_SESSION_ID_LENGTH = 128
 
 export interface ShellPeekSources {
-    mirror: Pick<TerminalMirror, 'has' | 'flush' | 'styledLogicalTail'>
+    mirror: Pick<TerminalMirror, 'has' | 'styledLogicalTail'> & Flushes
     mask: MaskOptions
 }
 

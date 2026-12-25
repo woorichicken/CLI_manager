@@ -1445,8 +1445,9 @@ test('T805 a host that drops says whether part of the input was typed', async ()
         if (!written) {
             const flush = c.a.mirror.flush.bind(c.a.mirror)
             c.a.mirror.flush = async (id: string) => {
-                await flush(id)
+                const caughtUp = await flush(id)
                 c.state.refusal = 'dropped'
+                return caughtUp
             }
         }
         expect(await c.a.send({ text: 'one' }), data).toMatchObject({ status: 409, code: 'remote_disconnected', details: { written } })
