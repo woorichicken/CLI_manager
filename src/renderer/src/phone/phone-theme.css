@@ -248,12 +248,24 @@ html[data-phone-theme='light'] ::highlight(chat-find) {
     background-color: rgba(250, 204, 21, 0.4);
 }
 html[data-phone-theme='light'] .phone-terminal {
+    background: #0f0f12;
+    color: #e0e0e0;
+}
+html[data-phone-theme='light'] .phone-term-toolbar {
     --text-primary: #e0e0e0;
     --text-secondary: #a0a0a0;
     --text-tertiary: #666666;
+    --text-white: #ffffff;
     --border-color: rgba(255, 255, 255, 0.1);
     --button-hover-bg: rgba(255, 255, 255, 0.1);
     --button-active-bg: rgba(255, 255, 255, 0.2);
-    background: #0f0f12;
-    color: #e0e0e0;
+}
+html[data-phone-theme='light'] .phone-term-history {
+    --ph-fg-e0e0e0: #e0e0e0;
+}
+html[data-phone-theme='light'] .phone-line input::placeholder {
+    color: var(--ph-fg-9ca3af);
+}
+html[data-phone-theme='light'] .phone-line button:disabled {
+    color: var(--text-secondary);
 }
