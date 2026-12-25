@@ -305,6 +305,13 @@ function expectToldAndLeft(installer: HookInstaller): void {
     expect(remembered()).toEqual(notes)
 }
 
+/** The copy from before the hooks were first turned on, made long ago. */
+function olderCopy(file: string): void {
+    const backups = path.join(home, '.climanager', 'backups')
+    fs.mkdirSync(backups, { recursive: true })
+    fs.writeFileSync(path.join(backups, 'codex-config.toml.original'), file)
+}
+
 /** Ways to our line in both places. `now` is the notifier the person has last; `remembers` what the notes hold in the end. */
 const BOTH: Array<[string, (installer: HookInstaller, now: string[]) => void, 'theirs' | 'words of the text']> = [
     ['a notifier written above the text while 1.62.0 was on', (installer, now) => {
@@ -340,6 +347,23 @@ const BOTH: Array<[string, (installer: HookInstaller, now: string[]) => void, 't
         installer.install(ALL)
         edit((file) => `${UNREAD_TEXT}${file}`)
         start1620(installer)
+    }, 'theirs'],
+    ['a notifier below such a text, with a copy from before it', (installer, now) => {
+        olderCopy('model = "m"\n')
+        fs.writeFileSync(codexFile(), `${UNREAD_TEXT}${lineOf(now)}\n`)
+        start1620(installer)
+        installer.install(ALL)
+    }, 'theirs'],
+    ['a first notifier written below such a text while 1.62.0 was on', (installer, now) => {
+        fs.writeFileSync(codexFile(), UNREAD_TEXT)
+        start1620(installer)
+        edit((file) => `${file}${lineOf(now)}\n`)
+        installer.install(ALL)
+    }, 'theirs'],
+    ['a text that quotes our line, with a copy that has another notifier', (installer, now) => {
+        olderCopy(`${PERSONS}\n`)
+        fs.writeFileSync(codexFile(), `${textWith(OURS(installer))}${lineOf(now)}\n`)
+        installer.install(ALL)
     }, 'theirs'],
     ['a text written above the notifier, whose words 1.62.0 remembers instead', (installer, now) => {
         fs.writeFileSync(codexFile(), `${lineOf(now)}\n`)
@@ -380,6 +404,18 @@ test('T1440 when the person takes our line out of the text, there is one place l
     expect(installer.uninstall().codexNotify.error).toBeUndefined()
     expect(fs.readFileSync(codexFile(), 'utf8')).toBe(`${PERSONS}\n${TEXT}`)
     expect(remembered()).toEqual({})
+})
+
+for (const starts of [0, 1]) test(`T1440 a text that quotes our line, and our line on notify written over: the new notifier stays, the quote gets the old words, after ${starts} start(s)`, () => {
+    const mine = 'notify = ["my-new-notifier"]'
+    const installer = new HookInstaller()
+    fs.writeFileSync(codexFile(), `${textWith(OURS(installer))}${PERSONS}\n`)
+    installer.install(ALL)
+    edit((file) => file.replace(`"""\n${OURS(installer)}`, `"""\n${mine}`))
+    for (let i = 0; i < starts; i++) installer.install(ALL)
+    expect(installer.uninstall().codexNotify.error).toBeUndefined()
+    // a quote and a line that 1.62.0 wrote there read the same. The words in a text run nothing
+    expect(fs.readFileSync(codexFile(), 'utf8')).toBe(`${textWith(PERSONS)}${mine}\n`)
 })
 
 test('T1440 our line written into a text by the hand of the person: it is told as well', () => {
