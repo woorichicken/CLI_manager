@@ -58,7 +58,7 @@ watch, [0015](0015-session-role-and-tags.md)) already says it on purpose.
   logo > AI robot. The renderer's master store and its IPC (`control-api-masters`) are gone.
 - **The API fields stay one more release.** `openedBy` stays (the `climanager-session` skill counts with
   it). `orchestrator` is deprecated: still filled, documented as such, removed once the skill stops reading
-  it (`docs/release-todos.md`).
+  it (`docs/release-todos.md`). **Removed on 2026-12-25**: the skill had stopped reading it by v1.45.0.
 - **Old `connected` pairs stay.** They are not created any more and are not deleted: 6 leads hung under the
   chief only through one. The person removes any by hand.
 

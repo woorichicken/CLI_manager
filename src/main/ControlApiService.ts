@@ -54,7 +54,6 @@ import {
     ControlApiSessionChange,
     ControlApiSessionEvent,
     DEFAULT_CONTROL_API,
-    OrchestratorInfo,
     SessionFolder,
     SessionPeek,
     TerminalSession,
@@ -168,8 +167,6 @@ const SUBMIT_HEAD_CHARS = 16
 const ESCAPE_SETTLE_MS = 600
 const ESCAPE = '\x1b'
 
-export const ORCHESTRATOR_IDLE_MS = 30 * 60 * 1000
-const ORCHESTRATOR_SWEEP_MS = 60 * 1000
 
 const MAX_OUTPUT_LINES = 2000
 const DEFAULT_OUTPUT_LINES = 60
@@ -272,7 +269,6 @@ export interface ApiSession {
     connectedAt: string
     screenPartial: boolean
     memo: string
-    orchestrator: { since: string; lastSeen: string; client: string; openedCount: number } | null
     openedBy: string | null
     sessionFolder: { id: string; name: string } | null
     /** `runsIn`: `cli-manager` — in that host's CLI Manager (its terminal daemon, decision 0024); `tmux` otherwise (0018). */
@@ -863,9 +859,7 @@ export class ControlApiService {
         return run
     }
 
-    private readonly orchestrators = new Map<string, Omit<OrchestratorInfo, 'openedCount'>>()
     private readonly openedBy = new Map<string, { caller: string; intervened: boolean }>()
-    private sweepTimer: NodeJS.Timeout | null = null
 
     async listAgentConversations(sessionId: string): Promise<AgentConversationList> {
         return this.conversationAction((service) => service.list(sessionId))
@@ -885,7 +879,6 @@ export class ControlApiService {
     }
 
     constructor(private readonly deps: ControlApiDeps) {
-        deps.terminals.events.on('exited', (id: string) => this.dropOrchestrator(id))
         deps.terminals.events.on('replaced', (id: string) => {
             this.endControlGeneration(id)
             this.openedBy.delete(id)
@@ -1463,7 +1456,7 @@ export class ControlApiService {
             ...(input.byPerson || input.focusByPerson ? { byPerson: true as const } : {})
         })
         if (caller) {
-            this.recordOpened(caller, session.id, input.client)
+            this.recordOpened(caller, session.id)
             this.deps.relations.recordOpened(caller, session.id)
         }
         if (input.openedFrom && this.hasSession(input.openedFrom)) this.deps.relations.recordOpened(input.openedFrom, session.id)
@@ -2819,7 +2812,7 @@ export class ControlApiService {
         this.deps.onSessionForgotten?.(sessionId)
         this.deps.terminals.forgetSession(sessionId)
         this.lastEscapeAt.delete(sessionId)
-        this.forgetOrchestration(sessionId)
+        this.openedBy.delete(sessionId)
         this.deps.relations.forget(sessionId, { present: this.sessionIds(), bridge: handTo === undefined })
 
         const workspaces = this.workspaces()
@@ -3884,7 +3877,7 @@ export class ControlApiService {
         this.deps.onSessionForgotten?.(sessionId)
         this.deps.terminals.forgetSession(sessionId)
         this.lastEscapeAt.delete(sessionId)
-        this.forgetOrchestration(sessionId)
+        this.openedBy.delete(sessionId)
         this.deps.relations.forget(sessionId, { present: this.sessionIds() })
     }
 
@@ -3908,63 +3901,13 @@ export class ControlApiService {
         return peeks
     }
 
-    noteCaller(callerId: string): void {
-        const master = this.orchestrators.get(callerId)
-        if (master) master.lastSeen = Date.now()
-    }
-
-    clearOrchestrators(): void {
-        if (this.orchestrators.size === 0 && this.openedBy.size === 0) return
-        this.orchestrators.clear()
+    clearOpenedBy(): void {
         this.openedBy.clear()
-        this.stopSweep()
     }
 
-    private recordOpened(callerId: string, openedId: string, client: string): void {
+    private recordOpened(callerId: string, openedId: string): void {
         if (callerId === openedId) return
-        const now = Date.now()
-        const master = this.orchestrators.get(callerId)
-        if (master) master.lastSeen = now
-        else this.orchestrators.set(callerId, { since: now, lastSeen: now, client })
         this.openedBy.set(openedId, { caller: callerId, intervened: false })
-        this.startSweep()
-    }
-
-    private dropOrchestrator(sessionId: string): void {
-        if (!this.orchestrators.delete(sessionId)) return
-        if (this.orchestrators.size === 0) this.stopSweep()
-    }
-
-    private forgetOrchestration(sessionId: string): void {
-        const wasMaster = this.orchestrators.delete(sessionId)
-        const wasOpened = this.openedBy.delete(sessionId)
-        if (!wasMaster && !wasOpened) return
-        if (this.orchestrators.size === 0) this.stopSweep()
-    }
-
-    private openedCount(masterId: string): number {
-        let count = 0
-        for (const owner of this.openedBy.values()) if (owner.caller === masterId) count++
-        return count
-    }
-
-    private startSweep(): void {
-        if (this.sweepTimer) return
-        this.sweepTimer = setInterval(() => this.sweepIdleOrchestrators(), ORCHESTRATOR_SWEEP_MS)
-        this.sweepTimer.unref?.()
-    }
-
-    private stopSweep(): void {
-        if (this.sweepTimer) clearInterval(this.sweepTimer)
-        this.sweepTimer = null
-    }
-
-    private sweepIdleOrchestrators(): void {
-        const cutoff = Date.now() - ORCHESTRATOR_IDLE_MS
-        for (const [id, info] of this.orchestrators) {
-            if (info.lastSeen < cutoff) this.orchestrators.delete(id)
-        }
-        if (this.orchestrators.size === 0) this.stopSweep()
     }
 
     removeIfSpentEphemeral(workspaceId: string): boolean {
@@ -4260,7 +4203,6 @@ export class ControlApiService {
             awaitingInput: this.deps.mirror.showsAwaitingInput(session.id, 'status') || hook?.awaitingInput === true,
             screenPartial: this.deps.mirror.isPartial(session.id),
             memo: session.memo ?? '',
-            orchestrator: this.describeOrchestrator(session.id),
             openedBy: this.openedBy.get(session.id)?.caller ?? null,
             sessionFolder: this.sessionFolderOf(session),
             remote: session.remote
@@ -4275,17 +4217,6 @@ export class ControlApiService {
         if (!session.sessionFolderId) return null
         const folder = this.deps.sessionFolders.list().find((f) => f.id === session.sessionFolderId)
         return folder ? { id: folder.id, name: folder.name } : null
-    }
-
-    private describeOrchestrator(sessionId: string): ApiSession['orchestrator'] {
-        const info = this.orchestrators.get(sessionId)
-        if (!info) return null
-        return {
-            since: new Date(info.since).toISOString(),
-            lastSeen: new Date(info.lastSeen).toISOString(),
-            client: info.client,
-            openedCount: this.openedCount(sessionId)
-        }
     }
 
     private encodeText(sessionId: string, text: string, requireBracketedPaste: boolean): string {
