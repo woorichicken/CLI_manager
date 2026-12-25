@@ -6,8 +6,8 @@ import { closeApp, launchAppWithWorkspaces, resizeMainWindow, termText, writeToT
 
 /**
  * T1544 — the phone's Terminal can be read in the light theme: each word, key and caret against what is really drawn under it,
- * at 390. The tool row and the lines above the screen are dark in both themes and have the same colours in both. The dark
- * theme's contrasts are the ones it had on 2026-12-25.
+ * at 390. The terminal itself (its tool row, the lines above the screen, «Wrap to screen») is dark in both themes and has the
+ * same colours in both. The dark theme's contrasts are the ones it had on 2026-12-25.
  *
  * T1544_SHOTS=<folder> keeps `<scene>-<theme>-390-<T1544_LABEL>.png` and the measured values.
  */
@@ -33,11 +33,13 @@ const DARK: Record<string, number> = {
 }
 const KEY_IN_DARK = 11.97
 const CARETS = ['caret', 'password caret', 'wrapped cursor']
+const ANSI = Array.from({ length: 16 }, (_, index) => `colour${String(index).padStart(2, '0')}`)
 const SAME_IN_BOTH = [
-    'View on', 'Type off', 'Type on', 'View off', 'Wrap on', 'Zoom in pressed', 'size', 'line above the screen', 'faint words on a ground of their own'
+    'View on', 'Type off', 'Type on', 'View off', 'Wrap on', 'Zoom in pressed', 'size', 'line above the screen',
+    'wrapped words', 'wrapped faint words', 'faint words on a ground of their own', 'wrapped cursor', 'faint letter under the cursor', ...ANSI, 'reconnecting'
 ]
 /** Under 4.5 in the dark theme too. */
-const AS_IN_DARK = ['size', 'faint words on a ground of their own']
+const AS_IN_DARK = ['size', 'wrapped faint words', 'faint words on a ground of their own', ...ANSI]
 
 interface Seen {
     colour: string
@@ -192,6 +194,7 @@ async function look(result: LaunchResult, theme: Theme): Promise<Record<string, 
     seen['faint words on a ground of their own'] = await measure(fold.locator('span', { hasText: 'faint words of a message' }).last())
     const cursor = fold.locator('.phone-fold-cursor')
     seen['wrapped cursor'] = await measure(cursor, 'block')
+    for (const colour of ANSI) seen[colour] = await measure(fold.locator('span', { hasText: colour }).last())
     await shot('3-wrap')
     await writeToTerminal(page, SHELL, 'sh back.sh\r')
     await expect(cursor).toHaveText('t')
@@ -235,6 +238,7 @@ test.beforeAll(async () => {
     fs.writeFileSync(path.join(home, '.zshrc'), "PROMPT='shop %# '\nRPROMPT=''\nunsetopt PROMPT_SP\n")
     fs.writeFileSync(path.join(project, 'lines.sh'), [
         "i=1; while [ $i -le 90 ]; do echo \"earlier line $i of the checkout\"; i=$((i+1)); done",
+        ...ANSI.map((name, index) => `printf '\\033[${index < 8 ? 30 + index : 82 + index}m${name}\\033[0m\\n'`),
         "printf '\\033[2;48;2;55;55;55mfaint words of a message\\033[0m\\n'",
         "printf '\\033[2mfaint words from an earlier step\\033[0m\\n'",
         "printf 'plain words of the checkout\\n'",
@@ -271,7 +275,7 @@ test('T1544 light: words and keys are read at 4.5 to 1 or more, carets seen at 3
     }
 })
 
-test('T1544 the tool row and the lines above the screen have the same colours in both themes', () => {
+test('T1544 the terminal itself has the same colours in both themes', () => {
     for (const name of SAME_IN_BOTH) expect.soft(seen.light[name], name).toEqual(seen.dark[name])
 })
 
