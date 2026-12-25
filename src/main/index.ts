@@ -9,6 +9,7 @@ import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, 
 import { CHORD_TIMEOUT_MS, chordDigit, frameShortcutFor, type KeyPress } from '../shared/shortcutKeys'
 import { v4 as uuidv4 } from 'uuid'
 import { simpleGit } from 'simple-git'
+import { CurrentBranches } from './currentBranch'
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, readFileSync } from 'fs'
 import { open } from 'fs/promises'
 import { exec, execFile, execFileSync } from 'child_process'
@@ -4783,7 +4784,17 @@ app.whenReady().then(async () => {
         }
     })
 
+    const currentBranches = new CurrentBranches({
+        askGit: async (folder) => {
+            const git = simpleGit(folder)
+            return (await git.checkIsRepo()) ? (await git.branch()).current : null
+        },
+        onError: (e) => console.error('Git current branch error:', e)
+    })
+    ipcMain.handle('git-current-branches', (_, folders: string[]) => currentBranches.read(folders))
+
     ipcMain.handle('git-list-branches', async (_, workspacePath: string) => {
+        if (!existsSync(workspacePath)) return null
         try {
             const git = simpleGit(workspacePath)
             const isRepo = await git.checkIsRepo()

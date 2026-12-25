@@ -587,7 +587,8 @@ interface BranchMenuProps {
     branches: string[]
     currentBranch: string
     worktreeBranches?: string[]  // Branches checked out in worktrees (disabled)
-    loading?: boolean  // Loading state for refresh
+    loading?: boolean
+    failed?: boolean
     onCheckout: (branchName: string) => void
     onRefresh: () => void  // Refresh branch list
     onClose: () => void
@@ -605,6 +606,7 @@ export function BranchMenu({
     currentBranch,
     worktreeBranches = [],
     loading = false,
+    failed = false,
     onCheckout,
     onRefresh,
     onClose
@@ -634,6 +636,8 @@ export function BranchMenu({
                     <RefreshCw size={10} className={loading ? 'animate-spin' : ''} />
                 </button>
             </div>
+
+            {failed && <div className="px-2.5 py-1.5 text-xs text-gray-500">Could not read the branches</div>}
 
             {branches.map(branch => {
                 const isCurrentBranch = branch === currentBranch
