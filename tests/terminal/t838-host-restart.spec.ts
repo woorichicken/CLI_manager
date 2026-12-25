@@ -33,6 +33,8 @@ test('T838 relations and conversations survive the other Mac\'s terminal host re
     try {
         const box = sandbox({ tmux: false, apiForward: true })
         temps.push(box.root)
+        // a zsh that is ending does not write its history into the folder while it is being deleted
+        fs.writeFileSync(path.join(box.home, '.zshrc'), 'unset HISTFILE\n')
         // The Mini's `claude`: a new conversation has a new id, --resume keeps the one it names, and it says how it was started.
         const agent = path.join(box.home, 'claude')
         fs.writeFileSync(agent, `#!/bin/sh
@@ -152,13 +154,13 @@ exec ${q(process.execPath)} ${q(path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock
         await expect.soft(memoCard, 'the deleted memo').toHaveCount(0)
         await mac.page.keyboard.press('Escape')
         await mac.page.waitForTimeout(1000)
-        fs.writeFileSync(path.join(box.home, '.zshrc'), 'sleep 0.7\ncat > "$HOME/typed"\n')
+        fs.writeFileSync(path.join(box.home, '.zshrc'), 'unset HISTFILE\nsleep 0.7\ncat > "$HOME/typed"\n')
         await expect.poll(() => screen(mac.page), { timeout: 20_000 }).toMatch(/Press Enter/)
         await mac.page.evaluate((sid) => window.api.writeTerminal(sid, '\r'), id)
         await expect.poll(() => fs.existsSync(path.join(box.home, 'typed')), { timeout: 15_000 }).toBe(true)
         await mac.page.waitForTimeout(6000)
         const settled = starts().length
-        fs.writeFileSync(path.join(box.home, '.zshrc'), '')
+        fs.writeFileSync(path.join(box.home, '.zshrc'), 'unset HISTFILE\n')
 
         // the host restarts while this app is closed: it starts again on the same conversation
         const kept = mac.userDataDir
@@ -172,14 +174,14 @@ exec ${q(process.execPath)} ${q(path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock
         await mini.page.evaluate(() => window.api.writeTerminal('mini-lead', '\r'))
         // the same as this app starts
         const launch = (): Promise<ElectronApplication> => electron.launch({ args: [path.join(APP_ROOT, 'out/main/index.js')], env: { ...process.env, ...env, CLIMANGER_TEST_USERDATA: kept, CLIMANGER_TEST_HEADLESS: '1', CLIMANGER_TERM_DEBUG: '1' } as Record<string, string> })
-        fs.writeFileSync(path.join(box.home, '.zshrc'), 'sleep 0.3\ncat > "$HOME/typed-at-start"\n')
+        fs.writeFileSync(path.join(box.home, '.zshrc'), 'unset HISTFILE\nsleep 0.3\ncat > "$HOME/typed-at-start"\n')
         again = await launch()
         await (await again.firstWindow()).locator(`[data-session-item="${id}"]`).first().click({ timeout: 30_000 })
         await expect.poll(() => fs.existsSync(path.join(box.home, 'typed-at-start')), { timeout: 20_000 }).toBe(true)
         await (await again.firstWindow()).waitForTimeout(4000)
         expect.soft(fs.readFileSync(path.join(box.home, 'typed-at-start'), 'utf8'), 'typed into it as the app started').toBe('')
         await again.close()
-        fs.writeFileSync(path.join(box.home, '.zshrc'), '')
+        fs.writeFileSync(path.join(box.home, '.zshrc'), 'unset HISTFILE\n')
         await restartHost()
         again = await launch()
         const page: Page = await again.firstWindow()
