@@ -131,7 +131,7 @@ const PAGE_DRAWERS = '[data-loop-list-drawer], [data-autocron-list-drawer]'
 /**
  * A window drawn inside one Chat (Reply in thread) covers that session alone; any other covers them all. With a page tab
  * in front (`sessionId` null) the sessions, and such a window with them, are under the page: only one in the page counts.
- * A window that holds the keyboard counts whatever pane is marked active — a click into a Chat does not mark its pane.
+ * A window that holds the keyboard counts whatever pane is marked active — a Chat that takes the keyboard by itself does not mark its pane.
  */
 function covers(element: HTMLElement, sessionId: string | null): boolean {
     const sessions: Array<string | undefined> = []
@@ -220,7 +220,9 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         const textarea = inputOf(target)
             // a document pane (`doc:`): its page, or the pane itself while the page loads
             ?? document.querySelector<HTMLElement>(`[data-doc-pane="${target}"] iframe, [data-doc-pane="${target}"]`)
-        textarea?.focus()
+        if (textarea) textarea.focus()
+        // nothing to type into there (a Chat whose shell ended): not into the pane just left either
+        else if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
     }, [splitLayout, activeSplitIndex, onSetActiveSplitIndex])
 
     const navigateSession = useCallback((direction: 1 | -1) => {

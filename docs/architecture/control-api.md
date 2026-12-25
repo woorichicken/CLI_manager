@@ -204,6 +204,11 @@ passes one call on to the Control API of CLI Manager on that host — `GET /v1/h
   its API is off), `502 ssh_failed` (ssh's last line, masked), `502 remote_bad_discovery`, `502 remote_too_large`
   (answer over 16 MB), `504 remote_timeout` (30 s for the whole call, the token read included — a `wait` longer than
   that is cut here), `503 unavailable` (a build without it). The request body limit is the server's 1 MB.
+- When no usable answer came back but the host may have done what a POST, PATCH, PUT or DELETE asked, the error also has
+  `mayHaveReached: true` and its message ends with «The request may have reached it — look before sending it again.» (MCP:
+  the message only). Without the field, an error of this side's own means that nothing was carried out there; an error the
+  host answered itself comes as it gave it, and its own words say what is known. A GET never has the field. A `wait` cut at
+  30 s has it too, and can be sent again as it is.
 
 ## Browser
 
@@ -556,7 +561,7 @@ renderer `components/LoopDashboard/AutocronPanel.tsx`. Tests: `t127`/`t129`/`t13
 | GET | `/v1/crons` | `{ crons: CronView[], runs: CronRun[] }` — each job with `nextRunAt`, `lastRun`, `problem` |
 | POST | `/v1/crons` | `{ name, schedule, mode?, agent? \| template?, cwd?, loopProjectId?, bot?, ownerBot?, task?, prompt, missed?: { policy, withinMinutes }, enabled?, runNow? }` → `201 { cron }`; `createdBy` = the client name. `runNow: true` runs the new job once right away (like «Run now», waits until the session is up) → `201 { cron, run }`; a non-boolean `runNow` → `400` and nothing is saved |
 | GET | `/v1/crons/:cron` | `{ cron }` — `:cron` is the id or the name (case ignored); unknown, or a name two old jobs share → `404 cron_not_found` |
-| POST | `/v1/crons/:cron` | Same fields, only what changes → `{ cron }`. `ownerBot: null` takes the bot off. Bad input → `400` naming the field |
+| POST | `/v1/crons/:cron` | Same fields, only what changes → `{ cron }`; a part left out of `missed` keeps its value too. `ownerBot: null` takes the bot off. Bad input → `400` naming the field |
 | DELETE | `/v1/crons/:cron` | `{ removed: true }` |
 | GET | `/v1/crons/:cron/runs` | `{ runs }`, newest first |
 | POST | `/v1/crons/:cron/run` | Run now → `{ run }`. Optional `expect` restricts delivery to an observed lead session (below). `wait: false`: a refusal within 1.5 s still comes back, else `202 { started: true }` — how it went is the run's row (another Mac asks this way: an agent can take a minute to come up) |
@@ -648,7 +653,7 @@ MCP: `get_resources` · `get_resource_history` · `get_resources_at`. Reading pu
 
 | Method | Path | Answer |
 |---|---|---|
-| GET | `/v1/resources` | `{ mac, status, now, corePercents, sessions, recording }`, all of one reading — `status` is `ok`, `memory-short` (macOS's own pressure level, not a full memory) or `disk-low` (under 10 GB). `now.memory.inUseBytes` is the RAM taken plus what was moved to disk, so it can be more than `totalBytes`. `recording.state`: `on` · `off` · `starting` · `disk-full` · `failed` · `unavailable` (no helper in this build). `now` is null before the first reading and while nothing is recorded (`off`, or `failed`: it is tried again by itself). `sessions` `{ count, agents, working, waiting, unseen, memoryBytes }` are those that run on this Mac; `waiting` is for the person, `unseen` are those CLI Manager here has no screen of (such as one another Mac opened): whether they work is not known |
+| GET | `/v1/resources` | `{ mac, status, now, corePercents, sessions, recording }`, all of one reading — `status` is `ok`, `memory-short` (macOS's own pressure level, not a full memory) or `disk-low` (under 10 GB). `now.memory.inUseBytes` is the RAM taken plus what was moved to disk, so it can be more than `totalBytes`. `recording.state`: `on` · `off` · `starting` · `disk-full` · `failed` · `unavailable` (no helper in this build). `now` is null before the first reading and while nothing is recorded (`off`, or `failed`: it is tried again by itself); `status` says nothing then. `sessions` `{ count, agents, working, waiting, unseen, memoryBytes }` are those that run on this Mac; `waiting` is for the person, `unseen` are those CLI Manager here has no screen of (such as one another Mac opened): whether they work is not known |
 | GET | `/v1/resources/history?range=24h` | `{ from, to, stepMs, points, events, gaps }`. `range` is `1h`, `6h`, `24h` (default) or `7d`; or `from` and `to`. `points=` (240, at most 1000) is never finer than a minute. A point holds averages, `cpuPeakPercent` and `movedToDiskPeakBytes` the highest, `diskFreeBytes` the lowest, `busiestAt` the moment inside it to ask `/at` about; every value is null where nothing was recorded, and `gaps` says why (`app-closed` · `recording-off` · `recorder-failed` · `asleep-or-paused` · `before-first-record`). `events`, newest first: `sessions-opened` · `sessions-ended` (several within 5 minutes are one) · `app-started` · `recording-stopped` · `recording-resumed` · `memory-pressure` · `disk-drop` · `macos-memory-report` |
 | GET | `/v1/resources/at?time=…&limit=30` | `{ asked, at, grewSince, totals, users, usersTotal }` — who used it at that moment, largest growth first; `usersTotal` over the number of `users` means the limit left some out. `grewBytes` is the change since `grewSince`: an hour before, or the first record when that is later. `cpuPercent` is of one core. `memoryKnown` is `exact`, `recent` (a macOS program, measured within the ten minutes before) or `at-least` (its full memory is not known). `processes: 0` ended within that minute: see `memoryPeakBytes`. `at` null: nothing was recorded then |
 
@@ -1108,9 +1113,10 @@ its Enter submits both. After `written: true`, read the screen before sending ag
 switch itself has a price that cannot be engineered away: a terminal inside a hidden container is
 blurred by the browser, so whatever the user was typing in loses the caret. Measured 2026-09-25.
 
-So `focus` defaults to false, and the app makes sure the **newly shown terminal does not pick the
-caret up** — otherwise the user's next keystrokes would land in the agent's prompt. Use `focus` only
-when the user asked to watch. `t16-api-focus.spec.ts` holds both halves.
+So `focus` defaults to false, and the app makes sure the **newly shown session does not pick the
+caret up**, on its terminal or its Chat — otherwise the user's next keystrokes would land in the agent's
+prompt. It gets the caret once the user picks it. Use `focus` only when the user asked to watch.
+`t16-api-focus.spec.ts` holds both halves for a terminal, `t1516-api-focus-chat.spec.ts` for the Chat and for a page tab in front.
 
 ### Opening with a prompt
 

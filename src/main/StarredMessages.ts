@@ -62,8 +62,12 @@ export class StarredMessages {
         return this.deps.store.list().map(({ text: _text, command: _command, ...shown }) => shown)
     }
 
+    /** The kept words, whole. Of the person's own message: without the answer it quotes, as Chat's Copy gives it. */
     text(id: string): string | null {
-        return this.deps.store.get(id)?.text ?? null
+        const star = this.deps.store.get(id)
+        if (!star) return null
+        const { words } = splitReply(star.text)
+        return star.role === 'user' && words.trim() ? words : star.text
     }
 
     star(sessionId: string, ref: StarTurnRef): StarResult {

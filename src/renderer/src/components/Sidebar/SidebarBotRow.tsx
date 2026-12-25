@@ -5,6 +5,7 @@ import { botTitle, type BotView } from '../../../../shared/bots'
 import { useSessionScreenStatus } from '../../hooks/useSessionScreenStatus'
 import { BotFace, botFaceTitle } from '../BotFace'
 import { SidebarBotWakeForm } from './SidebarBotWakeForm'
+import { useWakeDraft, type BotMessage } from '../../utils/wakeDrafts'
 import { SCREEN_STATUS_COLORS, screenStatusTitle } from './SessionItem'
 
 interface SidebarBotRowProps {
@@ -52,6 +53,12 @@ export function BotState({ sessionId, opening }: { sessionId: string | null; ope
     const status = screen.status
     if (!screen.enabled || !status || status.state === 'idle') return null
     return <span data-session-status={status.state} className={`w-2 h-2 rounded-full shrink-0 ${SCREEN_STATUS_COLORS[status.state]}`} title={screenStatusTitle(status)} />
+}
+
+/** Whether closing something under this row may bring the keys back to it: not from someone typing elsewhere. */
+export function keysAreHere(row: HTMLElement | null): boolean {
+    const at = document.activeElement
+    return !at || at === document.body || Boolean(row?.parentElement?.contains(at))
 }
 
 /** A bot row's way to the bot's own screen: drawn while the row is pointed at or holds the keyboard, taking no room else. */
@@ -132,12 +139,15 @@ export function BotItemsCount({ rowRef, needsYou, openItems, pressed, onPress, w
  */
 export function SidebarBotRow({ bot, sessionId, active, opening, revealed, onOpen, needsYou, openItems, itemsOpen, onItems, onSettings, onContextMenu, waking, onWakeDone, fontSize, problem }: SidebarBotRowProps): React.ReactElement {
     const rowRef = useRef<HTMLDivElement>(null)
-    const [message, setMessage] = useState<string | null>(null)
+    /** what its last wake came to; one that did not go is said in the box while that is open */
+    const [message, setMessage] = useState<BotMessage | null>(null)
+    // a line that did not go may have gone since, from the bot's own screen
+    const stillBad = useWakeDraft(bot.name).status.message?.text === message?.text
 
-    const closeWake = (note: string | null): void => {
-        setMessage(note)
+    const closeWake = (): void => {
+        setMessage((last) => (last?.bad ? null : last))
         onWakeDone()
-        window.requestAnimationFrame(() => rowRef.current?.focus())
+        if (keysAreHere(rowRef.current)) window.requestAnimationFrame(() => rowRef.current?.focus())
     }
 
     return (
@@ -182,15 +192,18 @@ export function SidebarBotRow({ bot, sessionId, active, opening, revealed, onOpe
             </div>
             {waking && (
                 <SidebarBotWakeForm
+                    botKey={bot.name}
                     name={bot.name}
                     send={async (prompt) => {
                         setMessage(null)
-                        return window.api.wakeBot(bot.name, prompt)
+                        const result = await window.api.wakeBot(bot.name, prompt)
+                        if (!result.ok || result.note) setMessage({ text: result.ok ? result.note! : result.message, bad: !result.ok })
+                        return result
                     }}
                     onClose={closeWake}
                 />
             )}
-            {message && <p className="ml-6 text-[10.5px] text-gray-400" data-sidebar-bot-message>{message}</p>}
+            {message && (!message.bad || (stillBad && !waking)) && <p className="ml-6 text-[10.5px] text-gray-400" data-sidebar-bot-message>{message.text}</p>}
             {problem && <p className="ml-6 text-[10.5px] text-amber-300" role="alert" data-sidebar-bot-problem>{problem}</p>}
         </div>
     )

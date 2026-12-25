@@ -44,8 +44,9 @@ const CLI_MANAGER_SESSIONS_TEXT: Record<Exclude<CliManagerSessions, 'daemon-too-
 }
 
 function cliManagerLine(result: RemoteHostCheckResult, hostName: string): { value: string; tone: 'ok' | 'warn' } | null {
-    if (result.cliManager === undefined) return null
+    if (result.cliManager === undefined) return result.incomplete ? { value: 'Unknown', tone: 'warn' } : null
     if (result.cliManager === null) return { value: 'Not installed', tone: 'warn' }
+    if (result.incomplete && !result.cliManagerSessions) return { value: result.cliManager, tone: 'ok' }
     const sessions = result.cliManagerSessions ?? 'unknown'
     if (sessions === 'daemon-too-old') {
         const { why, fix } = oldDaemonWords(hostName)
@@ -62,7 +63,7 @@ export function CheckResult({ result, hostName }: { result: RemoteHostCheckResul
             </div>
         )
     }
-    const program = (value: string | null | undefined): string => value ?? 'Not installed'
+    const program = (value: string | null | undefined, missing = 'Not installed'): string => value === undefined ? 'Unknown' : value ?? missing
     const login = result.claudeLogin === 'logged-in'
         ? `Logged in${result.claudeAuthMethod ? ` (${result.claudeAuthMethod})` : ''}`
         : result.claudeLogin === 'logged-out'
@@ -73,7 +74,7 @@ export function CheckResult({ result, hostName }: { result: RemoteHostCheckResul
         <div className="mt-2 space-y-0.5" data-testid="remote-host-check-result" data-connected="true">
             <CheckLine line="connection" label="Connection" value={`Connected (${(result.tookMs / 1000).toFixed(1)} s)`} tone="ok" />
             {cliManager && <CheckLine line="cli-manager" label="CLI Manager" value={cliManager.value} tone={cliManager.tone} />}
-            <CheckLine line="tmux" label="tmux" value={result.tmux ?? 'Not installed — sessions end when the connection drops'} tone={result.tmux ? 'ok' : 'warn'} />
+            <CheckLine line="tmux" label="tmux" value={program(result.tmux, 'Not installed — sessions end when the connection drops')} tone={result.tmux ? 'ok' : 'warn'} />
             <CheckLine line="claude" label="Claude Code" value={program(result.claude)} tone={result.claude ? 'ok' : 'warn'} />
             <CheckLine line="codex" label="Codex" value={program(result.codex)} tone={result.codex ? 'ok' : 'warn'} />
             {result.claude && <CheckLine line="login" label="Claude login" value={login} tone={result.claudeLogin === 'logged-in' ? 'ok' : 'warn'} />}
@@ -82,9 +83,9 @@ export function CheckResult({ result, hostName }: { result: RemoteHostCheckResul
                     line="tokens"
                     label="Setup tokens"
                     value={result.claudeTokens?.length
-                        ? result.claudeTokens.map((token) => `${token.name} ${token.loggedIn === true ? '✓' : token.loggedIn === false ? '✗ not logged in' : '?'}`).join(' · ')
-                        : 'None in ~/.config/climanager-tokens'}
-                    tone={result.claudeTokens?.length ? (result.claudeTokens.every((token) => token.loggedIn === true) ? 'ok' : 'warn') : 'warn'}
+                        ? result.claudeTokens.map((token) => `${token.name} ${token.loggedIn === true ? '✓' : token.loggedIn === false ? '✗ not logged in' : '?'}`).join(' · ') + (result.incomplete ? ' · the rest not checked' : '')
+                        : result.incomplete ? 'Unknown' : 'None in ~/.config/climanager-tokens'}
+                    tone={result.claudeTokens?.length && !result.incomplete && result.claudeTokens.every((token) => token.loggedIn === true) ? 'ok' : 'warn'}
                 />
             )}
         </div>

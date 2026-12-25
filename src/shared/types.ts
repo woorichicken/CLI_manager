@@ -418,6 +418,17 @@ export interface SettingsChangedEvent {
 }
 
 /**
+ * Applied by main the moment they are switched, each through a call of its own: a save of the whole settings never
+ * changes them. A window's copy of them can be older.
+ */
+export const LIVE_SETTINGS = ['phone', 'controlApi', 'agentHooks', 'usageAlerts'] as const satisfies readonly (keyof UserSettings)[]
+
+/** What a window's save of the whole settings writes over `saved`. */
+export function withLiveSettingsKept(settings: UserSettings, saved: UserSettings | undefined): UserSettings {
+    return saved ? withChangedSettings(settings, saved, LIVE_SETTINGS.filter((key) => saved[key] !== undefined)) : settings
+}
+
+/**
  * A window's copy of the settings with the keys the API changed taken from what was saved; its other keys stay. Given
  * the values before the change (`baseline`), an object setting is merged field by field: a field the API changed comes
  * from what was saved, a field it left alone keeps the window's unsaved edit.
@@ -1261,6 +1272,8 @@ export interface ControlApiSessionChange {
     folder?: WorkspaceFolder
     /** 'opened': also select the new session in the main window. */
     focus?: boolean
+    /** 'focus', or 'opened' with `focus`: the person asked for it (an alert, the Loop tab): it gets the keyboard. Else an AI did. */
+    byPerson?: true
     /** 'focus': also switch the session to its terminal (the Loop tab's Autocron Chat sent a terminal-only command). */
     terminal?: { command?: string }
     /**

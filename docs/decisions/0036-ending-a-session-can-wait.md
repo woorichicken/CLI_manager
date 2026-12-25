@@ -30,9 +30,15 @@ the agent's turn would be lost, and a plain shell has no conversation to resume.
 - **Nothing outlives the wait.** Quitting or installing an update ends what waits. After a crash the next start ends it, the
   shell a terminal daemon kept included.
 - **An Undo that failed keeps the session**: the settings could not be read or written. Its end is called off and the band says
-  so, with Undo to try again. Quitting tries once more instead of ending it. When that fails too, the next start ends it: nothing
-  on disk says otherwise.
+  so, with Undo to try again. When the fifteen seconds are up it is put back by itself, tried again every fifteen seconds; that
+  brings back its row and tab, not the screen, where the person may be typing elsewhere by then. Quitting tries once more instead
+  of ending it. An app that dies before any of these worked, or a quit that fails too, leaves nothing on disk that says
+  otherwise, and the next start ends it.
   When its workspace went meanwhile, it goes into another one: the parent of a worktree, else Home or the first project folder.
+- **What could not be ended is not called ended.** When the settings cannot be read or written as the time is up, nothing is
+  ended: the band says that the session goes on, Undo keeps it, and its end is tried again every fifteen seconds.
+  When only the second save failed, the session is listed again meanwhile: what is written into it then stays, and one that is
+  ended elsewhere then (on a phone) is gone for Undo too.
 - **One conversation, one process.** Opening or waking a bot, or opening a starred conversation again, first ends the waiting
   session that holds it.
 - **Another Mac's own session** (0024, slice 3b) is let go of after the wait, as before; it runs on there either way.

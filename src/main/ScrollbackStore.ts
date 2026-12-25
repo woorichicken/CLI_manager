@@ -130,17 +130,23 @@ export class ScrollbackStore {
         this.forgotten.clear()
         if (ids.length === 0) return
 
-        const kept = this.keptIds()
+        let kept: Set<string>
         try {
+            kept = this.keptIds()
             mkdirSync(this.dir, { recursive: true })
         } catch (e) {
-            console.warn('[ScrollbackStore] no folder to save in:', e)
+            console.warn('[ScrollbackStore] nothing could be saved now:', e)
             for (const id of ids) this.dirty.add(id)
             return
         }
         for (const id of ids) {
             const file = this.fileFor(id)
-            if (!file || !kept.has(id)) continue
+            if (!file) continue
+            if (!kept.has(id)) {
+                // Undo can list it again without another line printed; a closed session has no mirror any more
+                if (this.mirror.has(id)) this.dirty.add(id)
+                continue
+            }
             const snapshot = await this.mirror.snapshot(id, { forDisk: true })
             if (snapshot === null || this.forgotten.has(id)) continue
             const data = snapshot.data

@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronLeft, ChevronRight, Copy, Plus, Trash2, X } from 'lucide-react'
 import type { Workspace } from '../../../../shared/types'
 import type { CurrentChecklist, HeaderChecklist } from '../../hooks/useChecklists'
 import { useChecklistOps } from '../../utils/checklistOps'
+import { useItemDraft } from '../../utils/itemDrafts'
 import { OwnerMacMark } from '../LoopDashboard/OwnerCrons'
 import { ChecklistItemRow } from './ChecklistItemRow'
 import { DueEditor } from './DueEditor'
@@ -22,6 +23,9 @@ interface ChecklistPanelProps {
 
 // Delay before focusing a field the panel just rendered (ms) — the beat the memo uses.
 const FOCUS_DELAY_MS = 50
+
+/** A new checklist's title, half written when the panel was closed from elsewhere in it: there when it opens next. */
+let leftTitle = ''
 // The second click on Delete must come within this time, or the first one is forgotten.
 const DELETE_CONFIRM_MS = 3000
 // How long "Copied" stays on the button.
@@ -48,15 +52,18 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
     const { shown: current, readOnly, ops, problem, asked, titleWhole, itemWhole } = useChecklistOps(picked)
     const titleSeenRef = useRef<{ title: string; rev: string | undefined }>({ title: '', rev: undefined })
     // one edit of the deadline can save more than once: each starts from what the one before it left
-    const dueEditRef = useRef<{ seen: string | undefined; saved: Promise<void> }>({ seen: undefined, saved: Promise.resolve() })
+    const dueEditRef = useRef<{ of?: string | null; seen: string | undefined; saved: Promise<void>; refused?: boolean }>({ seen: undefined, saved: Promise.resolve() })
+    const [dueRefusals, setDueRefusals] = useState(0)
     // two Macs set up from one copy can hold checklists of the same id
     const shownKey = current && `${other?.mac.id ?? ''}/${current.id}`
     const ref = useRef<HTMLDivElement>(null)
     const addRef = useRef<HTMLInputElement>(null)
     const newRef = useRef<HTMLInputElement>(null)
-    const [creating, setCreating] = useState(false)
-    const [newTitle, setNewTitle] = useState('')
-    const [itemDraft, setItemDraft] = useState('')
+    const problemRef = useRef<HTMLParagraphElement>(null)
+    const itemsRef = useRef<HTMLUListElement>(null)
+    const [creating, setCreating] = useState(() => leftTitle !== '')
+    const [newTitle, setNewTitle] = useState(() => leftTitle)
+    const itemDraft = useItemDraft(shownKey ?? '', current?.items ?? [])
     const [editingTitle, setEditingTitle] = useState(false)
     const [titleDraft, setTitleDraft] = useState('')
     const [confirmDelete, setConfirmDelete] = useState(false)
@@ -93,8 +100,39 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
     }, [onClose])
 
     useEffect(() => {
+        leftTitle = ''
+    }, [])
+    // Esc that was not in the field of a new title: what is half written there is not what it drops
+    const closeKeepingTitle = useCallback((): void => {
+        leftTitle = showNewForm ? newTitle : ''
+        onClose()
+    }, [showNewForm, newTitle, onClose])
+
+    // What had the keys can go with an answer or a delete: nothing in the panel hears Esc then.
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent): void => {
+            if (e.key === 'Escape' && !e.defaultPrevented && e.target === document.body) closeKeepingTitle()
+        }
+        document.addEventListener('keydown', onKeyDown)
+        return () => document.removeEventListener('keydown', onKeyDown)
+    }, [closeKeepingTitle])
+
+    useEffect(() => {
         setConfirmDelete(false)
         setEditingTitle(false)
+    }, [shownKey])
+
+    // The checklist can change under someone typing an item (it was deleted, the panel follows a session): the rest of
+    // the line is not the next one's. The keyboard stays in the panel, in nothing that takes words.
+    const shownBefore = useRef(shownKey)
+    /** The keyboard is on the items because it was moved there, not by a press: arrows are still the line's. */
+    const keysMoved = useRef(false)
+    useLayoutEffect(() => {
+        if (shownBefore.current === shownKey) return
+        shownBefore.current = shownKey
+        if (document.activeElement !== document.body) return
+        ;(itemsRef.current ?? ref.current)?.focus({ preventScroll: true })
+        keysMoved.current = true
     }, [shownKey])
 
     useEffect(() => {
@@ -106,11 +144,16 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
     const panelKeys = (e: React.KeyboardEvent): void => {
         // The terminal listens on the window: keep typing here out of it.
         e.stopPropagation()
-        if (e.key === 'Escape' && !isTextField(e.target)) onClose()
+        if (e.key === 'Escape' && !isTextField(e.target)) closeKeepingTitle()
         if (!isTextField(e.target) && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
             e.preventDefault()
             page(e.key === 'ArrowLeft' ? -1 : 1)
         }
+    }
+
+    // Arrows meant for the date or the item that was being typed do not turn to another checklist.
+    const keepArrows = (e: React.KeyboardEvent): void => {
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') e.stopPropagation()
     }
 
     // Esc in a field: first leaves an edit, else closes the panel.
@@ -125,6 +168,8 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
         if (!title) return
         const id = await window.api.createChecklist(title, activeWorkspaceId)
         if (!id) return
+        // closed meanwhile, the panel left the title for the next time
+        leftTitle = ''
         // made on this Mac: a filter on another would hide it, and the next line typed would go to that Mac's list
         setOnMac(null)
         select(id)
@@ -135,9 +180,7 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
 
     const addItem = async (e: React.FormEvent): Promise<void> => {
         e.preventDefault()
-        if (!current || !itemDraft.trim() || asked.has(current.id)) return
-        const sent = itemDraft
-        if ((await ops.addItem(sent)).ok) setItemDraft((now) => (now === sent ? '' : now))
+        if (current && !asked.has(current.id)) await itemDraft.add(ops.addItem)
     }
 
     const commitTitle = (): void => {
@@ -146,14 +189,28 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
         if (current && title && title !== titleSeenRef.current.title) void ops.update({ title }, titleSeenRef.current.rev)
     }
 
+    // The open field shows only the day picked in it. Told that it changed, the person is to see what the deadline is now:
+    // the field closes, and a day not sent from it yet goes with it. So does one opened again on the same old deadline.
     const saveDue = (due: string | null): void => {
         const edit = dueEditRef.current
         const save = async (): Promise<void> => {
+            if (edit.refused) return
             const answer = await ops.update({ due }, edit.seen)
             if (answer.ok && answer.headRev) edit.seen = answer.headRev
+            if (answer.ok || !answer.changed) return
+            edit.refused = true
+            const open = dueEditRef.current
+            if (open.of !== edit.of || open.seen !== edit.seen) return
+            open.refused = true
+            setDueRefusals((n) => n + 1)
         }
         edit.saved = edit.saved.then(save, save)
     }
+
+    // the keyboard was in the field that closed: it goes to the refusal, just under it — never from where someone types by now
+    useLayoutEffect(() => {
+        if (dueRefusals > 0 && document.activeElement === document.body) (problemRef.current ?? ref.current)?.focus()
+    }, [dueRefusals])
 
     const copyForAgent = async (): Promise<void> => {
         if (!current) return
@@ -261,13 +318,13 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
                             ))}
                         </select>}
                         {readOnly ? current.due && <span>{current.due}</span> : <DueEditor
-                            key={shownKey}
+                            key={`${shownKey}/${dueRefusals}`}
                             due={current.due}
                             todayKey={todayKey}
                             complete={complete}
                             disabled={!titleWhole}
                             onStart={() => {
-                                dueEditRef.current = { seen: ops.headSeen(), saved: Promise.resolve() }
+                                dueEditRef.current = { of: shownKey, seen: ops.headSeen(), saved: Promise.resolve() }
                             }}
                             onSave={saveDue}
                         />}
@@ -284,31 +341,35 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
                             <span data-testid="checklist-maker" className="truncate">by {maker}</span>
                         ))}
                     </div>
-                    {problem && <p data-testid="checklist-owner-problem" role="alert" className="mx-3 mb-1.5 text-[11px] leading-4 text-amber-300">{problem}</p>}
+                    {problem && <p ref={problemRef} tabIndex={-1} onKeyDown={keepArrows} data-testid="checklist-owner-problem" role="alert" className="outline-none mx-3 mb-1.5 text-[11px] leading-4 text-amber-300">{problem}</p>}
                     <div className="h-[3px] mx-3 mb-1 rounded bg-white/10" title={`${done} of ${total} checked`}>
                         <div className="h-full rounded bg-emerald-500 transition-all" style={{ width: total ? `${(done / total) * 100}%` : 0 }} />
                     </div>
-                    <ul data-testid="checklist-items" className="flex-1 min-h-0 overflow-y-auto py-1">
+                    <ul ref={itemsRef} tabIndex={-1} onKeyDown={(e) => keysMoved.current && e.target === e.currentTarget && keepArrows(e)} onPointerDown={() => { keysMoved.current = false }} onBlur={() => { keysMoved.current = false }} data-testid="checklist-items" className="flex-1 min-h-0 overflow-y-auto py-1 outline-none">
                         {current.items.length === 0 && (
                             <li className="px-3 py-2 text-[11px] text-gray-500">No items yet — add one below.</li>
                         )}
                         {current.items.map((item) => (
-                            <ChecklistItemRow key={`${shownKey}/${item.id}`} here={!other} checklistId={current.id} item={item} ops={ops} readOnly={readOnly} busy={asked.has(item.id)} whole={itemWhole(item.id)} assignable={assignable} assigneeName={other?.assigneeNames[item.id]} sessionNames={sessionNames} onShowSession={showSession} />
+                            <ChecklistItemRow key={`${shownKey}/${item.id}`} here={!other} onEscape={closeKeepingTitle} owner={other ? other.mac.hostIds[0] ?? other.mac.id : undefined} checklistId={current.id} item={item} ops={ops} readOnly={readOnly} busy={asked.has(item.id)} whole={itemWhole(item.id)} assignable={assignable} assigneeName={other?.assigneeNames[item.id]} sessionNames={sessionNames} onShowSession={showSession} />
                         ))}
                     </ul>
                     {!readOnly && <form onSubmit={addItem} className="flex items-center gap-1.5 mx-2 mt-1 px-2 h-7 rounded bg-white/5">
                         <input
+                            key={shownKey}
                             ref={addRef}
                             data-testid="checklist-add-input"
-                            value={itemDraft}
-                            onChange={(e) => setItemDraft(e.target.value)}
-                            onKeyDown={(e) => fieldKeys(e, onClose)}
+                            value={itemDraft.text}
+                            onChange={(e) => itemDraft.write(e.target.value)}
+                            onKeyDown={(e) => fieldKeys(e, () => {
+                                itemDraft.write('')
+                                onClose()
+                            })}
                             placeholder="Add an item…"
                             maxLength={200}
                             spellCheck={false}
                             className="flex-1 min-w-0 bg-transparent text-xs placeholder-gray-600 outline-none"
                         />
-                        <button type="submit" disabled={!itemDraft.trim()} className="shrink-0 text-gray-400 hover:text-gray-200 disabled:opacity-30" aria-label="Add item">
+                        <button type="submit" disabled={!itemDraft.text.trim()} className="shrink-0 text-gray-400 hover:text-gray-200 disabled:opacity-30" aria-label="Add item">
                             <Plus size={14} />
                         </button>
                     </form>}

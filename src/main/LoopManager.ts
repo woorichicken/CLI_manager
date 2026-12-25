@@ -129,7 +129,9 @@ export class LoopManager {
         // Re-register all persisted loop sessions with the counter so they
         // survive app restarts.
         for (const session of this.loadSessions()) {
-            this.loopCounter.registerSession(session.terminalId)
+            // counted by a clock that was ahead then: no round would count until the clock is past that time
+            const lastCountedAt = session.lastLoopAt && Math.min(session.lastLoopAt, Date.now())
+            this.loopCounter.registerSession(session.terminalId, { count: session.loopCount, lastCountedAt })
         }
     }
 

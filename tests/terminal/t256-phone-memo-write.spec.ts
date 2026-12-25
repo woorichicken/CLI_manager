@@ -18,6 +18,7 @@ import { closeApp, launchAppWithWorkspaces, type LaunchResult, resizeMainWindow 
  *  - r2: the open pad follows the Mac — typed on the Mac, the phone shows it without reopening; reads stop once
  *    the pad closes; the Mac's pad mid-typing saves over the phone's write → «The Mac saved over your last
  *    change» band, Keep mine puts it back
+ *  - a memo of 25,000 Korean letters (75 KB) is saved
  *
  * T256_SHOTS=<dir> + T256_LABEL save captures; T256_BEFORE=1 only takes the «before» captures (the old build).
  */
@@ -446,4 +447,19 @@ test('T256 r2 phone memo: the open pad follows the Mac, stops reading when close
     const closedAt = reads
     await phone.waitForTimeout(5000)
     expect(reads, 'no memo read after the pad closed').toBe(closedAt)
+})
+
+test('T256 phone memo: a long Korean memo is saved', async () => {
+    test.setTimeout(120_000)
+    if (BEFORE) return
+    const { app, base, userDataDir } = await launch()
+    const { phone, cdp } = await openPhone(app, `${base}/?session=${BARE}`, 't256-long')
+    await expect(phone.getByTestId('phone-session-more')).toBeVisible({ timeout: 15_000 })
+    await tap(cdp, phone, '[data-testid="phone-session-more"]')
+    await tap(cdp, phone, '[data-testid="phone-memo-button"]')
+    await expect(phone.getByTestId('phone-memo-input')).toBeVisible({ timeout: 10_000 })
+    const long = '가나다라마'.repeat(5_000)
+    await phoneType(phone, long)
+    await expect(phone.getByTestId('phone-memo-status')).toHaveText('Saved', { timeout: 15_000 })
+    expect(storedPages(userDataDir, BARE)[0] === long, 'config.json holds all of it').toBe(true)
 })

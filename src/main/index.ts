@@ -5,7 +5,7 @@ import { autoUpdater } from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
 import logoIcon from '../../resources/logo-final.png?asset'
 import Store from 'electron-store'
-import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, DEFAULT_PHONE, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL, effectiveShortcuts, DEFAULT_LOOP_DETECTION, SETTINGS_CHANGED_CHANNEL, sessionStatusShown } from '../shared/types'
+import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, DEFAULT_PHONE, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL, effectiveShortcuts, DEFAULT_LOOP_DETECTION, SETTINGS_CHANGED_CHANNEL, sessionStatusShown, withLiveSettingsKept } from '../shared/types'
 import { CHORD_TIMEOUT_MS, chordDigit, frameShortcutFor, type KeyPress } from '../shared/shortcutKeys'
 import { v4 as uuidv4 } from 'uuid'
 import { simpleGit } from 'simple-git'
@@ -18,6 +18,7 @@ import { rgPath } from '@vscode/ripgrep'
 
 import { appLog } from './appLog'
 import { startAppLog } from './appLogSetup'
+import { tidyAtStart } from './tidyAtStart'
 import { TerminalManager, processAgeSeconds } from './TerminalManager'
 import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
@@ -446,10 +447,17 @@ registerStatusCommandIpc(statusService)
 
 const testNumber = (name: string): number | undefined => (process.env.CLIMANGER_TEST_USERDATA && Number(process.env[name])) || undefined
 const thisMacName = (): string => (process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_MAC_NAME) || os.hostname().replace(/\.local$/, '')
+function loopTerminalName(id: string): string | undefined {
+    const { projects, sessions } = loopManager.getState()
+    const projectId = sessions.find((loop) => loop.terminalId === id)?.loopProjectId
+    const name = projects.find((project) => project.id === projectId)?.name
+    return name ? `Loop · ${name}` : undefined
+}
 const resourceSessions = new SessionsByPid({
     shells: () => terminalManager.listPtyPids(),
     hosted: () => terminalManager.hostedShells(),
-    workspaces: () => storedWorkspaces()
+    workspaces: () => storedWorkspaces(),
+    nameOf: loopTerminalName
 })
 // Decision 0038. A test app records only when its spec asks for it (CLIMANAGER_TEST_RESOURCES_MS).
 const resourceHistory = new ResourceHistory({
@@ -459,7 +467,7 @@ const resourceHistory = new ResourceHistory({
     macName: thisMacName,
     sessions: () => resourceSessions.read(),
     activity: (ids) => sessionActivityHere(terminalMirror, shownHookStatus, ids),
-    knownAtStart: () => storedWorkspaces().flatMap((w) => (w.sessions ?? []).map((s) => s.id)),
+    knownAtStart: () => [...storedWorkspaces().flatMap((w) => (w.sessions ?? []).map((s) => s.id)), ...loopManager.getState().sessions.map((loop) => loop.terminalId)],
     tickMs: testNumber('CLIMANAGER_TEST_RESOURCES_MS'),
     reportsDir: (process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_REPORTS_DIR) || undefined
 })
@@ -684,13 +692,13 @@ function currentUsername(): string | undefined {
     }
 }
 
-/** Bounded: quitting must not wait on a mirror that never answers. */
+/** Bounded: quitting must not wait on a mirror that never answers, nor stop at a save that fails. */
 const HISTORY_SAVE_ON_QUIT_TIMEOUT_MS = 2000
 
 async function saveHistoryBeforeQuit(): Promise<void> {
     endedSessions.finishAll()
     await Promise.race([
-        scrollbackStore.saveDirty(),
+        scrollbackStore.saveDirty().catch((error) => console.error('[scrollback] could not save before quitting', error)),
         new Promise((resolve) => setTimeout(resolve, HISTORY_SAVE_ON_QUIT_TIMEOUT_MS))
     ])
 }
@@ -933,10 +941,8 @@ terminalManager.setLocalSessionMeta((id) => {
     const session = sessionById(id)
     if (session) return !session.remote && !session.fromOtherMac ? { name: session.name, ...openedByMeta(id) } : undefined
     // a loop's terminal is no session here, but shows as one on the other Macs
-    const { projects, sessions } = loopManager.getState()
-    const projectId = sessions.find((loop) => loop.terminalId === id)?.loopProjectId
-    const name = projects.find((project) => project.id === projectId)?.name
-    return name ? { name: `Loop · ${name}` } : undefined
+    const name = loopTerminalName(id)
+    return name ? { name } : undefined
 })
 terminalManager.events.on('output', (id: string, data: string) => {
     if (remoteSessions.noteOutput(id, data)) noteTmuxStart(id)
@@ -1940,6 +1946,7 @@ const cronService: CronService = new CronService({
                 command: await agentResumeCommand(conversation.agent, conversation.id, conversation.command),
                 name: conversation.name,
                 focus: !quiet,
+                focusByPerson: true,
                 client: 'autocron'
             })
             if (!quiet) bringMainWindowForward()
@@ -1989,7 +1996,7 @@ const cronService: CronService = new CronService({
             return showLoopPage(sessionId)
         }
         try {
-            controlApiService.focusSession(sessionId, 'autocron', undefined, terminal)
+            controlApiService.focusSession(sessionId, 'autocron', undefined, { byPerson: true, ...(terminal ? { terminal } : {}) })
             bringMainWindowForward()
             return true
         } catch {
@@ -2480,7 +2487,7 @@ function showSessionForPerson(sessionId: string): void {
         showLoopPage(sessionId)
     } else if (workspace) {
         controlApiService.revealSession(sessionId)
-        broadcast(CONTROL_API_SESSION_CHANNEL, { type: 'focus', workspaceId: workspace.id, sessionId } satisfies ControlApiSessionEvent)
+        broadcast(CONTROL_API_SESSION_CHANNEL, { type: 'focus', workspaceId: workspace.id, sessionId, byPerson: true } satisfies ControlApiSessionEvent)
     }
     if (isBackgroundMode) showFromBackground()
     else bringMainWindowForward()
@@ -3553,7 +3560,7 @@ app.whenReady().then(async () => {
         if (!entry) return { connected: false, error: 'That host is no longer in the list.', tookMs: 0 }
         // a host that is off can still be checked: Check is how the person sees whether to turn it back on
         const destination = remoteHostDestination(entry.target)
-        return destination ? checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName }) : { connected: false, error: 'Not a valid ssh destination.', tookMs: 0 }
+        return destination ? checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName, keepPartial: true }) : { connected: false, error: 'Not a valid ssh destination.', tookMs: 0 }
     })
     // Settings › Remote hosts › My Macs (decision 0035): logins are agreed to here only, in the app's own window
     const fromMainWindow = (event: Electron.IpcMainInvokeEvent): void => {
@@ -4387,11 +4394,7 @@ app.whenReady().then(async () => {
     })
 
     ipcMain.handle('save-settings', (_, settings: UserSettings) => {
-        // The phone switch is applied the moment it is flipped (phone-set-enabled, the sidebar
-        // badge); a Settings window opened before that must not save its old value back.
-        const savedPhone = (store.get('settings') as UserSettings | undefined)?.phone
-        if (savedPhone) settings = { ...settings, phone: savedPhone }
-        commitSettings(settings)
+        commitSettings(withLiveSettingsKept(settings, store.get('settings') as UserSettings | undefined))
         return true
     })
 
@@ -6481,19 +6484,19 @@ app.whenReady().then(async () => {
     // Before the window loads and before anything is pruned: what waited to end when the last run died (decision 0036).
     endedSessions.recover()
     // Before the window loads, so the sidebar never shows a leftover scratch registration.
-    controlApiService.pruneSpentEphemeral()
+    tidyAtStart('scratch-workspaces', () => controlApiService.pruneSpentEphemeral())
     const existingSessionIds = new Set(
-        ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => (w.sessions ?? []).map((s) => s.id))
+        ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => (w.sessions ?? []).map((s) => s.id)).concat(endedSessions.ids())
     )
-    sessionRelations.prune(existingSessionIds)
-    recentSessions.prune(existingSessionIds)
-    sessionTabs.prune(existingSessionIds)
-    inbox.prune(existingSessionIds)
-    notices.prune(existingSessionIds)
+    tidyAtStart('relations', () => sessionRelations.prune(existingSessionIds))
+    tidyAtStart('recent-sessions', () => recentSessions.prune(existingSessionIds))
+    tidyAtStart('tabs', () => sessionTabs.prune(existingSessionIds))
+    tidyAtStart('inbox', () => inbox.prune(existingSessionIds))
+    tidyAtStart('notices', () => notices.prune(existingSessionIds))
     noticeDelivery?.poke()
-    finishedSessions?.prune(existingSessionIds)
-    finishedSessions?.poke()
-    checklists.prune(new Set(((store.get('workspaces') as Workspace[] | undefined) ?? []).map((w) => w.id)))
+    tidyAtStart('finished', () => finishedSessions?.prune(existingSessionIds))
+    tidyAtStart('finished-off', () => finishedSessions?.poke())
+    tidyAtStart('checklists', () => checklists.prune(new Set(((store.get('workspaces') as Workspace[] | undefined) ?? []).map((w) => w.id))))
     // prune() only announces a change; the badge must show what survived the restart either way.
     updateInboxBadge(everyInbox().filter((r) => !r.readAt).length)
 

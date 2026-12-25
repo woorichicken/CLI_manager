@@ -16,6 +16,9 @@ function isSettledDue(value: string): boolean {
     return match !== null && Number(match[1]) >= 1000
 }
 
+/** What the field says, or null while a part of the day is missing: the browser gives an empty value for that too. */
+const dueIn = (input: HTMLInputElement): string | null => (input.validity.badInput ? null : input.value)
+
 interface DueEditorProps {
     due?: string
     todayKey: string
@@ -42,11 +45,18 @@ export function DueEditor({ due, todayKey, complete, onSave, onStart, disabled =
     // The delayed save compares with the deadline main sent last, not the one this render saw.
     const savedRef = useRef(due ?? '')
     savedRef.current = due ?? ''
-    // sent and not back yet (another Mac takes a second): the blur after a picked day must not send it twice
-    const sentRef = useRef<string | null>(null)
+    /** What this edit last did with a day: it opened with it, sent it, or found it set already. Only another one is the person's. */
+    const settledRef = useRef('')
+    const readRef = useRef<string | null>('')
+    // what was sent takes a second to come back from another Mac: until then the deadline shown is an old one
+    const hasSentRef = useRef(false)
+    const saveDraftRef = useRef(() => {})
 
+    // the panel can close under the field, which then hears no blur: a day picked just before is saved all the same
     useEffect(() => () => {
-        if (timerRef.current) clearTimeout(timerRef.current)
+        if (!timerRef.current) return
+        clearTimeout(timerRef.current)
+        saveDraftRef.current()
     }, [])
 
     useEffect(() => {
@@ -61,15 +71,25 @@ export function DueEditor({ due, todayKey, complete, onSave, onStart, disabled =
     }, [editing])
 
     const save = (value: string): void => {
-        if (value === (sentRef.current ?? savedRef.current)) return
-        sentRef.current = value
+        if (value === settledRef.current) return
+        settledRef.current = value
+        if (!hasSentRef.current && value === savedRef.current) return
+        hasSentRef.current = true
         onSave(value || null)
     }
+    saveDraftRef.current = () => save(draft)
 
-    const change = (value: string): void => {
-        setDraft(value)
+    // also after each key: the last part taken out of a day empties the field without a change event
+    const read = (input: HTMLInputElement): void => {
+        const value = dueIn(input)
+        if (value === readRef.current) return
+        readRef.current = value
+        setDraft(input.value)
         if (timerRef.current) clearTimeout(timerRef.current)
-        timerRef.current = isSettledDue(value) ? setTimeout(() => save(value), DUE_SAVE_DELAY_MS) : null
+        timerRef.current = value !== null && isSettledDue(value) ? setTimeout(() => {
+            timerRef.current = null
+            save(value)
+        }, DUE_SAVE_DELAY_MS) : null
     }
 
     // Blur and Enter save at once; Esc drops what is waiting.
@@ -81,7 +101,8 @@ export function DueEditor({ due, todayKey, complete, onSave, onStart, disabled =
             discardRef.current = false
             return
         }
-        if (isSettledDue(draft)) save(draft)
+        const value = inputRef.current && dueIn(inputRef.current)
+        if (value !== null && isSettledDue(value)) save(value)
     }
 
     const keys = (e: React.KeyboardEvent<HTMLInputElement>): void => {
@@ -95,7 +116,9 @@ export function DueEditor({ due, todayKey, complete, onSave, onStart, disabled =
 
     const start = (): void => {
         setDraft(due ?? '')
-        sentRef.current = null
+        settledRef.current = due ?? ''
+        readRef.current = due ?? ''
+        hasSentRef.current = false
         onStart?.()
         setEditing(true)
     }
@@ -107,7 +130,8 @@ export function DueEditor({ due, todayKey, complete, onSave, onStart, disabled =
                 type="date"
                 data-testid="checklist-due-input"
                 value={draft}
-                onChange={(e) => change(e.target.value)}
+                onChange={(e) => read(e.target)}
+                onKeyUp={(e) => read(e.currentTarget)}
                 onBlur={commit}
                 onKeyDown={keys}
                 className="w-[7.5rem] max-w-full bg-white/10 rounded px-1 text-[11px] text-gray-100 outline-none [color-scheme:dark]"

@@ -16,6 +16,9 @@ import { commentTooLong, routeRefusal, sendOutcome, type SendOutcome } from './d
 /** A finger that opened this by pressing a button in the page would otherwise land on Send by staying put. */
 const ARM_MS = 600
 
+/** `tailscale serve` answers these itself when CLI Manager went away before its own answer. */
+const GATEWAY_STATUSES = new Set([502, 503, 504])
+
 type Refusal = Extract<SendOutcome, { kind: 'refused' }>
 
 /** How long the button says «Copied» before it is a Copy button again. */
@@ -105,8 +108,8 @@ export function DocSendSheet({ text, target: initial, onCancel, onDone, onOpenCh
                 const result = await postJson<ChatSendResult>(chatPath(target.id, 'send'), { text, ...(clearDraft !== undefined ? { clearDraft } : {}) })
                 outcome = sendOutcome(result, target)
             } catch (error) {
-                // the server's own gates (view only, the phone switched off) say so; anything else never got there
-                outcome = error instanceof PhoneApiError ? routeRefusal(error.code, error.message) : { kind: 'refused', message: 'The Mac is not answering', retry: true, pick: false, openChat: false }
+                // the server's own gates (view only, the phone switched off) say so; without an answer it may be there already
+                outcome = error instanceof PhoneApiError && !GATEWAY_STATUSES.has(error.status) ? routeRefusal(error.code, error.message) : { kind: 'refused', message: 'No answer from the Mac — this may have arrived. Look at the chat before you send it again.', retry: true, pick: false, openChat: true }
                 // Send must not stay aimed at a session that is gone
                 if (error instanceof PhoneApiError && error.code === 'unknown_session') setTarget(null)
             }

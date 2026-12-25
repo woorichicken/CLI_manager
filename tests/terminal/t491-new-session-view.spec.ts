@@ -37,7 +37,7 @@ function makeSandbox(): { root: string; home: string; claudeDir: string; bin: st
     const bin = path.join(root, 'bin')
     const project = path.join(root, 'my-project')
     for (const dir of [home, claudeDir, bin, project]) fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(path.join(home, '.zshrc'), `export PATH=${JSON.stringify(bin)}:$PATH\n`)
+    fs.writeFileSync(path.join(home, '.zshrc'), `export PATH=${JSON.stringify(bin)}:$PATH\nunset HISTFILE\n`)
     const fake = path.join(bin, 'claude')
     fs.writeFileSync(fake, [
         `#!${process.execPath}`,

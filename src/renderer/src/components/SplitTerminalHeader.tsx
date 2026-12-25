@@ -45,6 +45,9 @@ interface SplitTerminalHeaderProps {
  */
 const COMPACT_TIGHT_WIDTH = 250
 
+/** For a control that decides the active pane itself: the header's own press would put it back on this pane. */
+const choosesPane = (e: React.MouseEvent): void => e.stopPropagation()
+
 /**
  * Header component for split terminal panes
  * This is a lightweight header-only component that doesn't render TerminalView
@@ -148,7 +151,8 @@ export function SplitTerminalHeader({
         onOpenFullscreen?.(session.id)
     }, [session.id, onOpenFullscreen])
 
-    const handleRemoveClick = useCallback(() => {
+    const handleRemoveClick = useCallback((e: React.MouseEvent) => {
+        choosesPane(e)
         onRemove(session.id)
     }, [session.id, onRemove])
 
@@ -174,7 +178,6 @@ export function SplitTerminalHeader({
                 draggable={true}
                 onDragStart={handleDragStart}
                 onDragEnd={handleDragEnd}
-                onClick={(e) => e.stopPropagation()}
                 onMouseDown={(e) => e.stopPropagation()}
                 className={`flex items-center ${tight ? 'gap-1' : 'gap-2'} min-w-0 flex-1 overflow-hidden cursor-grab active:cursor-grabbing`}
             >
@@ -187,7 +190,9 @@ export function SplitTerminalHeader({
                     </div>
                 )}
                 {wide && history && onShowSession && (
-                    <SessionHistoryButtons history={history} onShow={onShowSession} />
+                    <span className="contents" onClick={choosesPane}>
+                        <SessionHistoryButtons history={history} onShow={onShowSession} />
+                    </span>
                 )}
                 <SessionBreadcrumb segments={breadcrumb} fontSize={wide ? fontSize : undefined} />
                 {wide && aiTitle && (
@@ -213,7 +218,11 @@ export function SplitTerminalHeader({
         return (
             <div className="flex items-center gap-2 min-w-0 overflow-x-auto" style={{ scrollbarWidth: 'none' }}>
                 {isAgentSession(session) && <SessionViewToggle sessionId={session.id} labels />}
-                {onShowSession && <ParentSessionButton parents={parents} onShow={onShowSession} />}
+                {onShowSession && (
+                    <span className="contents" onClick={choosesPane}>
+                        <ParentSessionButton parents={parents} onShow={onShowSession} />
+                    </span>
+                )}
                 <button onClick={handleSearchClick} className={buttonClass} title="Search Files" disabled={!workspace?.path}>
                     <Search size={16} className="text-gray-400" />
                 </button>

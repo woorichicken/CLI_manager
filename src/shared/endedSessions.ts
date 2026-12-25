@@ -15,8 +15,10 @@ export interface EndedSessionRow {
     endsAt: number
     /** Another Mac's own session: only let go of here, it runs on there. */
     runsOn?: true
-    /** Undo was pressed, and the settings could not be read or written: the session is not ended when the time is up, and Undo can be pressed again. */
+    /** Undo was pressed, and the settings could not be read or written: the session is not ended when the time is up but put back then, and Undo can be pressed again. */
     undoFailed?: true
+    /** The time is up, and the settings could not be read or written: the session goes on. Its end is tried again, and Undo keeps it. */
+    endFailed?: true
 }
 
 export interface RestoredSession {
@@ -24,6 +26,8 @@ export interface RestoredSession {
     session: TerminalSession
     /** Every session id of the workspace, in its stored order, the restored one in its place. */
     order: string[]
+    /** Not at the press of Undo but later, by itself: it must not come to the screen under what the person does by then. */
+    later?: true
 }
 
 /** What was around an ended session in a list, for Undo to find its place among whatever is there by then. */

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { CalendarClock, ExternalLink, Pause, Pencil, Play, Trash2 } from 'lucide-react'
 import clsx from 'clsx'
 import { asOfWords } from '../../../../shared/hostCatalog'
@@ -7,6 +7,7 @@ import { useOwnerCron, type OwnerCron } from '../../hooks/useSharedCrons'
 import { screenChoiceCount } from '../../utils/screenChoice'
 import { ownerBotWords } from './AutocronOwnerBotField'
 import { formatWhen, MISSED_LABELS, runDetail, RunStatus } from './AutocronPanel'
+import { useLoopPageActive } from './loopPageActive'
 
 /** The Mac a job is on; grey, with the time it last answered, while it does not. */
 export function OwnerMacMark({ mac }: { mac: OwnerMac }): React.ReactElement {
@@ -74,7 +75,9 @@ const BUTTON = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-wh
 /** A job of another Mac: its copy at once, the whole of it when that Mac answers; every change is asked of that Mac. */
 export function OwnerCronDetailView({ cron, saved, onEdit }: { cron: OwnerCron; saved: { detail: OwnerCronDetail; problem?: string } | null; onEdit: (detail: OwnerCronDetail) => void }): React.ReactElement {
     const { mac, copy } = cron
-    const { detail, problem, settle } = useOwnerCron(cron, saved?.detail)
+    // this view stays drawn behind the Loops tab: there it is not what the person looks at
+    const inFront = useLoopPageActive()
+    const { detail, problem, settle } = useOwnerCron(cron, inFront, saved?.detail)
     const [busy, setBusy] = useState<string | null>(null)
     const [message, setMessage] = useState<string | null>(saved?.problem ?? null)
     const readOnly = whyReadOnly(mac)
@@ -91,13 +94,13 @@ export function OwnerCronDetailView({ cron, saved, onEdit }: { cron: OwnerCron; 
         setBusy(null)
     }, [mac.id, copy.id, rev, settle])
 
-    const shown = useRef(true)
-    useEffect(() => {
-        shown.current = true
+    const shown = useRef(false)
+    useLayoutEffect(() => {
+        shown.current = inFront
         return () => {
             shown.current = false
         }
-    }, [])
+    }, [inFront])
 
     const remove = (): void => {
         if (window.confirm(`Delete "${copy.name}" and its run history on ${mac.name}?`)) void act('remove')

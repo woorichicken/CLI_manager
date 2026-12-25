@@ -71,10 +71,10 @@ test('T1506 the session is not ended when the time is up, the band is told, and 
     fillDisk(w)
     try { w.ended.undo('b') } catch { /* what the window gets is the next line */ }
     expect(w.rows).toMatchObject([{ sessionId: 'b', name: 'b', undoFailed: true }])
-    w.failing.clear()
     await past()
     expect(w.closed).toEqual([])
     expect(w.ended.holds('b')).toBe(true)
+    w.failing.clear()
     expect(w.ended.undo('b')).toBe(true)
     expect([w.ids(), w.restored, w.relationsBack, w.rows, w.data[ENDED_SESSIONS_KEY]]).toEqual([['a', 'b', 'c'], ['b'], ['b'], [], []])
     await past()
@@ -194,18 +194,24 @@ test('T1506 the workspace it goes on in: the parent of a worktree, else one the 
 })
 
 for (const unreadable of ['missing', 'broken'] as const) {
-    test(`T1506 the settings file is ${unreadable} when Undo is pressed: the band is told, nothing ends when the time is up, and the next press or quitting puts it back`, async () => {
+    test(`T1506 the settings file is ${unreadable} when Undo is pressed: the band is told, nothing ends when the time is up, and the time, the next press or quitting puts it back`, async () => {
+        const again = world()
+        again.ended.end('w', 'b')
+        again.unreadable = unreadable
+        expect(again.ended.undo('b')).toBe(false)
+        // it can be read again before the time is up
+        again.unreadable = undefined
+        await past()
+        expect([again.closed, again.ids(), again.restored, again.rows]).toEqual([[], ['a', 'b', 'c'], ['b'], []])
+
         const w = world()
         w.ended.end('w', 'b')
         w.unreadable = unreadable
         expect(w.ended.undo('b')).toBe(false)
         expect(w.rows).toMatchObject([{ sessionId: 'b', undoFailed: true }])
-        // it can be read again before the time is up
-        w.unreadable = undefined
         await past()
         expect([w.closed, w.ended.ids()]).toEqual([[], ['b']])
-        // and again not at the next press, nor when quitting
-        w.unreadable = unreadable
+        // not at the next press either, nor when quitting
         expect(w.ended.undo('b')).toBe(false)
         w.ended.finishAll()
         expect([w.closed, w.ended.ids()]).toEqual([[], ['b']])
@@ -222,3 +228,38 @@ for (const unreadable of ['missing', 'broken'] as const) {
         expect([quit.closed, quit.ids()]).toEqual([[], ['a', 'b', 'c']])
     })
 }
+
+for (const [what, breakIt] of [
+    ['cannot be written', fillDisk],
+    ['is broken', (w: World): void => { w.unreadable = 'broken' }]
+] as const) {
+    test(`T1506 the app can quit while the settings file ${what}, and the next start ends what waited`, async () => {
+        const w = world()
+        w.ended.end('w', 'a')
+        w.ended.end('w', 'b')
+        breakIt(w)
+        expect(() => w.ended.finishAll()).not.toThrow()
+        w.unreadable = undefined
+        w.failing.clear()
+        const next = world(w.data)
+        next.ended.recover()
+        expect(next.closed.sort()).toEqual(['a', 'b'])
+        expect(next.ids()).toEqual(['c'])
+    })
+}
+
+test('T1506 one session that cannot be ended when the app quits does not keep the others from it', async () => {
+    const w = world()
+    w.ended.end('w', 'a')
+    w.ended.end('w', 'b')
+    const finish = w.ended.finish.bind(w.ended)
+    w.ended.finish = (id) => {
+        if (id === 'a') throw new Error('ENOSPC: no space left on device')
+        finish(id)
+    }
+    w.ended.finishAll()
+    expect(w.closed).toEqual(['b'])
+    w.ended.finish = finish
+    w.ended.finishAll()
+    expect(w.closed).toEqual(['b', 'a'])
+})

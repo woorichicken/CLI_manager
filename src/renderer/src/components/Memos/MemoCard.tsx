@@ -57,7 +57,9 @@ export function MemoCard({ item, state, paper, ago, query, editing, startsColumn
     // Typed and not saved yet: it wins over what is stored, and over a write from elsewhere.
     const [draft, setDraft] = useState<string[] | null>(null)
     const unsaved = useRef<{ pages: string[]; seen: string[]; timer: ReturnType<typeof setTimeout> } | null>(null)
-    const pages = draft ?? item.pages
+    // A new, empty page other words took the place of: kept on the card after them, saved only once it is typed in.
+    const [emptyPage, setEmptyPage] = useState<{ after: string[]; pages: string[] } | null>(null)
+    const pages = draft ?? (editing && emptyPage?.after === item.pages ? emptyPage.pages : item.pages)
     const saveNow = useCallback(() => {
         const waiting = unsaved.current
         if (!waiting) return
@@ -72,20 +74,32 @@ export function MemoCard({ item, state, paper, ago, query, editing, startsColumn
         unsaved.current = { pages: next, seen: unsaved.current?.seen ?? item.pages, timer: setTimeout(saveNow, SAVE_DELAY_MS) }
         setDraft(next)
     }
-    useEffect(() => saveNow, [saveNow])
+    // when the card goes away, and when the window closes or reloads (nothing goes away then)
+    useEffect(() => {
+        window.addEventListener('pagehide', saveNow)
+        return () => {
+            window.removeEventListener('pagehide', saveNow)
+            saveNow()
+        }
+    }, [saveNow])
 
     const [turnedTo, setTurnedTo] = useState(0)
     const [drawn, setDrawn] = useState(pages)
     const caretStays = useRef(false)
-    const [wantsPage, setWantsPage] = useState(false)
     if (drawn !== pages) {
         // the page on the card stays the one it was, wherever another Mac's words put it
-        setDrawn(pages)
         const at = draft ? turnedTo : followPage(drawn, Math.min(turnedTo, drawn.length - 1), pages)
-        if (editing && !draft && lostEmptyPage(drawn, Math.min(turnedTo, drawn.length - 1), pages)) setWantsPage(true)
-        if (at !== turnedTo) {
-            caretStays.current = editing && pages[at] === drawn[turnedTo]
-            setTurnedTo(at)
+        if (editing && !draft && lostEmptyPage(drawn, Math.min(turnedTo, drawn.length - 1), pages)) {
+            const kept = [...pages, '']
+            setEmptyPage({ after: pages, pages: kept })
+            setDrawn(kept)
+            setTurnedTo(pages.length)
+        } else {
+            setDrawn(pages)
+            if (at !== turnedTo) {
+                caretStays.current = editing && pages[at] === drawn[turnedTo]
+                setTurnedTo(at)
+            }
         }
     }
     const onCard = Math.min(turnedTo, pages.length - 1)
@@ -123,11 +137,6 @@ export function MemoCard({ item, state, paper, ago, query, editing, startsColumn
         write([...pages, ''])
         setTurnedTo(pages.length)
     }
-    useLayoutEffect(() => {
-        if (!wantsPage) return
-        setWantsPage(false)
-        addPage()
-    })
     const deletePage = (): void => {
         if (text && !confirming) return askFirst()
         setAsked(null)

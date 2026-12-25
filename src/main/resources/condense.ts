@@ -27,22 +27,29 @@ export interface UserRow {
     /** Tenths of a percent of one core; null: not measured. */
     cpu: number | null
     cpuPeak: number | null
+    /** Not measured, and the next row that is measured holds the time of this one too. */
+    cpuLater?: true
     memMB: number
     memPeakMB: number
     known: MemoryKnown
 }
 
-type Packed = [number, number, number, number | null, number | null, number, number, number]
+/** The last is there only for `cpuLater`. */
+type Packed = [number, number, number, number | null, number | null, number, number, number, 1?]
 
 /** Best known first. */
 const KNOWN: MemoryKnown[] = ['exact', 'recent', 'at-least']
 export const leastKnown = (a: MemoryKnown, b: MemoryKnown): MemoryKnown => (KNOWN.indexOf(a) >= KNOWN.indexOf(b) ? a : b)
 
 export const packUsers = (rows: UserRow[]): string =>
-    JSON.stringify(rows.map((r): Packed => [r.who, r.programs, r.processes, r.cpu, r.cpuPeak, r.memMB, r.memPeakMB, KNOWN.indexOf(r.known)]))
+    JSON.stringify(rows.map((r): Packed => {
+        const packed: Packed = [r.who, r.programs, r.processes, r.cpu, r.cpuPeak, r.memMB, r.memPeakMB, KNOWN.indexOf(r.known)]
+        if (r.cpuLater) packed[8] = 1
+        return packed
+    }))
 
 export const unpackUsers = (text: string): UserRow[] =>
-    (JSON.parse(text) as Packed[]).map(([who, programs, processes, cpu, cpuPeak, memMB, memPeakMB, known]) => ({ who, programs, processes, cpu, cpuPeak, memMB, memPeakMB, known: KNOWN[known] ?? 'at-least' }))
+    (JSON.parse(text) as Packed[]).map(([who, programs, processes, cpu, cpuPeak, memMB, memPeakMB, known, later]) => ({ who, programs, processes, cpu, cpuPeak, memMB, memPeakMB, known: KNOWN[known] ?? 'at-least', ...(later && { cpuLater: true as const }) }))
 
 const max = (values: number[]): number => values.reduce((a, b) => Math.max(a, b), -Infinity)
 const min = (values: number[]): number => values.reduce((a, b) => Math.min(a, b), Infinity)
@@ -66,22 +73,26 @@ export function condenseSystem(rows: SystemRow[]): SystemRow {
  * `sameUser`: the names in the log that are one user — a session renamed in between is not two.
  */
 export function condenseUsers(stretches: Array<{ ms: number; users: UserRow[] }>, sameUser: (who: number) => string = String): UserRow[] {
-    const all = new Map<string, { last: UserRow; used: number; measuredMs: number; cpuPeak: number | null; memPeakMB: number }>()
+    const all = new Map<string, { last: UserRow; used: number; measuredMs: number; unmeasuredMs: number; laterMs: number; cpuPeak: number | null; memPeakMB: number }>()
     const total = stretches.reduce((sum, s) => sum + s.ms, 0)
     for (const { ms, users } of stretches) {
-        for (const user of users) {
+        for (const { cpuLater, ...user } of users) {
             const key = sameUser(user.who)
             const kept = all.get(key)
             all.set(key, {
                 last: user,
                 used: (kept?.used ?? 0) + (user.cpu ?? 0) * ms,
                 measuredMs: (kept?.measuredMs ?? 0) + (user.cpu === null ? 0 : ms),
+                unmeasuredMs: (kept?.unmeasuredMs ?? 0) + (user.cpu === null && !cpuLater ? ms : 0),
+                // told with the next that is measured; none comes in these stretches when it is still open at their end
+                laterMs: user.cpu !== null ? 0 : (kept?.laterMs ?? 0) + (cpuLater ? ms : 0),
                 cpuPeak: user.cpuPeak === null ? kept?.cpuPeak ?? null : Math.max(kept?.cpuPeak ?? 0, user.cpuPeak),
                 memPeakMB: Math.max(kept?.memPeakMB ?? 0, user.memPeakMB)
             })
         }
     }
-    return [...all.values()].map(({ last, used, measuredMs, cpuPeak, memPeakMB }) => ({
-        ...last, cpu: measuredMs > 0 ? Math.round(used / total) : null, cpuPeak, memPeakMB
+    return [...all.values()].map(({ last, used, measuredMs, unmeasuredMs, laterMs, cpuPeak, memPeakMB }) => ({
+        // not there is 0, not measured is not
+        ...last, cpu: measuredMs > 0 ? Math.round(used / (total - unmeasuredMs - laterMs)) : null, cpuPeak, memPeakMB
     }))
 }

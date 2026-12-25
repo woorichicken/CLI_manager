@@ -215,6 +215,12 @@ test('T1101 another Mac of the group: read from its own API, and kept in view wh
             await expect(there).toHaveAttribute('data-status', 'unreachable', { timeout: 60_000 })
             await expect(page.locator('[data-resource-chart]'), 'what it answered last stays').toBeVisible()
             await shot(page, 'unreachable-1280')
+
+            // a range not asked of it while it answered: what is left on the page says of when it is (T1501)
+            await page.locator('[data-resource-range="7d"]').click()
+            await expect(page.locator('[data-resource-chart]')).toHaveCount(0)
+            await expect(page.locator('[data-resource-stale]')).toContainText(/What it answered at .*\d\d:\d\d is shown\./)
+            await shot(page, 'unreachable-other-range-1280')
         })
     } finally {
         delete process.env.CLIMANAGER_TEST_RESOURCES_MS

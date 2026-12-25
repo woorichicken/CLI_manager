@@ -238,6 +238,64 @@ test('T973 closed here and shown again: the host\'s newer memo wins, and what ha
     expect(closed.of('c')).not.toHaveProperty('base')
 })
 
+test('T973 an edit whose answer was lost, then one too long, then the first words again: those stay', async () => {
+    const v = viewer({}, { memo: ['a long plan'], answers: ['off', { status: 413 }] })
+    await v.look()
+    v.memos.write('s1', [''], { seen: ['a long plan'] })
+    await v.memos.settled('s1')
+    // it had arrived all the same
+    v.host.memo = ['']
+    v.memos.write('s1', ['x'.repeat(50)], { seen: [''] })
+    await v.memos.settled('s1')
+    v.memos.write('s1', ['a long plan'], { seen: ['x'.repeat(50)] })
+    await v.memos.settled('s1')
+    expect(v.pages()).toEqual(['a long plan'])
+    expect(v.host.memo).toEqual(['a long plan'])
+})
+
+for (const refusal of [{ status: 500, error: { code: 'internal' } }, { status: 404, error: { code: 'not_found' } }]) {
+    test(`T973 an edit whose answer was lost, then a ${refusal.status}, then the first words again: those stay`, async () => {
+        const v = viewer({}, { memo: ['a long plan'], answers: ['off', refusal] })
+        await v.look()
+        v.memos.write('s1', [''], { seen: ['a long plan'] })
+        await v.memos.settled('s1')
+        // it had arrived all the same
+        v.host.memo = ['']
+        v.memos.write('s1', ['short'], { seen: [''] })
+        await v.memos.settled('s1')
+        v.memos.write('s1', ['a long plan'], { seen: ['short'] })
+        await v.memos.settled('s1')
+        expect(v.pages()).toEqual(['a long plan'])
+        expect(v.host.memo).toEqual(['a long plan'])
+    })
+}
+
+test('T973 an edit the other Mac did not take, undone, and the same made there: it stands', async () => {
+    const gone = { status: 404, error: { code: 'not_found' } }
+    const v = viewer({}, { memo: ['B'], answers: [gone, gone] })
+    await v.look()
+    v.memos.write('s1', [''], { seen: ['B'] })
+    await v.memos.settled('s1')
+    v.memos.write('s1', ['B'], { seen: [''] })
+    await v.memos.settled('s1')
+    v.host.memo = ['']
+    await v.look()
+    expect(v.pages()).toEqual([''])
+    expect(v.host.memo).toEqual([''])
+})
+
+test('T973 an edit the other Mac kept though it answered with an error, then the first words again: those stay', async () => {
+    const v = viewer({}, { memo: ['a long plan'], answers: [{ status: 500, error: { code: 'internal' } }] })
+    await v.look()
+    v.memos.write('s1', [''], { seen: ['a long plan'] })
+    await v.memos.settled('s1')
+    v.host.memo = ['']
+    v.memos.write('s1', ['a long plan'], { seen: [''] })
+    await v.memos.settled('s1')
+    expect(v.pages()).toEqual(['a long plan'])
+    expect(v.host.memo).toEqual(['a long plan'])
+})
+
 test('T973 a memo longer than the host reads is not sent at all: the host would hang up without saying why', async () => {
     let workspaces = [{ id: 'w', sessions: [{ id: 's1', name: 'x', memo: 'a', hostMemo: { base: ['a'] }, remote: REMOTE }] }] as unknown as Workspace[]
     const sizes: number[] = []
