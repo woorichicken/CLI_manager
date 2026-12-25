@@ -1,6 +1,6 @@
 // After ovis (https://github.com/devswha/ovis, 175d24c) — MIT, Copyright (c) 2026 devswha. Modified.
 // Source: server/opencode.ts (opencodeDatabasePath, adaptMessage1, opencodeRecord, opencodeTurns,
-// sessionMetadata1, opencodeTerminalTitle) and server/skill-invocations/opencode.ts. OpenCode 1.x joins
+// sessionMetadata1, opencodeTerminalTitles) and server/skill-invocations/opencode.ts. OpenCode 1.x joins
 // message rows with their parts. 2.x keeps typed messages in sequence order and stores answer blocks
 // inline in older rows, or by ordinal in session_part. Both adapt to the same turn format.
 // Rows can be rewritten as a step streams, so the chat rereads a changed session.
@@ -77,18 +77,26 @@ export function opencodeDatabasePath(env: Record<string, string | undefined>, ho
     return named ? resolve(data, named) : join(data, 'opencode.db')
 }
 
+const TITLE_SHOWN_WHOLE_MAX = 40
+const TITLE_CUT_AT = 37
+/** OpenCode 2 ends a cut title with the one character, OpenCode 1 with three dots (`app.tsx`, v2.4.3 and v1.18.15). */
+const TITLE_CUT_MARKS = ['…', '...']
+
 /**
- * The terminal title OpenCode's TUI sets on a session with this title: `OC | <title>`, cut to 40 characters
- * with an ellipsis. An untitled session (and the home screen) is plain `OpenCode`: it names no session.
+ * The terminal titles OpenCode's TUI may set on a session with this title: `OC | <title>`, cut when it is longer than
+ * 40. OpenCode cuts by UTF-16 units, so the cut can fall inside an emoji; the half left over reaches the terminal as
+ * U+FFFD. An untitled session (and the home screen) is plain `OpenCode`: it names no session.
  */
-export function opencodeTerminalTitle(title: string): string {
-    return `OC | ${title.length > 40 ? `${title.slice(0, 37)}…` : title}`
+export function opencodeTerminalTitles(title: string): string[] {
+    if (title.length <= TITLE_SHOWN_WHOLE_MAX) return [`OC | ${title}`]
+    const shown = Buffer.from(title.slice(0, TITLE_CUT_AT), 'utf8').toString('utf8')
+    return TITLE_CUT_MARKS.map((mark) => `OC | ${shown}${mark}`)
 }
 
 /** The start of the titles a terminal title may stand for (the shown title, or the part kept by a cut), or null. */
 export function opencodeTitleStart(terminalTitle: string): string | null {
     if (!terminalTitle.startsWith('OC | ')) return null
-    const start = terminalTitle.slice('OC | '.length).replace(/…$/, '')
+    const start = terminalTitle.slice('OC | '.length).replace(/\uFFFD?(?:…|\.\.\.)$/, '')
     return start === '' ? null : start
 }
 

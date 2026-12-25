@@ -274,3 +274,102 @@ export function agentResumeInput(inputCommand: string, agent: ConversationAgent,
 export function normalizeAgentCommand(command: string | undefined, agent: ConversationAgent, resolveAlias?: AliasResolver): string {
     return decideAgentCommand(command, agent, resolveAlias).inputCommand
 }
+
+/** OpenCode 1.x/2.x subcommands outside the full-screen TUI, and CLI-only global switches. */
+const OPENCODE_NOT_INTERACTIVE = new Set(['acp', 'agent', 'api', 'attach', 'auth', 'completion', 'db', 'debug', 'export', 'github', 'import', 'machine', 'mcp', 'mini', 'models', 'pair', 'plugin', 'pr', 'providers', 'reload', 'run', 'serve', 'service', 'session', 'stats', 'uninstall', 'update', 'upgrade', 'web', '-h', '--help', '-v', '--version', '--wizard', '--completions'])
+/** Subcommands with a screen of their own: a stored one is opened again as it was. */
+const OPENCODE_OWN_SCREEN = new Set(['attach', 'mini'])
+/** Its options that take a value, so the value stays with its option. */
+const OPENCODE_VALUE_FLAGS = new Set(['-m', '--model', '--agent', '--port', '--hostname', '--log-level', '--mdns-domain', '--cors', '--server'])
+/** Options that name the session: dropped from a restart command (`--session <id>` is added). */
+const OPENCODE_SESSION_FLAGS = new Set(['-s', '--session'])
+const OPENCODE_SESSION_SWITCHES = new Set(['-c', '--continue', '--fork'])
+/** What follows is the first prompt. */
+const OPENCODE_PROMPT_FLAG = /^--prompt(?:=|$)/
+
+const fileName = (file: string): string => nameOf(file.replace(/\/+$/, ''))
+
+function spacedWords(args: string): string[] {
+    return args.trim().split(/\s+/).filter(Boolean)
+}
+
+/** The words after the opencode program — the native `opencode` (Homebrew runs `opencode.exe`), or a script run by node/bun — or null. */
+export function opencodeArguments(args: string): string[] | null {
+    const all = spacedWords(args)
+    const program = all[0] ? fileName(all[0]) : ''
+    if (program === 'opencode' || program === 'opencode.exe') return all.slice(1)
+    if ((program === 'node' || program === 'bun') && all[1] && fileName(all[1]) === 'opencode') return all.slice(2)
+    return null
+}
+
+/** An opencode that shows a session in its TUI: not a subcommand (`run`, `serve`, `session list` …). */
+export function isInteractiveOpencode(args: string): boolean {
+    const all = opencodeArguments(args)
+    if (all === null) return false
+    const rest = beforeOpencodePrompt(all)
+    if (rest.some((word) => OPENCODE_NOT_INTERACTIVE.has(word.split('=')[0]) && word.startsWith('-'))) return false
+    const first = firstPlainOpencodeWord(rest)
+    return first === undefined || !OPENCODE_NOT_INTERACTIVE.has(first)
+}
+
+export function beforeOpencodePrompt(words: readonly string[]): readonly string[] {
+    const prompt = words.findIndex((word) => OPENCODE_PROMPT_FLAG.test(word))
+    return prompt < 0 ? words : words.slice(0, prompt)
+}
+
+/** A subcommand, or the project folder (`opencode ~/work`). */
+function firstPlainOpencodeWord(words: readonly string[]): string | undefined {
+    return words.find((word, index) => !word.startsWith('-') && !OPENCODE_VALUE_FLAGS.has(words[index - 1] ?? '') && !OPENCODE_SESSION_FLAGS.has(words[index - 1] ?? ''))
+}
+
+/**
+ * The command that started opencode, without the session it named and its first prompt, so `--session <id>`
+ * can be added. It ends where the prompt begins: `ps` prints no quotes, so a word of the prompt cannot be told
+ * from an option after it: only the agent that may not edit is kept there. Options `ps` cannot hand back word for word (quotes, braces) reduce it to `opencode`;
+ * a project folder argument is dropped (the restart runs in the session's folder) unless `keepFolder`.
+ */
+export function resumableOpencodeCommand(args: string, keepFolder = false): string {
+    const rest = opencodeArguments(args)
+    if (rest === null) return 'opencode'
+    const kept: string[] = ['opencode']
+    let i = 0
+    for (; i < rest.length; i++) {
+        const word = rest[i]
+        if (OPENCODE_SESSION_SWITCHES.has(word)) continue
+        if (OPENCODE_SESSION_FLAGS.has(word)) {
+            i++
+            continue
+        }
+        if (/^--session=/.test(word)) continue
+        if (OPENCODE_PROMPT_FLAG.test(word)) break
+        if (!word.startsWith('-') && !keepFolder) continue
+        kept.push(word)
+        if (OPENCODE_VALUE_FLAGS.has(word) && i + 1 < rest.length) kept.push(rest[++i])
+    }
+    const all = spacedWords(args)
+    const beforeThePrompt = all.slice(0, all.length - rest.length + i)
+    return beforeThePrompt.some((word) => /["'{}\\$`]/.test(word)) ? 'opencode' : [...kept, ...opencodeRestraints(rest.slice(i), kept)].join(' ')
+}
+
+function opencodeRestraints(afterThePrompt: readonly string[], kept: readonly string[]): string[] {
+    const plan = afterThePrompt.some((word, i) => word === '--agent=plan' || (word === '--agent' && afterThePrompt[i + 1] === 'plan'))
+    return plan && !kept.some((word) => /^--agent(?:=|$)/.test(word)) ? ['--agent', 'plan'] : []
+}
+
+/**
+ * The stored start command, when it is `opencode` and plain words before a first prompt that may be quoted. A folder stays:
+ * another Mac's session is opened by the command the person gave, and its conversation is found by that folder.
+ * Anything else, and a subcommand without a screen, (it is typed into the shell on restart) falls back to plain `opencode`.
+ */
+export function opencodeStartCommand(stored: string | undefined): string {
+    // single spaces only: `\s` would take a newline, and the shell runs what follows it (agy review 11-25)
+    let command = stored?.trim() ?? ''
+    if (!/^opencode(?: [A-Za-z0-9_.:=/@+,~-]+)*$/.test(command)) {
+        const rest = storedArguments(command, 'opencode') ?? []
+        const options = beforeOpencodePrompt(rest)
+        if (options.length === rest.length || !options.every((word) => /^[A-Za-z0-9_.:=/@+,~-]+$/.test(word))) return 'opencode'
+        command = ['opencode', ...options, ...opencodeRestraints(rest.slice(options.length), options)].join(' ')
+    }
+    const ownScreen = OPENCODE_OWN_SCREEN.has(firstPlainOpencodeWord(beforeOpencodePrompt(opencodeArguments(command) ?? [])) ?? '')
+    return ownScreen || isInteractiveOpencode(command) ? resumableOpencodeCommand(command, true) : 'opencode'
+}

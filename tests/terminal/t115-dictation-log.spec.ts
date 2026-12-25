@@ -171,6 +171,26 @@ test('T115 on from Settings: one line — the whole run heard next to the messag
     expect(readLines(logDir)[2]).toMatchObject({ finalText: `${HEARD}.`, sentText: null })
 })
 
+test('T115 dictated in the main Chat, sent from the panel beside the Board: the line says sent (#262 review N2)', async () => {
+    test.setTimeout(180_000)
+    const { page, logDir } = await launch({ dictationLog: true })
+    await openChat(page)
+    const composer = chatView(page).getByTestId('chat-composer')
+    await chatView(page).getByTestId('chat-dictation').click()
+    await expect(composer).toHaveValue(HEARD, { timeout: 10_000 })
+    await composer.press('Enter')
+    await expect(composer).toHaveValue(`${HEARD}.`, { timeout: 10_000 })
+
+    await page.getByTestId('sidebar-view-menu').click()
+    await page.locator('[data-view-tab="board"]').click()
+    await page.locator(`[data-board-card="${SESSION}"]`).click()
+    const panelBox = page.locator(`[data-session-peek="${SESSION}"]`).getByTestId('chat-composer')
+    await expect(panelBox).toHaveValue(`${HEARD}.`)
+    await panelBox.press('Enter')
+    await expect.poll(() => terminalLines(page), { timeout: 15_000 }).toContain(`ANSWER[1]: ${HEARD}.`)
+    await expect.poll(() => readLines(logDir).map((entry) => [entry.outcome, entry.sentText]), { timeout: 10_000 }).toEqual([['sent', `${HEARD}.`]])
+})
+
 test('T115 off (the default): the same run leaves no folder', async () => {
     test.setTimeout(180_000)
     const { page, logDir } = await launch()
