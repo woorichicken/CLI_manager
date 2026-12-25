@@ -73,7 +73,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'list_sessions',
         description:
-            'List sessions with their state (starting, busy, idle, exited). By default only the ones marked as AI-driven; scope "all" includes every session the user has open.',
+            'List sessions with their state (starting, busy, idle, exited; agentGone: true on a busy one means its agent was killed and only the shell is left). By default only the ones marked as AI-driven; scope "all" includes every session the user has open.',
         inputSchema: {
             type: 'object',
             properties: {
@@ -1283,12 +1283,12 @@ async function callTool(
             const scope = str(args, 'scope')
             if (scope !== undefined && scope !== 'ai' && scope !== 'all') throw new InvalidParams('scope must be "ai" or "all"')
             const role = str(args, 'role')
-            return JSON.stringify(service.listSessions({
+            return JSON.stringify(await service.markAgentGone(service.listSessions({
                 scope,
                 query: str(args, 'query'),
                 role: role ? service.checkRole(role) ?? undefined : undefined,
                 tag: str(args, 'tag') || undefined
-            }), null, 1)
+            })), null, 1)
         }
         case 'open_session': {
             const result = await service.openSession({

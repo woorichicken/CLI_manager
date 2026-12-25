@@ -285,8 +285,8 @@ test.describe('T7 agent integration', () => {
                 session_id: 'claude-sess-aaa',
                 context_window: { used_percentage: 62 },
                 rate_limits: {
-                    five_hour: { used_percentage: 23.5, resets_at: 1_800_000_000 },
-                    seven_day: { used_percentage: 41.2, resets_at: 1_800_100_000 }
+                    five_hour: { used_percentage: 23.5, resets_at: Math.floor(Date.now() / 1000) + 3_600 },
+                    seven_day: { used_percentage: 41.2, resets_at: Math.floor(Date.now() / 1000) + 86_400 }
                 }
             })
 

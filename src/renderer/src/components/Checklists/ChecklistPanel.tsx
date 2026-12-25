@@ -6,6 +6,7 @@ import { useChecklistOps } from '../../utils/checklistOps'
 import { useItemDraft } from '../../utils/itemDrafts'
 import { OwnerMacMark } from '../LoopDashboard/OwnerCrons'
 import { ChecklistItemRow } from './ChecklistItemRow'
+import { ChecklistTitle } from './ChecklistTitle'
 import { DueEditor } from './DueEditor'
 import { checklistForAgent } from '../../utils/checklistForAgent'
 import { checklistProgress } from '../../../../shared/bots'
@@ -50,7 +51,6 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
     const { checklists, current: picked, index, page, select, macs, onMac, setOnMac } = nav
     const other = picked?.other
     const { shown: current, readOnly, ops, problem, asked, titleWhole, itemWhole } = useChecklistOps(picked)
-    const titleSeenRef = useRef<{ title: string; rev: string | undefined }>({ title: '', rev: undefined })
     // one edit of the deadline can save more than once: each starts from what the one before it left
     const dueEditRef = useRef<{ of?: string | null; seen: string | undefined; saved: Promise<void>; refused?: boolean }>({ seen: undefined, saved: Promise.resolve() })
     const [dueRefusals, setDueRefusals] = useState(0)
@@ -64,8 +64,6 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
     const [creating, setCreating] = useState(() => leftTitle !== '')
     const [newTitle, setNewTitle] = useState(() => leftTitle)
     const itemDraft = useItemDraft(shownKey ?? '', current?.items ?? [])
-    const [editingTitle, setEditingTitle] = useState(false)
-    const [titleDraft, setTitleDraft] = useState('')
     const [confirmDelete, setConfirmDelete] = useState(false)
     const [copied, setCopied] = useState(false)
     const showNewForm = creating || checklists.length === 0
@@ -119,7 +117,6 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
 
     useEffect(() => {
         setConfirmDelete(false)
-        setEditingTitle(false)
     }, [shownKey])
 
     // The checklist can change under someone typing an item (it was deleted, the panel follows a session): the rest of
@@ -181,12 +178,6 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
     const addItem = async (e: React.FormEvent): Promise<void> => {
         e.preventDefault()
         if (current && !asked.has(current.id)) await itemDraft.add(ops.addItem)
-    }
-
-    const commitTitle = (): void => {
-        setEditingTitle(false)
-        const title = titleDraft.replace(/\s+/g, ' ').trim()
-        if (current && title && title !== titleSeenRef.current.title) void ops.update({ title }, titleSeenRef.current.rev)
     }
 
     // The open field shows only the day picked in it. Told that it changed, the person is to see what the deadline is now:
@@ -264,35 +255,7 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
                         <button data-testid="checklist-prev" onClick={() => page(-1)} disabled={checklists.length < 2} className={pagerButton} title="Previous checklist (←)" aria-label="Previous checklist">
                             <ChevronLeft size={14} />
                         </button>
-                        {editingTitle ? (
-                            <input
-                                data-testid="checklist-title-input"
-                                autoFocus
-                                value={titleDraft}
-                                onChange={(e) => setTitleDraft(e.target.value)}
-                                onBlur={commitTitle}
-                                onKeyDown={(e) => {
-                                    fieldKeys(e, () => setEditingTitle(false))
-                                    if (e.key === 'Enter') e.currentTarget.blur()
-                                }}
-                                maxLength={200}
-                                className="flex-1 min-w-0 bg-white/10 rounded px-1 text-[13px] font-semibold outline-none"
-                            />
-                        ) : (
-                            <span
-                                data-testid="checklist-title"
-                                onDoubleClick={() => {
-                                    if (readOnly || !titleWhole) return
-                                    titleSeenRef.current = { title: current.title, rev: ops.headSeen() }
-                                    setTitleDraft(current.title)
-                                    setEditingTitle(true)
-                                }}
-                                title={`${current.title} — double-click to rename`}
-                                className="flex-1 min-w-0 truncate text-[13px] font-semibold cursor-default"
-                            >
-                                {current.title}
-                            </span>
-                        )}
+                        <ChecklistTitle key={shownKey} title={current.title} locked={readOnly || !titleWhole} ops={ops} />
                         <span data-testid="checklist-position" className="shrink-0 text-[11px] text-gray-500 tabular-nums">{index + 1} / {checklists.length}</span>
                         <button data-testid="checklist-next" onClick={() => page(1)} disabled={checklists.length < 2} className={pagerButton} title="Next checklist (→)" aria-label="Next checklist">
                             <ChevronRight size={14} />

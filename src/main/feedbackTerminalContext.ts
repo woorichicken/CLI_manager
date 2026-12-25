@@ -2,7 +2,7 @@ import type { FeedbackTerminalContext, SessionStatus } from '../shared/types'
 import type { TerminalManager } from './TerminalManager'
 import type { TerminalMirror } from './TerminalMirror'
 import type { TerminalEventLog } from './TerminalEventLog'
-import { maskSecretLines, type MaskOptions } from './maskSecrets'
+import { keepLastLines, maskSecretLines, PRIVATE_KEY_LINES, type MaskOptions } from './maskSecrets'
 
 /**
  * What a feedback report carries about the terminal it is about.
@@ -44,7 +44,9 @@ export async function buildFeedbackTerminalContext(
 
     // Output that just arrived may still be unparsed; the report should include it.
     await mirror.flush(sessionId)
-    const { lines, masked } = maskSecretLines(mirror.logicalTail(sessionId, RECENT_LINES), sources.mask)
+    const recent = mirror.logicalTail(sessionId, RECENT_LINES + PRIVATE_KEY_LINES)
+    keepLastLines(recent, RECENT_LINES)
+    const { lines, masked } = maskSecretLines(recent, sources.mask)
     const lastOutputAt = mirror.lastOutputAt(sessionId)
     const eraseStats = mirror.eraseStatsSummary(sessionId)
     return {

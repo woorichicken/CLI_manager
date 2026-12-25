@@ -28,11 +28,12 @@ import {
     PLUGIN_MENTION_TIMEOUT_MS,
     PLUGIN_MENTIONS_MAX,
     PLUGIN_ORIGIN,
+    PLUGIN_PANEL_LOG_INPUT_MAX,
     PLUGIN_RESTART_WINDOW_MS,
     PLUGIN_RESTARTS_PER_WINDOW,
     pluginFeedbackEnabled
 } from '../../shared/plugins'
-import { maskSecretLines } from '../maskSecrets'
+import { keepLastLines, maskSecretLines } from '../maskSecrets'
 import { PluginFeedbackError, PluginFeedbackStore } from './PluginFeedbackStore'
 import { PluginInstaller, readManifestIn } from './pluginInstall'
 import { versionSatisfies } from './pluginManifest'
@@ -49,7 +50,7 @@ import { PluginServer, RestartBudget, type Spawner } from './PluginServer'
 export const PLUGINS_STORE_KEY = 'plugins'
 const RESTART_DELAY_MS = 500
 const METHOD = /^[A-Za-z][A-Za-z0-9._-]{0,79}$/
-const PANEL_TOKEN_URL = new RegExp(`${PLUGIN_ORIGIN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/[^/\\s)]+/`, 'g')
+const PANEL_TOKEN_URL = new RegExp(`${PLUGIN_ORIGIN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/[^/\\s)'"<>?#]+/?`, 'g')
 
 interface StoredPlugins {
     enabled: boolean
@@ -83,6 +84,8 @@ interface Live {
     restartTimer: ReturnType<typeof setTimeout> | null
     /** unified server + `[panel]` log lines, capped at PLUGIN_LOG_LINES */
     log: string[]
+    /** what `keepLastLines` last returned for `log` */
+    logStoodFor: number
 }
 
 const oneLine = (value: unknown, max: number): string | null => {
@@ -343,7 +346,7 @@ export class PluginManager {
         const record = this.record(id)
         const live = record?.enabled ? this.live.get(id) : undefined
         if (!live || live.problem) return false
-        const cleaned = text.replace(PANEL_TOKEN_URL, '').replace(/\s+/g, ' ').trim()
+        const cleaned = text.slice(0, PLUGIN_PANEL_LOG_INPUT_MAX).replace(PANEL_TOKEN_URL, '').replace(/\s+/g, ' ').trim()
         if (!cleaned) return false
         this.appendLog(live, `[panel] ${cleaned}`)
         return true
@@ -472,7 +475,8 @@ export class PluginManager {
                 manifest: null,
                 problem: null,
                 restartTimer: null,
-                log: []
+                log: [],
+                logStoodFor: 0
             }
             this.live.set(id, live)
         }
@@ -535,7 +539,7 @@ export class PluginManager {
 
     private appendLog(live: Live, line: string): void {
         live.log.push(line.slice(0, PLUGIN_LOG_LINE_MAX))
-        if (live.log.length > PLUGIN_LOG_LINES) live.log.splice(0, live.log.length - PLUGIN_LOG_LINES)
+        live.logStoodFor = keepLastLines(live.log, PLUGIN_LOG_LINES, live.logStoodFor)
     }
 
     private onServerExit(id: string, server: PluginServer, why: string): void {

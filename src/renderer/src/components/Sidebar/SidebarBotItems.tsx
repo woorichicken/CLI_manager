@@ -34,7 +34,8 @@ const STATE_PILL: Record<ItemState, string> = {
     canceled: 'bg-white/5 text-gray-500'
 }
 
-export type BotAnswer = (item: BotItemView, text: string) => Promise<Answered>
+/** `keepsBox`: with these items, the box the answer came from is still drawn. */
+export type BotAnswer = (item: BotItemView, text: string, keepsBox: (items: readonly BotItemView[]) => boolean) => Promise<Answered>
 
 interface SidebarBotItemsProps {
     anchor: DOMRect
@@ -116,12 +117,17 @@ export function SidebarBotItems({ anchor, bot, host, openedAt, items, problem, o
     const answers = answerDrafts.useAll()
     // a question asked again goes to the end: one being answered stays in sight there, also once its words are taken out
     const answering = useRef(new Set<string>())
+    const keyOf = (item: BotItemView): string => answerKey(host?.hostId, item.checklistId, item.itemId)
+    const isDrawn = (item: BotItemView, at: number): boolean => allQuestions || at < BOT_ITEMS_QUESTIONS_SHOWN || answering.current.has(keyOf(item))
+    const isDrawnNow = useRef(isDrawn)
+    isDrawnNow.current = isDrawn
     const questions = sections.needsYou.filter((item, at) => {
-        const key = answerKey(host?.hostId, item.checklistId, item.itemId)
-        const kept = answers.get(key)
-        if (kept?.text.trim() || kept?.status.maybe.length) answering.current.add(key)
-        return allQuestions || at < BOT_ITEMS_QUESTIONS_SHOWN || answering.current.has(key)
+        const kept = answers.get(keyOf(item))
+        if (kept?.text.trim() || kept?.status.maybe.length) answering.current.add(keyOf(item))
+        return isDrawn(item, at)
     })
+    const keepsBoxOf = (item: BotItemView) => (next: readonly BotItemView[]): boolean =>
+        botItemSections(next).needsYou.some((entry, at) => entry.ask !== null && keyOf(entry) === keyOf(item) && isDrawnNow.current(entry, at))
     const itemLine = (item: BotItemView): React.ReactElement => (
         <React.Fragment key={`${item.checklistId}:${item.itemId}`}>
             <ItemLine item={item} onOpenChecklist={onOpenChecklist} now={now} />
@@ -185,7 +191,7 @@ export function SidebarBotItems({ anchor, bot, host, openedAt, items, problem, o
                                     checklistId={item.checklistId}
                                     itemId={item.itemId}
                                     ask={{ id: item.ask.id ?? undefined, text: item.ask.text, replies: item.ask.replies, at: item.ask.at }}
-                                    onAnswer={(text) => onAnswer(item, text)}
+                                    onAnswer={(text) => onAnswer(item, text, keepsBoxOf(item))}
                                 />
                             )}
                         </div>

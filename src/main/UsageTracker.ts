@@ -68,8 +68,8 @@ export class UsageTracker extends EventEmitter {
     private readonly codexSessionsDir = join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'sessions')
 
     start(): void {
-        this.readCodexUsage()
-        this.pollTimer = setInterval(() => this.readCodexUsage(), CODEX_POLL_INTERVAL_MS)
+        this.poll()
+        this.pollTimer = setInterval(() => this.poll(), CODEX_POLL_INTERVAL_MS)
     }
 
     stop(): void {
@@ -77,6 +77,28 @@ export class UsageTracker extends EventEmitter {
             clearInterval(this.pollTimer)
             this.pollTimer = null
         }
+    }
+
+    private poll(): void {
+        this.dropWindowsThatReset()
+        this.readCodexUsage()
+    }
+
+    /**
+     * A window's percentage says nothing once it has reset, and the next number
+     * comes only with the agent's next answer: show none until then.
+     */
+    private dropWindowsThatReset(): void {
+        const { claude, codex } = this.snapshot
+        const fiveHour = stillRunning(claude?.fiveHour)
+        const sevenDay = stillRunning(claude?.sevenDay)
+        const weekly = stillRunning(codex?.weekly)
+        if (fiveHour === claude?.fiveHour && sevenDay === claude?.sevenDay && weekly === codex?.weekly) return
+        this.snapshot = {
+            ...(claude ? { claude: { ...claude, fiveHour, sevenDay } } : {}),
+            ...(codex && weekly ? { codex } : {})
+        }
+        this.emit('update', this.snapshot)
     }
 
     getSnapshot(): UsageSnapshot {
@@ -109,8 +131,9 @@ export class UsageTracker extends EventEmitter {
         this.snapshot = {
             ...this.snapshot,
             claude: {
-                fiveHour: fiveHour ?? this.snapshot.claude?.fiveHour,
-                sevenDay: sevenDay ?? this.snapshot.claude?.sevenDay,
+                // an idle session can repeat a window that has reset since
+                fiveHour: stillRunning(fiveHour) ?? stillRunning(this.snapshot.claude?.fiveHour),
+                sevenDay: stillRunning(sevenDay) ?? stillRunning(this.snapshot.claude?.sevenDay),
                 contextPercent: contextPercent ?? undefined,
                 updatedAt: Date.now()
             }
@@ -136,7 +159,7 @@ export class UsageTracker extends EventEmitter {
             const limits = readLastRateLimits(file)
             if (!limits) return
 
-            const weekly = pickWeeklyWindow(limits)
+            const weekly = stillRunning(pickWeeklyWindow(limits))
             if (!weekly) return
 
             this.snapshot = {
@@ -244,6 +267,11 @@ export class UsageTracker extends EventEmitter {
 // ----------------------------------------------------------------------
 // Pure helpers (exported for tests)
 // ----------------------------------------------------------------------
+
+/** The window, unless its reset time has passed. One without a reset time is kept. */
+function stillRunning(window: UsageWindow | undefined): UsageWindow | undefined {
+    return window && window.resetsAt !== null && window.resetsAt * 1000 <= Date.now() ? undefined : window
+}
 
 function toWindow(
     usedPercent: number | undefined,

@@ -232,6 +232,7 @@ export function isShellInput(front: AgentProcess, shellPid: number, rows: AgentP
 
 export class TerminalManager {
     private terminals: Map<string, any> = new Map()
+    private processes = { at: 0, rows: Promise.resolve<AgentProcess[] | null>(null) }
     // Output buffer for terminal preview (stores last N lines per terminal)
     private outputBuffers: Map<string, string[]> = new Map()
     private readonly PREVIEW_BUFFER_LINES = 10
@@ -1714,6 +1715,13 @@ export class TerminalManager {
         return `${front.pid}:${front.startedAt}`
     }
 
+    /** Terminals with nothing but their shell, from one `ps` for all of them that later readers share until it is `maxAgeMs` old. */
+    async shellsLeft(maxAgeMs: number): Promise<Set<string>> {
+        if (Date.now() - this.processes.at > maxAgeMs) this.processes = { at: Date.now(), rows: readAgentProcesses() }
+        const rows = await this.processes.rows ?? [], parents = new Set(rows.map(({ ppid }) => ppid))
+        return new Set([...this.terminals].flatMap(([id, { pid }]) => !this.remotePtys.has(id) && !parents.has(pid) && rows.some((row) => row.pid === pid && row.tpgid === pid && isShellInput(row, pid, rows)) ? [id] : []))
+    }
+
     /**
      * Terminals whose foreground program is Claude Code or Codex right now, from one `ps` read
      * for all of them (the Getting started checklist's "agent is running" step). Null when the
@@ -1930,7 +1938,7 @@ export class TerminalManager {
                 ...process.env,
                 TERM_PROGRAM: 'CLImanger',
                 // Lets an agent running here identify itself to the Control API
-                // (X-Caller-Session), so the sidebar can mark it as an orchestrator.
+                // (X-Caller-Session): what it opens is then known to be its own.
                 // Same id on recreate: the terminal id is the session id.
                 [SESSION_ID_ENV]: id,
                 // Disable zsh's partial line indicator (the % that appears when no newline at end)

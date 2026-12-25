@@ -112,8 +112,7 @@ test.describe('T53 inbox store', () => {
         const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t53-'))
         const calls: Array<Record<string, unknown>> = []
         const service = {
-            clearOrchestrators: () => {},
-            noteCaller: () => {},
+            clearOpenedBy: () => {},
             notifyInbox: (input: Record<string, unknown>) => {
                 calls.push(input)
                 return { request: { id: 'r1' }, created: true }
@@ -161,8 +160,7 @@ test.describe('T53 inbox store', () => {
         const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t53-'))
         const calls: Array<Record<string, unknown>> = []
         const service = {
-            clearOrchestrators: () => {},
-            noteCaller: () => {},
+            clearOpenedBy: () => {},
             onChecklistOwner: async () => null,
             notifyInbox: (input: Record<string, unknown>) => {
                 calls.push(input)

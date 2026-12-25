@@ -200,6 +200,7 @@ const CHAT_LOCKED_FIELDS: Record<Exclude<keyof ChatPreferences, 'quickReplies' |
     macMention: 'Not kept here — the setting is macMention.',
     inlineDocuments: 'Not kept here — the setting is showDocumentsInChat.',
     otherSessionMessages: CHAT_LOCKED,
+    dictationLocale: CHAT_LOCKED,
     dictationLog: DICTATION_LOCKED,
     dictationLogAudio: DICTATION_LOCKED
 }

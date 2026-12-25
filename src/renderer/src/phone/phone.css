@@ -936,14 +936,17 @@ body.phone-body #root {
 }
 .phone-term-status {
     position: absolute;
+    /* over the wrapped view, which stays while the terminal connects again */
+    z-index: 2;
     top: 8px;
     left: 50%;
     transform: translateX(-50%);
     padding: 4px 10px;
     border-radius: 999px;
     font-size: 12px;
-    background: var(--ph-bg-0-0-0-06);
-    color: var(--text-secondary);
+    /* the same in both themes: under it is the dark grid or the wrapped view, which is light in the light one */
+    background: rgba(0, 0, 0, 0.8);
+    color: #e0e0e0;
 }
 .phone-toast {
     position: absolute;
@@ -1046,6 +1049,10 @@ body.phone-body #root {
 .phone-secret-error {
     font-size: 12px;
     color: var(--ph-fg-f87171);
+}
+.phone-secret-sent {
+    font-size: 12px;
+    color: var(--text-secondary);
 }
 .phone-line button:disabled {
     background: var(--ph-bg-255-255-255-012);

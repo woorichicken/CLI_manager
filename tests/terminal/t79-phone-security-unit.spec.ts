@@ -8,11 +8,13 @@ import net from 'net'
 import os from 'os'
 import path from 'path'
 import WebSocket from 'ws'
+import { handlePhoneFeedback } from '../../src/main/phone/phoneFeedback'
+import { getJson, postJson } from '../../src/renderer/src/phone/api'
 import { PhoneDevices } from '../../src/main/phone/PhoneDevices'
 import { PhonePush } from '../../src/main/phone/PhonePush'
 import { PhoneServer } from '../../src/main/phone/PhoneServer'
 import { maskSnapshot } from '../../src/main/phone/phoneApi'
-import { maskSecretLines } from '../../src/main/maskSecrets'
+import { keepLastLines, maskSecretLines, PRIVATE_KEY_LINES } from '../../src/main/maskSecrets'
 import { readPrompt } from '../../src/main/promptScreen'
 import { createChatCommandLister } from '../../src/main/chatCommands'
 import type { ConversationSnapshot } from '../../src/shared/conversation'
@@ -29,7 +31,7 @@ const ROOT = path.resolve(__dirname, '../..')
 const tmp = (name: string): string => fs.mkdtempSync(path.join(os.tmpdir(), `t79-${name}-`))
 
 /** A real PhoneServer on 127.0.0.1:0 with fake terminals and Chat, a real device list. */
-async function startServer(): Promise<{
+async function startServer(conversation: Record<string, unknown> = {}): Promise<{
     server: PhoneServer
     devices: PhoneDevices
     port: number
@@ -72,7 +74,8 @@ async function startServer(): Promise<{
             send: async (_id: string, text: string) => {
                 sent.push(text)
                 return { status: 'sent' }
-            }
+            },
+            ...conversation
         } as never,
         saveAttachment: () => ({ status: 'attached', path: '/tmp/x' }) as never,
         maskLine: (text: string) => text,
@@ -395,6 +398,162 @@ test.describe('T79 F03 hook — a revoke is told to whoever holds work for that 
             expect(h.revokedHook).toEqual([first.id, null])
         } finally {
             await h.stop()
+        }
+    })
+})
+
+test.describe('T79 a chat still being read when the device is revoked is not sent', () => {
+    const READS: Array<[route: string, method: string, value: unknown]> = [
+        ['conversation', 'getConversation', { turns: [], words: 'read-words' }],
+        ['image?ref=1', 'getImage', 'read-words'],
+        ['tool-output?ref=1', 'getToolOutput', 'read-words'],
+        ['commands', 'commandsFor', ['read-words']],
+        ['background', 'listBackgroundTasks', { tasks: [{ title: 'read-words' }] }]
+    ]
+    for (const [route, method, value] of READS) {
+        test(route, async () => {
+            let finish = (): void => undefined
+            let reading = false
+            const h = await startServer({
+                [method]: () => {
+                    reading = true
+                    return new Promise((resolve) => (finish = () => resolve(value)))
+                }
+            })
+            try {
+                const ask = async (revoke: boolean): Promise<{ status: number; text: string }> => {
+                    reading = false
+                    const device = pairDevice(h.devices)
+                    const answer = fetch(`http://127.0.0.1:${h.port}/api/phone/chat/S1/${route}`, { headers: { cookie: device.cookie } })
+                    expect(await until(() => reading)).toBe(true)
+                    if (revoke) h.devices.revoke(device.id)
+                    finish()
+                    const response = await answer
+                    return { status: response.status, text: await response.text() }
+                }
+                expect((await ask(false)).status).toBe(200)
+                const late = await ask(true)
+                expect(late.status).toBe(401)
+                expect(late.text).not.toContain('read-words')
+            } finally {
+                await h.stop()
+            }
+        })
+    }
+})
+
+test.describe('T79 a log that keeps its last lines', () => {
+    const BEGIN = '-----BEGIN ' + 'RSA PRIVATE KEY-----'
+    const END = '-----END RSA PRIVATE KEY-----'
+    const all = [BEGIN, 'aaaa', 'bbbb', `cccc${END}`, 'after one', 'after two']
+    for (let dropped = 0; dropped <= all.length; dropped++) {
+        test(`${dropped} lines gone, one at a time or at once: the rest of a key stays hidden, what follows it stays readable`, () => {
+            const kept: string[] = []
+            const max = all.length
+            for (const line of [...all, ...Array.from({ length: dropped }, (_, row) => `new ${row}`)]) {
+                kept.push(line)
+                keepLastLines(kept, max)
+            }
+            const once = [...all, ...Array.from({ length: dropped }, (_, row) => `new ${row}`)]
+            keepLastLines(once, max)
+            for (const lines of [kept, once]) {
+                expect(lines).toHaveLength(max)
+                const shown = maskSecretLines(lines, { joinLines: false }).lines
+                expect(shown.join('\n')).not.toMatch(/aaaa|bbbb|cccc/)
+                expect(shown.filter((line) => /^(after|new) /.test(line))).toHaveLength(Math.min(max, 2 + dropped))
+            }
+        })
+    }
+
+    test('a first line that never ends hides nothing of the ordinary lines after it', () => {
+        for (const opens of [`could not read ${BEGIN}`, `{"private_key":"${BEGIN}\\nabc`]) {
+            const kept: string[] = []
+            for (const line of [opens, ...Array.from({ length: 50 }, (_, row) => `request ${row} took 3 ms`)]) {
+                kept.push(line)
+                keepLastLines(kept, 20)
+            }
+            expect(maskSecretLines(kept, { joinLines: false }).lines).toEqual(Array.from({ length: 20 }, (_, row) => `request ${row + 30} took 3 ms`))
+        }
+    })
+
+    test('a first line that never ends hides one-word lines no longer than a key is', () => {
+        const kept: string[] = []
+        let stoodFor = 0
+        for (let row = 0; row <= PRIVATE_KEY_LINES + 20; row++) {
+            kept.push(row === 0 ? BEGIN : 'tick')
+            stoodFor = keepLastLines(kept, 20, stoodFor)
+            if (row === PRIVATE_KEY_LINES) expect(maskSecretLines(kept, { joinLines: false }).lines).not.toContain('tick')
+        }
+        expect(maskSecretLines(kept, { joinLines: false }).lines).toEqual(Array(20).fill('tick'))
+    })
+
+    test('two keys that share a line are both hidden, whole or trimmed', () => {
+        const lines = [BEGIN, 'aaaa', `${END}${BEGIN}`, 'bbbb', 'cccc', END, 'after']
+        for (let max = 1; max <= lines.length; max++) {
+            const kept = [...lines]
+            keepLastLines(kept, max)
+            const shown = maskSecretLines(kept, { joinLines: false }).lines
+            expect(shown.join('\n')).not.toMatch(/aaaa|bbbb|cccc/)
+            expect(shown.at(-1)).toBe('after')
+        }
+    })
+
+    test('a real one, a line at a time through a list shorter than it', () => {
+        const key = crypto.generateKeyPairSync('rsa', { modulusLength: 4096, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } }).privateKey.trimEnd().split('\n')
+        const kept: string[] = []
+        let stoodFor = 0
+        for (const line of [...key, ...Array.from({ length: 30 }, (_, row) => `then ${row}.`)]) {
+            kept.push(line)
+            stoodFor = keepLastLines(kept, 20, stoodFor)
+            const shown = maskSecretLines(kept, { joinLines: false }).lines
+            for (const row of key.slice(1, -1)) expect(shown).not.toContain(row)
+        }
+        expect(kept).toEqual(Array.from({ length: 20 }, (_, row) => `then ${row + 10}.`))
+    })
+
+    test('a real one, cut at every line', () => {
+        const key = crypto.generateKeyPairSync('rsa', { modulusLength: 4096, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } }).privateKey.trimEnd().split('\n')
+        for (let cut = 1; cut < key.length; cut++) {
+            const lines = [...key, 'then it went on']
+            keepLastLines(lines, key.length + 1 - cut)
+            const shown = maskSecretLines(lines, { joinLines: false }).lines
+            expect(shown.at(-1)).toBe('then it went on')
+            for (const row of key.slice(1, -1)) expect(shown).not.toContain(row)
+        }
+    })
+})
+
+test.describe('T79 what the phone page makes of a 401', () => {
+    const answerWith = (status: number, body: unknown): (() => void) => {
+        const real = globalThis.fetch
+        globalThis.fetch = async () => new Response(JSON.stringify(body), { status })
+        return () => (globalThis.fetch = real)
+    }
+    const REVOKED = { status: 'rejected', reason: 'revoked', error: 'revoked', message: 'This device was disconnected from the Mac.' }
+
+    test('a read is an error, never the chat; a refused message is still told', async () => {
+        const restore = answerWith(401, REVOKED)
+        try {
+            await expect(getJson('/x')).rejects.toMatchObject({ status: 401, code: 'revoked' })
+            expect(await postJson('/x', {})).toEqual(REVOKED)
+        } finally {
+            restore()
+        }
+    })
+})
+
+test.describe('T79 a report\'s terminal lines still being read when the device is revoked', () => {
+    test('are not sent', async () => {
+        for (const allowed of [true, false]) {
+            let status = 0
+            let sent = ''
+            const res = { writeHead: (code: number) => ((status = code), res), setHeader: () => res, end: (text: string) => (sent = String(text)) }
+            await handlePhoneFeedback(
+                { method: 'GET' } as never, res as never, new URL('http://x/api/phone/feedback/terminal?session=S1'),
+                { enabled: () => true, terminalContext: async () => ({ appEvents: [], terminal: { recentLines: ['read-words'] } }) } as never,
+                { access: { level: 'full', role: 'drive' }, stillAllowed: () => allowed, sessionExists: () => true } as never
+            )
+            expect([status || (res as { statusCode?: number }).statusCode, sent.includes('read-words')]).toEqual(allowed ? [200, true] : [401, false])
         }
     })
 })

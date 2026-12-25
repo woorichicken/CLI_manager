@@ -224,7 +224,7 @@ export class ControlApiServer {
     }
 
     async stop(): Promise<void> {
-        this.options.service.clearOrchestrators()
+        this.options.service.clearOpenedBy()
         this.removeOwnDiscovery()
         const server = this.server
         this.server = null
@@ -357,7 +357,6 @@ export class ControlApiServer {
             const method = req.method ?? 'GET'
             const caller = parseCaller(req.headers[CALLER_SESSION_HEADER])
             const forwarded = req.headers[FORWARDED_HEADER.toLowerCase()] !== undefined
-            if (caller) this.options.service.noteCaller(caller)
 
             const hostApi = HOST_API_PATTERN.exec(url.pathname)
             if (hostApi) {
@@ -499,12 +498,12 @@ export class ControlApiServer {
                 if (scope === 'all' && query.get('view') === 'host-metadata') return service.listHostMetadata()
                 if (scope === 'all' && query.get('view') === 'catalog') return service.listCatalog()
                 const role = query.get('role')
-                return service.listSessions({
+                return service.markAgentGone(service.listSessions({
                     scope,
                     query: query.get('query') ?? undefined,
                     role: role ? service.checkRole(role) ?? undefined : undefined,
                     tag: query.get('tag') || undefined
-                })
+                }))
             }),
             route('POST', '/v1/sessions', ({ body, client, caller }) =>
                 service.openSession({
@@ -527,7 +526,7 @@ export class ControlApiServer {
                     caller
                 })
             ),
-            route('GET', '/v1/sessions/:id', ({ params }) => service.getSession(params.id)),
+            route('GET', '/v1/sessions/:id', async ({ params }) => (await service.markAgentGone([service.getSession(params.id)]))[0]),
             route('GET', '/v1/sessions/:id/conversations', ({ params }) => service.listAgentConversations(params.id)),
             route('POST', '/v1/sessions/:id/conversation', ({ params, body, client, caller }) => service.connectAgentConversation(params.id, {
                 agent: optionalString(body, 'agent') as 'claude' | 'codex',

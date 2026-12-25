@@ -211,14 +211,20 @@ export function frontmatterFields(text: string): Record<string, string> {
     if (body) fields[BODY_LINE] = body
     if (!match) return fields
     let key: string | null = null
+    const blocks = new Set<string>()
     for (const line of match[1].split(/\r?\n/)) {
         const pair = /^([A-Za-z][\w-]*):\s*(.*)$/.exec(line)
         if (pair) {
             key = pair[1]
-            fields[key] = pair[2].replace(/^["'>|]\s*|["']$/g, '').trim()
+            // `>-`, `|2`: the text is on the lines below, folded or as written; the sign is not part of it
+            fields[key] = pair[2].replace(/^[>|][-+\d]*(?=\s|$)/, '').trim()
+            if (fields[key] !== pair[2].trim()) blocks.add(key)
         } else if (key && /^\s+\S/.test(line)) {
             fields[key] = `${fields[key]} ${line.trim()}`.trim()
         }
+    }
+    for (const [name, value] of Object.entries(fields)) {
+        if (name !== BODY_LINE && !blocks.has(name)) fields[name] = value.replace(/^(["'])([\s\S]*)\1$/, '$2').trim()
     }
     return fields
 }

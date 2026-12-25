@@ -2,7 +2,7 @@ import { test, expect, Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { closeApp, launchAppWithWorkspaces, LaunchResult } from './helpers'
+import { closeApp, launchAppWithWorkspaces, LaunchResult, termText } from './helpers'
 
 /**
  * T313 — 「하위세션이 한개라도 있으면 하위세션까지 제거할거냐고 alert 필요할듯함」 (fb-1204b e2cc5193).
@@ -44,8 +44,19 @@ const savedIds = (c: LaunchResult): string[] => {
 const boxes = (c: LaunchResult): Promise<Box[]> => c.app.evaluate(() => (globalThis as unknown as { __t313Boxes: Box[] }).__t313Boxes)
 const answer = (c: LaunchResult, response: number): Promise<void> =>
     c.app.evaluate((_e, r) => { (globalThis as unknown as { __t313Answer: number }).__t313Answer = r }, response)
-const settled = (page: Page, id: string) =>
-    expect.poll(() => page.evaluate((sid) => window.api.hasRunningProcess(sid), id), { timeout: 30_000 }).toBe(false)
+const PROMPT = 'T313-READY>'
+/** Shells whose start-up is over once PROMPT is drawn, whatever this Mac's own .zshrc does. */
+function shellEnv(home: string): Record<string, string> {
+    const zdot = path.join(home, 'zdot')
+    fs.mkdirSync(zdot)
+    fs.writeFileSync(path.join(zdot, '.zshrc'), `PROMPT='${PROMPT} '\n`)
+    return { ZDOTDIR: zdot, CLIMANAGER_HOME: path.join(home, 'clim') }
+}
+/** Nothing runs in it: its prompt is drawn — before that, «nothing runs» is also true of a shell about to run its start-up files. */
+async function settled(page: Page, id: string): Promise<void> {
+    await expect.poll(() => termText(page, id), { timeout: 30_000 }).toContain(PROMPT)
+    await expect.poll(() => page.evaluate((sid) => window.api.hasRunningProcess(sid), id), { timeout: 30_000 }).toBe(false)
+}
 
 async function deleteFromSidebar(page: Page, id: string): Promise<void> {
     const row = page.locator(`[data-session-item="${id}"]`).first()
@@ -85,7 +96,7 @@ test('T313 ending a session with sessions under it asks about them (fb-1204b e2c
                 { from: LEAD2, to: KID2A, kind: 'opened', at: 4 },
                 { from: LEAD2, to: KID2B, kind: 'manual', at: 5 }
             ] },
-            env: { CLIMANAGER_HOME: path.join(home, 'clim') }
+            env: shellEnv(home)
         }
     )
     const c = ctx
@@ -171,7 +182,7 @@ test('T313 sessions the sidebar hides are not «under» (Show Worktrees off)', a
         {
             settings: { showSessionStatus: false, showWorktrees: false },
             config: { sessionRelations: [{ from: L, to: W, kind: 'opened', at: 1 }, { from: W, to: C, kind: 'opened', at: 2 }] },
-            env: { CLIMANAGER_HOME: path.join(home, 'clim') }
+            env: shellEnv(home)
         }
     )
     const c = ctx

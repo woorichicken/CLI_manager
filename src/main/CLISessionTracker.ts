@@ -16,6 +16,16 @@ function lastCommandTokens(commandLine: string): { tokens: string[]; aliasable: 
     return { tokens, aliasable: !/^['"\\]/.test(tokens[0] ?? '') }
 }
 
+/** The line's last command as written, without the commands before it. */
+function lastCommandText(commandLine: string): string {
+    const last = lastCommandWords(commandLine)
+    return (last ? commandLine.slice(last.start) : commandLine.split(/&&|;/).pop() ?? '').trim()
+}
+
+const NOT_ASCII = /[^\x20-\x7e]/
+const IS_CONTROL = /[\x00-\x1f\x7f-\x9f]/
+const COMBINES = /\p{M}/u
+
 export interface CLIToolConfig {
     name: string
     commands: string[]
@@ -80,6 +90,12 @@ const DEFAULT_CLI_TOOLS: CLIToolConfig[] = [
 
 export class CLISessionTracker {
     private lineBuffers: Map<string, string> = new Map()
+    /**
+     * Lines whose buffer is not all of what the shell holds. `before`: something unseen may come ahead of it (a paste, a
+     * recalled command). `inside`: letters already typed were moved, erased or completed by a key not followed here, or
+     * the line was searched for. Until the line is sent or dropped.
+     */
+    private lineGaps = new Map<string, 'before' | 'inside'>()
     private resumeBuffers = new Map<string, string>()
     private pendingInput = new Map<string, { text: string; uncertain: boolean }>()
     private terminalsWithInput = new Set<string>()
@@ -255,6 +271,9 @@ export class CLISessionTracker {
         // Multi-byte data (paste, escape sequences) pass through
         if (data.length > 1 && data !== '\r' && data !== '\n') {
             // Could be paste or escape sequence - clear buffer as it's unreliable
+            const isSent = /[\r\n\x03]$/.test(data) && !this.pasting.has(terminalId)
+            if (isSent) this.lineGaps.delete(terminalId)
+            else this.markGap(terminalId)
             this.lineBuffers.delete(terminalId)
             return false
         }
@@ -263,6 +282,9 @@ export class CLISessionTracker {
 
         // Ctrl+C or Ctrl+D - clear buffer
         if (char === '\x03' || char === '\x04') {
+            // Ctrl+D with letters on the line edits it; on an empty one it ends the program that had the keys
+            if (char === '\x04' && this.lineBuffers.get(terminalId)) this.markGap(terminalId)
+            else this.lineGaps.delete(terminalId)
             this.lineBuffers.delete(terminalId)
             return false
         }
@@ -270,6 +292,7 @@ export class CLISessionTracker {
         // Ctrl+U - clear line buffer
         if (char === '\x15') {
             this.lineBuffers.set(terminalId, '')
+            this.lineGaps.delete(terminalId)
             return false
         }
 
@@ -285,15 +308,23 @@ export class CLISessionTracker {
         // Enter
         if (char === '\r' || char === '\n') {
             const buffer = (this.lineBuffers.get(terminalId) || '').trim()
+            // A letter outside ASCII may not be one key to erase, nor come back as it was: such a line is not typed anew
+            const gap = NOT_ASCII.test(buffer) ? 'inside' : this.lineGaps.get(terminalId)
             this.lineBuffers.delete(terminalId)
+            if (!this.pasting.has(terminalId)) this.lineGaps.delete(terminalId)
 
             if (!buffer) return false
 
             const result = this.shouldIntercept(buffer)
             if (!result) {
-                if (this.isCodexStart(buffer)) this.onCodexStarted?.(terminalId, buffer)
+                // What came before the agent is typed again on a restart: only when all of it was seen
+                if (this.isCodexStart(buffer)) this.onCodexStarted?.(terminalId, gap ? lastCommandText(buffer) : buffer)
                 return false
             }
+
+            // The line is typed anew below, so it has to be the one the shell holds. After something unseen, only an
+            // agent on its own is typed anew: most often that was a key which put nothing on the line.
+            if (gap === 'inside' || (gap === 'before' && lastCommandText(buffer) !== buffer)) return false
 
             const sessionId = uuidv4()
             const rewritten = `${buffer} ${result.config.sessionFlag} ${sessionId}`
@@ -312,13 +343,21 @@ export class CLISessionTracker {
             return true
         }
 
-        // Printable characters - buffer them
-        if (char >= ' ' && char <= '~') {
-            const buf = this.lineBuffers.get(terminalId) || ''
-            this.lineBuffers.set(terminalId, buf + char)
+        // Ctrl+L draws the screen again and leaves the line
+        if (char === '\x0c') return false
+
+        if (IS_CONTROL.test(char)) this.markGap(terminalId, char === '\x12' ? 'inside' : undefined)
+        else {
+            this.lineBuffers.set(terminalId, (this.lineBuffers.get(terminalId) || '') + char)
+            if (COMBINES.test(char)) this.lineGaps.set(terminalId, 'inside')
         }
 
         return false
+    }
+
+    /** Something this buffer cannot follow happened to the line: `inside` when it already held letters. */
+    private markGap(terminalId: string, gap: 'before' | 'inside' = this.lineBuffers.get(terminalId) ? 'inside' : 'before'): void {
+        if (this.lineGaps.get(terminalId) !== 'inside') this.lineGaps.set(terminalId, gap)
     }
 
     /**
@@ -392,6 +431,7 @@ export class CLISessionTracker {
      */
     cleanup(terminalId: string): void {
         this.lineBuffers.delete(terminalId)
+        this.lineGaps.delete(terminalId)
         this.resumeBuffers.delete(terminalId)
         this.pendingInput.delete(terminalId)
         this.protocolInput.delete(terminalId)

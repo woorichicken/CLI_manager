@@ -248,12 +248,35 @@ html[data-phone-theme='light'] ::highlight(chat-find) {
     background-color: rgba(250, 204, 21, 0.4);
 }
 html[data-phone-theme='light'] .phone-terminal {
+    background: #0f0f12;
+    color: #e0e0e0;
+}
+html[data-phone-theme='light'] .phone-term-toolbar {
     --text-primary: #e0e0e0;
     --text-secondary: #a0a0a0;
     --text-tertiary: #666666;
+    --text-white: #ffffff;
     --border-color: rgba(255, 255, 255, 0.1);
     --button-hover-bg: rgba(255, 255, 255, 0.1);
     --button-active-bg: rgba(255, 255, 255, 0.2);
-    background: #0f0f12;
-    color: #e0e0e0;
+}
+html[data-phone-theme='light'] .phone-term-history {
+    --ph-fg-e0e0e0: #e0e0e0;
+}
+html[data-phone-theme='light'] .phone-line input::placeholder {
+    color: var(--ph-fg-9ca3af);
+}
+html[data-phone-theme='light'] .phone-line button:disabled {
+    color: var(--text-secondary);
+}
+html[data-phone-theme='light'] .phone-fold-line [style*='color-mix(in srgb, #e0e0e0 50%']:not([style*='background']) {
+    color: var(--text-secondary) !important;
+}
+html[data-phone-theme='light'] .phone-fold-cursor {
+    color: var(--ph-bg-0f0f12) !important;
+    background: var(--ph-fg-e0e0e0) !important;
+}
+html[data-phone-theme='light'] .phone-line input {
+    border-color: var(--ph-ln-255-255-255-018);
+    background: var(--background-color);
 }

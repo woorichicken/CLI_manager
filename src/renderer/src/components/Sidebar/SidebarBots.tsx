@@ -181,7 +181,7 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
             return null
         })
     }, [])
-    const answerItem: BotAnswer = useCallback(async (item, text) => {
+    const answerItem: BotAnswer = useCallback(async (item, text, keepsBox) => {
         const target = itemsFor
         if (!target?.host) return window.api.answerChecklistItem(item.checklistId, item.itemId, text, item.ask?.id ?? undefined)
         const result = await window.api.answerRemoteBotItem(target.host.hostId, target.name, item.checklistId, item.itemId, text, item.ask?.id ?? null)
@@ -189,6 +189,10 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
         if (result.ok || result.unknown) {
             remoteItems.reload()
             reloadRemoteBots()
+        } else if (result.refused) {
+            // the new question comes with that reason only, not with «could not reach». One answered elsewhere waits:
+            // its box would go with the reason in it
+            remoteItems.reload((list) => keepsBox(list.items))
         }
         return result
     }, [itemsFor, remoteItems])

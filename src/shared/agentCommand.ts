@@ -137,6 +137,17 @@ export function lastCommandWords(line: string): { words: Pick<Token, 'text' | 'r
     return { words: words.map(({ text, raw }) => ({ text, raw })), start: words[0].start }
 }
 
+/**
+ * The words after `program` in a stored line that is this one command with single spaces between its words. A quoted word
+ * comes whole and without its quotes, unless the shell would make another word of it (`$`, a backtick, a backslash, `~`):
+ * that one stays as written. Null for any other line.
+ */
+export function storedArguments(line: string, program: string): string[] | null {
+    const last = lastCommandWords(line)
+    if (!last || last.words[0].raw !== program || last.words.map(({ raw }) => raw).join(' ') !== line) return null
+    return last.words.slice(1).map(({ text, raw }) => (/[$`\\]|^['"]?~/.test(raw) ? raw : text))
+}
+
 function commandStart(tokens: Token[]): number {
     let start = 0
     for (let i = 0; i < tokens.length; i++) if (tokens[i].kind === 'separator') start = i + 1

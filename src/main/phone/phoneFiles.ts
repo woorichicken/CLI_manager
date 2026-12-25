@@ -8,7 +8,7 @@ import type { PhoneFileInfo, PhoneFileRefusal, PhoneFileRefused, PhoneRole } fro
 import { PHONE_API, PHONE_IMAGE_PREVIEW_BYTES, PHONE_MAX_DOWNLOAD_BYTES, PHONE_TEXT_PREVIEW_BYTES } from '../../shared/phone'
 import { fileExtension, IMAGE_EXTENSIONS, SYSTEM_TYPES } from '../../shared/fileKinds'
 import type { PhoneDock } from './phoneDock'
-import { isProtectedPath, usablePath, withinRoots } from './phoneFileAccess'
+import { isProtectedPath, protectedPlaces, usablePath, withinRoots } from './phoneFileAccess'
 import { send } from './PhoneServer'
 
 /**
@@ -166,22 +166,13 @@ export async function openGrantedFile(source: PhoneFileSource, access: PhoneFile
     if (!(await source.grants(requested.normalize('NFC')))) return refusal('not_mentioned')
 
     let real: string
-    let realHome: string
     try {
         real = await realpath(requested)
     } catch (error) {
         return refusal(systemError(error))
     }
-    try {
-        realHome = await realpath(access.home)
-    } catch {
-        realHome = access.home
-    }
     if (!withinRoots(real, await realRoots(access.home, source.cwd))) return refusal('outside_roots')
-    const homes = [access.home, realHome]
-    // a place behind a symlink (a moved data folder) is protected where it really is, too
-    const named = access.protectedPlaces ?? []
-    const places = [...named, ...(await Promise.all(named.map((place) => realpath(place).catch(() => place))))]
+    const { homes, places } = await protectedPlaces(access.home, access.protectedPlaces)
     if (isProtectedPath(requested, homes, places) || isProtectedPath(real, homes, places)) return refusal('protected')
 
     let handle: FileHandle

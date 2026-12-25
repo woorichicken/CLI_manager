@@ -8,7 +8,7 @@ const LINK = 'inline-flex items-center gap-1 text-[11px] text-gray-400 hover:tex
 
 const FIXED_WHY: Record<BotCommandFixed, string> = {
     hidden: 'The command holds a hidden value — edit bot.json in an editor.',
-    bad_config: 'bot.json is a link or not a JSON object — fix it in an editor.'
+    bad_config: 'bot.json is a link or not a JSON object in UTF-8 — fix it in an editor.'
 }
 
 /** What a wake starts (bot.json's command), read or edited in place. Empty puts back the default. */

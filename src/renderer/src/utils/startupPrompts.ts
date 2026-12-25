@@ -19,6 +19,8 @@
 
 /** The highlighted option starts with a pointer glyph. */
 const OPTION_CURSOR = /^\s*[❯›>]\s/
+/** The first row of an agent's input box: the same glyph, or `!`. */
+const INPUT_ROW = /^\s*(?:[❯›>]\s|!)/
 /** Rows above or below the wanted option where the highlighted one can be. */
 const OPTION_WINDOW = 3
 const ARROW_DOWN = '\x1b[B'
@@ -67,10 +69,15 @@ function moveToAndConfirm(lines: string[], target: number): string[] | null {
  * none of the known startup questions is showing.
  */
 export function startupPromptAnswer(screenLines: string[]): string[] | null {
-    const claudeYes = screenLines.findIndex((line) => CLAUDE_TRUST_YES.test(line))
-    if (claudeYes >= 0) return moveToAndConfirm(screenLines, claudeYes)
-
     // Only the last dialog can be live. A quoted menu above the composer must never receive keys.
+    const claudeYes = screenLines.findLastIndex((line) => CLAUDE_TRUST_YES.test(line))
+    if (claudeYes >= 0) {
+        const composerBelow = screenLines.slice(claudeYes + 2).some((line) => INPUT_ROW.test(line))
+        const options = screenLines.slice(Math.max(0, claudeYes - 1), claudeYes + 2)
+        const highlighted = options.some((line) => OPTION_CURSOR.test(line))
+        return highlighted && !composerBelow ? moveToAndConfirm(screenLines, claudeYes) : null
+    }
+
     const start = screenLines.findLastIndex((line) => CODEX_UPDATE.test(line) || CODEX_TRUST.test(line))
     if (start < 0) return null
     const menu = screenLines.slice(start)
@@ -88,7 +95,7 @@ export function startupPromptAnswer(screenLines: string[]): string[] | null {
 /** The slice of an xterm Terminal the watcher reads. */
 export interface PromptWatchTerminal {
     rows: number
-    buffer: { active: { viewportY: number; getLine(row: number): { translateToString(trimRight?: boolean): string } | undefined } }
+    buffer: { active: { baseY: number; getLine(row: number): { translateToString(trimRight?: boolean): string } | undefined } }
     onWriteParsed(listener: () => void): { dispose(): void }
 }
 
@@ -101,11 +108,12 @@ const SETTLE_MS = 1_500
 /** Codex can ask twice in a row (update, then trust); a few retries on top. */
 const MAX_ANSWERS = 5
 
+/** The rows the program draws on, also while the person has scrolled up to read. */
 function screenLines(term: PromptWatchTerminal): string[] {
     const buffer = term.buffer.active
     const lines: string[] = []
     for (let row = 0; row < term.rows; row++) {
-        lines.push(buffer.getLine(buffer.viewportY + row)?.translateToString(true) ?? '')
+        lines.push(buffer.getLine(buffer.baseY + row)?.translateToString(true) ?? '')
     }
     return lines
 }

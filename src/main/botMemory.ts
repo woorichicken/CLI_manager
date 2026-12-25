@@ -107,7 +107,7 @@ type LogEntry = ApplyEntry | UndoEntry | RefusedEntry
 
 const TIDY_ID = /^\d{8}T\d{6}Z-[0-9a-f]{6}$/
 
-const sha = (text: string): string => createHash('sha256').update(text).digest('hex')
+const sha = (text: string | Buffer): string => createHash('sha256').update(text).digest('hex')
 
 export function refusedHere(path: string): ControlApiError {
     return new ControlApiError(409, 'not_plain', `${path} is a link or not a plain file/folder — a bot's memory is never read or written through one.`)
@@ -132,8 +132,8 @@ function parentOf(rel: string): string {
     return rel.split('/').slice(0, -1).join('/')
 }
 
-/** A home file's text, null when it is not there. A link, or a file under a link, is refused. */
-function readHomeFile(home: string, rel: string, maxBytes?: number): string | null {
+/** A home file as it is, null when it is not there. A link, or a file under a link, is refused. */
+function readHomeBytes(home: string, rel: string, maxBytes?: number): Buffer | null {
     homeFolder(home, parentOf(rel), false)
     const path = join(home, rel)
     if (!entryExists(path)) return null
@@ -141,7 +141,30 @@ function readHomeFile(home: string, rel: string, maxBytes?: number): string | nu
     if (maxBytes !== undefined && lstatSync(path).size > maxBytes) {
         throw new ControlApiError(400, 'bad_draft', `${rel} is larger than ${maxBytes} bytes.`)
     }
-    return readFileSync(path, 'utf-8')
+    return readFileSync(path)
+}
+
+function readHomeFile(home: string, rel: string, maxBytes?: number): string | null {
+    return readHomeBytes(home, rel, maxBytes)?.toString('utf-8') ?? null
+}
+
+/**
+ * The text of a file that is about to be written again, null when it is not there. Refused when its bytes are not that
+ * text's: what cannot be read as UTF-8 would be replaced for good, in the copy kept for Undo as well. Its owner may have
+ * to say what the characters were, and a refusal is told to the bot too: it says who is to act.
+ */
+function readToRewrite(home: string, rel: string): string | null {
+    const bytes = readHomeBytes(home, rel)
+    if (bytes === null) return null
+    const text = bytes.toString('utf-8')
+    if (Buffer.from(text, 'utf-8').equals(bytes)) return text
+    throw new ControlApiError(409, 'not_editable', `${rel} is not plain UTF-8 text — writing it again would break the characters that cannot be read, so nothing was written. Its owner has to save it as UTF-8 in an editor; the bot leaves it as it is.`)
+}
+
+/** By its bytes: two files with different characters that cannot be read decode to the same text. */
+function stillIs(home: string, rel: string, text: string | null): boolean {
+    const bytes = readHomeBytes(home, rel)
+    return bytes === null || text === null ? bytes === null && text === null : bytes.equals(Buffer.from(text, 'utf-8'))
 }
 
 /** Writes beside the file under a new name and renames it over — a link there is replaced, never written through. */
@@ -213,12 +236,17 @@ function retiredLines(entries: LogEntry[]): BotTidyRetired[] {
         .flatMap((entry) => [...list(entry.retired), ...list(entry.mergedAway)].map((line) => ({ line, at: entry.at })))
 }
 
-function readMemory(home: string): string {
-    return readHomeFile(home, BOT_MEMORY_FILE) ?? ''
+function readMemoryBytes(home: string): Buffer {
+    return readHomeBytes(home, BOT_MEMORY_FILE) ?? Buffer.alloc(0)
+}
+
+/** A missing MEMORY.md is an empty one. */
+function memoryStillIs(home: string, text: string): boolean {
+    return readMemoryBytes(home).equals(Buffer.from(text, 'utf-8'))
 }
 
 export function botMemoryView(home: string): BotMemoryView {
-    const memory = readMemory(home)
+    const memory = readMemoryBytes(home)
     const entries = readLog(home)
     const last = undoable(entries)
     const changed = last !== null && sha(memory) !== last.after
@@ -226,7 +254,7 @@ export function botMemoryView(home: string): BotMemoryView {
     const tidied = [...entries].reverse().find((entry): entry is ApplyEntry => entry.kind === 'apply' && !undone.has(entry.id))
     const newest = entries[entries.length - 1]
     return {
-        lines: countMemoryLines(memory),
+        lines: countMemoryLines(memory.toString('utf-8')),
         tidiedAt: tidied?.at ?? null,
         canUndo: last !== null && !changed,
         changedSinceTidy: changed,
@@ -236,7 +264,7 @@ export function botMemoryView(home: string): BotMemoryView {
 
 /** The tidy request for this home: BOT_TIDY_PROMPT with its MEMORY.md's limit and the newest refusal (botTidyPrompt). */
 export function botTidyRequest(home: string): string {
-    return botTidyPrompt(readMemory(home), botMemoryView(home).lastRefusal)
+    return botTidyPrompt(readMemoryBytes(home).toString('utf-8'), botMemoryView(home).lastRefusal)
 }
 
 export function looksSecret(line: string): boolean {
@@ -622,6 +650,14 @@ function checkDraft(home: string, source: DraftSource, now: number, dry: boolean
         if (!dry) appendLog(home, { kind: 'refused', at: now, code: safe.code, message: safe.message })
         throw refusal(safe)
     }
+    const rewritable = (rel: string): string | null => {
+        try {
+            return readToRewrite(home, rel)
+        } catch (error) {
+            if (!dry && error instanceof ControlApiError && error.code === 'not_editable') appendLog(home, { kind: 'refused', at: now, code: error.code, message: error.message })
+            throw error
+        }
+    }
     let raw: unknown
     if ('raw' in source) {
         raw = source.raw
@@ -635,12 +671,13 @@ function checkDraft(home: string, source: DraftSource, now: number, dry: boolean
             refuseAndLog({ code: 'bad_draft', message: `${BOT_TIDY_DRAFT_FILE} is not JSON.` })
         }
     }
-    const memory = readMemory(home)
+    const memory = rewritable(BOT_MEMORY_FILE) ?? ''
     const read = readBotTidyDraft(raw)
     if (!read.ok) return refuseAndLog(read.refusal)
     const checked = checkBotTidyDraft(memory, read.draft, { looksSecret, retired: retiredLines(readLog(home)), now, moveAllowed: draftFrom === 'request' })
     if (!checked.ok) return refuseAndLog(checked.refusal)
     const plan = checked.plan
+    if (plan.retired.length + plan.mergedAway.length > 0) rewritable(BOT_MEMORY_ARCHIVE_FILE)
     return {
         result: {
             dry,
@@ -683,9 +720,9 @@ function applyPlan(
     plainOrAbsent(memoryPath)
     plainOrAbsent(archivePath)
     const memoryFolder = archivedLines.length > 0 ? homeFolder(home, parentOf(BOT_MEMORY_ARCHIVE_FILE), true) : null
-    if (readMemory(home) !== memory) throw memoryChanged()
+    if (!memoryStillIs(home, memory)) throw memoryChanged()
 
-    const archiveBefore = memoryFolder ? readHomeFile(home, BOT_MEMORY_ARCHIVE_FILE) : null
+    const archiveBefore = memoryFolder ? readToRewrite(home, BOT_MEMORY_ARCHIVE_FILE) : null
     const prefix = archiveBefore === null ? `${ARCHIVE_HEADING}\n` : archiveBefore === '' || archiveBefore.endsWith('\n') ? archiveBefore : `${archiveBefore}\n`
     const appended = archivedLines.length > 0 ? `${archivedLines.join('\n')}\n` : ''
 
@@ -709,11 +746,11 @@ function applyPlan(
         const appliedTemp = stage(appliedFolder, `${JSON.stringify(keptDraft, null, 2)}\n`, PRIVATE_FILE_MODE)
         staged.push(appliedTemp)
 
-        if (readMemory(home) !== memory) throw memoryChanged()
+        if (!memoryStillIs(home, memory)) throw memoryChanged()
         renameSync(memoryTemp, memoryPath)
         memoryMoved = true
         if (archiveTemp) {
-            if ((readHomeFile(home, BOT_MEMORY_ARCHIVE_FILE) ?? null) !== archiveBefore) throw new ControlApiError(409, 'archive_changed', 'memory/archive.md changed during the tidy-up — nothing was kept. Try again.')
+            if (!stillIs(home, BOT_MEMORY_ARCHIVE_FILE, archiveBefore)) throw new ControlApiError(409, 'archive_changed', 'memory/archive.md changed during the tidy-up — nothing was kept. Try again.')
             renameSync(archiveTemp, archivePath)
             archiveMoved = true
         }
@@ -772,7 +809,7 @@ function archiveChangedDuringUndo(): ControlApiError {
 function undoNow(home: string, now: number, hooks: UndoHooks): BotUndoResult {
     const last = undoable(readLog(home))
     if (!last) throw new ControlApiError(409, 'nothing_to_undo', 'There is no tidy-up to undo (Undo goes back one tidy-up).')
-    const memory = readMemory(home)
+    const memory = readMemoryBytes(home)
     if (sha(memory) !== last.after) {
         throw new ControlApiError(409, 'memory_changed', 'MEMORY.md changed after the tidy-up — Undo would overwrite that edit, so it is refused.')
     }
@@ -785,7 +822,7 @@ function undoNow(home: string, now: number, hooks: UndoHooks): BotUndoResult {
     let archiveAfterUndo: string | null | undefined
     if (last.archive?.appended) {
         const { start, appended, prefix, existed } = last.archive
-        archive = readHomeFile(home, BOT_MEMORY_ARCHIVE_FILE)
+        archive = readToRewrite(home, BOT_MEMORY_ARCHIVE_FILE)
         const unchanged = archive !== null && archive.slice(start, start + appended.length) === appended && sha(archive.slice(0, start)) === prefix
         if (archive === null || !unchanged) {
             throw new ControlApiError(409, 'archive_changed', "memory/archive.md changed where the tidy-up wrote — Undo would lose that edit, so it is refused.")
@@ -814,8 +851,8 @@ function undoNow(home: string, now: number, hooks: UndoHooks): BotUndoResult {
         const archiveBackup = archiveFolder && archive !== null ? stage(archiveFolder, archive, archiveMode) : null
         if (archiveBackup) staged.push(archiveBackup)
         hooks.afterCheck?.()
-        if (sha(readMemory(home)) !== last.after) throw new ControlApiError(409, 'memory_changed', 'MEMORY.md changed during the undo — nothing was written.')
-        const archiveAsChecked = (): boolean => archive === null || readHomeFile(home, BOT_MEMORY_ARCHIVE_FILE) === archive
+        if (sha(readMemoryBytes(home)) !== last.after) throw new ControlApiError(409, 'memory_changed', 'MEMORY.md changed during the undo — nothing was written.')
+        const archiveAsChecked = (): boolean => archive === null || stillIs(home, BOT_MEMORY_ARCHIVE_FILE, archive)
         if (!archiveAsChecked()) throw archiveChangedDuringUndo()
         try {
             renameSync(memoryTemp, memoryPath)

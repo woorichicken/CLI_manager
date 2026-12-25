@@ -1272,6 +1272,8 @@ export interface ControlApiSessionChange {
     folder?: WorkspaceFolder
     /** 'opened': also select the new session in the main window. */
     focus?: boolean
+    /** 'focus', or 'opened' with `focus`: the person asked for it (an alert, the Loop tab): it gets the keyboard. Else an AI did. */
+    byPerson?: true
     /** 'focus': also switch the session to its terminal (the Loop tab's Autocron Chat sent a terminal-only command). */
     terminal?: { command?: string }
     /**
@@ -1281,23 +1283,9 @@ export interface ControlApiSessionChange {
     memoWritten?: boolean
 }
 
-/**
- * A session that opened other sessions through the API (an orchestrator).
- * Identified by the self-reported X-Caller-Session header, so it is a display
- * hint only — never a permission. Held in memory: an app restart clears it.
- */
-export interface OrchestratorInfo {
-    since: number
-    /** Last API call carrying this session's id. Expires after a quiet period. */
-    lastSeen: number
-    client: string
-    /** Sessions it opened that are still open. */
-    openedCount: number
-}
-
 /** Environment variable every terminal gets, holding its own session id. */
 export const SESSION_ID_ENV = 'CLIMANAGER_SESSION_ID'
-/** Request header an orchestrator sets to the value of SESSION_ID_ENV. */
+/** Request header a session sets to the value of SESSION_ID_ENV, to say who is calling. */
 export const CALLER_SESSION_HEADER = 'x-caller-session'
 
 /**
@@ -1470,8 +1458,7 @@ export interface SessionRelationAnchor {
 
 /**
  * Two sessions shown in each other's Related sessions dialog. At most one per
- * pair of sessions, whichever direction. Persisted (unlike the orchestrator
- * marks), and dropped as soon as either session closes.
+ * pair of sessions, whichever direction. Persisted, and dropped as soon as either session closes.
  */
 export interface SessionRelation {
     from: string

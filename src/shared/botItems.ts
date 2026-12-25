@@ -153,4 +153,4 @@ export interface RemoteBotItems {
 
 export type RemoteBotAnswerResult =
     | { ok: true }
-    | { ok: false; message: string; /** The answer may have reached that Mac — read the list again before sending again. */ unknown?: true }
+    | { ok: false; message: string; /** The answer may have reached that Mac — read the list again before sending again. */ unknown?: true; /** That Mac got the answer and did not take it. */ refused?: true }

@@ -34,7 +34,7 @@ import { BackgroundTaskReader, settleBackground } from './transcript/backgroundT
 import type { AliasResolver } from '../shared/agentCommand'
 import { remoteHostLabel } from '../shared/remoteSession'
 import type { NoticeWaitReason, SessionRelationAnchor } from '../shared/types'
-import { claudePermissionMode, forkBaseCommand, forkCommand, forkFirstMessage, forkSessionName, withPermissionMode } from './chatFork'
+import { CLAUDE_DEFAULT_MODE, claudePermissionMode, forkBaseCommand, forkCommand, forkFirstMessage, forkSessionName, withPermissionMode } from './chatFork'
 import { replyForThread, replyQuote, turnsAfterFork } from '../renderer/src/components/ChatView/threadTurns'
 import { shownThreadTurnCount } from '../renderer/src/components/ChatView/chatLib'
 import { briefSkips, holdsOwnWords, stripThreadBrief, withThreadBrief } from './threadBrief'
@@ -777,7 +777,8 @@ export class ConversationService {
         try {
             const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
             turns = read?.turns ?? null
-            transcriptMode = read?.meta?.mode ?? null
+            const recorded = read?.meta?.mode
+            transcriptMode = recorded === null ? CLAUDE_DEFAULT_MODE : recorded ?? null
         } catch (error) {
             console.error('[conversation] fork read failed', sessionId, error)
             turns = null

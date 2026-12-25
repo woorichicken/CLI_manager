@@ -73,16 +73,17 @@ export function keyboardIsLost(): boolean {
 /**
  * A session input on screen: the one that had the keyboard last, else — only when the caller names one — that session's
  * (its Chat box first). Never just «a session on screen»: a session the Control API showed must not get the keyboard
- * nobody gave it (`apiFocusSessionIds` in App keeps it off on purpose).
+ * nobody gave it (`apiShowing` in App keeps it off on purpose).
  */
 export function sessionInputOnScreen(sessionId?: string | null): HTMLElement | null {
     if (onScreen(lastInput)) {
         // split view: the pane the person made active since (its header, a tab) — not the one typed in before; a pane
         // the Control API made active gets nothing (as in single view)
         if (activeSplitSession && activeSplitSession !== apiShownSession && (sessionPaneOf(lastInput) ?? sessionOf(lastInput)) !== activeSplitSession) {
-            return inputOf(activeSplitSession) ?? lastInput
+            return inputOf(activeSplitSession)
         }
-        return lastInput
+        const input = inSight(lastInput)
+        return input && notUnderCard(input)
     }
     if (!sessionId) return null
     return inputOf(sessionId)
@@ -97,11 +98,38 @@ function sessionOf(input: HTMLElement): string | null {
     return input.closest('[data-session-id]')?.getAttribute('data-session-id') ?? null
 }
 
-/** A session's input on screen, its Chat box first — never one on a page tab, nor in the card its thread has in another session's Chat. */
+/** A terminal with its session's Chat over it: drawn, but out of sight — what is typed there would not be seen. */
+function underChat(input: HTMLElement): boolean {
+    return input.classList.contains('xterm-helper-textarea') && onScreen(input.closest('[data-session-id]')?.querySelector('.chat-view') ?? null)
+}
+
+/** Where the keyboard goes back to for an element that had it: itself, or — a terminal its Chat has come over since — that Chat's box, if it has one. */
+export function inSight(input: HTMLElement): HTMLElement | null {
+    const session = sessionOf(input)
+    return session && underChat(input) ? inputOf(session) : input
+}
+
+/** A session's input on screen, its Chat box first; none while its Chat has no box (its shell ended) — never one on a page tab, nor in the card its thread has in another session's Chat. */
 export function inputOf(sessionId: string): HTMLElement | null {
     const own = Array.from(document.querySelectorAll<HTMLElement>(SESSION_INPUT)).filter(onScreen)
-        .filter((input) => !input.closest(PAGE_AREA) && !input.closest(THREAD_CARD) && sessionOf(input) === sessionId)
-    return own.find((input) => !input.classList.contains('xterm-helper-textarea')) ?? own[0] ?? null
+        .filter((input) => !underChat(input) && !input.closest(PAGE_AREA) && !input.closest(THREAD_CARD) && sessionOf(input) === sessionId)
+    const input = own.find((input) => !input.classList.contains('xterm-helper-textarea')) ?? own[0] ?? null
+    return input && notUnderCard(input)
+}
+
+/**
+ * In a narrow pane a thread's card is drawn over the whole Chat: the person reads and types in the card, so the keyboard
+ * goes there, not to the message box under it. A card that has no message box takes the keyboard itself.
+ */
+function notUnderCard(input: HTMLElement): HTMLElement {
+    const under = input.getBoundingClientRect()
+    const card = Array.from(input.closest('.chat-view')?.querySelectorAll<HTMLElement>(THREAD_CARD) ?? []).find((element) => {
+        const over = element.getBoundingClientRect()
+        return !element.contains(input) && onScreen(element)
+            && over.left <= under.left && over.right >= under.right && over.top <= under.top && over.bottom >= under.bottom
+    })
+    if (!card) return input
+    return Array.from(card.querySelectorAll<HTMLElement>(SESSION_INPUT)).find(onScreen) ?? card
 }
 
 /** A window over the app (a file preview, anything aria-modal): its keyboard, not the session's. One kept in a page tab that is behind does not count. */
@@ -130,5 +158,17 @@ export function returnFocusToSession(sessionId?: string | null, triesLeft = TRIE
         // nothing to give it to, nor anything coming: done
         if (!input && !lastInput?.isConnected) return
         returnFocusToSession(sessionId, triesLeft - 1)
+    }, RETRY_MS)
+}
+
+/**
+ * The person asked for this session from outside the window's lists (an alert, the Loop tab): the keyboard goes there
+ * also from another input still on screen, a split pane's. Tried until the session is on screen, never under a dialog.
+ */
+export function focusSessionInput(sessionId: string, triesLeft = TRIES): void {
+    window.setTimeout(() => {
+        const input = pageTabInFront() || dialogInFront() ? null : inputOf(sessionId)
+        input?.focus()
+        if ((!input || document.activeElement !== input) && triesLeft > 1) focusSessionInput(sessionId, triesLeft - 1)
     }, RETRY_MS)
 }

@@ -47,7 +47,7 @@ import { RelatedSessionsButton } from './components/RelatedSessions/RelatedSessi
 import { HeaderChecklists } from './components/Checklists/HeaderChecklists'
 import { ParentSessionButton, SessionHistoryButtons } from './components/SessionNavButtons'
 import { useSessionHistory } from './hooks/useSessionHistory'
-import { noteApiShownSession, returnFocusToSession, setActiveSplitSession, trackSessionInputFocus } from './utils/sessionInputFocus'
+import { focusSessionInput, noteApiShownSession, returnFocusToSession, setActiveSplitSession, trackSessionInputFocus } from './utils/sessionInputFocus'
 import { MapPage, type MapScope } from './components/Map/MapPage'
 import { FullscreenTerminalView } from './components/FullscreenTerminalView'
 import { SystemMonitorPage } from './components/SystemMonitorPage'
@@ -73,7 +73,7 @@ import { useSessionRelations } from './hooks/useSessionRelations'
 import { useSessionFolders } from './hooks/useSessionFolders'
 import { InboxButton } from './components/Inbox/InboxButton'
 import { parentSessionsOf, sessionsBelow, threadOriginsOf, threadSessionIds, unlistedSessionIds, withoutThreadSessions } from './utils/relatedSessions'
-import { endChoice, endSessionPrompt } from './utils/endSessionPrompt'
+import { countHiddenBelow, endChoice, endSessionPrompt } from './utils/endSessionPrompt'
 import { setSessionCatalog } from './utils/sessionMentions'
 import { setScreenStatusOptions } from './hooks/useSessionScreenStatus'
 import { setActiveShortcuts, useShortcutHint, useShortcutKeys } from './utils/shortcutHints'
@@ -307,10 +307,13 @@ function App() {
     // button — left the keyboard on the page's body: back to the session on screen (86fd5a37). A page giving way to
     // another page keeps it; a click that sent the page back (a sidebar row) has put it somewhere already.
     const pageTabWasInFront = useRef(false)
+    /** …or the Control API did, showing the session under it: what was typed on the page is not for that session. */
+    const apiSentPageBack = useRef(false)
     useEffect(() => {
         const inFront = Boolean(pluginTabs.activeId)
         // the input it came from only: a session that came forward meanwhile (the Control API's focus) gets no keyboard
-        if (pageTabWasInFront.current && !inFront) returnFocusToSession()
+        if (pageTabWasInFront.current && !inFront && !apiSentPageBack.current) returnFocusToSession()
+        apiSentPageBack.current = false
         pageTabWasInFront.current = inFront
     }, [pluginTabs.activeId])
 
@@ -642,13 +645,15 @@ function App() {
     // AI Control API: sessions an AI opened, closed or handed back. Store is
     // already updated by the main process; this mirrors it into React state.
     // Sidebar ordering appends ids it has not seen, so orders need no update.
-    const [pendingFocusSessionId, setPendingFocusSessionId] = useState<string | null>(null)
+    const [pendingFocus, setPendingFocus] = useState<{ sessionId: string; byPerson: boolean } | null>(null)
     /**
-     * Sessions the AI asked to show. Showing one must not move the keyboard:
-     * the user may be typing in another terminal, and measured 2026-09-25 the
-     * focus did not even land on the new terminal — it was simply lost.
+     * The session the AI put on screen, while it stays there and until the person picks it. Its terminal and its Chat
+     * do not take the keyboard: the user may be typing elsewhere, and the next keys would go to the agent.
      */
-    const apiFocusSessionIds = useRef<Set<string>>(new Set())
+    const apiShowing = useRef<string | null>(null)
+    useEffect(() => {
+        if (apiShowing.current && !onScreenSessionKey.split(',').includes(apiShowing.current)) apiShowing.current = null
+    }, [onScreenSessionKey])
 
     useEffect(() => {
         // Grid/fullscreen windows render the same App; only the main window follows focus requests.
@@ -670,9 +675,8 @@ function App() {
                             : w)
                     })
                     if (event.focus && isMainWindow) {
-                        apiFocusSessionIds.current.add(session.id)
-                        noteApiShownSession(session.id)
-                        setPendingFocusSessionId(session.id)
+                        if (!event.byPerson) noteApiShownSession(session.id)
+                        setPendingFocus({ sessionId: session.id, byPerson: event.byPerson === true })
                     }
                     return
                 }
@@ -700,9 +704,8 @@ function App() {
                             if (event.terminal.command) setSessionPeek(event.sessionId, event.terminal.command)
                             focusTerminalInput(event.sessionId)
                         }
-                        apiFocusSessionIds.current.add(event.sessionId)
-                        noteApiShownSession(event.sessionId)
-                        setPendingFocusSessionId(event.sessionId)
+                        if (!event.byPerson) noteApiShownSession(event.sessionId)
+                        setPendingFocus({ sessionId: event.sessionId, byPerson: event.byPerson === true })
                     }
                     return
                 case 'workspaceRemoved': {
@@ -723,7 +726,9 @@ function App() {
         })
     }, [])
 
-    useEffect(() => window.api.onSessionRestored(({ workspaceId, session, order }) => {
+    useEffect(() => window.api.onSessionRestored(({ workspaceId, session, order, later }) => {
+        const ended = endedPlaces.current.get(session.id)
+        if (later && ended) endedPlaces.current.set(session.id, { ...ended, split: null, onScreen: false })
         setWorkspaces(prev => prev.map(w => {
             if (w.id !== workspaceId || w.sessions.some(s => s.id === session.id)) return w
             const place = new Map(order.map((id, i) => [id, i]))
@@ -929,7 +934,14 @@ function App() {
     }, [])
     useSplitPanePress(splitLayout?.sessionIds, activeSplitIndex, chooseSplitPane)
 
+    /** The person's pick: the keyboard goes along, also to a session that is on screen already. */
     const handleSelect = (workspace: Workspace, session: TerminalSession) => {
+        returnFocusToSession(session.id)
+        apiShowing.current = null
+        showSession(workspace, session)
+    }
+
+    const showSession = (workspace: Workspace, session: TerminalSession) => {
         noteScreenChoice()
         // a session shown (sidebar, tab, link, ⌘[ ]) comes in front of a plugin page
         pluginTabs.hide()
@@ -1210,7 +1222,7 @@ function App() {
 
     // One history for the window: in split view it follows the active pane, whose header shows ‹ › when wide.
     const sessionHistory = useSessionHistory(
-        viewedSessionId ?? undefined,
+        pluginTabs.activeId ? undefined : viewedSessionId ?? undefined,
         id => workspaces.some(w => w.sessions?.some(s => s.id === id))
     )
     const activeParents = useMemo(
@@ -1218,20 +1230,27 @@ function App() {
         [sessionRelations, activeSession, workspaces]
     )
 
-    // Select a session the AI asked to show, once it exists in state. Deferred
+    // Select a session main asked to show (for an AI, or for the person), once it exists in state. Deferred
     // through state because the 'opened' event and the select must not race.
     useEffect(() => {
-        if (!pendingFocusSessionId) return
+        if (!pendingFocus) return
         for (const workspace of workspaces) {
-            const session = workspace.sessions.find(s => s.id === pendingFocusSessionId)
+            const session = workspace.sessions.find(s => s.id === pendingFocus.sessionId)
             if (session) {
-                setPendingFocusSessionId(null)
-                handleSelect(workspace, session)
+                setPendingFocus(null)
+                if (pendingFocus.byPerson) {
+                    handleSelect(workspace, session)
+                    focusSessionInput(session.id)
+                    return
+                }
+                if (!onScreenSessionKey.split(',').includes(session.id)) apiShowing.current = session.id
+                apiSentPageBack.current = Boolean(pluginTabs.activeId)
+                showSession(workspace, session)
                 return
             }
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [pendingFocusSessionId, workspaces])
+    }, [pendingFocus, workspaces])
 
     // Handle session status change from Claude Code hooks
     const handleSessionStatusChange = (sessionId: string, status: SessionStatus, isClaudeCode: boolean) => {
@@ -1797,6 +1816,7 @@ function App() {
     }
 
     const handleAddSession = async (workspaceId: string, type: 'regular' | 'worktree' = 'regular', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host?: string; hostId?: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }): Promise<TerminalSession | undefined> => {
+        noteScreenChoice()
         const result = await window.api.addSession(workspaceId, type, branchName, initialCommand, sessionName, templateId, remote)
         if (!result) return undefined
 
@@ -2101,9 +2121,10 @@ function App() {
         // The sidebar's own list and order (its folders, hidden worktrees and Playground, threads out): the dialog
         // counts what the Tree shows under it (PR #291 review 1).
         const below = listedBelow(sessionId)
+        const hiddenBelow = countHiddenBelow(sessionRelations, sessionId, sortedWorkspaces, folders)
         // The running-process question is skipped when already confirmed (⌘W); the one about the sessions under it is not.
         const running = skipConfirm ? false : await window.api.hasRunningProcess(sessionId)
-        const prompt = endSessionPrompt(sessionOwnerById.get(sessionId)?.session.name ?? 'this session', below.map(entry => entry.session.name), running)
+        const prompt = endSessionPrompt(sessionOwnerById.get(sessionId)?.session.name ?? 'this session', below.map(entry => entry.session.name), running, hiddenBelow)
         let ids = [sessionId]
         if (prompt) {
             const { response } = await window.api.showMessageBox(prompt)
@@ -3249,7 +3270,7 @@ function App() {
                                             visible={isVisible && !isInGridView}
                                             covered={Boolean(pluginTabs.activeId)}
                                             hasChat={isAgentSession(session)}
-                                            shouldFocusOnShow={() => !apiFocusSessionIds.current.delete(session.id)}
+                                            shouldFocusOnShow={() => apiShowing.current !== session.id}
                                             onSessionStatusChange={handleSessionStatusChange}
                                             onFocus={(sessionId) => {
                                                 // Update active split pane when terminal gains focus
@@ -3281,6 +3302,7 @@ function App() {
                                             sessionId={session.id}
                                             threadOrigin={threadOrigins.get(session.id)}
                                             visible={isVisible && !isInGridView}
+                                            shouldFocusOnShow={() => apiShowing.current !== session.id}
                                             enabled={isAgentSession(session)}
                                             fontSize={settings.fontSize}
                                             preferences={chatPreferences}

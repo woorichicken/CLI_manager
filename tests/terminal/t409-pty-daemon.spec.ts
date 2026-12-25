@@ -130,7 +130,8 @@ test.describe('T409 pty daemon', () => {
         })
         const next = await relaunched.firstWindow()
         await waitForTerminals(next, 1)
-        await expect.poll(() => termText(next, 's-daemon'), { timeout: 20_000 }).toContain('T409-WHILE-AWAY-5')
+        // The background echo lands after the prompt, which holds the temp folder's path: a long one wraps it, so rows are joined.
+        await expect.poll(async () => (await termText(next, 's-daemon')).replace(/\n/g, ''), { timeout: 20_000 }).toContain('T409-WHILE-AWAY-5')
         const text = await termText(next, 's-daemon')
         // Every line, once, in order (cross review S3: first and last alone would pass with lines dropped or repeated).
         // The command line that printed them also holds `T409-LINE-$i` — only whole numbered lines count.

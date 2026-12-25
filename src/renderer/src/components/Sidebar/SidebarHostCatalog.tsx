@@ -214,13 +214,14 @@ export function SidebarHostCatalog({ hosts, fontSize, allOpen = false }: { hosts
     const folds = useTreeFolds()
     const groups = mergedForest([], [], hosts).macs
     if (!groups.length) return null
-    const toggle = (id: string): void => folds.toggle(id, (kept) => kept === id || hosts.some((host) => host.rows.some((row) => row.id === kept)))
+    // this Mac's own folds are in the list too, and this view does not know its sessions: the Tree drops the ones gone
+    const toggle = (id: string): void => folds.toggle(id, () => true)
     return (
         <div data-sidebar-host-catalog className="mt-2 border-t border-white/10 pt-1">
             {groups.map((group) => (
                 <MacGroup key={group.host.hostId} group={group} allOpen={allOpen}>
                     {(rows) => foldRows(rows, allOpen ? NOTHING_FOLDED : folds.collapsed, undefined, toggle).map(({ id, other, depth, branch, guide }) =>
-                        other && <OtherMacRow key={id} session={other} depth={depth} branch={branch} guide={guide} inHost={group.host.hostId} fontSize={fontSize} />
+                        other && <OtherMacRow key={id} session={other} depth={depth} branch={allOpen ? null : branch} guide={guide} inHost={group.host.hostId} fontSize={fontSize} />
                     )}
                 </MacGroup>
             ))}
