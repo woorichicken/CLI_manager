@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChatDictation, DictationAgent, DictationEvent } from '../../../../shared/dictation'
 import { dictationAnchor, placeDictation, type DictationAnchor } from './dictationText'
+import { readDraft } from './draftStore'
+import { splitReply } from '../../../../shared/replyTo'
 
 /**
  * The Chat view's mic: speech to text into the message box (Orca-style dictation — it types, the
@@ -10,6 +12,7 @@ import { dictationAnchor, placeDictation, type DictationAnchor } from './dictati
  * While listening the box is read-only: the words replace themselves as the recognizer hears more,
  * and a keystroke in between would land in the middle of them. The words show as they are heard and
  * stay unless the person presses Esc (people's decision 11-09: 「ESC 로 취소 안하면 그대로 적히게」).
+ * The app still puts text there (a refused message, one taken back with Edit): the words go on around it.
  */
 
 export type DictationState = 'idle' | 'starting' | 'listening' | 'finishing'
@@ -59,10 +62,60 @@ interface Options {
  */
 const awaitingSend = new Map<string, number[]>()
 
+/** One run's words in the box. */
+export interface DictatedPlace {
+    anchor: DictationAnchor
+    /** the box as this run last wrote or saw it */
+    box: string
+    /** all the run has heard, as last told */
+    heard: string
+    /** the part of `heard` that is not written again: it was sent, wiped or typed over */
+    settled: string
+}
+
+/**
+ * Where the words go once the session's draft is `saved`. A reply's quote is saved in front of the words and is not in the
+ * box; words that only look like one are, and stay. Text that came in on lines of its own, above or below, stays there. After
+ * any other change (the same session's other box was sent, emptied or typed in) what is there is the person's: the run
+ * goes on behind it, with what it hears from then on.
+ */
+export function followBox(place: DictatedPlace, saved: string): DictatedPlace {
+    if (saved === place.box) return place
+    // as the box shows it: a textarea has no \r
+    const now = splitReply(saved).words.replace(/\r\n?/g, '\n')
+    if (now === place.box) return place
+    for (let at = place.box ? now.indexOf(place.box) : -1; at !== -1; at = now.indexOf(place.box, at + 1)) {
+        const above = now.slice(0, at)
+        const below = now.slice(at + place.box.length)
+        if ((above && !above.endsWith('\n')) || (below && !below.startsWith('\n'))) continue
+        return { ...place, anchor: { before: above + place.anchor.before, after: place.anchor.after + below }, box: now }
+    }
+    return { ...place, anchor: { before: now, after: '' }, box: now, settled: place.heard }
+}
+
+/** Written without spaces between words: the next one starts at any character. */
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u
+
+const LETTER_OR_DIGIT = /[\p{L}\p{M}\p{N}]/u
+
+/**
+ * What was heard after `settled`, found by counting letters and digits: the recognizer adds punctuation to words it gave
+ * before, and spaces Korean anew. It rewrites its last words too, so a word cut in two counts as settled.
+ */
+export function wordsAfter(heard: string, settled: string): string {
+    let left = [...settled].filter((char) => LETTER_OR_DIGIT.test(char)).length
+    if (left === 0) return heard.trim()
+    const chars = [...heard]
+    let at = 0
+    while (at < chars.length && left > 0) if (LETTER_OR_DIGIT.test(chars[at++])) left -= 1
+    while (at < chars.length && !/\s/.test(chars[at]) && !UNSPACED.test(chars[at])) at += 1
+    return chars.slice(at).join('').trim()
+}
+
 export function useDictation({ dictation, sessionId, agent, locale, readBox, write, onError }: Options): DictationControls {
     const [available, setAvailable] = useState(false)
     const [state, setState] = useState<DictationState>('idle')
-    const run = useRef<{ id: number | null; anchor: DictationAnchor } | null>(null)
+    const run = useRef<{ id: number | null; place: DictatedPlace } | null>(null)
     // the latest callbacks without re-subscribing on every render
     const callbacks = useRef({ write, onError, sessionId })
     callbacks.current = { write, onError, sessionId }
@@ -88,10 +141,15 @@ export function useDictation({ dictation, sessionId, agent, locale, readBox, wri
             if (!current || current.id !== event.id) return
             if (event.type === 'listening') setState((now) => (now === 'starting' ? 'listening' : now))
             else if (event.type === 'partial' || event.type === 'final') {
-                const placed = placeDictation(current.anchor, event.text)
+                const session = callbacks.current.sessionId
+                // the saved draft, not what is drawn: two events can come before the box is drawn again
+                const place = followBox(current.place, readDraft(session))
+                const heard = event.text.trim()
+                const words = wordsAfter(heard, place.settled)
+                const placed = placeDictation(place.anchor, words)
+                current.place = { ...place, box: placed.text, heard }
                 callbacks.current.write(placed.text, placed.caret)
-                if (event.type === 'final' && event.text.trim()) {
-                    const session = callbacks.current.sessionId
+                if (event.type === 'final' && words) {
                     awaitingSend.set(session, [...(awaitingSend.get(session) ?? []), event.id])
                 }
             } else if (event.type === 'error') callbacks.current.onError(event.message)
@@ -116,7 +174,8 @@ export function useDictation({ dictation, sessionId, agent, locale, readBox, wri
     const start = useCallback(async (): Promise<void> => {
         if (!dictation || run.current) return
         const box = readBox()
-        const current = { id: null as number | null, anchor: dictationAnchor(box.text, box.start, box.end) }
+        const place: DictatedPlace = { anchor: dictationAnchor(box.text, box.start, box.end), box: box.text, heard: '', settled: '' }
+        const current = { id: null as number | null, place }
         run.current = current
         setState('starting')
         let result
@@ -151,7 +210,7 @@ export function useDictation({ dictation, sessionId, agent, locale, readBox, wri
         if (!dictation || !current) return
         run.current = null
         setState('idle')
-        const restored = placeDictation(current.anchor, '')
+        const restored = placeDictation(followBox(current.place, readDraft(callbacks.current.sessionId)).anchor, '')
         callbacks.current.write(restored.text, restored.caret)
         // still starting (no id yet): start() sees the run is gone and ends it unseen
         if (current.id !== null) void dictation.cancel(current.id, 'cancelled')

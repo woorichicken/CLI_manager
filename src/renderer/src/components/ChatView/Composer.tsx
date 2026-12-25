@@ -282,6 +282,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         const { reply: quoted, words } = splitReply(next)
         showReply(quoted)
         setText(words)
+        textRef.current = words
         setCaret(words.length)
         setMenuDismissed(true)
         setMenuPick(null)
@@ -315,6 +316,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const setDraft = useCallback(
         (next: string, nextCaret?: number) => {
             setText(next)
+            textRef.current = next
             saveDraft(sessionId, replyRef.current ? withReply(replyRef.current, next) : next, hearDraft)
             setMenuDismissed(false)
             if (nextCaret !== undefined) {
@@ -337,8 +339,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     // ---- dictation (the mic, macOS) ------------------------------------------------------------
     const readBox = useCallback(() => {
         const element = box.current
-        const length = textRef.current.length
-        return { text: textRef.current, start: element?.selectionStart ?? length, end: element?.selectionEnd ?? length }
+        const shown = element?.value ?? textRef.current
+        return { text: shown, start: element?.selectionStart ?? shown.length, end: element?.selectionEnd ?? shown.length }
     }, [])
     const dictation = useDictation({
         dictation: transport.dictation,
