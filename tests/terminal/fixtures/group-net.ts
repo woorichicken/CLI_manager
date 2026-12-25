@@ -14,6 +14,7 @@ export interface GroupSimMac {
     /** Written there over ssh while its app was closed. */
     waiting: string[]
     /** Its app is from before decision 0035. */
+    build: typeof MacGroup
     before35: boolean
     /** Other names of the same Mac here, by host id. */
     names: Array<{ hostId: string; name: string }>
@@ -66,10 +67,11 @@ export class GroupNet {
         return this.net.macs.get(name)!.catalog as unknown as HostCatalog
     }
 
-    add(name: string, options: { items?: SharedItem[]; before35?: boolean } = {}): GroupSimMac {
-        const sim = this.net.add(name, { items: options.items ?? sharedItems(name, { crons: 1, items: 0 }) })
+    /** `build`: another version's own code, to have Macs of two versions in one group. */
+    add(name: string, options: { items?: SharedItem[]; before35?: boolean; build?: { MacGroup: typeof MacGroup; HostCatalog: typeof HostCatalog } } = {}): GroupSimMac {
+        const sim = this.net.add(name, { source: options.build?.HostCatalog, items: options.items ?? sharedItems(name, { crons: 1, items: 0 }) })
         const config = new Map<string, unknown>()
-        const mac: GroupSimMac = { sim, config, group: null as unknown as MacGroup, waiting: [], before35: options.before35 ?? false, names: [], machine: `machine-${name}` }
+        const mac: GroupSimMac = { sim, config, group: null as unknown as MacGroup, waiting: [], before35: options.before35 ?? false, build: options.build?.MacGroup ?? MacGroup, names: [], machine: `machine-${name}` }
         this.macs.set(name, mac)
         this.startGroup(name)
         return mac
@@ -93,7 +95,7 @@ export class GroupNet {
             if (there.sim.down) throw new Error('ssh: connect to host port 22: Operation timed out')
             return there
         }
-        mac.group = new MacGroup({
+        mac.group = new mac.build({
             store: { get: (key) => structuredClone(mac.config.get(key)), set: (key, value) => void mac.config.set(key, structuredClone(value)) },
             me: () => this.catalog(name).me,
             reached: () => this.catalog(name).reached(),

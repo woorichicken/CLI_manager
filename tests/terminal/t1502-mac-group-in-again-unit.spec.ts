@@ -1,7 +1,10 @@
 import { test, expect } from '@playwright/test'
 import fs from 'fs'
+import { createRequire } from 'module'
 import path from 'path'
 import { groupAlias } from '../../src/shared/macGroup'
+import type { HostCatalog } from '../../src/main/HostCatalog'
+import type { MacGroup } from '../../src/main/group/MacGroup'
 import { AddMac } from '../../src/main/group/AddMac'
 import { groupSshArgs } from '../../src/main/group/groupFiles'
 import { GroupNet } from './fixtures/group-net'
@@ -112,8 +115,20 @@ test('the other member was out and in again too, with the app\'s logins: the old
     for (const from of names) for (const to of names) if (from !== to) expect(opens(from, to), `${from} into ${to}`).toBe('in')
 })
 
-test.describe('versions counted in two groups', () => {
+// Opt-in, an older app's own code on some of the Macs: GROUP_OLD_SRC=<x>.cjs, made with esbuild --bundle --platform=node
+// --format=cjs from a file in that checkout that exports MacGroup and HostCatalog
+const OLD_SRC = process.env.GROUP_OLD_SRC
+for (const older of OLD_SRC ? ['', 'Studio', 'Office', 'Office Studio'] : ['']) test.describe(`versions counted in two groups${older && `, an older app on ${older}`}`, () => {
     let sim: GroupNet
+    let build: { MacGroup: typeof MacGroup; HostCatalog: typeof HostCatalog } | undefined
+    test.beforeAll(() => {
+        if (older) build = createRequire(__filename)(OLD_SRC!)
+    })
+    const add = (name: string): void => {
+        const isOlder = older.split(' ').includes(name)
+        sim.add(name, isOlder ? { build } : {})
+        expect('isInAnotherGroup' in g(name), `${name} runs ${isOlder ? 'the older app' : 'this one'}`).toBe(!isOlder)
+    }
     /** «from>to»: a login that is gone, as the app's line is once a Mac is out. */
     const shut = new Set<string>()
     test.beforeEach(() => {
@@ -141,7 +156,7 @@ test.describe('versions counted in two groups', () => {
         ;(g('Book') as unknown as { deps: { newGroupId: () => string } }).deps.newGroupId = () => order[made++] ?? `group-z${made}`
     }
     const group = async (...names: string[]): Promise<void> => {
-        for (const name of names) sim.add(name)
+        for (const name of names) add(name)
         sim.linkAll(...names)
         await sim.round(3)
         expect(await sim.confirm(names[0], ...names.slice(1))).toEqual({ ok: true })
@@ -152,7 +167,7 @@ test.describe('versions counted in two groups', () => {
         const lower = order[0] < order[1] ? 'the old id stays' : 'the new id stays'
 
         test(`a member that nobody took out stays when a Mac with old news of it is added (${lower})`, async () => {
-            for (const name of ['Book', 'Office', 'Studio']) sim.add(name)
+            for (const name of ['Book', 'Office', 'Studio']) add(name)
             ids(order)
             sim.linkAll('Book', 'Office', 'Studio')
             await sim.round(3)
@@ -179,7 +194,7 @@ test.describe('versions counted in two groups', () => {
         })
 
         test(`the Mac that made a new group since is not thrown out by the one it adds again (${lower})`, async () => {
-            for (const name of ['Book', 'Office', 'Studio']) sim.add(name)
+            for (const name of ['Book', 'Office', 'Studio']) add(name)
             ids(order)
             both('Book', 'Studio')
             both('Book', 'Office')
@@ -216,7 +231,7 @@ test.describe('versions counted in two groups', () => {
         })
 
         test(`in again, and out again before this Mac heard which id it has: it is out, and «done» is said only then (${lower})`, async () => {
-            for (const name of ['Book', 'Studio']) sim.add(name)
+            for (const name of ['Book', 'Studio']) add(name)
             ids(order)
             both('Book', 'Studio')
             await sim.round(3)
