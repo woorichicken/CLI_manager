@@ -856,7 +856,6 @@ const remoteHostStore = new RemoteHostStore(store, (hosts) => {
     // an entry turned off, retargeted or removed: its host's token leaves memory now, not at the next call
     remoteControlApi.hostsChanged()
     controlApiService.expireHostAiMarks()
-    hostCatalog.hostsChanged()
     hostCatalog.emit()
     broadcast(MAC_GROUP_CHANNEL, null)
 })

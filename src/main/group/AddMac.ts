@@ -263,7 +263,7 @@ export class AddMac {
         const hosts = [...new Set([...reach.hosts, ...(seen ? [seen.host] : [])])].slice(0, 4)
         if (!hosts.length) return { step: 'error', message: `${name} gave no address the other Macs could use.`, again: true }
         const card: GroupCard = { rev: 0, user: reach.user, port: reach.port !== 22 ? reach.port : seen?.port ?? reach.port, hosts, hostKey: reach.hostKey }
-        going.added = { id, name, ownLogin: going.ownLogin, card, door, group: info.group }
+        going.added = { id, name, ownLogin: going.ownLogin, card, door, said: { group: info.group, left: info.left } }
         going.shown = this.members()
         const all = [{ id: me.id, name: me.name, off: false }, ...macs.filter((mac) => mac.id !== me.id)]
         const plan: GroupAddPlan = {

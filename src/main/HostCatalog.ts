@@ -46,7 +46,7 @@ export type DaemonLook = 'ok' | 'down' | 'unsupported'
 interface HostEntry {
     /** The Mac at that address, once it answered an exchange. */
     macId: string | null
-    /** The address `macId` answered at: the entry can lead elsewhere since. Null: not known (an older app kept the store). */
+    /** The address `macId` answered at: the entry can lead elsewhere since (`leadsTo`). Null: it never answered. */
     macTarget: string | null
     /** The host's counter in its last answer: what it is asked after next time. */
     since: number
@@ -236,7 +236,7 @@ export class HostCatalog {
 
     /** What the store on disk says, before any host is asked. Slice 1's per-host copies are removed. */
     load(): void {
-        const hosts = new Set(this.deps.hosts().map((host) => host.hostId))
+        const hosts = new Map(this.deps.hosts().map((host) => [host.hostId, host.target]))
         let names: string[] = []
         try {
             names = fs.readdirSync(this.deps.dir)
@@ -261,7 +261,8 @@ export class HostCatalog {
                 if (!HOST_ID.test(hostId) || !hosts.has(hostId) || !peer || typeof peer !== 'object') continue
                 const entry = this.entry(hostId)
                 entry.macId = typeof peer.macId === 'string' && MAC_ID.test(peer.macId) ? peer.macId : null
-                entry.macTarget = typeof peer.target === 'string' ? peer.target : null
+                // an older app kept no address: the one it has now is where that Mac was last asked
+                entry.macTarget = entry.macId === null ? null : typeof peer.target === 'string' ? peer.target : hosts.get(hostId)!
                 entry.since = isCount(peer.since) ? peer.since : 0
                 entry.pushed = isCount(peer.pushed) && peer.pushed <= this.store.seq ? peer.pushed : 0
                 entry.was = typeof peer.was === 'string' && MAC_ID.test(peer.was) ? peer.was : null
@@ -317,7 +318,7 @@ export class HostCatalog {
 
     private async look(force: boolean): Promise<void> {
         const hosts = this.deps.hosts()
-        this.forgetGone(hosts)
+        this.forgetGone(new Set(hosts.map((host) => host.hostId)))
         const now = this.now()
         if (this.store.forget(now)) this.markDirty(true)
         const looking = force || this.looking(now)
@@ -421,25 +422,34 @@ export class HostCatalog {
 
     /** The Remote hosts entry that reaches a Mac — one that answers before one that does not — or null: known only through another. */
     hostOf(macId: string): { host: HostSessionsHost; reachable: boolean; older: boolean } | null {
-        return this.bestHost(this.hostsOf(macId), this.views())
+        const known = this.bestHost(this.hostsOf(macId), this.views())
+        if (known) return known
+        // its address was changed and nobody answered there yet: what is meant for that Mac is not sent to whoever is there
+        const moved = this.deps.hosts().find((host) => this.entries.get(host.hostId)?.macId === macId)
+        return moved ? { host: moved, reachable: false, older: false } : null
     }
 
     /** Every Remote hosts entry that leads to a Mac: it can be listed under two names. */
     hostsOf(macId: string): HostSessionsHost[] {
-        return this.deps.hosts().filter((host) => this.entries.get(host.hostId)?.macId === macId)
+        return this.deps.hosts().filter((host) => this.leadsTo(host) === macId)
+    }
+
+    /** The Mac an entry leads to; null: nobody answered yet, or not since the person changed its address. */
+    private leadsTo(host: HostSessionsHost): string | null {
+        const entry = this.entries.get(host.hostId)
+        return entry && entry.macTarget === host.target ? entry.macId : null
     }
 
     /** The Mac a session runs on, by the id it gave itself: this one without `remote`. */
     macRunning(remote?: RemoteTarget): string | undefined {
         if (!remote) return this.store.me.id
         const host = this.deps.hosts().find((entry) => entry.target === remote.host)
-        return (host && this.entries.get(host.hostId)?.macId) ?? undefined
+        return (host && this.leadsTo(host)) ?? undefined
     }
 
     /** The Macs an entry here leads to, by the id each gave itself. */
     reached(): string[] {
-        const on = new Set(this.deps.hosts().map((host) => host.hostId))
-        return [...new Set([...this.entries].flatMap(([hostId, entry]) => (entry.macId && on.has(hostId) ? [entry.macId] : [])))].sort()
+        return [...new Set(this.deps.hosts().flatMap((host) => this.leadsTo(host) ?? []))].sort()
     }
 
     nameOf(macId: string): string | undefined {
@@ -470,8 +480,10 @@ export class HostCatalog {
         const views = new Map(this.state().hosts.map((view) => [view.hostId, view]))
         const macs = new Map<string, ReturnType<HostCatalog['listedMacs']>[number]>()
         for (const host of this.deps.hosts()) {
-            const entry = this.entries.get(host.hostId)
-            const id = entry?.macId ?? null
+            const known = this.entries.get(host.hostId)
+            const id = this.leadsTo(host)
+            // what it said was said by the Mac at the address before
+            const entry = known?.macId && id === null ? undefined : known
             const answered = !!entry && entry.catalog !== 'unknown' && (entry.readAt !== null)
             const reachable = entry?.catalog === 'ok' && views.get(host.hostId)?.unreachable !== true
             const key = id ?? `host:${host.target}`
@@ -489,7 +501,7 @@ export class HostCatalog {
                 continue
             }
             macs.set(key, { id, name: (id && this.store.mac(id)?.name) || host.name, targets: [host.target], host, reachable, current, apiOff,
-                groupMark: entry?.groupMark, was: entry?.was ?? null, asOf: views.get(host.hostId)?.asOf ?? entry?.readAt ?? null
+                groupMark: entry?.groupMark, was: entry?.was ?? null, asOf: entry ? views.get(host.hostId)?.asOf ?? entry.readAt : null
             })
         }
         return [...macs.values()]
@@ -530,12 +542,13 @@ export class HostCatalog {
         const hosts = this.deps.hosts()
         return this.store.macIds().filter((id) => id !== this.store.me.id && this.inRange(id)).map((id) => {
             const entries = hosts.filter((host) => this.entries.get(host.hostId)?.macId === id)
-            const direct = this.bestHost(entries, views)
+            // kept while its address leads to nobody known: what waits for that Mac is told once it answers there
+            const direct = this.bestHost(entries.filter((host) => this.leadsTo(host) === id), views) ?? this.bestHost(entries, views)
             const view = direct ? views.get(direct.host.hostId) : views.get(`mac:${id}`)
             const appClosed = !!direct && this.apiDown(direct.host.hostId)
             return {
                 id, name: this.store.mac(id)?.name ?? '', direct: !!direct, hostIds: entries.map((host) => host.hostId), older: direct?.older ?? false,
-                reachable: !!view && !view.unreachable && !appClosed,
+                reachable: !!view && !view.unreachable && !appClosed && (!direct || this.leadsTo(direct.host) === id),
                 asOf: view?.asOf ?? (appClosed ? this.entries.get(direct!.host.hostId)!.readAt : null)
             }
         })
@@ -825,17 +838,10 @@ export class HostCatalog {
         fs.renameSync(temp, file)
     }
 
-    /** Remote hosts was edited: who an entry leads to is known at once, not at the next look. */
-    hostsChanged(): void {
-        this.forgetGone(this.deps.hosts())
-    }
-
-    /** Entries that are gone, and ones that lead elsewhere now: whoever answered at the old address is not at the new one. */
-    private forgetGone(hosts: readonly HostSessionsHost[]): void {
-        const targets = new Map(hosts.map((host) => [host.hostId, host.target]))
-        for (const [hostId, { macId, macTarget }] of [...this.entries]) {
-            const target = targets.get(hostId)
-            if (target !== undefined && (macId === null || macTarget === null || macTarget === target)) continue
+    private forgetGone(hostIds: Set<string>): void {
+        for (const hostId of [...this.entries.keys()]) {
+            if (hostIds.has(hostId)) continue
+            const macId = this.entries.get(hostId)!.macId
             this.entries.delete(hostId)
             if (macId) this.away.delete(macId)
             if (macId && this.store.forgetMac(macId)) this.markDirty(true)

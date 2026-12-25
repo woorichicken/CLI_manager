@@ -87,6 +87,8 @@ interface Kept {
     seen: Record<string, Seen>
     /** Groups this Mac was taken out of, with the version that did it: an older word of a Mac that has not heard is not a new invitation. */
     left: Record<string, number>
+    /** Other ids this group may go by: ones that Macs added to it still held, and merge it under when theirs is lower. */
+    aliases: string[]
     /** The candidates «Not now» was pressed for. */
     notNow: string[]
     /** Macs added here that have not answered under their new login: the address the person signed in at. */
@@ -142,8 +144,8 @@ export interface NewMac {
     ownLogin: boolean
     card: GroupCard
     door: Door
-    /** The group it says it is in, when it was taken out and has not heard. */
-    group?: GroupData | null
+    /** What it says of the group, when it was taken out and has not heard. */
+    said?: Pick<GroupInfo, 'group' | 'left'>
 }
 
 function readDoor(value: unknown): KeptDoor | null {
@@ -168,6 +170,7 @@ function readKept(value: unknown): Kept {
         machine: typeof raw.machine === 'string' ? raw.machine : null,
         seen,
         left: Object.fromEntries(left.slice(-LEFT_MAX)),
+        aliases: Array.isArray(raw.aliases) ? raw.aliases.filter((id): id is string => typeof id === 'string').slice(-LEFT_MAX) : [],
         notNow: Array.isArray(raw.notNow) ? raw.notNow.filter((id): id is string => typeof id === 'string') : [],
         leaving: Object.fromEntries(Object.entries((raw.leaving && typeof raw.leaving === 'object' ? raw.leaving : {}) as Record<string, unknown>).flatMap(([id, entry]) => {
             const left = GROUP_MAC_ID.test(id) ? readLeaving(entry) : null
@@ -238,8 +241,10 @@ export class MacGroup {
 
     /** This Mac is in no group any more, as of this version of its row: an older word of a member does not bring it back. */
     private leave(groupId: string, version: number, gone: readonly string[]): void {
-        const { [groupId]: _before, ...rest } = this.kept.left
-        this.kept.left = Object.fromEntries(Object.entries({ ...rest, [groupId]: version }).slice(-LEFT_MAX))
+        const ids = [...new Set([...this.kept.aliases, groupId])]
+        const rest = Object.entries(this.kept.left).filter(([id]) => !ids.includes(id))
+        this.kept.left = Object.fromEntries([...rest, ...ids.map((id): [string, number] => [id, Math.max(version, id === groupId ? 0 : this.kept.left[id] ?? 0)])].slice(-LEFT_MAX))
+        this.kept.aliases = []
         this.dropMacs(gone)
         this.setGroup(null, null)
     }
@@ -344,17 +349,25 @@ export class MacGroup {
         const now = this.now()
         // read again: a Mac may have told this one of a group while the others were asked
         const group: GroupData = this.kept.group ?? { id: this.deps.newGroupId?.() ?? randomUUID(), rows: [] }
-        // what a Mac that did not hear it was out still has, and what it was to be told: the new word is above both
         const joining = [...adding, ...(added ? [added.id] : [])]
-        const known = [group.rows, added?.group?.rows, ...joining.flatMap((id) => [this.kept.leaving[id]?.group.rows, this.kept.seen[id]?.info.group?.rows])].flatMap((rows) => rows ?? [])
+        const said = [...(added?.said ? [added.said] : []), ...joining.flatMap((id) => this.kept.seen[id]?.info ?? [])]
+        const othersIds = said.flatMap((info) => (info.group && info.group.id !== group.id && joining.some((id) => liveRows(info.group).some((row) => row.id === id)) ? [info.group.id] : []))
+        // the highest version any word about that Mac may still have: of a Mac that did not hear it was out, of what it was
+        // to be told, and of the groups the Mac itself says it left
+        const old = [...said.map((info) => info.group), ...Object.values(this.kept.leaving).map((left) => left.group)].flatMap((from) => from?.rows ?? [])
+        const heardOf = (id: string): number => Math.max(0, ...old.filter((row) => row.id === id).map((row) => row.version),
+            ...(id === me.id ? [this.kept.left] : [this.kept.seen[id]?.info.left, id === added?.id ? added.said?.left : undefined]).flatMap((left) => Object.values(left ?? {})))
         const put = (id: string, name: string, hasLogin?: GroupRow['hasLogin']): GroupRow => {
-            const had = Math.max(0, ...known.filter((row) => row.id === id).map((row) => row.version))
+            const had = Math.max(group.rows.find((row) => row.id === id)?.version ?? 0, heardOf(id))
             return { id, name: groupMacName(name) || id.slice(0, 8), version: Math.min(had + 1, GROUP_VERSION_MAX), at: now, by: me.id, ...(hasLogin ? { hasLogin } : {}) }
         }
         const all = [me.id, ...members, ...adding]
         const rows = adding.map((id) => put(id, this.kept.seen[id]?.info.mac.name ?? direct.get(id)!.name, this.ownLogins(id, all)))
         if (added) rows.push(put(added.id, added.name, { to: [], from: [], ...(added.ownLogin ? { own: [me.id] } : {}) }))
         if (!liveRows(group).some((row) => row.id === me.id)) rows.push(put(me.id, me.name))
+        // a group with another id counted its versions by itself, and is merged with this one: a member's row that is not
+        // above what it says there would be taken for the older word, and that Mac thrown out
+        if (othersIds.length) rows.push(...liveRows(group).filter((row) => !joining.includes(row.id) && heardOf(row.id) >= row.version).map((row) => ({ ...row, version: Math.min(heardOf(row.id) + 1, GROUP_VERSION_MAX), at: now, by: me.id })))
         const next = groupOf(group.id, mergeRows(group.rows, rows), group.cards, added ? { [added.id]: added.card } : undefined)
         const refused = this.userRefused(next, added)
         if (refused) return no(refused)
@@ -363,6 +376,9 @@ export class MacGroup {
             this.kept.doors = { ...this.kept.doors, [added.id]: { ...added.door, own: added.ownLogin, at: now } }
         }
         this.kept.notNow = []
+        this.kept.aliases = [...new Set([...this.kept.aliases, ...othersIds])].slice(-LEFT_MAX)
+        // this Mac is with them under that id again: one that has not heard yet and asks first would take it for gone
+        this.kept.left = Object.fromEntries(Object.entries(this.kept.left).filter(([id]) => !othersIds.includes(id)))
         this.setGroup(next, me.id)
         void this.look()
         return { ok: true }
@@ -548,8 +564,10 @@ export class MacGroup {
             if (left.door && !left.door.own && this.now() - left.door.at >= DOOR_MS) this.closeLeavingDoor(left)
             const host: HostSessionsHost = left.door ? { target: left.door.destination, hostId: `door-${id}`, name: left.name } : { target: left.destination, hostId: `left-${id}`, name: left.name }
             try {
-                if (left.told) left.done = await this.saysItIsOut(host, id, left)
-                else {
+                if (left.told) {
+                    left.done = await this.saysItIsOut(host, id, left)
+                    if (!left.told) this.leavingTried.delete(left)
+                } else {
                     await this.deps.tell(host, { ...left.group, from: this.deps.me().id, to: id })
                     left.told = true
                     this.leavingTried.set(left, { at: this.now(), times: 1 })
@@ -582,7 +600,19 @@ export class MacGroup {
     private async saysItIsOut(host: HostSessionsHost, id: string, left: Leaving): Promise<boolean> {
         try {
             const said = readGroupInfo(await this.deps.ask(host))
-            return said?.mac.id === id && !(said.group?.id === left.group.id && liveRows(said.group).some((row) => row.id === id))
+            if (said?.mac.id !== id) return false
+            const { group } = said
+            const row = liveRows(group).find((entry) => entry.id === id)
+            const me = this.deps.me().id
+            if (!group || !row || (group.id !== left.group.id && !liveRows(group).some((entry) => entry.id === me))) return true
+            // it was in again when it was taken out, and has the group under the id it knew before: the word was for another
+            // group to it. One that somebody confirmed there since is not this one, and this Mac hears of it
+            const out = left.group.rows.find((entry) => entry.id === id)
+            if (group.id !== left.group.id && out && row.version < out.version && (row.by === me || group.id === this.kept.group?.id)) {
+                left.group = { ...left.group, id: group.id }
+                left.told = false
+            }
+            return false
         } catch (error) {
             // the login the app made there is gone: that was its part
             return !left.door && !!left.card && /Permission denied|not in the group/.test(error instanceof Error ? error.message : '')
