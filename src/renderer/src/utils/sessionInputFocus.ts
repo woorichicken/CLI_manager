@@ -77,13 +77,12 @@ export function keyboardIsLost(): boolean {
  */
 export function sessionInputOnScreen(sessionId?: string | null): HTMLElement | null {
     if (onScreen(lastInput)) {
-        const last = sessionOf(lastInput)
         // split view: the pane the person made active since (its header, a tab) — not the one typed in before; a pane
         // the Control API made active gets nothing (as in single view)
         if (activeSplitSession && activeSplitSession !== apiShownSession && (sessionPaneOf(lastInput) ?? sessionOf(lastInput)) !== activeSplitSession) {
             return inputOf(activeSplitSession)
         }
-        return last && underChat(lastInput) ? inputOf(last) : lastInput
+        return inSight(lastInput)
     }
     if (!sessionId) return null
     return inputOf(sessionId)
@@ -101,6 +100,12 @@ function sessionOf(input: HTMLElement): string | null {
 /** A terminal with its session's Chat over it: drawn, but out of sight — what is typed there would not be seen. */
 function underChat(input: HTMLElement): boolean {
     return input.classList.contains('xterm-helper-textarea') && onScreen(input.closest('[data-session-id]')?.querySelector('.chat-view') ?? null)
+}
+
+/** Where the keyboard goes back to for an element that had it: itself, or — a terminal its Chat has come over since — that Chat's box, if it has one. */
+export function inSight(input: HTMLElement): HTMLElement | null {
+    const session = sessionOf(input)
+    return session && underChat(input) ? inputOf(session) : input
 }
 
 /** A session's input on screen, its Chat box first; none while its Chat has no box (its shell ended) — never one on a page tab, nor in the card its thread has in another session's Chat. */

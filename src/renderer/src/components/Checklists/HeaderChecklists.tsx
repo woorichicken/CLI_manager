@@ -6,6 +6,7 @@ import { useCurrentChecklist } from '../../hooks/useChecklists'
 import { describeDue, localDateKey, type DueTone } from '../../utils/dueDate'
 import { ChecklistPanel } from './ChecklistPanel'
 import { shortcutDescription, useShortcutHint } from '../../utils/shortcutHints'
+import { inputOf, inSight } from '../../utils/sessionInputFocus'
 import { checklistProgress, itemState } from '../../../../shared/bots'
 
 interface HeaderChecklistsProps {
@@ -18,16 +19,10 @@ interface HeaderChecklistsProps {
     workspaces: Workspace[]
     /** The project a new checklist starts with: the workspace of the session in view. */
     activeWorkspaceId?: string
-    /** The session in view (the active pane in split view): its terminal gets focus when nothing else had it. */
+    /** The session in view (the active pane in split view): its input gets focus when nothing else had it. */
     viewedSessionId: string | null
     /** Brings a session into view (the panel's "by <session>" line). */
     onShowSession?: (sessionId: string) => void
-}
-
-// Same lookup the memo uses to give focus back to its terminal.
-function focusTerminal(sessionId: string): void {
-    const textarea = document.querySelector(`[data-session-id="${sessionId}"] .xterm textarea`) as HTMLElement | null
-    textarea?.focus()
 }
 
 const PANEL_WIDTH = 320
@@ -55,7 +50,7 @@ export function HeaderChecklists({ open, onOpenChange, compact, hidden = false, 
     const chipRef = useRef<HTMLButtonElement>(null)
     // What had focus when the panel opened (usually the terminal) gets it back when the panel closes
     // and takes the focused field with it (Esc, ⌘⇧J). A click elsewhere already put focus there.
-    // When nothing had focus (right after launch the page body does), the terminal in view gets it —
+    // When nothing had focus (right after launch the page body does), the session in view gets it —
     // otherwise typing after Esc goes nowhere.
     const returnFocusRef = useRef<HTMLElement | null>(null)
     const viewedSessionRef = useRef(viewedSessionId)
@@ -72,8 +67,8 @@ export function HeaderChecklists({ open, onOpenChange, compact, hidden = false, 
             const previous = returnFocusRef.current
             setTimeout(() => {
                 if (document.activeElement && document.activeElement !== document.body) return
-                if (previous && previous !== document.body && previous.isConnected) previous.focus()
-                else if (viewedSessionRef.current) focusTerminal(viewedSessionRef.current)
+                if (previous && previous !== document.body && previous.isConnected) inSight(previous)?.focus()
+                else if (viewedSessionRef.current) inputOf(viewedSessionRef.current)?.focus()
             }, 0)
         }
     }, [open])
