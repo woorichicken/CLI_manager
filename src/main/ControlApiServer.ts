@@ -499,12 +499,12 @@ export class ControlApiServer {
                 if (scope === 'all' && query.get('view') === 'host-metadata') return service.listHostMetadata()
                 if (scope === 'all' && query.get('view') === 'catalog') return service.listCatalog()
                 const role = query.get('role')
-                return service.listSessions({
+                return service.markAgentGone(service.listSessions({
                     scope,
                     query: query.get('query') ?? undefined,
                     role: role ? service.checkRole(role) ?? undefined : undefined,
                     tag: query.get('tag') || undefined
-                })
+                }))
             }),
             route('POST', '/v1/sessions', ({ body, client, caller }) =>
                 service.openSession({
@@ -527,7 +527,7 @@ export class ControlApiServer {
                     caller
                 })
             ),
-            route('GET', '/v1/sessions/:id', ({ params }) => service.getSession(params.id)),
+            route('GET', '/v1/sessions/:id', async ({ params }) => (await service.markAgentGone([service.getSession(params.id)]))[0]),
             route('GET', '/v1/sessions/:id/conversations', ({ params }) => service.listAgentConversations(params.id)),
             route('POST', '/v1/sessions/:id/conversation', ({ params, body, client, caller }) => service.connectAgentConversation(params.id, {
                 agent: optionalString(body, 'agent') as 'claude' | 'codex',
