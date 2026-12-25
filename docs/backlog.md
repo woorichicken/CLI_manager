@@ -15,6 +15,7 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+- **터미널 기록이 사라질 수 있는 좁은 길 둘** (2026-12-25 #579 리뷰에서 두 리뷰어가 유닛으로 재현, 전부터 — 실제로 겪은 사람은 없음) — `src/main/ScrollbackStore.ts` ① `load()` 가 읽기 오류도 「기록 없음」으로 돌려준다. 시작할 때 한 번 못 읽으면 다음 저장이 옛 기록을 덮는다 ② `run()` 의 `mirror.snapshot()` 이 `try` 밖이라 한 터미널의 읽기가 던지면(해석 안 된 출력이 50MB 넘게 밀릴 때) 같은 회차의 다른 세션 글도 저장되지 않는다. 트리거: 다시 켠 뒤 터미널 기록이 비었다는 제보, 또는 이 파일을 다시 만질 때. 방향: 못 읽은 것과 없는 것을 가르고, 못 읽었으면 그 세션은 덮어쓰지 않는다. 읽기는 세션마다 따로 잡는다.
 - **설정을 못 읽은 채 바로 적용되는 스위치를 누르면 기본값이 저장된 값을 덮음** (2026-12-25 #572 리뷰에서 재현, 전부터) — `src/renderer/src/components/ControlApiSettings.tsx` `apply`(포트와 폴더 이름이 기본값으로 바뀜), `AgentIntegrationSettings.tsx` `apply` 도 같은 모양(코드로만). 화면은 「Save is off」라고 하는데 이 스위치들은 Save 를 거치지 않는다. 트리거: AI Control API 의 포트나 훅 설정이 처음 값으로 돌아갔다는 제보, 또는 이 두 화면을 다시 만질 때. 방향: 설정을 못 읽었으면 이 스위치들도 끈다.
 - **Settings 의 Save 가 실패하면 아무 말이 없음** (2026-12-25 같은 리뷰, 전부터) — `src/renderer/src/components/Settings.tsx` 의 저장. 창과 편집은 남아 잃는 것은 없지만 저장됐는지 알 수 없다. 트리거: Settings 를 다시 만질 때. 방향: 실패를 받아 Save 옆에 한 줄로 말한다.
 - **폰 Chat 에서 답을 잃으면 이미 간 말이 입력칸에 돌아오고 「Failed to fetch」만 보임** (2026-12-25 #578 리뷰에서 두 리뷰어가 확인, 전부터) — `src/renderer/src/phone/phoneChatTransport.ts` `send`·`sendQueuedNow`. 말이 이미 갔을 수 있는데 그렇게 말하지 않아 두 번 보내기 쉽다. 문서에서 보내는 코멘트는 #578 이 고쳤다(`docMessages.ts`). 봇 질문 답(`PhoneBotQuestionsSheet.tsx`)은 「Couldn't send it」이라고 단정한다. 트리거: 다음에 폰 Chat 을 만질 때 먼저 — 코멘트보다 훨씬 자주 쓰는 길이다. 방향: 답이 없거나 502·503·504 면 「갔을 수 있음, 대화를 보고 보내라」고 말한다.
