@@ -1,16 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { BOT_ITEMS_QUESTIONS_SHOWN, botItemSections, type BotItemView, type RemoteBotItems } from '../../../shared/botItems'
+import type { RemoteBotItems } from '../../../shared/botItems'
 import { REMOTE_BOTS_REFRESH_MS } from './useRemoteBots'
 
 /** The window is in front: nobody looks at the list otherwise, so the other Mac is not asked. */
 function windowInFront(): boolean {
     return document.visibilityState !== 'hidden' && document.hasFocus()
-}
-
-/** `item`'s question is still in the list with its box on screen; `allShown`: the person opened «Show all». */
-export function keepsQuestion(items: readonly BotItemView[], item: BotItemView, allShown: boolean): boolean {
-    const at = botItemSections(items).needsYou.findIndex((entry) => entry.checklistId === item.checklistId && entry.itemId === item.itemId && entry.ask !== null)
-    return at >= 0 && (allShown || at < BOT_ITEMS_QUESTIONS_SHOWN)
 }
 
 /**

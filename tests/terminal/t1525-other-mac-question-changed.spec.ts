@@ -4,7 +4,9 @@ import { openComponentPage, type ComponentPage } from './fixtures/component-page
 /**
  * T1525 — a question of a bot on another Mac was asked again while it was being answered here. That Mac refuses the
  * answer, and the list shows the new question at once, not the old one until the next regular read (20 s). What was
- * typed and why it was refused stay. A question answered elsewhere keeps its box, with the reason, until that read.
+ * typed and why it was refused stay. A question answered elsewhere keeps its box, with the reason, until that read; so does
+ * one whose answer did not reach that Mac: a new question would come up with only «could not reach» said. When nobody
+ * knows whether it did, the list is read at once.
  * One press on a quick reply answers one question: a double-click or a key held down does not answer the new one too.
  */
 
@@ -13,7 +15,7 @@ import { createRoot } from 'react-dom/client'
 import { SidebarBots } from '@r/components/Sidebar/SidebarBots'
 
 const asks = (n, id, text, at) => ({ checklistId: 'c1', checklistTitle: 'Release', itemId: 'i' + n, n, text: 'Item ' + n, state: 'needs_you', wait: null, ask: { id, text, replies: ['Yes'], at }, answer: null, closedAt: null })
-const mac = { items: [asks(1, 'q1', 'Delete the old build?', 1)], problem: null, sent: [], refusal: null }
+const mac = { items: [asks(1, 'q1', 'Delete the old build?', 1)], problem: null, sent: [], fails: null }
 Object.assign(window, {
     mac,
     asks,
@@ -22,10 +24,10 @@ Object.assign(window, {
         listRemoteBots: async () => [],
         listRemoteBotItems: async () => structuredClone({ items: mac.items, problem: mac.problem, readAt: 1 }),
         answerRemoteBotItem: async (host, bot, checklist, itemId, text, askId) => {
-            if (mac.refusal) return { ok: false, message: mac.refusal }
+            if (mac.fails) return { ok: false, ...mac.fails }
             const item = mac.items.find((entry) => entry.itemId === itemId)
-            if (item.state !== 'needs_you') return { ok: false, message: 'Mini: This item is not waiting for an answer.' }
-            if (item.ask.id !== askId) return { ok: false, message: 'Mini: The question changed since you read it.' }
+            if (item.state !== 'needs_you') return { ok: false, refused: true, message: 'Mini: This item is not waiting for an answer.' }
+            if (item.ask.id !== askId) return { ok: false, refused: true, message: 'Mini: The question changed since you read it.' }
             mac.sent.push([askId, text])
             item.state = 'working'
             return { ok: true }
@@ -42,7 +44,7 @@ createRoot(document.getElementById('root')).render(
 `
 
 interface Item { state: string; ask: { id: string; text: string; at: number } }
-interface Mac { items: Item[]; problem: string | null; sent: Array<[string, string]>; refusal: string | null }
+interface Mac { items: Item[]; problem: string | null; sent: Array<[string, string]>; fails: { message: string; refused?: true; unknown?: true } | null }
 type Probe = { mac: Mac; asks: (n: number, id: string, text: string, at: number) => Item }
 
 /** Long enough for a read right after the refusal: the other Mac of this page answers at once. */
@@ -67,6 +69,17 @@ const threeMore = (): Promise<void> => view.page.evaluate(() => {
     const { mac, asks } = window as unknown as Probe
     for (const n of [2, 3, 4]) mac.items.push(asks(n, `q${n}`, `Question ${n}?`, n))
 })
+/** Words for the first question; asked again it is the last of five, and its box stays past the first three. */
+const writeToTheLast = async (): Promise<void> => {
+    await threeMore()
+    await view.page.evaluate(() => { const { mac, asks } = window as unknown as Probe; mac.items.push(asks(5, 'q5', 'Question 5?', 5)) })
+    await openQuestions()
+    await box().fill('after lunch')
+    await askAgain()
+    await view.page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect(view.page.getByText('Release to everyone?')).toBeVisible()
+    await expect(view.page.getByTestId('checklist-item-ask')).toHaveCount(4)
+}
 const box = () => view.page.getByTestId('checklist-item-answer-input').first()
 const answer = async (words: string): Promise<void> => {
     await box().fill(words)
@@ -147,9 +160,9 @@ test('T1525 a question answered elsewhere keeps its box and the reason until the
 
 test('T1525 when that Mac cannot be read, the last question, the words and the reason stay', async () => {
     await openQuestions()
-    await view.page.evaluate(() => { Object.assign((window as unknown as Probe).mac, { refusal: 'Mini did not answer.', problem: 'Mini did not answer the read.' }) })
+    await view.page.evaluate(() => { Object.assign((window as unknown as Probe).mac, { fails: { refused: true, message: 'Mini: The question changed since you read it.' }, problem: 'Mini did not answer the read.' }) })
     await answer('yes')
-    await expect(view.page.getByText('Mini did not answer.', { exact: true })).toBeVisible()
+    await expect(view.page.getByText(/question changed/i)).toBeVisible()
     await expect(view.page.getByText('Delete the old build?')).toBeVisible()
     await expect(box()).toHaveValue('yes')
 })
@@ -158,10 +171,10 @@ test('T1525 a question that moved behind «Show all» keeps its box and the reas
     await threeMore()
     await openQuestions()
     await askAgain()
-    await answer('yes')
+    await view.page.getByTestId('checklist-item-reply').first().click()
     await view.page.waitForTimeout(READ_AGAIN_MS)
     await expect(view.page.getByText(/question changed/i)).toBeVisible()
-    await expect(box()).toHaveValue('yes')
+    await expect(view.page.getByText('Delete the old build?')).toBeVisible()
 })
 
 test('T1525 with all questions shown the new one is shown where it now stands, with the words', async () => {
@@ -173,4 +186,58 @@ test('T1525 with all questions shown the new one is shown where it now stands, w
     await expect(view.page.getByText('Release to everyone?')).toBeVisible()
     await expect(view.page.getByTestId('checklist-item-answer-input').last()).toHaveValue('yes')
     await expect(view.page.getByText(/question changed/i)).toBeVisible()
+})
+
+test('T1525 a box kept past the first three for its words does not count as all shown: a refused quick reply keeps its box', async () => {
+    await writeToTheLast()
+    await view.page.evaluate(() => {
+        const { mac } = window as unknown as Probe
+        mac.items[1].ask = { ...mac.items[1].ask, id: 'q2b', text: 'Something new?', at: 20 }
+    })
+    await view.page.getByTestId('checklist-item-reply').first().click()
+    await view.page.waitForTimeout(READ_AGAIN_MS)
+    await expect(view.page.getByText(/question changed/i)).toBeVisible()
+    await expect(view.page.getByText('Question 2?')).toBeVisible()
+    await expect(view.page.getByTestId('checklist-item-answer-input').last()).toHaveValue('after lunch')
+})
+
+test('T1525 a box kept past the first three for its words gets its new question at once', async () => {
+    await writeToTheLast()
+    await view.page.evaluate(() => {
+        const { mac } = window as unknown as Probe
+        mac.items[0].ask = { ...mac.items[0].ask, id: 'q1c', text: 'Release tomorrow?', at: 30 }
+    })
+    const last = view.page.getByTestId('checklist-item-answer-input').last()
+    await last.fill('')
+    await last.fill('yes')
+    await last.press('Enter')
+    await expect(view.page.getByText('Release tomorrow?')).toBeVisible()
+    await expect(view.page.getByText(/question changed/i)).toBeVisible()
+    await expect(last).toHaveValue('yes')
+    expect(await sent()).toEqual([])
+})
+
+test('T1525 an answer that did not reach that Mac: the question stays, and the same reply again does not answer the new one', async () => {
+    await openQuestions()
+    await askAgain()
+    await view.page.evaluate(() => { (window as unknown as Probe).mac.fails = { message: 'Could not reach Mini: ssh: connect timed out' } })
+    await view.page.getByTestId('checklist-item-reply').click()
+    await view.page.waitForTimeout(READ_AGAIN_MS)
+    await expect(view.page.getByText(/Could not reach Mini/)).toBeVisible()
+    await expect(view.page.getByText('Delete the old build?')).toBeVisible()
+
+    await view.page.evaluate(() => { (window as unknown as Probe).mac.fails = null })
+    await view.page.getByTestId('checklist-item-reply').click()
+    await expect(view.page.getByText('Release to everyone?')).toBeVisible()
+    await expect(view.page.getByText(/question changed/i)).toBeVisible()
+    expect(await sent()).toEqual([])
+})
+
+test('T1525 an answer that may have reached that Mac: the list is read at once', async () => {
+    await openQuestions()
+    await askAgain()
+    await view.page.evaluate(() => { (window as unknown as Probe).mac.fails = { unknown: true, message: 'No answer came back from Mini.' } })
+    await view.page.getByTestId('checklist-item-reply').click()
+    await expect(view.page.getByText('Release to everyone?')).toBeVisible()
+    await expect(view.page.getByText('Delete the old build?')).toHaveCount(0)
 })
