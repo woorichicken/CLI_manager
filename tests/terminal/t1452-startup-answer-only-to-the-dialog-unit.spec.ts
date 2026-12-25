@@ -18,6 +18,16 @@ test('T1452 with the message box on screen no key is typed (the whole)', () => {
     expect(startupPromptAnswer(['⏺ It asks:', ...DIALOG, '', '  Then press Enter.', '', ...BOX])).toBeNull()
 })
 
+test('T1452 with a message box under it the question is left to the person, however the box starts', () => {
+    // the box as Claude Code 2.1.358 drew it at 100 and at 44 columns, empty and with a letter in it
+    for (const columns of [100, 44]) {
+        for (const row of ['❯\u00a0 ', '!\u00a0 ', '!\u00a0e ']) {
+            const rule = '─'.repeat(columns)
+            expect(startupPromptAnswer([...DIALOG, '', rule, row, rule]), `${columns} ${row}`).toBeNull()
+        }
+    }
+})
+
 test('T1452 the question itself is still answered', () => {
     const live = [' ❯ No, exit', '   Yes, I trust this folder', ' Enter to confirm · Esc to cancel']
     expect(startupPromptAnswer(live)).toEqual(['\x1b[B', '\r'])

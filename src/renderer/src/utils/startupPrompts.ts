@@ -19,6 +19,8 @@
 
 /** The highlighted option starts with a pointer glyph. */
 const OPTION_CURSOR = /^\s*[❯›>]\s/
+/** The first row of an agent's input box: the same glyph, or `!`. */
+const INPUT_ROW = /^\s*(?:[❯›>]\s|!)/
 /** Rows above or below the wanted option where the highlighted one can be. */
 const OPTION_WINDOW = 3
 const ARROW_DOWN = '\x1b[B'
@@ -70,7 +72,7 @@ export function startupPromptAnswer(screenLines: string[]): string[] | null {
     // Only the last dialog can be live. A quoted menu above the composer must never receive keys.
     const claudeYes = screenLines.findLastIndex((line) => CLAUDE_TRUST_YES.test(line))
     if (claudeYes >= 0) {
-        const composerBelow = screenLines.slice(claudeYes + 2).some((line) => OPTION_CURSOR.test(line))
+        const composerBelow = screenLines.slice(claudeYes + 2).some((line) => INPUT_ROW.test(line))
         const options = screenLines.slice(Math.max(0, claudeYes - 1), claudeYes + 2)
         const highlighted = options.some((line) => OPTION_CURSOR.test(line))
         return highlighted && !composerBelow ? moveToAndConfirm(screenLines, claudeYes) : null
