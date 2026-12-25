@@ -3,7 +3,7 @@ import { openComponentPage, type ComponentPage } from './fixtures/component-page
 
 /**
  * T1532 — A bot that comes up late (Talk on the bot screen, its row in the sidebar) leaves the screen and the keyboard to a
- * session the person started meanwhile, and to another bot picked on the bot screen. A session that something else opened,
+ * session the person started meanwhile, to the New session dialog, and to another bot picked on the bot screen. A session that something else opened,
  * and the bot's own line pressed again, are not a choice: the bot is shown. The app's own window is drawn with a
  * `window.api` made here: no bot, session or terminal is opened.
  */
@@ -171,6 +171,51 @@ for (const { how, begin } of [{ how: 'New session in the sidebar', begin: newSes
         expect(await keyboardInBot('s-keeper')).toBe(false)
     })
 }
+
+const DIALOGS = [
+    { list: 'the sidebar', before: async () => {}, open: '[data-testid="all-sessions-new-session"]' },
+    { list: 'the Related list', before: async () => { await view.page.keyboard.press('Meta+Shift+L'); await expect.poll(pageInFront).toBe('app:map') }, open: '[data-related-new]' }
+]
+for (const { list, before, open } of DIALOGS) {
+    test(`T1532 the New session dialog of ${list} is open: what is typed as a bot comes up stays in it`, async () => {
+        await before()
+        const inFront = await pageInFront()
+        await pressRow('keeper')
+        await view.page.locator(open).click()
+        const name = view.page.locator('[data-related-new-name]')
+        await name.fill('Meeting')
+        await botIsUp('keeper')
+        await view.page.keyboard.type('notes')
+        await expect(name).toHaveValue('Meetingnotes')
+        expect(await everShown('s-keeper')).toBe(false)
+        expect(await pageInFront()).toBe(inFront)
+    })
+}
+
+test('T1532 the New session dialog is cancelled: the screen stays, and the bot is a press away', async () => {
+    await pressRow('keeper')
+    await view.page.locator('[data-testid="all-sessions-new-session"]').click()
+    await view.page.locator('[data-new-session-dialog]').getByText('Cancel').click()
+    await botIsUp('keeper')
+    expect(await onScreen()).toBe('one')
+    await pressRow('keeper')
+    await botIsUp('keeper')
+    expect(await onScreen()).toBe('s-keeper')
+})
+
+test('T1532 a bot pressed while the New session dialog is open is shown, however often the dialog is drawn again', async () => {
+    await pressRow('keeper')
+    await view.page.locator('[data-testid="all-sessions-new-session"]').click()
+    // the dialog covers the row: pressed as the keyboard would
+    await view.page.locator('[data-sidebar-bot="scout"] [data-sidebar-bot-row]').evaluate((row) => { row.dispatchEvent(new Event('click', { bubbles: true, cancelable: true })) })
+    await view.page.locator('[data-related-new-name]').fill('Meeting')
+    await view.page.evaluate(() => (window as unknown as Shown).openedByTheApi())
+    await settle()
+    await botIsUp('keeper')
+    expect(await onScreen()).toBe('one')
+    await botIsUp('scout')
+    expect(await onScreen()).toBe('s-scout')
+})
 
 test('T1532 the bot is up before the new session is: it is not shown in between', async () => {
     await pressRow('keeper')
