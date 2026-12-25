@@ -48,6 +48,9 @@ export function forkBaseCommand(agent: ConversationAgent, savedCommand: string |
     return { input: decision.inputCommand, stored: decision.confident ? decision.storedCommand.trim() : decision.inputCommand }
 }
 
+/** The screen's word for the mode that asks. A transcript's default mode is read as null: no chip is shown for it. */
+export const CLAUDE_DEFAULT_MODE = 'manual mode'
+
 /**
  * Claude Code's `--permission-mode` value for a mode in the chat's words — the screen's mode row
  * (`screenAgentMode`) or the transcript's last `permissionMode` (metadata.ts) — or null when unknown.
@@ -59,7 +62,7 @@ const CLAUDE_PERMISSION_MODES: Record<string, string> = {
     plan: 'plan',
     'accept edits': 'acceptEdits',
     "don't ask": 'dontAsk',
-    'manual mode': 'default'
+    [CLAUDE_DEFAULT_MODE]: 'default'
 }
 export function claudePermissionMode(words: string | null | undefined): string | null {
     return (words && CLAUDE_PERMISSION_MODES[words.trim().toLowerCase()]) || null
