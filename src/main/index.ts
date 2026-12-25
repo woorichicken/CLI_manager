@@ -1356,6 +1356,8 @@ const hostSessions = new HostSessions({
     hosts: () => hostSessionsHosts(remoteHostStore.list()),
     list: (target) => terminalManager.listRemoteDaemon(target),
     listed: (host) => hostCatalog.listedIds(host.hostId),
+    namesOf: (target) => hostCatalog.namesOf(target),
+    lastNamesOf: (target) => hostCatalog.lastNamesOf(target),
     refreshMetadata: (host) => void controlApiService.refreshHostMetadata(host.target),
     expireHostAiMarks: () => controlApiService.expireHostAiMarks(),
     noteLook: (host, look) => hostCatalog.noteDaemon(host.hostId, look, look === 'unsupported' ? terminalManager.remoteDaemonRefusal(host.target) : null),
@@ -1716,7 +1718,8 @@ noticeShare = new NoticeShare({
 terminalManager.setLocalClaudeAccount((id) => localClaudeAccountFor(sessionById(id), localClaudeAccount.current()))
 /** A session that runs on another Mac's daemon, shown here (0024 slice 3b): true once it is in the list. */
 async function showHostSession(host: HostSessionsHost, sessionId: string, waitMs: number): Promise<boolean> {
-    const shown = (): boolean => sessionById(sessionId)?.remote?.host === host.target
+    // under whichever of that Mac's names looked first
+    const shown = (): boolean => hostCatalog.lastNamesOf(host.target).includes(sessionById(sessionId)?.remote?.host ?? '')
     const deadline = Date.now() + waitMs
     endedSessions.undo(sessionId)
     hostSessions.reveal(host.target, sessionId)
