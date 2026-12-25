@@ -62,6 +62,19 @@ const changeList = (app: LaunchResult['app'], workspaceId: string, session: { id
         BrowserWindow.getAllWindows()[0].webContents.send('control-api-session', { type: 'updated', workspaceId: workspace, session: { ...(changed as object), type: 'regular' } })
     }, [workspaceId, session] as const)
 
+/** Every dialog is answered with its second button (OK); gives what they said. */
+async function answerDialogs(app: LaunchResult['app']): Promise<() => Promise<string[]>> {
+    await app.evaluate(({ dialog }) => {
+        const asked: string[] = []
+        Object.assign(globalThis, { __asked: asked })
+        dialog.showMessageBox = (async (options: { message: string }) => {
+            asked.push(options.message)
+            return { response: 1, checkboxChecked: false }
+        }) as never
+    })
+    return () => app.evaluate(() => (globalThis as unknown as { __asked: string[] }).__asked)
+}
+
 const branchUnder = (page: Page, workspaceId: string) => page.locator(`[data-workspace-item="${workspaceId}"] .lucide-git-branch + span`).first()
 
 test('twenty changes of the list start no git, and the names follow', async () => {
@@ -143,14 +156,7 @@ test('Pull from main takes the branch the parent is on when it is pressed', asyn
     ])
     const { app, page } = ctx
     await expect(branchUnder(page, 'parent')).toHaveText('main')
-    await app.evaluate(({ dialog }) => {
-        const asked: string[] = []
-        Object.assign(globalThis, { __asked: asked })
-        dialog.showMessageBox = (async (options: { message: string }) => {
-            asked.push(options.message)
-            return { response: 1, checkboxChecked: false }
-        }) as never
-    })
+    const asked = await answerDialogs(app)
     // a terminal switches the parent; nothing in the workspace list changes
     git(parent, 'checkout', '-q', '-b', 'release')
     fs.writeFileSync(path.join(parent, 'release.txt'), 'only on release\n')
@@ -159,8 +165,42 @@ test('Pull from main takes the branch the parent is on when it is pressed', asyn
 
     await page.getByText('TASK', { exact: true }).click({ button: 'right' })
     await page.getByRole('button', { name: 'Pull from main' }).click()
-    const asked = (): Promise<string[]> => app.evaluate(() => (globalThis as unknown as { __asked: string[] }).__asked)
     await expect.poll(async () => (await asked()).length).toBe(2)
     expect((await asked())[0]).toBe('Pull changes from "release" into "task"?')
     expect(fs.existsSync(path.join(worktree, 'release.txt'))).toBe(true)
+})
+
+test('Pull from main does not take a fetched commit for the one its parent is on, and stops when git cannot say', async () => {
+    const parent = newRepo(path.join(root, 'parent'))
+    const worktree = path.join(root, 'worktree')
+    git(parent, 'worktree', 'add', '-q', '-b', 'task', worktree)
+    git(parent, 'checkout', '-q', '-b', 'fetched')
+    fs.writeFileSync(path.join(parent, 'fetched.txt'), 'the parent does not have this\n')
+    git(parent, 'add', '.')
+    git(parent, 'commit', '-q', '-m', 'fetched')
+    git(parent, 'update-ref', 'refs/remotes/origin/main', 'main')
+    git(parent, 'checkout', '-q', 'origin/main')
+    ctx = await launchAppWithWorkspaces([
+        { id: 'parent', name: 'PARENT', path: parent, sessions: [{ id: 's-parent', name: 'SHELL' }] },
+        { id: 'task', name: 'TASK', path: worktree, parentWorkspaceId: 'parent', branchName: 'task', sessions: [] }
+    ])
+    const { app, page } = ctx
+    await expect(branchUnder(page, 'parent')).toHaveText('origin/main')
+    const asked = await answerDialogs(app)
+    const pull = async (): Promise<void> => {
+        await page.getByText('TASK', { exact: true }).click({ button: 'right' })
+        await page.getByRole('button', { name: 'Pull from main' }).click()
+    }
+
+    // what a fetch does to the ref the parent is detached at
+    git(parent, 'update-ref', 'refs/remotes/origin/main', 'fetched')
+    await pull()
+    await expect.poll(async () => (await asked()).length).toBe(2)
+    expect((await asked())[0]).toBe(`Pull changes from "${git(parent, 'rev-parse', '--short', 'HEAD')}" into "task"?`)
+    expect(fs.existsSync(path.join(worktree, 'fetched.txt'))).toBe(false)
+
+    fs.appendFileSync(path.join(parent, '.git', 'config'), '[core\n')
+    await pull()
+    await expect.poll(async () => (await asked()).length).toBe(3)
+    expect((await asked())[2]).toBe('Could not read which branch "PARENT" is on. Nothing was merged.')
 })

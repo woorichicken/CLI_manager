@@ -10,10 +10,11 @@ export interface CurrentBranchDeps {
     now?: () => number
 }
 
-type FromFiles = { branch: CurrentBranch } | { onlyGitKnows: string }
+/** `onlyGitKnows` is what git's answer rests on; without it (the files could not be read) the answer is not kept. */
+type FromFiles = { branch: CurrentBranch } | { onlyGitKnows: string | null }
 
 interface GitAnswer {
-    state: string
+    state: string | null
     branch: CurrentBranch
     failedAt?: number
 }
@@ -23,7 +24,12 @@ const ASK_AGAIN_AFTER_FAILURE_MS = 60_000
 
 /** What changes when the answer of a folder that only git can name changes. */
 const STATE_FILES = ['HEAD', 'logs/HEAD', 'config', 'config.worktree', 'reftable/tables.list', 'rebase-merge', 'rebase-apply', 'BISECT_START']
-const SHARED_STATE_FILES = ['config', 'reftable/tables.list', 'packed-refs', 'refs/tags', 'refs/remotes']
+const SHARED_STATE_FILES = ['config', 'reftable/tables.list', 'packed-refs']
+
+/** Where git looks for a short name, as gitrevisions(7) lists it. */
+const refsOfShortName = (name: string): string[] =>
+    [name, `refs/${name}`, `refs/tags/${name}`, `refs/heads/${name}`, `refs/remotes/${name}`, `refs/remotes/${name}/HEAD`]
+const MOST_SYMBOLIC_REFS = 5
 
 const HARMLESS_EXTENSIONS = new Set(['objectformat', 'partialclone'])
 const CONFIG_SECTION = /^\[\s*([\w.-]+)(?:\s+"(?:[^"\\]|\\.)*")?\s*\]$/
@@ -73,11 +79,37 @@ async function hasGitDirFiles(dir: string): Promise<boolean> {
     return Boolean(objects?.isDirectory() && refs?.isDirectory())
 }
 
+async function isRepository(gitDir: string): Promise<boolean> {
+    return (await hasGitDirFiles(gitDir)) && /^(?:ref:\s*refs\/|[0-9a-f]{40})/.test((await textOf(join(gitDir, 'HEAD'))) ?? '')
+}
+
+async function refText(sharedDir: string, ref: string): Promise<string> {
+    let text = `ref: ${ref}`
+    for (let i = 0; i < MOST_SYMBOLIC_REFS && text.startsWith('ref:'); i++) {
+        const target = text.slice('ref:'.length).trim()
+        if (target.split('/').includes('..')) return ''
+        text = await fs.readFile(join(sharedDir, target), 'utf-8').catch(() => '')
+    }
+    return text.trim()
+}
+
+/**
+ * git calls a detached HEAD by what the last checkout in its log named, for as long as that ref is still at the commit:
+ * a fetch that moves `origin/main` changes the name of a HEAD detached there.
+ */
+async function lastCheckedOutRefs(gitDir: string, sharedDir: string): Promise<string[]> {
+    const log = await fs.readFile(join(gitDir, 'logs/HEAD'), 'utf-8').catch(() => '')
+    const at = log.lastIndexOf('\tcheckout: moving from ')
+    const name = at < 0 ? undefined : log.slice(at).split('\n', 1)[0].split(' to ').pop()
+    return name ? Promise.all(refsOfShortName(name).map((ref) => refText(sharedDir, ref))) : []
+}
+
 async function stateOf(gitDir: string, sharedDir: string): Promise<string> {
     const files = [...STATE_FILES.map((name) => join(gitDir, name)), ...SHARED_STATE_FILES.map((name) => join(sharedDir, name))]
     const stats = await Promise.all(files.map((file) => fs.stat(file).catch(() => null)))
     const head = await fs.readFile(join(gitDir, 'HEAD'), 'utf-8').catch(() => '')
-    return [gitDir, head, ...stats.map((stat) => (stat ? `${stat.mtimeMs}:${stat.size}` : '-'))].join('\n')
+    const refs = await lastCheckedOutRefs(gitDir, sharedDir)
+    return [gitDir, head, ...stats.map((stat) => (stat ? `${stat.mtimeMs}:${stat.size}` : '-')), ...refs].join('\n')
 }
 
 async function branchExists(sharedDir: string, branch: string): Promise<boolean> {
@@ -120,8 +152,17 @@ async function readRepository(workTree: string, dotGit: Stats): Promise<FromFile
 async function readFromFiles(folder: string): Promise<FromFiles> {
     const start = await orNull(fs.realpath(folder))
     if (start === null || !(await statOf(start))?.isDirectory()) return { branch: null }
+    return readUpFrom(start)
+}
+
+async function readUpFrom(start: string): Promise<FromFiles> {
     for (let dir = start; ; dir = dirname(dir)) {
         const dotGit = await statOf(join(dir, '.git'))
+        if (dotGit?.isDirectory() && !(await isRepository(join(dir, '.git')))) {
+            // git passes over it to the repository around it, so a change there changes the answer here
+            const around: FromFiles = dir === dirname(dir) ? { branch: null } : await readUpFrom(dirname(dir))
+            return { onlyGitKnows: JSON.stringify([await stateOf(join(dir, '.git'), join(dir, '.git')), around]) }
+        }
         if (dotGit) return readRepository(dir, dotGit)
         // a bare repository, or a folder inside a .git: git finds a repository there, but no work tree
         if (await hasGitDirFiles(dir)) return { branch: null }
@@ -152,12 +193,12 @@ export class CurrentBranches {
     }
 
     private async readOne(folder: string): Promise<CurrentBranch> {
-        const read = await readFromFiles(folder).catch((error): FromFiles => ({ onlyGitKnows: `unreadable ${(error as NodeJS.ErrnoException)?.code}` }))
+        const read = await readFromFiles(folder).catch((): FromFiles => ({ onlyGitKnows: null }))
         if ('branch' in read) return read.branch
         const now = this.deps.now ?? Date.now
         const known = this.gitAnswers.get(folder)
-        const stillFailing = known?.failedAt !== undefined && now() - known.failedAt < ASK_AGAIN_AFTER_FAILURE_MS
-        if (known?.state === read.onlyGitKnows && (known.failedAt === undefined || stillFailing)) return known.branch
+        const holds = known?.failedAt === undefined ? read.onlyGitKnows !== null : now() - known.failedAt < ASK_AGAIN_AFTER_FAILURE_MS
+        if (known?.state === read.onlyGitKnows && holds) return known.branch
         const answer: GitAnswer = { state: read.onlyGitKnows, branch: null }
         try {
             answer.branch = await this.deps.askGit(folder)

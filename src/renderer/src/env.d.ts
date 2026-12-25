@@ -96,6 +96,7 @@ declare global {
             gitLog: (workspacePath: string, limit?: number) => Promise<any[]>
             gitReset: (workspacePath: string, commitHash: string, hard?: boolean) => Promise<boolean>
             gitCurrentBranches: (folders: string[]) => Promise<(string | null)[]>
+            gitAskCurrentBranch: (folder: string) => Promise<string | null>
             gitListBranches: (workspacePath: string) => Promise<{ current: string; all: string[]; branches: any } | null>
             gitCheckout: (workspacePath: string, branchName: string) => Promise<boolean>
             gitMerge: (workspacePath: string, branchName: string) => Promise<{ success: boolean; data?: { merged: boolean; conflicts?: string[]; alreadyUpToDate?: boolean; uncommittedChanges?: boolean }; error?: string }>

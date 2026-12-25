@@ -748,8 +748,13 @@ export function Sidebar({
             return
         }
 
-        const [parentBranch] = await window.api.gitCurrentBranches([parentWorkspace.path])
-        const mainBranch = parentBranch || 'main'
+        let mainBranch: string
+        try {
+            mainBranch = (await window.api.gitAskCurrentBranch(parentWorkspace.path)) || 'main'
+        } catch {
+            await showAlert('Pull Failed', `Could not read which branch "${parentWorkspace.name}" is on. Nothing was merged.`, 'error')
+            return
+        }
 
         console.log('[handlePullFromMain] ========== START ==========')
         console.log('[handlePullFromMain] Worktree:', worktreeMenuOpen.workspace.name)

@@ -73,6 +73,87 @@ test('a switch made in a terminal shows at the next read', async () => {
     expect(await read(repo)).toBe('main')
 })
 
+test('a HEAD detached at a ref loses the name when the ref moves on, and gets it back', async () => {
+    const repo = newRepo(path.join(root, 'repo'))
+    const first = git(repo, 'rev-parse', 'HEAD')
+    const second = git(repo, 'commit-tree', '-p', 'HEAD', '-m', 'two', 'HEAD^{tree}')
+    const refs: [checkedOut: string, ref: string][] = [
+        ['origin/main', 'refs/remotes/origin/main'],
+        ['main', 'refs/heads/main'],
+        ['rel/v1', 'refs/tags/rel/v1'],
+        ['upstream', 'refs/remotes/upstream/trunk']
+    ]
+    for (const [, ref] of refs) git(repo, 'update-ref', ref, first)
+    git(repo, 'symbolic-ref', 'refs/remotes/upstream/HEAD', 'refs/remotes/upstream/trunk')
+    git(repo, 'tag', 'rel/v2')
+    for (const [checkedOut, ref] of refs) {
+        // git logs no checkout from one detached HEAD to another at the same commit
+        git(repo, 'checkout', '-q', 'main')
+        git(repo, 'checkout', '-q', '--detach', checkedOut)
+        const named = await askGit(repo)
+        expect(await read(repo), checkedOut).toBe(named)
+        git(repo, 'update-ref', ref, second)
+        expect(await askGit(repo), `git names ${checkedOut} anew`).not.toBe(named)
+        expect.soft(await read(repo), `${checkedOut} moved on`).toBe(await askGit(repo))
+        const questions = asked.length
+        await read(repo)
+        expect(asked, 'nothing changed').toHaveLength(questions)
+        git(repo, 'update-ref', ref, first)
+        expect.soft(await read(repo), `${checkedOut} is back`).toBe(named)
+    }
+    git(repo, 'checkout', '-q', 'main')
+    git(repo, 'checkout', '-q', '--detach', 'rel/v1')
+    expect(await read(repo)).toBe('rel/v1')
+    git(repo, 'tag', '-d', 'rel/v1')
+    expect.soft(await read(repo), 'rel/v1 is deleted, rel/v2 stays').toBe(await askGit(repo))
+})
+
+test('a ref that moves while git is asked is seen at the next read', async () => {
+    const repo = newRepo(path.join(root, 'repo'))
+    const second = git(repo, 'commit-tree', '-p', 'HEAD', '-m', 'two', 'HEAD^{tree}')
+    git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    git(repo, 'checkout', '-q', 'origin/main')
+    const moving = new CurrentBranches({
+        askGit: async (folder) => {
+            const answer = await askGit(folder)
+            git(repo, 'update-ref', 'refs/remotes/origin/main', second)
+            return answer
+        },
+        onError: (error) => errors.push(error)
+    })
+    expect(await moving.read([repo])).toEqual(['origin/main'])
+    expect(await moving.read([repo])).toEqual([await askGit(repo)])
+})
+
+test('a .git that is no repository leaves the name to the repository around it', async () => {
+    const outer = newRepo(path.join(root, 'outer'))
+    const unusable: Record<string, (dotGit: string) => void> = {
+        empty: () => {},
+        'no objects': (dotGit) => {
+            fs.mkdirSync(path.join(dotGit, 'refs'))
+            fs.writeFileSync(path.join(dotGit, 'HEAD'), 'ref: refs/heads/inner\n')
+        },
+        'a broken HEAD': (dotGit) => {
+            git(dotGit, 'init', '-q', path.dirname(dotGit))
+            fs.writeFileSync(path.join(dotGit, 'HEAD'), 'junk\n')
+        }
+    }
+    const folders = Object.entries(unusable).map(([name, make]) => {
+        const folder = path.join(outer, name)
+        fs.mkdirSync(path.join(folder, '.git'), { recursive: true })
+        make(path.join(folder, '.git'))
+        return folder
+    })
+    expect(await branches.read(folders)).toEqual(['main', 'main', 'main'])
+    git(outer, 'checkout', '-q', '-b', 'release')
+    expect.soft(await branches.read(folders)).toEqual(['release', 'release', 'release'])
+    git(outer, 'checkout', '-q', '--detach')
+    expect.soft(await branches.read(folders)).toEqual(await Promise.all(folders.map(askGit)))
+    const questions = asked.length
+    await branches.read(folders)
+    expect(asked, 'nothing changed').toHaveLength(questions)
+})
+
 test('a first commit, a new repository and a folder that comes back show', async () => {
     const folder = path.join(root, 'late')
     expect(await read(folder)).toBeNull()

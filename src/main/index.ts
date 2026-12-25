@@ -4784,14 +4784,25 @@ app.whenReady().then(async () => {
         }
     })
 
+    const askGitForBranch = async (folder: string): Promise<string | null> => {
+        const git = simpleGit(folder)
+        return (await git.checkIsRepo()) ? (await git.branch()).current : null
+    }
     const currentBranches = new CurrentBranches({
-        askGit: async (folder) => {
-            const git = simpleGit(folder)
-            return (await git.checkIsRepo()) ? (await git.branch()).current : null
-        },
+        askGit: askGitForBranch,
         onError: (e) => console.error('Git current branch error:', e)
     })
     ipcMain.handle('git-current-branches', (_, folders: string[]) => currentBranches.read(folders))
+
+    // A branch about to be merged: git itself, never a name read earlier
+    ipcMain.handle('git-ask-current-branch', async (_, folder: string) => {
+        try {
+            return await askGitForBranch(folder)
+        } catch (e) {
+            console.error('Git current branch error:', e)
+            throw e
+        }
+    })
 
     ipcMain.handle('git-list-branches', async (_, workspacePath: string) => {
         if (!existsSync(workspacePath)) return null
