@@ -46,11 +46,20 @@ interface Seen {
 }
 type Drawn = 'words' | 'placeholder' | 'caret' | 'block'
 
+/** Chrome draws what was tapped as pressed for a moment after the finger is gone, when its click has already been answered. */
+const nothingPressed = (page: Page): Promise<void> =>
+    expect.poll(() => page.evaluate(() => document.querySelector(':active') === null && !document.getAnimations().some((running) => running instanceof CSSTransition))).toBe(true)
+
+const measure = async (target: Locator, drawn: Drawn = 'words'): Promise<Seen> => {
+    await nothingPressed(target.page())
+    return read(target, drawn)
+}
+
 /** What is drawn, and the layers under it mixed from the top down. `block`: the element's own background against what is under it. */
-const measure = (target: Locator, drawn: Drawn = 'words'): Promise<Seen> =>
+const read = (target: Locator, drawn: Drawn): Promise<Seen> =>
     target.evaluate((element, drawn): Seen => {
         type Rgba = [number, number, number, number]
-        const read = (css: string): Rgba => {
+        const rgba = (css: string): Rgba => {
             const n = (css.match(/-?[\d.]+(?:e-?\d+)?/g) ?? []).map(Number)
             if (css.startsWith('color(srgb')) return [n[0] * 255, n[1] * 255, n[2] * 255, n[3] ?? 1]
             if (css.startsWith('rgb')) return [n[0], n[1], n[2], n[3] ?? 1]
@@ -72,13 +81,13 @@ const measure = (target: Locator, drawn: Drawn = 'words'): Promise<Seen> =>
         if (at < 0) throw new Error(`not in sight: ${element.outerHTML.slice(0, 120)}`)
         let behind: Rgba = [0, 0, 0, 0]
         for (const layer of stack.slice(drawn === 'block' ? at + 1 : at)) {
-            behind = over(behind, read(getComputedStyle(layer).backgroundColor))
+            behind = over(behind, rgba(getComputedStyle(layer).backgroundColor))
             if (behind[3] > 0.999) break
         }
         if (behind[3] <= 0.999) throw new Error('nothing opaque under it')
         const style = getComputedStyle(element)
         const own = { words: style.color, caret: style.caretColor, block: style.backgroundColor, placeholder: getComputedStyle(element, '::placeholder').color }[drawn]
-        const colour = over(read(own), behind)
+        const colour = over(rgba(own), behind)
         const [more, less] = [luminance(colour), luminance(behind)].sort((a, b) => b - a)
         const rounded = (c: Rgba): string => c.slice(0, 3).map(Math.round).join(',')
         return { colour: rounded(colour), behind: rounded(behind), contrast: (more + 0.05) / (less + 0.05) }
@@ -117,13 +126,14 @@ async function tap(cdp: CDPSession, target: Locator): Promise<void> {
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
 }
 
-async function whilePressed<T>(cdp: CDPSession, selector: string, look: () => Promise<T>): Promise<T> {
+async function whilePressed(cdp: CDPSession, target: Locator, selector: string): Promise<Seen> {
+    await nothingPressed(target.page())
     const { root } = await cdp.send('DOM.getDocument')
     const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector })
     await cdp.send('CSS.enable')
     await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['active'] })
     try {
-        return await look()
+        return await read(target, 'words')
     } finally {
         await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] })
     }
@@ -150,7 +160,7 @@ async function look(result: LaunchResult, theme: Theme): Promise<Record<string, 
     seen['Type off'] = await measure(at('phone-terminal-type'))
     seen['size'] = await measure(at('phone-terminal-size'))
     seen['line above the screen'] = await measure(above)
-    seen['Zoom in pressed'] = await whilePressed(cdp, '[data-testid="phone-terminal-zoom-in"]', () => measure(at('phone-terminal-zoom-in')))
+    seen['Zoom in pressed'] = await whilePressed(cdp, at('phone-terminal-zoom-in'), '[data-testid="phone-terminal-zoom-in"]')
     await shot('1-view')
 
     await tap(cdp, at('phone-terminal-type'))
@@ -160,7 +170,7 @@ async function look(result: LaunchResult, theme: Theme): Promise<Record<string, 
     seen['View off'] = await measure(at('phone-terminal-view'))
     seen['placeholder'] = await measure(line, 'placeholder')
     for (const key of await phone.locator('.phone-key').all()) seen[`key ${await key.getAttribute('data-key')}`] = await measure(key)
-    seen['key pressed'] = await whilePressed(cdp, '.phone-key', () => measure(phone.locator('.phone-key').first()))
+    seen['key pressed'] = await whilePressed(cdp, phone.locator('.phone-key').first(), '.phone-key')
     await line.fill('git status')
     seen['typed words'] = await measure(line)
     seen['caret'] = await measure(line, 'caret')
