@@ -76,3 +76,15 @@ test('a switch that worked says nothing', async () => {
     await expect(view.page.getByText('Connections')).toHaveCount(0)
     await expect(view.page.getByText(/not valid/)).toHaveCount(0)
 })
+
+test('what could not be taken out stays named when another connection is turned off and on', async () => {
+    await open('')
+    await turnOffCodex()
+    const left = view.page.getByTestId('agent-hooks-left')
+    await expect(left).toContainText('Codex')
+    const claudeHooks = view.page.locator('button.rounded-full').nth(1)
+    await claudeHooks.click()
+    await expect(left).toContainText('Codex')
+    await claudeHooks.click()
+    await expect(left).toHaveText('Codex — turn completion — not taken outnotify spans multiple lines')
+})
