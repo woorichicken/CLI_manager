@@ -21,6 +21,7 @@ import { classifyAgentProcess, PS_ENV } from './CodexSessionLocator'
 
 /** Cheap enough to run often: a directory listing and a stat per file. */
 const DEFAULT_INTERVAL_MS = 10_000
+const COMMAND_LIMIT = { timeout: 10_000, killSignal: 'SIGKILL' } as const
 
 /**
  * Claude started from the terminal's shell is its child or grandchild (a
@@ -290,7 +291,7 @@ function isOtherAgent(row: ProcessRow | undefined): boolean {
 
 function readProcesses(): Promise<Map<number, ProcessRow>> {
     return new Promise((resolve) => {
-        execFile('ps', ['-axww', '-o', 'pid=,ppid=,args='], { maxBuffer: 32 * 1024 * 1024, env: PS_ENV }, (error, stdout) => {
+        execFile('ps', ['-axww', '-o', 'pid=,ppid=,args='], { maxBuffer: 32 * 1024 * 1024, env: PS_ENV, ...COMMAND_LIMIT }, (error, stdout) => {
             const processes = new Map<number, ProcessRow>()
             if (error) {
                 resolve(processes)
