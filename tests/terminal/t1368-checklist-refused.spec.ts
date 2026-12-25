@@ -375,6 +375,26 @@ test.describe('a deadline refused because the checklist changed', () => {
         expect((await world()).sent).toEqual([MINE])
     })
 
+    test('one opened again with theirs in sight stays open when the refusal comes, and the day picked is saved', async () => {
+        await openTheirs()
+        await set({ answersIn: 1500, copyIn: 200 })
+        await someoneSets(THEIRS)
+        await field().fill(MINE)
+        await field().press('Enter')
+        await expect(by('checklist-due')).toHaveAttribute('title', new RegExp(THEIRS))
+        await by('checklist-due').click()
+        await expect(field()).toHaveValue(THEIRS)
+        await expect(refusal()).toHaveCount(0)
+        await expect(refusal()).toContainText('changed on Mini')
+        await header.page.waitForTimeout(200)
+        await expect(field()).toHaveValue(THEIRS)
+        await expect(field()).toBeFocused()
+        await set({ answersIn: 0 })
+        await field().fill(NEXT)
+        await expect.poll(async () => (await world()).theirDue).toBe(NEXT)
+        await expect(refusal()).toHaveCount(0)
+    })
+
     test('the keyboard stays where the person types by now, and so do the words', async () => {
         await openTheirs()
         await set({ answersIn: 600 })
