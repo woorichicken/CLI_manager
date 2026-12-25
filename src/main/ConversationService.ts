@@ -1267,7 +1267,9 @@ export class ConversationService {
             if (entry.working) {
                 this.bump(sessionId, entry)
                 this.dropIfIdle(sessionId, entry)
-                return { status: 'rejected', reason: 'not_stopped', message: 'OpenCode is still working: it did not take the Stop. Press Stop again.' }
+                const lost = this.refusal(sessionId)
+                if (lost) return { status: 'rejected', reason: 'not_running', message: lost }
+                return { status: 'rejected', reason: 'not_stopped', message: 'The screen still shows OpenCode working. Press Stop again.' }
             }
         }
         this.bump(sessionId, entry)

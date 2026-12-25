@@ -145,7 +145,7 @@ export class OpencodeSessionSync {
         // a session bound to one terminal is no candidate for another in this pass
         const taken = new Set<string>()
         const found: { terminalId: string; id: string; args: string; pid: number }[] = []
-        let incomplete = false
+        const failed: { terminalId: string; named: string | null }[] = []
         for (const row of rows) {
             if (!isInteractiveOpencode(row.args)) continue
             const terminalId = terminalOf(row.pid, parents, ptyPids)
@@ -155,14 +155,14 @@ export class OpencodeSessionSync {
                 id = await this.sessionOf(row, terminalId, store, rows, now, taken)
             } catch (error) {
                 console.warn('[OpencodeSessionSync] session lookup failed:', error)
-                incomplete = true
+                failed.push({ terminalId, named: namedSession(row.args) })
                 continue
             }
             if (!id) continue
             taken.add(id)
             found.push({ terminalId, id, args: row.args, pid: row.pid })
         }
-        if (!incomplete) {
+        if (failed.length === 0) {
             this.mark = mark
             this.titles = titles
             this.scannedAt = now
@@ -180,7 +180,13 @@ export class OpencodeSessionSync {
             }
             return Boolean(link.cliSessionId) && this.reportedFrom.get(terminalId) === process
         }
+        const shownTitle = (terminalId: string): string | null => opencodeTitleStart(this.deps.title(terminalId) ?? '')
+        const mayBeOfAFailedOne = (terminalId: string, id: string): boolean => {
+            const title = shownTitle(terminalId)
+            return failed.some((other) => other.named === id || this.reported.get(other.terminalId) === id || (title !== null && shownTitle(other.terminalId) === title))
+        }
         for (const { terminalId, id, args, pid } of found) {
+            if (this.reported.get(terminalId) !== id && mayBeOfAFailedOne(terminalId, id)) continue
             if (repeat(terminalId, id, String(pid))) continue
             this.reported.set(terminalId, id)
             this.reportedFrom.set(terminalId, String(pid))

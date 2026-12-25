@@ -365,6 +365,49 @@ test.describe('T194 OpenCode session sync', () => {
         ])
     })
 
+    for (const [what, first, second, title] of [
+        ['one title', 'Same title', 'Same title', 'OC | Same title'],
+        ['titles cut to the same words', `${'w'.repeat(37)} one of them`, `${'w'.repeat(37)} the other`, `OC | ${'w'.repeat(37)}…`]
+    ]) {
+        for (const before of [true, false]) {
+            test(`a terminal whose lookup fails does not lose its session to one beside it: ${what}, ${before ? 'bound before' : 'not bound yet'}`, async () => {
+                const s = storeV1()
+                const now = Date.now()
+                const add = s.db.prepare("INSERT INTO session (id, project_id, parent_id, slug, directory, title, version, time_created, time_updated) VALUES (?, 'p', NULL, 's', '/tmp', ?, '1.18.15', 1, ?)")
+                add.run('ses_worked1', first, now - 1000)
+                add.run('ses_opened1', second, now - 600_000)
+                add.run('ses_byname1', 'Another title', now - 600_000)
+                const told: string[] = []
+                const titles: Record<string, string> = { works: title, opened: title, home: 'OpenCode' }
+                let fails = !before
+                const sync = new OpencodeSessionSync({
+                    defaultStore: () => s.path,
+                    ptyPids: () => new Map([[11, 'works'], [12, 'opened'], [13, 'home']]),
+                    title: (id) => titles[id],
+                    onSession: (terminal, id) => told.push(`${terminal} ${id}`),
+                    fullScanMs: 0,
+                    processes: async () => [
+                        { pid: 101, ppid: 11, age: 60, args: 'opencode' },
+                        { pid: 102, ppid: 12, age: 60, args: 'opencode' },
+                        { pid: 103, ppid: 13, age: 60, args: 'opencode --session ses_byname1' }
+                    ],
+                    openFiles: async (pid) => {
+                        if (pid === 101 && fails) throw new Error('database is locked')
+                        return { cwd: '/tmp', files: [s.path] }
+                    }
+                })
+                if (before) await sync.tick()
+                fails = true
+                await sync.tick()
+                expect(told.includes('home ses_byname1'), 'one that is surely not its session is bound at once').toBe(true)
+                fails = false
+                await sync.tick()
+                await sync.tick()
+                expect(told.sort()).toEqual(['home ses_byname1', 'works ses_worked1'])
+            })
+        }
+    }
+
     test('a cut title finds its session: both OpenCode versions, and a cut inside an emoji', () => {
         const s = storeV1()
         const add = (id: string, title: string): void => {
@@ -403,7 +446,7 @@ test.describe('T194 OpenCode session sync', () => {
     })
 
     test('OpenCode Stop returns not_stopped when second Esc prompt never appears', async () => {
-        const makeService = (onEsc?: () => void) => {
+        const makeService = (onEsc?: () => void, inputRefusal?: () => string | null) => {
             let screen = ['   ⬝■■■■■■⬝  esc interrupt']
             const writes: string[] = []
             const deps: ConversationServiceDeps = {
@@ -423,6 +466,7 @@ test.describe('T194 OpenCode session sync', () => {
                     writes.push(data)
                     onEsc?.()
                 },
+                inputRefusal,
                 type: async () => true,
                 onChange: () => undefined,
                 listCommands: () => []
@@ -433,6 +477,11 @@ test.describe('T194 OpenCode session sync', () => {
         const stuck = makeService()
         expect(await stuck.service.interrupt('s')).toMatchObject({ status: 'rejected', reason: 'not_stopped' })
         expect(stuck.writes).toEqual(['\x1b'])
+
+        let away: string | null = null
+        const lost = makeService(() => { away = 'Not connected to that Mac.' }, () => away)
+        expect(await lost.service.interrupt('s')).toEqual({ status: 'rejected', reason: 'not_running', message: 'Not connected to that Mac.' })
+        expect(lost.writes).toEqual(['\x1b'])
 
         const ended = makeService(() => ended.setScreen(['   done']))
         expect(await ended.service.interrupt('s')).toEqual({ status: 'stopped' })
