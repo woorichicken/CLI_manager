@@ -4,7 +4,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { RemoteTranscripts } from '../../src/main/RemoteTranscripts'
 import { TranscriptReader } from '../../src/main/TranscriptReader'
-import { opencodeTerminalTitle } from '../../src/main/transcript/opencodeTranscript'
+import { opencodeTerminalTitles } from '../../src/main/transcript/opencodeTranscript'
 import { sandbox } from './fixtures/fake-ssh-host'
 
 /**
@@ -20,7 +20,7 @@ async function readThere(title: string, text: string): Promise<string[]> {
     const project = join(box.home, 'work')
     const db = new DatabaseSync(store)
     const remote = new RemoteTranscripts({
-        sessions: () => [{ sessionId: 's1', pid: 10, title: opencodeTerminalTitle(title), target: { host: 'fakehost' } }],
+        sessions: () => [{ sessionId: 's1', pid: 10, title: opencodeTerminalTitles(title)[0], target: { host: 'fakehost' } }],
         onConversation: () => {}, dir: join(box.root, 'copies'), controlDir: join(box.root, 'cm'), sshBinary: join(box.bin, 'ssh')
     })
     try {

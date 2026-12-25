@@ -1262,7 +1262,14 @@ export class ConversationService {
             this.dropIfIdle(sessionId, entry)
             return { status: 'rejected', reason: 'not_running', message: NOT_TAKING_INPUT }
         }
-        if (opencode && !armed) await this.secondEsc(sessionId, sender)
+        if (opencode && !armed && !(await this.secondEsc(sessionId, sender))) {
+            await this.refreshScreen(sessionId, entry, true)
+            if (entry.working) {
+                this.bump(sessionId, entry)
+                this.dropIfIdle(sessionId, entry)
+                return { status: 'rejected', reason: 'not_stopped', message: 'OpenCode is still working: it did not take the Stop. Press Stop again.' }
+            }
+        }
         this.bump(sessionId, entry)
         this.dropIfIdle(sessionId, entry)
         return { status: 'stopped' }
@@ -1273,16 +1280,16 @@ export class ConversationService {
      * within OPENCODE_SECOND_ESC_MS (the first was lost, the turn ended): nothing more is sent; an Esc that lands
      * on an idle OpenCode would go to its composer or a dialog (Codex review). Stop can be pressed again.
      */
-    private async secondEsc(sessionId: string, sender: ChatSender | null): Promise<void> {
+    private async secondEsc(sessionId: string, sender: ChatSender | null): Promise<boolean> {
         const deadline = Date.now() + OPENCODE_SECOND_ESC_MS
         while (Date.now() < deadline) {
             await sleep(OPENCODE_SECOND_ESC_POLL_MS)
             await this.deps.mirror.flush(sessionId)
             if (!opencodeAwaitsSecondEsc(this.deps.mirror.screen(sessionId))) continue
-            if ((sender && !sender.allowed()) || this.refusal(sessionId)) return
-            this.write(sessionId, INTERRUPT_KEY)
-            return
+            if ((sender && !sender.allowed()) || this.refusal(sessionId)) return false
+            return this.write(sessionId, INTERRUPT_KEY)
         }
+        return false
     }
 
     /** Whether the terminal took the keys. One that waits for a new shell takes none, and Enter there would start it. */

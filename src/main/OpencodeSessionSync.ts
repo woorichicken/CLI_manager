@@ -3,7 +3,7 @@ import { realpathSync, statSync } from 'fs'
 import path from 'path'
 import { OPENCODE_SESSION_ID, opencodeTitleStart } from './transcript/opencodeTranscript'
 import { hasSession, sessionsIn, sessionsTitled } from './transcript/opencodeStore'
-import { storedArguments } from '../shared/agentCommand'
+import { beforeOpencodePrompt, isInteractiveOpencode, opencodeArguments, opencodeStartCommand, resumableOpencodeCommand as resumableCommand } from '../shared/agentCommand'
 import type { StoredLink } from './ClaudeSessionSync'
 
 /**
@@ -73,17 +73,6 @@ const MAX_DEPTH = 4
 const START_SLACK_MS = 2_000
 /** lsof must not hold a tick forever (a network volume): the tick gives up, the next tries again. */
 const LSOF_TIMEOUT_MS = 10_000
-/** OpenCode 1.x/2.x subcommands outside the full-screen TUI, and CLI-only global switches. */
-const NOT_INTERACTIVE = new Set(['acp', 'agent', 'api', 'attach', 'auth', 'completion', 'db', 'debug', 'export', 'github', 'import', 'machine', 'mcp', 'mini', 'models', 'pair', 'plugin', 'pr', 'providers', 'reload', 'run', 'serve', 'service', 'session', 'stats', 'uninstall', 'update', 'upgrade', 'web', '-h', '--help', '-v', '--version', '--wizard', '--completions'])
-/** Subcommands with a screen of their own: a stored one is opened again as it was. */
-const OWN_SCREEN = new Set(['attach', 'mini'])
-/** Its options that take a value, so the value stays with its option. */
-const VALUE_FLAGS = new Set(['-m', '--model', '--agent', '--port', '--hostname', '--log-level', '--mdns-domain', '--cors', '--server'])
-/** Options that name the session: dropped from a restart command (`--session <id>` is added). */
-const SESSION_FLAGS = new Set(['-s', '--session'])
-const SESSION_SWITCHES = new Set(['-c', '--continue', '--fork'])
-/** What follows is the first prompt. */
-const PROMPT_FLAG = /^--prompt(?:=|$)/
 
 export class OpencodeSessionSync {
     private timer: NodeJS.Timeout | null = null
@@ -152,21 +141,31 @@ export class OpencodeSessionSync {
         if (mark === this.mark && titles === this.titles && now - this.scannedAt < (this.deps.fullScanMs ?? DEFAULT_FULL_SCAN_MS)) return
         const rows = await (this.deps.processes ?? readProcesses)()
         if (rows.length === 0) return // ps failed: next tick tries again
-        this.mark = mark
-        this.titles = titles
-        this.scannedAt = now
         const parents = new Map(rows.map((row) => [row.pid, row.ppid]))
         // a session bound to one terminal is no candidate for another in this pass
         const taken = new Set<string>()
         const found: { terminalId: string; id: string; args: string; pid: number }[] = []
+        let incomplete = false
         for (const row of rows) {
             if (!isInteractiveOpencode(row.args)) continue
             const terminalId = terminalOf(row.pid, parents, ptyPids)
             if (!terminalId) continue
-            const id = await this.sessionOf(row, terminalId, store, rows, now, taken)
+            let id: string | null
+            try {
+                id = await this.sessionOf(row, terminalId, store, rows, now, taken)
+            } catch (error) {
+                console.warn('[OpencodeSessionSync] session lookup failed:', error)
+                incomplete = true
+                continue
+            }
             if (!id) continue
             taken.add(id)
             found.push({ terminalId, id, args: row.args, pid: row.pid })
+        }
+        if (!incomplete) {
+            this.mark = mark
+            this.titles = titles
+            this.scannedAt = now
         }
         // the saved links, read once and only when a repeat is about to be skipped
         let links: ReadonlyMap<string, StoredLink> | undefined | null = null
@@ -241,19 +240,6 @@ function realpath(folder: string): string {
     }
 }
 
-function words(args: string): string[] {
-    return args.trim().split(/\s+/).filter(Boolean)
-}
-
-/** The words after the opencode program — the native `opencode` (Homebrew runs `opencode.exe`), or a script run by node/bun — or null. */
-function opencodeArguments(args: string): string[] | null {
-    const all = words(args)
-    const program = all[0] ? path.basename(all[0]) : ''
-    if (program === 'opencode' || program === 'opencode.exe') return all.slice(1)
-    if ((program === 'node' || program === 'bun') && all[1] && path.basename(all[1]) === 'opencode') return all.slice(2)
-    return null
-}
-
 /** 2.4.3 puts the standalone TUI's SQLite connection in this direct child. */
 function isPrivateServer(args: string): boolean {
     const rest = opencodeArguments(args)
@@ -265,87 +251,17 @@ function storeFromFiles(files: string[]): string | undefined {
     return stores.find((file) => path.basename(path.dirname(file)) === 'opencode') ?? stores[0]
 }
 
-/** An opencode that shows a session in its TUI: not a subcommand (`run`, `serve`, `session list` …). */
-export function isInteractiveOpencode(args: string): boolean {
-    const all = opencodeArguments(args)
-    if (all === null) return false
-    const rest = beforePrompt(all)
-    if (rest.some((word) => NOT_INTERACTIVE.has(word.split('=')[0]) && word.startsWith('-'))) return false
-    const first = firstPlainWord(rest)
-    return first === undefined || !NOT_INTERACTIVE.has(first)
-}
-
-function beforePrompt(words: readonly string[]): readonly string[] {
-    const prompt = words.findIndex((word) => PROMPT_FLAG.test(word))
-    return prompt < 0 ? words : words.slice(0, prompt)
-}
-
-/** A subcommand, or the project folder (`opencode ~/work`). */
-function firstPlainWord(words: readonly string[]): string | undefined {
-    return words.find((word, index) => !word.startsWith('-') && !VALUE_FLAGS.has(words[index - 1] ?? '') && !SESSION_FLAGS.has(words[index - 1] ?? ''))
-}
+export { isInteractiveOpencode, opencodeStartCommand, resumableCommand }
 
 /** The session `--session <id>` / `-s <id>` / `--session=<id>` names, or null. */
 export function namedSession(args: string): string | null {
-    const rest = beforePrompt(opencodeArguments(args) ?? [])
+    const rest = beforeOpencodePrompt(opencodeArguments(args) ?? [])
     for (let i = 0; i < rest.length; i++) {
         const word = rest[i]
         const value = word === '-s' || word === '--session' ? rest[i + 1] : /^--session=(.+)$/.exec(word)?.[1]
         if (value !== undefined) return OPENCODE_SESSION_ID.test(value) ? value : null
     }
     return null
-}
-
-/**
- * The command that started opencode, without the session it named and its first prompt, so `--session <id>`
- * can be added. It ends where the prompt begins: `ps` prints no quotes, so a word of the prompt cannot be told
- * from an option after it: only the agent that may not edit is kept there. Options `ps` cannot hand back word for word (quotes, braces) reduce it to `opencode`;
- * a project folder argument is dropped (the restart runs in the session's folder) unless `keepFolder`.
- */
-export function resumableCommand(args: string, keepFolder = false): string {
-    const rest = opencodeArguments(args)
-    if (rest === null) return 'opencode'
-    const kept: string[] = ['opencode']
-    let i = 0
-    for (; i < rest.length; i++) {
-        const word = rest[i]
-        if (SESSION_SWITCHES.has(word)) continue
-        if (SESSION_FLAGS.has(word)) {
-            i++
-            continue
-        }
-        if (/^--session=/.test(word)) continue
-        if (PROMPT_FLAG.test(word)) break
-        if (!word.startsWith('-') && !keepFolder) continue
-        kept.push(word)
-        if (VALUE_FLAGS.has(word) && i + 1 < rest.length) kept.push(rest[++i])
-    }
-    const all = words(args)
-    const beforeThePrompt = all.slice(0, all.length - rest.length + i)
-    return beforeThePrompt.some((word) => /["'{}\\$`]/.test(word)) ? 'opencode' : [...kept, ...restraints(rest.slice(i), kept)].join(' ')
-}
-
-function restraints(afterThePrompt: readonly string[], kept: readonly string[]): string[] {
-    const plan = afterThePrompt.some((word, i) => word === '--agent=plan' || (word === '--agent' && afterThePrompt[i + 1] === 'plan'))
-    return plan && !kept.some((word) => /^--agent(?:=|$)/.test(word)) ? ['--agent', 'plan'] : []
-}
-
-/**
- * The stored start command, when it is `opencode` and plain words before a first prompt that may be quoted. A folder stays:
- * another Mac's session is opened by the command the person gave, and its conversation is found by that folder.
- * Anything else, and a subcommand without a screen, (it is typed into the shell on restart) falls back to plain `opencode`.
- */
-export function opencodeStartCommand(stored: string | undefined): string {
-    // single spaces only: `\s` would take a newline, and the shell runs what follows it (agy review 11-25)
-    let command = stored?.trim() ?? ''
-    if (!/^opencode(?: [A-Za-z0-9_.:=/@+,~-]+)*$/.test(command)) {
-        const rest = storedArguments(command, 'opencode') ?? []
-        const options = beforePrompt(rest)
-        if (options.length === rest.length || !options.every((word) => /^[A-Za-z0-9_.:=/@+,~-]+$/.test(word))) return 'opencode'
-        command = ['opencode', ...options, ...restraints(rest.slice(options.length), options)].join(' ')
-    }
-    const ownScreen = OWN_SCREEN.has(firstPlainWord(beforePrompt(opencodeArguments(command) ?? [])) ?? '')
-    return ownScreen || isInteractiveOpencode(command) ? resumableCommand(command, true) : 'opencode'
 }
 
 function terminalOf(pid: number, parents: Map<number, number>, ptyPids: Map<number, string>): string | null {

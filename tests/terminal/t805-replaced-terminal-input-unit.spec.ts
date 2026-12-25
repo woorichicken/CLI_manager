@@ -1321,7 +1321,7 @@ const onScreen: { does: string; agent?: string; after: number; keys: string[]; b
     { does: 'picking an option', after: 0, keys: [], go: pickSecond, answer: { status: 'rejected', reason: 'not_running' } },
     { does: 'the Enter of a picked option', after: 1, keys: ['\x1b[B'], go: pickSecond, answer: { status: 'rejected', reason: 'not_running' } },
     { does: 'Stop', after: 0, keys: [], before: (c) => { c.state.working = true }, go: (c) => c.chat.interrupt(SESSION), answer: { status: 'rejected', reason: 'not_running' } },
-    { does: 'the second Esc of Stop', agent: 'opencode', after: 1, keys: ['\x1b'], before: (c) => { c.state.screen = opencodeWorking(c) }, go: (c) => c.chat.interrupt(SESSION), answer: { status: 'stopped' } },
+    { does: 'the second Esc of Stop', agent: 'opencode', after: 1, keys: ['\x1b'], before: (c) => { c.state.screen = opencodeWorking(c) }, go: (c) => c.chat.interrupt(SESSION), answer: { status: 'rejected', reason: 'not_stopped' } },
     { does: 'moving a draft to the terminal', after: 0, keys: [], go: (c) => c.chat.placeDraftInTerminal(SESSION, WORDS), answer: { status: 'refused', reason: 'not_running' } },
     { does: 'moving a draft to the Chat', after: 0, keys: [], before: leaveDraft, go: (c) => c.chat.takeTerminalDraft(SESSION), answer: { status: 'left' } }
 ]
