@@ -67,7 +67,7 @@ opened ones was removed on 2026-12-25; count with `openedBy` or Related's `opene
 | `CLIMANAGER_SESSION_ID` | Every pty is started with its own session id in this variable (same id when the terminal is recreated). |
 | `X-Caller-Session` | Optional request header, REST and MCP alike. The caller copies its `CLIMANAGER_SESSION_ID` into it. Must match `^[A-Za-z0-9_-]{1,64}$`; anything else, or an id that names no session, is **ignored, not rejected**. |
 | Related sessions | Opening a session with the header relates the two (`opened`). Nothing else the header rides on does — input, connecting a conversation, a fork's caller, read, wait, focus (decision 0020). To lead a session you did not open, use the [relation API](#related-sessions). |
-| `openedBy` | On every session object: the session that opened it with the header, `null` otherwise. **Memory only** — an app restart clears it (count with Related's `opened` pairs, which persist). |
+| `openedBy` | On every session object: the session that opened it with the header, `null` otherwise. **Memory only** — an app restart clears it, and so does switching the API off (count with Related's `opened` pairs, which persist). |
 
 **The header is self-reported, so it is a hint, never a permission.** Anyone with the token can claim any
 session id. Access is still decided only by the API being on
