@@ -5,6 +5,8 @@ import { promisify } from 'util'
 
 const execAsync = promisify(exec)
 const LIST_LISTENERS = 'lsof -i -P -n -sTCP:LISTEN'
+/** Refresh waits for the read that runs: one that never ends would stop the list for good. */
+const READ_LIMIT = { timeout: 10_000 }
 
 /** The program's own port: a connected UDP socket is listed as `127.0.0.1:51348->127.0.0.1:9`. */
 function ownPort(address: string | undefined): number | undefined {
@@ -19,10 +21,17 @@ function samePorts(previous: PortInfo[], ports: PortInfo[]): boolean {
     })
 }
 
+interface PortScan {
+    force: boolean
+    done: Promise<void>
+    /** The one scan that follows, for everyone who asked while this one ran. */
+    next?: Promise<void>
+}
+
 export class PortManager {
     private interval: NodeJS.Timeout | null = null
     private lastPorts?: PortInfo[]
-    private activeScan?: { force: boolean }
+    private activeScan?: PortScan
 
     constructor(private readonly isEnabled: () => boolean = () => true) {
         ipcMain.on('ports-ready', event => {
@@ -56,29 +65,36 @@ export class PortManager {
         this.interval = setInterval(poll, 5000)
     }
 
-    private async checkPorts(force = false): Promise<void> {
-        const scan = { force }
+    /** A refresh that is asked for during a refresh waits for it: dropping it each time would show nothing while someone keeps asking. */
+    private checkPorts(force = false): Promise<void> {
+        const running = this.activeScan
+        if (force && running?.force) return running.next ??= running.done.then(() => this.checkPorts(true))
+        const scan: PortScan = { force, done: Promise.resolve() }
         this.activeScan = scan
+        scan.done = this.runScan(scan)
+        return scan.done
+    }
+
+    private async runScan(scan: PortScan): Promise<void> {
         let ports: PortInfo[]
         try {
-            const { stdout } = await execAsync(LIST_LISTENERS)
+            const { stdout } = await execAsync(LIST_LISTENERS, READ_LIMIT)
             if (this.activeScan !== scan) return
-            ports = await this.parseLsof(stdout, this.lastPorts ?? [])
+            ports = await this.parseLsof(stdout, (this.lastPorts ?? []).filter(info => info.cwd || !scan.force))
         } catch (error: any) {
             if (error.code !== 1) console.error('lsof error:', error)
             ports = []
         }
         if (this.activeScan !== scan) return
         this.activeScan = undefined
-        if (!force && this.lastPorts && samePorts(this.lastPorts, ports)) return
+        if (!scan.force && this.lastPorts && samePorts(this.lastPorts, ports)) return
         this.lastPorts = ports
         this.broadcast(ports)
     }
 
     private async parseLsof(output: string, previous: PortInfo[]): Promise<PortInfo[]> {
-        const byPid = new Map(previous.map(info => [info.pid, info]))
         const lines = output.split('\n')
-        const ports: PortInfo[] = []
+        const listeners: Omit<PortInfo, 'cwd'>[] = []
         const seen = new Set<string>()
 
         for (let i = 1; i < lines.length; i++) {
@@ -106,32 +122,31 @@ export class PortManager {
                 const key = `${port}-${pid}`
 
                 if (!seen.has(key)) {
-                    const cached = byPid.get(pid)
-                    let cwd = cached?.command === command ? cached.cwd : undefined
-
-                    if (cwd === undefined) {
-                        cwd = ''
-                        try {
-                            // Use -a to ensure we get only the cwd entry for this specific pid
-                            const { stdout } = await execAsync(`lsof -a -p ${pid} -d cwd -F n`)
-                            const match = stdout.match(/^n(.+)$/m)
-                            if (match) {
-                                cwd = match[1]
-                            }
-                        } catch (e) {
-                            // Ignore error
-                        }
-                    }
-
-                    const info = { port, pid, command, cwd }
-                    byPid.set(pid, info)
-                    ports.push(info)
+                    listeners.push({ port, pid, command })
                     seen.add(key)
                 }
             }
         }
 
-        return ports.sort((a, b) => a.port - b.port)
+        const known = new Map(previous.map(info => [`${info.pid} ${info.command}`, info.cwd]))
+        const folders = await this.foldersOf(listeners.filter(({ pid, command }) => !known.has(`${pid} ${command}`)).map(({ pid }) => pid))
+        return listeners
+            .map(info => ({ ...info, cwd: known.get(`${info.pid} ${info.command}`) ?? folders.get(info.pid) ?? '' }))
+            .sort((a, b) => a.port - b.port)
+    }
+
+    /** One question for all of them. `lsof` exits with 1 when one of them has ended, and still prints the others. */
+    private async foldersOf(pids: number[]): Promise<Map<number, string>> {
+        const folders = new Map<number, string>()
+        if (pids.length === 0) return folders
+        const { stdout } = await execAsync(`lsof -a -p ${[...new Set(pids)].join(',')} -d cwd -F pn`, READ_LIMIT)
+            .catch((error: { stdout?: string }) => ({ stdout: error.stdout ?? '' }))
+        let pid = 0
+        for (const line of stdout.split('\n')) {
+            if (line.startsWith('p')) pid = Number(line.slice(1))
+            else if (line.startsWith('n')) folders.set(pid, line.slice(1))
+        }
+        return folders
     }
 
     private broadcast(ports: PortInfo[]) {
@@ -147,7 +162,7 @@ export class PortManager {
     public async killProcess(pid: number): Promise<boolean> {
         const shown = (this.lastPorts ?? []).filter(info => info.pid === pid)
         try {
-            const { stdout } = await execAsync(LIST_LISTENERS)
+            const { stdout } = await execAsync(LIST_LISTENERS, READ_LIMIT)
             const stillThere = stdout.split('\n').some(line => {
                 const [command, owner, , , , , , , address] = line.trim().split(/\s+/)
                 return Number(owner) === pid && shown.some(info => info.command === command && info.port === ownPort(address))

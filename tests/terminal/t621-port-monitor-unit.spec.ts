@@ -23,7 +23,7 @@ function monitor(enabled = true) {
     const state = {
         enabled, output: listener(10), cwd: '/one', error: 0,
         afterKill: undefined as string | undefined,
-        lists: 0, directories: 0, errors: 0
+        lists: 0, directories: 0, errors: 0, ended: 0, stuck: 0, foldersFail: false
     }
     const windows: { webContents: object }[] = []
     const handlers = new Map<string, (...args: any[]) => any>()
@@ -56,7 +56,13 @@ function monitor(enabled = true) {
     }
     const first = addWindow()
     let nextList: Promise<string> | undefined
-    const exec = async (command: string) => {
+    const exec = async (command: string, options?: { timeout?: number }) => {
+        if (state.stuck > 0) {
+            state.stuck--
+            if (command.includes('-sTCP:LISTEN')) state.lists++
+            // a program that never ends: only a limit ends the wait for it
+            await new Promise((_, reject) => { if (options?.timeout) setImmediate(() => reject({ killed: true, code: null })) })
+        }
         if (command === 'lsof -i -P -n -sTCP:LISTEN') {
             state.lists++
             if (state.error) throw { code: state.error }
@@ -65,7 +71,11 @@ function monitor(enabled = true) {
             return { stdout: 'COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\n' + await output }
         }
         state.directories++
-        return { stdout: 'n' + state.cwd }
+        if (state.foldersFail) throw { code: 1, stdout: '' }
+        const pids = command.match(/ -p ([\d,]+) /)![1].split(',').map(Number)
+        const stdout = pids.filter(pid => pid !== state.ended).map(pid => `p${pid}\nfcwd\nn${state.cwd}\n`).join('')
+        if (pids.includes(state.ended)) throw { code: 1, stdout }
+        return { stdout }
     }
     const mocks = {
         electron: {
@@ -219,6 +229,61 @@ test('T621 a pending poll cannot overwrite a newer refresh or publish after moni
         await settle()
         expect(first.updates.map(ports => ports[0]?.pid ?? null)).toEqual(action === 'refresh' ? [10, 20] : [10, 20, null])
     }
+})
+
+test('T621 a refresh during a refresh drops nothing: the first is shown, and one more reads the list for all who asked', async () => {
+    const { state, first, refresh, delayList } = monitor()
+    await settle()
+    let finish!: (output: string) => void
+    delayList(new Promise(resolve => { finish = resolve }))
+    const answers = [refresh()]
+    await settle()
+    state.output = listener(30)
+    answers.push(refresh(), refresh(), refresh())
+    await settle()
+    expect(state.lists).toBe(2)
+    finish(listener(20))
+    expect(await Promise.all(answers)).toEqual([true, true, true, true])
+    expect(first.updates.map(ports => ports[0]?.pid)).toEqual([10, 20, 30])
+    expect(state.lists).toBe(3)
+})
+
+for (const { name, stuckAfter } of [{ name: 'list', stuckAfter: 0 }, { name: 'question for the folders', stuckAfter: 1 }]) {
+    test(`T621 a ${name} that never ends does not hold up the refreshes after it`, async () => {
+        const { state, first, refresh, delayList } = monitor()
+        await settle()
+        state.output = listener(20)
+        if (stuckAfter === 0) state.stuck = 1
+        else delayList(Promise.resolve(listener(20)).then(output => { state.stuck = 1; return output }))
+        expect(await Promise.all([refresh(), refresh(), refresh()])).toEqual([true, true, true])
+        expect(state.stuck).toBe(0)
+        expect(first.updates.at(-1)).toEqual([{ port: 3000, pid: 20, command: 'node', cwd: '/one' }])
+    })
+}
+
+test('T621 a folder that could not be read is asked for again by a refresh, not by every poll', async () => {
+    const { state, first, refresh, poll } = monitor()
+    await settle()
+    state.output = listener(20)
+    state.foldersFail = true
+    await poll()
+    expect(first.updates.at(-1)?.[0].cwd).toBe('')
+    state.foldersFail = false
+    const asked = state.directories
+    await poll()
+    expect(state.directories).toBe(asked)
+    await refresh()
+    expect(first.updates.at(-1)?.[0].cwd).toBe('/one')
+})
+
+test('T621 the folders of all new programs are asked for at once, and one that has ended hides none of the others', async () => {
+    const { state, first, refresh } = monitor()
+    await settle()
+    state.output = Array.from({ length: 100 }, (_, i) => listener(100 + i, 4000 + i)).join('\n')
+    state.ended = 150
+    await refresh()
+    expect(state.directories).toBe(2)
+    expect(first.updates.at(-1)?.map(info => info.cwd)).toEqual(Array.from({ length: 100 }, (_, i) => i === 50 ? '' : '/one'))
 })
 
 test('T621 Kill Process ends the program shown, on IPv4 and IPv6 and with one of its ports already closed', async () => {
