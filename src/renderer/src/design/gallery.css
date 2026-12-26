@@ -1,0 +1,28 @@
+[data-interface-gallery] {
+    width: min(960px, 100vw - 40px);
+    max-width: none;
+    max-height: calc(100vh - 32px);
+    margin: auto;
+    padding: 24px 32px;
+    background: var(--ds-page);
+    color: var(--ds-ink);
+    font-size: var(--ds-control);
+    line-height: 16px;
+    border: 1px solid var(--ds-line);
+    border-radius: 8px;
+}
+
+[data-interface-gallery]::backdrop { background: rgb(0 0 0 / 75%); }
+
+.gallery-sample {
+    display: grid;
+    grid-template-columns: min(18vw, 180px) minmax(0, 1fr);
+    gap: 20px;
+    border-top: 1px solid var(--ds-line);
+    padding: 16px 0;
+}
+
+button.gallery-focus, .gallery-focus [role=switch] {
+    outline: 2px solid var(--ds-focus);
+    outline-offset: 2px;
+}

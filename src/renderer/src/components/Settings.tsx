@@ -53,6 +53,8 @@ interface UpdateState {
     message?: string
 }
 
+const InterfaceGallery = import.meta.env.DEV ? React.lazy(() => import('../design/InterfaceGallery')) : null
+
 interface SettingsProps {
     isOpen: boolean
     onClose: () => void
@@ -490,6 +492,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                             />
                             {/* Version and Update Section */}
                             <div className="p-3 border-t border-white/5 space-y-2">
+                                {InterfaceGallery && <React.Suspense fallback={null}><InterfaceGallery /></React.Suspense>}
                                 {appVersion && (
                                     <div className="text-center leading-tight relative">
                                         <div className="text-[10px] text-gray-500 flex items-center justify-center gap-1">
