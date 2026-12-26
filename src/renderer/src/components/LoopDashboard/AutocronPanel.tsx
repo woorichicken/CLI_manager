@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CalendarClock, Play, Pause, Plus, Trash2, Pencil, ExternalLink, FolderOpen, MessageSquareText, PanelLeft, Repeat, Search, X } from 'lucide-react'
+import { CalendarClock, Play, Pause, Plus, Trash2, Pencil, ExternalLink, FolderOpen, MessageSquareText, PanelLeft, Repeat } from 'lucide-react'
 import { botOfCron, changedCronWords, type CronInput, type CronRun, type CronSaveResult, type CronState, type CronView } from '../../../../shared/autocron'
 import { DEFAULT_MISSED, MissedPolicy, nextRun, parseCron, WITHIN_MINUTES_MAX } from '../../../../shared/cron'
 import type { LoopProject } from '../../../../shared/types'
@@ -14,6 +14,7 @@ import { AutocronBotField } from './AutocronBotField'
 import { AutocronOwnerBotField, ownerBotWords } from './AutocronOwnerBotField'
 import { CronAgentCommand } from './CronAgentCommand'
 import type { OwnerCronDetail } from '../../../../shared/sharedCrons'
+import { Button, FindField, ListRow } from '../ui'
 import { OwnerCronDetailView, OwnerCronRow, OwnerMacFilter } from './OwnerCrons'
 import { ownerCronKey, useSharedCrons } from '../../hooks/useSharedCrons'
 import type { OwnerCronChoices, OwnerMac } from '../../../../shared/sharedCrons'
@@ -31,8 +32,6 @@ const PRESETS: Array<{ label: string; schedule: string }> = [
     { label: 'Mondays 10:00', schedule: '0 10 * * 1' }
 ]
 
-const PRIMARY_BUTTON = 'px-3 py-1.5 rounded bg-purple-500/80 hover:bg-purple-500 text-xs text-white disabled:opacity-50'
-const SECONDARY_BUTTON = 'px-3 py-1.5 rounded border border-white/15 text-xs text-gray-300 hover:text-white disabled:opacity-50'
 
 export const MISSED_LABELS: Record<MissedPolicy, string> = {
     once: 'Run once when back',
@@ -79,7 +78,7 @@ export function runDetail(run: CronRun): string {
 
 export function RunStatus({ run }: { run: { status: string; trigger: string } | null }) {
     if (!run) return <span className="text-gray-600">never ran</span>
-    const color = run.status === 'started' ? 'text-green-400' : run.status === 'missed' ? 'text-amber-400' : 'text-red-400'
+    const color = run.status === 'started' ? 'text-ds-success' : run.status === 'missed' ? 'text-ds-warning' : 'text-ds-danger'
     const label = run.status === 'started' ? (run.trigger === 'caught-up' ? 'caught up' : 'ran') : run.status
     return <span className={color}>{label}</span>
 }
@@ -248,7 +247,7 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
         else setError(result.error === NO_SUCH_JOB ? 'This job was deleted meanwhile — nothing was saved.' : result.error ?? 'Could not save')
     }
 
-    const label = 'block text-[11px] uppercase tracking-wide text-gray-500 mb-1'
+    const label = 'block text-ds-meta uppercase tracking-wide text-ds-ink-2 mb-1'
     const box = 'bg-white/5 border border-white/10 rounded px-2 py-1.5 text-sm text-gray-200 focus:outline-none focus:border-purple-400/60'
     const field = `w-full ${box}`
 
@@ -267,7 +266,7 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
                                 <option key={entry.id} value={entry.id} disabled={!entry.reachable || entry.older}>{entry.name}{!entry.reachable ? ' — can\'t be reached' : entry.older ? ' — runs an older CLI Manager' : ''}</option>
                             ))}
                         </select>
-                        {mac && <p className="mt-1 text-[11px] text-gray-500">It runs on {mac.name} only, in a folder there — not while {mac.name} is off.</p>}
+                        {mac && <p className="mt-1 text-ds-meta text-gray-500">It runs on {mac.name} only, in a folder there — not while {mac.name} is off.</p>}
                     </div>
                 )}
                 <div>
@@ -279,18 +278,19 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
                     <span className={label}>What runs</span>
                     <div className="flex flex-wrap gap-2">
                         {(['new', 'attach', 'bot'] as const).map((m) => (
-                            <button
+                            <Button
                                 key={m}
                                 type="button"
                                 onClick={() => {
                                     setError(null)
                                     setMode(m)
                                 }}
-                                className={`px-3 py-1.5 rounded text-xs border ${mode === m ? 'border-purple-400/70 bg-purple-500/15 text-purple-200' : 'border-white/10 text-gray-400 hover:text-gray-200'}`}
+                                aria-pressed={mode === m}
+                                className={mode === m ? 'bg-ds-selected' : undefined}
                                 data-testid={`autocron-mode-${m}`}
                             >
                                 {m === 'new' ? 'New session each time' : m === 'attach' ? 'Type into a loop' : 'Wake a bot'}
-                            </button>
+                            </Button>
                         ))}
                     </div>
                 </div>
@@ -331,9 +331,9 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
                                         {there?.folders.map((entry) => <option key={entry.path} value={entry.path} title={entry.path}>{entry.name}</option>)}
                                     </select>
                                 )}
-                                {!picked && <button
+                                {!picked && <Button
                                     type="button"
-                                    className="px-2 rounded border border-white/10 text-gray-400 hover:text-gray-200"
+                                    iconOnly aria-label="Choose folder"
                                     title="Choose folder"
                                     onClick={async () => {
                                         const dir = await window.api.selectDirectory()
@@ -343,7 +343,7 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
                                     }}
                                 >
                                     <FolderOpen size={14} />
-                                </button>}
+                                </Button>}
                             </div>
                         </div>
                     </>
@@ -353,7 +353,7 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
                     <div>
                         <span className={label}>Loop</span>
                         {picked && there && !there.loops ? (
-                            <p className="text-xs text-amber-300">{picked.name} did not say which loops it has.</p>
+                            <p className="text-xs text-ds-warning">{picked.name} did not say which loops it has.</p>
                         ) : loopProjects.length === 0 ? (
                             <p className="text-xs text-gray-500">No loop projects yet — promote a workspace to Loop first.</p>
                         ) : (
@@ -387,7 +387,7 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
                         </select>
                         <input className={`${box} flex-1 min-w-[140px] font-mono`} value={schedule} onChange={(e) => setSchedule(e.target.value)} data-testid="autocron-schedule" />
                     </div>
-                    <p className={`text-xs mt-1 ${preview.ok ? 'text-gray-500' : 'text-red-400'}`} data-testid="autocron-schedule-preview">{preview.text}</p>
+                    <p className={`text-xs mt-1 ${preview.ok ? 'text-gray-500' : 'text-ds-danger'}`} data-testid="autocron-schedule-preview">{preview.text}</p>
                 </div>
 
                 <div>
@@ -408,27 +408,27 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
                     </div>
                 </div>
 
-                {error && <p className="text-xs text-red-400" data-testid="autocron-error">{error}</p>}
+                {error && <p className="text-xs text-ds-danger" data-testid="autocron-error">{error}</p>}
                 <div className="flex flex-wrap gap-2">
                     {/* A new job is saved and run once by default, so the person sees it work before
                         the first scheduled time. Editing is not a reason to run again — Save only. */}
                     {!initial && (
-                        <button type="button" disabled={saving} onClick={() => save(true)} className={PRIMARY_BUTTON} data-testid="autocron-save-run">
+                        <Button type="button" disabled={saving} onClick={() => save(true)} variant="primary" data-testid="autocron-save-run">
                             {saving ? 'Saving…' : 'Save & run now'}
-                        </button>
+                        </Button>
                     )}
                     {/* the second press of a double click, or a key held down, is no answer to «Save again» */}
-                    <button
+                    <Button
                         type="button"
                         disabled={saving}
                         onClick={(e) => (e.detail < 2 ? save(false) : undefined)}
                         onKeyDown={(e) => { if (e.repeat) e.preventDefault() }}
-                        className={initial ? PRIMARY_BUTTON : SECONDARY_BUTTON}
+                        variant={initial ? 'primary' : 'default'}
                         data-testid="autocron-save"
                     >
                         {saving && initial ? 'Saving…' : 'Save'}
-                    </button>
-                    <button type="button" onClick={onCancel} className="px-3 py-1.5 rounded border border-white/10 text-xs text-gray-400 hover:text-gray-200">Cancel</button>
+                    </Button>
+                    <Button type="button" onClick={onCancel}>Cancel</Button>
                 </div>
             </div>
             {!initial && !macId && <CronAgentCommand input={input} problem={preview.ok ? withinProblem : 'The schedule is not a cron expression.'} />}
@@ -503,7 +503,6 @@ function CronDetail({ cron, runs, onEdit, runOnOpen, onRanOnOpen, onShowLoop }: 
     const what = cron.mode === 'new'
         ? `New ${cron.template ? `"${cron.template}"` : cron.agent} session in ${cron.cwd}`
         : cron.mode === 'bot' ? (cron.task === 'tidy' ? `Tidies the memory of the bot "${cron.bot}"` : `Wakes the bot "${cron.bot}"`) : 'Types into a loop'
-    const btn = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-white/10 text-xs text-gray-300 hover:text-white hover:border-white/25 disabled:opacity-50'
 
     // the job's name, buttons, problem line and the Details · Chat switch — shown above either view
     const header = (
@@ -511,19 +510,19 @@ function CronDetail({ cron, runs, onEdit, runOnOpen, onRanOnOpen, onShowLoop }: 
             {/* wraps: the Loop tab beside an open sidebar can be ~320–600px wide (fb-1204 · fb-1205b bae0d852) */}
             <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
                 <div className="min-w-0 max-w-full">
-                    <h2 className="text-base font-semibold text-gray-100 truncate">{cron.name}</h2>
-                    <p className="text-xs text-gray-500 mt-0.5 truncate">{what}</p>
+                    <h2 className="text-ds-detail-title font-semibold text-ds-ink truncate">{cron.name}</h2>
+                    <p className="text-ds-control text-ds-ink-2 mt-0.5 truncate">{what}</p>
                 </div>
-                <div className="flex flex-wrap gap-2 shrink-0">
-                    <button className={`${btn} whitespace-nowrap`} disabled={busy} onClick={runNow} data-testid="autocron-run-now"><Play size={12} /> {busy ? 'Starting…' : 'Run now'}</button>
-                    <button className={`${btn} whitespace-nowrap`} onClick={toggle} data-testid="autocron-toggle">{cron.enabled ? <><Pause size={12} /> Pause</> : <><Play size={12} /> Resume</>}</button>
-                    <button className={`${btn} whitespace-nowrap`} onClick={onEdit}><Pencil size={12} /> Edit</button>
-                    <button className={btn} onClick={remove} title="Delete"><Trash2 size={12} /></button>
+                <div className="flex flex-wrap gap-2 max-w-full">
+                    <Button disabled={busy} onClick={runNow} data-testid="autocron-run-now"><Play size={14} /> {busy ? 'Starting…' : 'Run now'}</Button>
+                    <Button onClick={toggle} data-testid="autocron-toggle">{cron.enabled ? <><Pause size={14} /> Pause</> : <><Play size={14} /> Resume</>}</Button>
+                    <Button onClick={onEdit}><Pencil size={14} /> Edit</Button>
+                    <Button iconOnly variant="danger" aria-label="Delete" onClick={remove} title="Delete"><Trash2 size={14} /></Button>
                 </div>
             </div>
 
-            {cron.problem && <p className="mt-3 text-xs text-red-400" data-testid="autocron-problem">{cron.problem}</p>}
-            {message && <p className="mt-3 text-xs text-amber-400">{message}</p>}
+            {cron.problem && <p className="mt-3 text-xs text-ds-danger" data-testid="autocron-problem">{cron.problem}</p>}
+            {message && <p className="mt-3 text-xs text-ds-warning">{message}</p>}
 
             {/* An attach job types into a loop; that loop's terminal in the Loops tab is where to talk. */}
             {cron.mode === 'new' && (
@@ -560,7 +559,7 @@ function CronDetail({ cron, runs, onEdit, runOnOpen, onRanOnOpen, onShowLoop }: 
                 <dt className="text-gray-500 whitespace-nowrap">Next run</dt><dd className="text-gray-300 min-w-0 break-words" data-testid="autocron-next">{!cron.enabled ? 'paused' : cron.apiOff ? 'waits for the Control API' : formatWhen(cron.nextRunAt)}</dd>
                 <dt className="text-gray-500 whitespace-nowrap">If missed</dt><dd className="text-gray-300 min-w-0 break-words">{MISSED_LABELS[cron.missed.policy]}{cron.missed.policy === 'once' ? ` (within ${cron.missed.withinMinutes / 60} h)` : ''}</dd>
                 {cron.mode !== 'bot' && cron.ownerBot && (
-                    <><dt className="text-gray-500 whitespace-nowrap">Belongs to</dt><dd className={`min-w-0 break-words ${cron.ownerBotMissing ? 'text-amber-300' : 'text-gray-300'}`} data-testid="autocron-owner-bot-line">{ownerBotWords(cron.ownerBot, cron.ownerBotMissing)}</dd></>
+                    <><dt className="text-gray-500 whitespace-nowrap">Belongs to</dt><dd className={`min-w-0 break-words ${cron.ownerBotMissing ? 'text-ds-warning' : 'text-gray-300'}`} data-testid="autocron-owner-bot-line">{ownerBotWords(cron.ownerBot, cron.ownerBotMissing)}</dd></>
                 )}
                 <dt className="text-gray-500 whitespace-nowrap">Made by</dt>
                 <dd className="text-gray-300 min-w-0 break-words" data-testid="autocron-made-by">
@@ -569,7 +568,7 @@ function CronDetail({ cron, runs, onEdit, runOnOpen, onRanOnOpen, onShowLoop }: 
                 <dt className="text-gray-500 whitespace-nowrap">Prompt</dt><dd className="text-gray-300 font-mono min-w-0 whitespace-pre-wrap break-words">{cron.task === 'tidy' ? 'Tidy memory — the tidy-up request' : cron.prompt}</dd>
             </dl>
 
-            <h3 className="mt-6 mb-2 text-[11px] uppercase tracking-wide text-gray-500">Runs</h3>
+            <h3 className="mt-6 mb-2 text-ds-meta uppercase tracking-wide text-ds-ink-2">Runs</h3>
             {runs.length === 0 ? (
                 <p className="text-xs text-gray-600">No runs yet.</p>
             ) : (
@@ -728,39 +727,22 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop, requestedJob }
     const jobsList = (
         <>
             <div className="flex items-center justify-between px-3 py-2 border-b border-white/5 shrink-0">
-                <span className="text-[11px] uppercase tracking-wide text-gray-500">Jobs</span>
-                <button
-                    className="flex items-center gap-1 text-xs text-purple-300 hover:text-purple-200"
+                <span className="text-ds-meta uppercase tracking-wide text-ds-ink-2">Jobs</span>
+                <Button
                     onClick={() => {
                         setEditing('new')
                         closeListDrawer(false)
                     }}
                     data-testid={collapsed ? undefined : 'autocron-new'}
                 >
-                    <Plus size={12} /> New
-                </button>
+                    <Plus size={14} /> New
+                </Button>
             </div>
             {(searchable || others.macs.length > 0) && (
-                <div className={`flex gap-1.5 px-3 py-2 border-b border-white/5 shrink-0 ${layout.mode === 'wide' ? '' : 'flex-col'}`}>
+                <div className={`flex gap-2 px-3 py-2 border-b border-ds-line shrink-0 ${layout.mode === 'wide' ? '' : 'flex-col'}`}>
                     {searchable && (
-                        <div className={`flex items-center gap-1 h-7 min-w-0 px-1.5 rounded border border-white/10 bg-white/5 focus-within:border-blue-400 text-gray-400 ${layout.mode === 'wide' && others.macs.length ? 'w-[152px]' : 'w-full'}`}>
-                            <Search size={12} className="shrink-0" />
-                            <input ref={find} type="text" value={query} aria-label="Find jobs" placeholder="Find jobs"
-                                className="min-w-0 flex-1 bg-transparent text-xs text-gray-100 outline-none"
-                                onChange={event => setQuery(event.target.value)}
-                                onKeyDown={event => {
-                                    if (event.key !== 'Escape' || event.nativeEvent.isComposing || !query) return
-                                    event.preventDefault()
-                                    event.stopPropagation()
-                                    setQuery('')
-                                }} />
-                            {query && <>
-                                <span className="text-[11px] shrink-0" aria-live="polite">{shown} / {total}</span>
-                                <button type="button" aria-label="Clear search" className="p-0.5 hover:text-white" onClick={() => {
-                                    setQuery('')
-                                    find.current?.focus()
-                                }}><X size={12} /></button>
-                            </>}
+                        <div className="w-[152px] max-w-full shrink-0">
+                            <FindField ref={find} label="Find jobs" shortcut value={query} onChange={setQuery} matches={shown} total={total} />
                         </div>
                     )}
                     {others.macs.length > 0 && <OwnerMacFilter macs={others.macs} value={onMac} onChange={setOnMac} />}
@@ -769,23 +751,20 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop, requestedJob }
             <div className="flex-1 overflow-y-auto">
                 {shown === 0 && <p className="px-3 py-4 text-xs text-gray-400 break-words">{words ? `No job matches “${words}”` : olderMac ? `${olderMac.name} runs an older CLI Manager — its jobs show here once it is updated.` : 'No jobs yet.'}</p>}
                 {ownShown.map((c) => (
-                    <button
+                    <ListRow
                         key={c.id}
                         onClick={() => pick(c.id)}
-                        className={`w-full text-left px-3 py-2 border-b border-white/5 ${c.id === selectedId && editing === null ? 'bg-blue-500/20' : 'hover:bg-white/[0.03]'}`}
+                        selected={c.id === selectedId && editing === null}
                         data-testid="autocron-item"
-                    >
-                        <div className="flex items-center gap-2">
-                            <CalendarClock size={12} className={c.enabled ? 'text-purple-400 shrink-0' : 'text-gray-600 shrink-0'} />
-                            <span className={`text-sm truncate ${c.enabled ? 'text-gray-200' : 'text-gray-500'}`}>{c.name}</span>
-                        </div>
-                        <div className="flex justify-between gap-2 text-[11px] mt-0.5 pl-5">
-                            <span className={`truncate ${c.enabled && c.apiOff ? 'text-amber-400' : 'text-gray-500'}`}>
+                        secondary={<>
+                            <span className={`truncate ${c.enabled && c.apiOff ? 'text-ds-warning' : ''}`}>
                                 {!c.enabled ? 'paused' : c.apiOff ? 'waits for the Control API' : `next ${formatWhen(c.nextRunAt)}`}
                             </span>
                             {c.lastRun && c.lastRun.status !== 'started' && <span className="shrink-0"><RunStatus run={c.lastRun} /></span>}
-                        </div>
-                    </button>
+                        </>}
+                    >
+                        <span className={c.enabled ? undefined : 'text-ds-ink-2'}>{c.name}</span>
+                    </ListRow>
                 ))}
                 {othersShown.map((entry) => (
                     <OwnerCronRow key={entry.key} cron={entry} selected={entry.key === selectedId && editing === null} onPick={() => pick(entry.key)} />
@@ -826,17 +805,16 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop, requestedJob }
                             <span className="truncate">{selected?.name ?? selectedThere?.copy.name ?? 'Jobs'}</span>
                             <span className="text-gray-500 font-mono shrink-0">({crons.length + others.crons.length})</span>
                         </button>
-                        <button
+                        <Button
                             type="button"
-                            className="flex items-center gap-1 text-xs text-purple-300 hover:text-purple-200 shrink-0"
                             onClick={() => {
                                 setEditing('new')
                                 setListDrawerOpen(false)
                             }}
                             data-testid="autocron-new"
                         >
-                            <Plus size={12} /> New
-                        </button>
+                            <Plus size={14} /> New
+                        </Button>
                     </div>
                 )}
 
@@ -887,7 +865,7 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop, requestedJob }
                         <CalendarClock size={36} className="text-purple-400/40" />
                         <p className="text-sm text-gray-400">Run an agent on a schedule</p>
                         <p className="text-xs text-gray-600 max-w-xs">Open a new Claude or Codex session with a prompt, or type into a loop — every day, every hour, on weekdays.</p>
-                        <button className="mt-2 px-3 py-1.5 rounded bg-purple-500/80 hover:bg-purple-500 text-xs text-white" onClick={() => setEditing('new')}>New job</button>
+                        <Button className="mt-2" onClick={() => setEditing('new')}>New job</Button>
                     </div>
                 )}
             </div>

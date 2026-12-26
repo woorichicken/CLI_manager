@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Play, RotateCcw, Trash2 } from 'lucide-react'
 import { Button, CopyButton, ListRow } from '../ui'
-import './OwnerLoops.css'
 import type { LoopStatus } from '../../../../shared/types'
 import { asOfWords } from '../../../../shared/hostCatalog'
 import type { OwnerCronChoices, OwnerMac } from '../../../../shared/sharedCrons'
@@ -34,7 +33,7 @@ export function OwnerLoopRow({ loop, selected, onPick }: { loop: OwnerLoop; sele
             leading={<StatusDot status={statusOf(loop)} />}
             secondary={<>
                 <span className="truncate">#{copy.loopCount} · {mac.reachable ? formatRelativeTime(copy.lastLoopAt) : "can't be reached"}</span>
-                <OwnerMacMark mac={mac} />
+                <OwnerMacMark mac={mac} plain />
             </>}
         >
             {copy.name}
@@ -80,7 +79,7 @@ export function OwnerLoopDetail({ loop }: { loop: OwnerLoop }): React.ReactEleme
                 <div className="flex items-center gap-2 min-w-0 max-w-full min-h-7">
                     <h2 className="text-ds-detail-title font-semibold text-ds-ink truncate" title={copy.name}>{copy.name}</h2>
                     <CopyButton label="loop name" value={copy.name} />
-                    <OwnerMacMark mac={mac} />
+                    <OwnerMacMark mac={mac} plain />
                 </div>
                 <div className="flex flex-wrap gap-2 shrink-0" title={readOnly ?? undefined}>
                     {copy.running ? (
