@@ -208,9 +208,12 @@ export function PhoneTerminal({ sessionId, deviceRole }: { sessionId: string; de
     // only a live connection takes input: while it reconnects the line keeps its text (ovis useTerminalSends.ts:158)
     const connected = term.status === 'live' && (drawn > 0 || term.late)
     const sendLine = useCallback(() => {
-        if (!connected || !term.sendLine(line, ENTER_GAP_MS)) return
-        keepDraft(sessionId, { line: '', onScreen: '' })
-        setLineState('')
+        if (!connected) return
+        term.sendLine(line, ENTER_GAP_MS, () => {
+            if (drafts.get(sessionId)?.line !== line) return
+            keepDraft(sessionId, { line: '', onScreen: '' })
+            setLineState('')
+        })
     }, [connected, line, term, sessionId])
 
     const lineSelection = useRef<LineSelection>({ from: 0, to: 0 })

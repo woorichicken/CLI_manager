@@ -107,7 +107,7 @@ export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: Pho
     ws.on('message', (raw) => {
         // closing (revoked, Phone off, exited) or no longer allowed: nothing more reaches the pty
         if (closed || ws.readyState !== ws.OPEN || !stillAllowed()) return
-        let message: { type?: unknown; data?: unknown } | null = null
+        let message: { type?: unknown; data?: unknown; lineId?: unknown } | null = null
         try {
             message = JSON.parse(String(raw))
         } catch {
@@ -127,20 +127,26 @@ export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: Pho
             )
             return
         }
+        const lineId = typeof message.lineId === 'number' && Number.isSafeInteger(message.lineId) ? message.lineId : undefined
         if (role !== 'drive') {
-            sendMessage({ type: 'error', reason: 'view_only', message: 'This device can only watch.' })
+            sendMessage({ type: 'error', lineId, reason: 'view_only', message: 'This device can only watch.' })
             return
         }
         if (typeof message.data !== 'string' || message.data.length === 0) return
         if (message.data.length > PHONE_MAX_INPUT_LENGTH) {
-            sendMessage({ type: 'error', reason: 'too_large', message: `Input is limited to ${PHONE_MAX_INPUT_LENGTH} characters at a time.` })
+            sendMessage({ type: 'error', lineId, reason: 'too_large', message: `Input is limited to ${PHONE_MAX_INPUT_LENGTH} characters at a time.` })
             return
         }
         if (!typed) {
             typed = true
             deps.personWrites?.(sessionId)
         }
-        if (deps.terminals.writeInput(sessionId, message.data)) deps.recordPhoneInput(sessionId, 'typed in the terminal')
+        if (!deps.terminals.writeInput(sessionId, message.data)) {
+            sendMessage({ type: 'error', lineId, reason: 'input_refused', message: 'The terminal did not accept the input. Check the connection.' })
+            return
+        }
+        if (lineId !== undefined) sendMessage({ type: 'accepted', lineId })
+        deps.recordPhoneInput(sessionId, 'typed in the terminal')
     })
 
     void deps.terminals.attachRemote(sessionId, sink).then((attached) => {
@@ -155,7 +161,7 @@ export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: Pho
             return
         }
         detach = attached.detach
-        sendMessage({ type: 'snapshot', data: attached.snapshot ?? '', cols: attached.cols, rows: attached.rows, role })
+        sendMessage({ type: 'snapshot', data: attached.snapshot ?? '', cols: attached.cols, rows: attached.rows, role, inputAck: true })
         for (const data of queued.splice(0)) sendMessage({ type: 'output', data })
         ready = true
     })

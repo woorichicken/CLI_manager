@@ -28,6 +28,7 @@ export const TERMINAL_THEME = { background: '#0f0f12', foreground: '#e0e0e0', cu
 const RECONNECT_BASE_MS = 250
 const RECONNECT_MAX_MS = 5000
 const STABLE_MS = 10_000
+const INPUT_ACK_MS = 10_000
 /** Away from the page this long, the socket is not trusted on return — the chat's rule (phoneChatTransport.ts). */
 const STALE_AFTER_MS = 5_000
 /** A screen that takes longer than this to draw no longer keeps a line from being sent. */
@@ -73,7 +74,7 @@ export interface PhoneTerminalHandle {
      * closed in between, the Enter is dropped rather than sent alone on the next one. False when
      * the text could not go (not connected, or longer than the Mac takes — `notice` says so), so the caller keeps it.
      */
-    sendLine(text: string, gapMs: number): boolean
+    sendLine(text: string, gapMs: number, accepted?: () => void): boolean
     applicationCursorKeys(): boolean
     scrollPages(pages: number): void
     scrollToBottom(): void
@@ -90,6 +91,9 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
     const socketRef = useRef<WebSocket | null>(null)
     /** Lines whose Enter is still to go on this connection. */
     const entersDue = useRef(0)
+    const inputAck = useRef(false)
+    const nextLine = useRef(0)
+    const pending = useRef<{ id: number; finish: (accepted: boolean) => void } | null>(null)
     const afterEnters = useRef<(() => void) | null>(null)
     const [status, setStatus] = useState<TerminalStatus>('connecting')
     const [drawn, setDrawn] = useState(0)
@@ -172,6 +176,7 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
             markDrawn(0)
             const number = ++connection
             const socket = new WebSocket(socketUrl(`${PHONE_API.terminal}?session=${encodeURIComponent(sessionId)}`))
+            inputAck.current = false
             socketRef.current = socket
             socket.onmessage = (event) => {
                 let message: PhoneTerminalServerMessage
@@ -182,6 +187,7 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
                 }
                 switch (message.type) {
                     case 'snapshot': {
+                        inputAck.current = message.inputAck === true
                         let above = 0
                         filling = true
                         drawWait = window.setTimeout(() => setLate(true), DRAW_WAIT_MS)
@@ -220,13 +226,20 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
                     case 'exit':
                         setStatus('exited')
                         break
+                    case 'accepted':
+                        if (pending.current?.id === message.lineId) pending.current.finish(true)
+                        break
                     case 'error':
+                        if (pending.current && pending.current.id === message.lineId) pending.current.finish(false)
                         showNotice(message.message)
                         break
                 }
             }
             socket.onclose = () => {
-                if (socketRef.current === socket) socketRef.current = null
+                if (socketRef.current === socket) {
+                    socketRef.current = null
+                    pending.current?.finish(false)
+                }
                 if (stopped) return
                 setStatus((current) => (current === 'exited' ? current : 'closed'))
                 markDrawn(0)
@@ -243,6 +256,8 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
             const old = socketRef.current
             if (stopped || retry !== null) return
             if (old) {
+                afterEnters.current = null
+                pending.current?.finish(false)
                 old.onclose = null
                 old.onmessage = null
                 old.close()
@@ -281,6 +296,8 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
             if (drawWait !== null) window.clearTimeout(drawWait)
             if (frame) window.cancelAnimationFrame(frame)
             for (const watcher of watchers) watcher.dispose()
+            afterEnters.current = null
+            pending.current?.finish(false)
             socketRef.current?.close()
             socketRef.current = null
             term.dispose()
@@ -296,34 +313,53 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
         return true
     }, [])
 
-    const sendLine = useCallback((text: string, gapMs: number): boolean => {
+    const sendLine = useCallback((text: string, gapMs: number, accepted?: () => void): boolean => {
         const socket = socketRef.current
-        if (!socket || socket.readyState !== WebSocket.OPEN) return false
+        if (!socket || socket.readyState !== WebSocket.OPEN || pending.current) return false
         // the Mac would refuse the text and still take the Enter after it
         if (text.length > PHONE_MAX_INPUT_LENGTH) {
             showNotice(`Input is limited to ${PHONE_MAX_INPUT_LENGTH} characters at a time.`)
             return false
         }
-        const input = (data: string): void => {
-            const message: PhoneTerminalClientMessage = { type: 'input', data }
-            socket.send(JSON.stringify(message))
-        }
-        if (!text) {
-            input('\r')
-            return true
-        }
-        input(text)
-        // the program sees the text land before its Enter, as typed
+        if (!text) return send('\r')
         entersDue.current++
-        window.setTimeout(() => {
-            if (socketRef.current === socket && socket.readyState === WebSocket.OPEN) input('\r')
+        const done = (): void => {
             if (--entersDue.current > 0) return
             const then = afterEnters.current
             afterEnters.current = null
             then?.()
-        }, gapMs)
+        }
+        const enter = (): void => {
+            setNotice(null)
+            accepted?.()
+            window.setTimeout(() => {
+                if (socketRef.current === socket) send('\r')
+                done()
+            }, gapMs)
+        }
+        if (!inputAck.current) {
+            send(text)
+            enter()
+            return true
+        }
+        const id = ++nextLine.current
+        const timer = window.setTimeout(() => {
+            pending.current?.finish(false)
+            showNotice('No confirmation. Check the terminal before sending again.')
+        }, INPUT_ACK_MS)
+        pending.current = {
+            id,
+            finish: (ok) => {
+                window.clearTimeout(timer)
+                pending.current = null
+                if (ok) enter()
+                else done()
+            }
+        }
+        const message: PhoneTerminalClientMessage = { type: 'input', data: text, lineId: id }
+        socket.send(JSON.stringify(message))
         return true
-    }, [showNotice])
+    }, [showNotice, send])
 
     const subscribe = useCallback((listener: () => void) => {
         listeners.current.add(listener)
