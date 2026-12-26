@@ -510,7 +510,8 @@ test('any agent over REST and MCP: add, change and remove a hook of the person, 
 })
 
 test('Chat reads what the hook added as its own row, not as the person\'s words, and no other hook\'s output', () => {
-    const record = (command: string, content: string, event = 'SessionStart') => ({ type: 'attachment', uuid: 'u1', parentUuid: null, timestamp: '2026-12-26T00:00:00.000Z', attachment: { type: 'hook_success', hookName: `${event}:compact`, hookEvent: event, content, command } })
+    let records = 0
+    const record = (command: string, content: string, event = 'SessionStart') => ({ type: 'attachment', uuid: `u${++records}`, parentUuid: null, timestamp: '2026-12-26T00:00:00.000Z', attachment: { type: 'hook_success', hookName: `${event}:compact`, hookEvent: event, content, command } })
     const ours = textHookCommand('/h/.climanager/hooks/climanager-text-hooks.sh', 'compact')
     const mention = 'echo /h/.climanager/hooks/climanager-text-hooks.sh'
     const turns = parseClaudeTranscript([record(mention, 'not ours'), record(ours, '[CLI Manager hook «Before asking»]\nrules'), record('/other.sh', 'other'), record(ours, ''), record(ours, 'x', 'Stop')].map((line) => JSON.stringify(line)).join('\n'))

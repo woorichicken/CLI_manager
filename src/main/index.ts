@@ -2207,6 +2207,8 @@ const conversationService: ConversationService = new ConversationService({
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
     openFork: (input) => controlApiService.openFork(input),
     markApiTurns: (sessionId, turns, agent) => apiInputs.mark(sessionId, turns, sessionNameOf, agent, hostApiInputs.entriesFor(sessionId, turns)),
+    markApiTurnsForSnapshot: async (sessionId, turns, agent) =>
+        apiInputs.mark(sessionId, turns, sessionNameOf, agent, await hostApiInputs.entriesBeforeShowing(sessionId, turns)),
     // a reply thread (threadSessionIds' rule): its first Chat message gets the work-session brief (fb-1204 a71d6af7)
     threadForkedAt: (id) => sessionRelations.list().find((r) => r.to === id && !r.dismissed && r.kind === 'opened' && r.anchor)?.at ?? null,
     onChange: (sessionId, revision) => {
