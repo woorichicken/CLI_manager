@@ -34,15 +34,28 @@ export function threadDisplayName(name: string): string {
     return shown.trim() ? shown : name
 }
 
-/** Resolve the exact parent reply in a paged snapshot; a stale indexed anchor must never quote a different reply. */
-export function replyForThread(snapshot: Pick<ConversationSnapshot, 'turns' | 'totalTurns'>, thread: Pick<ChatThread, 'turnTs' | 'turnIndex'>): ConversationTurn | undefined {
-    if (thread.turnIndex !== undefined) {
-        const localIndex = thread.turnIndex - snapshot.totalTurns + snapshot.turns.length
-        const turn = Number.isInteger(localIndex) ? snapshot.turns[localIndex] : undefined
-        return turn?.role === 'assistant' && turn.ts === thread.turnTs ? turn : undefined
-    }
-    return snapshot.turns.find((turn) => turn.role === 'assistant' && turn.ts === thread.turnTs)
+type ReplySnapshot = Pick<ConversationSnapshot, 'turns' | 'totalTurns'> & Partial<Pick<ConversationSnapshot, 'agent' | 'truncated'>>
+
+export function threadReplyIndex(snapshot: ReplySnapshot, thread: Pick<ChatThread, 'turnTs' | 'turnIndex'>): number {
+    const { turns } = snapshot
+    const matches = (turn: ConversationTurn | undefined): boolean => turn?.role === 'assistant' && turn.ts === thread.turnTs
+    if (thread.turnIndex === undefined) return turns.findIndex(matches)
+    if (!Number.isInteger(thread.turnIndex)) return -1
+
+    const localIndex = thread.turnIndex - snapshot.totalTurns + turns.length
+    if (matches(turns[localIndex])) return localIndex
+    if (snapshot.agent !== 'claude' || snapshot.truncated !== false || snapshot.totalTurns !== turns.length ||
+        !thread.turnTs || !Number.isFinite(Date.parse(thread.turnTs))) return -1
+
+    const earlier = turns.findIndex(matches)
+    return earlier >= 0 && earlier < localIndex && !turns.some((turn, index) => index > earlier && matches(turn)) ? earlier : -1
 }
+
+export function replyForThread(snapshot: ReplySnapshot, thread: Pick<ChatThread, 'turnTs' | 'turnIndex'>): ConversationTurn | undefined {
+    return snapshot.turns[threadReplyIndex(snapshot, thread)]
+}
+
+export const ANSWER_LINK = /!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g
 
 const QUOTE_MAX_LINES = 3
 const QUOTE_MAX_CHARS = 240
@@ -57,7 +70,7 @@ function plainLine(line: string): string {
         .replace(/^#{1,6}\s+/, '').replace(/\s+#+$/, '')
         .replace(/^(?:[-+*]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, '')
         .replace(/^>\s?/, '')
-        .replace(/!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
+        .replace(ANSWER_LINK, '$1')
         .replace(/\*\*|__|~~/g, '')
         .replace(/(^|[\s(])([*_])(?=\S)(.+?\S|\S)\2(?=$|[\s).,!?:;])/g, '$1$3')
         .replace(/\u0000(\d+)\u0000/g, (_match, index: string) => code[Number(index)])

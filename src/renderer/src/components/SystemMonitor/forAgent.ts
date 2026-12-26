@@ -36,6 +36,8 @@ export function resourcesForAgent(view: ResourcesAtView, events: ResourceEvent[]
     const near = events.filter((event) => Math.abs(event.at - at) <= EVENTS_AROUND_MS || Math.abs((event.until ?? event.at) - at) <= EVENTS_AROUND_MS)
     if (near.length) lines.push('', 'Within an hour of it:', ...near.map((event) => `- ${zonedIso(event.at)} ${event.title} — ${event.detail}`))
     const path = `/v1/resources/at?time=${encodeURIComponent(zonedIso(at))}`
-    lines.push('', `More: GET ${path}${otherMac ? ` on ${view.mac}'s Control API (/v1/hosts/<its name here>/api${path})` : ' on the Control API'}, or the MCP tool get_resources_at.`)
+    lines.push('', otherMac
+        ? `For more from ${view.mac}, use host_api with its Remote hosts name and path ${path}, or GET /v1/hosts/<its name here>/api${path}.`
+        : `For more, GET ${path} on the Control API or use the MCP tool get_resources_at.`)
     return lines.join('\n')
 }

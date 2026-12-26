@@ -147,6 +147,7 @@ export class NoticeDelivery {
         if (!fresh) return false
         if (job.kind === 'notice' && !noticeActive(fresh, this.now())) return false
         const line = job.kind === 'notice' ? noticeLine(fresh) : releaseLine(fresh)
+        const typedAt = this.now().getTime()
         let result: NoticeAttempt
         try {
             result = await this.deps.attempt(job.sessionId, line, this.deps.quietMs ?? NOTICE_QUIET_MS)
@@ -154,7 +155,7 @@ export class NoticeDelivery {
             console.warn('[notices] delivery failed', job.sessionId, error)
             result = { status: 'waiting', reason: 'failed' }
         }
-        const at = Date.now()
+        const at = this.now().getTime()
         if (result.status === 'gone') return false
         if (result.status === 'waiting') {
             this.wait(job, result.reason, at)
@@ -163,12 +164,14 @@ export class NoticeDelivery {
         if (result.status === 'sent') {
             if (job.kind === 'notice') store.noteSent(job.notice.id, job.sessionId, at)
             else store.noteReleaseSent(job.notice.id, job.sessionId, at)
+        } else if (result.status === 'unknown') {
+            store.noteUnknown(job.notice.id, job.sessionId, job.kind, at)
         } else if (job.kind === 'notice') {
             store.noteLeft(job.notice.id, job.sessionId, at)
         } else {
             store.noteReleaseLeft(job.notice.id, job.sessionId, at)
         }
-        this.deps.onTyped?.(job.sessionId, line, at)
+        this.deps.onTyped?.(job.sessionId, line, typedAt)
         return true
     }
 

@@ -78,6 +78,7 @@ test('T885 posted on the MacBook: once in each session of both Macs, later on on
         const later = await macCall('POST', '/v1/notices', { text: 'Second notice', to: { all: true }, days: 1 })
         expect(later.status, JSON.stringify(later.json)).toBe(201)
         await expect.poll(() => typed(page, macSession), { timeout: 30_000 }).toBe(2)
+        await page.locator(`[data-notice-row="${later.json.notice.id}"]`).click()
         await expect(page.locator(`[data-notice="${later.json.notice.id}"] [data-notice-mac-state="waiting"]`)).toHaveText('Mini gets it when it answers')
         await shot(page, '4-waiting')
         expect(await typed(mini.page, miniSession)).toBe(1)

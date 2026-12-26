@@ -1,4 +1,10 @@
 import { test, expect } from '@playwright/test'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { PhonePush } from '../../src/main/phone/PhonePush'
+import { dropletFor, nextSeen } from '../../src/renderer/src/phone/droplets'
+import type { PhoneSession } from '../../src/shared/phone'
 import { SessionScreenStatusPoller } from '../../src/main/SessionScreenStatus'
 import { UnseenDone } from '../../src/main/UnseenDone'
 import type { SessionScreenStatusMessage } from '../../src/shared/types'
@@ -33,18 +39,21 @@ function setup(options: { errors?: Map<string, string> } = {}) {
     const sent: SessionScreenStatusMessage[] = []
     let now = 10_000
     let focused = true
+    let silentNotice = false
     const unseen = new UnseenDone(() => focused)
     const p = new SessionScreenStatusPoller({
         mirror,
         hookStatus: () => null,
         lastTurnError: (id) => options.errors?.get(id) ?? null,
         unseenDone: unseen,
+        lastTurnDone: () => silentNotice ? { at: new Date(now).toISOString(), noReply: true, client: 'notice' } : undefined,
         publish: (m) => sent.push(m),
         now: () => now
     })
     /** One tick a second later, after the screen printed (so it is read again). */
-    const step = (id?: string, screen?: { busy: boolean; question?: string | null }) => {
-        now += 1000
+    const step = (id?: string, screen?: { busy: boolean; question?: string | null; silentNotice?: boolean }, ms = 1000) => {
+        now += ms
+        silentNotice = !!screen?.silentNotice
         if (id && screen) mirror.screens.set(id, { busy: screen.busy, question: screen.question ?? null, outputAt: now - 1 })
         return p.tick()
     }
@@ -66,6 +75,78 @@ test.describe('T225 unseen done', () => {
         // moving away again does not bring the dot back: that turn was seen
         unseen.setOnScreen(['home'])
         expect(step()).toEqual([])
+    })
+
+    test('two silent notices restore the same unseen turn until it is viewed', () => {
+        const { unseen, step, p } = setup()
+        step('a', { busy: true })
+        step('a', { busy: false })
+        const restored = [{ sessionId: 'a', state: 'done', unseenSince: 12_000, noReply: true }]
+        for (let i = 0; i < 2; i++) {
+            step('a', { busy: true })
+            step()
+            expect(step('a', { busy: false, silentNotice: true })).toEqual(restored)
+            expect(unseen.marked().get('a')).toBe(12_000)
+            expect(step()).toEqual([])
+            expect(p.snapshot().changes).toEqual(restored)
+        }
+        unseen.setOnScreen(['a'])
+        expect(step()[0].state).toBe('idle')
+        expect(unseen.marked().size).toBe(0)
+    })
+
+    test('looking during a silent notice clears the earlier mark, and later work gets its own mark', () => {
+        const { unseen, step, now } = setup()
+        step('a', { busy: true })
+        step('a', { busy: false })
+        step('a', { busy: true })
+        unseen.setOnScreen(['a'])
+        step()
+        unseen.setOnScreen([])
+        expect(step('a', { busy: false, silentNotice: true })).toEqual([{ sessionId: 'a', state: 'idle', noReply: true }])
+        step('a', { busy: true })
+        expect(step('a', { busy: false })).toEqual([{ sessionId: 'a', state: 'done', unseenSince: now() }])
+    })
+
+    test('a brief view between phone polls counts only when the Mac window is focused', () => {
+        for (const focused of [true, false]) {
+            const { unseen, step, setFocused } = setup()
+            step('a', { busy: true })
+            step('a', { busy: false })
+            step('a', { busy: true })
+            setFocused(focused)
+            unseen.setOnScreen(['a'])
+            unseen.setOnScreen([])
+            const restored = step('a', { busy: false, silentNotice: true })
+            expect(restored[0].state).toBe(focused ? 'idle' : 'done')
+        }
+    })
+
+    test('restoring an old green dot does not trigger another push or droplet', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clim-t225-'))
+        try {
+            const { step, now } = setup()
+            let alerts = 0
+            const push = new PhonePush({
+                keysFile: path.join(dir, 'keys'), subscriptionsFile: path.join(dir, 'subscriptions'),
+                session: () => ({ name: 'Agent', agent: true }), now, macInUse: () => { alerts++; return true }
+            })
+            const keys = { p256dh: Buffer.alloc(65).toString('base64url'), auth: Buffer.alloc(16).toString('base64url') }
+            expect(push.subscribe({ endpoint: 'https://push.example/t225', keys }, 'device:test')).toBe(true)
+            const row: PhoneSession = { id: 'a', name: 'Agent', workspaceId: 'w', workspaceName: 'W', agent: 'codex', state: 'working' }
+            push.onStatus(step('a', { busy: true }))
+            push.onStatus(step('a', { busy: false }, 90_000))
+            expect(alerts).toBe(1)
+            push.onStatus(step('a', { busy: true }))
+            const working = nextSeen(new Map(), [row], now())
+            const restored = step('a', { busy: false, silentNotice: true }, 90_000)
+            push.onStatus(restored)
+            expect(restored[0].state).toBe('done')
+            expect(alerts).toBe(1)
+            expect(dropletFor(working, [{ ...row, ...restored[0] }], null, now())).toBeNull()
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true })
+        }
     })
 
     test('a turn that ends while you watch never lights up', () => {

@@ -1,4 +1,4 @@
-import { CronInput, CronJob, CronOpenTerminal, CronRun, CronRunConversation, CronState, CronView } from '../shared/autocron'
+import { CronInput, CronJob, CronOpenTerminal, CronRun, CronRunConversation, CronState, CronView, putsOverAChange } from '../shared/autocron'
 import type { LoopState } from '../shared/types'
 import { nextRun, parseCron, planTick } from '../shared/cron'
 import { ControlApiError } from './ControlApiService'
@@ -664,9 +664,15 @@ export class CronService {
         return made.ok ? { ok: true, cron: this.view(made.job) } : made
     }
 
-    update(ref: string, input: CronInput): Checked<{ cron: CronView }> {
-        const job = this.deps.store.get(ref)
+    /**
+     * `seen`: the job as the form was opened on. What someone changed since is not put over: the job comes back as `changed`.
+     * A form saves the job it was opened on, so `ref` is its id then, and never the name of another.
+     */
+    update(ref: string, input: CronInput, seen?: CronJob): Checked<{ cron: CronView }> & { changed?: CronView } {
+        const job = seen ? this.deps.store.list().find((entry) => entry.id === ref) : this.deps.store.get(ref)
         if (!job) return { ok: false, message: 'no such job' }
+        const edited = seen && this.deps.store.edited(job, input, this.now())
+        if (edited?.ok && putsOverAChange(seen!, job, edited.job)) return { ok: false, message: 'the job was changed meanwhile', changed: this.view(job) }
         const updated = this.deps.store.update(job.id, input, this.now())
         if (updated.ok) this.cancelTidyWaits('changed', job.id)
         return updated.ok ? { ok: true, cron: this.view(updated.job) } : updated

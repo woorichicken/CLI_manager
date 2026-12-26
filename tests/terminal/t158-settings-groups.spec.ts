@@ -9,14 +9,14 @@ import { launchAppWithWorkspaces, closeApp, LaunchResult } from './helpers'
  *
  * The left list is four headed groups instead of thirteen flat buttons; Sidebar and Chat are new
  * tabs made of settings moved from General, Git (Local) and Terminal; the two terminal-link
- * settings sit together in Terminal; the old Hooks tab lives at the bottom of Agents; the
+ * settings sit together in Terminal; the old Hooks tab lives at the bottom of Agents (today's Hooks tab is another thing, T1567); the
  * Notifications tab (Coming Soon only) is gone. Stored keys do not change — a moved switch still
  * writes the same key to config.json. `T158_SHOTS=<dir>` (+ T158_LABEL) leaves a capture per tab.
  * Fails on the code before it: there are no group headings and no Sidebar/Chat tabs.
  */
 const GROUPS: [string, string[]][] = [
     ['App', ['general', 'keyboard', 'sidebar']],
-    ['Sessions', ['terminal', 'chat', 'templates', 'agents', 'bots']],
+    ['Sessions', ['terminal', 'chat', 'templates', 'agents', 'bots', 'hooks']],
     ['Connections', ['phone', 'remote-hosts', 'git', 'github', 'port-monitoring', 'loop', 'plugins']],
     ['Editor', ['editor']],
     ['Help', ['guide']],
@@ -59,7 +59,6 @@ test.describe('T158 settings groups', () => {
             )
             expect(tabs, label).toEqual(ids)
         }
-        await expect(modal.getByTestId('settings-category-hooks')).toHaveCount(0)
         await expect(modal.getByTestId('settings-category-notifications')).toHaveCount(0)
         // The list scrolls inside its column rather than spilling past the version box.
         const list = modal.locator('[data-settings-group]').first().locator('..')

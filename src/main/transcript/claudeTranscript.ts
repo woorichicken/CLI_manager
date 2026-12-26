@@ -1,10 +1,11 @@
 // From ovis (https://github.com/devswha/ovis, 3e51902) — MIT, Copyright (c) 2026 devswha. Modified.
 // Source: server/claude-transcript.ts — near verbatim (kept in ovis formatting so its fixes can be re-applied file by file).
 // Changes: imports point at this folder and src/shared/conversation; OmoTaskResult is TaskResult.
+import { isTextHookCommand } from "../../shared/textHooks";
 import { cutText } from "../../shared/cutText";
 import type { ConversationPart, ConversationTurn, TaskResult as OmoTaskResult } from "../../shared/conversation";
 import { claudeCommandEcho, invokedSkill } from "./skillActivity";
-import { agentTaskResult, claudePeerId, claudePeerNotice, isContextClear, MAX_TURNS, OMO_TASK_RESULT_MAX, toolSummary, type TranscriptParser } from "./records";
+import { finishWithoutReply, agentTaskResult, claudePeerId, claudePeerNotice, isContextClear, MAX_TURNS, OMO_TASK_RESULT_MAX, toolSummary, type TranscriptParser } from "./records";
 import { taskNotification, type SubagentDetail } from "./subagents";
 import { trimOutput } from "./toolOutput";
 import { base64Size, inlineImageType, MAX_IMAGE_BYTES } from "./images";
@@ -171,6 +172,12 @@ function stripTerminalControls(input: string): string {
  * tell it from typed text; its own TUI shows only the text, and so does the chat.
  */
 export function unwrapPastes(text: string): string {
+  // Claude Code 2.1.358 can split a single notice in the middle of a word, even into two pastes.
+  // Remove only the wrapper padding. A real newline inside a paste must survive.
+  if (/^\n\n<pasted_content id="[\w-]{1,64}">\n\[Notice (?:· until |released\])/.test(text)) {
+    const joined = text.replace(/\n\n<pasted_content id="([\w-]{1,64})">\n([^\r\n]*)\n<\/pasted_content id="\1">\n(?:\n(?!\n))?/g, "$2");
+    if (!joined.includes("\n")) return joined;
+  }
   let changed = false;
   const visible = text.replace(/<pasted_content id="([^"\r\n]+)">\r?\n([\s\S]*?)\r?\n<\/pasted_content id="([^"\r\n]+)">/g,
     (whole: string, opening: string, body: string, closing: string) => {
@@ -438,7 +445,7 @@ export interface TranscriptEntry {
   message?: { role?: string; content?: unknown; stop_reason?: unknown };
   /** a `turn_duration` entry: how long the turn took */
   durationMs?: unknown;
-  attachment?: { type?: unknown; prompt?: unknown; commandMode?: unknown; origin?: { kind?: unknown } };
+  attachment?: { type?: unknown; hookEvent?: unknown; content?: unknown; command?: unknown; prompt?: unknown; commandMode?: unknown; origin?: { kind?: unknown } };
 }
 
 export function claudeResultText(output: unknown): string {
@@ -499,6 +506,7 @@ interface ClaudeTranscriptOptions {
 
 interface ClaudeParseState {
   turns: ConversationTurn[];
+  seenUuids: Set<string>;
   /** Tool parts still waiting for their result, by tool_use id. */
   pending: Map<string, Extract<ConversationPart, { kind: "tool" }>>;
   /** Every tool part by its tool_use id: a host tool result answers its call after Claude Code's own result did. */
@@ -507,6 +515,7 @@ interface ClaudeParseState {
   atWork: boolean;
   /** Injected feedback can resume the model after a completed reply. */
   completed: boolean;
+  canBeSilent?: boolean;
   noticed: Set<string>;
   lastPrompt: { turn: ConversationTurn; parent: string | null | undefined; answered: boolean } | null;
   peersSeen: Set<string>;
@@ -518,7 +527,7 @@ interface ClaudeParseState {
 
 function claudeParseState(options: ClaudeTranscriptOptions): ClaudeParseState {
   return {
-    turns: [], pending: new Map(), calls: new Map(), atWork: false, completed: false,
+    turns: [], seenUuids: new Set(), pending: new Map(), calls: new Map(), atWork: false, completed: false,
     noticed: options.noticed ?? new Set(), lastPrompt: null, peersSeen: new Set(), dequeued: 0, promptSinceDequeue: false,
   };
 }
@@ -624,6 +633,12 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
     // lines around a prompt repeat it; a task completion can arrive only in its enqueue.
     if (entry.type === "queue-operation" && entry.operation === "enqueue" && typeof entry.content === "string" && notified(entry.content, entry.timestamp ?? null)) return;
     const queued = entry.type === "attachment" ? entry.attachment : undefined;
+    // what a text hook of the app added when the session started or was compacted (decision 0040)
+    if (queued?.type === "hook_success" && queued.hookEvent === "SessionStart" && typeof queued.command === "string" && isTextHookCommand(queued.command)) {
+      const text = typeof queued.content === "string" ? queued.content.trim() : "";
+      if (text) turns.push({ role: "user", ts: entry.timestamp ?? null, parts: [{ kind: "hook", text }] });
+      return;
+    }
     if (queued?.commandMode === "task-notification" && typeof queued.prompt === "string" && notified(queued.prompt, entry.timestamp ?? null)) return;
     if (queued?.type === "queued_command") state.dequeued = Math.max(0, state.dequeued - 1);
     if (queued?.type === "queued_command" && queued.commandMode === "prompt" && queued.origin?.kind === "human") {
@@ -648,7 +663,12 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
     if (entry.type === "system" && entry.subtype === "turn_duration") {
       const answer = answerBefore();
       const ms = typeof entry.durationMs === "number" ? entry.durationMs : Number.NaN;
-      if (answer && Number.isFinite(ms) && ms >= 0 && entry.timestamp) answer.done = { at: entry.timestamp, ms };
+      if (answer && Number.isFinite(ms) && ms >= 0 && entry.timestamp) {
+        answer.done = { at: entry.timestamp, ms };
+        // Claude can repeat end_turn on multiple fragments of one message. An empty thinking
+        // fragment may precede real text. Only turn_duration closes the entire response.
+        if (state.completed && state.canBeSilent && answer === turns.at(-1)) finishWithoutReply(turns, answer.done);
+      }
       return;
     }
     if (entry.type === "system" && entry.subtype === "away_summary") {
@@ -788,12 +808,15 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
       // an entry that names no stop reason is still at work when it calls a tool
       const stop = entry.message?.stop_reason;
       state.completed = stop === "end_turn";
+      state.canBeSilent = entry.isApiErrorMessage !== true && !content.some((block: unknown) =>
+        !block || typeof block !== "object" || !("type" in block) ||
+        !(block.type === "thinking" || (block.type === "text" && "text" in block && typeof block.text === "string")));
       state.atWork = stop === "tool_use" || (stop == null && content.some((block: unknown) => typeof block === "object" && block !== null && "type" in block && block.type === "tool_use"));
       if (entry.timestamp) turn.end_ts = entry.timestamp;
       for (const block of content) {
         if (typeof block !== "object" || block === null) continue;
         const b = block as { type?: string; text?: unknown; thinking?: unknown; name?: unknown; input?: unknown };
-        if (b.type === "text" && typeof b.text === "string" && b.text.length > 0) {
+        if (b.type === "text" && typeof b.text === "string" && b.text.trim().length > 0) {
           turn.parts.push({ kind: "text", text: b.text, ...(state.completed ? { phase: "final_answer" as const } : {}), ...(entry.isApiErrorMessage === true ? { error: true as const } : {}) });
         } else if (b.type === "thinking") {
           const thinking = typeof b.thinking === "string" ? b.thinking : typeof b.text === "string" ? b.text : "";
@@ -833,7 +856,12 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
       } catch {
         continue; // a torn tail line while Claude is mid-append
       }
-      if (entry !== null && typeof entry === "object") fold(entry);
+      if (entry === null || typeof entry !== "object") continue;
+      if (typeof entry.uuid === "string" && entry.uuid.length > 0) {
+        if (state.seenUuids.has(entry.uuid)) continue;
+        state.seenUuids.add(entry.uuid);
+      }
+      fold(entry);
     }
   };
   return {

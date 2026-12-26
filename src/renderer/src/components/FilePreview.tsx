@@ -7,6 +7,7 @@ import { Markdown } from './ChatView/markdown/Markdown'
 import { HtmlDocView, type DocLeaveGuard } from './HtmlDoc/HtmlDocView'
 import './ChatView/chat.css'
 import { PreviewResizeHandles, useResizablePreview } from './FilePreviewResize'
+import { FilePreviewSelection, type FilePick } from './FilePreviewSelection'
 
 /** Files drawn as their words with `renderMarkdown` (the phone file panel's list, PhoneFilePanel MARKDOWN_NAME). */
 const MARKDOWN_NAME = /\.(?:md|mdx|markdown)$/i
@@ -36,6 +37,7 @@ interface FilePreviewProps {
     onOpenInBrowser?: () => void
     /** a page's link to another page of its folder: the owner shows that path */
     onNavigate?: (path: string) => void
+    onComment?: (pick: FilePick) => void
 }
 
 // Map file extensions to Prism language identifiers
@@ -104,7 +106,7 @@ const getLanguageFromPath = (filePath: string): string => {
     return langMap[ext] || 'text'
 }
 
-export function FilePreview({ isOpen, onClose, filePath, relativePath, line, onOpenInEditor, renderMarkdown = false, onSideBySide, sideBySideBlocked, onOpenInBrowser, onNavigate }: FilePreviewProps) {
+export function FilePreview({ isOpen, onClose, filePath, relativePath, line, onOpenInEditor, renderMarkdown = false, onSideBySide, sideBySideBlocked, onOpenInBrowser, onNavigate, onComment }: FilePreviewProps) {
     const [content, setContent] = useState<string>('')
     const markdown = renderMarkdown && MARKDOWN_NAME.test(filePath)
     // a page is drawn in a sandboxed frame (decision 0013); its source is one press away
@@ -117,6 +119,8 @@ export function FilePreview({ isOpen, onClose, filePath, relativePath, line, onO
     const leaveGuard: DocLeaveGuard = useRef(null)
     // the window can be dragged to another size (fb-1129 5c8154fd)
     const windowRef = useRef<HTMLDivElement>(null)
+    const contentRef = useRef<HTMLDivElement>(null)
+    const pressedOutside = useRef(false)
     const resizable = useResizablePreview(windowRef)
     const guardedClose = useCallback(() => {
         if (leaveGuard.current) leaveGuard.current(onClose)
@@ -224,8 +228,9 @@ export function FilePreview({ isOpen, onClose, filePath, relativePath, line, onO
         <div
             className="fixed inset-0 z-[60] flex items-center justify-center p-8"
             data-file-preview
+            onMouseDown={(event) => { pressedOutside.current = !windowRef.current?.contains(event.target as Node) }}
             // a drag that lets go over the backdrop ends in a click on it: that is no wish to close
-            onClick={() => { if (!resizable.justResized.current) guardedClose() }}
+            onClick={() => { if (pressedOutside.current && !resizable.justResized.current) guardedClose() }}
         >
             {/* Backdrop */}
             <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" />
@@ -326,7 +331,7 @@ export function FilePreview({ isOpen, onClose, filePath, relativePath, line, onO
                         <HtmlDocView path={filePath} line={line} source={source} onNavigate={onNavigate} leaveGuard={leaveGuard} />
                     </div>
                 ) : (
-                <div className="flex-1 overflow-auto">
+                <div ref={contentRef} className="flex-1 overflow-auto">
                     {loading && (
                         <div className="flex items-center justify-center h-32">
                             <Loader2 size={20} className="text-blue-400 animate-spin" />
@@ -390,6 +395,8 @@ export function FilePreview({ isOpen, onClose, filePath, relativePath, line, onO
                     )}
                 </div>
                 )}
+
+                {markdown && content && <FilePreviewSelection box={contentRef} frame={windowRef} onComment={onComment} />}
 
                 {/* Footer - Minimal hints */}
                 <div className="px-3 py-1.5 border-t border-white/10 flex items-center gap-3 text-[10px] text-gray-500 bg-[#252526]">

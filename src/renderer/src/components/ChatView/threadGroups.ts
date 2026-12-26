@@ -1,4 +1,5 @@
-import type { ChatThread } from '../../../../shared/conversation'
+import type { ChatThread, ConversationSnapshot } from '../../../../shared/conversation'
+import { threadReplyIndex } from './threadTurns'
 
 export type ThreadGroups = Map<string, ChatThread[]>
 
@@ -12,14 +13,11 @@ function sameThread(left: ChatThread, right: ChatThread): boolean {
         left.turnIndex === right.turnIndex && left.forkedAt === right.forkedAt && left.status === right.status && left.lastActivityAt === right.lastActivityAt && left.replies === right.replies
 }
 
-/**
- * Group only when the thread list changes, independent of streaming conversation snapshots. Older
- * anchors without an index apply to every matching timestamp, in the same order as indexed anchors.
- * Reuse unchanged groups across reads, including when another answer's threads changed.
- */
-export function groupThreadsByTurn(threads: ChatThread[], previous?: ThreadGroups): ThreadGroups {
+export function groupThreadsByTurn(threads: ChatThread[], previous?: ThreadGroups, completeClaude?: Pick<ConversationSnapshot, 'agent' | 'turns' | 'totalTurns' | 'truncated'>): ThreadGroups {
     const byTimestamp = new Map<string | null, ChatThread[]>()
-    for (const thread of threads) {
+    for (const saved of threads) {
+        const index = completeClaude && saved.turnIndex !== undefined ? threadReplyIndex(completeClaude, saved) : -1
+        const thread = index >= 0 && index !== saved.turnIndex ? { ...saved, turnIndex: index } : saved
         const rows = byTimestamp.get(thread.turnTs)
         if (rows) rows.push(thread)
         else byTimestamp.set(thread.turnTs, [thread])

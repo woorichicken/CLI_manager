@@ -3,7 +3,7 @@ description: When changing what a starred message keeps, where, how a star finds
 authority: Rationale for one star, the kept copy of its words, and refusing to go to a message that does not fit
 status: active
 owner: maintainer
-last-reviewed: 2026-12-23
+last-reviewed: 2026-12-27
 ---
 
 # 0032. A starred message keeps its words on this Mac, and never leads to another message
@@ -25,6 +25,15 @@ kept in the app; the Mac first, the phone in a later change.
 - **A line of the person's own** (2026-12-23, e76ea1a2) can go on a star, when it is made or later in the list: one line, 200
   characters, masked before it is cut, in the same file. The star is made by the one press as before; the line beside it asks
   for nothing and goes away untouched. It is not searched for a message and goes where the kept words go, no further.
+- **A star can be moved** (2026-12-26, c7efb557) to its conversation's last answer from the list: the same star, with its place in
+  the list and its note, and the kept words are the new message's. Main reads the conversation again and names the message by
+  the same rules, so a move never ends on one that could be another. It is one write of the file: refused or failed, the star is
+  where it was, and the row says why — the session is closed, the message has a star of its own, the record cannot be read,
+  or it is a copy of another Mac's that may be behind (the last answer is then not known; a message picked is). Undo
+  goes to the message it was on before the first of the moves its row still shows: the list left, the next move begins anew.
+- **Or to a message picked in the Chat itself**, not in a list of messages (the person, 2026-12-26): the session's Chat waits for
+  one press, and nothing in a message can be pressed meanwhile. Only messages on screen can be picked, the person's own too, so
+  one a filter hides cannot. Esc, Cancel, another session or pane, Terminal, or leaving the list end it with the star where it was.
 - **This Mac's windows only.** No phone route, no Control API, no feedback report. A phone's snapshot does not carry the
   conversation id either.
 - **A star belongs to a conversation, not to a session**: the agent's conversation id, the machine it ran on, the turn's time and

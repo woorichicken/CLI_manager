@@ -3,7 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import type { ConversationTurn } from '../../src/shared/conversation'
-import { withReply, withSkillReply } from '../../src/shared/replyTo'
+import { withReply, withSkillQuotes } from '../../src/shared/replyTo'
 import { StarStore } from '../../src/main/StarStore'
 import { StarredMessages } from '../../src/main/StarredMessages'
 
@@ -25,6 +25,7 @@ function starred(role: 'user' | 'assistant', text: string): { text: string | nul
     const stars = new StarredMessages({
         store: new StarStore(path.join(dir, 'starred-messages.json')),
         conversation: () => ({ agent: 'claude', read: { turns: [said], totalTurns: 1, truncated: false } }),
+        turns: () => null,
         session: () => ({ name: 'Booking', workspaceName: 'shop', cwd: dir }),
         openSession: () => undefined,
         hasRecord: () => true,
@@ -44,7 +45,7 @@ test('T1508 the person\'s words come back without the quote; the file keeps both
 })
 
 test('T1508 a skill with its quote under it comes back as the skill and its words', () => {
-    expect(starred('user', withSkillReply(REPLY, '/eli5 쉽게')!).text?.trim()).toBe('/eli5 쉽게')
+    expect(starred('user', withSkillQuotes({ reply: REPLY }, '/eli5 쉽게')!).text?.trim()).toBe('/eli5 쉽게')
 })
 
 test('T1508 a message without a quote, and an answer that opens like one, come back as they are', () => {

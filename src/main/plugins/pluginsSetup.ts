@@ -17,7 +17,7 @@ const sessionInfoOf = (lookup: (id: string) => { name: string; cwd: string } | n
     return found ? { id, ...found } : null
 }
 
-export function setupPlugins(store: PluginStore, sessionLookup: (id: string) => { name: string; cwd: string } | null): PluginManager {
+export function setupPlugins(store: PluginStore, sessionLookup: (id: string) => { name: string; cwd: string } | null, onChange: () => void): PluginManager {
     const userData = app.getPath('userData')
     // tests clone from a local repository instead of github.com (never outside the test mode)
     const testGitBase = process.env.CLIMANGER_TEST_USERDATA ? process.env.CLIMANAGER_TEST_PLUGIN_GIT_BASE : undefined
@@ -29,6 +29,7 @@ export function setupPlugins(store: PluginStore, sessionLookup: (id: string) => 
         cloneUrl: testGitBase ? (repo) => path.join(testGitBase, repo) : undefined
     })
     const broadcast = (): void => {
+        onChange()
         for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send('plugins-changed')
     }
     const manager = new PluginManager({

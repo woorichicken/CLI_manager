@@ -7,7 +7,7 @@ import { AGENT_STARTS_WITHIN_MS, CLISessionTracker, type EnteredStart } from './
 import { type ForegroundReader, foregroundReaderOf, hasCompany, isShellInput, multiplexerInFront, runWithin, SHELL_NAMES, terminalReader, type TerminalReader } from './shellPrompt'
 import { type AgentProcess, readAgentProcesses, heldCodexRollouts, readCodexRolloutMeta, classifyAgentProcess, selectForegroundAgentProcess } from './CodexSessionLocator'
 import type { AgentConversationFront, ConversationAgent } from '../shared/conversation'
-import { readFile } from 'fs/promises'
+import { runningClaude } from './ClaudeSessionSync'
 import { basename, join } from 'path'
 import { SESSION_ID_ENV, type HostSize, TerminalAttachResult } from '../shared/types'
 import { SCREEN_WIPE_HOLD_MS, ScreenWipeGuard } from './screenWipeGuard'
@@ -1074,7 +1074,7 @@ export class TerminalManager {
         const ptyProcess = this.terminals.get(id)
         if (!ptyProcess) return this.queueDaemonStartInput(id, data, source)
         if (this.refusesKeys(id, ptyProcess)) return false
-        if (source !== 'control' && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) this.personTypedAt.set(id, performance.now())
+        if (source !== 'control' && data && !TERMINAL_ANSWER.test(data) && !MOUSE_REPORT.test(data)) this.personTypedAt.set(id, performance.now())
         this.wipeGuards.get(id)?.guard.input(data)
         if (!TERMINAL_ANSWER.test(data)) this.typed.set(id, (this.typed.get(id) ?? 0) + 1)
         if (data && !TERMINAL_ANSWER.test(data) && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) {
@@ -1302,6 +1302,11 @@ export class TerminalManager {
         this.lineWrittenAt.delete(id)
         this.codexTypedAhead.delete(id)
         this.events.emit('exited', id, { by: 'app' })
+    }
+
+    /** When a line last went into the terminal, by `performance.now()`. */
+    lineEnteredAt(id: string): number | undefined {
+        return this.lineWrittenAt.get(id)
     }
 
     /** Compared, never read: the same value as long as no other pty attached under `id`. */
@@ -1941,6 +1946,7 @@ export class TerminalManager {
         if (!current) return unknown
         const kind = classifyAgentProcess(current) ?? 'other'
         let runningId: string | null = null
+        let claudeConfigDir: string | undefined
         if (kind === 'codex') {
             const held = await heldCodexRollouts(current.pid)
             if (held === null) return unknown
@@ -1951,13 +1957,11 @@ export class TerminalManager {
             const ids = [...new Set(metas.map((meta) => meta.id))]
             if (ids.length === 1) runningId = ids[0]
         } else if (kind === 'claude') {
-            try {
-                const configDir = process.env.CLAUDE_CONFIG_DIR || join(os.homedir(), '.claude')
-                const entry = JSON.parse(await readFile(join(configDir, 'sessions', `${current.pid}.json`), 'utf8'))
-                if (typeof entry.sessionId === 'string') runningId = entry.sessionId
-            } catch { /* Registry files can disappear as a process exits. */ }
+            const running = await runningClaude(current.pid, process.env.CLAUDE_CONFIG_DIR || join(os.homedir(), '.claude'))
+            runningId = running.sessionId
+            claudeConfigDir = running.home
         }
-        return { kind, runningId, startedAt: current.startedAt, pid: current.pid, argv: current.argv }
+        return { kind, runningId, startedAt: current.startedAt, pid: current.pid, argv: current.argv, ...(claudeConfigDir ? { claudeConfigDir } : {}) }
     }
 
     /**

@@ -16,11 +16,13 @@ import {
     type RemoteHostInput,
     type RemoteHostInputError
 } from '../shared/remoteHosts'
-import type { GroupInfo } from '../shared/macGroup'
+import type { GroupInfo, GroupRemovePlan, MacGroupView } from '../shared/macGroup'
+import type { GroupAnswer, JoinAnswer } from './group/MacGroup'
 import type { SizeAnswer, SizeHandover } from './sizeHandover'
 import type { ClosedMemos } from './ClosedMemos'
 import { HostMemos, MEMO_PAGES_MAX, MEMO_SEND_MAX_BYTES } from './HostMemos'
-import { isMemoPages, memoPagesIn, putMemoPages, sameMemo } from '../shared/hostMemo'
+import { isMemoPages, memoPagesIn, putMemoPages, putStarredPages, sameMemo } from '../shared/hostMemo'
+import type { MemoEdit, MemoStars } from '../shared/memoStars'
 import { applyHostHidden, applyHostMetadata, HOST_AI_MAX_AGE_MS, hostSessionsHosts, isHostMetadata, type HostMetadata, type IncomingHostMetadata, type HostSessionsHost } from './HostSessions'
 import type { RemoteHostResult } from './RemoteHostStore'
 import { REMOTE_API_METHODS, RemoteApiError, remoteApiPath, type RemoteApiRequest, type RemoteApiResponse } from './RemoteControlApi'
@@ -66,7 +68,7 @@ import {
     WorkspaceFolder
 } from '../shared/types'
 import { TerminalManager } from './TerminalManager'
-import { holdsWords, MIN_QUIET_MS, showsTailOf, TerminalMirror } from './TerminalMirror'
+import { holdsOnly, holdsWords, MIN_QUIET_MS, showsTailOf, TerminalMirror } from './TerminalMirror'
 import { SessionRelations } from './SessionRelations'
 import { SessionFolders, SESSION_FOLDERS_CHANNEL } from './SessionFolders'
 import { checkInboxInput, InboxStore } from './InboxStore'
@@ -77,6 +79,7 @@ import { REACHED_MAX,
     isDayKey,
     noticeActive,
     noticeLine,
+    noticeRowForMac,
     targetMatches,
     releasedFromHere,
     typedFromHere,
@@ -88,6 +91,8 @@ import { REACHED_MAX,
     type NoticeSessionInfo,
     type NoticeStore
 } from './NoticeStore'
+import type { TextHooks, TextHookWho } from './TextHooks'
+import type { TextHookResult, TextHooksState, TextHookView } from '../shared/textHooks'
 import type { NoticeSessionView, Notice, NoticeMacs, NoticeTarget, NoticeView } from '../shared/types'
 import { isApiMessage, readApiInputEntries, type ApiInputEntry } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, sameAnswer, type AnswerRef, type ItemFilter } from './ChecklistStore'
@@ -163,6 +168,7 @@ const SUBMIT_RETRIES = 2
  */
 const SUBMIT_GONE_POLL_MS = 50
 const SUBMIT_HEAD_CHARS = 16
+const CODEX_PASTE_MIN = 200
 
 /**
  * Terminals read ESC followed quickly by a character as Alt+character, so text
@@ -567,6 +573,8 @@ export interface SendInputInput {
     otherwise?: string
     /** Internal (finished sessions, decision 0037): the app's own line, so nobody stepped into the work (closeOwnedWork). */
     appLine?: boolean
+    /** Internal: a notice must yield to any keystroke since delivery began, even one not drawn yet. */
+    noticeSince?: number
     /** Internal: the longest this input waits for an agent the app is opening again after a restart. */
     reopenWaitMs?: number
     /** Internal (`/input`, `send_input`): someone asked for these very keys, so Enter alone may start a new shell where the terminal host took the old one down. */
@@ -604,7 +612,7 @@ export interface ApiNoticeSession extends Omit<NoticeSessionView, 'at' | 'sentAt
     at: string | null
     sentAt: string | null
     readAt: string | null
-    release: { state: 'sent' | 'left' | 'pending'; at: string; reason?: string } | null
+    release: { state: 'sent' | 'left' | 'unknown' | 'pending'; at: string; reason?: string } | null
 }
 
 export interface ApiInboxRequest extends Omit<InboxRequest, 'at' | 'createdAt' | 'readAt'> {
@@ -714,6 +722,9 @@ export interface ApiBrowserTab {
     yours: boolean
 }
 
+/** `entries`: this Mac's Remote hosts entries for it, as they were. `effects`: what goes, in words. */
+export type ApiGroupRemoval = GroupRemovePlan & { entries: ApiRemoteHost[]; effects: string[] }
+
 export interface ControlApiDeps {
     /** The in-app Browser (decision 0026); absent in builds without it. */
     browser?: () => BrowserService | null
@@ -738,6 +749,8 @@ export interface ControlApiDeps {
     checklists: ChecklistStore
     /** Session notices (decision 0025): the store, and every session as a notice target sees it. */
     notices?: NoticeStore
+    /** Text hooks (decision 0040). */
+    textHooks?: TextHooks
     noticeSessions?: () => NoticeSessionInfo[]
     /** The other Macs a notice can go to (decision 0034). */
     noticeMacs?: () => NoticeMac[]
@@ -757,6 +770,7 @@ export interface ControlApiDeps {
     onWorkspaceRemoving?: (workspaceId: string) => void
     /** The memo kept from when a session of this id was closed: it opens with it. */
     closedMemos?: Pick<ClosedMemos, 'of' | 'remove'>
+    memoStarred?: (sessionId: string, stars: MemoStars) => void
     watchCodexStart?: (sessionId: string, baseCommand: string) => void
     forkConversation?: (sessionId: string, request: ChatForkRequest, aiClient: string) => Promise<ChatForkResult>
     noteSessionRead?: (sessionId: string, caller?: string) => void
@@ -773,8 +787,17 @@ export interface ControlApiDeps {
         update(id: string, input: RemoteHostInput): RemoteHostResult
         remove(id: string): boolean
     }
-    /** The person's group of Macs (decision 0035): read here, changed only in Settings. */
-    macGroup?: { info(): GroupInfo; holds(hostId: string): boolean; takesFrom(macId: string): boolean }
+    /** The person's group of Macs (decision 0035): the window and callers on this Mac change it. */
+    macGroup?: {
+        info(): GroupInfo
+        holds(hostId: string): boolean
+        takesFrom(macId: string): boolean
+        view(): MacGroupView
+        /** Without a login to be made. */
+        join(macIds: readonly string[]): Promise<JoinAnswer>
+        removePlan(macId: string): GroupRemovePlan | null
+        remove(macId: string): GroupAnswer
+    }
     checkRemoteHost?: (destination: string) => Promise<RemoteHostCheckResult>
     /** CLI Manager's Control API on another Mac, over ssh to its destination; `label` is the entry's name. */
     remoteApi?: (destination: string, label: string, request: RemoteApiRequest) => Promise<RemoteApiResponse>
@@ -1470,6 +1493,7 @@ export class ControlApiService {
         const keptMemo = input.fixedId ? this.deps.closedMemos?.of(input.fixedId) : null
         if (keptMemo) {
             putMemoPages(session, keptMemo.pages)
+            putStarredPages(session, keptMemo.starred ?? [])
             if (keptMemo.base) session.hostMemo = { base: keptMemo.base, ...(sameMemo(keptMemo.base, keptMemo.pages) ? {} : { unsent: true }) }
         }
         if (madeSessionFolder) this.deps.broadcast(SESSION_FOLDERS_CHANNEL, this.deps.sessionFolders.list())
@@ -1489,7 +1513,10 @@ export class ControlApiService {
         }
         if (newFolder) this.deps.store.set('folders', [...this.folders(), newFolder])
         this.deps.store.set('workspaces', workspaces)
-        if (keptMemo) this.deps.closedMemos?.remove(session.id)
+        if (keptMemo) {
+            this.deps.closedMemos?.remove(session.id)
+            this.deps.memoStarred?.(session.id, { pages: keptMemo.pages, at: keptMemo.starred ?? [] })
+        }
 
         this.emit({
             type: 'opened',
@@ -1816,10 +1843,15 @@ export class ControlApiService {
         return { output, submitted, ...(restarted ? { restarted, note } : {}) }
     }
 
-    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean } = {}): Promise<boolean> {
+    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean; noticeSince?: number } = {}): Promise<boolean> {
         return this.typeAndSubmit(
             sessionId,
-            { text, submit: true, pty: options.pty, holdFromShell: 'sure', ...(options.appLine ? {} : { reopenWaitMs: REOPEN_REQUEST_MS }), ...(options.appLine ? { appLine: true, requireForeground: 'not-shell' as const } : {}), ...(options.botPreamble ? { botPreamble: true, ...(options.otherwise !== undefined ? { otherwise: options.otherwise } : {}) } : {}) },
+            {
+                text, submit: true, pty: options.pty, holdFromShell: 'sure',
+                ...(options.noticeSince !== undefined ? { noticeSince: options.noticeSince, refuseDraft: true } : {}),
+                ...(options.appLine ? { appLine: true, requireForeground: 'not-shell' as const } : { reopenWaitMs: REOPEN_REQUEST_MS }),
+                ...(options.botPreamble ? { botPreamble: true, ...(options.otherwise !== undefined ? { otherwise: options.otherwise } : {}) } : {})
+            },
             allowed,
             (id) => this.deps.mirror.asksQuestion(id),
             agent
@@ -1856,7 +1888,7 @@ export class ControlApiService {
         if (looked !== 'ready') return looked === 'behind' ? 'behind' : 'ended'
         if (this.deps.mirror.showsAwaitingInput(terminalId)) return 'asking'
         const typedAt = Date.now()
-        if (!write(line)) return stopped() ?? 'gone'
+        if (!write(this.encodeText(terminalId, line, false, agent))) return stopped() ?? 'gone'
         await sleep(submitDelay(line.length))
         let asked = false
         const enter = async (): Promise<boolean> => {
@@ -2090,32 +2122,53 @@ export class ControlApiService {
                 text = input.otherwise
             }
             try {
-                const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId, agent) : 0
+                const kind = agent ?? this.agentOf(sessionId)
+                const notice = input.noticeSince !== undefined && (kind === 'codex' || kind === 'claude')
+                const interrupted = () => input.noticeSince !== undefined && this.deps.terminals.personTypedSince(sessionId, input.noticeSince)
+                const placeholdersBefore = !notice && text.length > 0 && submit ? await this.pastePlaceholders(sessionId, kind) : 0
                 if (text.length > 0) {
                     await this.settleAfterEscape(sessionId)
                     await beforeWrite(text)
                     refuseNewQuestion(text)
                     stillAllowed()
                     this.refuseUnwanted(sessionId, finalCheck, agent)
-                    write(this.encodeText(sessionId, text, !!input.checkCronTarget))
+                    if (interrupted()) throw inputBusy(DRAFT_WOULD_MIX)
+                    if (notice && noticeBox(this.promptBox(sessionId, kind), text, kind) !== 'empty') throw screenBehind(false)
+                    write(this.encodeText(sessionId, text, !!input.checkCronTarget, kind))
                     typed = true
                     if (!submit) unsent = text
                 }
-                const pressEnter = async (): Promise<void> => {
-                    await beforeWrite()
+                const pressEnter = async (retry = false): Promise<boolean> => {
+                    if (notice) {
+                        const front = await this.lookBeforeWrite(sessionId, () => this.noticeCanProceed(sessionId))
+                        if (front !== 'ready' || this.deps.mirror.hasExited(sessionId)) return false
+                    } else await beforeWrite()
+                    // No await between the last screen, question and human-input checks and the write.
                     refuseNewQuestion(text)
                     stillAllowed()
                     if (text.length === 0) this.refuseUnwanted(sessionId, finalCheck, agent)
+                    if (interrupted()) return false
+                    if (notice && retry && noticeBox(this.promptBox(sessionId, kind), text, kind) !== 'exact') return false
                     write('\r')
+                    return true
                 }
                 if (submit) {
                     await sleep(submitDelay(text.length))
-                    await pressEnter()
-                    if (text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, pressEnter, placeholdersBefore, agent)
+                    if (notice) {
+                        const result = await this.submitNotice(sessionId, text, kind, interrupted, pressEnter)
+                        if (result === 'unknown') throw submissionUnknown()
+                        submitted = result === 'sent'
+                    } else {
+                        submitted = await pressEnter()
+                        if (submitted && text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, pressEnter, placeholdersBefore, kind)
+                    }
                     // a shell in front now: the box is empty because the agent ended, which does not say it took the text
                     if (input.requireForeground === 'not-shell' && await this.shellLeft(sessionId, command)) throw agentEnded()
                 }
             } catch (error) {
+                if (typed && input.noticeSince !== undefined) {
+                    throw inputStopped(OUTCOME_UNKNOWN_CODE, 'Could not confirm submission of the notice. Check the input box.', true)
+                }
                 if (typed && input.checkCronTarget &&
                     (error instanceof CronChangedError || (error instanceof ControlApiError && error.status === 409))) {
                     throw new CronChangedError('typed')
@@ -2220,6 +2273,58 @@ export class ControlApiService {
         return box || this.deps.mirror.bracketedPaste(sessionId) ? countPastePlaceholders(box?.typed ?? '') : null
     }
 
+    /** Match the check before typing the notice. Only a known shell stops it. */
+    private async noticeCanProceed(sessionId: string): Promise<boolean> {
+        if (this.requireSession(sessionId).session.remote) {
+            const reader = await this.deps.remoteForegroundReader?.(sessionId, FOREGROUND_READ_MS).catch(() => null)
+            return reader !== 'shell'
+        }
+        return (await this.frontIsShell(sessionId)) !== true
+    }
+
+    /** A paste can wrap, fold or scroll out of view. That can delay the first Enter, never veto it.
+     * A second Enter needs continuous proof of the exact draft. Never type the body again. */
+    private async submitNotice(
+        sessionId: string, text: string, agent: string, interrupted: () => boolean,
+        enter: (retry: boolean) => Promise<boolean>
+    ): Promise<'sent' | 'left' | 'unknown'> {
+        let sawDraft = false
+        const read = async () => {
+            await this.requireCaughtUp(sessionId, true)
+            const box = this.promptBox(sessionId, agent)
+            sawDraft ||= !!(box?.typed.trim() || box?.clipped || box?.hiddenAbove)
+            return noticeBox(box, text, agent)
+        }
+        const until = Date.now() + SUBMIT_CONFIRM_MS
+        let state = await read()
+        while (agent === 'codex' && state !== 'exact' && state !== 'fold' && Date.now() < until) {
+            if (interrupted()) return 'unknown'
+            await sleep(SUBMIT_GONE_POLL_MS)
+            state = await read()
+        }
+        let retryable = state === 'exact'
+        for (let attempt = 0; attempt <= SUBMIT_RETRIES; attempt++) {
+            if (!(await enter(attempt > 0))) return 'unknown'
+            const deadline = Date.now() + SUBMIT_CONFIRM_MS
+            let empty = false
+            do {
+                state = await read()
+                // Background work can start while the notice is still in the box.
+                const busy = this.deps.mirror.screenStatus(sessionId).busy
+                const draftRemains = state === 'exact' || state === 'fold'
+                if ((busy && !draftRemains) || (sawDraft && state === 'empty' && empty)) {
+                    return await this.noticeCanProceed(sessionId) ? 'sent' : 'unknown'
+                }
+                if (interrupted()) return 'unknown'
+                empty = state === 'empty'
+                if (busy || state !== 'exact') retryable = false
+                await sleep(SUBMIT_CONFIRM_POLL_MS)
+            } while (Date.now() < deadline)
+            if (!retryable) break
+        }
+        return state === 'exact' || state === 'fold' ? 'left' : 'unknown'
+    }
+
     /** The prompt left the input after Enter; if it never did, Enter is pressed again (a lost Enter, T19 · T305). */
     private async confirmSubmitted(
         sessionId: string, text: string, pressEnter: () => Promise<boolean | void>,
@@ -2243,7 +2348,7 @@ export class ControlApiService {
         }
         // the stored tool name outlives the agent: with only the shell left in front, a command is a shell command
         const boxRead = (kind === 'claude' || kind === 'codex') && (await this.frontIsShell(sessionId)) !== true
-        let sawTail = false
+        let retryUnsafe = false
         let started = placeholdersBefore !== null
         const readBox = async (): Promise<'in' | 'gone' | 'unread'> => {
             const box = await input()
@@ -2261,7 +2366,9 @@ export class ControlApiService {
             }
             started = true
             const tail = showsTailOf(box, text)
-            sawTail ||= tail
+            // A collapsed paste (including one with a trailing newline swallowed by Codex)
+            // still occupies the box. Its character count cannot prove whose text is there.
+            retryUnsafe ||= tail || (kind === 'codex' && box.typed.includes('[Pasted Content '))
             return tail ? 'unread' : holds(box) ? 'in' : 'gone'
         }
         const goneTwice = async (): Promise<boolean> => {
@@ -2277,7 +2384,7 @@ export class ControlApiService {
             }
             if (attempt === SUBMIT_RETRIES) break
             // read again: the screen may have gone unread or asked since the last look
-            if (sawTail || (await readBox()) !== 'in') continue
+            if ((await readBox()) !== 'in' || retryUnsafe) continue
             console.warn(`[control-api] prompt still in the input box of ${sessionId}; pressing Enter again`)
             if ((await pressAgain()) === false) return false
         }
@@ -2477,6 +2584,7 @@ export class ControlApiService {
         workspaces: () => this.workspaces(),
         save: (workspaces) => this.deps.store.set('workspaces', workspaces),
         changed: (workspaceId, session, memoWritten) => this.emit({ type: 'updated', workspaceId, sessionId: session.id, session, ...(memoWritten ? { memoWritten } : {}) }),
+        starred: (sessionId, stars) => this.deps.memoStarred?.(sessionId, stars),
         send: async (target, sessionId, memo) => {
             const host = this.metadataHost(target)
             if (!host) throw new ControlApiError(409, 'host_unavailable', 'The host is not enabled.')
@@ -2662,14 +2770,18 @@ export class ControlApiService {
     }
 
     /** Written in a window; `morePages` and `seen` are absent from a caller that knows of page 1 only. */
-    saveWindowMemo(sessionId: string, memo: string, morePages?: string[], seen?: string[]): boolean {
+    saveWindowMemo(sessionId: string, memo: string, morePages?: string[], seen?: string[], edit?: MemoEdit): boolean {
         const session = this.findSession(sessionId)?.session
-        return session !== undefined && this.memos.write(sessionId, [memo, ...(morePages ?? session.memoPages ?? [])], { seen })
+        return session !== undefined && this.memos.write(sessionId, [memo, ...(morePages ?? session.memoPages ?? [])], { seen, edit })
+    }
+
+    starMemoPage(sessionId: string, pages: string[], index: number, on: boolean): MemoStars | null {
+        return this.memos.star(sessionId, pages, index, on)
     }
 
     /** The same for a session whose end waits (decision 0036): its record is not in the store. */
-    writeMemoInto(session: TerminalSession, pages: string[], seen?: string[]): void {
-        this.memos.writeInto(session, pages, seen)
+    writeMemoInto(session: TerminalSession, pages: string[], seen?: string[], edit?: MemoEdit): void {
+        this.memos.writeInto(session, pages, seen, edit)
     }
 
     sendWaitingMemo(sessionId: string): void {
@@ -3208,10 +3320,77 @@ export class ControlApiService {
         return { removed: store.remove(entry.id), host: toApiRemoteHost(entry) }
     }
 
-    /** `GET /v1/group`: read only. The person changes it, in Settings › Remote hosts › My Macs. */
-    macGroup(): GroupInfo {
+    private groupOfMacs(): NonNullable<ControlApiDeps['macGroup']> {
         if (!this.deps.macGroup) throw new ControlApiError(503, 'unavailable', 'This build has no group of Macs.')
-        return this.deps.macGroup.info()
+        return this.deps.macGroup
+    }
+
+    /** `members`, `candidates` and `leaving` are what Settings › Remote hosts › My Macs shows. */
+    macGroup(): GroupInfo & { members: MacGroupView['macs']; candidates: MacGroupView['candidates']; leaving: MacGroupView['leaving'] } {
+        const group = this.groupOfMacs()
+        const { macs: members, candidates, leaving } = group.view()
+        return { ...group.info(), members, candidates, leaving }
+    }
+
+    /**
+     * Macs that already open each other become one group, or join it. No ssh login is written for a caller: the person
+     * agrees to those in My Macs.
+     */
+    async addToMacGroup(body: Record<string, unknown>, forwarded = false): Promise<{ added: string[]; already: string[]; leftOut: string[]; group: GroupInfo['group'] }> {
+        const group = this.groupOfMacs()
+        if (forwarded) throw groupFromElsewhere()
+        const { macs } = body
+        const unknown = Object.keys(body).filter((key) => key !== 'macs')
+        if (unknown.length || !Array.isArray(macs) || !macs.length || !macs.every((ref) => typeof ref === 'string' && ref.trim())) {
+            throw new ControlApiError(400, 'bad_request', `${unknown.length ? `"${unknown.join('", "')}" is not known here. ` : ''}Give macs only: a list of Macs by id or name, from GET /v1/group candidates.`)
+        }
+        const { me, candidates, macs: members } = group.view()
+        const known = [me, ...this.membersByName(members), ...candidates]
+        const picked = new Map(macs.map((ref: string) => groupMac(ref, known, this.deps.remoteHosts?.())).map((mac) => [mac.id, mac.name]))
+        const answer = await group.join([...picked.keys()])
+        if (!answer.ok && (answer.update?.length || answer.silent?.length)) throw new ControlApiError(409, 'needs_update', answer.message, { update: answer.update, silent: answer.silent })
+        if (!answer.ok && answer.needs) throw new ControlApiError(409, 'needs_logins', `${answer.message} A Mac that has an entry for the other one with runsCliManager off counts as one that cannot open it: turn that on there first. CLI Manager can make these ssh logins once the person agrees: Settings › Remote hosts › My Macs.`, { needs: answer.needs })
+        if (!answer.ok) throw new ControlApiError(409, 'group_refused', answer.message)
+        const names = (ids: string[]): string[] => ids.map((id) => picked.get(id) ?? id)
+        return { added: names(answer.joined), already: names(answer.already), leftOut: answer.leftOut, group: group.info().group }
+    }
+
+    /** What taking it out does, in words too: some of it cannot be brought back by adding the Mac again. */
+    macRemoval(ref: string): { plan: ApiGroupRemoval } {
+        const group = this.groupOfMacs()
+        const { me, macs } = group.view()
+        const mac = groupMac(ref, [me, ...this.membersByName(macs)])
+        if (mac.id === me.id) throw new ControlApiError(409, 'this_mac', 'A Mac is taken out on another Mac of the group, not on itself.')
+        const plan = group.removePlan(mac.id)
+        if (!plan) throw new ControlApiError(404, 'unknown_mac', `"${ref}" is not in the group any more.`)
+        const ids = macs?.find((entry) => entry.id === mac.id)?.hostIds ?? []
+        const entries = (this.deps.remoteHosts?.() ?? []).filter((host) => ids.includes(host.id)).map(toApiRemoteHost)
+        return {
+            plan: {
+                ...plan, entries,
+                effects: [
+                    `Every Remote hosts entry for ${plan.name} goes, on each member, and the members' entries go on ${plan.name}: also ones the person added, with their folder and Claude account. entries lists the ones on this Mac.`,
+                    `Sessions running on ${plan.name} leave the lists of the others. They go on there; one over plain ssh, without tmux or CLI Manager there, may end.`,
+                    ...(plan.madeLogins ? [`The ssh logins CLI Manager made between ${plan.name} and the others go, and connections open over them are closed.`] : []),
+                    `Notices, jobs, checklists, loops and the inbox are not shared with ${plan.name} any more.`,
+                    'To take it in again it has to be registered again first, on both sides.'
+                ]
+            }
+        }
+    }
+
+    /** `plan` is what it was just before. */
+    removeFromMacGroup(ref: string, forwarded = false): { removed: true; plan: ApiGroupRemoval } {
+        if (forwarded) throw groupFromElsewhere()
+        const { plan } = this.macRemoval(ref)
+        const answer = this.groupOfMacs().remove(plan.id)
+        if (!answer.ok) throw new ControlApiError(409, 'group_refused', answer.message)
+        return { removed: true, plan }
+    }
+
+    private membersByName(members: MacGroupView['macs']): Array<{ id: string; name: string; otherNames: string[]; hostIds: string[] }> {
+        const hosts = this.deps.remoteHosts?.() ?? []
+        return (members ?? []).map(({ id, name, hostIds }) => ({ id, name, hostIds, otherNames: hosts.filter((host) => hostIds.includes(host.id)).map((host) => host.name) }))
     }
 
     sessionsFromOtherMacs(): { enabled: boolean } {
@@ -3324,6 +3503,7 @@ export class ControlApiService {
             sessionsFromOtherMacs: () => this.sessionsFromOtherMacs(),
             claudeAccountOnThisMac: () => this.localClaudeAccount(),
             botWebhooks: () => this.botWebhooks(),
+            textHooks: () => this.listTextHooks(),
             remoteHosts: () => this.listRemoteHosts()
         }
         return SETTINGS_ELSEWHERE.map((entry) => {
@@ -3409,6 +3589,35 @@ export class ControlApiService {
             const said = /[.!?]$/.test(error.message) ? error.message : `${error.message}.`
             throw new ControlApiError(error.status, error.code, `${said} The request may have reached it — look before sending it again.`, { ...error.details, mayHaveReached: true })
         }
+    }
+
+    private textHookStore(): TextHooks {
+        if (!this.deps.textHooks) throw new ControlApiError(503, 'unavailable', 'Hooks are not available in this build.')
+        return this.deps.textHooks
+    }
+
+    /** Settings › Hooks (decision 0040). `removed`: taken out in the last week, for undo. */
+    listTextHooks(): { hooks: TextHookView[]; removed: TextHookView[]; problem?: string } {
+        const { hooks, problem }: TextHooksState = this.textHookStore().state()
+        const isRemoved = (hook: TextHookView): boolean => hook.change.what === 'removed'
+        return { hooks: hooks.filter((hook) => !isRemoved(hook)), removed: hooks.filter(isRemoved), ...(problem ? { problem } : {}) }
+    }
+
+    /** Every agent may add, change, remove and undo any hook (the person, 2026-12-26); who did it stays on the hook. */
+    changeTextHook(change: 'create' | 'update' | 'remove' | 'undo', id: string | undefined, body: Record<string, unknown>, client: string, caller?: string): { hook: TextHookView; problem?: string } {
+        const store = this.textHookStore()
+        const name = caller ? this.listSessionsForHooks().get(caller) : undefined
+        const who: TextHookWho = { via: 'api', by: name ?? client }
+        if (id !== undefined && !store.state().hooks.some((hook) => hook.id === id)) throw new ControlApiError(404, 'unknown_hook', `No hook ${id}. GET /v1/hooks lists them.`)
+        const result: TextHookResult =
+            change === 'create' ? store.create(body, who) : change === 'update' ? store.update(id!, body, who) : change === 'remove' ? store.remove(id!, who) : store.undo(id!, who)
+        if (!result.ok) throw new ControlApiError(400, 'bad_request', result.message)
+        const { hooks, problem } = store.state()
+        return { hook: hooks.find((hook) => hook.id === result.id)!, ...(problem ? { problem } : {}) }
+    }
+
+    private listSessionsForHooks(): Map<string, string> {
+        return new Map(((this.deps.store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((workspace) => (workspace.sessions ?? []).map((session) => [session.id, session.name] as const)))
     }
 
     listNotices(options: { session?: string } = {}): { notices: ApiNotice[] } {
@@ -3585,7 +3794,7 @@ export class ControlApiService {
     }
 
     private ownRows(notice: Notice, sessions: NoticeSessionInfo[]): NoticeSessionView[] {
-        return viewNotice(notice, sessions, { folder: () => undefined, session: () => undefined }).sessions
+        return viewNotice(notice, sessions, { folder: () => undefined, session: () => undefined }).sessions.map(noticeRowForMac)
     }
 
     /**
@@ -4431,14 +4640,17 @@ export class ControlApiService {
         return folder ? { id: folder.id, name: folder.name } : null
     }
 
-    private encodeText(sessionId: string, text: string, requireBracketedPaste: boolean): string {
-        if (!/[\r\n]/.test(text)) return text
+    private encodeText(sessionId: string, text: string, requireBracketedPaste: boolean, agent?: string): string {
+        // Codex may absorb Enter into a rapid burst of ordinary characters, even on one line.
+        const multiline = /[\r\n]/.test(text)
+        if (!multiline && (text.length < CODEX_PASTE_MIN || agent !== 'codex')) return text
         // Multi-line text: a program that asked for bracketed paste receives it
         // as one paste (Claude Code keeps it as a single prompt). A carriage
         // return would instead press Enter per line.
         if (this.deps.mirror.bracketedPaste(sessionId)) {
             return `\x1b[200~${text.replace(/\r\n?/g, '\n')}\x1b[201~`
         }
+        if (!multiline) return text
         if (requireBracketedPaste) throw new CronChangedError()
         return text.replace(/\r?\n/g, '\r')
     }
@@ -4632,8 +4844,18 @@ function clampLines(lines?: number): number {
     return Math.min(Math.max(Math.floor(lines), 1), MAX_OUTPUT_LINES)
 }
 
-/** Claude Code's stand-in for a pasted block in its input box: `[Pasted text #1 +20 lines]`. */
-const PASTE_PLACEHOLDER = /\[Pasted text #\d+[^\]]*\]/g
+// Claude and Codex can draw a token in place of a long paste.
+const PASTE_PLACEHOLDER = /\[Pasted (?:text #\d+[^\]]*|Content \d+ (?:chars|characters))\]/g
+
+function noticeBox(box: ReturnType<TerminalMirror['inputBox']>, text: string, agent: string) {
+    if (!box || box.clipped || box.hiddenAbove) return 'unknown'
+    if (!box.typed.trim()) return 'empty'
+    if (holdsOnly(box, text)) return 'exact'
+    const fold = /^\[Pasted Content (\d+) (?:chars|characters)\]$/.exec(box.typed)
+    if (agent === 'codex' && fold && Number(fold[1]) === Array.from(text).length) return 'fold'
+    if (agent === 'claude' && /^\[Pasted text #\d+(?: \+\d+ lines?)?\]$/.test(box.typed)) return 'fold'
+    return 'unknown'
+}
 
 function countPastePlaceholders(typed: string): number {
     return typed.match(PASTE_PLACEHOLDER)?.length ?? 0
@@ -4690,7 +4912,31 @@ function remoteHostError(error: RemoteHostInputError | 'not_found'): ControlApiE
     return new ControlApiError(status, error, REMOTE_HOST_ERROR_TEXT[error])
 }
 
-const inGroup = (name: string): ControlApiError => new ControlApiError(409, 'in_group', `"${name}" is one of the person's own Macs (Settings › Remote hosts › My Macs). Only the person takes it out, there.`)
+const HEARD_WITHIN = 'a Mac is heard within half a minute, or up to 5 minutes while no window of this app is on screen'
+
+/** A Mac by id, by the name My Macs shows, or by another name it has here. `entries`: Remote hosts, to say why one that is registered is not among them. */
+function groupMac(ref: string, macs: ReadonlyArray<{ id: string; name: string; otherNames?: readonly string[]; hostIds?: readonly string[] }>, entries: RemoteHost[] = []): { id: string; name: string } {
+    const wanted = ref.trim().toLowerCase()
+    const byId = macs.find((mac) => mac.id === ref.trim())
+    const found = byId ? [byId] : macs.filter((mac) => [mac.name, ...(mac.otherNames ?? [])].some((name) => name.toLowerCase() === wanted))
+    if (found.length > 1) throw new ControlApiError(409, 'ambiguous_mac', `More than one Mac is called "${ref}": use its id.`, { ids: found.map((mac) => mac.id) })
+    const entry = found.length ? undefined : findRemoteHost(entries, ref.trim())
+    if (entry) {
+        const listed = macs.find((mac) => mac.hostIds?.includes(entry.id))
+        if (listed) return listed
+        if (!entry.enabled) throw new ControlApiError(409, 'host_disabled', `"${entry.name}" is registered here, and turned off in Settings › Remote hosts. Turn it on, then try again: ${HEARD_WITHIN}.`)
+        if (!entry.runsCliManager) {
+            throw new ControlApiError(409, 'not_cli_manager', `"${entry.name}" is registered here, and its entry does not say that CLI Manager runs there. Only if it does (POST /v1/hosts/${encodeURIComponent(entry.id)}/check, MCP check_host, says so), turn runsCliManager on (POST /v1/hosts/${encodeURIComponent(entry.id)} { "runsCliManager": true }, MCP update_host runs_cli_manager) and try again: ${HEARD_WITHIN}. With it on, new sessions there run in that Mac's app instead of tmux, and while there is no group the two share notices, jobs, checklists, loops and the inbox.`)
+        }
+        throw new ControlApiError(409, 'not_heard_yet', `"${entry.name}" is registered here and has not answered yet. Try again: ${HEARD_WITHIN}. If it stays so, turn it on, with CLI Manager open and its Control API on (Settings › Agents), or update the app there: it may be too old to say who it is.`)
+    }
+    if (!found.length) throw new ControlApiError(404, 'unknown_mac', `No Mac "${ref}" here: GET /v1/group lists members and candidates.`)
+    return found[0]
+}
+
+const groupFromElsewhere = (): ControlApiError => new ControlApiError(403, 'forwarded_call', 'The group is changed by a call on the Mac itself, not by one passed on from another Mac.')
+
+const inGroup = (name: string): ControlApiError => new ControlApiError(409, 'in_group', `"${name}" is one of the person's own Macs (Settings › Remote hosts › My Macs). The entry goes when the Mac is taken out of the group, on every member: only if the user asked for that (GET /v1/group/macs/<its id>/removal says what goes).`)
 
 function toApiRemoteHost(host: RemoteHost): ApiRemoteHost {
     return {

@@ -109,6 +109,11 @@ test.describe('T360 Loop tab narrow window layout', () => {
 
         const loopsToggle = page.locator('[data-loop-list-toggle]')
         await expect(loopsToggle).toBeVisible()
+        await expect(loopsToggle).toContainText('T360LoopProject')
+        await expect(page.getByText('T360LoopProject', { exact: true })).toHaveCount(1)
+        const bar = loopsToggle.locator('..')
+        await expect(bar.getByTitle('View loop statistics')).toBeVisible()
+        await expect(bar.getByTitle('Remove from Loop Dashboard')).toBeVisible()
         await loopsToggle.click()
         const loopDrawer = page.locator('[data-loop-list-drawer]')
         await expect(loopDrawer).toBeVisible()

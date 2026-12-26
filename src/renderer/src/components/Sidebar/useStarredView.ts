@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import type { TerminalSession, Workspace } from '../../../../shared/types'
 import { conversationOf, isSameConversation, type StarredMessage } from '../../../../shared/stars'
-import { goToStar, showStarWindow, useStarredMessages } from '../../utils/starred'
+import { goToStar, showStarWindow, startPicking, useStarredMessages } from '../../utils/starred'
 import { switchSessionView } from '../../utils/sessionViewSwitch'
 
 /** Kept while the sidebar is closed; a restart opens on the sessions. */
@@ -44,7 +44,14 @@ export function useStarredView({ workspaces, onSelect }: {
         showStarWindow({ kind: 'reopen', star, sessionMovedOn })
     }, [onSelect, workspaces])
 
-    return { open, setOpen, rows, selectedId, openRow }
+    const pickInChat = useCallback(({ star, session, workspace }: StarredRow): void => {
+        if (!session || !workspace) return
+        startPicking(star, session.id)
+        switchSessionView(session.id, 'chat')
+        onSelect(workspace, session)
+    }, [onSelect])
+
+    return { open, setOpen, rows, selectedId, openRow, pickInChat }
 }
 
 function withOpenSessions(stars: readonly StarredMessage[], workspaces: Workspace[]): StarredRow[] {
