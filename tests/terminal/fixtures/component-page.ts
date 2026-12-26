@@ -47,7 +47,7 @@ export async function openComponentPage(entry: string, { appStyles = false } = {
         nodePaths: [path.join(REPO_ROOT, 'node_modules')],
         define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env.DEV': 'false', 'import.meta.env': '{}' },
         plugins: appStyles ? [appStylesheet] : [],
-        loader: { '.css': appStyles ? 'css' : 'empty', '.md': 'text', '.png': 'dataurl', '.mp4': 'dataurl', '.svg': 'dataurl' },
+        loader: { '.css': appStyles ? 'css' : 'empty', '.md': 'text', '.png': 'dataurl', '.mp4': 'dataurl', '.woff2': 'dataurl', '.svg': 'dataurl' },
         logLevel: 'silent'
     })
     fs.writeFileSync(path.join(dir, 'index.html'), `<!doctype html><meta charset="utf-8">${appStyles ? '<link rel="stylesheet" href="page.css">' : ''}<body><div id="root"></div><script src="page.js"></script>`)

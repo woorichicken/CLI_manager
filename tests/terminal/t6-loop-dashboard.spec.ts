@@ -87,7 +87,7 @@ test.describe('T6.1 Loop Dashboard renders with seeded project', () => {
         await expect(loopPage.getByTestId('loop-tab-loops')).toBeVisible({ timeout: 15_000 })
 
         // AC3: The seeded project name is visible in the sidebar list
-        await expect(loopPage.getByText('LoopProjectAlpha')).toBeVisible({ timeout: 15_000 })
+        await expect(loopPage.getByRole('button', { name: /LoopProjectAlpha/ })).toBeVisible({ timeout: 15_000 })
 
         // The seeded session should be immediately available via listLoops()
         // (LoopManager registers persisted sessions from the store on startup)

@@ -1,5 +1,6 @@
 import type { TerminalSession, Workspace } from '../shared/types'
-import { isBlankMemo, isMemoPages, memoPagesIn, mergeMemos, putMemoPages, sameMemo } from '../shared/hostMemo'
+import { isBlankMemo, isMemoPages, memoPagesIn, mergeMemos, putMemoPages, putStarredPages, sameMemo, starredPagesIn } from '../shared/hostMemo'
+import { findPage, NEW_PAGE, setStar, type MemoEdit, type MemoStars } from '../shared/memoStars'
 
 export const MEMO_PAGES_MAX = 500
 /** What the host's API reads of one call (its MAX_BODY_BYTES); past it the host hangs up without a word. */
@@ -12,6 +13,7 @@ export interface HostMemosDeps {
     workspaces(): Workspace[]
     save(workspaces: Workspace[]): void
     changed(workspaceId: string, session: TerminalSession, memoWritten: boolean): void
+    starred?(sessionId: string, stars: MemoStars): void
     /** Rejects when the host does not answer. */
     send(target: string, sessionId: string, memo: { pages: string[]; base: string[] }): Promise<{ status: number; body: Buffer }>
     /** A send began: an answer to a list asked for before it says nothing about this session. */
@@ -50,9 +52,9 @@ export class HostMemos {
      * Saves what a person wrote here. `seen`: the pages they had before them when they began — with it, words that came
      * from the other Mac meanwhile are kept beside theirs. `tell`: the window did not write this itself.
      */
-    write(sessionId: string, pages: string[], { seen, tell = false }: { seen?: string[]; tell?: boolean } = {}): boolean {
+    write(sessionId: string, pages: string[], { seen, edit, tell = false }: { seen?: string[]; edit?: MemoEdit; tell?: boolean } = {}): boolean {
         const done = this.update(sessionId, (session) => {
-            this.writeInto(session, pages, seen)
+            this.writeInto(session, pages, seen, edit)
             return tell || !sameMemo(memoPagesIn(session), pages) ? 'words' : isUnsent(session) ? 'mark' : 'quiet'
         })
         if (done) this.sendWaiting(sessionId)
@@ -60,12 +62,34 @@ export class HostMemos {
     }
 
     /** `write` on a record that is not in the store now (a session whose end waits, decision 0036): `sendWaiting` once it is. */
-    writeInto(session: TerminalSession, pages: string[], seen?: string[]): void {
+    writeInto(session: TerminalSession, pages: string[], seen?: string[], edit?: MemoEdit): void {
         const stored = memoPagesIn(session)
         const target = isOld(session) ? null : hostOf(session)
         const crossed = seen !== undefined && !sameMemo(stored, seen) && (target !== null || this.writtenFromAfar.has(session.id))
-        putMemoPages(session, crossed ? mergeMemos(seen, pages, stored) : pages)
+        this.put(session, crossed ? mergeMemos(seen, pages, stored) : pages, edit)
         if (target !== null) session.hostMemo = { base: baseOf(session), unsent: true }
+    }
+
+    star(sessionId: string, pages: readonly string[], index: number, on: boolean): MemoStars | null {
+        let stars: MemoStars | null = null
+        this.update(sessionId, (session) => {
+            const stored = memoPagesIn(session)
+            const at = starredPagesIn(session)
+            const place = findPage(pages, index, stored)
+            stars = { pages: stored, at }
+            if (place === NEW_PAGE || at.includes(place) === on) return null
+            putStarredPages(session, setStar(at, place, on))
+            stars = { pages: stored, at: starredPagesIn(session) }
+            return 'quiet'
+        })
+        if (stars) this.deps.starred?.(sessionId, stars)
+        return stars
+    }
+
+    private put(session: TerminalSession, pages: readonly string[], edit?: MemoEdit): void {
+        const had = session.memoStars !== undefined
+        putMemoPages(session, pages, edit)
+        if (had) this.deps.starred?.(session.id, { pages: memoPagesIn(session), at: starredPagesIn(session) })
     }
 
     sendWaiting(sessionId: string): void {
@@ -101,7 +125,7 @@ export class HostMemos {
                     toSend.push(session.id)
                 } else if (session.hostMemo === undefined || isOld(session) || !sameMemo(mine, theirs)) {
                     const words = !sameMemo(mine, theirs)
-                    if (words) putMemoPages(session, theirs)
+                    if (words) this.put(session, theirs)
                     session.hostMemo = { base: theirs }
                     told.push([workspace.id, session, words])
                 }
@@ -123,7 +147,7 @@ export class HostMemos {
                 conflict = stored
                 return null
             }
-            putMemoPages(session, pages)
+            this.put(session, pages)
             this.writtenFromAfar.add(sessionId)
             return 'words'
         })
@@ -177,7 +201,7 @@ export class HostMemos {
                 const theirs = error.pages
                 const own = before.some((sent) => sameMemo(sent, theirs))
                 this.update(sessionId, (now) => {
-                    putMemoPages(now, mergeMemos(own ? theirs : base, memoPagesIn(now), theirs))
+                    this.put(now, mergeMemos(own ? theirs : base, memoPagesIn(now), theirs))
                     now.hostMemo = sameMemo(memoPagesIn(now), theirs) ? { base: theirs } : { base: theirs, unsent: true }
                     return 'words'
                 })

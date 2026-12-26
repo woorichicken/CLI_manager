@@ -18,7 +18,7 @@ import type { PluginMentionGroup } from './plugins'
 import type { ChatMac, MacMentionSetting, OpenOnMacResult } from './macMention'
 
 import type { ChatDictation } from './dictation'
-import type { StarMiss, StarredMessage, StarResult, StarTurnRef } from './stars'
+import type { StarMiss, StarredMessage, StarMoveResult, StarPick, StarResult, StarTurnRef } from './stars'
 
 /** Evidence of skill activity, not a claim that the skill's workflow completed. */
 export interface SkillActivity {
@@ -74,6 +74,8 @@ export type ConversationPart =
     | { kind: 'image'; media_type: string; ref: string }
     /** the summary a compaction left */
     | { kind: 'compact'; text: string }
+    /** what the app's text hooks added (decision 0040), each under its heading (`textHookNamesIn`) */
+    | { kind: 'hook'; text: string }
     /** a message the runtime put in the user's seat (a slash command's answer, another session's message) */
     | { kind: 'notice'; text: string; source?: string }
     /** a `!` command the user ran without the model, and what it printed */
@@ -725,6 +727,10 @@ export interface ChatStars {
     subscribeWanted(sessionId: string, onChange: () => void): () => void
     /** the wanted star was shown, or `miss` says why it could not be */
     settle(starId: string, miss?: StarMiss): void
+    picking(): StarPick | null
+    subscribePicking(onChange: () => void): () => void
+    pick(turn: StarTurnRef): Promise<StarMoveResult>
+    endPicking(sessionId: string): void
 }
 
 export interface ChatTransport {
@@ -786,7 +792,7 @@ export interface ChatTransport {
      * Shows a file the chat names (absolute, or relative to the session's folder), at a line when given.
      * `mode` is how the click asked for it (⌘-click: outside the app, ⌥-click: beside the session); a phone ignores it.
      */
-    openFile(sessionId: string, path: string, line?: number, mode?: ChatOpenMode): void
+    openFile(sessionId: string, path: string, line?: number, mode?: ChatOpenMode, hostPath?: string): void
     /**
      * An HTML document an answer names, ready to be drawn in the chat (decision 0013): `path` as the chat resolved it, the
      * host's in a remote session's chat (`remote` — copied here first). Absent (a phone): documents stay links.
@@ -851,6 +857,8 @@ export interface AgentConversationFront {
     startedAt: number | null
     pid?: number
     argv?: string
+    /** the running Claude's configuration folder, when it is not the app's own */
+    claudeConfigDir?: string
 }
 
 export interface AgentConversationLink {
@@ -866,6 +874,8 @@ export interface AgentConversationItem {
     firstMessage: string
     bytes: number
     startedHere: boolean
+    /** the one the agent in front is on now: first in the list */
+    running: boolean
     linkedTo: AgentConversationLink | null
 }
 
@@ -877,9 +887,10 @@ export interface AgentConversationList {
     truncated: boolean
 }
 
+/** Without `id`: the conversation the agent in front is on. */
 export interface AgentConversationConnectInput {
-    agent: ConversationAgent
-    id: string
+    agent?: ConversationAgent
+    id?: string
     resume?: boolean
     force?: boolean
 }

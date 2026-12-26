@@ -1,5 +1,6 @@
 import { cleanQuickReplies, DEFAULT_QUICK_REPLIES, keepQuickReplyColors, mergeEditedList, type ChatPreferences } from './conversation'
 import type { HostMemo } from './hostMemo'
+import type { MemoStars } from './memoStars'
 import { sameChord } from './shortcutKeys'
 import type { MacMentionSetting } from './macMention'
 import type { SessionWorkRole } from './sessionLabels'
@@ -50,12 +51,20 @@ export interface TerminalSession {
      * `claude`). Resuming repeats it so an alias keeps whatever it carried.
      */
     cliCommand?: string
+    /**
+     * The Claude configuration folder (`CLAUDE_CONFIG_DIR`) that conversation is kept in — an account of agent-swap has its
+     * own. Unset: the one this app runs with.
+     */
+    claudeConfigDir?: string
+    /** The Claude there (`pid:startedAt`) that `cliCommand` was read from: seen again, it needs no second look. */
+    claudeProcess?: string
     memo?: string  // Quick notepad text per session — page 1 of the memo
     /**
      * Memo pages after the first. Page 1 stays in `memo`, the only field an app
      * before 1.20 reads, so opening this config in an older build keeps that page.
      */
     memoPages?: string[]
+    memoStars?: MemoStars
     /** Kept at the top of the sidebar's "All sessions" list, above the recently viewed ones. */
     isPinned?: boolean
     /**
@@ -811,7 +820,7 @@ export const SHORTCUT_LABELS: Record<ShortcutAction, ShortcutInfo> = {
     renameSession:   { label: 'Rename Tab',          description: 'Rename the current tab',                   group: 'actions' },
     toggleMemo:      { label: 'Toggle Memo',         description: 'Open or close session memo',               group: 'memo' },
     toggleRelated:   { label: 'Map — Around This Session', description: 'Open the Map tab around this session (its related sessions), or go back to the session', group: 'actions' },
-    toggleChecklists: { label: 'Checklists',         description: 'Open or close the checklist panel in the header', group: 'actions' },
+    toggleChecklists: { label: 'Checklists',         description: 'Open the Checklists tab, or send it back when it is in front', group: 'actions' },
     revealInFinder:  { label: 'Reveal in Finder',    description: 'Show the selected path in Finder, or the session folder', group: 'actions' },
     openInEditor:    { label: 'Open in Editor',      description: 'Open the selected path in the editor, or the session folder', group: 'actions' },
     memoNewPage:     { label: 'New Memo Page',       description: 'Add a page to the memo (opens it if closed)', group: 'memo' },
