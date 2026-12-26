@@ -174,6 +174,8 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
   (자리 `dictationText.ts`). 결과 글은 **한 번의 받아쓰기 전체**다 — 말이 잠깐 멈추면 인식기의 결과가 새 말만 담고 다시 시작해서, 헬퍼(`Transcript.swift`)와
   main(`src/shared/dictationTranscript.ts`, 옛 헬퍼 대비 · 이미 누적된 글엔 아무것도 안 함)이 앞 글을 이어 붙인다(11-09 제보 「공백이 있으면 내용이 사라진다」). 두 규칙은
   `tests/terminal/fixtures/dictation-transcript-cases.json` 하나로 T106 이 둘 다 본다(헬퍼는 `climanager-dictation accumulate`)
+  인식 작업의 최종 결과나 무음 오류는 앞 문장을 확정한 뒤 새 기기 내 작업으로 이어진다. 캡처와 선택적 WAV 기록은 한 번의 받아쓰기로 이어지며,
+  인식 작업 시작은 최소 2초 간격이다(T1575). 멈춤 또는 5분 상한에서는 마이크를 끄고 마지막 글을 초안으로 남긴다.
 - **받아쓰기 기록**(Settings › Chat 「Keep dictation log」, 기본 꺼짐 — [`../decisions/0012-dictation-log-stays-on-this-mac.md`](../decisions/0012-dictation-log-stays-on-this-mac.md)):
   `src/main/DictationLog.ts` 가 `userData/dictation-log/YYYY-MM-DD.jsonl`(시작한 날, 0600, 폴더 0700)에 받아쓰기 한 번에 한 줄을 쓴다 —
   `{ v, id, startedAt, durationMs, locale, agent, partialCount, finalText, sentText, outcome, error?, audioFile }`.

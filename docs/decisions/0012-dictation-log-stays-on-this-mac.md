@@ -30,7 +30,8 @@ sound — their voice. The recognizer itself runs on the device (`requiresOnDevi
   does not freeze old files in place. «Delete all» (one confirming click) removes the folder at once.
 - **The setting is read again at write time.** Turning it off mid-run keeps nothing of that run, its sound included.
 - **One line per run, written when its fate is known**: `sent` with the whole box as sent, or why not (`edited-away`, `cancelled`,
-  `discarded`, `empty`, `failed`). A run that never listened (permission refused) leaves nothing.
+  `discarded`, `empty`, `failed`). A run can span several on-device recognition tasks across pauses. The text and optional recording
+  span the whole run. A run that never listened (permission refused) leaves nothing.
 
 ## Consequences
 
