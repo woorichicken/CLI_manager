@@ -1,8 +1,154 @@
 diff --git a/src/unix/pty.cc b/src/unix/pty.cc
-index cb5649eff179294c9be25b659eed9dcfc5920cec..83137d7be49523d04af877bd83ed92bb790a94e4 100644
+index cb5649eff179294c9be25b659eed9dcfc5920cec..80ae837a8aaba7d2b9b174b90669fbc47ee74105 100644
 --- a/src/unix/pty.cc
 +++ b/src/unix/pty.cc
-@@ -718,8 +718,14 @@ pty_posix_spawn(char** argv, char** env,
+@@ -58,7 +58,12 @@
+ #include <paths.h>
+ #include <spawn.h>
+ #include <sys/event.h>
++#include <sys/sysctl.h>
+ #include <termios.h>
++#include <algorithm>
++#include <string>
++#include <utility>
++#include <vector>
+ #endif
+ 
+ /* NSIG - macro for highest signal + 1, should be defined */
+@@ -107,6 +112,9 @@ struct pty_baton {
+   int exit_code;
+   int signal_code;
+   pid_t pid;
++#if defined(__APPLE__)
++  bool reap_on_loop;
++#endif
+   uv_async_t async;
+   uv_thread_t tid;
+ };
+@@ -119,6 +127,11 @@ NAN_METHOD(PtyFork);
+ NAN_METHOD(PtyOpen);
+ NAN_METHOD(PtyResize);
+ NAN_METHOD(PtyGetProc);
++#if defined(__APPLE__)
++NAN_METHOD(PtyKeepExitStatus);
++NAN_METHOD(PtyWatch);
++NAN_METHOD(PtyReplaceProcess);
++#endif
+ 
+ /**
+  * Functions
+@@ -144,6 +157,11 @@ pty_after_waitpid(uv_async_t *);
+ static void
+ pty_after_close(uv_handle_t *);
+ 
++#if defined(__APPLE__)
++// CLI Manager patch (2026-12-24, decision 0023 stage 2): off unless keepExitStatus() was called.
++static bool pty_reap_on_loop = false;
++#endif
++
+ #if defined(__APPLE__) || defined(__OpenBSD__)
+ static void
+ pty_posix_spawn(char** argv, char** env,
+@@ -371,6 +389,9 @@ NAN_METHOD(PtyFork) {
+     baton->signal_code = 0;
+     baton->cb.Reset(v8::Local<v8::Function>::Cast(info[10]));
+     baton->pid = pid;
++#if defined(__APPLE__)
++    baton->reap_on_loop = pty_reap_on_loop;
++#endif
+     baton->async.data = baton;
+ 
+     uv_async_init(uv_default_loop(), &baton->async, pty_after_waitpid);
+@@ -517,6 +538,55 @@ pty_nonblock(int fd) {
+   return fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+ }
+ 
++#if defined(__APPLE__)
++// CLI Manager patch (2026-12-24, decision 0023 stage 2).
++// While a debugger is attached to a child, macOS makes the debugger its parent (XNU sys_ptrace, PT_ATTACHEXC) and
++// keeps ours in p_oppid. wait*() then answers ECHILD for it though it runs, so ECHILD alone says nothing.
++static bool
++pty_is_our_child(pid_t pid) {
++  struct kinfo_proc info = {};
++  size_t size = sizeof(info);
++  int name[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
++  if (sysctl(name, 4, &info, &size, NULL, 0) == -1 || size == 0) return false;
++  // Either: a child that has ended while the debugger still holds it is no longer marked as traced.
++  return info.kp_eproc.e_ppid == getpid() || info.kp_proc.p_oppid == getpid();
++}
++
++// Whether waiting is over: the child can be reaped, or there is none of ours to wait for. Reaps nothing.
++static bool
++pty_can_reap(pid_t pid) {
++  siginfo_t info = {};
++  if (HANDLE_EINTR(waitid(P_PID, pid, &info, WEXITED | WNOWAIT | WNOHANG)) == 0) return info.si_pid == pid;
++  return !pty_is_our_child(pid);
++}
++
++static void
++pty_await_zombie(pid_t pid) {
++  const useconds_t first_wait_us = 1000;
++  const useconds_t longest_wait_us = 100000;
++
++  if (pty_can_reap(pid)) return;
++
++  int kq = HANDLE_EINTR(kqueue());
++  if (kq != -1) {
++    fcntl(kq, F_SETFD, FD_CLOEXEC);
++    struct kevent change = {};
++    EV_SET(&change, pid, EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, NULL);
++    // ESRCH: it has died already, or is dying.
++    if (HANDLE_EINTR(kevent(kq, &change, 1, NULL, 0, NULL)) != -1) {
++      struct kevent event = {};
++      HANDLE_EINTR(kevent(kq, NULL, 0, &event, 1, NULL));
++    }
++    close(kq);
++  }
++
++  // NOTE_EXIT comes before it can be waited for, and a debugger may hold it a while longer before it is ours again.
++  for (useconds_t wait_us = first_wait_us; !pty_can_reap(pid); wait_us = std::min(wait_us * 2, longest_wait_us)) {
++    usleep(wait_us);
++  }
++}
++#endif
++
+ /**
+  * pty_waitpid
+  * Wait for SIGCHLD to read exit status.
+@@ -529,6 +599,13 @@ pty_waitpid(void *data) {
+   pty_baton *baton = static_cast<pty_baton*>(data);
+   errno = 0;
+ #if defined(__APPLE__)
++  if (baton->reap_on_loop) {
++    // Leave the zombie: pty_after_waitpid takes the status. If the process image is replaced in between, the child
++    // is still there to be waited for, so its exit status is not lost.
++    pty_await_zombie(baton->pid);
++    uv_async_send(&baton->async);
++    return;
++  }
+   // Based on
+   // https://source.chromium.org/chromium/chromium/src/+/main:base/process/kill_mac.cc;l=35-69?
+   int kq = HANDLE_EINTR(kqueue());
+@@ -599,6 +676,18 @@ pty_after_waitpid(uv_async_t *async) {
+   Nan::HandleScope scope;
+   pty_baton *baton = static_cast<pty_baton*>(async->data);
+ 
++#if defined(__APPLE__)
++  if (baton->reap_on_loop) {
++    int stat_loc = 0;
++    if (HANDLE_EINTR(waitpid(baton->pid, &stat_loc, WNOHANG)) == baton->pid) {
++      if (WIFEXITED(stat_loc)) baton->exit_code = WEXITSTATUS(stat_loc);
++      if (WIFSIGNALED(stat_loc)) baton->signal_code = WTERMSIG(stat_loc);
++    } else {
++      baton->exit_code = -1;  // not our child
++    }
++  }
++#endif
++
+   v8::Local<v8::Value> argv[] = {
+     Nan::New<v8::Integer>(baton->exit_code),
+     Nan::New<v8::Integer>(baton->signal_code),
+@@ -718,8 +807,14 @@ pty_posix_spawn(char** argv, char** env,
                  int* master,
                  pid_t* pid,
                  int* err) {
@@ -17,7 +163,7 @@ index cb5649eff179294c9be25b659eed9dcfc5920cec..83137d7be49523d04af877bd83ed92bb
  
    for (; count < 3; count++) {
      low_fds[count] = posix_openpt(O_RDWR);
-@@ -731,59 +737,65 @@ pty_posix_spawn(char** argv, char** env,
+@@ -731,59 +826,65 @@ pty_posix_spawn(char** argv, char** env,
                POSIX_SPAWN_SETSIGDEF |
                POSIX_SPAWN_SETSIGMASK |
                POSIX_SPAWN_SETSID;
@@ -97,7 +243,7 @@ index cb5649eff179294c9be25b659eed9dcfc5920cec..83137d7be49523d04af877bd83ed92bb
    /* Reset all signal the child to their default behavior */
    sigfillset(&signal_set);
    *err = posix_spawnattr_setsigdefault(&attrs, &signal_set);
-@@ -804,9 +816,16 @@ pty_posix_spawn(char** argv, char** env,
+@@ -804,10 +905,138 @@ pty_posix_spawn(char** argv, char** env,
  done:
    posix_spawn_file_actions_destroy(&acts);
    posix_spawnattr_destroy(&attrs);
@@ -108,11 +254,145 @@ index cb5649eff179294c9be25b659eed9dcfc5920cec..83137d7be49523d04af877bd83ed92bb
 +    close(*master);
 +    *master = -1;
 +  }
++
++  for (size_t i = 0; i <= count && i < 3; i++) {
++    if (low_fds[i] != -1) close(low_fds[i]);
++  }
++}
++#endif
++
++#if defined(__APPLE__)
++/**
++ * CLI Manager patch (2026-12-24, decision 0023 stage 2): what a process needs to exec a newer build of itself while
++ * the ptys it holds, and the children in them, live on. None of it runs unless one of these is called.
++ */
++
++// keepExitStatus(): from here on a child is reaped on the loop, when its exit callback runs, not on the waiting thread.
++NAN_METHOD(PtyKeepExitStatus) {
++  pty_reap_on_loop = true;
++}
++
++// watch(pid, onexit): waits for a child this process image did not fork (it was there before an exec).
++// onexit(exitCode, signal) as fork's; exitCode -1 when pid is not a child of this process.
++NAN_METHOD(PtyWatch) {
++  Nan::HandleScope scope;
++
++  if (info.Length() != 2 || !info[0]->IsNumber() || !info[1]->IsFunction()) {
++    return Nan::ThrowError("Usage: pty.watch(pid, onexit)");
++  }
++  pid_t pid = info[0]->IntegerValue(Nan::GetCurrentContext()).FromJust();
++  if (pid <= 1) {
++    return Nan::ThrowError("pty.watch: not a child pid");
++  }
  
 -  for (; count > 0; count--) {
 -    close(low_fds[count]);
-+  for (size_t i = 0; i <= count && i < 3; i++) {
-+    if (low_fds[i] != -1) close(low_fds[i]);
++  pty_baton *baton = new pty_baton();
++  baton->exit_code = 0;
++  baton->signal_code = 0;
++  baton->cb.Reset(v8::Local<v8::Function>::Cast(info[1]));
++  baton->pid = pid;
++  baton->reap_on_loop = true;
++  baton->async.data = baton;
++
++  uv_async_init(uv_default_loop(), &baton->async, pty_after_waitpid);
++
++  uv_thread_create(&baton->tid, pty_waitpid, static_cast<void*>(baton));
++}
++
++static std::vector<int>
++pty_int_list(v8::Local<v8::Value> value) {
++  std::vector<int> out;
++  v8::Local<v8::Array> list = v8::Local<v8::Array>::Cast(value);
++  for (uint32_t i = 0; i < list->Length(); i++) {
++    out.push_back(Nan::To<int>(Nan::Get(list, i).ToLocalChecked()).FromJust());
++  }
++  return out;
++}
++
++static std::vector<std::string>
++pty_string_list(v8::Local<v8::Value> value) {
++  std::vector<std::string> out;
++  v8::Local<v8::Array> list = v8::Local<v8::Array>::Cast(value);
++  for (uint32_t i = 0; i < list->Length(); i++) {
++    Nan::Utf8String item(Nan::Get(list, i).ToLocalChecked());
++    out.push_back(std::string(*item, item.length()));
++  }
++  return out;
++}
++
++static std::vector<char*>
++pty_c_list(const std::vector<std::string>& from) {
++  std::vector<char*> out;
++  for (const std::string& item : from) out.push_back(const_cast<char*>(item.c_str()));
++  out.push_back(nullptr);
++  return out;
++}
++
++// replaceProcess(path, argv, env, keepFds, ignoreSignals): execve with keepFds and stdio left open and ignoreSignals
++// ignored in the new image until Node there puts every disposition back to its default. Returns only when it could not: the errno, with every descriptor
++// flag and signal disposition put back (Node's process.execve aborts the process instead).
++NAN_METHOD(PtyReplaceProcess) {
++  Nan::HandleScope scope;
++
++  if (info.Length() != 5 ||
++      !info[0]->IsString() ||
++      !info[1]->IsArray() ||
++      !info[2]->IsArray() ||
++      !info[3]->IsArray() ||
++      !info[4]->IsArray()) {
++    return Nan::ThrowError("Usage: pty.replaceProcess(path, argv, env, keepFds, ignoreSignals)");
++  }
++
++  Nan::Utf8String path(info[0]);
++  std::vector<std::string> args = pty_string_list(info[1]);
++  std::vector<std::string> vars = pty_string_list(info[2]);
++  std::vector<int> keep = pty_int_list(info[3]);
++  std::vector<int> ignore = pty_int_list(info[4]);
++  std::vector<char*> argv = pty_c_list(args);
++  std::vector<char*> envp = pty_c_list(vars);
++
++  int err = 0;
++  std::vector<std::pair<int, int>> flags;
++  std::vector<std::pair<int, struct sigaction>> actions;
++
++  for (int fd = STDIN_FILENO; fd <= STDERR_FILENO; fd++) {
++    int f = fcntl(fd, F_GETFD);
++    if (f != -1 && fcntl(fd, F_SETFD, f & ~FD_CLOEXEC) != -1) flags.push_back(std::make_pair(fd, f));
++  }
++  for (size_t i = 0; err == 0 && i < keep.size(); i++) {
++    int f = fcntl(keep[i], F_GETFD);
++    if (f == -1 || fcntl(keep[i], F_SETFD, f & ~FD_CLOEXEC) == -1) err = errno;
++    else flags.push_back(std::make_pair(keep[i], f));
    }
++  for (size_t i = 0; err == 0 && i < ignore.size(); i++) {
++    struct sigaction act = {}, old;
++    act.sa_handler = SIG_IGN;
++    sigemptyset(&act.sa_mask);
++    if (sigaction(ignore[i], &act, &old) == -1) err = errno;
++    else actions.push_back(std::make_pair(ignore[i], old));
++  }
++
++  if (err == 0) {
++    execve(*path, argv.data(), envp.data());
++    err = errno;
++  }
++
++  for (size_t i = actions.size(); i > 0; i--) sigaction(actions[i - 1].first, &actions[i - 1].second, NULL);
++  for (size_t i = flags.size(); i > 0; i--) fcntl(flags[i - 1].first, F_SETFD, flags[i - 1].second);
++  info.GetReturnValue().Set(Nan::New<v8::Number>(err));
  }
  #endif
+ 
+@@ -821,6 +1050,11 @@ NAN_MODULE_INIT(init) {
+   Nan::Export(target, "open", PtyOpen);
+   Nan::Export(target, "resize", PtyResize);
+   Nan::Export(target, "process", PtyGetProc);
++#if defined(__APPLE__)
++  Nan::Export(target, "keepExitStatus", PtyKeepExitStatus);
++  Nan::Export(target, "watch", PtyWatch);
++  Nan::Export(target, "replaceProcess", PtyReplaceProcess);
++#endif
+ }
+ 
+ NODE_MODULE(pty, init)
