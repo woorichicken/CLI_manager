@@ -104,7 +104,7 @@ test('T971 every memo as a card: names, order, copy, pages, find, and a click go
     await expect(find).toBeFocused()
     await find.fill('THIRD')
     expect(await cardIds(page)).toEqual([IDS.bug])
-    await expect(page.locator('[data-memos-found]')).toHaveText('1 of 4')
+    await expect(page.locator('[data-memos-page]').getByRole('status')).toHaveText('1 / 4')
     await expect(card(page, IDS.bug).locator('mark')).toHaveText('third')
     await shot(page, 'memos-find')
     await find.fill('예약 앱')
