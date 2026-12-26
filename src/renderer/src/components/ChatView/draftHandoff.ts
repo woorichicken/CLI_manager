@@ -47,6 +47,7 @@ export const HANDOFF_TEXT = {
     question: 'A question is on screen in the terminal — your Chat message stays in Chat.',
     behind: "This session's screen cannot be read right now — your Chat message stays in Chat.",
     reply: 'Your reply stays in Chat, with the answer it quotes.',
+    comment: 'Your comment stays in Chat, with the words it quotes.',
     codex: 'Codex: your unsent Chat message stays in Chat — it is not moved to the terminal.',
     severalLines: 'There is text you were writing in the terminal (more than one line) — it stays there.',
     kept: 'There is text you were writing in the terminal — it stays there.',
@@ -57,9 +58,9 @@ export const HANDOFF_TEXT = {
 export async function draftToTerminal(transport: ChatTransport, sessionId: string): Promise<void> {
     const text = readDraft(sessionId)
     if (!text.trim() || !transport.placeDraftInTerminal) return
-    const { reply, words } = splitReply(text)
-    if (reply) {
-        if (words.trim()) showHandoffNotice(sessionId, HANDOFF_TEXT.reply)
+    const { reply, comment, words } = splitReply(text)
+    if (reply || comment) {
+        if (words.trim()) showHandoffNotice(sessionId, reply ? HANDOFF_TEXT.reply : HANDOFF_TEXT.comment)
         return
     }
     const result = await transport.placeDraftInTerminal(sessionId, text).catch(() => null)
