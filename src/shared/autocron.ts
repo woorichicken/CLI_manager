@@ -1,5 +1,6 @@
 import type { MissedPolicy } from './cron'
 import { AGENT_CLIS } from './gettingStarted'
+import type { IPCResult } from './types'
 
 /**
  * Autocron — jobs CLI Manager starts on a schedule, shown in the Loop tab's «Autocron»
@@ -123,6 +124,38 @@ export interface CronState {
     /** Newest first, all jobs. */
     runs: CronRun[]
 }
+
+const CRON_PARTS: ReadonlyArray<[string, (job: CronJob) => unknown[]]> = [
+    ['name', (job) => [job.name]],
+    ['schedule', (job) => [job.schedule]],
+    ['prompt', (job) => [job.prompt]],
+    ['«paused»', (job) => [job.enabled]],
+    ['what it runs', (job) => [job.mode, job.agent, job.template, job.cwd, job.loopProjectId, job.bot, job.task]],
+    ['«if missed»', (job) => [job.missed.policy, job.missed.withinMinutes]],
+    ['«belongs to»', (job) => [job.ownerBot]]
+]
+
+function changedCronParts(before: CronJob, now: CronJob): string[] {
+    return CRON_PARTS.filter(([, of]) => JSON.stringify(of(before)) !== JSON.stringify(of(now))).map(([name]) => name)
+}
+
+/** What another person changed of a job while it was edited here, in words. */
+export function changedCronWords(before: CronJob, now: CronJob): string {
+    const changed = changedCronParts(before, now)
+    return changed.length ? `its ${changed.join(', ')} ${changed.length === 1 ? 'was' : 'were'} changed` : 'it was changed'
+}
+
+/**
+ * Whether the job as it would be `saved` loses something that was changed since it was `seen`. Judged by the result: a save
+ * also takes away what it does not send (a job made to wake a bot belongs to no other), and keeps what it does not touch.
+ */
+export function putsOverAChange(seen: CronJob, now: CronJob, saved: CronJob): boolean {
+    const lost = changedCronParts(now, saved)
+    return changedCronParts(seen, now).some((part) => lost.includes(part))
+}
+
+/** `changed`: nothing was saved, and this is the job as someone else has made it since. */
+export type CronSaveResult = IPCResult<CronView> & { changed?: CronView }
 
 /** The bot whose screen lists the job: the one it wakes, else the one it was put under. */
 export function botOfCron(job: Pick<CronJob, 'mode' | 'bot' | 'ownerBot'>): string | undefined {
