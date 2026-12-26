@@ -190,7 +190,7 @@ function Offer({ view, macs, onNotNow }: { view: MacGroupView; macs: GroupCandid
         setBusy(true)
         setError(null)
         try {
-            const answer = await window.api.confirmMacGroup(free.map((mac) => mac.id))
+            const answer = await window.api.confirmMacGroup(free.map((mac) => mac.id), { members: (view.macs ?? []).map((mac) => mac.id), logins: free.flatMap((mac) => mac.needs).map((login) => ({ from: login.fromId, to: login.toId })) })
             if (!answer.ok) setError(answer.message)
         } catch {
             setError('Could not change the group.')

@@ -4,7 +4,7 @@ import path from 'path'
 import { aliasMac, isGroupHost, isPort, readGroupInfo, GROUP_PROBLEM_TEXT, liveRows, userRefusedText, type GroupAddPlan, type GroupAddStep, type GroupCard, type GroupData, type GroupInfo } from '../../shared/macGroup'
 import { remoteHostDestination } from '../../shared/remoteHosts'
 import { lastStderrLine, maskSshLine } from '../ptyDaemon/remoteTransport'
-import type { Door, GroupAnswer, NewMac } from './MacGroup'
+import { CHANGED_SINCE_SHOWN, type Agreed, type Door, type GroupAnswer, type NewMac } from './MacGroup'
 import { privateFolder, signInControlPath, signInHostKeys } from './groupFiles'
 import { NothingSaid } from './groupOverSsh'
 import { keyFingerprint } from './selfReach'
@@ -48,7 +48,7 @@ export interface AddMacDeps {
     me(): { id: string; name: string }
     /** The Macs that would get a login for the new one, this one included; null in it: not known to answer now. */
     macs(): Array<{ id: string; name: string; off: boolean }>
-    confirm(added: NewMac): Promise<GroupAnswer>
+    confirm(added: NewMac, agreed: Agreed): Promise<GroupAnswer>
     onData(data: string): void
     onSignedIn(ok: boolean): void
 }
@@ -280,14 +280,18 @@ export class AddMac {
         return this.deps.macs().map((mac) => mac.id).sort().join()
     }
 
-    async confirm(): Promise<GroupAnswer> {
-        const added = this.going?.added
-        if (!added) return { ok: false, message: 'Start again with the address.' }
-        if (this.members() !== this.going!.shown) return { ok: false, message: 'Your Macs are not the ones listed above any more. Cancel, and add it again.' }
-        const answer = await this.deps.confirm(added)
+    /** `changed`: the list the person saw is not the one there is now; `look` again gives the new one. */
+    async confirm(): Promise<GroupAnswer & { changed?: true }> {
+        const going = this.going
+        const run = this.run
+        if (!going?.added) return { ok: false, message: 'Start again with the address.' }
+        const members = going.shown ? going.shown.split(',') : []
+        const isChanged = (): boolean => this.members() !== going.shown
+        if (isChanged()) return { ok: false, message: CHANGED_SINCE_SHOWN, changed: true }
+        const answer = await this.deps.confirm(going.added, { shown: { members, logins: [] }, isWanted: () => run === this.run })
         // the connection is left open: the new Mac is told over it, and then it is closed (`MacGroup.closeDoor`)
-        if (answer.ok) this.going = null
-        return answer
+        if (answer.ok && this.going === going) this.going = null
+        return !answer.ok && isChanged() ? { ...answer, changed: true } : answer
     }
 
     cancel(): void {

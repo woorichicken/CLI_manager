@@ -206,3 +206,26 @@ test('T1004 an account name no login can be made for is said before ssh asks for
         await expect(page.getByTestId('add-mac-terminal')).toHaveCount(0)
     })
 })
+
+test('T1004 the Macs changed since they were shown: the new list is there, and it is asked again', async () => {
+    test.setTimeout(90_000)
+    await atTheAddress(async ({ app, page }) => {
+        await app.evaluate(({ ipcMain }) => {
+            const plan = (macs: string[]): object => ({ step: 'confirm', plan: { name: 'Studio', address: 'me@studio.local', version: '1.63.0', fingerprint: 'SHA256:x', sameNetwork: false, macs, lines: [], off: [], leftOut: [] } })
+            const answers: unknown[] = [{ ok: false, changed: true, message: 'Your Macs are not the ones listed above any more.' }, { ok: true }]
+            for (const name of ['mac-add-start', 'mac-add-look', 'mac-add-confirm']) ipcMain.removeHandler(name)
+            ipcMain.handle('mac-add-start', () => plan(['MacBook', 'Studio']))
+            ipcMain.handle('mac-add-look', () => plan(['MacBook', 'Air', 'Studio']))
+            ipcMain.handle('mac-add-confirm', () => answers.shift())
+        })
+        await page.getByTestId('add-mac-address').fill('me@studio.local')
+        await page.getByTestId('add-mac-continue').click()
+        await expect(page.getByTestId('add-mac-who')).toContainText('MacBook and Studio will')
+        await page.getByTestId('add-mac-confirm').click()
+        await expect(page.getByTestId('add-mac-who')).toContainText('MacBook, Air and Studio will')
+        await expect(page.getByTestId('add-mac-refused')).toContainText('not the ones listed')
+        await shot(page, 'changed')
+        await page.getByTestId('add-mac-confirm').click()
+        await expect(page.getByTestId('add-mac-dialog')).toHaveCount(0)
+    })
+})

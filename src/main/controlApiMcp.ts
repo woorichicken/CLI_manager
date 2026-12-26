@@ -463,8 +463,33 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'get_group',
         description:
-            "The person's Macs that are one group (Settings › Remote hosts › My Macs): notices, Autocron jobs, checklists, loops and the inbox are shared between them. mac: this Mac's id and name; group: null when there is none, else its rows (id, name; removed: true is one taken out); reaches: the ids of the Macs this one has an entry for. Read only — the person adds and removes Macs, in Settings; there is no call that does, and update_host / remove_host refuse a member (409 in_group).",
+            "The person's Macs that are one group (Settings › Remote hosts › My Macs): notices, Autocron jobs, checklists, loops and the inbox are shared between them. mac: this Mac's id and name; group: null when there is none, else its rows (id, name; removed: taken out). members: how each one stands. candidates: registered Macs that could join, with the ssh logins CLI Manager would have to make for that (needs). leaving: taken out, and not heard of everywhere yet.",
         inputSchema: { type: 'object', properties: {} }
+    },
+    {
+        name: 'group_add_macs',
+        description:
+            "Make Macs that are registered here and already open each other one group with this Mac, or add them to its group. Only when the user asked for it: members can open each other's terminals, and with a first group the registered Macs that are not in it (leftOut) stop sharing notices, jobs, checklists, loops and the inbox. A Mac that is a member already comes back in already. Refused with needs_update when a Mac of the group is off or its CLI Manager is too old for this (the user updates it), with needs_logins when ssh logins would have to be made, and a Mac that is not registered is not known: the person does both in Settings › Remote hosts › My Macs.",
+        inputSchema: {
+            type: 'object',
+            properties: { macs: { type: 'array', items: { type: 'string' }, description: 'Ids or names, from get_group candidates. A Mac just registered with add_host is one only with runs_cli_manager true, here and in the entry that Mac has for this one — for a Mac that check_host says runs CLI Manager — and once it has answered (half a minute; up to 5 minutes while no window of this app is on screen).' } },
+            required: ['macs'],
+            additionalProperties: false
+        }
+    },
+    {
+        name: 'group_remove_mac',
+        description:
+            "Take a Mac out of the group, on every Mac of it. Only when the user asked for it. It cannot simply be undone: all Remote hosts entries for that Mac go on every member, and the members' on it, also ones the person added, with their folder and Claude account; the logins CLI Manager made go and connections open over them close; its sessions leave the lists of the others and go on there. Logins the person set up stay. Call it with dry_run true first: nothing changes and plan says what would go.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                mac: { type: 'string', description: 'Its id or name, from get_group members. Not this Mac.' },
+                dry_run: { type: 'boolean' }
+            },
+            required: ['mac'],
+            additionalProperties: false
+        }
     },
     {
         name: 'add_host',
@@ -1485,6 +1510,14 @@ async function callTool(
             )
         case 'get_group':
             return JSON.stringify(service.macGroup(), null, 1)
+        case 'group_add_macs':
+            return JSON.stringify(await service.addToMacGroup(args, forwarded), null, 1)
+        case 'group_remove_mac': {
+            const unknown = Object.keys(args).filter((key) => key !== 'mac' && key !== 'dry_run')
+            if (unknown.length) throw new InvalidParams(`"${unknown.join('", "')}" is not known: give mac and dry_run`)
+            const mac = str(args, 'mac', true)!
+            return JSON.stringify(bool(args, 'dry_run') ? service.macRemoval(mac) : service.removeFromMacGroup(mac, forwarded), null, 1)
+        }
         case 'list_hosts':
             return JSON.stringify(service.listRemoteHosts(), null, 1)
         case 'add_host':

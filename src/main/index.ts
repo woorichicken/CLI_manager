@@ -39,7 +39,7 @@ import { groupDir, signInControlPath, signInHostKeys, writePrivate } from './gro
 import { GroupLogins } from './group/GroupLogins'
 import { MacGroup, type GroupDirectMac } from './group/MacGroup'
 import { readSelfReach, type SelfReach } from './group/selfReach'
-import { aliasMac, type GroupTold } from '../shared/macGroup'
+import { aliasMac, readGroupShown, type GroupTold } from '../shared/macGroup'
 import { askOverSsh, openOverSsh, tellOverSsh } from './group/groupOverSsh'
 import { ToldFolder } from './group/toldFolder'
 import { NoticeShare } from './NoticeShare'
@@ -1192,7 +1192,11 @@ const controlApiService: ControlApiService = new ControlApiService({
     macGroup: {
         info: () => macGroup.info(),
         holds: (hostId) => macGroup.view().macs?.some((mac) => mac.hostIds.includes(hostId)) ?? false,
-        takesFrom: (macId) => hostCatalog.inRange(macId)
+        takesFrom: (macId) => hostCatalog.inRange(macId),
+        view: () => macGroup.view(),
+        join: (macIds) => macGroup.joinByCall(macIds),
+        removePlan: (macId) => macGroup.removePlan(macId),
+        remove: (macId) => macGroup.remove(macId)
     },
     askOwner: (macId, request) => ownerCalls.ask(macId, request),
     readOwner: (macId, path) => ownerCalls.read(macId, path),
@@ -1610,7 +1614,7 @@ const addMac = new AddMac({
             off: id !== hostCatalog.me.id && direct.find((mac) => mac.id === id)?.reachable !== true
         }))
     },
-    confirm: (added) => macGroup.confirm([], added),
+    confirm: (added, agreed) => macGroup.confirm([], added, agreed),
     onData: (data) => mainWindow?.webContents.send(MAC_SIGN_IN_CHANNEL, { data }),
     onSignedIn: (ok) => mainWindow?.webContents.send(MAC_SIGN_IN_CHANNEL, { signedIn: ok })
 })
@@ -3577,7 +3581,7 @@ app.whenReady().then(async () => {
         const destination = remoteHostDestination(entry.target)
         return destination ? checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName, keepPartial: true }) : { connected: false, error: 'Not a valid ssh destination.', tookMs: 0 }
     })
-    // Settings › Remote hosts › My Macs (decision 0035): only the person, in the app's own window
+    // Settings › Remote hosts › My Macs (decision 0035): logins are agreed to here only, in the app's own window
     const fromMainWindow = (event: Electron.IpcMainInvokeEvent): void => {
         if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) throw new Error('Open Settings in the main window to change your Macs.')
     }
@@ -3619,9 +3623,11 @@ app.whenReady().then(async () => {
         fromMainWindow(event)
         addMac.cancel()
     })
-    ipcMain.handle('mac-group-confirm', (event, macIds: unknown) => {
+    ipcMain.handle('mac-group-confirm', (event, macIds: unknown, shown: unknown) => {
         fromMainWindow(event)
-        return macGroup.confirm(Array.isArray(macIds) ? macIds.filter((id): id is string => typeof id === 'string') : [])
+        const seen = readGroupShown(shown)
+        if (!seen) return { ok: false, message: 'Could not change the group.' }
+        return macGroup.confirm(Array.isArray(macIds) ? macIds.filter((id): id is string => typeof id === 'string') : [], undefined, { shown: seen })
     })
     ipcMain.handle('mac-group-make-logins', (event, macId: unknown) => {
         fromMainWindow(event)
