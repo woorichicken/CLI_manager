@@ -73,16 +73,15 @@ function SystemMonitorBody({ openSessions, onShowSession }: Pick<SystemMonitorPa
 
     useEffect(() => { lastRange = range }, [range])
     useEffect(() => { lastMac = chosen }, [chosen])
-    // a Mac taken out of the list
-    useEffect(() => { if (macs.length && !mac) setChosen(null) }, [macs, mac])
     const chooseRange = (next: ResourceRange): void => {
         setRange(next)
         if (moment !== null && moment < Date.now() - RESOURCE_RANGES[next]) setMoment(null)
     }
-    const chooseMac = (id: string | null): void => {
+    const chooseMac = useCallback((id: string | null): void => {
         setChosen(id)
         setMoment(null)
-    }
+    }, [])
+    useEffect(() => { if (macs.length && !mac) chooseMac(null) }, [macs, mac, chooseMac])
 
     const recorded = useMemo(() => history.value?.points.some((point) => point.cpuPercent !== null) ?? false, [history.value])
     const recording = history.value?.recording ?? current.value?.recording ?? null
