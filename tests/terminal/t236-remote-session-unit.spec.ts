@@ -57,6 +57,15 @@ function runLauncher(box: Sandbox, target: RemoteTarget, sessionId = SESSION_ID)
     return { status: result.status, stdout: result.stdout }
 }
 
+/** The launcher's `sleep 1` takes a tenth of its time here, and each is written down: how many seconds it waited. */
+const FASTER = 10
+function fasterSleep(box: Sandbox): () => number {
+    const log = join(box.root, 'sleeps')
+    writeFileSync(log, '')
+    writeFileSync(join(box.bin, 'sleep'), `#!/bin/sh\necho "$1" >> ${shQuote(log)}\nexec /bin/sleep ${1 / FASTER}\n`, { mode: 0o755 })
+    return () => readFileSync(log, 'utf8').split('\n').reduce((sum, seconds) => sum + Number(seconds), 0)
+}
+
 test.describe('T236 remote sessions — launcher', () => {
     test('a command full of quotes, $( ), spaces and Korean reaches the host unchanged, in a ~ folder with spaces', () => {
         const box = sandbox()
@@ -243,6 +252,7 @@ const MARK = (state: string): string => `\x1b]6973;climanager-remote;${state}\x0
 test.describe('T236 remote sessions — connection state (2nd stage ①)', () => {
     test('the launcher reports connecting → waiting → connecting, the host reports connected; ssh gets the keepalive', () => {
         const box = sandbox({ sshFailures: 1 })
+        fasterSleep(box)
         try {
             const { stdout } = runLauncher(box, { host: 'macmini', command: 'exit 0' })
             const markers = new RemoteStateScanner().feed(stdout)
@@ -256,6 +266,7 @@ test.describe('T236 remote sessions — connection state (2nd stage ①)', () =>
 
     test('reconnect ladder: 1, 2, 5 s between failed tries, the seconds in each waiting marker; no connect timeout over the person\'s', () => {
         const box = sandbox({ sshFailures: 3 })
+        const slept = fasterSleep(box)
         try {
             const started = Date.now()
             const { status, stdout } = runLauncher(box, { host: 'macmini', command: 'exit 0' })
@@ -263,7 +274,8 @@ test.describe('T236 remote sessions — connection state (2nd stage ①)', () =>
             const waits = new RemoteStateScanner().feedMarkers(stdout).filter((m) => m.state === 'waiting').map((m) => m.retryIn)
             expect(waits).toEqual([1, 2, 5])
             expect(stdout).toContain('Reconnecting in 5s')
-            expect(Date.now() - started).toBeGreaterThanOrEqual(7_500)
+            expect((Date.now() - started) * FASTER).toBeGreaterThanOrEqual(7_500)
+            expect(slept()).toBe(8)
             expect(remoteLauncherScript({ host: 'macmini' }, SESSION_ID)).not.toContain('ConnectTimeout')
         } finally {
             rmSync(box.root, { recursive: true, force: true })
@@ -296,6 +308,7 @@ test.describe('T236 remote sessions — connection state (2nd stage ①)', () =>
 
     test('review: an ssh ended by main\'s SIGINT while still connecting (130) reconnects too', () => {
         const box = sandbox()
+        fasterSleep(box)
         try {
             // the first try ends with 130 (as a connecting ssh does on SIGINT, measured), the second ends normally
             const once = '[ -f "$HOME/once" ] && exit 0; touch "$HOME/once"; exit 130'
@@ -402,6 +415,7 @@ test.describe('T236 remote sessions — connection state (2nd stage ①)', () =>
 
     test('③ a reconnect that finds the host\'s session gone says so; the first start does not', () => {
         const box = sandbox({ sshFailures: 1 })
+        fasterSleep(box)
         try {
             // the first try fails before the host; the host's script reports its tmux session was not running
             const { stdout } = runLauncher(box, { host: 'macmini', command: 'exit 0' })

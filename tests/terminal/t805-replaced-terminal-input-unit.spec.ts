@@ -18,6 +18,9 @@ import { RemoteApiError } from '../../src/main/RemoteControlApi'
 import { REMOTE_AGENT_STARTING } from '../../src/main/remoteResume'
 import { TranscriptReader } from '../../src/main/TranscriptReader'
 import { DEFAULT_CONTROL_API, type TerminalSession, type Workspace } from '../../src/shared/types'
+import { skipWaits } from './fixtures/skip-waits'
+
+skipWaits()
 
 /**
  * T805 — a request belongs to the terminal its session had when it was received. A host that restarted between two looks

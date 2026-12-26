@@ -9,6 +9,9 @@ import { CronStore } from '../../src/main/CronStore'
 import { TerminalMirror } from '../../src/main/TerminalMirror'
 import type { AgentProcess } from '../../src/main/CodexSessionLocator'
 import type { TerminalSession } from '../../src/shared/types'
+import { skipWaits } from './fixtures/skip-waits'
+
+skipWaits()
 
 type TerminalInput = (event: unknown, id: string, data: string, restoring?: boolean) => void
 type Loader = (request: string, parent: unknown, isMain: boolean) => unknown

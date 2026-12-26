@@ -27,8 +27,17 @@ const electronBinary = require('electron') as unknown as string
 const daemonEntry = path.join(APP_ROOT, 'out/main/ptyDaemon.js')
 const bridgeEntry = path.join(APP_ROOT, 'out/main/ptyDaemonBridge.js')
 
-/** Longer than the client's request timeout (REQUEST_TIMEOUT_MS, 10 s). */
-const SLOW_MS = 12_500
+/** Longer than the client's request timeout (REQUEST_TIMEOUT_MS, 10 s — here 1 s while the host is slow). */
+const SLOW_MS = 3_500
+let requests = 0
+const requestTimeout = (ms: number): number => (ms === 10_000 ? (requests++, 1_000) : ms)
+
+/** Timers set until the answer is called last as long as `of` says: for a wait of this process with nothing else at work. */
+function shorterTimers(of: (ms: number) => number): () => void {
+    const real = globalThis.setTimeout
+    globalThis.setTimeout = ((run: () => void, ms = 0, ...args: []) => real(run, of(ms), ...args)) as typeof setTimeout
+    return () => { globalThis.setTimeout = real }
+}
 
 /** What main sent to the renderer: an open view is told to draw again from the mirror (`terminal-redraw-<id>`). */
 const sentToWindows: string[] = []
@@ -236,9 +245,12 @@ test.describe('T548 a slow host does not end a remote daemon session', () => {
         await until(out, 'BEFORE-2')
 
         gate.arm()
+        requests = 0
+        const restore = shorterTimers(requestTimeout)
         pipes[0].destroy()
         await expect.poll(() => pipes.length, { timeout: 15_000 }).toBeGreaterThan(1)
-        await sleep(SLOW_MS)
+        await sleep(SLOW_MS).finally(restore)
+        expect(requests, 'the host was asked').toBeGreaterThan(0)
         expect(seen, 'a reattach the host was slow to answer is not an exit').toEqual([])
         gate.release()
 
@@ -263,8 +275,11 @@ test.describe('T548 a slow host does not end a remote daemon session', () => {
         await until(out, 'BEFORE-6')
 
         gate.arm(true)
+        requests = 0
+        const restore = shorterTimers(requestTimeout)
         const reattached = remote.reattach(pty)
-        await sleep(SLOW_MS)
+        await sleep(SLOW_MS).finally(restore)
+        expect(requests, 'the host was asked').toBeGreaterThan(0)
         expect(seen, 'no answer within the timeout is not an exit').toEqual([])
         gate.release()
         await reattached
@@ -284,11 +299,12 @@ test.describe('T548 a slow host does not end a remote daemon session', () => {
         const later = remoteMac(userData, tempDir('home2'), gate2)
         await later.ensure()
         gate2.arm(true)
+        const restore = shorterTimers(requestTimeout)
         const asked = later.attach('slow-attach').then(
             (r) => ({ value: r }),
             (e: unknown) => ({ error: e })
         )
-        const result = await asked
+        const result = await asked.finally(restore)
         gate2.release()
         expect('error' in result && result.error instanceof PtyDaemonSilentError, `attach answered ${JSON.stringify('value' in result ? result.value : null)}`).toBe(true)
         expect((await host.list())?.filter((t) => t.id === 'slow-attach')).toHaveLength(1)
@@ -559,9 +575,10 @@ test.describe('T548 a slow host does not end a remote daemon session', () => {
             const generation = service['controlGeneration']('work')
             const answer = silence(ptyDaemonPaths(userData).socket)
             let expected = shell
+            const restore = shorterTimers((ms) => ms / 10)
             try {
                 ;(host as any).socket.destroy()
-                await expect.poll(() => tm.awaitsNewShell('work') && tm.awaitsNewShell('lead'), { timeout: 30_000 }).toBe(true)
+                await expect.poll(() => tm.awaitsNewShell('work') && tm.awaitsNewShell('lead'), { timeout: 30_000 }).toBe(true).finally(restore)
                 expect.soft(close(), 'the daemon does not answer').toMatchObject(refused)
                 if (other) {
                     observer.killDetached('work', first)

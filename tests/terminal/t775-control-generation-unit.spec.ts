@@ -11,6 +11,9 @@ import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlAp
 import { CronService } from '../../src/main/CronService'
 import { CronStore } from '../../src/main/CronStore'
 import type { TerminalSession, Workspace } from '../../src/shared/types'
+import { skipWaits } from './fixtures/skip-waits'
+
+skipWaits()
 
 /**
  * T775 — input belongs to the control generation it was received in. A release, a close and a removal end it, also when
