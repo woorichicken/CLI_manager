@@ -123,17 +123,14 @@ export interface CronState {
     runs: CronRun[]
 }
 
-const PAUSED = '«paused»'
-const BELONGS_TO = '«belongs to»'
-
 const CRON_PARTS: ReadonlyArray<[string, (job: CronJob) => unknown[]]> = [
     ['name', (job) => [job.name]],
     ['schedule', (job) => [job.schedule]],
     ['prompt', (job) => [job.prompt]],
-    [PAUSED, (job) => [job.enabled]],
+    ['«paused»', (job) => [job.enabled]],
     ['what it runs', (job) => [job.mode, job.agent, job.template, job.cwd, job.loopProjectId, job.bot, job.task]],
     ['«if missed»', (job) => [job.missed.policy, job.missed.withinMinutes]],
-    [BELONGS_TO, (job) => [job.ownerBot]]
+    ['«belongs to»', (job) => [job.ownerBot]]
 ]
 
 function changedCronParts(before: CronJob, now: CronJob): string[] {
@@ -146,12 +143,13 @@ export function changedCronWords(before: CronJob, now: CronJob): string {
     return changed.length ? `its ${changed.join(', ')} ${changed.length === 1 ? 'was' : 'were'} changed` : 'it was changed'
 }
 
-/** Whether saving `input`, written over the job as `seen`, would put over what someone changed of it since. */
-export function putsOverAChange(seen: CronJob, now: CronJob, input: CronInput): boolean {
-    return changedCronParts(seen, now).some((part) => {
-        if (part === PAUSED) return input.enabled !== undefined
-        return part !== BELONGS_TO || input.ownerBot !== undefined
-    })
+/**
+ * Whether the job as it would be `saved` loses something that was changed since it was `seen`. Judged by the result: a save
+ * also takes away what it does not send (a job made to wake a bot belongs to no other), and keeps what it does not touch.
+ */
+export function putsOverAChange(seen: CronJob, now: CronJob, saved: CronJob): boolean {
+    const lost = changedCronParts(now, saved)
+    return changedCronParts(seen, now).some((part) => lost.includes(part))
 }
 
 /** `changed`: nothing was saved, and this is the job as someone else has made it since. */

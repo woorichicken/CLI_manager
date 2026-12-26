@@ -5,7 +5,8 @@ import type { CronInput, CronView } from '../../src/shared/autocron'
 
 /**
  * T1597 — Saving an Autocron job over the job as the form was opened on: one that someone else changed since is not put
- * over, and comes back as it is now. What the save does not send (whether it is paused, whose bot it is) refuses nothing.
+ * over, and comes back as it is now. What the save would leave as it is (paused, whose bot it is) refuses nothing — judged by
+ * what would be saved, not by what is sent: a job made to wake a bot loses the bot it belonged to.
  */
 
 function opened(more: CronInput = {}): { service: CronService; seen: CronView; now: () => CronView } {
@@ -56,6 +57,68 @@ test('T1597 a bot picked here is not put over one that someone else picked', () 
     service.update(seen.id, { ownerBot: 'keeper' })
     expect(service.update(seen.id, { ...FORM, ownerBot: 'scout' }, seen)).toMatchObject({ ok: false, changed: { ownerBot: 'keeper' } })
     expect(now().ownerBot).toBe('keeper')
+})
+
+const AS: Record<string, CronInput> = {
+    new: FORM,
+    template: { ...FORM, agent: '', template: 'Mine' },
+    attach: { name: 'Digest', mode: 'attach', loopProjectId: 'l1', prompt: 'go, in short', schedule: '0 8 * * *', missed: { policy: 'once', withinMinutes: 360 } },
+    bot: { name: 'Digest', mode: 'bot', bot: 'scout', task: 'prompt', prompt: 'go, in short', schedule: '0 8 * * *', missed: { policy: 'once', withinMinutes: 360 } },
+    tidy: { name: 'Digest', mode: 'bot', bot: 'scout', task: 'tidy', schedule: '0 8 * * *', missed: { policy: 'once', withinMinutes: 360 } }
+}
+
+for (const [what, before, since] of [['put on', undefined, 'keeper'], ['moved', 'keeper', 'event']] as const) {
+    test(`T1597 the bot it belongs to, ${what} meanwhile, does not go without a word when the job is made to wake a bot`, () => {
+        const { service, seen, now } = opened(before ? { ownerBot: before } : {})
+        service.update(seen.id, { ownerBot: since })
+        const refused = service.update(seen.id, AS.bot, seen)
+        expect(refused).toMatchObject({ ok: false, changed: { ownerBot: since } })
+        expect(now()).toMatchObject({ mode: 'new', ownerBot: since })
+        expect(service.update(seen.id, AS.bot, refused.changed).ok, 'saved again, after it was told').toBe(true)
+        expect(now()).toMatchObject({ mode: 'bot', bot: 'scout' })
+        expect(now()).not.toHaveProperty('ownerBot')
+    })
+}
+
+test('T1597 where the bot stays, or was taken off anyway, the job is saved at once', () => {
+    const kept = opened()
+    kept.service.update(kept.seen.id, { ownerBot: 'keeper' })
+    expect(kept.service.update(kept.seen.id, AS.attach, kept.seen).ok).toBe(true)
+    expect(kept.now()).toMatchObject({ mode: 'attach', ownerBot: 'keeper' })
+
+    const off = opened({ ownerBot: 'keeper' })
+    off.service.update(off.seen.id, { ownerBot: null })
+    expect(off.service.update(off.seen.id, AS.bot, off.seen).ok).toBe(true)
+})
+
+test('T1597 whatever is changed and whatever kind the job is made, nothing changed goes without a word', () => {
+    const changes: Array<[keyof CronView, CronInput]> = [
+        ['name', { name: 'Morning' }], ['schedule', { schedule: '0 9 * * *' }], ['prompt', { prompt: 'other' }], ['enabled', { enabled: false }], ['agent', { agent: 'codex' }],
+        ['template', { agent: '', template: 'Theirs' }], ['cwd', { cwd: '/other' }], ['missed', { missed: { policy: 'skip' } }], ['ownerBot', { ownerBot: 'keeper' }],
+        ['loopProjectId', { mode: 'attach', loopProjectId: 'l9' }], ['bot', { mode: 'bot', bot: 'keeper' }], ['task', { mode: 'bot', bot: 'keeper', task: 'tidy' }]
+    ]
+    const asked: string[] = []
+    for (const [field, change] of changes) for (const [kind, form] of Object.entries(AS)) {
+        const { service, seen, now } = opened()
+        expect(service.update(seen.id, change).ok, field).toBe(true)
+        const theirs = structuredClone(now())
+        const saved = service.update(seen.id, form, seen)
+        if (saved.ok) expect(now()[field], `${field} → ${kind}`).toEqual(theirs[field])
+        else {
+            expect(saved.changed, `${field} → ${kind}`).toBeDefined()
+            asked.push(`${field} → ${kind}`)
+        }
+    }
+    const kinds = Object.keys(AS)
+    const silent = changes.flatMap(([field]) => kinds.map((kind) => `${field} → ${kind}`)).filter((pair) => !asked.includes(pair))
+    expect(silent, 'saved at once: what stays').toEqual([...kinds.map((kind) => `enabled → ${kind}`), 'ownerBot → new', 'ownerBot → template', 'ownerBot → attach'])
+})
+
+test('T1597 a change that is also the one written here is saved at once', () => {
+    const { service, seen, now } = opened()
+    service.update(seen.id, { prompt: 'go, in short' })
+    expect(service.update(seen.id, FORM, seen).ok).toBe(true)
+    expect(now().prompt).toBe('go, in short')
 })
 
 test('T1597 a job nobody changed is saved, and one that is gone is still gone', () => {

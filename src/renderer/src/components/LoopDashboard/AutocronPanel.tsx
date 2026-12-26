@@ -178,11 +178,6 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
         if (!loopProjectId && firstLoop) setLoopProjectId(firstLoop)
     }, [firstLoop, loopProjectId])
 
-    // Clear a stale save error as soon as any form field changes (fb-1205b 6cb4e8d5).
-    useEffect(() => {
-        setError(null)
-    }, [name, mode, agentKind, agent, template, cwd, loopProjectId, bot, ownerBot, task, prompt, schedule, policy, withinHours])
-
     const preview = useMemo(() => {
         const parsed = parseCron(schedule)
         if (!parsed.ok) return { ok: false, text: parsed.message }
@@ -257,7 +252,8 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
     return (
         <div className="flex-1 min-w-0 overflow-y-auto p-5" data-testid="autocron-form">
             <h2 className="text-sm font-semibold text-gray-200 mb-4">{initial ? 'Edit job' : 'New job'}{owner ? ` on ${owner.mac.name}` : ''}</h2>
-            <div className="grid gap-4 max-w-xl">
+            {/* what Save said goes once a person changes a field (6cb4e8d5) — not when the first loop or bot is filled in by itself */}
+            <div className="grid gap-4 max-w-xl" onChange={() => setError(null)}>
                 {!owner && !initial && (macs.length > 0 || macId) && (
                     <div>
                         <span className={label}>On which Mac</span>
@@ -283,7 +279,10 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
                             <button
                                 key={m}
                                 type="button"
-                                onClick={() => setMode(m)}
+                                onClick={() => {
+                                    setError(null)
+                                    setMode(m)
+                                }}
                                 className={`px-3 py-1.5 rounded text-xs border ${mode === m ? 'border-purple-400/70 bg-purple-500/15 text-purple-200' : 'border-white/10 text-gray-400 hover:text-gray-200'}`}
                                 data-testid={`autocron-mode-${m}`}
                             >
@@ -335,7 +334,9 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
                                     title="Choose folder"
                                     onClick={async () => {
                                         const dir = await window.api.selectDirectory()
-                                        if (dir) setCwd(dir)
+                                        if (!dir) return
+                                        setError(null)
+                                        setCwd(dir)
                                     }}
                                 >
                                     <FolderOpen size={14} />

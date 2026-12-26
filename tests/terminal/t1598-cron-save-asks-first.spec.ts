@@ -22,7 +22,7 @@ Object.assign(window, {
     api: {
         listBots: async () => ({ bots: [], root: '' }),
         updateCron: async (id, input, seen) => {
-            if (seen && putsOverAChange(seen, job, input)) return { success: false, error: 'the job was changed meanwhile', changed: job }
+            if (seen && putsOverAChange(seen, job, { ...job, ...input })) return { success: false, error: 'the job was changed meanwhile', changed: job }
             job = { ...job, ...input }
             did.push(input.name + ' at ' + input.schedule)
             return { success: true, data: job }
@@ -31,7 +31,9 @@ Object.assign(window, {
 })
 function Page() {
     const [saved, setSaved] = useState('')
-    return <><p id="saved">{saved}</p><CronForm initial={opened} loopProjects={[]} onCancel={() => setSaved('cancelled')} onSaved={(cron) => setSaved(cron.id)} /></>
+    const [loops, setLoops] = useState([])
+    Object.assign(window, { loopsCame: () => setLoops([{ id: 'l1', name: 'Loop 1' }]) })
+    return <><p id="saved">{saved}</p><CronForm initial={opened} loopProjects={loops} onCancel={() => setSaved('cancelled')} onSaved={(cron) => setSaved(cron.id)} /></>
 }
 createRoot(document.getElementById('root')).render(<Page />)
 `
@@ -102,6 +104,26 @@ test('changed again after it was said, it is said again', async () => {
     await view.page.waitForTimeout(600)
     await save().click()
     await expect(error()).toHaveText(/its prompt was changed/)
+    expect(await did()).toEqual([])
+})
+
+test('what was said stays when the list of loops arrives, and goes when a person changes a field', async () => {
+    await change({ schedule: '0 9 * * *' })
+    await save().click()
+    await expect(error()).toHaveText(/schedule was changed/)
+    await view.page.evaluate(() => (window as unknown as { loopsCame: () => void }).loopsCame())
+    await view.page.waitForTimeout(200)
+    await expect(error()).toHaveText(/schedule was changed/)
+    await view.page.getByTestId('autocron-mode-attach').click()
+    await expect(error()).toHaveCount(0)
+    await expect(view.page.getByTestId('autocron-loop')).toHaveValue('l1')
+
+    await view.page.getByTestId('autocron-mode-new').click()
+    await change({ prompt: 'plan more' })
+    await save().click()
+    await expect(error()).toHaveText(/prompt was changed/)
+    await view.page.getByTestId('autocron-schedule').fill('0 7 * * *')
+    await expect(error()).toHaveCount(0)
     expect(await did()).toEqual([])
 })
 
