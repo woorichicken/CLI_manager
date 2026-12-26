@@ -42,6 +42,8 @@ type JsonHandler = (ctx: RequestContext) => Promise<unknown> | unknown
 
 interface RequestContext {
     body: Record<string, unknown>
+    /** Something came with it, also where a body is not read (DELETE). */
+    hasBody?: boolean
     query: URLSearchParams
     params: Record<string, string>
     client: string
@@ -420,6 +422,7 @@ export class ControlApiServer {
 
                 const result = await r.handler({
                     body,
+                    hasBody: Number(req.headers['content-length'] ?? 0) > 0 || req.headers['transfer-encoding'] !== undefined,
                     query: url.searchParams,
                     params,
                     client: sanitizeClient(req.headers['x-client-name'], 'api'),
@@ -530,7 +533,7 @@ export class ControlApiServer {
             route('GET', '/v1/sessions/:id/conversations', ({ params }) => service.listAgentConversations(params.id)),
             route('POST', '/v1/sessions/:id/conversation', ({ params, body, client, caller }) => service.connectAgentConversation(params.id, {
                 agent: optionalString(body, 'agent') as 'claude' | 'codex',
-                id: optionalString(body, 'id') ?? '',
+                id: optionalString(body, 'id'),
                 resume: optionalBoolean(body, 'resume'),
                 force: optionalBoolean(body, 'force')
             }, client, caller)),
@@ -728,6 +731,13 @@ export class ControlApiServer {
             route('DELETE', '/v1/hosts/:host', ({ params }) => service.removeRemoteHost(params.host)),
             route('POST', '/v1/hosts/:host/check', ({ params }) => service.checkRemoteHost(params.host)),
             route('GET', '/v1/group', () => service.macGroup()),
+            route('POST', '/v1/group/macs', async ({ body, forwarded }) => created(await service.addToMacGroup(body, forwarded))),
+            route('GET', '/v1/group/macs/:mac/removal', ({ params }) => service.macRemoval(params.mac)),
+            route('DELETE', '/v1/group/macs/:mac', ({ params, query, hasBody, forwarded }) => {
+                // a caller that means «only look» must not take the Mac out
+                if (query.size || hasBody) throw new ControlApiError(400, 'bad_request', 'This call takes nothing else. GET /v1/group/macs/:mac/removal says what it would do.')
+                return service.removeFromMacGroup(params.mac, forwarded)
+            }),
             route('GET', '/v1/sessions-from-other-macs', () => service.sessionsFromOtherMacs()),
             route('POST', '/v1/sessions-from-other-macs', ({ body }) => service.setSessionsFromOtherMacs(body)),
             route('GET', '/v1/settings', () => service.getSettings()),
@@ -770,6 +780,12 @@ export class ControlApiServer {
             route('POST', '/v1/notice-copies', ({ body }) => service.keepNoticeCopies(body)),
             route('POST', '/v1/notice-copies/:notice', ({ params, body }) => service.receiveNotice(params.notice, body)),
             route('DELETE', '/v1/notices/:notice', ({ params }) => service.changeNotice(params.notice, 'remove')),
+            route('GET', '/v1/hooks', () => service.listTextHooks()),
+            route('POST', '/v1/hooks', ({ body, client, caller }) => created(service.changeTextHook('create', undefined, body, client, caller))),
+            route('PATCH', '/v1/hooks/:hook', ({ params, body, client, caller }) => service.changeTextHook('update', params.hook, body, client, caller)),
+            route('POST', '/v1/hooks/:hook', ({ params, body, client, caller }) => service.changeTextHook('update', params.hook, body, client, caller)),
+            route('POST', '/v1/hooks/:hook/undo', ({ params, client, caller }) => service.changeTextHook('undo', params.hook, {}, client, caller)),
+            route('DELETE', '/v1/hooks/:hook', ({ params, client, caller }) => service.changeTextHook('remove', params.hook, {}, client, caller)),
             route('GET', '/v1/checklists', ({ query }) => {
                 const status = query.get('status') ?? undefined
                 if (status !== undefined && status !== 'open' && status !== 'done' && status !== 'all') {

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Copy, PencilLine, Star } from 'lucide-react'
+import { ArrowDownToLine, Check, Copy, PencilLine, Star } from 'lucide-react'
 import { CHAT_AGENT_NAMES } from '../../../../shared/conversation'
 import { isSameMessage, STAR_NOTE_MAX, type StarredMessage } from '../../../../shared/stars'
 import { shortActivityTime, TIME_REFRESH_MS } from './SidebarThreads'
+import { forgetStarMoves, moveStarToLatest, undoStarMove, useStarMoves, useStarPicking, type StarMove } from '../../utils/starred'
 import type { StarredRow } from './useStarredView'
 
 const COPIED_MS = 1500
@@ -12,10 +13,11 @@ export function starAuthor(star: StarredMessage): string {
 }
 
 /** Every starred message, newest star first. A row whose star was taken off here stays, hollow, until the list is left. */
-export function SidebarStarred({ rows, selectedId, onOpen }: {
+export function SidebarStarred({ rows, selectedId, onOpen, onPick }: {
     rows: StarredRow[]
     selectedId: string | null
     onOpen: (row: StarredRow) => void
+    onPick: (row: StarredRow) => void
 }) {
     const [now, setNow] = useState(Date.now)
     const [removed, setRemoved] = useState<StarredRow[]>([])
@@ -28,6 +30,9 @@ export function SidebarStarred({ rows, selectedId, onOpen }: {
         const tick = window.setInterval(() => setNow(Date.now()), TIME_REFRESH_MS)
         return () => window.clearInterval(tick)
     }, [])
+    const moves = useStarMoves()
+    const picking = useStarPicking()
+    useEffect(() => forgetStarMoves, [])
     const starredIds = new Set(rows.map((row) => row.star.id))
     const drawn = [...rows, ...removed.filter((gone) => !rows.some((row) => isSameMessage(row.star, gone.star)))].sort((a, b) => b.star.starredAt - a.star.starredAt)
 
@@ -98,9 +103,21 @@ export function SidebarStarred({ rows, selectedId, onOpen }: {
                                         <span className="flex items-center gap-1.5 mt-[3px] text-[11px] text-gray-500">
                                             <span className="flex-1 min-w-0 truncate" data-testid="sidebar-starred-where" title={where}>{where}</span>
                                             {!session && <span className="shrink-0 text-[10px] border border-white/[0.14] rounded-full px-1.5 text-gray-400">Closed</span>}
-                                            <span className={`shrink-0 min-w-[18px] text-right group-hover:opacity-0 group-focus-within:opacity-0 ${copiedId === star.id ? 'opacity-0' : ''}`} title={new Date(saidAt).toLocaleString()}>{shortActivityTime(saidAt, now)}</span>
+                                            <span className={`shrink-0 min-w-[18px] text-right ${starred ? 'group-hover:min-w-[41px] group-focus-within:min-w-[41px]' : ''} group-hover:opacity-0 group-focus-within:opacity-0 ${copiedId === star.id ? 'opacity-0' : ''}`} title={new Date(saidAt).toLocaleString()}>{shortActivityTime(saidAt, now)}</span>
                                         </span>
                                     </button>
+                                    {starred && (
+                                        <button
+                                            type="button"
+                                            data-testid="sidebar-starred-latest"
+                                            title="Move to the latest message"
+                                            aria-label="Move the star to the latest message"
+                                            onClick={(event) => { if (event.detail < 2) void moveStarToLatest(star, session?.id ?? null) }}
+                                            className="absolute right-[27px] bottom-[4px] p-[4px] rounded text-gray-400 opacity-0 hover:text-gray-100 hover:bg-white/10 group-hover:opacity-100 group-focus-within:opacity-100"
+                                        >
+                                            <ArrowDownToLine size={12} aria-hidden="true" />
+                                        </button>
+                                    )}
                                     <button
                                         type="button"
                                         data-testid="sidebar-starred-copy"
@@ -139,6 +156,7 @@ export function SidebarStarred({ rows, selectedId, onOpen }: {
                                         <PencilLine size={12} aria-hidden="true" />
                                     </button>
                                 )}
+                                {starred && moves.has(star.id) && <MoveLine move={moves.get(star.id)!} picking={picking?.starId === star.id} onPick={session && (() => onPick(row))} onUndo={() => void undoStarMove(star.id, session?.id ?? null)} />}
                                 <button
                                     type="button"
                                     data-testid="sidebar-starred-star"
@@ -156,6 +174,23 @@ export function SidebarStarred({ rows, selectedId, onOpen }: {
                 </div>
             )}
         </>
+    )
+}
+
+const MOVED = { latest: 'Moved to the latest', picked: 'Moved to the message you chose' }
+
+function MoveLine({ move, picking, onPick, onUndo }: { move: StarMove; picking: boolean; onPick?: () => void; onUndo: () => void }) {
+    const made = move.kind === 'refused' ? move.after : move
+    return (
+        <div className="flex flex-wrap items-center gap-x-[9px] gap-y-[3px] pl-[27px] pr-2 pb-2 text-[11.5px] leading-[1.4] text-gray-400" data-testid="sidebar-starred-move" data-kind={picking ? 'picking' : move.kind}>
+            {picking ? <span role="status" className="text-amber-300">Pick a message in the chat…</span> : move.kind === 'refused' ? <span role="alert" className="text-amber-300/90">{move.message}</span> : <span role="status">{MOVED[move.kind]}</span>}
+            {!picking && made?.kind === 'latest' && onPick && (
+                <button type="button" data-testid="sidebar-starred-pick" onClick={onPick} className="text-blue-300 underline hover:text-blue-200">Pick in the chat</button>
+            )}
+            {!picking && made?.canUndo && (
+                <button type="button" data-testid="sidebar-starred-undo-move" onClick={onUndo} className="text-blue-300 underline hover:text-blue-200">Undo</button>
+            )}
+        </div>
     )
 }
 

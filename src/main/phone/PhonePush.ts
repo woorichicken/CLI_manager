@@ -139,7 +139,7 @@ export class PhonePush {
         for (const raw of changes) {
             // "Finished — not viewed yet" is an idle session to the alerts: working → done is the turn-end alert as
             // working → idle was, and done → idle (looked at on the Mac) is no change at all
-            const change: SessionScreenStatus = raw.state === 'done' ? { sessionId: raw.sessionId, state: 'idle' } : raw
+            const change: SessionScreenStatus = raw.state === 'done' ? { ...raw, state: 'idle' } : raw
             const before = this.seen.get(change.sessionId)
             if (before?.state === change.state) continue
             this.seen.set(change.sessionId, { state: change.state, since: now })
@@ -151,7 +151,7 @@ export class PhonePush {
                     title: `${session.name} needs you`,
                     body: change.question ? clip(change.question) : 'Waiting for your answer'
                 })
-            } else if ((change.state === 'idle' || change.state === 'error') && before?.state === 'working' && now - before.since >= finishMinWorkMs() && !this.askedJustNow(change.sessionId)) {
+            } else if (!change.noReply && (change.state === 'idle' || change.state === 'error') && before?.state === 'working' && now - before.since >= finishMinWorkMs() && !this.askedJustNow(change.sessionId)) {
                 // (a turn that ended on an API error ended too: the push says so as before the red dot existed)
                 void this.alert(change.sessionId, { title: `${session.name} finished`, body: 'The turn ended. Tap to read it.' })
             }

@@ -105,6 +105,14 @@ export function parsePluginManifest(raw: string): ManifestResult {
         mentions = { title: text(given.title, MAX_TITLE) ?? name, trigger }
     }
 
+    let usage: PluginManifest['usage']
+    if (obj.usage !== undefined) {
+        if (!server) return { error: '"usage" needs a "server"' }
+        const title = text((obj.usage as Record<string, unknown> | null)?.title, MAX_TITLE)
+        if (!title) return { error: '"usage.title" is missing' }
+        usage = { title }
+    }
+
     const network: string[] = []
     if (obj.network !== undefined) {
         if (!Array.isArray(obj.network) || obj.network.length > MAX_NETWORK) return { error: `"network" must be a list of at most ${MAX_NETWORK} origins` }
@@ -131,6 +139,7 @@ export function parsePluginManifest(raw: string): ManifestResult {
             server,
             panel,
             mentions,
+            ...(usage ? { usage } : {}),
             network,
             feedback
         }

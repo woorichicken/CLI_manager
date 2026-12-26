@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react'
 import { Plus, PanelLeftClose, GripVertical, Folder, ChevronDown, ChevronRight, Search, ChevronsDownUp, ChevronsUpDown } from 'lucide-react'
 import { Reorder, useDragControls } from 'framer-motion'
 import { Workspace, WorkspaceFolder, SessionFolder, SessionRelation, TerminalSession, SessionStatus, HooksSettings, SplitTerminalLayout, AgentStatusSource, SHOW_PLAYGROUND_DEFAULT, SHOW_BOTS_DEFAULT } from '../../../../shared/types'
@@ -37,6 +37,7 @@ import { isSessionWorkRole } from '../../../../shared/sessionLabels'
 import { remoteBotKey } from '../../../../shared/remoteBots'
 import { remoteBotOfSession, useRemoteBots, useRemoteBotSessionIds } from '../../hooks/useRemoteBots'
 import { GO_TO_FOLDER_REQUEST_EVENT, takeGoToFolderRequest } from '../../utils/goToFolderRequest'
+import { onScreen } from '../../utils/sessionInputFocus'
 import { SessionSelectionBar, useSessionSelection } from './SessionSelectionBar'
 import { ConnectConversationDialog } from './ConnectConversationDialog'
 import { AllSessionsToolbar, type AllSessionsLayout } from './AllSessionsToolbar'
@@ -153,6 +154,11 @@ function readSavedViewMode(): SidebarViewMode {
 const NO_HIDDEN_BOTS: readonly string[] = []
 const NO_BOT_HOMES: ReadonlySet<string> = new Set()
 
+export interface SidebarRenameRequest {
+    sessionId: string
+    reveal: boolean
+}
+
 interface SidebarProps {
     workspaces: Workspace[]
     onSelect: (workspace: Workspace, session: TerminalSession) => void
@@ -171,6 +177,8 @@ interface SidebarProps {
     onOpenSettings: () => void
     settingsOpen?: boolean
     onRenameSession: (workspaceId: string, sessionId: string, newName: string) => void
+    renameRequest?: SidebarRenameRequest | null
+    onRenameRequestHandled?: (request: SidebarRenameRequest) => void
     onReorderSessions: (workspaceId: string, sessions: TerminalSession[]) => void
     onReorderWorkspaces: (workspaces: Workspace[]) => void
     onTogglePin: (workspaceId: string) => void
@@ -247,6 +255,8 @@ export function Sidebar({
     onOpenSettings,
     settingsOpen,
     onRenameSession,
+    renameRequest,
+    onRenameRequestHandled,
     onReorderSessions: onReorderSessionsProp,
     onReorderWorkspaces,
     onTogglePin,
@@ -294,7 +304,11 @@ export function Sidebar({
     const [worktreeMenuOpen, setWorktreeMenuOpen] = useState<{ x: number, y: number, workspace: Workspace } | null>(null)
     const [sessionMenuOpen, setSessionMenuOpen] = useState<{ x: number, y: number, workspaceId: string, sessionId: string } | null>(null)
     const [conversationSessionId, setConversationSessionId] = useState<string | null>(null)
-    const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null)
+    const [renamingSession, setRenamingSession] = useState<{ id: string; temporary: boolean } | null>(null)
+    const renamingSessionId = renamingSession?.temporary ? null : renamingSession?.id ?? null
+    const setRenamingSessionId = useCallback((id: string | null) => {
+        setRenamingSession(id ? { id, temporary: false } : null)
+    }, [])
     const [showPrompt, setShowPrompt] = useState<{ workspaceId: string } | null>(null)
     const [folderMenuOpen, setFolderMenuOpen] = useState<{ x: number, y: number, folderId: string } | null>(null)
     // The one "new folder" box serves both views: a workspace folder, or a session folder in All sessions.
@@ -548,16 +562,14 @@ export function Sidebar({
         return () => window.removeEventListener(SIDEBAR_SEARCH_REQUEST_EVENT, handle)
     }, [])
 
-    // Listen for rename session request from keyboard shortcut
-    useEffect(() => {
-        const handleRenameRequest = (e: CustomEvent<{ sessionId: string }>) => {
-            setRenamingSessionId(e.detail.sessionId)
-        }
-        window.addEventListener('rename-session-request', handleRenameRequest as EventListener)
-        return () => {
-            window.removeEventListener('rename-session-request', handleRenameRequest as EventListener)
-        }
-    }, [])
+    useLayoutEffect(() => {
+        if (!renameRequest) return
+        const id = CSS.escape(renameRequest.sessionId)
+        const row = Array.from(sidebarRef.current?.querySelectorAll(`[data-session-item="${id}"], [data-thread-nav="${id}"]`) ?? []).find(onScreen)
+        row?.scrollIntoView({ block: 'nearest' })
+        setRenamingSession({ id: renameRequest.sessionId, temporary: renameRequest.reveal && !row })
+        onRenameRequestHandled?.(renameRequest)
+    }, [renameRequest, onRenameRequestHandled])
 
     // Helper functions for native dialogs with app logo
     const showAlert = useCallback(async (title: string, message: string, type: 'info' | 'warning' | 'error' = 'info') => {
@@ -970,9 +982,11 @@ export function Sidebar({
     // ⌘R while the Threads list is shown names a row there; a session with no row is left alone — else
     // its sidebar row would open in rename mode later, unasked
     useEffect(() => {
-        if (!renamingSessionId) return
-        if (starredView.open || (threadsView.threadsOpen && !threadsView.threads.some((thread) => thread.childId === renamingSessionId))) setRenamingSessionId(null)
-    }, [threadsView.threadsOpen, threadsView.threads, starredView.open, renamingSessionId])
+        if (!renamingSessionId || isSearching) return
+        if (starredView.open || (isAllSessionsView && threadsView.threadsOpen && !threadsView.threads.some((thread) => thread.childId === renamingSessionId))) {
+            setRenamingSessionId(null)
+        }
+    }, [isSearching, isAllSessionsView, threadsView.threadsOpen, threadsView.threads, starredView.open, renamingSessionId, setRenamingSessionId])
     // Only reaches here from a focused check box or button in the All sessions list or its toolbar;
     // Esc typed in a terminal never bubbles through the sidebar. Esc in a rename box cancels the
     // rename and must leave the pick alone.
@@ -1161,6 +1175,10 @@ export function Sidebar({
         onDragEndSession
     }
     const allSessionsListProps = { ...sessionListProps, selection: onShowSessions ? sessionSelection : undefined }
+    const temporaryRenameWorkspace = renamingSession?.temporary
+        ? workspaces.find(workspace => workspace.sessions.some(session => session.id === renamingSession.id))
+        : undefined
+    const temporaryRenameSession = temporaryRenameWorkspace?.sessions.find(session => session.id === renamingSession?.id)
     const hiddenSessionsLine = onShowHiddenSessions && (
         <SidebarHiddenSessions
             groups={hiddenGroups}
@@ -1569,6 +1587,16 @@ export function Sidebar({
                     </div>
                 )}
 
+                {temporaryRenameWorkspace && temporaryRenameSession && (
+                    <div className="px-2 pt-1 shrink-0">
+                        <SidebarSessionList
+                            entries={[{ workspace: temporaryRenameWorkspace, session: temporaryRenameSession }]}
+                            {...sessionListProps}
+                            renamingSessionId={temporaryRenameSession.id}
+                        />
+                    </div>
+                )}
+
                 {isSearching ? (
                     <div data-testid="sidebar-search-results" className="flex-1 overflow-y-auto p-2 space-y-0.5">
                         <SidebarSearchStatus query={searchQuery} projectCount={searchResults.length} sessionCount={sessionResults.length + foundHosts.length} />
@@ -1622,7 +1650,7 @@ export function Sidebar({
                     </div>
                 ) : starredView.open ? (
                     <div data-testid="sidebar-starred-list" className="flex-1 overflow-y-auto px-2 pb-2">
-                        <SidebarStarred rows={starredView.rows} selectedId={starredView.selectedId} onOpen={(row) => void starredView.openRow(row)} />
+                        <SidebarStarred rows={starredView.rows} selectedId={starredView.selectedId} onOpen={(row) => void starredView.openRow(row)} onPick={starredView.pickInChat} />
                     </div>
                 ) : isAllSessionsView ? (
                     <>

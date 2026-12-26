@@ -120,6 +120,8 @@ jobs:
           tests/terminal/t8-hook-install.spec.ts
           tests/terminal/t9-agent-modules.spec.ts
           tests/terminal/t31-feedback-gate.spec.ts
+          tests/terminal/t75-phone-unit.spec.ts
+          tests/terminal/t79-phone-security-unit.spec.ts
           tests/terminal/t623-hidden-paint.spec.ts
           tests/terminal/t1410-app-chips-unit.spec.ts
           tests/terminal/t1440-hook-install-keeps-config-unit.spec.ts

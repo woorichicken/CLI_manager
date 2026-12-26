@@ -9,6 +9,8 @@ export interface StoredStar extends StarredMessage {
     text: string
     /** the start command to resume with; absent when it held a secret */
     command?: string
+    /** TerminalSession.claudeConfigDir */
+    claudeConfigDir?: string
 }
 
 export const STAR_MAX = 1000
@@ -51,6 +53,14 @@ export class StarStore {
         this.save(this.stars.filter((kept) => kept !== star))
         this.removed.set(id, star)
         if (this.removed.size > REMOVED_MAX) this.removed.delete(this.removed.keys().next().value!)
+    }
+
+    canRestore(id: string): boolean {
+        return this.removed.has(id)
+    }
+
+    replace(star: StoredStar): void {
+        this.save(this.stars.map((kept) => (kept.id === star.id ? star : kept)))
     }
 
     /** The person's line on a star; empty takes it off. False: no such star. */
@@ -158,7 +168,7 @@ function isStar(value: unknown): value is StoredStar {
     if (typeof value !== 'object' || value === null) return false
     const star = value as Partial<StoredStar>
     return [star.id, star.conversationId, star.preview, star.text, star.sessionId, star.sessionName, star.workspaceName].every(isText)
-        && [star.remoteHost, star.from, star.cwd, star.command, star.note].every(isTextOrAbsent)
+        && [star.remoteHost, star.from, star.cwd, star.command, star.claudeConfigDir, star.note].every(isTextOrAbsent)
         && [star.turnTs, star.saidAt].every(isTextOrNull)
         && [star.starredAt, star.turnIndex, star.words?.hash, star.words?.length].every(Number.isFinite)
         && (star.mayGrow === undefined || star.mayGrow === true)

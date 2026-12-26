@@ -1,0 +1,171 @@
+import React, { useLayoutEffect, useMemo, useRef } from 'react'
+import { Plus } from 'lucide-react'
+import type { Workspace } from '../../../../shared/types'
+import { checklistProgress } from '../../../../shared/bots'
+import type { CurrentChecklist } from '../../hooks/useChecklists'
+import { useChecklistOps } from '../../utils/checklistOps'
+import { useItemDraft } from '../../utils/itemDrafts'
+import { OwnerMacMark } from '../LoopDashboard/OwnerCrons'
+import { ChecklistFooter } from './ChecklistFooter'
+import { ChecklistItemRow } from './ChecklistItemRow'
+import { ChecklistTitle } from './ChecklistTitle'
+import { DueEditor } from './DueEditor'
+import { useDueSaves } from './useDueSaves'
+
+interface ChecklistDetailProps {
+    nav: CurrentChecklist
+    workspaces: Workspace[]
+    todayKey: string
+    addRef: React.RefObject<HTMLInputElement | null>
+    onShowSession?: (sessionId: string) => void
+    onBack: () => void
+}
+
+export function ChecklistDetail({ nav, workspaces, todayKey, addRef, onShowSession, onBack }: ChecklistDetailProps): React.ReactElement {
+    const { current: picked } = nav
+    const other = picked?.other
+    const { shown: current, readOnly, ops, problem, asked, titleWhole, itemWhole } = useChecklistOps(picked)
+    const shownKey = current && `${other?.mac.id ?? ''}/${current.id}`
+    const ref = useRef<HTMLDivElement>(null)
+    const problemRef = useRef<HTMLParagraphElement>(null)
+    const itemsRef = useRef<HTMLUListElement>(null)
+    const itemDraft = useItemDraft(shownKey ?? '', current?.items ?? [])
+    const dueSaves = useDueSaves(shownKey, ops)
+
+    const sessionNames = useMemo(() => {
+        const names = new Map<string, string>()
+        for (const workspace of workspaces) for (const session of workspace.sessions ?? []) names.set(session.id, session.name)
+        return names
+    }, [workspaces])
+    const hostIds = other?.mac.hostIds
+    const assignable = useMemo(() => {
+        if (!hostIds) return undefined
+        return new Map(workspaces.flatMap((workspace) => (workspace.sessions ?? []).filter((session) => session.remote?.hostId && hostIds.includes(session.remote.hostId)).map((session): [string, string] => [session.id, session.name])))
+    }, [workspaces, hostIds])
+
+    const shownBefore = useRef(shownKey)
+    const keysMovedToItems = useRef(false)
+    useLayoutEffect(() => {
+        if (shownBefore.current === shownKey) return
+        shownBefore.current = shownKey
+        if (document.activeElement !== document.body) return
+        ;(itemsRef.current ?? ref.current)?.focus({ preventScroll: true })
+        keysMovedToItems.current = true
+    }, [shownKey])
+    useLayoutEffect(() => {
+        if (dueSaves.refusals > 0 && document.activeElement === document.body) (problemRef.current ?? ref.current)?.focus()
+    }, [dueSaves.refusals])
+
+    const keepArrows = (e: React.KeyboardEvent): void => {
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') e.stopPropagation()
+    }
+    const addItem = async (e: React.FormEvent): Promise<void> => {
+        e.preventDefault()
+        if (current && !asked.has(current.id)) await itemDraft.add(ops.addItem)
+    }
+
+    if (!current) {
+        return (
+            <div ref={ref} tabIndex={-1} data-testid="checklist-none" className="flex-1 min-w-0 flex items-center justify-center p-6 text-center text-xs text-gray-500 outline-none">
+                {nav.all.length > 0 ? 'No checklists on the Mac you picked.' : 'No checklists yet. Write a title to start one — agents can make them too.'}
+            </div>
+        )
+    }
+
+    const { done, total, complete } = checklistProgress(current.items)
+    const maker = current.createdBy ? sessionNames.get(current.createdBy) : undefined
+    const project = other ? other.project ?? undefined : workspaces.find((w) => w.id === current.workspaceId)?.name
+
+    return (
+        <div ref={ref} tabIndex={-1} data-testid="checklist-detail" className="flex-1 min-w-0 min-h-0 flex flex-col px-3 pt-3 outline-none">
+            <div className="flex items-center px-3">
+                <ChecklistTitle key={shownKey} title={current.title} locked={readOnly || !titleWhole} ops={ops} />
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 px-3 pt-1.5 pb-2 text-[11px] text-gray-400">
+                {other && <OwnerMacMark mac={other.mac} />}
+                {other?.project && <span data-testid="checklist-project-name" className="max-w-[14rem] truncate" title={`Project on ${other.mac.name}`}>{other.project}</span>}
+                {!other && (
+                    <select
+                        data-testid="checklist-project"
+                        value={current.workspaceId ?? ''}
+                        onChange={(e) => void ops.update({ workspaceId: e.target.value || null })}
+                        className="max-w-[14rem] truncate bg-white/5 rounded px-1 py-0.5 outline-none [color-scheme:dark]"
+                        title="Project"
+                    >
+                        <option value="">No project</option>
+                        {workspaces.map((w) => (
+                            <option key={w.id} value={w.id}>{w.name}</option>
+                        ))}
+                    </select>
+                )}
+                {readOnly ? current.due && <span>{current.due}</span> : (
+                    <DueEditor key={`${shownKey}/${dueSaves.refusals}`} due={current.due} todayKey={todayKey} complete={complete} disabled={!titleWhole} onStart={dueSaves.start} onSave={dueSaves.save} />
+                )}
+                {maker && current.createdBy && (onShowSession ? (
+                    <button data-testid="checklist-maker" onClick={() => onShowSession(current.createdBy!)} className="truncate rounded px-0.5 -mx-0.5 hover:bg-white/10 hover:text-gray-200" title={`Go to ${maker}`}>
+                        by {maker}
+                    </button>
+                ) : (
+                    <span data-testid="checklist-maker" className="truncate">by {maker}</span>
+                ))}
+            </div>
+            {problem && <p ref={problemRef} tabIndex={-1} onKeyDown={keepArrows} data-testid="checklist-owner-problem" role="alert" className="outline-none mx-3 mb-1.5 text-[11px] leading-4 text-amber-300">{problem}</p>}
+            <div className="h-[3px] mx-3 mb-1 shrink-0 rounded bg-white/10" title={`${done} of ${total} checked`}>
+                <div className="h-full rounded bg-emerald-500 transition-all" style={{ width: total ? `${(done / total) * 100}%` : 0 }} />
+            </div>
+            <ul
+                ref={itemsRef}
+                tabIndex={-1}
+                data-testid="checklist-items"
+                onKeyDown={(e) => keysMovedToItems.current && e.target === e.currentTarget && keepArrows(e)}
+                onPointerDown={() => { keysMovedToItems.current = false }}
+                onBlur={() => { keysMovedToItems.current = false }}
+                className="flex-1 min-h-0 overflow-y-auto py-1 outline-none"
+            >
+                {current.items.length === 0 && <li className="px-3 py-2 text-[11px] text-gray-500">No items yet — add one below.</li>}
+                {current.items.map((item) => (
+                    <ChecklistItemRow
+                        key={`${shownKey}/${item.id}`}
+                        here={!other}
+                        onEscape={onBack}
+                        owner={other ? other.mac.hostIds[0] ?? other.mac.id : undefined}
+                        checklistId={current.id}
+                        item={item}
+                        ops={ops}
+                        readOnly={readOnly}
+                        busy={asked.has(item.id)}
+                        whole={itemWhole(item.id)}
+                        assignable={assignable}
+                        assigneeName={other?.assigneeNames[item.id]}
+                        sessionNames={sessionNames}
+                        onShowSession={onShowSession}
+                    />
+                ))}
+            </ul>
+            {!readOnly && (
+                <form onSubmit={addItem} className="flex items-center gap-1.5 mt-1 px-3 h-8 shrink-0 rounded bg-white/5">
+                    <input
+                        key={shownKey}
+                        ref={addRef}
+                        data-testid="checklist-add-input"
+                        value={itemDraft.text}
+                        onChange={(e) => itemDraft.write(e.target.value)}
+                        onKeyDown={(e) => {
+                            if (e.key !== 'Escape' || !itemDraft.text) return
+                            e.stopPropagation()
+                            if (!e.nativeEvent.isComposing) itemDraft.write('')
+                        }}
+                        placeholder="Add an item…"
+                        maxLength={200}
+                        spellCheck={false}
+                        className="flex-1 min-w-0 bg-transparent text-xs placeholder-gray-600 outline-none"
+                    />
+                    <button type="submit" disabled={!itemDraft.text.trim()} className="shrink-0 text-gray-400 hover:text-gray-200 disabled:opacity-30" aria-label="Add item">
+                        <Plus size={14} />
+                    </button>
+                </form>
+            )}
+            <ChecklistFooter key={shownKey} checklist={current} project={project} names={new Map([...sessionNames, ...Object.entries(other?.sessionNames ?? {})])} locked={readOnly || asked.has(current.id)} onRemove={() => void ops.remove()} />
+        </div>
+    )
+}

@@ -175,4 +175,10 @@ test('T336 2436e3ba: a Threads row renamed by double-click (Enter, Esc) gives th
         await keyboardBackAt(page, `chat:${THREAD}`, `the Threads rename then ${key}`)
         if (key === 'Enter') await shot(page, '2436e3ba-threads-enter')
     }
+    await row.focus()
+    await press(app, 'R', ['meta'])
+    const field = page.getByTestId('sidebar-thread-rename')
+    await expect(field).toBeFocused()
+    await field.press('Escape')
+    await keyboardBackAt(page, `chat:${THREAD}`, '⌘R on the Threads row then Esc')
 })

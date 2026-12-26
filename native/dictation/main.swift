@@ -35,6 +35,13 @@ setvbuf(stdout, nil, _IOLBF, 0)
 let maxListenSeconds: Double = 300
 /** After "stop", how long to wait for the recognizer's last result before giving what it has. */
 let finalWaitSeconds: Double = 4
+let recognitionTaskIntervalSeconds = 2
+let minimumRecognitionTaskInterval: DispatchTimeInterval = .seconds(recognitionTaskIntervalSeconds)
+let assistantErrorDomain = "kAFAssistantErrorDomain"
+let localSpeechErrorDomain = "kLSRErrorDomain"
+let noSpeechErrorCode = 1110
+let busyRecognitionErrorCode = 1100
+let maxConsecutiveBusyErrors = 5
 
 func emit(_ object: [String: Any]) {
     guard let data = try? JSONSerialization.data(withJSONObject: object),
@@ -70,13 +77,104 @@ func micStatus() -> String {
 
 let arguments = CommandLine.arguments
 
+struct DictationRecognition {
+    enum Action: String {
+        case partial, restart, retry, final, failure, none
+
+        var reportsError: Bool { self == .retry || self == .failure }
+
+        func restartDeadline(startedAt: DispatchTime, now: DispatchTime = .now()) -> DispatchTime {
+            (self == .retry ? now : startedAt) + minimumRecognitionTaskInterval
+        }
+    }
+
+    private var transcript = Transcript()
+    private var taskStarted = false
+    private var consecutiveBusyErrors = 0
+    private(set) var restarts = 0
+    var stopping = false
+    var text: String { transcript.text }
+
+    mutating func beginTask() -> Bool {
+        guard !stopping else { return false }
+        if taskStarted { restarts += 1 }
+        taskStarted = true
+        return true
+    }
+
+    mutating func receive(_ text: String?, utteranceEnd: Bool, isFinal: Bool, error: NSError?) -> Action {
+        if text != nil { consecutiveBusyErrors = 0 }
+        let assistantError = error?.domain == assistantErrorDomain
+        let noSpeech = assistantError && error?.code == noSpeechErrorCode
+        let busyReplacement = !stopping && restarts > 0 && assistantError && error?.code == busyRecognitionErrorCode
+        if busyReplacement { consecutiveBusyErrors += 1 }
+        let retry = busyReplacement && consecutiveBusyErrors < maxConsecutiveBusyErrors
+        let restarting = !stopping && (retry || noSpeech || (isFinal && error == nil))
+        if text != nil || restarting {
+            transcript.add(text ?? "", utteranceEnd: utteranceEnd, taskEnd: restarting)
+        }
+        if retry { return .retry }
+        if restarting { return .restart }
+        if isFinal || error != nil { return stopping ? .final : .failure }
+        return text == nil ? .none : .partial
+    }
+}
+
+func recognitionDiagnostic(_ error: NSError, restarts: Int) -> [String: Any] {
+    let domain = [assistantErrorDomain, localSpeechErrorDomain].contains(error.domain) ? error.domain : "other"
+    return ["type": "recognition-error", "domain": domain, "code": error.code, "restarts": restarts]
+}
+
+if arguments.count > 1 && arguments[1] == "recognition-events" {
+    var recognition = DictationRecognition()
+    var needsTask = true
+    while let line = readLine() {
+        guard let data = line.data(using: .utf8),
+              let event = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { continue }
+        if event["stop"] as? Bool == true {
+            recognition.stopping = true
+            if needsTask {
+                emit(["action": DictationRecognition.Action.final.rawValue, "text": recognition.text])
+                break
+            }
+            continue
+        }
+        if needsTask && !recognition.beginTask() { break }
+        let error = (event["errorDomain"] as? String).map {
+            NSError(domain: $0, code: event["errorCode"] as? Int ?? 0)
+        }
+        let action = recognition.receive(
+            event["text"] as? String,
+            utteranceEnd: event["end"] as? Bool ?? false,
+            isFinal: event["final"] as? Bool ?? false,
+            error: error
+        )
+        var response: [String: Any] = ["action": action.rawValue, "text": recognition.text]
+        if action.reportsError, let error {
+            response["diagnostic"] = recognitionDiagnostic(error, restarts: recognition.restarts)
+        }
+        if action == .retry {
+            let taskStart = DispatchTime(uptimeNanoseconds: 1_000_000_000)
+            let callbackTime = taskStart + .seconds(3)
+            let deadline = action.restartDeadline(startedAt: taskStart, now: callbackTime)
+            response["retryAfterMs"] = Int(deadline.uptimeNanoseconds / 1_000_000) - Int(callbackTime.uptimeNanoseconds / 1_000_000)
+        }
+        emit(response)
+        needsTask = action == .restart || action == .retry
+        if action == .final || action == .failure { break }
+    }
+    exit(0)
+}
+
 // No recognizer, no microphone: the accumulation rule alone, for T106 (tests/terminal/fixtures/dictation-transcript-cases.json).
 if arguments.count > 1 && arguments[1] == "accumulate" {
     var transcript = Transcript()
     while let line = readLine() {
         guard let data = line.data(using: .utf8),
               let raw = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { continue }
-        transcript.add(raw["text"] as? String ?? "", utteranceEnd: raw["end"] as? Bool ?? false)
+        transcript.add(raw["text"] as? String ?? "",
+                       utteranceEnd: raw["end"] as? Bool ?? false,
+                       taskEnd: raw["taskEnd"] as? Bool ?? false)
         emit(["text": transcript.text])
     }
     exit(0)
@@ -152,11 +250,6 @@ guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
 // AVCaptureSession, not AVAudioEngine: with a Bluetooth headset as the input (16 kHz HFP) the engine
 // started without error and its tap never ran — 0 buffers, connected to the mixer or not (11-09 실측).
 // A capture session follows the Mac's chosen input like any recording app does.
-let request = SFSpeechAudioBufferRecognitionRequest()
-request.requiresOnDeviceRecognition = true
-request.shouldReportPartialResults = true
-if #available(macOS 13, *) { request.addsPunctuation = true }
-
 guard let device = AVCaptureDevice.default(for: .audio) else { fail("no_microphone", "No microphone is connected.") }
 let session = AVCaptureSession()
 do {
@@ -222,11 +315,12 @@ let audioRecorder = audioOutPath.map { AudioRecorder(path: $0) }
 
 /** Counts what arrives, for the once-a-second stderr line that tells "no sound" from "sound but no words". */
 final class AudioSink: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
+    var request: SFSpeechAudioBufferRecognitionRequest?
     private let lock = NSLock()
     private var buffers = 0
     private var loudest: Float = -160
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        request.appendAudioSampleBuffer(sampleBuffer)
+        request?.appendAudioSampleBuffer(sampleBuffer)
         audioRecorder?.append(sampleBuffer)
         let level = connection.audioChannels.first?.averagePowerLevel ?? -160
         lock.lock(); buffers += 1; loudest = max(loudest, level); lock.unlock()
@@ -238,54 +332,82 @@ final class AudioSink: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
 }
 let sink = AudioSink()
 let output = AVCaptureAudioDataOutput()
-output.setSampleBufferDelegate(sink, queue: DispatchQueue(label: "climanager.dictation.audio"))
+let audioQueue = DispatchQueue(label: "climanager.dictation.audio")
+output.setSampleBufferDelegate(sink, queue: audioQueue)
 guard session.canAddOutput(output) else { fail("audio_failed", "Could not read the microphone \(device.localizedName).") }
 session.addOutput(output)
-session.startRunning()
 
-/** Everything heard so far — across pauses, where the recognizer's result starts over (Transcript.swift). */
-var transcript = Transcript()
-var stopping = false
-var finished = false
+var recognition = DictationRecognition()
+var activeRecognitionTask: SFSpeechRecognitionTask?
+var recognitionGeneration = 0
 
-/** Ends the run once: the last words as `final`, then exit. */
-func finish(_ code: Int32) -> Never {
-    if !finished {
-        finished = true
-        audioRecorder?.close()
-        emit(["type": "final", "text": transcript.text])
-    }
-    exit(code)
+func finish() -> Never {
+    audioQueue.sync { audioRecorder?.close() }
+    emit(["type": "final", "text": recognition.text])
+    exit(0)
 }
 
 func stopListening() {
-    if stopping { return }
-    stopping = true
+    if recognition.stopping { return }
+    recognition.stopping = true
     session.stopRunning()
-    // the capture queue may still hold a buffer; the file is closed in finish()
+    let request = audioQueue.sync {
+        let request = sink.request
+        sink.request = nil
+        return request
+    }
+    guard let request, activeRecognitionTask != nil else { finish() }
     request.endAudio()
     // The recognizer usually answers within a second; never leave main waiting on it.
-    DispatchQueue.main.asyncAfter(deadline: .now() + finalWaitSeconds) { finish(0) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + finalWaitSeconds) { finish() }
 }
 
-let task = recognizer.recognitionTask(with: request) { result, error in
-    if let result {
-        // macOS 14+: a result with metadata closes an utterance — what comes next is new words
+func prepareRecognitionRequest() -> SFSpeechAudioBufferRecognitionRequest {
+    let request = SFSpeechAudioBufferRecognitionRequest()
+    request.requiresOnDeviceRecognition = true
+    request.shouldReportPartialResults = true
+    if #available(macOS 13, *) { request.addsPunctuation = true }
+    audioQueue.sync { sink.request = request }
+    return request
+}
+
+func startRecognition(with recognizer: SFSpeechRecognizer, request: SFSpeechAudioBufferRecognitionRequest) {
+    guard recognition.beginTask() else { return }
+    recognitionGeneration += 1
+    let generation = recognitionGeneration
+    let startedAt = DispatchTime.now()
+    activeRecognitionTask = recognizer.recognitionTask(with: request) { result, error in
+        guard generation == recognitionGeneration else { return }
         var utteranceEnd = false
-        if #available(macOS 14, *) { utteranceEnd = result.speechRecognitionMetadata != nil }
-        transcript.add(result.bestTranscription.formattedString, utteranceEnd: utteranceEnd)
-        if result.isFinal { finish(0) }
-        emit(["type": "partial", "text": transcript.text])
-    }
-    if let error {
-        // Stopping with nothing said ends in "no speech detected": that is an empty result, not a failure.
-        if stopping { finish(0) }
-        emit(["type": "error", "code": "recognition_failed", "message": error.localizedDescription])
-        exit(3)
+        if #available(macOS 14, *) { utteranceEnd = result?.speechRecognitionMetadata != nil }
+        let action = recognition.receive(result?.bestTranscription.formattedString,
+                                         utteranceEnd: utteranceEnd,
+                                         isFinal: result?.isFinal ?? false,
+                                         error: error as NSError?)
+        if action == .final { finish() }
+        if result != nil { emit(["type": "partial", "text": recognition.text]) }
+        if action.reportsError, let error {
+            emit(recognitionDiagnostic(error as NSError, restarts: recognition.restarts))
+            if action == .failure {
+                emit(["type": "error", "code": "recognition_failed", "message": error.localizedDescription])
+                exit(3)
+            }
+        }
+        if action == .restart || action == .retry {
+            let earliestStart = action.restartDeadline(startedAt: startedAt)
+            recognitionGeneration += 1
+            let nextRequest = prepareRecognitionRequest()
+            activeRecognitionTask?.cancel()
+            activeRecognitionTask = nil
+            DispatchQueue.main.asyncAfter(deadline: earliestStart) {
+                startRecognition(with: recognizer, request: nextRequest)
+            }
+        }
     }
 }
-_ = task
 
+startRecognition(with: recognizer, request: prepareRecognitionRequest())
+session.startRunning()
 emit(["type": "listening", "locale": recognizer.locale.identifier])
 // `--debug` (main passes it when CLIMANAGER_DICTATION_DEBUG=1): which microphone, and once a second
 // how much audio arrived and how loud — tells "no sound" from "sound but no words" (main logs stderr).

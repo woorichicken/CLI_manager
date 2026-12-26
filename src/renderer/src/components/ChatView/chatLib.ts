@@ -5,8 +5,9 @@
 // omp/omo/gjc operation lists are left out). Gathered in one file; the chat's own helpers follow at the end.
 import type { ChatCommand, ChatOpenMode, ConversationPart, ConversationSnapshot, ConversationTurn, ToolPart } from '../../../../shared/conversation'
 import { BROWSER_PAGE_EXTENSIONS, SYSTEM_TYPES } from '../../../../shared/fileKinds'
-import { SKILL_CHARS_MAX, SKILL_LINES_MAX, withReply, withSkillReply, type ReplyTo } from '../../../../shared/replyTo'
+import { SKILL_CHARS_MAX, SKILL_LINES_MAX, withQuotes, withSkillQuotes, type Quotes, type ReplyTo } from '../../../../shared/replyTo'
 import { SESSION_LINK_REGEX } from '../../utils/sessionLink'
+import { ANSWER_LINK } from './threadTurns'
 
 // ---------------------------------------------------------------- file paths (src/lib/filePaths.ts)
 
@@ -341,9 +342,9 @@ export function replyPlace(words: string, commands: readonly ChatCommand[]): 'be
     return command.source === 'builtin' ? null : 'after'
 }
 
-/** `words` with the quote as they go to the agent, or why they do not go with it. `commandNotice`: the list is not whole yet; an empty one: this agent's are not known here (OpenCode). */
+/** `words` with what they quote as they go to the agent, or why they do not go with it. `commandNotice`: the list is not whole yet; an empty one: this agent's are not known here (OpenCode). */
 export function replyMessage(
-    reply: ReplyTo,
+    quotes: Quotes,
     words: string,
     { commands, commandNotice, shortSkills, agentName }: { commands: readonly ChatCommand[] | null; commandNotice: string | null; shortSkills: boolean; agentName: string }
 ): { text: string } | { refused: string } {
@@ -355,8 +356,8 @@ export function replyMessage(
         if (commandNotice) return { refused: `${commandNotice} Send it again, or take the quote off (✕).` }
         if (commands?.length === 0) return { refused: `${name} may be a command of ${agentName}'s — take the quote off (✕) to send it.` }
     }
-    if (place === 'before' || !shortSkills) return { text: withReply(reply, words, place) }
-    const text = withSkillReply(reply, words)
+    if (place === 'before' || !shortSkills) return { text: withQuotes(quotes, words, place) }
+    const text = withSkillQuotes(quotes, words)
     return text === null
         ? { refused: `${name} runs only from ${SKILL_LINES_MAX} lines and ${SKILL_CHARS_MAX} characters, its quote among them — shorten it or take the quote off (✕).` }
         : { text }
@@ -373,8 +374,9 @@ const secondOf = (ts: string | null | undefined): number => (ts ? Math.floor(Dat
 export function answerRepliedTo(turns: readonly ConversationTurn[], reply: ReplyTo, whole: boolean): number {
     const lines = reply.quote.replace(/…$/, '').split('\n').map(lettersOf).filter(Boolean)
     const hasWords = (index: number): boolean => {
-        const written = lettersOf(turns[index].parts.flatMap((part) => (part.kind === 'text' ? [part.text] : [])).join('\n'))
-        return lines.length > 0 && lines.every((line) => written.includes(line))
+        const source = turns[index].parts.flatMap((part) => (part.kind === 'text' ? [part.text] : [])).join('\n')
+        const matches = (written: string): boolean => lines.every((line) => written.includes(line))
+        return lines.length > 0 && (matches(lettersOf(source)) || matches(lettersOf(source.replace(ANSWER_LINK, '$1'))))
     }
     const at = secondOf(reply.at)
     const answers = turns.flatMap((turn, index) => {
@@ -382,7 +384,6 @@ export function answerRepliedTo(turns: readonly ConversationTurn[], reply: Reply
         const start = secondOf(turn.ts ?? turn.end_ts)
         return reply.at === null || (start <= at && at <= secondOf(turn.end_ts ?? turn.ts)) ? [index] : []
     })
-    if (reply.at !== null && answers.length === 1) return answers[0]
     if (reply.at === null && !whole) return -1
     const worded = answers.filter(hasWords)
     return worded.length === 1 ? worded[0] : -1
@@ -556,7 +557,7 @@ export type ChatFilter = 'mine' | 'agents' | 'settings'
 
 const CHAT_FILTERS: readonly ChatFilter[] = ['mine', 'agents', 'settings']
 
-const NOT_SAID_BY_THE_PERSON: ReadonlySet<ConversationPart['kind']> = new Set(['compact', 'notice', 'task_result'])
+const NOT_SAID_BY_THE_PERSON: ReadonlySet<ConversationPart['kind']> = new Set(['compact', 'hook', 'notice', 'task_result'])
 
 /** A message the person sent: not another session's, nor a line the agent's program put in their seat (a compaction, a notice). */
 function isPersonsTurn(turn: ConversationTurn): boolean {

@@ -45,6 +45,13 @@ test('T127 props: unchanged rows retain their array through new IPC objects and 
     expect(threadsForTurn(removed, OTHER_TS, 4)).toBeUndefined()
 })
 
+test('T127 props: a reply count read after the last output reaches the chip', () => {
+    const before = groupThreadsByTurn([thread('one', { replies: 0 })])
+    const counted = groupThreadsByTurn([thread('one', { replies: 2 })], before)
+    expect(threadsForTurn(counted, TS, 4)?.[0].replies).toBe(2)
+    expect(threadsForTurn(groupThreadsByTurn([thread('one', { replies: 2 })], counted), TS, 4)).toBe(threadsForTurn(counted, TS, 4))
+})
+
 test('T127 props: indexed anchors match the global index and unindexed anchors keep timestamp compatibility and order', () => {
     const rows = [thread('four'), thread('legacy', { turnIndex: undefined }), thread('five', { turnIndex: 5 })]
     const groups = groupThreadsByTurn(rows)

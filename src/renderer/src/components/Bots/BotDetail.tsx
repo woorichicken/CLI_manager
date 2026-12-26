@@ -16,6 +16,7 @@ import { BotCommandEditor } from './BotCommandEditor'
 import { BotCronSection, type BotCronAction } from './BotCronSection'
 import { BotProfileHeader } from './BotProfileHeader'
 import { BotTextEditor } from './BotTextEditor'
+import { BotHooksSection } from './BotHooksSection'
 import { BotWebhookSection } from './BotWebhookSection'
 
 /** One bot as the screen shows it — this Mac's or another Mac's, read the same way. */
@@ -50,6 +51,7 @@ export interface BotScreenActions {
     onTalk: () => Promise<string | null>
     onWake: (prompt: string) => Promise<{ ok: boolean; message: string }>
     onUndo: () => Promise<string>
+    onAllRuns?: (cron: BotCronView) => void
     onCronAction: (cron: BotCronView, action: BotCronAction) => Promise<string | null>
     onEditCron?: (cron: BotCronView) => void | Promise<string | null>
     onNewCron?: (task: 'prompt' | 'tidy') => void
@@ -234,6 +236,7 @@ export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScre
                 crons={bot.crons}
                 problem={bot.cronsProblem}
                 onAction={actions.onCronAction}
+                onAllRuns={actions.onAllRuns}
                 onEdit={actions.onEditCron}
                 onNew={actions.onNewCron}
                 message={cronMessage}
@@ -285,6 +288,8 @@ export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScre
                     editorWhy={editorWhy}
                 />
             </section>
+
+            {!bot.host && <BotHooksSection bot={bot.name} />}
 
             <BotWebhookSection
                 bot={bot.name}

@@ -207,7 +207,7 @@ export type CliManagerSessions = 'ok' | 'no-daemon' | 'daemon-too-old' | 'refuse
 export interface RemoteHostCheckResult {
     /** ssh got through and the host's login shell ran the check */
     connected: boolean
-    /** Settings' Check only: the host's answer broke off (out of time, or the connection dropped) — what is not here was not asked */
+    /** the host's answer broke off (out of time, or the connection dropped) — what is not here was not asked */
     incomplete?: true
     /** when not connected: ssh's last line (masked), or why the check stopped */
     error?: string

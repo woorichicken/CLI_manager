@@ -214,6 +214,20 @@ function liveMessage(db: DatabaseSyncType, schema: StoreSchema, sessionId: strin
     return { id: row.id, data: parse(row.data), parts }
 }
 
+export function lastMessages(path: string | null, sessionId: string): OpencodeMessage[] {
+    if (!OPENCODE_SESSION_ID.test(sessionId)) return []
+    return withStore(path, (db, schema) => {
+        const version = sessionVersion(db, schema, sessionId)
+        if (!version) return []
+        const query = version === 2
+            ? 'SELECT id FROM session_message WHERE session_id = ? ORDER BY seq DESC LIMIT 2'
+            : 'SELECT id FROM message WHERE session_id = ? ORDER BY time_created DESC, id DESC LIMIT 2'
+        const rows = db.prepare(query).all(sessionId) as { id: string }[]
+        const messages = rows.reverse().map(({ id }) => liveMessage(db, schema, sessionId, id))
+        return messages.every((message) => message !== null) ? messages : []
+    }) ?? []
+}
+
 /** The whole output of a tool block the chat cut (`<message id>:<block>`), from this session only. */
 export function toolOutput(path: string | null, sessionId: string, ref: string): string | null {
     const match = OPENCODE_TOOL_REF.exec(ref)

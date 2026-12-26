@@ -387,6 +387,32 @@ test.describe('T218 manager', () => {
         expect(await m.approve(preview.preview.token)).toEqual({ status: 'ok' })
     }
 
+    test('usage follows install order and both switches', async () => {
+        const root = tmp()
+        const { m } = manager(root)
+        try {
+            await m.start()
+            for (const id of ['ordinary', 'first', 'second']) {
+                await installFolder(m, copyPlugin(path.join(root, id), manifest => {
+                    manifest.id = id
+                    if (id !== 'ordinary') manifest.usage = { title: id }
+                }))
+            }
+            expect(m.usageProvider()).toBeNull()
+            await m.setGlobal(true)
+            expect(m.usageProvider()?.id).toBe('first')
+            await m.setEnabled('first', false)
+            expect(m.usageProvider()?.id).toBe('second')
+            await m.setEnabled('first', true)
+            expect(m.usageProvider()?.id).toBe('first')
+            await m.setGlobal(false)
+            expect(m.usageProvider()).toBeNull()
+        } finally {
+            m.stopAll(true)
+            fs.rmSync(root, { force: true, recursive: true })
+        }
+    })
+
     test('global switch off: installed, but nothing runs and the menu asks no one', async () => {
         const root = tmp()
         const { m, store } = manager(root)
