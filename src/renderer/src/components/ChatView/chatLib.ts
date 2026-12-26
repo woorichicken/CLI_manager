@@ -373,7 +373,8 @@ const secondOf = (ts: string | null | undefined): number => (ts ? Math.floor(Dat
 export function answerRepliedTo(turns: readonly ConversationTurn[], reply: ReplyTo, whole: boolean): number {
     const lines = reply.quote.replace(/…$/, '').split('\n').map(lettersOf).filter(Boolean)
     const hasWords = (index: number): boolean => {
-        const written = lettersOf(turns[index].parts.flatMap((part) => (part.kind === 'text' ? [part.text] : [])).join('\n'))
+        const source = turns[index].parts.flatMap((part) => (part.kind === 'text' ? [part.text] : [])).join('\n')
+        const written = lettersOf(visibleUserMessageText(source))
         return lines.length > 0 && lines.every((line) => written.includes(line))
     }
     const at = secondOf(reply.at)
