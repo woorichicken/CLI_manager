@@ -47,11 +47,12 @@ let shown = 'a'
 let preferences: Any = {}
 let stars: Any[] = []
 let threads: Any[] = []
+let picked: Any = null
 let step = 0
 let revision = 0
 
 const kept = <T,>(set: Set<T>) => (listener: T) => { set.add(listener); return () => { set.delete(listener) } }
-const changed = new Set<() => void>(), starred = new Set<() => void>(), threaded = new Set<() => void>(), drawn = new Set<() => void>()
+const changed = new Set<() => void>(), starred = new Set<() => void>(), threaded = new Set<() => void>(), drawn = new Set<() => void>(), picking = new Set<() => void>()
 const tell = (set: Set<() => void>): void => { for (const listener of [...set]) listener() }
 const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms))
 
@@ -65,7 +66,9 @@ const transport: Any = {
     // read when asked, handed over later: the record may have moved on by then
     getConversation: async (id: string, limit: number) => { const answered = read(id, limit); if (chance(0.5)) await pause(below(4)); return answered },
     subscribe: (_: string, listener: () => void) => kept(changed)(listener),
-    stars: { list: () => stars, subscribe: kept(starred), wanted: () => null, subscribeWanted: () => () => {}, settle: () => {}, star: async () => ({ ok: true }), unstar: async () => ({ ok: true }), note: async () => ({ ok: true }) },
+    stars: { list: () => stars, subscribe: kept(starred), wanted: () => null, subscribeWanted: () => () => {}, settle: () => {}, star: async () => ({ ok: true }), unstar: async () => ({ ok: true }), note: async () => ({ ok: true }),
+        // the one made anew ends a pick when it goes: here only \`pick\` does, so that both have it
+        picking: () => picked, subscribePicking: kept(picking), pick: async () => ({ ok: true }), endPicking: () => {} },
     getThreads: async () => structuredClone(threads), subscribeThreads: (_: string, listener: () => void) => kept(threaded)(listener),
     fork: async () => ({ status: 'rejected', reason: 'failed', message: '' }),
     send: async () => ({ status: 'sent' }), listCommands: async () => [], listBackgroundTasks: async () => ({ tasks: [], moreRunning: 0, serverTime: '' }), searchFiles: async () => [], getImage: async () => null, openFile: () => {}, openLink: () => {}
@@ -101,6 +104,8 @@ const OPS: Record<string, () => boolean | void> = {
     renamed: () => { record[shown].name = pick(WORDS); return true },
     star: () => { const r = record[shown]; const at = below(r.turns.length); const turn = r.turns[at]; if (stars.length && chance(0.4)) stars = stars.slice(1); else if (turn) { const written = turn.parts.flatMap((part: Any) => (part.kind === 'text' ? [part.text] : [])).join('\\n\\n'); let hash = 0x811c9dc5; for (const unit of written.split('')) hash = Math.imul(hash ^ unit.charCodeAt(0), 0x01000193); stars = [{ id: 'star' + ++made, conversationId: r.conversationId, role: turn.role, turnTs: turn.ts, turnIndex: r.unread + at, words: { hash: hash >>> 0, length: written.length } }, ...stars] } tell(starred) },
     thread: () => { const r = record[shown]; const at = below(r.turns.length); const turn = r.turns[at]; const one = pick(threads) as Any; if (one && chance(0.6)) { const next = { ...one, status: pick(['working', 'waiting', 'idle']), replies: below(5) }; if (chance(0.5)) next.lastActivityAt = now - below(9) * 60_000; threads = threads.map((item) => (item === one ? next : item)) } else if (turn?.role === 'assistant') threads = [...threads.slice(-3), { childId: 't' + ++made, name: pick(WORDS), turnTs: turn.ts, turnIndex: r.unread + at, forkedAt: 1, status: 'idle', lastActivityAt: now, replies: 0 }]; tell(threaded) },
+    pick: () => { const star = pick(stars) as Any; picked = picked || !star ? null : { sessionId: shown, starId: star.id, first: star }; tell(picking) },
+    silent: () => { const turn = someTurn(); if (turn?.role === 'user') setOrDrop(turn, 'done', { at: minutesAgo(below(3000)), ms: below(90_000), noReply: true }); return true },
     settings: () => { preferences = { foldWork: chance(0.5), progressReports: chance(0.5), otherSessionMessages: pick(['show', 'hide']) }; tell(drawn) },
     nextDay: () => { now += (1 + below(30)) * 3_600_000; return true },
     otherSession: () => { shown = shown === 'a' ? 'b' : 'a'; tell(drawn) }
@@ -135,7 +140,7 @@ Object.assign(window, {
             const ts = new RealDate(RealDate.parse('2026-12-31T14:58:00.000Z') - ago * 60_000).toISOString()
             return [{ role: 'user', ts, parts: [{ kind: 'text', text: 'ask ' + ago }] }, { role: 'assistant', ts, parts: [{ kind: 'text', text: 'said ' + ago }], done: { at: ts, ms: 1000 } }]
         })
-        shown = 'a'; preferences = {}; stars = []; threads = []; step++
+        shown = 'a'; preferences = {}; stars = []; threads = []; picked = null; step++
         record = { a: { ...talk('a'), conversationId: 'times', unread: 0, name: 'a', turns }, b: talk('b') }
         tell(drawn); tell(changed)
         const seen = (name: string): string[] => [...document.querySelectorAll('[data-chat="' + name + '"] .chat-turn')].flatMap((turn) => [turn, ...turn.querySelectorAll('.chat-turn-agent, .chat-turn-done')]).flatMap((element) => [(element as HTMLElement).title, element.classList.contains('chat-turn-done') ? element.textContent ?? '' : '']).filter(Boolean)
@@ -147,8 +152,8 @@ Object.assign(window, {
     walk: async (from: number, steps: number): Promise<Any> => {
         seed = from
         record = { a: talk('a'), b: talk('b') }
-        stars = []; threads = []; shown = 'a'; preferences = {}; step++
-        tell(drawn); tell(changed); tell(starred); tell(threaded)
+        stars = []; threads = []; picked = null; shown = 'a'; preferences = {}; step++
+        tell(drawn); tell(changed); tell(starred); tell(threaded); tell(picking)
         const ran: Record<string, number> = {}
         const recent: string[] = []
         let compared = 0
