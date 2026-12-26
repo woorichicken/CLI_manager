@@ -27,7 +27,7 @@ test.afterEach(() => fs.rmSync(home, { recursive: true, force: true }))
 const LEAD: TextHookSession = { id: 'lead-1', name: 'cli lead', bot: 'cli', role: 'lead', tags: ['Release'] }
 const WORKER: TextHookSession = { id: 'work-1', name: 'worker', role: 'work' }
 
-function make(options: { sessions?: TextHookSession[]; saved?: unknown; now?: () => number } = {}) {
+function make(options: { sessions?: TextHookSession[]; saved?: unknown; now?: () => number; heldBecause?: string } = {}) {
     const kept = new Map<string, unknown>(options.saved === undefined ? [] : [['textHooks', options.saved]])
     const settingsPath = path.join(home, '.claude/settings.json')
     const root = path.join(home, '.climanager')
@@ -38,7 +38,8 @@ function make(options: { sessions?: TextHookSession[]; saved?: unknown; now?: ()
         sessions: () => options.sessions ?? [LEAD, WORKER],
         install: (on, script) => installTextHooks({ settingsPath, script, backup: path.join(root, 'backups/claude-settings.json.before-text-hooks'), on }),
         onChange: () => void changes++,
-        now: options.now
+        now: options.now,
+        heldBecause: options.heldBecause
     })
     return { hooks, kept, root, settingsPath, changes: () => changes, settings: () => JSON.parse(fs.readFileSync(settingsPath, 'utf-8')) }
 }
@@ -211,6 +212,45 @@ test('a settings file that is broken, odd or changing is left as it is, and that
     fs.writeFileSync(app.settingsPath, '{}')
     app.hooks.start()
     expect(app.hooks.state().problem).toBeUndefined()
+})
+
+test('with no hook, the app leaves the settings file byte for byte, an empty SessionStart of the person included', () => {
+    const app = make()
+    for (const raw of ['{"hooks":{"SessionStart":[]}}', '{ "hooks": {} }', '{"hooks":{"Stop":[]},"a":1}']) {
+        fs.writeFileSync(app.settingsPath, raw)
+        app.hooks.start()
+        expect(fs.readFileSync(app.settingsPath, 'utf-8')).toBe(raw)
+    }
+})
+
+test('what was deleted from outside while the app runs is there again at the next change of the sessions', () => {
+    const app = make()
+    id(app.hooks.create({ name: 'n', for: { all: true }, text: 'back again' }, PERSON))
+    for (const gone of ['text-hooks/sessions', 'text-hooks/words', 'text-hooks', 'hooks']) {
+        fs.rmSync(path.join(app.root, gone), { recursive: true })
+        app.hooks.sessionsChanged()
+        expect(start(app, 'startup', 'lead-1'), gone).toContain('back again')
+    }
+})
+
+test('words of earlier versions do not pile up: a start keeps only what the hooks say now', () => {
+    const app = make()
+    const hook = id(app.hooks.create({ name: 'n', for: { all: true }, text: 'v0' }, PERSON))
+    for (const text of ['v1', 'v2', 'v3']) app.hooks.update(hook, { text }, PERSON)
+    const words = () => fs.readdirSync(path.join(app.root, 'text-hooks/words'))
+    expect(words()).toHaveLength(4)
+    app.hooks.start()
+    expect(words()).toHaveLength(1)
+    expect(start(app, 'startup', 'lead-1')).toContain('v3')
+})
+
+test('a test run without a home of its own writes nothing', () => {
+    const app = make({ heldBecause: 'held' })
+    app.hooks.start()
+    id(app.hooks.create({ name: 'n', for: { all: true }, text: 'x' }, PERSON))
+    app.hooks.sessionsChanged()
+    expect(app.hooks.state().problem).toBe('held')
+    expect([fs.existsSync(app.root), fs.existsSync(app.settingsPath)]).toEqual([false, false])
 })
 
 test('a linked settings file stays a link', () => {

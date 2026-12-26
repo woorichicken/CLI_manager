@@ -24,6 +24,8 @@ export function withTextHooks(settings: Json, script: string, on: boolean): Json
     if (hooks !== undefined && !isObject(hooks)) throw new Error('"hooks" in it is not a list of events')
     const groups = hooks?.SessionStart
     if (groups !== undefined && !Array.isArray(groups)) throw new Error('"SessionStart" in it is not a list')
+    const holdsOurs = (groups ?? []).some((group: unknown) => isObject(group) && Array.isArray(group.hooks) && group.hooks.some((hook) => isOurs(hook, script)))
+    if (!on && !holdsOurs) return settings
     const kept = (groups ?? []).flatMap((group: unknown) => {
         if (!isObject(group) || !Array.isArray(group.hooks) || !group.hooks.some((hook) => isOurs(hook, script))) return [group]
         const others = group.hooks.filter((hook) => !isOurs(hook, script))
@@ -39,7 +41,6 @@ export function withTextHooks(settings: Json, script: string, on: boolean): Json
     const { SessionStart: _was, ...otherEvents } = hooks ?? {}
     const events = next.length > 0 ? { ...hooks, SessionStart: next } : otherEvents
     if (Object.keys(events).length > 0) return { ...settings, hooks: events }
-    if (hooks === undefined || groups === undefined) return settings
     const { hooks: _none, ...rest } = settings
     return rest
 }

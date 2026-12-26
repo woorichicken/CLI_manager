@@ -839,6 +839,7 @@ const textHooks = new TextHooks({
     install: (on, script) => (hookIntegrationAllowed()
         ? installTextHooks({ settingsPath: hookInstaller.claudeSettingsPath, script, backup: path.join(hookInstaller.backupsDir, 'claude-settings.json.before-text-hooks'), on })
         : {}),
+    ...(testRunWithoutIsolatedHome() ? { heldBecause: 'This test run has no CLIMANAGER_HOME of its own, so nothing is written.' } : {}),
     onChange: () => broadcast(TEXT_HOOKS_CHANNEL, null)
 })
 /** Every stored session as a notice target sees it: an agent session (Chat's rule), or a shell that is never typed into. */

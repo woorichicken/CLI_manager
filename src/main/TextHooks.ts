@@ -48,6 +48,8 @@ export interface TextHooksDeps {
     /** This Mac's own sessions: one that runs on another Mac reads that Mac's hooks. */
     sessions: () => TextHookSession[]
     install: (on: boolean, script: string) => { problem?: string }
+    /** Why nothing may be written under `root`: a test run whose root is the person's own. */
+    heldBecause?: string
     onChange: () => void
     now?: () => number
 }
@@ -134,18 +136,20 @@ export class TextHooks {
 
     /** At app start: the settings entries are put right again, and what the script reads is written anew. */
     start(): void {
+        this.apply()
+        if (this.deps.heldBecause) return
         try {
             this.prune()
         } catch (error) {
             console.error('[text-hooks] tidying up failed:', error)
         }
-        this.apply()
     }
 
     /** Sessions were opened, closed or relabelled. */
     sessionsChanged(): void {
-        if (this.hooks.length === 0) return
+        if (this.hooks.length === 0 || this.deps.heldBecause) return
         try {
+            if (this.active().length > 0 && !existsSync(this.scriptPath)) this.writeScript()
             this.writeSessions()
         } catch (error) {
             console.error('[text-hooks] the session lists could not be written:', error)
@@ -179,13 +183,13 @@ export class TextHooks {
     }
 
     private apply(): void {
+        if (this.deps.heldBecause) {
+            this.problem = this.deps.heldBecause
+            return
+        }
         const on = this.active().length > 0
         try {
-            if (on) {
-                mkdirSync(join(this.deps.root, 'hooks'), { recursive: true })
-                writeFileSync(this.scriptPath, textHookScript(this.folder), 'utf-8')
-                chmodSync(this.scriptPath, 0o755)
-            }
+            if (on) this.writeScript()
             if (on || existsSync(this.folder)) this.writeSessions()
         } catch (error) {
             this.problem = `The hooks could not be written out: ${error instanceof Error ? error.message : String(error)}`
@@ -193,6 +197,12 @@ export class TextHooks {
         }
         this.problem = this.deps.install(on, this.scriptPath).problem
         if (this.problem) console.error('[text-hooks]', this.problem)
+    }
+
+    private writeScript(): void {
+        mkdirSync(join(this.deps.root, 'hooks'), { recursive: true })
+        writeFileSync(this.scriptPath, textHookScript(this.folder), 'utf-8')
+        chmodSync(this.scriptPath, 0o755)
     }
 
     private writeSessions(): void {
@@ -213,7 +223,7 @@ export class TextHooks {
             this.written.delete(name)
         }
         for (const [name, list] of lists) {
-            if (this.written.get(name) === list) continue
+            if (this.written.get(name) === list && existsSync(join(folder, name))) continue
             this.writeWhole(join(folder, name), list)
             this.written.set(name, list)
         }
@@ -354,9 +364,9 @@ export class TextHooks {
         }
         const words = join(this.folder, 'words')
         if (!existsSync(words)) return
-        const ids = this.active().map((hook) => hook.id)
+        const current = new Set(this.active().map((hook) => this.writeWords(hook)))
         for (const name of readdirSync(words)) {
-            if (!ids.some((id) => name.startsWith(id))) rmSync(join(words, name), { recursive: true, force: true })
+            if (!current.has(name)) rmSync(join(words, name), { recursive: true, force: true })
         }
     }
 }
