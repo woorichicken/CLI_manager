@@ -74,6 +74,8 @@ export type ConversationPart =
     | { kind: 'image'; media_type: string; ref: string }
     /** the summary a compaction left */
     | { kind: 'compact'; text: string }
+    /** what the app's text hooks added (decision 0040), each under its heading (`textHookNamesIn`) */
+    | { kind: 'hook'; text: string }
     /** a message the runtime put in the user's seat (a slash command's answer, another session's message) */
     | { kind: 'notice'; text: string; source?: string }
     /** a `!` command the user ran without the model, and what it printed */

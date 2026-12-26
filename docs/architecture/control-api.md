@@ -403,6 +403,22 @@ on `…/input` with text) gets one line typed into it when that session is at re
 Not sent when the caller waited (`…/wait`) or read its screen at rest while that session had no work of its own out, or
 when the finished session typed into the caller itself. Switch: `tellParentWhenDone` in `/v1/settings`, off by default.
 
+## Hooks
+
+A text added to Claude Code conversations when a session starts and right after a compaction
+([decision 0040](../decisions/0040-text-hooks-add-words-after-a-compaction.md)). Code: `src/shared/textHooks.ts` (checks) ·
+`src/main/TextHooks.ts` · `textHookScript.ts` · `textHookInstall.ts` · renderer `components/Hooks/`. Tests: `t1567-text-hooks-unit.spec.ts`, `t1567-text-hooks.spec.ts`.
+
+| Piece | Contract |
+|---|---|
+| List | `GET /v1/hooks` → `{ hooks[], removed[], problem? }`. Each: `id · name · enabled · when · target · text · files[] ({ path, characters? \| problem? }) · characters · tooLong · sessions` (open now that it is for) ` · added { week, last? { at, when, session? } } · change { what, via, by?, at } · canUndo`. `problem`: why nothing is added although a hook is on (the settings file is broken, `disableAllHooks`) |
+| Add | `POST /v1/hooks { name, text, for, when?, enabled? }` → `201 { hook, problem? }`. `when`: `start`, `compact` (both when left out). `for`: `{ all: true }` or any of `bots`, `tags`, `roles`, `sessionIds`. Wrong → `400 bad_request` with why; 50 hooks at most |
+| Files | `@~/path`, `@/path` or `@"~/a b.md"` in `text`, at its start or after a space: read each time the text is added. 8,000 characters at most with the files, 40 KB a file |
+| Change | `PATCH` (or `POST`) `/v1/hooks/:id` with any of those fields; `for` replaces the whole target. `404 unknown_hook` |
+| Remove · Undo | `DELETE /v1/hooks/:id` · `POST /v1/hooks/:id/undo` takes back the last change (a new hook goes, a removed one is back — for 7 days) |
+| Who | `change.by` is the calling session's name (`X-Caller-Session`), else the client. The person sees it with Undo in Settings › Hooks |
+| MCP | `list_hooks` · `add_hook { name, text, when?, all? \| bots? \| tags? \| roles? \| session_ids?, enabled? }` · `update_hook { hook_id, … }` · `remove_hook` · `undo_hook` |
+
 ## Checklists
 
 Titled lists with a deadline, usually for one project, shown in the main header — the plan a lead
@@ -1075,6 +1091,11 @@ in place, and no links are copied to an heir.
 | GET | `/v1/inbox` | `?unread=1` | `{ unreadCount, requests[] }`, newest first. A request carries `id`, `sessionId`, `sessionName`, `workspaceName`, `kind`, `text`, `url?`, `client`, `read`, `at`, `createdAt`, `readAt` (ISO) |
 | POST | `/v1/inbox/:id/read` | | the request, marked read. `404 not_found` |
 | POST | `/v1/inbox/read` | `requests`: a list of `{ id, seenAt, clear? }` (at most 1,000; `seenAt` in ms) | `{ read }` — how many were marked, or dropped with `clear: true`. One asked again after `seenAt` stays. How another Mac says what was read there (0034) |
+| GET | `/v1/hooks` | | `{ hooks[], removed[], problem? }`. See [Hooks](#hooks) |
+| POST | `/v1/hooks` | `name`, `text`, `for`, `when?`, `enabled?` | `201 { hook, problem? }`. `400 bad_request` |
+| PATCH | `/v1/hooks/:id` | any of them (`POST` works too) | `{ hook, problem? }`. `404 unknown_hook` |
+| POST | `/v1/hooks/:id/undo` | | `{ hook, problem? }` |
+| DELETE | `/v1/hooks/:id` | | `{ hook, problem? }` |
 | GET | `/v1/notices` | `?mine=1` (with `X-Caller-Session`) or `?session=<id>` | `{ notices[] }` — every notice with each target session's row; with `mine`/`session` only the notices in effect for that session, and the read is recorded. See [Notices](#notices) |
 | POST | `/v1/notices` | `text`, `to`, one of `until` · `days` · `untilReleased` | `201 { notice }`. `400 bad_request` / `bad_target`, `409 too_many` | `macs`: see [Notices](#notices)
 | GET | `/v1/notices/:id` | | `{ notice }`. `404 notice_not_found` |

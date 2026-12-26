@@ -46,14 +46,14 @@ interface PersistedState {
 export class HookInstaller {
     // CLIMANAGER_HOME lets the automated tests point the whole integration at a
     // temp directory, so a test run can never write to the real ~/.climanager.
-    private readonly root = process.env.CLIMANAGER_HOME || join(homedir(), '.climanager')
+    readonly root = process.env.CLIMANAGER_HOME || join(homedir(), '.climanager')
     private readonly hooksDir = join(this.root, 'hooks')
-    private readonly backupsDir = join(this.root, 'backups')
+    readonly backupsDir = join(this.root, 'backups')
     private readonly statePath = join(this.root, 'hook-state.json')
 
     readonly spoolDir = join(this.root, 'events')
 
-    private readonly claudeSettingsPath = join(homedir(), '.claude', 'settings.json')
+    readonly claudeSettingsPath = join(homedir(), '.claude', 'settings.json')
     private readonly codexConfigPath = join(homedir(), '.codex', 'config.toml')
 
     get claudeHookScriptPath(): string {

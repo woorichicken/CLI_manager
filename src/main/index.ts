@@ -104,6 +104,10 @@ import { StarStore } from './StarStore'
 import { ClosedMemos } from './ClosedMemos'
 import { StarredMessages } from './StarredMessages'
 import { conversationOf, isSameConversation, type StarTurnRef } from '../shared/stars'
+import { TextHooks } from './TextHooks'
+import { protectedPlaces } from './phone/phoneFileAccess'
+import { installTextHooks } from './textHookInstall'
+import { TEXT_HOOKS_CHANNEL, type TextHookResult, type TextHookSession, type TextHooksState } from '../shared/textHooks'
 import { NOTICES_CHANNEL, NoticeStore, viewNotice, type NoticeSessionInfo } from './NoticeStore'
 import { NoticeDelivery } from './NoticeDelivery'
 import { ApiInputLog } from './ApiInputLog'
@@ -818,6 +822,25 @@ const notices = new NoticeStore(store, () => {
     noticeDelivery?.poke()
     void noticeShare?.tick()
 })
+/** This Mac's own sessions as a text hook's target sees them (decision 0040). */
+function textHookSessions(): TextHookSession[] {
+    return ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((workspace) =>
+        (workspace.sessions ?? []).filter((session) => !session.remote).map(({ id, name, bot, tags, role }): TextHookSession => ({ id, name, bot, tags, role }))
+    )
+}
+let textHookPlaces = [app.getPath('userData')]
+void protectedPlaces(os.homedir(), textHookPlaces).then(({ places }) => { textHookPlaces = [...textHookPlaces, ...places] })
+const textHooks = new TextHooks({
+    store,
+    root: hookInstaller.root,
+    home: os.homedir(),
+    ownFolders: () => textHookPlaces,
+    sessions: textHookSessions,
+    install: (on, script) => (hookIntegrationAllowed()
+        ? installTextHooks({ settingsPath: hookInstaller.claudeSettingsPath, script, backup: path.join(hookInstaller.backupsDir, 'claude-settings.json.before-text-hooks'), on })
+        : {}),
+    onChange: () => broadcast(TEXT_HOOKS_CHANNEL, null)
+})
 /** Every stored session as a notice target sees it: an agent session (Chat's rule), or a shell that is never typed into. */
 function noticeSessionInfos(): NoticeSessionInfo[] {
     return ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((workspace) =>
@@ -1186,6 +1209,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     inbox,
     checklists,
     notices,
+    textHooks,
     noticeSessions: noticeSessionInfos,
     noticeMacs: () => noticeShare?.macs() ?? [],
     noticesLookedAt: () => noticeShare?.lookedAt(),
@@ -2383,6 +2407,7 @@ const apiErrorReader = new TranscriptReader({ claudeConfigDir, codexHome })
 let claudeSessions: Map<string, { cliSessionId: string; cwd: string }> | null = null
 store.onDidChange('workspaces', () => {
     claudeSessions = null
+    textHooks.sessionsChanged()
 })
 function claudeSessionFor(id: string): { cliSessionId: string; cwd: string } | undefined {
     if (!claudeSessions) {
@@ -6004,6 +6029,21 @@ app.whenReady().then(async () => {
         changeNotice(String(id), 'release', { sessions, text }))
     ipcMain.handle('stop-notice-here', (_e, id: unknown) => changeNotice(String(id), 'release', { here: true }))
     ipcMain.handle('remove-notice', (_e, id: unknown) => changeNotice(String(id), 'remove'))
+    // Text hooks (decision 0040): Settings › Hooks edits here, the Control API the same store
+    ipcMain.handle('get-text-hooks', (): TextHooksState => textHooks.state())
+    ipcMain.handle('save-text-hook', (_e, id: unknown, input: unknown): TextHookResult => {
+        const given = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
+        return typeof id === 'string' ? textHooks.update(id, given, { via: 'app' }) : textHooks.create(given, { via: 'app' })
+    })
+    ipcMain.handle('remove-text-hook', (_e, id: unknown): TextHookResult => textHooks.remove(String(id), { via: 'app' }))
+    ipcMain.handle('undo-text-hook', (_e, id: unknown): TextHookResult => textHooks.undo(String(id), { via: 'app' }))
+    ipcMain.handle('suggest-text-hook-files', (_e, typed: unknown): string[] => textHooks.suggestFiles(String(typed)))
+    ipcMain.handle('pick-text-hook-file', async (event): Promise<string | null> => {
+        const window = BrowserWindow.fromWebContents(event.sender)
+        const options: Electron.OpenDialogOptions = { properties: ['openFile', 'showHiddenFiles'], defaultPath: os.homedir() }
+        const { filePaths } = await (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options))
+        return filePaths[0] ? textHooks.shorten(filePaths[0]) : null
+    })
     // Header checklists (ChecklistStore): the panel edits here, the Control API edits the same
     // store, and every change is broadcast on CHECKLISTS_CHANNEL.
     ipcMain.handle('get-checklists', () => checklists.list())
@@ -6529,6 +6569,7 @@ app.whenReady().then(async () => {
             console.log('[agent-hooks] Install state:', JSON.stringify(state))
         }
 
+        if (isSpoolOurs) textHooks.start()
         if (isSpoolOurs) agentHookBridge.start()
         usageTracker.setAlertSettings(getUsageAlertSettings())
         usageTracker.start()

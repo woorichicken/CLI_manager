@@ -43,6 +43,7 @@ A separate beta build was considered and set aside: it splits users across two b
   | Board and Map tabs (0017) | View ▾ › Board →, Map → |
   | Memos tab (2026-12-23) | View ▾ › Memos → |
   | [Bot webhooks](0031-bot-webhooks.md) | Settings list › Bots |
+  | Text hooks ([0040](0040-text-hooks-add-words-after-a-compaction.md)) | Settings list › Hooks |
   | Bots (0027) | The sidebar's «BOTS» heading (`PREVIEW_SIDEBAR_SECTIONS`), Settings › Sidebar «Show Bots», and View ▾ › Bots → (the bot detail tab, back on 2026-12-22 — `PREVIEW_TAB_PAGES`) |
   | Antigravity and OpenCode | Folder + menu › their two rows |
   | Phone writes (memo, pin, folders — 0009 amendments) | Phone row ⋯ › Pin to Top · Move to Folder · Memo |

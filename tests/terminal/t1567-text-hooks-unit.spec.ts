@@ -1,0 +1,329 @@
+import { test, expect } from '@playwright/test'
+import { spawnSync } from 'child_process'
+import { EventEmitter } from 'events'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { installTextHooks, textHookCommand } from '../../src/main/textHookInstall'
+import { TextHooks } from '../../src/main/TextHooks'
+import { ControlApiServer } from '../../src/main/ControlApiServer'
+import { ControlApiService } from '../../src/main/ControlApiService'
+import { checkTextHook, textHookNamesIn, textHookParts, type TextHookSession } from '../../src/shared/textHooks'
+import { parseClaudeTranscript } from '../../src/main/transcript/claudeTranscript'
+import { DEFAULT_CONTROL_API } from '../../src/shared/types'
+
+/**
+ * T1567 — text hooks (decision 0040), without Electron and without the person's files: a home of its own, the real
+ * script run by sh as Claude Code runs it, and the real Control API server.
+ */
+
+let home: string
+test.beforeEach(() => {
+    home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'clim-t1567-')))
+    fs.mkdirSync(path.join(home, '.claude'))
+})
+test.afterEach(() => fs.rmSync(home, { recursive: true, force: true }))
+
+const LEAD: TextHookSession = { id: 'lead-1', name: 'cli lead', bot: 'cli', role: 'lead', tags: ['Release'] }
+const WORKER: TextHookSession = { id: 'work-1', name: 'worker', role: 'work' }
+
+function make(options: { sessions?: TextHookSession[]; saved?: unknown; now?: () => number } = {}) {
+    const kept = new Map<string, unknown>(options.saved === undefined ? [] : [['textHooks', options.saved]])
+    const settingsPath = path.join(home, '.claude/settings.json')
+    const root = path.join(home, '.climanager')
+    let changes = 0
+    const hooks = new TextHooks({
+        store: { get: (key) => kept.get(key), set: (key, value) => void kept.set(key, JSON.parse(JSON.stringify(value))) },
+        root, home, ownFolders: () => [path.join(home, 'app-data')],
+        sessions: () => options.sessions ?? [LEAD, WORKER],
+        install: (on, script) => installTextHooks({ settingsPath, script, backup: path.join(root, 'backups/claude-settings.json.before-text-hooks'), on }),
+        onChange: () => void changes++,
+        now: options.now
+    })
+    return { hooks, kept, root, settingsPath, changes: () => changes, settings: () => JSON.parse(fs.readFileSync(settingsPath, 'utf-8')) }
+}
+
+/** What Claude Code runs for this start, through sh, and what it would add. */
+function start(app: ReturnType<typeof make>, when: 'startup' | 'compact' | 'resume', session: string | undefined, env: Record<string, string> = {}) {
+    const groups = (app.settings().hooks?.SessionStart ?? []) as Array<{ matcher?: string; hooks: Array<{ command: string }> }>
+    const commands = groups.filter((group) => (group.matcher ?? '').split('|').includes(when)).flatMap((group) => group.hooks.map((hook) => hook.command)).filter((command) => command.includes(app.hooks.scriptPath))
+    const runs = commands.map((command) => spawnSync('/bin/sh', ['-c', command], { encoding: 'utf-8', timeout: 5000, input: '{}', env: { PATH: '/usr/bin:/bin', HOME: home, CLAUDE_CODE_ENTRYPOINT: 'cli', ...(session ? { CLIMANAGER_SESSION_ID: session } : {}), ...env } }))
+    for (const run of runs) expect({ status: run.status, stderr: run.stderr }).toEqual({ status: 0, stderr: '' })
+    return runs.map((run) => run.stdout).join('')
+}
+
+const PERSON = { via: 'app' as const }
+const id = (result: ReturnType<TextHooks['create']>): string => {
+    if (!result.ok) throw new Error(result.message)
+    return result.id
+}
+const message = (result: ReturnType<TextHooks['create']>): string => (result.ok ? '' : result.message)
+
+test('words and a file reach the sessions they are for, at the start and after a compaction', () => {
+    fs.writeFileSync(path.join(home, 'rules.md'), 'Merge without asking.\n')
+    const app = make()
+    id(app.hooks.create({ name: 'Before asking', when: ['start', 'compact'], for: { bots: ['cli'] }, text: "Don't stop: `$(touch x)`\n@~/rules.md\nGo on." }, PERSON))
+
+    const added = start(app, 'compact', 'lead-1')
+    expect(added).toBe("[CLI Manager hook «Before asking»]\nDon't stop: `$(touch x)`\n~/rules.md:\nMerge without asking.\n\nGo on.\n\n")
+    expect(textHookNamesIn(added)).toEqual(['Before asking'])
+    expect(start(app, 'startup', 'lead-1')).toBe(added)
+    expect(start(app, 'resume', 'lead-1')).toBe('')
+    expect(start(app, 'compact', 'work-1')).toBe('')
+
+    fs.writeFileSync(path.join(home, 'rules.md'), 'Merge, then tell.\n')
+    const later = start(app, 'compact', 'lead-1')
+    expect(later, 'the file is read when it is added, not when the hook was saved').toContain('Merge, then tell.')
+    const words = later.slice(later.indexOf('\n') + 1, -2)
+    expect(app.hooks.state().hooks[0]).toMatchObject({ sessions: 1, characters: words.length, added: { week: 3, last: { when: 'compact', session: 'cli lead' } } })
+})
+
+test('a Claude outside the app, and a claude -p run inside a session, get nothing', () => {
+    const app = make()
+    id(app.hooks.create({ name: 'All', for: { all: true }, text: 'x' }, PERSON))
+    expect(start(app, 'startup', undefined)).toBe('')
+    expect(start(app, 'startup', '../lead-1')).toBe('')
+    expect(start(app, 'startup', 'lead-1', { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' })).toBe('')
+    expect(start(app, 'startup', 'lead-1')).toContain('x')
+})
+
+test('who it is for: tags whatever their case, roles, one session, and what a session is now', () => {
+    const sessions = [{ ...LEAD }, { ...WORKER }]
+    const app = make({ sessions })
+    id(app.hooks.create({ name: 'Tag', when: ['start'], for: { tags: ['#release'] }, text: 'tagged' }, PERSON))
+    id(app.hooks.create({ name: 'Role', when: ['start'], for: { roles: ['work'], sessionIds: ['lead-1'] }, text: 'by role or id' }, PERSON))
+    expect(start(app, 'startup', 'lead-1')).toMatch(/tagged[\s\S]*by role or id/)
+    expect(start(app, 'startup', 'work-1')).not.toContain('tagged')
+    sessions[1].tags = ['RELEASE']
+    app.hooks.sessionsChanged()
+    expect(start(app, 'startup', 'work-1')).toContain('tagged')
+    sessions.pop()
+    app.hooks.sessionsChanged()
+    expect(start(app, 'startup', 'work-1')).toBe('')
+})
+
+test('a file that went missing, grew or turned into a folder holds nothing up: the rest is added', () => {
+    const file = path.join(home, 'rules.md')
+    fs.writeFileSync(file, 'rules')
+    const app = make()
+    const hook = id(app.hooks.create({ name: 'F', for: { all: true }, text: 'before\n@~/rules.md\nafter' }, PERSON))
+    fs.rmSync(file)
+    expect(start(app, 'startup', 'lead-1')).toContain(`before\n~/rules.md:\n(${file} could not be read)\nafter`)
+    expect(app.hooks.state().hooks[0].files).toEqual([{ path: '~/rules.md', problem: 'is not there' }])
+    fs.mkdirSync(file)
+    expect(start(app, 'startup', 'lead-1')).toContain('could not be read)\nafter')
+    fs.rmdirSync(file)
+    fs.writeFileSync(file, 'long '.repeat(200_000))
+    const out = start(app, 'startup', 'lead-1')
+    expect(out.length).toBeLessThan(41_000)
+    expect(out).toContain('after')
+    expect(app.hooks.state().hooks[0].files[0].problem).toBe('is larger than 40 KB')
+    fs.rmSync(file)
+    spawnSync('mkfifo', [file])
+    expect(start(app, 'startup', 'lead-1'), 'a pipe nobody writes to is not opened').toContain('after')
+    expect(app.hooks.update(hook, { enabled: false }, PERSON).ok, 'and the hook can still be turned off').toBe(true)
+})
+
+test('what cannot be saved is refused with why', () => {
+    fs.mkdirSync(path.join(home, '.ssh'))
+    fs.writeFileSync(path.join(home, '.ssh/id_ed25519'), 'KEY')
+    fs.symlinkSync(path.join(home, '.ssh/id_ed25519'), path.join(home, 'innocent.md'))
+    fs.writeFileSync(path.join(home, 'big.md'), 'x'.repeat(9000))
+    const app = make()
+    const refused = (input: Record<string, unknown>) => message(app.hooks.create({ name: 'n', for: { all: true }, text: 'x', ...input }, PERSON))
+    expect(refused({ text: '@~/nope.md' })).toBe('~/nope.md is not there.')
+    expect(refused({ text: '@~/.ssh/id_ed25519' })).toContain('protected list')
+    expect(refused({ text: '@~/innocent.md' }), 'also through a link').toContain('protected list')
+    expect(refused({ text: '@~/big.md' })).toContain('at most 8,000 fit')
+    expect(refused({ text: 'x'.repeat(8001) })).toContain('8000 characters')
+    expect(refused({ name: ' ' })).toBe('name is required')
+    expect(refused({ when: ['later'] })).toContain('when must be')
+    expect(refused({ for: {} })).toContain('Say who it is for')
+    expect(refused({ for: { roles: ['boss'] } })).toContain('"boss" is not a role')
+    expect(refused({ command: 'rm -rf /' })).toContain('Unknown field "command"')
+    expect(app.kept.size).toBe(0)
+    expect(fs.existsSync(app.settingsPath)).toBe(false)
+})
+
+test('the person\'s own hooks and settings stay, through on, off and on again', () => {
+    const app = make()
+    const theirs = {
+        model: 'opus',
+        hooks: {
+            SessionStart: [{ matcher: 'compact', hooks: [{ type: 'command', command: 'echo mine' }] }],
+            Stop: [{ hooks: [{ type: 'command', command: '/other/tool.sh', timeout: 9 }] }]
+        },
+        permissions: { allow: ['Bash(ls)'] }
+    }
+    const raw = JSON.stringify(theirs, null, 4)
+    fs.writeFileSync(app.settingsPath, raw, { mode: 0o640 })
+    const hook = id(app.hooks.create({ name: 'n', for: { all: true }, text: 'x' }, PERSON))
+    const on = app.settings()
+    expect(on.hooks.SessionStart[0]).toEqual(theirs.hooks.SessionStart[0])
+    expect(on.hooks.SessionStart.slice(1).map((group: { matcher: string }) => group.matcher)).toEqual(['startup|clear', 'compact'])
+    expect({ ...on, hooks: { ...on.hooks, SessionStart: theirs.hooks.SessionStart } }).toEqual(theirs)
+    expect(fs.readFileSync(app.settingsPath, 'utf-8')).toContain('\n    "model"')
+    expect(fs.statSync(app.settingsPath).mode & 0o777).toBe(0o640)
+    expect(fs.readFileSync(path.join(app.root, 'backups/claude-settings.json.before-text-hooks'), 'utf-8')).toBe(raw)
+
+    app.hooks.start()
+    id(app.hooks.create({ name: 'second', for: { all: true }, text: 'y' }, PERSON))
+    expect(app.settings(), 'never twice').toEqual(on)
+    for (const one of app.hooks.state().hooks) app.hooks.update(one.id, { enabled: false }, PERSON)
+    expect(app.settings()).toEqual(theirs)
+    app.hooks.update(hook, { enabled: true }, PERSON)
+    expect(app.settings()).toEqual(on)
+    expect(fs.readdirSync(path.join(home, '.claude'))).toEqual(['settings.json'])
+})
+
+test('with no settings file before, none of ours is left after', () => {
+    const app = make()
+    const hook = id(app.hooks.create({ name: 'n', for: { all: true }, text: 'x' }, PERSON))
+    expect(Object.keys(app.settings())).toEqual(['hooks'])
+    app.hooks.remove(hook, PERSON)
+    expect(app.settings()).toEqual({})
+})
+
+test('a settings file that is broken, odd or changing is left as it is, and that is said', () => {
+    const app = make()
+    fs.writeFileSync(app.settingsPath, '{ "model": "opus", ')
+    id(app.hooks.create({ name: 'n', for: { all: true }, text: 'x' }, PERSON))
+    expect(app.hooks.state().problem).toContain('~/.claude/settings.json is not valid JSON')
+    expect(fs.readFileSync(app.settingsPath, 'utf-8')).toBe('{ "model": "opus", ')
+
+    fs.writeFileSync(app.settingsPath, '{"hooks":{"SessionStart":"odd"}}')
+    app.hooks.start()
+    expect(app.hooks.state().problem).toContain('"SessionStart" in it is not a list')
+    expect(fs.readFileSync(app.settingsPath, 'utf-8')).toBe('{"hooks":{"SessionStart":"odd"}}')
+
+    fs.writeFileSync(app.settingsPath, '{}')
+    const result = installTextHooks({
+        settingsPath: app.settingsPath, script: app.hooks.scriptPath, backup: path.join(home, 'b'), on: true,
+        beforeWrite: () => fs.writeFileSync(app.settingsPath, '{"theirs":1}')
+    })
+    expect(result.problem).toContain('changed while it was being written')
+    expect(fs.readFileSync(app.settingsPath, 'utf-8')).toBe('{"theirs":1}')
+    expect(fs.readdirSync(path.join(home, '.claude'))).toEqual(['settings.json'])
+
+    fs.writeFileSync(app.settingsPath, '{"disableAllHooks":true}')
+    app.hooks.start()
+    expect(app.hooks.state().problem).toContain('disableAllHooks')
+    fs.writeFileSync(app.settingsPath, '{}')
+    app.hooks.start()
+    expect(app.hooks.state().problem).toBeUndefined()
+})
+
+test('a linked settings file stays a link', () => {
+    const app = make()
+    const real = path.join(home, 'dotfiles.json')
+    fs.writeFileSync(real, '{"a":1}')
+    fs.symlinkSync(real, app.settingsPath)
+    id(app.hooks.create({ name: 'n', for: { all: true }, text: 'x' }, PERSON))
+    expect(fs.lstatSync(app.settingsPath).isSymbolicLink()).toBe(true)
+    expect(Object.keys(JSON.parse(fs.readFileSync(real, 'utf-8')))).toEqual(['a', 'hooks'])
+})
+
+test('what is left behind by a deleted app says nothing and fails nothing', () => {
+    const app = make()
+    id(app.hooks.create({ name: 'n', for: { all: true }, text: 'x' }, PERSON))
+    fs.rmSync(path.join(app.root, 'text-hooks'), { recursive: true })
+    expect(start(app, 'startup', 'lead-1')).toBe('')
+    fs.rmSync(app.root, { recursive: true })
+    expect(start(app, 'startup', 'lead-1')).toBe('')
+    const gone = spawnSync('/bin/sh', ['-c', textHookCommand('/nowhere/x.sh', 'start')], { encoding: 'utf-8' })
+    expect([gone.status, gone.stdout, gone.stderr]).toEqual([0, '', ''])
+})
+
+test('undo: a change, a new hook and a removed one, also after a restart', () => {
+    let now = Date.UTC(2026, 11, 26)
+    const app = make({ now: () => now })
+    const hook = id(app.hooks.create({ name: 'n', for: { all: true }, text: 'one' }, PERSON))
+    app.hooks.update(hook, { text: 'two' }, { via: 'api', by: 'content lead' })
+    expect(app.hooks.state().hooks[0]).toMatchObject({ text: 'two', canUndo: true, change: { what: 'changed', via: 'api', by: 'content lead' } })
+    const again = make({ saved: app.kept.get('textHooks'), now: () => now })
+    again.hooks.undo(hook, PERSON)
+    expect(again.hooks.state().hooks[0]).toMatchObject({ text: 'one', change: { what: 'undone', via: 'app' } })
+
+    again.hooks.remove(hook, { via: 'api', by: 'x' })
+    again.hooks.start()
+    expect(start(again, 'startup', 'lead-1')).toBe('')
+    again.hooks.undo(hook, PERSON)
+    expect(start(again, 'startup', 'lead-1')).toContain('one')
+
+    const added = id(again.hooks.create({ name: 'new', for: { all: true }, text: 'z' }, { via: 'api', by: 'x' }))
+    again.hooks.undo(added, PERSON)
+    expect(again.hooks.state().hooks.find((one) => one.id === added)?.change.what).toBe('removed')
+    now += 8 * 24 * 60 * 60 * 1000
+    expect(make({ saved: again.kept.get('textHooks'), now: () => now }).hooks.state().hooks.map((one) => one.id), 'a week later it is gone').toEqual([hook])
+})
+
+test('damaged saved hooks are left out, whole ones stay', () => {
+    const app = make()
+    const hook = id(app.hooks.create({ name: 'n', for: { all: true }, text: 'x' }, PERSON))
+    const saved = app.kept.get('textHooks') as unknown[]
+    expect(make({ saved: [null, 3, { id: '../x', name: 'a', text: 'b', when: ['start'], target: { all: true } }, { id: 'a' }, ...saved] }).hooks.state().hooks.map((one) => one.id)).toEqual([hook])
+    expect(make({ saved: 'odd' }).hooks.state()).toEqual({ hooks: [] })
+})
+
+test('files in the text: only a path after a space or at the start is one', () => {
+    const files = (text: string) => textHookParts(text).flatMap((part) => ('file' in part ? [part.file] : []))
+    expect(files('see @~/a.md and @/b/c.md\n@"~/two words.md" end')).toEqual(['~/a.md', '/b/c.md', '~/two words.md'])
+    expect(files('mail me@~/x.y, ask @june, @here')).toEqual([])
+    expect(checkTextHook({ name: 'n', for: { all: true }, text: 'a' })).toMatchObject({ ok: true, value: { when: ['start', 'compact'], enabled: true } })
+})
+
+test('the @ menu: home by default, folders with a slash, no secrets', () => {
+    for (const folder of ['notes', '.ssh', '.config']) fs.mkdirSync(path.join(home, folder))
+    fs.writeFileSync(path.join(home, 'notes/rules.md'), '')
+    fs.writeFileSync(path.join(home, 'note.md'), '')
+    const { hooks } = make()
+    expect(hooks.suggestFiles('no')).toEqual(['~/note.md', '~/notes/'])
+    expect(hooks.suggestFiles('~/notes/R')).toEqual(['~/notes/rules.md'])
+    expect(hooks.suggestFiles('~/.')).not.toContain('~/.ssh/')
+    expect(hooks.suggestFiles('~/nowhere/x')).toEqual([])
+    expect(hooks.shorten(path.join(home, 'note.md'))).toBe('~/note.md')
+})
+
+test('any agent over REST and MCP: add, change and remove a hook of the person, and who did it stays', async () => {
+    const app = make()
+    const theirs = id(app.hooks.create({ name: 'Mine', for: { all: true }, text: 'mine' }, PERSON))
+    const values = new Map<string, unknown>([['workspaces', [{ id: 'w', name: 'w', path: home, sessions: [{ id: 'lead-1', name: 'cli lead' }] }]]])
+    const store = { get: (key: string) => values.get(key), set: (key: string, value: unknown) => void values.set(key, value) }
+    const service = new ControlApiService({ store, textHooks: app.hooks, broadcast: () => undefined, terminals: { events: new EventEmitter() } } as never)
+    const server = new ControlApiServer({ service, store, appVersion: 't1567', homeDir: app.root } as never)
+    const state = await server.apply({ ...DEFAULT_CONTROL_API, enabled: true, port: 0 })
+    expect(state.running, state.error).toBe(true)
+    try {
+        const { url, token } = JSON.parse(fs.readFileSync(path.join(app.root, 'control-api.json'), 'utf-8')) as { url: string; token: string }
+        const call = async (method: string, route: string, body?: unknown, headers: Record<string, string> = { Authorization: `Bearer ${token}`, 'X-Caller-Session': 'lead-1' }) => {
+            const response = await fetch(url + route, { method, headers: { 'Content-Type': 'application/json', 'X-Client-Name': 't1567', ...headers }, body: body === undefined ? undefined : JSON.stringify(body) })
+            return { status: response.status, json: (await response.json()) as Record<string, any> }
+        }
+        expect((await call('GET', '/v1/hooks', undefined, {})).status).toBe(401)
+        expect((await call('POST', '/v1/hooks', { name: 'x', for: { all: true }, text: 'y' }, {})).status).toBe(401)
+        const made = await call('POST', '/v1/hooks', { name: 'Agent', when: ['compact'], for: { roles: ['lead'] }, text: 'from an agent' })
+        expect(made.status).toBe(201)
+        expect(made.json.hook.change).toMatchObject({ what: 'added', via: 'api', by: 'cli lead' })
+        expect(start(app, 'compact', 'lead-1')).toContain('from an agent')
+        expect((await call('PATCH', `/v1/hooks/${theirs}`, { text: 'changed' })).json.hook).toMatchObject({ text: 'changed', change: { by: 'cli lead' } })
+        expect((await call('POST', `/v1/hooks/${theirs}/undo`)).json.hook.text).toBe('mine')
+        expect((await call('PATCH', `/v1/hooks/${theirs}`, { text: '@~/nope' })).json.error).toMatchObject({ code: 'bad_request', message: '~/nope is not there.' })
+        expect((await call('DELETE', '/v1/hooks/none')).status).toBe(404)
+        expect((await call('DELETE', `/v1/hooks/${theirs}`)).status).toBe(200)
+        expect((await call('GET', '/v1/hooks')).json).toMatchObject({ hooks: [{ name: 'Agent' }], removed: [{ id: theirs }] })
+
+        const mcp = async (name: string, args: Record<string, unknown>) => (await call('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })).json.result
+        expect(JSON.parse((await mcp('undo_hook', { hook_id: theirs })).content[0].text).hook.name).toBe('Mine')
+        expect(JSON.parse((await mcp('add_hook', { name: 'M', text: 'over mcp', bots: ['cli'] })).content[0].text).hook.target).toEqual({ bots: ['cli'] })
+        expect((await mcp('add_hook', { name: 'M', text: 'x' })).isError).toBe(true)
+    } finally {
+        await server.stop()
+    }
+})
+
+test('Chat reads what the hook added as its own row, not as the person\'s words, and no other hook\'s output', () => {
+    const record = (command: string, content: string, event = 'SessionStart') => ({ type: 'attachment', uuid: 'u1', parentUuid: null, timestamp: '2026-12-26T00:00:00.000Z', attachment: { type: 'hook_success', hookName: `${event}:compact`, hookEvent: event, content, command } })
+    const ours = textHookCommand('/h/.climanager/hooks/climanager-text-hooks.sh', 'compact')
+    const turns = parseClaudeTranscript([record(ours, '[CLI Manager hook «Before asking»]\nrules'), record('/other.sh', 'other'), record(ours, ''), record(ours, 'x', 'Stop')].map((line) => JSON.stringify(line)).join('\n'))
+    expect(turns).toEqual([{ role: 'user', ts: '2026-12-26T00:00:00.000Z', parts: [{ kind: 'hook', text: '[CLI Manager hook «Before asking»]\nrules' }] }])
+})

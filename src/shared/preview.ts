@@ -12,8 +12,8 @@ export const PREVIEW_SIDEBAR_SECTIONS: ReadonlySet<string> = new Set(['bots'])
 /** The folder + menu's built-in agent rows (Antigravity 11-25, OpenCode 11-27). */
 export const PREVIEW_AGENTS: ReadonlySet<string> = new Set(['agy', 'opencode'])
 
-/** Settings list names (Remote hosts — 0018 · 0021, Plugins — 0016 · 0019). */
-export const PREVIEW_SETTINGS_CATEGORIES: ReadonlySet<string> = new Set(['remote-hosts', 'plugins', 'bots'])
+/** Settings list names (Remote hosts — 0018 · 0021, Plugins — 0016 · 0019, Hooks — 0040). */
+export const PREVIEW_SETTINGS_CATEGORIES: ReadonlySet<string> = new Set(['remote-hosts', 'plugins', 'bots', 'hooks'])
 
 /** Settings rows (Settings › Terminal «Keep Sessions Across Restarts» — the terminal daemon, 0023, 12-06). */
 export const PREVIEW_SETTINGS: ReadonlySet<string> = new Set(['keepSessionsAcrossRestarts', 'phoneMacOrder', 'tellParentWhenDone', 'showDocumentsInChat'])
