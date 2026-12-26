@@ -367,6 +367,7 @@ export const SETTING_RULES: { [K in keyof Required<UserSettings>]: SettingRule }
 /** Settings that live outside UserSettings and already have their own route — the settings API points at them. */
 export const SETTINGS_ELSEWHERE = [
     { name: 'botWebhooks', setting: 'Settings › Bots «Webhooks»', path: '/v1/webhooks', mcp: 'bot_webhooks' },
+    { name: 'textHooks', setting: 'Settings › Hooks', path: '/v1/hooks', mcp: 'list_hooks · add_hook · update_hook · remove_hook · undo_hook' },
     { name: 'remoteHosts', setting: 'Settings › Remote hosts', path: '/v1/hosts', mcp: 'list_hosts · add_host · update_host · remove_host' },
     { name: 'sessionsFromOtherMacs', setting: 'Settings › Remote hosts «Sessions from other Macs»', path: '/v1/sessions-from-other-macs', mcp: 'sessions_from_other_macs' },
     { name: 'claudeAccountOnThisMac', setting: 'Settings › Agents «Claude account on this Mac»', path: '/v1/claude-account', mcp: 'claude_account_on_this_mac' }

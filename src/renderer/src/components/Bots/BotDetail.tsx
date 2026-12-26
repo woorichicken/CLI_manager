@@ -16,6 +16,7 @@ import { BotCommandEditor } from './BotCommandEditor'
 import { BotCronSection, type BotCronAction } from './BotCronSection'
 import { BotProfileHeader } from './BotProfileHeader'
 import { BotTextEditor } from './BotTextEditor'
+import { BotHooksSection } from './BotHooksSection'
 import { BotWebhookSection } from './BotWebhookSection'
 
 /** One bot as the screen shows it — this Mac's or another Mac's, read the same way. */
@@ -285,6 +286,8 @@ export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScre
                     editorWhy={editorWhy}
                 />
             </section>
+
+            {!bot.host && <BotHooksSection bot={bot.name} />}
 
             <BotWebhookSection
                 bot={bot.name}

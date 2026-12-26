@@ -100,6 +100,8 @@ export interface CronRunConversation {
     id: string
     /** The session's own start command (`cldy`, not `claude`), as TerminalSession.cliCommand keeps it. */
     command?: string
+    /** TerminalSession.claudeConfigDir */
+    claudeConfigDir?: string
     cwd: string
     name: string
 }
