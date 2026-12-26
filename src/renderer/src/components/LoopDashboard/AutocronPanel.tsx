@@ -335,6 +335,7 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
                                     type="button"
                                     iconOnly aria-label="Choose folder"
                                     title="Choose folder"
+                                    className="!h-auto"
                                     onClick={async () => {
                                         const dir = await window.api.selectDirectory()
                                         if (!dir) return
@@ -741,7 +742,7 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop, requestedJob }
             {(searchable || others.macs.length > 0) && (
                 <div className={`flex gap-2 px-3 py-2 border-b border-ds-line shrink-0 ${layout.mode === 'wide' ? '' : 'flex-col'}`}>
                     {searchable && (
-                        <div className="w-[152px] max-w-full shrink-0">
+                        <div className={layout.mode === 'wide' && others.macs.length > 0 ? 'w-[152px] shrink-0' : 'w-full'}>
                             <FindField ref={find} label="Find jobs" shortcut value={query} onChange={setQuery} matches={shown} total={total} />
                         </div>
                     )}

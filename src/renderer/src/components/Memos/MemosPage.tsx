@@ -294,7 +294,7 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
                         onClick={() => onImportantOnly(!importantOnly)}
                         title={importantOnly ? 'Show all memos' : 'Show only the pages marked important'}
                         data-memos-important
-                        className={importantOnly ? 'bg-ds-selected' : undefined}
+                        className={importantOnly ? '!border-amber-400/60 !bg-amber-400/15 !text-amber-300' : undefined}
                     >
                         <Star size={14} fill={importantOnly ? 'currentColor' : 'none'} aria-hidden />
                         <span>Important</span>

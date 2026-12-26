@@ -41,6 +41,7 @@ test('job search works with the Mac filter, keeps the detail and clears before c
         await page.locator('[data-loop-button]').first().click()
         await page.getByTestId('loop-tab-autocron').click()
         const find = page.getByRole('textbox', { name: 'Find jobs' })
+        const field = find.locator('..') // The border also encloses the count and the clear button.
         const mac = page.getByTestId('autocron-mac-filter')
         const here = page.getByTestId('autocron-item')
         const there = page.getByTestId('autocron-owner-item')
@@ -58,6 +59,11 @@ test('job search works with the Mac filter, keeps the detail and clears before c
             await expect(here.first()).not.toContainText('ran')
             await expect(page.getByText('3 / 14', { exact: true })).toBeVisible()
             await expect.poll(async () => (await mac.boundingBox())!.y - (await find.boundingBox())!.y > 10).toBe(width === 900)
+            const search = (await field.boundingBox())!
+            const filter = (await mac.boundingBox())!
+            expect.soft(search.height).toBe(filter.height)
+            if (width === 900) expect.soft(search.x + search.width).toBe(filter.x + filter.width)
+            else expect.soft(search.width).toBe(152)
             if (process.env.LIST_SHOTS) await page.screenshot({ path: path.join(process.env.LIST_SHOTS, `jobs-built-${width}.png`) })
         }
         await find.fill('재고'.normalize('NFD') + ' STORE shelves studio')
@@ -81,6 +87,23 @@ test('job search works with the Mac filter, keeps the detail and clears before c
         await find.press('Escape')
         await expect(find).not.toBeVisible()
         await expect(page.getByTestId('autocron-detail')).toBeVisible()
+
+        await resizeMainWindow(app, 1200, 800)
+        await expect(mac).toBeVisible()
+        await app.evaluate(({ ipcMain, BrowserWindow }) => {
+            ipcMain.removeHandler('shared-work-get')
+            ipcMain.handle('shared-work-get', () => ({ macs: [], items: [] }))
+            BrowserWindow.getAllWindows()[0].webContents.send('shared-work-changed')
+        })
+        await expect(mac).toHaveCount(0)
+        const add = page.getByTestId('autocron-new')
+        const search = (await field.boundingBox())!
+        const button = (await add.boundingBox())!
+        expect.soft(search.x + search.width).toBe(button.x + button.width)
+        await add.click()
+        const folder = page.getByRole('button', { name: 'Choose folder' })
+        await expect(folder).toBeVisible()
+        expect.soft((await folder.boundingBox())!.height).toBe((await page.getByTestId('autocron-cwd').boundingBox())!.height)
     } finally {
         await closeApp(ctx)
     }
