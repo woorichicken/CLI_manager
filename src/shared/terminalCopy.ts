@@ -174,6 +174,20 @@ export function keepDrawing(term: CopiedTerminal, onLost: () => void = () => und
         lookAgain()
     }
 
+    const erase = steps.eraseInDisplay
+    steps.eraseInDisplay = (...args: any[]): unknown => {
+        const { x, y, lines } = core.buffer
+        if (args[0]?.params[0] !== 1 || x + 1 < term.cols || lines.get(y + 1)) return erase.apply(steps, args)
+        // it asks for the row below the last one
+        const { get } = lines
+        lines.get = (at) => get.call(lines, at) ?? { length: 0, isWrapped: false }
+        try {
+            return erase.apply(steps, args)
+        } finally {
+            delete (lines as Partial<Lines>).get
+        }
+    }
+
     for (const name of TEXT_STEPS) {
         const step = steps[name]
         const erases = name === 'eraseInDisplay' || name === 'eraseInLine'

@@ -55,7 +55,8 @@ const MAX_RECORD_BYTES = 64 * 1024 * 1024
 const MAX_TOOL_OUTPUT_CHARS = 2_000_000
 
 export interface TranscriptReaderDeps {
-    claudeConfigDir: () => string
+    /** by the `key` a conversation is read under: its session may keep it in a folder of its own */
+    claudeConfigDir: (key?: string) => string
     codexHome: () => string
     /** Antigravity CLI's data folder (`~/.gemini/antigravity-cli`); without it no agy conversation is found */
     agyHome?: () => string
@@ -167,10 +168,10 @@ export class TranscriptReader {
     locate(agent: ChatAgent, id: string, cwd?: string, key?: string): string[] {
         const pinned = this.deps.pinnedFile?.(id, key)
         if (pinned !== undefined) return existsSync(pinned) ? [pinned] : []
-        return this.localFiles(agent, id, cwd)
+        return this.localFiles(agent, id, cwd, key)
     }
 
-    private localFiles(agent: ChatAgent, id: string, cwd?: string): string[] {
+    private localFiles(agent: ChatAgent, id: string, cwd?: string, sessionKey?: string): string[] {
         if (agent === 'opencode') {
             const store = this.deps.opencodeStore?.() ?? null
             return store !== null && opencodeHasSession(store, id) ? [store] : []
@@ -181,7 +182,7 @@ export class TranscriptReader {
         if (cached && cached.length > 0 && cached.every((file) => existsSync(file))) {
             if (agent === 'claude') return cached
         }
-        const files = agent === 'claude' ? this.locateClaude(id, cwd) : agent === 'agy' ? this.locateAgy(id) : this.locateCodex(id)
+        const files = agent === 'claude' ? this.locateClaude(id, cwd, sessionKey) : agent === 'agy' ? this.locateAgy(id) : this.locateCodex(id)
         if (files.length > 0) this.located.set(key, files)
         return files
     }
@@ -636,7 +637,7 @@ export class TranscriptReader {
     private segments(key: string, agent: ChatAgent, id: string, cwd?: string): Segment[] {
         const pinned = this.deps.pinnedFile?.(id, key)
         if (pinned !== undefined) return existsSync(pinned) ? [{ path: pinned }] : []
-        const files = this.localFiles(agent, id, cwd)
+        const files = this.localFiles(agent, id, cwd, key)
         if (agent !== 'codex' || files.length === 0) return files.map((path) => ({ path }))
         const newest = files[files.length - 1]
         if (Object.keys(asRecord(rolloutHeader(newest)?.history_base)).length === 0) return files.map((path) => ({ path }))
@@ -709,8 +710,8 @@ export class TranscriptReader {
         }
     }
 
-    private locateClaude(id: string, cwd?: string): string[] {
-        const projects = join(this.deps.claudeConfigDir(), 'projects')
+    private locateClaude(id: string, cwd?: string, key?: string): string[] {
+        const projects = join(this.deps.claudeConfigDir(key), 'projects')
         if (cwd) {
             const direct = join(projects, claudeProjectSlug(cwd), `${id}.jsonl`)
             if (existsSync(direct)) return [direct]

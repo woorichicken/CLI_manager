@@ -79,7 +79,7 @@ An answer that names an HTML document can draw it right there: Settings › Chat
   the whole page where they work.
 - A kit's comments do not reach a session from the Mac frame (the phone's send sheet is not here). Kept comments last as long as
   the frame. So closing asks first (ec4c1682): the bridge tells the window only that the person typed in a field and has not copied
-  (`dirty`, from real key or paste events and cleared by a copy or `clipboard.writeText` — never the words), and closing the
+  (`dirty`, from real key or paste events and cleared by a copy or `clipboard.writeText` that has the words in it — never the words), and closing the
   window or a pane, a link to another page, Side by side, Preview → Source, and a sidebar click or a session link that would replace a document pane ask «Keep open / Close anyway» in the app. Source view, the phone
   frame (0011) and a pane that goes because a session ended do not ask.
 - The Source view of a page over 500 KB says it is too large; Browser or an editor reads it.
