@@ -1672,6 +1672,7 @@ export class ConversationService {
             const now = this.promptOn(sessionId, this.deps.mirror.screen(sessionId), agent)
             const same =
                 now !== null &&
+                now.kind === menu.kind &&
                 now.question === menu.question &&
                 // an approval of another command or plan asks the same question with the same options
                 ((now.kind !== 'permission' && now.kind !== 'plan') || now.dialog === menu.dialog) &&
