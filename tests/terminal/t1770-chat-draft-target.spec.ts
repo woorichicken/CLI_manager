@@ -11,14 +11,28 @@ let revision = 0
 let target = 'A'
 let question = ''
 const calls: string[] = []
+const listeners = new Set()
+const dictation = {
+    status: async () => ({ available: true, reason: null, locale: 'en_US', speech: 'authorized', mic: 'authorized' }),
+    start: async () => ({ status: 'started', id: 1 }),
+    stop: async () => {}, cancel: async () => {}, report: async () => {},
+    onEvent: (l) => { listeners.add(l); return () => listeners.delete(l) }
+}
+let signature = ''
+let firstOption = 'First'
+let wait = null
 const transport = {
-    getConversation: async (sessionId: string) => ({
-        sessionId, agent: 'claude', draftTarget: target === 'unknown' ? undefined : target, remoteHost: 'Mini', working: false, inputShown: true, revision,
-        turns: [{ role: 'assistant', ts: '2026-01-01T00:00:00Z', parts: [{kind: 'text', text: 'Answer ' + target}] }],
-        totalTurns: 1, truncated: false, queued: [], meta: null,
-        prompt: question ? { signature: question, question, kind: 'question', answerable: true, context: [], multi: false,
-            options: [{index: 0, number: 1, label: 'First'}, {index: 1, number: 2, label: 'Other', custom: true}] } : null
-    }),
+    dictation,
+    getConversation: async (sessionId: string) => {
+        if (wait) await wait
+        return {
+            sessionId, agent: 'claude', draftTarget: target === 'unknown' ? undefined : target, remoteHost: 'Mini', working: false, inputShown: true, revision,
+            turns: [{ role: 'assistant', ts: '2026-01-01T00:00:00Z', parts: [{kind: 'text', text: 'Answer ' + target}] }],
+            totalTurns: 1, truncated: false, queued: [], meta: null,
+            prompt: question ? { signature: signature || question, question, kind: 'question', answerable: true, context: [], multi: false,
+                options: [{index: 0, number: 1, label: firstOption}, {index: 1, number: 2, label: 'Other', custom: true}] } : null
+        }
+    },
     subscribe: (_, fn) => { changed = () => fn(++revision); return () => {} },
     send: async (id, text, options) => { calls.push('message ' + text + ' ' + options?.draftTarget); return {status:'sent'} },
     answerPrompt: async (id, answer) => { calls.push(answer.signature + ' ' + (answer.customText ?? answer.optionIndex)); return {status:'sent'} },
@@ -26,7 +40,17 @@ const transport = {
     listCommands: async () => [], listBackgroundTasks: async () => ({tasks: []}), searchFiles: async () => []
 }
 const show = (id: string) => root.render(<ChatView key={id} sessionId={id} transport={transport} touch onOpenTerminal={() => {}} />)
-Object.assign(window, {calls, show, update: (next, card) => { target = next; question = card; changed() }})
+Object.assign(window, {calls, show,
+    tell: (text) => {
+        for (const notify of listeners) {
+            notify({id: 1, type: 'listening'})
+            notify({id: 1, type: 'final', text})
+            notify({id: 1, type: 'ended'})
+        }
+    },
+    pause: () => { wait = new Promise((resolve) => { window.resume = resolve }) },
+    redraw: (id, label) => { signature = id; firstOption = label; changed() },
+    update: (next, card) => { target = next; question = card; changed() }})
 show('s')
 `
 
@@ -144,3 +168,129 @@ for (const target of ['B', 'unknown']) {
         await expect(attachment).toHaveCount(0)
     })
 }
+
+test('T1770 the same card keeps its written answer across views', async () => {
+    await update('A', 'Choose')
+    await field().fill('my answer')
+    await view.page.evaluate(() => (window as any).show('other'))
+    await expect(field()).toHaveValue('')
+    await view.page.evaluate(() => (window as any).show('s'))
+    await expect(field()).toHaveValue('my answer')
+    await expect(view.page.getByTestId('chat-prompt-question')).toHaveText('Choose')
+    await send().click()
+    expect(await calls()).toEqual(['Choose my answer'])
+})
+
+for (const answer of ['words', '1']) {
+    test('T1770 a visible question takes dictated ' + answer, async () => {
+        await update('A', 'Choose')
+        await view.page.getByTestId('chat-dictation').click()
+        await view.page.evaluate((value) => (window as any).tell(value), answer)
+        await expect(field()).toHaveValue(answer)
+        await send().click()
+        if (answer === '1') await expect(view.page.getByTestId('chat-prompt-picked')).toBeVisible({ timeout: 800 })
+        else expect(await calls()).toEqual(['Choose words'])
+    })
+}
+
+test('T1770 confirmation belongs to the displayed question and its choices', async () => {
+    await update('A', 'One')
+    await field().fill('words')
+    await update('A', 'Two')
+    await send().click()
+    const note = view.page.getByTestId('chat-composer-note')
+    expect(await note.innerText()).toMatch(/again.*question/i)
+    await view.page.evaluate(() => (window as any).redraw('new', 'Another choice'))
+    await expect(view.page.getByText('Another choice', { exact: true }).first()).toBeVisible()
+    await send().click()
+    expect(await calls()).toEqual([])
+    await send().click()
+    expect(await calls()).toEqual(['new words'])
+})
+
+test('T1770 a replacement answer can be confirmed for this question', async () => {
+    await field().fill('draft')
+    await update('A', 'Choose')
+    await field().fill('2')
+    await send().click()
+    expect(await calls()).toEqual([])
+    await send().click()
+    expect(await calls()).toEqual(['Choose 2'])
+})
+
+test('T1770 an answer can be confirmed for a newly identified conversation', async () => {
+    await update('unknown', 'Choose')
+    await field().fill('answer')
+    await update('A', 'Choose')
+    await send().click()
+    expect(await calls()).toEqual([])
+    await send().click()
+    expect(await calls()).toEqual(['Choose answer'])
+})
+
+test('T1770 the current highlight keeps the same question', async () => {
+    await update('A', 'Choose')
+    await field().fill('answer')
+    await view.page.evaluate(() => (window as any).redraw('highlight', 'First'))
+    await view.page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+    await send().click()
+    expect(await calls()).toEqual(['highlight answer'])
+})
+
+async function sendRestoredDraft() {
+    await field().fill('mine')
+    await view.page.evaluate(() => (window as any).show('other'))
+    await expect(field()).toHaveValue('')
+    await view.page.evaluate(() => { (window as any).pause(); (window as any).show('s') })
+    await expect(field()).toHaveValue('mine')
+    await send().click()
+    expect(await calls()).toEqual([])
+}
+
+test('T1770 a restored draft waits for its conversation', async () => {
+    await sendRestoredDraft()
+    await view.page.evaluate(() => (window as any).resume())
+    await expect.poll(calls, { timeout: 1200 }).toEqual(['message mine A'])
+})
+
+test('T1770 only unchanged words confirm a new question', async () => {
+    await field().fill('original')
+    await update('A', 'Choose')
+    await send().click()
+    await field().fill('revised')
+    await send().click()
+    expect(await calls()).toEqual([])
+    await send().click()
+    expect(await calls()).toEqual(['Choose revised'])
+})
+
+test('T1770 attached words always stay with the file', async () => {
+    await field().fill('original')
+    await view.page.getByTestId('chat-attach-input').setInputFiles({ name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('sample') })
+    await expect(view.page.getByTestId('chat-attachment')).toHaveAttribute('data-state', 'ready')
+    await update('A', 'Choose')
+    await send().click()
+    await send().click()
+    expect(await calls()).toEqual([])
+    await expect(field()).toHaveValue('original')
+    await expect(view.page.getByTestId('chat-attachment')).toHaveAttribute('data-state', 'ready')
+})
+
+test('T1770 edits stay in the restored draft until explicitly sent', async () => {
+    await sendRestoredDraft()
+    await field().fill('new words')
+    await view.page.evaluate(() => (window as any).resume())
+    await expect(view.page.getByTestId('chat-answer')).toContainText('Answer A')
+    await expect(field()).toHaveValue('new words')
+    expect(await calls()).toEqual([])
+})
+
+test('T1770 a restored draft respects the first visible conversation', async () => {
+    await sendRestoredDraft()
+    await view.page.evaluate(() => { (window as any).update('B', ''); (window as any).resume() })
+    await expect(view.page.getByTestId('chat-composer-note')).toContainText('conversation changed')
+    await expect(field()).toHaveValue('mine')
+    expect(await calls()).toEqual([])
+    await send().click()
+    await expect.poll(calls).toEqual(['message mine B'])
+})

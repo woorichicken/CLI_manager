@@ -23,6 +23,12 @@ export function readDraftTarget(sessionId: string): string | undefined {
     return drafts[sessionId] ? targets[sessionId] : undefined
 }
 
+// Keep the question across mounted views of this draft. Nothing from the card goes into storage.
+const answerDialogs = new Map<string, string>()
+export function readAnswerDialog(sessionId: string): string | undefined {
+    return answerDialogs.get(sessionId)
+}
+
 type Listener = (text: string) => void
 const listeners = new Map<string, Set<Listener>>()
 
@@ -36,7 +42,9 @@ export function readDraft(sessionId: string): string {
  * in the main view and in the panel beside the Board or the Map — and without this the box not typed in keeps old
  * text: a message sent from one would stay in the other and go out a second time (#262 review 1).
  */
-export function saveDraft(sessionId: string, text: string, from?: Listener, target?: string): void {
+export function saveDraft(sessionId: string, text: string, from?: Listener, target?: string, dialog?: string | null): void {
+    if (!text || !from || dialog === null) answerDialogs.delete(sessionId)
+    else if (!drafts[sessionId] && dialog) answerDialogs.set(sessionId, dialog)
     const before = targets[sessionId]
     if (text) {
         if (target && !readDraftTarget(sessionId)) targets[sessionId] = target
