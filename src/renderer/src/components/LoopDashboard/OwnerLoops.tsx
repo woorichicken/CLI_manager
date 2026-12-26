@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Play, RotateCcw, Trash2 } from 'lucide-react'
+import { Copy, Check, Play, RotateCcw, Trash2 } from 'lucide-react'
 import clsx from 'clsx'
 import type { LoopStatus } from '../../../../shared/types'
 import { asOfWords } from '../../../../shared/hostCatalog'
@@ -28,20 +28,48 @@ export function OwnerLoopRow({ loop, selected, onPick }: { loop: OwnerLoop; sele
         <button
             type="button"
             onClick={onPick}
-            className={clsx('w-full flex items-center gap-2 px-3 py-2.5 rounded-lg text-left transition-colors outline-none focus-visible:ring-1 focus-visible:ring-purple-400/70', selected ? 'bg-white/10 text-white' : 'text-gray-300 hover:bg-white/5 hover:text-white', !mac.reachable && 'opacity-60')}
+            className={clsx('w-full flex items-center gap-2 px-3 py-2.5 rounded-lg text-left transition-colors outline-none focus-visible:ring-1 focus-visible:ring-purple-400/70', selected ? 'bg-blue-500/20 text-white' : 'text-gray-300 hover:bg-white/5 hover:text-white', !mac.reachable && 'opacity-60')}
             data-testid="loop-owner-item"
             data-owner={mac.id}
         >
             <StatusDot status={statusOf(loop)} />
             <span className="flex-1 min-w-0">
-                <span className="flex items-center gap-1.5">
-                    <span className="text-sm font-medium truncate">{copy.name}</span>
-                    <span className="text-xs text-gray-500 font-mono shrink-0">#{copy.loopCount}</span>
+                <span className="block text-sm font-medium truncate">{copy.name}</span>
+                <span className="mt-0.5 flex items-center justify-between gap-1 text-xs text-gray-500">
+                    <span className="truncate">#{copy.loopCount} · {mac.reachable ? formatRelativeTime(copy.lastLoopAt) : "can't be reached"}</span>
+                    <OwnerMacMark mac={mac} />
                 </span>
-                <span className="block text-xs text-gray-500 mt-0.5 truncate">{mac.reachable ? formatRelativeTime(copy.lastLoopAt) : 'can\'t be reached'}</span>
             </span>
-            <OwnerMacMark mac={mac} />
         </button>
+    )
+}
+
+const COPY_FEEDBACK_MS = 1500
+
+function CopyValue({ label, value }: { label: string; value: string }): React.ReactElement {
+    const [result, setResult] = useState<string | null>(null)
+    const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+    useEffect(() => () => {
+        if (timer.current) clearTimeout(timer.current)
+    }, [])
+    const copy = async (): Promise<void> => {
+        try {
+            await navigator.clipboard.writeText(value)
+            setResult('Copied')
+        } catch {
+            setResult('Could not copy')
+        }
+        if (timer.current) clearTimeout(timer.current)
+        timer.current = setTimeout(() => setResult(null), COPY_FEEDBACK_MS)
+    }
+    return (
+        <span className="relative inline-flex shrink-0">
+            <button type="button" aria-label={`Copy ${label}`} title={`Copy ${label}`} onClick={() => void copy()}
+                className="rounded p-1 text-gray-400 hover:bg-white/10 hover:text-white focus-visible:ring-1 focus-visible:ring-blue-400">
+                {result === 'Copied' ? <Check size={12} className="text-emerald-300" /> : <Copy size={12} />}
+            </button>
+            {result && <span role="status" className="pointer-events-none absolute top-full right-0 z-10 whitespace-nowrap rounded border border-white/20 bg-[#29292e] px-1.5 py-1 text-[11px] text-gray-100">{result}</span>}
+        </span>
     )
 }
 
@@ -71,8 +99,8 @@ export function OwnerLoopDetail({ loop }: { loop: OwnerLoop }): React.ReactEleme
         if (window.confirm(question)) void act(action)
     }
     const rows: Array<[string, React.ReactNode]> = [
-        ['Runs on', mac.name],
-        ['Folder', copy.folder ?? '—'],
+        ['Runs on', <span className="flex items-center gap-1"><span className="min-w-0">{mac.name}</span><CopyValue label="Mac name" value={mac.name} /></span>],
+        ['Folder', copy.folder && copy.folder !== '—' ? <span className="flex items-center gap-1"><span className="min-w-0">{copy.folder}</span><CopyValue label="folder" value={copy.folder} /></span> : '—'],
         ['Now', !mac.reachable ? 'not known' : STATUS_WORDS[status ?? 'stopped']],
         ['Rounds', String(copy.loopCount)],
         ['Last round', copy.lastLoopAt ? formatRelativeTime(copy.lastLoopAt) : 'none yet']
@@ -81,7 +109,8 @@ export function OwnerLoopDetail({ loop }: { loop: OwnerLoop }): React.ReactEleme
         <div className="absolute inset-0 overflow-y-auto p-4" data-testid="loop-owner-detail" data-owner={mac.id}>
             <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
                 <div className="flex items-center gap-2 min-w-0 max-w-full">
-                    <h2 className="text-base font-semibold text-gray-100 truncate">{copy.name}</h2>
+                    <h2 className="text-base font-semibold text-gray-100 truncate" title={copy.name}>{copy.name}</h2>
+                    <CopyValue label="loop name" value={copy.name} />
                     <OwnerMacMark mac={mac} />
                 </div>
                 <div className="flex flex-wrap gap-2 shrink-0" title={readOnly ?? undefined}>
@@ -96,7 +125,7 @@ export function OwnerLoopDetail({ loop }: { loop: OwnerLoop }): React.ReactEleme
             {readOnly && <p className="mt-3 text-xs text-amber-300" data-testid="loop-owner-readonly">{readOnly}</p>}
             {copy.problem && <p className="mt-3 text-xs text-red-400" data-testid="loop-owner-problem">{copy.problem}</p>}
             {message && <p className="mt-3 text-xs text-amber-400" role="alert" data-testid="loop-owner-message">{message}</p>}
-            <dl className="grid grid-cols-[minmax(76px,auto)_1fr] gap-x-4 gap-y-1.5 mt-4 text-xs">
+            <dl className="grid grid-cols-[76px_minmax(0,1fr)] gap-x-4 gap-y-1.5 mt-4 text-xs">
                 {rows.map(([name, value]) => (
                     <React.Fragment key={name}>
                         <dt className="text-gray-500 whitespace-nowrap">{name}</dt>

@@ -9,9 +9,6 @@ interface LoopListProps {
     sessions: LoopSession[]
     selectedProjectId: string | null
     onSelectProject: (projectId: string) => void
-    onRestart: (sessionId: string) => void
-    onRemove: (projectId: string) => void
-    onShowStats: (projectId: string) => void
     /** The other Macs' loops and what picks one; absent, only this Mac's are listed. */
     others?: { loops: OwnerLoop[]; selectedKey: string | null; onSelect: (key: string) => void; onNew?: () => void }
 }
@@ -21,9 +18,6 @@ export function LoopList({
     sessions,
     selectedProjectId,
     onSelectProject,
-    onRestart,
-    onRemove,
-    onShowStats,
     others,
 }: LoopListProps) {
     const sessionByProject = (projectId: string): LoopSession | undefined =>
@@ -61,9 +55,6 @@ export function LoopList({
                             session={sessionByProject(project.id)}
                             isSelected={project.id === selectedProjectId}
                             onSelect={onSelectProject}
-                            onRestart={onRestart}
-                            onRemove={onRemove}
-                            onShowStats={onShowStats}
                         />
                     ))
                 )}

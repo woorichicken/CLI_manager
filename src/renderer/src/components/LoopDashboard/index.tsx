@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
-import { Infinity as InfinityIcon, CalendarClock, PanelLeft } from 'lucide-react'
+import { Infinity as InfinityIcon, CalendarClock, PanelLeft, BarChart3, RotateCcw, X } from 'lucide-react'
 import { TerminalView } from '../TerminalView'
 import { LoopList } from './LoopList'
 import { LoopStatsModal } from './LoopStatsModal'
@@ -97,7 +97,6 @@ export function LoopDashboard({ active, terminalFontSize, reveal }: LoopDashboar
         setTabState(next)
     }, [])
 
-    // kept once it was shown, as behind another page tab: a job half written there stays while the person looks at a loop
     const [requestedJob, setRequestedJob] = useState<{ key: string } | null>(null)
     useLayoutEffect(() => {
         if (!active) return
@@ -108,6 +107,7 @@ export function LoopDashboard({ active, terminalFontSize, reveal }: LoopDashboar
         }
     }, [active, setTab])
 
+    // kept once it was shown, as behind another page tab: a job half written there stays while the person looks at a loop
     const autocronOpened = useRef(false)
     if (tab === 'autocron') autocronOpened.current = true
 
@@ -281,6 +281,7 @@ export function LoopDashboard({ active, terminalFontSize, reveal }: LoopDashboar
         } } : {})
     })
     const selectedProject = projects.find((p) => p.id === selectedProjectId) ?? null
+    const selectedSession = selectedProject ? sessionForProject(selectedProject.id) : undefined
     const collapsed = layout.mode === 'collapsed'
 
     return (
@@ -340,9 +341,6 @@ export function LoopDashboard({ active, terminalFontSize, reveal }: LoopDashboar
                             selectedProjectId={paneTaken ? null : selectedProjectId}
                             others={others(false)}
                             onSelectProject={handleSelectProject}
-                            onRestart={handleRestart}
-                            onRemove={handleRemove}
-                            onShowStats={handleShowStats}
                         />
                     </div>
                 )}
@@ -361,12 +359,6 @@ export function LoopDashboard({ active, terminalFontSize, reveal }: LoopDashboar
                         onSelectProject={(id) => {
                             void handleSelectProject(id)
                             closeListDrawer(true)
-                        }}
-                        onRestart={handleRestart}
-                        onRemove={handleRemove}
-                        onShowStats={(id) => {
-                            handleShowStats(id)
-                            closeListDrawer(false)
                         }}
                     />
                 </NarrowListDrawer>
@@ -387,6 +379,16 @@ export function LoopDashboard({ active, terminalFontSize, reveal }: LoopDashboar
                                 <span className="truncate">{there?.copy.name ?? selectedProject?.name ?? 'Loop Projects'}</span>
                                 {projects.length + otherLoops.length > 0 && <span className="text-gray-500 font-mono shrink-0">({projects.length + otherLoops.length})</span>}
                             </button>
+                        </div>
+                    )}
+                    {!paneTaken && selectedProject && (
+                        <div className="flex items-center gap-2 h-8 px-3 shrink-0 border-b border-white/5 text-xs text-gray-400">
+                            <span className="truncate mr-auto" title={selectedProject.path}>{selectedProject.name}</span>
+                            <button type="button" title="View loop statistics" className="p-1 hover:text-white" onClick={() => handleShowStats(selectedProject.id)}><BarChart3 size={14} /></button>
+                            {selectedSession?.status === 'stopped' && (
+                                <button type="button" title="Restart loop" className="p-1 hover:text-white" onClick={() => handleRestart(selectedSession.id)}><RotateCcw size={14} /></button>
+                            )}
+                            <button type="button" title="Remove from Loop Dashboard" className="p-1 hover:text-red-400" onClick={() => handleRemove(selectedProject.id)}><X size={14} /></button>
                         </div>
                     )}
                     <div className="flex-1 min-w-0 relative bg-black/10">
