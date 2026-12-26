@@ -1,8 +1,12 @@
 [data-interface-gallery] {
+    position: fixed;
+    inset: 50% 0 auto;
+    transform: translateY(-50%);
+    overflow-y: auto;
     width: min(960px, 100vw - 40px);
     max-width: none;
     max-height: calc(100vh - 32px);
-    margin: auto;
+    margin: 0 auto;
     padding: 24px 32px;
     background: var(--ds-page);
     color: var(--ds-ink);

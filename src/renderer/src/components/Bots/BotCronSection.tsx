@@ -92,9 +92,9 @@ export function BotCronSection({ bot, crons, problem, onAllRuns, onAction, onEdi
         <section data-bot-section="crons" className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-ds-meta uppercase tracking-wide text-ds-ink-2">Autocron</h3>
-                <div className="flex flex-wrap gap-2" title={onNew ? undefined : editWhy}>
-                    <Button disabled={!onNew} onClick={() => startNew('prompt')} data-bot-cron-new="prompt">
-                        <Plus size={14} /> New job that wakes {bot}
+                <div className="flex min-w-0 flex-wrap gap-2" title={onNew ? undefined : editWhy}>
+                    <Button className="max-w-full" disabled={!onNew} onClick={() => startNew('prompt')} data-bot-cron-new="prompt">
+                        <Plus size={14} className="shrink-0" /><span className="truncate">New job that wakes {bot}</span>
                     </Button>
                     <Button disabled={!onNew} onClick={() => startNew('tidy')} data-bot-cron-new="tidy">
                         <Sparkles size={14} /> New tidy-up job
@@ -118,7 +118,7 @@ export function BotCronSection({ bot, crons, problem, onAllRuns, onAction, onEdi
                             <div key={cron.id} className="text-ds-control" data-bot-cron={cron.id} data-enabled={cron.enabled ? 'true' : 'false'}>
                                 <ListRow selected={expanded} data-bot-cron-summary aria-expanded={expanded}
                                     onClick={() => setOpened(expanded ? null : cron.id)}
-                                    className="relative rounded-sm">
+                                    className="-mx-2 !w-[calc(100%+16px)] rounded-sm px-2">
                                     <span className={`truncate text-ds-label font-medium ${cron.enabled ? 'text-ds-ink' : 'text-ds-ink-2'}`} title={cron.name} data-bot-cron-name>{cron.name}</span>
                                     {cron.task === 'tidy' && <span className="shrink-0 text-ds-ink-2">tidy-up</span>}
                                     {runs.kind !== 'bot' && (
@@ -129,7 +129,7 @@ export function BotCronSection({ bot, crons, problem, onAllRuns, onAction, onEdi
                                         : !cron.enabled ? <span className="shrink-0 text-ds-ink-2">paused</span>
                                         : cron.apiOff && <span className="shrink-0 text-ds-warning">waiting for API</span>}
                                     {cron.lastRun && cron.lastRun.status !== 'started' && <span className="shrink-0"><RunStatus run={cron.lastRun} /></span>}
-                                    <span className="w-1/3 shrink-0 truncate text-right text-ds-ink-2" title={schedule} data-bot-cron-words>{schedule}</span>
+                                    <span className="w-[max(34%,10rem)] max-w-[49%] shrink-0 truncate text-right text-ds-ink-2" title={schedule} data-bot-cron-words>{schedule}</span>
                                     <Chevron size={14} className="shrink-0 text-ds-ink-2" />
                                 </ListRow>
                                 {expanded && <div className="py-3 space-y-2 text-ds-ink">

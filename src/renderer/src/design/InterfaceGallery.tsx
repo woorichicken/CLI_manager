@@ -38,6 +38,10 @@ const examples = [
     ['주말 행사 안내', 'Saturday at 04:00', 'Paused', 'text-ds-ink-2'],
 ]
 
+function showGallery(node: HTMLDialogElement | null) {
+    if (node && !node.open) node.showModal()
+}
+
 /** Reached only from development Settings. Samples have no connection to stored settings or jobs. */
 export default function InterfaceGallery() {
     const [open, setOpen] = useState(false)
@@ -45,7 +49,7 @@ export default function InterfaceGallery() {
     return (
         <>
             <Button className="w-full" onClick={() => setOpen(true)}>Interface</Button>
-            {open && <dialog ref={node => node?.showModal()} onClose={() => setOpen(false)} aria-modal="true" aria-label="Interface components" data-interface-gallery
+            {open && <dialog ref={showGallery} onClose={() => setOpen(false)} aria-modal="true" aria-label="Interface components" data-interface-gallery
                 onKeyDown={event => {
                     if (event.metaKey && event.code === 'KeyF' && !event.nativeEvent.isComposing) {
                         event.preventDefault()
