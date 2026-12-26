@@ -329,6 +329,8 @@ export interface ConversationSnapshot {
     agent: ChatAgent | null
     /** the agent's own id for the conversation these turns are of (absent on a phone) */
     conversationId?: string
+    /** Opaque across transports, stable for one conversation in this session. */
+    draftTarget?: string
     /** why there is nothing to show (no conversation id, file not found, read failed) */
     unavailable?: 'no-conversation' | 'not-found' | 'read-failed'
     /**
@@ -410,6 +412,7 @@ export type ChatSendResult =
            * row of typed text in Claude's box (ChatSendOptions.clearDraft). Absent otherwise.
            */
           draft?: string
+          currentTarget?: string
       }
 
 /**
@@ -439,6 +442,18 @@ export interface ChatSendOptions {
      * refusal reported and the person agreed to clear). Otherwise refused, with the box's text now.
      */
     clearDraft?: string
+    draftTarget?: string
+}
+
+export const DRAFT_TARGET_CHANGED = 'The conversation changed. Send again to send here.'
+
+export function chatSendOptions(value: unknown): ChatSendOptions {
+    if (!value || typeof value !== 'object') return {}
+    const { clearDraft, draftTarget } = value as ChatSendOptions
+    return {
+        ...(typeof clearDraft === 'string' ? { clearDraft } : {}),
+        ...(typeof draftTarget === 'string' ? { draftTarget } : {})
+    }
 }
 
 export type InterruptResult =

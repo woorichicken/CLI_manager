@@ -1229,6 +1229,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                             builtinsAtStartOnly={agent === 'agy'}
                             shortSkills={agent === 'claude'}
                             working={working}
+                            draftTarget={snapshot?.sessionId === sessionId ? snapshot.draftTarget : undefined}
+                            promptSignature={signature}
                             promptOptions={promptOptions}
                             pendingPick={picked !== null}
                             onTypedAnswer={typedAnswer}

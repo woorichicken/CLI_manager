@@ -7,14 +7,21 @@ import { joinMessages } from '../../../../shared/replyTo'
  * (4b9cb0c2) while the Composer is not on screen; a mounted Composer hears it.
  */
 const DRAFTS_KEY = 'chat-drafts'
-const drafts: Record<string, string> = (() => {
+const TARGETS_KEY = 'chat-draft-targets'
+function readStrings(key: string): Record<string, string> {
     try {
-        const parsed = JSON.parse(localStorage.getItem(DRAFTS_KEY) ?? '{}') as unknown
+        const parsed = JSON.parse(localStorage.getItem(key) ?? '{}') as unknown
         return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, string>) : {}
     } catch {
         return {}
     }
-})()
+}
+const drafts = readStrings(DRAFTS_KEY)
+const targets = readStrings(TARGETS_KEY)
+
+export function readDraftTarget(sessionId: string): string | undefined {
+    return drafts[sessionId] ? targets[sessionId] : undefined
+}
 
 type Listener = (text: string) => void
 const listeners = new Map<string, Set<Listener>>()
@@ -29,11 +36,18 @@ export function readDraft(sessionId: string): string {
  * in the main view and in the panel beside the Board or the Map — and without this the box not typed in keeps old
  * text: a message sent from one would stay in the other and go out a second time (#262 review 1).
  */
-export function saveDraft(sessionId: string, text: string, from?: Listener): void {
-    if (text) drafts[sessionId] = text
-    else delete drafts[sessionId]
+export function saveDraft(sessionId: string, text: string, from?: Listener, target?: string): void {
+    const before = targets[sessionId]
+    if (text) {
+        if (target && !readDraftTarget(sessionId)) targets[sessionId] = target
+        drafts[sessionId] = text
+    } else {
+        delete drafts[sessionId]
+        delete targets[sessionId]
+    }
     try {
         localStorage.setItem(DRAFTS_KEY, JSON.stringify(drafts))
+        if (before !== targets[sessionId]) localStorage.setItem(TARGETS_KEY, JSON.stringify(targets))
     } catch {
         // storage blocked: the draft still lives in memory
     }
@@ -42,8 +56,8 @@ export function saveDraft(sessionId: string, text: string, from?: Listener): voi
 }
 
 /** From outside the Composer (the view switch): saved, and a mounted Composer shows it. */
-export function replaceDraft(sessionId: string, text: string): void {
-    saveDraft(sessionId, text)
+export function replaceDraft(sessionId: string, text: string, target?: string): void {
+    saveDraft(sessionId, text, undefined, target)
     for (const listener of listeners.get(sessionId) ?? []) listener(text)
 }
 
@@ -66,8 +80,8 @@ export function addToDraft(sessionId: string, text: string): void {
 }
 
 /** Words that did not leave go back, before what was written meanwhile — into the box on screen too, if there is one. */
-export function returnToDraft(sessionId: string, text: string): void {
-    replaceDraft(sessionId, joinMessages(text, readDraft(sessionId)))
+export function returnToDraft(sessionId: string, text: string, target?: string): void {
+    replaceDraft(sessionId, joinMessages(text, readDraft(sessionId)), target)
 }
 
 /**
