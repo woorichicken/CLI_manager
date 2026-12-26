@@ -188,7 +188,7 @@ test.describe('T791 bot screen', () => {
         const form = page.getByTestId('autocron-form')
         await expect(form).toBeVisible()
         await expect(page.getByTestId('autocron-name')).toHaveValue('Wake scout')
-        await expect(page.getByTestId('autocron-mode-bot')).toHaveClass(/border-purple-400/)
+        await expect(page.getByTestId('autocron-mode-bot')).toHaveAttribute('aria-pressed', 'true')
         await expect(page.getByTestId('autocron-prompt')).toHaveValue('Look at your open items (clim items --bot scout) and work on the next one.')
         await shot(c, 'cron-new', async (p) => { await expect(p.getByTestId('autocron-form')).toBeVisible() })
         await page.getByTestId('autocron-schedule').fill('30 7 * * *')
