@@ -1247,6 +1247,9 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                             builtinsAtStartOnly={agent === 'agy'}
                             shortSkills={agent === 'claude'}
                             working={working}
+                            draftTarget={snapshot?.sessionId === sessionId ? snapshot.draftTarget : undefined}
+                            readingConversation={snapshot?.sessionId !== sessionId}
+                            promptDialog={prompt ? prompt.dialog ?? JSON.stringify([prompt.kind, prompt.question, prompt.options.map((o) => o.label)]) : null}
                             promptOptions={promptOptions}
                             pendingPick={picked !== null}
                             onTypedAnswer={typedAnswer}

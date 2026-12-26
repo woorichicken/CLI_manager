@@ -138,7 +138,7 @@ import { ConversationService } from './ConversationService'
 import { createChatCommandLister } from './chatCommands'
 import { saveChatAttachment } from './chatAttachments'
 import type { ChatAgent, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ConversationSnapshot, PromptAnswer } from '../shared/conversation'
-import { chatAgentOf, MAX_CHAT_TEXT_LENGTH, SCREEN_BEHIND_CODE } from '../shared/conversation'
+import { chatAgentOf, chatSendOptions, MAX_CHAT_TEXT_LENGTH, SCREEN_BEHIND_CODE } from '../shared/conversation'
 import { relayFeedbackRequest } from './FeedbackRelay'
 import { FeedbackModeState } from './feedbackMode'
 import { setupPhone, phoneConversationListeners, type PhoneSetup } from './phone/phoneSetup'
@@ -6597,9 +6597,9 @@ app.whenReady().then(async () => {
     ipcMain.handle('chat-draft-from-terminal', (_e, sessionId: unknown, returned?: unknown) =>
         typeof sessionId === 'string' ? conversationService.takeTerminalDraft(sessionId, undefined, typeof returned === 'string' ? returned : undefined) : { status: 'empty' }
     )
-    ipcMain.handle('chat-send', (_e, sessionId: string, text: string, options?: { clearDraft?: unknown }) =>
+    ipcMain.handle('chat-send', (_e, sessionId: string, text: string, options?: unknown) =>
         typeof sessionId === 'string' && typeof text === 'string'
-            ? conversationService.send(sessionId, text, undefined, typeof options?.clearDraft === 'string' ? { clearDraft: options.clearDraft } : {})
+            ? conversationService.send(sessionId, text, undefined, chatSendOptions(options))
             : { status: 'rejected', reason: 'empty', message: 'Nothing to send.' }
     )
     // «Fork into a new session» from one reply: the aliases first — the fork keeps the person's start command

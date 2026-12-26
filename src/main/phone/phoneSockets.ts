@@ -1,6 +1,6 @@
 import type { WebSocket } from 'ws'
 import type { PhoneRole, PhoneTerminalServerMessage } from '../../shared/phone'
-import { PHONE_MAX_INPUT_LENGTH } from '../../shared/phone'
+import { PHONE_ENTER_GAP_MS, PHONE_MAX_INPUT_LENGTH } from '../../shared/phone'
 import type { TerminalEventBus } from '../TerminalManager'
 
 /**
@@ -28,6 +28,10 @@ export interface PhoneSocketDeps {
     terminals: {
         attachRemote(id: string, sink: (data: string) => void): Promise<{ snapshot: string | null; cols: number; rows: number; detach: () => void } | null>
         writeInput(id: string, data: string): boolean
+        attachedPty?(id: string): unknown
+        isAlive?(id: string): boolean
+        hasTerminal?(id: string): boolean
+        awaitsNewShell?(id: string): boolean
         events: TerminalEventBus
     }
     recordPhoneInput(sessionId: string, detail: string): void
@@ -104,10 +108,11 @@ export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: Pho
     ws.on('error', cleanup)
 
     let typed = false
+    let finishingLine: { keys: string[]; length: number } | null = null
     ws.on('message', (raw) => {
         // closing (revoked, Phone off, exited) or no longer allowed: nothing more reaches the pty
         if (closed || ws.readyState !== ws.OPEN || !stillAllowed()) return
-        let message: { type?: unknown; data?: unknown } | null = null
+        let message: { type?: unknown; data?: unknown; lineId?: unknown } | null = null
         try {
             message = JSON.parse(String(raw))
         } catch {
@@ -117,7 +122,7 @@ export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: Pho
             sendMessage({ type: 'error', reason: 'bad_message', message: 'Not a message.' })
             return
         }
-        if (message.type !== 'input') {
+        if (message.type !== 'input' && message.type !== 'line') {
             const sizeLike = message.type === 'resize' || 'cols' in message || 'rows' in message
             if (sizeLike) deps.onResizeRefused?.(sessionId)
             sendMessage(
@@ -127,20 +132,62 @@ export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: Pho
             )
             return
         }
+        const lineId = message.type === 'line' && typeof message.lineId === 'number' && Number.isSafeInteger(message.lineId) ? message.lineId : undefined
+        if (message.type === 'line' && lineId === undefined) {
+            sendMessage({ type: 'error', reason: 'bad_message', message: 'Invalid line number.' })
+            return
+        }
         if (role !== 'drive') {
-            sendMessage({ type: 'error', reason: 'view_only', message: 'This device can only watch.' })
+            sendMessage({ type: 'error', lineId, reason: 'view_only', message: 'This device can only watch.' })
             return
         }
         if (typeof message.data !== 'string' || message.data.length === 0) return
-        if (message.data.length > PHONE_MAX_INPUT_LENGTH) {
-            sendMessage({ type: 'error', reason: 'too_large', message: `Input is limited to ${PHONE_MAX_INPUT_LENGTH} characters at a time.` })
+        const pending = lineId === undefined ? finishingLine : null
+        if ((pending?.length ?? 0) + message.data.length > PHONE_MAX_INPUT_LENGTH) {
+            sendMessage({ type: 'error', lineId, reason: 'too_large', message: `Input is limited to ${PHONE_MAX_INPUT_LENGTH} characters at a time.` })
+            return
+        }
+        if (pending) {
+            pending.keys.push(message.data)
+            pending.length += message.data.length
             return
         }
         if (!typed) {
             typed = true
             deps.personWrites?.(sessionId)
         }
-        if (deps.terminals.writeInput(sessionId, message.data)) deps.recordPhoneInput(sessionId, 'typed in the terminal')
+        const refused = (lineId?: number): void => sendMessage({
+            type: 'error', lineId, reason: 'input_refused', message: 'The terminal did not accept the input. Check the connection.'
+        })
+        const starting = lineId !== undefined && deps.terminals.hasTerminal?.(sessionId) === false
+        if (lineId !== undefined && (finishingLine || deps.terminals.awaitsNewShell?.(sessionId))) return refused(lineId)
+        const pty = deps.terminals.attachedPty?.(sessionId)
+        if (!deps.terminals.writeInput(sessionId, message.data)) return refused(lineId)
+        deps.recordPhoneInput(sessionId, 'typed in the terminal')
+        if (lineId === undefined) return
+
+        // Accepted input stays with this terminal even when the phone stops listening.
+        const canWrite = (): boolean => stillAllowed() && deps.sessionExists(sessionId) && (starting ||
+            (deps.terminals.isAlive?.(sessionId) !== false && deps.terminals.attachedPty?.(sessionId) === pty))
+        const enter = (): void => {
+            const keys = finishingLine?.keys ?? []
+            finishingLine = null
+            if (!canWrite() || !deps.terminals.writeInput(sessionId, '\r')) {
+                sendMessage({ type: 'error', lineId, reason: 'input_refused', message: 'Enter was not sent. Check the terminal before sending again.' })
+                return
+            }
+            deps.recordPhoneInput(sessionId, 'typed in the terminal')
+            sendMessage({ type: 'accepted', lineId })
+            for (const key of keys) {
+                if (!canWrite()) break
+                if (deps.terminals.writeInput(sessionId, key)) deps.recordPhoneInput(sessionId, 'typed in the terminal')
+                else refused()
+            }
+        }
+        // Queue both parts for the same start. A running shell needs the usual gap.
+        if (starting) return enter()
+        finishingLine = { keys: [], length: 0 }
+        setTimeout(enter, PHONE_ENTER_GAP_MS)
     })
 
     void deps.terminals.attachRemote(sessionId, sink).then((attached) => {
@@ -155,7 +202,7 @@ export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: Pho
             return
         }
         detach = attached.detach
-        sendMessage({ type: 'snapshot', data: attached.snapshot ?? '', cols: attached.cols, rows: attached.rows, role })
+        sendMessage({ type: 'snapshot', data: attached.snapshot ?? '', cols: attached.cols, rows: attached.rows, role, lineAck: true })
         for (const data of queued.splice(0)) sendMessage({ type: 'output', data })
         ready = true
     })

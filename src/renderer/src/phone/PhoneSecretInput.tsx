@@ -9,7 +9,7 @@ import { validSecret } from './secretPrompt'
  * another prompt takes its place or the connection changes.
  * After ovis src/components/SecretInput.tsx (MIT).
  */
-export function PhoneSecretInput({ prompt, connected, onSend }: { prompt: string; connected: boolean; onSend: (value: string) => boolean }) {
+export function PhoneSecretInput({ prompt, connected, pending, onSend }: { prompt: string; connected: boolean; pending?: boolean; onSend: (value: string) => boolean }) {
     const input = useRef<HTMLInputElement>(null)
     const [error, setError] = useState<string | null>(null)
     const [isSent, setIsSent] = useState(false)
@@ -49,7 +49,7 @@ export function PhoneSecretInput({ prompt, connected, onSend }: { prompt: string
             onSubmit={(event) => {
                 event.preventDefault()
                 const field = input.current
-                if (!field || !connected) return
+                if (!field || !connected || pending) return
                 let value = field.value
                 // the second press of a double tap on Send
                 if (isSent && !value) return
@@ -73,6 +73,7 @@ export function PhoneSecretInput({ prompt, connected, onSend }: { prompt: string
                 <input
                     ref={input}
                     type="password"
+                    readOnly={pending}
                     data-testid="phone-terminal-secret"
                     aria-label="Password or PIN"
                     placeholder="Sent straight to the terminal, never kept"
@@ -83,7 +84,7 @@ export function PhoneSecretInput({ prompt, connected, onSend }: { prompt: string
                     maxLength={4096}
                     enterKeyHint="send"
                 />
-                <button type="submit" aria-label="Send" data-testid="phone-terminal-secret-send" disabled={!connected}>
+                <button type="submit" aria-label="Send" data-testid="phone-terminal-secret-send" disabled={!connected || pending}>
                     <Send size={15} />
                 </button>
             </div>

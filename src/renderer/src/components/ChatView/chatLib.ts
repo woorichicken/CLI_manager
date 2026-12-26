@@ -7,6 +7,7 @@ import type { ChatCommand, ChatOpenMode, ConversationPart, ConversationSnapshot,
 import { BROWSER_PAGE_EXTENSIONS, SYSTEM_TYPES } from '../../../../shared/fileKinds'
 import { SKILL_CHARS_MAX, SKILL_LINES_MAX, withQuotes, withSkillQuotes, type Quotes, type ReplyTo } from '../../../../shared/replyTo'
 import { SESSION_LINK_REGEX } from '../../utils/sessionLink'
+import { ANSWER_LINK } from './threadTurns'
 
 // ---------------------------------------------------------------- file paths (src/lib/filePaths.ts)
 
@@ -373,8 +374,9 @@ const secondOf = (ts: string | null | undefined): number => (ts ? Math.floor(Dat
 export function answerRepliedTo(turns: readonly ConversationTurn[], reply: ReplyTo, whole: boolean): number {
     const lines = reply.quote.replace(/…$/, '').split('\n').map(lettersOf).filter(Boolean)
     const hasWords = (index: number): boolean => {
-        const written = lettersOf(turns[index].parts.flatMap((part) => (part.kind === 'text' ? [part.text] : [])).join('\n'))
-        return lines.length > 0 && lines.every((line) => written.includes(line))
+        const source = turns[index].parts.flatMap((part) => (part.kind === 'text' ? [part.text] : [])).join('\n')
+        const matches = (written: string): boolean => lines.every((line) => written.includes(line))
+        return lines.length > 0 && (matches(lettersOf(source)) || matches(lettersOf(source.replace(ANSWER_LINK, '$1'))))
     }
     const at = secondOf(reply.at)
     const answers = turns.flatMap((turn, index) => {
@@ -382,7 +384,6 @@ export function answerRepliedTo(turns: readonly ConversationTurn[], reply: Reply
         const start = secondOf(turn.ts ?? turn.end_ts)
         return reply.at === null || (start <= at && at <= secondOf(turn.end_ts ?? turn.ts)) ? [index] : []
     })
-    if (reply.at !== null && answers.length === 1) return answers[0]
     if (reply.at === null && !whole) return -1
     const worded = answers.filter(hasWords)
     return worded.length === 1 ? worded[0] : -1

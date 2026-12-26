@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type {
     AgentRetry,
     BackgroundTaskList,
@@ -21,7 +22,7 @@ import type {
     UnsentMessage
 } from '../shared/conversation'
 import { sameWords, startsWithWords, wordsOf, type ReadTurns, type StarTurnRef } from '../shared/stars'
-import { ATTACHMENT_IMAGE_REF, CHAT_TURN_LIMIT, CHAT_TURN_MAX, chatAgentOf, drivesChat, listsCommands, MAX_CHAT_TEXT_LENGTH, SCREEN_BEHIND_CODE, terminalCommand } from '../shared/conversation'
+import { ATTACHMENT_IMAGE_REF, CHAT_TURN_LIMIT, CHAT_TURN_MAX, DRAFT_TARGET_CHANGED, chatAgentOf, drivesChat, listsCommands, MAX_CHAT_TEXT_LENGTH, SCREEN_BEHIND_CODE, terminalCommand } from '../shared/conversation'
 // the chat's own functions (pure): a phone may open what the chat shows as a link, by the same reading
 import { addLinkedText, mentionedPaths } from '../renderer/src/components/ChatView/chatMentions'
 import { opencodeAwaitsSecondEsc, rowsThroughInputBox, rowsWithoutSnow, screenAgentMode, screenBackground, screenRetry, screenShowsBusy, screenShowsCodexPrompt, screenShowsInputBox } from './screenLines'
@@ -555,6 +556,7 @@ export class ConversationService {
         const info = this.deps.session(sessionId)
         const base = {
             sessionId,
+            draftTarget: draftTarget(sessionId, info),
             ...(info?.name ? { sessionName: info.name } : {}),
             ...(info?.remoteHost ? { remoteHost: info.remoteHost } : {}),
             ...(entry.catchingUpWith ? { catchingUpWith: entry.catchingUpWith } : {}),
@@ -926,6 +928,17 @@ export class ConversationService {
         if (!this.deps.hasTerminal(sessionId)) return { status: 'rejected', reason: 'not_running', message: 'The terminal for this session is not running.' }
         if (this.deps.mirror.hasExited(sessionId)) return { status: 'rejected', reason: 'exited', message: 'The shell in this session has exited.' }
 
+        const changed = (typed = false): ChatSendResult | null => {
+            if (options.draftTarget === undefined) return null
+            const currentTarget = draftTarget(sessionId, this.deps.session(sessionId)) ?? null
+            return currentTarget === options.draftTarget ? null : {
+                status: 'rejected', reason: 'conversation_changed', currentTarget,
+                message: typed ? 'The conversation changed. Your text may still be in the terminal input box.' : DRAFT_TARGET_CHANGED
+            }
+        }
+        const mismatch = changed()
+        if (mismatch) return mismatch
+        const allowed = options.draftTarget === undefined ? sender?.allowed : () => (sender?.allowed() ?? true) && !changed()
         const entry = this.entry(sessionId)
         const pty = this.deps.attachedPty?.(sessionId)
         const id = `q${++queueSequence}`
@@ -943,7 +956,7 @@ export class ConversationService {
                 const now = this.blockedReason(sessionId, entry)
                 if (now?.status !== 'rejected' || now.reason !== 'input_busy') return now
                 if (sender && !sender.allowed()) return REVOKED
-                return this.clearDraft(sessionId, entry, expected, now, sender ? () => sender.allowed() : undefined)
+                return changed() ?? this.clearDraft(sessionId, entry, expected, now, allowed)
             }, pty)
         }
         if (blocked) {
@@ -965,6 +978,11 @@ export class ConversationService {
         if (sender && !sender.allowed()) {
             this.dropIfIdle(sessionId, entry)
             return REVOKED
+        }
+        const moved = changed()
+        if (moved) {
+            this.dropIfIdle(sessionId, entry)
+            return moved
         }
         const queue = (place: 'push' | 'unshift' = 'push'): void => {
             entry.queue[place]({
@@ -999,13 +1017,19 @@ export class ConversationService {
                 await this.refreshScreen(sessionId, entry, true)
                 const now = this.blockedReason(sessionId, entry)
                 if (now) return now
-                const submitted = await this.typeChat(sessionId, text, sender?.allowed)
+                const different = changed()
+                if (different) return different
+                const submitted = await this.typeChat(sessionId, text, allowed)
                 this.bump(sessionId, entry)
                 return submitted ? ({ status: 'sent' } as ChatSendResult) : this.notSubmitted(sessionId)
             } catch (error) {
                 if ((error as { code?: string }).code === OUTCOME_UNKNOWN_CODE) {
                     this.bump(sessionId, entry)
                     return { status: 'sent', notice: error instanceof Error ? error.message : String(error) }
+                }
+                if ((error as { code?: string }).code === 'revoked') {
+                    if (sender && !sender.allowed()) return REVOKED
+                    return changed(wasTyped(error)) ?? REVOKED
                 }
                 return this.keptByReplaced(sessionId, error) ? waitForNewTerminal() : rejection(error)
             } finally {
@@ -2308,6 +2332,11 @@ function clearableDraft(box: { typed: string; clipped?: boolean; typedRows?: num
     const typed = box.typed.trim()
     if (!typed || typed.startsWith('!') || DRAFT_PLACEHOLDER.test(typed)) return null
     return typed
+}
+
+function draftTarget(sessionId: string, info: ConversationSessionInfo | null): string | undefined {
+    if (!info?.cliSessionId) return undefined
+    return createHash('sha256').update(JSON.stringify([sessionId, agentOf(info), info.cliSessionId])).digest('hex')
 }
 
 function agentOf(info: ConversationSessionInfo | null): ChatAgent | null {

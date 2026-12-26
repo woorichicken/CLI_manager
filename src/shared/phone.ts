@@ -423,18 +423,23 @@ export type PhoneTestPushResult =
 
 export type PhoneTerminalServerMessage =
     /** history to draw first, at this size */
-    | { type: 'snapshot'; data: string; cols: number; rows: number; role: PhoneRole }
+    | { type: 'snapshot'; data: string; cols: number; rows: number; role: PhoneRole; lineAck?: true }
     /** live pty output, in order */
     | { type: 'output'; data: string }
     /** the Mac resized the pty (its window); the phone redraws at the new size */
     | { type: 'size'; cols: number; rows: number }
     | { type: 'exit' }
     /** a message the server refused; the connection stays open */
-    | { type: 'error'; reason: 'view_only' | 'resize_not_allowed' | 'bad_message' | 'too_large'; message: string }
+    | { type: 'error'; reason: 'view_only' | 'resize_not_allowed' | 'bad_message' | 'too_large' | 'input_refused'; message: string; lineId?: number }
+    | { type: 'accepted'; lineId: number }
 
 export type PhoneTerminalClientMessage =
     /** keys and text for the pty, as the terminal would send them */
     | { type: 'input'; data: string }
+    /** The Mac sends Enter and acknowledges the completed line. */
+    | { type: 'line'; data: string; lineId: number }
+
+export const PHONE_ENTER_GAP_MS = 60
 
 /** The longest single input message the server takes (a pasted paragraph is fine). */
 export const PHONE_MAX_INPUT_LENGTH = 16_000

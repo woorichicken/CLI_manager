@@ -18,7 +18,7 @@ import type {
     PromptMenu,
     SessionMention
 } from '../../shared/conversation'
-import { ATTACHMENT_IMAGE_REF, MAX_ATTACH_BYTES, MAX_CHAT_TEXT_LENGTH } from '../../shared/conversation'
+import { ATTACHMENT_IMAGE_REF, chatSendOptions, MAX_ATTACH_BYTES, MAX_CHAT_TEXT_LENGTH } from '../../shared/conversation'
 import type { PhoneSessionsResponse } from '../../shared/phone'
 import {
     PHONE_API,
@@ -688,8 +688,7 @@ async function handleChat(
         case 'send': {
             const text = typeof body.text === 'string' ? body.text : ''
             // «Clear and send» (C-1): only the text the refusal showed; main checks the box still holds it
-            const clearDraft = typeof body.clearDraft === 'string' ? body.clearDraft : undefined
-            const result = await c.send(sessionId, text, sender, clearDraft !== undefined ? { clearDraft } : undefined)
+            const result = await c.send(sessionId, text, sender, chatSendOptions(body))
             if (result.status !== 'rejected') deps.recordPhoneInput(sessionId, `chat message ${result.status} (${text.length} chars)`)
             send(res, 200, result)
             return
