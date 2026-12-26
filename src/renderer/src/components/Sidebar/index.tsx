@@ -1650,7 +1650,7 @@ export function Sidebar({
                     </div>
                 ) : starredView.open ? (
                     <div data-testid="sidebar-starred-list" className="flex-1 overflow-y-auto px-2 pb-2">
-                        <SidebarStarred rows={starredView.rows} selectedId={starredView.selectedId} onOpen={(row) => void starredView.openRow(row)} />
+                        <SidebarStarred rows={starredView.rows} selectedId={starredView.selectedId} onOpen={(row) => void starredView.openRow(row)} onPick={starredView.pickInChat} />
                     </div>
                 ) : isAllSessionsView ? (
                     <>

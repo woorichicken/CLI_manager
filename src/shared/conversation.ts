@@ -18,7 +18,7 @@ import type { PluginMentionGroup } from './plugins'
 import type { ChatMac, MacMentionSetting, OpenOnMacResult } from './macMention'
 
 import type { ChatDictation } from './dictation'
-import type { StarMiss, StarredMessage, StarResult, StarTurnRef } from './stars'
+import type { StarMiss, StarredMessage, StarMoveResult, StarPick, StarResult, StarTurnRef } from './stars'
 
 /** Evidence of skill activity, not a claim that the skill's workflow completed. */
 export interface SkillActivity {
@@ -721,6 +721,10 @@ export interface ChatStars {
     subscribeWanted(sessionId: string, onChange: () => void): () => void
     /** the wanted star was shown, or `miss` says why it could not be */
     settle(starId: string, miss?: StarMiss): void
+    picking(): StarPick | null
+    subscribePicking(onChange: () => void): () => void
+    pick(turn: StarTurnRef): Promise<StarMoveResult>
+    endPicking(sessionId: string): void
 }
 
 export interface ChatTransport {

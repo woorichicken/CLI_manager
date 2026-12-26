@@ -46,6 +46,14 @@ export interface StarTurnRef {
 
 export type StarResult = { ok: true } | { ok: false; message: string }
 
+export interface StarPick {
+    starId: string
+    sessionId: string
+    first: StarredMessage
+}
+
+export type StarMoveResult = { ok: true; canUndo: boolean; first: StarredMessage } | { ok: false; message: string }
+
 /**
  * Whether a star whose conversation is in no open session can be opened again. `closed`: ask the person. The rest say
  * why not — `no-record`: the agent's file is gone · `no-folder`: the folder it ran in is gone · `remote`: it ran on another machine.

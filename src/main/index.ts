@@ -2415,6 +2415,12 @@ const isFolder = (dir: string): boolean => {
 const starredMessages = new StarredMessages({
     store: new StarStore(path.join(app.getPath('userData'), 'starred-messages.json')),
     conversation: (sessionId, ref) => conversationService.turnToStar(sessionId, ref),
+    turns: (sessionId, conversationId) => conversationService.turnsToStar(sessionId, conversationId),
+    mayBeBehind: (sessionId) => {
+        const remote = sessionById(sessionId)?.remote
+        if (!remote) return false
+        return !remoteTranscripts.isCurrent(sessionId) || hostCatalog.inputRefusal(remote) !== null || remoteSessions.inputRefusal(sessionId, true) !== null
+    },
     session: (sessionId) => {
         const workspace = storedWorkspaces().find((w) => w.sessions?.some((s) => s.id === sessionId))
         const session = workspace?.sessions.find((s) => s.id === sessionId)
@@ -6410,6 +6416,8 @@ app.whenReady().then(async () => {
     ipcMain.handle('stars-unstar', (_e, id: string) => starredMessages.unstar(id))
     ipcMain.handle('stars-restore', (_e, id: string) => starredMessages.restore(id))
     ipcMain.handle('stars-note', (_e, id: unknown, note: unknown) => starredMessages.note(String(id), typeof note === 'string' ? note : ''))
+    ipcMain.handle('stars-move', (_e, id: string, sessionId: string | null, goesOn: boolean, ref?: StarTurnRef) => starredMessages.move(id, sessionId, goesOn, ref))
+    ipcMain.handle('stars-undo-move', (_e, id: string, sessionId: string | null) => starredMessages.undoMove(id, sessionId))
     ipcMain.handle('stars-text', (_e, id: string) => starredMessages.text(id))
     ipcMain.handle('stars-reach', (_e, id: string) => starredMessages.reach(id))
     ipcMain.handle('stars-reopen', (_e, id: string) => starredMessages.reopen(id))

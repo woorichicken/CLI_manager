@@ -254,6 +254,7 @@ test.describe('T850 what is kept, and opening it again', () => {
         const stars = new StarredMessages({
             store,
             conversation: () => ({ agent: 'claude', read: read([...before, said]) }),
+            turns: () => ({ agent: 'claude', read: read([...before, said]) }),
             session: () => ({ name: 'Parser', workspaceName: 'shop', cwd: dir, command: 'cldy --model opus' }),
             openSession: () => undefined,
             hasRecord: () => true,
