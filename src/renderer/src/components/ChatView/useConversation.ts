@@ -2,6 +2,30 @@ import { useEffect, useRef, useState } from 'react'
 import type { ChatTransport, ConversationSnapshot } from '../../../../shared/conversation'
 import { CHAT_TURN_LIMIT } from '../../../../shared/conversation'
 
+function sameTurnValue(left: unknown, right: unknown): boolean {
+    if (Object.is(left, right)) return true
+    if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false
+    if (Array.isArray(left) || Array.isArray(right)) {
+        return Array.isArray(left) && Array.isArray(right) && left.length === right.length &&
+            left.every((value, index) => sameTurnValue(value, right[index]))
+    }
+    const a = left as Record<string, unknown>
+    const b = right as Record<string, unknown>
+    const keys = Object.keys(a)
+    return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && sameTurnValue(a[key], b[key]))
+}
+
+export function reuseUnchangedTurns(previous: ConversationSnapshot, next: ConversationSnapshot): ConversationSnapshot {
+    if (previous.sessionId !== next.sessionId || previous.conversationId !== next.conversationId ||
+        previous.remoteHost !== next.remoteHost || previous.totalTurns !== next.totalTurns ||
+        previous.turns.length !== next.turns.length) return next
+    const turns = next.turns.map((turn, index) => {
+        const prior = previous.turns[index]
+        return sameTurnValue(prior, turn) ? prior : turn
+    })
+    return { ...next, turns }
+}
+
 /**
  * The session's conversation through the transport: one fetch on mount, then
  * one per change notice. Notices that arrive while a fetch is in flight fold
@@ -17,6 +41,8 @@ export function useConversation(transport: ChatTransport, sessionId: string, lim
 
     useEffect(() => {
         const local = { inFlight: false, again: false, live: true }
+        let previous: ConversationSnapshot | undefined
+        let previousClock: string | undefined
         state.current = local
         const fetchNow = (): void => {
             if (local.inFlight) {
@@ -27,7 +53,12 @@ export function useConversation(transport: ChatTransport, sessionId: string, lim
             transport
                 .getConversation(sessionId, limit)
                 .then((next) => {
-                    if (local.live) setSnapshot(next)
+                    if (!local.live) return
+                    const { locale, timeZone } = Intl.DateTimeFormat().resolvedOptions()
+                    const clock = `${new Date().toDateString()} ${locale} ${timeZone}`
+                    previous = previous && previousClock === clock ? reuseUnchangedTurns(previous, next) : next
+                    previousClock = clock
+                    setSnapshot(previous)
                 })
                 .catch((error) => console.error('[chat] conversation read failed', error))
                 .finally(() => {
