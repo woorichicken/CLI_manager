@@ -319,6 +319,7 @@ export interface ConversationServiceDeps {
     answerHoldMs?: number
     /** The user turns the Control API typed, marked `via` (ApiInputLog.mark). Absent: none are marked. */
     markApiTurns?(sessionId: string, turns: ConversationTurn[], agent: ChatAgent): ConversationTurn[]
+    markApiTurnsForSnapshot?(sessionId: string, turns: ConversationTurn[], agent: ChatAgent): Promise<ConversationTurn[]>
     /**
      * When a session is a reply thread (an anchored fork — its relation's time), else null: its first message gets
      * the work-session brief (threadBrief.ts, fb-1204 a71d6af7). Absent: no session is a thread.
@@ -558,7 +559,10 @@ export class ConversationService {
             const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
             this.dropIfIdle(sessionId, entry)
             if (read === null) return { ...base, agent, conversationId: info.cliSessionId, unavailable: 'not-found', turns: [], totalTurns: 0, truncated: false }
-            const all = this.turnsAsShown(sessionId, info, agent, read.turns)
+            const marked = this.deps.markApiTurnsForSnapshot
+                ? await this.deps.markApiTurnsForSnapshot(sessionId, read.turns, agent)
+                : this.deps.markApiTurns?.(sessionId, read.turns, agent) ?? read.turns
+            const all = this.turnsAsShown(sessionId, info, marked)
             const turns = all.slice(-Math.max(1, Math.min(limit, CHAT_TURN_MAX)))
             // the screen follows shift+tab at once; the record only names the mode of the last prompt
             const screenMeta = agent === 'claude' ? { ...(entry.screenMode ? { mode: entry.screenMode } : {}), ...(entry.background ? { background: entry.background } : {}) } : {}
@@ -573,11 +577,9 @@ export class ConversationService {
         }
     }
 
-    private turnsAsShown(sessionId: string, info: ConversationSessionInfo, agent: ChatAgent, turns: ConversationTurn[]): ConversationTurn[] {
-        // matched over the whole read: an entry whose turn is above the page must not take a later one
-        const marked = this.deps.markApiTurns ? this.deps.markApiTurns(sessionId, turns, agent) : turns
+    private turnsAsShown(sessionId: string, info: ConversationSessionInfo, turns: ConversationTurn[]): ConversationTurn[] {
         // a thread's first message shows the person's words: what the renderer compares with what it sent (fb-1204 a71d6af7)
-        const briefed = stripThreadBrief(marked)
+        const briefed = stripThreadBrief(turns)
         const botName = info.bot ?? this.deps.remoteBotName?.(sessionId)
         return botName ? stripBotPreamble(briefed, botName) : briefed
     }
@@ -592,7 +594,8 @@ export class ConversationService {
             const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
             if (!read) return null
             if (read.changed) this.bump(sessionId, entry)
-            const turns = this.turnsAsShown(sessionId, info, agent, read.turns)
+            const marked = this.deps.markApiTurns?.(sessionId, read.turns, agent) ?? read.turns
+            const turns = this.turnsAsShown(sessionId, info, marked)
             const turn = turns[ref.turnIndex]
             if (!turn || turn.role !== ref.role || turn.ts !== ref.turnTs) return null
             const wentOn = turn.role === 'assistant' && ref.turnIndex === turns.length - 1 && startsWithWords(turn, ref.words)
