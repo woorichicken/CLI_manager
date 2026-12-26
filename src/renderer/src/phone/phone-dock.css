@@ -193,6 +193,9 @@
 }
 
 /* --- usage (3b4efdfc): the Dock panel's frame, a bar per limit --- */
+.phone-usage-panel {
+    overflow-wrap: anywhere;
+}
 .phone-usage-group {
     padding-bottom: 6px;
     border-bottom: 1px solid var(--border-color);
@@ -204,7 +207,7 @@
 }
 .phone-usage-bar {
     display: grid;
-    grid-template-columns: 28px minmax(0, 1fr) 40px;
+    grid-template-columns: minmax(28px, max-content) minmax(0, 1fr) 40px;
     grid-template-areas: 'label track pct' '. reset reset';
     align-items: center;
     column-gap: 8px;
@@ -212,6 +215,8 @@
     font-size: 12px;
 }
 .phone-usage-bar-label {
+    max-width: 100px;
+    overflow-wrap: anywhere;
     grid-area: label;
     color: var(--text-secondary);
 }
@@ -270,6 +275,8 @@
     background: var(--ph-bg-59-130-246-02);
 }
 .phone-usage-badge.is-dim {
+    max-width: 45%;
+    overflow-wrap: anywhere;
     color: var(--text-secondary);
     background: var(--ph-bg-255-255-255-006);
 }

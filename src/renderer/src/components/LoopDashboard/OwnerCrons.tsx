@@ -25,7 +25,7 @@ export function OwnerMacMark({ mac }: { mac: OwnerMac }): React.ReactElement {
 
 export function OwnerMacFilter({ macs, value, onChange }: { macs: OwnerMac[]; value: string | null; onChange: (value: string | null) => void }): React.ReactElement {
     return (
-        <div className="px-3 py-2 border-b border-white/5 shrink-0">
+        <div className="min-w-0 flex-1">
             <select
                 aria-label="Which Mac's jobs"
                 className="w-full bg-white/5 border border-white/10 rounded px-1.5 py-1 text-xs text-gray-300 focus:outline-none focus:border-purple-400/60"
@@ -45,18 +45,18 @@ export function OwnerCronRow({ cron: { mac, copy }, selected, onPick }: { cron: 
     return (
         <button
             onClick={onPick}
-            className={clsx('w-full text-left px-3 py-2 border-b border-white/5', selected ? 'bg-white/5' : 'hover:bg-white/[0.03]', !mac.reachable && 'opacity-60')}
+            className={clsx('w-full text-left px-3 py-2 border-b border-white/5', selected ? 'bg-blue-500/20' : 'hover:bg-white/[0.03]', !mac.reachable && 'opacity-60')}
             data-testid="autocron-owner-item"
             data-owner={mac.id}
         >
             <div className="flex items-center gap-2">
                 <CalendarClock size={12} className={copy.enabled && mac.reachable ? 'text-purple-400 shrink-0' : 'text-gray-600 shrink-0'} />
                 <span className={`flex-1 min-w-0 text-sm truncate ${copy.enabled ? 'text-gray-200' : 'text-gray-500'}`}>{copy.name}</span>
-                <OwnerMacMark mac={mac} />
             </div>
-            <div className="flex justify-between gap-2 text-[11px] mt-0.5 pl-5">
+            <div className="flex items-center justify-between gap-1 text-[11px] mt-0.5 pl-5">
                 <span className="truncate text-gray-500">{!mac.reachable ? 'can\'t be reached' : !copy.enabled ? 'paused' : `next ${formatWhen(copy.nextRunAt)}`}</span>
-                <span className="shrink-0"><RunStatus run={copy.lastRun} /></span>
+                {copy.lastRun && copy.lastRun.status !== 'started' && <span className="shrink-0"><RunStatus run={copy.lastRun} /></span>}
+                <OwnerMacMark mac={mac} />
             </div>
         </button>
     )

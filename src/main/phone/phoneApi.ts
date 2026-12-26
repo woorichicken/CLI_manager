@@ -1,3 +1,4 @@
+import { maskUsageList } from '../UsageListReader'
 import type http from 'http'
 import type {
     AttachResult,
@@ -160,7 +161,7 @@ export interface PhoneApiDeps {
      * typed). Never another session. Absent: no open route.
      */
     openBot?(name: string): Promise<PhoneBotOpenResponse | PhoneRefusal>
-    /** The Mac checklist panel's answer to a bot's needs_you item, and the bot told of it. Absent: no answer route. */
+    /** The Mac Checklists tab's answer to a bot's needs_you item, and the bot told of it. Absent: no answer route. */
     answerBotItem?(input: { checklistId: string; itemId: string; askId?: string; text: string }): PhoneBotAnswered | PhoneRefusal
     /** A person writes into this session from the phone: one Autocron opened in the background is theirs from here on. */
     personWrites?(sessionId: string): void
@@ -281,7 +282,7 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
     if (path === PHONE_API.usage && method === 'GET' && deps.usage) {
         const body = await deps.usage()
         if (!deps.stillAllowed()) return refuseRevoked(res)
-        send(res, 200, body)
+        send(res, 200, maskUsageList(body, deps.maskLine))
         return
     }
 

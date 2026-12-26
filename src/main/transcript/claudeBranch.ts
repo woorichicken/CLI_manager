@@ -76,8 +76,9 @@ export function followClaudeBranch(branch: ClaudeBranch, line: Buffer, start: nu
   // a compaction's boundary starts a chain of its own, and names the record it continues
   const parent = entry.parentUuid === null ? typeof entry.logicalParentUuid === "string" ? entry.logicalParentUuid : null
     : typeof entry.parentUuid === "string" ? entry.parentUuid : undefined;
-  const prompt = opensClaudeTurn(text);
-  const echo = !prompt && claudeCommandEchoRecord(entry as Parameters<typeof claudeCommandEchoRecord>[0]);
+  const repeated = entry.uuid.length > 0 && branch.ends.has(entry.uuid);
+  const prompt = !repeated && opensClaudeTurn(text);
+  const echo = !repeated && !prompt && claudeCommandEchoRecord(entry as Parameters<typeof claudeCommandEchoRecord>[0]);
   if (branch.echo && typeof parent === "string" && branch.echo.line.has(parent)) {
     if (prompt) { branch.forks.push(branch.echo.range); branch.echo = undefined; } else branch.echo.line.add(entry.uuid);
   } else if (prompt) branch.echo = undefined;
@@ -89,7 +90,7 @@ export function followClaudeBranch(branch: ClaudeBranch, line: Buffer, start: nu
       else branch.echo = { range, line: new Set([entry.uuid]) };
     }
   }
-  if (entry.type === "assistant") branch.answers.push(start);
+  if (!repeated && entry.type === "assistant") branch.answers.push(start);
   branch.ends.set(entry.uuid, end);
   branch.last = entry.uuid;
   return entry;

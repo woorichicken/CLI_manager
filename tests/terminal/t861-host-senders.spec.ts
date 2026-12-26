@@ -2,6 +2,8 @@ import { test, expect } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { HOST_READ_AFTER_MS } from '../../src/main/HostApiInputs'
+import { inputHash } from '../../src/main/ApiInputLog'
 import { sandbox } from './fixtures/fake-ssh-host'
 import { launchAppWithWorkspaces, closeApp, resizeMainWindow, type LaunchResult, APP_ROOT, REPO_ROOT } from './helpers'
 
@@ -19,6 +21,9 @@ const q = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`
 const CONVERSATION = '86186186-0000-0000-0000-000000000001'
 const FROM_LEAD = '[이벤트 팀장] 검수가 끝나면 알려 줘'
 const FROM_PERSON = '새 기능이 어떤 거야?'
+const LATE_AGENT_HEAD = '[Test lead → Test receiver] Report from the queue'
+const LATE_AGENT = [LATE_AGENT_HEAD, ...Array.from({ length: 12 }, (_, i) => `Line ${i + 1}: synthetic follow-up about the verification results and the remaining checks.`)].join('\n')
+const LATE_PERSON = '[Test lead → Test receiver] A person typed this line'
 
 type Api = (method: string, route: string, body?: unknown, headers?: Record<string, string>) => Promise<{ status: number; json: any }>
 async function controlApi(home: string): Promise<Api> {
@@ -49,7 +54,7 @@ test('T861 the MacBook knows which messages in a session of the Mini another ses
         fs.writeFileSync(agent, `#!/bin/sh
 P="$HOME/.claude/projects/-h"; mkdir -p "$P" "$HOME/.claude/sessions"
 printf '{"pid":%s,"sessionId":"%s","kind":"interactive","entrypoint":"cli"}' $$ ${CONVERSATION} > "$HOME/.claude/sessions/$$.json"
-exec ${q(process.execPath)} ${q(path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock.cjs'))} --transcript "$P/${CONVERSATION}.jsonl"
+exec ${q(process.execPath)} ${q(path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock.cjs'))} --transcript "$P/${CONVERSATION}.jsonl" --paste-placeholder --work-ms 22000
 `, { mode: 0o755 })
         const miniApi = path.join(box.home, '.climanager')
         const mini = await launchAppWithWorkspaces([{ id: 'ws-mini', path: temp('climanager-t861-mini-'), name: 'Mini work', sessions: [{ id: 'mini-lead', name: '이벤트 팀장' }] }], {
@@ -114,6 +119,43 @@ exec ${q(process.execPath)} ${q(path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock
         expect(listed.json.entries[0]).toMatchObject({ from: 'mini-lead', fromName: '이벤트 팀장' })
         expect(JSON.stringify(listed.json), 'who and when, never the words').not.toContain('검수')
         expect((await miniCall('GET', '/v1/sessions/none/api-inputs')).status).toBe(404)
+
+        await test.step('a later report queued while busy stays hidden on its first render', async () => {
+            const composer = chat.locator('textarea')
+            await composer.fill(LATE_PERSON)
+            await composer.press('Enter')
+            await expect(turns.filter({ hasText: LATE_PERSON })).toBeVisible()
+            await expect(chat.getByTestId('chat-working')).toBeVisible()
+            await page.waitForTimeout(HOST_READ_AFTER_MS.at(-1)! + 1000)
+            await expect(chat.getByTestId('chat-working')).toBeVisible()
+            await chat.evaluate((root, marker) => {
+                const inspect = () => {
+                    if (Array.from(root.querySelectorAll('[data-testid="chat-turn"]')).some((turn) => turn.textContent?.includes(marker))) {
+                        root.setAttribute('data-saw-late-agent', 'true')
+                    }
+                }
+                root.setAttribute('data-saw-late-agent', 'false')
+                new MutationObserver(inspect).observe(root, { childList: true, characterData: true, subtree: true })
+            }, LATE_AGENT_HEAD)
+            const sent = await miniCall('POST', `/v1/sessions/${id}/input`, { text: LATE_AGENT, refuseDraft: true }, {
+                'X-Caller-Session': 'mini-lead', 'X-Client-Name': 'clim'
+            })
+            expect(sent.status).toBe(200)
+            expect(sent.json.submitted).not.toBe(false)
+            const output = await miniCall('GET', `/v1/sessions/${id}/output?lines=60`)
+            expect(output.json.lines.join('\n')).toContain(`HELD: ${LATE_AGENT_HEAD}`)
+            const recorded = await miniCall('GET', `/v1/sessions/${id}/api-inputs`)
+            expect(recorded.json.entries).toContainEqual(expect.objectContaining({ h: inputHash(LATE_AGENT), from: 'mini-lead' }))
+            await expect.poll(() => page.evaluate(async ({ id, marker }) => {
+                const snapshot = await window.api.getConversation(id)
+                return snapshot?.turns.find((turn) => turn.role === 'user' &&
+                    turn.parts.some((part) => part.kind === 'text' && part.text.includes(marker)))?.via?.from
+            }, { id, marker: LATE_AGENT_HEAD }), { timeout: 20_000 }).toBe('이벤트 팀장')
+            await expect(chat.getByTestId('chat-hide-agents')).toHaveAttribute('aria-pressed', 'true')
+            await expect(turns.filter({ hasText: LATE_PERSON }).first()).toBeVisible()
+            await expect(turns.filter({ hasText: LATE_AGENT_HEAD })).toHaveCount(0)
+            await expect(chat).toHaveAttribute('data-saw-late-agent', 'false', { timeout: 1000 })
+        })
     } finally {
         for (const ctx of apps.splice(0).reverse()) await closeApp(ctx).catch(() => undefined)
         if (daemonPid) try { process.kill(daemonPid, 'SIGKILL') } catch { /* gone */ }

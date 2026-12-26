@@ -5,7 +5,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import type { ChatCommand, ChatTransport, ConversationTurn } from '../../src/shared/conversation'
-import { cutQuote, joinMessages, SKILL_CHARS_MAX, splitReply, withReply, withSkillReply, type ReplyTo } from '../../src/shared/replyTo'
+import { cutQuote, joinMessages, SKILL_CHARS_MAX, splitReply, withReply, withSkillQuotes, type ReplyTo } from '../../src/shared/replyTo'
 import { answerRepliedTo, replyMessage, replyPlace } from '../../src/renderer/src/components/ChatView/chatLib'
 import { answerOpening } from '../../src/renderer/src/components/ChatView/threadTurns'
 import { appendDraft, readDraft, replaceDraft, returnToDraft } from '../../src/renderer/src/components/ChatView/draftStore'
@@ -39,17 +39,17 @@ test('T1120 the message says which answer, quotes it, then the words — and com
 test('T1120 after a skill, which has to open the message: one line, cut to what Claude Code still runs', () => {
     const answered: ReplyTo = { at: AT, quote: '하루 전: 전액\n\n- 당일: 절반' }
     for (const words of ['/eli5', '/eli5 이걸로', '/eli5 이걸로\n표도 같이']) {
-        const message = withSkillReply(answered, words)!
+        const message = withSkillQuotes({ reply: answered }, words)!
         expect(message.startsWith(`${words}\n[Reply] To your answer of `)).toBe(true)
         expect(message.split('\n').length).toBeLessThanOrEqual(3)
         expect(splitReply(message)).toEqual({ reply: { at: AT, quote: '하루 전: 전액 - 당일: 절반' }, words })
     }
-    const long = withSkillReply({ at: AT, quote: 'word '.repeat(300) }, '/eli5 이걸로')!
+    const long = withSkillQuotes({ reply: { at: AT, quote: 'word '.repeat(300) } }, '/eli5 이걸로')!
     expect(long.length).toBeLessThanOrEqual(SKILL_CHARS_MAX)
     expect(long.length).toBeGreaterThan(SKILL_CHARS_MAX - 10)
     expect(splitReply(long).reply?.quote).toMatch(/^word word .*…$/)
-    expect(withSkillReply(answered, '/eli5 a\nb\nc'), 'no line left for the quote').toBeNull()
-    expect(withSkillReply({ at: AT, quote: 'word '.repeat(300) }, `/eli5 ${'x'.repeat(710)}`), 'no room left').toBeNull()
+    expect(withSkillQuotes({ reply: answered }, '/eli5 a\nb\nc'), 'no line left for the quote').toBeNull()
+    expect(withSkillQuotes({ reply: { at: AT, quote: 'word '.repeat(300) } }, `/eli5 ${'x'.repeat(710)}`), 'no room left').toBeNull()
     expect(splitReply('/eli5 see\n[Reply] To your answer: > x\nand more')).toEqual({ reply: null, words: '/eli5 see\n[Reply] To your answer: > x\nand more' })
 })
 
@@ -59,7 +59,7 @@ test('T1120 the mock Claude runs a skill with its quote, and takes one more line
         const record = path.join(dir, 'talk.jsonl')
         const spec = path.join(dir, 'spec.json')
         const send = (text: string): unknown[] => [['write', `\x1b[200~${text}\x1b[201~`], ['write', '\r'], ['wait', 0.6]]
-        const messages = [withSkillReply(reply, '/eli5 이걸로\n표도')!, '/eli5 이걸로\n\n[Reply] To your answer:\n> 당일', withReply(reply, '좋아')]
+        const messages = [withSkillQuotes({ reply }, '/eli5 이걸로\n표도')!, '/eli5 이걸로\n\n[Reply] To your answer:\n> 당일', withReply(reply, '좋아')]
         fs.writeFileSync(spec, JSON.stringify({
             argv: [process.execPath, path.join(__dirname, '../../scripts/mock-cli/chat-mock.cjs'), '--transcript', record, '--work-ms', '100'],
             env: { ...process.env, TERM: 'xterm-256color' }, steps: [['wait', 0.8], ...messages.flatMap(send)]
@@ -78,7 +78,7 @@ test('T1120 the mock Claude runs a skill with its quote, and takes one more line
 })
 
 test('T1120 a bare skill as Claude Code records it still shows its quote apart', () => {
-    const [words, block] = withSkillReply(reply, '/eli5')!.split('\n')
+    const [words, block] = withSkillQuotes({ reply }, '/eli5')!.split('\n')
     const echo = claudeCommandEcho(`<command-message>eli5</command-message>\n<command-name>${words}</command-name>\n<command-args>${block}</command-args>`)
     expect(splitReply(echo!.text)).toEqual({ reply, words: '/eli5' })
     expect(splitReply('/eli5 see [Reply] To your answer: > x').reply).toBeNull()
@@ -128,7 +128,7 @@ test('T1120 what goes to each agent, and why it does not', () => {
     ] as ChatCommand[]
     const long: ReplyTo = { at: AT, quote: 'word '.repeat(280).trim() }
     const from = (words: string, given: Partial<Parameters<typeof replyMessage>[2]> = {}, to = reply) =>
-        replyMessage(to, words, { commands, commandNotice: null, shortSkills: true, agentName: 'Claude', ...given })
+        replyMessage({ reply: to }, words, { commands, commandNotice: null, shortSkills: true, agentName: 'Claude', ...given })
 
     expect(from('/pitch-deck 하나\n둘\n셋')).toEqual({ refused: expect.stringMatching(/^\/pitch-deck runs only from 3 lines/) })
     for (const words of ['/pitch-deck', '/pitch-deck 하나\n둘\n셋\n넷']) {
@@ -140,7 +140,7 @@ test('T1120 what goes to each agent, and why it does not', () => {
     const reading = { commands: commands.slice(0, 1), commandNotice: 'Reading skills on Mini…' }
     expect(from('/pitch-deck 쉽게', reading)).toEqual({ refused: 'Reading skills on Mini… Send it again, or take the quote off (✕).' })
     expect(from('/model opus', reading)).toEqual({ refused: expect.stringMatching(/^\/model runs without a quote/) })
-    expect(from('/pitch-deck 쉽게', { ...reading, commands })).toEqual({ text: withSkillReply(reply, '/pitch-deck 쉽게') })
+    expect(from('/pitch-deck 쉽게', { ...reading, commands })).toEqual({ text: withSkillQuotes({ reply }, '/pitch-deck 쉽게') })
     for (const words of ['좋아', '/Users/me/a.md 읽어 줘', 'then /pitch-deck']) expect(from(words, reading)).toEqual({ text: withReply(reply, words) })
     const opencode = { commands: [], shortSkills: false, agentName: 'OpenCode' }
     expect(from('/compact', opencode)).toEqual({ refused: "/compact may be a command of OpenCode's — take the quote off (✕) to send it." })

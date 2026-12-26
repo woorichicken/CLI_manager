@@ -123,7 +123,7 @@ const CONVERSATION_CHANGED: ChatSendResult = {
     message: 'The agent moved to another conversation (/resume or /clear), so the waiting message was dropped.'
 }
 /** One try at typing a notice into a session (deliverNotice). */
-export type NoticeAttempt = { status: 'sent' } | { status: 'left' } | { status: 'gone' } | { status: 'waiting'; reason: NoticeWaitReason }
+export type NoticeAttempt = { status: 'sent' } | { status: 'left' } | { status: 'unknown' } | { status: 'gone' } | { status: 'waiting'; reason: NoticeWaitReason }
 
 /** The shell, started moments ago, is in front of a session with a conversation to resume: the app is restoring it. */
 const NO_AGENT_YET: ChatSendResult = {
@@ -181,6 +181,8 @@ export interface ConversationSessionInfo {
     cliToolName?: string
     /** the session's saved start command (Fork keeps the person's alias and options) */
     cliCommand?: string
+    /** Claude's configuration folder, when the session's is not the app's own */
+    claudeConfigDir?: string
     /** the sidebar name (Fork names the new session after it) */
     name?: string
     /**
@@ -251,14 +253,16 @@ export interface ConversationMirror {
     opencodeInput?(id: string): { typed: string; typedWithCuts?: string; suggestion?: string; clipped?: boolean; typedRows?: number } | null
 }
 
+export type TurnEnd = NonNullable<ConversationTurn['done']> & { client?: string }
+
 export interface ConversationServiceDeps {
     session(id: string): ConversationSessionInfo | null
     /** The bot of another Mac whose session this is (shown here by 0024 slice 3b): its Chat shows the words without the preamble. */
     remoteBotName?(id: string): string | undefined
     reader: TranscriptReader
     mirror: ConversationMirror
-    /** where Claude Code keeps its plan files on this Mac */
-    planFolder?(): string
+    /** where the session's Claude Code keeps its plan files on this Mac */
+    planFolder?(id: string): string
     /** the conversation of the Claude running in the session's terminal, when it is known to be one */
     liveConversation?(id: string): string | null
     hasTerminal(id: string): boolean
@@ -280,7 +284,7 @@ export interface ConversationServiceDeps {
      * the session owes it (ControlApiService decides, in its typing lane); `otherwise` is typed instead when it does not.
      * `pty`: the terminal it is for, refused `disconnected` in any other.
      */
-    type(id: string, text: string, allowed?: () => boolean, agent?: ChatAgent, options?: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean }): Promise<boolean>
+    type(id: string, text: string, allowed?: () => boolean, agent?: ChatAgent, options?: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean; noticeSince?: number }): Promise<boolean>
     /**
      * Which program the terminal's shell runs now (its child processes), null when only the shell is
      * there. A queued message goes only to the program it was queued for: once the agent exits, its
@@ -295,7 +299,7 @@ export interface ConversationServiceDeps {
     /** ConversationSnapshot.catchingUpWith */
     catchingUpWith?(id: string): string | undefined
     /** The `/` commands an agent offers in a folder (chatCommands.ts). */
-    listCommands?(agent: CommandAgent, cwd: string | undefined): ChatCommand[]
+    listCommands?(agent: CommandAgent, cwd: string | undefined, claudeHome?: string): ChatCommand[]
     /**
      * A remote session's host skills and command files (RemoteCommands): read there over ssh, kept 10 minutes;
      * `unavailable` when the host did not answer. `cached` is what was read last, without asking (null: never).
@@ -320,6 +324,7 @@ export interface ConversationServiceDeps {
     answerHoldMs?: number
     /** The user turns the Control API typed, marked `via` (ApiInputLog.mark). Absent: none are marked. */
     markApiTurns?(sessionId: string, turns: ConversationTurn[], agent: ChatAgent): ConversationTurn[]
+    markApiTurnsForSnapshot?(sessionId: string, turns: ConversationTurn[], agent: ChatAgent): Promise<ConversationTurn[]>
     /**
      * When a session is a reply thread (an anchored fork — its relation's time), else null: its first message gets
      * the work-session brief (threadBrief.ts, fb-1204 a71d6af7). Absent: no session is a thread.
@@ -523,6 +528,28 @@ export class ConversationService {
         this.deps.reader.forget(sessionId)
     }
 
+    hasQueuedWork(sessionId: string): boolean {
+        const entry = this.watched.get(sessionId)
+        return !!entry && (entry.queue.length > 0 || entry.sending)
+    }
+
+    lastTurnDone(sessionId: string): TurnEnd | undefined {
+        const info = this.deps.session(sessionId)
+        const agent = agentOf(info)
+        if (!info?.cliSessionId || !agent) return undefined
+        try {
+            const turns = this.deps.reader.statusTurns(sessionId, agent, info.cliSessionId, info.cwd)
+            const last = turns?.at(-1)
+            if (!turns || !last?.done?.noReply || !this.deps.markApiTurns) return last?.done
+            // Match the whole tail as Chat does so repeated prompts consume their own entries in order.
+            const marked = this.deps.markApiTurns(sessionId, turns, agent)
+            const prompt = marked.at(last.role === 'assistant' ? -2 : -1)
+            return { ...last.done, client: prompt?.via?.client }
+        } catch {
+            return undefined
+        }
+    }
+
     async getConversation(sessionId: string, limit = CHAT_TURN_LIMIT): Promise<ConversationSnapshot> {
         const entry = this.entry(sessionId)
         await this.refreshScreen(sessionId, entry)
@@ -560,7 +587,10 @@ export class ConversationService {
             const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
             this.dropIfIdle(sessionId, entry)
             if (read === null) return { ...base, agent, conversationId: info.cliSessionId, unavailable: 'not-found', turns: [], totalTurns: 0, truncated: false }
-            const all = this.turnsAsShown(sessionId, info, agent, read.turns)
+            const marked = this.deps.markApiTurnsForSnapshot
+                ? await this.deps.markApiTurnsForSnapshot(sessionId, read.turns, agent)
+                : this.deps.markApiTurns?.(sessionId, read.turns, agent) ?? read.turns
+            const all = this.turnsAsShown(sessionId, info, marked)
             const turns = all.slice(-Math.max(1, Math.min(limit, CHAT_TURN_MAX)))
             // the screen follows shift+tab at once; the record only names the mode of the last prompt
             const screenMeta = agent === 'claude' ? { ...(entry.screenMode ? { mode: entry.screenMode } : {}), ...(entry.background ? { background: entry.background } : {}) } : {}
@@ -575,34 +605,37 @@ export class ConversationService {
         }
     }
 
-    private turnsAsShown(sessionId: string, info: ConversationSessionInfo, agent: ChatAgent, turns: ConversationTurn[]): ConversationTurn[] {
-        // matched over the whole read: an entry whose turn is above the page must not take a later one
-        const marked = this.deps.markApiTurns ? this.deps.markApiTurns(sessionId, turns, agent) : turns
+    private turnsAsShown(sessionId: string, info: ConversationSessionInfo, turns: ConversationTurn[]): ConversationTurn[] {
         // a thread's first message shows the person's words: what the renderer compares with what it sent (fb-1204 a71d6af7)
-        const briefed = stripThreadBrief(marked)
+        const briefed = stripThreadBrief(turns)
         const botName = info.bot ?? this.deps.remoteBotName?.(sessionId)
         return botName ? stripBotPreamble(briefed, botName) : briefed
     }
 
-    /** The conversation a star was pressed in, read again here: null when another message is at that place now. */
-    turnToStar(sessionId: string, ref: StarTurnRef): { agent: ChatAgent; read: ReadTurns } | null {
+    turnsToStar(sessionId: string, conversationId: string): { agent: ChatAgent; read: ReadTurns } | null {
         const info = this.deps.session(sessionId)
         const agent = agentOf(info)
-        if (!info?.cliSessionId || agent === null || info.cliSessionId !== ref.conversationId) return null
+        if (!info?.cliSessionId || agent === null || info.cliSessionId !== conversationId) return null
         const entry = this.entry(sessionId)
         try {
             const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
             if (!read) return null
             if (read.changed) this.bump(sessionId, entry)
-            const turns = this.turnsAsShown(sessionId, info, agent, read.turns)
-            const turn = turns[ref.turnIndex]
-            if (!turn || turn.role !== ref.role || turn.ts !== ref.turnTs) return null
-            const wentOn = turn.role === 'assistant' && ref.turnIndex === turns.length - 1 && startsWithWords(turn, ref.words)
-            if (!wentOn && !sameWords(wordsOf(turn), ref.words)) return null
+            const marked = this.deps.markApiTurns?.(sessionId, read.turns, agent) ?? read.turns
+            const turns = this.turnsAsShown(sessionId, info, marked)
             return { agent, read: { turns, totalTurns: turns.length, truncated: read.truncated } }
         } finally {
             this.dropIfIdle(sessionId, entry)
         }
+    }
+
+    /** The conversation a star was pressed in, read again here: null when another message is at that place now. */
+    turnToStar(sessionId: string, ref: StarTurnRef): { agent: ChatAgent; read: ReadTurns } | null {
+        const found = this.turnsToStar(sessionId, ref.conversationId)
+        const turn = found?.read.turns[ref.turnIndex]
+        if (!found || !turn || turn.role !== ref.role || turn.ts !== ref.turnTs) return null
+        const wentOn = turn.role === 'assistant' && ref.turnIndex === found.read.turns.length - 1 && startsWithWords(turn, ref.words)
+        return wentOn || sameWords(wordsOf(turn), ref.words) ? found : null
     }
 
     /**
@@ -619,7 +652,7 @@ export class ConversationService {
             if (!read) return ''
             // this read took the new records: the next poll will see nothing new, so whoever watches is told here
             if (read.changed) this.bump(sessionId, entry)
-            const reply = replyForThread({ turns: read.turns, totalTurns: read.turns.length }, anchor)
+            const reply = replyForThread({ turns: read.turns, totalTurns: read.turns.length, agent, truncated: read.truncated }, anchor)
             return reply ? replyQuote(reply) : ''
         } catch (error) {
             console.warn('[conversation] thread quote read failed', sessionId, error)
@@ -768,7 +801,8 @@ export class ConversationService {
     /** False too when the text went in and its Enter was refused: it is in the terminal's input line, unless that terminal was replaced. */
     private async typeOnce(...[sessionId, text, allowed, agent, options]: Parameters<ConversationServiceDeps['type']>): Promise<boolean> {
         try {
-            return await this.deps.type(sessionId, text, allowed, agent, { ...options, pty: this.lanePtys.get(sessionId) })
+            const current = agent ?? agentOf(this.deps.session(sessionId)) ?? undefined
+            return await this.deps.type(sessionId, text, allowed, current, { ...options, pty: this.lanePtys.get(sessionId) })
         } catch (error) {
             if (wasTyped(error) && !['disconnected', 'revoked', OUTCOME_UNKNOWN_CODE].includes((error as { code?: string }).code ?? '')) return false
             throw error
@@ -823,7 +857,7 @@ export class ConversationService {
         const stored = withPermissionMode(base.stored, mode, this.deps.resolveAlias)
         let command: string
         try {
-            command = scope === 'whole' ? forkCommand(agent, info.cliCommand, info.cliSessionId, this.deps.resolveAlias, mode) : withPermissionMode(base.input, mode, this.deps.resolveAlias)
+            command = scope === 'whole' ? forkCommand(agent, info.cliCommand, info.cliSessionId, this.deps.resolveAlias, mode, info.claudeConfigDir) : withPermissionMode(base.input, mode, this.deps.resolveAlias)
         } catch {
             return { status: 'rejected', reason: 'no_conversation', message: 'The linked conversation id cannot be forked.' }
         }
@@ -1530,7 +1564,7 @@ export class ConversationService {
         if (info?.remoteHost && agent === 'agy') return []
         // this Mac's skills and command files are not the host's: the host's own, and the agent's built-ins
         if (info?.remoteHost) return withBuiltins(this.deps.remoteCommands?.cached(sessionId) ?? [], this.deps.listCommands(agent, undefined))
-        return this.deps.listCommands(agent, info?.cwd)
+        return this.deps.listCommands(agent, info?.cwd, info?.claudeConfigDir)
     }
 
     /**
@@ -1673,7 +1707,7 @@ export class ConversationService {
         const { fileNameEnd } = menu.plan
         // another Mac's session has its plan file there
         const readable = this.deps.planFolder && fileNameEnd && !this.deps.session(sessionId)?.remoteHost
-        const file = readable ? readPlanFile(this.deps.planFolder!(), fileNameEnd, this.deps.liveConversation?.(sessionId) ?? '') : null
+        const file = readable ? readPlanFile(this.deps.planFolder!(sessionId), fileNameEnd, this.deps.liveConversation?.(sessionId) ?? '') : null
         if (!file) return withPlanText(menu, null)
         const before = entry?.cutPlan
         // 0: nothing was printed since the app took the terminal over, so when the dialog was drawn is not known
@@ -1810,10 +1844,11 @@ export class ConversationService {
      * A session notice (decision 0025) typed once, only when the agent rests: its input drawn, nothing typed in it,
      * no question, not working, quiet for `quietMs`, and nothing of the Chat's own being typed or queued. Anything
      * else is a reason to come back later — the delivery keeps its own retries, never the Chat queue (a queued
-     * message that does not go is never typed again). Typed but not submitted is `left`: the line is in the box for
-     * the person, and typing it again would put it there twice.
+     * message that does not go is never typed again). A line still in the box is `left`. If we lost sight of it
+     * the outcome is `unknown`. Neither permits typing another copy.
      */
     async deliverNotice(sessionId: string, text: string, quietMs: number, options: { appLine?: boolean } = {}): Promise<NoticeAttempt> {
+        const noticeSince = options.appLine ? undefined : performance.now()
         const wait = (reason: NoticeWaitReason): NoticeAttempt => ({ status: 'waiting', reason })
         const away = (): NoticeAttempt => wait(this.refusal(sessionId) === REMOTE_AGENT_STARTING ? 'starting' : 'remote_disconnected')
         if (!this.deps.session(sessionId)) return { status: 'gone' }
@@ -1835,10 +1870,11 @@ export class ConversationService {
             entry.sending = true
             return await this.inLane(sessionId, async () => {
                 try {
-                    return (await this.deps.type(sessionId, text, undefined, agentOf(this.deps.session(sessionId)) ?? undefined, { pty, ...options })) ? ({ status: 'sent' } as const) : ({ status: 'left' } as const)
+                    return (await this.deps.type(sessionId, text, undefined, agentOf(this.deps.session(sessionId)) ?? undefined, { pty, noticeSince, ...options })) ? ({ status: 'sent' } as const) : ({ status: 'left' } as const)
                 } catch (error) {
-                    if (wasTyped(error)) return { status: 'left' } as const
                     const code = (error as { code?: string }).code
+                    if (code === OUTCOME_UNKNOWN_CODE) return { status: 'unknown' } as const
+                    if (wasTyped(error)) return { status: 'left' } as const
                     if (code === 'awaiting_input' || code === 'input_busy') return wait(code)
                     if (code === 'exited') return wait('exited')
                     if (code === SCREEN_BEHIND_CODE) return wait('screen_behind')

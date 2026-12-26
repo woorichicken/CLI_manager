@@ -152,7 +152,9 @@ test('T571 an app tab\'s page has no second title or close button', async () => 
     const noticesBox = (await notices.boundingBox())!
     const newBox = (await newNotice.boundingBox())!
     expect(newBox.y).toBeLessThan(noticesBox.y + 48)
-    expect(newBox.x).toBeGreaterThan(noticesBox.x + noticesBox.width / 2)
+    const list = (await notices.locator('[data-notice-list]').boundingBox())!
+    expect(newBox.x).toBeGreaterThan(list.x + list.width / 2)
+    expect(newBox.x + newBox.width).toBeLessThanOrEqual(list.x + list.width)
     await stillAfterScroll(page, notices.locator('[data-notices-empty]'), newNotice)
 
     await openAppTab('app:loop', 'Loop')(page)

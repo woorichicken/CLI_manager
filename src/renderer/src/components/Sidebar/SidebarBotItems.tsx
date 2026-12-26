@@ -49,7 +49,7 @@ interface SidebarBotItemsProps {
     /** Why the last read failed — the last items are kept. */
     problem: string | null
     onAnswer: BotAnswer
-    /** This Mac's items open in the header checklist panel; another Mac's checklists are not here. */
+    /** This Mac's items open in the Checklists tab; another Mac's checklists are not here. */
     onOpenChecklist?: (checklistId: string) => void
     onClose: () => void
 }

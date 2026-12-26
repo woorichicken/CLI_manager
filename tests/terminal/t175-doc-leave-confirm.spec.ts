@@ -12,7 +12,7 @@ import { closeApp, launchAppWithWorkspaces, type LaunchResult, REPO_ROOT, resize
  * copied (`dirty`), and the preview window, a split pane and a link to another page ask first, in the app:
  * «Comments you typed here weren't copied…» [Keep open] [Close anyway].
  *
- * unit: the bridge run against a stub page — input after typing is dirty, a copy (event or clipboard.writeText) is clean,
+ * unit: the bridge run against a stub page — input after typing is dirty, a copy (event or clipboard.writeText) of it is clean,
  *       what a script does while loading (untrusted input, storage writes) is not.
  * app:  preview × / Escape / link / Side by side · split pane ×; a copy, an untouched page and a prefilled page close at once.
  *
@@ -50,7 +50,11 @@ function runBridge() {
         storage: win.localStorage as Storage,
         stored,
         input: (target: Record<string, unknown>, trusted = true) => fire('input', { target, isTrusted: trusted }),
-        copy: () => fire('copy', { isTrusted: true })
+        /** ⌘C with this text selected in a field */
+        copy: (text: string) => {
+            doc.activeElement = { value: text, selectionStart: 0, selectionEnd: text.length }
+            handlers['window:copy'].forEach((fn) => fn({ isTrusted: true, defaultPrevented: false }))
+        }
     }
 }
 const field = (value: string, extra: Record<string, unknown> = {}) => ({ nodeType: 1, tagName: 'TEXTAREA', value, ...extra })
@@ -80,9 +84,9 @@ test('T175 unit: the bridge says dirty after typing in a field, clean after a co
     const copying = runBridge()
     const second = field('abc')
     copying.input(second)
-    copying.copy()
+    copying.copy('abc')
     expect(dirtyMessages(copying.posted)).toEqual([true, false])
-    copying.copy()
+    copying.copy('abc')
     expect(dirtyMessages(copying.posted), 'a second copy changes nothing').toEqual([true, false])
     copying.input(second)
     expect(dirtyMessages(copying.posted)).toEqual([true, false, true])

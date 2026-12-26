@@ -91,6 +91,7 @@ export interface PluginManifest {
     panel: { title: string; entry: string } | null
     /** a group in the Chat menu its `trigger` opens (`@` when the manifest names none), answered by the server's `mentions.search` */
     mentions: { title: string; trigger: string } | null
+    usage?: { title: string }
     /** origins the plugin says its data goes to (shown before install; the panel's `connect-src`) */
     network: string[]
     feedback: boolean | null

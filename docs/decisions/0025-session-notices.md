@@ -3,7 +3,7 @@ description: When changing how a session notice reaches sessions (what is typed,
 authority: Rationale for session notices — pushed once into resting agent sessions, never into shells, read recorded by the API, hooks deferred
 status: active
 owner: maintainer
-last-reviewed: 2026-12-16
+last-reviewed: 2026-12-27
 ---
 
 # 0025. A session notice is pushed once into each resting agent session; reading is what the API records
@@ -31,20 +31,22 @@ to every turn, (c) both. The person chose (a) with the decisions in the table be
 | New sessions | A session opened while the notice lasts gets it once its agent rests — the delivery's timer runs while any notice is in effect, because no event says «a session became a target» |
 | End | When its last day passes nothing more is pushed (a session still waiting does not get it). Nothing is sent on its own when it ends. An ended notice lists only the sessions open while it lasted: the delivery notes each target session it sees (`seenAt`, shells too — sessions keep no creation time), and a session opened later gets no row (2026-12-17 person's decision) |
 | Release | Ends it now. The person may pick sessions that get one `[Notice released] …` line (their text, or «This notice no longer applies: <text>»), typed the same careful way. None picked → nothing typed |
-| Once | Each session's record (`seenAt` / `sentAt` / `leftAt` / `pending` / `readAt` / `release`) is stored, so a restart never types a line twice. A line typed but not submitted (`leftAt`) is not typed again either — it is in the input box for the person, and typing it again would put it there twice |
+| Once | After typing a notice or release, store `sentAt` if submitted, `leftAt` if the draft remains, or `leftAt` with `unconfirmed: true` if the outcome is unknown. Older apps recognize `leftAt` and will not type a second copy. Only sessions still waiting before the first write may be retried |
+| First Enter | On Claude and Codex, start with a known empty box. Press Enter only while a program is in front, no question is open and the person has typed nothing since the attempt began. Terminal responses and mouse reports do not count as typing. Codex may take up to 3 s to fold the paste. Press Enter even if wrapping, folding or scrolling hides some of the text |
+| Confirming delivery | A working turn or two consecutive empty readings after a visible draft confirm submission while the program is still in front. Only a continuously visible, complete and unchanged line allows another Enter. A folded paste alone cannot prove ownership. If the result is unclear, show “Submission unconfirmed” even after an API read. A visible line that stayed in the box shows “Left in input box” |
 | Read | A session reads its notices with `GET /v1/notices?mine=1` (`X-Caller-Session`) or `?session=<id>`, and that read is recorded (first time kept). The plain list records nothing even when a caller header is sent — `clim` sends the header from every app terminal, and a lead listing notices must not mark itself read. «Sent» says the line went in; only «Read» says the agent asked |
-| Chat | The typed line is marked like an API message (`ApiInputLog`, client `notice`) — Chat shows «Session notice» over it and fades it with its answer |
+| Chat | The typed line is marked like an API message (`ApiInputLog`, client `notice`) — Chat shows «Session notice» over it and fades it with its answer. Match the prompt from the start of the delivery attempt so that a slow confirmation does not change who sent it. Rejoin the pieces of a single-line notice that Claude Code split across paste wrappers |
+| Silent finish | Mac and phone Chat show “Notice received · No reply” with the time when the agent records a normal finish without an answer. Other prompts show “Finished · No reply”. A partial transcript, a stop or an error cannot establish a silent finish. Only a silent turn matched to a notice or its release (`via.client === 'notice'`) creates no new green dot or completion alert. An earlier unseen result keeps its original time on Mac and phone unless the person viewed it in the meantime. The notice leaves any pending [completion report](0037-finished-sessions-tell-the-one-above.md) intact. Unknown senders keep the usual alerts. Only the API read sets `readAt` |
 | Several Macs | Decided in [0034](0034-shared-work-has-one-owner-mac.md) (2026-12-23): a notice goes to every connected Mac unless told otherwise, from the Mac it was made on to each directly, and each Mac types into the sessions that run on it. One made elsewhere can be ended on one Mac alone, for when its own Mac can't be reached — it is typed into agents here, so it must be stoppable here |
 
 ## Consequences
 
 - An agent that is never idle (a loop, a 3-hour run) gets the notice late. The list shows why («agent is working»).
-- Typing costs one `ps` per waiting agent session per tick only when its screen already looks ready; everything else is
-  screen reads the mirror already holds.
+- The app checks the foreground process when the screen looks ready, before Enter and when confirming submission.
 - A notice does not survive the session being cleared (`/clear`) or compacted: the agent may forget it. `clim notices`
   (and MCP `list_notices mine`) is how an agent reads it again — the session policy asks for it at start and after a
   compaction. That gap is what the deferred hook would close.
-- The phone shows nothing of notices yet (backlog).
+- The phone shows notices in Chat. Managing the notice list on the phone remains in the backlog.
 
 ## What would reverse it
 

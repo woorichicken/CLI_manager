@@ -1,5 +1,6 @@
 import { cleanQuickReplies, DEFAULT_QUICK_REPLIES, keepQuickReplyColors, mergeEditedList, type ChatPreferences } from './conversation'
 import type { HostMemo } from './hostMemo'
+import type { MemoStars } from './memoStars'
 import { sameChord } from './shortcutKeys'
 import type { MacMentionSetting } from './macMention'
 import type { SessionWorkRole } from './sessionLabels'
@@ -50,12 +51,20 @@ export interface TerminalSession {
      * `claude`). Resuming repeats it so an alias keeps whatever it carried.
      */
     cliCommand?: string
+    /**
+     * The Claude configuration folder (`CLAUDE_CONFIG_DIR`) that conversation is kept in — an account of agent-swap has its
+     * own. Unset: the one this app runs with.
+     */
+    claudeConfigDir?: string
+    /** The Claude there (`pid:startedAt`) that `cliCommand` was read from: seen again, it needs no second look. */
+    claudeProcess?: string
     memo?: string  // Quick notepad text per session — page 1 of the memo
     /**
      * Memo pages after the first. Page 1 stays in `memo`, the only field an app
      * before 1.20 reads, so opening this config in an older build keeps that page.
      */
     memoPages?: string[]
+    memoStars?: MemoStars
     /** Kept at the top of the sidebar's "All sessions" list, above the recently viewed ones. */
     isPinned?: boolean
     /**
@@ -811,7 +820,7 @@ export const SHORTCUT_LABELS: Record<ShortcutAction, ShortcutInfo> = {
     renameSession:   { label: 'Rename Tab',          description: 'Rename the current tab',                   group: 'actions' },
     toggleMemo:      { label: 'Toggle Memo',         description: 'Open or close session memo',               group: 'memo' },
     toggleRelated:   { label: 'Map — Around This Session', description: 'Open the Map tab around this session (its related sessions), or go back to the session', group: 'actions' },
-    toggleChecklists: { label: 'Checklists',         description: 'Open or close the checklist panel in the header', group: 'actions' },
+    toggleChecklists: { label: 'Checklists',         description: 'Open the Checklists tab, or send it back when it is in front', group: 'actions' },
     revealInFinder:  { label: 'Reveal in Finder',    description: 'Show the selected path in Finder, or the session folder', group: 'actions' },
     openInEditor:    { label: 'Open in Editor',      description: 'Open the selected path in the editor, or the session folder', group: 'actions' },
     memoNewPage:     { label: 'New Memo Page',       description: 'Add a page to the memo (opens it if closed)', group: 'memo' },
@@ -1030,6 +1039,8 @@ export interface SessionScreenStatus {
     retry?: string
     /** When the unseen turn ended (ms since epoch), when done. */
     unseenSince?: number
+    /** Suppress completion alerts only for a confirmed silent session notice. */
+    noReply?: true
 }
 
 /** One message on SESSION_SCREEN_STATUS_CHANNEL. `reset` replaces everything the renderer holds. */
@@ -1575,8 +1586,10 @@ export type NoticeWaitReason =
 export interface NoticePush {
     /** Epoch ms the line was submitted. Never typed again after this. */
     sentAt?: number
-    /** Epoch ms the line was typed but Enter did not take: left in the input box for the person, never typed again. */
+    /** Epoch ms a typed line remained in the box or could not be verified. Older apps use this to prevent duplicates. */
     leftAt?: number
+    /** With leftAt, the app could establish neither submission nor that the line stayed in the box. */
+    unconfirmed?: true
     /** Not typed yet, and why. Cleared once it goes. */
     pending?: { reason: NoticeWaitReason; since: number }
 }
@@ -1647,21 +1660,21 @@ export interface NoticeMacView {
 }
 
 /** What a notice's list shows for one session. */
-export type NoticeSessionState = 'read' | 'sent' | 'left' | 'pending' | 'skipped'
+export type NoticeSessionState = 'read' | 'sent' | 'left' | 'unknown' | 'pending' | 'skipped'
 
 export interface NoticeSessionView {
     sessionId: string
     name: string
     workspaceName: string
     state: NoticeSessionState
-    /** sent / left / read: when; pending: since when */
+    /** sent / left / unknown / read: when; pending: since when */
     at?: number
     sentAt?: number
     readAt?: number
     /** pending: why; skipped: why it is not typed there (a shell) */
     /** shell: never typed into · other_mac: the Mac it runs on types it · not_shown_there: that Mac does not list it. */
     reason?: NoticeWaitReason | 'shell' | 'other_mac' | 'not_shown_there'
-    release?: { state: 'sent' | 'left' | 'pending'; at: number; reason?: NoticeWaitReason }
+    release?: { state: 'sent' | 'left' | 'unknown' | 'pending'; at: number; reason?: NoticeWaitReason }
     /** The other Mac it runs on, which typed it there. */
     mac?: string
 }

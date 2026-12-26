@@ -13,7 +13,7 @@ import { REPO_ROOT, LaunchResult, chooseSidebarView, closeApp, launchAppWithWork
  * → the row, with the keys on it. Two bots over the API: scribe woken (awake), triage asleep (a moon, «Asleep — click to
  * talk»). A bot's home workspace is in no folder and not in the list; a row is the bot's session — nothing opens under it
  * (PR 7); no «Bots» workspace folder is made. A question on triage's item → an amber «1» on its row → a press opens
- * triage's items list, whose row opens the checklist panel on that checklist. Right-click: the info lines, Items…, Wake…, End session while awake, Home folder, Open
+ * triage's items list, whose row opens the Checklists tab on that checklist. Right-click: the info lines, Items…, Wake…, End session while awake, Home folder, Open
  * MEMORY.md, Undo (off, with its reason), Remove from Sidebar — no New session or Go to session. Wake… with one line →
  * triage awake. Plain sessions made in triage's home (the API) are drawn nowhere in the folders. Remove from Sidebar →
  * no row, `hiddenBots` saved → «1 hidden — Show» brings it back. No header button; View ▾ has a Bots row (the bot
@@ -186,7 +186,7 @@ test.describe('T613 sidebar Bots section', () => {
         await expect(section.locator('[data-session-item]')).toHaveCount(0)
 
         // a question on triage's item: the amber count; a press opens triage's items list (decision 0027, 2026-12-20), and
-        // a row there opens the checklist panel on that checklist
+        // a row there opens the Checklists tab on that checklist
         const made = await api('POST', '/v1/checklists', { title: 'T613 questions', items: [{ text: 'Close it?', assignee: 'bot:triage' }, { text: 'Notes', assignee: 'bot:scribe' }] })
         const checklistId = made.json.checklist.id as string
         await api('POST', '/v1/checklists', { title: 'T613 other', items: ['unrelated'] })
@@ -206,7 +206,7 @@ test.describe('T613 sidebar Bots section', () => {
         await expect(page.getByTestId('checklist-panel')).toBeVisible()
         await expect(page.getByTestId('checklist-title')).toHaveText('T613 questions')
         await expect.poll(() => page.evaluate(() => localStorage.getItem('checklists-last-viewed'))).toBe(checklistId)
-        // the panel takes the keys as from its chip (its add field), so Esc closes it
+        // the tab takes the keys (its add field), and Esc leaves it
         await expect.poll(() => page.evaluate(() => document.activeElement?.closest('[data-testid="checklist-panel"]') !== null)).toBe(true)
         await page.keyboard.press('Escape')
         await expect(page.getByTestId('checklist-panel')).toHaveCount(0)

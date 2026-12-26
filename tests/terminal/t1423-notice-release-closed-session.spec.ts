@@ -14,7 +14,7 @@ function Page() {
     const [open, setOpen] = useState(['one', 'two'])
     Object.assign(window, { close: (id: string) => setOpen((now) => now.filter((entry) => entry !== id)), released })
     const notice = { id: 'n1', text: 'Use the work account', target: { all: true }, targetLabel: 'All sessions', until: null, prefix: '[Notice]', status: 'active', createdAt: 1, updatedAt: 1, client: 'app', createdBy: null, createdByName: null, releasedAt: null, releaseText: null, sessions: open.map(row), from: null, macs: [] }
-    return <NoticeCard notice={notice as never} editForm={() => <i />} onForm={() => {}} onShowSession={() => {}} onStopHere={async () => null} onRemove={async () => null}
+    return <NoticeCard selected notice={notice as never} editForm={() => <i />} onForm={() => {}} onShowSession={() => {}} onStopHere={async () => null} onRemove={async () => null}
         // as main does: one id it does not know refuses the whole release
         onRelease={async (ids) => {
             released.push(ids)

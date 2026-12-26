@@ -47,6 +47,16 @@ export function claudePeerId(value: unknown): string | null {
         : null
 }
 
+export function finishWithoutReply(turns: ConversationTurn[], done: NonNullable<ConversationTurn['done']>): void {
+    const last = turns.at(-1)
+    if (!last || !Number.isFinite(Date.parse(done.at))) return
+    const prompt = last.role === 'assistant' ? turns.at(-2) : last
+    if (prompt?.role !== 'user' || !prompt.parts.some(part => part.kind === 'text' || part.kind === 'image')) return
+    if (last.role === 'assistant' && last.parts.some(part => part.kind === 'text' && part.phase !== 'commentary' && part.text.trim())) return
+    const target = last.parts.length ? last : prompt
+    target.done = { ...done, noReply: true }
+}
+
 /** Enough turns for a conversation. */
 export const MAX_TURNS = 100
 

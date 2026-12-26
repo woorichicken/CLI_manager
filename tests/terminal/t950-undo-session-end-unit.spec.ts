@@ -63,7 +63,7 @@ function world(sessions: Record<string, TerminalSession[]>, relations: SessionRe
                 pairs.bringBack(present())
                 if (s.bot) pairs.noteBotSession(s.id, `bot:${s.bot}`, present())
             },
-            writeMemo: putMemoPages,
+            writeMemo: (session, pages) => putMemoPages(session, pages),
             restored: (r) => w.restored.push(r),
             changed: (rows) => w.rows.push(rows),
             waitMs: WAIT_MS

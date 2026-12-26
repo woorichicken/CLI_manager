@@ -77,6 +77,8 @@ export interface PhoneSession {
     /** Agent whose conversation the Chat reads (Claude Code, Codex, Antigravity, OpenCode): opens in Chat */
     agent: ChatAgent | null
     state: PhoneSessionState
+    /** Suppress completion alerts only for a confirmed silent session notice. */
+    noReply?: true
     /** the question on screen when `waiting` — masked like a feedback report's lines */
     question?: string
     /** the agent's error words when `error` (`API Error: Connection dropped …`), masked the same way */
@@ -150,7 +152,7 @@ export interface PhoneBot {
     todo: number
 }
 
-/** One question a bot asked the person — the Mac checklist panel's ask box (ItemAskBox), oldest first. */
+/** One question a bot asked the person — the Mac Checklists tab's ask box (ItemAskBox), oldest first. */
 export interface PhoneBotQuestion {
     checklistId: string
     checklistTitle: string
@@ -613,43 +615,4 @@ export const PHONE_API = {
     botAnswer: '/api/phone/checklist-items/answer'
 } as const
 
-/** One limit window. `resetsAt` is ISO-8601 (UTC). */
-export interface PhoneUsageWindow {
-    usedPercent: number
-    resetsAt: string | null
-}
-
-/** One account agent-swap keeps (`aswap list --json`). The email is shortened before it leaves the Mac. */
-export interface PhoneUsageAccount {
-    /** the alias when one is set, else the email with most of its name hidden (`ab…@example.com`) */
-    label: string
-    active: boolean
-    /** agent-swap's `usageStatus`: `ok`, `unavailable`, `token_expired`, … */
-    status: string
-    fiveHour?: PhoneUsageWindow
-    sevenDay?: PhoneUsageWindow & {
-        /** agent-swap's linear guess at 100% (ISO), weekly windows only */
-        projectedExhaustionAt?: string
-        willLastToReset?: boolean
-    }
-    /** seconds since agent-swap measured it */
-    ageSeconds?: number
-}
-
-/**
- * GET /api/phone/usage (3b4efdfc). `app` is what this app reads itself (Claude Code's status line,
- * Codex's session files) — every Mac has it. `agentSwap` is there only when the `aswap` command is
- * installed and answered; read when the phone asks, kept a minute.
- */
-export interface PhoneUsageResponse {
-    app: {
-        claude?: { fiveHour?: PhoneUsageWindow; sevenDay?: PhoneUsageWindow; updatedAt: number }
-        codex?: { weekly?: PhoneUsageWindow; updatedAt: number }
-    }
-    agentSwap: {
-        accounts: PhoneUsageAccount[]
-        codex?: { primary?: PhoneUsageWindow; secondary?: PhoneUsageWindow }
-        /** when the Mac ran `aswap list --json` (epoch ms) */
-        readAt: number
-    } | null
-}
+export type PhoneUsageResponse = import('./usageList').UsageList
