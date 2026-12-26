@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowRight, Check, ChevronLeft, ChevronRight, Copy, FilePlus, Pencil, Trash2 } from 'lucide-react'
+import { ArrowRight, Check, ChevronLeft, ChevronRight, Copy, FilePlus, Pencil, Star, Trash2 } from 'lucide-react'
 import type { MemoPaper, SessionScreenState } from '../../../../shared/types'
 import { followPage, lostEmptyPage } from '../../../../shared/hostMemo'
 import { noteMemoWrite } from '../../utils/memoWrites'
-import { markFound, matchingPage, type MemoCardItem } from '../../utils/memoCards'
+import { saveMemoEdit, starMemoPage } from '../../utils/memoStars'
+import { moveStars, NEW_PAGE, placesOf } from '../../../../shared/memoStars'
+import { importantPages, markFound, matchingPage, type MemoCardItem } from '../../utils/memoCards'
 import { BoardStatusIcon, type StatusIconColours } from '../Board/BoardCard'
 import { RemoteHostMark } from '../RemoteHostMark'
 import { HostMemoNote } from './HostMemoNote'
@@ -18,6 +20,8 @@ const STATUS_ON_PAPER: Record<MemoPaper, StatusIconColours> = {
     dark: { states: { working: '#3b82f6', waiting: '#fbbf24', error: '#ef4444', done: '#34d399', idle: '#a8976a' }, mark: '#111' }
 }
 
+type Draft = Record<'seen' | 'pages', string[]> & { from: number[] }
+
 interface MemoCardProps {
     item: MemoCardItem
     state: SessionScreenState
@@ -25,6 +29,7 @@ interface MemoCardProps {
     /** «3d» for a closed session */
     ago?: string
     query: string
+    importantOnly: boolean
     editing: boolean
     /** while a card is edited, whether this one starts a column; the columns are free otherwise */
     startsColumn?: boolean
@@ -46,7 +51,7 @@ function useFlash(ms: number): [boolean, (on: boolean) => void] {
     return [on, setOn]
 }
 
-export function MemoCard({ item, state, paper, ago, query, editing, startsColumn, onGo, onEdit, onEditEnd, onLeave, onRemoveClosed }: MemoCardProps): React.ReactElement {
+export function MemoCard({ item, state, paper, ago, query, importantOnly, editing, startsColumn, onGo, onEdit, onEditEnd, onLeave, onRemoveClosed }: MemoCardProps): React.ReactElement {
     const { sessionId, workspaceId } = item
     const closed = item.closedAt !== undefined
     const card = useRef<HTMLDivElement>(null)
@@ -55,24 +60,29 @@ export function MemoCard({ item, state, paper, ago, query, editing, startsColumn
     const box = useRef<HTMLTextAreaElement>(null)
 
     // Typed and not saved yet: it wins over what is stored, and over a write from elsewhere.
-    const [draft, setDraft] = useState<string[] | null>(null)
-    const unsaved = useRef<{ pages: string[]; seen: string[]; timer: ReturnType<typeof setTimeout> } | null>(null)
+    const [draft, setDraft] = useState<Draft | null>(null)
+    const unsaved = useRef<Draft & { timer: ReturnType<typeof setTimeout> } | null>(null)
     // A new, empty page other words took the place of: kept on the card after them, saved only once it is typed in.
     const [emptyPage, setEmptyPage] = useState<{ after: string[]; pages: string[] } | null>(null)
-    const pages = draft ?? (editing && emptyPage?.after === item.pages ? emptyPage.pages : item.pages)
+    const pages = draft?.pages ?? (editing && emptyPage?.after === item.pages ? emptyPage.pages : item.pages)
+    const stars = useRef({ pages: item.pages, at: item.starred })
+    stars.current = { pages: item.pages, at: item.starred }
     const saveNow = useCallback(() => {
         const waiting = unsaved.current
         if (!waiting) return
         clearTimeout(waiting.timer)
         unsaved.current = null
-        void window.api.updateSessionMemo(workspaceId, sessionId, waiting.pages[0] ?? '', waiting.pages.slice(1), waiting.seen)
+        saveMemoEdit({ id: sessionId, workspaceId, memoStars: stars.current }, waiting)
         noteMemoWrite(sessionId, waiting.pages, 'page')
         setDraft(null)
     }, [workspaceId, sessionId])
-    const write = (next: string[]): void => {
+    const seen = draft?.seen ?? item.pages
+    const cameFrom = draft?.from ?? pages.map((_, i) => (i < seen.length ? i : NEW_PAGE))
+    const write = (next: string[], from = cameFrom): void => {
         if (unsaved.current) clearTimeout(unsaved.current.timer)
-        unsaved.current = { pages: next, seen: unsaved.current?.seen ?? item.pages, timer: setTimeout(saveNow, SAVE_DELAY_MS) }
-        setDraft(next)
+        const edit = { seen, pages: next, from }
+        unsaved.current = { ...edit, timer: setTimeout(saveNow, SAVE_DELAY_MS) }
+        setDraft(edit)
     }
     // when the card goes away, and when the window closes or reloads (nothing goes away then)
     useEffect(() => {
@@ -103,7 +113,10 @@ export function MemoCard({ item, state, paper, ago, query, editing, startsColumn
         }
     }
     const onCard = Math.min(turnedTo, pages.length - 1)
-    const shown = editing ? onCard : matchingPage(pages, onCard, query)
+    const starredSeen = moveStars({ pages: item.pages, at: item.starred }, seen)
+    const starred = placesOf(pages).filter((i) => starredSeen.includes(cameFrom[i]))
+    const turnable = importantOnly && !editing ? importantPages({ pages, starred }) : placesOf(pages)
+    const shown = editing ? onCard : matchingPage(pages, onCard, query, turnable)
     const text = pages[shown] ?? ''
 
     const [copied, setCopied] = useFlash(COPIED_MS)
@@ -123,7 +136,7 @@ export function MemoCard({ item, state, paper, ago, query, editing, startsColumn
     const turn = (step: number): void => {
         setAsked(null)
         setCopied(false)
-        setTurnedTo(turnMemoPage(shown, step, pages.length))
+        setTurnedTo(turnable[turnMemoPage(turnable.indexOf(shown), step, turnable.length)] ?? shown)
     }
     const copy = async (): Promise<void> => {
         try {
@@ -133,15 +146,22 @@ export function MemoCard({ item, state, paper, ago, query, editing, startsColumn
             console.error('Failed to copy memo:', error)
         }
     }
+    const important = starred.includes(shown)
+    const toggleStar = async (event: React.MouseEvent): Promise<void> => {
+        const byKeyboard = event.detail === 0
+        saveNow()
+        await starMemoPage(sessionId, pages, shown, !important)
+        if (byKeyboard) requestAnimationFrame(() => card.current?.querySelector<HTMLElement>('[data-memo-star]')?.focus())
+    }
     const addPage = (): void => {
-        write([...pages, ''])
+        write([...pages, ''], [...cameFrom, NEW_PAGE])
         setTurnedTo(pages.length)
     }
     const deletePage = (): void => {
         if (text && !confirming) return askFirst()
         setAsked(null)
         const left = deleteMemoPage(pages, shown)
-        write(left.pages)
+        write(left.pages, pages.length > 1 ? cameFrom.filter((_, i) => i !== shown) : [NEW_PAGE])
         if (!editing) saveNow()
         setTurnedTo(left.index)
     }
@@ -188,15 +208,20 @@ export function MemoCard({ item, state, paper, ago, query, editing, startsColumn
 
     const pager = pages.length > 1 && (
         <span className="inline-flex items-center gap-0.5" data-memo-pager>
-            <button type="button" className="memo-tool" onMouseDown={keepCaret} onClick={() => turn(-1)} title="Previous page" aria-label="Previous page"><ChevronLeft size={11} /></button>
+            <button type="button" className="memo-tool disabled:opacity-40" disabled={turnable.length < 2} onMouseDown={keepCaret} onClick={() => turn(-1)} title="Previous page" aria-label="Previous page"><ChevronLeft size={11} /></button>
             <span data-memo-page>{shown + 1} / {pages.length}</span>
-            <button type="button" className="memo-tool" onMouseDown={keepCaret} onClick={() => turn(1)} title="Next page" aria-label="Next page"><ChevronRight size={11} /></button>
+            <button type="button" className="memo-tool disabled:opacity-40" disabled={turnable.length < 2} onMouseDown={keepCaret} onClick={() => turn(1)} title="Next page" aria-label="Next page"><ChevronRight size={11} /></button>
         </span>
     )
     const copyWords = copied ? 'Copied' : pages.length > 1 ? 'Copy this page' : 'Copy memo'
     const copyButton = (
         <button type="button" className="memo-tool disabled:opacity-40" data-memo-copy data-tone={copied ? 'ok' : undefined} disabled={!text} onMouseDown={keepCaret} onClick={() => void copy()} title={copyWords} aria-label={copyWords}>
             {copied ? <Check size={12} /> : <Copy size={12} />}
+        </button>
+    )
+    const starButton = (
+        <button type="button" className="memo-tool disabled:opacity-40" data-memo-star data-tone={important ? 'star' : undefined} aria-pressed={important} disabled={!text.trim()} onMouseDown={keepCaret} onClick={(event) => void toggleStar(event)} title={important ? 'Important — click to unmark this page' : 'Mark this page important'} aria-label="Mark this page important">
+            <Star size={12} fill={important ? 'currentColor' : 'none'} />
         </button>
     )
     const deletes = pages.length === 1 ? 'this memo' : closed ? `this memo, all ${pages.length} pages` : 'this page'
@@ -263,6 +288,7 @@ export function MemoCard({ item, state, paper, ago, query, editing, startsColumn
             {editing && (
                 <div className="mt-[7px] pt-1.5 border-t border-[var(--memo-line)] flex items-center gap-[9px] text-[11px]" data-memo-tools>
                     {pager}
+                    {starButton}
                     <button type="button" className="memo-tool" data-memo-new-page onMouseDown={keepCaret} onClick={addPage} title="New page" aria-label="New page"><FilePlus size={12} /></button>
                     {pages.length > 1 && deleteButton(deletePage)}
                     {copyButton}
@@ -284,6 +310,7 @@ export function MemoCard({ item, state, paper, ago, query, editing, startsColumn
                 ) : (
                     <span className="memo-end">
                         <span className="memo-hover-tool" data-asking={confirming ? '' : undefined}>
+                            {!important && starButton}
                             {!closed && (
                                 <button type="button" className="memo-tool" data-memo-edit onClick={() => {
                                     setTurnedTo(shown)
@@ -294,6 +321,7 @@ export function MemoCard({ item, state, paper, ago, query, editing, startsColumn
                         </span>
                         {pager}
                         {ago && <span title="When its session was closed">{ago}</span>}
+                        {important && starButton}
                         {copyButton}
                     </span>
                 )}

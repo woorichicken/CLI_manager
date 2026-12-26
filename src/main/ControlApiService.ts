@@ -21,7 +21,8 @@ import type { GroupAnswer, JoinAnswer } from './group/MacGroup'
 import type { SizeAnswer, SizeHandover } from './sizeHandover'
 import type { ClosedMemos } from './ClosedMemos'
 import { HostMemos, MEMO_PAGES_MAX, MEMO_SEND_MAX_BYTES } from './HostMemos'
-import { isMemoPages, memoPagesIn, putMemoPages, sameMemo } from '../shared/hostMemo'
+import { isMemoPages, memoPagesIn, putMemoPages, putStarredPages, sameMemo } from '../shared/hostMemo'
+import type { MemoEdit, MemoStars } from '../shared/memoStars'
 import { applyHostHidden, applyHostMetadata, HOST_AI_MAX_AGE_MS, hostSessionsHosts, isHostMetadata, type HostMetadata, type IncomingHostMetadata, type HostSessionsHost } from './HostSessions'
 import type { RemoteHostResult } from './RemoteHostStore'
 import { REMOTE_API_METHODS, RemoteApiError, remoteApiPath, type RemoteApiRequest, type RemoteApiResponse } from './RemoteControlApi'
@@ -765,6 +766,7 @@ export interface ControlApiDeps {
     onWorkspaceRemoving?: (workspaceId: string) => void
     /** The memo kept from when a session of this id was closed: it opens with it. */
     closedMemos?: Pick<ClosedMemos, 'of' | 'remove'>
+    memoStarred?: (sessionId: string, stars: MemoStars) => void
     watchCodexStart?: (sessionId: string, baseCommand: string) => void
     forkConversation?: (sessionId: string, request: ChatForkRequest, aiClient: string) => Promise<ChatForkResult>
     noteSessionRead?: (sessionId: string, caller?: string) => void
@@ -1487,6 +1489,7 @@ export class ControlApiService {
         const keptMemo = input.fixedId ? this.deps.closedMemos?.of(input.fixedId) : null
         if (keptMemo) {
             putMemoPages(session, keptMemo.pages)
+            putStarredPages(session, keptMemo.starred ?? [])
             if (keptMemo.base) session.hostMemo = { base: keptMemo.base, ...(sameMemo(keptMemo.base, keptMemo.pages) ? {} : { unsent: true }) }
         }
         if (madeSessionFolder) this.deps.broadcast(SESSION_FOLDERS_CHANNEL, this.deps.sessionFolders.list())
@@ -1506,7 +1509,10 @@ export class ControlApiService {
         }
         if (newFolder) this.deps.store.set('folders', [...this.folders(), newFolder])
         this.deps.store.set('workspaces', workspaces)
-        if (keptMemo) this.deps.closedMemos?.remove(session.id)
+        if (keptMemo) {
+            this.deps.closedMemos?.remove(session.id)
+            this.deps.memoStarred?.(session.id, { pages: keptMemo.pages, at: keptMemo.starred ?? [] })
+        }
 
         this.emit({
             type: 'opened',
@@ -2494,6 +2500,7 @@ export class ControlApiService {
         workspaces: () => this.workspaces(),
         save: (workspaces) => this.deps.store.set('workspaces', workspaces),
         changed: (workspaceId, session, memoWritten) => this.emit({ type: 'updated', workspaceId, sessionId: session.id, session, ...(memoWritten ? { memoWritten } : {}) }),
+        starred: (sessionId, stars) => this.deps.memoStarred?.(sessionId, stars),
         send: async (target, sessionId, memo) => {
             const host = this.metadataHost(target)
             if (!host) throw new ControlApiError(409, 'host_unavailable', 'The host is not enabled.')
@@ -2679,14 +2686,18 @@ export class ControlApiService {
     }
 
     /** Written in a window; `morePages` and `seen` are absent from a caller that knows of page 1 only. */
-    saveWindowMemo(sessionId: string, memo: string, morePages?: string[], seen?: string[]): boolean {
+    saveWindowMemo(sessionId: string, memo: string, morePages?: string[], seen?: string[], edit?: MemoEdit): boolean {
         const session = this.findSession(sessionId)?.session
-        return session !== undefined && this.memos.write(sessionId, [memo, ...(morePages ?? session.memoPages ?? [])], { seen })
+        return session !== undefined && this.memos.write(sessionId, [memo, ...(morePages ?? session.memoPages ?? [])], { seen, edit })
+    }
+
+    starMemoPage(sessionId: string, pages: string[], index: number, on: boolean): MemoStars | null {
+        return this.memos.star(sessionId, pages, index, on)
     }
 
     /** The same for a session whose end waits (decision 0036): its record is not in the store. */
-    writeMemoInto(session: TerminalSession, pages: string[], seen?: string[]): void {
-        this.memos.writeInto(session, pages, seen)
+    writeMemoInto(session: TerminalSession, pages: string[], seen?: string[], edit?: MemoEdit): void {
+        this.memos.writeInto(session, pages, seen, edit)
     }
 
     sendWaitingMemo(sessionId: string): void {

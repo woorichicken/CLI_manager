@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useImperativeHandle, forwardRef, useSyncExternalStore } from 'react'
-import { Check, ChevronLeft, ChevronRight, Copy, FilePlus, LayoutGrid, StickyNote, Trash2, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Copy, FilePlus, LayoutGrid, Star, StickyNote, Trash2, X } from 'lucide-react'
 import type { MemoPaper, MemoShortcutAction, TerminalSession } from '../../../shared/types'
 import { createPortal } from 'react-dom'
 import { useShortcutHint } from '../utils/shortcutHints'
 import { memoWriteOf, noteMemoWrite, subscribeMemoWrites } from '../utils/memoWrites'
+import { memoStarsOf, saveMemoEdit, starMemoPage, useMemoStarChanges } from '../utils/memoStars'
+import { moveStars, NEW_PAGE, placesOf, type MemoStars } from '../../../shared/memoStars'
 import { MEMOS_TAB_ID, requestAppPageTab } from '../hooks/usePluginTabs'
 import { memoDrawnAt, useMemoHost } from './memoHosts'
 import { pageTabInFront } from '../hooks/usePageTabFocus'
@@ -22,6 +24,7 @@ interface SessionMemoProps {
     initialMemo?: string
     /** Pages 2..n (`TerminalSession.memoPages`). */
     initialMemoPages?: string[]
+    memoStars?: MemoStars
     visible: boolean
     paper: MemoPaper
     remote?: TerminalSession['remote']
@@ -151,7 +154,7 @@ function focusChatBox(place: HTMLElement): void {
 }
 
 export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
-    function SessionMemo({ sessionId, workspaceId, initialMemo, initialMemoPages, visible, paper, remote, hostMemo }, ref) {
+    function SessionMemo({ sessionId, workspaceId, initialMemo, initialMemoPages, memoStars, visible, paper, remote, hostMemo }, ref) {
         const [isOpen, setIsOpen] = useState(false)
         const hint = useShortcutHint()
         // fb-1204 7d23416f: with a thread card open, the parent's memo is drawn in its chat left of the card ('main',
@@ -169,6 +172,7 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
         const [pages, setPages] = useState<string[]>(() => memoPagesOf(initialMemo, initialMemoPages))
         // The memo as it was before what is typed now: main keeps words another Mac wrote since beside these.
         const seenPages = useRef(pages)
+        const cameFrom = useRef(placesOf(pages))
         const [pageIndex, setPageIndex] = useState(0)
         const pagesRef = useRef(pages)
         pagesRef.current = pages
@@ -180,6 +184,7 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
             const shown = shownRef.current
             const typingInEmpty = shown.typing && lostEmptyPage(before, shown.index, next)
             const drawn = typingInEmpty ? [...next, ''] : next
+            cameFrom.current = drawn.map((_, i) => (i < next.length ? i : NEW_PAGE))
             pagesRef.current = drawn
             setPages(drawn)
             shownRef.current.index = typingInEmpty ? drawn.length - 1 : followPage(before, shown.index, next)
@@ -235,28 +240,31 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
         // Auto-save memo with debounce. Every save sends all pages, so the last one written wins whole.
         // What is waiting is kept, so a pad that goes away before the timer still saves it.
         const pendingSaveRef = useRef<(() => void) | null>(null)
-        const savePages = useCallback((next: string[]) => {
+        const savePages = useCallback((next: string[], from = cameFrom.current) => {
+            cameFrom.current = from
             if (saveTimerRef.current) {
                 clearTimeout(saveTimerRef.current)
             }
             const save = (): void => {
                 saveTimerRef.current = null
                 pendingSaveRef.current = null
-                window.api.updateSessionMemo(workspaceId, sessionId, next[0] ?? '', next.slice(1), seenPages.current)
+                saveMemoEdit({ id: sessionId, workspaceId, memoStars }, { seen: seenPages.current, pages: next, from: cameFrom.current })
                 seenPages.current = next
+                cameFrom.current = placesOf(next)
                 noteMemoWrite(sessionId, next, 'pad')
             }
             pendingSaveRef.current = save
             saveTimerRef.current = setTimeout(save, SAVE_DEBOUNCE_MS)
-        }, [workspaceId, sessionId])
+        }, [workspaceId, sessionId, memoStars])
+
+        const saveWaiting = useCallback((): void => {
+            if (!saveTimerRef.current) return
+            clearTimeout(saveTimerRef.current)
+            pendingSaveRef.current?.()
+        }, [])
 
         // The text typed just before is saved, not dropped: on unmount, and when the window closes or reloads (no unmount then)
         useEffect(() => {
-            const saveWaiting = (): void => {
-                if (!saveTimerRef.current) return
-                clearTimeout(saveTimerRef.current)
-                pendingSaveRef.current?.()
-            }
             window.addEventListener('pagehide', saveWaiting)
             return () => {
                 window.removeEventListener('pagehide', saveWaiting)
@@ -268,7 +276,15 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
                     clearTimeout(confirmTimerRef.current)
                 }
             }
-        }, [])
+        }, [saveWaiting])
+
+        useMemoStarChanges()
+        const starredSeen = moveStars(memoStarsOf({ id: sessionId, memoStars }), seenPages.current)
+        const starred = memo.trim() !== '' && starredSeen.includes(cameFrom.current[pageIndex] ?? NEW_PAGE)
+        const toggleStar = (): void => {
+            saveWaiting()
+            void starMemoPage(sessionId, pages, pageIndex, !starred)
+        }
 
         // Copies the page on screen, so it can be pasted to an agent without selecting it first (report 533a22ba).
         const copyMemo = useCallback(async () => {
@@ -373,7 +389,7 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
             setPages(next)
             setPageIndex(next.length - 1)
             setIsEditing(true)
-            savePages(next)
+            savePages(next, [...cameFrom.current, NEW_PAGE])
             setTimeout(() => textareaRef.current?.focus(), 0)
         }
 
@@ -389,7 +405,7 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
             const next = deleteMemoPage(pages, pageIndex)
             setPages(next.pages)
             setPageIndex(next.index)
-            savePages(next.pages)
+            savePages(next.pages, pages.length > 1 ? cameFrom.current.filter((_, i) => i !== pageIndex) : [NEW_PAGE])
         }
 
         // Each shortcut does what its button does, and nothing when that button is hidden:
@@ -525,6 +541,19 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
                                         </button>
                                     </div>
                                 )}
+                                <button
+                                    data-testid="session-memo-star"
+                                    onClick={toggleStar}
+                                    onMouseDown={(e) => e.preventDefault()}
+                                    disabled={!memo.trim()}
+                                    data-tone={starred ? 'star' : undefined}
+                                    aria-pressed={starred}
+                                    className="memo-tool transition-colors disabled:opacity-30 disabled:cursor-default"
+                                    title={starred ? 'Important — click to unmark this page' : 'Mark this page important'}
+                                    aria-label="Mark this page important"
+                                >
+                                    <Star size={13} fill={starred ? 'currentColor' : 'none'} />
+                                </button>
                                 <button
                                     data-testid="session-memo-all"
                                     onClick={() => requestAppPageTab(MEMOS_TAB_ID, 'Memos')}

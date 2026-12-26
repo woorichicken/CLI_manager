@@ -20,6 +20,7 @@ import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, Status
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRun, CronSaveResult, CronState, CronView } from '../shared/autocron'
 import type { StarReach, StarredMessage, StarReopenResult, StarResult, StarTurnRef } from '../shared/stars'
 import type { ClosedMemo } from '../shared/closedMemos'
+import type { MemoStars } from '../shared/memoStars'
 import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, RemoteFileResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
 import type { PhoneMacOrderEntry, PhoneState, PtyDaemonRunning } from '../shared/types'
 import { ENDED_SESSIONS_CHANNEL, SESSION_RESTORED_CHANNEL, type EndedSessionRow, type RestoredSession } from '../shared/endedSessions'
@@ -196,7 +197,13 @@ const api = {
     },
     renameSession: (workspaceId: string, sessionId: string, newName: string): Promise<true | { error: string }> => ipcRenderer.invoke('rename-session', workspaceId, sessionId, newName),
     reorderSessions: (workspaceId: string, sessionIds: string[]): Promise<boolean> => ipcRenderer.invoke('reorder-sessions', workspaceId, sessionIds),
-    updateSessionMemo: (workspaceId: string, sessionId: string, memo: string, morePages?: string[], seen?: string[]): Promise<boolean> => ipcRenderer.invoke('update-session-memo', workspaceId, sessionId, memo, morePages, seen),
+    updateSessionMemo: (workspaceId: string, sessionId: string, memo: string, morePages?: string[], seen?: string[], from?: number[]): Promise<boolean> => ipcRenderer.invoke('update-session-memo', workspaceId, sessionId, memo, morePages, seen, from),
+    starMemoPage: (sessionId: string, pages: string[], index: number, on: boolean): Promise<MemoStars | null> => ipcRenderer.invoke('star-memo-page', sessionId, pages, index, on),
+    onMemoStarred: (callback: (starred: { sessionId: string; stars: MemoStars }) => void) => {
+        const listener = (_event: unknown, starred: { sessionId: string; stars: MemoStars }) => callback(starred)
+        ipcRenderer.on('memo-starred', listener)
+        return () => ipcRenderer.removeListener('memo-starred', listener)
+    },
     reorderWorkspaces: (workspaceIds: string[]): Promise<boolean> => ipcRenderer.invoke('reorder-workspaces', workspaceIds),
     togglePinWorkspace: (workspaceId: string): Promise<boolean> => ipcRenderer.invoke('toggle-pin-workspace', workspaceId),
     togglePinSession: (workspaceId: string, sessionId: string): Promise<boolean> => ipcRenderer.invoke('toggle-pin-session', workspaceId, sessionId),

@@ -7,6 +7,7 @@ import type { AgentConversationList, AgentConversationConnectInput, AgentConvers
 import type { StarReach, StarredMessage, StarReopenResult, StarResult, StarTurnRef } from '../shared/stars'
 import type { TextHookInput, TextHookResult, TextHooksState } from '../shared/textHooks'
 import type { ClosedMemo } from '../shared/closedMemos'
+import type { MemoStars } from '../shared/memoStars'
 import type { PhoneMacOrderEntry, PhoneState } from '../shared/types'
 import type { CronInput, CronOpenTerminal, CronRun, CronSaveResult, CronState, CronView } from '../shared/autocron'
 import type { PhoneEndedSession, PhoneTestPushResult } from '../shared/phone'
@@ -103,7 +104,9 @@ declare global {
             onSessionRestored: (callback: (restored: import('../shared/endedSessions').RestoredSession) => void) => () => void
             renameSession: (workspaceId: string, sessionId: string, newName: string) => Promise<true | { error: string }>
             reorderSessions: (workspaceId: string, sessionIds: string[]) => Promise<boolean>
-            updateSessionMemo: (workspaceId: string, sessionId: string, memo: string, morePages?: string[], seen?: string[]) => Promise<boolean>
+            updateSessionMemo: (workspaceId: string, sessionId: string, memo: string, morePages?: string[], seen?: string[], from?: number[]) => Promise<boolean>
+            starMemoPage: (sessionId: string, pages: string[], index: number, on: boolean) => Promise<MemoStars | null>
+            onMemoStarred: (callback: (starred: { sessionId: string; stars: MemoStars }) => void) => () => void
             reorderWorkspaces: (workspaceIds: string[]) => Promise<boolean>
             togglePinWorkspace: (workspaceId: string) => Promise<boolean>
             togglePinSession: (workspaceId: string, sessionId: string) => Promise<boolean>

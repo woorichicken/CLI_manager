@@ -1,5 +1,6 @@
 import type { ClosedMemo } from '../shared/closedMemos'
-import { isMemoPages, memoPagesIn, sameMemo, type HostMemo } from '../shared/hostMemo'
+import { isMemoPages, memoPagesIn, sameMemo, starredPagesIn, type HostMemo } from '../shared/hostMemo'
+import { findPage, moveStars, NEW_PAGE, readMemoStars, setStar, type MemoEdit, type MemoStars } from '../shared/memoStars'
 
 export const CLOSED_MEMOS_KEY = 'closedMemos'
 export const CLOSED_MEMOS_MAX = 500
@@ -10,6 +11,7 @@ interface MemoSession {
     name: string
     memo?: string
     memoPages?: string[]
+    memoStars?: MemoStars
     hostMemo?: HostMemo
 }
 
@@ -21,17 +23,22 @@ interface ClosedMemosDeps {
 
 const written = (pages: readonly unknown[]): string[] => pages.filter((page): page is string => typeof page === 'string' && page.trim() !== '')
 
+function keptWith(pages: readonly unknown[], at: readonly number[]): { pages: string[]; starred?: number[] } {
+    const starred = at.filter((i) => written([pages[i]]).length > 0).map((i) => written(pages.slice(0, i)).length)
+    return { pages: written(pages), ...(starred.length > 0 ? { starred } : {}) }
+}
+
 function readClosedMemo(value: unknown): ClosedMemo | null {
     if (!value || typeof value !== 'object') return null
-    const { sessionId, name, folder, pages, closedAt, base } = value as Partial<ClosedMemo>
+    const { sessionId, name, folder, pages, closedAt, base, starred } = value as Partial<ClosedMemo>
     if (typeof sessionId !== 'string' || !sessionId || !Array.isArray(pages)) return null
-    const kept = written(pages)
-    if (kept.length === 0) return null
+    const kept = keptWith(pages, readMemoStars({ pages, at: starred })?.at ?? [])
+    if (kept.pages.length === 0) return null
     return {
         sessionId,
         name: typeof name === 'string' ? name : '',
         folder: typeof folder === 'string' ? folder : '',
-        pages: kept,
+        ...kept,
         closedAt: typeof closedAt === 'number' && Number.isFinite(closedAt) ? closedAt : 0,
         ...(isMemoPages(base) ? { base } : {})
     }
@@ -40,7 +47,7 @@ function readClosedMemo(value: unknown): ClosedMemo | null {
 /** Memos of closed sessions, newest first. A session opened again under its id takes its memo with it (openSession). */
 export class ClosedMemos {
     /** Sessions closed this run, so the memo pad's last save, which can arrive after the close, still finds its session. */
-    private readonly latelyClosed = new Map<string, Omit<ClosedMemo, 'pages'>>()
+    private readonly latelyClosed = new Map<string, { about: Omit<ClosedMemo, 'pages' | 'starred'>; whole: MemoStars }>()
 
     constructor(private readonly deps: ClosedMemosDeps) {}
 
@@ -57,18 +64,36 @@ export class ClosedMemos {
         const base = shared ? (shared.unsent || !sameMemo(pages, shared.base) ? shared.base : written(pages)) : []
         const about = { sessionId: session.id, name: session.name, folder, closedAt: (this.deps.now ?? Date.now)(), ...(base.length > 0 ? { base } : {}) }
         this.latelyClosed.delete(session.id)
-        this.latelyClosed.set(session.id, about)
+        this.latelyClosed.set(session.id, { about, whole: { pages, at: starredPagesIn(session) } })
         if (this.latelyClosed.size > LATELY_CLOSED_MAX) this.latelyClosed.delete(this.latelyClosed.keys().next().value!)
         // a session closed without a memo says nothing about one kept earlier under its id
-        if (written(pages).length > 0) this.put(about, pages)
+        if (written(pages).length > 0) this.put(about, pages, starredPagesIn(session))
     }
 
     /** False when no session of that id was closed this run. */
-    lateSave(sessionId: string, pages: readonly unknown[]): boolean {
-        const about = this.latelyClosed.get(sessionId)
-        if (!about) return false
-        this.put(about, pages)
+    lateSave(sessionId: string, pages: readonly string[], edit?: MemoEdit): boolean {
+        const closed = this.latelyClosed.get(sessionId)
+        if (!closed) return false
+        const at = moveStars(closed.whole, pages, edit)
+        this.put(closed.about, pages, at)
+        closed.whole = { pages: [...pages], at }
         return true
+    }
+
+    star(sessionId: string, pages: readonly string[], index: number, on: boolean): MemoStars | null {
+        const memos = this.list()
+        const memo = memos.find((one) => one.sessionId === sessionId)
+        if (!memo) return null
+        const place = findPage(pages, index, memo.pages)
+        const at = memo.starred ?? []
+        if (place === NEW_PAGE || at.includes(place) === on) return { pages: memo.pages, at }
+        const { starred: _before, ...unstarred } = memo
+        const next = setStar(at, place, on)
+        this.save(memos.map((one) => (one === memo ? { ...unstarred, ...(next.length > 0 ? { starred: next } : {}) } : one)))
+        const whole = this.latelyClosed.get(sessionId)?.whole
+        const placeInWhole = whole?.pages.flatMap((page, i) => (written([page]).length > 0 ? [i] : []))[place]
+        if (whole && placeInWhole !== undefined) whole.at = setStar(whole.at, placeInWhole, on)
+        return { pages: memo.pages, at: next }
     }
 
     of(sessionId: string): ClosedMemo | null {
@@ -84,12 +109,12 @@ export class ClosedMemos {
         return true
     }
 
-    private put(about: Omit<ClosedMemo, 'pages'>, pages: readonly unknown[]): void {
-        const kept = written(pages)
+    private put(about: Omit<ClosedMemo, 'pages' | 'starred'>, pages: readonly string[], at: readonly number[]): void {
+        const kept = keptWith(pages, at)
         const memos = this.list()
         const others = memos.filter((memo) => memo.sessionId !== about.sessionId)
-        if (kept.length === 0 && others.length === memos.length) return
-        this.save(kept.length === 0 ? others : [{ ...about, pages: kept }, ...others].slice(0, CLOSED_MEMOS_MAX))
+        if (kept.pages.length === 0 && others.length === memos.length) return
+        this.save(kept.pages.length === 0 ? others : [{ ...about, ...kept }, ...others].slice(0, CLOSED_MEMOS_MAX))
     }
 
     private save(memos: ClosedMemo[]): void {
