@@ -326,7 +326,19 @@ test('a folder with a space in its name: into it, and to its file, by the menu',
     expect(file.text).toBe('see @"~/Project Notes/a b.md"  now')
     const again = fileMentionAt(file.text, file.text.indexOf('" '))!
     expect(withFileMention(file.text, again.from, again.to, '~/x.md').text, 'also over one that was closed').toBe('see @~/x.md   now')
-    expect(checkTextHook({ name: 'n', for: { all: true }, text: 'x\n@"~/Project Notes/\ny' })).toEqual({ ok: false, message: 'A file after @" has no closing "' })
+})
+
+test('a file left without its closing quote is refused when it is saved, and never drops a saved hook', () => {
+    const app = make()
+    const open = 'x\n@"~/Project Notes/\ny'
+    const hook = id(app.hooks.create({ name: 'n', for: { all: true }, text: 'write @" as it is, or @"like this' }, PERSON))
+    expect(message(app.hooks.create({ name: 'o', for: { all: true }, text: open }, PERSON))).toBe('A file after @" has no closing ".')
+    expect(message(app.hooks.update(hook, { text: 'see @"/etc/a b' }, PERSON))).toBe('A file after @" has no closing ".')
+    const [saved] = app.kept.get('textHooks') as Array<Record<string, unknown>>
+    const again = make({ saved: [{ ...saved, text: open }] })
+    expect(again.hooks.state().hooks.map((one) => one.text)).toEqual([open])
+    expect(again.hooks.update(hook, { name: 'renamed' }, PERSON).ok).toBe(true)
+    expect(again.kept.get('textHooks')).toMatchObject([{ name: 'renamed', text: open }])
 })
 
 test('the last answer offers only what still fits, and nothing for another @', () => {

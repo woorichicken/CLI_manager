@@ -89,7 +89,7 @@ export function TextHookForm({ hook, onDone, open }: TextHookFormProps): React.R
     const [busy, setBusy] = useState(false)
     const [mention, setMention] = useState<FileMention | null>(null)
     const [answer, setAnswer] = useState<{ from: number; paths: string[] }>({ from: -1, paths: [] })
-    const [picked, setPicked] = useState(0)
+    const [pickedAt, setPicked] = useState(0)
     const area = useRef<HTMLTextAreaElement>(null)
     const choices = useChoices()
     const atFirst = useRef([name, when, chips, text] as const)
@@ -109,6 +109,8 @@ export function TextHookForm({ hook, onDone, open }: TextHookFormProps): React.R
     }, [mention])
 
     const found = mention ? offeredFiles(answer, mention) : []
+    // typing on leaves fewer of them before the next answer is here
+    const picked = Math.max(0, Math.min(pickedAt, found.length - 1))
     const insert = (path: string, from: number, to: number): void => {
         const next = withFileMention(text, from, to, path)
         setText(next.text)

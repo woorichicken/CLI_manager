@@ -152,7 +152,12 @@ export function typedFilePath(typed: string): string {
     return typed.startsWith('/') || typed.startsWith('~/') ? typed : `~/${typed.replace(/^~/, '')}`
 }
 
-const OPEN_QUOTE = /(?:^|\s)@"[^"\n]*$/m
+const OPEN_QUOTE = /(?:^|\s)@"(?:~\/|\/)[^"\n]*$/m
+
+/** Asked when a text is saved, never when saved hooks are read back: a check there would drop them. */
+export function hasUnclosedFile(text: string): boolean {
+    return OPEN_QUOTE.test(text)
+}
 
 export function mentionFile(path: string): string {
     return /\s/.test(path) ? `@"${path}"` : `@${path}`
@@ -235,7 +240,6 @@ function checkText(value: unknown): Checked<string> {
     const text = value.replace(/\r\n?/g, '\n').trim()
     if (text.includes('\u0000')) return refuse('text may not hold a NUL')
     if (text.length > TEXT_HOOK_MAX_CHARACTERS) return refuse(`text is limited to ${TEXT_HOOK_MAX_CHARACTERS} characters`)
-    if (OPEN_QUOTE.test(text)) return refuse('A file after @" has no closing "')
     if (textHookFiles(text).length > TEXT_HOOK_FILES_MAX) return refuse(`At most ${TEXT_HOOK_FILES_MAX} files in one hook`)
     return { ok: true, value: text }
 }

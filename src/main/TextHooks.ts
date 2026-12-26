@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSy
 import { join } from 'path'
 import {
     checkTextHook,
+    hasUnclosedFile,
     readTextHooks,
     textHookFiles,
     textHookHeading,
@@ -317,6 +318,7 @@ export class TextHooks {
 
     /** Why this text cannot be saved. */
     private filesProblem(text: string): string | null {
+        if (hasUnclosedFile(text)) return 'A file after @" has no closing ".'
         const files = textHookFiles(text).map((path) => this.readFile(path))
         const bad = files.find((file) => file.problem)
         if (bad) return `${bad.path} ${bad.problem}.`

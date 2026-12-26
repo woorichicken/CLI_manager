@@ -249,6 +249,21 @@ test('T1567 a form left open: what an agent changed meanwhile stays, and the @ m
         })
         for (let step = 0; step < '\n@~/Pro'.length; step++) await area.press('ArrowLeft')
         await expect(menu).toHaveCount(0)
+
+        // the second is picked, and one letter more leaves only the first: Enter takes what is there
+        await ctx.app.evaluate(({ ipcMain }) => {
+            let asked = 0
+            ipcMain.removeHandler('suggest-text-hook-files')
+            ipcMain.handle('suggest-text-hook-files', () => (asked++ === 0 ? ['~/zed-a.md', '~/zed-b.md'] : new Promise(() => undefined)))
+        })
+        await area.fill('@~/zed-')
+        await expect(menu.getByRole('option')).toHaveCount(2)
+        await area.press('ArrowDown')
+        await expect(menu.getByRole('option', { selected: true })).toHaveText('~/zed-b.md')
+        await area.pressSequentially('a')
+        await expect(menu.getByRole('option', { selected: true })).toHaveText('~/zed-a.md')
+        await area.press('Enter')
+        await expect(area).toHaveValue('@~/zed-a.md ')
     } finally {
         if (ctx) await closeApp(ctx)
         fs.rmSync(root, { recursive: true, force: true })
