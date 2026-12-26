@@ -221,6 +221,20 @@ test.describe('T1566 a Claude on an account of its own', () => {
         expect(await restart()).toBe(`2-me_x.com ${again}`)
     })
 
+    for (const [how, plan, again] of [['in plan mode', true, `--resume ${ID}`], ['with the first line’s options', false, `--model opus --dangerously-skip-permissions --resume ${ID}`]] as const) {
+        test(`a Claude ${how} whose link was emptied while it runs is linked, and opened, as it ran`, async () => {
+            await start({ initialCommand: LAUNCH })
+            await expect.poll(saved, { timeout: 30_000 }).toEqual(linked())
+            if (plan) await goOn(`--permission-mode plan --resume ${ID}`)
+            else w.transcript(w.account, ID, 'said there')
+            // the window does this when the screen reads as if the agent had ended
+            expect(await ctx!.page.evaluate(() => window.api.clearSessionCliInfo('ws', 's'))).toBe(true)
+            await expect.poll(() => saved().cliSessionId, { timeout: 30_000 }).toBe(ID)
+            expect(saved().claudeConfigDir).toBe(w.account)
+            expect(await restart()).toBe(`2-me_x.com ${again}`)
+        })
+    }
+
     for (const how of ['found by itself', 'linked by hand']) test(`one that runs with a quoted option is opened again: ${how}`, async () => {
         await start({ initialCommand: LAUNCH })
         await expect.poll(saved, { timeout: 30_000 }).toEqual(linked())

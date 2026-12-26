@@ -3170,6 +3170,7 @@ function validateCliSessionIds(): void {
                 delete session.cliSessionId
                 delete session.cliToolName
                 delete session.cliCommand
+                delete session.claudeProcess
                 modified = true
                 continue
             }
@@ -3186,6 +3187,7 @@ function validateCliSessionIds(): void {
                     console.log(`[validateCliSessionIds] CLEAR stale session ${session.cliSessionId} (no file)`)
                     delete session.cliSessionId
                     delete session.claudeConfigDir
+                    delete session.claudeProcess
                     delete session.cliToolName
                     delete session.cliCommand
                     modified = true
@@ -3767,7 +3769,9 @@ app.whenReady().then(async () => {
             const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
             const session = workspaces.flatMap((w) => w.sessions ?? []).find((s) => s.id === terminalId)
             const isLinked = session?.cliSessionId === cliSessionId && session.claudeConfigDir === found.home
-            const sameProcess = found.sameProcess || (found.process !== undefined && session?.claudeProcess === found.process)
+            // The process says what the saved line is worth, not what an emptied link had: then the words are looked at
+            const hasItsLine = session?.cliToolName === 'claude' && Boolean(session.cliCommand)
+            const sameProcess = found.home ? hasItsLine && (found.sameProcess || session?.claudeProcess === found.process) : found.sameProcess
             if (!session || (isLinked && (!found.home || sameProcess))) return
             // Its words or the session's cannot be read yet, which is not the same as other words. `ps` prints the bare name in
             // brackets or parentheses for a process whose arguments it cannot get.
@@ -3878,6 +3882,7 @@ app.whenReady().then(async () => {
         delete session.cliToolName
         delete session.cliCommand
         delete session.claudeConfigDir
+        delete session.claudeProcess
         store.set('workspaces', workspaces)
         return true
     })

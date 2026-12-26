@@ -532,12 +532,14 @@ test.describe('T1566 the check at app start', () => {
         transcript(own, uuid(1), cwd)
         transcript(account, uuid(2), cwd)
         for (const home of [own, account]) transcript(home, uuid(3), cwd)
-        const kept = checked(...[1, 2, 3, 4].map((n) => ({ cliSessionId: uuid(n), claudeConfigDir: account })))
+        const kept = checked(...[1, 2, 3, 4].map((n) => ({ cliSessionId: uuid(n), claudeConfigDir: account, claudeProcess: '1:1' })))
+        expect(kept[3], 'a link let go of leaves nothing').not.toHaveProperty('claudeProcess')
         expect(kept.map(({ cliSessionId, claudeConfigDir }) => [cliSessionId, claudeConfigDir])).toEqual([[uuid(1), undefined], [uuid(2), account], [uuid(3), account], [undefined, undefined]])
     })
 })
 
 test.describe('T1566 the line a session on an account is opened with again', () => {
+    const WIDE_ARGV = '/x/claude --model opus --effort high --dangerously-skip-permissions'
     const ALIASES: Record<string, string> = { c2: 'cswap run 2 --', two: 'cswap run 2', cldy: 'claude --dangerously-skip-permissions' }
     type Kept = Partial<Pick<TerminalSession, 'claudeProcess' | 'cliToolName' | 'cliSessionId' | 'cliCommand' | 'initialCommand' | 'claudeConfigDir'>>
     const alias = (name: string): string | undefined => ALIASES[name]
@@ -612,6 +614,19 @@ test.describe('T1566 the line a session on an account is opened with again', () 
         expect(typedFor(session)).toBe(again)
         sees(`/x/claude --permission-mode plan --resume ${uuid(1)}`, 'next', true)
         expect(typedFor(session), 'after /clear').toBe(again)
+    })
+
+    for (const [how, argv, again] of [
+        ['in plan mode', '/x/claude --permission-mode plan', 'cswap run 2 --require-session --'],
+        ['with the first line’s options', WIDE_ARGV, LAUNCH]
+    ]) for (const [left, link] of [
+        ['emptied', {}],
+        ['emptied but for the process', { claudeProcess: 'next' }],
+        ['another tool’s', { cliToolName: 'codex', cliSessionId: uuid(3), cliCommand: 'codex --yolo', claudeProcess: 'next' }]
+    ] as const) test(`a Claude ${how} is linked again as it runs when the link was ${left}`, () => {
+        const session: Kept = { initialCommand: LAUNCH, ...link }
+        app(session).sees(argv, 'next', true)
+        expect(typedFor(session)).toBe(`${again} --resume ${uuid(1)}`)
     })
 
     test('after /clear while the app was closed, the process it knows keeps the options', () => {
