@@ -14,6 +14,47 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # Fails the job when a credential-shaped string is committed. Runs against
+      # tracked content only, so local scratch files are irrelevant.
+      - name: Scan for committed secrets
+        run: node scripts/prepublish-check.cjs --only=secrets
+
+      - name: Repository hygiene checks
+        run: node scripts/prepublish-check.cjs
+
+      - name: Install dependencies without native builds
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Loop counter tests
+        run: pnpm exec playwright test --max-failures=3 --workers=1 tests/terminal/loop-counter.spec.ts
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Upload failure artifacts
+        if: ${{ !success() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: checks-test-results
+          path: test-results/
+          retention-days: 7
+
   verify:
     # macOS because node-pty builds a native addon and the terminal tests drive
     # a real Electron app; ubuntu would verify neither.
@@ -45,9 +86,6 @@ jobs:
       - name: Rebuild native modules for Electron
         run: pnpm exec electron-builder install-app-deps
 
-      - name: Typecheck
-        run: pnpm typecheck
-
       # Placeholder feedback values so the build has the widget and T31 can test its gate.
       # They point nowhere: no test sends a report without FEEDBACK_LIVE=1.
       - name: Build
@@ -55,14 +93,6 @@ jobs:
         env:
           VITE_DP_FEEDBACK_URL: https://ci-placeholder.supabase.co/functions/v1/dp-agentation-ingest/00000000-0000-0000-0000-000000000000
           VITE_DP_FEEDBACK_KEY: ci-placeholder
-
-      # Fails the job when a credential-shaped string is committed. Runs against
-      # tracked content only, so local scratch files are irrelevant.
-      - name: Scan for committed secrets
-        run: node scripts/prepublish-check.cjs --only=secrets
-
-      - name: Repository hygiene checks
-        run: node scripts/prepublish-check.cjs
 
       # Scope: production dependencies only — those are what ship to users.
       # Threshold: critical. Electron publishes high-severity advisories
@@ -82,7 +112,6 @@ jobs:
       - name: Terminal + agent tests
         run: >
           npx playwright test --max-failures=3
-          tests/terminal/loop-counter.spec.ts
           tests/terminal/t1-data-loss.spec.ts
           tests/terminal/t4-resize-storm.spec.ts
           tests/terminal/t5-grid-window.spec.ts
