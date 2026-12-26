@@ -171,16 +171,17 @@ export class TranscriptReader {
         return this.localFiles(agent, id, cwd)
     }
 
-    lastTurnDone(key: string, agent: ChatAgent, id: string, cwd?: string): ConversationTurn['done'] {
+    /** Keep the prompt for attribution. A status check must not consume the Chat reader's next update. */
+    statusTurns(key: string, agent: ChatAgent, id: string, cwd?: string): ConversationTurn[] | undefined {
         if (agent === 'opencode') {
             const copy = this.deps.pinnedFile?.(id, key)
-            if (copy === undefined) return opencodeTurns(lastMessages(this.deps.opencodeStore?.() ?? null, id)).at(-1)?.done
+            if (copy === undefined) return opencodeTurns(lastMessages(this.deps.opencodeStore?.() ?? null, id))
             if (!existsSync(copy) || statSync(copy).size > STATUS_TAIL_BYTES) return undefined
         }
         const file = this.locate(agent, id, cwd, key).at(-1)
         if (!file) return undefined
         const tail = new TranscriptReader({ ...this.deps, firstReadBytes: STATUS_TAIL_BYTES, pinnedFile: () => file })
-        return tail.read(key, agent, id, cwd)?.turns.at(-1)?.done
+        return tail.read(key, agent, id, cwd)?.turns
     }
 
     private localFiles(agent: ChatAgent, id: string, cwd?: string): string[] {

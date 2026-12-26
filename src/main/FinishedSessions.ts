@@ -246,13 +246,17 @@ export function finishedLine(sessions: { id: string; name: string; words: string
     return [`[${sessions.length} sessions finished]`, each.join(' — '), tail].join(' ')
 }
 
-export function finishedAnswer(turns: ConversationTurn[], since: number) {
+export function finishedAnswer(turns: ConversationTurn[], since: number): { text: string; error?: boolean } | null | undefined {
     let index = turns.length - 1
     const last = turns[index]?.done
     if (last?.noReply && Date.parse(last.at) >= since) {
-        while (index >= 0 && turns[index].done?.noReply) {
-            if (turns[index].role === 'assistant') index--
-            if (turns[index]?.via?.client !== 'notice') return null
+        // A notice may finish before we deliver the result of the work that preceded it.
+        while (index >= 0) {
+            const turn = turns[index]
+            if (!turn.done?.noReply) break
+            if (!(Date.parse(turn.done.at) >= since)) return null
+            if (turn.role === 'assistant') index--
+            if (turns[index]?.via?.client !== 'notice') return { text: 'Finished with no reply.' }
             index--
         }
         const before = turns[index]

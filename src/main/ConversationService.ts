@@ -250,6 +250,8 @@ export interface ConversationMirror {
     opencodeInput?(id: string): { typed: string; typedWithCuts?: string; suggestion?: string; clipped?: boolean; typedRows?: number } | null
 }
 
+export type TurnEnd = NonNullable<ConversationTurn['done']> & { client?: string }
+
 export interface ConversationServiceDeps {
     session(id: string): ConversationSessionInfo | null
     /** The bot of another Mac whose session this is (shown here by 0024 slice 3b): its Chat shows the words without the preamble. */
@@ -522,12 +524,18 @@ export class ConversationService {
         this.deps.reader.forget(sessionId)
     }
 
-    lastTurnDone(sessionId: string): ConversationTurn['done'] {
+    lastTurnDone(sessionId: string): TurnEnd | undefined {
         const info = this.deps.session(sessionId)
         const agent = agentOf(info)
         if (!info?.cliSessionId || !agent) return undefined
         try {
-            return this.deps.reader.lastTurnDone(sessionId, agent, info.cliSessionId, info.cwd)
+            const turns = this.deps.reader.statusTurns(sessionId, agent, info.cliSessionId, info.cwd)
+            const last = turns?.at(-1)
+            if (!turns || !last?.done?.noReply || !this.deps.markApiTurns) return last?.done
+            // Match the whole tail as Chat does so repeated prompts consume their own entries in order.
+            const marked = this.deps.markApiTurns(sessionId, turns, agent)
+            const prompt = marked.at(last.role === 'assistant' ? -2 : -1)
+            return { ...last.done, client: prompt?.via?.client }
         } catch {
             return undefined
         }

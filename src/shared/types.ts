@@ -1030,6 +1030,7 @@ export interface SessionScreenStatus {
     retry?: string
     /** When the unseen turn ended (ms since epoch), when done. */
     unseenSince?: number
+    /** Suppress completion alerts only for a confirmed silent session notice. */
     noReply?: true
 }
 

@@ -1,4 +1,5 @@
-import { retryWords, type AgentRetry, type ConversationTurn } from '../shared/conversation'
+import { retryWords, type AgentRetry } from '../shared/conversation'
+import type { TurnEnd } from './ConversationService'
 import type { AgentStatusUpdate, SessionScreenState, SessionScreenStatus, SessionScreenStatusMessage } from '../shared/types'
 import type { UnseenDone } from './UnseenDone'
 import { hookSaysRunning } from './hookRunning'
@@ -37,7 +38,7 @@ interface ScreenReader {
 interface Deps {
     mirror: ScreenReader
     hookStatus: (sessionId: string) => AgentStatusUpdate | null
-    lastTurnDone?: (sessionId: string) => ConversationTurn['done']
+    lastTurnDone?: (sessionId: string) => TurnEnd | undefined
     /**
      * The API error a session's last turn ended on, from its transcript (fb-1123 3239a243), or null. Asked only for
      * a session neither working nor asking; expected to cost a stat when nothing changed (ApiErrorTails).
@@ -194,7 +195,7 @@ export class SessionScreenStatusPoller {
             if (this.shown.get(id)?.noReply) return { ...judged, noReply: true }
             if (previous?.state === 'working') {
                 const done = this.deps.lastTurnDone?.(id)
-                if (done?.noReply) {
+                if (done?.noReply && done.client === 'notice') {
                     const after = done.started ? Math.floor(previous.since / 1000) * 1000 : previous.since
                     const at = Date.parse(done.at)
                     if (at >= after && at <= now + SESSION_SCREEN_STATUS_INTERVAL_MS) return { ...judged, noReply: true }
