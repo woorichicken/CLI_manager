@@ -67,7 +67,7 @@ import { countSessionActivity, sessionActivityHere } from './systemMonitorInfo'
 import { CLISessionTracker } from './CLISessionTracker'
 import { codexResumeFromArgv, CodexSessionLocator, type CodexLink } from './CodexSessionLocator'
 import { AgentConversations, AgentConversationError } from './agentConversations'
-import { agentResumeInput, decideAgentCommand, inClaudeHome, newSessionOpensInChat, savedClaudeCommand } from '../shared/agentCommand'
+import { agentResumeInput, claudeCommandsOf, decideAgentCommand, inClaudeHome, newSessionOpensInChat, savedClaudeCommand } from '../shared/agentCommand'
 import { screenBackground } from './screenLines'
 import type { AgentConversationConnectInput } from '../shared/conversation'
 import { LoopManager } from './LoopManager'
@@ -402,7 +402,8 @@ const loadShellAliases = async (): Promise<void> => {
     }
 }
 let shellAliasesReady: Promise<void> | undefined
-const ensureShellAliases = (): Promise<void> => shellAliasesReady ??= loadShellAliases()
+let areShellAliasesRead = false
+const ensureShellAliases = (): Promise<void> => shellAliasesReady ??= loadShellAliases().finally(() => { areShellAliasesRead = true })
 const CONVERSATION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 /**
  * The command that resumes an agent conversation on the person's own start command (an alias and its
@@ -2312,7 +2313,7 @@ const agentConversations = new AgentConversations({
     claudeConfigDir
 })
 
-function persistDetectedSession(info: { terminalId: string; cliSessionId: string; cliToolName: string; baseCommand: string; pinnedAt?: number; claudeConfigDir?: string }): void {
+function persistDetectedSession(info: { terminalId: string; cliSessionId: string; cliToolName: string; baseCommand: string; pinnedAt?: number; claudeConfigDir?: string; claudeProcess?: string }): void {
     const workspaces = store.get('workspaces') as Workspace[]
     for (const ws of workspaces) {
         const session = ws.sessions.find((s) => s.id === info.terminalId)
@@ -2324,6 +2325,8 @@ function persistDetectedSession(info: { terminalId: string; cliSessionId: string
         session.cliToolName = info.cliToolName
         if (info.claudeConfigDir) session.claudeConfigDir = info.claudeConfigDir
         else delete session.claudeConfigDir
+        if (info.claudeProcess) session.claudeProcess = info.claudeProcess
+        else delete session.claudeProcess
         if (info.cliToolName === 'agy' || info.cliToolName === 'opencode') {
             // AgySessionSync / OpencodeSessionSync hand over the command without its session flags (resumableCommand)
             session.cliCommand = info.baseCommand
@@ -3764,22 +3767,31 @@ app.whenReady().then(async () => {
             const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
             const session = workspaces.flatMap((w) => w.sessions ?? []).find((s) => s.id === terminalId)
             const isLinked = session?.cliSessionId === cliSessionId && session.claudeConfigDir === found.home
-            // linked before its words were known: they are read off the running one now
-            if (!session || (isLinked && !(found.home && session.cliCommand === 'claude'))) return
-            console.log(`[claude-session] ${terminalId} → ${cliSessionId} (was ${session.cliSessionId ?? 'none'})`)
-            const initial = session.initialCommand ? decideAgentCommand(session.initialCommand, 'claude', (name) => cliSessionTracker.resolveAlias(name)) : undefined
+            const sameProcess = found.sameProcess || (found.process !== undefined && session?.claudeProcess === found.process)
+            if (!session || (isLinked && (!found.home || sameProcess))) return
+            // Its words or the session's cannot be read yet, which is not the same as other words. `ps` prints the bare name in
+            // brackets or parentheses for a process whose arguments it cannot get.
+            if (found.home && !sameProcess && (!areShellAliasesRead || /^\s*(?:[([].*[)\]])?\s*$/.test(found.argv))) return false
             const resolveAlias = (name: string): string | undefined => cliSessionTracker.resolveAlias(name)
-            const kept = session.cliToolName === 'claude' && session.cliCommand ? session.cliCommand : initial?.recognized ? session.initialCommand : undefined
-            const saved = savedClaudeCommand({ cliCommand: kept, initialCommand: session.initialCommand }, found.home, resolveAlias)
-            const baseCommand = cliSessionTracker.commandOfFoundClaude(terminalId, found, saved, savedClaudeCommand({ initialCommand: session.initialCommand }, found.home, resolveAlias))
-            if (isLinked && baseCommand === 'claude') return
+            const baseCommand = cliSessionTracker.commandOfFoundClaude(terminalId, { ...found, sameProcess }, ...claudeCommandsOf(session, found.home, resolveAlias))
+            if (isLinked && session.cliCommand) {
+                // an alias the app could not read says nothing of its options
+                if (!decideAgentCommand(session.cliCommand, 'claude', resolveAlias).recognized) return
+                if (decideAgentCommand(baseCommand, 'claude', resolveAlias).storedCommand === session.cliCommand) {
+                    session.claudeProcess = found.process
+                    store.set('workspaces', workspaces)
+                    return
+                }
+            }
+            console.log(`[claude-session] ${terminalId} → ${cliSessionId} (was ${session.cliSessionId ?? 'none'})`)
             persistDetectedSession({
                 terminalId,
                 cliSessionId,
                 cliToolName: 'claude',
                 // Keep the recorded command, or the original preparation when no command was captured.
                 baseCommand,
-                claudeConfigDir: found.home
+                claudeConfigDir: found.home,
+                claudeProcess: found.process
             })
         }
     })

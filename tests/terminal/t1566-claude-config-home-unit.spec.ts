@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { spawn, type ChildProcess } from 'child_process'
+import { execFileSync, spawn, type ChildProcess } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -12,7 +12,7 @@ import { forkCommand } from '../../src/main/chatFork'
 import { ClaudeSessionSync, linkedClaudeHome, readClaudeHomes, runningClaude, type FoundClaude, type ProcessRow, type StoredLink } from '../../src/main/ClaudeSessionSync'
 import { CLISessionTracker } from '../../src/main/CLISessionTracker'
 import { claudeProjectSlug, TranscriptReader } from '../../src/main/TranscriptReader'
-import { agentResumeInput, decideAgentCommand, inClaudeHome, savedClaudeCommand } from '../../src/shared/agentCommand'
+import { agentResumeInput, claudeCommandsOf, decideAgentCommand, inClaudeHome, savedClaudeCommand } from '../../src/shared/agentCommand'
 import { botResumeCommand } from '../../src/shared/bots'
 import type { AgentConversationFront } from '../../src/shared/conversation'
 import type { TerminalSession } from '../../src/shared/types'
@@ -119,6 +119,39 @@ test.describe('T1566 the terminal’s conversation', () => {
         expect(t.state.told, 'told once').toHaveLength(1)
         expect(t.sync.conversationOf('t1')).toBe(uuid(1))
         expect(t.sync.knownHomes()).toEqual([own, account])
+    })
+
+    test('is told of again when another process holds it, for its options; not in the usual folder', async () => {
+        for (const [home, told] of [[account, 2], [own, 1]] as const) {
+            const t = setup({ rows: [ME], homes: { [process.pid]: [home] } })
+            register(home, process.pid, uuid(1), 1)
+            await t.sync.tick()
+            await t.sync.tick()
+            register(home, process.pid, uuid(1), 22)
+            await t.sync.tick()
+            await t.sync.tick()
+            expect(t.state.told.map(({ id, sameProcess }) => [id, sameProcess])).toEqual(Array(told).fill([uuid(1), false]))
+            fs.rmSync(path.join(home, 'sessions', `${process.pid}.json`))
+        }
+    })
+
+    test('is told of again at the next pass, its words read again, when they could not be read', async () => {
+        const t = setup({ rows: [ME] })
+        const answers: string[] = []
+        const sync = new ClaudeSessionSync({
+            configDir: () => own, ptyPids: () => new Map([[SHELL, 't1']]), processes: async () => new Map(t.table), homesOf: async () => new Map([[process.pid, [account]]]), intervalMs: 1,
+            onConversation: (_terminal, _id, { argv }) => { answers.push(argv); return argv === '' ? false : undefined }
+        })
+        await sync.tick()
+        register(account, process.pid, uuid(1))
+        t.table.set(process.pid, { ppid: SHELL, argv: '' })
+        await sync.tick()
+        await sync.tick()
+        t.table.delete(process.pid)
+        await sync.tick()
+        t.table.set(...ME)
+        for (let i = 0; i < 3; i++) await sync.tick()
+        expect(answers).toEqual(['', '', ME[1].argv])
     })
 
     test('comes later than its process: the folder is asked for once and then only read', async () => {
@@ -344,11 +377,12 @@ test.describe('T1566 linked by hand', () => {
             const folder = home() === account ? { claudeConfigDir: account } : {}
             transcript(home(), uuid(1), session.cwd, 'careful')
             const before = { initialCommand, cliCommand, cliToolName: cliCommand && 'claude', cliSessionId: cliCommand && uuid(1), ...folder }
-            for (const [argv, saved] of [[PLAN, PLAN], [undefined, unknown], ['/x/claude --settings {"env":{"API_KEY":"abcdefgh12345678"}}', unknown]] as const) {
+            // `ps` prints no quotes: its words are no line for a shell
+            for (const argv of [PLAN, undefined, '/x/claude --allowedTools Bash(git *) --model opus', '/x/claude --append-system-prompt avoid --dangerously-skip-permissions']) {
                 Object.assign(session, before)
                 front = { kind: 'claude', runningId: force ? null : uuid(1), startedAt: Date.now(), argv, ...folder }
                 await service.connect('s', id ? { agent: 'claude', id: uuid(1), force } : {})
-                expect(savedClaudeCommand(session, session.claudeConfigDir), String(argv)).toBe(saved)
+                expect(savedClaudeCommand(session, session.claudeConfigDir), String(argv)).toBe(unknown)
             }
         })
     }
@@ -376,7 +410,7 @@ test.describe('T1566 linked by hand', () => {
         front = { ...front, argv: '/x/claude', claudeConfigDir: undefined }
         await service.connect('s', {})
         expect(session.claudeConfigDir).toBeUndefined()
-        expect(session.cliCommand).toBe('/x/claude')
+        expect(session.cliCommand).toBe('claude')
     })
 
     test('one another session holds is still refused, and nothing runs in an empty terminal', async () => {
@@ -459,6 +493,14 @@ test.describe('T1566 a bot whose terminal a person ran another Claude in', () =>
         expect(await reopened(OWN_COMMAND)).toBe(`CLAUDE_CONFIG_DIR='${account}' ${OWN_COMMAND} --resume ${uuid(1)}`)
     })
 
+    test('what it ran with is kept up with: no longer its own words', async () => {
+        const session: BotSessionInfo = { id: 's', bot: 'keeper', cliToolName: 'claude', cliSessionId: uuid(1), cliCommand: OWN_COMMAND, claudeConfigDir: account, workspacePath: home }
+        sessions.push(session)
+        bots.noteSession(session)
+        expect(readBotSession(home)).not.toHaveProperty('otherWords')
+        expect(await reopened('claude')).toBe(`CLAUDE_CONFIG_DIR='${account}' claude --resume ${uuid(1)}`)
+    })
+
     test('a folder that is no plain path is not taken from the file', () => {
         const file = path.join(home, '.climanager', 'session.json')
         for (const [folder, kept] of [[account, account], ['accounts/2', undefined], ['/x\rtouch y', undefined], [7, undefined]] as const) {
@@ -492,5 +534,102 @@ test.describe('T1566 the check at app start', () => {
         for (const home of [own, account]) transcript(home, uuid(3), cwd)
         const kept = checked(...[1, 2, 3, 4].map((n) => ({ cliSessionId: uuid(n), claudeConfigDir: account })))
         expect(kept.map(({ cliSessionId, claudeConfigDir }) => [cliSessionId, claudeConfigDir])).toEqual([[uuid(1), undefined], [uuid(2), account], [uuid(3), account], [undefined, undefined]])
+    })
+})
+
+test.describe('T1566 the line a session on an account is opened with again', () => {
+    const ALIASES: Record<string, string> = { c2: 'cswap run 2 --', two: 'cswap run 2', cldy: 'claude --dangerously-skip-permissions' }
+    type Kept = Partial<Pick<TerminalSession, 'claudeProcess' | 'cliToolName' | 'cliSessionId' | 'cliCommand' | 'initialCommand' | 'claudeConfigDir'>>
+    const alias = (name: string): string | undefined => ALIASES[name]
+    const typedFor = (s: Kept): string => inClaudeHome(agentResumeInput(decideAgentCommand(savedClaudeCommand(s, s.claudeConfigDir, alias), 'claude', alias).inputCommand, 'claude', s.cliSessionId!), s.claudeConfigDir, alias)
+
+    /** What `ps` shows of the Claude a line starts: a real zsh reads it, stand-ins print the words they get. */
+    function ran(line: string): string {
+        const bin = path.join(root, 'bin')
+        fs.mkdirSync(bin, { recursive: true })
+        fs.writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\necho "/x/claude $*"\n', { mode: 0o755 })
+        fs.writeFileSync(path.join(bin, 'cswap'), '#!/bin/sh\nwhile [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done\n[ $# -gt 0 ] && shift\necho "/x/claude $*"\n', { mode: 0o755 })
+        const aliases = Object.entries(ALIASES).map(([name, value]) => `alias ${name}='${value}'\n`).join('')
+        return execFileSync('/bin/zsh', ['-f', '-c', `setopt aliases\n${aliases}eval "$1"`, 'zsh', line], { encoding: 'utf8', env: { PATH: `${bin}:/usr/bin:/bin` } }).trim()
+    }
+
+    /** index.ts's own answer to the Claude the sync found. */
+    function app(session: Kept, { areAliasesRead = true, aliases = ALIASES } = {}) {
+        const source = fs.readFileSync(path.join(__dirname, '../../src/main/index.ts'), 'utf8')
+        const from = source.indexOf('onConversation: (terminalId, cliSessionId, found) =>')
+        const body = source.slice(from + 'onConversation: '.length, source.indexOf('\n        }\n', from) + '\n        }'.length)
+        const js = ts.transpileModule(`return ${body}`, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText
+        const tracker = new CLISessionTracker()
+        if (areAliasesRead) tracker.setAliases(aliases)
+        const saves: Kept[] = []
+        const given = {
+            store: { get: () => [{ sessions: [{ id: 't', ...session }] }], set: (_key: string, [{ sessions }]: Array<{ sessions: Kept[] }>) => void Object.assign(session, { claudeProcess: sessions[0].claudeProcess }) }, console: { log: () => undefined }, cliSessionTracker: tracker, areShellAliasesRead: areAliasesRead,
+            decideAgentCommand, savedClaudeCommand, claudeCommandsOf,
+            persistDetectedSession: ({ cliSessionId, baseCommand, claudeConfigDir, claudeProcess }: { cliSessionId: string; baseCommand: string; claudeConfigDir?: string; claudeProcess?: string }) => {
+                const { recognized, storedCommand } = decideAgentCommand(baseCommand, 'claude', (name) => tracker.resolveAlias(name))
+                Object.assign(session, { cliSessionId, cliToolName: 'claude', claudeConfigDir, claudeProcess, ...(recognized ? { cliCommand: storedCommand } : {}) })
+                saves.push({ ...session })
+            }
+        }
+        const found = new Function(...Object.keys(given), js)(...Object.values(given)) as (terminal: string, id: string, found: FoundClaude) => unknown
+        return { tracker, saves, sees: (argv: string, process: string, sameProcess = false): unknown => found('t', uuid(1), { startedAt: Date.now() + 5, argv, sameProcess, home: account, process }) }
+    }
+
+    for (const line of [
+        LAUNCH, 'cswap run 2', 'c2 --model opus', 'two -- --model opus --dangerously-skip-permissions', 'cldy', 'cldy --model opus', 'claude --model opus',
+        `${LAUNCH} "look at it"`, 'cldy "say what --model does"', "cswap run 2 -- --allowedTools 'Bash(git *)' --model opus", 'cswap run 2 -- --model opus --frobnicate x'
+    ]) test(`«${line}» keeps its options, however often the app starts`, () => {
+        const session: Kept = { initialCommand: line }
+        const first = ran(line)
+        app(session).sees(first, 'first')
+        const again = typedFor(session)
+        expect(again).toBe(inClaudeHome(agentResumeInput(decideAgentCommand(line, 'claude', alias).inputCommand, 'claude', uuid(1)), account, alias))
+        // the terminal daemon kept that Claude
+        app(session).sees(first, 'first')
+        expect(typedFor(session), 'still running').toBe(again)
+        for (let start = 1; start <= 3; start++) {
+            app(session).sees(ran(typedFor(session)), `start ${start}`)
+            expect(typedFor(session), `start ${start}`).toBe(again)
+        }
+    })
+
+    test('one started again with its own words is not saved again', () => {
+        const session: Kept = { initialCommand: LAUNCH, cliToolName: 'claude', cliSessionId: uuid(1), cliCommand: LAUNCH, claudeConfigDir: account }
+        const { sees, saves } = app(session)
+        sees(ran(typedFor(session)), 'next')
+        expect(saves).toEqual([])
+        expect(session.claudeProcess, 'but whose words these are').toBe('next')
+    })
+
+    for (const [how, line, again] of [
+        ['typed by hand', `cswap run 2 -- --permission-mode plan --resume ${uuid(1)}`, `cswap run 2 -- --permission-mode plan --resume ${uuid(1)}`],
+        ['from a script', '', `cswap run 2 --require-session -- --resume ${uuid(1)}`]
+    ]) test(`the same conversation gone on with in plan mode has the questions on again: ${how}`, () => {
+        const session: Kept = { initialCommand: LAUNCH, cliToolName: 'claude', cliSessionId: uuid(1), cliCommand: LAUNCH, claudeConfigDir: account }
+        const { sees, tracker } = app(session)
+        for (const char of line && `${line}\r`) tracker.processInput('t', char, () => undefined)
+        sees(`/x/claude --permission-mode plan --resume ${uuid(1)}`, 'next')
+        expect(typedFor(session)).toBe(again)
+        sees(`/x/claude --permission-mode plan --resume ${uuid(1)}`, 'next', true)
+        expect(typedFor(session), 'after /clear').toBe(again)
+    })
+
+    test('after /clear while the app was closed, the process it knows keeps the options', () => {
+        const session: Kept = { initialCommand: 'cldy "say what --model does"', cliToolName: 'claude', cliSessionId: uuid(2), cliCommand: 'cldy', claudeConfigDir: account, claudeProcess: 'first' }
+        app(session).sees(ran(session.initialCommand!), 'first')
+        expect(session).toMatchObject({ cliSessionId: uuid(1), cliCommand: 'cldy' })
+    })
+
+    test('words that cannot be read yet change nothing, and are asked for again', () => {
+        const plan = '/x/claude --permission-mode plan'
+        for (const cliCommand of [LAUNCH, 'c2 --model opus']) {
+            const session: Kept = { initialCommand: cliCommand, cliToolName: 'claude', cliSessionId: uuid(1), cliCommand, claudeConfigDir: account }
+            for (const argv of ['', '(claude)', '[claude]']) expect(app(session).sees(argv, 'next'), argv).toBe(false)
+            expect(app(session, { areAliasesRead: false }).sees(plan, 'next'), 'the aliases are read a moment after the app started').toBe(false)
+            expect(session.cliCommand).toBe(cliCommand)
+        }
+        const session: Kept = { cliToolName: 'claude', cliSessionId: uuid(1), cliCommand: 'c2 --model opus', claudeConfigDir: account }
+        expect(app(session, { aliases: {} }).sees('/x/claude --model opus', 'next'), 'the aliases could not be read').toBeUndefined()
+        expect(session.cliCommand).toBe('c2 --model opus')
     })
 })

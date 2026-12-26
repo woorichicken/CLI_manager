@@ -55,6 +55,8 @@ export interface TerminalSession {
      * own. Unset: the one this app runs with.
      */
     claudeConfigDir?: string
+    /** The Claude there (`pid:startedAt`) that `cliCommand` was read from: seen again, it needs no second look. */
+    claudeProcess?: string
     memo?: string  // Quick notepad text per session — page 1 of the memo
     /**
      * Memo pages after the first. Page 1 stays in `memo`, the only field an app

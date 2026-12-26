@@ -182,28 +182,86 @@ test.describe('T1566 a Claude on an account of its own', () => {
         expect(saved()).toMatchObject({ cliSessionId: ID, claudeConfigDir: w.account })
     })
 
-    for (const [how, again] of [['found by itself', `--resume ${OTHER}`], ['after /clear', `--resume ${CLEARED}`], ['linked by hand', `--permission-mode plan --resume ${OTHER}`]] as const) {
-        test(`one that ran in plan mode is not opened again with the questions off: ${how}`, async () => {
-            await start({ initialCommand: LAUNCH })
-            await expect.poll(saved, { timeout: 30_000 }).toEqual(linked())
-            const registry = path.join(w.account, 'sessions')
-            const entry = (): string => path.join(registry, fs.readdirSync(registry)[0])
-            // started from a script, whose words the app does not see
-            fs.writeFileSync(path.join(w.root, 'bin', 'careful'), `#!/bin/sh\nexec cswap run 2 -- --permission-mode plan --resume ${OTHER}\n`, { mode: 0o755 })
-            for (const id of [ID, OTHER, CLEARED]) w.transcript(w.account, id, 'said there')
-            process.kill(Number(path.basename(entry(), '.json')), 'SIGTERM')
-            await expect.poll(async () => (await api('GET', '/v1/sessions/s/conversations')).json.front?.kind, { timeout: 20_000 }).toBe('shell')
-            await writeToTerminal(ctx!.page, 's', 'careful\r')
-            await expect.poll(() => saved().cliSessionId, { timeout: 30_000 }).toBe(OTHER)
-            if (how === 'linked by hand') expect((await api('POST', '/v1/sessions/s/conversation', {})).status).toBe(200)
-            if (how === 'after /clear') {
-                // as Claude does: the same process, another conversation
-                fs.writeFileSync(entry(), JSON.stringify({ ...JSON.parse(fs.readFileSync(entry(), 'utf8')), sessionId: CLEARED }))
-                await expect.poll(() => saved().cliSessionId, { timeout: 20_000 }).toBe(CLEARED)
-            }
-            expect(await restart()).toBe(`2-me_x.com ${again}`)
-        })
+    /** Ends the Claude in the terminal, and starts it again with `words` from a script (the app does not see them) or typed. */
+    const goOn = async (words: string, typed = false): Promise<() => string> => {
+        const registry = path.join(w.account, 'sessions')
+        const entry = (): string => path.join(registry, fs.readdirSync(registry)[0])
+        fs.writeFileSync(path.join(w.root, 'bin', 'again'), `#!/bin/sh\nexec cswap run 2 -- ${words}\n`, { mode: 0o755 })
+        for (const id of [ID, OTHER, CLEARED]) w.transcript(w.account, id, 'said there')
+        const before = w.starts().length
+        process.kill(Number(path.basename(entry(), '.json')), 'SIGTERM')
+        await expect.poll(async () => (await api('GET', '/v1/sessions/s/conversations')).json.front?.kind, { timeout: 20_000 }).toBe('shell')
+        if (typed) {
+            await ctx!.page.locator('.xterm-helper-textarea').first().focus()
+            await ctx!.page.keyboard.type(`cswap run 2 -- ${words}`, { delay: 5 })
+            await ctx!.page.keyboard.press('Enter')
+        } else await writeToTerminal(ctx!.page, 's', 'again\r')
+        await expect.poll(() => w.starts().length, { timeout: 30_000 }).toBe(before + 1)
+        await expect.poll(() => fs.readdirSync(registry).length).toBe(1)
+        await passes()
+        return entry
     }
+    /** Long enough for the app to look a few times. */
+    const passes = (): Promise<void> => ctx!.page.waitForTimeout(2500)
+
+    for (const [how, id, again] of [
+        ['found by itself', OTHER, `--resume ${OTHER}`], ['after /clear', OTHER, `--resume ${CLEARED}`], ['linked by hand', OTHER, `--resume ${OTHER}`],
+        ['the same conversation, from a script', ID, `--resume ${ID}`], ['the same conversation, typed', ID, `--permission-mode plan --resume ${ID}`]
+    ] as const) test(`one that ran in plan mode is not opened again with the questions off: ${how}`, async () => {
+        await start({ initialCommand: LAUNCH })
+        await expect.poll(saved, { timeout: 30_000 }).toEqual(linked())
+        const entry = await goOn(`--permission-mode plan --resume ${id}`, how.endsWith('typed'))
+        await expect.poll(() => saved().cliSessionId, { timeout: 30_000 }).toBe(id)
+        if (how === 'linked by hand') expect((await api('POST', '/v1/sessions/s/conversation', {})).status).toBe(200)
+        if (how === 'after /clear') {
+            // as Claude does: the same process, another conversation
+            fs.writeFileSync(entry(), JSON.stringify({ ...JSON.parse(fs.readFileSync(entry(), 'utf8')), sessionId: CLEARED }))
+            await expect.poll(() => saved().cliSessionId, { timeout: 20_000 }).toBe(CLEARED)
+        }
+        expect(await restart()).toBe(`2-me_x.com ${again}`)
+    })
+
+    for (const how of ['found by itself', 'linked by hand']) test(`one that runs with a quoted option is opened again: ${how}`, async () => {
+        await start({ initialCommand: LAUNCH })
+        await expect.poll(saved, { timeout: 30_000 }).toEqual(linked())
+        await goOn(`--allowedTools 'Bash(git *)' --resume ${OTHER}`)
+        if (how === 'linked by hand') expect((await api('POST', '/v1/sessions/s/conversation', {})).status).toBe(200)
+        expect(await restart()).toBe(`2-me_x.com --resume ${OTHER}`)
+    })
+
+    test('an alias of the launcher keeps its options over two starts of the app', async () => {
+        fs.appendFileSync(path.join(w.root, 'home', '.zshrc'), "alias c2='cswap run 2 --'\n")
+        await start({ initialCommand: 'c2 --model opus' })
+        await expect.poll(saved, { timeout: 30_000 }).toMatchObject({ cliSessionId: ID, cliCommand: 'c2 --model opus' })
+        w.transcript(w.account, ID, 'said there')
+        for (let run = 0; run < 2; run++) {
+            expect(await restart()).toBe(`2-me_x.com --model opus --resume ${ID}`)
+            await passes()
+        }
+        expect(saved().cliCommand).toBe('c2 --model opus')
+    })
+
+    test('a bot’s own options are not added to its conversation once it ran without them', async () => {
+        await start({})
+        expect((await api('POST', '/v1/bots', { name: 'keeper', command: 'cswap run 2 --require-session -- --dangerously-skip-permissions' })).status).toBeLessThan(300)
+        const { sessionId } = (await api('POST', '/v1/bots/keeper/wake', { prompt: 'hello' })).json
+        const kept = path.join(w.manager, 'bots', 'keeper', '.climanager', 'session.json')
+        await expect.poll(() => fs.existsSync(kept) && JSON.parse(fs.readFileSync(kept, 'utf8')), { timeout: 30_000 }).toMatchObject({ conversationId: ID, claudeConfigDir: w.account })
+        expect(JSON.parse(fs.readFileSync(kept, 'utf8'))).not.toHaveProperty('otherWords')
+        const registry = path.join(w.account, 'sessions')
+        process.kill(Number(fs.readdirSync(registry)[0].replace('.json', '')), 'SIGTERM')
+        await expect.poll(async () => (await api('GET', `/v1/sessions/${sessionId}/conversations`)).json.front?.kind, { timeout: 20_000 }).toBe('shell')
+        const file = path.join(w.account, 'projects', claudeProjectSlug(fs.realpathSync(path.join(w.manager, 'bots', 'keeper'))), `${ID}.jsonl`)
+        fs.mkdirSync(path.dirname(file), { recursive: true })
+        fs.copyFileSync(w.transcript(w.account, ID, 'said there'), file)
+        await writeToTerminal(ctx!.page, sessionId, `cswap run 2 -- --permission-mode plan --resume ${ID}\r`)
+        await expect.poll(() => fs.readdirSync(registry).length, { timeout: 20_000 }).toBe(1)
+        await passes()
+        expect((await api('DELETE', `/v1/sessions/${sessionId}`)).status).toBeLessThan(300)
+        const before = w.starts().length
+        await api('POST', '/v1/bots/keeper/open', {})
+        await expect.poll(() => w.starts()[before], { timeout: 30_000 }).toBe(`2-me_x.com --resume ${ID}`)
+    })
 
     test('a bot goes on in the account a person changed to in its terminal', async () => {
         await start({})

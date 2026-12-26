@@ -273,6 +273,19 @@ export function savedClaudeCommand(saved: { cliCommand?: string; initialCommand?
     return cliCommand && opens(cliCommand) ? cliCommand : undefined
 }
 
+/**
+ * The lines a Claude running in `home` may have been started with, of those its session has. First what opens its conversation
+ * again; with a folder of its own also what is typed for that (it can lack an option the app does not know), and the first line.
+ */
+export function claudeCommandsOf(session: { cliToolName?: string; cliCommand?: string; initialCommand?: string }, home: string | undefined, resolveAlias?: AliasResolver): Array<string | undefined> {
+    const { initialCommand } = session
+    const own = session.cliToolName === 'claude' && session.cliCommand ? session.cliCommand
+        : initialCommand && decideAgentCommand(initialCommand, 'claude', resolveAlias).recognized ? initialCommand : undefined
+    const saved = savedClaudeCommand({ cliCommand: own, initialCommand }, home, resolveAlias)
+    if (!home) return [saved]
+    return [saved, saved && decideAgentCommand(saved, 'claude', resolveAlias).inputCommand, savedClaudeCommand({ initialCommand }, home, resolveAlias)]
+}
+
 const CONFIG_DIR = 'CLAUDE_CONFIG_DIR='
 
 /** `command` run with `home` as Claude's configuration folder, unless it picks that folder or an account itself. */

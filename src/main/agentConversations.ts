@@ -10,7 +10,7 @@ import { parseClaudeTranscript } from './transcript/claudeTranscript'
 import { parseCodexTranscript } from './transcript/codexTranscript'
 import { maskSecretLines } from './maskSecrets'
 import { parseCodexRolloutHead } from './CodexSessionLocator'
-import { agentResumeInput, decideAgentCommand, inClaudeHome, launchesClaudeAccount, savedClaudeCommand, type AgentCommandDecision } from '../shared/agentCommand'
+import { agentResumeInput, claudeCommandsOf, decideAgentCommand, inClaudeHome, launchesClaudeAccount, savedClaudeCommand, type AgentCommandDecision } from '../shared/agentCommand'
 import { remoteHostLabel } from '../shared/remoteSession'
 import { cutText } from '../shared/cutText'
 export { commandAgent, decideAgentCommand, normalizeAgentCommand } from '../shared/agentCommand'
@@ -231,15 +231,12 @@ export class AgentConversations {
         // a launcher the session used opens its account's folder, not the app's own
         const leavesAccount = agent === 'claude' && !home && session.claudeConfigDir !== undefined
         const opensHere = (command: string | undefined): boolean => agent !== 'claude' || (!(leavesAccount && launchesClaudeAccount(command, resolveAlias)) && savedClaudeCommand({ cliCommand: command }, home, resolveAlias) !== undefined)
+        if (agent === 'claude' && front.kind === 'claude') {
+            const commands = [...claudeCommandsOf(session, home, resolveAlias), session.initialCommand].filter((command): command is string => command !== undefined && opensHere(command))
+            return decideAgentCommand(commandOfRunning?.(session.id, front, commands) ?? agent, agent, resolveAlias)
+        }
         const own = session.cliToolName === agent ? session.cliCommand : undefined
         const saved = agent === 'claude' ? savedClaudeCommand({ cliCommand: own, initialCommand: session.initialCommand }, home, resolveAlias) : own
-        if (agent === 'claude' && front.kind === 'claude') {
-            const commands = [saved, session.initialCommand].filter((command) => command !== undefined && opensHere(command)) as string[]
-            const given = commandOfRunning?.(session.id, front, commands) ?? agent
-            // none of them: the words it runs with, unless one may be a secret
-            const running = given === agent && front.argv && maskSecretLines([front.argv]).masked === 0 ? decideAgentCommand(front.argv, agent, resolveAlias, 'process') : undefined
-            return running?.recognized ? running : decideAgentCommand(given, agent, resolveAlias)
-        }
         if (saved && opensHere(saved)) return decideAgentCommand(saved, agent, resolveAlias)
         for (const [candidate, source] of [[session.initialCommand, 'line'], [front.kind === agent ? front.argv : undefined, 'process']] as const) {
             if (!candidate || !opensHere(candidate)) continue

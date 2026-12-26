@@ -62,6 +62,8 @@ export interface FoundClaude {
     sameProcess: boolean
     /** Its configuration folder, when that is not the app's own. */
     home?: string
+    /** `pid:startedAt`, with that folder. */
+    process?: string
 }
 
 /** What a session has saved of its agent conversation (config.json). */
@@ -76,8 +78,11 @@ export interface ClaudeSessionSyncDeps {
     configDir: () => string
     /** Pid of each terminal's shell → terminal id. */
     ptyPids: () => Map<number, string>
-    /** The conversation running in `terminalId` is `sessionId`. Called only on change. */
-    onConversation: (terminalId: string, sessionId: string, found: FoundClaude) => void
+    /**
+     * The conversation running in `terminalId` is `sessionId`. Called on a change, and for a Claude with a folder of its own
+     * also when another process holds the same one: it may run with other options. `false`: ask again at the next pass.
+     */
+    onConversation: (terminalId: string, sessionId: string, found: FoundClaude) => unknown
     /**
      * The link each terminal's session has saved (`cliToolName` · `cliSessionId`), read at most once a pass.
      * The same conversation found again is told again when the saved link no longer names it and either the link
@@ -198,6 +203,8 @@ export class ClaudeSessionSync {
             processes ??= await (this.deps.processes ?? readProcesses)()
             if (processes.size === 0) return
             for (const entry of unplaced) {
+                // no words of it in this table
+                if (entry.home && !processes.has(entry.pid)) continue
                 this.placements.set(placementKey(entry), place(entry.pid, processes, ptyPids))
             }
         }
@@ -223,6 +230,7 @@ export class ClaudeSessionSync {
             if (this.reported.get(terminalId) !== id) return false
             if (links === null) links = this.deps.storedLinks?.()
             const link = links?.get(terminalId)
+            if (home && this.reportedFrom.get(terminalId) !== process) return false
             if (!link || (link.cliSessionId === id && link.claudeConfigDir === home)) {
                 // a restarted process on the same id is the one later passes compare against (Codex re-review)
                 this.reportedFrom.set(terminalId, process)
@@ -236,9 +244,13 @@ export class ClaudeSessionSync {
             const { home } = choice.entry
             if (repeat(terminalId, choice.sessionId, choice.process, home)) continue
             const sameProcess = this.reportedFrom.get(terminalId) === choice.process
+            const answer = this.deps.onConversation(terminalId, choice.sessionId, { startedAt: choice.startedAt, argv: choice.argv, sameProcess, ...(home ? { home, process: choice.process } : {}) })
+            if (answer === false) {
+                this.placements.delete(choice.process)
+                continue
+            }
             this.reported.set(terminalId, choice.sessionId)
             this.reportedFrom.set(terminalId, choice.process)
-            this.deps.onConversation(terminalId, choice.sessionId, { startedAt: choice.startedAt, argv: choice.argv, sameProcess, ...(home ? { home } : {}) })
         }
     }
 
