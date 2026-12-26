@@ -1,9 +1,9 @@
-import { useId, type ComponentPropsWithRef } from 'react'
+import { useId, type ComponentPropsWithRef, type ReactElement } from 'react'
 import { Info } from 'lucide-react'
 import clsx from 'clsx'
 
 interface SwitchProps extends ComponentPropsWithRef<'button'> {
-    label: string
+    label: string | ReactElement
     description: string
     more: string
     checked: boolean
@@ -16,7 +16,7 @@ export function Switch({ label, description, more, checked, className, 'aria-des
             <div className="min-w-0">
                 <p className="flex items-center gap-1.5 text-ds-label font-medium text-ds-ink">
                     <span id={id}>{label}</span>
-                    <span role="img" aria-label={more} title={more} className="text-ds-ink-2" data-setting-more>
+                    <span role="img" aria-label={more} title={more} className="mb-1 self-end text-ds-ink-2" data-setting-more>
                         <Info size={12} aria-hidden />
                     </span>
                 </p>

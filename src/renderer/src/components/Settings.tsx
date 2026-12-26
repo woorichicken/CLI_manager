@@ -1,3 +1,4 @@
+import { Switch } from './ui'
 import { ChatViewSettings } from './ChatViewSettings'
 import { MemoPaperSetting } from './MemoPaperSetting'
 import { KeptSessionsNote } from './KeptSessionsNote'
@@ -755,59 +756,22 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                             </div>
 
                                             {/* Session Count Badge */}
-                                            <div className="flex items-center justify-between">
-                                                <div>
-                                                    <p className="text-sm text-gray-300">Show Session Count</p>
-                                                    <p className="text-xs text-gray-500 mt-1">
-                                                        Display the number of open sessions next to workspace names
-                                                    </p>
-                                                </div>
-                                                <button
-                                                    onClick={() => setSettings(prev => ({
-                                                        ...prev,
-                                                        showSessionCount: !(prev.showSessionCount ?? false)
-                                                    }))}
-                                                    className={`relative w-11 h-6 rounded-full transition-colors ${
-                                                        (settings.showSessionCount ?? false)
-                                                            ? 'bg-blue-600'
-                                                            : 'bg-gray-600'
-                                                    }`}
-                                                >
-                                                    <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${
-                                                        (settings.showSessionCount ?? false)
-                                                            ? 'translate-x-6'
-                                                            : 'translate-x-1'
-                                                    }`} />
-                                                </button>
-                                            </div>
+                                            <Switch
+                                                label="Show Session Count"
+                                                description="Show the number of open sessions beside each workspace."
+                                                more={"Display the number of open sessions next to workspace names"}
+                                                checked={settings.showSessionCount ?? false}
+                                                onClick={() => setSettings(prev => ({ ...prev, showSessionCount: !(prev.showSessionCount ?? false) }))}
+                                            />
 
                                             {/* Show / hide worktrees */}
-                                            <div className="flex items-center justify-between">
-                                                <div>
-                                                    <p className="text-sm text-gray-300">Show Worktrees</p>
-                                                    <p className="text-xs text-gray-500 mt-1">
-                                                        Off hides worktree workspaces and their menu entries, and skips
-                                                        the worktree scan on startup. Running sessions are left alone.
-                                                    </p>
-                                                </div>
-                                                <button
-                                                    onClick={() => setSettings(prev => ({
-                                                        ...prev,
-                                                        showWorktrees: !(prev.showWorktrees ?? true)
-                                                    }))}
-                                                    className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ml-4 ${
-                                                        (settings.showWorktrees ?? true)
-                                                            ? 'bg-emerald-600'
-                                                            : 'bg-white/20'
-                                                    }`}
-                                                >
-                                                    <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${
-                                                        (settings.showWorktrees ?? true)
-                                                            ? 'translate-x-6'
-                                                            : 'translate-x-1'
-                                                    }`} />
-                                                </button>
-                                            </div>
+                                            <Switch
+                                                label="Show Worktrees"
+                                                description="Show worktrees and scan for them on startup."
+                                                more={"Off hides worktree workspaces and their menu entries, and skips the worktree scan on startup. Running sessions are left alone."}
+                                                checked={settings.showWorktrees ?? true}
+                                                onClick={() => setSettings(prev => ({ ...prev, showWorktrees: !(prev.showWorktrees ?? true) }))}
+                                            />
                                         </div>
                                     </div>
 
@@ -823,220 +787,84 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
 
                                         <div className="space-y-4">
                                             {/* Toggle */}
-                                            <div className="flex items-center justify-between">
-                                                <div>
-                                                    <p className="text-sm text-gray-300">Show Home Workspace</p>
-                                                    <p className="text-xs text-gray-500 mt-1">
-                                                        Display home directory as a workspace in the sidebar
-                                                    </p>
-                                                </div>
-                                                <button
-                                                    onClick={() => setSettings(prev => ({
-                                                        ...prev,
-                                                        showHomeWorkspace: !(prev.showHomeWorkspace ?? true)
-                                                    }))}
-                                                    className={`relative w-11 h-6 rounded-full transition-colors ${
-                                                        (settings.showHomeWorkspace ?? true)
-                                                            ? 'bg-emerald-600'
-                                                            : 'bg-white/20'
-                                                    }`}
-                                                >
-                                                    <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${
-                                                        (settings.showHomeWorkspace ?? true)
-                                                            ? 'translate-x-6'
-                                                            : 'translate-x-1'
-                                                    }`} />
-                                                </button>
-                                            </div>
+                                            <Switch
+                                                label="Show Home Workspace"
+                                                description="Show the home folder as a workspace."
+                                                more={"Display home directory as a workspace in the sidebar"}
+                                                checked={settings.showHomeWorkspace ?? true}
+                                                onClick={() => setSettings(prev => ({ ...prev, showHomeWorkspace: !(prev.showHomeWorkspace ?? true) }))}
+                                            />
 
                                             <SidebarBotsSetting settings={settings} setSettings={setSettings} />
 
                                             {/* Playground toggle */}
-                                            <div className="flex items-center justify-between">
-                                                <div>
-                                                    <p className="text-sm text-gray-300">Show Playground</p>
-                                                    <p className="text-xs text-gray-500 mt-1">
-                                                        Off hides the Playground section at the bottom of the sidebar.
-                                                        Running sessions are left alone.
-                                                    </p>
-                                                </div>
-                                                <button
-                                                    data-testid="settings-show-playground"
-                                                    onClick={() => setSettings(prev => ({
-                                                        ...prev,
-                                                        showPlayground: !playgroundShown(prev)
-                                                    }))}
-                                                    className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ml-4 ${
-                                                        playgroundShown(settings)
-                                                            ? 'bg-emerald-600'
-                                                            : 'bg-white/20'
-                                                    }`}
-                                                >
-                                                    <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${
-                                                        playgroundShown(settings)
-                                                            ? 'translate-x-6'
-                                                            : 'translate-x-1'
-                                                    }`} />
-                                                </button>
-                                            </div>
+                                            <Switch
+                                                label="Show Playground"
+                                                description="Show Playground. Hidden sessions keep running."
+                                                more={"Off hides the Playground section at the bottom of the sidebar. Running sessions are left alone."}
+                                                checked={playgroundShown(settings)}
+                                                data-testid="settings-show-playground"
+                                                onClick={() => setSettings(prev => ({ ...prev, showPlayground: !playgroundShown(prev) }))}
+                                            />
 
                                             {/* Tab row toggle */}
-                                            <div className="flex items-center justify-between">
-                                                <div>
-                                                    <p className="text-sm text-gray-300">Show Session Tabs</p>
-                                                    <p className="text-xs text-gray-500 mt-1">
-                                                        A tab row at the top for the sessions you open, apart from the sidebar. Closing a tab keeps the session;
-                                                        ⌘W still ends it. ⌘⇧. and ⌘⇧, (⌘&gt; ⌘&lt;) move between tabs.
-                                                    </p>
-                                                </div>
-                                                <button
-                                                    data-testid="settings-show-session-tabs"
-                                                    aria-pressed={settings.showSessionTabs ?? true}
-                                                    onClick={() => setSettings(prev => ({
-                                                        ...prev,
-                                                        showSessionTabs: !(prev.showSessionTabs ?? true)
-                                                    }))}
-                                                    className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ml-4 ${
-                                                        (settings.showSessionTabs ?? true)
-                                                            ? 'bg-emerald-600'
-                                                            : 'bg-white/20'
-                                                    }`}
-                                                >
-                                                    <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${
-                                                        (settings.showSessionTabs ?? true)
-                                                            ? 'translate-x-6'
-                                                            : 'translate-x-1'
-                                                    }`} />
-                                                </button>
-                                            </div>
+                                            <Switch
+                                                label="Show Session Tabs"
+                                                description="Show tabs above open sessions. Closing a tab keeps its session."
+                                                more={"A tab row at the top for the sessions you open, apart from the sidebar. Closing a tab keeps the session; ⌘W still ends it. ⌘⇧. and ⌘⇧, (⌘> ⌘<) move between tabs."}
+                                                checked={settings.showSessionTabs ?? true}
+                                                data-testid="settings-show-session-tabs"
+                                                aria-pressed={settings.showSessionTabs ?? true}
+                                                onClick={() => setSettings(prev => ({ ...prev, showSessionTabs: !(prev.showSessionTabs ?? true) }))}
+                                            />
 
                                             {/* Preview tabs toggle (only matters while the tab row is on) */}
-                                            <div className={`flex items-center justify-between ${(settings.showSessionTabs ?? true) ? '' : 'opacity-40'}`}>
-                                                <div>
-                                                    <p className="text-sm text-gray-300">Open Sessions as Preview Tabs</p>
-                                                    <p className="text-xs text-gray-500 mt-1">
-                                                        A session you open gets an <em>italic</em> tab that the next one replaces, so walking through
-                                                        sessions leaves one tab. Typing in it does not keep it — drag it, rename it or right-click › Keep Open;
-                                                        right-click › Unpin turns a kept tab back.
-                                                        Off: every session you open keeps a tab.
-                                                    </p>
-                                                </div>
-                                                <button
-                                                    data-testid="settings-preview-session-tabs"
-                                                    aria-pressed={settings.previewSessionTabs ?? true}
-                                                    disabled={!(settings.showSessionTabs ?? true)}
-                                                    onClick={() => setSettings(prev => ({
-                                                        ...prev,
-                                                        previewSessionTabs: !(prev.previewSessionTabs ?? true)
-                                                    }))}
-                                                    className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ml-4 ${
-                                                        (settings.previewSessionTabs ?? true)
-                                                            ? 'bg-emerald-600'
-                                                            : 'bg-white/20'
-                                                    }`}
-                                                >
-                                                    <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${
-                                                        (settings.previewSessionTabs ?? true)
-                                                            ? 'translate-x-6'
-                                                            : 'translate-x-1'
-                                                    }`} />
-                                                </button>
-                                            </div>
+                                            <Switch
+                                                label="Open Sessions as Preview Tabs"
+                                                description="Reuse the preview tab until you keep it."
+                                                more={"A session you open gets an italic tab that the next one replaces, so walking through sessions leaves one tab. Typing in it does not keep it — drag it, rename it or right-click › Keep Open; right-click › Unpin turns a kept tab back. Off: every session you open keeps a tab."}
+                                                checked={settings.previewSessionTabs ?? true}
+                                                data-testid="settings-preview-session-tabs"
+                                                aria-pressed={settings.previewSessionTabs ?? true}
+                                                disabled={!(settings.showSessionTabs ?? true)}
+                                                onClick={() => setSettings(prev => ({ ...prev, previewSessionTabs: !(prev.previewSessionTabs ?? true) }))}
+                                            />
 
                                             {/* Undo after ending a session (decision 0036) */}
-                                            <div className="flex items-center justify-between">
-                                                <div>
-                                                    <p className="text-sm text-gray-300">Undo After Ending a Session</p>
-                                                    <p className="text-xs text-gray-500 mt-1">
-                                                        A session you end leaves the list, and for 15 seconds an Undo at the bottom of the window
-                                                        brings it back as it was — what runs in it keeps running until then.
-                                                        End All ends at once.
-                                                    </p>
-                                                </div>
-                                                <button
-                                                    data-testid="settings-undo-session-end"
-                                                    aria-pressed={settings.undoSessionEnd ?? false}
-                                                    onClick={() => setSettings(prev => ({
-                                                        ...prev,
-                                                        undoSessionEnd: !(prev.undoSessionEnd ?? false)
-                                                    }))}
-                                                    className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ml-4 ${
-                                                        (settings.undoSessionEnd ?? false)
-                                                            ? 'bg-emerald-600'
-                                                            : 'bg-white/20'
-                                                    }`}
-                                                >
-                                                    <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${
-                                                        (settings.undoSessionEnd ?? false)
-                                                            ? 'translate-x-6'
-                                                            : 'translate-x-1'
-                                                    }`} />
-                                                </button>
-                                            </div>
+                                            <Switch
+                                                label="Undo After Ending a Session"
+                                                description="Allow 15 seconds to undo ending a session."
+                                                more={"A session you end leaves the list, and for 15 seconds an Undo at the bottom of the window brings it back as it was — what runs in it keeps running until then. End All ends at once."}
+                                                checked={settings.undoSessionEnd ?? false}
+                                                data-testid="settings-undo-session-end"
+                                                aria-pressed={settings.undoSessionEnd ?? false}
+                                                onClick={() => setSettings(prev => ({ ...prev, undoSessionEnd: !(prev.undoSessionEnd ?? false) }))}
+                                            />
 
                                             {/* All sessions tree toggle */}
-                                            <div className="flex items-center justify-between">
-                                                <div>
-                                                    <p className="text-sm text-gray-300">Show Session Tree</p>
-                                                    <p className="text-xs text-gray-500 mt-1">
-                                                        Offers a Tree layout in the sidebar's All sessions view: each session under the session that opened it.
-                                                        Off shows the list only.
-                                                    </p>
-                                                </div>
-                                                <button
-                                                    data-testid="settings-show-session-tree"
-                                                    aria-pressed={settings.showSessionTree ?? true}
-                                                    onClick={() => setSettings(prev => ({
-                                                        ...prev,
-                                                        showSessionTree: !(prev.showSessionTree ?? true)
-                                                    }))}
-                                                    className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ml-4 ${
-                                                        (settings.showSessionTree ?? true)
-                                                            ? 'bg-emerald-600'
-                                                            : 'bg-white/20'
-                                                    }`}
-                                                >
-                                                    <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${
-                                                        (settings.showSessionTree ?? true)
-                                                            ? 'translate-x-6'
-                                                            : 'translate-x-1'
-                                                    }`} />
-                                                </button>
-                                            </div>
+                                            <Switch
+                                                label="Show Session Tree"
+                                                description="Offer a tree view in All sessions."
+                                                more={"Offers a Tree layout in the sidebar's All sessions view: each session under the session that opened it. Off shows the list only."}
+                                                checked={settings.showSessionTree ?? true}
+                                                data-testid="settings-show-session-tree"
+                                                aria-pressed={settings.showSessionTree ?? true}
+                                                onClick={() => setSettings(prev => ({ ...prev, showSessionTree: !(prev.showSessionTree ?? true) }))}
+                                            />
 
                                             {/* Header buttons — each one can be hidden (d5efaf86); Source Control's switch (fb-1117 0e6c4a0a) is one of them */}
                                             <HeaderButtonsSetting settings={settings} onChange={setSettings} />
 
                                             {/* Sidebar status dots read from the screen */}
-                                            <div className="flex items-center justify-between">
-                                                <div>
-                                                    <p className="text-sm text-gray-300">Show Session Status</p>
-                                                    <p className="text-xs text-gray-500 mt-1">
-                                                        A dot on sidebar session rows: blue while an agent is working, yellow when it is waiting
-                                                        for you (hover for the question), red when its last turn failed. Read from each terminal's screen — no hooks, no files.
-                                                        While on, it replaces the status badges from Agents &gt; Session Monitoring.
-                                                    </p>
-                                                </div>
-                                                <button
-                                                    data-testid="settings-show-session-status"
-                                                    aria-pressed={sessionStatusShown(settings)}
-                                                    onClick={() => setSettings(prev => ({
-                                                        ...prev,
-                                                        showSessionStatus: !sessionStatusShown(prev)
-                                                    }))}
-                                                    className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ml-4 ${
-                                                        sessionStatusShown(settings)
-                                                            ? 'bg-emerald-600'
-                                                            : 'bg-white/20'
-                                                    }`}
-                                                >
-                                                    <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${
-                                                        sessionStatusShown(settings)
-                                                            ? 'translate-x-6'
-                                                            : 'translate-x-1'
-                                                    }`} />
-                                                </button>
-                                            </div>
+                                            <Switch
+                                                label="Show Session Status"
+                                                description="Show a dot for working, waiting or failed sessions."
+                                                more={"A dot on sidebar session rows: blue while an agent is working, yellow when it is waiting for you (hover for the question), red when its last turn failed. Read from each terminal's screen — no hooks, no files. While on, it replaces the status badges from Agents > Session Monitoring."}
+                                                checked={sessionStatusShown(settings)}
+                                                data-testid="settings-show-session-status"
+                                                aria-pressed={sessionStatusShown(settings)}
+                                                onClick={() => setSettings(prev => ({ ...prev, showSessionStatus: !sessionStatusShown(prev) }))}
+                                            />
                                             {/* What the dots add: unseen-done green, the summary above the list, folded-branch counts */}
                                             <SessionStatusOptions settings={settings} onChange={setSettings} ready={settingsLoaded} />
 
