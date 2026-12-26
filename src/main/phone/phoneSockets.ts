@@ -108,7 +108,7 @@ export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: Pho
     ws.on('error', cleanup)
 
     let typed = false
-    let finishingLine = false
+    let finishingLine: { keys: string[]; length: number } | null = null
     ws.on('message', (raw) => {
         // closing (revoked, Phone off, exited) or no longer allowed: nothing more reaches the pty
         if (closed || ws.readyState !== ws.OPEN || !stillAllowed()) return
@@ -142,38 +142,51 @@ export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: Pho
             return
         }
         if (typeof message.data !== 'string' || message.data.length === 0) return
-        if (message.data.length > PHONE_MAX_INPUT_LENGTH) {
+        const pending = lineId === undefined ? finishingLine : null
+        if ((pending?.length ?? 0) + message.data.length > PHONE_MAX_INPUT_LENGTH) {
             sendMessage({ type: 'error', lineId, reason: 'too_large', message: `Input is limited to ${PHONE_MAX_INPUT_LENGTH} characters at a time.` })
+            return
+        }
+        if (pending) {
+            pending.keys.push(message.data)
+            pending.length += message.data.length
             return
         }
         if (!typed) {
             typed = true
             deps.personWrites?.(sessionId)
         }
-        const refused = (): void => sendMessage({
+        const refused = (lineId?: number): void => sendMessage({
             type: 'error', lineId, reason: 'input_refused', message: 'The terminal did not accept the input. Check the connection.'
         })
         const starting = lineId !== undefined && deps.terminals.hasTerminal?.(sessionId) === false
-        if (lineId !== undefined && (finishingLine || deps.terminals.awaitsNewShell?.(sessionId))) return refused()
+        if (lineId !== undefined && (finishingLine || deps.terminals.awaitsNewShell?.(sessionId))) return refused(lineId)
         const pty = deps.terminals.attachedPty?.(sessionId)
-        if (!deps.terminals.writeInput(sessionId, message.data)) return refused()
+        if (!deps.terminals.writeInput(sessionId, message.data)) return refused(lineId)
         deps.recordPhoneInput(sessionId, 'typed in the terminal')
         if (lineId === undefined) return
 
-        // A line belongs to this terminal even if the phone has stopped listening.
+        // Accepted input stays with this terminal even when the phone stops listening.
+        const canWrite = (): boolean => stillAllowed() && deps.sessionExists(sessionId) && (starting ||
+            (deps.terminals.isAlive?.(sessionId) !== false && deps.terminals.attachedPty?.(sessionId) === pty))
         const enter = (): void => {
-            finishingLine = false
-            const replaced = !starting && (deps.terminals.isAlive?.(sessionId) === false || deps.terminals.attachedPty?.(sessionId) !== pty)
-            if (!stillAllowed() || !deps.sessionExists(sessionId) || replaced || !deps.terminals.writeInput(sessionId, '\r')) {
+            const keys = finishingLine?.keys ?? []
+            finishingLine = null
+            if (!canWrite() || !deps.terminals.writeInput(sessionId, '\r')) {
                 sendMessage({ type: 'error', lineId, reason: 'input_refused', message: 'Enter was not sent. Check the terminal before sending again.' })
                 return
             }
             deps.recordPhoneInput(sessionId, 'typed in the terminal')
             sendMessage({ type: 'accepted', lineId })
+            for (const key of keys) {
+                if (!canWrite()) break
+                if (deps.terminals.writeInput(sessionId, key)) deps.recordPhoneInput(sessionId, 'typed in the terminal')
+                else refused()
+            }
         }
         // Queue both parts for the same start. A running shell needs the usual gap.
         if (starting) return enter()
-        finishingLine = true
+        finishingLine = { keys: [], length: 0 }
         setTimeout(enter, PHONE_ENTER_GAP_MS)
     })
 
