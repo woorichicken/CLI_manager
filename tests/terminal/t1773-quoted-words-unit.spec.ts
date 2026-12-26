@@ -19,6 +19,9 @@ test('T1773 a quote identifies one answer by its time and words', () => {
 })
 
 const cases = [
+    ['inline code', 'Call `callbacks[0](result)` once.'],
+    ['selected code', '```ts\nhandlers[type](payload)\n```', 'handlers[type](payload)'],
+    ['titled link', 'See [the doc](https://example.org/a "Title") first.'],
     ['file link', 'Fixed in [chatLib.ts](src/renderer/chatLib.ts) and pushed.'],
     ['web link', '[PR #12](https://example.org/pull/12) is open.'],
     ['image', '![shot](/tmp/a.png) is the result.'],

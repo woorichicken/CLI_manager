@@ -306,7 +306,7 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
 
     const send = useCallback((data: string): boolean => {
         const socket = socketRef.current
-        if (!socket || socket.readyState !== WebSocket.OPEN || !data || pending.current) return false
+        if (!socket || socket.readyState !== WebSocket.OPEN || !data) return false
         const message: PhoneTerminalClientMessage = { type: 'input', data }
         socket.send(JSON.stringify(message))
         return true

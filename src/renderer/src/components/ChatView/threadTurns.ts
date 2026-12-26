@@ -44,6 +44,8 @@ export function replyForThread(snapshot: Pick<ConversationSnapshot, 'turns' | 't
     return snapshot.turns.find((turn) => turn.role === 'assistant' && turn.ts === thread.turnTs)
 }
 
+export const ANSWER_LINK = /!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g
+
 const QUOTE_MAX_LINES = 3
 const QUOTE_MAX_CHARS = 240
 
@@ -57,7 +59,7 @@ function plainLine(line: string): string {
         .replace(/^#{1,6}\s+/, '').replace(/\s+#+$/, '')
         .replace(/^(?:[-+*]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, '')
         .replace(/^>\s?/, '')
-        .replace(/!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
+        .replace(ANSWER_LINK, '$1')
         .replace(/\*\*|__|~~/g, '')
         .replace(/(^|[\s(])([*_])(?=\S)(.+?\S|\S)\2(?=$|[\s).,!?:;])/g, '$1$3')
         .replace(/\u0000(\d+)\u0000/g, (_match, index: string) => code[Number(index)])

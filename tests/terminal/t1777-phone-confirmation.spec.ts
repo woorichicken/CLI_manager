@@ -5,7 +5,7 @@ import { handleTerminalSocket, type PhoneSocketDeps } from '../../src/main/phone
 import { openComponentPage } from './fixtures/component-page'
 
 const uncertain = 'No confirmation. Check the terminal before sending again.'
-for (const scenario of ['closed', 'timeout', 'reconnected', 'pending', 'revoked', 'replaced', 'declined']) {
+for (const scenario of ['keys', 'closed', 'timeout', 'reconnected', 'pending', 'revoked', 'replaced', 'declined']) {
     test('T1777 a terminal line has one delivery and a clear outcome · ' + scenario, async () => {
         const writes: string[] = []
         let allowed = true
@@ -40,7 +40,7 @@ for (const scenario of ['closed', 'timeout', 'reconnected', 'pending', 'revoked'
                 window.WebSocket = class extends WebSocket {
                     constructor() {
                         super('ws://127.0.0.1:${address.port}')
-                        if (${['timeout', 'pending', 'reconnected'].includes(scenario)}) {
+                        if (${['timeout', 'pending', 'keys', 'reconnected'].includes(scenario)}) {
                             this.addEventListener('message', (event) => {
                                 if (JSON.parse(event.data).type !== 'accepted') return
                                 event.stopImmediatePropagation()
@@ -59,10 +59,17 @@ for (const scenario of ['closed', 'timeout', 'reconnected', 'pending', 'revoked'
                 await line.fill('sample')
                 await page.getByTestId('phone-terminal-send').click()
                 await expect.poll(() => writes[0]).toBe('sample')
-                if (scenario === 'pending') {
+                if (scenario === 'pending' || scenario === 'keys') {
                     await page.waitForFunction(() => !!(window as any).release)
                     expect(await line.isEditable()).toBe(false)
                     expect(writes).toEqual(['sample', '\r'])
+                    if (scenario === 'keys') {
+                        await expect(page.getByTestId('phone-terminal-send')).toBeDisabled()
+                        for (const name of ['^C', 'Esc', '↑', '↓', '←', '→', '⏎']) {
+                            await page.getByTestId('phone-key-bar').getByRole('button', { name, exact: true }).click()
+                        }
+                        await expect.poll(() => writes.slice(2), { timeout: 1000 }).toEqual(['\x03', '\x1b', '\x1b[A', '\x1b[B', '\x1b[D', '\x1b[C', '\r'])
+                    }
                     await page.evaluate(() => (window as any).release())
                     await expect(line).toHaveValue('')
                     await expect(line).toBeEditable()
@@ -80,7 +87,7 @@ for (const scenario of ['closed', 'timeout', 'reconnected', 'pending', 'revoked'
                     await expect(line).toBeEditable()
                     await expect.poll(() => writes, { timeout: 600 }).toEqual(['sample', '\r'])
                 }
-                expect(frames).toEqual(['sample'])
+                expect(frames).toEqual(scenario === 'keys' ? ['sample', ...writes.slice(2)] : ['sample'])
             } finally {
                 await view.close()
             }

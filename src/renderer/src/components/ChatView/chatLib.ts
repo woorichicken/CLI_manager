@@ -7,6 +7,7 @@ import type { ChatCommand, ChatOpenMode, ConversationPart, ConversationSnapshot,
 import { BROWSER_PAGE_EXTENSIONS, SYSTEM_TYPES } from '../../../../shared/fileKinds'
 import { SKILL_CHARS_MAX, SKILL_LINES_MAX, withReply, withSkillReply, type ReplyTo } from '../../../../shared/replyTo'
 import { SESSION_LINK_REGEX } from '../../utils/sessionLink'
+import { ANSWER_LINK } from './threadTurns'
 
 // ---------------------------------------------------------------- file paths (src/lib/filePaths.ts)
 
@@ -374,8 +375,8 @@ export function answerRepliedTo(turns: readonly ConversationTurn[], reply: Reply
     const lines = reply.quote.replace(/…$/, '').split('\n').map(lettersOf).filter(Boolean)
     const hasWords = (index: number): boolean => {
         const source = turns[index].parts.flatMap((part) => (part.kind === 'text' ? [part.text] : [])).join('\n')
-        const written = lettersOf(visibleUserMessageText(source))
-        return lines.length > 0 && lines.every((line) => written.includes(line))
+        const matches = (written: string): boolean => lines.every((line) => written.includes(line))
+        return lines.length > 0 && (matches(lettersOf(source)) || matches(lettersOf(source.replace(ANSWER_LINK, '$1'))))
     }
     const at = secondOf(reply.at)
     const answers = turns.flatMap((turn, index) => {

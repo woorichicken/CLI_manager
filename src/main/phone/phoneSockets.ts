@@ -30,6 +30,8 @@ export interface PhoneSocketDeps {
         writeInput(id: string, data: string): boolean
         attachedPty?(id: string): unknown
         isAlive?(id: string): boolean
+        hasTerminal?(id: string): boolean
+        awaitsNewShell?(id: string): boolean
         events: TerminalEventBus
     }
     recordPhoneInput(sessionId: string, detail: string): void
@@ -151,23 +153,28 @@ export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: Pho
         const refused = (): void => sendMessage({
             type: 'error', lineId, reason: 'input_refused', message: 'The terminal did not accept the input. Check the connection.'
         })
+        const starting = lineId !== undefined && deps.terminals.hasTerminal?.(sessionId) === false
+        if (lineId !== undefined && (finishingLine || deps.terminals.awaitsNewShell?.(sessionId))) return refused()
         const pty = deps.terminals.attachedPty?.(sessionId)
-        if (finishingLine || !deps.terminals.writeInput(sessionId, message.data)) return refused()
+        if (!deps.terminals.writeInput(sessionId, message.data)) return refused()
         deps.recordPhoneInput(sessionId, 'typed in the terminal')
         if (lineId === undefined) return
 
         // A line belongs to this terminal even if the phone has stopped listening.
-        finishingLine = true
-        setTimeout(() => {
+        const enter = (): void => {
             finishingLine = false
-            if (!stillAllowed() || !deps.sessionExists(sessionId) || deps.terminals.isAlive?.(sessionId) === false ||
-                deps.terminals.attachedPty?.(sessionId) !== pty || !deps.terminals.writeInput(sessionId, '\r')) {
+            const replaced = !starting && (deps.terminals.isAlive?.(sessionId) === false || deps.terminals.attachedPty?.(sessionId) !== pty)
+            if (!stillAllowed() || !deps.sessionExists(sessionId) || replaced || !deps.terminals.writeInput(sessionId, '\r')) {
                 sendMessage({ type: 'error', lineId, reason: 'input_refused', message: 'Enter was not sent. Check the terminal before sending again.' })
                 return
             }
             deps.recordPhoneInput(sessionId, 'typed in the terminal')
             sendMessage({ type: 'accepted', lineId })
-        }, PHONE_ENTER_GAP_MS)
+        }
+        // Queue both parts for the same start. A running shell needs the usual gap.
+        if (starting) return enter()
+        finishingLine = true
+        setTimeout(enter, PHONE_ENTER_GAP_MS)
     })
 
     void deps.terminals.attachRemote(sessionId, sink).then((attached) => {
