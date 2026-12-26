@@ -28,6 +28,7 @@ const ORDER = [
     { id: 'templates', label: 'Templates' },
     { id: 'agents', label: 'Agents' },
     { id: 'bots', label: 'Bots' },
+    { id: 'hooks', label: 'Hooks' },
     { id: 'phone', label: 'Phone' },
     { id: 'git', label: 'Git (Local)' },
     { id: 'github', label: 'GitHub' },
@@ -160,7 +161,7 @@ test('T208 app: dictation → Chat, scrolled and lit; tree → Sidebar; no match
     await search.press('Escape')
     await expect(search).toHaveValue('')
     await expect(modal.locator('[data-settings-group]')).toHaveCount(5)
-    expect(await listed()).toEqual(['general', 'keyboard', 'sidebar', 'terminal', 'chat', 'templates', 'agents', 'bots', 'phone', 'remote-hosts', 'git', 'github', 'port-monitoring', 'loop', 'plugins', 'editor', 'guide'])
+    expect(await listed()).toEqual(['general', 'keyboard', 'sidebar', 'terminal', 'chat', 'templates', 'agents', 'bots', 'hooks', 'phone', 'remote-hosts', 'git', 'github', 'port-monitoring', 'loop', 'plugins', 'editor', 'guide'])
     await expect(modal).toBeVisible()
 
     // shortcuts are a group of their own after the settings tabs (fb-1201 16b8be39 r2): «finder» leaves no tab, one shortcut with its keys
