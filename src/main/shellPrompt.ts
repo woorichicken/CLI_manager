@@ -30,8 +30,17 @@ function isShell(row: AgentProcess, own?: string): boolean {
 const readsCommands = (row: AgentProcess, own?: string): boolean => isShell(row, own) && readsTheTerminal(row.argv.trim().split(/\s+/).slice(1))
 
 /** Still under the process `root`: what an ended program left running is handed to launchd or init. */
-const isUnder = (row: AgentProcess, root: number, rows: AgentProcess[]): boolean =>
-    row.ppid === root || rows.some((parent) => parent.pid === row.ppid && parent.pid !== row.pid && isUnder(parent, root, rows))
+function isUnder(row: AgentProcess, root: number, rows: AgentProcess[]): boolean {
+    // ps reads one process after another: a pid given out again meanwhile can close a circle of parents
+    const seen = new Set<number>()
+    for (let at: AgentProcess | undefined = row; at && !seen.has(at.pid); ) {
+        if (at.ppid === root) return true
+        seen.add(at.pid)
+        const { ppid }: AgentProcess = at
+        at = rows.find((parent) => parent.pid === ppid)
+    }
+    return false
+}
 
 /** What this terminal runs in the group of `front`, besides it. */
 const besides = (front: AgentProcess, root: number, rows: AgentProcess[]): AgentProcess[] =>

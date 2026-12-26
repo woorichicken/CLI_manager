@@ -144,7 +144,8 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
   스스로 다시 치지 않는다. 접근을 잃은 기기의 글은 그대로 버린다
 - **셸이 바뀌면**(같은 세션 id 에 다른 PTY — `TerminalManager.attachedPty`): Chat 의 쓰기는 줄(`inLane`)에 설 때의 PTY 에만 간다. 아직 안 친 글은 대기열에 남아 새 셸에
   에이전트 입력칸이 보일 때 보낸 순서대로 가고(이 맥의 세션은 앞 프로그램이 달라져 「Not sent」가 된다), 치기 시작한 글과 화면을 보고 한 조작(질문 답·Stop·초안 옮기기)은 새 셸로 가지 않는다(T805).
-- `ConversationService` 는 Chat 이 열린 세션(또는 대기열이 있는 세션)만 0.7초마다 본다 — 기록 stat + 출력이 있었을 때만 화면 읽기. 바뀌면
+- `ConversationService` 는 Chat 이 열린 세션(또는 대기열이 있는 세션)만 0.7초마다 본다 — 기록 stat + 출력이 있었을 때만 화면 읽기. 세션마다 따로 돌아
+  한 세션의 기다림이 다른 세션을 안 붙잡고, 한 세션의 확인은 한 번에 하나다(T1519). 바뀌면
   `conversation-changed` 로 알리고 화면이 다시 가져간다
 - **폰과의 약속**: `ChatView/` 는 `window.api` 를 부르지 않는다 — `ChatTransport`(`src/shared/conversation.ts`: 가져오기 · 구독 · 보내기 · 대기 취소 ·
   카드 답)를 props 로 받는다. Electron 은 `utils/electronChatTransport.ts`(IPC), 폰 페이지는 같은 묶음을 HTTP·WebSocket 으로 채워 같은 부품을 쓴다.

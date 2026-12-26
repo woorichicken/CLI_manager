@@ -79,7 +79,7 @@ export function remoteSyncScript(rows: RemoteSyncRow[], sentinel: string, chunk 
         'procs=$(ps -A -o pid= -o ppid= 2>/dev/null) || exit 1',
         'conv_of() {',
         // breadth-first under the pane: children before grandchildren, so the agent closest to the shell wins
-        '  for p in $(printf \'%s\\n\' "$procs" | awk -v r="$1" \'{ c[$2] = c[$2] " " $1 } END { q = r; out = ""; while (q != "") { n = split(q, a, " "); q = ""; for (i = 1; i <= n; i++) { out = out " " a[i]; q = q c[a[i]] } } print out }\'); do',
+        '  for p in $(printf \'%s\\n\' "$procs" | awk -v r="$1" \'{ c[$2] = c[$2] " " $1 } END { q = r; out = ""; while (q != "") { n = split(q, a, " "); q = ""; for (i = 1; i <= n; i++) { out = out " " a[i]; q = q c[a[i]]; delete c[a[i]] } } print out }\'); do',
         '    f="$HOME/.claude/sessions/$p.json"',
         '    [ -f "$f" ] || continue',
         // `claude -p` and the SDK write a registry entry too: a one-off run, not this terminal's conversation
@@ -91,7 +91,7 @@ export function remoteSyncScript(rows: RemoteSyncRow[], sentinel: string, chunk 
         '}',
         // every command line in front there, nearest to the shell first
         'front_of() {',
-        `  ps -axww -o pid= -o ppid= -o pgid= -o tpgid= -o args= 2>/dev/null | awk -v r="$1" '{ p = $1; c[$2] = c[$2] " " p; g[p] = $3; if (p == r) t = $4; $1 = $2 = $3 = $4 = ""; a[p] = substr($0, 5) } END { q = r; while (q != "") { m = split(q, b, " "); q = ""; for (i = 1; i <= m; i++) { p = b[i]; if ((t <= 0 || g[p] == t) && length(a[p]) <= ${FRONT_LINE_CHARS} && n++ < ${FRONT_LINES}) print a[p]; q = q c[p] } } }'`,
+        `  ps -axww -o pid= -o ppid= -o pgid= -o tpgid= -o args= 2>/dev/null | awk -v r="$1" '{ p = $1; c[$2] = c[$2] " " p; g[p] = $3; if (p == r) t = $4; $1 = $2 = $3 = $4 = ""; a[p] = substr($0, 5) } END { q = r; while (q != "") { m = split(q, b, " "); q = ""; for (i = 1; i <= m; i++) { p = b[i]; if ((t <= 0 || g[p] == t) && length(a[p]) <= ${FRONT_LINE_CHARS} && n++ < ${FRONT_LINES}) print a[p]; q = q c[p]; delete c[p] } } }'`,
         '}',
         // our socket, or the person's own tmux (an attached session, ④)
         `tm() { if [ "$1" = default ]; then shift; tmux "$@"; else shift; tmux -L ${REMOTE_TMUX_SOCKET} "$@"; fi; }`,
