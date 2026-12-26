@@ -1,6 +1,7 @@
 // From ovis (https://github.com/devswha/ovis, 3e51902) — MIT, Copyright (c) 2026 devswha. Modified.
 // Source: server/claude-transcript.ts — near verbatim (kept in ovis formatting so its fixes can be re-applied file by file).
 // Changes: imports point at this folder and src/shared/conversation; OmoTaskResult is TaskResult.
+import { isTextHookCommand } from "../../shared/textHooks";
 import { cutText } from "../../shared/cutText";
 import type { ConversationPart, ConversationTurn, TaskResult as OmoTaskResult } from "../../shared/conversation";
 import { claudeCommandEcho, invokedSkill } from "./skillActivity";
@@ -438,7 +439,7 @@ export interface TranscriptEntry {
   message?: { role?: string; content?: unknown; stop_reason?: unknown };
   /** a `turn_duration` entry: how long the turn took */
   durationMs?: unknown;
-  attachment?: { type?: unknown; prompt?: unknown; commandMode?: unknown; origin?: { kind?: unknown } };
+  attachment?: { type?: unknown; hookEvent?: unknown; content?: unknown; command?: unknown; prompt?: unknown; commandMode?: unknown; origin?: { kind?: unknown } };
 }
 
 export function claudeResultText(output: unknown): string {
@@ -499,6 +500,7 @@ interface ClaudeTranscriptOptions {
 
 interface ClaudeParseState {
   turns: ConversationTurn[];
+  seenUuids: Set<string>;
   /** Tool parts still waiting for their result, by tool_use id. */
   pending: Map<string, Extract<ConversationPart, { kind: "tool" }>>;
   /** Every tool part by its tool_use id: a host tool result answers its call after Claude Code's own result did. */
@@ -518,7 +520,7 @@ interface ClaudeParseState {
 
 function claudeParseState(options: ClaudeTranscriptOptions): ClaudeParseState {
   return {
-    turns: [], pending: new Map(), calls: new Map(), atWork: false, completed: false,
+    turns: [], seenUuids: new Set(), pending: new Map(), calls: new Map(), atWork: false, completed: false,
     noticed: options.noticed ?? new Set(), lastPrompt: null, peersSeen: new Set(), dequeued: 0, promptSinceDequeue: false,
   };
 }
@@ -624,6 +626,12 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
     // lines around a prompt repeat it; a task completion can arrive only in its enqueue.
     if (entry.type === "queue-operation" && entry.operation === "enqueue" && typeof entry.content === "string" && notified(entry.content, entry.timestamp ?? null)) return;
     const queued = entry.type === "attachment" ? entry.attachment : undefined;
+    // what a text hook of the app added when the session started or was compacted (decision 0040)
+    if (queued?.type === "hook_success" && queued.hookEvent === "SessionStart" && typeof queued.command === "string" && isTextHookCommand(queued.command)) {
+      const text = typeof queued.content === "string" ? queued.content.trim() : "";
+      if (text) turns.push({ role: "user", ts: entry.timestamp ?? null, parts: [{ kind: "hook", text }] });
+      return;
+    }
     if (queued?.commandMode === "task-notification" && typeof queued.prompt === "string" && notified(queued.prompt, entry.timestamp ?? null)) return;
     if (queued?.type === "queued_command") state.dequeued = Math.max(0, state.dequeued - 1);
     if (queued?.type === "queued_command" && queued.commandMode === "prompt" && queued.origin?.kind === "human") {
@@ -833,7 +841,12 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
       } catch {
         continue; // a torn tail line while Claude is mid-append
       }
-      if (entry !== null && typeof entry === "object") fold(entry);
+      if (entry === null || typeof entry !== "object") continue;
+      if (typeof entry.uuid === "string" && entry.uuid.length > 0) {
+        if (state.seenUuids.has(entry.uuid)) continue;
+        state.seenUuids.add(entry.uuid);
+      }
+      fold(entry);
     }
   };
   return {

@@ -4,6 +4,7 @@ import type { ApiInputEntry } from './ApiInputLog'
 /** After a new message shows: the host notes who sent it once its Enter is confirmed, which can take ten seconds. */
 export const HOST_READ_AFTER_MS = [0, 2_000, 6_000, 15_000] as const
 export const HOST_RETRY_MS = 30_000
+export const HOST_FIRST_READ_WAIT_MS = 2_000
 
 export interface HostApiInputsDeps {
     /** The Mac this session's terminal runs on, when it is another one that runs CLI Manager. */
@@ -22,6 +23,7 @@ interface HostRead {
     failedAt: number | null
     reading: boolean
     timer: NodeJS.Timeout | null
+    firstRead?: { promise: Promise<void>; settled: boolean; finish(): void }
 }
 
 /**
@@ -50,6 +52,7 @@ export class HostApiInputs {
         }
         const retry = known.failedAt !== null && !known.timer && !known.reading && this.now() - known.failedAt >= HOST_RETRY_MS
         if (known.newest !== newest || retry) {
+            if (known.firstRead?.settled) known.firstRead = undefined
             known.newest = newest
             known.step = 0
             this.schedule(sessionId, known)
@@ -57,9 +60,34 @@ export class HostApiInputs {
         return known.entries
     }
 
+    entriesBeforeShowing(sessionId: string, turns: readonly ConversationTurn[]): readonly ApiInputEntry[] | Promise<readonly ApiInputEntry[]> {
+        const cached = this.entriesFor(sessionId, turns)
+        const read = this.reads.get(sessionId)
+        if (!read?.newest || read.step !== 0) return cached
+        if (!read.firstRead) {
+            const { promise, resolve } = Promise.withResolvers<void>()
+            const firstRead = {
+                promise,
+                settled: false,
+                finish(): void {
+                    clearTimeout(deadline)
+                    firstRead.settled = true
+                    resolve()
+                }
+            }
+            const deadline = setTimeout(firstRead.finish, HOST_FIRST_READ_WAIT_MS)
+            deadline.unref?.()
+            read.firstRead = firstRead
+        }
+        return read.firstRead.promise.then(() => {
+            return this.reads.get(sessionId) === read && read.target === this.deps.hostOf(sessionId) ? read.entries : []
+        })
+    }
+
     forget(sessionId: string): void {
         const read = this.reads.get(sessionId)
         if (read?.timer) clearTimeout(read.timer)
+        read?.firstRead?.finish()
         this.reads.delete(sessionId)
     }
 
@@ -86,8 +114,9 @@ export class HostApiInputs {
         read.failedAt = entries ? null : this.now()
         if (read.newest === newest) read.step += 1
         this.schedule(sessionId, read)
-        if (!entries || JSON.stringify(entries) === JSON.stringify(read.entries)) return
-        read.entries = entries
-        this.deps.onChange(sessionId)
+        const changed = entries !== null && JSON.stringify(entries) !== JSON.stringify(read.entries)
+        if (changed) read.entries = entries
+        if (read.newest === newest && read.step === 1) read.firstRead?.finish()
+        if (changed) this.deps.onChange(sessionId)
     }
 }

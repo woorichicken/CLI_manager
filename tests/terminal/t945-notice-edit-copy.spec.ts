@@ -109,7 +109,7 @@ test('T945 a notice is edited on its card and copied for an agent', async () => 
     await form.locator('[data-notice-length="released"]').click()
     await form.locator('[data-notice-post]').click()
     await expect(form).toHaveCount(0)
-    await expect(card.locator('[data-notice-body]')).toHaveText('Open new work on june')
+    await expect(card.locator('[data-notice-title]')).toHaveText('Open new work on june')
     expect(await notice()).toMatchObject({ text: 'Open new work on june', until: null, target: { roles: expect.arrayContaining(['lead', 'work']) } })
 
     // the newly chosen one and the one that was waiting get the new words; the first is left alone
@@ -138,5 +138,5 @@ test('T945 a notice is edited on its card and copied for an agent', async () => 
     await form.locator('[data-notice-post]').click()
     await expect(form.locator('[data-notice-error]')).toBeVisible()
     await form.getByRole('button', { name: 'Cancel' }).click()
-    await expect(card.locator('[data-notice-body]')).toHaveText('Open new work on june, please')
+    await expect(card.locator('[data-notice-title]')).toHaveText('Open new work on june, please')
 })

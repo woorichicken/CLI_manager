@@ -37,6 +37,7 @@ Documents without `description` are omitted from the index and reported by the s
 | Directory | Holds | Does not hold |
 |---|---|---|
 | `decisions/` | Why a non-obvious choice was made, and what would reverse it | How-to steps |
+| `design/` | Mac screen rules, shared component sizes and states, and approved design token values | Component implementations and counts from automated checks |
 | `integrations/` | External CLI/API behaviour we depend on and cannot control | Our own implementation detail (that lives in code comments) |
 | `verification/` | Feature risk grades (P1–P3) and per-feature proof maps: what proves "it works", and the drive steps via the `verify-climanager` harness | Test code, captured evidence (evidence lives outside the repo) |
 | `operations/` | Release, publish, and distribution procedures with side effects | Day-to-day dev commands (root `AGENTS.md` owns those) |

@@ -1,7 +1,7 @@
-import { joinMessages } from '../../../../shared/replyTo'
+import { joinMessages, splitReply, withQuotes, type FileComment } from '../../../../shared/replyTo'
 
 /**
- * A draft per session (a reply's quote in front of its words, `withReply`), kept while the app runs and across restarts
+ * A draft per session (what it quotes in front of its words, `withQuotes`), kept while the app runs and across restarts
  * (localStorage `chat-drafts`) — switching sessions or views never loses one.
  * Outside the Composer so the view switch can move text in and out of it
  * (4b9cb0c2) while the Composer is not on screen; a mounted Composer hears it.
@@ -63,6 +63,11 @@ export function onDraftReplaced(sessionId: string, listener: Listener): () => vo
 /** Words already in the box stay first, these go under them — in the box on screen too, if there is one. */
 export function addToDraft(sessionId: string, text: string): void {
     replaceDraft(sessionId, joinMessages(readDraft(sessionId), text))
+}
+
+export function commentInDraft(sessionId: string, comment: FileComment): void {
+    const { reply, words } = splitReply(readDraft(sessionId))
+    replaceDraft(sessionId, withQuotes({ reply, comment }, words))
 }
 
 /** Words that did not leave go back, before what was written meanwhile — into the box on screen too, if there is one. */

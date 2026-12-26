@@ -3,7 +3,7 @@ description: When finding a remote Chat conversation, copying a Codex or agy log
 authority: How a terminal on a host selects one conversation and what its Chat may copy
 status: active
 owner: maintainer
-last-reviewed: 2026-12-24
+last-reviewed: 2026-12-26
 ---
 
 # 0028. Copy one conversation from the host
@@ -47,6 +47,18 @@ thrown away, and the next request asked for the same. The bound follows the meas
 transfer lasts about a second (256 KiB to 16 MiB, first 1 MiB). Sessions whose Chat is open come first, then the
 others from the shortest backlog to the longest. An ssh is given up after 20 seconds of silence, not of work, and the frames
 that arrived whole before it ended are kept.
+
+On 2026-12-25, 30 polls in 45 seconds exited with SSH status 255 and no stdout. The cause is unknown.
+After two consecutive empty failures on a host's usual connection, send the **next** request once with
+`ControlMaster=no` and `ControlPath=none`. Both routes start with the same [group options](0035-macs-in-one-group.md).
+Allow one fresh request per host at a time across polls and snapshots. If it also fails without a byte, wait
+15 seconds before polling that host again. Resume on the usual route. Any stdout breaks the empty streak.
+Start over after sleep or disconnect. Foreground checks use the usual route and their own deadlines throughout.
+
+For 2, 5 or 10 connected hosts, a poll round still makes 2, 5 or 10 SSH calls respectively, with up to
+32, 80 or 160 MiB of log payload at the maximum budget. A fresh login replaces one call and adds only the
+connection setup traffic. Changed OpenCode snapshots remain separate. Revisit the pause if it delays recovery
+more than it saves in failed logins.
 
 The Chat says «Catching up with <Mac>…» while its copy is behind (2026-12-24: the copies stood still for an hour and
 the Chat looked as if nobody had answered). Behind means bytes left to bring for 4 seconds, or 8 seconds without any

@@ -3,8 +3,7 @@ import React, { useEffect, useRef } from 'react'
 interface NarrowListDrawerProps {
     open: boolean
     label: string
-    /** Which data attribute to attach (`data-loop-list-drawer` or `data-autocron-list-drawer`). */
-    kind: 'loop' | 'autocron'
+    kind: 'loop' | 'autocron' | 'notice'
     /** Called when Esc or the backdrop closes the drawer; `restoreFocus` tells the parent to focus the toggle button. */
     onClose: (restoreFocus: boolean) => void
     children: React.ReactNode
@@ -84,7 +83,7 @@ export function NarrowListDrawer({ open, label, kind, onClose, children }: Narro
 
     if (!open) return null
 
-    const dataProps = kind === 'loop' ? { 'data-loop-list-drawer': '' } : { 'data-autocron-list-drawer': '' }
+    const dataProps = { [`data-${kind}-list-drawer`]: '' }
 
     return (
         <div
