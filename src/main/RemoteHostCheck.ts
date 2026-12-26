@@ -130,13 +130,12 @@ export interface RemoteHostCheckOptions {
     timeoutMs?: number
     /** The app looked for on the host (tests: a fake one under the fake host's ~/Applications). */
     productName?: string
-    /** An answer that broke off (out of time, or the connection dropped) gives what came, marked `incomplete`. Settings asks for this; the Control API's answer is a public contract and stays without it. */
-    keepPartial?: boolean
 }
 
 /**
  * Settings' Check (and `/v1/hosts/:host/check`): one ssh, no password prompt (`BatchMode`), its own short
- * connect timeout. Runs only when asked; never part of listing.
+ * connect timeout. Runs only when asked; never part of listing. An answer that broke off (out of time, or the connection
+ * dropped) gives what came, marked `incomplete`.
  */
 export function checkRemoteHost(destination: string, options: RemoteHostCheckOptions = {}): Promise<RemoteHostCheckResult> {
     const started = Date.now()
@@ -173,14 +172,14 @@ export function checkRemoteHost(destination: string, options: RemoteHostCheckOpt
         })
         const timer = setTimeout(() => {
             endGroup(child.pid)
-            if (!(options.keepPartial && finishWithAnswer(true))) finish({ connected: false, error: `No answer within ${Math.round((options.timeoutMs ?? CHECK_TIMEOUT_MS) / 1000)} s.` })
+            if (!finishWithAnswer(true)) finish({ connected: false, error: `No answer within ${Math.round((options.timeoutMs ?? CHECK_TIMEOUT_MS) / 1000)} s.` })
         }, options.timeoutMs ?? CHECK_TIMEOUT_MS)
         child.stdout.on('data', (chunk: Buffer) => { if (stdout.length < 64_000) stdout += chunk.toString('utf8') })
         child.stderr.on('data', (chunk: Buffer) => { if (stderr.length < 64_000) stderr += chunk.toString('utf8') })
         child.on('error', (error) => finish({ connected: false, error: `Could not run ssh: ${cleanValue(error.message)}` }))
         child.on('close', (code) => {
             // the script itself always ends with 0
-            if (finishWithAnswer(options.keepPartial === true && code !== 0)) return
+            if (finishWithAnswer(code !== 0)) return
             const last = stderr.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).pop()
             const reason = last ? cleanValue(maskSshLine(last)) : code === 255 ? 'ssh could not connect.' : `The host's shell did not run the check (exit ${code ?? 'signal'}).`
             finish({ connected: false, error: reason })

@@ -461,7 +461,9 @@ export function readBotSession(home: string): BotSessionRecord | null {
         const raw = JSON.parse(readFileSync(file, 'utf-8')) as Partial<BotSessionRecord>
         if (typeof raw.agent !== 'string' || typeof raw.conversationId !== 'string' || !raw.conversationId) return null
         const program = botCommandProgram(raw.command)
-        return { agent: raw.agent, conversationId: raw.conversationId, ...(program ? { command: program } : {}), at: typeof raw.at === 'number' ? raw.at : 0 }
+        const { claudeConfigDir: folder } = raw
+        const isKeptApart = typeof folder === 'string' && isAbsolute(folder) && !/[\x00-\x1f\x7f]/.test(folder)
+        return { agent: raw.agent, conversationId: raw.conversationId, ...(program ? { command: program } : {}), ...(isKeptApart ? { claudeConfigDir: folder, ...(raw.otherWords ? { otherWords: true } : {}) } : {}), at: typeof raw.at === 'number' ? raw.at : 0 }
     } catch {
         return null
     }
@@ -478,7 +480,8 @@ export function writeBotSession(home: string, record: BotSessionRecord): void {
     if (!existsSync(folder)) mkdirSync(folder, { mode: PRIVATE_DIR_MODE })
     if (!isPlainDirectory(folder)) throw new Error(`${folder} is not a plain folder`)
     const program = botCommandProgram(record.command)
-    const body = { agent: record.agent, conversationId: record.conversationId, ...(program ? { command: program } : {}), at: record.at }
+    const { agent, conversationId, claudeConfigDir, otherWords, at } = record
+    const body = { agent, conversationId, ...(program ? { command: program } : {}), ...(claudeConfigDir ? { claudeConfigDir } : {}), ...(otherWords ? { otherWords } : {}), at }
     const temp = join(folder, `.session-${randomBytes(6).toString('hex')}.tmp`)
     try {
         writeFileSync(temp, `${JSON.stringify(body, null, 2)}\n`, { mode: PRIVATE_FILE_MODE, flag: 'wx' })

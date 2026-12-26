@@ -12,7 +12,7 @@ import { HEADER_BUTTONS, headerButtonShown, withHeaderButton } from '../../src/s
  * reads its own `showSourceControl`). App: the toggle shows no words — its name and shortcut are in the tooltip
  * and aria-label; Settings › Sidebar › Header buttons lists every button but Settings (Related among them — back
  * 2026-12-04, decision 0017); Search Files off → gone from the header, config.json `hiddenHeaderButtons`;
- * on again → back. Checklists off → no chip, ⌘⇧J still opens the panel. ⌘⇧L opens the Map around the session either way.
+ * on again → back. Checklists off → no chip, ⌘⇧J still opens the tab. ⌘⇧L opens the Map around the session either way.
  *
  * T207_SHOTS=<dir> + T207_LABEL save the header (1280) and the settings card.
  */
@@ -159,7 +159,7 @@ test('T207 app: icon-only toggle; Search Files and Checklists turned off leave t
     await page.keyboard.press('Meta+Shift+J')
     await expect(page.getByTestId('checklist-panel')).toBeVisible({ timeout: 10_000 })
     const panel = (await page.getByTestId('checklist-panel').boundingBox())!
-    expect(panel.x + panel.width, 'the panel stays in the window').toBeLessThanOrEqual(1280)
+    expect(panel.x + panel.width, 'the tab stays in the window').toBeLessThanOrEqual(1280)
     await page.keyboard.press('Escape')
 
     // on again → back

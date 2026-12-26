@@ -1,5 +1,6 @@
 import type { BotMemoryView } from './botMemoryTidy'
 import type { ChecklistAssignee, ChecklistItem } from './types'
+import { launchedWordsAt } from './agentCommand'
 import { gifShape } from './gif'
 
 /**
@@ -371,6 +372,11 @@ function optionOf(word: string, valueOptions: ReadonlySet<string>): { flag: stri
  */
 export function botResumeCommand(agent: 'claude' | 'codex', conversationId: string, command: string): string {
     const words = isBotCommand(command) ? commandWords(command) : [agent]
+    const launchedAt = agent === 'claude' ? launchedWordsAt(words) : null
+    if (launchedAt !== null) {
+        const claude = botResumeCommand(agent, conversationId, ['claude', ...words.slice(launchedAt)].join(' '))
+        return [...words.slice(0, launchedAt), ...(words[launchedAt - 1] === '--' ? [] : ['--']), ...commandWords(claude).slice(1)].join(' ')
+    }
     const valueOptions = VALUE_OPTIONS[agent]
     const resumeValueOptions = new Set([...valueOptions, ...OPTIONAL_VALUE_OPTIONS[agent], ...(agent === 'claude' ? CLAUDE_RESUME_WITH_VALUE : [])])
     const kept = [words[0]]
@@ -413,9 +419,15 @@ export function botResumeCommand(agent: 'claude' | 'codex', conversationId: stri
     return [...kept, ...resume, ...rest].join(' ')
 }
 
-/** The program of a command (its first word), when the command passes isBotCommand — what session.json keeps. */
+/**
+ * The program of a command (its first word; of an account launcher `cswap run 2`, nothing without its account), when the
+ * command passes isBotCommand — what session.json keeps.
+ */
 export function botCommandProgram(value: unknown): string | undefined {
-    return isBotCommand(value) ? commandWords(value)[0] : undefined
+    if (!isBotCommand(value)) return undefined
+    const words = commandWords(value)
+    const launchedAt = launchedWordsAt(words)
+    return launchedAt === null ? words[0] : words.slice(0, launchedAt).filter((word) => word !== '--').join(' ')
 }
 export const BOT_SOUL_MAX = 20_000
 /** An item title quoted in a wake line is cut to this many characters (the full text is in the checklist). */
@@ -475,6 +487,10 @@ export interface BotSessionRecord {
     conversationId: string
     /** The program only (botCommandProgram) — options and environment assignments can carry secrets. */
     command?: string
+    /** Claude's configuration folder it is kept in, when that is not the app's own (TerminalSession.claudeConfigDir). */
+    claudeConfigDir?: string
+    /** Only with that folder: it did not run with bot.json's words, or the app does not know with which. */
+    otherWords?: true
     at: number
 }
 

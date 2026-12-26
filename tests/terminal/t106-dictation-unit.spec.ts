@@ -25,7 +25,7 @@ const REAL = path.join(REPO, 'native/dictation/bin/climanager-dictation')
 /** Recognizer results in order → the text the box holds (BRIEF-add1: a pause wiped the words before it). */
 interface TranscriptCase {
     name: string
-    results: Array<{ text: string; end?: boolean }>
+    results: Array<{ text: string; end?: boolean; taskEnd?: boolean }>
     expected: string
 }
 const TRANSCRIPT_CASES = (JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/dictation-transcript-cases.json'), 'utf8')) as { cases: TranscriptCase[] }).cases
@@ -57,7 +57,7 @@ test.describe('T106 a pause in speech keeps the words before it', () => {
     for (const item of TRANSCRIPT_CASES) {
         test(`main: ${item.name}`, () => {
             let state = emptyDictationTranscript()
-            for (const result of item.results) state = addDictationResult(state, result.text, result.end === true)
+            for (const result of item.results) state = addDictationResult(state, result.text, result.end === true, result.taskEnd === true)
             expect(dictationTranscriptText(state)).toBe(item.expected)
         })
     }
@@ -76,7 +76,7 @@ test.describe('T106 a pause in speech keeps the words before it', () => {
     test('the built helper accumulates the same way (native/dictation/Transcript.swift)', () => {
         test.skip(process.platform !== 'darwin' || !fs.existsSync(REAL), 'helper not built (pnpm build:dictation)')
         for (const item of TRANSCRIPT_CASES) {
-            const input = item.results.map((result) => JSON.stringify({ text: result.text, end: result.end === true })).join('\n') + '\n'
+            const input = item.results.map((result) => JSON.stringify(result)).join('\n') + '\n'
             const out = execFileSync(REAL, ['accumulate'], { input, encoding: 'utf8', timeout: 5000 }).trim().split('\n')
             expect(out.length, item.name).toBe(item.results.length)
             expect((JSON.parse(out.at(-1) ?? '{}') as { text?: string }).text, item.name).toBe(item.expected)

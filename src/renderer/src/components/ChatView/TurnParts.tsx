@@ -1,11 +1,12 @@
 import { memo, useMemo, useState } from 'react'
-import { AlertTriangle, BookOpen, ChevronDown, ChevronRight, FileText, Image as ImageIcon, Layers, OctagonX, Terminal as TerminalIcon } from 'lucide-react'
+import { AlertTriangle, BookOpen, ChevronDown, ChevronRight, CornerDownRight, FileText, Image as ImageIcon, Layers, OctagonX, Terminal as TerminalIcon } from 'lucide-react'
 import { ATTACHMENT_IMAGE_REF, type ConversationPart, type TaskResult } from '../../../../shared/conversation'
+import { textHookNamesIn } from '../../../../shared/textHooks'
 import { splitReply } from '../../../../shared/replyTo'
 import { LinkedText, Markdown } from './markdown/Markdown'
 import { AttachmentThumb, ChatImageStrip } from './ChatImages'
 import { chatOpenMode, foldUserMessage, INTERRUPTED_TEXT, splitAppAttachments, type AppAttachmentMention } from './chatLib'
-import { ReplyQuote } from './ReplyCard'
+import { CommentQuote, ReplyQuote } from './ReplyCard'
 import { useChatActions, type GalleryImage } from './chatContext'
 import { isMac } from '../../utils/platform'
 
@@ -60,7 +61,9 @@ export const UserParts = memo(function UserParts({ parts, last = false }: { part
                             </div>
                         )
                     case 'compact':
-                        return <CompactNote key={index} text={part.text} />
+                        return <FoldedNote key={index} kind="compact" title="Conversation compacted — earlier turns are summed up here" text={part.text} />
+                    case 'hook':
+                        return <FoldedNote key={index} kind="hook" title={`Added by hook: ${textHookNamesIn(part.text).join(', ') || 'CLI Manager'}`} text={part.text} />
                     case 'task_result':
                         return <TaskResultCard key={index} tasks={part.tasks} />
                     default:
@@ -82,7 +85,7 @@ export const UserParts = memo(function UserParts({ parts, last = false }: { part
 
 /** The person's words; a long message folds to its first lines and «… +N lines», as Claude Code's (bcbbbec5). */
 function UserText({ text: message }: { text: string }) {
-    const { reply, words: text } = useMemo(() => splitReply(message), [message])
+    const { reply, comment, words: text } = useMemo(() => splitReply(message), [message])
     const fold = foldUserMessage(text)
     const [open, setOpen] = useState(false)
     const shown = fold && !open ? fold.head : text
@@ -92,6 +95,7 @@ function UserText({ text: message }: { text: string }) {
     return (
         <div className="chat-user-bubble" data-testid="chat-user-text">
             {reply && <ReplyQuote reply={reply} />}
+            {comment && <CommentQuote comment={comment} />}
             {parts.map((part, index) =>
                 typeof part === 'string' ? <LinkedText key={index} text={part} /> : <Attachment key={index} attachment={part} gallery={gallery} />
             )}
@@ -160,13 +164,14 @@ function noticeSource(source: string | undefined): string {
     return source
 }
 
-function CompactNote({ text }: { text: string }) {
+function FoldedNote({ kind, title, text }: { kind: 'compact' | 'hook'; title: string; text: string }) {
+    const Icon = kind === 'compact' ? Layers : CornerDownRight
     const [open, setOpen] = useState(false)
     return (
-        <div className="chat-compact" data-testid="chat-compact">
+        <div className="chat-compact" data-testid={`chat-${kind}`}>
             <button type="button" className="chat-tool-head" aria-expanded={open} onClick={() => setOpen(!open)}>
-                <Layers size={12} aria-hidden="true" />
-                <span>Conversation compacted — earlier turns are summed up here</span>
+                <Icon size={12} aria-hidden="true" />
+                <span>{title}</span>
                 {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
             </button>
             {open && <Markdown className="chat-md-small">{text}</Markdown>}
