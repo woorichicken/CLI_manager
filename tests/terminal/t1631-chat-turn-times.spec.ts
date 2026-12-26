@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type CDPSession } from '@playwright/test'
 import { openComponentPage, type ComponentPage } from './fixtures/component-page'
 
 /**
@@ -41,7 +41,12 @@ root.render(<p>ready</p>)
 
 type Drawer = Window & { draw(at: string, times: (string | null)[]): { shown: string[]; plain: string[] } }
 let view: ComponentPage
-test.beforeAll(async () => { view = await openComponentPage(ENTRY) })
+/** One for all: Chromium refuses a time zone from a second session while the first holds one. */
+let system: CDPSession
+test.beforeAll(async () => {
+    view = await openComponentPage(ENTRY)
+    system = await view.page.context().newCDPSession(view.page)
+})
 test.afterAll(async () => view.close())
 
 const MINUTE = 60_000
@@ -50,9 +55,9 @@ const around = (iso: string): string[] => [-1500, -1441, -1, 0, 1, 59, 1439, 144
 const MOMENTS = ['2026-12-31T15:00:00.000Z', '2026-03-08T07:00:00.000Z', '2026-11-01T06:00:00.000Z', '2028-02-29T00:00:00.000Z']
 
 test('T1631 each turn has its own time and day, in the zone the page is in now', async () => {
-    const system = await view.page.context().newCDPSession(view.page)
     const seen = new Set<string>()
-    for (const timezoneId of ['Asia/Seoul', 'America/New_York', 'UTC', 'Asia/Kathmandu', 'Asia/Seoul']) {
+    const zones = ['Asia/Seoul', 'America/New_York', 'UTC', 'Asia/Kathmandu']
+    for (const timezoneId of [...zones, zones[0]]) {
         await system.send('Emulation.setTimezoneOverride', { timezoneId })
         for (const moment of MOMENTS) {
             const times = [...around(moment), null, 'not a time']
@@ -65,11 +70,12 @@ test('T1631 each turn has its own time and day, in the zone the page is in now',
             }
         }
     }
-    expect(seen.size).toBeGreaterThan(20)
+    // "today" changes between the two reads where the moment is midnight: the new year in Seoul, the leap day in UTC
+    const midnights = 2
+    expect(seen.size).toBe(zones.length * MOMENTS.length + midnights)
 })
 
 test('T1631 the same in other languages', async () => {
-    const system = await view.page.context().newCDPSession(view.page)
     const seen = new Set<string>()
     for (const locale of ['ko-KR', 'de-DE', 'ar-EG', 'fa-IR', 'th-TH', 'en-US']) {
         await system.send('Emulation.setLocaleOverride', { locale })
@@ -81,7 +87,6 @@ test('T1631 the same in other languages', async () => {
 })
 
 test('T1631 the zone changes between two draws of one conversation: the second is in the new one', async () => {
-    const system = await view.page.context().newCDPSession(view.page)
     const times = around(MOMENTS[0])
     const drawIn = async (timezoneId: string): Promise<string[]> => {
         await system.send('Emulation.setTimezoneOverride', { timezoneId })
