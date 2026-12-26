@@ -50,6 +50,8 @@ list (List) or as a small map (Map), with the relation filter shared.
   «Map — Around This Session».
 - **List and Map share one filter** (All · Above · Beside · Below, `climanager.related.filter`) and one Sort
   (`climanager.related.order`).
+- The session Rename shortcut applies when a session is on screen. If the Map or Board is in front, the key leaves the
+  session name alone until a session tab is shown again.
 - **The Map tab is an app page tab** like Board: not saved, ⌘W closes only the tab, a session coming on screen
   sends it behind. While it is open in the main window the status poller runs (reason `map`, IPC
   `app-page-tab-open` — the same reason set as Board, `src/main/statusPollerReasons.ts`).

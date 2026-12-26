@@ -160,7 +160,7 @@ export interface PhoneApiDeps {
      * typed). Never another session. Absent: no open route.
      */
     openBot?(name: string): Promise<PhoneBotOpenResponse | PhoneRefusal>
-    /** The Mac checklist panel's answer to a bot's needs_you item, and the bot told of it. Absent: no answer route. */
+    /** The Mac Checklists tab's answer to a bot's needs_you item, and the bot told of it. Absent: no answer route. */
     answerBotItem?(input: { checklistId: string; itemId: string; askId?: string; text: string }): PhoneBotAnswered | PhoneRefusal
     /** A person writes into this session from the phone: one Autocron opened in the background is theirs from here on. */
     personWrites?(sessionId: string): void

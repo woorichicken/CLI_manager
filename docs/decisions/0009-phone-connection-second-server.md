@@ -125,6 +125,15 @@ view-only device keeps the read-only panel and sees 📝 only where a memo exist
 - **A lost answer.** A write that reached the Mac but whose answer the phone never got comes back next time
   as 409 `memo_changed` carrying the phone's own text; the phone takes that as saved, not as a conflict.
   So does a read that finds the phone's own text on the Mac (r2) — it takes the version, no band.
+- **Words left behind** (2026-12-26). The phone keeps what was typed in a memo until a save of it is answered, a read finds the
+  same words on the Mac, or the person loads the Mac's. When the pad goes off the screen before that, the next time that memo is
+  open and nothing is being typed in it, the band asks, with the phone's words on screen: «The Mac does not have your last change»
+  when the Mac's pages are still the ones the phone last knew (compared as text: the revision changes when the app restarts), else
+  «Changed on the Mac». Opening the memo sends nothing; words that Keep mine could not save are sent once more as the memo is put
+  away, like any other unsaved words. Each of these settles only words typed before it, so the same words typed later are asked
+  about. Not kept: words the Mac had taken and then lost, and words whose twin the phone saw on the Mac. In the page's memory, not
+  in the phone's storage: a memo is the Mac's, and a phone that is lost or disconnected should not hold one. So reloading the page
+  loses them. A device that may only watch is not asked.
 
 ## Amendment 2026-12-03 — the phone may pin a session and move it between session folders
 
@@ -163,10 +172,10 @@ The person, 2026-12-18: 「모바일에서 bot 사용이 어려운데 관련 개
   answers the session id; the phone shows it in Chat. `drive` only (403 `view_only`), the Host/Origin checks as every
   POST, the device asked again after the body (401), no such bot 404. The event log records «opened the bot <name>».
 - **Answering.** `GET /api/phone/bots/<name>/questions` lists the bot's `needs_you` items, oldest asked first (the
-  checklist panel's ask box: the question, its quick replies), masked like the chat's lines — read by watch and drive
+  Checklists tab's ask box: the question, its quick replies), masked like the chat's lines — read by watch and drive
   alike, as the count is, and only from the phone page itself (another site's `Origin` or `Sec-Fetch-Site` 403, as the
   other phone reads). `POST /api/phone/checklist-items/answer` `{ checklistId, itemId, askId?, text }` is the
-  panel's answer (`ControlApiService.answerChecklistItem`, then its assignee told — `startWakeAfterAnswer`), `drive`
+  tab's answer (`ControlApiService.answerChecklistItem`, then its assignee told — `startWakeAfterAnswer`), `drive`
   only; an item not assigned to a bot the phone shows is 404 `not_a_bot_question`; a question answered or changed
   meanwhile is the service's 409, shown on the sheet in a line. The event log records «answered <bot>'s question» on
   the bot's session. The sheet is a history entry: Back closes it.
@@ -231,7 +240,7 @@ has to be seen there, and an answer given there must not be lost without a word.
   rule of its list rows: only an address the person's Mac order has switched on, else a line says why not. So does one of this Mac's
   that its lists leave out (Show Worktrees or Show Playground off).
 - **Sending again.** `POST /api/phone/inbox/send-again` `{ checklistId, itemId, answerId? }`, `drive` only. The phone names the
-  answer, the Mac has its words, and it goes the way of the checklist panel's Send again: an answer on its way, one that arrived, or
+  answer, the Mac has its words, and it goes the way of the Checklists tab's Send again: an answer on its way, one that arrived, or
   one that may have arrived is refused (409). A bot's question sheet shows what became of an answer the same way.
 - **Alerts.** A session's new request (never a repeat of an unread one) is a push: «<session> asks you», the masked text cut at 120
   characters without addresses. The first goes out at once, whatever that session's last alert was, and not while someone uses the

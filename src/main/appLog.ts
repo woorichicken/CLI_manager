@@ -131,11 +131,12 @@ export class AppLog {
     }
 
     /** `session` is shortened; a string that is not one plain word is left out. Never throws. */
-    event(event: string, fields: AppLogFields = {}): void {
+    event(event: string, fields: AppLogFields = {}, numericKeys?: readonly string[]): void {
         if (!this.on || !WORD.test(event)) return
         this.quietly(() => {
             const clean = this.clean(fields)
-            const key = JSON.stringify([event, ...Object.entries(clean).filter(([, value]) => typeof value !== 'number')])
+            const dimensions = Object.entries(clean).filter(([name, value]) => typeof value !== 'number' || numericKeys?.includes(name))
+            const key = JSON.stringify([event, ...dimensions])
             const now = this.now()
             const repeat = this.repeats.get(key)
             if (repeat) {

@@ -175,13 +175,14 @@ export const DOC_PREVIEW_BRIDGE = String.raw`(function () {
         if (!el || el.nodeType !== 1) return false
         var tag = String(el.tagName || '').toUpperCase()
         if (tag === 'TEXTAREA') return true
-        if (tag === 'INPUT') return !/^(button|submit|reset|checkbox|radio|range|file|image|color|hidden)$/i.test(String(el.type || 'text'))
+        if (tag === 'INPUT') return !/^(search|button|submit|reset|checkbox|radio|range|file|image|color|hidden)$/i.test(String(el.type || 'text'))
         return !!el.isContentEditable
     }
-    var holdsText = function (el) {
-        var text = typeof el.value === 'string' ? el.value : el.textContent
-        return !!text && String(text).trim().length > 0
-    }
+    var textOf = function (el) { return String((typeof el.value === 'string' ? el.value : el.innerText || el.textContent) || '') }
+    // Fields typed in, each with its words as last typed: a page that draws a field anew or empties it takes them off the page.
+    var isThere = function (field) { return field.el.isConnected !== false && textOf(field.el).trim().length > 0 }
+    var wordsOf = function (field) { return isThere(field) ? textOf(field.el) : field.typed }
+    var holdsText = function (field) { return wordsOf(field).trim().length > 0 }
     var setDirty = function (next) {
         if (next === dirty) return
         dirty = next
@@ -189,16 +190,37 @@ export const DOC_PREVIEW_BRIDGE = String.raw`(function () {
     }
     document.addEventListener('input', function (event) {
         if (!event.isTrusted || !editable(event.target)) return
-        if (touched.indexOf(event.target) < 0) touched.push(event.target)
+        var field = touched.filter(function (known) { return known.el === event.target })[0]
+        if (!field) touched.push(field = { el: event.target })
+        field.typed = textOf(event.target)
         setDirty(touched.some(holdsText))
     }, true)
-    var copied = function () { touched = []; setDirty(false) }
-    document.addEventListener('copy', copied, true)
+    // A copy takes the fields whose words are in it, line by line: review kits indent the lines or write them as JSON.
+    // A copy with none of the typed words in it changes nothing. One that has some also takes the fields gone from the page:
+    // their words may have been written over since, in the field drawn in their place.
+    var copied = function (text) {
+        text = String(text)
+        var isIn = function (line) {
+            line = line.trim()
+            return text.indexOf(line) >= 0 || text.indexOf(JSON.stringify(line).slice(1, -1)) >= 0
+        }
+        var isTaken = function (field) { return holdsText(field) && wordsOf(field).split('\n').every(isIn) }
+        if (!touched.some(isTaken)) return
+        touched = touched.filter(function (field) { return isThere(field) && !isTaken(field) })
+        setDirty(touched.some(holdsText))
+    }
+    // on the window and last, after the page's own copy handler has put its words in
+    window.addEventListener('copy', function (event) {
+        if (event.defaultPrevented) return copied(event.clipboardData ? event.clipboardData.getData('text/plain') : '')
+        var el = document.activeElement
+        var inField = el && typeof el.value === 'string' && typeof el.selectionStart === 'number'
+        copied(inField ? el.value.slice(el.selectionStart, el.selectionEnd) : window.getSelection())
+    })
     // a copy button that writes to the clipboard itself fires no copy event
     try {
         var clip = navigator.clipboard
         var write = clip && clip.writeText
-        if (write) clip.writeText = function () { copied(); return write.apply(clip, arguments) }
+        if (write) clip.writeText = function (text) { copied(text); return write.apply(clip, arguments) }
     } catch (e) {}
     // a press inside the page: the window cannot see it, and it makes this pane the active one
     window.addEventListener('pointerdown', function () { post({ pressed: true }) }, true)

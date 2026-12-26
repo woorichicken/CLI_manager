@@ -944,7 +944,7 @@ body.phone-body #root {
     padding: 4px 10px;
     border-radius: 999px;
     font-size: 12px;
-    /* the same in both themes: under it is the dark grid or the wrapped view, which is light in the light one */
+    /* the same in both themes, as the terminal under it is */
     background: rgba(0, 0, 0, 0.8);
     color: #e0e0e0;
 }

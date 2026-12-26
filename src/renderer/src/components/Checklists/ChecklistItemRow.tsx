@@ -5,7 +5,8 @@ import { itemState } from '../../../../shared/bots'
 import type { ChecklistOpResult, ChecklistOps } from '../../utils/checklistOps'
 import { ItemWorkChips } from './ItemWorkChips'
 import { ItemAskBox, ItemKeptAnswer } from './ItemAskBox'
-import { ItemAssignForm } from './ItemAssignForm'
+import { assignDrafts, ItemAssignForm } from './ItemAssignForm'
+import { answerKey } from '../../utils/answerDrafts'
 import { AnswerDelivery } from './AnswerDelivery'
 
 interface ChecklistItemRowProps {
@@ -41,7 +42,8 @@ export function ChecklistItemRow({ owner, onEscape, checklistId, item, ops, read
     const done = item.doneAt !== undefined
     const state = itemState(item)
     const [editing, setEditing] = useState(false)
-    const [assigning, setAssigning] = useState(false)
+    const draftKey = answerKey(owner, checklistId, item.id)
+    const [assigning, setAssigning] = useState(() => assignDrafts.has(draftKey))
     const [doneMeansOpen, setDoneMeansOpen] = useState(false)
     const [draft, setDraft] = useState(item.text)
     const inputRef = useRef<HTMLInputElement>(null)
@@ -51,6 +53,7 @@ export function ChecklistItemRow({ owner, onEscape, checklistId, item, ops, read
     const locked = readOnly || busy
     const openAssign = (open: boolean): void => {
         if (open) assignSeenRef.current = ops.itemSeen(item.id)
+        else assignDrafts.delete(draftKey)
         setAssigning(open)
     }
     // Esc ends the edit by blurring the input; the blur must not save what Esc discarded.
@@ -79,7 +82,7 @@ export function ChecklistItemRow({ owner, onEscape, checklistId, item, ops, read
         if (text && text !== seenRef.current.text) void ops.updateItem(item.id, { text }, seenRef.current.rev)
     }
 
-    // taken away while it is edited (the panel closes, another checklist takes its place): no blur comes
+    // taken away while it is edited (the tab goes behind, another checklist takes its place): no blur comes
     const leaveRef = useRef<(() => void) | null>(null)
     leaveRef.current = editing ? commit : null
     useEffect(() => () => leaveRef.current?.(), [])
@@ -182,7 +185,7 @@ export function ChecklistItemRow({ owner, onEscape, checklistId, item, ops, read
                     ? <ItemAskBox owner={owner} onEscape={onEscape} reading={!whole} onAnswer={(text) => ops.answer(item.id, text, item.ask?.id)} checklistId={checklistId} itemId={item.id} ask={item.ask} askedBy={item.ask.by ? sessionNames.get(item.ask.by) : undefined} />
                     : <ItemKeptAnswer owner={owner} checklistId={checklistId} itemId={item.id} saved={state === 'needs_you' ? undefined : item.answer?.text} />}
                 {assigning && (
-                    <ItemAssignForm onAssign={assign} current={item.assignee} sessionNames={assignable ?? sessionNames} onDone={() => setAssigning(false)} />
+                    <ItemAssignForm draftKey={draftKey} onAssign={assign} current={item.assignee} sessionNames={assignable ?? sessionNames} onDone={() => openAssign(false)} />
                 )}
             </div>
         </li>

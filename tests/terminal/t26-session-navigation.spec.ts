@@ -248,7 +248,7 @@ test.describe('T26 session navigation', () => {
         await watchCmdW(page)
         // Cmd+R opens the rename field: the focus is now a plain <input>.
         await page.keyboard.press('Meta+r')
-        await expect(page.locator('[data-session-item="s-2"] input')).toBeFocused()
+        await expect(page.locator('[data-session-tab="s-2"] [data-session-tab-rename]')).toBeFocused()
 
         await page.keyboard.press('Meta+w')
         await expect.poll(() => cmdWSwallowed(page), { message: 'Cmd+W must not reach the menu' }).toEqual([true])
@@ -263,7 +263,7 @@ test.describe('T26 session navigation', () => {
         await expect(page.locator('[data-session-tab="s-2"]')).toHaveCount(1)
         await watchCmdW(page)
         await page.keyboard.press('Meta+r')
-        await expect(page.locator('[data-session-item="s-2"] input')).toBeFocused()
+        await expect(page.locator('[data-session-tab="s-2"] [data-session-tab-rename]')).toBeFocused()
         await page.keyboard.press('Meta+Shift+KeyW')
         await expect.poll(() => cmdWSwallowed(page), { message: 'Cmd+Shift+W must not reach the menu' }).toEqual([true])
         // the tab goes, the session stays

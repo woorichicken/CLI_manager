@@ -10,7 +10,7 @@ import { parseClaudeTranscript } from './transcript/claudeTranscript'
 import { parseCodexTranscript } from './transcript/codexTranscript'
 import { maskSecretLines } from './maskSecrets'
 import { parseCodexRolloutHead } from './CodexSessionLocator'
-import { agentResumeInput, decideAgentCommand, type AgentCommandDecision, type AliasResolver } from '../shared/agentCommand'
+import { agentResumeInput, claudeCommandsOf, decideAgentCommand, inClaudeHome, launchesClaudeAccount, savedClaudeCommand, type AgentCommandDecision } from '../shared/agentCommand'
 import { remoteHostLabel } from '../shared/remoteSession'
 import { cutText } from '../shared/cutText'
 export { commandAgent, decideAgentCommand, normalizeAgentCommand } from '../shared/agentCommand'
@@ -33,8 +33,10 @@ export class AgentConversationError extends Error {
 export interface AgentConversationsDeps {
     sessions: () => TerminalSession[]
     foreground: (sessionId: string) => Promise<AgentConversationFront>
-    update: (sessionId: string, values: { cliSessionId: string; cliToolName: ConversationAgent; cliCommand: string }) => void
+    update: (sessionId: string, values: { cliSessionId: string; cliToolName: ConversationAgent; cliCommand: string; claudeConfigDir?: string }) => void
     write: (sessionId: string, data: string) => void
+    /** CLISessionTracker.commandOfFoundClaude: which of the session's commands the Claude in front was started with. */
+    commandOfRunning?: (sessionId: string, front: AgentConversationFront, commands: string[]) => string
     /** Rejects connects while a startup restore owns this terminal's next input. */
     beforeConnect?: (sessionId: string) => void
     /** The conversation is about to be linked: a session that waits to end lets go of it first (decision 0036). */
@@ -52,7 +54,7 @@ export interface AgentConversationsDeps {
     now?: () => number
 }
 
-interface Candidate extends Omit<AgentConversationItem, 'startedHere' | 'linkedTo'> { cwd: string }
+interface Candidate extends Omit<AgentConversationItem, 'startedHere' | 'running' | 'linkedTo'> { cwd: string; claudeConfigDir?: string }
 const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 const canonical = async (cwd: string): Promise<string> => { try { return await realpath(cwd) } catch { return cwd } }
 const names = async (dir: string): Promise<string[]> => { try { return await readdir(dir) } catch { return [] } }
@@ -85,28 +87,30 @@ export class AgentConversations {
             await yieldTurn()
             if (heads > HEAD_LIMIT || found.length >= LIST_LIMIT) { truncated = true; break }
         }
-        const project = join(this.deps.claudeConfigDir(), 'projects', claudeProjectSlug(session.cwd))
         // A real-path alias may have its own project folder in Claude's tree.
-        const projects = [...new Set([project, join(this.deps.claudeConfigDir(), 'projects', claudeProjectSlug(cwd))])]
+        const slugs = [...new Set([claudeProjectSlug(session.cwd), claudeProjectSlug(cwd)])]
+        const homes = await this.claudeHomes(session, front)
         let claudeHeads = 0
-        for (const folder of projects) {
+        for (const [claudeConfigDir, slug] of homes.flatMap((home) => slugs.map((slug) => [home, slug] as const))) {
+            const folder = join(claudeConfigDir ?? this.deps.claudeConfigDir(), 'projects', slug)
             for (const name of await names(folder)) {
                 if (!UUID.test(name.slice(0, -6)) || !name.endsWith('.jsonl')) continue
                 if (++claudeHeads > HEAD_LIMIT) { truncated = true; break }
                 const item = await readCandidate(join(folder, name), 'claude')
-                if (item && await canonical(item.cwd) === cwd) found.push(item)
+                if (item && await canonical(item.cwd) === cwd) found.push({ ...item, claudeConfigDir })
             }
             await yieldTurn()
         }
-        const unique = [...new Map(found.map((item) => [`${item.agent}:${item.id}`, item])).values()]
-        unique.sort((a, b) => b.updatedAt - a.updatedAt)
+        // the same one in two folders (accounts that share their history): as the first folder has it
+        const unique = [...new Map([...found].reverse().map((item) => [`${item.agent}:${item.id}`, item])).values()]
+        unique.sort((a, b) => Number(isRunning(front, b)) - Number(isRunning(front, a)) || b.updatedAt - a.updatedAt)
         return {
             cwd: session.cwd,
             front: { kind: front.kind, runningId: front.runningId, startedAt: front.startedAt },
             current: (session.cliToolName === 'claude' || session.cliToolName === 'codex') && session.cliSessionId
                 ? { agent: session.cliToolName, id: session.cliSessionId } : null,
-            items: unique.slice(0, LIST_LIMIT).map(({ cwd: _cwd, ...item }) => ({
-                ...item, startedHere: startsHere(front, item), linkedTo: this.linkedTo(sessionId, item.agent, item.id)
+            items: unique.slice(0, LIST_LIMIT).map(({ cwd: _cwd, claudeConfigDir: _home, ...item }) => ({
+                ...item, startedHere: startsHere(front, item), running: isRunning(front, item), linkedTo: this.linkedTo(sessionId, item.agent, item.id)
             })),
             truncated: truncated || unique.length > LIST_LIMIT
         }
@@ -127,34 +131,41 @@ export class AgentConversations {
         return run
     }
 
-    private async connectNow(sessionId: string, input: AgentConversationConnectInput, hooks: { beforeWrite?: () => void; baseCommand?: string }): Promise<AgentConversationConnectResult> {
+    private async connectNow(sessionId: string, asked: AgentConversationConnectInput, hooks: { beforeWrite?: () => void; baseCommand?: string }): Promise<AgentConversationConnectResult> {
         const session = this.session(sessionId)
         // a remote session's agent runs on its host (decision 0018): a conversation file here is not its own
         if (session.remote) throw new AgentConversationError(409, 'remote_session', `This session runs on ${remoteHostLabel(session.remote.host)}; its conversation is found there.`)
-        if (!input || (input.agent !== 'claude' && input.agent !== 'codex') || typeof input.id !== 'string' || !UUID.test(input.id)) {
+        const isAgent = (agent: unknown): agent is ConversationAgent => agent === 'claude' || agent === 'codex'
+        const wantsRunning = asked && asked.id === undefined && (asked.agent === undefined || isAgent(asked.agent))
+        if (!wantsRunning && (!asked || !isAgent(asked.agent) || typeof asked.id !== 'string' || !UUID.test(asked.id))) {
             throw new AgentConversationError(400, 'invalid_id', 'Choose an agent conversation with a valid UUID.')
         }
-        if ((input.resume !== undefined && typeof input.resume !== 'boolean') || (input.force !== undefined && typeof input.force !== 'boolean')) {
+        if ((asked.resume !== undefined && typeof asked.resume !== 'boolean') || (asked.force !== undefined && typeof asked.force !== 'boolean')) {
             throw new AgentConversationError(400, 'invalid_request', 'resume and force must be booleans.')
         }
+        if (wantsRunning && asked.resume) throw new AgentConversationError(400, 'invalid_request', 'resume needs the id of a conversation.')
         this.deps.beforeConnect?.(sessionId)
-        const item = await this.find(input.agent, input.id, session.cwd)
+        const front = await this.deps.foreground(sessionId)
+        const input = { ...asked, ...(wantsRunning ? runningOf(front, asked.agent) : { agent: asked.agent!, id: asked.id! }) }
+        const item = await this.find(input.agent, input.id, session, front)
         if (!item) throw new AgentConversationError(404, 'not_found', 'The conversation file is unavailable.')
         if (await canonical(item.cwd) !== await canonical(session.cwd)) throw new AgentConversationError(409, 'cwd_mismatch', 'The conversation belongs to another working folder.')
         this.deps.beforeLink?.(input.id)
         const linkedTo = this.linkedTo(sessionId, input.agent, input.id)
         if (linkedTo) throw new AgentConversationError(409, 'linked_elsewhere', 'The conversation is linked to another terminal.', { linkedTo })
-        const front = await this.deps.foreground(sessionId)
         if (front.kind === 'unknown') throw new AgentConversationError(409, 'foreground_unknown', 'Cannot verify the foreground program. Try again before connecting.')
-        if (front.kind === 'claude' || (front.kind === 'codex' && (input.agent !== 'codex' || front.runningId && front.runningId.toLowerCase() !== input.id.toLowerCase()))) {
+        if (isAgent(front.kind) && (input.agent !== front.kind || front.runningId && !isRunning(front, item))) {
             throw new AgentConversationError(409, 'agent_running', 'Exit the running agent before linking another conversation.', { runningId: front.runningId })
+        }
+        if (front.kind === 'claude' && !front.runningId && !input.force) {
+            throw new AgentConversationError(409, 'not_started_here', 'Which conversation the running Claude is on is not known. Confirm Connect anyway.')
         }
         if (front.kind === 'codex' && !front.runningId && !startsHere(front, item) && !input.force) {
             throw new AgentConversationError(409, 'not_started_here', 'The conversation may differ from the running Codex. Confirm Connect anyway.')
         }
         const command = hooks.baseCommand !== undefined
             ? decideAgentCommand(hooks.baseCommand, input.agent, this.deps.resolveAlias)
-            : commandFor(session, input.agent, front, this.deps.resolveAlias)
+            : this.commandFor(session, input.agent, front, item.claudeConfigDir)
         const cliCommand = command.storedCommand
         if (input.resume) {
             const latest = await this.deps.foreground(sessionId)
@@ -169,11 +180,11 @@ export class AgentConversations {
         if (input.resume) this.deps.beforeInput?.(sessionId)
         const conflict = this.linkedTo(sessionId, input.agent, input.id)
         if (conflict) throw new AgentConversationError(409, 'linked_elsewhere', 'The conversation is linked to another terminal.', { linkedTo: conflict })
-        this.deps.update(sessionId, { cliSessionId: item.id, cliToolName: input.agent, cliCommand })
+        this.deps.update(sessionId, { cliSessionId: item.id, cliToolName: input.agent, cliCommand, ...(item.claudeConfigDir ? { claudeConfigDir: item.claudeConfigDir } : {}) })
         this.deps.forget?.(sessionId)
         if (input.resume) {
             hooks.beforeWrite?.()
-            this.deps.write(sessionId, agentResumeInput(command.inputCommand, input.agent, item.id))
+            this.deps.write(sessionId, inClaudeHome(agentResumeInput(command.inputCommand, input.agent, item.id), item.claudeConfigDir, this.deps.resolveAlias))
         }
         return { status: 'connected', resumed: false, typed: input.resume === true, cliCommand }
     }
@@ -200,7 +211,42 @@ export class AgentConversations {
         return result.sort().reverse()
     }
 
-    private async find(agent: ConversationAgent, id: string, cwd: string): Promise<Candidate | null> {
+    /** Claude's folders that may hold this session's conversations, its own first; undefined: the app's. */
+    private async claudeHomes(session: TerminalSession, front: AgentConversationFront): Promise<Array<string | undefined>> {
+        const own = await canonical(this.deps.claudeConfigDir())
+        const homes: Array<string | undefined> = []
+        const seen = new Set<string>()
+        for (const home of [...(front.kind === 'claude' ? [front.claudeConfigDir] : []), session.claudeConfigDir, undefined]) {
+            const real = home === undefined ? own : await canonical(home)
+            if (seen.has(real) || home !== undefined && !await isFolder(real)) continue
+            seen.add(real)
+            homes.push(real === own ? undefined : home)
+        }
+        return homes
+    }
+
+    /** Saved commands retain uncertain syntax; only the input field is used to start an agent. */
+    private commandFor(session: TerminalSession, agent: ConversationAgent, front: AgentConversationFront, home: string | undefined): AgentCommandDecision {
+        const { resolveAlias, commandOfRunning } = this.deps
+        // a launcher the session used opens its account's folder, not the app's own
+        const leavesAccount = agent === 'claude' && !home && session.claudeConfigDir !== undefined
+        const opensHere = (command: string | undefined): boolean => agent !== 'claude' || (!(leavesAccount && launchesClaudeAccount(command, resolveAlias)) && savedClaudeCommand({ cliCommand: command }, home, resolveAlias) !== undefined)
+        if (agent === 'claude' && front.kind === 'claude') {
+            const commands = [...claudeCommandsOf(session, home, resolveAlias), session.initialCommand].filter((command): command is string => command !== undefined && opensHere(command))
+            return decideAgentCommand(commandOfRunning?.(session.id, front, commands) ?? agent, agent, resolveAlias)
+        }
+        const own = session.cliToolName === agent ? session.cliCommand : undefined
+        const saved = agent === 'claude' ? savedClaudeCommand({ cliCommand: own, initialCommand: session.initialCommand }, home, resolveAlias) : own
+        if (saved && opensHere(saved)) return decideAgentCommand(saved, agent, resolveAlias)
+        for (const [candidate, source] of [[session.initialCommand, 'line'], [front.kind === agent ? front.argv : undefined, 'process']] as const) {
+            if (!candidate || !opensHere(candidate)) continue
+            const decision = decideAgentCommand(candidate, agent, resolveAlias, source)
+            if (decision.recognized) return decision
+        }
+        return decideAgentCommand(agent, agent, resolveAlias)
+    }
+
+    private async find(agent: ConversationAgent, id: string, session: TerminalSession, front: AgentConversationFront): Promise<Candidate | null> {
         if (agent === 'codex') {
             for (const dir of await this.codexDays()) {
                 for (const name of (await names(dir)).filter((value) => matchesId(value, id))) {
@@ -210,17 +256,39 @@ export class AgentConversations {
                 await yieldTurn()
             }
         } else {
-            const projects = join(this.deps.claudeConfigDir(), 'projects')
-            const direct = await readCandidate(join(projects, claudeProjectSlug(cwd), `${id}.jsonl`), agent)
-            if (direct) return direct
-            for (const dir of (await names(projects)).slice(0, HEAD_LIMIT)) {
-                const candidate = await readCandidate(join(projects, dir, `${id}.jsonl`), agent)
-                if (candidate) return candidate
-                await yieldTurn()
+            const homes = await this.claudeHomes(session, front)
+            // a running Claude keeps its conversation in its own folder: one from elsewhere is not the one it is on
+            for (const claudeConfigDir of front.kind === 'claude' ? homes.slice(0, 1) : homes) {
+                const projects = join(claudeConfigDir ?? this.deps.claudeConfigDir(), 'projects')
+                const direct = await readCandidate(join(projects, claudeProjectSlug(session.cwd), `${id}.jsonl`), agent)
+                if (direct) return { ...direct, claudeConfigDir }
+                for (const dir of (await names(projects)).slice(0, HEAD_LIMIT)) {
+                    const candidate = await readCandidate(join(projects, dir, `${id}.jsonl`), agent)
+                    if (candidate) return { ...candidate, claudeConfigDir }
+                    await yieldTurn()
+                }
             }
         }
         return null
     }
+}
+
+async function isFolder(dir: string): Promise<boolean> {
+    try { return (await lstat(dir)).isDirectory() } catch { return false }
+}
+
+function isRunning(front: AgentConversationFront, item: Pick<Candidate, 'agent' | 'id'>): boolean {
+    return front.kind === item.agent && front.runningId?.toLowerCase() === item.id.toLowerCase()
+}
+
+/** The conversation the agent in front is on; `agent`: only when it is that one's. */
+function runningOf(front: AgentConversationFront, agent: ConversationAgent | undefined): { agent: ConversationAgent; id: string } {
+    if (front.kind === 'unknown') throw new AgentConversationError(409, 'foreground_unknown', 'Cannot verify the foreground program. Try again before connecting.')
+    if (front.kind !== 'claude' && front.kind !== 'codex' || agent !== undefined && agent !== front.kind) {
+        throw new AgentConversationError(409, 'no_running_agent', `${agent === 'codex' ? 'Codex' : agent === 'claude' ? 'Claude' : 'No agent'} ${agent ? 'is not' : 'is'} running in this terminal. Choose a conversation by its id.`)
+    }
+    if (!front.runningId) throw new AgentConversationError(409, 'running_unknown', 'Which conversation the running agent is on is not known. Choose it by its id, with force.')
+    return { agent: front.kind, id: front.runningId }
 }
 
 function startsHere(front: AgentConversationFront, item: Pick<Candidate, 'agent' | 'startedAt'>): boolean {
@@ -273,15 +341,4 @@ async function readCandidate(file: string, agent: ConversationAgent, targetCwd?:
         const firstMessage = cutText(maskSecretLines(words.split(/\r?\n/)).lines.join(' ').replace(/\s+/g, ' ').trim(), 200)
         return { agent, id, cwd, startedAt, updatedAt: stat.mtimeMs, bytes: stat.size, firstMessage }
     } catch { return null }
-}
-
-/** Saved commands retain uncertain syntax; only the input field is used to start an agent. */
-function commandFor(session: TerminalSession, agent: ConversationAgent, front: AgentConversationFront, resolveAlias?: AliasResolver): AgentCommandDecision {
-    if (session.cliToolName === agent && session.cliCommand) return decideAgentCommand(session.cliCommand, agent, resolveAlias)
-    for (const [candidate, source] of [[session.initialCommand, 'line'], [front.kind === agent ? front.argv : undefined, 'process']] as const) {
-        if (!candidate) continue
-        const decision = decideAgentCommand(candidate, agent, resolveAlias, source)
-        if (decision.recognized) return decision
-    }
-    return decideAgentCommand(agent, agent, resolveAlias)
 }
