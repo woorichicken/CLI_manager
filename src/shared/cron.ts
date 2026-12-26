@@ -262,6 +262,14 @@ export function describeSchedule(expression: string): string {
         if (minuteStep && 60 % Number(minuteStep[1]) === 0) return Number(minuteStep[1]) === 1 ? 'Every minute' : `Every ${minuteStep[1]} minutes`
         if (NUMBER.test(minute)) return Number(minute) === 0 ? 'Every hour' : `Every hour at :${twoDigits(minute)}`
     }
+    if (anyDay && NUMBER.test(minute) && /^\d+-\d+(?:\/\d+)?$/.test(hour)) {
+        const hours = [...parsed.schedule.hours]
+        const time = (value: number) => `${twoDigits(value)}:${twoDigits(minute)}`
+        if (hours.length === 1) return `Every day at ${time(hours[0])}`
+        const step = hours[1] - hours[0]
+        const pace = step === 1 ? 'Every hour' : `Every ${step} hours`
+        return `${pace}, ${time(hours[0])}–${time(hours[hours.length - 1])}`
+    }
     const hourStep = EVERY.exec(hour)
     if (anyDay && hourStep && 24 % Number(hourStep[1]) === 0 && NUMBER.test(minute)) return `Every ${hourStep[1]} hours at :${twoDigits(minute)}`
     if (!NUMBER.test(minute) || !NUMBERS.test(hour) || month !== '*') return `Cron ${trimmed}`

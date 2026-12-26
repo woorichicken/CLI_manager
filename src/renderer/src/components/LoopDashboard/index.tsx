@@ -8,7 +8,7 @@ import { useLoops } from '../../hooks/useLoops'
 import { useOwnerCopies } from '../../hooks/useSharedCrons'
 import { NewLoopForm, OwnerLoopDetail } from './OwnerLoops'
 import { UserSettings, SessionStatus } from '../../../../shared/types'
-import { LoopPageActiveContext } from './loopPageActive'
+import { LoopPageActiveContext, takeRequestedJob } from './loopPageActive'
 import { computeLoopLayout, type LoopLayout } from './loopLayout'
 import { NarrowListDrawer } from './NarrowListDrawer'
 
@@ -98,6 +98,16 @@ export function LoopDashboard({ active, terminalFontSize, reveal }: LoopDashboar
     }, [])
 
     // kept once it was shown, as behind another page tab: a job half written there stays while the person looks at a loop
+    const [requestedJob, setRequestedJob] = useState<{ key: string } | null>(null)
+    useLayoutEffect(() => {
+        if (!active) return
+        const key = takeRequestedJob()
+        if (key) {
+            setTab('autocron')
+            setRequestedJob({ key })
+        }
+    }, [active, setTab])
+
     const autocronOpened = useRef(false)
     if (tab === 'autocron') autocronOpened.current = true
 
@@ -304,6 +314,7 @@ export function LoopDashboard({ active, terminalFontSize, reveal }: LoopDashboar
                 <LoopPageActiveContext.Provider value={active && tab === 'autocron'}>
                     <div className="flex flex-1 min-h-0 min-w-0" style={{ display: tab === 'autocron' ? 'flex' : 'none' }}>
                         <AutocronPanel
+                            requestedJob={requestedJob}
                             layout={layout}
                             loopProjects={projects}
                             onShowLoop={(loopProjectId) => {

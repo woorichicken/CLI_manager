@@ -13,7 +13,12 @@ import { BotsPage } from '@r/components/Bots/BotsPage'
 document.hasFocus = () => true
 const cron = { id: 'c1', name: 'Morning round', enabled: true, schedule: '0 9 * * *', mode: 'bot', bot: 'ops', prompt: 'look around', missed: { policy: 'once', withinMinutes: 360 }, nextRunAt: null, createdBy: 'app', lastRun: null, runs: [] }
 const mini = { id: 'mini', name: 'Mini', hostIds: ['h'], direct: true, reachable: true, older: false, asOf: null }
-const crons = [cron]
+const crons = [
+    cron,
+    { ...cron, id: 'pause', enabled: false },
+    { ...cron, id: 'stop', enabled: false, stoppedReason: 'No such bot' },
+    { ...cron, id: 'wait', apiOff: true }
+]
 let answer = () => {}
 const api = {
     listBots: async () => ({ root: '', bots: [] }),
@@ -46,6 +51,7 @@ test.beforeAll(async () => {
 })
 test.beforeEach(async () => {
     await view.page.reload()
+    await view.page.locator('[data-bot-cron="c1"] [data-bot-cron-summary]').click()
     await view.page.locator('[data-bot-cron="c1"] [data-bot-cron-edit]').click()
 })
 test.afterAll(async () => view.close())
@@ -115,4 +121,24 @@ test('T1403 a refusal said after Edit was given up stays when that Edit is answe
     await answerEdit()
     await expect(view.page.getByTestId('autocron-form')).toHaveCount(0)
     await expect(job('c1').locator('[data-bot-cron-message]')).toHaveText('Mini refused.')
+})
+
+test('T1403 collapsed jobs show their status and a late refusal reopens the job', async () => {
+    await expect(job('pause')).toContainText('paused')
+    await expect(job('stop')).toContainText('stopped')
+    await expect(job('wait')).toContainText('waiting for API')
+    await answerEdit()
+    await cancel()
+    await view.page.evaluate(() => {
+        const probe = window as unknown as { api: { remoteBotCron: () => Promise<unknown> }; refuse: () => void }
+        probe.api.remoteBotCron = () => new Promise(resolve => {
+            probe.refuse = () => resolve({ ok: false, message: 'Mini refused.' })
+        })
+    })
+    await job('c1').locator('[data-bot-cron-run]').click()
+    await job('pause').locator('[data-bot-cron-summary]').click()
+    await expect(job('c1').locator('[data-bot-cron-run]')).toHaveCount(0)
+    await view.page.evaluate(() => (window as unknown as { refuse: () => void }).refuse())
+    await expect(job('c1').locator('[data-bot-cron-message]')).toHaveText('Mini refused.')
+    await expect(job('pause').locator('[data-bot-cron-run]')).toHaveCount(0)
 })

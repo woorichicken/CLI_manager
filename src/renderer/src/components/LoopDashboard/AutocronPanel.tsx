@@ -602,7 +602,7 @@ function CronDetail({ cron, runs, onEdit, runOnOpen, onRanOnOpen, onShowLoop }: 
 // Panel
 // -------------------------------------------------------
 
-export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: LoopLayout; loopProjects: LoopProject[]; onShowLoop: (loopProjectId: string) => void }) {
+export function AutocronPanel({ layout, loopProjects, onShowLoop, requestedJob }: { requestedJob?: { key: string } | null; layout: LoopLayout; loopProjects: LoopProject[]; onShowLoop: (loopProjectId: string) => void }) {
     const active = useLoopPageActive()
     const inFront = useRef(active)
     inFront.current = active
@@ -635,7 +635,10 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
     useEffect(() => {
         if (selectedId && selectedId !== awaitedId && !crons.some((c) => c.id === selectedId) && !others.crons.some((c) => c.key === selectedId)) setSelectedId(null)
         if (!selectedId && editing === null) setSelectedId(crons[0]?.id ?? others.crons[0]?.key ?? null)
-        if (awaitedId && others.crons.some((c) => c.key === awaitedId)) setAwaitedId(null)
+        if (awaitedId && (others.crons.some(c => c.key === awaitedId) || crons.some(c => c.id === awaitedId))) {
+            setAwaitedId(null)
+            setRequestedKey(null)
+        }
     }, [crons, others.crons, selectedId, editing, awaitedId])
 
     useEffect(() => {
@@ -652,6 +655,23 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
         setEditing(null)
         if (collapsed) closeListDrawer(true)
     }
+    const handled = useRef<typeof requestedJob>(null)
+    const [requestedKey, setRequestedKey] = useState<string | null>(null)
+    const [detailVersion, setDetailVersion] = useState(0)
+    useEffect(() => {
+        if (!active || !requestedJob || handled.current === requestedJob) return
+        handled.current = requestedJob
+        if (editing !== null && !window.confirm('Discard the open job form to see all runs?')) return
+        setEditing(null)
+        setOnMac(null)
+        setSavedThere(null)
+        setListDrawerOpen(false)
+        setRequestedKey(requestedJob.key)
+        setAwaitedId(requestedJob.key)
+        setSelectedId(requestedJob.key)
+        setDetailVersion(version => version + 1)
+    }, [requestedJob, active, editing])
+
     const runsFor = useCallback((id: string) => runs.filter((r) => r.cronId === id), [runs])
     const collapsed = layout.mode === 'collapsed'
 
@@ -767,7 +787,7 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
                     />
                 ) : selected ? (
                     <CronDetail
-                        key={selected.id}
+                        key={`${selected.id}:${detailVersion}`}
                         cron={selected}
                         runs={runsFor(selected.id)}
                         onEdit={() => setEditing(selected.id)}
@@ -777,7 +797,7 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
                     />
                 ) : selectedThere ? (
                     <OwnerCronDetailView
-                        key={selectedThere.key}
+                        key={`${selectedThere.key}:${detailVersion}`}
                         cron={selectedThere}
                         saved={savedThere?.key === selectedThere.key ? savedThere : null}
                         onEdit={(detail) => {
@@ -786,7 +806,7 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
                         }}
                     />
                 ) : awaitedId && awaitedId === selectedId ? (
-                    <p className="flex-1 p-5 text-xs text-gray-500" data-testid="autocron-awaited">Saved. Waiting for its Mac to list it…{savedThere?.problem ? ` ${savedThere.problem}` : ''}</p>
+                    <p className="flex-1 p-5 text-xs text-gray-500" data-testid="autocron-awaited">{requestedKey === awaitedId ? 'Waiting for the job to appear…' : 'Saved. Waiting for its Mac to list it…'}{savedThere?.problem ? ` ${savedThere.problem}` : ''}</p>
                 ) : (
                     <div className="flex-1 flex flex-col items-center justify-center gap-3 text-center px-6">
                         <CalendarClock size={36} className="text-purple-400/40" />

@@ -313,6 +313,8 @@ pnpm build && pnpm test:term
 
    - `Notices/NoticesPage.tsx` · `NoticeCard.tsx` — 진행·종료 공지를 왼쪽에서 고르면 오른쪽에서 본다. Loop와 같은 폭과 서랍을 쓰며 작성·편집·해제 중인 글은 탭이나 공지를 바꿔도 남는다.
 
+   - `Bots/BotCronSection.tsx` — 한 번에 한 작업의 세부 정보와 동작을 펼치고 All runs로 그 맥의 Loop › Autocron 기록을 연다. `describeSchedule`의 시간 범위는 스케줄러가 고른 끝 시각까지다.
+
 ### 상세 레퍼런스
 
 기능 목록, 데이터 흐름, 세션 라이프사이클, 저장 스키마, IPC 채널 전체 목록은
@@ -539,6 +541,7 @@ main 이 로드 중 죽고 앱 구동 시험마다 `electron.launch` 가 180초�
   - T620 버퍼 상한·순서·폐기 유닛은 CI에 포함한다. 큰 측정은 별도로 `TERM_MEM_PERF=1 pnpm test:term t620-terminal-memory-perf`(headless, 여러 버퍼 추정 합이 TERM_MEM_BUDGET_MB 기본 512를 넘으면 추정값만 기록). 빌드 후 `TERM_TAB_PERF=1 pnpm test:term t620-hidden-tabs-perf`는 실제 셸 10개와 홈을 격리해 전환·입력 반응·메모리·DOM 변경을 잰다. 비교는 같은 머신과 실행 조건에서 한다.
   - T623 숨은 탭 — 빌드 후 `pnpm test:term t623-hidden-paint`. xterm 6의 DOM renderer 인스턴스에서 숨은 동안 줄 그리기만 미루고 복귀 시 갱신한다. 버퍼와 PTY는 그대로다. 내부 구조 변경 시 원래 렌더링으로 돌아가므로 xterm 업데이트 때 이 시험과 T41·T526을 확인한다.
   - T1590·T1591 공지 제목과 본문 — 첫 줄·긴 글의 첫 문장·이모지·줄바꿈 보존 유닛, 앱에서 1200·900 목록 폭, 초안 세 종류, 640 서랍과 삭제 후 다음 공지 선택
+  - T1592·T1593 시간 범위와 `nextRun` 대조 · 봇 작업 한 줄·실패 이유·한 번에 하나 펼치기·All runs(다른 맥은 T792)
   - T1 데이터유실 · T2 스크롤튕김 6종 · T3 히스토리보존 · T4 리사이즈폭풍 · T5 그리드창 · T6 Loop
   - T7 에이전트 통합(앱 구동) · T8 훅 설치 안전성 · T9 모듈 단위 · T10 공개 전 게이트
   - T11 UI 왕복 — 설정 토글을 실제로 클릭해 훅을 켜고 끈다. 모듈 테스트가 다 green인 채로

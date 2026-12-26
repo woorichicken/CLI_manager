@@ -260,6 +260,7 @@ test.describe('T602 bot memory tidy-up', () => {
         await page.locator(`[data-sidebar-bot-menu="${BOT}"] [data-sidebar-bot-settings]`).click()
         const detail = page.locator(`[data-bot-detail="${BOT}"]`)
         await expect(detail.locator('[data-bot-detail-refused="not_editable"]')).toContainText('MEMORY.md is not plain UTF-8 text', { timeout: 20_000 })
+        await detail.locator('[data-bot-cron-summary]').filter({ hasText: 'T602 not UTF-8' }).click()
         await expect(detail.locator('[data-bot-cron-last="failed"] [data-bot-cron-note]')).toContainText('Its owner has to save it as UTF-8 in an editor', { timeout: 20_000 })
         if (SHOTS) {
             fs.mkdirSync(SHOTS, { recursive: true })
