@@ -45,8 +45,8 @@ export function NoticeCard({ notice, editForm, onForm, onShowSession, onRelease,
         if (copiedTimer.current) clearTimeout(copiedTimer.current)
     }, [])
     const active = notice.status === 'active'
-    const sentCount = notice.sessions.filter((s) => s.state === 'sent' || s.state === 'read' || s.state === 'left').length
-    const readCount = notice.sessions.filter((s) => s.state === 'read').length
+    const sentCount = notice.sessions.filter((s) => s.state === 'sent' || s.state === 'read').length
+    const readCount = notice.sessions.filter((s) => s.state === 'read' || s.readAt !== undefined).length
     const targets = notice.sessions.filter((s) => s.state !== 'skipped')
     const releaseOpen = active && releasing
     useEffect(() => {

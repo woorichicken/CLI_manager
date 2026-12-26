@@ -3,7 +3,7 @@ description: When changing how a session notice reaches sessions (what is typed,
 authority: Rationale for session notices — pushed once into resting agent sessions, never into shells, read recorded by the API, hooks deferred
 status: active
 owner: maintainer
-last-reviewed: 2026-12-16
+last-reviewed: 2026-12-27
 ---
 
 # 0025. A session notice is pushed once into each resting agent session; reading is what the API records
@@ -31,9 +31,10 @@ to every turn, (c) both. The person chose (a) with the decisions in the table be
 | New sessions | A session opened while the notice lasts gets it once its agent rests — the delivery's timer runs while any notice is in effect, because no event says «a session became a target» |
 | End | When its last day passes nothing more is pushed (a session still waiting does not get it). Nothing is sent on its own when it ends. An ended notice lists only the sessions open while it lasted: the delivery notes each target session it sees (`seenAt`, shells too — sessions keep no creation time), and a session opened later gets no row (2026-12-17 person's decision) |
 | Release | Ends it now. The person may pick sessions that get one `[Notice released] …` line (their text, or «This notice no longer applies: <text>»), typed the same careful way. None picked → nothing typed |
-| Once | Each session's record (`seenAt` / `sentAt` / `leftAt` / `pending` / `readAt` / `release`) is stored, so a restart never types a line twice. A line typed but not submitted (`leftAt`) is not typed again either — it is in the input box for the person, and typing it again would put it there twice |
+| Once | A completed attempt stores `sentAt` or `leftAt` for the notice or its release. Neither result permits another copy after a restart. A session that was busy before the first write can still be tried later |
+| Confirming delivery | On Claude and Codex, wait for the notice to appear in the input box before pressing Enter. A folded paste permits one Enter. Retry Enter only while the whole line remains unchanged and nobody has typed. Two consecutive empty readings confirm submission. A blank screen, a clipped draft or a changed line cannot confirm it. Without confirmation, record `leftAt` and ask the person to check the box, even if the API also recorded `readAt` |
 | Read | A session reads its notices with `GET /v1/notices?mine=1` (`X-Caller-Session`) or `?session=<id>`, and that read is recorded (first time kept). The plain list records nothing even when a caller header is sent — `clim` sends the header from every app terminal, and a lead listing notices must not mark itself read. «Sent» says the line went in; only «Read» says the agent asked |
-| Chat | The typed line is marked like an API message (`ApiInputLog`, client `notice`) — Chat shows «Session notice» over it and fades it with its answer |
+| Chat | The typed line is marked like an API message (`ApiInputLog`, client `notice`) — Chat shows «Session notice» over it and fades it with its answer. Match the prompt from the start of the delivery attempt so that a slow confirmation does not change who sent it |
 | Several Macs | Decided in [0034](0034-shared-work-has-one-owner-mac.md) (2026-12-23): a notice goes to every connected Mac unless told otherwise, from the Mac it was made on to each directly, and each Mac types into the sessions that run on it. One made elsewhere can be ended on one Mac alone, for when its own Mac can't be reached — it is typed into agents here, so it must be stoppable here |
 
 ## Consequences

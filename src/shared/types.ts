@@ -1575,7 +1575,7 @@ export type NoticeWaitReason =
 export interface NoticePush {
     /** Epoch ms the line was submitted. Never typed again after this. */
     sentAt?: number
-    /** Epoch ms the line was typed but Enter did not take: left in the input box for the person, never typed again. */
+    /** Epoch ms the app could not confirm submission after typing. Check the box. Never type it twice. */
     leftAt?: number
     /** Not typed yet, and why. Cleared once it goes. */
     pending?: { reason: NoticeWaitReason; since: number }

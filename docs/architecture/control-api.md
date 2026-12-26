@@ -3,7 +3,7 @@ description: When calling, extending, or debugging the AI Control API (REST unde
 authority: Endpoint, tool, and state contract of the AI Control API
 status: active
 owner: maintainer
-last-reviewed: 2026-12-17
+last-reviewed: 2026-12-27
 ---
 
 # AI Control API
@@ -382,7 +382,7 @@ target agent session while it rests ([decision 0025](../decisions/0025-session-n
 |---|---|
 | Create | `POST /v1/notices { text, to, until \| days \| untilReleased }` → `201 { notice }`. `text` required, kept as written (lines too), at most **2000** characters. `to`: `{ all: true }` or any of `sessions` (ids, or an id prefix of 8+ characters naming one session), `folders` (session folder id or name), `tags`, `roles` (lead · work · talk · watch) — a session in any list is a target. Exactly one of `until` (YYYY-MM-DD, today … +366 days), `days` (1 = today only), `untilReleased: true` (or `until: null`). Wrong → `400 bad_request` / `400 bad_target`; two folders of that name → `409 ambiguous_folder`; 100 notices kept → `409 too_many` |
 | Line typed | `[Notice · until MM-DD] <text> (No reply needed — keep doing what you were doing.)` — `[Notice · until released]` for no end. A text of several lines keeps them; the tail goes on its own line. `line` in every answer shows it |
-| Push | Once per session, while the notice is in effect, only into an **agent** session (Claude, Codex, Antigravity, OpenCode — Chat's rule), only while it rests: input drawn, nothing typed in it, no question open, not working, screen quiet 2 s, no Chat message being sent or queued. Otherwise the session waits (`pending.reason`: `working` · `awaiting_input` · `input_busy` · `starting` · `no_agent` · `not_running` · `exited` · `remote_disconnected` · `failed`) and is tried every 3 s. A shell is never typed into (`state: skipped`, `reason: shell`). Typed but not submitted → `state: left` (it is in the box; never typed again). No AI mark |
+| Push | Once per session, while the notice is in effect, only into an **agent** session (Claude, Codex, Antigravity, OpenCode — Chat's rule), only while it rests: input drawn, nothing typed in it, no question open, not working, screen quiet 2 s, no Chat message being sent or queued. Otherwise the session waits (`pending.reason`: `working` · `awaiting_input` · `input_busy` · `starting` · `no_agent` · `not_running` · `exited` · `remote_disconnected` · `failed`) and is tried every 3 s. A shell is never typed into (`state: skipped`, `reason: shell`). Typed without confirmation → `state: left`. Check the input box. The app never types the text again. A later read keeps this state and sets `readAt`. No AI mark |
 | New sessions | A session opened (or whose agent starts) while it lasts is a target like any other |
 | End | After its last day, or once released, nothing more is pushed; a session still waiting does not get it |
 | Read | `GET /v1/notices?mine=1` (with `X-Caller-Session`; without → `400 session_required`) or `?session=<id>` returns only the notices in effect for that session (its own row only) and records the read — first time kept. `GET /v1/notices` (every notice, every target session's row) and `GET /v1/notices/:id` record nothing, header or not |
@@ -1116,7 +1116,9 @@ replaced after the input was received and before it was sent — see [Input and 
 - Anything sent within 600ms of an `escape` key waits out the rest: a terminal reads ESC plus a
   quick character as Alt+character, and the text vanished. Two `escape`s in a row stay fast.
 - Multi-line text becomes one bracketed paste when the program enabled bracketed paste (Claude
-  Code does), otherwise each newline is sent as Enter.
+  Code does), otherwise each newline is sent as Enter. With bracketed paste enabled, Codex also
+  receives a single line of 200 or more UTF-16 code units as one paste. A folded paste in the
+  composer still counts as input.
 - `keys` run after `text`: a single character, or `enter escape tab shift-tab backspace space up
   down left right ctrl-c ctrl-d ctrl-l ctrl-u`.
 - Input goes through `CLISessionTracker` like typing, so a typed `claude` still gets `--session-id`.

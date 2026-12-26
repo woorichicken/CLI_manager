@@ -316,7 +316,12 @@ export function viewNotice(
         if (!record && (status !== 'active' || !targetMatches(notice.target, session))) continue
         const row: NoticeSessionView = { sessionId: session.id, name: session.name, workspaceName: session.workspaceName, state: 'pending' }
         const push = pushState(record)
-        if (record?.readAt !== undefined) {
+        if (push?.state === 'left') {
+            // Asking the API for notices does not clear a line stuck in the terminal.
+            row.state = 'left'
+            row.at = push.at
+            if (record?.readAt !== undefined) row.readAt = record.readAt
+        } else if (record?.readAt !== undefined) {
             row.state = 'read'
             row.at = record.readAt
             row.readAt = record.readAt

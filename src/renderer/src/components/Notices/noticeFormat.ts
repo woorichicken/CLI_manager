@@ -67,7 +67,7 @@ export function sessionStateLabel(row: NoticeSessionView, noticeActive: boolean)
         case 'sent':
             return `Sent${when}`
         case 'left':
-            return `Left in its input box${when}`
+            return `Submission unconfirmed · Check input box${when}`
         case 'skipped':
             return 'Skipped · shell session'
         case 'pending':
@@ -78,7 +78,7 @@ export function sessionStateLabel(row: NoticeSessionView, noticeActive: boolean)
 
 export function releaseStateLabel(release: NonNullable<NoticeSessionView['release']>): string {
     if (release.state === 'sent') return `Release sent · ${formatNoticeTime(release.at)}`
-    if (release.state === 'left') return `Release left in its input box · ${formatNoticeTime(release.at)}`
+    if (release.state === 'left') return `Release unconfirmed · Check input box · ${formatNoticeTime(release.at)}`
     return `Release waiting · ${release.reason ? NOTICE_WAIT_LABELS[release.reason] : ''}`
 }
 
