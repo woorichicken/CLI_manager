@@ -147,6 +147,34 @@ test('T1586 ended without a pick: Esc, Cancel, another session, Terminal', async
     await expect(words(page)).toHaveText(SAID[5])
 })
 
+test('T1586 side by side, the other pane made active ends it; so does leaving the list', async () => {
+    test.setTimeout(120_000)
+    const page = await open([SAID, ['카드 칸이 좁아', '넓혔습니다.']])
+    await starAndMove(page, SAID[1])
+    await pick(page)
+    await page.getByTestId('sidebar-starred-toggle').click()
+    await expect(band(page)).toHaveCount(0)
+    for (const id of ['s1', 's2']) {
+        await page.locator(`[data-session-item="${id}"]`).first().hover()
+        await page.locator(`[data-session-select="${id}"]`).click()
+    }
+    await page.getByRole('button', { name: /side by side/i }).first().click()
+    await expect(page.locator('[data-session-pane]')).toHaveCount(2)
+    await page.getByTestId('sidebar-starred-toggle').click()
+    await rows(page).first().hover()
+    await page.getByTestId('sidebar-starred-latest').click()
+    await expect(line(page)).toContainText('on the latest message already')
+    await starOf(page, start(SAID[5])).click()
+    await starOf(page, start(SAID[1])).click()
+    await rows(page).first().hover()
+    await page.getByTestId('sidebar-starred-latest').first().click()
+    await pick(page)
+    await page.locator('[data-session-pane="s2"]').click({ position: { x: 60, y: 200 } })
+    await expect(band(page)).toHaveCount(0)
+    await turnWith(page, start(SAID[3])).click()
+    await expect(words(page).first()).toHaveText(SAID[5])
+})
+
 test('T1586 what is in a message is not pressed; earlier turns are read and picked', async () => {
     test.setTimeout(120_000)
     const long = Array.from({ length: 230 }, (_, k) => (k % 2 ? `Answer ${k} about the parser.` : `Question ${k} about the parser?`))

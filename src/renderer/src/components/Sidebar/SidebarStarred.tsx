@@ -156,7 +156,7 @@ export function SidebarStarred({ rows, selectedId, onOpen, onPick }: {
                                         <PencilLine size={12} aria-hidden="true" />
                                     </button>
                                 )}
-                                {starred && moves.has(star.id) && <MoveLine starId={star.id} move={moves.get(star.id)!} picking={picking?.starId === star.id} onPick={session && (() => onPick(row))} />}
+                                {starred && moves.has(star.id) && <MoveLine move={moves.get(star.id)!} picking={picking?.starId === star.id} onPick={session && (() => onPick(row))} onUndo={() => void undoStarMove(star.id, session?.id ?? null)} />}
                                 <button
                                     type="button"
                                     data-testid="sidebar-starred-star"
@@ -179,7 +179,7 @@ export function SidebarStarred({ rows, selectedId, onOpen, onPick }: {
 
 const MOVED = { latest: 'Moved to the latest', picked: 'Moved to the message you chose' }
 
-function MoveLine({ starId, move, picking, onPick }: { starId: string; move: StarMove; picking: boolean; onPick?: () => void }) {
+function MoveLine({ move, picking, onPick, onUndo }: { move: StarMove; picking: boolean; onPick?: () => void; onUndo: () => void }) {
     const made = move.kind === 'refused' ? move.after : move
     return (
         <div className="flex flex-wrap items-center gap-x-[9px] gap-y-[3px] pl-[27px] pr-2 pb-2 text-[11.5px] leading-[1.4] text-gray-400" data-testid="sidebar-starred-move" data-kind={picking ? 'picking' : move.kind}>
@@ -188,7 +188,7 @@ function MoveLine({ starId, move, picking, onPick }: { starId: string; move: Sta
                 <button type="button" data-testid="sidebar-starred-pick" onClick={onPick} className="text-blue-300 underline hover:text-blue-200">Pick in the chat</button>
             )}
             {!picking && made?.canUndo && (
-                <button type="button" data-testid="sidebar-starred-undo-move" onClick={() => void undoStarMove(starId)} className="text-blue-300 underline hover:text-blue-200">Undo</button>
+                <button type="button" data-testid="sidebar-starred-undo-move" onClick={onUndo} className="text-blue-300 underline hover:text-blue-200">Undo</button>
             )}
         </div>
     )

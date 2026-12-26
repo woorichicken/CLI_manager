@@ -25,6 +25,7 @@ export interface StarredMessagesDeps {
     store: StarStore
     conversation: (sessionId: string, ref: StarTurnRef) => { agent: ChatAgent; read: ReadTurns } | null
     turns: (sessionId: string, conversationId: string) => { agent: ChatAgent; read: ReadTurns } | null
+    mayBeBehind?: (sessionId: string) => boolean
     session: (sessionId: string) => StarSession | null
     /** the open session that holds this conversation now */
     openSession: (conversation: ConversationPlace) => string | undefined
@@ -133,6 +134,7 @@ export class StarredMessages {
             const session = sessionId === null ? null : this.deps.session(sessionId)
             if (sessionId === null || !session || session.remoteHost !== star.remoteHost) return { ok: false, message: 'Its session is closed. Open it again to move the star.' }
             if (ref && ref.conversationId !== star.conversationId) return { ok: false, message: 'That message is in another conversation.' }
+            if (!ref && this.deps.mayBeBehind?.(sessionId)) return { ok: false, message: 'This Mac’s copy of the conversation may be behind. Try again once it has caught up.' }
             const target = ref ? this.deps.conversation(sessionId, ref) : this.deps.turns(sessionId, star.conversationId)
             if (!target) return { ok: false, message: ref ? MESSAGE_CHANGED : 'The conversation could not be read, so the star was left where it is.' }
             const { read } = target
@@ -147,7 +149,7 @@ export class StarredMessages {
             const moved: StoredStar = { ...made, id, starredAt: star.starredAt, ...(star.note ? { note: star.note } : {}) }
             const first = (goesOn ? this.beforeFirstMove.get(id) : undefined) ?? star
             this.deps.store.replace(moved)
-            const canUndo = !isSameMessage(first, moved)
+            const canUndo = findStarredTurn(first, read) !== turnIndex && !isSameMessage(first, moved)
             if (canUndo) this.beforeFirstMove.set(id, first)
             else this.beforeFirstMove.delete(id)
             this.deps.changed()
@@ -158,12 +160,12 @@ export class StarredMessages {
         }
     }
 
-    undoMove(id: string): StarResult {
+    undoMove(id: string, sessionId: string | null = null): StarResult {
         const star = this.deps.store.get(id)
         const first = this.beforeFirstMove.get(id)
         if (!star) return { ok: false, message: GONE }
         if (!first) return { ok: false, message: 'There is no move to undo.' }
-        if (this.deps.store.list().some((other) => other !== star && isSameMessage(other, first))) return { ok: false, message: 'The message it was on has a star of its own now.' }
+        if (this.hasOtherStar(star, first, sessionId)) return { ok: false, message: 'The message it was on has a star of its own now.' }
         return this.change(() => {
             const { note: _before, ...back } = first
             this.deps.store.replace({ ...back, ...(star.note ? { note: star.note } : {}) })
@@ -171,8 +173,25 @@ export class StarredMessages {
         })
     }
 
+    private hasOtherStar(star: StoredStar, first: StoredStar, sessionId: string | null): boolean {
+        const others = this.deps.store.list().filter((other) => other !== star && isSameConversation(other, first))
+        let read: ReadTurns | undefined
+        try {
+            if (sessionId !== null && this.deps.session(sessionId)?.remoteHost === first.remoteHost) read = this.deps.turns(sessionId, first.conversationId)?.read
+        } catch (error) {
+            console.error('[stars] could not read the conversation for an undo', error)
+        }
+        const place = read ? findStarredTurn(first, read) : -1
+        return others.some((other) => isSameMessage(other, first) || (read !== undefined && place >= 0 && findStarredTurn(other, read) === place))
+    }
+
     unstar(id: string): StarResult {
-        return this.change(() => this.deps.store.remove(id))
+        return this.change(() => {
+            this.deps.store.remove(id)
+            for (const moved of this.beforeFirstMove.keys()) {
+                if (!this.deps.store.get(moved) && !this.deps.store.canRestore(moved)) this.beforeFirstMove.delete(moved)
+            }
+        })
     }
 
     note(id: string, note: string): StarResult {

@@ -72,7 +72,11 @@ export function useStarMoves(): ReadonlyMap<string, StarMove> {
     }, () => moves)
 }
 
+let listVisit = 0
+
 export function forgetStarMoves(): void {
+    listVisit++
+    setPicking(null)
     for (const starId of moves.keys()) setMove(starId, null)
 }
 
@@ -92,28 +96,36 @@ const subscribePicking = (listener: Listener): (() => void) => {
 
 export const useStarPicking = (): StarPick | null => useSyncExternalStore(subscribePicking, readPicking)
 
+export function endPickingOutside(sessionId: string | null): void {
+    if (sessionId !== null && picking && picking.sessionId !== sessionId) setPicking(null)
+}
+
 export function startPicking(star: StarredMessage, sessionId: string): void {
     setPicking({ starId: star.id, sessionId, first: madeMove(star.id)?.first ?? star })
 }
 
 export async function moveStarToLatest(star: StarredMessage, sessionId: string | null): Promise<void> {
     const starId = star.id
+    const visit = listVisit
     try {
         const result = await window.api.moveStar(starId, sessionId, madeMove(starId) !== undefined)
+        if (visit !== listVisit) return
         if (result.ok) setMove(starId, { kind: 'latest', canUndo: result.canUndo, first: result.first })
         else refuse(starId, result.message)
     } catch (error) {
-        refuse(starId, messageOf(error))
+        if (visit === listVisit) refuse(starId, messageOf(error))
     }
 }
 
-export async function undoStarMove(starId: string): Promise<void> {
+export async function undoStarMove(starId: string, sessionId: string | null): Promise<void> {
+    const visit = listVisit
     try {
-        const result = await window.api.undoStarMove(starId)
+        const result = await window.api.undoStarMove(starId, sessionId)
+        if (visit !== listVisit) return
         if (result.ok) setMove(starId, null)
         else refuse(starId, result.message)
     } catch (error) {
-        refuse(starId, messageOf(error))
+        if (visit === listVisit) refuse(starId, messageOf(error))
     }
 }
 
@@ -175,8 +187,9 @@ export const chatStars: ChatStars = {
     pick: async (turn) => {
         const asked = picking
         if (!asked) return { ok: false, message: 'No star is being moved.' }
+        const visit = listVisit
         const result = await window.api.moveStar(asked.starId, asked.sessionId, true, turn)
-        if (result.ok) {
+        if (result.ok && visit === listVisit) {
             setMove(asked.starId, { kind: 'picked', canUndo: result.canUndo, first: result.first })
             if (picking === asked) setPicking(null)
         }

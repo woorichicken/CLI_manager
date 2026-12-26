@@ -4,6 +4,7 @@ import os from 'os'
 import path from 'path'
 import type { ConversationTurn } from '../../src/shared/conversation'
 import { findStarredTurn, wordsOf, type StarTurnRef } from '../../src/shared/stars'
+import { slowHost } from './fixtures/slow-host'
 import { StarStore } from '../../src/main/StarStore'
 import { StarredMessages, type StarredMessagesDeps } from '../../src/main/StarredMessages'
 import { chatStars, forgetStarMoves, moveStarToLatest, startPicking, undoStarMove } from '../../src/renderer/src/utils/starred'
@@ -158,7 +159,7 @@ test('T1585 the list left between two moves: Undo goes to where the later one be
     const { talk, stars, star, ref, onTurn } = service()
     const api = {
         moveStar: async (...asked: Parameters<typeof stars.move>) => stars.move(...asked),
-        undoStarMove: async (id: string) => stars.undoMove(id)
+        undoStarMove: async (...asked: Parameters<typeof stars.undoMove>) => stars.undoMove(...asked)
     }
     const before = Object.getOwnPropertyDescriptor(globalThis, 'window')
     Object.defineProperty(globalThis, 'window', { value: { api }, configurable: true })
@@ -181,8 +182,82 @@ test('T1585 the list left between two moves: Undo goes to where the later one be
         startPicking(row(), 's')
         expect(await chatStars.pick(ref(4))).toMatchObject({ ok: true })
         expect([onTurn(id), wasOn()], 'the same run of moves').toEqual([4, 3])
-        await undoStarMove(id)
+        await undoStarMove(id, 's')
         expect(onTurn(id)).toBe(3)
+    } finally {
+        forgetStarMoves()
+        if (before) Object.defineProperty(globalThis, 'window', before)
+        else delete (globalThis as { window?: unknown }).window
+    }
+})
+
+test('T1585 a copy of another Mac’s conversation that may be behind: not called the latest; a message picked in it is fine', () => {
+    const { stars, star, ref, onTurn } = service({ mayBeBehind: () => true })
+    const id = star(1)
+    expect(stars.move(id, 's', false)).toMatchObject({ ok: false, message: expect.stringMatching(/may be behind/) })
+    expect(onTurn(id)).toBe(1)
+    expect(stars.move(id, 's', true, ref(2))).toMatchObject({ ok: true })
+    expect(onTurn(id)).toBe(2)
+})
+
+test('T1585 a copy is current once the host said that nothing is left, and not while it brings the rest', async () => {
+    test.setTimeout(40_000)
+    const host = slowHost(1, 4 * 1024 * 1024, true)
+    const remote = host.start(host.ids[0])
+    try {
+        host.speed({ bytesPerSecond: 512 * 1024 })
+        expect(remote.isCurrent('s0'), 'nothing heard yet').toBe(false)
+        remote.start()
+        await new Promise((done) => setTimeout(done, 2_500))
+        expect([remote.isCurrent('s0'), host.same(remote, 0)]).toEqual([false, false])
+        host.speed({ bytesPerSecond: 100 * 1024 * 1024 })
+        await expect.poll(() => remote.isCurrent('s0'), { timeout: 15_000 }).toBe(true)
+        expect(host.same(remote, 0)).toBe(true)
+    } finally {
+        remote.stop()
+        host.remove()
+    }
+})
+
+test('T1585 the first message starred anew under another number: Undo makes no second star on it', () => {
+    const { talk, stars, star, onTurn } = service()
+    const id = star(1)
+    stars.move(id, 's', false)
+    talk.shift()
+    const anew = star(0)
+    expect(onTurn(anew)).toBe(0)
+    expect(stars.undoMove(id, 's')).toMatchObject({ ok: false, message: expect.stringMatching(/star of its own now/) })
+    expect(onTurn(id)).toBe(2)
+})
+
+test('T1585 a star that can no longer be put back leaves no copy of its first message', () => {
+    const { stars, star } = service()
+    for (let n = 0; n < 55; n++) {
+        const id = star(1)
+        expect(stars.move(id, 's', false)).toMatchObject({ ok: true })
+        stars.unstar(id)
+    }
+    expect((stars as unknown as { beforeFirstMove: Map<string, unknown> }).beforeFirstMove.size).toBe(50)
+})
+
+test('T1585 the list left: a pick is over, and an answer that comes late shows no move', async () => {
+    const { stars, star } = service()
+    let late: () => void = () => undefined
+    const api = { moveStar: (...asked: Parameters<typeof stars.move>) => new Promise((done) => { late = () => done(stars.move(...asked)) }) }
+    const before = Object.getOwnPropertyDescriptor(globalThis, 'window')
+    Object.defineProperty(globalThis, 'window', { value: { api }, configurable: true })
+    try {
+        const id = star(1)
+        const row = stars.list()[0]
+        startPicking(row, 's')
+        forgetStarMoves()
+        expect(chatStars.picking()).toBeNull()
+        const asked = moveStarToLatest(row, 's')
+        forgetStarMoves()
+        late()
+        await asked
+        startPicking(stars.list()[0], 's')
+        expect(chatStars.picking()!.first.turnIndex, `${id}: a new run of moves`).toBe(3)
     } finally {
         forgetStarMoves()
         if (before) Object.defineProperty(globalThis, 'window', before)
