@@ -355,6 +355,8 @@ interface Watched {
     /** what keeps the queue's first message from going while the agent is idle (ConversationSnapshot.queueHeld) */
     queueHeld?: { reason: string; message: string }
     sending: boolean
+    /** a timed look at it is under way (pollRound) */
+    polling?: boolean
     /** the last queued message typed that only the terminal can show (ConversationSnapshot.terminalOpened) */
     terminalOpened: { id: string; command: string } | null
     /** set while nobody watches: lets the entry go when it fires (dropIfIdle) */
@@ -447,7 +449,6 @@ export class ConversationService {
      */
     private readonly briefedThreads = new Set<string>()
     private timer: NodeJS.Timeout | null = null
-    private polling = false
 
     constructor(private readonly deps: ConversationServiceDeps) {
         deps.mirror.onParsed?.((id) => {
@@ -1976,7 +1977,12 @@ export class ConversationService {
 
     private bump(sessionId: string, entry: Watched): void {
         entry.revision += 1
-        if (entry.subscribers > 0) this.deps.onChange(sessionId, entry.revision)
+        if (entry.subscribers > 0 && this.isCurrent(sessionId, entry)) this.deps.onChange(sessionId, entry.revision)
+    }
+
+    /** False once the session was forgotten, also when one with its id is back: what still ends for `entry` is nobody's. */
+    private isCurrent(sessionId: string, entry: Watched): boolean {
+        return this.watched.get(sessionId) === entry
     }
 
     /**
@@ -2043,7 +2049,7 @@ export class ConversationService {
 
     private ensureTimer(): void {
         if (this.timer) return
-        this.timer = setInterval(() => void this.poll(), POLL_MS)
+        this.timer = setInterval(() => void this.pollRound(), POLL_MS)
     }
 
     private stopTimer(): void {
@@ -2052,39 +2058,40 @@ export class ConversationService {
         this.timer = null
     }
 
-    private async poll(): Promise<void> {
-        // a round waits on flushes and typing: the next tick does not start another beside it
-        if (this.polling) return
-        this.polling = true
-        try {
-            await this.pollRound()
-        } finally {
-            this.polling = false
-        }
-    }
-
     private async pollRound(): Promise<void> {
+        const looks: Promise<void>[] = []
         for (const [sessionId, entry] of [...this.watched]) {
             if (!this.deps.session(sessionId)) {
                 this.forget(sessionId)
                 continue
             }
-            await this.refreshScreen(sessionId, entry)
-            let transcriptChanged = false
-            const info = this.deps.session(sessionId)
-            const agent = agentOf(info)
-            if (entry.subscribers > 0 && info?.cliSessionId && agent) {
-                try {
-                    transcriptChanged = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)?.changed ?? false
-                } catch (error) {
-                    console.error('[conversation] poll read failed', sessionId, error)
-                }
-            }
-            if (transcriptChanged) this.bump(sessionId, entry)
-            this.noteState(sessionId, entry)
-            await this.drainQueue(sessionId, entry)
+            // a look waits on flushes and typing: the next tick starts no second one beside it, and the other sessions go on
+            if (entry.polling) continue
+            entry.polling = true
+            looks.push(this.pollSession(sessionId, entry)
+                .catch((error) => console.error('[conversation] poll failed', sessionId, error))
+                .finally(() => { entry.polling = false }))
         }
         if (this.watched.size === 0) this.stopTimer()
+        await Promise.all(looks)
+    }
+
+    private async pollSession(sessionId: string, entry: Watched): Promise<void> {
+        await this.refreshScreen(sessionId, entry)
+        if (!this.isCurrent(sessionId, entry)) return
+        let transcriptChanged = false
+        const info = this.deps.session(sessionId)
+        const agent = agentOf(info)
+        if (entry.subscribers > 0 && info?.cliSessionId && agent) {
+            try {
+                transcriptChanged = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)?.changed ?? false
+            } catch (error) {
+                console.error('[conversation] poll read failed', sessionId, error)
+            }
+        }
+        if (transcriptChanged) this.bump(sessionId, entry)
+        this.noteState(sessionId, entry)
+        await this.drainQueue(sessionId, entry)
     }
 
     private holdQueue(sessionId: string, entry: Watched, held: { reason: string; message: string } | undefined): void {
@@ -2118,8 +2125,9 @@ export class ConversationService {
             // written for it would run as a command there — dropped, never typed
             const front = blocked ? null : await this.agentInFront(sessionId)
             const held = blocked ?? (await this.noInputLine(sessionId, entry, front))
+            if (!this.isCurrent(sessionId, entry)) return
             this.holdQueue(sessionId, entry, held?.status === 'rejected' ? { reason: held.reason, message: held.message } : undefined)
-            if (held) return
+            if (held || entry.queue.length === 0) return
             // also what a device sent and lost access to since (revoked after its revoke hook ran)
             // (one that lost its sender's access is dropped, not kept for others to send)
             const kept: QueueItem[] = []
@@ -2141,9 +2149,12 @@ export class ConversationService {
             entry.sending = true
             try {
                 // left in the terminal's box: not queued again (typing it twice) — a «Not sent» row says where it is
-                if (!(await this.typeChat(sessionId, message.text, message.allowed))) this.markUnsent(sessionId, message, 'not_submitted')
+                const submitted = await this.typeChat(sessionId, message.text, () => this.isCurrent(sessionId, entry) && (message.allowed?.() ?? true))
+                if (!this.isCurrent(sessionId, entry)) return
+                if (!submitted) this.markUnsent(sessionId, message, 'not_submitted')
                 else this.noteTerminalCommand(sessionId, entry, message)
             } catch (error) {
+                if (!this.isCurrent(sessionId, entry)) return
                 // A question or a draft appeared between the check and the typing, the agent is not up yet, or the terminal was replaced: put it back and wait.
                 const code = (error as { code?: string }).code
                 if (code === 'awaiting_input' || code === 'input_busy' || code === AGENT_STARTING_CODE || (code === SCREEN_BEHIND_CODE && !wasTyped(error)) || this.keptByReplaced(sessionId, error)) entry.queue.unshift(message)
