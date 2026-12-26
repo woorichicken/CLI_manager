@@ -81,6 +81,8 @@ const show = async (search: string): Promise<void> => {
     const url = new URL(view.page.url())
     url.search = search
     pageErrors = []
+    // words left in the box by the case before are a draft, and a number typed over one is asked about once more
+    await view.page.evaluate(() => localStorage.clear())
     await view.page.goto(url.href)
     const drawn = view.page.locator(DRAWN[url.searchParams.get('at') as keyof typeof DRAWN])
     await expect(async () => {
