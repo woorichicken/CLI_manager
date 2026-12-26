@@ -710,6 +710,7 @@ Any session may append to `## Open` without running a curation skill.
 ### 폰 ↔ Mac 격차 — 메모를 한눈에 보는 화면이 폰에 없다 (Mac 짝: Memos 탭)
 - Discovered: 2026-12-23 Memos 탭(`app:memos`)과 닫은 세션의 메모 보관(`closedMemos`).
 - Evidence: 폰은 세션마다 메모를 읽고 쓰지만(T256) 모아 보는 화면이 없고, 닫은 세션의 메모는 폰 경로(`/api/phone/memo/<id>`)로 닿지 않는다.
+- 2026-12-26: Mac 메모 쪽에 중요 별(`memoStars`)이 생겼다. 폰은 별을 보이지도 달지도 않고, 폰에서 쪽을 지우거나 고치면 글로 쪽을 찾아 별이 따라간다(`shared/memoStars.ts`).
 - Why deferred: 요청이 Mac 화면이었다. 폰은 탭 바 자리와 모든 메모를 한 번에 내보내는 경로(비밀값 가림 포함)를 따로 정해야 한다.
 - Trigger: 폰에서 메모를 모아 보고 싶다는 요청.
 - Fix direction: `phoneMemoView` 로 가린 목록을 주는 경로 하나 + 목록 ⋯ 의 화면. 닫은 메모는 읽기만.

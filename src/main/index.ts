@@ -102,6 +102,8 @@ import { SessionTabs } from './SessionTabs'
 import { INBOX_CHANNEL, InboxStore } from './InboxStore'
 import { StarStore } from './StarStore'
 import { ClosedMemos } from './ClosedMemos'
+import { readMemoEdit } from '../shared/memoStars'
+import { isMemoPages } from '../shared/hostMemo'
 import { StarredMessages } from './StarredMessages'
 import { conversationOf, isSameConversation, type StarTurnRef } from '../shared/stars'
 import { NOTICES_CHANNEL, NoticeStore, viewNotice, type NoticeSessionInfo } from './NoticeStore'
@@ -1259,6 +1261,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     holdsWorkspace: (id) => endedSessions.holdsWorkspace(id),
     onWorkspaceRemoving: (id) => endedSessions.finishWhere((_session, workspaceId) => workspaceId === id),
     closedMemos,
+    memoStarred: (sessionId, stars) => broadcast('memo-starred', { sessionId, stars }),
     onSessionForgotten: (sessionId) => {
         closedMemos.keep(sessionById(sessionId), workspaceNameOf(sessionId))
         approvalAlerts.forget(sessionId)
@@ -1314,7 +1317,7 @@ const endedSessions = new EndedSessions({
         if (remoteBot && host) noteRemoteBotSession(host, remoteBot, session.id)
         else if (session.bot) sessionRelations.noteBotSession(session.id, localBotKey(session.bot), allSessionIds())
     },
-    writeMemo: (session, pages, seen) => controlApiService.writeMemoInto(session, pages, seen),
+    writeMemo: (session, pages, seen, edit) => controlApiService.writeMemoInto(session, pages, seen, edit),
     restored: (restored) => {
         broadcast(SESSION_RESTORED_CHANNEL, restored)
         controlApiService.sendWaitingMemo(restored.session.id)
@@ -4173,16 +4176,23 @@ app.whenReady().then(async () => {
     })
 
     // Save session memo. `morePages` (pages 2..n) is left as stored when the caller does not send it.
-    ipcMain.handle('update-session-memo', (_, workspaceId: string, sessionId: string, memo: string, morePages?: unknown, seen?: unknown) => {
+    ipcMain.handle('update-session-memo', (_, workspaceId: string, sessionId: string, memo: string, morePages?: unknown, seen?: unknown, from?: unknown) => {
         const workspaces = store.get('workspaces') as Workspace[]
         const workspace = workspaces.find((w: Workspace) => w.id === workspaceId)
         const session = workspace?.sessions.find(s => s.id === sessionId)
         const texts = (value: unknown): string[] | undefined => Array.isArray(value) ? value.filter((page): page is string => typeof page === 'string') : undefined
+        const pages = [memo, ...(texts(morePages) ?? [])]
+        const edit = readMemoEdit(texts(seen), pages, from)
         if (!workspace || !session) {
-            return endedSessions.saveMemo(sessionId, memo, texts(morePages), texts(seen)) || closedMemos.lateSave(sessionId, [memo, ...(texts(morePages) ?? [])])
+            return endedSessions.saveMemo(sessionId, memo, texts(morePages), texts(seen), edit) || closedMemos.lateSave(sessionId, pages, edit)
         }
 
-        return controlApiService.saveWindowMemo(sessionId, memo, texts(morePages), texts(seen))
+        return controlApiService.saveWindowMemo(sessionId, memo, texts(morePages), texts(seen), edit)
+    })
+
+    ipcMain.handle('star-memo-page', (_, sessionId: unknown, pages: unknown, index: unknown, on: unknown) => {
+        if (typeof sessionId !== 'string' || !isMemoPages(pages) || typeof index !== 'number' || typeof on !== 'boolean') return null
+        return controlApiService.starMemoPage(sessionId, pages, index, on) ?? closedMemos.star(sessionId, pages, index, on)
     })
 
     // 세션 순서 변경 핸들러

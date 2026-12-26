@@ -9,6 +9,7 @@ export interface MemoCardItem {
     name: string
     folder: string
     pages: string[]
+    starred: number[]
     remote?: TerminalSession['remote']
     hostMemo?: TerminalSession['hostMemo']
     /** set for a closed session: when it was closed */
@@ -25,19 +26,20 @@ export function memoCardsOf(
     workspaces: Workspace[],
     folders: WorkspaceFolder[],
     pagesOf: (session: TerminalSession) => string[],
-    editingId: string | null = null
+    editingId: string | null = null,
+    starredOf: (session: TerminalSession, pages: string[]) => number[] = () => []
 ): MemoCardItem[] {
     const listed = sidebarWorkspaceOrder(workspaces, folders, true, true)
     const ordered = [...listed, ...workspaces.filter((workspace) => !listed.includes(workspace))]
     return ordered.flatMap((workspace) => (workspace.sessions ?? []).flatMap((session) => {
         const pages = pagesOf(session)
         if (!hasWords(pages) && session.id !== editingId) return []
-        return [{ sessionId: session.id, workspaceId: workspace.id, name: session.name, folder: workspace.name, pages, ...(session.remote ? { remote: session.remote, hostMemo: session.hostMemo } : {}) }]
+        return [{ sessionId: session.id, workspaceId: workspace.id, name: session.name, folder: workspace.name, pages, starred: starredOf(session, pages), ...(session.remote ? { remote: session.remote, hostMemo: session.hostMemo } : {}) }]
     }))
 }
 
 export function closedMemoCards(memos: readonly ClosedMemo[]): MemoCardItem[] {
-    return memos.map(({ sessionId, name, folder, pages, closedAt }) => ({ sessionId, workspaceId: '', name, folder, pages, closedAt }))
+    return memos.map(({ sessionId, name, folder, pages, starred = [], closedAt }) => ({ sessionId, workspaceId: '', name, folder, pages, starred, closedAt }))
 }
 
 const plain = (text: string): string => text.normalize('NFC').toLowerCase()
@@ -47,12 +49,14 @@ export function memoMatches(item: Pick<MemoCardItem, 'name' | 'folder' | 'pages'
     return !words || [item.name, item.folder, ...item.pages].some((text) => plain(text).includes(words))
 }
 
-/** The page to show while finding: the one on the card when it has the words, else the first that has them. */
-export function matchingPage(pages: readonly string[], shown: number, query: string): number {
+export const importantPages = ({ pages, starred }: Pick<MemoCardItem, 'pages' | 'starred'>): number[] => starred.filter((at) => pages[at]?.trim())
+
+/** The page to show while finding, of the pages `among`: the one on the card when it has the words, else the first that has them. */
+export function matchingPage(pages: readonly string[], shown: number, query: string, among: readonly number[] = pages.map((_, i) => i)): number {
     const words = plain(query).trim()
-    if (!words || plain(pages[shown] ?? '').includes(words)) return shown
-    const found = pages.findIndex((page) => plain(page).includes(words))
-    return found < 0 ? shown : found
+    const matching = words ? among.filter((at) => plain(pages[at]).includes(words)) : among
+    const [first] = matching.length > 0 ? matching : among
+    return first === undefined || matching.includes(shown) || (matching.length === 0 && among.includes(shown)) ? shown : first
 }
 
 /** `text` cut where the words are found, those pieces marked; the pieces joined are the text again. */

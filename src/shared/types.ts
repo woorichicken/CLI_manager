@@ -1,5 +1,6 @@
 import { cleanQuickReplies, DEFAULT_QUICK_REPLIES, keepQuickReplyColors, mergeEditedList, type ChatPreferences } from './conversation'
 import type { HostMemo } from './hostMemo'
+import type { MemoStars } from './memoStars'
 import { sameChord } from './shortcutKeys'
 import type { MacMentionSetting } from './macMention'
 import type { SessionWorkRole } from './sessionLabels'
@@ -56,6 +57,7 @@ export interface TerminalSession {
      * before 1.20 reads, so opening this config in an older build keeps that page.
      */
     memoPages?: string[]
+    memoStars?: MemoStars
     /** Kept at the top of the sidebar's "All sessions" list, above the recently viewed ones. */
     isPinned?: boolean
     /**

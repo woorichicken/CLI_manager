@@ -3307,6 +3307,7 @@ function App() {
                                             workspaceId={workspace.id}
                                             initialMemo={session.memo}
                                             initialMemoPages={session.memoPages}
+                                            memoStars={session.memoStars}
                                             remote={session.remote}
                                             hostMemo={session.hostMemo}
                                             visible={isVisible && !isInGridView}
