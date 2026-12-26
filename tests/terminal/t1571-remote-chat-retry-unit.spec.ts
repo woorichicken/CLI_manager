@@ -16,7 +16,7 @@ let now: number
 let log: string[]
 
 test.beforeEach(() => {
-    root = mkdtempSync(join(tmpdir(), 't1568-'))
+    root = mkdtempSync(join(tmpdir(), 't1571-'))
     now = realNow()
     Date.now = () => now
     log = []
@@ -70,7 +70,7 @@ if (mode === 'healthy' || (mode === 'broken' && fresh)) {
     return { remote, mode, tick, args, routes, copy: remote.copyPath(sessionId) }
 }
 
-test('T1568 the third poll gets the answer, keeping the group login, then goes back to the master', async () => {
+test('T1571 the third poll gets the answer, keeping the group login, then goes back to the master', async () => {
     const { tick, mode, copy, args, routes } = fakeHost()
     await tick(2)
     expect(existsSync(copy)).toBe(false)
@@ -93,7 +93,7 @@ test('T1568 the third poll gets the answer, keeping the group login, then goes b
     ])
 })
 
-test('T1568 an offline host rests after both routes fail, then gets another chance', async () => {
+test('T1571 an offline host rests after both routes fail, then gets another chance', async () => {
     const { tick, mode, routes } = fakeHost()
     mode('offline')
     await tick(45_000 / REMOTE_SYNC_TICK_MS)
@@ -108,7 +108,7 @@ test('T1568 an offline host rests after both routes fail, then gets another chan
     ])
 })
 
-test('T1568 a partial answer keeps complete frames and breaks the empty streak', async () => {
+test('T1571 a partial answer keeps complete frames and breaks the empty streak', async () => {
     const { tick, mode, copy, routes } = fakeHost()
     await tick()
     mode('partial')
@@ -121,7 +121,7 @@ test('T1568 a partial answer keeps complete frames and breaks the empty streak',
     expect(routes().at(-1)).toBe('fresh')
 })
 
-test('T1568 only fixed words reach the log, even with a known error beyond the read limit', async () => {
+test('T1571 only fixed words reach the log, even with a known error beyond the read limit', async () => {
     const { tick, mode } = fakeHost()
     mode('unknown')
     await tick(3)
@@ -133,7 +133,7 @@ test('T1568 only fixed words reach the log, even with a known error beyond the r
     ])
 })
 
-test('T1568 a wake starts on the master and foreground checks never consume a fresh poll', async () => {
+test('T1571 a wake starts on the master and foreground checks never consume a fresh poll', async () => {
     const { tick, remote, routes } = fakeHost()
     appLog.setEnabled(false)
     await tick(2)
@@ -146,7 +146,7 @@ test('T1568 a wake starts on the master and foreground checks never consume a fr
     expect(routes().slice(4)).toEqual(['kept', 'kept', 'fresh'])
 })
 
-test('T1568 a fresh failure still in flight at wake cannot delay the next poll', async () => {
+test('T1571 a fresh failure still in flight at wake cannot delay the next poll', async () => {
     const { remote, mode, tick, copy, routes } = fakeHost()
     mode('offline')
     await tick(2)
