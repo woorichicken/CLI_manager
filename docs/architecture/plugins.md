@@ -89,7 +89,9 @@ shown in Settings and readable over the Control API via `GET /v1/plugins`, `GET 
 The app calls the first enabled plugin that declares `usage`, in install order. A panel is optional.
 The visible Mac bar reads at startup and every five minutes. Opening the list on either device or refreshing it
 on the phone can also request a reading. Share work across concurrent calls and respect each provider's refresh limits.
-The agent-swap plugin uses `aswap list --json` and reuses a reading for 60 seconds.
+The agent-swap plugin uses `aswap list --json` and reuses a reading for 60 seconds. If a read takes more than
+12 seconds, it returns an error to the app. The same command can finish within 45 seconds of starting and
+supply the next reading.
 
 Return this shape in `result`. All times are ISO 8601 strings with a time zone.
 
@@ -113,13 +115,16 @@ Return this shape in `result`. All times are ISO 8601 strings with a time zone.
 - Send one service per name, up to 16 services. A service needs a `name` (64 characters) and up to 32 `rows`.
   Optional `agent` is `claude` or `codex`. The bar shows the active Claude account and Codex.
 - Each row can have a `label` (80 characters), `active` (boolean), `status` (40 characters) and `runsOutAt` (projected
-  exhaustion). Supply up to 8 `windows` per row. Each needs a `label` (24 characters), a numeric `usedPercent`
-  from 0 to 100 inclusive, and `resetsAt` (use `null` if unknown).
+  exhaustion). Supply up to 8 `windows` per row. Each needs a `label` (24 characters), a finite nonnegative
+  `usedPercent` (values over 100 display as 100), and `resetsAt` (use `null` if unknown).
+  Send `"windows": []` when only a status is available. A status such as `token_expired` keeps the account
+  visible even after all its windows reset. A missing status or `ok` alone does not.
 - Keep text to one line and omit full email addresses. The app checks the fields, drops unreadable entries,
-  shortens addresses and masks text sent to the phone. Send `"services": []` for an empty reading. If no window
-  remains, including when every Claude window has expired, both lists show “No usage yet”.
+  shortens addresses and masks text sent to the phone. Send `"services": []` for an empty reading. Both lists
+  show “No usage yet” when no rows remain.
 - On failure, timeout or an invalid reply, the list names the unavailable provider by its manifest title.
-  It shows the last good reading with its time. Until one exists it uses the same fallback as a Mac without a
+  It shows the last good reading with its time. The Mac bar still drops windows as they expire.
+  Until a good reading exists the list uses the same fallback as a Mac without a
   usage plugin. The list reads agent-swap directly and fills missing services from the app. Without a plugin
   the bar uses only the app's values. Usage alerts and Control API `/v1/usage` always use the app's own tracker.
 

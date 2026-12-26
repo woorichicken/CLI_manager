@@ -38,16 +38,16 @@ function readWindow(value: unknown): UsageListWindow | null {
     const label = line(value.label, 24)
     const { usedPercent } = value
     const resetsAt = value.resetsAt === null ? null : iso(value.resetsAt)
-    if (!label || resetsAt === undefined || typeof usedPercent !== 'number' || !(usedPercent >= 0 && usedPercent <= 100)) return null
-    return { label, usedPercent, resetsAt }
+    if (!label || resetsAt === undefined || typeof usedPercent !== 'number' || !Number.isFinite(usedPercent) || usedPercent < 0) return null
+    return { label, usedPercent: Math.min(100, usedPercent), resetsAt }
 }
 
 function readRow(value: unknown): UsageRow | null {
     if (!record(value) || !Array.isArray(value.windows)) return null
     const windows = value.windows.slice(0, MAX_WINDOWS).map(readWindow).filter((w): w is UsageListWindow => !!w)
-    if (!windows.length && value.windows.length) return null
     const label = line(value.label, 80)
     const status = line(value.status, 40)
+    if (!windows.length && value.windows.length && (!status || status === 'ok')) return null
     const runsOutAt = iso(value.runsOutAt)
     return {
         ...(label && { label }),

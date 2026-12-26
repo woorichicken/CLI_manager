@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Gauge, Settings } from 'lucide-react'
 import type { UsageList, UsageRow, UsageService } from '../../../shared/usageList'
-import { EMPTY_USAGE, readTime, resetText, runsOut, unavailableNote, untilReset, visibleUsage } from '../phone/usageText'
+import { accountStatus, EMPTY_USAGE, readTime, resetText, runsOut, unavailableNote, untilReset, visibleUsage } from '../phone/usageText'
+import { sessionInputOnScreen } from '../utils/sessionInputFocus'
 
 interface UsageIndicatorProps {
     claudeThreshold: number
@@ -18,9 +19,11 @@ function colorFor(percent: number, threshold: number): string {
 
 function BarReading({ name, row, threshold }: { name: string; row?: UsageRow; threshold: number }) {
     if (!row) return null
+    const status = accountStatus(row.status)
     return (
         <span className="flex min-w-0 items-center gap-1.5">
             <span className="text-gray-500 max-w-24 truncate" title={row.label}>{name}{row.label && ` ${row.label}`}</span>
+            {status && <span className="max-w-24 truncate text-amber-400" title={status}>{status}</span>}
             {row.windows.map((limit, i) => (
                 <span key={i}
                     className={`truncate font-mono ${colorFor(limit.usedPercent, threshold)}`}
@@ -39,14 +42,23 @@ function ServiceRows({ service, threshold }: { service: UsageService; threshold:
             <div className="mb-1 text-[10px] text-gray-500 break-words">{service.name}</div>
             {service.rows.map((row, index) => {
                 const warning = runsOut(row.runsOutAt)
+                const status = accountStatus(row.status)
+                const labelColor = row.active ? 'text-blue-300' : 'text-gray-300'
+                const inlineLabel = status ? undefined : row.label
                 return (
                     <div key={index}>
+                        {status && (
+                            <div className="flex items-center gap-2 py-0.5">
+                                {row.label && <span title={row.label} className={`w-14 shrink-0 truncate ${labelColor}`}>{row.label}</span>}
+                                <span className="text-[10px] text-amber-400 break-all">{status}</span>
+                            </div>
+                        )}
                         {row.windows.map((limit, i) => (
                             <div key={i} className="flex items-center gap-2 py-0.5">
-                                <span title={row.label ?? limit.label} className={`w-14 truncate ${row.active ? 'text-blue-300' : 'text-gray-300'}`}>
-                                    {row.label ?? limit.label}
+                                <span title={inlineLabel ?? limit.label} className={`w-14 truncate ${labelColor}`}>
+                                    {inlineLabel ?? limit.label}
                                 </span>
-                                {row.label && <span title={limit.label} className="text-[10px] text-gray-500 max-w-12 truncate">{limit.label}</span>}
+                                {inlineLabel && <span title={limit.label} className="text-[10px] text-gray-500 max-w-12 truncate">{limit.label}</span>}
                                 <span className="flex-1 h-1.5 rounded bg-white/10 overflow-hidden">
                                     <span className="block h-full bg-blue-400" style={{ width: `${limit.usedPercent}%` }} />
                                 </span>
@@ -96,6 +108,7 @@ export function UsageIndicator({ claudeThreshold, codexThreshold, onOpenSettings
     const [open, setOpen] = useState(false)
     const trigger = useRef<HTMLButtonElement>(null)
     const popover = useRef<HTMLDivElement>(null)
+    const fromSession = useRef(false)
 
     useEffect(() => {
         let waiting = true
@@ -121,26 +134,35 @@ export function UsageIndicator({ claudeThreshold, codexThreshold, onOpenSettings
     useEffect(() => {
         if (!open) return
         popover.current?.focus()
-        function outside(event: PointerEvent) {
+        function close() {
+            setOpen(false)
+        }
+        function outside(event: PointerEvent | FocusEvent) {
             const target = event.target as Node
-            if (!trigger.current?.contains(target) && !popover.current?.contains(target)) setOpen(false)
+            if (!trigger.current?.contains(target) && !popover.current?.contains(target)) close()
         }
         function escape(event: KeyboardEvent) {
             if (event.key !== 'Escape') return
             event.preventDefault()
             event.stopPropagation()
-            setOpen(false)
-            trigger.current?.focus()
+            close()
+            const input = fromSession.current ? sessionInputOnScreen() : null
+            const restore = input ?? trigger.current
+            restore?.focus()
         }
         window.addEventListener('pointerdown', outside, true)
+        window.addEventListener('focusin', outside, true)
+        window.addEventListener('blur', close)
         window.addEventListener('keydown', escape, true)
         return () => {
             window.removeEventListener('pointerdown', outside, true)
+            window.removeEventListener('focusin', outside, true)
+            window.removeEventListener('blur', close)
             window.removeEventListener('keydown', escape, true)
         }
     }, [open])
 
-    const bar = visibleUsage(reading)
+    const bar = visibleUsage(reading, 'bar')
     const claude = bar?.services.find(service => service.agent === 'claude')?.rows
     const codex = bar?.services.find(service => service.agent === 'codex')?.rows
 
@@ -154,7 +176,11 @@ export function UsageIndicator({ claudeThreshold, codexThreshold, onOpenSettings
                 aria-expanded={open}
                 title="Usage"
                 className="flex min-w-0 max-w-[70%] items-center gap-2 whitespace-nowrap overflow-hidden hover:opacity-80 transition-opacity"
-                onClick={() => setOpen(value => !value)}
+                onPointerDown={() => { fromSession.current = document.activeElement === sessionInputOnScreen() }}
+                onClick={(event) => {
+                    if (!event.detail) fromSession.current = false
+                    setOpen(value => !value)
+                }}
             >
                 <Gauge size={11} className="shrink-0 text-gray-500" />
                 <BarReading name="CC" row={claude?.find(row => row.active) ?? claude?.find(row => !row.label)} threshold={claudeThreshold} />

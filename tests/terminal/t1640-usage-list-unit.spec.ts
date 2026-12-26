@@ -1,4 +1,6 @@
 import { expect, test } from '@playwright/test'
+import { UsageListReader, maskUsageList, parseUsageList } from '../../src/main/UsageListReader'
+import { PluginServer } from '../../src/main/plugins/PluginServer'
 import { parsePluginManifest } from '../../src/main/plugins/pluginManifest'
 import { AgentSwapReader } from '../../src/main/phone/phoneUsage'
 import type { UsageSnapshot } from '../../src/shared/types'
@@ -28,9 +30,8 @@ test('T1640 usage requires a server and a nonempty title', () => {
 })
 
 test('T1640 only bounded display fields survive, including embedded addresses and phone masking', async () => {
-    const { parseUsageList, maskUsageList } = await import('../../src/main/UsageListReader')
     const dirty = { ...account, label: 'team\nfiction@example.invalid', status: 'test', ignored: 'private', windows: [
-        ...[-1, 101, Infinity, NaN, '18'].map(usedPercent => ({ ...limit, usedPercent })),
+        ...[-1, Infinity, NaN, '18'].map(usedPercent => ({ ...limit, usedPercent })),
         { ...limit, resetsAt: 'no' }, { ...limit, label: '' }, limit
     ] }
     const list = parseUsageList({ readAt, services: [null, { ...service, rows: [{ windows: 'no' }, dirty] }] }, now)!
@@ -50,8 +51,27 @@ test('T1640 only bounded display fields survive, including embedded addresses an
     expect(first.rows[0].windows[0].label.length).toBeLessThanOrEqual(24)
 })
 
+test('T1640 a non-ok account survives missing or expired windows in plugin and direct readings', async () => {
+    const expired = { ...limit, resetsAt: readAt }
+    const problem = { ...account, status: 'token_expired', windows: [] }
+    const rows = [problem, { ...problem, label: 'spare', active: false, windows: [expired] }, { ...problem, status: 'ok' }]
+    expect(parseUsageList({ readAt, services: [{ ...service, rows }] }, now)?.services[0]?.rows).toEqual([
+        problem, { ...problem, label: 'spare', active: false }
+    ])
+    const swap = new AgentSwapReader(async () => JSON.stringify({ schemaVersion: 1, accounts: [
+        { alias: 'team', email: 'fixture@example.invalid', active: true, usageStatus: 'token_expired', usage: null }
+    ] }), () => now)
+    const reader = new UsageListReader(() => null, swap, () => ({}), () => now)
+    expect((await reader.read()).services).toEqual([{ ...service, rows: [problem] }])
+})
+
+test('T1640 finite usage above the limit is displayed at 100 percent', async () => {
+    const windows = [100.4, -1, Infinity, '103', NaN].map(usedPercent => ({ ...limit, usedPercent }))
+    const list = parseUsageList({ readAt, services: [{ ...service, rows: [{ ...account, windows }] }] }, now)
+    expect(list?.services[0]?.rows[0]?.windows).toEqual([{ ...limit, usedPercent: 100 }])
+})
+
 test('T1640 invalid answers fail, empty and expired windows are valid empty lists', async () => {
-    const { parseUsageList } = await import('../../src/main/UsageListReader')
     for (const input of [null, {}, { ...answer, readAt: '2026' }, { readAt, services: {} }, { readAt, services: [{ name: 'bad' }] }]) {
         expect(parseUsageList(input, now)).toBeNull()
     }
@@ -60,7 +80,6 @@ test('T1640 invalid answers fail, empty and expired windows are valid empty list
 })
 
 test('T1640 bar never starts aswap without a plugin, list prefers direct then tracker by service, Codex once', async () => {
-    const { UsageListReader } = await import('../../src/main/UsageListReader')
     let runs = 0
     const swap = new AgentSwapReader(async () => { runs++; return direct }, () => now)
     const reader = new UsageListReader(() => null, swap, () => app, () => now)
@@ -79,7 +98,6 @@ test('T1640 bar never starts aswap without a plugin, list prefers direct then tr
 })
 
 test('T1640 first failure falls back, valid reply stands alone, a later failure keeps it for that provider only', async () => {
-    const { UsageListReader } = await import('../../src/main/UsageListReader')
     let value: PluginCallResult = { ok: false, error: 'private' }
     let provider = { id: 'one', title: 'Example', read: async () => value }
     const swap = new AgentSwapReader(async () => direct, () => now)
@@ -96,7 +114,6 @@ test('T1640 first failure falls back, valid reply stands alone, a later failure 
 })
 
 test('T1640 only a visible bar with a provider polls every five minutes and concurrent lists share the read', async () => {
-    const { UsageListReader } = await import('../../src/main/UsageListReader')
     let clock = now
     let calls = 0
     let directCalls = 0
@@ -129,8 +146,6 @@ test('T1640 only a visible bar with a provider polls every five minutes and conc
 })
 
 test('T1640 a late answer cannot replace the next provider, a timeout keeps its last numbers', async () => {
-    const { UsageListReader } = await import('../../src/main/UsageListReader')
-    const { PluginServer } = await import('../../src/main/plugins/PluginServer')
     const path = await import('path')
     const root = path.resolve(__dirname, '../fixtures/plugins/hello-todos')
     const server = new PluginServer(path.join(root, 'server.js'), root, process.env, () => {})
@@ -157,7 +172,6 @@ test('T1640 a late answer cannot replace the next provider, a timeout keeps its 
 })
 
 test('T1640 switching off during a background read never starts the direct reader', async () => {
-    const { UsageListReader } = await import('../../src/main/UsageListReader')
     let resolve!: (value: PluginCallResult) => void
     const source = { id: 'test', title: 'Example', read: () => new Promise<PluginCallResult>(finish => { resolve = finish }) }
     let runs = 0

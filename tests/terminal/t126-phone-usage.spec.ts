@@ -250,6 +250,8 @@ test('T126 phone: ☰ → Usage shows agent-swap accounts over the chat, read on
     const shift = Date.now() - NOW
     const moved = JSON.parse(JSON.stringify(list), (key, value) => (typeof value === 'string' && /^\d{4}-\d\d-\d\dT/.test(value) ? new Date(Date.parse(value) + shift).toISOString() : key === 'resetsAt' && typeof value === 'number' ? value + Math.floor(shift / 1000) : value))
     moved.otherAgents.codex.secondary.windowMinutes = 10080
+    moved.otherAgents.codex.primary.usedPercent = 100.4
+    moved.accounts.push({ alias: 'spare', email: 'spare@example.invalid', usageStatus: 'token_expired', usage: null })
     const json = path.join(home, 'aswap.json')
     fs.writeFileSync(json, JSON.stringify(moved))
     const runs = path.join(home, 'runs.txt')
@@ -272,7 +274,10 @@ test('T126 phone: ☰ → Usage shows agent-swap accounts over the chat, read on
     await tap(cdp, phone, '[data-testid="phone-usage-entry"]')
     const panel = phone.getByTestId('phone-usage-panel')
     await expect(panel).toBeVisible()
-    await expect(phone.getByTestId('phone-usage-account')).toHaveCount(2)
+    await expect(phone.getByTestId('phone-usage-account')).toHaveCount(3)
+    await expect(phone.getByTestId('phone-usage-account').last()).toContainText('spare')
+    await expect(phone.getByTestId('phone-usage-account').last()).toContainText('token expired')
+    await expect(phone.getByTestId('phone-usage-codex-5h')).toHaveAttribute('data-used', '100')
     const first = phone.getByTestId('phone-usage-account').first()
     await expect(first).toContainText('fi…@example.com')
     await expect(first).toContainText('active')
@@ -296,13 +301,16 @@ test('T126 phone: ☰ → Usage shows agent-swap accounts over the chat, read on
 
     // ↻ inside a minute: the Mac answers from what it read, agent-swap runs once
     await tap(cdp, phone, '[data-testid="phone-usage-refresh"]')
-    await expect(phone.getByTestId('phone-usage-account')).toHaveCount(2)
+    await expect(phone.getByTestId('phone-usage-account')).toHaveCount(3)
     expect(fs.readFileSync(runs, 'utf8').trim().split('\n')).toHaveLength(1)
 
     const bar = page.getByRole('button', { name: 'Usage', exact: true })
     const dialog = page.getByRole('dialog', { name: 'Usage' })
     await bar.click()
     await expect(dialog).toContainText('work')
+    await expect(dialog).toContainText('spare')
+    await expect(dialog).toContainText('token expired')
+    await expect(dialog).toContainText('100%')
     await page.keyboard.press('Escape')
     await expect(dialog).toBeHidden()
     const plugin = path.join(home, 'usage-plugin')

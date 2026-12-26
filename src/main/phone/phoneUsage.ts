@@ -10,7 +10,7 @@ export interface ReadingWindow {
 interface AgentSwapAccount {
     label: string
     active: boolean
-    status: string
+    status?: string
     fiveHour?: ReadingWindow
     sevenDay?: ReadingWindow & {
         projectedExhaustionAt?: string
@@ -96,7 +96,7 @@ export function parseAgentSwapList(stdout: string, readAt: number): AgentSwapUsa
         accounts.push({
             label: typeof row.alias === 'string' && row.alias.trim() ? row.alias.trim() : shortenEmail(row.email),
             active: row.active === true,
-            status: typeof row.usageStatus === 'string' ? row.usageStatus : 'unknown',
+            status: typeof row.usageStatus === 'string' ? row.usageStatus : undefined,
             ...(fiveHour ? { fiveHour } : {}),
             ...(weekly
                 ? {

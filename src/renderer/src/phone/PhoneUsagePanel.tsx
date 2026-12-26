@@ -3,7 +3,7 @@ import { Gauge, RefreshCw, X } from 'lucide-react'
 import { PHONE_API } from '../../../shared/phone'
 import type { UsageList, UsageListWindow } from '../../../shared/usageList'
 import { getJson } from './api'
-import { EMPTY_USAGE, readTime, resetText, runsOut, unavailableNote, visibleUsage } from './usageText'
+import { accountStatus, EMPTY_USAGE, readTime, resetText, runsOut, unavailableNote, visibleUsage } from './usageText'
 import './phone-dock.css'
 
 const WARN_PERCENT = 80
@@ -67,14 +67,15 @@ export function PhoneUsagePanel({ onClose }: { onClose: () => void }) {
                         <div className="phone-dock-section-title">{service.name}</div>
                         {service.rows.map((row, i) => {
                             const warning = runsOut(row.runsOutAt)
+                            const status = accountStatus(row.status)
                             const prefix = row.label ? 'account' : service.agent ?? 'service'
                             return (
                                 <div key={i} className={row.label ? 'phone-usage-account' : undefined} data-testid={row.label ? 'phone-usage-account' : undefined} data-active={row.active || undefined}>
-                                    {row.label && (
+                                    {(row.label || status) && (
                                         <div className="phone-usage-account-head">
-                                            <span className="phone-usage-account-label">{row.label}</span>
+                                            {row.label && <span className="phone-usage-account-label">{row.label}</span>}
                                             {row.active && <span className="phone-usage-badge">active</span>}
-                                            {row.status && row.status !== 'ok' && <span className="phone-usage-badge is-dim">{row.status.replace(/_/g, ' ')}</span>}
+                                            {status && <span className="phone-usage-badge is-dim">{status}</span>}
                                         </div>
                                     )}
                                     {row.windows.map((limit, j) => <Bar key={j} limit={limit} testId={`phone-usage-${prefix}-${limit.label}`} />)}

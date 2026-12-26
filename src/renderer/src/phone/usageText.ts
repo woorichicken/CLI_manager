@@ -3,8 +3,12 @@ import { formatAgo } from '../utils/board'
 
 export const EMPTY_USAGE = 'No usage yet — it shows after Claude Code or Codex runs on the Mac.'
 
-export function visibleUsage(list: UsageList | null): UsageList | null {
-    if (!list || list.lastGood) return list
+export function accountStatus(status?: string): string | null {
+    return status && status !== 'ok' ? status.replace(/_/g, ' ') : null
+}
+
+export function visibleUsage(list: UsageList | null, view: 'list' | 'bar' = 'list'): UsageList | null {
+    if (!list || (view === 'list' && list.lastGood)) return list
     const now = Date.now()
     const services = list.services
         .map(service => ({ ...service, rows: currentRows(service.rows, now) }))
