@@ -2,13 +2,14 @@ import { test, expect, Page, ElectronApplication, _electron as electron } from '
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { pickChecklist } from './fixtures/checklists-view'
 import { launchAppWithWorkspaces, closeApp, activateSession, resizeMainWindow, LaunchResult, REPO_ROOT, toggleSidebarView, chooseSidebarView } from './helpers'
 
 /**
  * T71 — Header checklists (standup note 「기획 - 리스트」, 2nd plan): titled lists with a
  * deadline and a project that belong to no session. A lead makes one through the Control
- * API, the header chip shows the one looked at last, the panel pages through them with
- * ‹ › and edits them, and any session checks items through MCP. Closing a session leaves
+ * API, the header chip shows the one looked at last, the Checklists tab lists them
+ * all and edits them, and any session checks items through MCP. Closing a session leaves
  * checklists alone; removing a workspace only drops the project link; what was looked at
  * last survives a restart.
  *
@@ -189,12 +190,12 @@ test.describe('T71 header checklists', () => {
         await expect(chip(page)).toHaveAttribute('data-checklist-id', releaseId)
         if (shots) await page.screenshot({ path: path.join(shots, 'header-chip-1280.png'), clip: { x: 0, y: 0, width: 1280, height: 110 } })
 
-        // --- ⌘⇧J opens the panel on that checklist --------------------------------
+        // --- ⌘⇧J opens the tab on that checklist --------------------------------
         await page.keyboard.press('Meta+Shift+J')
         await expect(panel(page)).toBeVisible()
         await expect(page.getByTestId('checklist-add-input')).toBeFocused()
         await expect(page.getByTestId('checklist-title')).toHaveText('v1.24 release')
-        await expect(page.getByTestId('checklist-position')).toHaveText('2 / 2')
+        await expect(page.getByTestId('checklist-row')).toContainText(['Docs sweep', 'v1.24 release'])
         expect(await itemTexts(page)).toEqual(RELEASE_ITEMS)
         await expect(page.getByTestId('checklist-maker')).toHaveText('by T71 lead')
         await expect(page.getByTestId('checklist-project')).toHaveValue('ws-t71')
@@ -251,22 +252,21 @@ test.describe('T71 header checklists', () => {
         await page.getByTestId('checklist-project').selectOption('ws-t71')
         await expect.poll(async () => (await get(releaseId)).workspaceName).toBe('T71WS')
 
-        // ‹ › page through, wrapping; ← → do the same when no field has focus.
-        await page.getByTestId('checklist-next').click()
+        // The list picks one; ← → go through it, wrapping, when no field has focus.
+        await pickChecklist(page, 'Docs sweep')
         await expect(page.getByTestId('checklist-title')).toHaveText('Docs sweep')
-        await expect(page.getByTestId('checklist-position')).toHaveText('1 / 2')
         await expect(chip(page)).toHaveAttribute('data-checklist-id', docsId)
         await expect(page.getByTestId('checklist-chip-due')).toHaveAttribute('data-due-tone', 'overdue')
         await page.keyboard.press('ArrowLeft')
         await expect(page.getByTestId('checklist-title')).toHaveText('v1.24 release (final)')
 
-        // Esc closes and gives focus to the terminal in view. Nothing had focus when the panel opened —
+        // Esc sends the tab back and gives focus to the terminal in view. Nothing had focus when it opened —
         // the worker was already on screen at launch, so the page body did — and focus must not stay there.
         await page.keyboard.press('Escape')
         await expect(panel(page)).toHaveCount(0)
         await expect.poll(() => focusedSession(page)).toBe(WORKER)
 
-        // "by <session>" in the panel goes to that session and closes the panel (41323382).
+        // "by <session>" in the panel goes to that session and sends the tab back (41323382).
         const visibleSessions = (): Promise<string[]> => page.evaluate(() =>
             Array.from(document.querySelectorAll('[data-session-id]'))
                 .filter((el) => getComputedStyle(el).visibility === 'visible')
@@ -280,7 +280,7 @@ test.describe('T71 header checklists', () => {
         await activateSession(page, 'T71 worker')
         await expect.poll(visibleSessions).toEqual([WORKER])
 
-        // A click outside closes it too; the memo's corner does not cover the panel.
+        // The chip sends it back when it is in front, and so does a session shown from the sidebar; the memo does not cover it.
         await page.keyboard.press('Meta+J')
         await expect(page.locator(`[data-session-id="${WORKER}"] textarea[placeholder="Quick notes..."]`)).toBeVisible()
         await chip(page).click()
@@ -291,8 +291,13 @@ test.describe('T71 header checklists', () => {
             return hit !== null && el.contains(hit)
         })
         expect(onTop).toBe(true)
-        await page.locator(`[data-session-id="${WORKER}"] .xterm-screen`).click({ position: { x: 40, y: 200 } })
+        await chip(page).click()
         await expect(panel(page)).toHaveCount(0)
+        await chip(page).click()
+        await expect(panel(page)).toBeVisible()
+        await activateSession(page, 'T71 lead')
+        await expect(panel(page)).toHaveCount(0)
+        await activateSession(page, 'T71 worker')
         await page.keyboard.press('Meta+J')
 
         // --- Split view: the chip is still in the (shorter) header ------------------
@@ -335,7 +340,7 @@ test.describe('T71 header checklists', () => {
         await expect.poll(async () => (await api('GET', `/v1/checklists/${panelMade.id}`)).status).toBe(404)
         await expect(page.getByTestId('checklist-title')).not.toHaveText('Made in the panel')
 
-        // --- 390 wide: the chip stays small, the panel stays in the window --------
+        // --- 390 wide: the chip stays small, the tab stays in the window --------
         await page.keyboard.press('Escape')
         await page.locator('button[title^="Close Sidebar"]').click()
         await resizeMainWindow(app, 390, 800)
@@ -372,9 +377,7 @@ test.describe('T71 header checklists', () => {
         expect(second.status).toBe(201)
         // Look at the second one, so it is the one the header keeps.
         await chip(page).click()
-        while ((await page.getByTestId('checklist-title').textContent()) !== 'Survive the restart') {
-            await page.getByTestId('checklist-next').click()
-        }
+        await pickChecklist(page, 'Survive the restart')
         await page.keyboard.press('Escape')
         await expect(chip(page)).toHaveAttribute('data-checklist-id', second.json.checklist.id)
 
@@ -436,9 +439,7 @@ test.describe('T71 header checklists', () => {
 
         // A checklist picked by hand stays while the project does not change.
         await chip(page).click()
-        while ((await page.getByTestId('checklist-title').textContent()) !== 'Other work') {
-            await page.getByTestId('checklist-next').click()
-        }
+        await pickChecklist(page, 'Other work')
         await page.keyboard.press('Escape')
         await expect(chip(page)).toHaveAttribute('data-checklist-id', there)
         await activateSession(page, 'T71 lead')

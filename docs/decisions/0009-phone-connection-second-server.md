@@ -163,10 +163,10 @@ The person, 2026-12-18: 「모바일에서 bot 사용이 어려운데 관련 개
   answers the session id; the phone shows it in Chat. `drive` only (403 `view_only`), the Host/Origin checks as every
   POST, the device asked again after the body (401), no such bot 404. The event log records «opened the bot <name>».
 - **Answering.** `GET /api/phone/bots/<name>/questions` lists the bot's `needs_you` items, oldest asked first (the
-  checklist panel's ask box: the question, its quick replies), masked like the chat's lines — read by watch and drive
+  Checklists tab's ask box: the question, its quick replies), masked like the chat's lines — read by watch and drive
   alike, as the count is, and only from the phone page itself (another site's `Origin` or `Sec-Fetch-Site` 403, as the
   other phone reads). `POST /api/phone/checklist-items/answer` `{ checklistId, itemId, askId?, text }` is the
-  panel's answer (`ControlApiService.answerChecklistItem`, then its assignee told — `startWakeAfterAnswer`), `drive`
+  tab's answer (`ControlApiService.answerChecklistItem`, then its assignee told — `startWakeAfterAnswer`), `drive`
   only; an item not assigned to a bot the phone shows is 404 `not_a_bot_question`; a question answered or changed
   meanwhile is the service's 409, shown on the sheet in a line. The event log records «answered <bot>'s question» on
   the bot's session. The sheet is a history entry: Back closes it.
@@ -231,7 +231,7 @@ has to be seen there, and an answer given there must not be lost without a word.
   rule of its list rows: only an address the person's Mac order has switched on, else a line says why not. So does one of this Mac's
   that its lists leave out (Show Worktrees or Show Playground off).
 - **Sending again.** `POST /api/phone/inbox/send-again` `{ checklistId, itemId, answerId? }`, `drive` only. The phone names the
-  answer, the Mac has its words, and it goes the way of the checklist panel's Send again: an answer on its way, one that arrived, or
+  answer, the Mac has its words, and it goes the way of the Checklists tab's Send again: an answer on its way, one that arrived, or
   one that may have arrived is refused (409). A bot's question sheet shows what became of an answer the same way.
 - **Alerts.** A session's new request (never a repeat of an unread one) is a push: «<session> asks you», the masked text cut at 120
   characters without addresses. The first goes out at once, whatever that session's last alert was, and not while someone uses the

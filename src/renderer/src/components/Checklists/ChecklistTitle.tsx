@@ -13,7 +13,7 @@ export function ChecklistTitle({ title, locked, ops }: { title: string; locked: 
         const next = draft?.replace(/\s+/g, ' ').trim()
         if (next && next !== seenRef.current.title) void ops.update({ title: next }, seenRef.current.rev)
     }
-    // taken away while it is edited (the panel closes, another checklist takes its place): no blur comes
+    // taken away while it is edited (the tab goes behind, another checklist takes its place): no blur comes
     const leaveRef = useRef<(() => void) | null>(null)
     leaveRef.current = draft === null ? null : commit
     useEffect(() => () => leaveRef.current?.(), [])
@@ -34,7 +34,7 @@ export function ChecklistTitle({ title, locked, ops }: { title: string; locked: 
                     setDraft(null)
                 }}
                 maxLength={200}
-                className="flex-1 min-w-0 bg-white/10 rounded px-1 text-[13px] font-semibold outline-none"
+                className="flex-1 min-w-0 bg-white/10 rounded px-1 -mx-1 text-[15px] font-semibold outline-none"
             />
         )
     }
@@ -47,7 +47,7 @@ export function ChecklistTitle({ title, locked, ops }: { title: string; locked: 
                 setDraft(title)
             }}
             title={`${title} — double-click to rename`}
-            className="flex-1 min-w-0 truncate text-[13px] font-semibold cursor-default"
+            className="flex-1 min-w-0 truncate text-[15px] font-semibold cursor-default"
         >
             {title}
         </span>

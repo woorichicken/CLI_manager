@@ -52,7 +52,7 @@ interface UseKeyboardShortcutsConfig {
     onSearchSessions: () => void
     onToggleSettings: () => void
     onToggleRelated: () => void
-    /** The checklist panel in the main header — not tied to a session. */
+    /** The Checklists tab — not tied to a session. */
     onToggleChecklists: () => void
     onAddSession: (workspaceId: string, template?: TerminalTemplate) => void
     onCloseSession: (workspaceId: string, sessionId: string) => void
@@ -423,7 +423,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                 return
             }
 
-            // Same for the checklist panel: its fields are inputs, and the key should close it from there too
+            // Same for the Checklists tab: its fields are inputs, and the key should send it back from there too
             if (matchShortcut(e, shortcuts.toggleChecklists)) {
                 e.preventDefault()
                 e.stopPropagation()
