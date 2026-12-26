@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import type { ChatStars } from '../../../shared/conversation'
-import type { StarMiss, StarReach, StarredMessage } from '../../../shared/stars'
+import type { StarMiss, StarPick, StarReach, StarredMessage } from '../../../shared/stars'
 
 /** Longer than a reopened agent's conversation takes to be linked and read. */
 const WANTED_MS = 20_000
@@ -13,6 +13,7 @@ let following = false
 
 function publish(next: readonly StarredMessage[]): void {
     stars = next
+    if (picking && !next.some((star) => star.id === picking?.starId)) setPicking(null)
     for (const listener of [...starListeners]) listener()
 }
 
@@ -37,7 +38,13 @@ export function useStarredMessages(): readonly StarredMessage[] {
     return useSyncExternalStore(subscribe, () => stars)
 }
 
-export type StarMove = { kind: 'latest'; canUndo: boolean } | { kind: 'refused'; message: string; after?: StarMove }
+interface MadeMove {
+    kind: 'latest' | 'picked'
+    canUndo: boolean
+    first: StarredMessage
+}
+
+export type StarMove = MadeMove | { kind: 'refused'; message: string; after?: MadeMove }
 
 let moves: ReadonlyMap<string, StarMove> = new Map()
 const moveListeners = new Set<Listener>()
@@ -50,7 +57,7 @@ function setMove(starId: string, move: StarMove | null): void {
     for (const listener of [...moveListeners]) listener()
 }
 
-const madeMove = (starId: string): StarMove | undefined => {
+const madeMove = (starId: string): MadeMove | undefined => {
     const move = moves.get(starId)
     return move?.kind === 'refused' ? move.after : move
 }
@@ -69,10 +76,32 @@ export function forgetStarMoves(): void {
     for (const starId of moves.keys()) setMove(starId, null)
 }
 
-export async function moveStarToLatest(starId: string, sessionId: string | null): Promise<void> {
+let picking: StarPick | null = null
+const pickListeners = new Set<Listener>()
+
+function setPicking(next: StarPick | null): void {
+    picking = next
+    for (const listener of [...pickListeners]) listener()
+}
+
+const readPicking = (): StarPick | null => picking
+const subscribePicking = (listener: Listener): (() => void) => {
+    pickListeners.add(listener)
+    return () => { pickListeners.delete(listener) }
+}
+
+export const useStarPicking = (): StarPick | null => useSyncExternalStore(subscribePicking, readPicking)
+
+export function startPicking(star: StarredMessage, sessionId: string): void {
+    setPicking({ starId: star.id, sessionId, first: madeMove(star.id)?.first ?? star })
+}
+
+export async function moveStarToLatest(star: StarredMessage, sessionId: string | null): Promise<void> {
+    const starId = star.id
+    const first = madeMove(starId)?.first ?? star
     try {
         const result = await window.api.moveStar(starId, sessionId)
-        if (result.ok) setMove(starId, { kind: 'latest', canUndo: result.canUndo })
+        if (result.ok) setMove(starId, { kind: 'latest', canUndo: result.canUndo, first })
         else refuse(starId, result.message)
     } catch (error) {
         refuse(starId, messageOf(error))
@@ -141,5 +170,20 @@ export const chatStars: ChatStars = {
         if (!star) return
         wanted.delete(star[0])
         if (miss) showStarWindow({ kind: 'kept', star: star[1].star, why: miss })
+    },
+    picking: readPicking,
+    subscribePicking,
+    pick: async (turn) => {
+        const asked = picking
+        if (!asked) return { ok: false, message: 'No star is being moved.' }
+        const result = await window.api.moveStar(asked.starId, asked.sessionId, turn)
+        if (result.ok) {
+            setMove(asked.starId, { kind: 'picked', canUndo: result.canUndo, first: asked.first })
+            if (picking === asked) setPicking(null)
+        }
+        return result
+    },
+    endPicking: (sessionId) => {
+        if (picking?.sessionId === sessionId) setPicking(null)
     }
 }

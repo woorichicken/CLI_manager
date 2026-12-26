@@ -30,6 +30,9 @@ kept in the app; the Mac first, the phone in a later change.
   the same rules, so a move never ends on one that could be another. It is one write of the file: refused or failed, the star is
   where it was, and the row says why — the session is closed, the message has a star of its own, the record cannot be read. Undo
   goes to the message it was on before the first move, for as long as the app runs.
+- **Or to a message picked in the Chat itself**, not in a list of messages (the person, 2026-12-26): the session's Chat waits for
+  one press, and nothing in a message can be pressed meanwhile. Only messages on screen can be picked, the person's own too, so
+  one a filter hides cannot. Esc, Cancel, another session or Terminal end it with the star where it was.
 - **This Mac's windows only.** No phone route, no Control API, no feedback report. A phone's snapshot does not carry the
   conversation id either.
 - **A star belongs to a conversation, not to a session**: the agent's conversation id, the machine it ran on, the turn's time and

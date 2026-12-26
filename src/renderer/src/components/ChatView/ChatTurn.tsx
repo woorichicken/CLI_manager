@@ -10,6 +10,7 @@ import { isLiveWorkTurn, turnSegments, workBlockStartsOpen } from './workBlocks'
 import { answerForAgent, answerMeta, clockTime, formatElapsed, INTERRUPTED_TEXT } from './chatLib'
 import { InlineDocuments } from './InlineDocuments'
 import { ThreadChip } from './ThreadChip'
+import type { StarPlace } from './useStars'
 
 const AGENT_NAMES: Record<ChatAgent, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode' }
 const COPIED_MS = 1500
@@ -44,6 +45,7 @@ export const ChatTurn = memo(function ChatTurn({
     starred = false,
     onStar,
     onStarNote,
+    starPlace,
     onReply
 }: {
     turn: ConversationTurn
@@ -74,6 +76,7 @@ export const ChatTurn = memo(function ChatTurn({
     onStar?: (index: number) => void
     /** Its star was just made: a line to write a note on it, or `null` to leave it without. Absent: no such line. */
     onStarNote?: (text: string | null) => void
+    starPlace?: StarPlace
     /** Absent: nothing can be written here. */
     onReply?: (index: number) => void
 }) {
@@ -83,7 +86,8 @@ export const ChatTurn = memo(function ChatTurn({
             .flatMap((part) => (part.kind === 'text' && !INTERRUPTED_TEXT.test(part.text.trim()) ? [splitReply(part.text).words] : []))
             .join('\n\n')
         return (
-            <div className={`chat-turn chat-turn-user${turn.via ? ' is-api' : ''}${fromOtherSession ? ' is-other-session' : ''}`} data-testid="chat-turn" data-role="user" data-via={turn.via?.kind} data-other-session={fromOtherSession || undefined} data-turn-index={index} title={turnTime(turn.ts)}>
+            <div className={`chat-turn chat-turn-user${turn.via ? ' is-api' : ''}${fromOtherSession ? ' is-other-session' : ''}`} data-testid="chat-turn" data-role="user" data-via={turn.via?.kind} data-other-session={fromOtherSession || undefined} data-turn-index={index} data-star-place={starPlace} title={turnTime(turn.ts)}>
+                {starPlace && <StarPlaceChip place={starPlace} />}
                 {turn.via && <ApiMark via={turn.via} />}
                 {turn.threadBrief && <ThreadBriefMark note={turn.threadBrief} />}
                 {turn.botPreamble && <BotPreambleMark preamble={turn.botPreamble} />}
@@ -103,7 +107,8 @@ export const ChatTurn = memo(function ChatTurn({
         .join('\n\n')
     const settled = !(live && last)
     return (
-        <div className={`chat-turn chat-turn-assistant${fromOtherSession ? ' is-other-session' : ''}`} data-testid="chat-turn" data-role="assistant" data-other-session={fromOtherSession || undefined} data-turn-index={index}>
+        <div className={`chat-turn chat-turn-assistant${fromOtherSession ? ' is-other-session' : ''}`} data-testid="chat-turn" data-role="assistant" data-other-session={fromOtherSession || undefined} data-turn-index={index} data-star-place={starPlace}>
+            {starPlace && <StarPlaceChip place={starPlace} />}
             {segments.map((segment, segmentIndex) => {
                 const lastSegment = segmentIndex === segments.length - 1
                 if (segment.kind === 'answer') {
@@ -241,6 +246,10 @@ function BotPreambleMark({ preamble }: { preamble: string }) {
             <Bot size={11} aria-hidden="true" /> Sent with the bot preamble
         </div>
     )
+}
+
+function StarPlaceChip({ place }: { place: StarPlace }) {
+    return <span className="chat-star-chip">{place === 'now' ? '★ now here' : '☆ was here'}</span>
 }
 
 /** Keeps this message in the sidebar's ★ list. A double-click is one press. */

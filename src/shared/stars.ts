@@ -46,6 +46,12 @@ export interface StarTurnRef {
 
 export type StarResult = { ok: true } | { ok: false; message: string }
 
+export interface StarPick {
+    starId: string
+    sessionId: string
+    first: StarredMessage
+}
+
 export type StarMoveResult = { ok: true; canUndo: boolean } | { ok: false; message: string }
 
 /**
