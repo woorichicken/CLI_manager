@@ -582,25 +582,29 @@ export class ConversationService {
         return botName ? stripBotPreamble(briefed, botName) : briefed
     }
 
-    /** The conversation a star was pressed in, read again here: null when another message is at that place now. */
-    turnToStar(sessionId: string, ref: StarTurnRef): { agent: ChatAgent; read: ReadTurns } | null {
+    turnsToStar(sessionId: string, conversationId: string): { agent: ChatAgent; read: ReadTurns } | null {
         const info = this.deps.session(sessionId)
         const agent = agentOf(info)
-        if (!info?.cliSessionId || agent === null || info.cliSessionId !== ref.conversationId) return null
+        if (!info?.cliSessionId || agent === null || info.cliSessionId !== conversationId) return null
         const entry = this.entry(sessionId)
         try {
             const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
             if (!read) return null
             if (read.changed) this.bump(sessionId, entry)
             const turns = this.turnsAsShown(sessionId, info, agent, read.turns)
-            const turn = turns[ref.turnIndex]
-            if (!turn || turn.role !== ref.role || turn.ts !== ref.turnTs) return null
-            const wentOn = turn.role === 'assistant' && ref.turnIndex === turns.length - 1 && startsWithWords(turn, ref.words)
-            if (!wentOn && !sameWords(wordsOf(turn), ref.words)) return null
             return { agent, read: { turns, totalTurns: turns.length, truncated: read.truncated } }
         } finally {
             this.dropIfIdle(sessionId, entry)
         }
+    }
+
+    /** The conversation a star was pressed in, read again here: null when another message is at that place now. */
+    turnToStar(sessionId: string, ref: StarTurnRef): { agent: ChatAgent; read: ReadTurns } | null {
+        const found = this.turnsToStar(sessionId, ref.conversationId)
+        const turn = found?.read.turns[ref.turnIndex]
+        if (!found || !turn || turn.role !== ref.role || turn.ts !== ref.turnTs) return null
+        const wentOn = turn.role === 'assistant' && ref.turnIndex === found.read.turns.length - 1 && startsWithWords(turn, ref.words)
+        return wentOn || sameWords(wordsOf(turn), ref.words) ? found : null
     }
 
     /**

@@ -37,6 +37,58 @@ export function useStarredMessages(): readonly StarredMessage[] {
     return useSyncExternalStore(subscribe, () => stars)
 }
 
+export type StarMove = { kind: 'latest'; canUndo: boolean } | { kind: 'refused'; message: string; after?: StarMove }
+
+let moves: ReadonlyMap<string, StarMove> = new Map()
+const moveListeners = new Set<Listener>()
+
+function setMove(starId: string, move: StarMove | null): void {
+    const next = new Map(moves)
+    if (move) next.set(starId, move)
+    else next.delete(starId)
+    moves = next
+    for (const listener of [...moveListeners]) listener()
+}
+
+const madeMove = (starId: string): StarMove | undefined => {
+    const move = moves.get(starId)
+    return move?.kind === 'refused' ? move.after : move
+}
+
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+const refuse = (starId: string, message: string): void => setMove(starId, { kind: 'refused', message, after: madeMove(starId) })
+
+export function useStarMoves(): ReadonlyMap<string, StarMove> {
+    return useSyncExternalStore((listener) => {
+        moveListeners.add(listener)
+        return () => { moveListeners.delete(listener) }
+    }, () => moves)
+}
+
+export function forgetStarMoves(): void {
+    for (const starId of moves.keys()) setMove(starId, null)
+}
+
+export async function moveStarToLatest(starId: string, sessionId: string | null): Promise<void> {
+    try {
+        const result = await window.api.moveStar(starId, sessionId)
+        if (result.ok) setMove(starId, { kind: 'latest', canUndo: result.canUndo })
+        else refuse(starId, result.message)
+    } catch (error) {
+        refuse(starId, messageOf(error))
+    }
+}
+
+export async function undoStarMove(starId: string): Promise<void> {
+    try {
+        const result = await window.api.undoStarMove(starId)
+        if (result.ok) setMove(starId, null)
+        else refuse(starId, result.message)
+    } catch (error) {
+        refuse(starId, messageOf(error))
+    }
+}
+
 export type StarWindow =
     | { kind: 'reopen'; star: StarredMessage; sessionMovedOn: boolean }
     | { kind: 'kept'; star: StarredMessage; why: Exclude<StarReach, 'closed'> | StarMiss }
