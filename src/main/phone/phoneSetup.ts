@@ -14,7 +14,7 @@ import type { TerminalEventLog } from '../TerminalEventLog'
 import type { TerminalManager } from '../TerminalManager'
 import type { TerminalMirror } from '../TerminalMirror'
 import type { PhoneBot, PhoneBotAnswerResponse, PhoneBotOpenResponse, PhoneBotQuestion, PhoneBotTodo, PhoneSession, PhoneSessionsResponse, PhoneSessionState, PhoneUsageResponse } from '../../shared/phone'
-import type { AgentStatusUpdate, AppConfig, Checklist, PhoneSettings, PhoneState, SessionFolder, SessionRelation, TerminalSession, TerminalTemplate, UsageSnapshot, UserSettings, Workspace, WorkspaceFolder } from '../../shared/types'
+import type { AgentStatusUpdate, AppConfig, Checklist, PhoneSettings, PhoneState, SessionFolder, SessionRelation, TerminalSession, TerminalTemplate, UserSettings, Workspace, WorkspaceFolder } from '../../shared/types'
 import { visibleAiControl, botsShown, DEFAULT_PHONE, hiddenBotNames, playgroundShown } from '../../shared/types'
 import { remoteHostLabel, type RemoteConnectionState } from '../../shared/remoteSession'
 import { chatAgentOf, DEFAULT_QUICK_REPLIES, keepQuickReplyColors, type ChatThread } from '../../shared/conversation'
@@ -41,7 +41,6 @@ import { phoneTemplateLogo } from './templateLogos'
 import { TailscaleStatus } from './tailscaleStatus'
 import { currentMacDisplayName, macsForPhoneMe, resolvePhoneMacOrder, sanitizeSavedMacOrder } from './phoneMacOrder'
 import { phoneQueueHooks } from './phoneQueue'
-import { AgentSwapReader, appUsageForPhone, runAgentSwapInLoginShell, type AgentSwapRun } from './phoneUsage'
 import type { PhoneFeedbackDeps } from './phoneFeedback'
 
 /**
@@ -63,10 +62,7 @@ export interface PhoneSetupDeps {
     mirror: TerminalMirror
     eventLog: TerminalEventLog
     conversation: ConversationService
-    /** the app's own usage reading (UsageTracker); absent, the usage view shows agent-swap's only */
-    usageSnapshot?(): UsageSnapshot
-    /** `aswap list --json`; tests hand a fake. Absent: the user's login shell */
-    agentSwapRun?: AgentSwapRun
+    usage(): Promise<PhoneUsageResponse>
     /** the Control API's rename: the sidebar follows at once. Returns the name kept, null for no such session */
     renameSession?(sessionId: string, name: string): string | null | Promise<string | null>
     /** the memo written from the phone (ControlApiService.setSessionMemo): false for no such session */
@@ -389,12 +385,6 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         return botItemSections(botItemsOf(deps.bots.checklists(), name)).upNext
             .map(({ checklistId, checklistTitle, itemId, n, text, state, wait }) => ({ checklistId, checklistTitle, itemId, n, text, state, wait }))
     }
-    // agent-swap is asked only while a phone looks at the usage view (3b4efdfc)
-    const agentSwap = new AgentSwapReader(deps.agentSwapRun ?? runAgentSwapInLoginShell())
-    const usage = async (): Promise<PhoneUsageResponse> => ({
-        app: appUsageForPhone(deps.usageSnapshot?.() ?? {}),
-        agentSwap: await agentSwap.read()
-    })
     // the store keeps page 1 in `memo` and the rest in `memoPages` (SessionMemo · memoPagesOf)
     const readMemo = (id: string): string[] | null => {
         for (const workspace of workspaces()) {
@@ -468,7 +458,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         statusPoller: poller,
         listSessions,
         sessionExists,
-        usage,
+        usage: deps.usage,
         readMemo,
         readRelated,
         sessionMentions,

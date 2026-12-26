@@ -249,6 +249,7 @@ test('T126 phone: ☰ → Usage shows agent-swap accounts over the chat, read on
     const list = swapList()
     const shift = Date.now() - NOW
     const moved = JSON.parse(JSON.stringify(list), (key, value) => (typeof value === 'string' && /^\d{4}-\d\d-\d\dT/.test(value) ? new Date(Date.parse(value) + shift).toISOString() : key === 'resetsAt' && typeof value === 'number' ? value + Math.floor(shift / 1000) : value))
+    moved.otherAgents.codex.secondary.windowMinutes = 10080
     const json = path.join(home, 'aswap.json')
     fs.writeFileSync(json, JSON.stringify(moved))
     const runs = path.join(home, 'runs.txt')
@@ -279,9 +280,8 @@ test('T126 phone: ☰ → Usage shows agent-swap accounts over the chat, read on
     await expect(first.getByTestId('phone-usage-account-7d')).toHaveAttribute('data-used', '91')
     await expect(first.getByTestId('phone-usage-runs-out')).toContainText('Runs out in')
     await expect(phone.getByTestId('phone-usage-account').nth(1)).toContainText('work')
-    await expect(phone.getByTestId('phone-usage-swap-codex-secondary')).toHaveAttribute('data-used', '63')
-    // a fresh Mac: the app has read nothing of its own yet (CODEX_HOME is a temp folder)
-    await expect(phone.getByTestId('phone-usage-codex')).toHaveCount(0)
+    await expect(phone.getByTestId('phone-usage-codex-7d')).toHaveAttribute('data-used', '63')
+    await expect(phone.getByTestId('phone-usage-codex')).toHaveCount(1)
     expect(await panel.textContent()).not.toContain('first.person')
     await shot(phone, 't126-phone-usage-390')
     // drawn on top: toBeVisible also passes for an element under the chat
@@ -297,6 +297,39 @@ test('T126 phone: ☰ → Usage shows agent-swap accounts over the chat, read on
     // ↻ inside a minute: the Mac answers from what it read, agent-swap runs once
     await tap(cdp, phone, '[data-testid="phone-usage-refresh"]')
     await expect(phone.getByTestId('phone-usage-account')).toHaveCount(2)
+    expect(fs.readFileSync(runs, 'utf8').trim().split('\n')).toHaveLength(1)
+
+    const bar = page.getByRole('button', { name: 'Usage', exact: true })
+    const dialog = page.getByRole('dialog', { name: 'Usage' })
+    await bar.click()
+    await expect(dialog).toContainText('work')
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    const plugin = path.join(home, 'usage-plugin')
+    fs.mkdirSync(plugin)
+    fs.writeFileSync(path.join(plugin, 'climanager-plugin.json'), JSON.stringify({ id: 'usage-test', name: 'Example', version: '1', server: 'server.cjs', usage: { title: 'Example' } }))
+    const reply = {
+        readAt: new Date().toISOString(),
+        services: [{ name: 'Claude Code', agent: 'claude', rows: [{ label: 'from-plugin', active: true, windows: [{ label: '7d', usedPercent: 57, resetsAt: new Date(Date.now() + HOUR).toISOString() }] }] }]
+    }
+    fs.writeFileSync(path.join(plugin, 'server.cjs'), `require('readline').createInterface({ input: process.stdin }).on('line', line => {
+        const { id, method } = JSON.parse(line)
+        if (method === 'usage.read') console.log(JSON.stringify({ id, result: ${JSON.stringify(reply)} }))
+    })`)
+    expect(await page.evaluate(async dir => {
+        const result = await window.api.previewPluginFolder(dir)
+        if (result.status !== 'ok') return result.status
+        const installed = await window.api.approvePluginInstall(result.preview.token)
+        await window.api.setPluginsEnabled(true)
+        return installed.status
+    }, plugin)).toBe('ok')
+    await tap(cdp, phone, '[data-testid="phone-usage-refresh"]')
+    await expect(panel).toContainText('from-plugin')
+    await expect(panel).not.toContainText('work')
+    await expect(bar).toContainText('57%')
+    await bar.click()
+    await expect(dialog).toContainText('from-plugin')
+    await page.keyboard.press('Escape')
     expect(fs.readFileSync(runs, 'utf8').trim().split('\n')).toHaveLength(1)
 
     // Back closes it, as it closes the Dock — and stays on the session

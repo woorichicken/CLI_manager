@@ -29,6 +29,8 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **Usage plugins** (`feat/usage-list-plugin-1227`) — Once the release with `usage.read` is installed (`GET /v1/health` version ≥1.65.0), sync `~/skills/macbook-cc/climanager-plugin/scripts/manifest.mjs` with `src/main/plugins/pluginManifest.ts`, run `manifest.test.mjs` and document the version floor. Earlier apps ignore `usage`.
+
 - **Teach `clim` to start a session whose shell was lost** (branch `fix/lost-shell-enter-1225`)
   - **Waits for**: the release that carries it — `GET /v1/sessions/:id` has `hostLost` (an older app has no such field).
   - **Do**: in `~/skills/macbook-cc/climanager-session/scripts/clim.mjs`, where an `exited` session says «close it and open a new one»:

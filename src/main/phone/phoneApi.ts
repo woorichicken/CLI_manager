@@ -1,3 +1,4 @@
+import { maskUsageList } from '../UsageListReader'
 import type http from 'http'
 import type {
     AttachResult,
@@ -281,7 +282,7 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
     if (path === PHONE_API.usage && method === 'GET' && deps.usage) {
         const body = await deps.usage()
         if (!deps.stillAllowed()) return refuseRevoked(res)
-        send(res, 200, body)
+        send(res, 200, maskUsageList(body, deps.maskLine))
         return
     }
 

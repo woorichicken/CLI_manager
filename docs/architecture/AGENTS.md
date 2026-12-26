@@ -74,7 +74,8 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
 - 제공자가 **직접 보고한 값** (추정 아님, `/usage`·`/status`와 일치)
   - Claude Code: statusLine payload의 `rate_limits.five_hour` / `.seven_day`
   - Codex: `~/.codex/sessions/**/rollout-*.jsonl`의 `rate_limits` — **주간 윈도우 기준**
-- StatusBar 우측에 표시, 임계값 초과 시 데스크톱 알림 (Settings > Agents에서 % 조절)
+- 임계값 알림(Settings › Agents)과 Control API `/v1/usage`는 계속 이 두 값을 쓴다.
+- StatusBar를 누르거나 폰에서 Usage를 열면 main의 `UsageListReader`가 같은 목록을 준다. [사용량 플러그인](plugins.md#usage)이 없으면 막대는 앱 값만, 목록은 agent-swap에서 읽고 빠진 서비스만 앱 값으로 채운다.
 
 #### 10. Diff Review (NEW)
 - 헤더 Source Control 옆 버튼 → 중앙 모달
@@ -448,6 +449,7 @@ User Action (Renderer)
 - `agent-status-observed`: 렌더러가 관측한 상태 보고 (우선순위 판정은 main이 담당)
 - `get-session-screen-statuses` / `session-screen-status` (main → renderer): 화면으로 읽은 사이드바 상태 점. 메시지는 `{ enabled, reset, changes }` — 켜고 끌 때 `reset`, 그 사이엔 바뀐 세션만. 끄면 아무것도 안 온다
 - `get-usage-snapshot` / `usage-update` / `usage-threshold`: 사용량 조회·브로드캐스트·임계값 알림
+- `get-usage-list` → `UsageList`(목록) · `get-usage-bar` / `usage-bar-update` → `UsageList`(막대)
 - `set-usage-alerts`: 알림 임계값 저장
 
 #### Diff Review (NEW)

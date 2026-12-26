@@ -1,3 +1,4 @@
+import type { UsageList } from '../shared/usageList'
 import type { ResourceAnswer, ResourceHistoryView, ResourceRange, ResourcesAtView, ResourcesNow } from '../shared/resources'
 import type { OwnerAnswer, OwnerCronAction, OwnerCronChoices, OwnerCronDetail, OwnerMac, SharedWorkState } from '../shared/sharedCrons'
 import type { SharedKind } from '../shared/sharedWork'
@@ -533,6 +534,13 @@ const api = {
 
     // --- Usage -------------------------------------------------------------
 
+    getUsageList: (): Promise<UsageList> => ipcRenderer.invoke('get-usage-list'),
+    getUsageBar: (): Promise<UsageList> => ipcRenderer.invoke('get-usage-bar'),
+    onUsageBarUpdate: (callback: (list: UsageList) => void) => {
+        const listener = (_e: unknown, list: UsageList) => callback(list)
+        ipcRenderer.on('usage-bar-update', listener)
+        return () => ipcRenderer.removeListener('usage-bar-update', listener)
+    },
     getUsageSnapshot: (): Promise<UsageSnapshot> => ipcRenderer.invoke('get-usage-snapshot'),
     setUsageAlerts: (settings: UsageAlertSettings): Promise<boolean> =>
         ipcRenderer.invoke('set-usage-alerts', settings),
