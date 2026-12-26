@@ -530,7 +530,7 @@ export class ControlApiServer {
             route('GET', '/v1/sessions/:id/conversations', ({ params }) => service.listAgentConversations(params.id)),
             route('POST', '/v1/sessions/:id/conversation', ({ params, body, client, caller }) => service.connectAgentConversation(params.id, {
                 agent: optionalString(body, 'agent') as 'claude' | 'codex',
-                id: optionalString(body, 'id') ?? '',
+                id: optionalString(body, 'id'),
                 resume: optionalBoolean(body, 'resume'),
                 force: optionalBoolean(body, 'force')
             }, client, caller)),

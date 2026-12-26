@@ -847,6 +847,8 @@ export interface AgentConversationFront {
     startedAt: number | null
     pid?: number
     argv?: string
+    /** the running Claude's configuration folder, when it is not the app's own */
+    claudeConfigDir?: string
 }
 
 export interface AgentConversationLink {
@@ -862,6 +864,8 @@ export interface AgentConversationItem {
     firstMessage: string
     bytes: number
     startedHere: boolean
+    /** the one the agent in front is on now: first in the list */
+    running: boolean
     linkedTo: AgentConversationLink | null
 }
 
@@ -873,9 +877,10 @@ export interface AgentConversationList {
     truncated: boolean
 }
 
+/** Without `id`: the conversation the agent in front is on. */
 export interface AgentConversationConnectInput {
-    agent: ConversationAgent
-    id: string
+    agent?: ConversationAgent
+    id?: string
     resume?: boolean
     force?: boolean
 }

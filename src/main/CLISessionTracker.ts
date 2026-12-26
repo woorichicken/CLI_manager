@@ -1,7 +1,7 @@
 import { homedir } from 'os'
 import { v4 as uuidv4 } from 'uuid'
 import { maskSecretLines } from './maskSecrets'
-import { commandWords, decideAgentCommand, lastCommandWords } from '../shared/agentCommand'
+import { commandWords, decideAgentCommand, lastCommandWords, launchedWordsAt, launchesClaudeAccount } from '../shared/agentCommand'
 import type { FoundClaude } from './ClaudeSessionSync'
 import { isInteractiveCodex, parseCodexResumePosition } from './CodexSessionLocator'
 
@@ -383,8 +383,13 @@ export class CLISessionTracker {
             const { typed, gap, split } = this.enteredLine(terminalId)
             this.startLine(terminalId)
             this.noteEnter(terminalId)
-            if (!this.startsAgent(typed) && !this.startsAgent(entered)) return false
-            onStart({ typed, gap, split, text: entered, allText: text.trim(), at: this.enteredAt.get(terminalId)! })
+            const start: EnteredStart = { typed, gap, split, text: entered, allText: text.trim(), at: this.enteredAt.get(terminalId)! }
+            if (!this.startsAgent(typed) && !this.startsAgent(entered)) {
+                // An account launcher takes no id of ours: its line goes in as it is, and is kept for the Claude found later
+                if (launchesClaudeAccount(typed || entered, (name) => this.aliases.get(name))) this.noteClaudeLine(terminalId, start, false)
+                return false
+            }
+            onStart(start)
             return true
         }
 
@@ -402,16 +407,17 @@ export class CLISessionTracker {
 
     /**
      * The command that opens the conversation of a found Claude again, its alias and options included. One is taken only when
-     * the running Claude was given its very words: the entered line, else what the session had saved. Not known: `claude`.
+     * the running Claude was given its very words: the entered line, else one the session has, `saved` first. Not known: `claude`.
      */
-    commandOfFoundClaude(terminalId: string, found: FoundClaude, saved?: string): string {
+    commandOfFoundClaude(terminalId: string, found: FoundClaude, saved?: string, ...others: Array<string | undefined>): string {
         if (saved && found.sameProcess) return saved
+        const kept = [saved, ...others].filter((command) => command !== undefined)
         const entered = (this.claudeLines.get(terminalId) ?? []).filter(({ line, at }) => at <= found.startedAt && this.wasGiven('claude', line, found.argv)).at(-1)
-        if (saved && saved === entered?.all) return saved
+        if (entered && kept.includes(entered.all)) return entered.all
         // After another line the commands before `claude` are not known to be the ones that ran
         const all = entered?.whole && found.startedAt < (entered.nextAt ?? Infinity)
         return (entered && (all ? entered.line : this.claudeCommandAlone(entered.line)))
-            ?? (saved && this.wasGiven('claude', saved, found.argv, true) ? saved : 'claude')
+            ?? kept.find((command) => this.wasGiven('claude', command, found.argv, true)) ?? 'claude'
     }
 
     private noteEnter(terminalId: string): void {
@@ -440,7 +446,7 @@ export class CLISessionTracker {
     /** This line goes in as it was typed, now. `toShell`: a shell reads it; else that is not known. */
     noteClaudeLine(terminalId: string, { typed, gap, text, allText, at }: EnteredStart, toShell: boolean): void {
         const line = gap ? text || typed : typed
-        if (!line || !this.shouldIntercept(line)) return
+        if (!line || (!this.shouldIntercept(line) && !launchesClaudeAccount(line, (name) => this.aliases.get(name)))) return
         const enteredAt = this.enteredAt.get(terminalId) ?? at
         const entry: ClaudeLine = { line, all: allText || line, whole: toShell && !gap, at, nextAt: enteredAt > at ? enteredAt : undefined }
         this.claudeLines.set(terminalId, [...(this.claudeLines.get(terminalId) ?? []), entry].slice(-LINES_KEPT))
@@ -515,7 +521,7 @@ export class CLISessionTracker {
     private wordsRun(line: string): string[] {
         const { tokens, aliasable } = lastCommandTokens(line)
         let expansion = tokens.length > 0 ? this.aliasOf(tokens[0], aliasable) : undefined
-        if (!expansion) return commandWords(line)
+        if (!expansion) return this.agentWords(commandWords(line))
         let words = tokens
         const resolved = new Set<string>()
         while (expansion && !resolved.has(words[0])) {
@@ -523,7 +529,13 @@ export class CLISessionTracker {
             words = [...commandWords(expansion), ...words.slice(1)]
             expansion = this.aliasOf(words[0] ?? '', true)
         }
-        return words
+        return this.agentWords(words)
+    }
+
+    /** What an account launcher runs is Claude with the words it is handed. */
+    private agentWords(words: string[]): string[] {
+        const at = launchedWordsAt(words)
+        return at === null ? words : ['claude', ...words.slice(at)]
     }
 
     /** Whether the Codex running as `argv` is the one this line starts. */
