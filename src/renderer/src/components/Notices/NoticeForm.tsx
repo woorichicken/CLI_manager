@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react'
+import { Button } from '../ui'
 import clsx from 'clsx'
 import type { NoticeDraft, NoticeMacs, NoticeTarget, NoticeView, SessionFolder } from '../../../../shared/types'
 import { SESSION_WORK_ROLES, SESSION_WORK_ROLE_LABELS, type SessionWorkRole } from '../../../../shared/sessionLabels'
@@ -276,16 +277,16 @@ export function NoticeForm({ sessions: openSessions, folders, macs, grouped, onP
             </div>
             {error && <p data-notice-error className="text-xs text-red-300">{error}</p>}
             <div className="flex justify-end gap-2">
-                <button type="button" onClick={onCancel} className="h-7 px-3 rounded text-xs text-gray-300 hover:bg-white/10">Cancel</button>
-                <button
+                <Button type="button" onClick={onCancel}>Cancel</Button>
+                <Button
                     type="button"
+                    variant="primary"
                     data-notice-post
                     disabled={posting}
                     onClick={() => void post()}
-                    className="h-7 px-3 rounded text-xs bg-blue-500/80 text-white hover:bg-blue-500 disabled:opacity-50"
                 >
                     {editing ? 'Save' : 'Post notice'}
-                </button>
+                </Button>
             </div>
         </div>
     )
