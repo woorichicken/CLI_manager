@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { ConversationService } from '../../src/main/ConversationService'
 import { TranscriptReader } from '../../src/main/TranscriptReader'
+import { chatSendOptions } from '../../src/shared/conversation'
 import { maskSnapshot } from '../../src/main/phone/phoneApi'
 
 for (const busy of [false, true]) {
@@ -25,6 +26,10 @@ for (const busy of [false, true]) {
         try {
             const first = maskSnapshot(await service.getConversation('s'), (line) => line)
             expect(first.conversationId).toBeUndefined()
+            const unknown = chatSendOptions({ draftTarget: null })
+            expect(await service.send('s', 'words', undefined, unknown)).toMatchObject({
+                status: 'rejected', reason: 'conversation_changed', currentTarget: first.draftTarget
+            })
             cliSessionId = 'second'
             const result = await service.send('s', 'words', undefined, { draftTarget: first.draftTarget })
             expect(result).toMatchObject({ status: 'rejected', reason: 'conversation_changed' })

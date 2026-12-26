@@ -13,7 +13,7 @@ let question = ''
 const calls: string[] = []
 const transport = {
     getConversation: async (sessionId: string) => ({
-        sessionId, agent: 'claude', draftTarget: target, remoteHost: 'Mini', working: false, inputShown: true, revision,
+        sessionId, agent: 'claude', draftTarget: target === 'unknown' ? undefined : target, remoteHost: 'Mini', working: false, inputShown: true, revision,
         turns: [{ role: 'assistant', ts: '2026-01-01T00:00:00Z', parts: [{kind: 'text', text: 'Answer ' + target}] }],
         totalTurns: 1, truncated: false, queued: [], meta: null,
         prompt: question ? { signature: question, question, kind: 'question', answerable: true, context: [], multi: false,
@@ -22,6 +22,7 @@ const transport = {
     subscribe: (_, fn) => { changed = () => fn(++revision); return () => {} },
     send: async (id, text, options) => { calls.push('message ' + text + ' ' + options?.draftTarget); return {status:'sent'} },
     answerPrompt: async (id, answer) => { calls.push(answer.signature + ' ' + (answer.customText ?? answer.optionIndex)); return {status:'sent'} },
+    uploadRemoteAttachment: async (_, file) => ({status:'attached', path:'/project/' + file.name}),
     listCommands: async () => [], listBackgroundTasks: async () => ({tasks: []}), searchFiles: async () => []
 }
 const show = (id: string) => root.render(<ChatView key={id} sessionId={id} transport={transport} touch onOpenTerminal={() => {}} />)
@@ -121,3 +122,25 @@ test('T1770 an answer belongs to one question', async () => {
     expect(await calls()).toEqual([])
     await expect(field()).toHaveValue('words')
 })
+
+for (const target of ['B', 'unknown']) {
+    test('T1770 a complete reply can be confirmed for ' + target, async () => {
+        await view.page.getByTestId('chat-reply').click()
+        await field().fill('my words')
+        await view.page.getByTestId('chat-attach-input').setInputFiles({ name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('sample') })
+        const attachment = view.page.getByTestId('chat-attachment')
+        await expect(attachment).toHaveAttribute('data-state', 'ready')
+        await update(target)
+        await send().click()
+        expect(await calls()).toEqual([])
+        await expect(view.page.getByTestId('chat-composer-note')).toContainText(/conversation/i)
+        await expect(field()).toHaveValue('my words')
+        await expect(attachment).toHaveAttribute('data-state', 'ready')
+        await expect(view.page.getByTestId('chat-reply-card')).toContainText('Answer A')
+        await send().click()
+        await expect.poll(calls).toHaveLength(1)
+        expect((await calls())[0]).toMatch(/Answer A[\s\S]*note\.txt my words/)
+        expect((await calls())[0].endsWith(target === 'unknown' ? ' null' : ' B')).toBe(true)
+        await expect(attachment).toHaveCount(0)
+    })
+}

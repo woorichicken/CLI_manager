@@ -412,7 +412,7 @@ export type ChatSendResult =
            * row of typed text in Claude's box (ChatSendOptions.clearDraft). Absent otherwise.
            */
           draft?: string
-          currentTarget?: string
+          currentTarget?: string | null
       }
 
 /**
@@ -442,7 +442,8 @@ export interface ChatSendOptions {
      * refusal reported and the person agreed to clear). Otherwise refused, with the box's text now.
      */
     clearDraft?: string
-    draftTarget?: string
+    /** An explicit null confirms a conversation with no known ID. Older callers omit the field. */
+    draftTarget?: string | null
 }
 
 export const DRAFT_TARGET_CHANGED = 'The conversation changed. Send again to send here.'
@@ -452,7 +453,7 @@ export function chatSendOptions(value: unknown): ChatSendOptions {
     const { clearDraft, draftTarget } = value as ChatSendOptions
     return {
         ...(typeof clearDraft === 'string' ? { clearDraft } : {}),
-        ...(typeof draftTarget === 'string' ? { draftTarget } : {})
+        ...(typeof draftTarget === 'string' || draftTarget === null ? { draftTarget } : {})
     }
 }
 

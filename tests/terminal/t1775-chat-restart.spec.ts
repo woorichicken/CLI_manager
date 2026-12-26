@@ -21,7 +21,7 @@ test('T1775 a restored draft needs confirmation for a different conversation', a
             sessions: [{ id, name: 'Agent', cliSessionId, cliToolName: 'claude', cliCommand }]
         }], {
             settings: { showHomeWorkspace: false },
-            env: { CLIMANAGER_HOME: path.join(home, 'clim'), CLAUDE_CONFIG_DIR: claude, CODEX_HOME: path.join(home, 'codex') },
+            env: { HOME: home, CLIMANAGER_HOME: path.join(home, 'clim'), CLAUDE_CONFIG_DIR: claude, CODEX_HOME: path.join(home, 'codex') },
             beforeLaunch: async (dir) => {
                 if (saved) fs.cpSync(path.join(saved, 'Local Storage'), path.join(dir, 'Local Storage'), { recursive: true })
             }
@@ -35,16 +35,30 @@ test('T1775 a restored draft needs confirmation for a different conversation', a
         return { box: chat.getByTestId('chat-composer'), note: chat.getByTestId('chat-composer-note'), file }
     }
     try {
-        const first = await open('17750000-0000-4000-8000-000000000002')
-        await first.box.fill(words)
-        const original = app!
-        await original.app.close()
-        let next
-        try {
-            next = await open('17750000-0000-4000-8000-000000000003', original.userDataDir)
-        } finally {
-            await closeApp(original)
+        const firstId = '17750000-0000-4000-8000-000000000002'
+        const first = await open(firstId)
+        const target = () => app!.page.evaluate((session) => window.api.getConversation(session).then((s) => s?.draftTarget), id)
+        const originalTarget = await target()
+        expect(originalTarget).toBeTruthy()
+        for (const name of ['sample-one', 'sample-two']) {
+            const result = await app!.page.evaluate((profile) => window.api.setLocalClaudeAccount({ mode: 'fixed', name: profile }), name)
+            expect(result).toMatchObject({ ok: true, view: { name } })
+            expect(await target()).toBe(originalTarget)
         }
+        await first.box.fill(words)
+        const restart = async (conversation: string) => {
+            const original = app!
+            await original.app.close()
+            try {
+                return await open(conversation, original.userDataDir)
+            } finally {
+                await closeApp(original)
+            }
+        }
+        const resumed = await restart(firstId)
+        await expect(resumed.box).toHaveValue(words)
+        expect(await target()).toBe(originalTarget)
+        const next = await restart('17750000-0000-4000-8000-000000000003')
         await expect(next.box).toHaveValue(words)
         await next.box.press('Enter')
         await expect(next.note).toContainText(/conversation/i)

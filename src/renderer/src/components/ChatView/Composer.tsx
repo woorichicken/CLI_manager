@@ -231,7 +231,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const attachmentsRef = useRef<Attachment[]>([])
     attachmentsRef.current = attachments
     const answerFor = useRef<string | null>(null)
-    const retryHere = useRef<{ target: string; message: string } | null>(null)
+    const retryHere = useRef<{ target: string | null; message: string } | null>(null)
     const shownSession = useRef(sessionId)
     shownSession.current = sessionId
     const gone = useRef(false)
@@ -655,10 +655,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         }
         const outgoing = quoting.text
         const origin = readDraftTarget(sessionId)
-        const confirmed = draftTarget && retryHere.current?.target === draftTarget && retryHere.current.message === outgoing
-        if (origin && origin !== draftTarget && !confirmed) {
-            retryHere.current = draftTarget ? { target: draftTarget, message: outgoing } : null
-            setNotice({ tone: 'error', text: draftTarget ? DRAFT_TARGET_CHANGED : 'Waiting for the conversation. Your draft is still here.' })
+        const target = draftTarget ?? null
+        const confirmed = retryHere.current?.target === target && retryHere.current.message === outgoing
+        if (origin && origin !== target && !confirmed) {
+            retryHere.current = { target, message: outgoing }
+            setNotice({ tone: 'error', text: target ? DRAFT_TARGET_CHANGED : 'Conversation unknown. Send again to send here.' })
             return
         }
         retryHere.current = null
@@ -679,7 +680,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         setBusyDraft(null)
         let result: ChatSendResult
         try {
-            result = await onSend(outgoing, draftTarget ? { ...options, draftTarget } : options)
+            result = await onSend(outgoing, target || origin ? { ...options, draftTarget: target } : options)
         } catch (error) {
             result = { status: 'rejected', reason: 'not_running', message: error instanceof Error ? error.message : String(error) }
         }
@@ -692,7 +693,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             return
         }
         if (result.status === 'rejected') {
-            if (result.reason === 'conversation_changed' && result.currentTarget) {
+            if (result.reason === 'conversation_changed' && result.currentTarget !== undefined) {
                 retryHere.current = { target: result.currentTarget, message: outgoing }
             }
             if (result.reason === 'input_busy' && result.draft !== undefined) setBusyDraft(result.draft)

@@ -896,7 +896,7 @@ export class ConversationService {
 
         const changed = (): ChatSendResult | null => {
             if (options.draftTarget === undefined) return null
-            const currentTarget = draftTarget(sessionId, this.deps.session(sessionId))
+            const currentTarget = draftTarget(sessionId, this.deps.session(sessionId)) ?? null
             return currentTarget === options.draftTarget ? null : {
                 status: 'rejected', reason: 'conversation_changed', currentTarget, message: DRAFT_TARGET_CHANGED
             }
