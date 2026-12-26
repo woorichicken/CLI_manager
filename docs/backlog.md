@@ -701,10 +701,10 @@ Any session may append to `## Open` without running a curation skill.
 
 ### P1 증명 스펙 대부분이 CI 에 없다
 - Discovered: 2026-12-05 verify-system 적용.
-- Evidence: `.github/workflows/ci.yml` 은 loop-counter · t1 · t4 · t5 · t6 · t7 · t8 · t9 · t31 만 돈다. P1 지도의 증명 스펙 t15 · t21 · t74 · t75 · t76 · t79 · t11 은 없다 — `ci-green` 이 초록이어도 그 기능은 증명되지 않는다. ship-bar `e2e-changed` 가 로컬 실행으로 메운다.
+- Evidence: `.github/workflows/ci.yml` 의 시험 목록에 P1 지도의 증명 스펙 t15 · t21 · t74 · t76 · t11 이 없다(t75 · t79 는 2026-12-27 에 넣음) — `ci-green` 이 초록이어도 그 기능은 증명되지 않는다. ship-bar `e2e-changed` 가 로컬 실행으로 메운다.
 - Why deferred: CI 시간(이미 25분 상한 근처)과 macOS 러너 비용을 사람이 정해야 한다. CI 는 T3 경로다.
 - Trigger: P1 회귀가 로컬 `e2e-changed` 를 건너뛰고 머지된 일이 한 번이라도 생기면.
-- Fix direction: 단위(app 안 띄우는) 스펙 t75 · t79 부터 ci.yml 에 더하고 시간을 잰다. 앱을 띄우는 t15 · t74 · t76 은 따로 판단.
+- Fix direction: 앱을 띄우는 것만 남았다. june 단독 실행 t21 2.8초 · t11 18.9초 · t76 33.6초 · t15 41.3초 · t74 98.7초(2026-12-26) — 넣을지는 맥 러너 대기부터 줄인 뒤 판단.
 - Owner: 없음
 
 ### 폰 ↔ Mac 격차 — 메모를 한눈에 보는 화면이 폰에 없다 (Mac 짝: Memos 탭)
