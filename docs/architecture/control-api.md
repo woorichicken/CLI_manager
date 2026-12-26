@@ -698,6 +698,7 @@ Connections require a strict UUID, a real-path folder match, and no other termin
 conversation. While Claude or Codex runs in front, only the conversation it is on can be linked, by its id too. When the
 app cannot tell which that is, `force:true` with an id takes the caller's word: for Claude always, for
 Codex outside the −2s/+30s start window. A running Claude's conversation is looked for in its own configuration folder only.
+The command saved with it is the one of the session's that this Claude was started with, else the words it runs with.
 Force cannot switch a foreground agent to another agent's conversation, or bypass duplicate
 links, folders, a held conversation, or an unknown foreground. `resume:true` requires a shell both
 at discovery and immediately before input. A pending startup restore is `input_busy` until its input attempt finishes. After a mirror flush, a question is `awaiting_input`,
@@ -740,6 +741,10 @@ Claude Code keeps its registry (`sessions/<pid>.json`), conversations and plans 
   any API answer.
 - **Opened again**: `cswap run 2 --require-session -- <options>` gets `--resume <id>` behind its own words, so the account and the
   options stay. When only the folder is known, the command is typed with `CLAUDE_CONFIG_DIR='<folder>'` in front. Threads too.
+  A line is used again with its options only when the running Claude was given those very words. When none is known to be, the
+  account stays and the options go: the session's first line is not put in their place, for it may allow more.
+- **Bots**: `session.json` keeps the folder too (`claudeConfigDir`), and `otherWords` when that Claude did not run with `bot.json`'s
+  words: it is then opened again on that account without `bot.json`'s options.
 - A session opened on another Mac is found there the same way (`remoteTranscriptProbe`).
 
 Coverage: T1566.

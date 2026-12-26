@@ -407,16 +407,17 @@ export class CLISessionTracker {
 
     /**
      * The command that opens the conversation of a found Claude again, its alias and options included. One is taken only when
-     * the running Claude was given its very words: the entered line, else what the session had saved. Not known: `claude`.
+     * the running Claude was given its very words: the entered line, else one the session has, `saved` first. Not known: `claude`.
      */
-    commandOfFoundClaude(terminalId: string, found: FoundClaude, saved?: string): string {
+    commandOfFoundClaude(terminalId: string, found: FoundClaude, saved?: string, ...others: Array<string | undefined>): string {
         if (saved && found.sameProcess) return saved
+        const kept = [saved, ...others].filter((command) => command !== undefined)
         const entered = (this.claudeLines.get(terminalId) ?? []).filter(({ line, at }) => at <= found.startedAt && this.wasGiven('claude', line, found.argv)).at(-1)
-        if (saved && saved === entered?.all) return saved
+        if (entered && kept.includes(entered.all)) return entered.all
         // After another line the commands before `claude` are not known to be the ones that ran
         const all = entered?.whole && found.startedAt < (entered.nextAt ?? Infinity)
         return (entered && (all ? entered.line : this.claudeCommandAlone(entered.line)))
-            ?? (saved && this.wasGiven('claude', saved, found.argv, true) ? saved : 'claude')
+            ?? kept.find((command) => this.wasGiven('claude', command, found.argv, true)) ?? 'claude'
     }
 
     private noteEnter(terminalId: string): void {

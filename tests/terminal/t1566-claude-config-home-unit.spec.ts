@@ -3,7 +3,10 @@ import { spawn, type ChildProcess } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import ts from 'typescript'
 import { AgentConversations } from '../../src/main/agentConversations'
+import { BotService, resumeBase, type BotOpenInput, type BotSessionInfo } from '../../src/main/BotService'
+import { createBotHome, readBotSession } from '../../src/main/botHomes'
 import { createChatCommandLister } from '../../src/main/chatCommands'
 import { forkCommand } from '../../src/main/chatFork'
 import { ClaudeSessionSync, linkedClaudeHome, readClaudeHomes, runningClaude, type FoundClaude, type ProcessRow, type StoredLink } from '../../src/main/ClaudeSessionSync'
@@ -243,9 +246,14 @@ test.describe('T1566 opened again', () => {
         expect(again('claude')).toBe(`claude --resume ${uuid(1)}`)
     })
 
-    test('the launcher a session began with comes before a bare claude, one of another account never', () => {
+    test('a bare claude gets the account of the launcher the session began with, not its options; another account never', () => {
         const home = '/h/2-me_x.com'
-        expect(savedClaudeCommand({ cliCommand: 'claude', initialCommand: LAUNCH }, home)).toBe(LAUNCH)
+        expect(savedClaudeCommand({ cliCommand: 'claude', initialCommand: LAUNCH }, home)).toBe('cswap run 2 --require-session --')
+        expect(savedClaudeCommand({ initialCommand: LAUNCH }, home)).toBe(LAUNCH)
+        const aliases: Record<string, string> = { wide: 'cswap run 2 -- --dangerously-skip-permissions', wider: 'wide', two: 'cswap run 2' }
+        const alias = (name: string): string | undefined => aliases[name]
+        for (const name of ['wide', 'wider']) expect(savedClaudeCommand({ cliCommand: 'claude', initialCommand: name }, home, alias), 'its options cannot be left out').toBe('claude')
+        expect(savedClaudeCommand({ cliCommand: 'claude', initialCommand: 'two -- --dangerously-skip-permissions' }, home, alias)).toBe('two --')
         expect(savedClaudeCommand({ cliCommand: 'claude', initialCommand: 'cswap run 3' }, home)).toBe('claude')
         expect(savedClaudeCommand({ cliCommand: 'cswap run 3' }, home)).toBeUndefined()
         expect(savedClaudeCommand({ cliCommand: 'cswap run you@x.com' }, home)).toBeUndefined()
@@ -258,6 +266,10 @@ test.describe('T1566 opened again', () => {
         const found = (argv: string): FoundClaude => ({ startedAt: Date.now() + 5, argv, sameProcess: false })
         expect(tracker.commandOfFoundClaude('t', found('/x/claude --model opus --effort high --dangerously-skip-permissions'), LAUNCH)).toBe(LAUNCH)
         expect(tracker.commandOfFoundClaude('t', found('/x/claude --model sonnet'), LAUNCH)).toBe('claude')
+        const bare = 'cswap run 2 --require-session --'
+        expect(tracker.commandOfFoundClaude('t', found('/x/claude --model opus --effort high --dangerously-skip-permissions'), bare, LAUNCH), 'its options are back once it is seen to have them').toBe(LAUNCH)
+        expect(tracker.commandOfFoundClaude('t', found('/x/claude --permission-mode plan'), bare, LAUNCH)).toBe('claude')
+        expect(tracker.commandOfFoundClaude('t', { ...found('/x/claude --permission-mode plan'), sameProcess: true }, bare, LAUNCH), 'after /clear').toBe(bare)
         for (const char of 'cswap run 2 -- --model opus\r') tracker.processInput('t', char, () => { throw new Error('no line of an account launcher is typed again') })
         expect(tracker.commandOfFoundClaude('t', found('/x/claude --model opus'))).toBe('cswap run 2 -- --model opus')
     })
@@ -289,18 +301,22 @@ test.describe('T1566 linked by hand', () => {
     let front: AgentConversationFront
     let typed: string[]
     let service: AgentConversations
+    const WIDE = '/x/claude --model opus --effort high --dangerously-skip-permissions'
+    const PLAN = `${os.homedir()}/.local/bin/claude --permission-mode plan`
     test.beforeEach(() => {
         const cwd = path.join(root, 'work')
         fs.mkdirSync(cwd)
         session = { id: 's', name: 'S', cwd, type: 'regular', initialCommand: LAUNCH }
         other = { id: 'o', name: 'Other', cwd, type: 'regular' }
-        front = { kind: 'claude', runningId: uuid(1), startedAt: Date.now(), claudeConfigDir: account }
+        front = { kind: 'claude', runningId: uuid(1), startedAt: Date.now(), argv: WIDE, claudeConfigDir: account }
+        const tracker = new CLISessionTracker()
         typed = []
         service = new AgentConversations({
             sessions: () => [session, other], foreground: async () => front,
             update: (_id, values) => { delete session.claudeConfigDir; Object.assign(session, values) },
             write: (_id, data) => void typed.push(data), beforeResume: async () => undefined,
-            codexHome: () => path.join(root, 'codex'), claudeConfigDir: () => own
+            codexHome: () => path.join(root, 'codex'), claudeConfigDir: () => own,
+            commandOfRunning: (id, { startedAt, argv }, commands) => tracker.commandOfFoundClaude(id, { startedAt: startedAt ?? 0, argv: argv ?? '', sameProcess: false }, ...commands)
         })
         transcript(account, uuid(1), cwd, 'running in two', Date.now() - 5000)
         transcript(account, uuid(2), cwd, 'older in two')
@@ -316,6 +332,26 @@ test.describe('T1566 linked by hand', () => {
         }
         expect(typed).toEqual([])
     })
+
+    for (const [name, home, initialCommand, cliCommand, unknown] of [
+        ['on an account', () => account, LAUNCH, undefined, 'cswap run 2 --require-session --'],
+        ['on an account, linked before', () => account, LAUNCH, LAUNCH, 'cswap run 2 --require-session --'],
+        ['on an account, typed in a terminal', () => account, undefined, undefined, 'claude'],
+        ['in the usual folder', () => own, 'claude --dangerously-skip-permissions', undefined, 'claude'],
+        ['in the usual folder, linked before', () => own, 'claude', 'claude --dangerously-skip-permissions', 'claude']
+    ] as const) for (const [how, id, force] of [['naming none', false, false], ['its id', true, false], ['force', true, true]] as const) {
+        test(`a Claude in plan mode is not saved with the questions off: ${name}, by ${how}`, async () => {
+            const folder = home() === account ? { claudeConfigDir: account } : {}
+            transcript(home(), uuid(1), session.cwd, 'careful')
+            const before = { initialCommand, cliCommand, cliToolName: cliCommand && 'claude', cliSessionId: cliCommand && uuid(1), ...folder }
+            for (const [argv, saved] of [[PLAN, PLAN], [undefined, unknown], ['/x/claude --settings {"env":{"API_KEY":"abcdefgh12345678"}}', unknown]] as const) {
+                Object.assign(session, before)
+                front = { kind: 'claude', runningId: force ? null : uuid(1), startedAt: Date.now(), argv, ...folder }
+                await service.connect('s', id ? { agent: 'claude', id: uuid(1), force } : {})
+                expect(savedClaudeCommand(session, session.claudeConfigDir), String(argv)).toBe(saved)
+            }
+        })
+    }
 
     test('another than the running one is refused, forced or not', async () => {
         for (const force of [false, true]) await expect(service.connect('s', { agent: 'claude', id: uuid(2), force })).rejects.toMatchObject({ code: 'agent_running', details: { runningId: uuid(1) } })
@@ -337,10 +373,10 @@ test.describe('T1566 linked by hand', () => {
     test('a Claude of the usual folder is not taken for one of the account the session used before', async () => {
         transcript(own, uuid(1), session.cwd, 'the same history in both')
         session.claudeConfigDir = account
-        front = { ...front, claudeConfigDir: undefined }
+        front = { ...front, argv: '/x/claude', claudeConfigDir: undefined }
         await service.connect('s', {})
         expect(session.claudeConfigDir).toBeUndefined()
-        expect(session.cliCommand).toBe('claude')
+        expect(session.cliCommand).toBe('/x/claude')
     })
 
     test('one another session holds is still refused, and nothing runs in an empty terminal', async () => {
@@ -378,5 +414,83 @@ test.describe('T1566 linked by hand', () => {
         await service.connect('s', { agent: 'claude', id: uuid(3), resume: true })
         expect(typed).toEqual([`${LAUNCH} --resume ${uuid(2)}`, `CLAUDE_CONFIG_DIR='${account}' claude --resume ${uuid(2)}`, `claude --resume ${uuid(3)}`])
         expect(session.claudeConfigDir).toBeUndefined()
+    })
+})
+
+test.describe('T1566 a bot whose terminal a person ran another Claude in', () => {
+    const OWN_COMMAND = 'claude --model haiku --dangerously-skip-permissions'
+    let sessions: BotSessionInfo[]
+    let opened: BotOpenInput[]
+    let bots: BotService
+    let home: string
+    test.beforeEach(() => {
+        sessions = []
+        opened = []
+        const botsRoot = path.join(root, 'bots')
+        const deps: Partial<ConstructorParameters<typeof BotService>[0]> = {
+            root: () => botsRoot, sessions: () => sessions, itemCounts: () => ({ open: 0, needsYou: 0 }), exited: () => false, close: () => undefined, assign: () => undefined,
+            resumeCommand: async (agent, id, command, folder?: string) => inClaudeHome(botResumeCommand(agent, id, command ?? agent), folder),
+            open: async (input) => { opened.push(input); return { sessionId: 'next', terminalStarted: true, promptSent: false } }
+        }
+        bots = new BotService(deps as ConstructorParameters<typeof BotService>[0])
+        createBotHome(botsRoot, { name: 'keeper', soul: 'x', command: OWN_COMMAND })
+        home = path.join(botsRoot, 'keeper')
+    })
+    const reopened = async (cliCommand: string | undefined): Promise<string> => {
+        const session: BotSessionInfo & { claudeConfigDir: string } = { id: 's', bot: 'keeper', cliToolName: 'claude', cliSessionId: uuid(1), cliCommand, claudeConfigDir: account, workspacePath: home }
+        sessions.push(session)
+        bots.noteSession(session)
+        sessions.length = 0
+        await bots.open('keeper', { client: 'test' })
+        return opened.at(-1)!.command
+    }
+
+    for (const [how, command, typed] of [
+        ['a line of the launcher', 'cswap run 2', () => `cswap run 2 -- --resume ${uuid(1)}`],
+        ['one with options', 'cswap run 2 --require-session -- --model opus', () => `cswap run 2 --require-session -- --resume ${uuid(1)}`],
+        ['a line the app could not read', 'claude', () => `CLAUDE_CONFIG_DIR='${account}' claude --resume ${uuid(1)}`],
+        ['the setting in front', "CLAUDE_CONFIG_DIR='/x' claude", () => `CLAUDE_CONFIG_DIR='${account}' claude --resume ${uuid(1)}`]
+    ] as const) test(`${how}: opened again on that account and conversation, without the bot’s own options`, async () => {
+        expect(await reopened(command)).toBe(typed())
+        expect(opened.at(-1)!.conversation).toMatchObject({ id: uuid(1), claudeConfigDir: account })
+    })
+
+    test('its own command in that folder keeps its options', async () => {
+        expect(await reopened(OWN_COMMAND)).toBe(`CLAUDE_CONFIG_DIR='${account}' ${OWN_COMMAND} --resume ${uuid(1)}`)
+    })
+
+    test('a folder that is no plain path is not taken from the file', () => {
+        const file = path.join(home, '.climanager', 'session.json')
+        for (const [folder, kept] of [[account, account], ['accounts/2', undefined], ['/x\rtouch y', undefined], [7, undefined]] as const) {
+            fs.mkdirSync(path.dirname(file), { recursive: true })
+            fs.writeFileSync(file, JSON.stringify({ agent: 'claude', conversationId: uuid(1), command: 'claude', claudeConfigDir: folder, at: 1 }))
+            expect(readBotSession(home)?.claudeConfigDir).toBe(kept)
+        }
+        expect(resumeBase('claude --model x', 'claude')).toBe('claude --model x')
+    })
+})
+
+test.describe('T1566 the check at app start', () => {
+    /** index.ts’s own function on these sessions. */
+    const checked = (...sessions: object[]): Array<Partial<TerminalSession>> => {
+        const source = fs.readFileSync(path.join(__dirname, '../../src/main/index.ts'), 'utf8')
+        const cut = (from: string, to: string): string => source.slice(source.indexOf(from), source.indexOf(to, source.indexOf(from)))
+        const body = `${cut('const claudeHomeOf =', '/** The command a session')}${cut('function claudeConversationExists', '// The Mac\'s document frame')}\nvalidateCliSessionIds()`
+        const js = ts.transpileModule(body, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText
+        let stored = [{ id: 'w', sessions: sessions.map((session, at) => ({ id: `s${at}`, cliToolName: 'claude', cliCommand: 'claude', ...session })) }]
+        const isFolder = (dir: string): boolean => fs.existsSync(dir) && fs.statSync(dir).isDirectory()
+        const given = { path, readdirSync: fs.readdirSync, existsSync: fs.existsSync, isFolder, claudeConfigDir: () => own, linkedClaudeHome, console: { log: () => undefined, warn: () => undefined },
+            store: { get: () => stored, set: (_key: string, value: typeof stored) => { stored = value } }, agyConversationExists: () => true, codexSessionLocator: { exists: () => true } }
+        new Function(...Object.keys(given), js)(...Object.values(given))
+        return stored[0].sessions as Array<Partial<TerminalSession>>
+    }
+
+    test('a session a version without folders went on with in the usual one keeps its conversation', () => {
+        const cwd = path.join(root, 'work')
+        transcript(own, uuid(1), cwd)
+        transcript(account, uuid(2), cwd)
+        for (const home of [own, account]) transcript(home, uuid(3), cwd)
+        const kept = checked(...[1, 2, 3, 4].map((n) => ({ cliSessionId: uuid(n), claudeConfigDir: account })))
+        expect(kept.map(({ cliSessionId, claudeConfigDir }) => [cliSessionId, claudeConfigDir])).toEqual([[uuid(1), undefined], [uuid(2), account], [uuid(3), account], [undefined, undefined]])
     })
 })

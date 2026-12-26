@@ -196,6 +196,8 @@ const ACCOUNT_LAUNCHERS = new Set(['cswap', 'claude-swap', 'agent-swap', 'aswap'
 interface AccountLaunch {
     /** Everything up to Claude's own words, the `--` before them included. */
     head: string
+    /** The head is an alias that gives Claude options itself. */
+    headHasOptions?: true
     claudeWords: string
     /** The account by number or address; undefined when the line does not say it plainly. */
     account?: string
@@ -214,11 +216,11 @@ function readAccountLaunch(command: string | undefined, resolveAlias?: AliasReso
     const isLauncher = ACCOUNT_LAUNCHERS.has(nameOf(program.text))
     const alias = isLauncher || program.raw !== program.text ? null : readAccountLaunch(resolveAlias?.(program.text), resolveAlias, depth + 1)
     if (!isLauncher && !alias) return null
-    if (alias && lex(resolveAlias!(program.text)!).tokens.some(({ text }) => text === '--')) {
+    if (alias && (alias.headHasOptions || lex(resolveAlias!(program.text)!).tokens.some(({ text }) => text === '--'))) {
         const own = readCommand(`claude${alias.claudeWords}`, 'claude', undefined, 'line', 0)
         // an alias with first words or a conversation of its own would replay them
         if (!own.confident || own.stripped) return null
-        return { head: command.slice(0, program.end), claudeWords: command.slice(program.end), account: alias.account }
+        return { head: command.slice(0, program.end), headHasOptions: true, claudeWords: command.slice(program.end), account: alias.account }
     }
     if (isLauncher && tokens[start + 1]?.text !== 'run') return null
     const from = isLauncher ? start + 2 : start + 1
@@ -254,7 +256,8 @@ function isFolderOf(account: string, home: string): boolean {
 
 /**
  * The saved command that opens a conversation kept in `home` (undefined: Claude's usual folder) again. A launcher of another
- * account is none; the launcher the session began with comes before a bare `claude`, which has lost the account and the options.
+ * account is none. A bare `claude` stands for words the app does not know: of the launcher the session began with it gets the
+ * account, never the options, which may allow more than this conversation ran with.
  */
 export function savedClaudeCommand(saved: { cliCommand?: string; initialCommand?: string }, home: string | undefined, resolveAlias?: AliasResolver): string | undefined {
     const opens = (command: string): boolean => {
@@ -262,7 +265,11 @@ export function savedClaudeCommand(saved: { cliCommand?: string; initialCommand?
         return !home || account === undefined || isFolderOf(account, home)
     }
     const { cliCommand, initialCommand } = saved
-    if (home && initialCommand && (!cliCommand || cliCommand === 'claude') && launchesClaudeAccount(initialCommand, resolveAlias) && opens(initialCommand)) return initialCommand
+    const began = home && (!cliCommand || cliCommand === 'claude') ? readAccountLaunch(initialCommand, resolveAlias) : null
+    if (began && opens(initialCommand!)) {
+        if (!cliCommand) return initialCommand
+        if (!began.headHasOptions) return began.head
+    }
     return cliCommand && opens(cliCommand) ? cliCommand : undefined
 }
 

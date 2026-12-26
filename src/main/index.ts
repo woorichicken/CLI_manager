@@ -1880,7 +1880,7 @@ const botService: BotService = new BotService({
         // a resume: its conversation is stored once the terminal has started (its resume command already typed), so the
         // Chat reads it at once instead of after the registry sync finds the agent
         if (input.conversation && result.terminalStarted) {
-            persistDetectedSession({ terminalId: result.session.id, cliSessionId: input.conversation.id, cliToolName: input.conversation.agent, baseCommand: input.conversation.command })
+            persistDetectedSession({ terminalId: result.session.id, cliSessionId: input.conversation.id, cliToolName: input.conversation.agent, baseCommand: input.conversation.command, claudeConfigDir: claudeHomeOf(input.conversation) })
         }
         return {
             sessionId: result.session.id,
@@ -1890,7 +1890,10 @@ const botService: BotService = new BotService({
             ...(result.promptRefused ? { promptRefused: result.promptRefused } : {})
         }
     },
-    resumeCommand: async (agent, id, command) => botResumeCommand(agent, id, command ?? agent),
+    resumeCommand: async (agent, id, command, claudeConfigDir) => {
+        const resume = botResumeCommand(agent, id, command ?? agent)
+        return agent === 'claude' ? inClaudeHome(resume, claudeHomeOf({ claudeConfigDir }), (name) => cliSessionTracker.resolveAlias(name)) : resume
+    },
     homeWorkspacePaths: (home) => botHomeWorkspaceFinder(storedWorkspaces())(home),
     assign: (sessionId, bot) => {
         controlApiService.assignSessionBot(sessionId, bot)
@@ -2303,6 +2306,7 @@ const agentConversations = new AgentConversations({
         persistDetectedSession({ terminalId: id, cliSessionId: info.cliSessionId, cliToolName: info.cliToolName, baseCommand: info.cliCommand, pinnedAt: Date.now(), claudeConfigDir: info.claudeConfigDir })
     },
     write: (id, data) => terminalManager.writeInput(id, data),
+    commandOfRunning: (id, { startedAt, argv }, commands) => cliSessionTracker.commandOfFoundClaude(id, { startedAt: startedAt ?? 0, argv: argv ?? '', sameProcess: false }, ...commands),
     forget: (id) => forgetClaudeSession(id),
     codexHome,
     claudeConfigDir
@@ -3147,7 +3151,11 @@ function validateCliSessionIds(): void {
             // app's (Finder) environment, so «not in the store» proves nothing here, and a store that cannot be read
             // must not stop the start. A resumed id OpenCode no longer has opens its home screen.
             if (session.cliToolName === 'opencode') continue
-            const home = claudeHomeOf(session) ?? (session.cliToolName === 'claude' && session.cliSessionId ? linkedHomes.get(session.cliSessionId) : undefined)
+            const id = session.cliToolName === 'claude' ? session.cliSessionId : undefined
+            const kept = claudeHomeOf(session)
+            // a version that knows no folder went on in the usual one and left this behind
+            const isLeftBehind = kept && id && existingSessionIds.has(id) && !claudeConversationExists(id, kept)
+            const home = kept && !isLeftBehind ? kept : id ? linkedHomes.get(id) : undefined
             if (session.claudeConfigDir !== home) {
                 if (home) session.claudeConfigDir = home
                 else delete session.claudeConfigDir
@@ -3755,13 +3763,16 @@ app.whenReady().then(async () => {
         onConversation: (terminalId, cliSessionId, found) => {
             const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
             const session = workspaces.flatMap((w) => w.sessions ?? []).find((s) => s.id === terminalId)
-            if (!session || (session.cliSessionId === cliSessionId && session.claudeConfigDir === found.home)) return
+            const isLinked = session?.cliSessionId === cliSessionId && session.claudeConfigDir === found.home
+            // linked before its words were known: they are read off the running one now
+            if (!session || (isLinked && !(found.home && session.cliCommand === 'claude'))) return
             console.log(`[claude-session] ${terminalId} → ${cliSessionId} (was ${session.cliSessionId ?? 'none'})`)
             const initial = session.initialCommand ? decideAgentCommand(session.initialCommand, 'claude', (name) => cliSessionTracker.resolveAlias(name)) : undefined
             const resolveAlias = (name: string): string | undefined => cliSessionTracker.resolveAlias(name)
             const kept = session.cliToolName === 'claude' && session.cliCommand ? session.cliCommand : initial?.recognized ? session.initialCommand : undefined
             const saved = savedClaudeCommand({ cliCommand: kept, initialCommand: session.initialCommand }, found.home, resolveAlias)
-            const baseCommand = cliSessionTracker.commandOfFoundClaude(terminalId, found, saved)
+            const baseCommand = cliSessionTracker.commandOfFoundClaude(terminalId, found, saved, savedClaudeCommand({ initialCommand: session.initialCommand }, found.home, resolveAlias))
+            if (isLinked && baseCommand === 'claude') return
             persistDetectedSession({
                 terminalId,
                 cliSessionId,

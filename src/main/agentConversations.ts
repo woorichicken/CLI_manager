@@ -10,7 +10,7 @@ import { parseClaudeTranscript } from './transcript/claudeTranscript'
 import { parseCodexTranscript } from './transcript/codexTranscript'
 import { maskSecretLines } from './maskSecrets'
 import { parseCodexRolloutHead } from './CodexSessionLocator'
-import { agentResumeInput, decideAgentCommand, inClaudeHome, launchesClaudeAccount, savedClaudeCommand, type AgentCommandDecision, type AliasResolver } from '../shared/agentCommand'
+import { agentResumeInput, decideAgentCommand, inClaudeHome, launchesClaudeAccount, savedClaudeCommand, type AgentCommandDecision } from '../shared/agentCommand'
 import { remoteHostLabel } from '../shared/remoteSession'
 import { cutText } from '../shared/cutText'
 export { commandAgent, decideAgentCommand, normalizeAgentCommand } from '../shared/agentCommand'
@@ -35,6 +35,8 @@ export interface AgentConversationsDeps {
     foreground: (sessionId: string) => Promise<AgentConversationFront>
     update: (sessionId: string, values: { cliSessionId: string; cliToolName: ConversationAgent; cliCommand: string; claudeConfigDir?: string }) => void
     write: (sessionId: string, data: string) => void
+    /** CLISessionTracker.commandOfFoundClaude: which of the session's commands the Claude in front was started with. */
+    commandOfRunning?: (sessionId: string, front: AgentConversationFront, commands: string[]) => string
     /** Rejects connects while a startup restore owns this terminal's next input. */
     beforeConnect?: (sessionId: string) => void
     /** The conversation is about to be linked: a session that waits to end lets go of it first (decision 0036). */
@@ -163,7 +165,7 @@ export class AgentConversations {
         }
         const command = hooks.baseCommand !== undefined
             ? decideAgentCommand(hooks.baseCommand, input.agent, this.deps.resolveAlias)
-            : commandFor(session, input.agent, front, item.claudeConfigDir, this.deps.resolveAlias)
+            : this.commandFor(session, input.agent, front, item.claudeConfigDir)
         const cliCommand = command.storedCommand
         if (input.resume) {
             const latest = await this.deps.foreground(sessionId)
@@ -221,6 +223,30 @@ export class AgentConversations {
             homes.push(real === own ? undefined : home)
         }
         return homes
+    }
+
+    /** Saved commands retain uncertain syntax; only the input field is used to start an agent. */
+    private commandFor(session: TerminalSession, agent: ConversationAgent, front: AgentConversationFront, home: string | undefined): AgentCommandDecision {
+        const { resolveAlias, commandOfRunning } = this.deps
+        // a launcher the session used opens its account's folder, not the app's own
+        const leavesAccount = agent === 'claude' && !home && session.claudeConfigDir !== undefined
+        const opensHere = (command: string | undefined): boolean => agent !== 'claude' || (!(leavesAccount && launchesClaudeAccount(command, resolveAlias)) && savedClaudeCommand({ cliCommand: command }, home, resolveAlias) !== undefined)
+        const own = session.cliToolName === agent ? session.cliCommand : undefined
+        const saved = agent === 'claude' ? savedClaudeCommand({ cliCommand: own, initialCommand: session.initialCommand }, home, resolveAlias) : own
+        if (agent === 'claude' && front.kind === 'claude') {
+            const commands = [saved, session.initialCommand].filter((command) => command !== undefined && opensHere(command)) as string[]
+            const given = commandOfRunning?.(session.id, front, commands) ?? agent
+            // none of them: the words it runs with, unless one may be a secret
+            const running = given === agent && front.argv && maskSecretLines([front.argv]).masked === 0 ? decideAgentCommand(front.argv, agent, resolveAlias, 'process') : undefined
+            return running?.recognized ? running : decideAgentCommand(given, agent, resolveAlias)
+        }
+        if (saved && opensHere(saved)) return decideAgentCommand(saved, agent, resolveAlias)
+        for (const [candidate, source] of [[session.initialCommand, 'line'], [front.kind === agent ? front.argv : undefined, 'process']] as const) {
+            if (!candidate || !opensHere(candidate)) continue
+            const decision = decideAgentCommand(candidate, agent, resolveAlias, source)
+            if (decision.recognized) return decision
+        }
+        return decideAgentCommand(agent, agent, resolveAlias)
     }
 
     private async find(agent: ConversationAgent, id: string, session: TerminalSession, front: AgentConversationFront): Promise<Candidate | null> {
@@ -318,20 +344,4 @@ async function readCandidate(file: string, agent: ConversationAgent, targetCwd?:
         const firstMessage = cutText(maskSecretLines(words.split(/\r?\n/)).lines.join(' ').replace(/\s+/g, ' ').trim(), 200)
         return { agent, id, cwd, startedAt, updatedAt: stat.mtimeMs, bytes: stat.size, firstMessage }
     } catch { return null }
-}
-
-/** Saved commands retain uncertain syntax; only the input field is used to start an agent. */
-function commandFor(session: TerminalSession, agent: ConversationAgent, front: AgentConversationFront, home: string | undefined, resolveAlias?: AliasResolver): AgentCommandDecision {
-    // a launcher the session used opens its account's folder, not the app's own
-    const leavesAccount = agent === 'claude' && !home && session.claudeConfigDir !== undefined
-    const opensHere = (command: string | undefined): boolean => agent !== 'claude' || (!(leavesAccount && launchesClaudeAccount(command, resolveAlias)) && savedClaudeCommand({ cliCommand: command }, home, resolveAlias) !== undefined)
-    const own = session.cliToolName === agent ? session.cliCommand : undefined
-    const saved = agent === 'claude' ? savedClaudeCommand({ cliCommand: own, initialCommand: session.initialCommand }, home, resolveAlias) : own
-    if (saved && opensHere(saved)) return decideAgentCommand(saved, agent, resolveAlias)
-    for (const [candidate, source] of [[session.initialCommand, 'line'], [front.kind === agent ? front.argv : undefined, 'process']] as const) {
-        if (!candidate || !opensHere(candidate)) continue
-        const decision = decideAgentCommand(candidate, agent, resolveAlias, source)
-        if (decision.recognized) return decision
-    }
-    return decideAgentCommand(agent, agent, resolveAlias)
 }
