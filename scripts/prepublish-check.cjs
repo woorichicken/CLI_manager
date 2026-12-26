@@ -13,6 +13,7 @@
  * Usage:
  *   node scripts/prepublish-check.cjs              # every check
  *   node scripts/prepublish-check.cjs --only=secrets
+ *   node scripts/prepublish-check.cjs --exclude=design
  *   node scripts/prepublish-check.cjs --list       # show check names
  *
  * Exit code 0 = clean, 1 = at least one failure. Warnings never fail the run.
@@ -270,15 +271,17 @@ function main() {
     }
 
     const onlyArg = args.find((a) => a.startsWith('--only='))
-    const selected = onlyArg ? onlyArg.slice('--only='.length).split(',') : Object.keys(CHECKS)
+    const included = onlyArg ? onlyArg.slice('--only='.length).split(',') : Object.keys(CHECKS)
+    const excluded = args.filter(a => a.startsWith('--exclude=')).flatMap(a => a.slice('--exclude='.length).split(','))
 
-    const unknown = selected.filter((name) => !CHECKS[name])
+    const unknown = [...included, ...excluded].filter((name) => !Object.hasOwn(CHECKS, name))
     if (unknown.length > 0) {
         console.error(`Unknown check(s): ${unknown.join(', ')}`)
         console.error(`Available: ${Object.keys(CHECKS).join(', ')}`)
         return 1
     }
 
+    const selected = included.filter(name => !excluded.includes(name))
     const files = trackedFiles()
     console.log(`prepublish-check: ${files.length} tracked files, ${selected.length} check(s)\n`)
 

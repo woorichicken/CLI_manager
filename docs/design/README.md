@@ -93,6 +93,7 @@ Board와 Map에는 목록 배치를 적용하지 않는다. Settings 안의 목�
 ## 변경을 확인할 때
 
 `pnpm check:publish`에 [디자인 검사](../../scripts/design-check.cjs)가 포함된다. 이것만 보려면 `node scripts/prepublish-check.cjs --only=design`을 실행한다.
+PR·push의 CI는 디자인 위반으로 실패한다. 릴리즈 사전 검사는 `--exclude=design`으로 디자인 검사만 빼고 나머지를 모두 실행한다.
 Git이 추적하는 맥 화면에서 직접 만든 스위치·찾기 칸·복사 단추·작은 테두리 단추와 글자 크기·바탕색을 파일별, 종류별로 센다.
 터미널 출력, 문서 내용, 폰, `components/ui/`, `design/`은 제외한다.
 

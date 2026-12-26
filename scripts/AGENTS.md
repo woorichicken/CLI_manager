@@ -137,6 +137,7 @@ node scripts/prepublish-check.cjs --only=secrets
 node scripts/prepublish-check.cjs --only=design
 ```
 
+Release preflight passes `--exclude=design` so every other check, including future checks, still runs. PR and push CI run the full set.
 The `design` check follows the [Mac screen rules](../docs/design/README.md). A new occurrence above
 the recorded count fails with a file, line numbers and a suggested replacement. Lower the corresponding
 entry when the count drops. Remove zero entries. T1621 exercises both paths in an isolated repository.
