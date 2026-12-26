@@ -23,7 +23,6 @@ import { useMediaQuery } from './hooks/useMediaQuery'
 import { requestSidebarView, viewShortcutTarget, SIDEBAR_VIEW_REQUEST_EVENT } from './utils/sidebarViewRequest'
 import { useKnownBots } from './hooks/useBots'
 import { useBotFaces } from './hooks/useBotFaces'
-import { SHOW_CHECKLIST_EVENT } from './hooks/useChecklists'
 import { noteScreenChoice } from './utils/screenChoice'
 import { botHomePaths, botHomePlaces, botPlaceOf, botRowOfSession, comparablePath, hideBotProblem, sidebarBots, withBotHomesAsRows, withHiddenBot } from './utils/bots'
 import { PanelLeft, Search, LayoutGrid, MessageSquare, Megaphone, Monitor, Repeat, GitCompare, Bot, Globe } from 'lucide-react'
@@ -90,7 +89,7 @@ import { PluginsHeaderButton } from './components/Plugins/PluginsHeaderButton'
 import { PluginTabPage } from './components/Plugins/PluginTabPage'
 import { PluginHeaderButtons } from './components/Plugins/PluginHeaderButtons'
 import { PluginInstallRequests } from './components/Plugins/PluginInstallRequests'
-import { usePluginTabs, isAppPageTab, requestAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, NOTICES_TAB_ID, BOTS_TAB_ID, MEMOS_TAB_ID, browserPageId, browserTabOfPage, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
+import { usePluginTabs, isAppPageTab, requestAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, NOTICES_TAB_ID, BOTS_TAB_ID, MEMOS_TAB_ID, CHECKLISTS_TAB_ID, browserPageId, browserTabOfPage, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
 import { BrowserPage, useBrowserState, type BrowserSessionChoice } from './components/Browser/BrowserPage'
 import { browserTabLabel } from '../../shared/browser'
 import { chatPreferencesOf } from '../../shared/conversation'
@@ -99,6 +98,7 @@ import { addToDraft } from './components/ChatView/draftStore'
 import { chatAgentOf } from '../../shared/conversation'
 import { placeInList, type PlaceInList } from '../../shared/endedSessions'
 import { BoardPage } from './components/Board/BoardPage'
+import { ChecklistsPage } from './components/Checklists/ChecklistsPage'
 import { MemosPage } from './components/Memos/MemosPage'
 import { PageSessionMenuHost } from './components/PageSessionMenu'
 import { requestGoToFolder } from './utils/goToFolderRequest'
@@ -208,7 +208,6 @@ function App() {
     // The Map tab's scope (agent visualisation ④): every session, or one in the middle as a list or a map. ⌘⇧L opens it
     // around the session on screen, as does the main header's Related button (decision 0017 — the Related dialog moved in there).
     const [mapScope, setMapScope] = useState<MapScope>({ around: null, view: 'list' })
-    const [checklistsOpen, setChecklistsOpen] = useState(false)
     const sessionRelations = useSessionRelations()
     // the Chat composer's `@` menu names sessions: it reads this list from a module store, not through props
     useEffect(() => setSessionCatalog({ workspaces, relations: sessionRelations }), [workspaces, sessionRelations])
@@ -433,12 +432,6 @@ function App() {
         const open = (): void => setIsSidebarOpen(true)
         window.addEventListener(SIDEBAR_VIEW_REQUEST_EVENT, open)
         return () => window.removeEventListener(SIDEBAR_VIEW_REQUEST_EVENT, open)
-    }, [])
-    // a bot row's «needs you» count opens the checklist panel on the checklist holding the question
-    useEffect(() => {
-        const open = (): void => setChecklistsOpen(true)
-        window.addEventListener(SHOW_CHECKLIST_EVENT, open)
-        return () => window.removeEventListener(SHOW_CHECKLIST_EVENT, open)
     }, [])
     const hint = useShortcutHint()
     /** Settings › Sidebar › Header buttons (d5efaf86): a hidden button's shortcut still works */
@@ -1179,6 +1172,7 @@ function App() {
     // used to leave you.
     const mapAroundInFront = (sessionId: string | null): boolean =>
         Boolean(sessionId) && pluginTabs.activeId === MAP_TAB_ID && mapScope.around === sessionId
+    const toggleChecklists = (): void => (pluginTabs.activeId === CHECKLISTS_TAB_ID ? pluginTabs.hide() : pluginTabs.open(CHECKLISTS_TAB_ID, 'Checklists'))
     const toggleMapAround = (): void => {
         const targetId = viewedSessionId
         if (mapAroundInFront(targetId)) pluginTabs.hide()
@@ -1955,7 +1949,7 @@ function App() {
         },
         onToggleSettings: () => setSettingsOpen(prev => !prev),
         onToggleRelated: toggleMapAround,
-        onToggleChecklists: () => setChecklistsOpen(open => !open),
+        onToggleChecklists: toggleChecklists,
         onAddSession: (workspaceId, template) => {
             handleAddSession(workspaceId, 'regular', undefined, template?.command, template?.name, template?.id)
         },
@@ -2677,16 +2671,13 @@ function App() {
                             <SessionViewToggle sessionId={activeSession.id} />
                         )}
                         {/* Checklists belong to no session, so they stay in split view too. Hidden (d5efaf86), the
-                            panel still opens with ⌘⇧J */}
+                            tab still opens with ⌘⇧J */}
                         <HeaderChecklists
                             hidden={!showHeaderButton('checklists')}
-                            open={checklistsOpen}
-                            onOpenChange={setChecklistsOpen}
+                            inFront={pluginTabs.activeId === CHECKLISTS_TAB_ID}
+                            onToggle={toggleChecklists}
                             compact={Boolean(splitLayout)}
-                            workspaces={workspaces}
                             activeWorkspaceId={activeWorkspace?.id}
-                            viewedSessionId={viewedSessionId}
-                            onShowSession={id => showSessions([id])}
                         />
                         {/* Each plugin's own button (review 11-30): its page as a tab — kept or hidden in Settings like the rest */}
                         <PluginHeaderButtons
@@ -2951,6 +2942,18 @@ function App() {
                                 workspaces={sortedWorkspaces}
                                 folders={folders}
                                 paper={memoPaper}
+                                onShowSession={(id) => {
+                                    showSessions([id])
+                                    pluginTabs.hide()
+                                }}
+                                onBack={pluginTabs.hide}
+                            />
+                        ) : tab.pluginId === CHECKLISTS_TAB_ID ? (
+                            <ChecklistsPage
+                                key={tab.pluginId}
+                                active={tab.pluginId === pluginTabs.activeId}
+                                workspaces={workspaces}
+                                activeWorkspaceId={activeWorkspace?.id}
                                 onShowSession={(id) => {
                                     showSessions([id])
                                     pluginTabs.hide()

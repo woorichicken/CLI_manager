@@ -3,7 +3,10 @@ import type { ChecklistAssignee } from '../../../../shared/types'
 import { assigneeKey, isBotName } from '../../../../shared/bots'
 import type { ChecklistOpResult } from '../../utils/checklistOps'
 
+export const assignDrafts = new Map<string, { botName: string; session: string }>()
+
 interface ItemAssignFormProps {
+    draftKey: string
     onAssign: (assignee: string | null) => Promise<ChecklistOpResult>
     current?: ChecklistAssignee
     sessionNames: Map<string, string>
@@ -16,12 +19,14 @@ const BOT_PREFIX = 'bot:'
  * Assign…: a bot by name or one of the open sessions, or nobody. The same checks as the Control API
  * run in main; a refusal shows under the form.
  */
-export function ItemAssignForm({ onAssign, current, sessionNames, onDone }: ItemAssignFormProps) {
-    const [botName, setBotName] = useState(current?.kind === 'bot' ? current.name : '')
-    const [session, setSession] = useState(current?.kind === 'session' ? current.id : '')
+export function ItemAssignForm({ draftKey, onAssign, current, sessionNames, onDone }: ItemAssignFormProps) {
+    const [botName, setBotName] = useState(assignDrafts.get(draftKey)?.botName ?? (current?.kind === 'bot' ? current.name : ''))
+    const [session, setSession] = useState(assignDrafts.get(draftKey)?.session ?? (current?.kind === 'session' ? current.id : ''))
     const [error, setError] = useState<string | null>(null)
     const botTyped = botName.trim() !== ''
     const botValid = !botTyped || isBotName(botName.trim())
+
+    const keep = (change: { botName?: string; session?: string }): void => void assignDrafts.set(draftKey, { botName, session, ...change })
 
     const save = async (assignee: string | null): Promise<void> => {
         if (current && assignee === assigneeKey(current)) return onDone()
@@ -52,6 +57,7 @@ export function ItemAssignForm({ onAssign, current, sessionNames, onDone }: Item
                     value={botName}
                     onChange={(e) => {
                         setBotName(e.target.value)
+                        keep({ botName: e.target.value })
                         setError(null)
                     }}
                     placeholder="release-bot"
@@ -65,7 +71,10 @@ export function ItemAssignForm({ onAssign, current, sessionNames, onDone }: Item
                     data-testid="checklist-item-assign-session"
                     value={session}
                     disabled={botTyped}
-                    onChange={(e) => setSession(e.target.value)}
+                    onChange={(e) => {
+                        setSession(e.target.value)
+                        keep({ session: e.target.value })
+                    }}
                     className="flex-1 min-w-0 truncate rounded bg-black/30 px-1 h-5 outline-none [color-scheme:dark] disabled:opacity-40"
                 >
                     <option value="">Pick a session…</option>

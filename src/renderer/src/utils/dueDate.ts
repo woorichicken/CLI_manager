@@ -47,3 +47,12 @@ export const DUE_TONE_CLASSES: Record<DueTone, string> = {
     soon: 'text-sky-200 bg-sky-500/10 border-sky-500/25',
     later: 'text-gray-300 bg-white/5 border-white/10',
 }
+
+const LIST_TONE_CLASSES: Record<DueTone, string> = { overdue: 'text-red-300', today: 'text-amber-300', soon: 'text-gray-400', later: 'text-gray-500' }
+
+export function describeDueInList(due: string, todayKey = localDateKey()): { label: string; tone: DueTone; className: string } {
+    const { label, tone } = describeDue(due, todayKey)
+    const days = daysBetween(todayKey, due)
+    if (days === 0 || days === 1) return { label: label.toLowerCase(), tone, className: LIST_TONE_CLASSES.today }
+    return { label: days > 1 && days <= WEEKDAY_WINDOW_DAYS ? `in ${days}d` : label, tone, className: LIST_TONE_CLASSES[tone] }
+}
