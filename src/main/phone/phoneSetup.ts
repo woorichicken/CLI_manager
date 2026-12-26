@@ -131,7 +131,7 @@ export interface PhoneBotsDeps {
     checklists(): Checklist[]
     /** the Mac row's press: BotService.open — the bot's own session, opened in its home when it has none */
     open(name: string): Promise<PhoneBotOpenResponse | PhoneRefusal>
-    /** the checklist panel's answer (ControlApiService.answerChecklistItem), then the bot told of it */
+    /** the Checklists tab's answer (ControlApiService.answerChecklistItem), then the bot told of it */
     answer(input: { checklistId: string; itemId: string; askId?: string; text: string }): PhoneBotAnswerResponse | PhoneRefusal
 }
 

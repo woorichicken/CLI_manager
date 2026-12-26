@@ -10,12 +10,15 @@ export interface Drawn {
 interface Hook {
     value?: any
     deps?: readonly unknown[]
+    isEffect?: boolean
 }
 
 const HOOKS = ['useState', 'useRef', 'useMemo', 'useCallback', 'useEffect', 'useLayoutEffect', 'useSyncExternalStore']
 const STAND_INS: Record<string, string> = {
-    react: HOOKS.map((name) => `export const ${name} = (...given) => globalThis.__runner.${name}(...given)`).join('\n'),
+    // CommonJS: a name that no component drawn here uses may be missing
+    react: `${HOOKS.map((name) => `exports.${name} = (...given) => globalThis.__runner.${name}(...given)`).join('\n')}\nexports.forwardRef = (component) => component`,
     'react/jsx-runtime': 'export const Fragment = "fragment"; export const jsx = (type, props) => ({ type, props }); export const jsxs = jsx',
+    'react-dom': 'export const createPortal = (children) => children',
     'lucide-react': 'module.exports = new Proxy({}, { get: (_, name) => (name === "__esModule" ? false : String(name)) })'
 }
 
@@ -28,7 +31,7 @@ export async function loadComponent<T>(file: string): Promise<T> {
         plugins: [{
             name: 'stand-ins',
             setup(build: any) {
-                build.onResolve({ filter: /^(react|react\/jsx-runtime|lucide-react)$/ }, (from: { path: string }) => ({ path: from.path, namespace: 'stand-in' }))
+                build.onResolve({ filter: /^(react|react\/jsx-runtime|react-dom|lucide-react)$/ }, (from: { path: string }) => ({ path: from.path, namespace: 'stand-in' }))
                 build.onLoad({ filter: /.*/, namespace: 'stand-in' }, (from: { path: string }) => ({ contents: STAND_INS[from.path], loader: 'js' }))
             }
         }]
@@ -64,6 +67,12 @@ export class ComponentRunner {
         this.settle()
     }
 
+    /** It goes off the screen: its effects are undone, in the order they were made. */
+    unmount(): void {
+        for (const hooks of this.hooks.values()) for (const hook of hooks) if (typeof hook.value === 'function' && hook.isEffect) hook.value()
+        this.hooks.clear()
+    }
+
     all(find: (drawn: Drawn) => boolean, from = this.tree): Drawn[] {
         return [...(find(from) ? [from] : []), ...from.children.flatMap((child) => this.all(find, child))]
     }
@@ -93,7 +102,7 @@ export class ComponentRunner {
         return this.useMemo(() => fn, deps)
     }
     useEffect(run: () => unknown, deps?: readonly unknown[]): void {
-        const hook = this.hook(() => ({}))
+        const hook = this.hook(() => ({ isEffect: true }))
         if (same(hook.deps, deps)) return
         hook.deps = deps
         this.effects.push(() => {

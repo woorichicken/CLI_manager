@@ -176,6 +176,10 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
   (자리 `dictationText.ts`). 결과 글은 **한 번의 받아쓰기 전체**다 — 말이 잠깐 멈추면 인식기의 결과가 새 말만 담고 다시 시작해서, 헬퍼(`Transcript.swift`)와
   main(`src/shared/dictationTranscript.ts`, 옛 헬퍼 대비 · 이미 누적된 글엔 아무것도 안 함)이 앞 글을 이어 붙인다(11-09 제보 「공백이 있으면 내용이 사라진다」). 두 규칙은
   `tests/terminal/fixtures/dictation-transcript-cases.json` 하나로 T106 이 둘 다 본다(헬퍼는 `climanager-dictation accumulate`)
+  인식 작업의 최종 결과나 무음 오류는 앞 문장을 확정한 뒤 새 기기 내 작업으로 이어진다. 캡처와 선택적 WAV 기록은 한 번의 받아쓰기로 이어지며,
+  인식 작업 시작은 최소 2초 간격이다(T1575). 멈춤 또는 5분 상한에서는 마이크를 끄고 마지막 글을 초안으로 남긴다.
+  다시 열린 인식 작업의 `kAFAssistantErrorDomain` 1100은 2초 뒤 다시 시도하고, 인식 결과가 오지 않은 채 5회 이어지면 실패로 끝낸다. 첫 작업의 1100은 실패다.
+  재시도 또는 종료를 일으킨 인식 오류는 main의 앱 로그에 도메인·오류 번호·재인식 횟수를 남긴다([0039](../decisions/0039-app-log-says-what-happened-not-what-was-said.md), T1575).
 - **받아쓰기 기록**(Settings › Chat 「Keep dictation log」, 기본 꺼짐 — [`../decisions/0012-dictation-log-stays-on-this-mac.md`](../decisions/0012-dictation-log-stays-on-this-mac.md)):
   `src/main/DictationLog.ts` 가 `userData/dictation-log/YYYY-MM-DD.jsonl`(시작한 날, 0600, 폴더 0700)에 받아쓰기 한 번에 한 줄을 쓴다 —
   `{ v, id, startedAt, durationMs, locale, agent, partialCount, finalText, sentText, outcome, error?, audioFile }`.
@@ -471,6 +475,7 @@ User Action (Renderer)
 - `add-session-relation(from, to)` / `remove-session-relation(a, b)`: 손으로 추가·빼기(빼기는 `dismissed` 표시)
 - `get-recent-sessions` → 최근 본 세션 id(최신이 앞, 최대 20 — `RECENT_SESSIONS_MAX`) · `push-recent-session(id)`: 렌더러가 보는 세션(분할이면 포커스된 칸)이 바뀔 때 보고. 저장 키 `recentSessions`(config.json). 닫힘·시작 때 정리, 없는 세션은 탭이 숨김
 - `get-session-tabs` → `{ ids, activeId, previewIds }`(메인 칸 맨 위 탭 줄, 왼쪽부터 · `previewIds` = 그중 임시 탭, 없으면 모두 고정) · `set-session-tabs(state)`: 렌더러가 순서를 갖고 통째로 저장. 저장 키 `sessionTabs`(config.json, `SessionTabs.ts` · 규칙은 `shared/sessionTabs.ts`). 세션이 닫히면 그 탭을 지우고(보던 탭이면 `activeId` 도, 남는 탭의 임시 표시는 그대로 — `withTabIds`), 시작 때 없는 세션을 정리. 메인 창만 읽고 쓴다(그리드 창은 같은 App 을 그리지만 건드리지 않음)
+- 이름 바꾸기 키는 현재 세션 탭의 기존 편집기를 연다. 분할이면 활성 칸을 쓴다. 키보드가 사이드바 행에 있거나 세션 탭이 없는 경우는 사이드바의 기존 편집기를 쓴다. 숨은 행은 편집하는 동안만 사이드바에 띄운다(T1583).
 - `sidebar-session-order(ids)`(renderer → main, `send`): 사이드바가 세션을 그리는 순서(`sessionsInSidebarOrder`)의 id. 순서가 바뀔 때만, 주 창만 보낸다. main 은 메모리에만 두고 폰 세션 목록의 첫 단계로 쓴다
 - `peek-sessions(ids)` → `SessionPeek[]`: 상태·질문 대기·마지막 줄. 읽기만 한다 — API 읽기와 달리 AI 표시를 붙이지 않는다
 
@@ -490,7 +495,7 @@ User Action (Renderer)
 - `get-checklists` → `Checklist[]`(헤더 순서: 열린 것 마감 가까운 순 → 다 끝난 것 최근 순) · `checklists` (main → renderer): 바뀔 때마다 전체 목록
 - `create-checklist(title, workspaceId?)` → 새 id 또는 `null` · `update-checklist(id, { title?, due?: string|null, workspaceId?: string|null })` · `remove-checklist(id)` · `add-checklist-item(id, text)` · `update-checklist-item(id, itemId, { text?, done? })` · `remove-checklist-item(id, itemId)` → `boolean`. 검사는 API 와 같은 `checkChecklistInput`·`checkItemTexts`
 - 헤더가 보여 줄 체크리스트(마지막에 본 것)는 렌더러 localStorage `checklists-last-viewed` — 세션을 바꿔도 그대로
-- 코드: `src/main/ChecklistStore.ts` · `ControlApiService.*Checklist*` · `hooks/useChecklists.ts` · `components/Checklists/`(칩·패널·항목 줄·마감 편집) · `utils/dueDate.ts`(마감 표시). 계약은 [`control-api.md`](control-api.md) 「Checklists」
+- 코드: `src/main/ChecklistStore.ts` · `ControlApiService.*Checklist*` · `hooks/useChecklists.ts` · `components/Checklists/`(칩·탭의 목록과 상세·항목 줄·마감 편집) · `utils/dueDate.ts`(마감 표시). 계약은 [`control-api.md`](control-api.md) 「Checklists」
 
 #### Chat view
 - `writeRestoredTerminal(sessionId, data)` — 새 PTY의 재시작 입력 직전에 남은 글을 확인하고, 성공/거절 뒤 복원 대기를 해제한다. CLI 재연결 관찰을 우회한다. 일반 입력·Control API·폰 경로에는 적용하지 않는다

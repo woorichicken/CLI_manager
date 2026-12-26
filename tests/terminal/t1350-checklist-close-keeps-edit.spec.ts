@@ -1,17 +1,17 @@
 import { test, expect } from '@playwright/test'
 import { openComponentPage, type ComponentPage } from './fixtures/component-page'
+import { CHECKLISTS_VIEW } from './fixtures/checklists-view'
 
 /**
- * T1350 — An edit in the checklist panel is saved however the panel goes away: a press outside it closes the panel
- * before the field is blurred, and the toggle key never blurs it. Esc still drops the edit, and a deadline field that was
+ * T1350 — An edit in the Checklists tab is saved however it goes away: a session shown from the sidebar takes the tab
+ * from under the field, and the toggle key never blurs it. Esc still drops the edit, and a deadline field that was
  * only opened saves nothing: the deadline may have been set by an agent meanwhile.
  */
 
 const ENTRY = `
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ChecklistPanel } from '@r/components/Checklists/ChecklistPanel'
-
+${CHECKLISTS_VIEW}
 HTMLInputElement.prototype.showPicker = () => {}
 const calls: unknown[] = []
 const say = (name: string) => async (...args: unknown[]) => { calls.push([name, ...args]); return true }
@@ -26,10 +26,9 @@ function Page() {
         agentSetsDue: (due: string) => setLists((now) => now.map((entry) => (entry.id === 'a' ? { ...entry, due } : entry)))
     })
     Object.assign(window, { toggle: () => setOpen((now) => !now), show: setIndex })
-    const nav = { checklists: lists, all: lists, current: lists[index], macs: [], onMac: null, setOnMac: () => {}, index, page: (step: number) => setIndex((now) => (now + step + 2) % 2), select: () => {} }
     return <div>
-        <button id="outside" style={{ position: 'fixed', left: 600, top: 400 }}>Outside</button>
-        {open && <ChecklistPanel nav={nav} workspaces={[]} todayKey="2026-12-24" onClose={() => setOpen(false)} style={{ position: 'fixed', top: 10, left: 10, width: 320 }} />}
+        <button id="outside" onClick={() => setOpen(false)} style={{ position: 'fixed', left: 600, top: 400 }}>Outside</button>
+        {open && <Checklists lists={lists} index={index} onIndex={setIndex} onBack={() => setOpen(false)} />}
     </div>
 }
 createRoot(document.getElementById('root')!).render(<Page />)

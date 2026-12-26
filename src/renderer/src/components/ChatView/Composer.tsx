@@ -4,9 +4,9 @@ import type { ChatCommand, ChatPreferences, ChatSendOptions, ChatSendResult, Cha
 import { InputBusyNote } from './InputBusyNote'
 import { ComposerSuggestion } from './ComposerSuggestion'
 import { DEFAULT_QUICK_REPLIES, MAX_CHAT_TEXT_LENGTH, quickReplyColorOf } from '../../../../shared/conversation'
-import { joinMessages, splitReply, withReply, type ReplyTo } from '../../../../shared/replyTo'
+import { joinMessages, splitReply, withQuotes, type Quotes, type ReplyTo } from '../../../../shared/replyTo'
 import { activeTrigger, composerPieces, fileMention, mayNameCommand, isComposerEmpty, rankCommands, replyMessage, sendsQueuedNow, skillTriggerFor } from './chatLib'
-import { ReplyCard } from './ReplyCard'
+import { CommentCard, ReplyCard } from './ReplyCard'
 import { QuickReplyRow } from './QuickReplyRow'
 import { appendDraft, onDraftReplaced, readDraft, replaceDraft, returnToDraft, saveDraft } from './draftStore'
 import { DictationButton } from './DictationButton'
@@ -104,6 +104,8 @@ function menuChoiceKey(choice: MenuChoice): string {
     return choice as string
 }
 
+const quotesUnder = (since: Quotes, back: Quotes): Quotes => ({ reply: since.reply ?? back.reply, comment: since.comment ?? back.comment })
+
 export interface ComposerHandle {
     focus(): void
     addFiles(files: File[]): void
@@ -181,11 +183,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     ref
 ) {
     const [text, setText] = useState(() => splitReply(readDraft(sessionId)).words)
-    const [reply, setReply] = useState(() => splitReply(readDraft(sessionId)).reply)
-    const replyRef = useRef(reply)
-    const showReply = useCallback((next: ReplyTo | null): void => {
-        replyRef.current = next
-        setReply(next)
+    const [quotes, setQuotes] = useState<Quotes>(() => splitReply(readDraft(sessionId)))
+    const { reply, comment } = quotes
+    const quotesRef = useRef(quotes)
+    const showQuotes = useCallback(({ reply, comment }: Quotes): void => {
+        quotesRef.current = { reply, comment }
+        setQuotes(quotesRef.current)
     }, [])
     const [caret, setCaret] = useState(0)
     /** messages on their way into the terminal */
@@ -243,7 +246,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     useEffect(() => {
         const draft = splitReply(readDraft(sessionId))
         setText(draft.words)
-        showReply(draft.reply)
+        showQuotes(draft)
         setNotice(null)
         setBusyDraft(null)
         setCommands(null)
@@ -279,8 +282,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     // The caret goes to the end and no `/`·`@` menu opens from text this box did not type: a hidden box with an old
     // caret would read the other box's keys as a command and ask main for its list at every key (#262 review 2, N1).
     const [hearDraft] = useState(() => (next: string) => {
-        const { reply: quoted, words } = splitReply(next)
-        showReply(quoted)
+        const { words, ...quoted } = splitReply(next)
+        showQuotes(quoted)
         setText(words)
         textRef.current = words
         setCaret(words.length)
@@ -317,7 +320,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         (next: string, nextCaret?: number) => {
             setText(next)
             textRef.current = next
-            saveDraft(sessionId, replyRef.current ? withReply(replyRef.current, next) : next, hearDraft)
+            saveDraft(sessionId, withQuotes(quotesRef.current, next), hearDraft)
             setMenuDismissed(false)
             if (nextCaret !== undefined) {
                 setMenuPick(null)
@@ -328,13 +331,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         },
         [sessionId]
     )
-    /** The box as a message saved or taken back holds it: its quote and its words, the caret after them. */
+    /** The box as a message saved or taken back holds it: its quotes and its words, the caret after them. */
     const setMessage = useCallback((message: string): void => {
-        const { reply: quoted, words } = splitReply(message)
-        showReply(quoted)
+        const { words, ...quoted } = splitReply(message)
+        showQuotes(quoted)
         setDraft(words, words.length)
-    }, [setDraft, showReply])
-    const boxMessage = (): string => (replyRef.current ? withReply(replyRef.current, textRef.current) : textRef.current)
+    }, [setDraft, showQuotes])
+    const boxMessage = (): string => withQuotes(quotesRef.current, textRef.current)
 
     // ---- dictation (the mic, macOS) ------------------------------------------------------------
     const readBox = useCallback(() => {
@@ -402,6 +405,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         [sessionId, transport]
     )
 
+    const removeQuote = (kind: keyof Quotes): void => {
+        showQuotes({ ...quotesRef.current, [kind]: null })
+        setDraft(textRef.current)
+        if (!touch) box.current?.focus()
+    }
+
     const removeAttachment = (id: number): void => {
         setAttachments((current) =>
             current.filter((item) => {
@@ -423,7 +432,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 setMessage(joinMessages(boxMessage(), incoming))
             },
             replyTo: (next: ReplyTo) => {
-                showReply(next)
+                showQuotes({ ...quotesRef.current, reply: next })
                 setNotice(null)
                 setDraft(textRef.current, textRef.current.length)
                 box.current?.focus()
@@ -434,7 +443,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 dictation.toggle()
             }
         }),
-        [addFiles, setDraft, setMessage, showReply, sessionId, dictation]
+        [addFiles, setDraft, setMessage, showQuotes, sessionId, dictation]
     )
 
     // ---- completion menu -------------------------------------------------------------------
@@ -612,10 +621,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const ready = attachments.filter((item) => item.state === 'ready' && item.path)
     const attaching = attachments.some((item) => item.state === 'attaching')
     const typed = [ready.map((item) => fileMention(item.path!)).join(' '), text].filter((part) => part.trim()).join(ready.length > 0 && text ? ' ' : '')
-    const over = (reply ? withReply(reply, typed) : typed).length - MAX_CHAT_TEXT_LENGTH
+    const over = withQuotes(quotes, typed).length - MAX_CHAT_TEXT_LENGTH
     const empty = !typed.trim()
     /** nothing typed and no file at all — a file still attaching or one that failed is not an empty box (send-now) */
-    const boxEmpty = isComposerEmpty(text, attachments) && !reply
+    const boxEmpty = isComposerEmpty(text, attachments) && !reply && !comment
     useEffect(() => onEmptyChange?.(boxEmpty), [boxEmpty, onEmptyChange])
     const showStop = working && text.trim() === '' && attachments.length === 0
     // only in an empty box, and not while the agent works, a card asks, or the mic or a menu has the box
@@ -638,7 +647,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const send = async (override?: string, options?: ChatSendOptions): Promise<void> => {
         const words = override ?? typed
         if (!words.trim() || (override === undefined && (attaching || over > 0))) return
-        const quoting = reply ? replyMessage(reply, words, { commands, commandNotice, shortSkills, agentName }) : { text: words }
+        const quoting = reply || comment ? replyMessage(quotes, words, { commands, commandNotice, shortSkills, agentName }) : { text: words }
         if ('refused' in quoting) {
             setNotice({ tone: 'error', text: quoting.refused })
             if (commandNotice) setCommandsAsk((n) => n + 1)
@@ -646,15 +655,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         }
         const outgoing = quoting.text
         const taken = override === undefined ? { text, attachments } : null
-        const takenReply = reply
-        showReply(null)
+        const takenQuotes = quotes
+        showQuotes({})
         if (taken) lastBoxSendAt.current = Date.now()
         // dictated words in the box: the log keeps the box as sent next to what was heard
         const dictated = taken ? dictation.takeForSend() : []
         if (taken) {
             setDraft('')
             setAttachments([])
-        } else if (takenReply) {
+        } else if (takenQuotes.reply || takenQuotes.comment) {
             setDraft(textRef.current)
         }
         setSending((count) => count + 1)
@@ -669,9 +678,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         setSending((count) => count - 1)
         if (result.status === 'rejected' && (gone.current || shownSession.current !== sessionId)) {
             // this box is closed or shows another session: what was written in this one since is in its saved draft
-            const draft = readDraft(sessionId)
-            if (taken) returnToDraft(sessionId, takenReply ? withReply(takenReply, words) : words)
-            else if (takenReply && !splitReply(draft).reply) replaceDraft(sessionId, withReply(takenReply, draft))
+            const { words: since, ...sinceQuotes } = splitReply(readDraft(sessionId))
+            if (taken) returnToDraft(sessionId, withQuotes(takenQuotes, words))
+            else if (takenQuotes.reply || takenQuotes.comment) replaceDraft(sessionId, withQuotes(quotesUnder(sinceQuotes, takenQuotes), since))
             return
         }
         if (result.status === 'rejected') {
@@ -679,15 +688,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             else setNotice({ tone: 'error', text: result.message, ...(result.reason === 'no_input_line' ? { openTerminal: true as const } : {}) })
             if (taken && boxMessage() === '' && attachmentsRef.current.length === 0) {
                 dictation.restore(dictated)
-                showReply(takenReply)
+                showQuotes(takenQuotes)
                 setDraft(taken.text, taken.text.length)
                 setAttachments(taken.attachments)
             } else if (taken) {
                 // the box holds what was typed since: both stay, the refused words first (the log counts them discarded)
-                setMessage(joinMessages(takenReply ? withReply(takenReply, taken.text) : taken.text, boxMessage(), '\n\n'))
+                setMessage(joinMessages(withQuotes(takenQuotes, taken.text), boxMessage(), '\n\n'))
                 setAttachments([...taken.attachments, ...attachmentsRef.current])
-            } else if (takenReply && !replyRef.current) {
-                showReply(takenReply)
+            } else if (takenQuotes.reply || takenQuotes.comment) {
+                showQuotes(quotesUnder(quotesRef.current, takenQuotes))
                 setDraft(textRef.current)
             }
             return
@@ -708,6 +717,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         }
         if (reply) {
             setNotice({ tone: 'error', text: `${target.mac.name} has not seen this answer — take the quote off (✕) to send there.` })
+            return
+        }
+        if (comment) {
+            setNotice({ tone: 'error', text: `${target.mac.name} may not have this file — take the quote off (✕) to send there.` })
             return
         }
         if (!target.task) {
@@ -1105,13 +1118,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     <ReplyCard
                         reply={reply}
                         agentName={agentName}
-                        onRemove={() => {
-                            showReply(null)
-                            setDraft(textRef.current)
-                            if (!touch) box.current?.focus()
-                        }}
+                        onRemove={() => removeQuote('reply')}
                     />
                 )}
+                {comment && <CommentCard comment={comment} onRemove={() => removeQuote('comment')} />}
                 {attachments.length > 0 && (
                     <div className="chat-attachments" aria-label="Attached files" data-testid="chat-attachments">
                         {attachments.map((item) => (

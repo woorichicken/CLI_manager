@@ -446,6 +446,7 @@ export function SessionItem({
     }
 
     const handleKeyDown = (e: React.KeyboardEvent) => {
+        if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
         if (e.key === 'Enter') {
             handleRenameSubmit()
             // back to the terminal or Chat box the person was typing in — not the first terminal in the page, which is

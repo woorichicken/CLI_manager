@@ -34,7 +34,7 @@ const cwdBySession = new Map<string, string>()
  * pictures and text, the Mac's own app for the rest). Unset (a window without a preview),
  * the file opens in the Mac's own app.
  */
-type FileOpener = (path: string, line?: number, sessionId?: string, mode?: ChatOpenMode) => void
+type FileOpener = (path: string, line?: number, sessionId?: string, mode?: ChatOpenMode, hostPath?: string) => void
 let fileOpener: FileOpener | null = null
 export function setChatFileOpener(opener: FileOpener | null): void {
     fileOpener = opener
@@ -161,8 +161,8 @@ export const electronChatTransport: ChatTransport = {
     onMacsChanged: (callback) => window.api.onRemoteHostsChanged(() => callback()),
     openOnMac: (sessionId, macId, task) => window.api.openChatOnMac(sessionId, macId, task),
     onPluginTriggersChanged: (callback) => window.api.onPluginsChanged(callback),
-    openFile(sessionId, path, line, mode) {
-        if (fileOpener) fileOpener(path, line, sessionId, mode)
+    openFile(sessionId, path, line, mode, hostPath) {
+        if (fileOpener) fileOpener(path, line, sessionId, mode, hostPath)
         else void window.api.openChatPath(path, sessionId)
     },
     openLink(url) {

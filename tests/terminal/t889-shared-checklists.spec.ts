@@ -2,10 +2,11 @@ import { test, expect, type Page } from '@playwright/test'
 import fs from 'fs'
 import path from 'path'
 import { withTwoMacs } from './fixtures/two-macs'
+import { checklistRow, pickChecklist } from './fixtures/checklists-view'
 import { resizeMainWindow } from './helpers'
 
 /**
- * T889 — decision 0034 slice 4 in two real apps: the Mini's checklist in the MacBook's header panel, marked with its Mac;
+ * T889 — decision 0034 slice 4 in two real apps: the Mini's checklist in the MacBook's Checklists tab, marked with its Mac;
  * checked, added to, renamed and answered from there, on the Mini. The MacBook's own list stays its own, and while the
  * Mini does not answer its list can be read, not changed. T889_SHOTS · T889_LABEL save captures; T889_BEFORE=1 only those.
  */
@@ -40,11 +41,14 @@ test('T889 the Mini\'s checklist, worked on from the MacBook', async () => {
         // a question on the Mini is not to be missed here
         await expect(page.getByTestId('checklist-chip-needs-you')).toBeVisible({ timeout: 40_000 })
         await chip.click()
-        await expect(panel.getByTestId('checklist-position')).toHaveText('1 / 2')
         await expect(panel.getByTestId('checklist-title')).toHaveText('Own list')
-        await panel.getByTestId('checklist-next').click()
+        // the one with a deadline first, whichever Mac it is on
+        await expect(panel.getByTestId('checklist-row')).toContainText(['Release 1.61', 'Own list'])
+        await expect(checklistRow(page, 'Release 1.61').getByTestId('checklist-row-needs-you')).toHaveText('1')
+        await expect(checklistRow(page, 'Release 1.61').locator('[data-owner-mac]')).toHaveText('Mini')
+        await pickChecklist(page, 'Release 1.61')
         await expect(panel.getByTestId('checklist-title')).toHaveText('Release 1.61')
-        await expect(panel.locator('[data-owner-mac]')).toHaveText('Mini')
+        await expect(panel.getByTestId('checklist-detail').locator('[data-owner-mac]')).toHaveText('Mini')
         await expect(panel.getByTestId('checklist-project-name')).toHaveText('Mini work')
         const row = (n: number) => panel.locator(`[data-checklist-item="${items[n].id}"]`)
         await expect(row(1).getByTestId('checklist-item-assignee')).toHaveText('Mini lead')
@@ -85,7 +89,7 @@ test('T889 the Mini\'s checklist, worked on from the MacBook', async () => {
 
         await panel.getByTestId('checklist-mac-filter').selectOption('this')
         await expect(panel.getByTestId('checklist-title')).toHaveText('Own list')
-        await expect(panel.getByTestId('checklist-position')).toHaveText('1 / 1')
+        await expect(panel.getByTestId('checklist-row')).toHaveCount(1)
         await panel.getByTestId('checklist-mac-filter').selectOption({ label: 'Mini' })
         await expect(panel.getByTestId('checklist-title')).toHaveText('Release 1.62')
 
@@ -109,13 +113,13 @@ test('T889 one edit of the deadline saved twice; two Macs with a checklist of on
         const panel = page.getByTestId('checklist-panel')
         await expect(chip).toBeVisible({ timeout: 40_000 })
         await chip.click()
-        await expect(panel.getByTestId('checklist-position')).toHaveText('1 / 2', { timeout: 40_000 })
+        await expect(panel.getByTestId('checklist-row')).toHaveCount(2, { timeout: 40_000 })
         await expect(panel.getByTestId('checklist-title')).toHaveText('Twin here')
 
         // asked to delete the one here, then the other is in view: the question was not about that one
         await panel.getByTestId('checklist-delete').click()
         await expect(panel.getByTestId('checklist-delete')).toHaveAttribute('data-state', 'confirm')
-        await panel.getByTestId('checklist-next').click()
+        await pickChecklist(page, 'Twin there')
         await expect(panel.getByTestId('checklist-title')).toHaveText('Twin there')
         await expect(panel.getByTestId('checklist-delete')).toHaveAttribute('data-state', 'idle', { timeout: 1_000 })
 

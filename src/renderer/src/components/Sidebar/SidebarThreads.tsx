@@ -73,7 +73,7 @@ function RowNameInput({ name, onFinish }: { name: string; onFinish: (name: strin
                 finish(event.currentTarget.value)
             }}
             onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing) return
+                if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
                 // Enter and Esc leave by keyboard: it goes back to the terminal or Chat box (2436e3ba). A blur leaves it where the click put it.
                 if (event.key === 'Enter') { event.preventDefault(); finish(event.currentTarget.value); returnFocusToSession() }
                 if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finish(null); returnFocusToSession() }

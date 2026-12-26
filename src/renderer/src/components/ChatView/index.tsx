@@ -618,7 +618,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                     void transport.fetchRemoteFile(sessionId, path).then((result) => {
                         if (result.status === 'ok') {
                             setChatNotice(null)
-                            transport.openFile(sessionId, result.path, line ?? undefined, mode)
+                            transport.openFile(sessionId, result.path, line ?? undefined, mode, path)
                         } else {
                             setChatNotice(result.message)
                         }

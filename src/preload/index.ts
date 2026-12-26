@@ -1,6 +1,7 @@
 import type { ResourceAnswer, ResourceHistoryView, ResourceRange, ResourcesAtView, ResourcesNow } from '../shared/resources'
 import type { OwnerAnswer, OwnerCronAction, OwnerCronChoices, OwnerCronDetail, OwnerMac, SharedWorkState } from '../shared/sharedCrons'
 import type { SharedKind } from '../shared/sharedWork'
+import { TEXT_HOOKS_CHANNEL, type TextHookInput, type TextHookResult, type TextHooksState } from '../shared/textHooks'
 import type { ChecklistEdit, ChecklistSaved, WholeChecklist } from '../shared/sharedChecklists'
 import type { InboxRow } from '../shared/sharedInbox'
 import type { NewLoop, OwnerLoopAction } from '../shared/sharedLoops'
@@ -11,7 +12,7 @@ import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
 import type { RemoteConnectionInfo, RemoteConversation } from '../shared/remoteSession'
 import type { HostCatalogState } from '../shared/hostCatalog'
 import type { RemoteHost, RemoteHostCheckResult, RemoteHostInput, RemoteHostSaveResult } from '../shared/remoteHosts'
-import type { GroupAddStep, GroupRemovePlan, MacGroupView } from '../shared/macGroup'
+import type { GroupAddStep, GroupRemovePlan, MacGroupView, GroupShown } from '../shared/macGroup'
 import { electronAPI } from '@electron-toolkit/preload'
 import type { BrowserState, BrowserWindowApi, BrowserZoomKey } from '../shared/browser'
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, LOOP_CHANNELS, LoopState, LoopSession, LoopDetectionConfig, LoopUpdatePayload, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, NoticeView, NoticeDraft, NoticeCallResult, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, SESSION_SCREEN_STATUS_CHANNEL, AppPageTabWithStatus, APP_PAGE_TAB_OPEN_CHANNEL, SETTINGS_CHANGED_CHANNEL, type SettingsChangedEvent } from '../shared/types'
@@ -108,12 +109,12 @@ const api = {
     updateRemoteHost: (id: string, input: RemoteHostInput): Promise<RemoteHostSaveResult> => ipcRenderer.invoke('remote-hosts-update', id, input),
     removeRemoteHost: (id: string): Promise<boolean> => ipcRenderer.invoke('remote-hosts-remove', id),
     getMacGroup: (): Promise<MacGroupView> => ipcRenderer.invoke('mac-group-get'),
-    confirmMacGroup: (macIds: string[]): Promise<{ ok: true } | { ok: false; message: string }> => ipcRenderer.invoke('mac-group-confirm', macIds),
+    confirmMacGroup: (macIds: string[], shown: GroupShown): Promise<{ ok: true } | { ok: false; message: string }> => ipcRenderer.invoke('mac-group-confirm', macIds, shown),
     startAddMac: (address: string, newKey?: boolean): Promise<GroupAddStep> => ipcRenderer.invoke('mac-add-start', address, newKey),
     signInToMac: (cols: number, rows: number): Promise<boolean> => ipcRenderer.invoke('mac-add-sign-in', cols, rows),
     typeToMac: (data: string): void => ipcRenderer.send('mac-add-type', data),
     lookAtMac: (): Promise<GroupAddStep> => ipcRenderer.invoke('mac-add-look'),
-    confirmAddMac: (): Promise<{ ok: true } | { ok: false; message: string }> => ipcRenderer.invoke('mac-add-confirm'),
+    confirmAddMac: (): Promise<{ ok: true } | { ok: false; message: string; changed?: true }> => ipcRenderer.invoke('mac-add-confirm'),
     cancelAddMac: (): Promise<void> => ipcRenderer.invoke('mac-add-cancel'),
     onMacSignIn: (callback: (said: { data?: string; signedIn?: boolean }) => void): (() => void) => {
         const handler = (_: unknown, said: { data?: string; signedIn?: boolean }): void => callback(said)
@@ -627,6 +628,17 @@ const api = {
     releaseNotice: (id: string, sessionIds: string[], text?: string): Promise<NoticeCallResult> => ipcRenderer.invoke('release-notice', id, sessionIds, text),
     stopNoticeHere: (id: string): Promise<NoticeCallResult> => ipcRenderer.invoke('stop-notice-here', id),
     removeNotice: (id: string): Promise<NoticeCallResult> => ipcRenderer.invoke('remove-notice', id),
+    getTextHooks: (): Promise<TextHooksState> => ipcRenderer.invoke('get-text-hooks'),
+    onTextHooksChanged: (callback: () => void) => {
+        const listener = () => callback()
+        ipcRenderer.on(TEXT_HOOKS_CHANNEL, listener)
+        return () => { ipcRenderer.removeListener(TEXT_HOOKS_CHANNEL, listener) }
+    },
+    saveTextHook: (id: string | null, input: TextHookInput): Promise<TextHookResult> => ipcRenderer.invoke('save-text-hook', id, input),
+    removeTextHook: (id: string): Promise<TextHookResult> => ipcRenderer.invoke('remove-text-hook', id),
+    undoTextHook: (id: string): Promise<TextHookResult> => ipcRenderer.invoke('undo-text-hook', id),
+    suggestTextHookFiles: (typed: string): Promise<string[]> => ipcRenderer.invoke('suggest-text-hook-files', typed),
+    pickTextHookFile: (): Promise<string | null> => ipcRenderer.invoke('pick-text-hook-file'),
     getChecklists: (): Promise<Checklist[]> => ipcRenderer.invoke('get-checklists'),
     onChecklists: (callback: (checklists: Checklist[]) => void) => {
         const listener = (_e: unknown, checklists: Checklist[]) => callback(checklists)

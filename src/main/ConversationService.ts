@@ -180,6 +180,8 @@ export interface ConversationSessionInfo {
     cliToolName?: string
     /** the session's saved start command (Fork keeps the person's alias and options) */
     cliCommand?: string
+    /** Claude's configuration folder, when the session's is not the app's own */
+    claudeConfigDir?: string
     /** the sidebar name (Fork names the new session after it) */
     name?: string
     /**
@@ -256,8 +258,8 @@ export interface ConversationServiceDeps {
     remoteBotName?(id: string): string | undefined
     reader: TranscriptReader
     mirror: ConversationMirror
-    /** where Claude Code keeps its plan files on this Mac */
-    planFolder?(): string
+    /** where the session's Claude Code keeps its plan files on this Mac */
+    planFolder?(id: string): string
     /** the conversation of the Claude running in the session's terminal, when it is known to be one */
     liveConversation?(id: string): string | null
     hasTerminal(id: string): boolean
@@ -294,7 +296,7 @@ export interface ConversationServiceDeps {
     /** ConversationSnapshot.catchingUpWith */
     catchingUpWith?(id: string): string | undefined
     /** The `/` commands an agent offers in a folder (chatCommands.ts). */
-    listCommands?(agent: CommandAgent, cwd: string | undefined): ChatCommand[]
+    listCommands?(agent: CommandAgent, cwd: string | undefined, claudeHome?: string): ChatCommand[]
     /**
      * A remote session's host skills and command files (RemoteCommands): read there over ssh, kept 10 minutes;
      * `unavailable` when the host did not answer. `cached` is what was read last, without asking (null: never).
@@ -824,7 +826,7 @@ export class ConversationService {
         const stored = withPermissionMode(base.stored, mode, this.deps.resolveAlias)
         let command: string
         try {
-            command = scope === 'whole' ? forkCommand(agent, info.cliCommand, info.cliSessionId, this.deps.resolveAlias, mode) : withPermissionMode(base.input, mode, this.deps.resolveAlias)
+            command = scope === 'whole' ? forkCommand(agent, info.cliCommand, info.cliSessionId, this.deps.resolveAlias, mode, info.claudeConfigDir) : withPermissionMode(base.input, mode, this.deps.resolveAlias)
         } catch {
             return { status: 'rejected', reason: 'no_conversation', message: 'The linked conversation id cannot be forked.' }
         }
@@ -1509,7 +1511,7 @@ export class ConversationService {
         if (info?.remoteHost && agent === 'agy') return []
         // this Mac's skills and command files are not the host's: the host's own, and the agent's built-ins
         if (info?.remoteHost) return withBuiltins(this.deps.remoteCommands?.cached(sessionId) ?? [], this.deps.listCommands(agent, undefined))
-        return this.deps.listCommands(agent, info?.cwd)
+        return this.deps.listCommands(agent, info?.cwd, info?.claudeConfigDir)
     }
 
     /**
@@ -1652,7 +1654,7 @@ export class ConversationService {
         const { fileNameEnd } = menu.plan
         // another Mac's session has its plan file there
         const readable = this.deps.planFolder && fileNameEnd && !this.deps.session(sessionId)?.remoteHost
-        const file = readable ? readPlanFile(this.deps.planFolder!(), fileNameEnd, this.deps.liveConversation?.(sessionId) ?? '') : null
+        const file = readable ? readPlanFile(this.deps.planFolder!(sessionId), fileNameEnd, this.deps.liveConversation?.(sessionId) ?? '') : null
         if (!file) return withPlanText(menu, null)
         const before = entry?.cutPlan
         // 0: nothing was printed since the app took the terminal over, so when the dialog was drawn is not known
@@ -1675,6 +1677,7 @@ export class ConversationService {
             const now = this.promptOn(sessionId, this.deps.mirror.screen(sessionId), agent)
             const same =
                 now !== null &&
+                now.kind === menu.kind &&
                 now.question === menu.question &&
                 // an approval of another command or plan asks the same question with the same options
                 ((now.kind !== 'permission' && now.kind !== 'plan') || now.dialog === menu.dialog) &&
