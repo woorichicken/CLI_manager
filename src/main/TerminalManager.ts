@@ -60,7 +60,8 @@ const FOCUS_REPORTS = new Set(['\x1b[I', '\x1b[O'])
 /** One SGR report of the pointer moving with no button held (35, plus Shift 4, Alt 8, Ctrl 16): Codex 0.178.0 turns ?1003 on. No key sends these bytes. */
 const POINTER_MOVE_REPORT = /^\x1b\[<(?:35|39|43|47|51|55|59|63);\d+;\d+M$/
 /** Any report of the mouse, in the encodings xterm sends: SGR, its default, and urxvt's. No key sends these bytes. */
-const MOUSE_REPORT = /^\x1b\[(?:<\d+;\d+;\d+[Mm]|M[^]{3}|\d+;\d+;\d+M)$/
+const MOUSE = /\x1b\[(?:<\d+;\d+;\d+[Mm]|M[^]{3}|\d+;\d+;\d+M)/
+const MOUSE_REPORT = new RegExp('^' + MOUSE.source + '$')
 /** How long a daemon that is there but silent is waited for at startup before the sessions start without it. */
 /** A host this slow to answer is said to the person waiting on its session, with a way out (followup8 #2). */
 const HOST_WAIT_NOTICE_MS = 1_500
@@ -233,7 +234,10 @@ const ENDS_THE_LINE = /[\r\n\x03\x04\x15]$/
  * What xterm itself writes to a program that asked: focus, device attributes, status, cursor position and mode reports,
  * window reports, and OSC and DCS answers. Everything else a view sends was typed or pasted.
  */
-const TERMINAL_ANSWER = /^\x1b(?:\[[IO]|\[[?>=]?[\d;]*(?:[cnRt]|\$y)|[\]P])/
+const CSI_ANSWER = /\x1b\[(?:[IO]|[?>=]?[\d;]*(?:[cnRt]|\$y))/
+const TERMINAL_ANSWER = new RegExp('^(?:' + CSI_ANSWER.source + '|' + /\x1b[\]P]/.source + ')')
+const STRING_ANSWER = /\x1b[\]P][^\x07\x1b]*(?:\x07|\x1b\\)/
+const NOTICE_REPORTS = new RegExp('^(?:' + [CSI_ANSWER, STRING_ANSWER, MOUSE].map(r => r.source).join('|') + ')+$')
 /** A bridge refusal: the host answered, without a terminal daemon this Mac can list. */
 const BRIDGE_ANSWERED = /pty daemon refused: (no-daemon|daemon-too-old|protocol|no-app|token)/
 
@@ -328,6 +332,7 @@ export class TerminalManager {
     private cancelledStarts = new Map<string, unknown>()
     /** performance.now() of the last input to each session that the Control API did not write. */
     private personTypedAt = new Map<string, number>()
+    private noticeInputAt = new Map<string, number>()
     /** Sessions told that their keys were refused during this disconnection — told once, until it is back. */
     private keysRefusedTold = new Set<string>()
     /** The host's terminals were ended on purpose (Settings, switch off — QA-05): each exit reads as a host loss. */
@@ -1074,7 +1079,11 @@ export class TerminalManager {
         const ptyProcess = this.terminals.get(id)
         if (!ptyProcess) return this.queueDaemonStartInput(id, data, source)
         if (this.refusesKeys(id, ptyProcess)) return false
-        if (source !== 'control' && data && !TERMINAL_ANSWER.test(data) && !MOUSE_REPORT.test(data)) this.personTypedAt.set(id, performance.now())
+        if (source !== 'control' && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) {
+            const now = performance.now()
+            this.personTypedAt.set(id, now)
+            if (data && !NOTICE_REPORTS.test(data)) this.noticeInputAt.set(id, now)
+        }
         this.wipeGuards.get(id)?.guard.input(data)
         if (!TERMINAL_ANSWER.test(data)) this.typed.set(id, (this.typed.get(id) ?? 0) + 1)
         if (data && !TERMINAL_ANSWER.test(data) && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) {
@@ -1255,6 +1264,10 @@ export class TerminalManager {
         return (this.personTypedAt.get(id) ?? -Infinity) >= at
     }
 
+    noticeInterruptedSince(id: string, at: number): boolean {
+        return (this.noticeInputAt.get(id) ?? -Infinity) >= at
+    }
+
     killTerminal(id: string): void {
         const ptyProcess = this.terminals.get(id)
         if (!ptyProcess) {
@@ -1291,6 +1304,7 @@ export class TerminalManager {
         this.openedIn.delete(id)
         this.keysRefusedTold.delete(id)
         this.personTypedAt.delete(id)
+        this.noticeInputAt.delete(id)
         this.startedFresh.delete(id)
         this.remoteRechecked.delete(id)
         this.clearBuffer(id)

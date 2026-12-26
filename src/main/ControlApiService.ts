@@ -2124,7 +2124,7 @@ export class ControlApiService {
             try {
                 const kind = agent ?? this.agentOf(sessionId)
                 const notice = input.noticeSince !== undefined && (kind === 'codex' || kind === 'claude')
-                const interrupted = () => input.noticeSince !== undefined && this.deps.terminals.personTypedSince(sessionId, input.noticeSince)
+                const interrupted = () => input.noticeSince !== undefined && this.deps.terminals.noticeInterruptedSince(sessionId, input.noticeSince)
                 const placeholdersBefore = !notice && text.length > 0 && submit ? await this.pastePlaceholders(sessionId, kind) : 0
                 if (text.length > 0) {
                     await this.settleAfterEscape(sessionId)
