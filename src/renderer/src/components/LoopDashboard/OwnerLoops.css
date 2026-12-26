@@ -1,0 +1,8 @@
+/* Other uses of OwnerMacMark keep their existing appearance. */
+:is([data-testid="loop-owner-item"], [data-testid="loop-owner-detail"]) [data-owner-mac] {
+    padding: 0;
+    border: 0;
+    color: var(--ds-ink-2);
+    font-size: var(--ds-meta);
+    line-height: 16px;
+}

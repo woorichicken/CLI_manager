@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
-import { CalendarClock, ChevronDown, ChevronRight, Pause, Pencil, Play, Plus, Sparkles } from 'lucide-react'
+import { ChevronDown, ChevronRight, Pause, Pencil, Play, Plus, Sparkles } from 'lucide-react'
+import { Button, ListRow } from '../ui'
 import type { BotCronView } from '../../../../shared/remoteBots'
 import { describeSchedule } from '../../../../shared/cron'
 import { cronRuns } from '../../../../shared/autocron'
@@ -25,8 +26,6 @@ interface BotCronSectionProps {
     message?: { cronId: string; message: string } | null
 }
 
-const BUTTON = 'inline-flex items-center gap-1 px-2 py-1 rounded border border-white/10 text-[11px] text-gray-300 hover:text-white hover:border-white/25 disabled:opacity-40 disabled:hover:text-gray-300 disabled:hover:border-white/10 whitespace-nowrap'
-
 /** The grey words of a job's next run: paused, waiting for the Control API, or when. */
 function nextWords(cron: BotCronView): string {
     if (!cron.enabled) return 'paused'
@@ -36,14 +35,14 @@ function nextWords(cron: BotCronView): string {
 
 function LastRun({ cron }: { cron: BotCronView }): React.ReactElement {
     const run = cron.lastRun
-    if (!run) return <span className="text-gray-600" data-bot-cron-last="never">never ran</span>
-    const color = run.status === 'started' ? 'text-green-400' : run.status === 'missed' ? 'text-amber-400' : 'text-red-400'
+    if (!run) return <span className="text-ds-ink-2" data-bot-cron-last="never">never ran</span>
+    const color = run.status === 'started' ? 'text-ds-success' : run.status === 'missed' ? 'text-ds-warning' : 'text-ds-danger'
     const word = run.status === 'started' ? (run.trigger === 'caught-up' ? 'caught up' : 'ran') : run.status
     return (
         <span className="min-w-0 break-words" data-bot-cron-last={run.status}>
             <span className={color}>{word}</span>
-            <span className="text-gray-500"> {formatWhen(run.at)}{run.trigger === 'manual' ? ' · manual' : ''}</span>
-            {run.note && <span className="text-gray-400" data-bot-cron-note> — {run.note}</span>}
+            <span className="text-ds-ink-2"> {formatWhen(run.at)}{run.trigger === 'manual' ? ' · manual' : ''}</span>
+            {run.note && <span className="text-ds-ink-2" data-bot-cron-note> — {run.note}</span>}
         </span>
     )
 }
@@ -92,23 +91,23 @@ export function BotCronSection({ bot, crons, problem, onAllRuns, onAction, onEdi
     return (
         <section data-bot-section="crons" className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-[11px] uppercase tracking-wide text-gray-500">Autocron</h3>
-                <div className="flex flex-wrap gap-1.5" title={onNew ? undefined : editWhy}>
-                    <button type="button" className={BUTTON} disabled={!onNew} onClick={() => startNew('prompt')} data-bot-cron-new="prompt">
-                        <Plus size={11} /> New job that wakes {bot}
-                    </button>
-                    <button type="button" className={BUTTON} disabled={!onNew} onClick={() => startNew('tidy')} data-bot-cron-new="tidy">
-                        <Sparkles size={11} /> New tidy-up job
-                    </button>
+                <h3 className="text-ds-meta uppercase tracking-wide text-ds-ink-2">Autocron</h3>
+                <div className="flex flex-wrap gap-2" title={onNew ? undefined : editWhy}>
+                    <Button disabled={!onNew} onClick={() => startNew('prompt')} data-bot-cron-new="prompt">
+                        <Plus size={14} /> New job that wakes {bot}
+                    </Button>
+                    <Button disabled={!onNew} onClick={() => startNew('tidy')} data-bot-cron-new="tidy">
+                        <Sparkles size={14} /> New tidy-up job
+                    </Button>
                 </div>
             </div>
-            {problem && <p className="text-xs text-amber-300" data-bot-cron-problem>{problem}</p>}
-            {crons === null && !problem && <p className="text-xs text-gray-600">Reading…</p>}
+            {problem && <p className="text-ds-control text-ds-warning" data-bot-cron-problem>{problem}</p>}
+            {crons === null && !problem && <p className="text-ds-control text-ds-ink-2">Reading…</p>}
             {crons !== null && crons.length === 0 && (
-                <p className="text-xs text-gray-500" data-bot-cron-empty>No Autocron job for {bot}. A job wakes it on a schedule with a line of work, or asks it to tidy its memory. A job that runs something else shows here too once «Belongs to» names {bot}.</p>
+                <p className="text-ds-control text-ds-ink-2" data-bot-cron-empty>No Autocron job for {bot}. A job wakes it on a schedule with a line of work, or asks it to tidy its memory. A job that runs something else shows here too once «Belongs to» names {bot}.</p>
             )}
             {crons !== null && crons.length > 0 && (
-                <div className="divide-y divide-white/5 border-y border-white/5" data-bot-crons>
+                <div className="divide-y divide-ds-line border-y border-ds-line" data-bot-crons>
                     {crons.map((cron) => {
                         const why = cron.stoppedReason ?? cron.problem
                         const runs = cronRuns(cron)
@@ -116,56 +115,55 @@ export function BotCronSection({ bot, crons, problem, onAllRuns, onAction, onEdi
                         const schedule = describeSchedule(cron.schedule)
                         const Chevron = expanded ? ChevronDown : ChevronRight
                         return (
-                            <div key={cron.id} className="text-xs" data-bot-cron={cron.id} data-enabled={cron.enabled ? 'true' : 'false'}>
-                                <button type="button" data-bot-cron-summary aria-expanded={expanded}
+                            <div key={cron.id} className="text-ds-control" data-bot-cron={cron.id} data-enabled={cron.enabled ? 'true' : 'false'}>
+                                <ListRow selected={expanded} data-bot-cron-summary aria-expanded={expanded}
                                     onClick={() => setOpened(expanded ? null : cron.id)}
-                                    className="flex h-[38px] w-full items-center gap-2 px-2 text-left hover:bg-white/5">
-                                    <CalendarClock size={12} className={cron.enabled ? 'text-purple-400 shrink-0' : 'text-gray-600 shrink-0'} />
-                                    <span className={`truncate text-[13px] ${cron.enabled ? 'text-gray-200' : 'text-gray-500'}`} title={cron.name} data-bot-cron-name>{cron.name}</span>
-                                    {cron.task === 'tidy' && <span className="shrink-0 text-[10px] text-gray-500 border border-white/10 rounded px-1">tidy-up</span>}
+                                    className="relative rounded-sm">
+                                    <span className={`truncate text-ds-label font-medium ${cron.enabled ? 'text-ds-ink' : 'text-ds-ink-2'}`} title={cron.name} data-bot-cron-name>{cron.name}</span>
+                                    {cron.task === 'tidy' && <span className="shrink-0 text-ds-ink-2">tidy-up</span>}
                                     {runs.kind !== 'bot' && (
-                                        <span className="shrink-0 text-[10px] text-sky-300 border border-sky-400/30 rounded px-1" title={`Does not wake ${bot} by itself`} data-bot-cron-kind={runs.kind}>{runs.kind}</span>
+                                        <span className="shrink-0 text-ds-ink-2" title={`Does not wake ${bot} by itself`} data-bot-cron-kind={runs.kind}>{runs.kind}</span>
                                     )}
                                     <span className="flex-1" />
-                                    {cron.stoppedReason ? <span className="shrink-0 text-red-400" title={cron.stoppedReason}>stopped</span>
-                                        : !cron.enabled ? <span className="shrink-0 text-gray-400">paused</span>
-                                        : cron.apiOff && <span className="shrink-0 text-amber-300">waiting for API</span>}
+                                    {cron.stoppedReason ? <span className="shrink-0 text-ds-danger" title={cron.stoppedReason}>stopped</span>
+                                        : !cron.enabled ? <span className="shrink-0 text-ds-ink-2">paused</span>
+                                        : cron.apiOff && <span className="shrink-0 text-ds-warning">waiting for API</span>}
                                     {cron.lastRun && cron.lastRun.status !== 'started' && <span className="shrink-0"><RunStatus run={cron.lastRun} /></span>}
-                                    <span className="max-w-[49%] truncate text-gray-400" title={schedule} data-bot-cron-words>{schedule}</span>
-                                    <Chevron size={13} className="shrink-0 text-gray-500" />
-                                </button>
-                                {expanded && <div className="bg-white/[0.03] py-3 pl-7 pr-3 space-y-2 text-gray-300">
+                                    <span className="w-1/3 shrink-0 truncate text-right text-ds-ink-2" title={schedule} data-bot-cron-words>{schedule}</span>
+                                    <Chevron size={14} className="shrink-0 text-ds-ink-2" />
+                                </ListRow>
+                                {expanded && <div className="py-3 space-y-2 text-ds-ink">
                                     <dl className="grid grid-cols-[66px_minmax(0,1fr)] gap-x-3 gap-y-2 break-words">
-                                        <dt className="text-gray-500">Next</dt>
-                                        <dd className={cron.enabled && cron.apiOff ? 'text-amber-400' : undefined} title={cron.schedule} data-bot-cron-next>{nextWords(cron)}</dd>
-                                        <dt className="text-gray-500">Last</dt><dd><LastRun cron={cron} /></dd>
-                                        <dt className="text-gray-500">Action</dt>
+                                        <dt className="text-ds-ink-2">Next</dt>
+                                        <dd className={cron.enabled && cron.apiOff ? 'text-ds-warning' : undefined} title={cron.schedule} data-bot-cron-next>{nextWords(cron)}</dd>
+                                        <dt className="text-ds-ink-2">Last</dt><dd><LastRun cron={cron} /></dd>
+                                        <dt className="text-ds-ink-2">Action</dt>
                                         <dd data-bot-cron-runs title={cron.agent ?? cron.template}>
                                             {runs.kind === 'bot' ? (cron.task === 'tidy' ? 'Tidy memory' : `Wake ${bot}`)
                                                 : runs.kind === 'loop' ? 'Types into a loop' : <>Runs <span className="font-mono">{runs.words}</span></>}
                                         </dd>
                                         {cron.task !== 'tidy' && cron.prompt && <>
-                                            <dt className="text-gray-500">Prompt</dt>
+                                            <dt className="text-ds-ink-2">Prompt</dt>
                                             <dd className="whitespace-pre-wrap">{cron.prompt}</dd>
                                         </>}
                                     </dl>
-                                    {why && <p className="text-red-400 break-words" data-bot-cron-why>{why}</p>}
-                                    <div className="pt-1 flex flex-wrap gap-1.5">
-                                        <button type="button" className={BUTTON} disabled={busy !== null} onClick={() => void act(cron, 'run')} data-bot-cron-run>
-                                            <Play size={11} /> {busy === `${cron.id}:run` ? 'Starting…' : 'Run now'}
-                                        </button>
-                                        <button type="button" className={BUTTON} disabled={busy !== null} onClick={() => void act(cron, cron.enabled ? 'pause' : 'resume')} data-bot-cron-toggle>
-                                            {cron.enabled ? <><Pause size={11} /> Pause</> : <><Play size={11} /> Resume</>}
-                                        </button>
-                                        <span title={onEdit ? undefined : editWhy}>
-                                            <button type="button" className={BUTTON} disabled={!onEdit || busy !== null} onClick={() => void edit(cron)} data-bot-cron-edit>
-                                                <Pencil size={11} /> Edit
-                                            </button>
+                                    {why && <p className="text-ds-danger break-words" data-bot-cron-why>{why}</p>}
+                                    <div className="pt-1 flex flex-wrap gap-2">
+                                        <Button disabled={busy !== null} onClick={() => void act(cron, 'run')} data-bot-cron-run>
+                                            <Play size={14} /> {busy === `${cron.id}:run` ? 'Starting…' : 'Run now'}
+                                        </Button>
+                                        <Button disabled={busy !== null} onClick={() => void act(cron, cron.enabled ? 'pause' : 'resume')} data-bot-cron-toggle>
+                                            {cron.enabled ? <><Pause size={14} /> Pause</> : <><Play size={14} /> Resume</>}
+                                        </Button>
+                                        <span className="inline-flex" title={onEdit ? undefined : editWhy}>
+                                            <Button disabled={!onEdit || busy !== null} onClick={() => void edit(cron)} data-bot-cron-edit>
+                                                <Pencil size={14} /> Edit
+                                            </Button>
                                         </span>
-                                        <button type="button" disabled={!onAllRuns} title={onAllRuns ? undefined : editWhy}
-                                            onClick={() => onAllRuns?.(cron)} className="px-1 text-purple-300 hover:text-purple-200 disabled:opacity-40" data-bot-cron-all>All runs</button>
+                                        <Button disabled={!onAllRuns} title={onAllRuns ? undefined : editWhy}
+                                            onClick={() => onAllRuns?.(cron)} data-bot-cron-all>All runs</Button>
                                     </div>
-                                    {messages[cron.id] && <p className="text-red-300 break-words" role="alert" data-bot-cron-message>{messages[cron.id]}</p>}
+                                    {messages[cron.id] && <p className="text-ds-danger break-words" role="alert" data-bot-cron-message>{messages[cron.id]}</p>}
                                 </div>}
                             </div>
                         )

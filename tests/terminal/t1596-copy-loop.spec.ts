@@ -40,7 +40,7 @@ test('copy a complete loop name, host or folder from the selected loop', async (
                 expect(label - lines[0][0]).toBe(22 * i)
                 expect(value).toBe(label)
             })
-            expect((await copy('folder').boundingBox())!.height).toBe(20)
+            expect((await copy('folder').boundingBox())!.height).toBe(28)
             await copy('loop name').press('Enter')
             await expect(detail.getByText('Copied')).toBeVisible()
             await expect(page.locator('body')).toHaveAttribute('data-copied', values['loop name'])
