@@ -894,11 +894,12 @@ export class ConversationService {
         if (!this.deps.hasTerminal(sessionId)) return { status: 'rejected', reason: 'not_running', message: 'The terminal for this session is not running.' }
         if (this.deps.mirror.hasExited(sessionId)) return { status: 'rejected', reason: 'exited', message: 'The shell in this session has exited.' }
 
-        const changed = (): ChatSendResult | null => {
+        const changed = (typed = false): ChatSendResult | null => {
             if (options.draftTarget === undefined) return null
             const currentTarget = draftTarget(sessionId, this.deps.session(sessionId)) ?? null
             return currentTarget === options.draftTarget ? null : {
-                status: 'rejected', reason: 'conversation_changed', currentTarget, message: DRAFT_TARGET_CHANGED
+                status: 'rejected', reason: 'conversation_changed', currentTarget,
+                message: typed ? 'The conversation changed. Your text may still be in the terminal input box.' : DRAFT_TARGET_CHANGED
             }
         }
         const mismatch = changed()
@@ -992,7 +993,10 @@ export class ConversationService {
                     this.bump(sessionId, entry)
                     return { status: 'sent', notice: error instanceof Error ? error.message : String(error) }
                 }
-                if (!wasTyped(error) && (error as { code?: string }).code === 'revoked') return changed() ?? REVOKED
+                if ((error as { code?: string }).code === 'revoked') {
+                    if (sender && !sender.allowed()) return REVOKED
+                    return changed(wasTyped(error)) ?? REVOKED
+                }
                 return this.keptByReplaced(sessionId, error) ? waitForNewTerminal() : rejection(error)
             } finally {
                 entry.sending = false
