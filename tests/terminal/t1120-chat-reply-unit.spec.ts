@@ -154,7 +154,7 @@ const said = (text: string): ConversationTurn => ({ role: 'user', ts: '2026-12-2
 
 test('T1120 the way back finds that answer, or says it cannot', () => {
     const turns = [said('q'), answer('첫 답: **절반**만', '2026-12-24T03:00:01.000Z', AT.replace('.000', '.420')), said('절반만'), answer('같은 말', '2026-12-24T03:06:00.000Z'), answer('같은 말', '2026-12-24T03:07:00.000Z')]
-    expect(answerRepliedTo(turns, { at: AT, quote: 'whatever' }, false)).toBe(1)
+    expect(answerRepliedTo(turns, { at: AT, quote: 'whatever' }, false)).toBe(-1)
     expect(answerRepliedTo(turns, { at: '2026-12-24T03:07:00.000Z', quote: '같은 말' }, false)).toBe(4)
     for (const whole of [true, false]) {
         expect(answerRepliedTo(turns, { at: '2026-12-24T03:02:00.000Z', quote: '첫 답' }, whole), 'picked while it was still being given').toBe(1)

@@ -382,7 +382,6 @@ export function answerRepliedTo(turns: readonly ConversationTurn[], reply: Reply
         const start = secondOf(turn.ts ?? turn.end_ts)
         return reply.at === null || (start <= at && at <= secondOf(turn.end_ts ?? turn.ts)) ? [index] : []
     })
-    if (reply.at !== null && answers.length === 1) return answers[0]
     if (reply.at === null && !whole) return -1
     const worded = answers.filter(hasWords)
     return worded.length === 1 ? worded[0] : -1
