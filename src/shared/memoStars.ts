@@ -33,14 +33,18 @@ export function findPage(before: readonly string[], index: number, after: readon
     if (samePages(before, after)) return index
     const text = before[index]
     if (text === undefined) return NEW_PAGE
-    const [had, has] = [placesWith(before, text), placesWith(after, text)]
-    if (has.length > 0) return had.length === has.length ? has[had.indexOf(index)] : NEW_PAGE
-    const kept = placesOf(before).flatMap((i) => {
+    const stayed = placesOf(before).flatMap((i) => {
         const at = placesWith(after, before[i])
-        return at.length === 1 && placesWith(before, before[i]).length === 1 ? [{ was: i, is: at[0] }] : []
+        return before[i] !== text && at.length === 1 && placesWith(before, before[i]).length === 1 ? [{ was: i, is: at[0] }] : []
     })
-    const couldBe = (i: number, j: number): boolean =>
-        !after.includes(before[i]) && !before.includes(after[j]) && isEdited(before[i], after[j]) && kept.every(({ was, is }) => was < i === is < j)
+    const amongTheSame = (i: number, j: number): boolean => stayed.every(({ was, is }) => was < i === is < j)
+    const same = placesWith(after, text)
+    if (same.length > 0) {
+        const [place, ...others] = same.filter((j) => amongTheSame(index, j))
+        const isOnly = place !== undefined && others.length === 0 && placesWith(before, text).filter((i) => amongTheSame(i, place)).length === 1
+        return isOnly ? place : NEW_PAGE
+    }
+    const couldBe = (i: number, j: number): boolean => !after.includes(before[i]) && !before.includes(after[j]) && isEdited(before[i], after[j]) && amongTheSame(i, j)
     const found = placesOf(after).filter((j) => couldBe(index, j))
     if (found.length !== 1) return NEW_PAGE
     return placesOf(before).some((i) => i !== index && couldBe(i, found[0])) ? NEW_PAGE : found[0]

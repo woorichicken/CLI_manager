@@ -47,7 +47,7 @@ function readClosedMemo(value: unknown): ClosedMemo | null {
 /** Memos of closed sessions, newest first. A session opened again under its id takes its memo with it (openSession). */
 export class ClosedMemos {
     /** Sessions closed this run, so the memo pad's last save, which can arrive after the close, still finds its session. */
-    private readonly latelyClosed = new Map<string, Omit<ClosedMemo, 'pages' | 'starred'>>()
+    private readonly latelyClosed = new Map<string, { about: Omit<ClosedMemo, 'pages' | 'starred'>; whole: MemoStars }>()
 
     constructor(private readonly deps: ClosedMemosDeps) {}
 
@@ -64,7 +64,7 @@ export class ClosedMemos {
         const base = shared ? (shared.unsent || !sameMemo(pages, shared.base) ? shared.base : written(pages)) : []
         const about = { sessionId: session.id, name: session.name, folder, closedAt: (this.deps.now ?? Date.now)(), ...(base.length > 0 ? { base } : {}) }
         this.latelyClosed.delete(session.id)
-        this.latelyClosed.set(session.id, about)
+        this.latelyClosed.set(session.id, { about, whole: { pages, at: starredPagesIn(session) } })
         if (this.latelyClosed.size > LATELY_CLOSED_MAX) this.latelyClosed.delete(this.latelyClosed.keys().next().value!)
         // a session closed without a memo says nothing about one kept earlier under its id
         if (written(pages).length > 0) this.put(about, pages, starredPagesIn(session))
@@ -72,10 +72,11 @@ export class ClosedMemos {
 
     /** False when no session of that id was closed this run. */
     lateSave(sessionId: string, pages: readonly string[], edit?: MemoEdit): boolean {
-        const about = this.latelyClosed.get(sessionId)
-        if (!about) return false
-        const kept = this.of(sessionId)
-        this.put(about, pages, kept?.starred ? moveStars({ pages: kept.pages, at: kept.starred }, pages, edit) : [])
+        const closed = this.latelyClosed.get(sessionId)
+        if (!closed) return false
+        const at = moveStars(closed.whole, pages, edit)
+        this.put(closed.about, pages, at)
+        closed.whole = { pages: [...pages], at }
         return true
     }
 
@@ -89,6 +90,9 @@ export class ClosedMemos {
         const { starred: _before, ...unstarred } = memo
         const next = setStar(at, place, on)
         this.save(memos.map((one) => (one === memo ? { ...unstarred, ...(next.length > 0 ? { starred: next } : {}) } : one)))
+        const whole = this.latelyClosed.get(sessionId)?.whole
+        const placeInWhole = whole?.pages.flatMap((page, i) => (written([page]).length > 0 ? [i] : []))[place]
+        if (whole && placeInWhole !== undefined) whole.at = setStar(whole.at, placeInWhole, on)
         return { pages: memo.pages, at: next }
     }
 

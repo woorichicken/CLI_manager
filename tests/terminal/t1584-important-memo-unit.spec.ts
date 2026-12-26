@@ -42,7 +42,11 @@ test('T1584 the page is found by its words, or not at all', () => {
         ['other words in its place', ['one', 'two'], 1, ['one', 'buy milk'], NEW_PAGE],
         ['emptied, or deleted and a new page added', ['one', 'two'], 1, ['one', ''], NEW_PAGE],
         ['one of two alike is deleted', ['same', 'same'], 1, ['same'], NEW_PAGE],
-        ['two alike, another page is added', ['same', 'same'], 1, ['same', 'same', 'x'], 1],
+        ['two alike with nothing between them', ['same', 'same'], 1, ['same', 'same', 'x'], NEW_PAGE],
+        ['two alike, the pages between tell them apart', ['same', 'minutes', 'same'], 2, ['new', 'same', 'minutes', 'same'], 3],
+        ['the first of two alike deleted, and one like it added at the end', ['to do', 'minutes', 'to do'], 0, ['minutes', 'to do', 'to do'], NEW_PAGE],
+        ['the same with the page between edited', ['to do', 'minutes', 'to do'], 0, ['minutes of Monday', 'to do', 'to do'], NEW_PAGE],
+        ['one like it added on the other side of a page that stayed', ['to do', 'minutes'], 0, ['to do', 'minutes', 'to do'], 0],
         ['a copy of it is added', ['same'], 0, ['same', 'same'], NEW_PAGE],
         ['two pages could be it', ['before release'], 0, ['before release: pay', 'before release: mail'], NEW_PAGE],
         ['it could be either of two', ['list: a', 'list: b'], 0, ['list: c'], NEW_PAGE],
@@ -167,6 +171,41 @@ test('T1584 closed, saved late, starred there and opened again', () => {
     // an older build wrote the list: it drops what it does not know, never moves it
     data.closedMemos = [{ sessionId: 's1', name: 'x', folder: 'W', pages: ['a', '', 'b'], closedAt: 1, starred: [2, 9] }]
     expect(closed.of('s1')).toMatchObject({ pages: ['a', 'b'], starred: [1] })
+})
+
+test('T1584 the marked page emptied, written anew and closed before the save: the star is on the new words', () => {
+    const data: Record<string, unknown> = {}
+    const store = { get: (key: string) => data[key], set: (key: string, value: unknown) => { data[key] = value } }
+    const closed = new ClosedMemos({ store })
+    const close = (id: string, pages: string[], at: number[]): void => {
+        const session = { id, name: id, memo: pages[0], memoPages: pages.slice(1) } as unknown as TerminalSession
+        putStarredPages(session, at)
+        closed.keep(session, 'W')
+    }
+    const save = (id: string, seen: string[], pages: string[], from: number[]): void => {
+        expect(closed.lateSave(id, pages, readMemoEdit(seen, pages, from))).toBe(true)
+    }
+    close('a', ['one', ''], [1])
+    expect(closed.of('a')).not.toHaveProperty('starred')
+    save('a', ['one', ''], ['one', 'written anew'], [0, 1])
+    expect(closed.of('a')).toMatchObject({ pages: ['one', 'written anew'], starred: [1] })
+    save('a', ['one', 'written anew'], ['', 'written anew, and more'], [0, 1])
+    expect(closed.of('a')).toMatchObject({ pages: ['written anew, and more'], starred: [0] })
+
+    close('only', [''], [0])
+    save('only', [''], ['its first words'], [0])
+    expect(closed.of('only')).toMatchObject({ pages: ['its first words'], starred: [0] })
+
+    // unmarked on the closed card, or deleted there: a save that comes later brings nothing back
+    closed.star('a', ['written anew, and more'], 0, false)
+    save('a', ['', 'written anew, and more'], ['', 'written anew, and more, late'], [0, 1])
+    expect(closed.of('a')).not.toHaveProperty('starred')
+    closed.star('a', ['written anew, and more, late'], 0, true)
+    save('a', ['', 'written anew, and more, late'], ['', 'late again'], [0, 1])
+    expect(closed.of('a')).toMatchObject({ pages: ['late again'], starred: [0] })
+    closed.remove('only')
+    expect(closed.lateSave('only', ['its first words, late'], readMemoEdit(['its first words'], ['its first words, late'], [0]))).toBe(false)
+    expect(closed.of('only')).toBeNull()
 })
 
 test('T1584 the end of a session taken back: the star is there, also after a save that came late', () => {
