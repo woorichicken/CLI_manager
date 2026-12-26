@@ -403,6 +403,22 @@ on `…/input` with text) gets one line typed into it when that session is at re
 Not sent when the caller waited (`…/wait`) or read its screen at rest while that session had no work of its own out, or
 when the finished session typed into the caller itself. Switch: `tellParentWhenDone` in `/v1/settings`, off by default.
 
+## Hooks
+
+A text added to Claude Code conversations when a session starts and right after a compaction
+([decision 0040](../decisions/0040-text-hooks-add-words-after-a-compaction.md)). Code: `src/shared/textHooks.ts` (checks) ·
+`src/main/TextHooks.ts` · `textHookScript.ts` · `textHookInstall.ts` · renderer `components/Hooks/`. Tests: `t1567-text-hooks-unit.spec.ts`, `t1567-text-hooks.spec.ts`.
+
+| Piece | Contract |
+|---|---|
+| List | `GET /v1/hooks` → `{ hooks[], removed[], problem? }`. Each: `id · name · enabled · when · target · text · files[] ({ path, characters? \| problem? }) · characters · tooLong · sessions` (open now that it is for) ` · added { week, last? { at, when, session? } } · change { what, via, by?, at } · canUndo`. `problem`: why nothing is added although a hook is on (the settings file is broken, `disableAllHooks`) |
+| Add | `POST /v1/hooks { name, text, for, when?, enabled? }` → `201 { hook, problem? }`. `when`: `start`, `compact` (both when left out). `for`: `{ all: true }` or any of `bots`, `tags`, `roles`, `sessionIds`. Wrong → `400 bad_request` with why; 50 hooks at most |
+| Files | `@~/path`, `@/path` or `@"~/a b.md"` in `text`, at its start or after a space: read each time the text is added. 8,000 characters at most with the files, 40 KB a file |
+| Change | `PATCH` (or `POST`) `/v1/hooks/:id` with any of those fields; `for` replaces the whole target. `404 unknown_hook` |
+| Remove · Undo | `DELETE /v1/hooks/:id` · `POST /v1/hooks/:id/undo` takes back the last change (a new hook goes, a removed one is back — for 7 days) |
+| Who | `change.by` is the calling session's name (`X-Caller-Session`), else the client. The person sees it with Undo in Settings › Hooks |
+| MCP | `list_hooks` · `add_hook { name, text, when?, all? \| bots? \| tags? \| roles? \| session_ids?, enabled? }` · `update_hook { hook_id, … }` · `remove_hook` · `undo_hook` |
+
 ## Checklists
 
 Titled lists with a deadline, usually for one project, shown in the main header — the plan a lead
@@ -676,22 +692,30 @@ These endpoints do not add any phone routes or change phone permissions.
 | REST | MCP | Result |
 |---|---|---|
 | `GET /v1/sessions/:id/conversations` | `list_agent_conversations(session_id)` | `{cwd, front:{kind,runningId,startedAt}, current:{agent,id}|null, items, truncated}` |
-| `POST /v1/sessions/:id/conversation` | `connect_agent_conversation(session_id, agent, id, resume?, force?)` | `{status:"connected", resumed, typed, cliCommand}` |
+| `POST /v1/sessions/:id/conversation` | `connect_agent_conversation(session_id, agent?, id?, resume?, force?)` | `{status:"connected", resumed, typed, cliCommand}` |
 
-An item is `{agent,id,startedAt,updatedAt,firstMessage,bytes,startedHere,linkedTo}`.
+An item is `{agent,id,startedAt,updatedAt,firstMessage,bytes,startedHere,running,linkedTo}`. `running`: the
+agent in front is on it now; it comes first, whenever it last changed.
 `linkedTo` is `{sessionId,name}` or null. Times are epoch milliseconds. File paths and internal
 process arguments are omitted. First messages use the existing transcript parsers, are masked,
-folded to one line, and limited to 200 characters. Only top-level interactive Codex sources
+folded to one line, and limited to 200 characters.
+Claude's are read from the app's configuration folder and from the one the session's Claude runs with
+([below](#claude-with-a-configuration-folder-of-its-own)). Only top-level interactive Codex sources
 (cli, vscode, or absent; originator codex-tui or absent) and nonempty Claude conversations qualify.
 Sidecars are excluded. The list shows up to 30 items sorted by last modification; Codex discovery
 stops at 90 days, 2,000 heads or 30 matching items and yields between days. Claude has its own
 2,000-head budget. Codex reads the first 8 KiB to reject unrelated folders/sources before parsing
 a matching bounded 512 KiB head; Claude heads are bounded at 64 KiB. `truncated` reports a discovery or display limit.
 
+Without `id` (and with `agent`, only that agent's) the conversation the agent in front is on is linked: `{}` is
+«link what runs here now». It needs no `force`, since the agent names it itself; `resume` has no meaning there (`400`).
+
 Connections require a strict UUID, a real-path folder match, and no other terminal linked to the
-conversation. A foreground Claude blocks changes; a Codex holding a rollout accepts only that
-conversation. An unbound Codex requires the −2s/+30s start window, or explicit `force:true` with
-its warning. Force cannot switch a foreground Codex to a Claude conversation, or bypass duplicate
+conversation. While Claude or Codex runs in front, only the conversation it is on can be linked, by its id too. When the
+app cannot tell which that is, `force:true` with an id takes the caller's word: for Claude always, for
+Codex outside the −2s/+30s start window. A running Claude's conversation is looked for in its own configuration folder only.
+The command saved with it is the line the session has that this Claude was started with; none: `claude`, in that folder.
+Force cannot switch a foreground agent to another agent's conversation, or bypass duplicate
 links, folders, a held conversation, or an unknown foreground. `resume:true` requires a shell both
 at discovery and immediately before input. A pending startup restore is `input_busy` until its input attempt finishes. After a mirror flush, a question is `awaiting_input`,
 a draft/continuation prompt is `input_busy`; both leave terminal text and saved values intact.
@@ -720,6 +744,29 @@ command is not evidence that an agent started. Draft/question checks remain refu
 Connect itself never sends Enter even when those checks miss text on the line.
 Saved options survive restarts; a renderer reload reattaches without resuming again.
 
+### Claude with a configuration folder of its own
+
+Claude Code keeps its registry (`sessions/<pid>.json`), conversations and plans in `CLAUDE_CONFIG_DIR`. `cswap run <account>`
+(agent-swap) starts it with one folder per account, so the app looks beyond its own:
+
+- **Found** (`ClaudeSessionSync`): a Claude under a terminal that no known folder lists is asked for its folder (`ps eww`; only
+  `CLAUDE_CONFIG_DIR` is taken, the rest of its environment is dropped), once. The folder's registry is then read like the
+  usual one. The process list is asked for only after a line was entered in a terminal without a known Claude, for a minute.
+- **Kept**: `TerminalSession.claudeConfigDir`, unset for the app's own folder. The Chat, `turns`, the plan file, the `/` list, the
+  check at app start, stars and closed Autocron runs read there. A folder that is gone is dropped at the next start. It is not in
+  any API answer.
+- **Opened again**: `cswap run 2 --require-session -- <options>` gets `--resume <id>` behind its own words, so the account and the
+  options stay. When only the folder is known, the command is typed with `CLAUDE_CONFIG_DIR='<folder>'` in front. Threads too.
+  A line is used again with its options only when the running Claude was given those very words. When none is known to be, the
+  account stays and the options go: the session's first line is not put in their place, for it may allow more. This is looked at
+  again for each new process (`claudeProcess` keeps the last one), also on the same conversation; words that cannot be read yet
+  change nothing.
+- **Bots**: `session.json` keeps the folder too (`claudeConfigDir`), and `otherWords` when that Claude did not run with `bot.json`'s
+  words: it is then opened again on that account without `bot.json`'s options.
+- A session opened on another Mac is found there the same way (`remoteTranscriptProbe`).
+
+Coverage: T1566.
+
 ### Is the text submitted? (fb-1123 019248e1)
 
 After Enter, `send_input`/`POST …/input` reads the agent's input box: the text's first words still there — or one
@@ -741,7 +788,8 @@ in the box, so the box has to be seen first (T994). The same goes for `promptSen
 | 404 | `unknown_session`, `not_found` | Missing terminal or eligible conversation |
 | 409 | `cwd_mismatch`, `linked_elsewhere` | Wrong folder; the latter includes `linkedTo` |
 | 409 | `agent_running` | Foreground agent conflict; includes `runningId` |
-| 409 | `not_started_here` | Explicit confirmation required for unbound Codex |
+| 409 | `not_started_here` | Which conversation the running agent is on is not known: `force:true` confirms the id |
+| 409 | `no_running_agent`, `running_unknown` | Without `id`: no such agent in front, or it does not say which conversation it is on |
 | 409 | `not_shell` | Resume would type into a program |
 | 409 | `awaiting_input`, `input_busy` | A question or existing shell input; nothing is erased or saved |
 | 409 | `foreground_unknown` | Process inspection failed; refresh and retry |
@@ -1020,7 +1068,10 @@ in place, and no links are copied to an heir.
 | POST | `/v1/hosts/:host` | any of the above | `{ host }` — only fields given change, `defaultCwd: ""` clears it. Any entry, whoever added it (0021, 2026-12-11). `404 unknown_host` |
 | DELETE | `/v1/hosts/:host` | | `{ removed, host }` — any entry; sessions open there keep running. `404 unknown_host` |
 | ANY | `/v1/hosts/:host/api/<path>` | the host's own body | the host's status and answer — see «Another Mac's API». `404 unknown_host` · `409 host_disabled` · `409 remote_api_off` · `400 bad_path` |
-| GET | `/v1/group` | | `{ mac: { id, name }, group: null \| { id, rows: [{ id, name, version, removed?, at, by }] }, reaches: [mac id] }` — the person's Macs as one group (decision 0035), read only: no call adds or removes one, and the Macs themselves ask each other over ssh, not here. `POST` that turns a member's entry off, retargets it or takes «Open new sessions in CLI Manager» from it, and `DELETE`, answer `409 in_group`. MCP `get_group` |
+| GET | `/v1/group` | | `{ mac: { id, name }, group: null \| { id, rows: [{ id, name, version, removed?, at, by }] }, reaches: [mac id] }` — the person's Macs as one group (decision 0035), plus what My Macs shows: `members` (how each stands, or null), `candidates` (registered Macs that could join; `needs`: ssh logins the app would have to make) and `leaving`. The Macs themselves ask each other over ssh, not here. `POST` that turns a member's entry off, retargets it or takes «Open new sessions in CLI Manager» from it, and `DELETE`, answer `409 in_group`. MCP `get_group` |
+| POST | `/v1/group/macs` | `{ macs: [id or name] }` | `201 { added, already, leftOut, group }` — Macs registered here that already open each other join this Mac's group, or become one with it. `already`: members before the call, so it can be sent again. `leftOut`: registered Macs a first group stops sharing notices, jobs, checklists, loops and the inbox with. Writes no ssh login: `409 needs_logins` (with `needs`) — the person agrees to those, and adds a Mac that is not registered, in Settings › Remote hosts › My Macs. `409 needs_update` (`update`: members or Macs whose app is too old for this, `silent`: ones that did not answer — each is asked) · `409 group_refused` (the reason; nothing was changed) · `404 unknown_mac` · `409 ambiguous_mac` · `400 bad_request` (also for a field it does not know) · `403 forwarded_call` (passed on from another Mac). MCP `group_add_macs` A Mac that is registered and not a candidate says why: `409 not_cli_manager` (its entry has `runsCliManager` off, the default of `POST /v1/hosts`), `host_disabled`, or `not_heard_yet` (registered just now, not answering, or an app too old to say who it is; a Mac is heard within half a minute, up to 5 minutes while no window of this app is on screen). Turn `runsCliManager` on only for a Mac that runs CLI Manager (`POST /v1/hosts/:host/check`): new sessions there then run in its app, and while there is no group the two share notices, jobs, checklists, loops and the inbox |
+| GET | `/v1/group/macs/:mac/removal` | | `{ plan }` — what taking it out would do; changes nothing. `plan.effects` says it in words, `plan.entries` are this Mac's entries for it, `ownInto`/`ownFrom` the person's own logins that stay. MCP `group_remove_mac` with `dry_run` |
+| DELETE | `/v1/group/macs/:mac` | nothing else: a query or a body is `400` | `{ removed, plan }` — out here at once; the others and that Mac hear as they answer (`leaving`). **Not simply undone**: all Remote hosts entries for it go on every member, and the members' on it, also the person's own with their folder and Claude account; the logins the app made go and connections open over them close; to come back it has to be registered again. Sessions there leave the others' lists and go on (one over plain ssh without tmux may end). `404 unknown_mac` · `409 this_mac` · `403 forwarded_call`. MCP `group_remove_mac` |
 | POST | `/v1/hosts/:host/check` | `:host` = id, name or target | `{ host, check: { connected, error?, cliManager?, cliManagerSessions?, tmux, claude, codex, claudeLogin, claudeAuthMethod?, tookMs } }` — one ssh (BatchMode, 10 s connect), up to ~25 s. `cliManager`: the version there or null; `cliManagerSessions`: what its bridge answers a probe — `ok` · `no-daemon` (not running, or «Sessions from other Macs» off there) · `daemon-too-old` · `refused` · `no-answer` · `unknown` (too old to ask). `404 unknown_host` |
 | GET | `/v1/sessions-from-other-macs` | | `{ enabled }` — this Mac's «Sessions from other Macs» switch (decision 0024) |
 | POST | `/v1/sessions-from-other-macs` | `{ enabled: true \| false }` | `{ enabled }` — on keeps this Mac's terminal host up for other Macs' sessions and lists them in «From other Macs»; off ends nothing. An open Settings page follows. `400 bad_request` |
@@ -1075,6 +1126,11 @@ in place, and no links are copied to an heir.
 | GET | `/v1/inbox` | `?unread=1` | `{ unreadCount, requests[] }`, newest first. A request carries `id`, `sessionId`, `sessionName`, `workspaceName`, `kind`, `text`, `url?`, `client`, `read`, `at`, `createdAt`, `readAt` (ISO) |
 | POST | `/v1/inbox/:id/read` | | the request, marked read. `404 not_found` |
 | POST | `/v1/inbox/read` | `requests`: a list of `{ id, seenAt, clear? }` (at most 1,000; `seenAt` in ms) | `{ read }` — how many were marked, or dropped with `clear: true`. One asked again after `seenAt` stays. How another Mac says what was read there (0034) |
+| GET | `/v1/hooks` | | `{ hooks[], removed[], problem? }`. See [Hooks](#hooks) |
+| POST | `/v1/hooks` | `name`, `text`, `for`, `when?`, `enabled?` | `201 { hook, problem? }`. `400 bad_request` |
+| PATCH | `/v1/hooks/:id` | any of them (`POST` works too) | `{ hook, problem? }`. `404 unknown_hook` |
+| POST | `/v1/hooks/:id/undo` | | `{ hook, problem? }` |
+| DELETE | `/v1/hooks/:id` | | `{ hook, problem? }` |
 | GET | `/v1/notices` | `?mine=1` (with `X-Caller-Session`) or `?session=<id>` | `{ notices[] }` — every notice with each target session's row; with `mine`/`session` only the notices in effect for that session, and the read is recorded. See [Notices](#notices) |
 | POST | `/v1/notices` | `text`, `to`, one of `until` · `days` · `untilReleased` | `201 { notice }`. `400 bad_request` / `bad_target`, `409 too_many` | `macs`: see [Notices](#notices)
 | GET | `/v1/notices/:id` | | `{ notice }`. `404 notice_not_found` |
