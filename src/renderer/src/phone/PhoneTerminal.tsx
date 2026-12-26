@@ -21,8 +21,6 @@ import { usePhoneTerminal } from './usePhoneTerminal'
  */
 
 const MAX_SCALE = 2
-/** between the text and the Enter of an input line, as the Control API spaces them */
-const ENTER_GAP_MS = 60
 /**
  * The zoom this phone last chose (−/+/pinch), kept in its own browser storage so each device
  * remembers its own; absent means "fit the width", the default. Only remembered — what the
@@ -208,9 +206,12 @@ export function PhoneTerminal({ sessionId, deviceRole }: { sessionId: string; de
     // only a live connection takes input: while it reconnects the line keeps its text (ovis useTerminalSends.ts:158)
     const connected = term.status === 'live' && (drawn > 0 || term.late)
     const sendLine = useCallback(() => {
-        if (!connected || !term.sendLine(line, ENTER_GAP_MS)) return
-        keepDraft(sessionId, { line: '', onScreen: '' })
-        setLineState('')
+        if (!connected) return
+        term.sendLine(line, () => {
+            if (drafts.get(sessionId)?.line !== line) return
+            keepDraft(sessionId, { line: '', onScreen: '' })
+            setLineState('')
+        })
     }, [connected, line, term, sessionId])
 
     const lineSelection = useRef<LineSelection>({ from: 0, to: 0 })
@@ -355,7 +356,7 @@ export function PhoneTerminal({ sessionId, deviceRole }: { sessionId: string; de
                         ))}
                     </div>
                     {secret !== null ? (
-                        <PhoneSecretInput key={secret} prompt={secret} connected={connected && drawn > 0} onSend={(value) => term.sendLine(value, ENTER_GAP_MS)} />
+                        <PhoneSecretInput key={secret} prompt={secret} pending={term.linePending} connected={connected && drawn > 0} onSend={(value) => term.sendLine(value)} />
                     ) : (
                     <form
                         className="phone-line"
@@ -367,6 +368,7 @@ export function PhoneTerminal({ sessionId, deviceRole }: { sessionId: string; de
                         <input
                             data-testid="phone-terminal-line"
                             value={line}
+                            readOnly={term.linePending}
                             ref={lineField}
                             onKeyDown={readLineSelection}
                             onChange={onLineChange}
@@ -381,7 +383,7 @@ export function PhoneTerminal({ sessionId, deviceRole }: { sessionId: string; de
                             type="submit"
                             aria-label="Send"
                             data-testid="phone-terminal-send"
-                            disabled={!connected}
+                            disabled={!connected || term.linePending}
                             title={connected ? 'Send (adds Enter)' : 'Not connected to the Mac — the line is kept'}
                         >
                             <Send size={15} />

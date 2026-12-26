@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { AlertTriangle, ArrowDown, Bot, Clock, CornerRightUp, Loader2, Search, Terminal as TerminalIcon, UserRound } from 'lucide-react'
+import { AlertTriangle, ArrowDown, Bot, Clock, CornerRightUp, Loader2, Search, Terminal as TerminalIcon, UserRound, Star } from 'lucide-react'
 import type { ChatCommand, ChatForkRequest, ChatOpenMode, ChatPreferences, ChatSendOptions, ChatSendResult, ChatThread, ChatAgent, ChatTransport, ConversationSnapshot, ConversationTurn } from '../../../../shared/conversation'
 import { CHAT_TURN_LIMIT, CHAT_TURN_MAX, retryWords } from '../../../../shared/conversation'
 import { isMac } from '../../utils/platform'
@@ -27,7 +27,7 @@ import { hidesAgents, setHidesAgents, useHidesAgents } from './hideAgentsStore'
 import { chatZoom, innermostAtTop, onBeforeChatZoom, scrollToHeldLine, setChatZoom, useChatZoom, type HeldLine } from './chatZoom'
 import { clearThreadReveal, onOpenThreadChange, onThreadRevealRequest, openThreadOf, pendingThreadReveal, setOpenThread } from './threadSelection'
 import { ChatFind } from './ChatFind'
-import { useStars, useWantedStar } from './useStars'
+import { useStarPick, useStars, useWantedStar, type StarPlace } from './useStars'
 import { draftBackAfterStop } from './draftHandoff'
 import { apiReplyTurns, artifactLinks, answerRepliedTo, chatOpenTitle, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, onlyLeftOutTurns, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, threadPaneWaiting, turnShown, turnsFilteredOut, userTurnWords, type ChatFilter, type FilteredOut, type ReturnedDraft, type TurnFilters } from './chatLib'
 import { moveFocusOutFromUnderCard } from '../../utils/sessionInputFocus'
@@ -790,7 +790,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     // screen says «not working» for a second or two mid-turn — the row would blink (4359b4ee). Not once
     // the turn has written its final answer: then it is over, and the row goes at once.
     const lastTurn = turns.at(-1)
-    const settled = lastTurn?.role === 'assistant' && endedOnAnswer(lastTurn)
+    const settled = lastTurn?.done?.noReply || (lastTurn?.role === 'assistant' && endedOnAnswer(lastTurn))
     const heldWorking = useHeldTrue(Boolean(snapshot?.working && !prompt), WORKING_HOLD_MS)
     const working = (snapshot?.working || !settled ? heldWorking : false) && !prompt
     const todos = useMemo(() => latestTodos(turns), [turns])
@@ -939,7 +939,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         setLimit((current) => Math.max(current, Math.min(readable, target)))
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [selectedThread, sourceSnapshot, sessionId, sidePanel, revealAsked])
-    const { marks: starMarks, press: pressStar, noting: starNoting, note: noteStar } = useStars({ stars: transport.stars, sessionId, source: sourceSnapshot, shown: snapshot, onError: setChatNotice })
+    const { marks: starMarks, press: pressStar, refAt: starRefAt, noting: starNoting, note: noteStar } = useStars({ stars: transport.stars, sessionId, source: sourceSnapshot, shown: snapshot, onError: setChatNotice })
+    const starPick = useStarPick({ stars: panelLike ? undefined : transport.stars, sessionId, source: sourceSnapshot, marks: starMarks, refAt: starRefAt, view: chatMain, onError: setChatNotice })
     useWantedStar({
         stars: panelLike ? undefined : transport.stars,
         sessionId,
@@ -1069,7 +1070,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                     </nav>
                 )}
                 {/* a thread, or a chat with its thread open, does without it (66e5ad19) */}
-                {!embedded && !selectedThread && lastSaid && lastAbove && <PinnedLastMessage key={lastSaid.index} words={lastSaid.words} onGo={() => jumpTo(lastSaid.index)} />}
+                {!embedded && !selectedThread && lastSaid && lastAbove && !starPick && <PinnedLastMessage key={lastSaid.index} words={lastSaid.words} onGo={() => jumpTo(lastSaid.index)} />}
                 {/* beside the session memo's toggle (chat-find-btn-1204) — the way ⌘F goes. Only where ⌘F reaches: not in a
                     thread card or a peek panel (no command bus there), not on the phone (its header has its own 🔍, T239 —
                     `sidePanel` is false there even with a mouse: the phone opens threads as sessions) */}
@@ -1099,8 +1100,23 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         }}
                     />
                 )}
-                <div className="chat-scroll" ref={scroller} tabIndex={-1} onScroll={onScroll} onClick={showMineInPlace} data-testid="chat-scroll" data-only-mine={onlyMine ? 'true' : undefined}
-                    onContextMenu={touch ? undefined : (event) => {
+                {starPick && (
+                    <div className="chat-star-pick" data-testid="chat-star-pick" role="status">
+                        <Star size={14} fill="currentColor" aria-hidden="true" />
+                        <span className="chat-star-pick-words">Click the message the star should move to</span>
+                        <button type="button" data-testid="chat-star-pick-cancel" onClick={starPick.cancel}>Cancel <kbd>Esc</kbd></button>
+                    </div>
+                )}
+                <div className="chat-scroll" ref={scroller} tabIndex={-1} onScroll={onScroll} onClick={showMineInPlace} data-star-picking={starPick ? 'true' : undefined}
+                    onClickCapture={starPick ? (event) => {
+                        const turn = (event.target as HTMLElement).closest<HTMLElement>('[data-turn-index]')
+                        if (!turn) return
+                        event.preventDefault()
+                        event.stopPropagation()
+                        if (turn.dataset.starPlace !== 'now') starPick.choose(Number(turn.dataset.turnIndex))
+                    } : undefined}
+                    data-testid="chat-scroll" data-only-mine={onlyMine ? 'true' : undefined}
+                    onContextMenu={touch || starPick ? undefined : (event) => {
                         const text = chatMenuText(event.target, event.currentTarget)
                         if (!text) return
                         event.preventDefault()
@@ -1126,7 +1142,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         ) : snapshot.unavailable ? (
                             <Unavailable snapshot={snapshot} onOpenTerminal={() => onOpenTerminal()} />
                         ) : (
-                            <Turns snapshot={snapshot} places={turnPlaces} answerNumbers={answerNumbers} foldWork={preferences.foldWork !== false} onFork={openFork} starMarks={starMarks} onStar={transport.stars && !readOnly ? pressStar : undefined} starNoting={starNoting} onStarNote={noteStar} onReply={canReply ? replyToTurn : undefined} progressReports={preferences.progressReports === true} onShowEarlier={showEarlier} threads={threads} onOpenThread={isThread ? undefined : sidePanel ? openThread : threadsAsSessions && !embedded ? openThreadAsSession : undefined} threadView={threadTurnsOnly} hasEarlierThreadReplies={earlierThreadReplies} filters={turnFilters}
+                            <Turns snapshot={snapshot} places={turnPlaces} answerNumbers={answerNumbers} foldWork={preferences.foldWork !== false} onFork={openFork} starMarks={starMarks} onStar={transport.stars && !readOnly ? pressStar : undefined} starNoting={starPick ? null : starNoting} onStarNote={noteStar} starPlaces={starPick?.places} onReply={canReply ? replyToTurn : undefined} progressReports={preferences.progressReports === true} onShowEarlier={showEarlier} threads={threads} onOpenThread={isThread ? undefined : sidePanel ? openThread : threadsAsSessions && !embedded ? openThreadAsSession : undefined} threadView={threadTurnsOnly} hasEarlierThreadReplies={earlierThreadReplies} filters={turnFilters}
                                 notice={filteredOut && <FilteredOutNotice result={filteredOut} onShow={showFilteredTurns} onOpenSettings={transport.openChatSettings} />} />
                         )}
                         {sent.length > 0 && (
@@ -1176,7 +1192,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         )}
                     </div>
                 </div>
-                {!touch && <ReplyToSelection scroller={scroller} touch={false} hidden={chatMenu !== null} read={readPick} onReply={replyInBox} />}
+                {!touch && <ReplyToSelection scroller={scroller} touch={false} hidden={chatMenu !== null || starPick !== null} read={readPick} onReply={replyInBox} />}
                 <div className="chat-bottom">
                     {showJump && (
                         <button type="button" className="chat-jump" data-testid="chat-jump" onClick={jumpToEnd} aria-label="Jump to the latest message" title={touch ? 'Jump to the latest message' : `Jump to the latest message (${isMac ? '⌘↓' : 'Ctrl+↓'})`}>
@@ -1231,6 +1247,9 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                             builtinsAtStartOnly={agent === 'agy'}
                             shortSkills={agent === 'claude'}
                             working={working}
+                            draftTarget={snapshot?.sessionId === sessionId ? snapshot.draftTarget : undefined}
+                            readingConversation={snapshot?.sessionId !== sessionId}
+                            promptDialog={prompt ? prompt.dialog ?? JSON.stringify([prompt.kind, prompt.question, prompt.options.map((o) => o.label)]) : null}
                             promptOptions={promptOptions}
                             pendingPick={picked !== null}
                             onTypedAnswer={typedAnswer}
@@ -1415,7 +1434,7 @@ function PinnedLastMessage({ words, onGo }: { words: string; onGo: () => void })
     )
 }
 
-function Turns({ snapshot, places, answerNumbers = null, foldWork, onFork, starMarks, onStar, starNoting, onStarNote, onReply, progressReports, onShowEarlier, threads, onOpenThread, threadView, hasEarlierThreadReplies, filters, notice }: { snapshot: ConversationSnapshot; places: Map<ConversationTurn, number>; answerNumbers?: Map<ConversationTurn, number> | null; foldWork: boolean; onFork?: (index: number, options: boolean) => void; starMarks: ReadonlyMap<ConversationTurn, string>; onStar?: (index: number) => void; starNoting: ConversationTurn | null; onStarNote: (text: string | null) => void; onReply?: (index: number) => void; progressReports: boolean; onShowEarlier: () => void; threads: ChatThread[]; onOpenThread?: (childId: string) => void; threadView?: boolean; hasEarlierThreadReplies?: boolean; filters: TurnFilters; notice?: ReactNode }) {
+function Turns({ snapshot, places, answerNumbers = null, foldWork, onFork, starMarks, onStar, starNoting, onStarNote, starPlaces, onReply, progressReports, onShowEarlier, threads, onOpenThread, threadView, hasEarlierThreadReplies, filters, notice }: { snapshot: ConversationSnapshot; places: Map<ConversationTurn, number>; answerNumbers?: Map<ConversationTurn, number> | null; foldWork: boolean; onFork?: (index: number, options: boolean) => void; starMarks: ReadonlyMap<ConversationTurn, string>; onStar?: (index: number) => void; starNoting: ConversationTurn | null; onStarNote: (text: string | null) => void; starPlaces?: ReadonlyMap<ConversationTurn, StarPlace>; onReply?: (index: number) => void; progressReports: boolean; onShowEarlier: () => void; threads: ChatThread[]; onOpenThread?: (childId: string) => void; threadView?: boolean; hasEarlierThreadReplies?: boolean; filters: TurnFilters; notice?: ReactNode }) {
     const agent = snapshot.agent ?? 'claude'
     const hidden = snapshot.totalTurns - snapshot.turns.length
     const previousGroups = useRef<ThreadGroups>(new Map())
@@ -1449,6 +1468,7 @@ function Turns({ snapshot, places, answerNumbers = null, foldWork, onFork, starM
                 <ChatTurn
                     key={`${places.get(turn)}-${turn.ts ?? ''}`}
                     turn={turn}
+                    noticeReply={turn.role === 'assistant' && snapshot.turns[index - 1]?.via?.client === 'notice'}
                     index={index}
                     last={index === snapshot.turns.length - 1}
                     working={snapshot.working}
@@ -1466,6 +1486,7 @@ function Turns({ snapshot, places, answerNumbers = null, foldWork, onFork, starM
                     starred={starMarks.has(turn)}
                     onStar={onStar}
                     onStarNote={turn === starNoting ? onStarNote : undefined}
+                    starPlace={starPlaces?.get(turn)}
                     onReply={onReply}
                     progressReports={progressReports}
                 />

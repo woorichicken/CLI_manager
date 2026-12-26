@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
+import { endPickingOutside } from './utils/starred'
 import { setRemoteHostNames } from '../../shared/remoteSession'
 import { SessionLabelsHost } from './components/Sidebar/SessionLabelsDialog'
 import { StarWindow } from './components/StarWindow'
@@ -226,6 +227,7 @@ function App() {
     const viewedPaneId = splitLayout ? splitLayout.sessionIds[activeSplitIndex] ?? null : activeSession?.id ?? null
     // a document pane (`doc:`) is not a session
     const viewedSessionId = viewedPaneId && !isDocPaneId(viewedPaneId) ? viewedPaneId : null
+    useEffect(() => endPickingOutside(viewedSessionId), [viewedSessionId])
     const docPanes = useDocPanes({ splitLayout, setSplitLayout, activeSplitIndex, setActiveSplitIndex, activeSession, setActiveSession })
     // plugins (decision 0016): their panels open beside the session as one more pane
     const { overview: pluginsOverview } = usePlugins()
@@ -3320,6 +3322,7 @@ function App() {
                                             workspaceId={workspace.id}
                                             initialMemo={session.memo}
                                             initialMemoPages={session.memoPages}
+                                            memoStars={session.memoStars}
                                             remote={session.remote}
                                             hostMemo={session.hostMemo}
                                             visible={isVisible && !isInGridView}

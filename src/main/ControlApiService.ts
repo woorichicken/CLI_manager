@@ -21,7 +21,8 @@ import type { GroupAnswer, JoinAnswer } from './group/MacGroup'
 import type { SizeAnswer, SizeHandover } from './sizeHandover'
 import type { ClosedMemos } from './ClosedMemos'
 import { HostMemos, MEMO_PAGES_MAX, MEMO_SEND_MAX_BYTES } from './HostMemos'
-import { isMemoPages, memoPagesIn, putMemoPages, sameMemo } from '../shared/hostMemo'
+import { isMemoPages, memoPagesIn, putMemoPages, putStarredPages, sameMemo } from '../shared/hostMemo'
+import type { MemoEdit, MemoStars } from '../shared/memoStars'
 import { applyHostHidden, applyHostMetadata, HOST_AI_MAX_AGE_MS, hostSessionsHosts, isHostMetadata, type HostMetadata, type IncomingHostMetadata, type HostSessionsHost } from './HostSessions'
 import type { RemoteHostResult } from './RemoteHostStore'
 import { REMOTE_API_METHODS, RemoteApiError, remoteApiPath, type RemoteApiRequest, type RemoteApiResponse } from './RemoteControlApi'
@@ -67,7 +68,7 @@ import {
     WorkspaceFolder
 } from '../shared/types'
 import { TerminalManager } from './TerminalManager'
-import { holdsWords, MIN_QUIET_MS, showsTailOf, TerminalMirror } from './TerminalMirror'
+import { holdsOnly, holdsWords, MIN_QUIET_MS, showsTailOf, TerminalMirror } from './TerminalMirror'
 import { SessionRelations } from './SessionRelations'
 import { SessionFolders, SESSION_FOLDERS_CHANNEL } from './SessionFolders'
 import { checkInboxInput, InboxStore } from './InboxStore'
@@ -78,6 +79,7 @@ import { REACHED_MAX,
     isDayKey,
     noticeActive,
     noticeLine,
+    noticeRowForMac,
     targetMatches,
     releasedFromHere,
     typedFromHere,
@@ -166,6 +168,7 @@ const SUBMIT_RETRIES = 2
  */
 const SUBMIT_GONE_POLL_MS = 50
 const SUBMIT_HEAD_CHARS = 16
+const CODEX_PASTE_MIN = 200
 
 /**
  * Terminals read ESC followed quickly by a character as Alt+character, so text
@@ -570,6 +573,8 @@ export interface SendInputInput {
     otherwise?: string
     /** Internal (finished sessions, decision 0037): the app's own line, so nobody stepped into the work (closeOwnedWork). */
     appLine?: boolean
+    /** Internal: a notice must yield to any keystroke since delivery began, even one not drawn yet. */
+    noticeSince?: number
     /** Internal: the longest this input waits for an agent the app is opening again after a restart. */
     reopenWaitMs?: number
     /** Internal (`/input`, `send_input`): someone asked for these very keys, so Enter alone may start a new shell where the terminal host took the old one down. */
@@ -607,7 +612,7 @@ export interface ApiNoticeSession extends Omit<NoticeSessionView, 'at' | 'sentAt
     at: string | null
     sentAt: string | null
     readAt: string | null
-    release: { state: 'sent' | 'left' | 'pending'; at: string; reason?: string } | null
+    release: { state: 'sent' | 'left' | 'unknown' | 'pending'; at: string; reason?: string } | null
 }
 
 export interface ApiInboxRequest extends Omit<InboxRequest, 'at' | 'createdAt' | 'readAt'> {
@@ -765,6 +770,7 @@ export interface ControlApiDeps {
     onWorkspaceRemoving?: (workspaceId: string) => void
     /** The memo kept from when a session of this id was closed: it opens with it. */
     closedMemos?: Pick<ClosedMemos, 'of' | 'remove'>
+    memoStarred?: (sessionId: string, stars: MemoStars) => void
     watchCodexStart?: (sessionId: string, baseCommand: string) => void
     forkConversation?: (sessionId: string, request: ChatForkRequest, aiClient: string) => Promise<ChatForkResult>
     noteSessionRead?: (sessionId: string, caller?: string) => void
@@ -1487,6 +1493,7 @@ export class ControlApiService {
         const keptMemo = input.fixedId ? this.deps.closedMemos?.of(input.fixedId) : null
         if (keptMemo) {
             putMemoPages(session, keptMemo.pages)
+            putStarredPages(session, keptMemo.starred ?? [])
             if (keptMemo.base) session.hostMemo = { base: keptMemo.base, ...(sameMemo(keptMemo.base, keptMemo.pages) ? {} : { unsent: true }) }
         }
         if (madeSessionFolder) this.deps.broadcast(SESSION_FOLDERS_CHANNEL, this.deps.sessionFolders.list())
@@ -1506,7 +1513,10 @@ export class ControlApiService {
         }
         if (newFolder) this.deps.store.set('folders', [...this.folders(), newFolder])
         this.deps.store.set('workspaces', workspaces)
-        if (keptMemo) this.deps.closedMemos?.remove(session.id)
+        if (keptMemo) {
+            this.deps.closedMemos?.remove(session.id)
+            this.deps.memoStarred?.(session.id, { pages: keptMemo.pages, at: keptMemo.starred ?? [] })
+        }
 
         this.emit({
             type: 'opened',
@@ -1833,10 +1843,15 @@ export class ControlApiService {
         return { output, submitted, ...(restarted ? { restarted, note } : {}) }
     }
 
-    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean } = {}): Promise<boolean> {
+    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean; noticeSince?: number } = {}): Promise<boolean> {
         return this.typeAndSubmit(
             sessionId,
-            { text, submit: true, pty: options.pty, holdFromShell: 'sure', ...(options.appLine ? {} : { reopenWaitMs: REOPEN_REQUEST_MS }), ...(options.appLine ? { appLine: true, requireForeground: 'not-shell' as const } : {}), ...(options.botPreamble ? { botPreamble: true, ...(options.otherwise !== undefined ? { otherwise: options.otherwise } : {}) } : {}) },
+            {
+                text, submit: true, pty: options.pty, holdFromShell: 'sure',
+                ...(options.noticeSince !== undefined ? { noticeSince: options.noticeSince, refuseDraft: true } : {}),
+                ...(options.appLine ? { appLine: true, requireForeground: 'not-shell' as const } : { reopenWaitMs: REOPEN_REQUEST_MS }),
+                ...(options.botPreamble ? { botPreamble: true, ...(options.otherwise !== undefined ? { otherwise: options.otherwise } : {}) } : {})
+            },
             allowed,
             (id) => this.deps.mirror.asksQuestion(id),
             agent
@@ -1873,7 +1888,7 @@ export class ControlApiService {
         if (looked !== 'ready') return looked === 'behind' ? 'behind' : 'ended'
         if (this.deps.mirror.showsAwaitingInput(terminalId)) return 'asking'
         const typedAt = Date.now()
-        if (!write(line)) return stopped() ?? 'gone'
+        if (!write(this.encodeText(terminalId, line, false, agent))) return stopped() ?? 'gone'
         await sleep(submitDelay(line.length))
         let asked = false
         const enter = async (): Promise<boolean> => {
@@ -2107,32 +2122,53 @@ export class ControlApiService {
                 text = input.otherwise
             }
             try {
-                const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId, agent) : 0
+                const kind = agent ?? this.agentOf(sessionId)
+                const notice = input.noticeSince !== undefined && (kind === 'codex' || kind === 'claude')
+                const interrupted = () => input.noticeSince !== undefined && this.deps.terminals.personTypedSince(sessionId, input.noticeSince)
+                const placeholdersBefore = !notice && text.length > 0 && submit ? await this.pastePlaceholders(sessionId, kind) : 0
                 if (text.length > 0) {
                     await this.settleAfterEscape(sessionId)
                     await beforeWrite(text)
                     refuseNewQuestion(text)
                     stillAllowed()
                     this.refuseUnwanted(sessionId, finalCheck, agent)
-                    write(this.encodeText(sessionId, text, !!input.checkCronTarget))
+                    if (interrupted()) throw inputBusy(DRAFT_WOULD_MIX)
+                    if (notice && noticeBox(this.promptBox(sessionId, kind), text, kind) !== 'empty') throw screenBehind(false)
+                    write(this.encodeText(sessionId, text, !!input.checkCronTarget, kind))
                     typed = true
                     if (!submit) unsent = text
                 }
-                const pressEnter = async (): Promise<void> => {
-                    await beforeWrite()
+                const pressEnter = async (retry = false): Promise<boolean> => {
+                    if (notice) {
+                        const front = await this.lookBeforeWrite(sessionId, () => this.noticeCanProceed(sessionId))
+                        if (front !== 'ready' || this.deps.mirror.hasExited(sessionId)) return false
+                    } else await beforeWrite()
+                    // No await between the last screen, question and human-input checks and the write.
                     refuseNewQuestion(text)
                     stillAllowed()
                     if (text.length === 0) this.refuseUnwanted(sessionId, finalCheck, agent)
+                    if (interrupted()) return false
+                    if (notice && retry && noticeBox(this.promptBox(sessionId, kind), text, kind) !== 'exact') return false
                     write('\r')
+                    return true
                 }
                 if (submit) {
                     await sleep(submitDelay(text.length))
-                    await pressEnter()
-                    if (text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, pressEnter, placeholdersBefore, agent)
+                    if (notice) {
+                        const result = await this.submitNotice(sessionId, text, kind, interrupted, pressEnter)
+                        if (result === 'unknown') throw submissionUnknown()
+                        submitted = result === 'sent'
+                    } else {
+                        submitted = await pressEnter()
+                        if (submitted && text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, pressEnter, placeholdersBefore, kind)
+                    }
                     // a shell in front now: the box is empty because the agent ended, which does not say it took the text
                     if (input.requireForeground === 'not-shell' && await this.shellLeft(sessionId, command)) throw agentEnded()
                 }
             } catch (error) {
+                if (typed && input.noticeSince !== undefined) {
+                    throw inputStopped(OUTCOME_UNKNOWN_CODE, 'Could not confirm submission of the notice. Check the input box.', true)
+                }
                 if (typed && input.checkCronTarget &&
                     (error instanceof CronChangedError || (error instanceof ControlApiError && error.status === 409))) {
                     throw new CronChangedError('typed')
@@ -2237,6 +2273,58 @@ export class ControlApiService {
         return box || this.deps.mirror.bracketedPaste(sessionId) ? countPastePlaceholders(box?.typed ?? '') : null
     }
 
+    /** Match the check before typing the notice. Only a known shell stops it. */
+    private async noticeCanProceed(sessionId: string): Promise<boolean> {
+        if (this.requireSession(sessionId).session.remote) {
+            const reader = await this.deps.remoteForegroundReader?.(sessionId, FOREGROUND_READ_MS).catch(() => null)
+            return reader !== 'shell'
+        }
+        return (await this.frontIsShell(sessionId)) !== true
+    }
+
+    /** A paste can wrap, fold or scroll out of view. That can delay the first Enter, never veto it.
+     * A second Enter needs continuous proof of the exact draft. Never type the body again. */
+    private async submitNotice(
+        sessionId: string, text: string, agent: string, interrupted: () => boolean,
+        enter: (retry: boolean) => Promise<boolean>
+    ): Promise<'sent' | 'left' | 'unknown'> {
+        let sawDraft = false
+        const read = async () => {
+            await this.requireCaughtUp(sessionId, true)
+            const box = this.promptBox(sessionId, agent)
+            sawDraft ||= !!(box?.typed.trim() || box?.clipped || box?.hiddenAbove)
+            return noticeBox(box, text, agent)
+        }
+        const until = Date.now() + SUBMIT_CONFIRM_MS
+        let state = await read()
+        while (agent === 'codex' && state !== 'exact' && state !== 'fold' && Date.now() < until) {
+            if (interrupted()) return 'unknown'
+            await sleep(SUBMIT_GONE_POLL_MS)
+            state = await read()
+        }
+        let retryable = state === 'exact'
+        for (let attempt = 0; attempt <= SUBMIT_RETRIES; attempt++) {
+            if (!(await enter(attempt > 0))) return 'unknown'
+            const deadline = Date.now() + SUBMIT_CONFIRM_MS
+            let empty = false
+            do {
+                state = await read()
+                // Background work can start while the notice is still in the box.
+                const busy = this.deps.mirror.screenStatus(sessionId).busy
+                const draftRemains = state === 'exact' || state === 'fold'
+                if ((busy && !draftRemains) || (sawDraft && state === 'empty' && empty)) {
+                    return await this.noticeCanProceed(sessionId) ? 'sent' : 'unknown'
+                }
+                if (interrupted()) return 'unknown'
+                empty = state === 'empty'
+                if (busy || state !== 'exact') retryable = false
+                await sleep(SUBMIT_CONFIRM_POLL_MS)
+            } while (Date.now() < deadline)
+            if (!retryable) break
+        }
+        return state === 'exact' || state === 'fold' ? 'left' : 'unknown'
+    }
+
     /** The prompt left the input after Enter; if it never did, Enter is pressed again (a lost Enter, T19 · T305). */
     private async confirmSubmitted(
         sessionId: string, text: string, pressEnter: () => Promise<boolean | void>,
@@ -2260,7 +2348,7 @@ export class ControlApiService {
         }
         // the stored tool name outlives the agent: with only the shell left in front, a command is a shell command
         const boxRead = (kind === 'claude' || kind === 'codex') && (await this.frontIsShell(sessionId)) !== true
-        let sawTail = false
+        let retryUnsafe = false
         let started = placeholdersBefore !== null
         const readBox = async (): Promise<'in' | 'gone' | 'unread'> => {
             const box = await input()
@@ -2278,7 +2366,9 @@ export class ControlApiService {
             }
             started = true
             const tail = showsTailOf(box, text)
-            sawTail ||= tail
+            // A collapsed paste (including one with a trailing newline swallowed by Codex)
+            // still occupies the box. Its character count cannot prove whose text is there.
+            retryUnsafe ||= tail || (kind === 'codex' && box.typed.includes('[Pasted Content '))
             return tail ? 'unread' : holds(box) ? 'in' : 'gone'
         }
         const goneTwice = async (): Promise<boolean> => {
@@ -2294,7 +2384,7 @@ export class ControlApiService {
             }
             if (attempt === SUBMIT_RETRIES) break
             // read again: the screen may have gone unread or asked since the last look
-            if (sawTail || (await readBox()) !== 'in') continue
+            if ((await readBox()) !== 'in' || retryUnsafe) continue
             console.warn(`[control-api] prompt still in the input box of ${sessionId}; pressing Enter again`)
             if ((await pressAgain()) === false) return false
         }
@@ -2494,6 +2584,7 @@ export class ControlApiService {
         workspaces: () => this.workspaces(),
         save: (workspaces) => this.deps.store.set('workspaces', workspaces),
         changed: (workspaceId, session, memoWritten) => this.emit({ type: 'updated', workspaceId, sessionId: session.id, session, ...(memoWritten ? { memoWritten } : {}) }),
+        starred: (sessionId, stars) => this.deps.memoStarred?.(sessionId, stars),
         send: async (target, sessionId, memo) => {
             const host = this.metadataHost(target)
             if (!host) throw new ControlApiError(409, 'host_unavailable', 'The host is not enabled.')
@@ -2679,14 +2770,18 @@ export class ControlApiService {
     }
 
     /** Written in a window; `morePages` and `seen` are absent from a caller that knows of page 1 only. */
-    saveWindowMemo(sessionId: string, memo: string, morePages?: string[], seen?: string[]): boolean {
+    saveWindowMemo(sessionId: string, memo: string, morePages?: string[], seen?: string[], edit?: MemoEdit): boolean {
         const session = this.findSession(sessionId)?.session
-        return session !== undefined && this.memos.write(sessionId, [memo, ...(morePages ?? session.memoPages ?? [])], { seen })
+        return session !== undefined && this.memos.write(sessionId, [memo, ...(morePages ?? session.memoPages ?? [])], { seen, edit })
+    }
+
+    starMemoPage(sessionId: string, pages: string[], index: number, on: boolean): MemoStars | null {
+        return this.memos.star(sessionId, pages, index, on)
     }
 
     /** The same for a session whose end waits (decision 0036): its record is not in the store. */
-    writeMemoInto(session: TerminalSession, pages: string[], seen?: string[]): void {
-        this.memos.writeInto(session, pages, seen)
+    writeMemoInto(session: TerminalSession, pages: string[], seen?: string[], edit?: MemoEdit): void {
+        this.memos.writeInto(session, pages, seen, edit)
     }
 
     sendWaitingMemo(sessionId: string): void {
@@ -3699,7 +3794,7 @@ export class ControlApiService {
     }
 
     private ownRows(notice: Notice, sessions: NoticeSessionInfo[]): NoticeSessionView[] {
-        return viewNotice(notice, sessions, { folder: () => undefined, session: () => undefined }).sessions
+        return viewNotice(notice, sessions, { folder: () => undefined, session: () => undefined }).sessions.map(noticeRowForMac)
     }
 
     /**
@@ -4545,14 +4640,17 @@ export class ControlApiService {
         return folder ? { id: folder.id, name: folder.name } : null
     }
 
-    private encodeText(sessionId: string, text: string, requireBracketedPaste: boolean): string {
-        if (!/[\r\n]/.test(text)) return text
+    private encodeText(sessionId: string, text: string, requireBracketedPaste: boolean, agent?: string): string {
+        // Codex may absorb Enter into a rapid burst of ordinary characters, even on one line.
+        const multiline = /[\r\n]/.test(text)
+        if (!multiline && (text.length < CODEX_PASTE_MIN || agent !== 'codex')) return text
         // Multi-line text: a program that asked for bracketed paste receives it
         // as one paste (Claude Code keeps it as a single prompt). A carriage
         // return would instead press Enter per line.
         if (this.deps.mirror.bracketedPaste(sessionId)) {
             return `\x1b[200~${text.replace(/\r\n?/g, '\n')}\x1b[201~`
         }
+        if (!multiline) return text
         if (requireBracketedPaste) throw new CronChangedError()
         return text.replace(/\r?\n/g, '\r')
     }
@@ -4746,8 +4844,18 @@ function clampLines(lines?: number): number {
     return Math.min(Math.max(Math.floor(lines), 1), MAX_OUTPUT_LINES)
 }
 
-/** Claude Code's stand-in for a pasted block in its input box: `[Pasted text #1 +20 lines]`. */
-const PASTE_PLACEHOLDER = /\[Pasted text #\d+[^\]]*\]/g
+// Claude and Codex can draw a token in place of a long paste.
+const PASTE_PLACEHOLDER = /\[Pasted (?:text #\d+[^\]]*|Content \d+ (?:chars|characters))\]/g
+
+function noticeBox(box: ReturnType<TerminalMirror['inputBox']>, text: string, agent: string) {
+    if (!box || box.clipped || box.hiddenAbove) return 'unknown'
+    if (!box.typed.trim()) return 'empty'
+    if (holdsOnly(box, text)) return 'exact'
+    const fold = /^\[Pasted Content (\d+) (?:chars|characters)\]$/.exec(box.typed)
+    if (agent === 'codex' && fold && Number(fold[1]) === Array.from(text).length) return 'fold'
+    if (agent === 'claude' && /^\[Pasted text #\d+(?: \+\d+ lines?)?\]$/.test(box.typed)) return 'fold'
+    return 'unknown'
+}
 
 function countPastePlaceholders(typed: string): number {
     return typed.match(PASTE_PLACEHOLDER)?.length ?? 0

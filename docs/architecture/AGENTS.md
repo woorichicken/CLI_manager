@@ -74,7 +74,8 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
 - 제공자가 **직접 보고한 값** (추정 아님, `/usage`·`/status`와 일치)
   - Claude Code: statusLine payload의 `rate_limits.five_hour` / `.seven_day`
   - Codex: `~/.codex/sessions/**/rollout-*.jsonl`의 `rate_limits` — **주간 윈도우 기준**
-- StatusBar 우측에 표시, 임계값 초과 시 데스크톱 알림 (Settings > Agents에서 % 조절)
+- 임계값 알림(Settings › Agents)과 Control API `/v1/usage`는 계속 이 두 값을 쓴다.
+- StatusBar를 누르거나 폰에서 Usage를 열면 main의 `UsageListReader`가 같은 목록을 준다. [사용량 플러그인](plugins.md#usage)이 없으면 막대는 앱 값만, 목록은 agent-swap에서 읽고 빠진 서비스는 앱 값으로 채운다. Claude 계정에 상태만 있으면 그 아래에 앱 수치를 붙인다.
 
 #### 10. Diff Review (NEW)
 - 헤더 Source Control 옆 버튼 → 중앙 모달
@@ -94,6 +95,7 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
   - 메모 창과 Memos 탭은 `utils/memoWrites.ts` 로 서로의 저장을 바로 듣는다(App 의 세션 사본은 메모 저장을 따라가지 않는다). 저장 전 타자가 있으면 그쪽이 이긴다
   - 종이 색은 Settings › General 「Memo paper」(`settings.memoPaper` yellow·dark, 없으면 yellow) — 두 화면이 `memoPaper.css` 의 같은 변수를 쓴다
 - **페이지**(1.20, 제보 533a22ba): 머리 줄 「새 페이지」(맨 끝에 빈 쪽) · ‹ ›(양 끝에서 돌아 감) · `n / N` · 쪽 지우기(글이 있는 쪽은 두 번 눌러야). 쪽이 하나면 넘김·지우기 버튼은 숨는다. 복사는 **보고 있는 쪽**만
+  - 중요 쪽(dd6bdb32): 메모 창 머리와 카드의 별이 **보고 있는 쪽**에 붙고, Memos 탭 「Important」 가 별 단 쪽만 남긴다(카드의 쪽 넘기기·찾기도 그 쪽들 사이). 저장은 세션의 `memoStars { pages, at }` — 별을 단 쪽 번호와 그때의 쪽 글, 닫은 메모는 `starred`(쪽 번호). 메모 칸은 그대로이고 이 맥에만 있다(다른 맥·폰·Control API 로 안 나감). 쪽을 쓰는 길은 모두 `putMemoPages` 라 거기서 별이 따라간다: 창의 저장은 쪽마다 어디서 왔는지(`from`)를 함께 보내고, 폰·다른 맥·옛 판이 쓴 것은 글로 찾는다(`shared/memoStars.ts` `findPage` — 하나로 정해지지 않으면 뗀다). 메모를 쓰는 새 길도 `putMemoPages` 로
   - 저장: 1쪽은 그대로 `memo`, 2쪽부터 `memoPages`. 1.19 이전 앱은 `memo` 만 읽고 쓰므로 그 판으로 열어도 1쪽은 그대로 보이고, 옛 판이 1쪽을 고쳐도 `memoPages` 는 남는다(옛 main 은 세션 객체의 모르는 칸을 지우지 않는다). `update-session-memo` 는 네 번째 인자(2쪽부터)를 보낼 때만 `memoPages` 를 바꾼다
   - 예전 한 장 메모의 `-----` 구분선은 자동으로 쪼개지 않는다 — 1쪽에 그대로
   - Related 줄의 메모 미리보기는 모든 쪽에서 첫 줄. Control API 는 `memo`(1쪽)와 `memoPages`(전체, 1쪽부터)를 싣는다
@@ -354,6 +356,7 @@ User Action (Renderer)
           type: 'regular' | 'worktree',
           memo?: string,              // Session memo text — page 1
           memoPages?: string[],       // Memo pages 2..n (older builds ignore it)
+          memoStars?: { pages, at },  // Memo pages marked important, on this Mac only
           isPinned?: boolean,         // Kept at the top of the sidebar's All sessions list (unpinned = no field)
           putAway?: string,           // Hidden by a person with what was under it: the id it was hidden with (6781dcc3); not Autocron's `hidden`
           cliSessionId?: string,      // Claude: --session-id we injected · Codex: id found in its rollout (CodexSessionLocator)
@@ -415,6 +418,7 @@ User Action (Renderer)
 - `toggle-folder-expanded`: 사이드바 폴더 하나 펼침/접힘 전환(저장됨)
 - `set-folders-expanded`: 여러 폴더의 펼침 상태를 한 번에 저장 — 전체 접기/복원용
 - `update-session-memo`: 세션 메모 저장(닫힌 세션이면 `closedMemos` 의 그 메모)
+- `star-memo-page(sessionId, pages, index, on)` → `{ pages, at }`(지금 별) 또는 null(그런 메모 없음) · `memo-starred` (main → 모든 창): 별이 있거나 있던 메모가 바뀔 때
 - `closed-memos-list` → `ClosedMemo[]`(최근에 닫은 순서) · `closed-memos-remove(sessionId)` · `closed-memos-changed` (main → 모든 창): 바뀔 때마다 전체 목록
 - `toggle-pin-session`: 세션 고정(All sessions 맨 위) 켜기/끄기 — 새 값을 돌려준다
 - `get-session-folders` · `create-session-folder` · `rename-session-folder` · `remove-session-folder`(세션은 그대로) · `set-session-folders-expanded` · `move-session-to-session-folder`(`null` = 폴더에서 뺌) · `reorder-session-folders`(머리 줄 끌기 — 부른 순서, 창이 몰랐던 폴더는 뒤에 남음, fb-1204 d1e412b7): All sessions 세션 폴더(`SessionFolders`). 창이 바꾼 것은 방송하지 않고 렌더러가 제 사본을 고친다. Control API 가 바꾼 목록은 `session-folders`(main → renderer, 새 목록)로 알린다(`useSessionFolders` 가 구독)
@@ -457,6 +461,7 @@ User Action (Renderer)
 - `agent-status-observed`: 렌더러가 관측한 상태 보고 (우선순위 판정은 main이 담당)
 - `get-session-screen-statuses` / `session-screen-status` (main → renderer): 화면으로 읽은 사이드바 상태 점. 메시지는 `{ enabled, reset, changes }` — 켜고 끌 때 `reset`, 그 사이엔 바뀐 세션만. 끄면 아무것도 안 온다
 - `get-usage-snapshot` / `usage-update` / `usage-threshold`: 사용량 조회·브로드캐스트·임계값 알림
+- `get-usage-list` → `UsageList`(목록) · `get-usage-bar` / `usage-bar-update` → `UsageList`(막대)
 - `set-usage-alerts`: 알림 임계값 저장
 
 #### Diff Review (NEW)
@@ -488,6 +493,7 @@ User Action (Renderer)
 #### Starred messages
 - `stars-list` → `StarredMessage[]`(최근에 단 순서 — 보관한 글은 빼고 앞부분 `preview` 만) · `stars-changed` (main → 모든 창): 바뀔 때마다 전체 목록
 - `stars-star(sessionId, { conversationId, turnIndex, turnTs, role })` · `stars-unstar(id)` · `stars-restore(id)`(이번 실행에서 뺀 것) → `{ ok } | { ok: false, message }`. main 이 그 턴을 다시 읽어 맞을 때만 단다. 같은 말에 다시 달면 그대로 `ok`
+- `stars-move(id, sessionId | null, goesOn, turn?)` → `{ ok, canUndo, first } | { ok: false, message }`: `turn` 이 없으면 마지막 답으로. 같은 별(id·순서·메모)이 저장 한 번으로 옮겨 가고, 거절이면 그대로 · `goesOn` 은 줄에 떠 있는 옮기기를 잇는다는 뜻이고 `first` 는 그 처음 자리 · `stars-undo-move(id)`: `first` 로
 - `stars-text(id)` → 보관한 글 · `stars-reach(id)` → `closed`·`no-record`·`no-folder`·`remote` · `stars-reopen(id)` → `{ ok, sessionId }`(이미 열린 세션이면 그 id)
 - 저장: `userData/starred-messages.json` `{ version: 1, stars }`(0600) — config.json 이 아니다. 근거 [`../decisions/0032`](../decisions/0032-starred-messages-keep-their-words.md)
 

@@ -8,6 +8,7 @@
     --memo-found: #ffb454;
     --memo-warn: #b91c1c;
     --memo-ok: #15803d;
+    --memo-star: #d97706;
     --memo-host: #0f5f58;
     --memo-host-wait: #92400e;
     --memo-ground: rgba(15, 95, 88, 0.1);
@@ -22,6 +23,7 @@
     --memo-found: rgba(250, 204, 21, 0.4);
     --memo-warn: #fca5a5;
     --memo-ok: #6ee7b7;
+    --memo-star: #fbbf24;
     --memo-host: #7ce3d5;
     --memo-host-wait: #fcd34d;
     --memo-ground: rgba(45, 212, 191, 0.12);
@@ -44,6 +46,10 @@
 .memo-pad .memo-tool[data-tone='ok'],
 .memo-card .memo-tool[data-tone='ok'] {
     color: var(--memo-ok);
+}
+.memo-pad .memo-tool[data-tone='star'],
+.memo-card .memo-tool[data-tone='star'] {
+    color: var(--memo-star);
 }
 .memo-pad .memo-tool[data-tone='warn'],
 .memo-card .memo-tool[data-tone='warn'] {

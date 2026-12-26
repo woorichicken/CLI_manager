@@ -102,6 +102,8 @@ import { SessionTabs } from './SessionTabs'
 import { INBOX_CHANNEL, InboxStore } from './InboxStore'
 import { StarStore } from './StarStore'
 import { ClosedMemos } from './ClosedMemos'
+import { readMemoEdit } from '../shared/memoStars'
+import { isMemoPages } from '../shared/hostMemo'
 import { StarredMessages } from './StarredMessages'
 import { conversationOf, isSameConversation, type StarTurnRef } from '../shared/stars'
 import { TextHooks } from './TextHooks'
@@ -113,7 +115,7 @@ import { NoticeDelivery } from './NoticeDelivery'
 import { ApiInputLog } from './ApiInputLog'
 import { HostApiInputs } from './HostApiInputs'
 import { hookSaysRunning } from './hookRunning'
-import { FINISHED_CLIENT, FinishedSessions, firstAnswerLine, type FinishedActivity } from './FinishedSessions'
+import { FINISHED_CLIENT, FinishedSessions, finishedAnswer, firstAnswerLine, type FinishedActivity } from './FinishedSessions'
 import { CHECKLISTS_CHANNEL, ChecklistStore, checkChecklistInput, checkItemTexts, cleanText } from './ChecklistStore'
 import { CronStore } from './CronStore'
 import { CronService, CRON_MADE_IN_WINDOW, LOOP_TYPE_NOTES } from './CronService'
@@ -123,7 +125,7 @@ import { botsRoot } from './botHomes'
 import { BotWebhooks } from './BotWebhooks'
 import { BOT_FILE_CHANGED_CODE, botResumeCommand, wakeUnconfirmed, type BotDetails, type BotSaveResult } from '../shared/bots'
 import { waitForWindowLoad } from './windowLoad'
-import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRunConversation } from '../shared/autocron'
+import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRunConversation, CronSaveResult, CronView } from '../shared/autocron'
 import { SessionScreenStatusPoller } from './SessionScreenStatus'
 import { StatusPollerReasons } from './statusPollerReasons'
 import { UnseenDone } from './UnseenDone'
@@ -136,11 +138,13 @@ import { ConversationService } from './ConversationService'
 import { createChatCommandLister } from './chatCommands'
 import { saveChatAttachment } from './chatAttachments'
 import type { ChatAgent, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ConversationSnapshot, PromptAnswer } from '../shared/conversation'
-import { chatAgentOf, MAX_CHAT_TEXT_LENGTH, SCREEN_BEHIND_CODE } from '../shared/conversation'
+import { chatAgentOf, chatSendOptions, MAX_CHAT_TEXT_LENGTH, SCREEN_BEHIND_CODE } from '../shared/conversation'
 import { relayFeedbackRequest } from './FeedbackRelay'
 import { FeedbackModeState } from './feedbackMode'
 import { setupPhone, phoneConversationListeners, type PhoneSetup } from './phone/phoneSetup'
-import { runAgentSwapInLoginShell } from './phone/phoneUsage'
+import type { UsageList } from '../shared/usageList'
+import { UsageListReader } from './UsageListReader'
+import { AgentSwapReader, runAgentSwapInLoginShell } from './phone/phoneUsage'
 import { PHONE_ENDED_SESSION_CHANNEL } from '../shared/phone'
 import { EndedSessions } from './EndedSessions'
 import { ENDED_SESSIONS_CHANNEL, SESSION_RESTORED_CHANNEL, UNDO_END_MS } from '../shared/endedSessions'
@@ -1169,6 +1173,27 @@ const sessionById = (sessionId: string): TerminalSession | undefined =>
 
 
 let pluginManager: PluginManager | null = null
+const readSwap = process.env.CLIMANGER_TEST_USERDATA && !process.env.CLIMANAGER_AGENT_SWAP_FAKE
+    ? async () => { throw new Error('agent-swap is not asked in tests') }
+    : runAgentSwapInLoginShell(process.env.CLIMANGER_TEST_USERDATA ? process.env.CLIMANAGER_AGENT_SWAP_FAKE : undefined)
+const sendUsageBar = (list: UsageList): void => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('usage-bar-update', list)
+}
+const usageList = new UsageListReader(
+    () => pluginManager?.usageProvider() ?? null,
+    new AgentSwapReader(readSwap),
+    () => usageTracker.getSnapshot(),
+    Date.now,
+    sendUsageBar
+)
+let usageTimer: ReturnType<typeof setTimeout> | undefined
+function syncUsageBar(): void {
+    clearTimeout(usageTimer)
+    const visible = !!mainWindow && !mainWindow.isDestroyed() && (isTestHeadless || mainWindow.isVisible()) && !mainWindow.isMinimized()
+    const delay = usageList.poll(visible)
+    if (delay !== null) usageTimer = setTimeout(syncUsageBar, delay)
+    if (visible) sendUsageBar(usageList.bar())
+}
 
 let browserService: BrowserService | null = null
 
@@ -1302,6 +1327,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     holdsWorkspace: (id) => endedSessions.holdsWorkspace(id),
     onWorkspaceRemoving: (id) => endedSessions.finishWhere((_session, workspaceId) => workspaceId === id),
     closedMemos,
+    memoStarred: (sessionId, stars) => broadcast('memo-starred', { sessionId, stars }),
     onSessionForgotten: (sessionId) => {
         closedMemos.keep(sessionById(sessionId), workspaceNameOf(sessionId))
         approvalAlerts.forget(sessionId)
@@ -1357,7 +1383,7 @@ const endedSessions = new EndedSessions({
         if (remoteBot && host) noteRemoteBotSession(host, remoteBot, session.id)
         else if (session.bot) sessionRelations.noteBotSession(session.id, localBotKey(session.bot), allSessionIds())
     },
-    writeMemo: (session, pages, seen) => controlApiService.writeMemoInto(session, pages, seen),
+    writeMemo: (session, pages, seen, edit) => controlApiService.writeMemoInto(session, pages, seen, edit),
     restored: (restored) => {
         broadcast(SESSION_RESTORED_CHANNEL, restored)
         controlApiService.sendWaitingMemo(restored.session.id)
@@ -2258,9 +2284,10 @@ finishedSessions = new FinishedSessions({
     related: (parent, child) => sessionRelations.list().some((r) => r.from === parent && r.to === child && !r.anchor && !r.fromReplyThread),
     settle: (id) => terminalMirror.flush(id),
     activity: (id) => ({ state: finishedActivity(id), changedAt: terminalMirror.lastScreenChangeAt(id) ?? terminalMirror.lastOutputAt(id) }),
-    lastWords: async (id) => {
+    queued: (id) => conversationService.hasQueuedWork(id),
+    lastWords: async (id, since) => {
         const { turns } = await conversationService.getConversation(id, FINISHED_ANSWER_TURNS)
-        const answer = turns.filter((turn) => turn.role === 'assistant').at(-1)?.parts.flatMap((part) => (part.kind === 'text' ? [part] : [])).at(-1)
+        const answer = finishedAnswer(turns, since)
         const said = maskSecretLines([firstAnswerLine(answer?.text ?? '')], { homeDir: os.homedir(), username: currentUsername() }).lines.join(' ')
         return { text: said, ...(answer?.error ? { error: true } : {}) }
     },
@@ -2389,6 +2416,12 @@ const isFolder = (dir: string): boolean => {
 const starredMessages = new StarredMessages({
     store: new StarStore(path.join(app.getPath('userData'), 'starred-messages.json')),
     conversation: (sessionId, ref) => conversationService.turnToStar(sessionId, ref),
+    turns: (sessionId, conversationId) => conversationService.turnsToStar(sessionId, conversationId),
+    mayBeBehind: (sessionId) => {
+        const remote = sessionById(sessionId)?.remote
+        if (!remote) return false
+        return !remoteTranscripts.isCurrent(sessionId) || hostCatalog.inputRefusal(remote) !== null || remoteSessions.inputRefusal(sessionId, true) !== null
+    },
     session: (sessionId) => {
         const workspace = storedWorkspaces().find((w) => w.sessions?.some((s) => s.id === sessionId))
         const session = workspace?.sessions.find((s) => s.id === sessionId)
@@ -2525,6 +2558,7 @@ const sessionScreenStatus = new SessionScreenStatusPoller({
     mirror: terminalMirror,
     hookStatus: shownHookStatus,
     lastTurnError: lastTurnApiError,
+    lastTurnDone: (id) => conversationService.lastTurnDone(id),
     unseenDone,
     publish: (message) => broadcast(SESSION_SCREEN_STATUS_CHANNEL, message),
     // Tests read tick timings from main (window.__termDebug has no view of main).
@@ -2641,6 +2675,7 @@ agentStatusResolver.on('ask', ({ terminalId, detail }) => approvalAlerts.hookAsk
 
 usageTracker.on('update', (snapshot: UsageSnapshot) => {
     broadcast('usage-update', snapshot)
+    if (!pluginManager?.usageProvider()) sendUsageBar(usageList.bar())
 })
 
 usageTracker.on('threshold', (alert: UsageThresholdAlert) => {
@@ -2996,6 +3031,12 @@ function createWindow(options: { hidden?: boolean } = {}): void {
         if (statusPollerReasons.clearTabs()) applySessionStatusReasons()
     }
     window.on('closed', clearPageTabReasons)
+    window.on('ready-to-show', syncUsageBar)
+    window.on('show', syncUsageBar)
+    window.on('hide', syncUsageBar)
+    window.on('minimize', syncUsageBar)
+    window.on('restore', syncUsageBar)
+    window.on('closed', syncUsageBar)
     // «Seen» follows the main window's focus: judge the green dots at once, not on the next tick (#235 review)
     window.on('focus', () => sessionScreenStatus.nudge())
     window.on('blur', () => sessionScreenStatus.nudge())
@@ -3253,7 +3294,7 @@ app.whenReady().then(async () => {
             if (session) return { name: session.name, cwd: session.cwd || ws.path }
         }
         return null
-    })
+    }, syncUsageBar)
 
     // Headless test mode: keep the app out of the macOS dock
     if (isTestHeadless && process.platform === 'darwin') {
@@ -3423,11 +3464,12 @@ app.whenReady().then(async () => {
         if (!made.ok) throw new Error(made.message)
         return made.cron
     }))
-    ipcMain.handle(CRON_CHANNELS.update, (_, { id, input }: { id: string; input: CronInput }) => cronResult(() => {
-        const updated = cronService.update(id, input)
-        if (!updated.ok) throw new Error(updated.message)
-        return updated.cron
-    }))
+    ipcMain.handle(CRON_CHANNELS.update, (_, { id, input, seen }: { id: string; input: CronInput; seen?: CronView }): CronSaveResult => {
+        const updated = cronResult(() => cronService.update(id, input, seen))
+        if (!updated.data) return { success: false, error: updated.error }
+        const { data } = updated
+        return data.ok ? { success: true, data: data.cron } : { success: false, error: data.message, ...(data.changed ? { changed: data.changed } : {}) }
+    })
     ipcMain.handle(CRON_CHANNELS.remove, (_, { id }: { id: string }) => cronResult(() => cronService.remove(id)))
     ipcMain.handle(CRON_CHANNELS.run, async (_, { id }: { id: string }) => {
         try {
@@ -4273,16 +4315,23 @@ app.whenReady().then(async () => {
     })
 
     // Save session memo. `morePages` (pages 2..n) is left as stored when the caller does not send it.
-    ipcMain.handle('update-session-memo', (_, workspaceId: string, sessionId: string, memo: string, morePages?: unknown, seen?: unknown) => {
+    ipcMain.handle('update-session-memo', (_, workspaceId: string, sessionId: string, memo: string, morePages?: unknown, seen?: unknown, from?: unknown) => {
         const workspaces = store.get('workspaces') as Workspace[]
         const workspace = workspaces.find((w: Workspace) => w.id === workspaceId)
         const session = workspace?.sessions.find(s => s.id === sessionId)
         const texts = (value: unknown): string[] | undefined => Array.isArray(value) ? value.filter((page): page is string => typeof page === 'string') : undefined
+        const pages = [memo, ...(texts(morePages) ?? [])]
+        const edit = readMemoEdit(texts(seen), pages, from)
         if (!workspace || !session) {
-            return endedSessions.saveMemo(sessionId, memo, texts(morePages), texts(seen)) || closedMemos.lateSave(sessionId, [memo, ...(texts(morePages) ?? [])])
+            return endedSessions.saveMemo(sessionId, memo, texts(morePages), texts(seen), edit) || closedMemos.lateSave(sessionId, pages, edit)
         }
 
-        return controlApiService.saveWindowMemo(sessionId, memo, texts(morePages), texts(seen))
+        return controlApiService.saveWindowMemo(sessionId, memo, texts(morePages), texts(seen), edit)
+    })
+
+    ipcMain.handle('star-memo-page', (_, sessionId: unknown, pages: unknown, index: unknown, on: unknown) => {
+        if (typeof sessionId !== 'string' || !isMemoPages(pages) || typeof index !== 'number' || typeof on !== 'boolean') return null
+        return controlApiService.starMemoPage(sessionId, pages, index, on) ?? closedMemos.star(sessionId, pages, index, on)
     })
 
     // 세션 순서 변경 핸들러
@@ -5805,6 +5854,8 @@ app.whenReady().then(async () => {
     // Agent integration IPC
     // ---------------------------------------------------------------------
 
+    ipcMain.handle('get-usage-list', () => usageList.read())
+    ipcMain.handle('get-usage-bar', () => usageList.bar())
     ipcMain.handle('get-usage-snapshot', (): UsageSnapshot => usageTracker.getSnapshot())
 
     ipcMain.handle('get-agent-status-snapshot', (): AgentStatusUpdate[] => agentStatusResolver.snapshot())
@@ -6367,6 +6418,8 @@ app.whenReady().then(async () => {
     ipcMain.handle('stars-unstar', (_e, id: string) => starredMessages.unstar(id))
     ipcMain.handle('stars-restore', (_e, id: string) => starredMessages.restore(id))
     ipcMain.handle('stars-note', (_e, id: unknown, note: unknown) => starredMessages.note(String(id), typeof note === 'string' ? note : ''))
+    ipcMain.handle('stars-move', (_e, id: string, sessionId: string | null, goesOn: boolean, ref?: StarTurnRef) => starredMessages.move(id, sessionId, goesOn, ref))
+    ipcMain.handle('stars-undo-move', (_e, id: string, sessionId: string | null) => starredMessages.undoMove(id, sessionId))
     ipcMain.handle('stars-text', (_e, id: string) => starredMessages.text(id))
     ipcMain.handle('stars-reach', (_e, id: string) => starredMessages.reach(id))
     ipcMain.handle('stars-reopen', (_e, id: string) => starredMessages.reopen(id))
@@ -6544,9 +6597,9 @@ app.whenReady().then(async () => {
     ipcMain.handle('chat-draft-from-terminal', (_e, sessionId: unknown, returned?: unknown) =>
         typeof sessionId === 'string' ? conversationService.takeTerminalDraft(sessionId, undefined, typeof returned === 'string' ? returned : undefined) : { status: 'empty' }
     )
-    ipcMain.handle('chat-send', (_e, sessionId: string, text: string, options?: { clearDraft?: unknown }) =>
+    ipcMain.handle('chat-send', (_e, sessionId: string, text: string, options?: unknown) =>
         typeof sessionId === 'string' && typeof text === 'string'
-            ? conversationService.send(sessionId, text, undefined, typeof options?.clearDraft === 'string' ? { clearDraft: options.clearDraft } : {})
+            ? conversationService.send(sessionId, text, undefined, chatSendOptions(options))
             : { status: 'rejected', reason: 'empty', message: 'Nothing to send.' }
     )
     // «Fork into a new session» from one reply: the aliases first — the fork keeps the person's start command
@@ -6702,17 +6755,11 @@ app.whenReady().then(async () => {
         mirror: terminalMirror,
         eventLog: terminalEventLog,
         conversation: conversationService,
-        usageSnapshot: () => usageTracker.getSnapshot(),
+        usage: () => usageList.read(),
         otherMacs: () => {
             hostCatalog.looked()
             return hostCatalog.state().hosts
         },
-        // tests: a fake agent-swap (never the user's own accounts). The packaged app ignores it.
-        ...(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_AGENT_SWAP_FAKE
-            ? { agentSwapRun: runAgentSwapInLoginShell(process.env.CLIMANAGER_AGENT_SWAP_FAKE) }
-            : process.env.CLIMANGER_TEST_USERDATA
-              ? { agentSwapRun: () => Promise.reject(new Error('agent-swap is not asked in tests')) }
-              : {}),
         renameSession: async (id, name) => {
             try {
                 return (await controlApiService.renameSession(id, name)).name

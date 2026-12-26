@@ -55,6 +55,14 @@ export class StarStore {
         if (this.removed.size > REMOVED_MAX) this.removed.delete(this.removed.keys().next().value!)
     }
 
+    canRestore(id: string): boolean {
+        return this.removed.has(id)
+    }
+
+    replace(star: StoredStar): void {
+        this.save(this.stars.map((kept) => (kept.id === star.id ? star : kept)))
+    }
+
     /** The person's line on a star; empty takes it off. False: no such star. */
     setNote(id: string, note: string): boolean {
         const star = this.get(id)

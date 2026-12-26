@@ -1,3 +1,4 @@
+import type { UsageList } from '../shared/usageList'
 import type { ResourceAnswer, ResourceHistoryView, ResourceRange, ResourcesAtView, ResourcesNow } from '../shared/resources'
 import type { OwnerAnswer, OwnerCronAction, OwnerCronChoices, OwnerCronDetail, OwnerMac, SharedWorkState } from '../shared/sharedCrons'
 import type { SharedKind } from '../shared/sharedWork'
@@ -16,9 +17,10 @@ import type { GroupAddStep, GroupRemovePlan, MacGroupView, GroupShown } from '..
 import { electronAPI } from '@electron-toolkit/preload'
 import type { BrowserState, BrowserWindowApi, BrowserZoomKey } from '../shared/browser'
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, LOOP_CHANNELS, LoopState, LoopSession, LoopDetectionConfig, LoopUpdatePayload, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, NoticeView, NoticeDraft, NoticeCallResult, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, SESSION_SCREEN_STATUS_CHANNEL, AppPageTabWithStatus, APP_PAGE_TAB_OPEN_CHANNEL, SETTINGS_CHANGED_CHANNEL, type SettingsChangedEvent } from '../shared/types'
-import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
-import type { StarReach, StarredMessage, StarReopenResult, StarResult, StarTurnRef } from '../shared/stars'
+import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRun, CronSaveResult, CronState, CronView } from '../shared/autocron'
+import type { StarMoveResult, StarReach, StarredMessage, StarReopenResult, StarResult, StarTurnRef } from '../shared/stars'
 import type { ClosedMemo } from '../shared/closedMemos'
+import type { MemoStars } from '../shared/memoStars'
 import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, RemoteFileResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
 import type { PhoneMacOrderEntry, PhoneState, PtyDaemonRunning } from '../shared/types'
 import { ENDED_SESSIONS_CHANNEL, SESSION_RESTORED_CHANNEL, type EndedSessionRow, type RestoredSession } from '../shared/endedSessions'
@@ -195,7 +197,13 @@ const api = {
     },
     renameSession: (workspaceId: string, sessionId: string, newName: string): Promise<true | { error: string }> => ipcRenderer.invoke('rename-session', workspaceId, sessionId, newName),
     reorderSessions: (workspaceId: string, sessionIds: string[]): Promise<boolean> => ipcRenderer.invoke('reorder-sessions', workspaceId, sessionIds),
-    updateSessionMemo: (workspaceId: string, sessionId: string, memo: string, morePages?: string[], seen?: string[]): Promise<boolean> => ipcRenderer.invoke('update-session-memo', workspaceId, sessionId, memo, morePages, seen),
+    updateSessionMemo: (workspaceId: string, sessionId: string, memo: string, morePages?: string[], seen?: string[], from?: number[]): Promise<boolean> => ipcRenderer.invoke('update-session-memo', workspaceId, sessionId, memo, morePages, seen, from),
+    starMemoPage: (sessionId: string, pages: string[], index: number, on: boolean): Promise<MemoStars | null> => ipcRenderer.invoke('star-memo-page', sessionId, pages, index, on),
+    onMemoStarred: (callback: (starred: { sessionId: string; stars: MemoStars }) => void) => {
+        const listener = (_event: unknown, starred: { sessionId: string; stars: MemoStars }) => callback(starred)
+        ipcRenderer.on('memo-starred', listener)
+        return () => ipcRenderer.removeListener('memo-starred', listener)
+    },
     reorderWorkspaces: (workspaceIds: string[]): Promise<boolean> => ipcRenderer.invoke('reorder-workspaces', workspaceIds),
     togglePinWorkspace: (workspaceId: string): Promise<boolean> => ipcRenderer.invoke('toggle-pin-workspace', workspaceId),
     togglePinSession: (workspaceId: string, sessionId: string): Promise<boolean> => ipcRenderer.invoke('toggle-pin-session', workspaceId, sessionId),
@@ -299,7 +307,7 @@ const api = {
     // Autocron (Loop tab › Autocron)
     listCrons: (): Promise<IPCResult<CronState>> => ipcRenderer.invoke(CRON_CHANNELS.list),
     createCron: (input: CronInput): Promise<IPCResult<CronView>> => ipcRenderer.invoke(CRON_CHANNELS.create, input),
-    updateCron: (id: string, input: CronInput): Promise<IPCResult<CronView>> => ipcRenderer.invoke(CRON_CHANNELS.update, { id, input }),
+    updateCron: (id: string, input: CronInput, seen?: CronView): Promise<CronSaveResult> => ipcRenderer.invoke(CRON_CHANNELS.update, { id, input, seen }),
     removeCron: (id: string): Promise<IPCResult<boolean>> => ipcRenderer.invoke(CRON_CHANNELS.remove, { id }),
     runCron: (id: string): Promise<IPCResult<CronRun>> => ipcRenderer.invoke(CRON_CHANNELS.run, { id }),
     openCronSession: (sessionId: string, terminal?: CronOpenTerminal): Promise<IPCResult<boolean>> => ipcRenderer.invoke(CRON_CHANNELS.openSession, { sessionId, terminal }),
@@ -534,6 +542,13 @@ const api = {
 
     // --- Usage -------------------------------------------------------------
 
+    getUsageList: (): Promise<UsageList> => ipcRenderer.invoke('get-usage-list'),
+    getUsageBar: (): Promise<UsageList> => ipcRenderer.invoke('get-usage-bar'),
+    onUsageBarUpdate: (callback: (list: UsageList) => void) => {
+        const listener = (_e: unknown, list: UsageList) => callback(list)
+        ipcRenderer.on('usage-bar-update', listener)
+        return () => ipcRenderer.removeListener('usage-bar-update', listener)
+    },
     getUsageSnapshot: (): Promise<UsageSnapshot> => ipcRenderer.invoke('get-usage-snapshot'),
     setUsageAlerts: (settings: UsageAlertSettings): Promise<boolean> =>
         ipcRenderer.invoke('set-usage-alerts', settings),
@@ -736,6 +751,8 @@ const api = {
     starMessage: (sessionId: string, turn: StarTurnRef): Promise<StarResult> => ipcRenderer.invoke('stars-star', sessionId, turn),
     unstarMessage: (id: string): Promise<StarResult> => ipcRenderer.invoke('stars-unstar', id),
     restoreStar: (id: string): Promise<StarResult> => ipcRenderer.invoke('stars-restore', id),
+    moveStar: (id: string, sessionId: string | null, goesOn: boolean, turn?: StarTurnRef): Promise<StarMoveResult> => ipcRenderer.invoke('stars-move', id, sessionId, goesOn, turn),
+    undoStarMove: (id: string, sessionId: string | null): Promise<StarResult> => ipcRenderer.invoke('stars-undo-move', id, sessionId),
     noteStar: (id: string, note: string): Promise<StarResult> => ipcRenderer.invoke('stars-note', id, note),
     getStarText: (id: string): Promise<string | null> => ipcRenderer.invoke('stars-text', id),
     getStarReach: (id: string): Promise<StarReach | null> => ipcRenderer.invoke('stars-reach', id),

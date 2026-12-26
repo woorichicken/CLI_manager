@@ -18,7 +18,7 @@ import type { PluginMentionGroup } from './plugins'
 import type { ChatMac, MacMentionSetting, OpenOnMacResult } from './macMention'
 
 import type { ChatDictation } from './dictation'
-import type { StarMiss, StarredMessage, StarResult, StarTurnRef } from './stars'
+import type { StarMiss, StarredMessage, StarMoveResult, StarPick, StarResult, StarTurnRef } from './stars'
 
 /** Evidence of skill activity, not a claim that the skill's workflow completed. */
 export interface SkillActivity {
@@ -94,7 +94,13 @@ export interface ConversationTurn {
      * Antigravity: the last answer's `created_at`, which is when that step started — no `ms`, and `started` so the
      * chat says «last answer», not «done» (fb-1205 ddb24d92, #295 review 4).
      */
-    done?: { at: string; ms?: number; started?: true }
+    done?: {
+        at: string
+        ms?: number
+        started?: true
+        /** Confirmed completion without answer text. On the prompt itself if there is no assistant row. */
+        noReply?: true
+    }
     /** Claude's idle recap (`away_summary`) written after this answer */
     recap?: string
     /**
@@ -331,6 +337,8 @@ export interface ConversationSnapshot {
     agent: ChatAgent | null
     /** the agent's own id for the conversation these turns are of (absent on a phone) */
     conversationId?: string
+    /** Opaque across transports, stable for one conversation in this session. */
+    draftTarget?: string
     /** why there is nothing to show (no conversation id, file not found, read failed) */
     unavailable?: 'no-conversation' | 'not-found' | 'read-failed'
     /**
@@ -412,6 +420,7 @@ export type ChatSendResult =
            * row of typed text in Claude's box (ChatSendOptions.clearDraft). Absent otherwise.
            */
           draft?: string
+          currentTarget?: string | null
       }
 
 /**
@@ -441,6 +450,19 @@ export interface ChatSendOptions {
      * refusal reported and the person agreed to clear). Otherwise refused, with the box's text now.
      */
     clearDraft?: string
+    /** An explicit null confirms a conversation with no known ID. Older callers omit the field. */
+    draftTarget?: string | null
+}
+
+export const DRAFT_TARGET_CHANGED = 'The conversation changed. Send again to send here.'
+
+export function chatSendOptions(value: unknown): ChatSendOptions {
+    if (!value || typeof value !== 'object') return {}
+    const { clearDraft, draftTarget } = value as ChatSendOptions
+    return {
+        ...(typeof clearDraft === 'string' ? { clearDraft } : {}),
+        ...(typeof draftTarget === 'string' || draftTarget === null ? { draftTarget } : {})
+    }
 }
 
 export type InterruptResult =
@@ -721,6 +743,10 @@ export interface ChatStars {
     subscribeWanted(sessionId: string, onChange: () => void): () => void
     /** the wanted star was shown, or `miss` says why it could not be */
     settle(starId: string, miss?: StarMiss): void
+    picking(): StarPick | null
+    subscribePicking(onChange: () => void): () => void
+    pick(turn: StarTurnRef): Promise<StarMoveResult>
+    endPicking(sessionId: string): void
 }
 
 export interface ChatTransport {

@@ -7,7 +7,7 @@ import { usePageTabEscape } from '../../hooks/usePageTabEscape'
 import { NoticeForm, type NoticePickSession } from './NoticeForm'
 import { computeLoopLayout } from '../LoopDashboard/loopLayout'
 import { NarrowListDrawer } from '../LoopDashboard/NarrowListDrawer'
-import { noticeParts, noticeStatusLabel, waitingForNotice } from './noticeFormat'
+import { noticeParts, needsCheck, noticeStatusLabel, waitingForNotice } from './noticeFormat'
 import { formatAgo } from '../../utils/board'
 import { NoticeCard } from './NoticeCard'
 
@@ -214,6 +214,7 @@ function NoticesBody({ active: inFront, workspaces, onShowSession, onForm }: Omi
                 const { title } = noticeParts(notice.text)
                 const chosen = !showNew && selected?.id === notice.id
                 const waiting = notice.status === 'active' ? notice.sessions.filter(waitingForNotice).length : 0
+                const toCheck = notice.status === 'active' ? notice.sessions.filter(needsCheck).length : 0
                 return (
                     <button key={notice.id} data-notice-row={notice.id} type="button" aria-pressed={chosen} title={title}
                         onClick={() => choose(notice.id)}
@@ -222,6 +223,7 @@ function NoticesBody({ active: inFront, workspaces, onShowSession, onForm }: Omi
                         <span className="mt-0.5 flex justify-between gap-1 text-[11px] text-gray-400">
                             <span className="truncate">{noticeStatusLabel(notice)}</span>
                             {waiting ? <span className="shrink-0 text-amber-300">{waiting} not delivered</span>
+                                : toCheck ? <span className="shrink-0 text-amber-300">{toCheck} to check</span>
                                 : <span>{formatAgo(notice.createdAt, Date.now())}</span>}
                         </span>
                     </button>

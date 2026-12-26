@@ -1,3 +1,4 @@
+import type { ConversationTurn } from '../shared/conversation'
 import type { NoticeAttempt } from './ConversationService'
 
 export const FINISHED_REQUESTS_KEY = 'finishedRequests'
@@ -37,7 +38,8 @@ export interface FinishedSessionsDeps {
     /** False: its screen is behind its terminal, so what it does is not known. */
     settle(id: string): Promise<boolean | void>
     activity(id: string): { state: FinishedActivity; changedAt: number }
-    lastWords(id: string): Promise<{ text: string; error?: boolean }>
+    queued?(id: string): boolean
+    lastWords(id: string, since: number): Promise<{ text: string; error?: boolean }>
     attempt(sessionId: string, text: string, quietMs: number): Promise<NoticeAttempt>
     onTyped(parent: string, text: string, children: string[], at: number): void
     tickMs?: number
@@ -57,7 +59,7 @@ export class FinishedSessions {
     private readonly restored: Set<string>
     private readonly startedAt: number
     private timer: NodeJS.Timeout | null = null
-    private readonly answers = new Map<string, { changedAt: number; text: string; error?: boolean }>()
+    private readonly answers = new Map<string, { changedAt: number; since: number; text: string; error?: boolean }>()
     private running = false
     private stopped = false
 
@@ -88,7 +90,7 @@ export class FinishedSessions {
         if (!caller || !this.requests.some((request) => request.parent === caller && request.child === target)) return
         const { state, changedAt } = this.deps.activity(target)
         const now = this.now()
-        if (state !== 'exited' && (state !== 'resting' || now - changedAt < READ_QUIET_MS || this.waitsBelow(target))) return
+        if (state !== 'exited' && (state !== 'resting' || now - changedAt < READ_QUIET_MS || this.hasPendingWork(target))) return
         this.drop((request) => request.parent === caller && request.child === target && now - request.at >= READ_QUIET_MS)
     }
 
@@ -144,14 +146,15 @@ export class FinishedSessions {
             if (state !== 'exited' && (state !== 'resting' || now - changedAt < quietMs || !this.runsAgent(child))) continue
             const settled = this.requests.filter((request) => request.child === child && now - request.at >= quietMs)
             this.drop((request) => settled.includes(request) && !this.deps.related(request.parent, child))
-            if (state !== 'exited' && this.waitsBelow(child)) continue
+            if (state !== 'exited' && this.hasPendingWork(child)) continue
             finished.push(...settled.filter((request) => this.requests.includes(request)))
         }
         return finished
     }
 
-    /** It rests only because work it gave is still out. */
-    private waitsBelow(id: string): boolean {
+    /** A quiet screen can still have work waiting to start or delegated to another session. */
+    private hasPendingWork(id: string): boolean {
+        if (this.deps.queued?.(id)) return true
         return this.requests.some((request) => request.parent === id && this.runsAgent(request.child) && this.deps.related(id, request.child))
     }
 
@@ -164,7 +167,7 @@ export class FinishedSessions {
         const told = requests.slice(0, MAX_TOGETHER)
         const finished: Finished[] = []
         for (const request of told) {
-            finished.push({ request, name: this.deps.session(request.child)?.name ?? '', words: await this.wordsOf(request.child) })
+            finished.push({ request, name: this.deps.session(request.child)?.name ?? '', words: await this.wordsOf(request.child, request.at) })
         }
         const still = finished.filter(({ request }) => this.requests.includes(request))
         if (still.length === 0) return false
@@ -183,13 +186,13 @@ export class FinishedSessions {
         return true
     }
 
-    private async wordsOf(child: string): Promise<string> {
+    private async wordsOf(child: string, since: number): Promise<string> {
         const { state, changedAt } = this.deps.activity(child)
         let last = this.answers.get(child)
-        if (last?.changedAt !== changedAt) {
-            last = { changedAt, text: '' }
+        if (last?.changedAt !== changedAt || last.since !== since) {
+            last = { changedAt, since, text: '' }
             try {
-                last = { changedAt, ...(await this.deps.lastWords(child)) }
+                last = { changedAt, since, ...(await this.deps.lastWords(child, since)) }
             } catch (error) {
                 console.warn('[finished-sessions] could not read the last answer of', child, error)
             }
@@ -240,6 +243,28 @@ export function finishedLine(sessions: { id: string; name: string; words: string
     }
     const each = sessions.map((session) => [`[${label(session)}]`, clip(inertInShell(session.words), MAX_WORDS_TOGETHER)].filter(Boolean).join(' '))
     return [`[${sessions.length} sessions finished]`, each.join(' — '), tail].join(' ')
+}
+
+/** Ignore silent notices, then use the same last assistant text as a session with no notice.
+ * Stops and Codex failures can leave a user row after that text. They still finish the request. */
+export function finishedAnswer(turns: ConversationTurn[], since: number): { text: string; error?: boolean } | undefined {
+    const silent = { text: 'Finished with no reply.' }
+    let index = turns.length - 1
+    while (index >= 0 && turns[index].done?.noReply) {
+        if (turns[index].role === 'assistant') index--
+        if (turns[index]?.via?.client !== 'notice') return silent
+        index--
+    }
+    if (index < turns.length - 1) {
+        const work = turns[index]
+        const at = work?.done?.at ?? work?.end_ts ?? work?.ts
+        if (!work || (at && Date.parse(at) < since)) return silent
+    }
+    for (; index >= 0; index--) {
+        const turn = turns[index]
+        if (turn.role === 'assistant') return turn.parts.filter(part => part.kind === 'text').at(-1)
+    }
+    return undefined
 }
 
 export function firstAnswerLine(text: string): string {

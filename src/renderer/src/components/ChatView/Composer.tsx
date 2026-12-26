@@ -3,12 +3,12 @@ import { AlertTriangle, ArrowUp, Bot, FileText, Loader2, Plus, Puzzle, Server, S
 import type { ChatCommand, ChatPreferences, ChatSendOptions, ChatSendResult, ChatTransport, SessionMention } from '../../../../shared/conversation'
 import { InputBusyNote } from './InputBusyNote'
 import { ComposerSuggestion } from './ComposerSuggestion'
-import { DEFAULT_QUICK_REPLIES, MAX_CHAT_TEXT_LENGTH, quickReplyColorOf } from '../../../../shared/conversation'
+import { DRAFT_TARGET_CHANGED, DEFAULT_QUICK_REPLIES, MAX_CHAT_TEXT_LENGTH, quickReplyColorOf } from '../../../../shared/conversation'
 import { joinMessages, splitReply, withQuotes, type Quotes, type ReplyTo } from '../../../../shared/replyTo'
 import { activeTrigger, composerPieces, fileMention, mayNameCommand, isComposerEmpty, rankCommands, replyMessage, sendsQueuedNow, skillTriggerFor } from './chatLib'
 import { CommentCard, ReplyCard } from './ReplyCard'
 import { QuickReplyRow } from './QuickReplyRow'
-import { appendDraft, onDraftReplaced, readDraft, replaceDraft, returnToDraft, saveDraft } from './draftStore'
+import { appendDraft, onDraftReplaced, readAnswerDialog, readDraft, readDraftTarget, replaceDraft, returnToDraft, saveDraft } from './draftStore'
 import { DictationButton } from './DictationButton'
 import { useChatZoom } from './chatZoom'
 import { useDictation } from './useDictation'
@@ -133,6 +133,9 @@ export interface ComposerProps {
     working: boolean
     /** a question card is on screen: its option numbers can be typed here */
     promptOptions: number[] | null
+    promptDialog?: string | null
+    readingConversation?: boolean
+    draftTarget?: string
     /** a number was typed for the card and waits for Enter (confirm) or Esc */
     pendingPick: boolean
     /** on a phone, words typed while a question is up go to the card's own «type your answer» (mobile-ux-1217 M3): the reason it refused, or null */
@@ -179,7 +182,7 @@ export interface ComposerProps {
  * Stop (and Esc) while the agent works, one-tap replies, the length limit, and the card's numbers.
  */
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-    { sessionId, transport, agentName, codex, builtinsAtStartOnly = false, shortSkills = false, working, promptOptions, pendingPick, onTypedAnswer, onPick, onConfirmPick, onCancelPick, preferences, touch = false, autoFocus = true, escapeStops = true, placeholder: messagePlaceholder, onSend, onInterrupt, onOpenTerminal, onShowSession, status, suggestion = null, queuedCount = 0, onSendQueuedNow, onEmptyChange },
+    { sessionId, transport, agentName, codex, builtinsAtStartOnly = false, shortSkills = false, working, promptOptions, promptDialog, readingConversation, draftTarget, pendingPick, onTypedAnswer, onPick, onConfirmPick, onCancelPick, preferences, touch = false, autoFocus = true, escapeStops = true, placeholder: messagePlaceholder, onSend, onInterrupt, onOpenTerminal, onShowSession, status, suggestion = null, queuedCount = 0, onSendQueuedNow, onEmptyChange },
     ref
 ) {
     const [text, setText] = useState(() => splitReply(readDraft(sessionId)).words)
@@ -231,6 +234,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const picker = useRef<HTMLInputElement>(null)
     const attachmentsRef = useRef<Attachment[]>([])
     attachmentsRef.current = attachments
+    const retryAnswer = useRef<{ dialog: string; target?: string; words: string } | null>(null)
+    const [waiting, setWaiting] = useState<{ session: string; message: string; typed: string; until: number } | null>(null)
+    const retryHere = useRef<{ target: string | null; message: string } | null>(null)
     const shownSession = useRef(sessionId)
     shownSession.current = sessionId
     const gone = useRef(false)
@@ -244,6 +250,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     textRef.current = text
 
     useEffect(() => {
+        retryAnswer.current = null
+        setWaiting(null)
+        retryHere.current = null
         const draft = splitReply(readDraft(sessionId))
         setText(draft.words)
         showQuotes(draft)
@@ -282,6 +291,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     // The caret goes to the end and no `/`·`@` menu opens from text this box did not type: a hidden box with an old
     // caret would read the other box's keys as a command and ask main for its list at every key (#262 review 2, N1).
     const [hearDraft] = useState(() => (next: string) => {
+        retryAnswer.current = null
+        setWaiting(null)
+        retryHere.current = null
         const { words, ...quoted } = splitReply(next)
         showQuotes(quoted)
         setText(words)
@@ -317,10 +329,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     }, [caretRequest])
 
     const setDraft = useCallback(
-        (next: string, nextCaret?: number) => {
+        (next: string, nextCaret?: number, dialog?: string | null) => {
+            retryAnswer.current = null
+            setWaiting(null)
             setText(next)
             textRef.current = next
-            saveDraft(sessionId, withQuotes(quotesRef.current, next), hearDraft)
+            const quoting = quotesRef.current.reply || quotesRef.current.comment
+            saveDraft(sessionId, withQuotes(quotesRef.current, next), hearDraft, draftTarget, quoting ? null : dialog)
             setMenuDismissed(false)
             if (nextCaret !== undefined) {
                 setMenuPick(null)
@@ -329,7 +344,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 setCaretRequest((count) => count + 1)
             }
         },
-        [sessionId]
+        [sessionId, draftTarget]
     )
     /** The box as a message saved or taken back holds it: its quotes and its words, the caret after them. */
     const setMessage = useCallback((message: string): void => {
@@ -340,18 +355,20 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const boxMessage = (): string => withQuotes(quotesRef.current, textRef.current)
 
     // ---- dictation (the mic, macOS) ------------------------------------------------------------
+    const dictatedDialog = useRef<string | null>(null)
     const readBox = useCallback(() => {
+        dictatedDialog.current = promptDialog ?? null
         const element = box.current
         const shown = element?.value ?? textRef.current
         return { text: shown, start: element?.selectionStart ?? shown.length, end: element?.selectionEnd ?? shown.length }
-    }, [])
+    }, [promptDialog])
     const dictation = useDictation({
         dictation: transport.dictation,
         sessionId,
         agent: codex ? 'codex' : 'claude',
         locale: preferences?.dictationLocale,
         readBox,
-        write: setDraft,
+        write: (words, caret) => setDraft(words, caret, dictatedDialog.current),
         onError: (message) => setNotice({ tone: 'error', text: message })
     })
     // dictated words wiped out of the box without sending — the dictation log's `edited-away`
@@ -654,6 +671,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             return
         }
         const outgoing = quoting.text
+        const origin = readDraftTarget(sessionId)
+        const target = draftTarget ?? null
+        const confirmed = retryHere.current?.target === target && retryHere.current.message === outgoing
+        if (origin && origin !== target && !confirmed) {
+            retryHere.current = { target, message: outgoing }
+            setNotice({ tone: 'error', text: target ? DRAFT_TARGET_CHANGED : 'Conversation unknown. Send again to send here.' })
+            return
+        }
+        retryHere.current = null
         const taken = override === undefined ? { text, attachments } : null
         const takenQuotes = quotes
         showQuotes({})
@@ -671,7 +697,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         setBusyDraft(null)
         let result: ChatSendResult
         try {
-            result = await onSend(outgoing, options)
+            result = await onSend(outgoing, target || origin ? { ...options, draftTarget: target } : options)
         } catch (error) {
             result = { status: 'rejected', reason: 'not_running', message: error instanceof Error ? error.message : String(error) }
         }
@@ -679,11 +705,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         if (result.status === 'rejected' && (gone.current || shownSession.current !== sessionId)) {
             // this box is closed or shows another session: what was written in this one since is in its saved draft
             const { words: since, ...sinceQuotes } = splitReply(readDraft(sessionId))
-            if (taken) returnToDraft(sessionId, withQuotes(takenQuotes, words))
+            if (taken) returnToDraft(sessionId, withQuotes(takenQuotes, words), origin)
             else if (takenQuotes.reply || takenQuotes.comment) replaceDraft(sessionId, withQuotes(quotesUnder(sinceQuotes, takenQuotes), since))
             return
         }
         if (result.status === 'rejected') {
+            if (result.reason === 'conversation_changed' && result.currentTarget !== undefined) {
+                retryHere.current = { target: result.currentTarget, message: outgoing }
+            }
             if (result.reason === 'input_busy' && result.draft !== undefined) setBusyDraft(result.draft)
             else setNotice({ tone: 'error', text: result.message, ...(result.reason === 'no_input_line' ? { openTerminal: true as const } : {}) })
             if (taken && boxMessage() === '' && attachmentsRef.current.length === 0) {
@@ -877,6 +906,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
      * the line, so the button is the only way to pick by number.
      */
     const submit = (): void => {
+        if (readingConversation && readDraftTarget(sessionId)) {
+            setWaiting({ session: sessionId, message: boxMessage(), typed, until: Date.now() + 5000 })
+            return
+        }
         if (readMacs === null) {
             // a pasted or restored `&Mini …` sent before the list is here would go to this chat unsaid
             setNotice({ tone: 'error', text: 'Reading your Macs… press Enter again.' })
@@ -891,8 +924,25 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             return
         }
         if (promptOptions) {
+            if (reply || comment || attachments.length || !promptDialog) {
+                setNotice({ tone: 'error', text: 'Your draft is still here. Answer the question above first.' })
+                return
+            }
             const number = /^\s*(\d{1,2})\s*$/.exec(text)?.[1]
-            if (number && promptOptions.includes(Number(number))) {
+            const pick = number && promptOptions.includes(Number(number))
+            if (pick || (onTypedAnswer && text.trim())) {
+                const original = readAnswerDialog(sessionId) === promptDialog && readDraftTarget(sessionId) === draftTarget
+                const retry = retryAnswer.current
+                const confirmed = retry ? retry.dialog === promptDialog && retry.target === draftTarget && retry.words === text : original
+                if (!confirmed) {
+                    retryAnswer.current = { dialog: promptDialog, target: draftTarget, words: text }
+                    setNotice({ tone: 'error', text: pick ? 'Send again to pick this option for the current question.' : 'Send again to answer the current question.' })
+                    return
+                }
+                retryAnswer.current = null
+                setNotice(null)
+            }
+            if (pick) {
                 onPick(Number(number))
                 setDraft('')
                 return
@@ -901,7 +951,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 const typed = text
                 void onTypedAnswer(typed).then((refused) => {
                     if (refused) setNotice({ tone: 'error', text: refused })
-                    else setDraft('')
+                    else if (readDraft(sessionId) === typed) replaceDraft(sessionId, '')
                 })
                 return
             }
@@ -910,6 +960,23 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         }
         void send()
     }
+
+    // A quick Send on a restored draft belongs to that draft and the first fresh snapshot only.
+    useEffect(() => {
+        if (!waiting || waiting.session !== sessionId) return
+        const remaining = waiting.until - Date.now()
+        const expire = (): void => {
+            setWaiting(null)
+            setNotice({ tone: 'error', text: 'The conversation took too long to load. Check it before sending again.' })
+        }
+        if (remaining <= 0) return expire()
+        if (readingConversation) {
+            const timer = window.setTimeout(expire, remaining)
+            return () => window.clearTimeout(timer)
+        }
+        setWaiting(null)
+        if (waiting.message === boxMessage() && waiting.typed === typed && !dictation.active) submit()
+    }, [readingConversation, sessionId, waiting])
 
     const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>): void => {
         const pasted = Array.from(event.clipboardData.items)
@@ -1171,7 +1238,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                         placeholder={shownSuggestion ? '' : placeholder}
                         title={touch ? (preferences.returnSendsOnTouch === true ? 'Return sends' : 'Return starts a new line · the arrow sends') : preferences.enterSends === false ? '⌘Enter sends · Enter starts a new line' : 'Enter sends · Shift+Enter starts a new line'}
                         onChange={(event) => {
-                            setDraft(event.target.value)
+                            retryHere.current = null
+                            setDraft(event.target.value, undefined, promptDialog)
                             setCaret(event.target.selectionStart)
                             if (!activeTrigger(event.target.value, event.target.selectionStart, codex, builtinsAtStartOnly, pluginChars)) setMenuPick(null)
                             if (notice?.tone === 'error') setNotice(null)

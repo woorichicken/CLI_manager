@@ -1,3 +1,5 @@
+import { moveStars, readMemoStars, type MemoEdit, type MemoStars } from './memoStars'
+
 /**
  * The memo of a session that runs on another Mac is that Mac's (decision 0029, 2026-12-23). What this Mac's copy of
  * the session knows about it: `base` is the memo as that Mac last had it; `unsent` is set while what is written here
@@ -8,14 +10,27 @@ export type HostMemo = { base: string[]; unsent?: true; tooLong?: true } | { old
 export interface MemoFields {
     memo?: string
     memoPages?: string[]
+    memoStars?: MemoStars
 }
 
 export const memoPagesIn = (session: MemoFields): string[] => [session.memo ?? '', ...(session.memoPages ?? [])]
 
-export function putMemoPages(session: MemoFields, pages: readonly string[]): void {
+export function starredPagesIn(session: MemoFields): number[] {
+    const stars = readMemoStars(session.memoStars)
+    return stars ? moveStars(stars, memoPagesIn(session)) : []
+}
+
+export function putStarredPages(session: MemoFields, at: readonly number[]): void {
+    if (at.length > 0) session.memoStars = { pages: memoPagesIn(session), at: [...at] }
+    else delete session.memoStars
+}
+
+export function putMemoPages(session: MemoFields, pages: readonly string[], edit?: MemoEdit): void {
+    const stars = { pages: memoPagesIn(session), at: starredPagesIn(session) }
     session.memo = pages[0] ?? ''
     if (pages.length > 1) session.memoPages = pages.slice(1)
     else delete session.memoPages
+    putStarredPages(session, moveStars(stars, pages, edit))
 }
 
 const trimmed = (pages: readonly string[]): string[] => {

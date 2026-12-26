@@ -12,7 +12,7 @@
 import { join, resolve } from 'path'
 import type { ConversationMeta, ConversationPart, ConversationTurn, SkillActivity, ToolPart } from '../../shared/conversation'
 import { cutText } from '../../shared/cutText'
-import { record, toolSummary } from './records'
+import { finishWithoutReply, record, toolSummary } from './records'
 import { trimOutput } from './toolOutput'
 
 type Row = Record<string, unknown>
@@ -251,6 +251,7 @@ export function opencodeTurns(messages: readonly OpencodeMessage[], end = messag
             const started = askedAt ?? turn.ts
             const took = started === null ? NaN : Date.parse(completed) - Date.parse(started)
             turn.done = Number.isFinite(took) && took >= 0 ? { at: completed, ms: took } : { at: completed }
+            if (message.data.error == null) finishWithoutReply(turns, turn.done)
         } else delete turn.done
         settled = stop
     }

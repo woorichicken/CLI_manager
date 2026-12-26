@@ -25,6 +25,7 @@ function starred(role: 'user' | 'assistant', text: string): { text: string | nul
     const stars = new StarredMessages({
         store: new StarStore(path.join(dir, 'starred-messages.json')),
         conversation: () => ({ agent: 'claude', read: { turns: [said], totalTurns: 1, truncated: false } }),
+        turns: () => null,
         session: () => ({ name: 'Booking', workspaceName: 'shop', cwd: dir }),
         openSession: () => undefined,
         hasRecord: () => true,

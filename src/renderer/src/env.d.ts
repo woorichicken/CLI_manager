@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import type { UsageList } from '../../shared/usageList'
 
 import type { FitHereReason, FitHereResult, HostSize } from '../../shared/types'
 import type { BotWebhookChange, BotWebhookState } from '../../shared/botWebhooks'
@@ -159,6 +160,9 @@ declare global {
             onAgentStatusUpdate: (callback: (update: AgentStatusUpdate) => void) => () => void
 
             // Usage
+            getUsageList: () => Promise<UsageList>
+            getUsageBar: () => Promise<UsageList>
+            onUsageBarUpdate: (callback: (list: UsageList) => void) => () => void
             getUsageSnapshot: () => Promise<UsageSnapshot>
             setUsageAlerts: (settings: UsageAlertSettings) => Promise<boolean>
             onUsageUpdate: (callback: (snapshot: UsageSnapshot) => void) => () => void

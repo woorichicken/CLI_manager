@@ -221,6 +221,7 @@ interface Standing {
     heardAt: number
     /** Since when the host's file is known to hold more than the copy. */
     behindSince?: number
+    isWhole?: boolean
 }
 
 type SshRoute = 'kept' | 'fresh'
@@ -279,10 +280,16 @@ export class RemoteTranscripts {
         return now - (standing.behindSince ?? now) >= REMOTE_BEHIND_AFTER_MS || now - standing.heardAt >= REMOTE_SILENT_AFTER_MS
     }
 
+    isCurrent(sessionId: string): boolean {
+        const standing = this.standings.get(sessionId)
+        return standing?.isWhole === true && Date.now() - standing.heardAt < REMOTE_SILENT_AFTER_MS
+    }
+
     private noteLeft(sessionId: string, left: number): void {
         const standing = this.standings.get(sessionId)
         if (!standing) return
         standing.heardAt = Date.now()
+        standing.isWhole = left <= 0
         standing.behindSince = left > 0 ? standing.behindSince ?? standing.heardAt : undefined
     }
 

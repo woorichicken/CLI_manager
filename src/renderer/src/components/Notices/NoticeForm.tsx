@@ -120,7 +120,8 @@ export function NoticeForm({ sessions: openSessions, folders, macs, grouped, onP
         setPicked(new Set(next === before.who ? before.picked : []))
         setQuery('')
     }
-    const reached = (editing?.sessions ?? []).filter((row) => row.state === 'sent' || row.state === 'read' || row.state === 'left').length
+    const reached = (editing?.sessions ?? []).filter((row) => row.state === 'sent' || row.state === 'read').length
+    const checkInput = editing?.sessions.some((row) => row.state === 'left' || row.state === 'unknown')
     const toggle = (id: string): void => {
         setPicked((current) => {
             const next = new Set(current)
@@ -264,7 +265,11 @@ export function NoticeForm({ sessions: openSessions, folders, macs, grouped, onP
             </div>
             <div className="p-3 bg-blue-500/10 border border-blue-500/20 rounded">
                 {editing ? <p data-notice-edit-tip className="text-xs text-blue-200">
-                    <strong>Tip:</strong> {reached === 0 ? 'No session has it yet, so each gets it as you save it.' : `${reached} ${reached === 1 ? 'session has' : 'sessions have'} it already and ${reached === 1 ? 'is' : 'are'} not told again. Sessions still waiting, and new ones, get it as you save it.`}
+                    <strong>Tip:</strong> {checkInput
+                        ? 'Only new sessions and sessions still waiting get your changes. Check the input boxes of sessions with an unconfirmed or unsent line.'
+                        : reached === 0
+                            ? 'No session has it yet, so each gets it as you save it.'
+                            : `${reached} ${reached === 1 ? 'session has' : 'sessions have'} it already and ${reached === 1 ? 'is' : 'are'} not told again. Sessions still waiting, and new ones, get it as you save it.`}
                 </p> : <p className="text-xs text-blue-200">
                     <strong>Tip:</strong> Each agent session gets it once, typed while it rests — never over a question or text in its input box, never into a shell. Sessions opened while it lasts get it too.{macs.length > 0 && ' Each Mac types into its own sessions; one that is off gets it when it answers.'}
                 </p>}
