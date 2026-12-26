@@ -21,11 +21,11 @@ for (const python of [true, false]) {
             // one request for everything would take 24 s: past the 20 s an ssh may be silent or, before, take in all
             host.speed({ bytesPerSecond: MB })
             remote.start()
-            await expect.poll(() => host.same(remote, last), { timeout: 8_000 }).toBe(true)
+            await expect.poll(() => host.same(remote, last), { timeout: 8_000, intervals: [50] }).toBe(true)
             appendFileSync(host.transcript(last), line(last, 9_999, 300))
-            await expect.poll(() => host.same(remote, last), { timeout: 6_000 }).toBe(true)
+            await expect.poll(() => host.same(remote, last), { timeout: 6_000, intervals: [50] }).toBe(true)
             const before = host.copied(remote)
-            await expect.poll(() => host.copied(remote), { timeout: 6_000 }).toBeGreaterThan(before + MB)
+            await expect.poll(() => host.copied(remote), { timeout: 6_000, intervals: [50] }).toBeGreaterThan(before + MB)
         } finally {
             remote.stop()
             host.remove()
@@ -40,10 +40,10 @@ for (const python of [true, false]) {
         try {
             host.speed({ bytesPerSecond: 2 * MB })
             remote.start()
-            await expect.poll(() => host.same(remote, 3), { timeout: 20_000 }).toBe(true)
+            await expect.poll(() => host.same(remote, 3), { timeout: 20_000, intervals: [50] }).toBe(true)
             host.speed({ bytesPerSecond: MB / 2 })
             appendFileSync(host.transcript(3), line(3, 1, 100))
-            await expect.poll(() => host.same(remote, 3), { timeout: 8_000 }).toBe(true)
+            await expect.poll(() => host.same(remote, 3), { timeout: 8_000, intervals: [50] }).toBe(true)
             expect(host.same(remote, 2)).toBe(false)
         } finally {
             remote.stop()

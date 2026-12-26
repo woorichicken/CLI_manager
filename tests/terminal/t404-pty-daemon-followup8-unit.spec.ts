@@ -29,6 +29,13 @@ const entry = path.join(APP_ROOT, 'out/main/ptyDaemon.js')
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
+/** Timers set until the answer is called last as long as `of` says: for a wait of this process with nothing else at work. */
+function shorterTimers(of: (ms: number) => number): () => void {
+    const real = globalThis.setTimeout
+    globalThis.setTimeout = ((run: () => void, ms = 0, ...args: []) => real(run, of(ms), ...args)) as typeof setTimeout
+    return () => { globalThis.setTimeout = real }
+}
+
 function alive(pid: number): boolean {
     try {
         process.kill(pid, 0)
@@ -270,7 +277,9 @@ test.describe('1: one snapshot serializer for the app mirror and the daemon (Orc
             const printf = c.source.replace(/\\/g, '\\\\').replace(/\x1b/g, '\\033').replace(/\r/g, '\\r').replace(/\n/g, '\\n').replace(/'/g, "'\\''").replace(/%/g, '%%')
             const p = await owner.spawn({ id: 'tui', file: '/bin/sh', args: ['-c', `printf '${printf}'; sleep 120`], cwd: os.tmpdir(), cols: 10, rows: 8, env: SH_ENV })
             pids.push(p.pid)
-            await sleep(800)
+            let drawn = ''
+            p.onData((data) => { drawn += data })
+            await expect.poll(() => drawn.endsWith(c.source.slice(-4)), { intervals: [10] }).toBe(true)
             const app = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
             const taken = await app.attach('tui')
             const term = await replayed(taken!.attach.snapshot)
@@ -466,7 +475,7 @@ test.describe('QA-02: a socket file deleted while the daemon runs (qa/pty-daemon
         pids.push(p.pid)
         client.disconnect()
         fs.rmSync(paths.socket)
-        await sleep(2_500)
+        await expect.poll(() => fs.existsSync(paths.socket), { timeout: 2_500 }).toBe(true)
         const next = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
         process.env.CLIMANGER_TEST_USERDATA = path.dirname(paths.dir)
         try {
@@ -590,8 +599,7 @@ test.describe('10: keys typed while the connection is down are refused and the t
         expect(tm.writeInput('k', 'echo LOST-ONE\r'), 'refused').toBe(false)
         expect(tm.writeInput('k', 'echo LOST-TWO\r'), 'refused').toBe(false)
         expect(shown.join('').match(/Not sent â€” the terminal host is reconnecting/g)?.length, 'told once').toBe(1)
-        await waitFor(() => (app as any).connected, (c) => c === true, 15_000)
-        await sleep(1_000)
+        await waitFor(() => app.isAttached((tm as any).terminals.get('k')), (c) => c === true, 15_000)
         expect(alive(app.daemon!.pid) && app.daemon!.pid === host, 'the same host').toBe(true)
         tm.writeInput('k', 'echo BACK-$((4+4))\r')
         await expect.poll(() => bufferText(mirrorTerm(mirror, 'k')), { timeout: 10_000 }).toMatch(/^BACK-8$/m)
@@ -616,7 +624,7 @@ test.describe('QA-06: the socket folder removed while the daemon runs (qa G20d Â
         pids.push(p.pid)
         first.disconnect()
         fs.rmSync(folder(paths), { recursive: true, force: true })
-        await sleep(4_000)
+        await expect.poll(() => fs.existsSync(paths.socket), { timeout: 4_000 }).toBe(true)
         expect(alive(daemon), 'the daemon is still up').toBe(true)
         expect(alive(p.pid), 'its shell is still up').toBe(true)
         expect(fs.existsSync(paths.socket), 'the socket is back').toBe(true)
@@ -853,7 +861,7 @@ function qa01LegacyDaemon(paths: PtyDaemonPaths, protocolNumber: number): { got:
 
 test.describe('QA-08: with the switch off, an app holds no connection to a daemon that runs nothing for it (qa G06)', () => {
     test('an empty daemon found at start is let go, and it ends by itself', async () => {
-        const { client, paths } = await startDaemon({ CLIMANAGER_PTY_DAEMON_IDLE_MS: '1500' })
+        const { client, paths } = await startDaemon({ CLIMANAGER_PTY_DAEMON_IDLE_MS: '1000', CLIMANAGER_PTY_DAEMON_STALL_MS: '200' })
         const host = client.daemon!.pid
         client.disconnect()
         const { tm } = appWithMirror()
@@ -865,7 +873,7 @@ test.describe('QA-08: with the switch off, an app holds no connection to a daemo
     })
 
     test('turned off: once the last of its terminals ends, the app lets the daemon go', async () => {
-        const { client, paths } = await startDaemon({ CLIMANAGER_PTY_DAEMON_IDLE_MS: '1500' })
+        const { client, paths } = await startDaemon({ CLIMANAGER_PTY_DAEMON_IDLE_MS: '1000', CLIMANAGER_PTY_DAEMON_STALL_MS: '200' })
         const host = client.daemon!.pid
         client.disconnect()
         const { tm } = appWithMirror()
@@ -983,7 +991,8 @@ test.describe('QA-02 race: the socket deleted and the app launched within a seco
             ...paths,
             get socket() { return ++probes <= 30 ? paths.socket + '.missing' : paths.socket }
         }, { execPath: electronBinary, entry })
-        expect(await next['reclaim']()).toBe(true)
+        const restore = shorterTimers((ms) => ms / 10)
+        try { expect(await next['reclaim']()).toBe(true) } finally { restore() }
         expect(alive(daemon)).toBe(true)
     })
 
@@ -1016,8 +1025,9 @@ test.describe('QA-02 race: the socket deleted and the app launched within a seco
         fs.rmSync(paths.socket)
         const next = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
         process.env.CLIMANGER_TEST_USERDATA = path.dirname(paths.dir)
+        const restore = shorterTimers((ms) => ms / 10)
         try {
-            await next.listForTakeover()
+            await next.listForTakeover().finally(restore)
             await next.ensure()
         } finally {
             delete process.env.CLIMANGER_TEST_USERDATA

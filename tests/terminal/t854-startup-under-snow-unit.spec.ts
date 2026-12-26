@@ -9,6 +9,9 @@ import { TranscriptReader } from '../../src/main/TranscriptReader'
 import * as lines from '../../src/main/screenLines'
 import type { TerminalSession, Workspace } from '../../src/shared/types'
 import { COLS, FRAME_MS, recorded, recordedChunks, ROWS, snowfall } from './fixtures/claude-snow'
+import { skipWaits } from './fixtures/skip-waits'
+
+skipWaits()
 
 /**
  * T854 — Claude Code's seasonal snow redraws the screen every 160 ms, so «quiet for two seconds» never came: a new
@@ -22,7 +25,7 @@ const SPINNER_GLYPHS = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴']
 const UNKNOWN_DECORATION = ['░', '▒']
 const CODEX_UPDATE_MENU = '\x1b[2J\x1b[H\r\n  Update available! 0.177.0 -> 0.178.0\r\n\r\n› 1. Update now\r\n  2. Skip\r\n  3. Skip until next version\r\n\r\n  enter select\r\n'
 
-const realNow = Date.now
+const realNow = (): number => new Date().getTime()
 test.beforeEach(() => {
     const began = realNow()
     Date.now = () => began + (realNow() - began) * FASTER

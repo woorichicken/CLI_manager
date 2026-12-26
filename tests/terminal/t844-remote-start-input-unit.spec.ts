@@ -19,6 +19,9 @@ import * as remoteResume from '../../src/main/remoteResume'
 import { RemoteStateScanner } from '../../src/shared/remoteSession'
 import type { TerminalSession, Workspace } from '../../src/shared/types'
 import { REPO_ROOT } from './helpers'
+import { skipWaits } from './fixtures/skip-waits'
+
+skipWaits()
 
 /**
  * T844 — input for the agent while this app starts a session's shell again on another Mac: until the agent is seen there,
