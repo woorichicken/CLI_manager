@@ -10,7 +10,7 @@ import { codexOutputText, createCodexTranscriptParser } from './transcript/codex
 import { AGY_OUTPUT_REF, createAgyTranscriptParser, agyResultText } from './transcript/agyTranscript'
 import type { TranscriptParser } from './transcript/records'
 import { adaptOpencodeV2Message, OPENCODE_IMAGE_REF, OPENCODE_TOOL_REF, opencodeImages, opencodeMeta, opencodeToolText, opencodeTurns, type OpencodeMessage } from './transcript/opencodeTranscript'
-import { MAX_SESSION_BYTES, MAX_SESSION_ROWS, hasSession as opencodeHasSession, image as opencodeImage, readSession as readOpencodeSession, toolOutput as opencodeToolOutput } from './transcript/opencodeStore'
+import { MAX_SESSION_BYTES, MAX_SESSION_ROWS, hasSession as opencodeHasSession, lastMessages, image as opencodeImage, readSession as readOpencodeSession, toolOutput as opencodeToolOutput } from './transcript/opencodeStore'
 import { claudeForks, followClaudeBranch, newClaudeBranch, type ClaudeBranch } from './transcript/claudeBranch'
 
 /**
@@ -34,6 +34,7 @@ import { claudeForks, followClaudeBranch, newClaudeBranch, type ClaudeBranch } f
 export const MAX_FIRST_READ_BYTES = 16 * 1024 * 1024
 /** One read() call's buffer. */
 const CHUNK_BYTES = 1024 * 1024
+const STATUS_TAIL_BYTES = 256 * 1024
 /** Codex can start a new rollout segment mid-thread: look for new files this often. */
 const RELOCATE_MS = 10_000
 
@@ -168,6 +169,18 @@ export class TranscriptReader {
         const pinned = this.deps.pinnedFile?.(id, key)
         if (pinned !== undefined) return existsSync(pinned) ? [pinned] : []
         return this.localFiles(agent, id, cwd)
+    }
+
+    lastTurnDone(key: string, agent: ChatAgent, id: string, cwd?: string): ConversationTurn['done'] {
+        if (agent === 'opencode') {
+            const copy = this.deps.pinnedFile?.(id, key)
+            if (copy === undefined) return opencodeTurns(lastMessages(this.deps.opencodeStore?.() ?? null, id)).at(-1)?.done
+            if (!existsSync(copy) || statSync(copy).size > STATUS_TAIL_BYTES) return undefined
+        }
+        const file = this.locate(agent, id, cwd, key).at(-1)
+        if (!file) return undefined
+        const tail = new TranscriptReader({ ...this.deps, firstReadBytes: STATUS_TAIL_BYTES, pinnedFile: () => file })
+        return tail.read(key, agent, id, cwd)?.turns.at(-1)?.done
     }
 
     private localFiles(agent: ChatAgent, id: string, cwd?: string): string[] {

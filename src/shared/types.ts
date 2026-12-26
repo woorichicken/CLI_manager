@@ -1030,6 +1030,7 @@ export interface SessionScreenStatus {
     retry?: string
     /** When the unseen turn ended (ms since epoch), when done. */
     unseenSince?: number
+    noReply?: true
 }
 
 /** One message on SESSION_SCREEN_STATUS_CHANNEL. `reset` replaces everything the renderer holds. */

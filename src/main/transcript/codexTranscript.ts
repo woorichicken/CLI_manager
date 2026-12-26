@@ -7,7 +7,7 @@ import type { ConversationPart, ConversationTurn } from "../../shared/conversati
 import { patchFiles, patchText } from "./patch";
 import { codexReadCall, codexReadSkills, selectedSkill } from "./skillActivity";
 import { trimOutput } from "./toolOutput";
-import type { TranscriptParser } from "./records";
+import { finishWithoutReply, type TranscriptParser } from "./records";
 
 /** Pictures attached to a Codex prompt: not read in this version (ovis reads local files and data URIs). */
 const codexImageParts = (_entry: Record<string, unknown>): ConversationPart[] => [];
@@ -215,6 +215,14 @@ export function execSummary(script: string): string {
   return script.split("\n").map((line) => line.trim()).find(Boolean) ?? "";
 }
 
+function explicitBlank(value: unknown): boolean {
+  if (typeof value === "string") return !value.trim();
+  return Array.isArray(value) && value.length > 0 && value.every((item) => {
+    const { type, text } = record(item);
+    return type === "output_text" && typeof text === "string" && !text.trim();
+  });
+}
+
 interface CodexParseState {
   turns: ConversationTurn[];
   tools: Map<string, Extract<ConversationPart, { kind: "tool" }>>;
@@ -222,6 +230,7 @@ interface CodexParseState {
   startedAt?: string;
   skillEvents?: Set<string>;
   activeTurnId?: string;
+  emptyFinal?: ConversationTurn;
 }
 
 /** Complete records are folded once; snapshots detach mutable tools from prior HTTP answers. */
@@ -229,6 +238,8 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
   const { turns, tools, messages } = state;
   const assistant = (ts: string): ConversationTurn => {
     let turn = turns.at(-1);
+    state.emptyFinal = undefined;
+    if (turn?.role === "user" && turn.done?.noReply) delete turn.done;
     if (turn?.role !== "assistant") {
       turn = { role: "assistant", ts: state.startedAt || ts || null, parts: [] };
       turns.push(turn);
@@ -241,7 +252,13 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
   const message = (role: "user" | "assistant", text: string, source: string, ts: string, phase?: "commentary" | "final_answer", images: ConversationPart[] = []): void => {
     const body = role === "user" ? questionReply(text) ?? text
       : withoutMemoryCitations(text);
-    if (!body.trim() && images.length === 0) return;
+    if (!body.trim() && images.length === 0) {
+      if (role === "assistant" && phase === "final_answer" && !text.trim()) {
+        const last = turns.at(-1);
+        if (last?.role !== "user" || !last.parts.some(part => part.kind === "text" && part.text === STOPPED_MARKER)) state.emptyFinal = last;
+      }
+      return;
+    }
     const duplicate = messages.slice(-8).reverse().find((other) => !other.paired && other.role === role && other.text === body
       && other.source !== source && (other.ts === ts || Math.abs(Date.parse(other.ts) - Date.parse(ts)) <= 1000));
     if (duplicate) {
@@ -282,20 +299,28 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
           }
         }
         if (payload.type === "task_started") {
+          state.emptyFinal = undefined;
           state.startedAt = string(payload.started_at) || ts;
           state.activeTurnId = string(payload.turn_id) || undefined;
         }
         if (payload.type === "task_complete" || payload.type === "turn_aborted") {
           const turn = turns.at(-1);
-          if (turn?.role === "assistant" && ts) turn.end_ts = ts;
           // the turn-end line (fb-1205 ddb24d92): a turn that ran to its end, not a stopped or failed one, nor
           // another turn's completion (a sub-agent's) — `duration_ms` since Codex 0.17x, else from its start
           const ownTurn = !state.activeTurnId || !payload.turn_id || payload.turn_id === state.activeTurnId;
-          if (payload.type === "task_complete" && turn?.role === "assistant" && ts && ownTurn && !string(record(payload.error).message).trim()) {
+          if (!ownTurn) continue;
+          if (turn?.role === "assistant" && ts) turn.end_ts = ts;
+          const silent = turn && turn === state.emptyFinal && state.startedAt &&
+            (!state.activeTurnId || payload.turn_id === state.activeTurnId) &&
+            (payload.last_agent_message === null || explicitBlank(payload.last_agent_message));
+          if (payload.type === "task_complete" && turn && (turn.role === "assistant" || silent) && ts && payload.error == null) {
             const took = typeof payload.duration_ms === "number" && Number.isFinite(payload.duration_ms) && payload.duration_ms >= 0
               ? payload.duration_ms : turn.ts ? Date.parse(ts) - Date.parse(turn.ts) : NaN;
-            turn.done = Number.isFinite(took) && took >= 0 ? { at: ts, ms: took } : { at: ts };
+            const done = Number.isFinite(took) && took >= 0 ? { at: ts, ms: took } : { at: ts };
+            if (turn.role === "assistant") turn.done = done;
+            if (silent) finishWithoutReply(turns, done);
           }
+          state.emptyFinal = undefined;
           state.startedAt = undefined;
         }
         // the person stopped the turn (Esc): marked as Claude Code marks it, so the chat shows «Stopped»
@@ -311,6 +336,7 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
         const failure = payload.type === "task_complete" ? string(record(payload.error).message).trim()
           : payload.type === "error" ? string(payload.message).trim() : "";
         if (failure) {
+          state.emptyFinal = undefined;
           const last = turns.at(-1)?.parts;
           const shown = last?.length === 1 && last[0]!.kind === "notice" && last[0]!.source === CODEX_ERROR_SOURCE && last[0]!.text === failure;
           if (!shown) turns.push({ role: "user", ts: ts || null, parts: [{ kind: "notice", text: failure, source: CODEX_ERROR_SOURCE }] });
@@ -319,7 +345,8 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
           message("user", contentText(payload.message, true), "event", ts, undefined, codexImageParts(entry));
         }
         if (payload.type === "agent_message") {
-          message("assistant", contentText(payload.message), "event", ts,
+          const body = contentText(payload.message);
+          if (body || explicitBlank(payload.message)) message("assistant", body, "event", ts,
             payload.phase === "commentary" || payload.phase === "final_answer" ? payload.phase : undefined);
         }
         continue;
@@ -342,7 +369,7 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
           const body = contentText(payload.content);
           if (payload.channel === "analysis") {
             if (body.trim()) assistant(ts).parts.push({ kind: "thinking", text: body });
-          } else if (!payload.recipient || payload.recipient === "all") {
+          } else if ((!payload.recipient || payload.recipient === "all") && (body || explicitBlank(payload.content))) {
             message("assistant", body, "response", ts,
               payload.phase === "commentary" || payload.phase === "final_answer" ? payload.phase : undefined);
           }

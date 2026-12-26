@@ -1,3 +1,4 @@
+import type { ConversationTurn } from '../shared/conversation'
 import type { NoticeAttempt } from './ConversationService'
 
 export const FINISHED_REQUESTS_KEY = 'finishedRequests'
@@ -37,7 +38,7 @@ export interface FinishedSessionsDeps {
     /** False: its screen is behind its terminal, so what it does is not known. */
     settle(id: string): Promise<boolean | void>
     activity(id: string): { state: FinishedActivity; changedAt: number }
-    lastWords(id: string): Promise<{ text: string; error?: boolean }>
+    lastWords(id: string, since: number): Promise<{ text: string; error?: boolean; noReply?: boolean }>
     attempt(sessionId: string, text: string, quietMs: number): Promise<NoticeAttempt>
     onTyped(parent: string, text: string, children: string[], at: number): void
     tickMs?: number
@@ -57,7 +58,7 @@ export class FinishedSessions {
     private readonly restored: Set<string>
     private readonly startedAt: number
     private timer: NodeJS.Timeout | null = null
-    private readonly answers = new Map<string, { changedAt: number; text: string; error?: boolean }>()
+    private readonly answers = new Map<string, { changedAt: number; since: number; text: string; error?: boolean; noReply?: boolean }>()
     private running = false
     private stopped = false
 
@@ -164,7 +165,9 @@ export class FinishedSessions {
         const told = requests.slice(0, MAX_TOGETHER)
         const finished: Finished[] = []
         for (const request of told) {
-            finished.push({ request, name: this.deps.session(request.child)?.name ?? '', words: await this.wordsOf(request.child) })
+            const words = await this.wordsOf(request.child, request.at)
+            if (words === null) this.drop((pending) => pending === request)
+            else finished.push({ request, name: this.deps.session(request.child)?.name ?? '', words })
         }
         const still = finished.filter(({ request }) => this.requests.includes(request))
         if (still.length === 0) return false
@@ -183,13 +186,13 @@ export class FinishedSessions {
         return true
     }
 
-    private async wordsOf(child: string): Promise<string> {
+    private async wordsOf(child: string, since: number): Promise<string | null> {
         const { state, changedAt } = this.deps.activity(child)
         let last = this.answers.get(child)
-        if (last?.changedAt !== changedAt) {
-            last = { changedAt, text: '' }
+        if (last?.changedAt !== changedAt || last.since !== since) {
+            last = { changedAt, since, text: '' }
             try {
-                last = { changedAt, ...(await this.deps.lastWords(child)) }
+                last = { changedAt, since, ...(await this.deps.lastWords(child, since)) }
             } catch (error) {
                 console.warn('[finished-sessions] could not read the last answer of', child, error)
             }
@@ -198,6 +201,7 @@ export class FinishedSessions {
         const said = oneLine(last?.text ?? '')
         if (state === 'exited') return said ? `Its program ended. Last answer: ${said}` : 'Its program ended.'
         if (last?.error) return `Its last turn failed: ${said}`
+        if (last.noReply) return null
         if (this.restored.has(child)) return said ? `Idle since CLI Manager restarted. Last answer: ${said}` : 'Idle since CLI Manager restarted.'
         return said
     }
@@ -240,6 +244,26 @@ export function finishedLine(sessions: { id: string; name: string; words: string
     }
     const each = sessions.map((session) => [`[${label(session)}]`, clip(inertInShell(session.words), MAX_WORDS_TOGETHER)].filter(Boolean).join(' '))
     return [`[${sessions.length} sessions finished]`, each.join(' — '), tail].join(' ')
+}
+
+export function finishedAnswer(turns: ConversationTurn[], since: number) {
+    let index = turns.length - 1
+    const last = turns[index]?.done
+    if (last?.noReply && Date.parse(last.at) >= since) {
+        while (index >= 0 && turns[index].done?.noReply) {
+            if (turns[index].role === 'assistant') index--
+            if (turns[index]?.via?.client !== 'notice') return null
+            index--
+        }
+        const before = turns[index]
+        const at = before?.done?.at ?? before?.end_ts ?? before?.ts
+        if (before?.role !== 'assistant' || !at || !(Date.parse(at) >= since)) return null
+    }
+    for (; index >= 0; index--) {
+        const turn = turns[index]
+        if (turn.role === 'assistant') return turn.parts.filter((part) => part.kind === 'text').at(-1)
+    }
+    return undefined
 }
 
 export function firstAnswerLine(text: string): string {

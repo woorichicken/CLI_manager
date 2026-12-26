@@ -41,6 +41,7 @@ export const ChatTurn = memo(function ChatTurn({
     answerNumber,
     answerTotal,
     fromOtherSession = false,
+    noticeReply = false,
     starred = false,
     onStar,
     onStarNote,
@@ -69,6 +70,7 @@ export const ChatTurn = memo(function ChatTurn({
     answerTotal?: number
     /** a message the Control API typed, or the agent's answer to one: shown faded (efa3932b r2) */
     fromOtherSession?: boolean
+    noticeReply?: boolean
     starred?: boolean
     /** Absent: no star button. */
     onStar?: (index: number) => void
@@ -77,6 +79,11 @@ export const ChatTurn = memo(function ChatTurn({
     /** Absent: nothing can be written here. */
     onReply?: (index: number) => void
 }) {
+    const noReply = turn.done?.noReply && (
+        <span data-testid="chat-no-reply" title={turn.done.started ? 'Time shown is when the agent started this step' : new Date(turn.done.at).toLocaleString()}>
+            {turn.via?.client === 'notice' || noticeReply ? 'Notice received' : 'Finished'} · No reply · {clockTime(turn.done.at)}
+        </span>
+    )
     if (turn.role === 'user') {
         // the person's own words, to copy back (16f1402e) — not the «Stopped» marker
         const said = turn.parts
@@ -88,6 +95,7 @@ export const ChatTurn = memo(function ChatTurn({
                 {turn.threadBrief && <ThreadBriefMark note={turn.threadBrief} />}
                 {turn.botPreamble && <BotPreambleMark preamble={turn.botPreamble} />}
                 <UserParts parts={turn.parts} last={last} />
+                {noReply && <div className="chat-turn-foot">{noReply}</div>}
                 {said.trim() && <CopyMine text={said} star={onStar && <StarButton starred={starred} onPress={() => onStar(index)} />} starred={starred} />}
                 {onStarNote && <StarNoteBox onDone={onStarNote} />}
             </div>
@@ -149,7 +157,8 @@ export const ChatTurn = memo(function ChatTurn({
                 the answer. A turn without a turn-end record (working, stopped, an older record) still says who. */}
             <div className="chat-turn-foot" data-testid="chat-turn-foot">
                 <span className="chat-turn-agent" data-testid="chat-turn-agent" title={turnTime(turn.end_ts ?? turn.ts)}>{AGENT_NAMES[agent]}</span>
-                {turn.done && settled && (
+                {noReply && <><span aria-hidden="true">·</span>{noReply}</>}
+                {turn.done && !noReply && settled && (
                     <>
                         <span aria-hidden="true">·</span>
                         {/* The turn-end line: how long the turn took and when it ended (fb-1110 a0ba98c4) — every agent whose

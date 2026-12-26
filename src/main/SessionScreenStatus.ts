@@ -1,4 +1,4 @@
-import { retryWords, type AgentRetry } from '../shared/conversation'
+import { retryWords, type AgentRetry, type ConversationTurn } from '../shared/conversation'
 import type { AgentStatusUpdate, SessionScreenState, SessionScreenStatus, SessionScreenStatusMessage } from '../shared/types'
 import type { UnseenDone } from './UnseenDone'
 import { hookSaysRunning } from './hookRunning'
@@ -37,6 +37,7 @@ interface ScreenReader {
 interface Deps {
     mirror: ScreenReader
     hookStatus: (sessionId: string) => AgentStatusUpdate | null
+    lastTurnDone?: (sessionId: string) => ConversationTurn['done']
     /**
      * The API error a session's last turn ended on, from its transcript (fb-1123 3239a243), or null. Asked only for
      * a session neither working nor asking; expected to cost a stat when nothing changed (ApiErrorTails).
@@ -71,7 +72,7 @@ export class SessionScreenStatusPoller {
      * its session closes (tick) or the reader stops; an agent that exited stays here as idle (its mirror lives on with
      * the shell) and only its `done` mark is dropped (markUnseen's `hasExited`).
      */
-    private readonly judged = new Map<string, SessionScreenState>()
+    private readonly judged = new Map<string, { state: SessionScreenState; since: number; at: number }>()
     /**
      * Whether the sidebar shows the dots (Settings › Sidebar 「Show Session Status」). The poller can also run for
      * the Board tab alone (agent visualisation ③); then it judges and sends as usual but says `enabled: false`, so
@@ -145,7 +146,7 @@ export class SessionScreenStatusPoller {
         for (const id of ids) {
             const next = this.markUnseen(id, this.judge(id, now), now)
             const prev = this.shown.get(id)
-            if (next.state === 'idle') {
+            if (next.state === 'idle' && !next.noReply) {
                 if (prev) {
                     this.shown.delete(id)
                     changes.push(next)
@@ -182,15 +183,26 @@ export class SessionScreenStatusPoller {
     /** An idle session whose turn ended unseen shows as `done`; everything else as judged. */
     private markUnseen(id: string, judged: SessionScreenStatus, now: number): SessionScreenStatus {
         const previous = this.judged.get(id)
-        this.judged.set(id, judged.state)
+        if (previous?.state === judged.state) previous.at = now
+        else this.judged.set(id, { state: judged.state, since: Math.max(previous?.at ?? 0, now - SESSION_SCREEN_STATUS_INTERVAL_MS), at: now })
         const unseen = this.deps.unseenDone
-        if (!unseen) return judged
-        // an agent that exited (back at nothing) is not waiting to be read
-        if (judged.state === 'idle' && this.deps.mirror.hasExited(id)) {
-            unseen.forget(id)
-            return judged
+        if (judged.state === 'idle') {
+            if (this.deps.mirror.hasExited(id)) {
+                unseen?.forget(id)
+                return judged
+            }
+            if (this.shown.get(id)?.noReply) return { ...judged, noReply: true }
+            if (previous?.state === 'working') {
+                const done = this.deps.lastTurnDone?.(id)
+                if (done?.noReply) {
+                    const after = done.started ? Math.floor(previous.since / 1000) * 1000 : previous.since
+                    const at = Date.parse(done.at)
+                    if (at >= after && at <= now + SESSION_SCREEN_STATUS_INTERVAL_MS) return { ...judged, noReply: true }
+                }
+            }
         }
-        const since = unseen.observe(id, previous, judged.state, now)
+        if (!unseen) return judged
+        const since = unseen.observe(id, previous?.state, judged.state, now)
         return since === null ? judged : { sessionId: id, state: 'done', unseenSince: since }
     }
 

@@ -522,6 +522,17 @@ export class ConversationService {
         this.deps.reader.forget(sessionId)
     }
 
+    lastTurnDone(sessionId: string): ConversationTurn['done'] {
+        const info = this.deps.session(sessionId)
+        const agent = agentOf(info)
+        if (!info?.cliSessionId || !agent) return undefined
+        try {
+            return this.deps.reader.lastTurnDone(sessionId, agent, info.cliSessionId, info.cwd)
+        } catch {
+            return undefined
+        }
+    }
+
     async getConversation(sessionId: string, limit = CHAT_TURN_LIMIT): Promise<ConversationSnapshot> {
         const entry = this.entry(sessionId)
         await this.refreshScreen(sessionId, entry)
