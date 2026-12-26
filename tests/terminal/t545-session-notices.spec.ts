@@ -257,10 +257,12 @@ test('T545 after a restart: a session already reached is not typed again, a new 
     // an ended card offers no Release (the API still answers for it); a live one does
     await page.locator('[data-notices-button]').click()
     const tab = page.locator('[data-notices-page][data-active="true"]')
+    await tab.locator('[data-notice-row="n-ended"]').click()
     await expect(tab.locator('[data-notice="n-ended"]')).toHaveAttribute('data-notice-status', 'expired')
     await expect(tab.locator('[data-notice="n-ended"] [data-notice-release-open]')).toHaveCount(0)
     await expect(tab.locator('[data-notice="n-ended"] [data-notice-session]')).toHaveCount(1)
     await expect(tab.locator('[data-notice="n-ended"] [data-notice-session="old"] [data-notice-session-state]')).toHaveText('Not sent · ended first')
+    await tab.locator('[data-notice-row="n-live"]').click()
     await expect(tab.locator('[data-notice="n-live"] [data-notice-release-open]')).toHaveCount(1)
 })
 
@@ -315,6 +317,7 @@ test('T545 the Notices tab: header button, the session table, a notice posted fr
     // a notice for all from the API shows every session, the shell as skipped; mine=1 turns a row to Read
     const call = await api(box.home)
     await call('POST', '/v1/notices', { text: 'Everyone: Claude runs on the work account', to: { all: true }, untilReleased: true })
+    await tab.locator('[data-notice-row]').filter({ hasText: 'Everyone:' }).click()
     const all = tab.locator('[data-notice]').filter({ hasText: 'Everyone:' })
     await expect(all.locator('[data-notice-session="shell"]')).toHaveAttribute('data-state', 'skipped', { timeout: 10_000 })
     await expect(all.locator('[data-notice-session="other"]')).toHaveAttribute('data-state', 'sent', { timeout: 15_000 })
@@ -333,6 +336,7 @@ test('T545 the Notices tab: header button, the session table, a notice posted fr
     await expect(all).toHaveAttribute('data-notice-status', 'released')
 
     // Delete takes two clicks
+    await tab.locator('[data-notice-row]').filter({ hasText: 'Only the worker' }).click()
     const first = tab.locator('[data-notice]').filter({ hasText: 'Only the worker' })
     await first.locator('[data-notice-delete]').click()
     await expect(first.locator('[data-notice-delete]')).toHaveAttribute('data-state', 'confirm')

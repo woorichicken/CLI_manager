@@ -311,6 +311,8 @@ pnpm build && pnpm test:term
    - `src/main/ptyDaemon/socketFolder.ts`: `checkSocketFolder` — 소켓 폴더가 링크 아닌 내 0700 폴더인지. 앱 클라이언트(연결·데몬 시작 전)와 데몬(listen 전, 아니면 exit 3)이 같이 쓴다(T417 3·T404 1b)
    - `sessionLabels.ts`: 세션 역할(`role` — lead·work·talk·watch 고정 목록)·태그(`tags` — 자유 글) 읽기·정규화·거르기 순수 함수([`docs/decisions/0015`](docs/decisions/0015-session-role-and-tags.md)). main IPC `set-session-labels`·Control API(`POST /v1/sessions/:id/labels`·`GET /v1/sessions?role=&tag=`·MCP `set_session_labels`)·렌더러(사이드바 줄 아이콘 자리 `SessionRoleIcon` · 우클릭 `Role ▸`·`Edit Tags…` `SessionLabelMenuItems` · 탭 메뉴 `Role & Tags…` · 편집 창 `SessionLabelsDialog`(App 에 한 번) · All sessions 거르기 버튼 `SessionLabelFilter`, 역할·태그가 하나라도 있을 때만)가 같이 쓴다. 이름은 작업 요약 그대로
 
+   - `Notices/NoticesPage.tsx` · `NoticeCard.tsx` — 진행·종료 공지를 왼쪽에서 고르면 오른쪽에서 본다. Loop와 같은 폭과 서랍을 쓰며 작성·편집·해제 중인 글은 탭이나 공지를 바꿔도 남는다.
+
 ### 상세 레퍼런스
 
 기능 목록, 데이터 흐름, 세션 라이프사이클, 저장 스키마, IPC 채널 전체 목록은
@@ -536,6 +538,7 @@ main 이 로드 중 죽고 앱 구동 시험마다 `electron.launch` 가 180초�
   - 성능 회귀 — `pnpm test:perf`는 앱을 띄우지 않고 T39·T619~622의 빠른 시험을 돈다. T619는 봇 목록과 공지 저장소 읽기·기록·재전송, T621은 포트 감시와 새 구독·수동 조회·겹친 새로고침·늦은 응답, T622는 유휴 터미널 10/50/100개와 세션 트리 40/120/300/600개의 관계 읽기 증가폭을 본다. 시간은 `tests/terminal/results/<METRICS_LABEL>/t622-session-work.json`(기본 current)에 기록. 트리 계산 중앙값이 60Hz 한 프레임을 넘으면 경고만 한다. CPU는 이 프로세스의 합성 작업 수치다.
   - T620 버퍼 상한·순서·폐기 유닛은 CI에 포함한다. 큰 측정은 별도로 `TERM_MEM_PERF=1 pnpm test:term t620-terminal-memory-perf`(headless, 여러 버퍼 추정 합이 TERM_MEM_BUDGET_MB 기본 512를 넘으면 추정값만 기록). 빌드 후 `TERM_TAB_PERF=1 pnpm test:term t620-hidden-tabs-perf`는 실제 셸 10개와 홈을 격리해 전환·입력 반응·메모리·DOM 변경을 잰다. 비교는 같은 머신과 실행 조건에서 한다.
   - T623 숨은 탭 — 빌드 후 `pnpm test:term t623-hidden-paint`. xterm 6의 DOM renderer 인스턴스에서 숨은 동안 줄 그리기만 미루고 복귀 시 갱신한다. 버퍼와 PTY는 그대로다. 내부 구조 변경 시 원래 렌더링으로 돌아가므로 xterm 업데이트 때 이 시험과 T41·T526을 확인한다.
+  - T1590·T1591 공지 제목과 본문 — 첫 줄·긴 글의 첫 문장·이모지·줄바꿈 보존 유닛, 앱에서 1200·900 목록 폭, 초안 세 종류, 640 서랍과 삭제 후 다음 공지 선택
   - T1 데이터유실 · T2 스크롤튕김 6종 · T3 히스토리보존 · T4 리사이즈폭풍 · T5 그리드창 · T6 Loop
   - T7 에이전트 통합(앱 구동) · T8 훅 설치 안전성 · T9 모듈 단위 · T10 공개 전 게이트
   - T11 UI 왕복 — 설정 토글을 실제로 클릭해 훅을 켜고 끈다. 모듈 테스트가 다 green인 채로
@@ -643,7 +646,7 @@ main 이 로드 중 죽고 앱 구동 시험마다 `electron.launch` 가 180초�
   - T894 Mine 에서 누른 말이 Chat 을 안 민다(fb-1223 3e0a096f) — 창을 1440×900 → 1200×800 으로 줄여 숨은 터미널이 칸보다 큰 상태에서 Mine → 내 말을 누름: Chat 상자 위치 그대로·조상 `scrollTop` 0. 1.58.0 빌드(`CLIMANAGER_TEST_APP_ROOT`)에서 86px 밀려 실패, 1.59.0 의 `TerminalView` `overflow-clip` 부터 통과. `T894_SHOTS`·`T894_LABEL`
   - T891 보내기 버튼이 보인다(fb-1223 87c5511b) — 폰 밝은 화면(344)에서 글이 있을 때 쉼·일하는 중, Mac 까지 화살표와 뒤 바탕의 명암비 ≥ 3. `[type=button]` 초기화가 `.chat-composer-send` 와 무게가 같고 번들에서 뒤에 와 파란 바탕을 지웠다(명암비 1.0) → `button.chat-composer-send`. `T891_SHOTS`·`T891_LABEL`
   - T892 다른 맥의 백그라운드 예약 세션(fb-1223 65c5e5ad) — 유닛 `applyHostHidden`·`unlistedSessionIds`, 앱 둘(T481 하네스): Mini 의 Autocron 이 숨겨 돌리는 세션이 MacBook 목록에 없고, Mini 에서 열면 뜬다. `T892_SHOTS`·`T892_LABEL`. 옛 빌드에서 실패
-  - T893 작은 요청 다섯(fb-1223) — 유닛: `sessionMentionsFor` 가 봇 세션에 `bot`(이 맥 `TerminalSession.bot`, 다른 맥은 `isRemoteBot`). 앱: `@` 목록의 봇 표지(c21799eb) · 별표 줄 복사(`sidebar-starred-copy` — 시각 자리, 올렸을 때만, 글 전체·이동 안 함, 7de45221) · 「BOTS」 머리와 봇 줄의 설정 버튼(줄 것은 올렸을 때만 폭을 갖고 맥 이름표가 먼저 줄어 봇 이름은 그대로, 652eb059) · 공지 카드 세션 표 접기(여섯부터 접힌 채, 안 간 수는 앰버, b283b5c0) · Settings 의 `daemon v…`(앱과 다르면 앰버, 판을 안 적은 옛 데몬은 「daemon since Dec 23」 — 맥 언어와 상관없이 영어, 42203123, 556aac26). `T893_SHOTS`·`T893_LABEL`·`T893_BEFORE=1`
+  - T893 작은 요청 다섯(fb-1223) — 유닛: `sessionMentionsFor` 가 봇 세션에 `bot`(이 맥 `TerminalSession.bot`, 다른 맥은 `isRemoteBot`). 앱: `@` 목록의 봇 표지(c21799eb) · 별표 줄 복사(`sidebar-starred-copy` — 시각 자리, 올렸을 때만, 글 전체·이동 안 함, 7de45221) · 「BOTS」 머리와 봇 줄의 설정 버튼(줄 것은 올렸을 때만 폭을 갖고 맥 이름표가 먼저 줄어 봇 이름은 그대로, 652eb059) · 공지 상세 세션 표 접기(여덟부터 접힌 채, 안 간 수는 앰버, b283b5c0) · Settings 의 `daemon v…`(앱과 다르면 앰버, 판을 안 적은 옛 데몬은 「daemon since Dec 23」 — 맥 언어와 상관없이 영어, 42203123, 556aac26). `T893_SHOTS`·`T893_LABEL`·`T893_BEFORE=1`
   - T772 봇 화면 Webhooks(결정 0027·0031) — 셸 없이: 수신 끔이면 그 봇 훅만·주소 없음 → 켜면 다시 안 열어도 주소가 뜨고 그 주소가 401 로 답함 · API 로 더하고 지우면 따라옴 · 훅 없는 봇은 빈 자리 · 봇 폴더를 바꿔치고 Refresh 하면 「missing or has changed」 · Manage… → Settings › Bots 에서 만든 훅이 뜨고 비밀값은 화면에 없음 · 설정 파일을 못 읽으면 「없음」이 아니라 그 이유. 잇기 전 빌드에서 실패. 다른 맥은 T792, 답 검사는 T790. `T772_SHOTS`(1280·900)
   - T1110 앱 로그 유닛(결정 0039) — Electron 없이: 표시 글·토큰·경로·명령을 모든 길(사건 칸·console·오류 메시지·이름·코드·스택처럼 쓴 메시지)로 넣어도 파일에 0회 · 줄 모양·0600/0700 · 되풀이는 수로(3시간 10,800번이 8줄 아래) · 파일 2MB·폴더 20MB·14일·다른 파일은 그대로 · 디스크 부족·쓰기 실패면 1분 쉬고 `left` · 끔 · 다른 맥 Chat 은 세 번 실패에 한 줄, 답하면 한 줄 · 글 넣기 거절·안 나감·셸이 받음, 들어간 글은 줄 없음
   - T1111 앱 로그 앱 — 저장값 없이 켜짐·`app-start` · main 의 console.error·거절된 Promise·셸만 남은 에이전트 세션에 `/input`·렌더러 크래시·종료가 남고 표시 글과 홈 경로는 0회 · SIGKILL 이면 `app-exit` 없음 · Settings 끄기·켜기·Open folder. `T1111_SHOTS`

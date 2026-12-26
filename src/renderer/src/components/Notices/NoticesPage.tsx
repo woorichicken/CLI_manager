@@ -1,10 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Plus } from 'lucide-react'
+import { PanelLeft, Plus } from 'lucide-react'
 import type { NoticeView, SessionFolder, Workspace } from '../../../../shared/types'
 import { chatAgentOf } from '../../../../shared/conversation'
 import { usePageTabFocus } from '../../hooks/usePageTabFocus'
 import { usePageTabEscape } from '../../hooks/usePageTabEscape'
 import { NoticeForm, type NoticePickSession } from './NoticeForm'
+import { computeLoopLayout } from '../LoopDashboard/loopLayout'
+import { NarrowListDrawer } from '../LoopDashboard/NarrowListDrawer'
+import { noticeParts, noticeStatusLabel, waitingForNotice } from './noticeFormat'
+import { formatAgo } from '../../utils/board'
 import { NoticeCard } from './NoticeCard'
 
 /** How the other Macs' sessions stand is asked again this often while the page is in front. */
@@ -58,15 +62,37 @@ function NoticesBody({ active: inFront, workspaces, onShowSession, onForm }: Omi
     const [notices, setNotices] = useState<NoticeView[] | null>(null)
     const [folders, setFolders] = useState<SessionFolder[]>([])
     const [composing, setComposing] = useState(false)
+    const [showNew, setShowNew] = useState(false)
+    const [picked, setPicked] = useState<string | null>(null)
+    const [width, setWidth] = useState(0)
+    const [drawer, setDrawer] = useState(false)
+    const container = useRef<HTMLDivElement>(null)
+    const toggle = useRef<HTMLButtonElement>(null)
+    const layout = computeLoopLayout(width)
+    const collapsed = layout.mode === 'collapsed'
+    useEffect(() => {
+        const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width))
+        if (container.current) observer.observe(container.current)
+        return () => observer.disconnect()
+    }, [])
+    useEffect(() => {
+        if (!inFront || !collapsed) setDrawer(false)
+    }, [inFront, collapsed])
     const [macs, setMacs] = useState<Array<{ id: string; name: string }>>([])
     const [grouped, setGrouped] = useState(false)
 
+    const visible = useRef(inFront)
+    visible.current = inFront
+    const request = useRef(0)
     const load = useCallback(() => {
-        window.api.getNotices().then(setNotices).catch((error) => console.error('[notices] read failed', error))
+        if (!visible.current) return
+        const seq = ++request.current
+        window.api.getNotices().then(rows => {
+            if (seq === request.current) setNotices(rows)
+        }).catch((error) => console.error('[notices] read failed', error))
     }, [])
     useEffect(() => {
         if (!inFront) return undefined
-        load()
         const off = window.api.onNoticesChanged(load)
         return off
     }, [inFront, load])
@@ -86,9 +112,10 @@ function NoticesBody({ active: inFront, workspaces, onShowSession, onForm }: Omi
         if (inFront) load()
     }, [inFront, workspaces, load])
     useEffect(() => {
+        if (!inFront) return undefined
         window.api.getSessionFolders().then(setFolders).catch(() => undefined)
         return window.api.onSessionFolders(setFolders)
-    }, [])
+    }, [inFront])
 
     const sessions: NoticePickSession[] = useMemo(
         () =>
@@ -107,9 +134,30 @@ function NoticesBody({ active: inFront, workspaces, onShowSession, onForm }: Omi
     const active = (notices ?? []).filter((n) => n.status === 'active')
     const ended = (notices ?? []).filter((n) => n.status !== 'active')
 
+    const ordered = [...active, ...ended]
+    const previous = useRef<string[]>([])
+    const index = previous.current.indexOf(picked ?? '')
+    const selected = ordered.find(n => n.id === picked) ?? ordered[Math.max(0, Math.min(index, ordered.length - 1))]
+    useEffect(() => {
+        previous.current = ordered.map(n => n.id)
+        setPicked(selected?.id ?? null)
+    }, [notices, selected?.id])
+
+    const choose = (id: string | null): void => {
+        if (id === null) setComposing(true)
+        else setPicked(id)
+        setShowNew(id === null)
+        setDrawer(false)
+    }
+    const cancel = (): void => {
+        setComposing(false)
+        setShowNew(false)
+    }
+
     const card = (notice: NoticeView): React.ReactElement => (
         <NoticeCard
             key={notice.id}
+            selected={!showNew && selected?.id === notice.id}
             notice={notice}
             editForm={(close) => (
                 <OpenNoticeForm
@@ -142,45 +190,75 @@ function NoticesBody({ active: inFront, workspaces, onShowSession, onForm }: Omi
             }}
             onRemove={async () => {
                 const result = await window.api.removeNotice(notice.id)
+                if (result.ok) load()
                 return result.ok ? null : result.message
             }}
         />
     )
 
-    return (
-        <>
-            <div className="shrink-0 px-4 pt-3">
-                <div className="mx-auto max-w-[960px] flex justify-end">
-                    <button
-                        type="button"
-                        data-notice-new
-                        onClick={() => setComposing(true)}
-                        disabled={composing}
-                        className="h-6 px-2 flex items-center gap-1 rounded text-xs text-gray-300 hover:bg-white/10 disabled:opacity-40"
-                    >
-                        <Plus size={12} /> New notice
+    const group = (items: NoticeView[], label: string): React.ReactElement | null => !items.length ? null : (
+        <section data-notices-active={label === 'Active' || undefined} data-notices-ended={label === 'Ended' || undefined}>
+            <h2 className="px-4 pt-2.5 pb-1.5 text-[11px] uppercase tracking-wide text-gray-500">{label}</h2>
+            {items.map(notice => {
+                const { title } = noticeParts(notice.text)
+                const chosen = !showNew && selected?.id === notice.id
+                const waiting = notice.sessions.filter(waitingForNotice).length
+                return (
+                    <button key={notice.id} data-notice-row={notice.id} type="button" aria-pressed={chosen} title={title}
+                        onClick={() => choose(notice.id)}
+                        className={`block mx-1.5 w-[calc(100%-12px)] rounded-md px-2.5 py-2 text-left ${chosen ? 'bg-blue-500/20 text-white' : 'hover:bg-white/5 ' + (notice.status === 'active' ? 'text-gray-200' : 'text-gray-400')}`}>
+                        <span className="block truncate text-sm font-medium">{title}</span>
+                        <span className="mt-0.5 flex justify-between gap-1 text-[11px] text-gray-400">
+                            <span className="truncate">{noticeStatusLabel(notice)}</span>
+                            {waiting ? <span className="shrink-0 text-amber-300">{waiting} not delivered</span>
+                                : <span>{formatAgo(notice.createdAt, Date.now())}</span>}
+                        </span>
                     </button>
-                </div>
+                )
+            })}
+        </section>
+    )
+
+    const list = (
+        <>
+            <div className="flex items-center justify-between px-3 py-2 border-b border-white/5 text-xs text-gray-400">
+                <span>{active.length} active</span>
+                <button type="button" data-notice-new aria-label="New notice" onClick={() => choose(null)}
+                    className="flex items-center gap-1 text-purple-300 hover:text-purple-200">
+                    <Plus size={12} /> {composing ? 'Draft' : 'New'}
+                </button>
             </div>
-            <div className="flex-1 min-h-0 overflow-y-auto">
-                <div className="mx-auto max-w-[960px] px-4 pb-4 pt-2 space-y-3">
-                    {composing && (
-                        <OpenNoticeForm
-                            onForm={onForm}
-                            sessions={sessions}
-                            folders={folders}
-                            macs={macs}
-                            grouped={grouped}
-                            onCancel={() => setComposing(false)}
-                            onPost={async (draft) => {
+            <div className="flex-1 overflow-y-auto">
+                {group(active, 'Active')}
+                {group(ended, 'Ended')}
+            </div>
+        </>
+    )
+    return (
+        <div ref={container} className="relative flex flex-1 min-h-0">
+            {!collapsed && <div data-notice-list className="flex flex-col shrink-0 border-r border-white/10 bg-black/30" style={{ width: layout.listWidth }}>{list}</div>}
+            <NarrowListDrawer open={inFront && collapsed && drawer} label="Notices" kind="notice" onClose={() => {
+                setDrawer(false)
+                window.requestAnimationFrame(() => toggle.current?.focus())
+            }}>{list}</NarrowListDrawer>
+            <div className="flex min-w-0 flex-1 flex-col" inert={collapsed && drawer}>
+                {collapsed && <button ref={toggle} type="button" data-notice-list-toggle aria-expanded={drawer}
+                    className="flex items-center gap-2 p-2 text-xs text-gray-300 border-b border-white/5" onClick={() => setDrawer(true)}>
+                    <PanelLeft size={13} /> Notices ({ordered.length})
+                </button>}
+                <div className="min-h-0 flex-1 overflow-y-auto px-5 py-[18px]">
+                    {composing && <div hidden={!showNew}>
+                        <OpenNoticeForm onForm={onForm} sessions={sessions} folders={folders} macs={macs} grouped={grouped}
+                            onCancel={cancel} onPost={async (draft) => {
                                 const result = await window.api.createNotice(draft)
                                 if (!result.ok) return result.message
-                                setComposing(false)
+                                cancel()
+                                setPicked(null)
+                                previous.current = []
                                 load()
                                 return null
-                            }}
-                        />
-                    )}
+                            }} />
+                    </div>}
                     {notices !== null && notices.length === 0 && !composing && (
                         <div data-notices-empty className="p-3 bg-blue-500/10 border border-blue-500/20 rounded">
                             <p className="text-xs text-blue-200">
@@ -188,15 +266,9 @@ function NoticesBody({ active: inFront, workspaces, onShowSession, onForm }: Omi
                             </p>
                         </div>
                     )}
-                    {active.length > 0 && <section data-notices-active className="space-y-3">{active.map(card)}</section>}
-                    {ended.length > 0 && (
-                        <section data-notices-ended className="space-y-3">
-                            <h2 className="pt-2 text-[11px] uppercase tracking-wider text-gray-500">Ended</h2>
-                            {ended.map(card)}
-                        </section>
-                    )}
+                    {ordered.map(card)}
                 </div>
             </div>
-        </>
+        </div>
     )
 }

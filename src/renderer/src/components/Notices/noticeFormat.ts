@@ -1,3 +1,4 @@
+import { cutText } from '../../../../shared/cutText'
 import type { NoticeMacView, NoticeSessionView, NoticeView, NoticeWaitReason } from '../../../../shared/types'
 
 /** Why a notice is not in a session yet, in the words the list shows. */
@@ -110,3 +111,14 @@ export function daysLeft(until: string, now = new Date()): number {
     const [year, month, day] = until.split('-').map(Number)
     return Math.round((new Date(year, month - 1, day).getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86_400_000) + 1
 }
+
+const TITLE_LIMIT = 64
+
+export function noticeParts(text: string): { title: string; body: string } {
+    const line = text.split(/[\r\n]/, 1)[0]
+    const first = line.length > TITLE_LIMIT ? line.match(/^.*?(?:[.!?]+(?=\s)|[。！？])/)?.[0] ?? line : line
+    const title = cutText(first, TITLE_LIMIT)
+    return { title, body: text.slice(title.length) }
+}
+
+export const waitingForNotice = (row: NoticeSessionView): boolean => row.state === 'pending' || row.state === 'left'
