@@ -62,7 +62,7 @@ those do not is three accidents, not a new trust boundary:
   folder search lists up to 30, which would push a plugin's rows out of view). A plugin's answer that takes longer than 1.5 s, throws,
   or is not the documented shape is skipped for that keystroke; the menu never waits for it. A `requires.climanager` range the
   app does not meet keeps the plugin off, with the reason shown.
-- **Mac only for now.** The phone (0009) does not show plugin groups or panels; that is a separate decision, kept in the backlog.
+- **Plugin menus and panels stay on the Mac.** The phone can read the app's Usage list (2026-12-27 amendment below).
 
 ## Amended 2026-12-06 — Plugin log API and panel error forwarding
 
@@ -100,6 +100,32 @@ awaiting_approval`; the install still happens only on the person's Install. A ro
 a plugin's server runs with the person's rights, so the Control API token alone must not be enough to run new code.
 `POST /v1/plugins/:id/restart` · `enable` · `disable` act on plugins already approved. MCP `plugin_install` · `plugin_restart` ·
 `plugin_set_enabled`. Same token, Host and Origin gates (0005); no phone route (0009).
+
+## Amended 2026-12-27 — One Usage list on the Mac and phone (0a08f325)
+
+The phone showed Codex twice when both the app and agent-swap had a reading. The Mac bar could miss the active
+Claude account altogether. A plugin can now supply [usage numbers](../architecture/plugins.md#usage) for both views.
+The app checks the reply and draws the list. The phone still reads only the app's numbers and their labels through
+[0009](0009-phone-connection-second-server.md). It gets no plugin page, bridge or choice of method.
+
+Main asks the first enabled provider in install order. Using one whole answer avoids mixing accounts from different
+providers. If it fails, keep its last answer in memory and show its age and the failure. Until the first good answer,
+or without a provider, keep the direct `aswap list --json` reader and fill missing services from `UsageTracker`.
+This keeps the accounts visible on a Mac where the app was updated before the plugin was installed.
+When the direct Claude rows show only status messages, append the tracker's windows in their own row.
+The tracker cannot tell which account those numbers belong to.
+An account that needs attention can have no current numbers. Keep its name and non-`ok` status in both lists
+and on the bar for the active account. During an outage the lists retain the last reading with its timestamp.
+The bar has no timestamp, so it drops expired windows to avoid showing an old limit as current.
+
+Only an enabled provider warrants a periodic read for the visible bar. Without one, the bar follows the tracker and
+only opening or refreshing a list can start the login shell. Alerts, `/v1/usage` and remote sessions' Follow aswap
+keep their own inputs. Revisit the direct reader when people who rely on its account list have a replacement on every Mac.
+
+The bar asks every five minutes. A slow agent-swap reading can finish after the reply deadline and leave the
+one-minute cache before the next request. On a failure or deadline the plugin can return a successful reading
+up to 30 minutes old with its original timestamp. The app's last-answer notice still applies when the plugin
+returns an error.
 
 ## Consequences
 

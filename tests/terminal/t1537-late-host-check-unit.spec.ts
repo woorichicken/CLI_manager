@@ -6,14 +6,15 @@ import path from 'path'
 import type { Readable } from 'stream'
 import { test, expect } from '@playwright/test'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
+import { handleMcpBody } from '../../src/main/controlApiMcp'
 import { CHECK_SENTINEL, checkRemoteHost } from '../../src/main/RemoteHostCheck'
 import type { RemoteHostCheckResult } from '../../src/shared/remoteHosts'
 
 /**
  * T1537 (unit) — a Check of a remote host that is not through in time keeps what the host has answered, and says that the
- * rest was not asked. Only Settings asks for that: the Control API's answer, a public contract, is what it was. `ssh` is a
- * script that prints the host's lines; nothing is connected to. Its time is up when the check has read all of them, not after a
- * second: how fast the machine starts a script does not count.
+ * rest was not asked. The Control API and MCP answer as Settings does. `ssh` is a script that prints the host's lines; nothing
+ * is connected to. Its time is up when the check has read all of them, not after a second: how fast the machine starts a
+ * script does not count.
  */
 
 const TIMEOUT_MS = 1_000
@@ -48,11 +49,11 @@ const startCheck = (options: Parameters<typeof checkRemoteHost>[1]): { result: P
 }
 
 /** `answer` is what the host prints, then `end` is what the script does. Only one that hangs runs out of time. */
-const check = (name: string, answer: string, end: string, keepPartial = true): Promise<RemoteHostCheckResult> => {
+const check = (name: string, answer: string, end: string): Promise<RemoteHostCheckResult> => {
     const ssh = path.join(dir, name)
     fs.writeFileSync(`${ssh}.txt`, answer)
     fs.writeFileSync(ssh, `#!/bin/sh\ncat "$0.txt"\n${end}\n`, { mode: 0o755 })
-    const { result, stdout, timeIsUp } = startCheck({ sshBinary: ssh, ...(keepPartial ? { keepPartial } : {}) })
+    const { result, stdout, timeIsUp } = startCheck({ sshBinary: ssh })
     if (end === HANGS) {
         let unread = Buffer.byteLength(answer)
         if (unread === 0) timeIsUp()
@@ -93,33 +94,28 @@ test('T1537 as before: an answer that is whole, and a host that never began to a
     expect(await check('refused', '', 'echo "Permission denied (publickey)." >&2; exit 255')).toMatchObject({ connected: false, error: 'Permission denied (publickey).' })
 })
 
-test('T1537 the Control API: not a word of its answer changes, also when the host is late', async () => {
+test('T1537 the Control API and MCP answer the same: what came, and a whole answer or none word for word as before', async () => {
     const took = { tookMs: expect.any(Number) }
     const known = { cliManager: '1.62.0', cliManagerSessions: 'ok', tmux: 'tmux 3.8', claude: '2.1.356 (Claude Code)' }
     const cases: Array<[string, string, string, Record<string, unknown>]> = [
-        ['api-hangs', lines(...FIRST), HANGS, { connected: false, error: 'No answer within 1 s.', ...took }],
+        ['api-hangs', lines(...FIRST), HANGS, { connected: true, incomplete: true, ...known, claudeLogin: 'unknown', ...took }],
         ['api-silent', '', HANGS, { connected: false, error: 'No answer within 1 s.', ...took }],
-        ['api-drops', lines(...FIRST), 'exit 255', { connected: true, ...known, claudeLogin: 'unknown', ...took }],
-        ['api-drops-early', lines('cliManager=1.62.0'), 'exit 255', { connected: true, cliManager: '1.62.0', cliManagerSessions: 'unknown', claudeLogin: 'unknown', ...took }],
+        ['api-drops', lines(...FIRST), 'exit 255', { connected: true, incomplete: true, ...known, claudeLogin: 'unknown', ...took }],
+        ['api-drops-early', lines('cliManager=1.62.0'), 'exit 255', { connected: true, incomplete: true, cliManager: '1.62.0', claudeLogin: 'unknown', ...took }],
         ['api-whole', lines(...FIRST, 'codex=-', 'claudeLogin=false', 'claudeAuth=none'), 'exit 0', { connected: true, ...known, codex: null, claudeLogin: 'logged-out', claudeAuthMethod: 'none', ...took }]
     ]
     await Promise.all(cases.map(async ([name, answer, end, expected]) => {
-        // as REST and MCP write it
-        expect(JSON.parse(JSON.stringify(await check(name, answer, end, false))), name).toEqual(expected)
+        const service = new ControlApiService({
+            terminals: { events: new EventEmitter() },
+            remoteHosts: () => [{ id: 'h1', name: 'Studio', target: 'studio', enabled: true, createdAt: 1 }],
+            checkRemoteHost: (destination: string) => {
+                expect(destination).toBe('studio')
+                return check(name, answer, end)
+            }
+        } as unknown as ControlApiDeps)
+        expect(JSON.parse(JSON.stringify(await service.checkRemoteHost('Studio'))).check, `${name} REST`).toEqual(expected)
+        const call = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'check_host', arguments: { host: 'Studio' } } })
+        const mcp = (await handleMcpBody(service, call, 't', 't', new AbortController().signal)) as { result: { content: { text: string }[] } }
+        expect(JSON.parse(mcp.result.content[0].text).check, `${name} MCP`).toEqual(expected)
     }))
-})
-
-test('T1537 only the window asks for a part of an answer', async () => {
-    const asked: unknown[][] = []
-    const service = new ControlApiService({
-        terminals: { events: new EventEmitter() },
-        remoteHosts: () => [{ id: 'h1', name: 'Studio', target: 'studio', enabled: true, createdAt: 1 }],
-        checkRemoteHost: async (...given: unknown[]) => { asked.push(given); return { connected: true, tookMs: 1 } }
-    } as unknown as ControlApiDeps)
-    await service.checkRemoteHost('Studio')
-    expect(asked).toEqual([['studio']])
-
-    const calls = fs.readFileSync(path.join(__dirname, '../../src/main/index.ts'), 'utf8').split('\n').filter((line) => /\bcheckRemoteHost\(destination, /.test(line))
-    expect(calls.map((line) => line.includes('keepPartial: true'))).toEqual([false, true])
-    expect(calls[0]).toContain('checkRemoteHost: (destination) =>')
 })

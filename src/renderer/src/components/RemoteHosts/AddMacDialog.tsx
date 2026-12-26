@@ -110,8 +110,10 @@ export function AddMacDialog({ address: given, onClose }: { address?: string; on
         setError(null)
         try {
             const answer = await window.api.confirmAddMac()
-            if (answer.ok) onClose()
-            else setError(answer.message)
+            if (answer.ok) return onClose()
+            // the new list first: the next press is about that one
+            if (answer.changed) await go(() => window.api.lookAtMac())
+            setError(answer.message)
         } catch {
             setError('Could not add it. Nothing was changed.')
         } finally {

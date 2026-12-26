@@ -74,7 +74,8 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
 - 제공자가 **직접 보고한 값** (추정 아님, `/usage`·`/status`와 일치)
   - Claude Code: statusLine payload의 `rate_limits.five_hour` / `.seven_day`
   - Codex: `~/.codex/sessions/**/rollout-*.jsonl`의 `rate_limits` — **주간 윈도우 기준**
-- StatusBar 우측에 표시, 임계값 초과 시 데스크톱 알림 (Settings > Agents에서 % 조절)
+- 임계값 알림(Settings › Agents)과 Control API `/v1/usage`는 계속 이 두 값을 쓴다.
+- StatusBar를 누르거나 폰에서 Usage를 열면 main의 `UsageListReader`가 같은 목록을 준다. [사용량 플러그인](plugins.md#usage)이 없으면 막대는 앱 값만, 목록은 agent-swap에서 읽고 빠진 서비스는 앱 값으로 채운다. Claude 계정에 상태만 있으면 그 아래에 앱 수치를 붙인다.
 
 #### 10. Diff Review (NEW)
 - 헤더 Source Control 옆 버튼 → 중앙 모달
@@ -130,6 +131,8 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
 - **읽기**: 에이전트의 대화 기록 파일 — Claude `<CLAUDE_CONFIG_DIR|~/.claude>/projects/<cwd 슬러그>/<cliSessionId>.jsonl`(없으면 projects 전체에서 찾음),
   Codex `<CODEX_HOME|~/.codex>/sessions/YYYY/MM/DD/rollout-…-<id>[_<segment>].jsonl`. `TranscriptReader` 가 늘어난 바이트만 읽고(첫 읽기는 끝 16MB —
   241MB 기록 42ms 실측), 해석은 ovis 에서 옮긴 `src/main/transcript/`(Claude·Codex 파서, MIT — `THIRD_PARTY_NOTICES.md`)
+  Claude 는 현재 가지에 남은 같은 `uuid`의 첫 기록으로 Chat 턴을 한 번만 그린다. 다시 적힌 줄은 이어지는 줄의 부모가 될 수 있으며, 그 자체로 되감기나 새 답을 만들지 않는다(T1578).
+  글이 같은 별개의 UUID 는 각각 읽는다.
 - **화면 쪽**: 「일하는 중」(`esc to interrupt`)과 질문 메뉴는 기록이 아니라 살아 있는 화면(미러)에서 `promptScreen.readPrompt` 로 읽는다 —
   보기·강조된 보기·설명·「Type something.」. 카드 답은 화살표 + Enter(직접 입력은 그 줄로 가서 글 + Enter). **보내기 직전 화면을 다시 읽어
   같은 메뉴(질문·보기·강조 위치·맥락 = `signature`)가 아니면 보내지 않는다**(`prompt_changed`). Codex 메뉴·다중 선택은 실제 화면 사본이 없어
@@ -175,6 +178,10 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
   (자리 `dictationText.ts`). 결과 글은 **한 번의 받아쓰기 전체**다 — 말이 잠깐 멈추면 인식기의 결과가 새 말만 담고 다시 시작해서, 헬퍼(`Transcript.swift`)와
   main(`src/shared/dictationTranscript.ts`, 옛 헬퍼 대비 · 이미 누적된 글엔 아무것도 안 함)이 앞 글을 이어 붙인다(11-09 제보 「공백이 있으면 내용이 사라진다」). 두 규칙은
   `tests/terminal/fixtures/dictation-transcript-cases.json` 하나로 T106 이 둘 다 본다(헬퍼는 `climanager-dictation accumulate`)
+  인식 작업의 최종 결과나 무음 오류는 앞 문장을 확정한 뒤 새 기기 내 작업으로 이어진다. 캡처와 선택적 WAV 기록은 한 번의 받아쓰기로 이어지며,
+  인식 작업 시작은 최소 2초 간격이다(T1575). 멈춤 또는 5분 상한에서는 마이크를 끄고 마지막 글을 초안으로 남긴다.
+  다시 열린 인식 작업의 `kAFAssistantErrorDomain` 1100은 2초 뒤 다시 시도하고, 인식 결과가 오지 않은 채 5회 이어지면 실패로 끝낸다. 첫 작업의 1100은 실패다.
+  재시도 또는 종료를 일으킨 인식 오류는 main의 앱 로그에 도메인·오류 번호·재인식 횟수를 남긴다([0039](../decisions/0039-app-log-says-what-happened-not-what-was-said.md), T1575).
 - **받아쓰기 기록**(Settings › Chat 「Keep dictation log」, 기본 꺼짐 — [`../decisions/0012-dictation-log-stays-on-this-mac.md`](../decisions/0012-dictation-log-stays-on-this-mac.md)):
   `src/main/DictationLog.ts` 가 `userData/dictation-log/YYYY-MM-DD.jsonl`(시작한 날, 0600, 폴더 0700)에 받아쓰기 한 번에 한 줄을 쓴다 —
   `{ v, id, startedAt, durationMs, locale, agent, partialCount, finalText, sentText, outcome, error?, audioFile }`.
@@ -190,7 +197,9 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
   `ConversationService.getConversation` 이 전체 턴에 맞춰(보낸 순서대로, 같은 글로 그 뒤 6시간 안에 기록된 첫 사람 턴 — 일하는 중 보낸 말은 늦게 기록된다) 맞은 턴에 `via: { kind: 'api', from?, client? }` 를 붙인다.
   Chat 은 그 말풍선 위에 「From <세션>」을 달고, 그 말과 에이전트의 답(다음 사람 프롬프트 전까지 — `chatLib.apiReplyTurns`)을 흐리게 그린다(r2, 사람 11-29).
   Settings › Chat 「Messages from other sessions」(`chat.otherSessionMessages`, 기본 dim · hide)가 Hide 면 둘 다 그리지 않는다 — 폰은 `/me` `otherSessionMessages: 'hide'` 로 따른다. 「Mine」에서는 늘 숨긴다(레일·고정 마지막 말에서도 뺀다). Chat 보내기·폰·인박스 Reply(`typeForChat`)는 사람 몫이라 기록하지 않는다.
-  다른 맥에서 도는 세션은 그 맥의 기록을 `HostApiInputs.ts` 가 그 Chat 을 읽을 때 물어 와 합친다([`0029`](../decisions/0029-host-session-metadata.md), T860·T861). 「Mine」은 압축·알림·작업 결과만 든 턴도 뺀다.
+  다른 맥에서 도는 세션은 그 맥의 기록을 `HostApiInputs.ts` 가 그 Chat 을 읽을 때 물어 와 합친다([`0029`](../decisions/0029-host-session-metadata.md), T860·T861).
+  새 턴의 스냅샷은 첫 조회를 최대 2초 기다린다(T1577). 그 안에 받은 보낸 이 표지는 첫 화면의 숨김 판정에 쓰인다.
+  「Mine」은 압축·알림·작업 결과만 든 턴도 뺀다.
   못 맞춘 턴은 사람 것으로 둔다. 회귀: `t203-fb1128-api-messages`
 
 - **Reply in thread**(11-14 1단계, 기존 fork 기반): 에이전트 답 머리의 갈래 아이콘(복사 옆, 툴팁 「Reply in thread (Shift+click for options)」)을 일반 클릭하면 모달 없이 Whole·첫 말 없음으로 뒤에서 연다. Shift+클릭은 기존 `ForkDialog.tsx`(Excerpt·Quote·첫 말)를 연다. 폰 터치는 기존 모달을 유지한다.
@@ -208,6 +217,7 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
   폰: `POST /api/phone/chat/:id/fork`(drive 만, 철회 확인 뒤 첫 말 직전에 다시). 대화 파일이 없는 세션은 Whole 을 끄고 이유를 보인다(main 도 거절).
   AI: Control API `POST /v1/sessions/:id/fork` · MCP `fork_session` · `clim fork`(climanager-session 스킬) — 같은 `ConversationService.fork`, 답을 안 주면 마지막 답,
   새 세션에 AI 표시. MCP 안내문(`controlApiMcp.ts` INSTRUCTIONS)이 「사람이 세션을 나눠 달라고 명시적으로 말하면 fork_session」을 기본 규칙으로 싣는다 ([`control-api.md`](control-api.md) 「Forking a conversation」).
+  저장된 스레드의 인용과 칩은 기존 답 번호·시각을 먼저 쓴다. Claude 대화를 전부 읽었을 때 번호가 밀렸으면 그 시각의 답이 하나뿐이고 기존 번호보다 앞에 있을 때 그 답을 쓴다(T1578).
   답 아래 스레드 칩(`ThreadChip.tsx`): 개수·가장 최근 자식 출력 시각(없으면 관계 생성 시각)·working/waiting/idle. 목록 줄 이름 앞과 칩 아이콘 옆에는 폰 목록과 같은 상태 점(working 파랑, waiting 주황·옅은 빛, idle 빈 원)이 있고 칩은 waiting을 우선한다. Mac에서 하나를 누르거나 목록에서 선택하면 부모 Chat 오른쪽에 `ThreadPanel`이 열린다. `chatThreads.ts`가 main에서 outward opened + anchor 관계만 계산하며 상태는 `TerminalMirror.screenStatus`를 재사용한다. 열린 Chat의 부모만 1초마다 확인한다(사이드바 상태 설정과 독립). 관계 변경 콜백이 anchor 있는 부모 집합을 갱신하며, 구독한 부모에 anchor 자식이 없으면 그 틱은 저장소를 읽지 않는다. 필요하면 틱당 관계·세션을 각 한 번만 읽어 모든 부모가 같이 쓴다. 알림 비교는 활동 시각을 30초 단위로 내리고 자식 ID 순으로 고정하므로 출력 순서만 바뀌어도 알림을 쏘지 않는다. 상태·이름·개수 변경은 그대로 바로 알리고, IPC 응답의 시각은 정확한 값을 유지한다. `ChatView/threadGroups.ts`는 threads 변경 때만 턴 키(시각·전역 index)별 배열을 계산·재사용하고, 없는 턴에는 안정적인 undefined를 넘겨 `ChatTurn` memo를 유지한다. 관계 변경은 즉시 알리고, 닫힘/렌더러 종료·새로고침/구독 해제 때 정리한다. `ChatTransport.getThreads`·`subscribeThreads`는 선택 메서드: 폰은 구현하지 않아 칩이 없다.
   카드가 열린 동안 메모(fb-1204 7d23416f): 스레드는 세션이라 카드 제목 줄에 그 스레드 자기 메모가, 부모 메모는 카드 왼쪽 Chat(`.chat-main` 위 오른쪽)에 그려진다. 메모 패드는 세션마다 App 의 하나뿐이고 자리만 바뀐다 — ChatView·ThreadPanel 이 `components/memoHosts.ts` 에 자리를 등록하고 `SessionMemo` 가 그 자리에 portal 로 그린다(패드가 둘이면 main 이 store 에만 쓰는 저장끼리 서로 덮어쓴다). 카드 안에 키보드가 있으면 ⌘J·메모 키는 스레드 메모로(`focusedThreadMemoSessionId` — 스레드가 다른 칸에 세션으로 떠 있어 카드에 메모가 없으면 카드의 Chat 세션 메모로). 메모를 닫으면 키보드는 그 자리의 Chat 입력칸으로, 자리가 바뀌어 새로 그려진 입력칸은 포커스·캐럿·스크롤을 이어받는다. 메모 `/` 목록은 `components/MemoCommandMenu.tsx`. Board·Map 세션 칸은 자리를 등록하지 않는다. 760px 아래(카드가 Chat 을 덮음)는 부모 메모를 그리지 않는다.
   **2단계 오른쪽 칸**: 부모 세션·헤더·사이드바 선택을 유지하고 자식 id로 `ChatView`를 한 번 더 그린다. 머리의 이름·상태 점/글·Open as session(기존 `showSessions` 이동)·✕, 시각·전역 index로 확인한 부모 답의 첫 읽을 수 있는 문단 인용(표·코드 블록은 건너뛰고 Markdown을 평문으로, 최대 3줄·240자·넘으면 …, 코드뿐이면 (code)) 뒤에 자식 대화/입력칸(Reply in thread…)이 온다. `ChatThread.forkedAt`은 저장 관계의 `at`이며, native fork가 부모 기록을 원 timestamp/uuid로 복사하므로 `threadTurns.turnsAfterFork`가 `ts >= forkedAt` 턴만 보여 준다(시각 없음·오류는 숨김, `end_ts`로 복사분을 살리지 않음). 빈 결과는 No replies yet — write below. 자식 답이 200턴을 넘으면 Show earlier replies로 이전 쪽을 더 읽고, 복사된 부모 턴에 도달하면 이전 쪽 안내를 숨긴다. Codex 복사 모양도 fake rollout 파서 시험으로 검증한다.
@@ -451,6 +461,7 @@ User Action (Renderer)
 - `agent-status-observed`: 렌더러가 관측한 상태 보고 (우선순위 판정은 main이 담당)
 - `get-session-screen-statuses` / `session-screen-status` (main → renderer): 화면으로 읽은 사이드바 상태 점. 메시지는 `{ enabled, reset, changes }` — 켜고 끌 때 `reset`, 그 사이엔 바뀐 세션만. 끄면 아무것도 안 온다
 - `get-usage-snapshot` / `usage-update` / `usage-threshold`: 사용량 조회·브로드캐스트·임계값 알림
+- `get-usage-list` → `UsageList`(목록) · `get-usage-bar` / `usage-bar-update` → `UsageList`(막대)
 - `set-usage-alerts`: 알림 임계값 저장
 
 #### Diff Review (NEW)
@@ -469,6 +480,7 @@ User Action (Renderer)
 - `add-session-relation(from, to)` / `remove-session-relation(a, b)`: 손으로 추가·빼기(빼기는 `dismissed` 표시)
 - `get-recent-sessions` → 최근 본 세션 id(최신이 앞, 최대 20 — `RECENT_SESSIONS_MAX`) · `push-recent-session(id)`: 렌더러가 보는 세션(분할이면 포커스된 칸)이 바뀔 때 보고. 저장 키 `recentSessions`(config.json). 닫힘·시작 때 정리, 없는 세션은 탭이 숨김
 - `get-session-tabs` → `{ ids, activeId, previewIds }`(메인 칸 맨 위 탭 줄, 왼쪽부터 · `previewIds` = 그중 임시 탭, 없으면 모두 고정) · `set-session-tabs(state)`: 렌더러가 순서를 갖고 통째로 저장. 저장 키 `sessionTabs`(config.json, `SessionTabs.ts` · 규칙은 `shared/sessionTabs.ts`). 세션이 닫히면 그 탭을 지우고(보던 탭이면 `activeId` 도, 남는 탭의 임시 표시는 그대로 — `withTabIds`), 시작 때 없는 세션을 정리. 메인 창만 읽고 쓴다(그리드 창은 같은 App 을 그리지만 건드리지 않음)
+- 이름 바꾸기 키는 현재 세션 탭의 기존 편집기를 연다. 분할이면 활성 칸을 쓴다. 키보드가 사이드바 행에 있거나 세션 탭이 없는 경우는 사이드바의 기존 편집기를 쓴다. 숨은 행은 편집하는 동안만 사이드바에 띄운다(T1583).
 - `sidebar-session-order(ids)`(renderer → main, `send`): 사이드바가 세션을 그리는 순서(`sessionsInSidebarOrder`)의 id. 순서가 바뀔 때만, 주 창만 보낸다. main 은 메모리에만 두고 폰 세션 목록의 첫 단계로 쓴다
 - `peek-sessions(ids)` → `SessionPeek[]`: 상태·질문 대기·마지막 줄. 읽기만 한다 — API 읽기와 달리 AI 표시를 붙이지 않는다
 
@@ -488,7 +500,7 @@ User Action (Renderer)
 - `get-checklists` → `Checklist[]`(헤더 순서: 열린 것 마감 가까운 순 → 다 끝난 것 최근 순) · `checklists` (main → renderer): 바뀔 때마다 전체 목록
 - `create-checklist(title, workspaceId?)` → 새 id 또는 `null` · `update-checklist(id, { title?, due?: string|null, workspaceId?: string|null })` · `remove-checklist(id)` · `add-checklist-item(id, text)` · `update-checklist-item(id, itemId, { text?, done? })` · `remove-checklist-item(id, itemId)` → `boolean`. 검사는 API 와 같은 `checkChecklistInput`·`checkItemTexts`
 - 헤더가 보여 줄 체크리스트(마지막에 본 것)는 렌더러 localStorage `checklists-last-viewed` — 세션을 바꿔도 그대로
-- 코드: `src/main/ChecklistStore.ts` · `ControlApiService.*Checklist*` · `hooks/useChecklists.ts` · `components/Checklists/`(칩·패널·항목 줄·마감 편집) · `utils/dueDate.ts`(마감 표시). 계약은 [`control-api.md`](control-api.md) 「Checklists」
+- 코드: `src/main/ChecklistStore.ts` · `ControlApiService.*Checklist*` · `hooks/useChecklists.ts` · `components/Checklists/`(칩·탭의 목록과 상세·항목 줄·마감 편집) · `utils/dueDate.ts`(마감 표시). 계약은 [`control-api.md`](control-api.md) 「Checklists」
 
 #### Chat view
 - `writeRestoredTerminal(sessionId, data)` — 새 PTY의 재시작 입력 직전에 남은 글을 확인하고, 성공/거절 뒤 복원 대기를 해제한다. CLI 재연결 관찰을 우회한다. 일반 입력·Control API·폰 경로에는 적용하지 않는다

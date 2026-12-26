@@ -8,20 +8,22 @@ last-reviewed: 2026-12-06
 
 # Plugins
 
-Why it is built this way: [decision 0016](../decisions/0016-plugins-run-trusted-beside-the-app.md). Mac only for now; the phone does
-not show plugins (backlog 「폰 ↔ Mac 격차 — 플러그인」).
+Why it is built this way: [decision 0016](../decisions/0016-plugins-run-trusted-beside-the-app.md). Plugins run on the Mac.
+The phone can read the app's [Usage list](#usage). Plugin panels and menu groups stay on the Mac.
 
 For people writing a plugin: the public guide is [climanager.solhun.com/docs/plugins](https://climanager.solhun.com/docs/plugins), and the
 `climanager-plugin` skill (public: `npx skills add woorichicken/climanager-session@climanager-plugin -g`) scaffolds a folder and checks it
-with this file's manifest rules (its `manifest.test.mjs` compares its copy with `src/main/plugins/pluginManifest.ts` — change both together).
+with this file's manifest rules. Its `manifest.test.mjs` compares its copy with `src/main/plugins/pluginManifest.ts`.
+Track changes to that copy in [release todos](../release-todos.md).
 
-A plugin is a folder with `climanager-plugin.json`. That file is a plain file at the top of the folder (no symbolic link) of at most 256 KB; anything else is refused at install, at preview and at start. It can have three parts, each optional:
+A plugin is a folder with `climanager-plugin.json`. That file is a plain file at the top of the folder (no symbolic link) of at most 256 KB; anything else is refused at install, at preview and at start. It can have four parts, each optional:
 
 | Part | What it does | Runs where |
 |---|---|---|
-| `server` | answers method calls (the `@` menu, the panel) | a process beside the app, the app's executable as Node 22 — your account's rights |
+| `server` | answers method calls (the `@` menu, the panel, Usage) | a process beside the app, the app's executable as Node 22 — your account's rights |
 | `panel` | a page as a tab in the main tab row (the plugin's own header button — kept or hidden in Settings › Sidebar › Header buttons like the built-in ones; the header 🧩 menu's row; the split pane's tab button) or beside a session in split view (the row's side button). The tab covers the session area — the terminals keep their size underneath; it is not saved across a restart, and closes when the plugin goes off | a sandboxed frame on `climanager-plugin://` — opaque origin, no `window.api` |
 | `mentions` | a group in the Chat `@` menu, or in the menu of its own `trigger` character; picking a row puts its `text` in the message box | answered by the server's `mentions.search` |
+| `usage` | usage numbers for the Mac status bar and the list on both screens | the server answers `usage.read` and the app draws the results |
 
 The plugin decides which parts it has: leave out `mentions` and it has no `@` group, leave out `panel` and there is no
 panel. Nothing runs until Settings › Plugins is on (off by default) and the plugin's own switch is on.
@@ -51,6 +53,7 @@ panel. Nothing runs until Settings › Plugins is on (off by default) and the pl
 | `panel.entry` | an `.html` file inside the folder |
 | `mentions` | needs a `server` |
 | `mentions.trigger` | one character that opens this plugin's own Chat menu instead of `@`: `&` `%` `+` `=` `^` `;` `\|`. Absent or `@`: the `@` menu. Anything else is refused with the reason — see «Triggers» |
+| `usage` | `{ "title": "agent-swap" }` requires a `server` and a nonempty title (up to 40 characters). Set `requires.climanager` to `>=1.65.0` for a usage plugin |
 | `network` | where the plugin's data goes: `host` (= https) or `https://host[:port]`, or `http://localhost` / `http://127.0.0.1[:port]`. Shown before install; the panel's `connect-src` |
 | `feedback` | `true` or `false` (anything else is refused). Absent: on for a plugin installed from a folder, off for one pinned from GitHub — see «Panel feedback» |
 
@@ -65,6 +68,7 @@ shown in Settings and readable over the Control API via `GET /v1/plugins`, `GET 
 | Method the app calls | Params | Answer |
 |---|---|---|
 | `mentions.search` | `{ query, session: { id, name, cwd } \| null }` | `[{ id?, label, detail?, text? }]` — at most 8 used, one line each, `text` defaults to `label` (300 chars) |
+| [`usage.read`](#usage) | `{}` | `{ readAt, services }` within 15 seconds |
 | anything else | what the panel sent | what the panel gets |
 
 - A plugin with `"trigger": "&"` is asked only while `&` is typed (at the start or after a space), never for `@`; its menu holds the
@@ -79,6 +83,55 @@ shown in Settings and readable over the Control API via `GET /v1/plugins`, `GET 
   app itself is killed, a closed stdin is the only sign — a `readline` loop on stdin ends by itself; a server with timers must exit.
 - `.ts`/`.mts` runs as is (Node 22's type stripping, checked with Electron 39); imports of packages need a bundle or a shipped
   `node_modules` (listed by name only in the install dialog, not counted against the 5,000-file cap).
+
+## Usage
+
+The app calls the first enabled plugin that declares `usage`, in install order. A panel is optional.
+The visible Mac bar reads at startup and every five minutes. Opening the list on either device or refreshing it
+on the phone can also request a reading. Share work across concurrent calls and respect each provider's refresh limits.
+The agent-swap plugin runs one `aswap list --json` at a time and reuses a reading for 60 seconds.
+If a read fails or takes more than 12 seconds, the plugin returns its last success from the past 30 minutes
+with the original `readAt`. Without a recent success it returns an error. A slow command can keep running for
+up to 45 seconds from its start and supply the next reading.
+
+Return this shape in `result`. All times are ISO 8601 strings with a time zone.
+
+```json
+{
+  "readAt": "2026-12-27T01:00:00Z",
+  "services": [{
+    "name": "Claude Code",
+    "agent": "claude",
+    "rows": [{
+      "label": "team",
+      "active": true,
+      "status": "ok",
+      "windows": [{ "label": "7d", "usedPercent": 62, "resetsAt": "2026-12-29T03:00:00Z" }],
+      "runsOutAt": "2026-12-28T08:00:00Z"
+    }]
+  }]
+}
+```
+
+- Send one service per name, up to 16 services. A service needs a `name` (64 characters) and up to 32 `rows`.
+  Optional `agent` is `claude` or `codex`. The bar shows the active Claude account and Codex.
+- Each row can have a `label` (80 characters), `active` (boolean), `status` (40 characters) and `runsOutAt` (projected
+  exhaustion). Supply up to 8 `windows` per row. Each needs a `label` (24 characters), a finite nonnegative
+  `usedPercent` (values over 100 display as 100), and `resetsAt` (use `null` if unknown).
+  Send `"windows": []` when only a status is available. A status such as `token_expired` keeps the account
+  visible even after all its windows reset. A missing status or `ok` alone does not.
+- Keep text to one line and omit full email addresses. The app checks the fields, drops unreadable entries,
+  shortens addresses and masks text sent to the phone. Send `"services": []` for an empty reading. Both lists
+  show “No usage yet” when no rows remain.
+- On failure, timeout or an invalid reply, the list names the unavailable provider by its manifest title.
+  It shows the last good reading with its time. The Mac bar still drops windows as they expire.
+  Until a good reading exists the list uses the same fallback as a Mac without a
+  usage plugin. The list reads agent-swap directly and fills missing services from the app. If the direct
+  Claude accounts have only status messages, the list keeps them and adds the app's current windows as a
+  separate row. Without a plugin the bar uses only the app's values. Usage alerts and Control API
+  `/v1/usage` always use the app's own tracker.
+
+See `src/main/UsageListReader.ts` and tests T1640 (reading), T1641 (views) and T126 (phone and plugin switching).
 
 ## Triggers
 

@@ -206,15 +206,12 @@ export class CronStore {
         return { ok: true, job }
     }
 
-    update(id: string, input: CronInput, now = Date.now()): Checked<{ job: CronJob }> {
-        const all = this.list()
-        const index = all.findIndex((j) => j.id === id)
-        if (index < 0) return { ok: false, message: 'no such job' }
-        const before = all[index]
+    /** The job as `update` would save it; nothing is written. */
+    edited(before: CronJob, input: CronInput, now = Date.now()): Checked<{ job: CronJob }> {
         const checked = checkCronInput(input, before)
         if (!checked.ok) return checked
         // Only a new name is checked: pausing one of two old same-name jobs must still work.
-        if (!sameName(checked.job.name, before.name) && this.nameTaken(checked.job.name, id)) return { ok: false, message: `a job named "${checked.job.name}" already exists` }
+        if (!sameName(checked.job.name, before.name) && this.nameTaken(checked.job.name, before.id)) return { ok: false, message: `a job named "${checked.job.name}" already exists` }
         const job: CronJob = { ...before, ...checked.job, updatedAt: Math.max(now, before.updatedAt + 1) }
         if (!checked.job.task) delete job.task
         if (!checked.job.ownerBot) delete job.ownerBot
@@ -232,6 +229,17 @@ export class CronStore {
             if (job.mode === 'attach') delete job.bot
             else delete job.loopProjectId
         }
+        return { ok: true, job }
+    }
+
+    update(id: string, input: CronInput, now = Date.now()): Checked<{ job: CronJob }> {
+        const all = this.list()
+        const index = all.findIndex((j) => j.id === id)
+        if (index < 0) return { ok: false, message: 'no such job' }
+        const before = all[index]
+        const edited = this.edited(before, input, now)
+        if (!edited.ok) return edited
+        const { job } = edited
         const next = [...all]
         next[index] = job
         this.store.set(CRONS_KEY, next)
