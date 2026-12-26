@@ -1,4 +1,5 @@
 import { isBotName } from './bots'
+import { shQuote } from './remoteSession'
 import { normalizeTag, parseSessionWorkRole, SESSION_WORK_ROLE_LABELS, type SessionWorkRole } from './sessionLabels'
 
 /**
@@ -11,13 +12,27 @@ export const TEXT_HOOK_WHENS: readonly TextHookWhen[] = ['start', 'compact']
 
 /** Claude Code keeps only a preview of what a hook prints past about 10,000 characters (2.1.358: 8,000 whole, 12,000 cut). */
 export const TEXT_HOOK_MAX_CHARACTERS = 8000
+/** All a session gets at once, headings included: what does not fit is left out whole. Cut from 10,000 on (2.1.358). */
+export const TEXT_HOOK_SESSION_CHARACTERS = 9000
 export const TEXT_HOOK_NAME_MAX = 60
 export const TEXT_HOOKS_MAX = 50
 const TEXT_HOOK_FILES_MAX = 10
 const TARGET_LIST_MAX = 50
 
-/** Chat finds what the app's hook added by this name in the record's command. */
 export const TEXT_HOOK_SCRIPT_NAME = 'climanager-text-hooks.sh'
+
+/** The command in the person's settings. Quiet when the script is gone: the line outlives an app deleted with its folder. */
+export function textHookCommand(script: string, when: TextHookWhen): string {
+    return `[ ! -x ${shQuote(script)} ] || ${shQuote(script)} ${when}`
+}
+
+const OUR_COMMAND = /^\[ ! -x ('.+\/climanager-text-hooks\.sh') \] \|\| (.+) (?:start|compact)$/
+
+/** Whether a command, as the conversation's record holds it, is the app's: one that only names the script is not. */
+export function isTextHookCommand(command: string): boolean {
+    const match = OUR_COMMAND.exec(command)
+    return match !== null && match[1] === match[2]
+}
 
 export const TEXT_HOOKS_CHANNEL = 'text-hooks-changed'
 
@@ -65,7 +80,10 @@ export interface TextHookView extends TextHook {
     files: TextHookFile[]
     /** The words and the files together, as they would be added now. */
     characters: number
+    /** It does not fit even alone: it is left out until it is shorter. */
     tooLong: boolean
+    /** Open sessions it does not fit in now, after the hooks before it. */
+    leftOut: number
     /** Sessions open now that it is for. */
     sessions: number
     added: { week: number; last?: { at: number; when: TextHookWhen; session?: string } }

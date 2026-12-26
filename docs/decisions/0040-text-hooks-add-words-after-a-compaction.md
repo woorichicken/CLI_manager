@@ -26,7 +26,8 @@ Autocron acts at a time and a notice is typed once into each session. Nothing ac
 - **For**: all, bots, roles, tags, sessions — this Mac's own sessions. A session on another Mac is under that Mac's hooks.
 - **`@~/file` is read when the words are added**, not when the hook is saved, so editing the file is enough. When saving, a missing, binary,
   protected (0010's list) or over-long file is refused; one that breaks later leaves a line saying so, and the rest is added.
-- **8,000 characters, files included**: Claude Code keeps only a preview past about 10,000 (8,000 whole, 12,000 cut).
+- **8,000 characters a hook, files included, and 9,000 a session at once**: Claude Code keeps only a preview from 10,000 on (2.1.358: 9,900 whole, 10,100 cut; an emoji counts as two). The script counts as it prints: a hook that
+  no longer fits — a file grew, or others came before it — is left out whole, with one line naming it, and is not counted as added. Settings › Hooks says so beforehand.
 
 **How it gets there.** While a hook is on, two entries stand under `SessionStart` in `~/.claude/settings.json`. They run
 `~/.climanager/hooks/climanager-text-hooks.sh`, which prints what the app wrote for the session named by `CLIMANAGER_SESSION_ID`
@@ -38,13 +39,15 @@ keeps a copy from before the first time, writes a new file and renames it — on
 saying so in Settings › Hooks. A linked file stays a link. With no hook on, both entries go.
 
 **Who may change a hook**: the person, and every agent through the Control API and MCP, the person's hooks included. In return each hook shows who changed it last
-and when, one Undo takes it back, and a removed hook can be brought back for a week. A call another Mac passes on counts as an agent and is named `client@Mac`:
+and when, one Undo takes it back, and a removed hook can be brought back for a week (the last 20). A call another Mac passes on counts as an agent and is named `client@Mac`:
 its caller can already type into this Mac's shells. The phone has no route to it.
 
 ## Consequences
 
 - Claude Code only. Codex 0.178 has hooks of its own, which the person must approve once in Codex; not tried.
 - A Claude with a settings file of its own (`CLAUDE_CONFIG_DIR`) does not read the entries. agent-swap's account folders link to `~/.claude/settings.json`, so those do.
+- A session another Mac opens on this one can start before this Mac knows it (or never, with «Sessions from other Macs» off): it then misses the words of its start, and gets
+  those after a compaction once it is known.
 - An older app leaves the entries and what they print as they were last written. An app that is deleted with `~/.climanager` leaves two lines that do nothing.
 - An agent can weaken a rule meant for it. That is seen (the name, Undo), not prevented.
 - The words take room in the conversation after every compaction.

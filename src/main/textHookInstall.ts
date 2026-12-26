@@ -1,6 +1,6 @@
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'fs'
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
-import type { TextHookWhen } from '../shared/textHooks'
+import { textHookCommand, TEXT_HOOK_WHENS, type TextHookWhen } from '../shared/textHooks'
 
 const HOOK_TIMEOUT_SECONDS = 5
 const PRIVATE_FILE = 0o600
@@ -11,12 +11,10 @@ const MATCHERS: Record<TextHookWhen, string> = { start: 'startup|clear', compact
 type Json = Record<string, unknown>
 const isObject = (value: unknown): value is Json => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 
-/** Quiet when the script is gone: the line outlives an app that was deleted with its folder. */
-export function textHookCommand(script: string, when: TextHookWhen): string {
-    return `[ ! -x "${script}" ] || "${script}" ${when}`
-}
+/** Ours is the very command the app writes: a command of the person's may name the script too. */
+const isOurs = (hook: unknown, script: string): boolean => isObject(hook) && TEXT_HOOK_WHENS.some((when) => hook.command === textHookCommand(script, when))
 
-const isOurs = (hook: unknown, script: string): boolean => isObject(hook) && typeof hook.command === 'string' && hook.command.includes(script)
+const isBrokenLink = (path: string): boolean => !existsSync(path) && (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() ?? false)
 
 /** The settings with our two entries, or without them. Every other entry stays as it is, in its place. */
 export function withTextHooks(settings: Json, script: string, on: boolean): Json {
@@ -32,7 +30,7 @@ export function withTextHooks(settings: Json, script: string, on: boolean): Json
         return others.length > 0 ? [{ ...group, hooks: others }] : []
     })
     const ours = on
-        ? (Object.keys(MATCHERS) as TextHookWhen[]).map((when) => ({
+        ? TEXT_HOOK_WHENS.map((when) => ({
               matcher: MATCHERS[when],
               hooks: [{ type: 'command', command: textHookCommand(script, when), timeout: HOOK_TIMEOUT_SECONDS }]
           }))
@@ -57,6 +55,7 @@ export function installTextHooks(options: { settingsPath: string; script: string
     const { settingsPath, script, on } = options
     const shown = settingsPath.replace(/^.*(?=\/\.claude\/)/, '~')
     try {
+        if (isBrokenLink(settingsPath)) return on ? { problem: `${shown} is a link to a file that is not there, so nothing was written. Put the file back, then change a hook again.` } : {}
         const path = existsSync(settingsPath) ? realpathSync(settingsPath) : settingsPath
         const raw = read(path)
         let settings: unknown = {}

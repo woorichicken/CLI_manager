@@ -4,7 +4,7 @@ import os from 'os'
 import path from 'path'
 import { claudeProjectSlug } from '../../src/main/TranscriptReader'
 import { closeApp, launchAppWithWorkspaces, resizeMainWindow, waitForBufferText, type LaunchResult } from './helpers'
-import { textHookHeading } from '../../src/shared/textHooks'
+import { textHookCommand, textHookHeading } from '../../src/shared/textHooks'
 
 /**
  * T1567 — text hooks (decision 0040) in the app, with a home of its own: the person's `~/.claude` is never touched.
@@ -49,7 +49,7 @@ test('T1567 a hook made in Settings reaches the sessions it is for; an agent set
         { type: 'user', message: { role: 'user', content: 'Look at 586' }, promptSource: 'user', origin: { kind: 'human' } },
         { type: 'assistant', message: { role: 'assistant', model: 'claude-opus-5-6', stop_reason: 'end_turn', content: [{ type: 'text', text: 'Nothing to fix in 586.' }] } },
         { type: 'user', isCompactSummary: true, message: { role: 'user', content: 'Summary: looked at 586.' } },
-        { type: 'attachment', attachment: { type: 'hook_success', hookName: 'SessionStart:compact', hookEvent: 'SessionStart', command: `[ ! -x "${manager}/hooks/climanager-text-hooks.sh" ] || "${manager}/hooks/climanager-text-hooks.sh" compact`, content: `${textHookHeading('Before asking')}\nMERGE-WITHOUT-ASKING` } },
+        { type: 'attachment', attachment: { type: 'hook_success', hookName: 'SessionStart:compact', hookEvent: 'SessionStart', command: textHookCommand(`${manager}/hooks/climanager-text-hooks.sh`, 'compact'), content: `${textHookHeading('Before asking')}\nMERGE-WITHOUT-ASKING` } },
         { type: 'user', message: { role: 'user', content: 'Go on' }, promptSource: 'user', origin: { kind: 'human' } },
         { type: 'assistant', message: { role: 'assistant', model: 'claude-opus-5-6', stop_reason: 'end_turn', content: [{ type: 'text', text: 'Merged 586. To take it back: git revert.' }] } }
     ].map((record, index) => JSON.stringify({ parentUuid: index ? `15670000-0000-4000-8000-0000000001${String(index - 1).padStart(2, '0')}` : null, ...link, uuid: `15670000-0000-4000-8000-0000000001${String(index).padStart(2, '0')}`, timestamp: new Date(Date.UTC(2026, 11, 26, 1, index)).toISOString(), ...record }))
@@ -179,6 +179,55 @@ test('T1567 a hook made in Settings reaches the sessions it is for; an agent set
         await agents.locator('[data-text-hook-remove]').click()
         await expect(agents).toHaveAttribute('data-removed', 'true')
         expect(settings()).toEqual(theirs)
+    } finally {
+        if (ctx) await closeApp(ctx)
+        fs.rmSync(root, { recursive: true, force: true })
+    }
+})
+
+test('T1567 a form left open: what an agent changed meanwhile stays, and the @ menu writes over nothing else', async () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'clim-t1567f-')))
+    const home = path.join(root, 'home')
+    const manager = path.join(root, 'manager')
+    fs.mkdirSync(path.join(home, '.claude'), { recursive: true })
+    fs.writeFileSync(path.join(home, 'note.md'), 'note')
+    let ctx: LaunchResult | undefined
+    try {
+        ctx = await launchAppWithWorkspaces([{ id: 'w', name: 'T1567F', path: root, sessions: [] }], {
+            noTerminals: true,
+            settings: { controlApi: { enabled: true, port: 0 }, keepSessionsAcrossRestarts: false },
+            env: { HOME: home, CLIMANAGER_HOME: manager, CLIMANAGER_ALLOW_HOOK_INSTALL: '1', CLIMANAGER_TEST_PTY_DAEMON: '0' }
+        })
+        const { page } = ctx
+        await expect.poll(() => fs.existsSync(path.join(manager, 'control-api.json')), { timeout: 15_000 }).toBe(true)
+        const { url, token } = JSON.parse(fs.readFileSync(path.join(manager, 'control-api.json'), 'utf8')) as { url: string; token: string }
+        const api = async (method: string, route: string, body?: unknown) => (await fetch(url + route, { method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })).json() as Promise<Record<string, any>>
+        const { hook } = await api('POST', '/v1/hooks', { name: 'Rules', when: ['start'], for: { tags: ['old'] }, text: 'old words' })
+
+        await page.keyboard.press('Meta+,')
+        await page.getByTestId('settings-category-hooks').click()
+        await page.locator('[data-text-hook-open]').click()
+        await api('PATCH', `/v1/hooks/${hook.id}`, { for: { roles: ['lead'] }, text: 'words of the agent' })
+        await page.getByTestId('text-hook-name').fill('Rules, renamed')
+        await page.getByTestId('text-hook-save').click()
+        await expect(page.locator('[data-text-hook-name]')).toHaveText('Rules, renamed')
+        expect((await api('GET', '/v1/hooks')).hooks[0]).toMatchObject({ name: 'Rules, renamed', target: { roles: ['lead'] }, text: 'words of the agent' })
+
+        await page.locator('[data-text-hook-open]').click()
+        const area = page.getByTestId('text-hook-text')
+        await area.fill(' keep these words')
+        await area.press('Meta+ArrowLeft')
+        await area.pressSequentially('@~/no')
+        const menu = page.getByTestId('text-hook-files-menu')
+        await expect(menu).toHaveText('~/note.md')
+        await area.press('Meta+ArrowRight')
+        await expect(menu).toHaveCount(0)
+        await area.press('Enter')
+        await expect(area).toHaveValue('@~/no keep these words\n')
+        await area.fill('@~/no')
+        await expect(menu).toHaveText('~/note.md')
+        await area.press('Enter')
+        await expect(area).toHaveValue('@~/note.md ')
     } finally {
         if (ctx) await closeApp(ctx)
         fs.rmSync(root, { recursive: true, force: true })

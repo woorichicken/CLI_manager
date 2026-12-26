@@ -1,16 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, FilePlus2, X } from 'lucide-react'
 import {
-    mentionFile,
     textHookFiles,
     TEXT_HOOK_MAX_CHARACTERS,
     TEXT_HOOK_NAME_MAX,
     TEXT_HOOK_WHENS,
+    type TextHookInput,
     type TextHookTarget,
     type TextHookView,
     type TextHookWhen
 } from '../../../../shared/textHooks'
 import { SESSION_WORK_ROLES, SESSION_WORK_ROLE_LABELS, type SessionWorkRole } from '../../../../shared/sessionLabels'
+import { fileMentionAt, withFileMention, type FileMention } from './fileMention'
 import { WHEN_LABELS } from './textHookWords'
 
 const FIELD = 'w-full rounded bg-black/30 border border-white/10 px-2 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500/60'
@@ -66,12 +67,6 @@ function useChoices(): Chip[] {
     return choices
 }
 
-/** The `@…` the caret stands in: where it begins and what is typed after it. */
-function mentionAt(text: string, caret: number): { from: number; typed: string } | null {
-    const match = /(?:^|\s)@("?)([^\s"@]*)$/.exec(text.slice(0, caret))
-    return match ? { from: caret - match[2].length - match[1].length - 1, typed: match[2] } : null
-}
-
 /** The form that is open now, for Settings' own Save: what is written in it is saved with the rest, not lost. */
 export interface OpenTextHookForm {
     changed: () => boolean
@@ -92,11 +87,12 @@ export function TextHookForm({ hook, onDone, open }: TextHookFormProps): React.R
     const [text, setText] = useState(hook?.text ?? '')
     const [problem, setProblem] = useState<string | null>(null)
     const [busy, setBusy] = useState(false)
-    const [mention, setMention] = useState<{ from: number; typed: string } | null>(null)
+    const [mention, setMention] = useState<FileMention | null>(null)
     const [found, setFound] = useState<string[]>([])
     const [picked, setPicked] = useState(0)
     const area = useRef<HTMLTextAreaElement>(null)
     const choices = useChoices()
+    const atFirst = useRef([name, when, chips, text] as const)
     const files = useMemo(() => textHookFiles(text).filter((path) => !path.endsWith('/')), [text])
 
     useEffect(() => {
@@ -113,19 +109,22 @@ export function TextHookForm({ hook, onDone, open }: TextHookFormProps): React.R
     }, [mention])
 
     const insert = (path: string, from: number, to: number): void => {
-        const folder = path.endsWith('/')
-        const words = folder ? `@${path}` : `${mentionFile(path)} `
-        const next = `${text.slice(0, from)}${words}${text.slice(to)}`
-        const caret = from + words.length
-        setText(next)
-        setMention(folder ? { from, typed: path } : null)
+        const next = withFileMention(text, from, to, path)
+        setText(next.text)
+        setMention(path.endsWith('/') ? fileMentionAt(next.text, next.caret) : null)
         requestAnimationFrame(() => {
             area.current?.focus()
-            area.current?.setSelectionRange(caret, caret)
+            area.current?.setSelectionRange(next.caret, next.caret)
         })
     }
     const take = (path: string): void => {
-        if (mention) insert(path, mention.from, area.current?.selectionStart ?? text.length)
+        if (mention) insert(path, mention.from, mention.to)
+    }
+    /** The caret may have moved without a key: the menu is only for the `@…` it stands at. */
+    const followCaret = (): void => {
+        const at = area.current
+        const now = at && at.selectionStart === at.selectionEnd ? fileMentionAt(at.value, at.selectionStart) : null
+        setMention((was) => (was && now?.from === was.from && now.typed === was.typed ? was : was ? now : was))
     }
     const chooseFile = async (): Promise<void> => {
         const at = area.current?.selectionStart ?? text.length
@@ -133,11 +132,22 @@ export function TextHookForm({ hook, onDone, open }: TextHookFormProps): React.R
         if (path) insert(path, at, at)
     }
 
+    /** What was changed here: an agent may have changed the rest since the form was opened. */
+    const changedOnly = (): TextHookInput => {
+        const [oldName, oldWhen, oldChips, oldText] = atFirst.current
+        return {
+            ...(name !== oldName ? { name } : {}),
+            ...(when.join() !== oldWhen.join() ? { when } : {}),
+            ...(JSON.stringify(chips) !== JSON.stringify(oldChips) ? { for: targetOf(chips) } : {}),
+            ...(text !== oldText ? { text } : {})
+        }
+    }
+
     const save = async (): Promise<boolean> => {
         if (busy) return false
         setBusy(true)
         setProblem(null)
-        const result = await window.api.saveTextHook(hook?.id ?? null, { name, when, for: targetOf(chips), text }).catch(() => ({ ok: false as const, message: 'It could not be saved.' }))
+        const result = await window.api.saveTextHook(hook?.id ?? null, hook ? changedOnly() : { name, when, for: targetOf(chips), text }).catch(() => ({ ok: false as const, message: 'It could not be saved.' }))
         setBusy(false)
         if (result.ok) onDone()
         else setProblem(result.message)
@@ -145,10 +155,9 @@ export function TextHookForm({ hook, onDone, open }: TextHookFormProps): React.R
     }
 
     const written = JSON.stringify([name, when, chips, text])
-    const atFirst = useRef(written)
     useEffect(() => {
         if (!open) return
-        open.current = { changed: () => written !== atFirst.current, save }
+        open.current = { changed: () => written !== JSON.stringify(atFirst.current), save }
         return () => {
             open.current = null
         }
@@ -240,8 +249,9 @@ export function TextHookForm({ hook, onDone, open }: TextHookFormProps): React.R
                     className={`${FIELD} mt-1 resize-y leading-relaxed`}
                     onChange={(event) => {
                         setText(event.target.value)
-                        setMention(mentionAt(event.target.value, event.target.selectionStart))
+                        setMention(fileMentionAt(event.target.value, event.target.selectionStart))
                     }}
+                    onSelect={followCaret}
                     onKeyDown={(event) => {
                         if (!mention || found.length === 0 || event.nativeEvent.isComposing) return
                         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {

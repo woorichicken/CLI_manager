@@ -2,7 +2,7 @@ import React from 'react'
 import { CornerDownRight, Settings } from 'lucide-react'
 import { useTextHooks } from '../../hooks/useTextHooks'
 import { requestSettingsTab } from '../../utils/openSettings'
-import { addedWords, whenWords } from '../Hooks/textHookWords'
+import { addedWords, noRoomWords, whenWords } from '../Hooks/textHookWords'
 
 /** The text hooks that name one of this Mac's bots (decision 0040), read only: they are changed in Settings › Hooks. */
 export function BotHooksSection({ bot }: { bot: string }): React.ReactElement {
@@ -22,6 +22,7 @@ export function BotHooksSection({ bot }: { bot: string }): React.ReactElement {
                 <div key={hook.id} className="rounded border border-white/10 p-3 space-y-1.5 text-xs" data-bot-hook={hook.id}>
                     <p className="flex items-center gap-2 text-gray-200 min-w-0"><CornerDownRight size={12} className="text-gray-500 shrink-0" /><span className="truncate">{hook.name}</span>{!hook.enabled && <span className="text-gray-500 shrink-0">off</span>}</p>
                     <p className="text-gray-500 break-words">{whenWords(hook.when)} · {addedWords(hook)}</p>
+                    {noRoomWords(hook) && <p className="text-amber-300 break-words">{noRoomWords(hook)}</p>}
                 </div>
             ))}
         </section>

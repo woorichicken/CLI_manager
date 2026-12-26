@@ -4,11 +4,13 @@ import { EventEmitter } from 'events'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { installTextHooks, textHookCommand } from '../../src/main/textHookInstall'
+import { installTextHooks } from '../../src/main/textHookInstall'
 import { TextHooks } from '../../src/main/TextHooks'
 import { ControlApiServer } from '../../src/main/ControlApiServer'
 import { ControlApiService } from '../../src/main/ControlApiService'
-import { checkTextHook, textHookNamesIn, textHookParts, type TextHookSession } from '../../src/shared/textHooks'
+import { checkTextHook, textHookCommand, textHookNamesIn, textHookParts, TEXT_HOOK_WHENS, type TextHookSession } from '../../src/shared/textHooks'
+import { fileMentionAt, withFileMention } from '../../src/renderer/src/components/Hooks/fileMention'
+import { noRoomWords } from '../../src/renderer/src/components/Hooks/textHookWords'
 import { parseClaudeTranscript } from '../../src/main/transcript/claudeTranscript'
 import { DEFAULT_CONTROL_API } from '../../src/shared/types'
 
@@ -47,7 +49,7 @@ function make(options: { sessions?: TextHookSession[]; saved?: unknown; now?: ()
 /** What Claude Code runs for this start, through sh, and what it would add. */
 function start(app: ReturnType<typeof make>, when: 'startup' | 'compact' | 'resume', session: string | undefined, env: Record<string, string> = {}) {
     const groups = (app.settings().hooks?.SessionStart ?? []) as Array<{ matcher?: string; hooks: Array<{ command: string }> }>
-    const commands = groups.filter((group) => (group.matcher ?? '').split('|').includes(when)).flatMap((group) => group.hooks.map((hook) => hook.command)).filter((command) => command.includes(app.hooks.scriptPath))
+    const commands = groups.filter((group) => (group.matcher ?? '').split('|').includes(when)).flatMap((group) => group.hooks.map((hook) => hook.command)).filter((command) => TEXT_HOOK_WHENS.some((one) => command === textHookCommand(app.hooks.scriptPath, one)))
     const runs = commands.map((command) => spawnSync('/bin/sh', ['-c', command], { encoding: 'utf-8', timeout: 5000, input: '{}', env: { PATH: '/usr/bin:/bin', HOME: home, CLAUDE_CODE_ENTRYPOINT: 'cli', ...(session ? { CLIMANAGER_SESSION_ID: session } : {}), ...env } }))
     for (const run of runs) expect({ status: run.status, stderr: run.stderr }).toEqual({ status: 0, stderr: '' })
     return runs.map((run) => run.stdout).join('')
@@ -115,10 +117,8 @@ test('a file that went missing, grew or turned into a folder holds nothing up: t
     expect(start(app, 'startup', 'lead-1')).toContain('could not be read)\nafter')
     fs.rmdirSync(file)
     fs.writeFileSync(file, 'long '.repeat(200_000))
-    const out = start(app, 'startup', 'lead-1')
-    expect(out.length).toBeLessThan(41_000)
-    expect(out).toContain('after')
-    expect(app.hooks.state().hooks[0].files[0].problem).toBe('is larger than 40 KB')
+    expect(start(app, 'startup', 'lead-1')).toBe('[CLI Manager hook «F»] was left out: no room for it.\n\n')
+    expect(app.hooks.state().hooks[0]).toMatchObject({ tooLong: true, leftOut: 2, files: [{ problem: 'is larger than 40 KB' }] })
     fs.rmSync(file)
     spawnSync('mkfifo', [file])
     expect(start(app, 'startup', 'lead-1'), 'a pipe nobody writes to is not opened').toContain('after')
@@ -212,6 +212,89 @@ test('a settings file that is broken, odd or changing is left as it is, and that
     fs.writeFileSync(app.settingsPath, '{}')
     app.hooks.start()
     expect(app.hooks.state().problem).toBeUndefined()
+})
+
+test('a command of the person that only names the script is theirs, through on and off', () => {
+    const app = make()
+    const script = app.hooks.scriptPath
+    const mine = [`${script} compact`, `sh -c 'echo before; "${script}" start'`, `[ ! -x "${script}" ] || "${script}" start && echo mine`]
+    const theirs = { hooks: { SessionStart: [{ matcher: 'compact', hooks: mine.map((command) => ({ type: 'command', command })) }] } }
+    fs.writeFileSync(app.settingsPath, JSON.stringify(theirs))
+    const hook = id(app.hooks.create({ name: 'n', for: { all: true }, text: 'x' }, PERSON))
+    expect(app.settings().hooks.SessionStart[0]).toEqual(theirs.hooks.SessionStart[0])
+    expect(app.settings().hooks.SessionStart).toHaveLength(3)
+    app.hooks.update(hook, { enabled: false }, PERSON)
+    expect(app.settings()).toEqual(theirs)
+})
+
+test('a link to a settings file that is not there now: nothing is written in its place', () => {
+    const app = make()
+    const real = path.join(home, 'synced/settings.json')
+    fs.symlinkSync(real, app.settingsPath)
+    id(app.hooks.create({ name: 'n', for: { all: true }, text: 'x' }, PERSON))
+    expect(app.hooks.state().problem).toContain('is a link to a file that is not there')
+    expect([fs.readlinkSync(app.settingsPath), fs.existsSync(real)]).toEqual([real, false])
+    fs.mkdirSync(path.dirname(real))
+    fs.writeFileSync(real, '{"a":1}')
+    app.hooks.start()
+    expect(app.hooks.state().problem).toBeUndefined()
+    expect(Object.keys(app.settings())).toEqual(['a', 'hooks'])
+})
+
+test('a home with quotes, spaces and shell signs in its name', () => {
+    const odd = path.join(home, `it's "a" $(touch x) home`)
+    fs.mkdirSync(odd)
+    const outer = home
+    home = odd
+    try {
+        fs.mkdirSync(path.join(home, '.claude'))
+        const app = make()
+        id(app.hooks.create({ name: 'n', for: { all: true }, text: 'said' }, PERSON))
+        expect(start(app, 'startup', 'lead-1')).toContain('said')
+        app.hooks.start()
+        expect(app.settings().hooks.SessionStart).toHaveLength(2)
+    } finally {
+        home = outer
+    }
+    expect(fs.readdirSync(home)).not.toContain('x')
+})
+
+test('several hooks in one session: only what fits, whole, and only that is counted as added', () => {
+    const app = make({ sessions: [LEAD] })
+    const texts = { First: 'a'.repeat(7999), Second: 'b'.repeat(7999), Third: '😀'.repeat(400) }
+    const ids = Object.entries(texts).map(([name, text]) => id(app.hooks.create({ name, when: ['start'], for: { all: true }, text }, PERSON)))
+    const out = start(app, 'startup', 'lead-1')
+    expect(out.length).toBeLessThan(10_000)
+    expect(out).toContain(texts.First)
+    expect(out).toContain('[CLI Manager hook «Second»] was left out: no room for it.')
+    expect(out).not.toContain('bbb')
+    expect(out, 'a shorter one after it still goes in').toContain(texts.Third)
+    expect(textHookNamesIn(out)).toEqual(['First', 'Third'])
+    const [first, second, third] = app.hooks.state().hooks
+    expect([first, second, third].map((hook) => [hook.added.week, hook.leftOut])).toEqual([[1, 0], [0, 1], [1, 0]])
+    expect(noRoomWords(second)).toContain('Left out of 1 open session: with the hooks above it')
+    expect(noRoomWords(first)).toBeNull()
+
+    // two letters of JavaScript each, as Claude Code counts them: 450 more no longer fit
+    app.hooks.update(ids[2], { text: '😀'.repeat(490) }, PERSON)
+    expect(start(app, 'startup', 'lead-1')).toContain('«Third»] was left out')
+    expect(app.hooks.state().hooks[2].leftOut).toBe(1)
+    app.hooks.update(ids[0], { enabled: false }, PERSON)
+    expect(app.hooks.state().hooks.map((hook) => hook.leftOut)).toEqual([0, 0, 1])
+})
+
+test('the @ menu writes over the @ it was opened for, and a chosen file is always one', () => {
+    const text = 'see @~/no and the rest'
+    const mention = fileMentionAt(text, 'see @~/no'.length)!
+    expect(mention).toEqual({ from: 4, to: 9, typed: '~/no' })
+    expect(withFileMention(text, mention.from, mention.to, '~/note.md').text).toBe('see @~/note.md  and the rest')
+    expect(fileMentionAt(text, text.length)).toBeNull()
+    expect(fileMentionAt('me@~/no', 7)).toBeNull()
+    for (const before of ['word', 'word ', 'line\n', '']) {
+        const next = withFileMention(`${before}tail`, before.length, before.length, '~/two words.md')
+        expect(textHookParts(next.text).filter((part) => 'file' in part), JSON.stringify(before)).toEqual([{ file: '~/two words.md' }])
+        expect(next.text.slice(next.caret)).toBe('tail')
+    }
 })
 
 test('with no hook, the app leaves the settings file byte for byte, an empty SessionStart of the person included', () => {
@@ -364,6 +447,7 @@ test('any agent over REST and MCP: add, change and remove a hook of the person, 
 test('Chat reads what the hook added as its own row, not as the person\'s words, and no other hook\'s output', () => {
     const record = (command: string, content: string, event = 'SessionStart') => ({ type: 'attachment', uuid: 'u1', parentUuid: null, timestamp: '2026-12-26T00:00:00.000Z', attachment: { type: 'hook_success', hookName: `${event}:compact`, hookEvent: event, content, command } })
     const ours = textHookCommand('/h/.climanager/hooks/climanager-text-hooks.sh', 'compact')
-    const turns = parseClaudeTranscript([record(ours, '[CLI Manager hook «Before asking»]\nrules'), record('/other.sh', 'other'), record(ours, ''), record(ours, 'x', 'Stop')].map((line) => JSON.stringify(line)).join('\n'))
+    const mention = 'echo /h/.climanager/hooks/climanager-text-hooks.sh'
+    const turns = parseClaudeTranscript([record(mention, 'not ours'), record(ours, '[CLI Manager hook «Before asking»]\nrules'), record('/other.sh', 'other'), record(ours, ''), record(ours, 'x', 'Stop')].map((line) => JSON.stringify(line)).join('\n'))
     expect(turns).toEqual([{ role: 'user', ts: '2026-12-26T00:00:00.000Z', parts: [{ kind: 'hook', text: '[CLI Manager hook «Before asking»]\nrules' }] }])
 })

@@ -10,6 +10,7 @@ import {
     textHookParts,
     TEXT_HOOK_MAX_CHARACTERS,
     TEXT_HOOK_SCRIPT_NAME,
+    TEXT_HOOK_SESSION_CHARACTERS,
     TEXT_HOOK_WHENS,
     TEXT_HOOKS_MAX,
     type TextHook,
@@ -67,6 +68,9 @@ function contentOf({ name, enabled, when, target, text }: TextHookContent): Text
     return { name, enabled, when, target, text }
 }
 
+/** With its heading and the empty line after it. */
+const printedLength = ({ name, characters }: Pick<TextHookView, 'name' | 'characters'>): number => textHookHeading(name).length + 1 + characters + 2
+
 /**
  * The person's text hooks (decision 0040): kept in config.json, and written out for the SessionStart script to read —
  * a hook's words once (`words/<hook>/`), and per session the hooks it gets (`sessions/<id>.start`, `.compact`).
@@ -90,8 +94,10 @@ export class TextHooks {
         const added = this.readAdded()
         const sessions = this.deps.sessions()
         const names = new Map(sessions.map((session) => [session.id, session.name]))
+        const views = this.hooks.map((hook) => this.view(hook, added, sessions, names))
+        const leftOut = this.leftOut(views, sessions)
         return {
-            hooks: this.hooks.map((hook) => this.view(hook, added, sessions, names)),
+            hooks: views.map((view) => ({ ...view, leftOut: leftOut.get(view.id)?.size ?? 0 })),
             ...(this.problem ? { problem: this.problem } : {})
         }
     }
@@ -297,7 +303,7 @@ export class TextHooks {
             }
             const stat = statSync(real)
             if (!stat.isFile()) return { path, problem: 'is not a file' }
-            if (stat.size > TEXT_HOOK_FILE_BYTES) return { path, problem: `is larger than ${TEXT_HOOK_FILE_BYTES / 1000} KB` }
+            if (stat.size > TEXT_HOOK_FILE_BYTES) return { path, characters: stat.size, problem: `is larger than ${TEXT_HOOK_FILE_BYTES / 1000} KB` }
             const text = readFileSync(real, 'utf-8')
             if (text.includes('\u0000')) return { path, problem: 'is not a text file' }
             return { path, characters: text.length, text }
@@ -320,6 +326,24 @@ export class TextHooks {
         return textHookParts(text).reduce((sum, part) => sum + ('text' in part ? part.text.length : part.file.length + 2 + (sizes.get(part.file) ?? 0)), 0)
     }
 
+    /** As the script does it: hook after hook in a session, one that no longer fits is passed over. */
+    private leftOut(views: TextHookView[], sessions: TextHookSession[]): Map<string, Set<string>> {
+        const active = new Set(this.active().map((hook) => hook.id))
+        const out = new Map<string, Set<string>>()
+        for (const session of sessions) {
+            for (const when of TEXT_HOOK_WHENS) {
+                let room = TEXT_HOOK_SESSION_CHARACTERS
+                for (const view of views) {
+                    if (!active.has(view.id) || !view.when.includes(when) || !textHookIsFor(view.target, session)) continue
+                    const length = printedLength(view)
+                    if (length <= room) room -= length
+                    else out.set(view.id, (out.get(view.id) ?? new Set()).add(session.id))
+                }
+            }
+        }
+        return out
+    }
+
     private view(hook: TextHook, added: Added[], sessions: TextHookSession[], names: Map<string, string>): TextHookView {
         const files = textHookFiles(hook.text).map((path): TextHookFile => {
             const { text: _text, ...file } = this.readFile(path)
@@ -333,7 +357,8 @@ export class TextHooks {
             ...hook,
             files,
             characters,
-            tooLong: characters > TEXT_HOOK_MAX_CHARACTERS,
+            tooLong: printedLength({ name: hook.name, characters }) > TEXT_HOOK_SESSION_CHARACTERS,
+            leftOut: 0,
             sessions: sessions.filter((one) => textHookIsFor(hook.target, one)).length,
             added: {
                 week: mine.filter((one) => this.now() - one.at < WEEK_MS).length,

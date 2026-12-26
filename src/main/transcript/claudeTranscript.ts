@@ -1,7 +1,7 @@
 // From ovis (https://github.com/devswha/ovis, 3e51902) — MIT, Copyright (c) 2026 devswha. Modified.
 // Source: server/claude-transcript.ts — near verbatim (kept in ovis formatting so its fixes can be re-applied file by file).
 // Changes: imports point at this folder and src/shared/conversation; OmoTaskResult is TaskResult.
-import { TEXT_HOOK_SCRIPT_NAME } from "../../shared/textHooks";
+import { isTextHookCommand } from "../../shared/textHooks";
 import { cutText } from "../../shared/cutText";
 import type { ConversationPart, ConversationTurn, TaskResult as OmoTaskResult } from "../../shared/conversation";
 import { claudeCommandEcho, invokedSkill } from "./skillActivity";
@@ -626,7 +626,7 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
     if (entry.type === "queue-operation" && entry.operation === "enqueue" && typeof entry.content === "string" && notified(entry.content, entry.timestamp ?? null)) return;
     const queued = entry.type === "attachment" ? entry.attachment : undefined;
     // what a text hook of the app added when the session started or was compacted (decision 0040)
-    if (queued?.type === "hook_success" && queued.hookEvent === "SessionStart" && typeof queued.command === "string" && queued.command.includes(TEXT_HOOK_SCRIPT_NAME)) {
+    if (queued?.type === "hook_success" && queued.hookEvent === "SessionStart" && typeof queued.command === "string" && isTextHookCommand(queued.command)) {
       const text = typeof queued.content === "string" ? queued.content.trim() : "";
       if (text) turns.push({ role: "user", ts: entry.timestamp ?? null, parts: [{ kind: "hook", text }] });
       return;

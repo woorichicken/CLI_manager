@@ -1,7 +1,8 @@
 import { shQuote } from '../shared/remoteSession'
+import { TEXT_HOOK_SESSION_CHARACTERS } from '../shared/textHooks'
 import { HOOK_MARKER } from './hookScripts'
 
-/** One tagged file, in bytes. The characters are counted when a hook is saved and shown; a file grown since stops here. */
+/** One tagged file, in bytes: whatever its letters, more than a session has room for, so a file cut here is never added. */
 export const TEXT_HOOK_FILE_BYTES = 40_000
 
 /**
@@ -20,23 +21,35 @@ case "\${CLIMANAGER_SESSION_ID:-}" in ''|*[!A-Za-z0-9-]*) exit 0 ;; esac
 case "\${1:-}" in start|compact) ;; *) exit 0 ;; esac
 list="$folder/sessions/$CLIMANAGER_SESSION_ID.$1"
 [ -f "$list" ] || exit 0
+words_of() {
+  for part in "$1"/*; do
+    case "$part" in
+      *.txt) cat "$part" ;;
+      *.path)
+        IFS= read -r file < "$part"
+        if [ -f "$file" ] && [ -r "$file" ]; then
+          head -c ${TEXT_HOOK_FILE_BYTES} "$file" || printf '(%s could not be read)' "$file"
+        else
+          printf '(%s could not be read)' "$file"
+        fi ;;
+    esac
+  done
+}
+room=${TEXT_HOOK_SESSION_CHARACTERS}
 {
   while IFS= read -r hook; do
     case "$hook" in ''|*[!a-z0-9-]*) continue ;; esac
     [ -d "$folder/words/$hook" ] || continue
-    for part in "$folder/words/$hook"/*; do
-      case "$part" in
-        *.txt) cat "$part" ;;
-        *.path)
-          IFS= read -r file < "$part"
-          if [ -f "$file" ] && [ -r "$file" ]; then
-            head -c ${TEXT_HOOK_FILE_BYTES} "$file" || printf '(%s could not be read)' "$file"
-          else
-            printf '(%s could not be read)' "$file"
-          fi ;;
-      esac
-    done
-    printf '\\n\\n'
+    words=$(words_of "$folder/words/$hook")
+    # Claude Code counts as JavaScript does: a letter past the first 65,536 is two
+    length=$(($(printf '%s\\n\\n' "$words" | iconv -c -f UTF-8 -t UTF-16LE | wc -c) / 2))
+    if [ "$length" -gt "$room" ]; then
+      IFS= read -r heading < "$folder/words/$hook/000.txt"
+      printf '%s was left out: no room for it.\\n\\n' "$heading"
+      continue
+    fi
+    room=$((room - length))
+    printf '%s\\n\\n' "$words"
     printf '%s %s %s %s\\n' "$(date +%s)" "$1" "$CLIMANAGER_SESSION_ID" "$hook" >> "$folder/added.log"
   done < "$list"
 } 2>/dev/null

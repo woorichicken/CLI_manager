@@ -1,4 +1,4 @@
-import { textHookParts, type TextHookView, type TextHookWhen } from '../../../../shared/textHooks'
+import { textHookParts, TEXT_HOOK_SESSION_CHARACTERS, type TextHookView, type TextHookWhen } from '../../../../shared/textHooks'
 import { formatAgo } from '../../utils/board'
 
 export const WHEN_LABELS: Record<TextHookWhen, string> = { start: 'A session starts', compact: 'After compaction' }
@@ -21,6 +21,14 @@ export function addedWords({ added, sessions }: Pick<TextHookView, 'added' | 'se
     const ago = formatAgo(added.last.at, now)
     const where = added.last.session ? ` in ${added.last.session}` : ''
     return `Added ${added.week}× this week · last ${ago === 'now' ? 'just now' : `${ago} ago`}${where} · ${open}`
+}
+
+/** What the script passes over: said while the hook is on, not after the fact. */
+export function noRoomWords({ tooLong, leftOut, characters, enabled }: Pick<TextHookView, 'tooLong' | 'leftOut' | 'characters' | 'enabled'>): string | null {
+    const count = (value: number): string => value.toLocaleString('en-US')
+    if (tooLong) return `Left out: ${count(characters)} characters with its files now, and ${count(TEXT_HOOK_SESSION_CHARACTERS)} fit.`
+    if (!enabled || leftOut === 0) return null
+    return `Left out of ${leftOut} open session${leftOut === 1 ? '' : 's'}: with the hooks above it there it is more than the ${count(TEXT_HOOK_SESSION_CHARACTERS)} characters that fit.`
 }
 
 /** The words of a hook on one line, its files by name. */

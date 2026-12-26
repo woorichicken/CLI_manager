@@ -3,7 +3,7 @@ import { Copy, CornerDownRight, Plus, Trash2, Undo2 } from 'lucide-react'
 import { textHookTargetLabels, TEXT_HOOKS_FOR_AGENT, type TextHookResult, type TextHookView } from '../../../../shared/textHooks'
 import { useTextHooks } from '../../hooks/useTextHooks'
 import { TextHookForm, type OpenTextHookForm } from './TextHookForm'
-import { addedWords, changeWords, hookTextPieces, whenWords } from './textHookWords'
+import { addedWords, changeWords, hookTextPieces, noRoomWords, whenWords } from './textHookWords'
 
 const BUTTON = 'inline-flex items-center gap-1 rounded bg-white/10 px-2 py-1 text-xs hover:bg-white/20'
 
@@ -12,7 +12,8 @@ type Ask = (call: Promise<TextHookResult>) => void
 function HookRow({ hook, onEdit, ask }: { hook: TextHookView; onEdit: () => void; ask: Ask }): React.ReactElement {
     const removed = hook.change.what === 'removed'
     const changed = changeWords(hook)
-    const broken = hook.files.find((file) => file.problem)
+    const broken = hook.tooLong ? undefined : hook.files.find((file) => file.problem)
+    const noRoom = noRoomWords(hook)
     return (
         <div className={`rounded border border-white/10 p-3 space-y-1 ${removed ? 'opacity-60' : ''}`} data-text-hook={hook.id} data-removed={removed ? 'true' : undefined}>
             <div className="flex items-start justify-between gap-3">
@@ -36,7 +37,7 @@ function HookRow({ hook, onEdit, ask }: { hook: TextHookView; onEdit: () => void
             <p className="text-gray-500 truncate">{hookTextPieces(hook.text).map((piece, index) => <span key={index} className={piece.file ? 'text-blue-300' : undefined}>{piece.text}</span>)}</p>
             {!removed && <p className="text-gray-500 break-words" data-text-hook-added>{addedWords(hook)}</p>}
             {broken && <p className="text-amber-400 break-words" data-text-hook-warning>{broken.path} {broken.problem}: the rest of the text is still added.</p>}
-            {hook.tooLong && <p className="text-amber-400" data-text-hook-warning>{hook.characters.toLocaleString('en-US')} characters now: Claude Code will see only its beginning.</p>}
+            {noRoom && <p className="text-amber-400 break-words" data-text-hook-warning>{noRoom}</p>}
             {changed && (
                 <p className="text-gray-300 break-words" data-text-hook-change>
                     {changed}
