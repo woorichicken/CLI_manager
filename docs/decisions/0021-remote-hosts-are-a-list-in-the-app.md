@@ -49,7 +49,8 @@ list: a host that is off stays listed, and `inspect` reports the provider on it.
   after a sentinel line; a timeout ends ssh's whole process group (a ProxyCommand helper too). It reports connection, tmux, `claude` and `codex` versions, and Claude's login — the host
   prints only `loggedIn` and `authMethod` from `claude auth status`; the email and org stay there. Over ssh the
   keychain is locked, so a Mac host reads «Not logged in» unless a setup token is in place (Mac mini, 2026-12-03:
-  `loggedIn: false`, `authMethod: none`). A failed connection shows ssh's last line, masked.
+  `loggedIn: false`, `authMethod: none`). A failed connection shows ssh's last line, masked. An answer that broke off
+  keeps what came and says `incomplete`, in Settings and in the API (2026-12-26).
 - **The API edits only what it added (amended 2026-12-05, the person: «there has to be an API for this»).** Until then the
   Control API and MCP only read the list and ran Check, so an agent that set up a machine could not register it — the
   person had to click through Settings. Now `POST /v1/hosts` (MCP `add_host`) adds an entry, `POST /v1/hosts/:host`

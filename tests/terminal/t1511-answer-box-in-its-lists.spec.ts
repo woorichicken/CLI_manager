@@ -1,8 +1,9 @@
 import { test, expect, type Locator } from '@playwright/test'
 import { openComponentPage, type ComponentPage } from './fixtures/component-page'
+import { CHECKLISTS_VIEW, pickChecklist } from './fixtures/checklists-view'
 
 /**
- * T1511 — the answer box where it is really used, the checklist panel and the bot's list of the sidebar: Esc closes
+ * T1511 — the answer box where it is really used, the Checklists tab and the bot's list of the sidebar: Esc leaves
  * either whatever has the keys, and an answer another Mac may have taken is not shown as one that did not go. What was
  * being typed in «Add an item…» stays with its own checklist until it was added.
  */
@@ -10,8 +11,7 @@ import { openComponentPage, type ComponentPage } from './fixtures/component-page
 const ENTRY = `
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ChecklistPanel } from '@r/components/Checklists/ChecklistPanel'
-import { SidebarBots } from '@r/components/Sidebar/SidebarBots'
+${CHECKLISTS_VIEW}import { SidebarBots } from '@r/components/Sidebar/SidebarBots'
 
 document.hasFocus = () => true
 let state = 'needs_you'
@@ -48,8 +48,7 @@ function Panel({ there }: { there: boolean }) {
     const onMini = (list: object) => ({ ...list, other: { mac, rev: 'r' + state + added.length, itemRevs: { one: 'i' }, project: null, assigneeNames: {}, sessionNames: {} } })
     const lists = there ? [onMini(listNow()), onMini(second)].slice(gone ? 1 : 0) : [listNow()]
     Object.assign(window, { follow: () => setIndex(1) })
-    const nav = { checklists: lists, all: lists, current: lists[index], macs: [], onMac: null, setOnMac: nothing, index, page: () => setIndex((now) => 1 - now), select: nothing }
-    return <><button onClick={() => setOpen(true)}>open</button>{open && <ChecklistPanel nav={nav as never} workspaces={[]} todayKey="2026-12-24" onClose={() => setOpen(false)} style={{ position: 'fixed', top: 60, left: 10, width: 320 }} />}</>
+    return <><button onClick={() => setOpen(true)}>open</button>{open && <Checklists lists={lists} index={index} onIndex={setIndex} onBack={() => setOpen(false)} />}</>
 }
 function Page() {
     const [, setDrawn] = useState(0)
@@ -78,7 +77,7 @@ const show = async (where: Where): Promise<void> => {
     if (where === 'bots') await view.page.locator('[data-sidebar-bot-items-button="needs-you"]').click()
     else {
         await view.page.getByRole('button', { name: 'open', exact: true }).click()
-        // the panel puts the keys in its first field a moment after it opens
+        // the tab puts the keys in its first field a moment after it opens
         await expect(view.page.getByTestId('checklist-add-input')).toBeFocused()
     }
     await expect(box()).toBeEnabled()
@@ -87,7 +86,7 @@ const give = (result: unknown): Promise<void> => view.page.evaluate((given) => (
 
 for (const where of ['here', 'bots'] as const) {
     const holder = where === 'bots' ? list : panel
-    test(`Esc closes ${where === 'bots' ? 'the bot’s list' : 'the checklist panel'}: from the answer box, after an answer took the box away, with the keys on nothing`, async () => {
+    test(`Esc leaves ${where === 'bots' ? 'the bot’s list' : 'the Checklists tab'}: from the answer box, after an answer took the box away, with the keys on nothing`, async () => {
         await show(where)
         await box().fill('yes')
         await view.page.keyboard.press('Escape')
@@ -107,7 +106,7 @@ for (const where of ['here', 'bots'] as const) {
     })
 }
 
-test('what is half written at the bottom of the panel is there after an Esc in the answer box or on nothing; its own Esc drops it', async () => {
+test('what is half written at the bottom of the tab is there after an Esc in the answer box or on nothing; its own Esc drops it, and the next one leaves', async () => {
     const add = view.page.getByTestId('checklist-add-input')
     const open = view.page.getByRole('button', { name: 'open', exact: true })
     await show('here')
@@ -124,12 +123,15 @@ test('what is half written at the bottom of the panel is there after an Esc in t
     await expect(add).toHaveValue('write the caption')
     await expect(add).toBeFocused()
     await add.press('Escape')
+    await expect(add).toHaveValue('')
+    await expect(panel()).toBeVisible()
+    await add.press('Escape')
     await expect(panel()).toHaveCount(0)
     await open.click()
     await expect(add).toHaveValue('')
 })
 
-test('Esc closes the checklist panel after a refused deadline took its field away, and the words in the box stay', async () => {
+test('Esc leaves the Checklists tab after a refused deadline took its field away, and the words in the box stay', async () => {
     await show('other')
     await give({ ok: false, took: false, changed: true, message: 'It was changed on Mini meanwhile.' })
     await box().fill('ship it')
@@ -152,7 +154,7 @@ test.describe('an item being added on another Mac', () => {
     const end = (n: number, answer: unknown): Promise<void> => view.page.evaluate(([at, given]) => (window as unknown as { adds: Array<{ end: (answer: unknown) => void }> }).adds[at as number].end(given), [n, answer] as [number, unknown])
     const has = (text: string): Promise<void> => view.page.evaluate((words) => (window as unknown as { has: (text: string) => void }).has(words), text)
 
-    test('added after the panel was closed: not in the field when it opens again', async () => {
+    test('added after the tab went behind: not in the field when it opens again', async () => {
         await show('other')
         await add().fill('write the caption')
         await add().press('Enter')
@@ -182,12 +184,12 @@ test.describe('an item being added on another Mac', () => {
         await add().fill('for Release')
         await box().press('Escape')
         await reopen()
-        await view.page.getByTestId('checklist-next').click()
+        await pickChecklist(view.page, 'Second')
         await expect(view.page.getByTestId('checklist-title')).toHaveText('Second')
         await expect(add()).toHaveValue('')
         await add().fill('buy milk')
         await add().press('Enter')
-        await view.page.getByTestId('checklist-next').click()
+        await pickChecklist(view.page, 'Release')
         await expect(add()).toHaveValue('for Release')
         expect(await adds()).toEqual(['buy milk'])
     })
@@ -195,7 +197,7 @@ test.describe('an item being added on another Mac', () => {
     const call = (what: 'take' | 'follow'): Promise<void> => view.page.evaluate((name) => (window as unknown as Record<string, () => void>)[name](), what)
     const title = (): Locator => view.page.getByTestId('checklist-title')
 
-    for (const [how, change] of [['it was deleted', 'take'], ['the panel follows a session', 'follow']] as const) {
+    for (const [how, change] of [['it was deleted', 'take'], ['the tab follows a session', 'follow']] as const) {
         test(`the checklist changes while an item is typed, ${how}: the rest of the line goes nowhere`, async () => {
             await show('other')
             await add().click()
@@ -211,7 +213,7 @@ test.describe('an item being added on another Mac', () => {
             expect(await adds()).toEqual([])
             expect(await view.page.evaluate(() => (window as unknown as { outside: string[] }).outside)).toEqual([])
             if (change === 'follow') {
-                await view.page.getByTestId('checklist-next').click()
+                await pickChecklist(view.page, 'Release')
                 await expect(add()).toHaveValue('draft the ')
             }
             await add().click()
@@ -254,7 +256,7 @@ test.describe('an item being added on another Mac', () => {
         await view.page.keyboard.press('Enter')
         await expect(add()).toHaveValue('')
         expect(await adds()).toEqual([])
-        await view.page.getByTestId('checklist-next').click()
+        await pickChecklist(view.page, 'Release')
         await expect(add()).toHaveValue('사진 고르')
         await keys.detach()
     })
@@ -276,7 +278,7 @@ test.describe('an item being added on another Mac', () => {
 })
 
 for (const where of ['other', 'bots'] as const) {
-    test(`an answer another Mac may have taken: to be checked, not «unsent» — ${where === 'bots' ? 'the bot’s list' : 'the checklist panel'}`, async () => {
+    test(`an answer another Mac may have taken: to be checked, not «unsent» — ${where === 'bots' ? 'the bot’s list' : 'the Checklists tab'}`, async () => {
         await show(where)
         await give({ ok: false, unknown: true, message: 'No answer came back from Mini.' })
         await box().fill('ship it')
@@ -285,7 +287,7 @@ for (const where of ['other', 'bots'] as const) {
         await expect(view.page.getByTestId('checklist-item-answer-kept')).toHaveCount(0)
     })
 
-    test(`one that Mac refused comes back to the box — ${where === 'bots' ? 'the bot’s list' : 'the checklist panel'}`, async () => {
+    test(`one that Mac refused comes back to the box — ${where === 'bots' ? 'the bot’s list' : 'the Checklists tab'}`, async () => {
         await show(where)
         await give({ ok: false, took: false, message: 'It was asked again.' })
         await box().fill('ship it')

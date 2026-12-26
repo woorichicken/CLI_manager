@@ -2,9 +2,10 @@ import { useEffect, useRef, type RefObject } from 'react'
 import { onScreen } from '../utils/sessionInputFocus'
 
 /** Layers that take Esc themselves — a dialog, a menu, a preview, a popover (the Map's list, kept in step). */
-const ESCAPE_LAYERS = '[aria-modal="true"], [role="dialog"], [role="menu"], [data-file-preview], [data-testid="inbox-popover"], [data-testid="checklist-panel"], .fixed.inset-0'
+const ESCAPE_LAYERS = '[aria-modal="true"], [role="dialog"], [role="menu"], [data-file-preview], [data-testid="inbox-popover"], .fixed.inset-0'
 
 function holdsText(target: Node | null): boolean {
+    if (target instanceof HTMLInputElement && target.type === 'checkbox') return false
     if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return target.value.length > 0
     return target instanceof HTMLElement && target.isContentEditable && (target.textContent ?? '').length > 0
 }

@@ -19,6 +19,7 @@ export interface StarSession {
     remoteHost?: string
     cwd?: string
     command?: string
+    claudeConfigDir?: string
 }
 
 export interface StarredMessagesDeps {
@@ -59,7 +60,7 @@ export class StarredMessages {
     constructor(private readonly deps: StarredMessagesDeps) {}
 
     list(): StarredMessage[] {
-        return this.deps.store.list().map(({ text: _text, command: _command, ...shown }) => shown)
+        return this.deps.store.list().map(({ text: _text, command: _command, claudeConfigDir: _home, ...shown }) => shown)
     }
 
     /** The kept words, whole. Of the person's own message: without the answer it quotes, as Chat's Copy gives it. */
@@ -102,7 +103,8 @@ export class StarredMessages {
                 ...(turn.via?.from ? { from: masked(turn.via.from) } : {}),
                 ...(session.remoteHost ? { remoteHost: session.remoteHost } : {}),
                 ...(session.cwd ? { cwd: session.cwd } : {}),
-                ...(command && masked(command) === command ? { command } : {})
+                ...(command && masked(command) === command ? { command } : {}),
+                ...(session.claudeConfigDir ? { claudeConfigDir: session.claudeConfigDir } : {})
             }
             if (findStarredTurn(star, read) !== turnIndex) return { ok: false, message: 'This message cannot be told apart from the others in this conversation.' }
             this.deps.store.add(star)

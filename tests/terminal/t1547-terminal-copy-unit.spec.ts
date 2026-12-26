@@ -20,8 +20,9 @@ import { failingStep, type FailingStep } from './fixtures/failing-step'
 type Loader = (request: string, parent: unknown, isMain: boolean) => unknown
 const moduleWithLoad = Module as unknown as { _load: Loader }
 const realLoad = moduleWithLoad._load
-const sent: string[] = []
-const WINDOW = { isDestroyed: () => false, webContents: { send: (channel: string) => void sent.push(channel) } }
+/** Taken from the manager itself: a spec that ran before in this process may have loaded it with its own windows. */
+const drawnAnew: string[] = []
+const WINDOW = { isDestroyed: () => false, webContents: { send: () => undefined } }
 moduleWithLoad._load = function (request, parent, isMain) {
     if (request === 'node-pty') return {}
     if (request === 'electron') return { ipcMain: { handle: () => undefined, on: () => undefined }, BrowserWindow: { getAllWindows: () => [WINDOW] } }
@@ -533,6 +534,7 @@ test('T1547 a copy that lost nothing is left as it is, and one that is gone hold
 /** A real TerminalManager, its mirror, and what index.ts puts between them; the ptys are stand-ins. */
 function app() {
     const manager = new TerminalManager() as any
+    manager.redrawViews = (id: string) => void drawnAnew.push(id)
     const terminalMirror = new TerminalMirror(manager)
     const entry = fs.readFileSync(path.join(__dirname, '../../src/main/index.ts'), 'utf8')
     const from = entry.indexOf('terminalManager.setHistoryProvider({')
@@ -562,14 +564,14 @@ test('T1547 a new shell after the terminal host was lost: main types by its scre
     await mirror.adopt('s', { cols: 40, rows: 6 }, `${HISTORY}\x1b[?1049hall of it`, null, 'modes')
     ptys[0].end({ exitCode: -1, hostLost: true })
     expect(await mirror.flush('s')).toBe(false)
-    sent.length = 0
+    drawnAnew.length = 0
     manager.writeInput('s', '\r', 'direct')
     await expect.poll(() => ptys.length).toBe(2)
     ptys[1].print('$ ')
     expect(await mirror.flush('s')).toBe(true)
     expect(every(mirror)).toContain('line 0\n')
     expect(every(mirror)).toMatch(/\$$/)
-    expect(sent).toContain('terminal-redraw-s')
+    expect(drawnAnew).toContain('s')
 })
 
 test('T1547 «Start a new shell» while the terminal host is silent does the same', async () => {

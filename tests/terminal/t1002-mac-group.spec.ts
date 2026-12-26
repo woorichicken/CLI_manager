@@ -74,7 +74,7 @@ test('T1002 the Macs already registered become one group', async () => {
             expect((await mac.call('GET', '/v1/group')).json.group.rows.map((r: { name: string }) => r.name).sort()).toEqual(['June mini', 'MacBook', 'Office mini'])
         }
 
-        // the API reads it, and neither changes it nor takes a member out in passing
+        // the host calls never take a member out in passing
         for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) expect((await MacBook.call(method, '/v1/group', { id: 'x', rows: [] })).status, method).toBe(404)
         const member = `/v1/hosts/${encodeURIComponent('June mini')}`
         expect((await MacBook.call('DELETE', member)).json.error.code).toBe('in_group')
@@ -98,5 +98,32 @@ test('T1002 the Macs already registered become one group', async () => {
         await page.locator('[data-notices-button], button[title^="Notices"]').first().click()
         await page.getByRole('button', { name: /New notice/ }).click()
         await expect(page.locator('[data-notice-mac="all"]')).toHaveText('Whole group')
+
+        // the API takes one out and in again, and the open window follows
+        await page.keyboard.press('Escape')
+        await page.locator('button[title^="Settings"]').first().click()
+        await page.getByRole('button', { name: 'Remote hosts' }).click()
+        await expect(row('June mini')).toBeVisible()
+        const one = `/v1/group/macs/${encodeURIComponent('June mini')}`
+        const { plan } = (await MacBook.call('GET', `${one}/removal`)).json
+        expect(plan).toMatchObject({ name: 'June mini', from: ['MacBook', 'Office mini'], madeLogins: false })
+        expect((await MacBook.call('GET', '/v1/group')).json.members).toHaveLength(2)
+        expect(plan.effects.join(' ')).toContain('also ones the person added')
+        // meant as «only look», and passed on by another Mac: nothing goes
+        expect((await MacBook.call('DELETE', `${one}?dryRun=true`)).status).toBe(400)
+        expect((await MacBook.call('DELETE', one, { dry_run: true })).status).toBe(400)
+        const through = `/v1/hosts/${encodeURIComponent('Office mini')}/api`
+        expect((await MacBook.call('GET', `${through}/v1/group`)).json.members).toHaveLength(2)
+        for (const [method, path, body] of [['DELETE', one, undefined], ['POST', '/v1/group/macs', { macs: ['June mini'] }]] as const) {
+            const answer = await MacBook.call(method, through + path, body)
+            expect([answer.status, answer.json.error?.code], method).toEqual([403, 'forwarded_call'])
+        }
+        expect((await MacBook.call('POST', '/v1/group/macs', { macs: ['June mini'] })).json).toMatchObject({ added: [], already: ['June mini'] })
+        expect((await MacBook.call('GET', '/v1/group')).json.members).toHaveLength(2)
+        expect((await MacBook.call('DELETE', one)).json).toEqual({ removed: true, plan })
+        await expect(row('June mini')).toHaveCount(0)
+        await expect.poll(() => groupId(june), { timeout: 60_000 }).toBeUndefined()
+        await expect.poll(async () => (await office.call('GET', '/v1/group')).json.members.map((mac: { name: string }) => mac.name), { timeout: 60_000 }).toEqual(['MacBook'])
+        await shot(page, 'api-removed')
     })
 })

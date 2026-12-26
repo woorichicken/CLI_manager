@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { openComponentPage, type ComponentPage } from './fixtures/component-page'
+import { CHECKLISTS_VIEW, pickChecklist } from './fixtures/checklists-view'
 
 /**
  * T1368 — A change a checklist refused says so on that checklist and keeps the words: this Mac's when it is full, another
@@ -9,8 +10,7 @@ import { openComponentPage, type ComponentPage } from './fixtures/component-page
 const ENTRY = `
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ChecklistPanel } from '@r/components/Checklists/ChecklistPanel'
-
+${CHECKLISTS_VIEW}
 let full = true
 let second = false
 let reach = false
@@ -29,8 +29,7 @@ function Page() {
     const [itemRev, setItemRev] = useState('i')
     Object.assign(window, { asked, reachMini: () => { reach = true; setItemRev((now) => now + '') }, sleep: () => { asleep = true }, wake: () => { asleep = false }, changeThere: () => { revNow = 'i' + (Number(revNow.slice(1) || 1) + 1) }, showChange: () => setItemRev(revNow) })
     const lists = [own, twoOwn ? { ...own, id: 'c', title: 'Next' } : sameId ? { ...theirs, id: own.id } : { ...theirs, other: { ...theirs.other, itemRevs: { one: itemRev } } }]
-    const nav = { checklists: lists, all: lists, current: lists[index], macs: [], onMac: null, setOnMac: () => {}, index, page: () => setIndex((now) => 1 - now), select: () => {} }
-    return <ChecklistPanel nav={nav as never} workspaces={[]} todayKey="2026-12-24" onClose={() => {}} style={{ position: 'fixed', top: 10, left: 10, width: 320 }} />
+    return <Checklists lists={lists} index={index} onIndex={setIndex} />
 }
 createRoot(document.getElementById('root')!).render(<Page />)
 `
@@ -64,7 +63,7 @@ test('a refusal is not shown under another Mac\'s checklist of the same id', asy
     await view.page.getByTestId('checklist-add-input').fill('One more')
     await view.page.getByTestId('checklist-add-input').press('Enter')
     await expect(view.page.getByTestId('checklist-owner-problem')).toContainText(/not added/)
-    await view.page.getByTestId('checklist-next').click()
+    await pickChecklist(view.page, 'Theirs')
     await expect(view.page.getByTestId('checklist-title')).toHaveText('Theirs')
     await expect(view.page.getByText(/not added/)).toHaveCount(0)
 })
@@ -75,11 +74,11 @@ test('nor is another Mac\'s refusal under this Mac\'s checklist of the same id',
         page.twin()
         page.changeThere()
     })
-    await view.page.getByTestId('checklist-next').click()
+    await pickChecklist(view.page, 'Theirs')
     await expect(view.page.getByTestId('checklist-title')).toHaveText('Theirs')
     await view.page.getByTestId('checklist-item-check').click()
     await expect(view.page.getByTestId('checklist-owner-problem')).toContainText('changed on Mini')
-    await view.page.getByTestId('checklist-next').click()
+    await pickChecklist(view.page, 'Release')
     await expect(view.page.getByTestId('checklist-title')).toHaveText('Release')
     await expect(view.page.getByText(/changed on Mini/)).toHaveCount(0)
 })
@@ -89,13 +88,13 @@ test('a refusal that came while another checklist was shown is still there on th
     await view.page.evaluate(() => (window as unknown as { secondOwn: () => void }).secondOwn())
     await box.fill('One more')
     await box.press('Enter')
-    await view.page.getByTestId('checklist-next').click()
+    await pickChecklist(view.page, 'Next')
     await expect(view.page.getByTestId('checklist-title')).toHaveText('Next')
     await view.page.waitForTimeout(500)
     await box.fill('Something else')
     await box.press('Enter')
     await expect(box).toHaveValue('')
-    await view.page.getByTestId('checklist-next').click()
+    await pickChecklist(view.page, 'Release')
     await expect(view.page.getByTestId('checklist-title')).toHaveText('Release')
     await expect(view.page.getByTestId('checklist-owner-problem')).toContainText(/not added/)
 })
@@ -107,11 +106,11 @@ test('what is waited for on another Mac does not lock this Mac\'s checklist of t
         page.twin()
         page.makeRoom()
     })
-    await view.page.getByTestId('checklist-next').click()
+    await pickChecklist(view.page, 'Theirs')
     await expect(view.page.getByTestId('checklist-title')).toHaveText('Theirs')
     await box.fill('For the Mini')
     await box.press('Enter')
-    await view.page.getByTestId('checklist-next').click()
+    await pickChecklist(view.page, 'Release')
     await expect(view.page.getByTestId('checklist-title')).toHaveText('Release')
     await box.fill('For this Mac')
     await box.press('Enter')
@@ -121,7 +120,7 @@ test('what is waited for on another Mac does not lock this Mac\'s checklist of t
 test('an assignment refused because the item changed goes through when tried again on what is shown now', async () => {
     const call = (what: string): Promise<void> => view.page.evaluate((name) => (window as unknown as Record<string, () => void>)[name](), what)
     await call('reachMini')
-    await view.page.getByTestId('checklist-next').click()
+    await pickChecklist(view.page, 'Theirs')
     await expect(view.page.getByTestId('checklist-title')).toHaveText('Theirs')
     await view.page.locator('[data-checklist-item="one"]').click({ button: 'right' })
     await view.page.getByTestId('checklist-item-assign-bot').fill('release-bot')
@@ -139,7 +138,7 @@ test('an assignment that did not reach the Mac is not put over what someone else
     const form = view.page.getByTestId('checklist-item-assign')
     await call('reachMini')
     await call('sleep')
-    await view.page.getByTestId('checklist-next').click()
+    await pickChecklist(view.page, 'Theirs')
     await expect(view.page.getByTestId('checklist-title')).toHaveText('Theirs')
     await view.page.locator('[data-checklist-item="one"]').click({ button: 'right' })
     await view.page.getByTestId('checklist-item-assign-bot').fill('release-bot')
@@ -164,7 +163,7 @@ test('nor one that did not reach it after the person was told of an earlier chan
         await call('showChange')
     }
     await call('reachMini')
-    await view.page.getByTestId('checklist-next').click()
+    await pickChecklist(view.page, 'Theirs')
     await expect(view.page.getByTestId('checklist-title')).toHaveText('Theirs')
     await view.page.locator('[data-checklist-item="one"]').click({ button: 'right' })
     await view.page.getByTestId('checklist-item-assign-bot').fill('release-bot')
@@ -182,14 +181,13 @@ test('nor one that did not reach it after the person was told of an earlier chan
 })
 
 /**
- * The header's chip and the panel under it, and a Mac that keeps a checklist: `theirDue` is what is stored there, and its
+ * The header's chip and the tab, and a Mac that keeps a checklist: `theirDue` is what is stored there, and its
  * revision is what the deadline is.
  */
 const HEADER = `
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { HeaderChecklists } from '@r/components/Checklists/HeaderChecklists'
-
+${CHECKLISTS_VIEW}
 localStorage.clear()
 // the calendar would take the keys that are meant for the field
 HTMLInputElement.prototype.showPicker = () => { throw new Error('no calendar') }
@@ -220,11 +218,7 @@ const api = {
     getOwnerChecklist: async () => ({ ok: true, value: { checklist: { ...own, id: 'b', title: 'Theirs', due: world.theirDue ?? undefined }, revs: { rev: rev(), headRev: rev(), itemRevs: {} } } })
 }
 Object.assign(window, { api, world, setThere: (due: string | null) => { world.theirDue = due; void tell() } })
-function Header() {
-    const [open, setOpen] = useState(false)
-    return <HeaderChecklists open={open} onOpenChange={setOpen} compact={false} workspaces={[]} viewedSessionId={null} />
-}
-createRoot(document.getElementById('root')!).render(<Header />)
+createRoot(document.getElementById('root')!).render(<HeaderAndTab />)
 `
 
 interface World {
@@ -252,7 +246,7 @@ test.describe('a deadline refused because the checklist changed', () => {
         await expect(header.page.getByTestId('checklist-chip')).toHaveAttribute('data-checklist-id', 'a')
         await header.page.getByTestId('checklist-chip').click()
         await expect(header.page.getByTestId('checklist-title')).toHaveText('Release')
-        // the panel puts the keyboard there a moment after it opens, which would close a field opened before that
+        // the tab puts the keyboard there a moment after it opens, which would close a field opened before that
         await expect(header.page.getByTestId('checklist-add-input')).toBeFocused()
     })
     test.afterAll(async () => header.close())
@@ -265,7 +259,7 @@ test.describe('a deadline refused because the checklist changed', () => {
     const refusal = () => by('checklist-owner-problem')
     const openTheirs = async (due: string | null = null): Promise<void> => {
         await someoneSets(due)
-        await by('checklist-next').click()
+        await pickChecklist(header.page, 'Theirs')
         await expect(by('checklist-title')).toHaveText('Theirs')
         await by(due ? 'checklist-due' : 'checklist-set-due').click()
         await expect(field()).toBeFocused()
@@ -413,13 +407,13 @@ test.describe('a deadline refused because the checklist changed', () => {
         await someoneSets(THEIRS)
         await field().fill(MINE)
         await sent(1)
-        await by('checklist-next').click()
+        await pickChecklist(header.page, 'Release')
         await expect(by('checklist-title')).toHaveText('Release')
         await by('checklist-set-due').click()
         await header.page.waitForTimeout(1200)
         await expect(field()).toBeFocused()
         await expect(refusal()).toHaveCount(0)
-        await by('checklist-next').click()
+        await pickChecklist(header.page, 'Theirs')
         await theirsIsShown()
     })
 

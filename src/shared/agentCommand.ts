@@ -1,4 +1,5 @@
 import type { ConversationAgent } from './conversation'
+import { shQuote } from './remoteSession'
 import { DEFAULT_NEW_SESSION_VIEW } from './types'
 
 export type AliasResolver = (name: string) => string | undefined
@@ -189,6 +190,116 @@ export function newSessionOpensInChat(input: {
     return view === 'chat' && commandAgent(input.command, input.resolveAlias) !== null
 }
 
+/** The names agent-swap installs its one program under. */
+const ACCOUNT_LAUNCHERS = new Set(['cswap', 'claude-swap', 'agent-swap', 'aswap'])
+
+interface AccountLaunch {
+    /** Everything up to Claude's own words, the `--` before them included. */
+    head: string
+    /** The head is an alias that gives Claude options itself. */
+    headHasOptions?: true
+    claudeWords: string
+    /** The account by number or address; undefined when the line does not say it plainly. */
+    account?: string
+}
+
+/**
+ * `cswap run <account> [options] -- <words for Claude>`: Claude Code on a stored account, in that account's own
+ * configuration folder. agent-swap 0.1.0 hands on what follows the first `--` as it is, and none of its options takes a value.
+ */
+function readAccountLaunch(command: string | undefined, resolveAlias?: AliasResolver, depth = 0): AccountLaunch | null {
+    if (!command || depth > 4) return null
+    const { tokens } = lex(command)
+    const start = commandStart(tokens)
+    const program = tokens[start]
+    if (program?.kind !== 'word' || program.dynamic) return null
+    const isLauncher = ACCOUNT_LAUNCHERS.has(nameOf(program.text))
+    const alias = isLauncher || program.raw !== program.text ? null : readAccountLaunch(resolveAlias?.(program.text), resolveAlias, depth + 1)
+    if (!isLauncher && !alias) return null
+    if (alias && (alias.headHasOptions || lex(resolveAlias!(program.text)!).tokens.some(({ text }) => text === '--'))) {
+        const own = readCommand(`claude${alias.claudeWords}`, 'claude', undefined, 'line', 0)
+        // an alias with first words or a conversation of its own would replay them
+        if (!own.confident || own.stripped) return null
+        return { head: command.slice(0, program.end), headHasOptions: true, claudeWords: command.slice(program.end), account: alias.account }
+    }
+    if (isLauncher && tokens[start + 1]?.text !== 'run') return null
+    const from = isLauncher ? start + 2 : start + 1
+    const separator = tokens.findIndex(({ text }, at) => at >= from && text === '--')
+    const own = tokens.slice(from, separator < 0 ? undefined : separator)
+    if (own.some(({ kind, text }) => kind !== 'word' || text === '-h' || text === '--help')) return null
+    const named = own.find(({ text }) => !text.startsWith('-'))
+    return {
+        head: `${command.slice(0, tokens[from + own.length - 1].end)} --`,
+        claudeWords: separator < 0 ? '' : command.slice(tokens[separator].end),
+        account: named ? (named.dynamic ? undefined : named.text) : alias?.account
+    }
+}
+
+/** Whether a line starts Claude through an account launcher. */
+export function launchesClaudeAccount(command: string | undefined, resolveAlias?: AliasResolver): boolean {
+    return readAccountLaunch(command, resolveAlias) !== null
+}
+
+/** Where the words for Claude begin in the words of an account launcher's line, its `--` left behind; null for any other program. */
+export function launchedWordsAt(words: readonly string[]): number | null {
+    if (!ACCOUNT_LAUNCHERS.has(nameOf(words[0] ?? '')) || words[1] !== 'run') return null
+    const separator = words.indexOf('--')
+    return separator < 0 ? words.length : separator + 1
+}
+
+/** agent-swap 0.1.0 names an account's folder `<number>-<address>`, with `_` for what is no letter, digit, `.`, `_` or `-`. */
+function isFolderOf(account: string, home: string): boolean {
+    const folder = nameOf(home.replace(/\/+$/, ''))
+    if (/^\d+$/.test(account)) return folder.startsWith(`${account}-`)
+    return !account.includes('@') || folder.endsWith(`-${account.normalize('NFC').replace(/[^A-Za-z0-9._-]/gu, '_')}`)
+}
+
+/**
+ * The saved command that opens a conversation kept in `home` (undefined: Claude's usual folder) again. A launcher of another
+ * account is none. A bare `claude` stands for words the app does not know: of the launcher the session began with it gets the
+ * account, never the options, which may allow more than this conversation ran with.
+ */
+export function savedClaudeCommand(saved: { cliCommand?: string; initialCommand?: string }, home: string | undefined, resolveAlias?: AliasResolver): string | undefined {
+    const opens = (command: string): boolean => {
+        const account = readAccountLaunch(command, resolveAlias)?.account
+        return !home || account === undefined || isFolderOf(account, home)
+    }
+    const { cliCommand, initialCommand } = saved
+    const began = home && (!cliCommand || cliCommand === 'claude') ? readAccountLaunch(initialCommand, resolveAlias) : null
+    if (began && opens(initialCommand!)) {
+        if (!cliCommand) return initialCommand
+        if (!began.headHasOptions) return began.head
+    }
+    return cliCommand && opens(cliCommand) ? cliCommand : undefined
+}
+
+/**
+ * The lines a Claude running in `home` may have been started with, of those its session has. First what opens its conversation
+ * again; with a folder of its own also what is typed for that (it can lack an option the app does not know), and the first line.
+ */
+export function claudeCommandsOf(session: { cliToolName?: string; cliCommand?: string; initialCommand?: string }, home: string | undefined, resolveAlias?: AliasResolver): Array<string | undefined> {
+    const { initialCommand } = session
+    const own = session.cliToolName === 'claude' && session.cliCommand ? session.cliCommand
+        : initialCommand && decideAgentCommand(initialCommand, 'claude', resolveAlias).recognized ? initialCommand : undefined
+    const saved = savedClaudeCommand({ cliCommand: own, initialCommand }, home, resolveAlias)
+    if (!home) return [saved]
+    return [saved, saved && decideAgentCommand(saved, 'claude', resolveAlias).inputCommand, savedClaudeCommand({ initialCommand }, home, resolveAlias)]
+}
+
+const CONFIG_DIR = 'CLAUDE_CONFIG_DIR='
+
+/** `command` run with `home` as Claude's configuration folder, unless it picks that folder or an account itself. */
+export function inClaudeHome(command: string, home: string | undefined, resolveAlias?: AliasResolver): string {
+    if (!home || launchesClaudeAccount(command, resolveAlias)) return command
+    const { tokens } = lex(command)
+    const program = commandStart(tokens)
+    const set = tokens.slice(0, program).filter(({ text }) => text.startsWith(CONFIG_DIR)).at(-1)
+    if (set && (set.dynamic || /^['"]?~/.test(set.raw.slice(CONFIG_DIR.length)) || set.text === CONFIG_DIR + home)) return command
+    const runsByNode = /^(?:node|nodejs)$/.test(nameOf(tokens[program - 1]?.text ?? ''))
+    const at = tokens[runsByNode ? program - 1 : program]?.start ?? 0
+    return `${command.slice(0, at)}${CONFIG_DIR}${shQuote(home)} ${command.slice(at)}`
+}
+
 const AN_OPTION = /^-(?!-?$)/
 const ANY_VALUE = /(?:)/
 const SAFE_SANDBOX = /^(?:read-only|workspace-write)$/
@@ -228,6 +339,16 @@ interface ReadCommand extends AgentCommandDecision {
  * the first words cannot be told from one of them, nor a `;` in them from the end of a command.
  */
 export function decideAgentCommand(command: string | undefined, agent: ConversationAgent, resolveAlias?: AliasResolver, source: 'line' | 'process' = 'line'): AgentCommandDecision {
+    const launch = agent === 'claude' && source === 'line' ? readAccountLaunch(command, resolveAlias) : null
+    if (launch) {
+        const own = readCommand(`claude${launch.claudeWords}`, 'claude', undefined, 'line', 0)
+        const launched = (claude: string): string => launch.head + claude.slice('claude'.length)
+        return {
+            storedCommand: own.confident && !own.stripped ? command! : launched(own.storedCommand),
+            inputCommand: launched(own.inputCommand),
+            recognized: true, confident: own.confident, stripped: own.stripped
+        }
+    }
     const { storedCommand, inputCommand, recognized, confident, stripped } = readCommand(command, agent, resolveAlias, source, 0)
     return { storedCommand, inputCommand, recognized, confident, stripped }
 }
