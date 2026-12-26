@@ -229,7 +229,7 @@ for (const { what, shown, act, behind, typed } of WAYS) {
 }
 
 test.describe('T1546 the copy stops on the way', () => {
-    test('after the words: Enter is not pressed, and it says that the words are there', async () => {
+    test('after the words: Enter is not pressed, and it says that the words are there (a notice: that it is not known)', async () => {
         const text = await harness({ stop: 'after the words' })
         expect(await refused(text.api.sendInput(ID, { text: 'api words' }))).toMatchObject({ code: 'screen_behind', written: true })
         expect(text.keys).toEqual(['api words'])
@@ -237,7 +237,8 @@ test.describe('T1546 the copy stops on the way', () => {
         expect(await chat.chat.send(ID, 'chat words')).toMatchObject({ status: 'rejected', reason: 'not_submitted' })
         expect(chat.keys).toEqual(['chat words'])
         const notice = await harness({ stop: 'after the words' })
-        expect(await notice.chat.deliverNotice(ID, 'notice words', 0)).toEqual({ status: 'left' })
+        expect(await notice.chat.deliverNotice(ID, 'notice words', 0)).toEqual({ status: 'unknown' })
+        expect(notice.keys).toEqual(['notice words'])
         const loop = await harness({ stop: 'after the words' })
         expect(await loopRun(loop)).toBe('stuck')
         expect(loop.keys).toEqual(['loop words'])
