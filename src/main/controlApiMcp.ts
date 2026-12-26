@@ -1,3 +1,4 @@
+import { TEXT_HOOK_MAX_CHARACTERS } from '../shared/textHooks'
 import { ApiChecklist, ApiOutput, ApiWaitResult, ControlApiError, ControlApiService, NAMED_KEYS } from './ControlApiService'
 import { BOT_GIF_MAX_BYTES, BOT_GIF_MAX_FRAMES, BOT_GIF_MAX_SIDE } from '../shared/bots'
 
@@ -53,6 +54,16 @@ interface ToolDefinition {
 
 const sessionIdProperty = {
     session_id: { type: 'string', description: 'Session id returned by open_session or list_sessions.' }
+}
+
+const HOOK_PROPERTIES = {
+    when: { type: 'array', items: { type: 'string', enum: ['start', 'compact'] }, description: 'start: the session starts. compact: right after a compaction. Both when left out.' },
+    all: { type: 'boolean', description: 'Every session.' },
+    bots: { type: 'array', items: { type: 'string' }, description: "Bots' names." },
+    tags: { type: 'array', items: { type: 'string' } },
+    roles: { type: 'array', items: { type: 'string', enum: ['lead', 'work', 'talk', 'watch'] } },
+    session_ids: { type: 'array', items: { type: 'string' }, description: 'Whole session ids.' },
+    enabled: { type: 'boolean' }
 }
 
 const TOOLS: ToolDefinition[] = [
@@ -738,6 +749,31 @@ const TOOLS: ToolDefinition[] = [
         inputSchema: { type: 'object', properties: { notice_id: { type: 'string' } }, required: ['notice_id'] }
     },
     {
+        name: 'list_hooks',
+        description: "List the text hooks of Settings › Hooks: a text CLI Manager adds to a Claude Code conversation when a session starts and right after a compaction. Each says when, for whom, its words and files, who changed it last, and how often it was added this week.",
+        inputSchema: { type: 'object', properties: {} }
+    },
+    {
+        name: 'add_hook',
+        description: `Add a text hook. Say who it is for: all, or bots, tags, roles, session_ids. In the text "@~/path/file.md" names a file, read again each time it is added. ${TEXT_HOOK_MAX_CHARACTERS} characters at most, files included. The person sees who added it and can undo it.`,
+        inputSchema: { type: 'object', properties: { name: { type: 'string' }, text: { type: 'string' }, ...HOOK_PROPERTIES }, required: ['name', 'text'] }
+    },
+    {
+        name: 'update_hook',
+        description: 'Change a text hook, whoever made it: only what is given changes. Naming anyone it is for replaces the whole list.',
+        inputSchema: { type: 'object', properties: { hook_id: { type: 'string' }, name: { type: 'string' }, text: { type: 'string' }, ...HOOK_PROPERTIES }, required: ['hook_id'] }
+    },
+    {
+        name: 'remove_hook',
+        description: 'Remove a text hook. undo_hook brings it back for a week.',
+        inputSchema: { type: 'object', properties: { hook_id: { type: 'string' } }, required: ['hook_id'] }
+    },
+    {
+        name: 'undo_hook',
+        description: 'Take back the last change of a text hook.',
+        inputSchema: { type: 'object', properties: { hook_id: { type: 'string' } }, required: ['hook_id'] }
+    },
+    {
         name: 'inbox_list',
         description: "List the requests in CLI Manager's inbox, newest first, with whether the user has read each one.",
         inputSchema: {
@@ -1201,6 +1237,19 @@ function checklistItemsArg(items: unknown): unknown {
         : items
 }
 
+/** add_hook / update_hook arguments as the REST body: a `for` object when any of its keys is given. */
+function hookArgs(args: Record<string, unknown>): Record<string, unknown> {
+    const target = { all: bool(args, 'all') || undefined, bots: strList(args, 'bots'), tags: strList(args, 'tags'), roles: strList(args, 'roles'), sessionIds: strList(args, 'session_ids') }
+    const body = {
+        name: str(args, 'name'),
+        text: str(args, 'text'),
+        when: strList(args, 'when'),
+        enabled: bool(args, 'enabled'),
+        for: Object.values(target).some((value) => value !== undefined) ? target : undefined
+    }
+    return Object.fromEntries(Object.entries(body).filter(([, value]) => value !== undefined))
+}
+
 /** add_notice / update_notice arguments as the REST body: a `to` object when any target key is given. */
 function noticeArgs(args: Record<string, unknown>, creating: boolean): Record<string, unknown> {
     const body: Record<string, unknown> = {}
@@ -1573,6 +1622,16 @@ async function callTool(
             return JSON.stringify(await service.changeNotice(str(args, 'notice_id', true)!, 'release', { sessions: strList(args, 'sessions'), text: str(args, 'text') }), null, 1)
         case 'remove_notice':
             return JSON.stringify(await service.changeNotice(str(args, 'notice_id', true)!, 'remove'), null, 1)
+        case 'list_hooks':
+            return JSON.stringify(service.listTextHooks(), null, 1)
+        case 'add_hook':
+            return JSON.stringify(service.changeTextHook('create', undefined, hookArgs(args), client, caller), null, 1)
+        case 'update_hook':
+            return JSON.stringify(service.changeTextHook('update', str(args, 'hook_id', true), hookArgs(args), client, caller), null, 1)
+        case 'remove_hook':
+            return JSON.stringify(service.changeTextHook('remove', str(args, 'hook_id', true), {}, client, caller), null, 1)
+        case 'undo_hook':
+            return JSON.stringify(service.changeTextHook('undo', str(args, 'hook_id', true), {}, client, caller), null, 1)
         case 'inbox_list':
             return JSON.stringify(service.listInbox({ unreadOnly: bool(args, 'unread_only') }), null, 1)
         case 'checklist_list': {

@@ -4,6 +4,7 @@ import type { FitHereReason, FitHereResult, HostSize } from '../shared/types'
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, WorkspaceFolder, LoopState, LoopUpdatePayload, LoopSession, LoopDetectionConfig, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, NoticeView, NoticeDraft, NoticeCallResult, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, AppPageTabWithStatus } from '../shared/types'
 import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
 import type { StarReach, StarredMessage, StarReopenResult, StarResult, StarTurnRef } from '../shared/stars'
+import type { TextHookInput, TextHookResult, TextHooksState } from '../shared/textHooks'
 import type { ClosedMemo } from '../shared/closedMemos'
 import type { PhoneMacOrderEntry, PhoneState } from '../shared/types'
 import type { CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
@@ -391,6 +392,13 @@ declare global {
             /** Drops every read request (the inbox's «Clear read»); resolves to how many went. */
             clearInboxRead: () => Promise<number>
             /** Session notices (decision 0025) with every target session's state. */
+            getTextHooks: () => Promise<TextHooksState>
+            onTextHooksChanged: (callback: () => void) => () => void
+            saveTextHook: (id: string | null, input: TextHookInput) => Promise<TextHookResult>
+            removeTextHook: (id: string) => Promise<TextHookResult>
+            undoTextHook: (id: string) => Promise<TextHookResult>
+            suggestTextHookFiles: (typed: string) => Promise<string[]>
+            pickTextHookFile: () => Promise<string | null>
             getNotices: () => Promise<NoticeView[]>
             /** The other Macs a notice can go to (decision 0034). */
             getNoticeMacs: () => Promise<Array<{ id: string; name: string }>>

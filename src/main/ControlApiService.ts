@@ -88,6 +88,8 @@ import { REACHED_MAX,
     type NoticeSessionInfo,
     type NoticeStore
 } from './NoticeStore'
+import type { TextHooks, TextHookWho } from './TextHooks'
+import type { TextHookResult, TextHooksState, TextHookView } from '../shared/textHooks'
 import type { NoticeSessionView, Notice, NoticeMacs, NoticeTarget, NoticeView } from '../shared/types'
 import { isApiMessage, readApiInputEntries, type ApiInputEntry } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, sameAnswer, type AnswerRef, type ItemFilter } from './ChecklistStore'
@@ -738,6 +740,8 @@ export interface ControlApiDeps {
     checklists: ChecklistStore
     /** Session notices (decision 0025): the store, and every session as a notice target sees it. */
     notices?: NoticeStore
+    /** Text hooks (decision 0040). */
+    textHooks?: TextHooks
     noticeSessions?: () => NoticeSessionInfo[]
     /** The other Macs a notice can go to (decision 0034). */
     noticeMacs?: () => NoticeMac[]
@@ -3324,6 +3328,7 @@ export class ControlApiService {
             sessionsFromOtherMacs: () => this.sessionsFromOtherMacs(),
             claudeAccountOnThisMac: () => this.localClaudeAccount(),
             botWebhooks: () => this.botWebhooks(),
+            textHooks: () => this.listTextHooks(),
             remoteHosts: () => this.listRemoteHosts()
         }
         return SETTINGS_ELSEWHERE.map((entry) => {
@@ -3409,6 +3414,35 @@ export class ControlApiService {
             const said = /[.!?]$/.test(error.message) ? error.message : `${error.message}.`
             throw new ControlApiError(error.status, error.code, `${said} The request may have reached it — look before sending it again.`, { ...error.details, mayHaveReached: true })
         }
+    }
+
+    private textHookStore(): TextHooks {
+        if (!this.deps.textHooks) throw new ControlApiError(503, 'unavailable', 'Hooks are not available in this build.')
+        return this.deps.textHooks
+    }
+
+    /** Settings › Hooks (decision 0040). `removed`: taken out in the last week, for undo. */
+    listTextHooks(): { hooks: TextHookView[]; removed: TextHookView[]; problem?: string } {
+        const { hooks, problem }: TextHooksState = this.textHookStore().state()
+        const isRemoved = (hook: TextHookView): boolean => hook.change.what === 'removed'
+        return { hooks: hooks.filter((hook) => !isRemoved(hook)), removed: hooks.filter(isRemoved), ...(problem ? { problem } : {}) }
+    }
+
+    /** Every agent may add, change, remove and undo any hook (the person, 2026-12-26); who did it stays on the hook. */
+    changeTextHook(change: 'create' | 'update' | 'remove' | 'undo', id: string | undefined, body: Record<string, unknown>, client: string, caller?: string): { hook: TextHookView; problem?: string } {
+        const store = this.textHookStore()
+        const name = caller ? this.listSessionsForHooks().get(caller) : undefined
+        const who: TextHookWho = { via: 'api', by: name ?? client }
+        if (id !== undefined && !store.state().hooks.some((hook) => hook.id === id)) throw new ControlApiError(404, 'unknown_hook', `No hook ${id}. GET /v1/hooks lists them.`)
+        const result: TextHookResult =
+            change === 'create' ? store.create(body, who) : change === 'update' ? store.update(id!, body, who) : change === 'remove' ? store.remove(id!, who) : store.undo(id!, who)
+        if (!result.ok) throw new ControlApiError(400, 'bad_request', result.message)
+        const { hooks, problem } = store.state()
+        return { hook: hooks.find((hook) => hook.id === result.id)!, ...(problem ? { problem } : {}) }
+    }
+
+    private listSessionsForHooks(): Map<string, string> {
+        return new Map(((this.deps.store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((workspace) => (workspace.sessions ?? []).map((session) => [session.id, session.name] as const)))
     }
 
     listNotices(options: { session?: string } = {}): { notices: ApiNotice[] } {
