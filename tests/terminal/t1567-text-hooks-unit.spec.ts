@@ -9,7 +9,7 @@ import { TextHooks } from '../../src/main/TextHooks'
 import { ControlApiServer } from '../../src/main/ControlApiServer'
 import { ControlApiService } from '../../src/main/ControlApiService'
 import { checkTextHook, textHookCommand, textHookNamesIn, textHookParts, TEXT_HOOK_WHENS, type TextHookSession } from '../../src/shared/textHooks'
-import { fileMentionAt, withFileMention } from '../../src/renderer/src/components/Hooks/fileMention'
+import { fileMentionAt, offeredFiles, withFileMention } from '../../src/renderer/src/components/Hooks/fileMention'
 import { noRoomWords } from '../../src/renderer/src/components/Hooks/textHookWords'
 import { parseClaudeTranscript } from '../../src/main/transcript/claudeTranscript'
 import { DEFAULT_CONTROL_API } from '../../src/shared/types'
@@ -117,7 +117,7 @@ test('a file that went missing, grew or turned into a folder holds nothing up: t
     expect(start(app, 'startup', 'lead-1')).toContain('could not be read)\nafter')
     fs.rmdirSync(file)
     fs.writeFileSync(file, 'long '.repeat(200_000))
-    expect(start(app, 'startup', 'lead-1')).toBe('[CLI Manager hook «F»] was left out: no room for it.\n\n')
+    expect(start(app, 'startup', 'lead-1')).toBe('[CLI Manager] No room for these hooks, so they were left out: «F»\n')
     expect(app.hooks.state().hooks[0]).toMatchObject({ tooLong: true, leftOut: 2, files: [{ problem: 'is larger than 40 KB' }] })
     fs.rmSync(file)
     spawnSync('mkfifo', [file])
@@ -266,7 +266,7 @@ test('several hooks in one session: only what fits, whole, and only that is coun
     const out = start(app, 'startup', 'lead-1')
     expect(out.length).toBeLessThan(10_000)
     expect(out).toContain(texts.First)
-    expect(out).toContain('[CLI Manager hook «Second»] was left out: no room for it.')
+    expect(out).toContain('left out: «Second»\n')
     expect(out).not.toContain('bbb')
     expect(out, 'a shorter one after it still goes in').toContain(texts.Third)
     expect(textHookNamesIn(out)).toEqual(['First', 'Third'])
@@ -277,10 +277,63 @@ test('several hooks in one session: only what fits, whole, and only that is coun
 
     // two letters of JavaScript each, as Claude Code counts them: 450 more no longer fit
     app.hooks.update(ids[2], { text: '😀'.repeat(490) }, PERSON)
-    expect(start(app, 'startup', 'lead-1')).toContain('«Third»] was left out')
+    expect(start(app, 'startup', 'lead-1')).toContain('left out: «Second», «Third»\n')
     expect(app.hooks.state().hooks[2].leftOut).toBe(1)
     app.hooks.update(ids[0], { enabled: false }, PERSON)
     expect(app.hooks.state().hooks.map((hook) => hook.leftOut)).toEqual([0, 0, 1])
+})
+
+test('whatever is left out, the whole stays under what Claude Code cuts', () => {
+    for (const [count, name] of [[1, 'n'], [3, 'n'], [4, 'n'], [48, 'n'], [48, '긴'.repeat(57)], [48, '😀'.repeat(28)]] as const) {
+        const app = make({ sessions: [LEAD] })
+        const first = 'a'.repeat(7990)
+        id(app.hooks.create({ name: 'First', when: ['start'], for: { all: true }, text: first }, PERSON))
+        for (let index = 0; index < count; index++) id(app.hooks.create({ name: `${name}${index}`, when: ['start'], for: { all: true }, text: 'b'.repeat(2000) }, PERSON))
+        const out = start(app, 'startup', 'lead-1')
+        expect(out.length, `${count} × ${name}`).toBeLessThan(10_000)
+        expect(out).toContain(first)
+        expect(out.trim().split('\n').at(-1)).toBe(`[CLI Manager] No room for these hooks, so they were left out: ${[0, 1, 2].slice(0, count).map((index) => `«${name}${index}»`).join(', ')}${count > 3 ? ` and ${count - 3} more` : ''}`)
+        expect(textHookNamesIn(out)).toEqual(['First'])
+        fs.rmSync(app.root, { recursive: true })
+    }
+})
+
+test('a start that cannot write its lists leaves the words the old ones name', () => {
+    const app = make()
+    id(app.hooks.create({ name: 'n', for: { all: true }, text: 'v1' }, PERSON))
+    const [saved] = app.kept.get('textHooks') as Array<Record<string, unknown>>
+    const lists = path.join(app.root, 'text-hooks/sessions')
+    fs.chmodSync(lists, 0o500)
+    const next = make({ saved: [{ ...saved, text: 'v2' }] })
+    try {
+        next.hooks.start()
+        expect(next.hooks.state().problem).toContain('could not be written out')
+        expect(start(next, 'startup', 'lead-1')).toContain('v1')
+    } finally {
+        fs.chmodSync(lists, 0o700)
+    }
+    next.hooks.start()
+    expect(start(next, 'startup', 'lead-1')).toContain('v2')
+    expect(fs.readdirSync(path.join(app.root, 'text-hooks/words'))).toHaveLength(1)
+})
+
+test('a folder with a space in its name: into it, and to its file, by the menu', () => {
+    const folder = withFileMention('see @~/Pro now', 4, 10, '~/Project Notes/')
+    const inside = fileMentionAt(folder.text, folder.caret)!
+    expect(inside.typed).toBe('~/Project Notes/')
+    const file = withFileMention(folder.text, inside.from, inside.to, '~/Project Notes/a b.md')
+    expect(textHookParts(file.text).filter((part) => 'file' in part)).toEqual([{ file: '~/Project Notes/a b.md' }])
+    expect(file.text).toBe('see @"~/Project Notes/a b.md"  now')
+    const again = fileMentionAt(file.text, file.text.indexOf('" '))!
+    expect(withFileMention(file.text, again.from, again.to, '~/x.md').text, 'also over one that was closed').toBe('see @~/x.md   now')
+    expect(checkTextHook({ name: 'n', for: { all: true }, text: 'x\n@"~/Project Notes/\ny' })).toEqual({ ok: false, message: 'A file after @" has no closing "' })
+})
+
+test('the last answer offers only what still fits, and nothing for another @', () => {
+    const answer = { from: 4, paths: ['~/note.md', '~/notes/'] }
+    expect(offeredFiles(answer, { from: 4, to: 7, typed: 'NO' })).toEqual(answer.paths)
+    expect(offeredFiles(answer, { from: 4, to: 11, typed: '~/notes' })).toEqual(['~/notes/'])
+    expect(offeredFiles(answer, { from: 9, to: 12, typed: 'no' })).toEqual([])
 })
 
 test('the @ menu writes over the @ it was opened for, and a chosen file is always one', () => {

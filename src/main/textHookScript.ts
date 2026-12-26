@@ -5,6 +5,9 @@ import { HOOK_MARKER } from './hookScripts'
 /** One tagged file, in bytes: whatever its letters, more than a session has room for, so a file cut here is never added. */
 export const TEXT_HOOK_FILE_BYTES = 40_000
 
+/** Hooks left out that are named; the others are a number. With names of 60 letters the line stays far below what is free over a session's room. */
+const TEXT_HOOK_NAMES_SAID = 3
+
 /**
  * The SessionStart hook that prints a session's text hooks: what it prints, Claude Code adds to the conversation.
  *
@@ -36,6 +39,8 @@ words_of() {
   done
 }
 room=${TEXT_HOOK_SESSION_CHARACTERS}
+left=0
+names=
 {
   while IFS= read -r hook; do
     case "$hook" in ''|*[!a-z0-9-]*) continue ;; esac
@@ -44,14 +49,20 @@ room=${TEXT_HOOK_SESSION_CHARACTERS}
     # Claude Code counts as JavaScript does: a letter past the first 65,536 is two
     length=$(($(printf '%s\\n\\n' "$words" | iconv -c -f UTF-8 -t UTF-16LE | wc -c) / 2))
     if [ "$length" -gt "$room" ]; then
-      IFS= read -r heading < "$folder/words/$hook/000.txt"
-      printf '%s was left out: no room for it.\\n\\n' "$heading"
+      left=$((left + 1))
+      if [ "$left" -le ${TEXT_HOOK_NAMES_SAID} ]; then
+        IFS= read -r name < "$folder/words/$hook/000.txt"
+        name=\${name#*«}
+        names="$names\${names:+, }«\${name%»*}»"
+      fi
       continue
     fi
     room=$((room - length))
     printf '%s\\n\\n' "$words"
     printf '%s %s %s %s\\n' "$(date +%s)" "$1" "$CLIMANAGER_SESSION_ID" "$hook" >> "$folder/added.log"
   done < "$list"
+  if [ "$left" -gt ${TEXT_HOOK_NAMES_SAID} ]; then names="$names and $((left - ${TEXT_HOOK_NAMES_SAID})) more"; fi
+  if [ "$left" -gt 0 ]; then printf '[CLI Manager] No room for these hooks, so they were left out: %s\\n' "$names"; fi
 } 2>/dev/null
 exit 0
 `

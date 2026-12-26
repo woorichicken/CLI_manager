@@ -12,7 +12,10 @@ export const TEXT_HOOK_WHENS: readonly TextHookWhen[] = ['start', 'compact']
 
 /** Claude Code keeps only a preview of what a hook prints past about 10,000 characters (2.1.358: 8,000 whole, 12,000 cut). */
 export const TEXT_HOOK_MAX_CHARACTERS = 8000
-/** All a session gets at once, headings included: what does not fit is left out whole. Cut from 10,000 on (2.1.358). */
+/**
+ * All the hooks a session gets at once, headings included: one that does not fit is left out whole. Claude Code cuts from
+ * 10,000 on (2.1.358); the line that names what was left out stands in what is free above this.
+ */
 export const TEXT_HOOK_SESSION_CHARACTERS = 9000
 export const TEXT_HOOK_NAME_MAX = 60
 export const TEXT_HOOKS_MAX = 50
@@ -144,6 +147,13 @@ export function textHookFiles(text: string): string[] {
     return [...new Set(textHookParts(text).flatMap((part) => ('file' in part ? [part.file] : [])))]
 }
 
+/** What is typed after an `@`, as a path: words that are none are looked for in the home folder. */
+export function typedFilePath(typed: string): string {
+    return typed.startsWith('/') || typed.startsWith('~/') ? typed : `~/${typed.replace(/^~/, '')}`
+}
+
+const OPEN_QUOTE = /(?:^|\s)@"[^"\n]*$/m
+
 export function mentionFile(path: string): string {
     return /\s/.test(path) ? `@"${path}"` : `@${path}`
 }
@@ -225,6 +235,7 @@ function checkText(value: unknown): Checked<string> {
     const text = value.replace(/\r\n?/g, '\n').trim()
     if (text.includes('\u0000')) return refuse('text may not hold a NUL')
     if (text.length > TEXT_HOOK_MAX_CHARACTERS) return refuse(`text is limited to ${TEXT_HOOK_MAX_CHARACTERS} characters`)
+    if (OPEN_QUOTE.test(text)) return refuse('A file after @" has no closing "')
     if (textHookFiles(text).length > TEXT_HOOK_FILES_MAX) return refuse(`At most ${TEXT_HOOK_FILES_MAX} files in one hook`)
     return { ok: true, value: text }
 }

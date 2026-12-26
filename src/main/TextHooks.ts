@@ -8,6 +8,7 @@ import {
     textHookHeading,
     textHookIsFor,
     textHookParts,
+    typedFilePath,
     TEXT_HOOK_MAX_CHARACTERS,
     TEXT_HOOK_SCRIPT_NAME,
     TEXT_HOOK_SESSION_CHARACTERS,
@@ -142,8 +143,8 @@ export class TextHooks {
 
     /** At app start: the settings entries are put right again, and what the script reads is written anew. */
     start(): void {
-        this.apply()
-        if (this.deps.heldBecause) return
+        // the lists on disk may still name the words of before
+        if (!this.apply()) return
         try {
             this.prune()
         } catch (error) {
@@ -188,10 +189,11 @@ export class TextHooks {
         return this.hooks.filter((hook) => hook.enabled && !isRemoved(hook))
     }
 
-    private apply(): void {
+    /** Whether what the script reads is written out as it is now. */
+    private apply(): boolean {
         if (this.deps.heldBecause) {
             this.problem = this.deps.heldBecause
-            return
+            return false
         }
         const on = this.active().length > 0
         try {
@@ -199,10 +201,11 @@ export class TextHooks {
             if (on || existsSync(this.folder)) this.writeSessions()
         } catch (error) {
             this.problem = `The hooks could not be written out: ${error instanceof Error ? error.message : String(error)}`
-            return
+            return false
         }
         this.problem = this.deps.install(on, this.scriptPath).problem
         if (this.problem) console.error('[text-hooks]', this.problem)
+        return true
     }
 
     private writeScript(): void {
@@ -274,7 +277,7 @@ export class TextHooks {
 
     /** Files and folders (ending in `/`) that begin as typed after the `@`; words that are no path are looked for in the home folder. */
     suggestFiles(typed: string): string[] {
-        const path = typed.startsWith('/') || typed.startsWith('~/') ? typed : `~/${typed.replace(/^~/, '')}`
+        const path = typedFilePath(typed)
         const cut = path.lastIndexOf('/') + 1
         const [folder, start] = [path.slice(0, cut), path.slice(cut).normalize('NFC').toLowerCase()]
         try {

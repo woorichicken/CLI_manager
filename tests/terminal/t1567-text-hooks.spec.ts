@@ -191,6 +191,8 @@ test('T1567 a form left open: what an agent changed meanwhile stays, and the @ m
     const manager = path.join(root, 'manager')
     fs.mkdirSync(path.join(home, '.claude'), { recursive: true })
     fs.writeFileSync(path.join(home, 'note.md'), 'note')
+    fs.mkdirSync(path.join(home, 'Project Notes'))
+    fs.writeFileSync(path.join(home, 'Project Notes/plan.md'), 'plan')
     let ctx: LaunchResult | undefined
     try {
         ctx = await launchAppWithWorkspaces([{ id: 'w', name: 'T1567F', path: root, sessions: [] }], {
@@ -215,6 +217,15 @@ test('T1567 a form left open: what an agent changed meanwhile stays, and the @ m
 
         await page.locator('[data-text-hook-open]').click()
         const area = page.getByTestId('text-hook-text')
+        await area.fill('@~/Pro')
+        await expect(page.getByTestId('text-hook-files-menu')).toHaveText('~/Project Notes/')
+        await area.press('Enter')
+        await expect(page.getByTestId('text-hook-files-menu')).toHaveText('~/Project Notes/plan.md')
+        await area.press('Enter')
+        await page.getByTestId('text-hook-save').click()
+        await expect(page.locator('[data-text-hook]')).toContainText('@plan.md')
+        expect((await api('GET', '/v1/hooks')).hooks[0].files).toEqual([{ path: '~/Project Notes/plan.md', characters: 4 }])
+        await page.locator('[data-text-hook-open]').click()
         await area.fill(' keep these words')
         await area.press('Meta+ArrowLeft')
         await area.pressSequentially('@~/no')
@@ -228,6 +239,16 @@ test('T1567 a form left open: what an agent changed meanwhile stays, and the @ m
         await expect(menu).toHaveText('~/note.md')
         await area.press('Enter')
         await expect(area).toHaveValue('@~/note.md ')
+
+        // the other @ is asked about anew: until the answer is here, nothing of the last one can be taken
+        await area.fill('@~/no\n@~/Pro')
+        await expect(menu).toHaveText('~/Project Notes/')
+        await ctx.app.evaluate(({ ipcMain }) => {
+            ipcMain.removeHandler('suggest-text-hook-files')
+            ipcMain.handle('suggest-text-hook-files', () => new Promise(() => undefined))
+        })
+        for (let step = 0; step < '\n@~/Pro'.length; step++) await area.press('ArrowLeft')
+        await expect(menu).toHaveCount(0)
     } finally {
         if (ctx) await closeApp(ctx)
         fs.rmSync(root, { recursive: true, force: true })

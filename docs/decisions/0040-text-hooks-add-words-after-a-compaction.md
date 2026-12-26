@@ -27,7 +27,7 @@ Autocron acts at a time and a notice is typed once into each session. Nothing ac
 - **`@~/file` is read when the words are added**, not when the hook is saved, so editing the file is enough. When saving, a missing, binary,
   protected (0010's list) or over-long file is refused; one that breaks later leaves a line saying so, and the rest is added.
 - **8,000 characters a hook, files included, and 9,000 a session at once**: Claude Code keeps only a preview from 10,000 on (2.1.358: 9,900 whole, 10,100 cut; an emoji counts as two). The script counts as it prints: a hook that
-  no longer fits — a file grew, or others came before it — is left out whole, with one line naming it, and is not counted as added. Settings › Hooks says so beforehand.
+  no longer fits — a file grew, or others came before it — is left out whole and not counted as added; one line at the end names the first three left out. Settings › Hooks says so beforehand.
 
 **How it gets there.** While a hook is on, two entries stand under `SessionStart` in `~/.claude/settings.json`. They run
 `~/.climanager/hooks/climanager-text-hooks.sh`, which prints what the app wrote for the session named by `CLIMANAGER_SESSION_ID`

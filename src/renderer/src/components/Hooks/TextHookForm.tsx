@@ -11,7 +11,7 @@ import {
     type TextHookWhen
 } from '../../../../shared/textHooks'
 import { SESSION_WORK_ROLES, SESSION_WORK_ROLE_LABELS, type SessionWorkRole } from '../../../../shared/sessionLabels'
-import { fileMentionAt, withFileMention, type FileMention } from './fileMention'
+import { fileMentionAt, offeredFiles, withFileMention, type FileMention } from './fileMention'
 import { WHEN_LABELS } from './textHookWords'
 
 const FIELD = 'w-full rounded bg-black/30 border border-white/10 px-2 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500/60'
@@ -88,7 +88,7 @@ export function TextHookForm({ hook, onDone, open }: TextHookFormProps): React.R
     const [problem, setProblem] = useState<string | null>(null)
     const [busy, setBusy] = useState(false)
     const [mention, setMention] = useState<FileMention | null>(null)
-    const [found, setFound] = useState<string[]>([])
+    const [answer, setAnswer] = useState<{ from: number; paths: string[] }>({ from: -1, paths: [] })
     const [picked, setPicked] = useState(0)
     const area = useRef<HTMLTextAreaElement>(null)
     const choices = useChoices()
@@ -96,11 +96,11 @@ export function TextHookForm({ hook, onDone, open }: TextHookFormProps): React.R
     const files = useMemo(() => textHookFiles(text).filter((path) => !path.endsWith('/')), [text])
 
     useEffect(() => {
-        if (!mention) return setFound([])
+        if (!mention) return
         let alive = true
         window.api.suggestTextHookFiles(mention.typed).then((paths) => {
             if (!alive) return
-            setFound(paths)
+            setAnswer({ from: mention.from, paths })
             setPicked(0)
         }).catch(() => undefined)
         return () => {
@@ -108,6 +108,7 @@ export function TextHookForm({ hook, onDone, open }: TextHookFormProps): React.R
         }
     }, [mention])
 
+    const found = mention ? offeredFiles(answer, mention) : []
     const insert = (path: string, from: number, to: number): void => {
         const next = withFileMention(text, from, to, path)
         setText(next.text)
