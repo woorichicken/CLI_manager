@@ -129,6 +129,20 @@ test('T1597 a job nobody changed is saved, and one that is gone is still gone', 
     expect(service.update(seen.id, FORM, seen)).toEqual({ ok: false, message: 'no such job' })
 })
 
+for (const [what, name] of [['left as it was', 'Digest'], ['emptied', '']] as const) {
+    test(`T1597 a job that is gone is not another one whose name is its id: the name ${what}`, () => {
+        const { service, seen } = opened()
+        const other = service.create({ name: seen.id, schedule: '0 8 * * *', agent: 'claude', cwd: '/w', prompt: 'go' }, 'app')
+        if (!other.ok) throw new Error(other.message)
+        service.remove(seen.id)
+        expect(service.get(seen.id)?.id, 'by name it is found, as the Control API and clim ask').toBe(other.cron.id)
+        for (const saw of [seen, structuredClone(other.cron)]) expect(service.update(seen.id, { ...FORM, name }, saw), 'also when it is saved again').toEqual({ ok: false, message: 'no such job' })
+        expect(service.get(other.cron.id)).toEqual(other.cron)
+        expect(service.update(seen.id, { enabled: false }).ok, 'a save that says nothing it saw still goes by name').toBe(true)
+        expect(service.get(other.cron.id)?.enabled).toBe(false)
+    })
+}
+
 test('T1597 a save that does not say what it saw changes the job as before: Pause, the Control API', () => {
     const { service, seen, now } = opened()
     service.update(seen.id, { schedule: '0 9 * * *' })
