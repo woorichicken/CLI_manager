@@ -620,7 +620,7 @@ export class ConversationService {
             if (!read) return ''
             // this read took the new records: the next poll will see nothing new, so whoever watches is told here
             if (read.changed) this.bump(sessionId, entry)
-            const reply = replyForThread({ turns: read.turns, totalTurns: read.turns.length }, anchor)
+            const reply = replyForThread({ turns: read.turns, totalTurns: read.turns.length, agent, truncated: read.truncated }, anchor)
             return reply ? replyQuote(reply) : ''
         } catch (error) {
             console.warn('[conversation] thread quote read failed', sessionId, error)

@@ -499,6 +499,7 @@ interface ClaudeTranscriptOptions {
 
 interface ClaudeParseState {
   turns: ConversationTurn[];
+  seenUuids: Set<string>;
   /** Tool parts still waiting for their result, by tool_use id. */
   pending: Map<string, Extract<ConversationPart, { kind: "tool" }>>;
   /** Every tool part by its tool_use id: a host tool result answers its call after Claude Code's own result did. */
@@ -518,7 +519,7 @@ interface ClaudeParseState {
 
 function claudeParseState(options: ClaudeTranscriptOptions): ClaudeParseState {
   return {
-    turns: [], pending: new Map(), calls: new Map(), atWork: false, completed: false,
+    turns: [], seenUuids: new Set(), pending: new Map(), calls: new Map(), atWork: false, completed: false,
     noticed: options.noticed ?? new Set(), lastPrompt: null, peersSeen: new Set(), dequeued: 0, promptSinceDequeue: false,
   };
 }
@@ -833,7 +834,12 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
       } catch {
         continue; // a torn tail line while Claude is mid-append
       }
-      if (entry !== null && typeof entry === "object") fold(entry);
+      if (entry === null || typeof entry !== "object") continue;
+      if (typeof entry.uuid === "string" && entry.uuid.length > 0) {
+        if (state.seenUuids.has(entry.uuid)) continue;
+        state.seenUuids.add(entry.uuid);
+      }
+      fold(entry);
     }
   };
   return {
