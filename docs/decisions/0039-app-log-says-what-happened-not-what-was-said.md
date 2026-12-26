@@ -45,6 +45,10 @@ recognise a conversation. The person chose on 2026-12-24: a log on this Mac, on 
 - **Other changes** include `remote-chat-behind` after a minute behind and `remote-chat-caught-up` once, `input-refused`, `input-not-submitted` and
   `input-into-shell` — input that went in is not logged. `not-tidied-at-start` names what could
   not be saved before the first window (`step`), once a start.
+  `dictation-recognition-error` records a Speech error that triggers a retry or ends recognition. It carries `domain`
+  (`kAFAssistantErrorDomain`, `kLSRErrorDomain`, or `other`), the numeric `code`, and `restarts` already started in the run.
+  Repeats are grouped by domain and number. Silence and an ordinary stop produce no event. The error message,
+  transcript, and microphone name stay out of this log. [Apple’s Speech error table](https://developer.apple.com/documentation/speech/sfspeechrecognitiontask/error)
 
 `app-start` with no `app-exit` of the same `pid` before the next one: the app was killed, or the Mac went down. A second launch that
 hands over to the first writes both lines too. `input-into-shell` says a shell was in front right after: sending an agent `/exit` does that as well.

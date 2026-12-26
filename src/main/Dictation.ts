@@ -15,6 +15,7 @@ import {
 } from '../shared/dictation'
 import { addDictationResult, dictationTranscriptText, emptyDictationTranscript, type DictationTranscript } from '../shared/dictationTranscript'
 import type { DictationRecorder } from './DictationLog'
+import { appLog } from './appLog'
 
 /**
  * Runs the dictation helper (native/dictation/main.swift) for the Chat view's mic button.
@@ -176,8 +177,15 @@ export class DictationService {
         }
 
         createInterface({ input: child.stdout }).on('line', (line) => {
-            let event = parseLine(id, line)
+            let event = parseHelperLine(id, line)
             if (!event || run.settled) return
+            if (event.type === 'recognition-error') {
+                const { domain, code, restarts } = event
+                if (!run.cancelled && !run.child.stdin.writableEnded) {
+                    appLog.event('dictation-recognition-error', { domain, code, restarts }, ['code'])
+                }
+                return
+            }
             if (event.type === 'partial' || event.type === 'final') {
                 run.transcript = addDictationResult(run.transcript, event.text)
                 event = { ...event, text: dictationTranscriptText(run.transcript) }
@@ -307,14 +315,26 @@ function listeningLocale(line: string): string {
     }
 }
 
-/** One stdout line of `listen` as an event for the window, or null for anything else. */
+type RecognitionDiagnostic = {
+    type: 'recognition-error'
+    domain: 'kAFAssistantErrorDomain' | 'kLSRErrorDomain' | 'other'
+    code: number
+    restarts: number
+}
+
 export function parseLine(id: number, line: string): DictationEvent | null {
+    const event = parseHelperLine(id, line)
+    return event?.type === 'recognition-error' ? null : event
+}
+
+function parseHelperLine(id: number, line: string): DictationEvent | RecognitionDiagnostic | null {
     let raw: Record<string, unknown>
     try {
         raw = JSON.parse(line) as Record<string, unknown>
     } catch {
         return null
     }
+    if (!raw || typeof raw !== 'object') return null
     const text = typeof raw.text === 'string' ? raw.text : ''
     switch (raw.type) {
         case 'listening':
@@ -323,6 +343,17 @@ export function parseLine(id: number, line: string): DictationEvent | null {
             return { id, type: 'partial', text }
         case 'final':
             return { id, type: 'final', text }
+        case 'recognition-error': {
+            const { domain, code, restarts } = raw
+            if (typeof code !== 'number' || !Number.isSafeInteger(code) ||
+                typeof restarts !== 'number' || !Number.isSafeInteger(restarts) || restarts < 0) return null
+            return {
+                type: 'recognition-error',
+                domain: domain === 'kAFAssistantErrorDomain' || domain === 'kLSRErrorDomain' ? domain : 'other',
+                code,
+                restarts
+            }
+        }
         case 'error': {
             const code = typeof raw.code === 'string' && HELPER_ERRORS.has(raw.code as DictationErrorCode) ? (raw.code as DictationErrorCode) : 'helper_failed'
             return { id, type: 'error', code, message: typeof raw.message === 'string' ? raw.message : 'Dictation failed.' }

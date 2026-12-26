@@ -13,6 +13,8 @@
         { "name": "the end of an utterance (macOS 14 metadata): what follows is new", "results": [{ "text": "hello world", "end": true }, { "text": "hello" }], "expected": "hello world hello" },
         { "name": "a short answer, its end marked, then longer new words", "results": [{ "text": "네", "end": true }, { "text": "알겠습니다 진행해" }], "expected": "네 알겠습니다 진행해" },
         { "name": "the end of an utterance, then the whole text again: nothing twice", "results": [{ "text": "hello world", "end": true }, { "text": "hello world again" }], "expected": "hello world again" },
-        { "name": "the final result of the last utterance only", "results": [{ "text": "hello world" }, { "text": "next words" }, { "text": "next words." }], "expected": "hello world next words." }
+        { "name": "the final result of the last utterance only", "results": [{ "text": "hello world" }, { "text": "next words" }, { "text": "next words." }], "expected": "hello world next words." },
+        { "name": "a new task can recognize the same words again", "results": [{ "text": "hello world", "taskEnd": true }, { "text": "hello world" }], "expected": "hello world hello world" },
+        { "name": "a task ending without a final string keeps its last partial", "results": [{ "text": "hello" }, { "text": "", "taskEnd": true }, { "text": "new words after the pause" }], "expected": "hello new words after the pause" }
     ]
 }
