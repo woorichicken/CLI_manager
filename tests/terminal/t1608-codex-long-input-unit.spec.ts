@@ -55,13 +55,15 @@ interface Options {
     identity?: 'explicit' | 'pending' | 'stored'
     bot?: boolean
     fold?: 'chars' | 'characters' | 'claude'
-    scenario?: 'stale' | 'edit' | 'editAfterEnter' | 'clipped' | 'clippedAfterEnter' | 'lostEnter' | 'keep' | 'personKey' | 'absorbedEnter' | 'shellAfterText' | 'question' | 'busy'
+    scenario?: 'stale' | 'edit' | 'editAfterEnter' | 'clipped' | 'clippedAfterEnter' | 'lostEnter' | 'keep' | 'personKey' | 'absorbedEnter' | 'shellAfterText' | 'question' | 'busy' | 'busyWithDraft' | 'shellAfterEnter'
+    remoteFront?: 'unaskable' | 'shell' | 'program' | null
+    localFront?: 'unknown' | null
     recording?: Recording
     draft?: string
 }
 
 /** Only the program at the other end of the PTY is simulated. It can redraw a fold in history or leave it in the composer. */
-async function session({ agent = 'codex', paste = true, identity = 'stored', bot, fold, scenario, recording, draft = '' }: Options = {}) {
+async function session({ agent = 'codex', paste = true, identity = 'stored', bot, fold, scenario, remoteFront, localFront, recording, draft = '' }: Options = {}) {
     const events = new EventEmitter()
     const mirror = new TerminalMirror({ events, getSize: () => null, hasTerminal: () => true } as never)
     const { cols, rows } = recording ?? { cols: 100, rows: 40 }
@@ -95,6 +97,7 @@ async function session({ agent = 'codex', paste = true, identity = 'stored', bot
         if (data === '\r') {
             enters++
             if (recording || scenario === 'busy') draw('', '• Working (1s • esc to interrupt)')
+            else if (scenario === 'busyWithDraft') draw(shown, '• Working (1s • esc to interrupt)')
             else if (scenario === 'absorbedEnter') draw('[Pasted Content 1501 chars]')
             else if (scenario === 'editAfterEnter') draw(shown + '!')
             else if (scenario === 'clippedAfterEnter' || scenario === 'clipped') clip()
@@ -121,6 +124,7 @@ async function session({ agent = 'codex', paste = true, identity = 'stored', bot
     const tool = agent === 'shell' ? undefined : agent
     const stored = {
         id: ID, name: 'S', cliToolName: identity === 'stored' ? tool : undefined,
+        ...(remoteFront !== undefined ? { remote: { host: 'test', command: agent } } : {}),
         ...(bot ? { bot: 'keeper', initialCommand: agent, role: 'lead', aiControl: { client: CLIENT, since: 1000 } } : {})
     }
     const quiet = new Proxy({}, { get: () => () => false })
@@ -128,10 +132,20 @@ async function session({ agent = 'codex', paste = true, identity = 'stored', bot
         store: { get: (key: string) => key === 'workspaces' ? [{ id: 'w', name: 'W', path: home, sessions: [stored] }] : undefined, set: () => {} },
         terminals: {
             events, hasTerminal: () => true, hasChildProcess: () => true, attachedPty: () => null, writeInput,
-            foregroundProgram: async () => tool && !(writes.length && scenario === 'shellAfterText') ? '42' : null, foregroundReader: async () => tool ? 'program' : 'shell',
+            foregroundProgram: async () => {
+                if (!tool || (writes.length && scenario === 'shellAfterText')) return null
+                return writes.length && localFront !== undefined ? localFront : '42'
+            },
+            foregroundReader: async () => tool ? 'program' : 'shell',
             foregroundBotProcess: async () => tool ? '42:1' : { shellSince: 0 }, personTypedSince: manager.personTypedSince.bind(manager)
         },
         mirror, broadcast: () => {}, hookStatus: () => null, relations: quiet, sessionFolders: { list: () => [] }, inbox: quiet, checklists: quiet,
+        // An agent can leave its shell in front after the body or after Enter.
+        remoteForegroundReader: async () => {
+            if (scenario === 'shellAfterEnter') return enters ? 'shell' : 'program'
+            if (!writes.length && remoteFront === 'shell') return 'program'
+            return remoteFront
+        },
         remoteHosts: () => [], noteApiInput: () => {}, pendingAgent: () => identity === 'pending' ? tool : undefined,
         bots: () => bots
     } as unknown as ControlApiDeps)
@@ -223,6 +237,45 @@ for (const agent of ['codex', 'claude'] as const) {
             expect.soft(attempt, scenario).toEqual({ status })
             expect.soft(writes, scenario).toEqual([agent === 'codex' ? pasted(text) : text, ...Array(enters).fill('\r')])
         }
+    })
+}
+
+for (const remoteFront of ['unaskable', null, 'shell', 'program'] as const) {
+    test('T1608 remote notice with foreground ' + remoteFront, async () => {
+        const text = line(200)
+        const { chat, writes } = await session({ remoteFront })
+        const result = await chat.deliverNotice(ID, text, 0)
+        const shell = remoteFront === 'shell'
+        expect.soft(writes).toEqual(shell ? [pasted(text)] : [pasted(text), '\r'])
+        expect(result).toEqual({ status: shell ? 'unknown' : 'sent' })
+    })
+}
+
+for (const localFront of ['unknown', null] as const) {
+    test('T1608 local notice with foreground ' + (localFront ?? 'shell'), async () => {
+        const text = line(200)
+        const { chat, writes } = await session({ localFront })
+        const result = await chat.deliverNotice(ID, text, 0)
+        expect.soft(writes).toEqual(localFront === null ? [pasted(text)] : [pasted(text), '\r'])
+        expect(result).toEqual({ status: localFront === null ? 'unknown' : 'sent' })
+    })
+}
+
+test('T1608 a shell appearing after Enter prevents confirmation', async () => {
+    const text = line(200)
+    const { chat, writes } = await session({ remoteFront: 'program', scenario: 'shellAfterEnter' })
+    expect(await chat.deliverNotice(ID, text, 0)).toEqual({ status: 'unknown' })
+    expect(writes).toEqual([pasted(text), '\r'])
+})
+
+for (const fold of [undefined, 'chars'] as const) {
+    test('T1608 busy after a swallowed Enter leaves the ' + (fold ? 'folded' : 'exact') + ' notice in the box', async () => {
+        const text = line(1500)
+        const { chat, writes, mirror } = await session({ scenario: 'busyWithDraft', fold })
+        const result = await chat.deliverNotice(ID, text, 0)
+        expect(mirror.screenStatus(ID).busy).toBe(true)
+        expect.soft(writes).toEqual([pasted(text), '\r'])
+        expect(result).toEqual({ status: 'left' })
     })
 }
 

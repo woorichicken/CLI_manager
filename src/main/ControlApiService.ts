@@ -2117,7 +2117,7 @@ export class ControlApiService {
                 }
                 const pressEnter = async (retry = false): Promise<boolean> => {
                     if (notice) {
-                        const front = await this.lookBeforeWrite(sessionId, () => this.noticeProgramInFront(sessionId))
+                        const front = await this.lookBeforeWrite(sessionId, () => this.noticeCanProceed(sessionId))
                         if (front !== 'ready' || this.deps.mirror.hasExited(sessionId)) return false
                     } else await beforeWrite()
                     // No await between the last screen, question and human-input checks and the write.
@@ -2250,12 +2250,13 @@ export class ControlApiService {
         return box || this.deps.mirror.bracketedPaste(sessionId) ? countPastePlaceholders(box?.typed ?? '') : null
     }
 
-    private async noticeProgramInFront(sessionId: string): Promise<boolean> {
+    /** Match the check before typing the notice. Only a known shell stops it. */
+    private async noticeCanProceed(sessionId: string): Promise<boolean> {
         if (this.requireSession(sessionId).session.remote) {
-            return (await this.deps.remoteForegroundReader?.(sessionId, FOREGROUND_READ_MS)) === 'program'
+            const reader = await this.deps.remoteForegroundReader?.(sessionId, FOREGROUND_READ_MS).catch(() => null)
+            return reader !== 'shell'
         }
-        const program = await this.deps.terminals.foregroundProgram(sessionId)
-        return !!program && program !== 'unknown'
+        return (await this.frontIsShell(sessionId)) !== true
     }
 
     /** A paste can wrap, fold or scroll out of view. That can delay the first Enter, never veto it.
@@ -2285,13 +2286,15 @@ export class ControlApiService {
             let empty = false
             do {
                 state = await read()
-                // The old, still-empty composer before a slow echo is not evidence of submission.
-                if (this.deps.mirror.screenStatus(sessionId).busy || (sawDraft && state === 'empty' && empty)) {
-                    return await this.noticeProgramInFront(sessionId) ? 'sent' : 'unknown'
+                // Background work can start while the notice is still in the box.
+                const busy = this.deps.mirror.screenStatus(sessionId).busy
+                const draftRemains = state === 'exact' || state === 'fold'
+                if ((busy && !draftRemains) || (sawDraft && state === 'empty' && empty)) {
+                    return await this.noticeCanProceed(sessionId) ? 'sent' : 'unknown'
                 }
                 if (interrupted()) return 'unknown'
                 empty = state === 'empty'
-                if (state !== 'exact') retryable = false
+                if (busy || state !== 'exact') retryable = false
                 await sleep(SUBMIT_CONFIRM_POLL_MS)
             } while (Date.now() < deadline)
             if (!retryable) break
