@@ -390,16 +390,16 @@ const TOOLS: ToolDefinition[] = [
     },
     {
         name: 'list_agent_conversations',
-        description: 'List recent Claude and Codex conversations in the terminal folder, with foreground and connection conflicts.',
+        description: 'List recent Claude and Codex conversations in the terminal folder, with foreground and connection conflicts. The one the agent in front is on comes first, with running:true.',
         inputSchema: { type: 'object', properties: { ...sessionIdProperty }, required: ['session_id'] }
     },
     {
         name: 'connect_agent_conversation',
-        description: 'Connect a terminal to a conversation UUID. resume:true prepares the command without Enter. Read the terminal with read_output, then explicitly send Enter with send_input to execute it. force only bypasses an ambiguous Codex start time; running-agent and duplicate-link conflicts cannot be forced.',
+        description: 'Connect a terminal to a conversation, so its Chat, turns and restart follow it. Without id: the one the running agent is on. With agent and id: that one — while an agent runs, only its own. resume:true prepares the command without Enter. Read the terminal with read_output, then explicitly send Enter with send_input to execute it. force only confirms an id when the app cannot tell which conversation the running agent is on; another conversation than the running one, and duplicate links, cannot be forced.',
         inputSchema: {
             type: 'object',
             properties: { ...sessionIdProperty, agent: { type: 'string', enum: ['claude', 'codex'] }, id: { type: 'string' }, resume: { type: 'boolean' }, force: { type: 'boolean' } },
-            required: ['session_id', 'agent', 'id']
+            required: ['session_id']
         }
     },
     {
@@ -1411,7 +1411,7 @@ async function callTool(
             return JSON.stringify(await service.listAgentConversations(str(args, 'session_id', true)!), null, 1)
         case 'connect_agent_conversation':
             return JSON.stringify(await service.connectAgentConversation(str(args, 'session_id', true)!, {
-                agent: str(args, 'agent', true) as 'claude' | 'codex', id: str(args, 'id', true)!,
+                agent: str(args, 'agent') as 'claude' | 'codex' | undefined, id: str(args, 'id'),
                 resume: bool(args, 'resume'), force: bool(args, 'force')
             }, client, caller), null, 1)
         case 'focus_session':

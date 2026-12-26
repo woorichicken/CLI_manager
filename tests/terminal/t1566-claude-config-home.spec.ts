@@ -1,0 +1,181 @@
+import { expect, test } from '@playwright/test'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { claudeProjectSlug } from '../../src/main/TranscriptReader'
+import { closeApp, launchAppWithWorkspaces, REPO_ROOT, writeToTerminal, type LaunchResult, type SeedSession } from './helpers'
+
+/**
+ * T1566 in the app — a Claude started with `cswap run 2 …` runs in a configuration folder of its own. Its Chat is there by
+ * itself, the session goes on in that account after the app starts again, and it can be linked by hand while Claude runs.
+ *
+ * `cswap` and `claude` are scripts: the first does what agent-swap 0.1.0 does at its end (exec Claude with CLAUDE_CONFIG_DIR),
+ * the second registers itself and keeps its conversation in that folder, as Claude Code does, and refuses to resume one
+ * that is not there. `T1566_SHOTS=<dir>` keeps captures.
+ */
+
+const ID = '15661566-1111-4111-8111-000000000001'
+const OTHER = '15661566-1111-4111-8111-000000000002'
+const LAUNCH = 'cswap run 2 --require-session -- --model opus --dangerously-skip-permissions'
+const NEVER_MS = '600000'
+
+function world() {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t1566-')))
+    const dir = (name: string): string => { const made = path.join(root, name); fs.mkdirSync(made, { recursive: true }); return made }
+    const [home, bin, project, own, manager] = ['home', 'bin', 'project', 'claude', 'manager'].map(dir)
+    const account = dir('accounts/2-me_x.com')
+    fs.writeFileSync(path.join(bin, 'claude'), `#!/usr/bin/env node
+const fs = require('fs'), path = require('path')
+const home = process.env.CLAUDE_CONFIG_DIR, given = process.argv.slice(2)
+const resumed = given.includes('--resume') ? given[given.indexOf('--resume') + 1] : null
+const id = resumed || '${ID}'
+const file = path.join(home, 'projects', '${claudeProjectSlug(project)}', id + '.jsonl')
+fs.appendFileSync('${root}/starts', path.basename(home) + ' ' + given.join(' ') + '\\n')
+if (resumed && !fs.existsSync(file)) { console.log('No conversation found with session ID: ' + resumed); process.exit(1) }
+fs.mkdirSync(path.dirname(file), { recursive: true })
+fs.mkdirSync(path.join(home, 'sessions'), { recursive: true })
+const entry = path.join(home, 'sessions', process.pid + '.json')
+if (!fs.existsSync('${root}/unregistered')) fs.writeFileSync(entry, JSON.stringify({ pid: process.pid, sessionId: id, startedAt: Date.now(), kind: 'interactive', entrypoint: 'cli' }))
+process.on('exit', () => fs.rmSync(entry, { force: true }))
+for (const signal of ['SIGHUP', 'SIGTERM']) process.on(signal, () => process.exit(0))
+process.argv = [process.argv[0], '${REPO_ROOT}/scripts/mock-cli/chat-mock.cjs', '--transcript', file, '--work-ms', '200', '--continue']
+require(process.argv[1])
+`, { mode: 0o755 })
+    fs.writeFileSync(path.join(bin, 'cswap'), `#!/bin/sh
+[ "$1" = run ] || exit 2
+shift; n=$1
+while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done
+[ $# -gt 0 ] && shift
+CLAUDE_CONFIG_DIR='${root}/accounts/'"$n"'-me_x.com' exec '${bin}/claude' "$@"
+`, { mode: 0o755 })
+    fs.writeFileSync(path.join(home, '.zshrc'), `export PATH='${bin}':"$PATH"\nPROMPT='T1566> '\nunset HISTFILE\n`)
+    return {
+        root, project, own, account, manager,
+        /** Every start of the stand-in: its folder and what it was given. */
+        starts: (): string[] => (fs.existsSync(path.join(root, 'starts')) ? fs.readFileSync(path.join(root, 'starts'), 'utf8').trim().split('\n') : []),
+        env: { HOME: home, ZDOTDIR: home, CLAUDE_CONFIG_DIR: own, CODEX_HOME: path.join(root, 'codex'), CLIMANAGER_HOME: manager, CLIMANAGER_CLAUDE_SYNC_MS: '300' },
+        transcript: (at: string, id: string, text: string): string => {
+            const file = path.join(at, 'projects', claudeProjectSlug(project), `${id}.jsonl`)
+            fs.mkdirSync(path.dirname(file), { recursive: true })
+            fs.writeFileSync(file, JSON.stringify({ type: 'user', cwd: project, sessionId: id, timestamp: new Date().toISOString(), uuid: '15661566-2222-4222-8222-000000000001', parentUuid: null, message: { role: 'user', content: text } }) + '\n')
+            return file
+        }
+    }
+}
+
+test.describe('T1566 a Claude on an account of its own', () => {
+    let w: ReturnType<typeof world>
+    let ctx: LaunchResult | null = null
+    test.beforeEach(() => { w = world() })
+    test.afterEach(async () => {
+        if (ctx) await closeApp(ctx)
+        ctx = null
+        fs.rmSync(w.root, { recursive: true, force: true })
+    })
+
+    /** `kept`: the config.json of the run before. */
+    const start = async (session: Partial<SeedSession>, env: Record<string, string> = {}, kept?: string): Promise<void> => {
+        ctx = await launchAppWithWorkspaces([{ id: 'ws', name: 'T1566WS', path: w.project, sessions: [{ id: 's', name: 'Account two', ...session }] }], {
+            env: { ...w.env, ...env }, settings: { controlApi: { enabled: true, port: 0 } },
+            beforeLaunch: async (dir) => { if (kept) fs.writeFileSync(path.join(dir, 'config.json'), kept) }
+        })
+        await ctx.page.locator('[data-session-item="s"]').click()
+    }
+    const config = (): { workspaces: Array<{ id: string; sessions: Array<Record<string, unknown>> }> } => JSON.parse(fs.readFileSync(path.join(ctx!.userDataDir, 'config.json'), 'utf8'))
+    const saved = (): Record<string, unknown> => {
+        const { cliSessionId, cliToolName, cliCommand, claudeConfigDir } = config().workspaces.find(({ id }) => id === 'ws')!.sessions[0]
+        return { cliSessionId, cliToolName, cliCommand, claudeConfigDir }
+    }
+    const linked = (): Record<string, unknown> => ({ cliSessionId: ID, cliToolName: 'claude', cliCommand: LAUNCH, claudeConfigDir: w.account })
+    const api = async (method: string, route: string, body?: unknown): Promise<{ status: number; json: any }> => {
+        const file = path.join(w.manager, 'control-api.json')
+        await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true)
+        const { url, token } = JSON.parse(fs.readFileSync(file, 'utf8'))
+        const response = await fetch(url + route, { method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
+        return { status: response.status, json: await response.json() }
+    }
+    /** The app again on what the first run saved; answers what Claude was started with. */
+    const restart = async (): Promise<string> => {
+        const kept = fs.readFileSync(path.join(ctx!.userDataDir, 'config.json'), 'utf8')
+        const before = w.starts().length
+        await closeApp(ctx!)
+        ctx = null
+        await start({}, {}, kept)
+        await expect.poll(() => w.starts().length, { timeout: 30_000 }).toBeGreaterThan(before)
+        return w.starts()[before]
+    }
+
+    test('shows its Chat by itself, and goes on in that account after a restart', async () => {
+        await start({ initialCommand: LAUNCH })
+        await expect.poll(saved, { timeout: 30_000 }).toEqual(linked())
+        await ctx!.page.getByTestId('view-toggle-chat').click()
+        await ctx!.page.locator('.chat-composer-input textarea:visible').fill('hello from the chat')
+        await ctx!.page.keyboard.press('Enter')
+        const chat = ctx!.page.locator('.chat-scroll:visible')
+        await expect(chat).toContainText('Echo: hello from the chat', { timeout: 20_000 })
+        if (process.env.T1566_SHOTS) await ctx!.page.screenshot({ path: path.join(process.env.T1566_SHOTS, 'chat.png') })
+        const turns = await api('GET', '/v1/sessions/s/turns')
+        expect(turns.json).toMatchObject({ agent: 'claude', conversationId: ID, truncated: false })
+        expect(turns.json.total).toBe(2)
+
+        expect(await restart()).toBe(`2-me_x.com --model opus --dangerously-skip-permissions --resume ${ID}`)
+        expect(saved()).toEqual(linked())
+        await ctx!.page.getByTestId('view-toggle-chat').click()
+        await expect(ctx!.page.locator('.chat-scroll:visible')).toContainText('Echo: hello from the chat', { timeout: 20_000 })
+    })
+
+    test('typed by hand, and with only the setting in front, it is opened in the same folder again', async () => {
+        // one nothing was said in is not opened again
+        w.transcript(w.account, ID, 'said there')
+        await start({})
+        await writeToTerminal(ctx!.page, 's', `CLAUDE_CONFIG_DIR='${w.account}' claude --model opus\r`)
+        await expect.poll(() => saved().claudeConfigDir, { timeout: 30_000 }).toBe(w.account)
+        expect(await restart()).toBe(`2-me_x.com --resume ${ID}`)
+    })
+
+    test('held by two links in the usual folder, as before this was read: right with them and after they are gone', async () => {
+        const file = w.transcript(w.account, ID, 'said before')
+        const link = path.join(w.own, 'projects', claudeProjectSlug(w.project), `${ID}.jsonl`)
+        fs.mkdirSync(path.dirname(link), { recursive: true })
+        fs.symlinkSync(file, link)
+        await start({ initialCommand: LAUNCH, cliSessionId: ID, cliToolName: 'claude', cliCommand: 'claude' })
+        await expect.poll(w.starts, { timeout: 30_000 }).toEqual([`2-me_x.com --model opus --dangerously-skip-permissions --resume ${ID}`])
+        expect(saved()).toMatchObject({ cliSessionId: ID, claudeConfigDir: w.account })
+        fs.rmSync(link)
+        await ctx!.page.getByTestId('view-toggle-chat').click()
+        await expect(ctx!.page.locator('.chat-scroll:visible')).toContainText('said before', { timeout: 20_000 })
+        expect(await restart()).toBe(`2-me_x.com --model opus --dangerously-skip-permissions --resume ${ID}`)
+        expect(saved()).toMatchObject({ cliSessionId: ID, claudeConfigDir: w.account })
+    })
+
+    test('is linked by hand while it runs; another conversation is not', async () => {
+        w.transcript(w.account, OTHER, 'another one')
+        w.transcript(w.account, ID, 'the running one')
+        // the app does not find it by itself in this test
+        await start({}, { CLIMANAGER_CLAUDE_SYNC_MS: NEVER_MS })
+        await writeToTerminal(ctx!.page, 's', `cswap run 2 -- --resume ${ID}\r`)
+        await expect.poll(w.starts, { timeout: 30_000 }).toEqual([`2-me_x.com --resume ${ID}`])
+        const list = await api('GET', '/v1/sessions/s/conversations')
+        expect(list.json).toMatchObject({ front: { kind: 'claude', runningId: ID }, current: null })
+        expect(list.json.items.map((item: { id: string; running: boolean }) => [item.id, item.running])).toEqual([[ID, true], [OTHER, false]])
+        expect(JSON.stringify(list.json), 'no account folder goes out').not.toContain('accounts')
+        expect((await api('POST', '/v1/sessions/s/conversation', { agent: 'claude', id: OTHER, force: true })).json.error).toMatchObject({ code: 'agent_running' })
+        expect(saved().cliSessionId).toBeUndefined()
+        expect(await api('POST', '/v1/sessions/s/conversation', {})).toMatchObject({ status: 200, json: { status: 'connected', typed: false } })
+        expect(saved()).toMatchObject({ cliSessionId: ID, claudeConfigDir: w.account })
+        expect((await api('POST', '/v1/sessions/s/conversation', { agent: 'claude', id: ID })).status, 'and by its id').toBe(200)
+        expect((await api('GET', '/v1/sessions/s/turns')).json).toMatchObject({ conversationId: ID })
+    })
+
+    test('is linked by hand with force when it does not say which conversation it is on', async () => {
+        w.transcript(w.account, ID, 'the running one')
+        fs.writeFileSync(path.join(w.root, 'unregistered'), '')
+        await start({}, { CLIMANAGER_CLAUDE_SYNC_MS: NEVER_MS })
+        await writeToTerminal(ctx!.page, 's', `cswap run 2 -- --resume ${ID}\r`)
+        await expect.poll(w.starts, { timeout: 30_000 }).toEqual([`2-me_x.com --resume ${ID}`])
+        expect((await api('POST', '/v1/sessions/s/conversation', {})).json.error).toMatchObject({ code: 'running_unknown' })
+        expect((await api('POST', '/v1/sessions/s/conversation', { agent: 'claude', id: ID })).json.error).toMatchObject({ code: 'not_started_here' })
+        expect((await api('POST', '/v1/sessions/s/conversation', { agent: 'claude', id: ID, force: true })).status).toBe(200)
+        expect(saved()).toMatchObject({ cliSessionId: ID, claudeConfigDir: w.account })
+    })
+})

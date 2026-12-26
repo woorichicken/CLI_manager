@@ -50,6 +50,11 @@ export interface TerminalSession {
      * `claude`). Resuming repeats it so an alias keeps whatever it carried.
      */
     cliCommand?: string
+    /**
+     * The Claude configuration folder (`CLAUDE_CONFIG_DIR`) that conversation is kept in — an account of agent-swap has its
+     * own. Unset: the one this app runs with.
+     */
+    claudeConfigDir?: string
     memo?: string  // Quick notepad text per session — page 1 of the memo
     /**
      * Memo pages after the first. Page 1 stays in `memo`, the only field an app

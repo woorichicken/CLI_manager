@@ -676,22 +676,29 @@ These endpoints do not add any phone routes or change phone permissions.
 | REST | MCP | Result |
 |---|---|---|
 | `GET /v1/sessions/:id/conversations` | `list_agent_conversations(session_id)` | `{cwd, front:{kind,runningId,startedAt}, current:{agent,id}|null, items, truncated}` |
-| `POST /v1/sessions/:id/conversation` | `connect_agent_conversation(session_id, agent, id, resume?, force?)` | `{status:"connected", resumed, typed, cliCommand}` |
+| `POST /v1/sessions/:id/conversation` | `connect_agent_conversation(session_id, agent?, id?, resume?, force?)` | `{status:"connected", resumed, typed, cliCommand}` |
 
-An item is `{agent,id,startedAt,updatedAt,firstMessage,bytes,startedHere,linkedTo}`.
+An item is `{agent,id,startedAt,updatedAt,firstMessage,bytes,startedHere,running,linkedTo}`. `running`: the
+agent in front is on it now; it comes first, whenever it last changed.
 `linkedTo` is `{sessionId,name}` or null. Times are epoch milliseconds. File paths and internal
 process arguments are omitted. First messages use the existing transcript parsers, are masked,
-folded to one line, and limited to 200 characters. Only top-level interactive Codex sources
+folded to one line, and limited to 200 characters.
+Claude's are read from the app's configuration folder and from the one the session's Claude runs with
+([below](#claude-with-a-configuration-folder-of-its-own)). Only top-level interactive Codex sources
 (cli, vscode, or absent; originator codex-tui or absent) and nonempty Claude conversations qualify.
 Sidecars are excluded. The list shows up to 30 items sorted by last modification; Codex discovery
 stops at 90 days, 2,000 heads or 30 matching items and yields between days. Claude has its own
 2,000-head budget. Codex reads the first 8 KiB to reject unrelated folders/sources before parsing
 a matching bounded 512 KiB head; Claude heads are bounded at 64 KiB. `truncated` reports a discovery or display limit.
 
+Without `id` (and with `agent`, only that agent's) the conversation the agent in front is on is linked: `{}` is
+«link what runs here now». It needs no `force`, since the agent names it itself; `resume` has no meaning there (`400`).
+
 Connections require a strict UUID, a real-path folder match, and no other terminal linked to the
-conversation. A foreground Claude blocks changes; a Codex holding a rollout accepts only that
-conversation. An unbound Codex requires the −2s/+30s start window, or explicit `force:true` with
-its warning. Force cannot switch a foreground Codex to a Claude conversation, or bypass duplicate
+conversation. While Claude or Codex runs in front, only the conversation it is on can be linked, by its id too. When the
+app cannot tell which that is, `force:true` with an id takes the caller's word: for Claude always, for
+Codex outside the −2s/+30s start window. A running Claude's conversation is looked for in its own configuration folder only.
+Force cannot switch a foreground agent to another agent's conversation, or bypass duplicate
 links, folders, a held conversation, or an unknown foreground. `resume:true` requires a shell both
 at discovery and immediately before input. A pending startup restore is `input_busy` until its input attempt finishes. After a mirror flush, a question is `awaiting_input`,
 a draft/continuation prompt is `input_busy`; both leave terminal text and saved values intact.
@@ -720,6 +727,23 @@ command is not evidence that an agent started. Draft/question checks remain refu
 Connect itself never sends Enter even when those checks miss text on the line.
 Saved options survive restarts; a renderer reload reattaches without resuming again.
 
+### Claude with a configuration folder of its own
+
+Claude Code keeps its registry (`sessions/<pid>.json`), conversations and plans in `CLAUDE_CONFIG_DIR`. `cswap run <account>`
+(agent-swap) starts it with one folder per account, so the app looks beyond its own:
+
+- **Found** (`ClaudeSessionSync`): a Claude under a terminal that no known folder lists is asked for its folder (`ps eww`; only
+  `CLAUDE_CONFIG_DIR` is taken, the rest of its environment is dropped), once. The folder's registry is then read like the
+  usual one. The process list is asked for only after a line was entered in a terminal without a known Claude, for a minute.
+- **Kept**: `TerminalSession.claudeConfigDir`, unset for the app's own folder. The Chat, `turns`, the plan file, the `/` list, the
+  check at app start, stars and closed Autocron runs read there. A folder that is gone is dropped at the next start. It is not in
+  any API answer.
+- **Opened again**: `cswap run 2 --require-session -- <options>` gets `--resume <id>` behind its own words, so the account and the
+  options stay. When only the folder is known, the command is typed with `CLAUDE_CONFIG_DIR='<folder>'` in front. Threads too.
+- A session opened on another Mac is found there the same way (`remoteTranscriptProbe`).
+
+Coverage: T1566.
+
 ### Is the text submitted? (fb-1123 019248e1)
 
 After Enter, `send_input`/`POST …/input` reads the agent's input box: the text's first words still there — or one
@@ -741,7 +765,8 @@ in the box, so the box has to be seen first (T994). The same goes for `promptSen
 | 404 | `unknown_session`, `not_found` | Missing terminal or eligible conversation |
 | 409 | `cwd_mismatch`, `linked_elsewhere` | Wrong folder; the latter includes `linkedTo` |
 | 409 | `agent_running` | Foreground agent conflict; includes `runningId` |
-| 409 | `not_started_here` | Explicit confirmation required for unbound Codex |
+| 409 | `not_started_here` | Which conversation the running agent is on is not known: `force:true` confirms the id |
+| 409 | `no_running_agent`, `running_unknown` | Without `id`: no such agent in front, or it does not say which conversation it is on |
 | 409 | `not_shell` | Resume would type into a program |
 | 409 | `awaiting_input`, `input_busy` | A question or existing shell input; nothing is erased or saved |
 | 409 | `foreground_unknown` | Process inspection failed; refresh and retry |

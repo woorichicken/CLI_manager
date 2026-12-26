@@ -67,7 +67,7 @@ import { countSessionActivity, sessionActivityHere } from './systemMonitorInfo'
 import { CLISessionTracker } from './CLISessionTracker'
 import { codexResumeFromArgv, CodexSessionLocator, type CodexLink } from './CodexSessionLocator'
 import { AgentConversations, AgentConversationError } from './agentConversations'
-import { agentResumeInput, decideAgentCommand, newSessionOpensInChat } from '../shared/agentCommand'
+import { agentResumeInput, decideAgentCommand, inClaudeHome, newSessionOpensInChat, savedClaudeCommand } from '../shared/agentCommand'
 import { screenBackground } from './screenLines'
 import type { AgentConversationConnectInput } from '../shared/conversation'
 import { LoopManager } from './LoopManager'
@@ -86,7 +86,7 @@ import { buildShellPeek } from './shellPeek'
 import { chatMacs, openOnMac } from './chatMacs'
 import { interruptShellProgram, readShellFront, sendShellLine, type ShellLineDeps } from './shellLine'
 import type { ShellLineRequest } from '../shared/shellLine'
-import { ClaudeSessionSync } from './ClaudeSessionSync'
+import { ClaudeSessionSync, linkedClaudeHome } from './ClaudeSessionSync'
 import { AgySessionSync, agyStartCommand } from './AgySessionSync'
 import { OpencodeSessionSync, opencodeStartCommand } from './OpencodeSessionSync'
 import { opencodeDatabasePath, OPENCODE_SESSION_ID } from './transcript/opencodeTranscript'
@@ -408,18 +408,25 @@ const CONVERSATION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
  * The command that resumes an agent conversation on the person's own start command (an alias and its
  * options kept, agentCommand.ts) — a restart's resume and Autocron's «Open session» on a closed run.
  */
-const agentResumeCommand = async (agent: 'claude' | 'codex', id: string, savedCommand: string | undefined): Promise<string> => {
+const agentResumeCommand = async (agent: 'claude' | 'codex', id: string, savedCommand: string | undefined, claudeHome?: string): Promise<string> => {
     await ensureShellAliases()
-    const decision = decideAgentCommand(savedCommand, agent, (name) => cliSessionTracker.resolveAlias(name))
-    return agentResumeInput(decision.inputCommand, agent, id)
+    const resolveAlias = (name: string): string | undefined => cliSessionTracker.resolveAlias(name)
+    const resume = agentResumeInput(decideAgentCommand(savedCommand, agent, resolveAlias).inputCommand, agent, id)
+    return agent === 'claude' ? inClaudeHome(resume, claudeHome, resolveAlias) : resume
 }
+/** The Claude configuration folder a session keeps its conversation in; undefined: the app's own, also when that folder is gone. */
+const claudeHomeOf = (session: Pick<TerminalSession, 'claudeConfigDir'> | undefined): string | undefined =>
+    session?.claudeConfigDir && path.isAbsolute(session.claudeConfigDir) && isFolder(session.claudeConfigDir) ? session.claudeConfigDir : undefined
+/** The command a session's conversation is opened with again. */
+const savedCommandOf = (session: TerminalSession): string | undefined =>
+    session.cliToolName === 'claude' ? savedClaudeCommand(session, claudeHomeOf(session), (name) => cliSessionTracker.resolveAlias(name)) : session.cliCommand
 /** …for every agent the Chat reads; undefined when the id is not one of that agent's. */
-const conversationResumeCommand = async (agent: ChatAgent, id: string, savedCommand: string | undefined): Promise<string | undefined> => {
+const conversationResumeCommand = async (agent: ChatAgent, id: string, savedCommand: string | undefined, claudeHome?: string): Promise<string | undefined> => {
     // OpenCode and agy: the command it was started with (their session syncs stored it without session flags)
     if (agent === 'opencode') return OPENCODE_SESSION_ID.test(id) ? `${opencodeStartCommand(savedCommand)} --session ${id}` : undefined
     if (!CONVERSATION_ID.test(id)) return undefined
     if (agent === 'agy') return `${agyStartCommand(savedCommand)} --conversation ${id}`
-    return agentResumeCommand(agent, id, savedCommand)
+    return agentResumeCommand(agent, id, savedCommand, claudeHome)
 }
 
 const terminalManager = new TerminalManager(cliSessionTracker)
@@ -1158,7 +1165,13 @@ const agentStarts: AgentStarts = new AgentStarts({
     files: firstPromptFiles,
     shellName: (id) => terminalManager.shellName(id),
     front: (id) => terminalManager.foregroundKind(id),
-    registry: (pid) => readClaudeRegistry(claudeConfigDir(), pid),
+    registry: (pid) => {
+        for (const home of knownClaudeHomes()) {
+            const entry = readClaudeRegistry(home, pid)
+            if (entry) return entry
+        }
+        return null
+    },
     conversationId: (id) => sessionById(id)?.cliSessionId,
     spokeSince: (id, since) => conversationService.spokeSince(id, since),
     screen: terminalMirror,
@@ -1943,7 +1956,8 @@ const cronService: CronService = new CronService({
             if (controlApiService.hasDraft(sessionId, agent)) return null
             const conversation: CronRunConversation = {
                 agent, id: found.cliSessionId, cwd: found.cwd, name: found.name,
-                ...(found.cliCommand ? { command: found.cliCommand } : {})
+                ...(found.cliCommand ? { command: savedCommandOf(found) ?? found.cliCommand } : {}),
+                ...(claudeHomeOf(found) ? { claudeConfigDir: claudeHomeOf(found) } : {})
             }
             controlApiService.closeSession(sessionId)
             return conversation
@@ -1952,7 +1966,7 @@ const cronService: CronService = new CronService({
             await ensureMainWindowForCron()
             const result = await controlApiService.openSession({
                 path: conversation.cwd,
-                command: await agentResumeCommand(conversation.agent, conversation.id, conversation.command),
+                command: await agentResumeCommand(conversation.agent, conversation.id, conversation.command, claudeHomeOf(conversation)),
                 name: conversation.name,
                 focus: !quiet,
                 focusByPerson: true,
@@ -2074,9 +2088,12 @@ const remoteFiles = new RemoteFiles({
 })
 
 let liveClaudeConversation: (terminalId: string) => string | null = () => null
+let knownClaudeHomes = (): string[] => [claudeConfigDir()]
+/** …of a session the Claude sessions in memory hold (`claudeSessionFor`). */
+const claudeConfigDirFor = (sessionId?: string): string => claudeHomeOf(sessionId === undefined ? undefined : claudeSessionFor(sessionId)) ?? claudeConfigDir()
 
 const conversationService: ConversationService = new ConversationService({
-    planFolder: () => path.join(claudeConfigDir(), 'plans'),
+    planFolder: (id) => path.join(claudeConfigDirFor(id), 'plans'),
     liveConversation: (id) => liveClaudeConversation(id),
     session: (id) => {
         const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
@@ -2092,7 +2109,8 @@ const conversationService: ConversationService = new ConversationService({
                     cwd: session.cwd || workspace.path,
                     cliSessionId: session.cliSessionId,
                     cliToolName: sessionAgentName(session),
-                    cliCommand: session.cliCommand,
+                    cliCommand: savedCommandOf(session),
+                    claudeConfigDir: claudeHomeOf(session),
                     name: session.name,
                     ...(session.bot ? { bot: session.bot } : {})
                 }
@@ -2100,7 +2118,7 @@ const conversationService: ConversationService = new ConversationService({
         }
         return null
     },
-    reader: new TranscriptReader({ claudeConfigDir, codexHome, agyHome, opencodeStore, pinnedFile: (id, key) => remoteTranscripts.fileFor(id, key) }),
+    reader: new TranscriptReader({ claudeConfigDir: claudeConfigDirFor, codexHome, agyHome, opencodeStore, pinnedFile: (id, key) => remoteTranscripts.fileFor(id, key) }),
     listCommands: createChatCommandLister({ home: os.homedir(), claudeConfigDir, codexHome, agyHome }),
     remoteCommands: {
         read: (id) => {
@@ -2282,7 +2300,7 @@ const agentConversations = new AgentConversations({
     },
     update: (id, info) => {
         stopCodexCapture(id)
-        persistDetectedSession({ terminalId: id, cliSessionId: info.cliSessionId, cliToolName: info.cliToolName, baseCommand: info.cliCommand, pinnedAt: Date.now() })
+        persistDetectedSession({ terminalId: id, cliSessionId: info.cliSessionId, cliToolName: info.cliToolName, baseCommand: info.cliCommand, pinnedAt: Date.now(), claudeConfigDir: info.claudeConfigDir })
     },
     write: (id, data) => terminalManager.writeInput(id, data),
     forget: (id) => forgetClaudeSession(id),
@@ -2290,7 +2308,7 @@ const agentConversations = new AgentConversations({
     claudeConfigDir
 })
 
-function persistDetectedSession(info: { terminalId: string; cliSessionId: string; cliToolName: string; baseCommand: string; pinnedAt?: number }): void {
+function persistDetectedSession(info: { terminalId: string; cliSessionId: string; cliToolName: string; baseCommand: string; pinnedAt?: number; claudeConfigDir?: string }): void {
     const workspaces = store.get('workspaces') as Workspace[]
     for (const ws of workspaces) {
         const session = ws.sessions.find((s) => s.id === info.terminalId)
@@ -2300,6 +2318,8 @@ function persistDetectedSession(info: { terminalId: string; cliSessionId: string
         session.cliSessionId = info.cliSessionId
         session.cliSessionPinnedAt = info.pinnedAt
         session.cliToolName = info.cliToolName
+        if (info.claudeConfigDir) session.claudeConfigDir = info.claudeConfigDir
+        else delete session.claudeConfigDir
         if (info.cliToolName === 'agy' || info.cliToolName === 'opencode') {
             // AgySessionSync / OpencodeSessionSync hand over the command without its session flags (resumableCommand)
             session.cliCommand = info.baseCommand
@@ -2318,7 +2338,8 @@ function persistDetectedSession(info: { terminalId: string; cliSessionId: string
     }
 }
 
-const starTranscripts = new TranscriptReader({ claudeConfigDir, codexHome, agyHome, opencodeStore })
+// read by the folder a star keeps, not by a session
+const starTranscripts = new TranscriptReader({ claudeConfigDir: (home) => home ?? claudeConfigDir(), codexHome, agyHome, opencodeStore })
 const isFolder = (dir: string): boolean => {
     try {
         return statSync(dir).isDirectory()
@@ -2334,17 +2355,17 @@ const starredMessages = new StarredMessages({
         const workspace = storedWorkspaces().find((w) => w.sessions?.some((s) => s.id === sessionId))
         const session = workspace?.sessions.find((s) => s.id === sessionId)
         if (!workspace || !session) return null
-        const place = session.remote ? { remoteHost: session.remote.host } : { cwd: session.cwd || workspace.path, command: session.cliCommand }
+        const place = session.remote ? { remoteHost: session.remote.host } : { cwd: session.cwd || workspace.path, command: savedCommandOf(session), claudeConfigDir: claudeHomeOf(session) }
         return { name: session.name, workspaceName: workspace.name, ...place }
     },
     openSession: (conversation) => storedWorkspaces().flatMap((w) => w.sessions ?? []).find((s) => {
         const held = conversationOf(s)
         return held !== undefined && isSameConversation(held, conversation)
     })?.id,
-    hasRecord: (star) => starTranscripts.locate(star.agent, star.conversationId, star.cwd).length > 0,
+    hasRecord: (star) => starTranscripts.locate(star.agent, star.conversationId, star.cwd, claudeHomeOf(star)).length > 0,
     folderExists: isFolder,
     resume: async (star) => {
-        const command = await conversationResumeCommand(star.agent, star.conversationId, star.command)
+        const command = await conversationResumeCommand(star.agent, star.conversationId, star.command, claudeHomeOf(star))
         if (!command || !star.cwd) throw new Error('This conversation cannot be resumed.')
         endedSessions.finishWhere((session) => session.cliSessionId === star.conversationId)
         const { session, terminalStarted } = await controlApiService.openSession({
@@ -2358,7 +2379,7 @@ const starredMessages = new StarredMessages({
         })
         if (!terminalStarted) throw new Error('The session was added, but its terminal did not start.')
         // its resume command is typed: linked now, the Chat reads the conversation without waiting for the agent to be seen
-        persistDetectedSession({ terminalId: session.id, cliSessionId: star.conversationId, cliToolName: star.agent, baseCommand: star.command ?? star.agent })
+        persistDetectedSession({ terminalId: session.id, cliSessionId: star.conversationId, cliToolName: star.agent, baseCommand: star.command ?? star.agent, claudeConfigDir: claudeHomeOf(star) })
         return session.id
     },
     changed: () => broadcast('stars-changed', starredMessages.list())
@@ -2375,21 +2396,21 @@ const API_ERROR_MISS_RETRY_MS = 30_000
 /** Sessions whose last turn failed: is a program (the agent) in front of the shell — and when that was read. */
 const agentInFront = new Map<string, { agent: boolean; at: number; reading: boolean }>()
 const AGENT_IN_FRONT_TTL_MS = 3_000
-const apiErrorReader = new TranscriptReader({ claudeConfigDir, codexHome })
+const apiErrorReader = new TranscriptReader({ claudeConfigDir: claudeConfigDirFor, codexHome })
 /**
  * Claude sessions by id for the red dot, kept in memory until the saved workspaces change (a `store.get` parses
  * config.json — 0.9–1.8ms, too much for every idle session every second).
  */
-let claudeSessions: Map<string, { cliSessionId: string; cwd: string }> | null = null
+let claudeSessions: Map<string, { cliSessionId: string; cwd: string; claudeConfigDir?: string }> | null = null
 store.onDidChange('workspaces', () => {
     claudeSessions = null
 })
-function claudeSessionFor(id: string): { cliSessionId: string; cwd: string } | undefined {
+function claudeSessionFor(id: string): { cliSessionId: string; cwd: string; claudeConfigDir?: string } | undefined {
     if (!claudeSessions) {
         claudeSessions = new Map()
         for (const workspace of (store.get('workspaces') as Workspace[] | undefined) ?? []) {
             for (const session of workspace.sessions ?? []) {
-                if (session.cliToolName === 'claude' && session.cliSessionId) claudeSessions.set(session.id, { cliSessionId: session.cliSessionId, cwd: session.cwd || workspace.path })
+                if (session.cliToolName === 'claude' && session.cliSessionId) claudeSessions.set(session.id, { cliSessionId: session.cliSessionId, cwd: session.cwd || workspace.path, claudeConfigDir: session.claudeConfigDir })
             }
         }
     }
@@ -2404,7 +2425,7 @@ const lastTurnApiError = (terminalId: string): string | null => {
     // locate scans every project folder when the direct path misses
     const missedAt = apiErrorMisses.get(session.cliSessionId)
     if (missedAt !== undefined && Date.now() - missedAt < API_ERROR_MISS_RETRY_MS) return null
-    const [file] = apiErrorReader.locate('claude', session.cliSessionId, session.cwd)
+    const [file] = apiErrorReader.locate('claude', session.cliSessionId, session.cwd, terminalId)
     if (!file) {
         apiErrorMisses.set(session.cliSessionId, Date.now())
         return null
@@ -3075,8 +3096,8 @@ function createFullscreenTerminalWindow(sessionIds: string[]): void {
 // Validate cliSessionIds on startup against Claude's actual session storage.
 // If the JSONL file doesn't exist, the session was never saved — clear the stale ID.
 /** True when it cannot be told: a storage that cannot be read proves nothing. */
-function claudeConversationExists(id: string): boolean {
-    const projects = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects')
+function claudeConversationExists(id: string, home = claudeConfigDir()): boolean {
+    const projects = path.join(home, 'projects')
     try {
         return readdirSync(projects).some((project) => existsSync(path.join(projects, project, `${id}.jsonl`)))
     } catch {
@@ -3086,13 +3107,14 @@ function claudeConversationExists(id: string): boolean {
 
 function validateCliSessionIds(): void {
     console.log('[validateCliSessionIds] Starting validation...')
-    const claudeDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')
-    const projectsDir = path.join(claudeDir, 'projects')
+    const projectsDir = path.join(claudeConfigDir(), 'projects')
 
     // Codex validation must still run when this machine has no Claude projects.
 
     // Collect all existing session IDs from Claude's storage
     const existingSessionIds = new Set<string>()
+    /** Those that are links into another configuration folder. */
+    const linkedHomes = new Map<string, string>()
     let claudeStorageKnown = false
     try {
         const projectDirs = readdirSync(projectsDir, { withFileTypes: true })
@@ -3101,11 +3123,13 @@ function validateCliSessionIds(): void {
             if (!dir.isDirectory()) continue
             const dirPath = path.join(projectsDir, dir.name)
             try {
-                const files = readdirSync(dirPath)
+                const files = readdirSync(dirPath, { withFileTypes: true })
                 for (const file of files) {
-                    if (file.endsWith('.jsonl')) {
-                        existingSessionIds.add(file.replace('.jsonl', ''))
-                    }
+                    if (!file.name.endsWith('.jsonl')) continue
+                    const id = file.name.replace('.jsonl', '')
+                    existingSessionIds.add(id)
+                    const home = file.isSymbolicLink() ? linkedClaudeHome(path.join(dirPath, file.name), 3) : undefined
+                    if (home && home !== path.resolve(claudeConfigDir())) linkedHomes.set(id, home)
                 }
             } catch { /* A disappearing/unreadable child does not make the projects root unknown. */ }
         }
@@ -3123,6 +3147,12 @@ function validateCliSessionIds(): void {
             // app's (Finder) environment, so «not in the store» proves nothing here, and a store that cannot be read
             // must not stop the start. A resumed id OpenCode no longer has opens its home screen.
             if (session.cliToolName === 'opencode') continue
+            const home = claudeHomeOf(session) ?? (session.cliToolName === 'claude' && session.cliSessionId ? linkedHomes.get(session.cliSessionId) : undefined)
+            if (session.claudeConfigDir !== home) {
+                if (home) session.claudeConfigDir = home
+                else delete session.claudeConfigDir
+                modified = true
+            }
             if (session.cliSessionId && session.cliToolName === 'agy') {
                 if (agyConversationExists(session.cliSessionId)) continue
                 console.log(`[validateCliSessionIds] CLEAR stale agy conversation ${session.cliSessionId} (no ledger)`)
@@ -3134,16 +3164,17 @@ function validateCliSessionIds(): void {
             }
             if (session.cliSessionId) {
                 const agent = session.cliToolName === 'codex' ? 'codex' : 'claude'
-                if (agent === 'claude' && !claudeStorageKnown) continue
+                if (agent === 'claude' && !home && !claudeStorageKnown) continue
                 // Codex keeps its own conversations; only Claude's are in the set above.
                 const exists = session.cliToolName === 'codex'
                     ? codexSessionLocator.exists(session.cliSessionId)
-                    : existingSessionIds.has(session.cliSessionId)
+                    : home ? claudeConversationExists(session.cliSessionId, home) : existingSessionIds.has(session.cliSessionId)
                 if (exists) {
                     console.log(`[validateCliSessionIds] KEEP session ${session.cliSessionId} (file exists)`)
                 } else {
                     console.log(`[validateCliSessionIds] CLEAR stale session ${session.cliSessionId} (no file)`)
                     delete session.cliSessionId
+                    delete session.claudeConfigDir
                     delete session.cliToolName
                     delete session.cliCommand
                     modified = true
@@ -3684,7 +3715,7 @@ app.whenReady().then(async () => {
         await ensureShellAliases()
         const session = ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions).find((s) => s.id === terminalId)
         const agent = chatAgentOf(session?.cliToolName)
-        const command = session?.cliSessionId && agent ? await conversationResumeCommand(agent, session.cliSessionId, session.cliCommand) : undefined
+        const command = session?.cliSessionId && agent ? await conversationResumeCommand(agent, session.cliSessionId, savedCommandOf(session), claudeHomeOf(session)) : undefined
         if (command === undefined) pendingSessionRestores.delete(terminalId)
         return command
     })
@@ -3717,23 +3748,27 @@ app.whenReady().then(async () => {
     // so a restart resumes that one rather than the id injected at start.
     const claudeSessionSync = new ClaudeSessionSync({
         storedLinks,
-        configDir: () => process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'),
+        configDir: claudeConfigDir,
         ptyPids: () => terminalManager.listPtyPids(),
+        lineEnteredAt: (terminalId) => terminalManager.lineEnteredAt(terminalId),
         intervalMs: Number(process.env.CLIMANAGER_CLAUDE_SYNC_MS) || undefined,
         onConversation: (terminalId, cliSessionId, found) => {
             const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
             const session = workspaces.flatMap((w) => w.sessions ?? []).find((s) => s.id === terminalId)
-            if (!session || session.cliSessionId === cliSessionId) return
+            if (!session || (session.cliSessionId === cliSessionId && session.claudeConfigDir === found.home)) return
             console.log(`[claude-session] ${terminalId} → ${cliSessionId} (was ${session.cliSessionId ?? 'none'})`)
             const initial = session.initialCommand ? decideAgentCommand(session.initialCommand, 'claude', (name) => cliSessionTracker.resolveAlias(name)) : undefined
-            const saved = session.cliToolName === 'claude' && session.cliCommand ? session.cliCommand : initial?.recognized ? session.initialCommand : undefined
+            const resolveAlias = (name: string): string | undefined => cliSessionTracker.resolveAlias(name)
+            const kept = session.cliToolName === 'claude' && session.cliCommand ? session.cliCommand : initial?.recognized ? session.initialCommand : undefined
+            const saved = savedClaudeCommand({ cliCommand: kept, initialCommand: session.initialCommand }, found.home, resolveAlias)
             const baseCommand = cliSessionTracker.commandOfFoundClaude(terminalId, found, saved)
             persistDetectedSession({
                 terminalId,
                 cliSessionId,
                 cliToolName: 'claude',
                 // Keep the recorded command, or the original preparation when no command was captured.
-                baseCommand
+                baseCommand,
+                claudeConfigDir: found.home
             })
         }
     })
@@ -3773,6 +3808,7 @@ app.whenReady().then(async () => {
     }
     firstPromptFiles.clear()
     liveClaudeConversation = (id) => claudeSessionSync.conversationOf(id)
+    knownClaudeHomes = () => claudeSessionSync.knownHomes()
     claudeSessionSync.start()
     agySessionSync.start()
     opencodeSessionSync.start()
@@ -3798,6 +3834,7 @@ app.whenReady().then(async () => {
         if (!session || session.remote) return false
         session.cliSessionId = cliSessionId
         session.cliToolName = cliToolName
+        delete session.claudeConfigDir
         if (cliCommand) session.cliCommand = cliCommand
         store.set('workspaces', workspaces)
         botService.noteSession(session)
@@ -3817,6 +3854,7 @@ app.whenReady().then(async () => {
         delete session.cliSessionId
         delete session.cliToolName
         delete session.cliCommand
+        delete session.claudeConfigDir
         store.set('workspaces', workspaces)
         return true
     })

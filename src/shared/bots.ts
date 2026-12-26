@@ -1,5 +1,6 @@
 import type { BotMemoryView } from './botMemoryTidy'
 import type { ChecklistAssignee, ChecklistItem } from './types'
+import { launchedWordsAt } from './agentCommand'
 import { gifShape } from './gif'
 
 /**
@@ -371,6 +372,11 @@ function optionOf(word: string, valueOptions: ReadonlySet<string>): { flag: stri
  */
 export function botResumeCommand(agent: 'claude' | 'codex', conversationId: string, command: string): string {
     const words = isBotCommand(command) ? commandWords(command) : [agent]
+    const launchedAt = agent === 'claude' ? launchedWordsAt(words) : null
+    if (launchedAt !== null) {
+        const claude = botResumeCommand(agent, conversationId, ['claude', ...words.slice(launchedAt)].join(' '))
+        return [...words.slice(0, launchedAt), ...(words[launchedAt - 1] === '--' ? [] : ['--']), ...commandWords(claude).slice(1)].join(' ')
+    }
     const valueOptions = VALUE_OPTIONS[agent]
     const resumeValueOptions = new Set([...valueOptions, ...OPTIONAL_VALUE_OPTIONS[agent], ...(agent === 'claude' ? CLAUDE_RESUME_WITH_VALUE : [])])
     const kept = [words[0]]
