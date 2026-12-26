@@ -556,7 +556,7 @@ export type ChatFilter = 'mine' | 'agents' | 'settings'
 
 const CHAT_FILTERS: readonly ChatFilter[] = ['mine', 'agents', 'settings']
 
-const NOT_SAID_BY_THE_PERSON: ReadonlySet<ConversationPart['kind']> = new Set(['compact', 'notice', 'task_result'])
+const NOT_SAID_BY_THE_PERSON: ReadonlySet<ConversationPart['kind']> = new Set(['compact', 'hook', 'notice', 'task_result'])
 
 /** A message the person sent: not another session's, nor a line the agent's program put in their seat (a compaction, a notice). */
 function isPersonsTurn(turn: ConversationTurn): boolean {

@@ -136,6 +136,7 @@ function addPart(out: Set<string>, part: ConversationPart, role: ConversationTur
             break
         case 'notice':
         case 'compact':
+        case 'hook':
             if (role === 'user') addMarkdown(out, part.text, cwd, home)
             break
         case 'task_result':

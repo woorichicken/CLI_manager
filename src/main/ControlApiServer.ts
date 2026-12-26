@@ -770,6 +770,12 @@ export class ControlApiServer {
             route('POST', '/v1/notice-copies', ({ body }) => service.keepNoticeCopies(body)),
             route('POST', '/v1/notice-copies/:notice', ({ params, body }) => service.receiveNotice(params.notice, body)),
             route('DELETE', '/v1/notices/:notice', ({ params }) => service.changeNotice(params.notice, 'remove')),
+            route('GET', '/v1/hooks', () => service.listTextHooks()),
+            route('POST', '/v1/hooks', ({ body, client, caller }) => created(service.changeTextHook('create', undefined, body, client, caller))),
+            route('PATCH', '/v1/hooks/:hook', ({ params, body, client, caller }) => service.changeTextHook('update', params.hook, body, client, caller)),
+            route('POST', '/v1/hooks/:hook', ({ params, body, client, caller }) => service.changeTextHook('update', params.hook, body, client, caller)),
+            route('POST', '/v1/hooks/:hook/undo', ({ params, client, caller }) => service.changeTextHook('undo', params.hook, {}, client, caller)),
+            route('DELETE', '/v1/hooks/:hook', ({ params, client, caller }) => service.changeTextHook('remove', params.hook, {}, client, caller)),
             route('GET', '/v1/checklists', ({ query }) => {
                 const status = query.get('status') ?? undefined
                 if (status !== undefined && status !== 'open' && status !== 'done' && status !== 'all') {

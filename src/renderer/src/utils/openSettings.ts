@@ -4,9 +4,9 @@
  */
 export const OPEN_SETTINGS_EVENT = 'climanager:open-settings'
 
-export type RequestableSettingsTab = 'general' | 'agents' | 'bots' | 'phone' | 'remote-hosts' | 'chat' | 'terminal'
+export type RequestableSettingsTab = 'general' | 'agents' | 'bots' | 'hooks' | 'phone' | 'remote-hosts' | 'chat' | 'terminal'
 
-const REQUESTABLE: ReadonlySet<string> = new Set<RequestableSettingsTab>(['general', 'agents', 'bots', 'phone', 'remote-hosts', 'chat', 'terminal'])
+const REQUESTABLE: ReadonlySet<string> = new Set<RequestableSettingsTab>(['general', 'agents', 'bots', 'hooks', 'phone', 'remote-hosts', 'chat', 'terminal'])
 
 export function isRequestableSettingsTab(value: unknown): value is RequestableSettingsTab {
     return typeof value === 'string' && REQUESTABLE.has(value)
