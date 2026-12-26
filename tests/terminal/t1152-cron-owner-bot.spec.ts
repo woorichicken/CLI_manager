@@ -93,6 +93,7 @@ test('T1152 a script job on the screen of the bot it belongs to', async () => {
         await openBot('event')
         const row = page.locator(`[data-bot-detail="event"] [data-bot-cron="${id}"]`)
         await expect(row.locator('[data-bot-cron-kind]')).toHaveText('script')
+        await row.locator('[data-bot-cron-summary]').click()
         await expect(row.locator('[data-bot-cron-runs]')).toHaveText('Runs sh inbox-dispatch.sh --bot event')
         await expect(page.locator('[data-bot-detail="event"] [data-bot-cron]')).toHaveCount(2)
         await expect(page.locator('[data-bot-detail="event"] [data-bot-cron-kind]')).toHaveCount(1)

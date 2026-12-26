@@ -16,7 +16,8 @@ import { BotFace, botFaceTitle } from '../BotFace'
 import { RemoteHostMark } from '../RemoteHostMark'
 import type { CronView } from '../../../../shared/autocron'
 import type { OwnerMac } from '../../../../shared/sharedCrons'
-import { useSharedCrons } from '../../hooks/useSharedCrons'
+import { showCronRuns } from '../LoopDashboard/loopPageActive'
+import { ownerCronKey, useSharedCrons } from '../../hooks/useSharedCrons'
 import { CronForm, type CronFormDefaults } from '../LoopDashboard/AutocronPanel'
 import { BotDetail, type BotScreenActions } from './BotDetail'
 import type { BotCronAction } from './BotCronSection'
@@ -54,7 +55,7 @@ function RemoteBotListRow({ host, bot, selected, onPick }: { host: RemoteBotHost
 
 function BotListRow({ bot, sub, mark, awake, needsYou, selected, onPick, testKey }: { bot: BotFaceInfo; sub?: string; mark?: React.ReactNode; awake: boolean; needsYou: number; selected: boolean; onPick: () => void; testKey: string }): React.ReactElement {
     return (
-        <button type="button" className={`${ROW} ${selected ? 'bg-white/10 text-white' : 'text-gray-300 hover:bg-white/5'}`} onClick={onPick} title={botFaceTitle(bot)} data-bots-page-row={testKey} aria-current={selected ? 'true' : undefined}>
+        <button type="button" className={`${ROW} ${selected ? 'bg-blue-500/20 text-white' : 'text-gray-300 hover:bg-white/5'}`} onClick={onPick} title={botFaceTitle(bot)} data-bots-page-row={testKey} aria-current={selected ? 'true' : undefined}>
             <BotFace bot={bot} size={18} awake={awake} />
             <span className="truncate flex-1 min-w-0">{botTitle(bot)}</span>
             {mark}
@@ -189,6 +190,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                 return 'lines' in result ? `Undone — ${result.lines} lines.` : result.message ?? 'Undone.'
             },
             onCronAction: cronAction,
+            onAllRuns: remote && !mac ? undefined : (cron) => showCronRuns(mac ? ownerCronKey(mac.id, cron.id) : cron.id),
             ...(remote ? {} : {
                 // read as Edit is pressed: a form without the job would save a new one
                 onEditCron: async (cron: BotCronView) => {

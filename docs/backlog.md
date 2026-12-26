@@ -1579,16 +1579,15 @@ Any session may append to `## Open` without running a curation skill.
   (예: 다른 터미널에서 붙임) running이 안 잡힌다.
 - Owner: 없음 (외부 의존)
 
-### `src/renderer/src/components/` — 디자인 토큰/컴포넌트 가이드가 없다
+### `src/renderer/src/components/` — 승인한 디자인 값을 공용 부품으로 묶고 자동 검사하기
 - Discovered: 2026-08-16, 저장소 ops 부트스트랩 중 구조 감사가 검출
-- Why deferred: 이번 요청은 문서 구조 정리였고, 디자인 가이드를 쓰려면 실제 토큰 체계를 먼저
-  정해야 한다. 없는 체계를 문서로 만들어내면 그 문서가 곧 거짓이 된다.
-- Trigger: 테마 커스터마이징(root `AGENTS.md`의 Future Improvements)에 착수하거나, 컴포넌트가
-  20개를 더 넘어 색·간격이 갈리기 시작할 때
-- Evidence: `audit-repository.mjs`가 component/token 파일 27개를 검출했고 인덱스된 디자인 가이드
-  없음. 현재 디자인 규칙은 `.claude/rules/tip-box-style.md` 한 건뿐이고 나머지는 컴포넌트마다
-  하드코딩된 Tailwind 클래스다 — 패널 배경 `bg-[#1e1e20]` 하나만 해도 9개 파일에 흩어져 있다.
-- Owner: Human Review (디자인 방향 결정 필요)
+- Why deferred: [맥 화면 규칙과 부품 값](design/README.md)은 정했다. 이번 단계는 문서까지다.
+  `src/renderer/src/design/tokens.css`, 공용 부품 다섯 가지, 모음 화면과 자동 검사는 아직 없다.
+- Trigger: 공지·봇 작업·예약 찾기·루프 복사가 main에 들어간 뒤 공용 부품 작업을 시작할 때.
+  이후 기존 화면은 그 화면을 고칠 때 맞춘다.
+- Evidence: `Bots/BotCronSection.tsx`와 `LoopDashboard/AutocronPanel.tsx`는 같은 Run now 단추를
+  서로 다른 크기로 그리고, `LoopDashboard/OwnerLoops.tsx`는 복사 결과를 따로 표시한다.
+- Owner: maintainer
 
 ### `src/main/AgentStatusResolver.ts` — OSC title 계층이 인터페이스만 있고 구현이 없다
 - Discovered: 2026-08-16, 공식 훅 통합 구현 중

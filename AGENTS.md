@@ -24,7 +24,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | When changing which sessions the Control API may touch, what the AI mark means, or when the mirror is attached | [`docs/decisions/0006-control-api-reaches-every-session.md`](docs/decisions/0006-control-api-reaches-every-session.md) |
 | When changing how the Control API registers, files or unregisters workspaces, or when tempted to let it remove one the user added | [`docs/decisions/0007-api-cleans-up-only-its-own-registrations.md`](docs/decisions/0007-api-cleans-up-only-its-own-registrations.md) |
 | When changing where terminal history is kept, how a terminal view attaches to a pty, or when tempted to switch the screen mirror off while the Control API is off | [`docs/decisions/0008-terminal-history-lives-in-main.md`](docs/decisions/0008-terminal-history-lives-in-main.md) |
-| When changing how a phone reaches the app (Settings › Phone), who it lets in, whether a phone may resize a terminal, or what a phone may do with bots and the inbox | [`docs/decisions/0009-phone-connection-second-server.md`](docs/decisions/0009-phone-connection-second-server.md) |
+| When changing how a phone reaches the app (Settings › Phone), who it lets in, whether a phone may resize a terminal, or what a phone may do with bots, the inbox or Autocron jobs | [`docs/decisions/0009-phone-connection-second-server.md`](docs/decisions/0009-phone-connection-second-server.md) |
 | When changing which files a phone may read, the protected list, what a view-only device may open, which file names the phone's `@` menu lists, or how the phone's file panel opens and closes | [`docs/decisions/0010-phone-reads-only-what-the-chat-names.md`](docs/decisions/0010-phone-reads-only-what-the-chat-names.md) |
 | When changing how a phone opens an HTML report, what the frame's code can reach, the `/doc/` route, or how a document's comments reach a session | [`docs/decisions/0011-phone-documents-in-a-sandboxed-frame.md`](docs/decisions/0011-phone-documents-in-a-sandboxed-frame.md) |
 | When changing what the dictation log keeps, where, for how long, or when tempted to send it anywhere (a report, a phone, the Control API, a server) | [`docs/decisions/0012-dictation-log-stays-on-this-mac.md`](docs/decisions/0012-dictation-log-stays-on-this-mac.md) |
@@ -42,7 +42,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | When changing where a session another Mac opened on this Mac runs (the host's terminal daemon instead of ssh + tmux), how a Mac reaches another Mac's daemon, what the host's own app does with those sessions, whose size a session shown on two Macs has, or the order a phone tries Macs in | [`docs/decisions/0024-host-keeps-serving-what-runs-on-it.md`](docs/decisions/0024-host-keeps-serving-what-runs-on-it.md) |
 | When changing how a session notice reaches sessions (what is typed, when, into which sessions), what counts as «read», what a release sends, or when tempted to add a hook that prepends notices to every turn | [`docs/decisions/0025-session-notices.md`](docs/decisions/0025-session-notices.md) |
 | When changing the Browser tab (app:browser), its webview gate or partition, who may drive a tab and its CDP endpoint (`/v1/browser`, MCP browser_*), what a pick puts in a session's input box, importing a browser's logins, or how a remote session's Chat opens a file it names | [`docs/decisions/0026-browser-tab-in-its-own-partition.md`](docs/decisions/0026-browser-tab-in-its-own-partition.md) |
-| When changing what a bot is, where bots show in the app (the sidebar's Bots section), where its identity, memory and last conversation are kept, how a bot is woken (its session, a new one, a resume), a bot's items list beside its row (this Mac's or another Mac's), or when tempted to keep a bot list or a bot's memory in the app's store | [`docs/decisions/0027-a-bot-is-its-home-folder.md`](docs/decisions/0027-a-bot-is-its-home-folder.md) |
+| When changing what a bot is, where bots show in the app (the sidebar's Bots section, the Bots tab — a bot's detail), where its identity, memory and last conversation are kept, how a bot is woken (its session, a new one, a resume), a bot's items list beside its row (this Mac's or another Mac's), or when tempted to keep a bot list or a bot's memory in the app's store | [`docs/decisions/0027-a-bot-is-its-home-folder.md`](docs/decisions/0027-a-bot-is-its-home-folder.md) |
 | When finding a remote Chat conversation, copying a Codex or agy log, or reading OpenCode on another host | [`docs/decisions/0028-remote-chat-transcripts.md`](docs/decisions/0028-remote-chat-transcripts.md) |
 | When renaming a host-owned session from another Mac, changing its role, tags or memo, or deciding which Mac supplies its AI mark, folder and parent | [`docs/decisions/0029-host-session-metadata.md`](docs/decisions/0029-host-session-metadata.md) |
 | When changing which other Macs' sessions this Mac lists, what it keeps of another Mac's session list, how a Mac that does not answer is shown, or who may end, rename or relate a session that runs on another Mac | [`docs/decisions/0030-every-mac-shows-every-macs-sessions.md`](docs/decisions/0030-every-mac-shows-every-macs-sessions.md) |
@@ -57,6 +57,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | When adding a line to the app's own log, changing what it may hold, where it is kept or for how long, or when tempted to put an error's message in it or send it anywhere (a report, a phone, the Control API, a server) | [`docs/decisions/0039-app-log-says-what-happened-not-what-was-said.md`](docs/decisions/0039-app-log-says-what-happened-not-what-was-said.md) |
 | When changing what Settings › Hooks adds to a conversation, when it is added and to whom, the SessionStart entries in the person's ~/.claude/settings.json, who may change a hook, or when tempted to let a hook run a command | [`docs/decisions/0040-text-hooks-add-words-after-a-compaction.md`](docs/decisions/0040-text-hooks-add-words-after-a-compaction.md) |
 | When a design choice looks arbitrary and you are about to change it | [`docs/decisions/AGENTS.md`](docs/decisions/AGENTS.md) |
+| When creating or changing a Mac screen, or drawing list rows, buttons, switches, find fields or copy buttons | [`docs/design/README.md`](docs/design/README.md) |
 | When touching an area that misbehaves, or when triaging a report against known-wrong behavior | [`docs/found-defects.md`](docs/found-defects.md) |
 | When adding or debugging an integration with an external AI CLI (hooks, status line, usage data) | [`docs/integrations/AGENTS.md`](docs/integrations/AGENTS.md) |
 | When a document contradicts the code and you need to know whether it was ever true | [`docs/legacy/AGENTS.md`](docs/legacy/AGENTS.md) |
@@ -81,8 +82,6 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Standard: `curate-repository-ops@da56dfe`
 - Last audited: `2026-08-18`
 - Local deviations:
-  - `docs/design/` 없음 — 디자인 토큰 체계가 아직 없어 가이드를 쓰면 그 문서가 곧 거짓이 된다.
-    [`docs/backlog.md`](docs/backlog.md)에 트리거와 함께 등록했다.
   - `docs/migrations/` 없음 — electron-store 기반이라 스키마 마이그레이션 절차가 존재하지 않는다.
   - `.claude/skills/*/SKILL.md`의 `description`은 라우팅 문구 규칙(독자 상황)을 따르지 않는다.
     그 필드는 Claude Code의 **스킬 활성화 트리거**라 계약이 다르고, 인덱스 가독성 때문에 고치면
@@ -318,6 +317,14 @@ pnpm build && pnpm test:term
    - `src/main/ptyDaemon/socketFolder.ts`: `checkSocketFolder` — 소켓 폴더가 링크 아닌 내 0700 폴더인지. 앱 클라이언트(연결·데몬 시작 전)와 데몬(listen 전, 아니면 exit 3)이 같이 쓴다(T417 3·T404 1b)
    - `sessionLabels.ts`: 세션 역할(`role` — lead·work·talk·watch 고정 목록)·태그(`tags` — 자유 글) 읽기·정규화·거르기 순수 함수([`docs/decisions/0015`](docs/decisions/0015-session-role-and-tags.md)). main IPC `set-session-labels`·Control API(`POST /v1/sessions/:id/labels`·`GET /v1/sessions?role=&tag=`·MCP `set_session_labels`)·렌더러(사이드바 줄 아이콘 자리 `SessionRoleIcon` · 우클릭 `Role ▸`·`Edit Tags…` `SessionLabelMenuItems` · 탭 메뉴 `Role & Tags…` · 편집 창 `SessionLabelsDialog`(App 에 한 번) · All sessions 거르기 버튼 `SessionLabelFilter`, 역할·태그가 하나라도 있을 때만)가 같이 쓴다. 이름은 작업 요약 그대로
 
+   - `Notices/NoticesPage.tsx` · `NoticeCard.tsx` — 진행·종료 공지를 왼쪽에서 고르면 오른쪽에서 본다. Loop와 같은 폭과 서랍을 쓰며 작성·편집·해제 중인 글은 탭이나 공지를 바꿔도 남는다.
+
+   - `Bots/BotCronSection.tsx` — 한 번에 한 작업의 세부 정보와 동작을 펼치고 All runs로 그 맥의 Loop › Autocron 기록을 연다. `describeSchedule`의 시간 범위는 스케줄러가 고른 끝 시각까지다.
+
+   - `LoopDashboard/AutocronPanel.tsx` — 아홉 작업부터 ⌘F로 제목·시킬 말·봇·맥을 검색한다. 맥 필터와 함께 목록만 거르며 상세는 남는다.
+
+   - `LoopDashboard/OwnerLoops.tsx` — 다른 맥의 루프 상세에서 이름·맥·폴더 전체를 복사한다. 이 맥의 통계·재시작·제거는 고른 루프의 터미널 위에 있다.
+
 ### 상세 레퍼런스
 
 기능 목록, 데이터 흐름, 세션 라이프사이클, 저장 스키마, IPC 채널 전체 목록은
@@ -543,6 +550,10 @@ main 이 로드 중 죽고 앱 구동 시험마다 `electron.launch` 가 180초�
   - 성능 회귀 — `pnpm test:perf`는 앱을 띄우지 않고 T39·T619~622의 빠른 시험을 돈다. T619는 봇 목록과 공지 저장소 읽기·기록·재전송, T621은 포트 감시와 새 구독·수동 조회·겹친 새로고침·늦은 응답, T622는 유휴 터미널 10/50/100개와 세션 트리 40/120/300/600개의 관계 읽기 증가폭을 본다. 시간은 `tests/terminal/results/<METRICS_LABEL>/t622-session-work.json`(기본 current)에 기록. 트리 계산 중앙값이 60Hz 한 프레임을 넘으면 경고만 한다. CPU는 이 프로세스의 합성 작업 수치다.
   - T620 버퍼 상한·순서·폐기 유닛은 CI에 포함한다. 큰 측정은 별도로 `TERM_MEM_PERF=1 pnpm test:term t620-terminal-memory-perf`(headless, 여러 버퍼 추정 합이 TERM_MEM_BUDGET_MB 기본 512를 넘으면 추정값만 기록). 빌드 후 `TERM_TAB_PERF=1 pnpm test:term t620-hidden-tabs-perf`는 실제 셸 10개와 홈을 격리해 전환·입력 반응·메모리·DOM 변경을 잰다. 비교는 같은 머신과 실행 조건에서 한다.
   - T623 숨은 탭 — 빌드 후 `pnpm test:term t623-hidden-paint`. xterm 6의 DOM renderer 인스턴스에서 숨은 동안 줄 그리기만 미루고 복귀 시 갱신한다. 버퍼와 PTY는 그대로다. 내부 구조 변경 시 원래 렌더링으로 돌아가므로 xterm 업데이트 때 이 시험과 T41·T526을 확인한다.
+  - T1590·T1591 공지 제목과 본문 — 첫 줄·긴 글의 첫 문장·이모지·줄바꿈 보존 유닛, 앱에서 1200·900 목록 폭, 초안 세 종류, 640 서랍과 삭제 후 다음 공지 선택
+  - T1592·T1593 시간 범위와 `nextRun` 대조 · 봇 작업 한 줄·실패 이유·한 번에 하나 펼치기·All runs(다른 맥은 T792)
+  - T1594·T1595 예약 검색 — 낱말 교집합·한글 정규화 유닛, 1200·900·640에서 맥 필터와 검색 결과 수, 상세 유지, ⌘F와 Esc
+  - T1596 다른 맥 루프 복사 — 1200·900에서 이름이 잘려도 전체 값, 맥과 폴더, 키보드와 실패 안내
   - T1 데이터유실 · T2 스크롤튕김 6종 · T3 히스토리보존 · T4 리사이즈폭풍 · T5 그리드창 · T6 Loop
   - T7 에이전트 통합(앱 구동) · T8 훅 설치 안전성 · T9 모듈 단위 · T10 공개 전 게이트
   - T11 UI 왕복 — 설정 토글을 실제로 클릭해 훅을 켜고 끈다. 모듈 테스트가 다 green인 채로
@@ -654,7 +665,7 @@ main 이 로드 중 죽고 앱 구동 시험마다 `electron.launch` 가 180초�
   - T894 Mine 에서 누른 말이 Chat 을 안 민다(fb-1223 3e0a096f) — 창을 1440×900 → 1200×800 으로 줄여 숨은 터미널이 칸보다 큰 상태에서 Mine → 내 말을 누름: Chat 상자 위치 그대로·조상 `scrollTop` 0. 1.58.0 빌드(`CLIMANAGER_TEST_APP_ROOT`)에서 86px 밀려 실패, 1.59.0 의 `TerminalView` `overflow-clip` 부터 통과. `T894_SHOTS`·`T894_LABEL`
   - T891 보내기 버튼이 보인다(fb-1223 87c5511b) — 폰 밝은 화면(344)에서 글이 있을 때 쉼·일하는 중, Mac 까지 화살표와 뒤 바탕의 명암비 ≥ 3. `[type=button]` 초기화가 `.chat-composer-send` 와 무게가 같고 번들에서 뒤에 와 파란 바탕을 지웠다(명암비 1.0) → `button.chat-composer-send`. `T891_SHOTS`·`T891_LABEL`
   - T892 다른 맥의 백그라운드 예약 세션(fb-1223 65c5e5ad) — 유닛 `applyHostHidden`·`unlistedSessionIds`, 앱 둘(T481 하네스): Mini 의 Autocron 이 숨겨 돌리는 세션이 MacBook 목록에 없고, Mini 에서 열면 뜬다. `T892_SHOTS`·`T892_LABEL`. 옛 빌드에서 실패
-  - T893 작은 요청 다섯(fb-1223) — 유닛: `sessionMentionsFor` 가 봇 세션에 `bot`(이 맥 `TerminalSession.bot`, 다른 맥은 `isRemoteBot`). 앱: `@` 목록의 봇 표지(c21799eb) · 별표 줄 복사(`sidebar-starred-copy` — 시각 자리, 올렸을 때만, 글 전체·이동 안 함, 7de45221) · 「BOTS」 머리와 봇 줄의 설정 버튼(줄 것은 올렸을 때만 폭을 갖고 맥 이름표가 먼저 줄어 봇 이름은 그대로, 652eb059) · 공지 카드 세션 표 접기(여섯부터 접힌 채, 안 간 수는 앰버, b283b5c0) · Settings 의 `daemon v…`(앱과 다르면 앰버, 판을 안 적은 옛 데몬은 「daemon since Dec 23」 — 맥 언어와 상관없이 영어, 42203123, 556aac26). `T893_SHOTS`·`T893_LABEL`·`T893_BEFORE=1`
+  - T893 작은 요청 다섯(fb-1223) — 유닛: `sessionMentionsFor` 가 봇 세션에 `bot`(이 맥 `TerminalSession.bot`, 다른 맥은 `isRemoteBot`). 앱: `@` 목록의 봇 표지(c21799eb) · 별표 줄 복사(`sidebar-starred-copy` — 시각 자리, 올렸을 때만, 글 전체·이동 안 함, 7de45221) · 「BOTS」 머리와 봇 줄의 설정 버튼(줄 것은 올렸을 때만 폭을 갖고 맥 이름표가 먼저 줄어 봇 이름은 그대로, 652eb059) · 공지 상세 세션 표 접기(여덟부터 접힌 채, 안 간 수는 앰버, b283b5c0) · Settings 의 `daemon v…`(앱과 다르면 앰버, 판을 안 적은 옛 데몬은 「daemon since Dec 23」 — 맥 언어와 상관없이 영어, 42203123, 556aac26). `T893_SHOTS`·`T893_LABEL`·`T893_BEFORE=1`
   - T772 봇 화면 Webhooks(결정 0027·0031) — 셸 없이: 수신 끔이면 그 봇 훅만·주소 없음 → 켜면 다시 안 열어도 주소가 뜨고 그 주소가 401 로 답함 · API 로 더하고 지우면 따라옴 · 훅 없는 봇은 빈 자리 · 봇 폴더를 바꿔치고 Refresh 하면 「missing or has changed」 · Manage… → Settings › Bots 에서 만든 훅이 뜨고 비밀값은 화면에 없음 · 설정 파일을 못 읽으면 「없음」이 아니라 그 이유. 잇기 전 빌드에서 실패. 다른 맥은 T792, 답 검사는 T790. `T772_SHOTS`(1280·900)
   - T1567 글을 넣는 훅 유닛(결정 0040) — 임시 집·진짜 sh·실제 API 서버: 시작과 압축에 글 + 파일(넣을 때 읽음), 이어 여는 세션·앱 밖·`claude -p`·대상 아닌 세션은 없음 · 파일이 없어짐·커짐·폴더·파이프여도 안 멈춤 · 거절 까닭(보호 파일은 링크로도) · 사람의 훅·설정·권한·들여쓰기 그대로, 켜고 꺼도 두 번 안 섬, 깨진·이상한·쓰는 사이 바뀐 설정 파일은 안 건드림, 링크 유지(끊어진 링크면 안 쓰고 말함) · 스크립트 이름만 든 사람의 명령은 그대로 · 여러 훅이 9,000자를 넘으면 들어갈 것만 통째로·넣은 것만 셈 · 훅이 없으면 설정 파일을 한 글자도 안 바꿈 · 앱이 도는 동안 밖에서 지워진 목록·글·스크립트가 다시 써짐 · 옛 글은 시작 때 치움 · CLIMANAGER_HOME 없는 시험 앱은 아무것도 안 씀 · 앱을 지운 뒤 조용함 · Undo·재시작·7일 · 토큰 없으면 401, 에이전트가 사람 훅을 고침
   - T1567 같은 것 앱(HOME 격리) — 폼을 열어 둔 사이 에이전트가 바꾼 칸은 그대로 · 커서를 옮긴 뒤 파일을 골라도 글이 안 지워짐 · 폼의 `@` 메뉴로 만들고, 설정에 선 명령을 세션 터미널에서 돌려 그 세션에만 글이 나옴 · API 로 만든 것이 열린 화면에 이름과 함께 뜨고 Undo · 폼의 Esc 는 폼만 · 봇 화면 · Chat 의 접힌 줄 · 끄면 설정 파일이 처음 그대로. `T1567_SHOTS`·`T1567_LABEL`·`T1567_BEFORE=1`
