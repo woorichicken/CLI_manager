@@ -58,12 +58,13 @@ interface Options {
     scenario?: 'stale' | 'edit' | 'editAfterEnter' | 'clipped' | 'clippedAfterEnter' | 'lostEnter' | 'keep' | 'personKey' | 'absorbedEnter' | 'shellAfterText' | 'question' | 'busy' | 'busyWithDraft' | 'shellAfterEnter'
     remoteFront?: 'unaskable' | 'shell' | 'program' | null
     localFront?: 'unknown' | null
+    report?: string
     recording?: Recording
     draft?: string
 }
 
 /** Only the program at the other end of the PTY is simulated. It can redraw a fold in history or leave it in the composer. */
-async function session({ agent = 'codex', paste = true, identity = 'stored', bot, fold, scenario, remoteFront, localFront, recording, draft = '' }: Options = {}) {
+async function session({ agent = 'codex', paste = true, identity = 'stored', bot, fold, scenario, remoteFront, localFront, report, recording, draft = '' }: Options = {}) {
     const events = new EventEmitter()
     const mirror = new TerminalMirror({ events, getSize: () => null, hasTerminal: () => true } as never)
     const { cols, rows } = recording ?? { cols: 100, rows: 40 }
@@ -112,6 +113,7 @@ async function session({ agent = 'codex', paste = true, identity = 'stored', bot
             const text = data.replace(/\x1b\[20[01]~/g, '')
             shown = fold === 'claude' ? '[Pasted text #1]' : fold ? '[Pasted Content ' + text.length + ' ' + fold + ']' : text
             // A human key may arrive before its echo, or a question before the first Enter.
+            if (report) manager.writeInput(ID, report)
             if (scenario === 'personKey' || scenario === 'edit') manager.writeInput(ID, '!')
             if (scenario === 'question') mirror.showsAwaitingInput = () => true
             if (scenario === 'clipped') clip()
@@ -137,7 +139,9 @@ async function session({ agent = 'codex', paste = true, identity = 'stored', bot
                 return writes.length && localFront !== undefined ? localFront : '42'
             },
             foregroundReader: async () => tool ? 'program' : 'shell',
-            foregroundBotProcess: async () => tool ? '42:1' : { shellSince: 0 }, personTypedSince: manager.personTypedSince.bind(manager)
+            foregroundBotProcess: async () => tool ? '42:1' : { shellSince: 0 },
+            personTypedSince: manager.personTypedSince.bind(manager),
+            noticeInterruptedSince: manager.noticeInterruptedSince.bind(manager)
         },
         mirror, broadcast: () => {}, hookStatus: () => null, relations: quiet, sessionFolders: { list: () => [] }, inbox: quiet, checklists: quiet,
         // An agent can leave its shell in front after the body or after Enter.
@@ -328,10 +332,26 @@ for (const recording of recordings) {
 test('T1608 only actual typing interrupts a notice, including typing before its echo', async () => {
     const { manager } = await session()
     const since = performance.now()
-    for (const report of ['\x1b[27;3R', '\x1b[?1;2c', '\x1b[I', '\x1b[<0;9;3M', '\x1b[<0;9;3m', '\x1b[<65;9;3M', '\x1b[M !!']) {
+    for (const report of [
+        '\x1b[27;3R', '\x1b[?1;2c', '\x1b[I', '\x1b[<0;9;3M', '\x1b[<0;9;3m', '\x1b[<65;9;3M', '\x1b[M !!',
+        '\x1b]10;rgb:ff/ff/ff\x07', '\x1bP1$r0m\x1b\\', '\x1b[I\x1b[27;3R'
+    ]) {
         manager.writeInput(ID, report)
-        expect(manager.personTypedSince(ID, since)).toBe(false)
+        expect(manager.noticeInterruptedSince(ID, since)).toBe(false)
     }
     manager.writeInput(ID, '한')
-    expect(manager.personTypedSince(ID, since)).toBe(true)
+    expect(manager.noticeInterruptedSince(ID, since)).toBe(true)
+})
+
+test('T1608 notice input distinguishes terminal reports from typing', async () => {
+    const text = line(200)
+    for (const [report, typed] of [
+        ['\x1b[I', false], ['\x1b[Ix', true], ['\x1b[27;3R', false], ['\x1b[27;3Rx', true],
+        ['\x1b[<65;9;3M', false], ['\x1b[<65;9;3Mx', true]
+    ] as const) {
+        const { chat, writes } = await session({ report })
+        const result = await chat.deliverNotice(ID, text, 0)
+        expect.soft(writes).toEqual(typed ? [pasted(text)] : [pasted(text), '\r'])
+        expect.soft(result.status).toBe(typed ? 'unknown' : 'sent')
+    }
 })
