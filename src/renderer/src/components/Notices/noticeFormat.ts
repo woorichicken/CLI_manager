@@ -115,9 +115,12 @@ export function daysLeft(until: string, now = new Date()): number {
 const TITLE_LIMIT = 160
 
 export function noticeParts(text: string): { title: string; body: string } {
-    const line = text.split(/[\r\n]/, 1)[0]
+    const markerLength = text.match(/^[ \t]*(?:\d+|[a-z가-힣])[.)](?=\s)/iu)?.[0].length ?? 0
+    const firstWord = text.slice(markerLength).search(/[\p{L}\p{N}]/u)
+    const start = firstWord < 0 ? 0 : markerLength + firstWord
+    const line = text.slice(start).split(/[\r\n]/, 1)[0]
     const first = line.match(/^.*?(?:[.!?]+(?=\s|$)|[。！？])/u)?.[0] ?? line
-    let title = first.trimEnd()
+    let title = text.slice(0, start + first.length).trimEnd()
     if (title.length > TITLE_LIMIT) {
         const space = title.slice(0, TITLE_LIMIT + 1).search(/\s\S*$/u)
         title = space > 0 ? title.slice(0, space).trimEnd() : cutText(title, TITLE_LIMIT)
