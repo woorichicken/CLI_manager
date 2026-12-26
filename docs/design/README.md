@@ -20,7 +20,7 @@ last-reviewed: 2026-12-27
 | 1. 목록은 두 줄까지 | 좁으면 첫 줄은 제목만, 둘째 줄은 시각·상태를 흐리게 쓰고 넓으면 한 줄에 나란히 둔다. 긴 글과 지난 결과, 단추는 고른 항목의 오른쪽이나 바로 아래에 펼친다. | [봇 작업을 한 줄씩 펼치기](../../src/renderer/src/components/Bots/BotCronSection.tsx) |
 | 2. 여덟 항목을 넘으면 찾기 | 거르기 전 목록이 아홉 항목 이상이면 목록 위에 찾기 칸을 둔다. 찾는 동안 결과가 줄어도 칸을 유지하고 열어 둔 상세는 바꾸지 않는다. | [예약 작업 찾기](../../src/renderer/src/components/LoopDashboard/AutocronPanel.tsx) |
 | 3. 붙여 넣을 값 옆에 복사 | 이름·맥·폴더 경로 옆에 항상 보이는 복사 단추를 두고, 화면에서 줄인 값도 전체를 복사한다. 상태나 횟수에는 붙이지 않는다. | [루프 상세의 CopyButton](../../src/renderer/src/components/LoopDashboard/OwnerLoops.tsx) |
-| 4. 같은 키는 같은 일 | ⌘F는 보고 있는 탭의 찾기 칸으로 초점을 옮기고, 찾기 칸에서 Esc는 검색어부터 지운다. ⌘R은 사이드바가 닫혀 있어도 보고 있는 세션 탭에서 이름을 고치도록 한다. | [메모에서 ⌘F와 Esc 처리](../../src/renderer/src/components/Memos/MemosPage.tsx) |
+| 4. 같은 키는 같은 일 | ⌘F는 보고 있는 탭의 찾기 칸으로 초점을 옮기고, 찾기 칸에서 Esc는 검색어부터 지운다. ⌘R은 사이드바가 닫혀 있어도 보고 있는 세션 탭에서 이름을 고치도록 한다. | [메모에서 ⌘F로 찾기](../../src/renderer/src/components/Memos/MemosPage.tsx) |
 | 5. 색은 뜻이 있을 때만 | 고른 줄은 어두운 파랑, 기다림은 노랑, 실패는 빨강으로 표시하고 상태를 글로도 쓴다. 끝난 공지에는 대기 색을 쓰지 않는다. | [공지 선택과 미전달 수](../../src/renderer/src/components/Notices/NoticesPage.tsx) |
 
 ### 예외
@@ -42,7 +42,7 @@ Board와 Map에는 목록 배치를 적용하지 않는다. Settings 안의 목�
 
 - **주 단추**는 편집을 마치는 Save, 새로 만드는 폼의 Create 또는 Save & run now 중 하나다. 상세의 Run now와 Start는 누르면 곧장 일이 시작되므로 보통 단추로 둔다. 공지의 Copy와 Edit도 같은 보통 단추다.
 - **단추와 스위치**는 쓸 수 없으면 불투명도 40%로 둔다. 키보드 초점선은 바깥으로 2 띄워 두께 2로 그린다.
-- **설정 설명**은 한 줄로 요약하고 이름에서 6 띄운 ⓘ(12)에 원문을 둔다. [Settings › Chat](../../src/renderer/src/components/ChatViewSettings.tsx)처럼 `title`과 `aria-label`에 같은 원문을 넣는다.
+- **설정 설명**은 한 줄로 요약하고 이름에서 6 띄운 ⓘ(12)에 원문을 둔다. [Settings › Sidebar의 Show Bots](../../src/renderer/src/components/SidebarBotsSetting.tsx)처럼 `title`과 `aria-label`에 같은 원문을 넣는다.
 
 ## 글자와 색
 
@@ -81,10 +81,10 @@ Board와 Map에는 목록 배치를 적용하지 않는다. Settings 안의 목�
 
 | 부품 | 쓰는 법과 본보기 |
 |---|---|
-| [Button](../../src/renderer/src/components/ui/Button.tsx) | 기본은 보통 단추다. 폼을 마칠 때 `variant="primary"`, 삭제할 때 `variant="danger"`를 쓴다. `iconOnly`에는 `aria-label`이 필요하다. [루프 시작과 삭제](../../src/renderer/src/components/LoopDashboard/OwnerLoops.tsx) |
-| [Switch](../../src/renderer/src/components/ui/Switch.tsx) | 이름 `label`, 한 줄 설명 `description`, 원문 `more`를 준다. 화면에서 `checked`와 `onClick`을 연결한다. |
-| [FindField](../../src/renderer/src/components/ui/FindField.tsx) | 검색어 `value`와 `onChange`, 일치 수 `matches`와 전체 수 `total`을 준다. 화면이 ⌘F로 초점을 옮길 때만 `shortcut`을 켠다. 한글 조합 중에는 Esc로 검색어를 지우지 않는다. |
-| [ListRow](../../src/renderer/src/components/ui/ListRow.tsx) | `selected`로 선택을 표시한다. [루프 목록](../../src/renderer/src/components/LoopDashboard/OwnerLoops.tsx)처럼 `secondary`를 주면 두 줄이다. [봇 작업](../../src/renderer/src/components/Bots/BotCronSection.tsx)처럼 한 줄을 펼칠 때는 `aria-expanded`를 준다. |
+| [Button](../../src/renderer/src/components/ui/Button.tsx) | 기본은 보통 단추다. 폼을 마칠 때 `variant="primary"`, 삭제할 때 `variant="danger"`를 쓴다. `iconOnly`에는 `aria-label`이 필요하다. [공지 작성과 저장](../../src/renderer/src/components/Notices/NoticeForm.tsx) · [공지 상세의 Copy와 Edit](../../src/renderer/src/components/Notices/NoticeCard.tsx) |
+| [Switch](../../src/renderer/src/components/ui/Switch.tsx) | 이름 `label`, 한 줄 설명 `description`, 원문 `more`를 준다. 화면에서 `checked`와 `onClick`을 연결한다. [Settings › Sidebar](../../src/renderer/src/components/Settings.tsx)의 이름은 설정 검색에 쓰이므로 그대로 둔다. |
+| [FindField](../../src/renderer/src/components/ui/FindField.tsx) | 검색어 `value`와 `onChange`, 일치 수 `matches`와 거르기 전 전체 수 `total`을 준다. ⌘F를 연결했을 때만 `shortcut`을 켠다. [예약 작업](../../src/renderer/src/components/LoopDashboard/AutocronPanel.tsx)은 좁으면 목록을 먼저 열고, [메모](../../src/renderer/src/components/Memos/MemosPage.tsx)는 찾기 칸 옆에 Important를 둔다. 한글 조합 중에는 Esc로 검색어를 지우지 않는다. |
+| [ListRow](../../src/renderer/src/components/ui/ListRow.tsx) | `selected`로 선택을 표시한다. [다른 맥의 예약 작업](../../src/renderer/src/components/LoopDashboard/OwnerCrons.tsx)과 [공지 목록](../../src/renderer/src/components/Notices/NoticesPage.tsx)처럼 `secondary`를 주면 두 줄이다. [봇 작업](../../src/renderer/src/components/Bots/BotCronSection.tsx)처럼 한 줄을 펼칠 때는 `aria-expanded`를 준다. |
 | [CopyButton](../../src/renderer/src/components/ui/CopyButton.tsx) | 복사할 대상의 이름 `label`과 전체 값 `value`를 준다. [루프 상세](../../src/renderer/src/components/LoopDashboard/OwnerLoops.tsx)에서 맥 이름과 경로 옆에 `-my-1.5`를 쓴다. |
 
 개발 빌드에서 **Settings › Interface**를 열면 [다섯 부품의 상태](../../src/renderer/src/design/InterfaceGallery.tsx)를 한 화면에서 확인할 수 있다.
