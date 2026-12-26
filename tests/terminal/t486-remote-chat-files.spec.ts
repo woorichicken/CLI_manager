@@ -160,8 +160,13 @@ test.describe('T486 in the app', () => {
             fs.mkdirSync(SHOTS, { recursive: true })
             await page.screenshot({ path: path.join(SHOTS, 't486-remote-file.png') })
         }
-        await preview.locator('button').filter({ has: page.locator('svg.lucide-x') }).first().click()
+        // a comment on words in it names the host's file, not the copy here
+        await page.evaluate(() => window.getSelection()!.selectAllChildren(document.querySelector('[data-testid="file-preview-document"] p')!))
+        await preview.getByTestId('file-preview-comment').click()
         await expect(preview).toHaveCount(0)
+        await expect(view.getByTestId('chat-comment-card')).toContainText('report.md · Host report')
+        expect(await page.evaluate(() => JSON.parse(localStorage.getItem('chat-drafts') ?? '{}')['s-t486-remote'])).toBe('[Comment] On this part of "notes/report.md" (under "Host report"):\n> REMOTE-NOTE-475 lives on the host.\n\n')
+        await view.getByTestId('chat-comment-remove').click()
 
         // a `~/…` path the chat names opens too (T703: the named list dropped every `~/…` link)
         await view.locator('.chat-file-link', { hasText: '~/review/index.html' }).first().click()

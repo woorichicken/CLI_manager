@@ -1,5 +1,5 @@
 import type { ChatForkScope, ConversationAgent, ConversationTurn } from '../shared/conversation'
-import { decideAgentCommand, lastCommandWords, type AliasResolver } from '../shared/agentCommand'
+import { decideAgentCommand, inClaudeHome, lastCommandWords, type AliasResolver } from '../shared/agentCommand'
 import { cutText } from '../shared/cutText'
 // the chat's own reading of a reply (pure): the excerpt carries what Copy answer copies
 import { turnSegments } from '../renderer/src/components/ChatView/workBlocks'
@@ -164,12 +164,13 @@ export function withPermissionMode(command: string, mode: string | null, resolve
 
 /**
  * Whole: the agent's own fork of conversation `id` — Claude `--resume <id> --fork-session`, Codex `fork <id>`.
- * `claudeMode`: the parent's mode now (a `--permission-mode` value), which the child starts in.
+ * `claudeMode`: the parent's mode now (a `--permission-mode` value), which the child starts in. `claudeHome`: the
+ * configuration folder the parent's conversation is kept in, when that is not the app's own.
  */
-export function forkCommand(agent: ConversationAgent, savedCommand: string | undefined, id: string, resolveAlias?: AliasResolver, claudeMode: string | null = null): string {
+export function forkCommand(agent: ConversationAgent, savedCommand: string | undefined, id: string, resolveAlias?: AliasResolver, claudeMode: string | null = null, claudeHome?: string): string {
     if (!UUID.test(id)) throw new Error('The conversation id is not a UUID.')
     const base = forkBaseCommand(agent, savedCommand, resolveAlias).input
-    return agent === 'codex' ? `${base} fork ${id}` : `${withPermissionMode(base, claudeMode, resolveAlias)} --resume ${id} --fork-session`
+    return agent === 'codex' ? `${base} fork ${id}` : inClaudeHome(`${withPermissionMode(base, claudeMode, resolveAlias)} --resume ${id} --fork-session`, claudeHome, resolveAlias)
 }
 
 /** A turn as words: the person's text (a picture as «[image]»), or the agent's final answer — not its work. */

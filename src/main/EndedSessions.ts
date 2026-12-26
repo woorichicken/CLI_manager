@@ -1,4 +1,5 @@
 import type { TerminalSession, Workspace } from '../shared/types'
+import type { MemoEdit } from '../shared/memoStars'
 import { isProjectFolder } from '../shared/gettingStarted'
 import { indexAfter, placeInList, type EndedSessionRow, type PlaceInList, type RestoredSession } from '../shared/endedSessions'
 
@@ -25,7 +26,7 @@ export interface EndedSessionsDeps {
     setRelationsAside(sessionId: string): void
     bringRelationsBack(session: TerminalSession): void
     /** Writes a memo into a record that is not in the store (HostMemos.writeInto). */
-    writeMemo(session: TerminalSession, pages: string[], seen?: string[]): void
+    writeMemo(session: TerminalSession, pages: string[], seen?: string[], edit?: MemoEdit): void
     restored(restored: RestoredSession): void
     changed(rows: EndedSessionRow[]): void
     waitMs: number
@@ -107,10 +108,10 @@ export class EndedSessions {
     }
 
     /** The memo pad's last save, which can arrive after ⌘W took the session out of the list. False: it does not wait here. */
-    saveMemo(sessionId: string, memo: string, morePages?: string[], seen?: string[]): boolean {
+    saveMemo(sessionId: string, memo: string, morePages?: string[], seen?: string[], edit?: MemoEdit): boolean {
         const entry = this.waiting.get(sessionId)
         if (!entry) return false
-        this.deps.writeMemo(entry.session, [memo, ...(morePages ?? entry.session.memoPages ?? [])], seen)
+        this.deps.writeMemo(entry.session, [memo, ...(morePages ?? entry.session.memoPages ?? [])], seen, edit)
         this.save()
         return true
     }

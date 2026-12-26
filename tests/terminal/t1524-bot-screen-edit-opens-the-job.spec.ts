@@ -82,6 +82,7 @@ const run = (step: 'first' | 'fromNow' | 'release' | 'remove' | 'draw', ...given
     await new Promise((resolve) => setTimeout(resolve, settled))
 }, { step, given, settled: SETTLED_MS })
 const did = (): Promise<string[]> => view.page.evaluate(() => (window as unknown as Page).did)
+const expand = () => view.page.locator('[data-bot-cron-summary]').click()
 const edit = (): Promise<void> => view.page.locator('[data-bot-cron-edit]').click()
 const form = () => view.page.getByTestId('autocron-form')
 const name = () => view.page.getByTestId('autocron-name')
@@ -98,6 +99,7 @@ for (const { title, reads } of [
         await draw(...reads)
         // a row that is not listed yet has no Edit: it is there once the read is
         if (reads[1] === 'late') await run('release')
+        await expand()
         await edit()
         await expect(name()).toHaveValue('Night build')
         await run('release')
@@ -111,6 +113,7 @@ for (const { title, reads } of [
 
 test('T1524 a job deleted since it was listed: Edit says so, and no form opens', async () => {
     await draw()
+    await expand()
     await expect(view.page.locator('[data-bot-cron-edit]')).toBeVisible()
     await run('remove')
     await edit()
@@ -121,6 +124,7 @@ test('T1524 a job deleted since it was listed: Edit says so, and no form opens',
 for (const how of ['refused', 'thrown'] as const) {
     test(`T1524 the job cannot be read (${how}): Edit says so, and pressed again opens it`, async () => {
         await draw()
+        await expand()
         await expect(view.page.locator('[data-bot-cron-edit]')).toBeVisible()
         await run('fromNow', how)
         await edit()
@@ -132,8 +136,21 @@ for (const how of ['refused', 'thrown'] as const) {
     })
 }
 
+test('T1524 a late Edit failure opens the collapsed row again', async () => {
+    await draw()
+    await expand()
+    await run('fromNow', 'late')
+    await edit()
+    await expand()
+    await expect(view.page.locator('[data-bot-cron-edit]')).toHaveCount(0)
+    await run('remove')
+    await run('release')
+    await expect(message()).toHaveText(/deleted/i)
+})
+
 test('T1524 a new job started while an Edit is still read stays the one on screen', async () => {
     await draw()
+    await expand()
     await expect(view.page.locator('[data-bot-cron-edit]')).toBeVisible()
     await run('fromNow', 'late')
     await edit()
@@ -147,6 +164,7 @@ test('T1524 a new job started while an Edit is still read stays the one on scree
 
 test('T1524 another bot picked while an Edit is still read: no form opens over it', async () => {
     await draw()
+    await expand()
     await expect(view.page.locator('[data-bot-cron-edit]')).toBeVisible()
     await run('fromNow', 'late')
     await edit()
@@ -158,6 +176,7 @@ test('T1524 another bot picked while an Edit is still read: no form opens over i
 
 test('T1524 a job deleted while it is edited: Save says so and keeps what was written', async () => {
     await draw()
+    await expand()
     await edit()
     await name().fill('Late build')
     await run('remove')

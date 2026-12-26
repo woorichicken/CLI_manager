@@ -192,6 +192,7 @@ test.describe('T792 a bot on another Mac: its menu and its bot screen', () => {
         await expect(row.locator('[data-bot-cron-words]')).toContainText('Mondays at 10:00')
         // edited here, in the form that is asked to save on Mini (decision 0034)
         await expect(detail.locator('[data-bot-cron-new="prompt"]')).toBeEnabled({ timeout: 20_000 })
+        await row.locator('[data-bot-cron-summary]').click()
         await row.locator('[data-bot-cron-edit]').click()
         await expect(page.getByTestId('autocron-form')).toContainText('Edit job on ')
         await page.getByTestId('autocron-form').getByRole('button', { name: 'Cancel' }).click()
@@ -223,6 +224,10 @@ test.describe('T792 a bot on another Mac: its menu and its bot screen', () => {
         await expect(row).toHaveAttribute('data-enabled', 'false', { timeout: 20_000 })
         await row.locator('[data-bot-cron-toggle]').click()
         await expect.poll(async () => (await miniCall('GET', `/v1/crons/${cronId}`)).json.cron.enabled).toBe(true)
+
+        await row.locator('[data-bot-cron-all]').click()
+        await expect(page.getByTestId('autocron-owner-detail')).toContainText('Event Monday poll', { timeout: 30_000 })
+        await page.locator('[data-page-tab="app:bots"]').click()
 
         // ③ Wake… from the menu: the bot is woken on the Mini with that line
         await page.locator('[data-page-tab-close="app:bots"]').click()

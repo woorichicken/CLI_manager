@@ -33,7 +33,7 @@ function opened(initial: CronView) {
         pick: (name: string) => (form.byComponent('AutocronOwnerBotField').onChange as (name: string) => void)(name),
         kind: (mode: string) => (form.byId(`autocron-mode-${mode}`).onClick as () => void)(),
         save: async (): Promise<CronInput> => {
-            await (form.byId('autocron-save').onClick as () => Promise<void>)()
+            await (form.byId('autocron-save').onClick as (event: unknown) => Promise<void>)({ detail: 1 })
             return saved[saved.length - 1]
         }
     }

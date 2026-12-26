@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { FilePreview } from './FilePreview'
 import { setChatFileOpener } from '../utils/electronChatTransport'
+import { commentInDraft } from './ChatView/draftStore'
 import { BROWSER_PAGE_EXTENSIONS, SYSTEM_TYPES } from '../../../shared/fileKinds'
+
+function messageBoxBeside(link: HTMLElement | null): HTMLElement | null {
+    const chat = link?.closest('.chat-view')
+    return Array.from(chat?.querySelectorAll<HTMLElement>('textarea[data-app-shortcuts="true"]') ?? []).find((box) => box.closest('.chat-view') === chat) ?? null
+}
 
 interface ChatFilePreviewProps {
     openInApp?: boolean
@@ -20,11 +26,11 @@ interface ChatFilePreviewProps {
  * Mac's own app. ⌥-click puts a web page beside the session in split view (when the split is full, the preview opens).
  */
 export function ChatFilePreview({ openInApp = true, onSideBySide, sideBySideBlocked }: ChatFilePreviewProps) {
-    const [target, setTarget] = useState<{ path: string; line?: number; sessionId?: string } | null>(null)
+    const [target, setTarget] = useState<{ path: string; line?: number; sessionId?: string; agentPath: string; messageBox: HTMLElement | null } | null>(null)
     /** Where the person was (the link in the Chat): focus goes back there when the preview closes. */
     const returnFocus = useRef<HTMLElement | null>(null)
     useEffect(() => {
-        setChatFileOpener((path, line, sessionId, mode) => {
+        setChatFileOpener((path, line, sessionId, mode, hostPath) => {
             const extension = path.split('/').pop()?.split('.').pop()?.toLowerCase() ?? ''
             if (!openInApp || SYSTEM_TYPES.has(extension) || mode === 'outside') {
                 void window.api.openChatPath(path, sessionId)
@@ -35,7 +41,7 @@ export function ChatFilePreview({ openInApp = true, onSideBySide, sideBySideBloc
                 return
             }
             returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-            setTarget({ path, line, sessionId })
+            setTarget({ path, line, sessionId, agentPath: hostPath ?? path, messageBox: messageBoxBeside(returnFocus.current) })
         })
         return () => setChatFileOpener(null)
     }, [openInApp, onSideBySide])
@@ -51,6 +57,7 @@ export function ChatFilePreview({ openInApp = true, onSideBySide, sideBySideBloc
     }, [])
 
     if (!target) return null
+    const { sessionId, agentPath, messageBox } = target
     const webPage = BROWSER_PAGE_EXTENSIONS.has(target.path.split('.').pop()?.toLowerCase() ?? '')
     return (
         <div data-testid="chat-file-preview" data-path={target.path}>
@@ -70,6 +77,11 @@ export function ChatFilePreview({ openInApp = true, onSideBySide, sideBySideBloc
             } : undefined}
             sideBySideBlocked={sideBySideBlocked}
             onNavigate={(path) => setTarget({ ...target, path, line: undefined })}
+            onComment={sessionId && messageBox ? (pick) => {
+                commentInDraft(sessionId, { path: agentPath, ...pick })
+                returnFocus.current = messageBox
+                close()
+            } : undefined}
         />
         </div>
     )

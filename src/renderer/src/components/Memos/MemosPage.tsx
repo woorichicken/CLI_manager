@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, Search } from 'lucide-react'
+import { ChevronDown, ChevronRight, Search, Star } from 'lucide-react'
 import type { ClosedMemo } from '../../../../shared/closedMemos'
 import type { MemoPaper, TerminalSession, Workspace, WorkspaceFolder } from '../../../../shared/types'
 import { usePageTabEscape } from '../../hooks/usePageTabEscape'
 import { usePageTabFocus } from '../../hooks/usePageTabFocus'
 import { useAllSessionScreenStatuses } from '../../hooks/useSessionScreenStatus'
 import { formatAgo } from '../../utils/board'
-import { closedMemoCards, memoCardsOf, memoMatches, type MemoCardItem } from '../../utils/memoCards'
+import { moveStars } from '../../../../shared/memoStars'
+import { memoStarsOf, useMemoStarChanges } from '../../utils/memoStars'
+import { closedMemoCards, importantPages, memoCardsOf, memoMatches, type MemoCardItem } from '../../utils/memoCards'
 import { lastMemoWriteSeq, memoWriteOf, useMemoWriteSeq } from '../../utils/memoWrites'
 import { otherLayerOpen } from '../../utils/pageEscapeLayers'
 import { hasPrimaryModifier } from '../../utils/platform'
@@ -32,6 +34,7 @@ export function MemosPage({ active, onBack, ...body }: MemosPageProps): React.Re
     const root = useRef<HTMLDivElement>(null)
     const scrollTop = useRef(0)
     const [query, setQuery] = useState('')
+    const [importantOnly, setImportantOnly] = useState(false)
     usePageTabFocus(root, active)
     usePageTabEscape(root, active, onBack)
     return (
@@ -44,7 +47,7 @@ export function MemosPage({ active, onBack, ...body }: MemosPageProps): React.Re
             aria-hidden={!active}
             className={`absolute inset-0 z-[60] flex flex-col overflow-hidden bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
         >
-            {active && <MemosBody {...body} root={root} scrollTop={scrollTop} query={query} onQuery={setQuery} />}
+            {active && <MemosBody {...body} root={root} scrollTop={scrollTop} query={query} onQuery={setQuery} importantOnly={importantOnly} onImportantOnly={setImportantOnly} />}
         </div>
     )
 }
@@ -108,13 +111,16 @@ interface MemosBodyProps extends Omit<MemosPageProps, 'active' | 'onBack'> {
     scrollTop: React.MutableRefObject<number>
     query: string
     onQuery: (query: string) => void
+    importantOnly: boolean
+    onImportantOnly: (only: boolean) => void
 }
 
-function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop, query, onQuery }: MemosBodyProps): React.ReactElement {
+function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop, query, onQuery, importantOnly, onImportantOnly }: MemosBodyProps): React.ReactElement {
     const { statuses } = useAllSessionScreenStatuses()
     const keys = useShortcutKeys()
     const stored = useStoredMemos()
     const writeSeq = useMemoWriteSeq()
+    const starChanges = useMemoStarChanges()
     const { memos: closedMemos, closedAt, read: closedRead, remove: removeClosed } = useClosedMemos()
     const [editing, setEditing] = useState<{ id: string; columnStarts: ReadonlySet<string> | null } | null>(null)
 
@@ -126,10 +132,10 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
             if (ended !== undefined) return memoPagesOf(session.memo, session.memoPages)
             return stored?.pages.get(session.id) ?? memoPagesOf(session.memo, session.memoPages)
         }
-        return memoCardsOf(workspaces, folders, pagesOf, editing?.id ?? null)
-    // `writeSeq` is what makes `memoWriteOf` answer anew
+        return memoCardsOf(workspaces, folders, pagesOf, editing?.id ?? null, (session, pages) => moveStars(memoStarsOf(session), pages))
+    // `writeSeq` and `starChanges` are what makes `memoWriteOf` and `memoStarsOf` answer anew
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [workspaces, folders, stored, writeSeq, closedMemos, editing?.id])
+    }, [workspaces, folders, stored, writeSeq, starChanges, closedMemos, editing?.id])
     // The card being edited, as it last was with its session open. Closed by something else (the API, the phone, another
     // Mac), the session leaves the list, and the card stays where it is until the person leaves it: what is typed goes on
     // into the closed memo. Left, it is a closed one like the others, and does not open by itself if the session comes back.
@@ -142,25 +148,33 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
         const kept = edited.current
         if (!editing || kept?.item.sessionId !== editing.id || live.some((item) => item.sessionId === editing.id)) return live
         const write = memoWriteOf(editing.id)
+        const pages = write && write.seq > kept.seq ? write.pages : kept.item.pages
         const item: MemoCardItem = {
             ...kept.item,
-            pages: write && write.seq > kept.seq ? write.pages : kept.item.pages,
+            pages,
+            starred: moveStars(memoStarsOf({ id: editing.id, memoStars: { pages: kept.item.pages, at: kept.item.starred } }), pages),
             closedAt: closedMemos.find((memo) => memo.sessionId === editing.id)?.closedAt ?? 0
         }
         const above = kept.before.findLast((id) => live.some((other) => other.sessionId === id))
         const place = live.findIndex((other) => other.sessionId === above) + 1
         return [...live.slice(0, place), item, ...live.slice(place)]
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [editing, live, writeSeq, closedMemos])
+    }, [editing, live, writeSeq, starChanges, closedMemos])
     const closed = useMemo(() => closedMemoCards(closedMemos.filter((memo) => memo.sessionId !== editing?.id)), [closedMemos, editing?.id])
     const finding = query.trim() !== ''
-    const shownLive = finding ? open.filter((item) => item.sessionId === editing?.id || memoMatches(item, query)) : open
-    const shownClosed = finding ? closed.filter((item) => memoMatches(item, query)) : closed
+    const isShown = (item: MemoCardItem): boolean => {
+        const important = importantPages(item)
+        if (importantOnly && important.length === 0) return false
+        return memoMatches(importantOnly ? { ...item, pages: important.map((at) => item.pages[at]) } : item, query)
+    }
+    const shownLive = open.filter((item) => item.sessionId === editing?.id || isShown(item))
+    const shownClosed = closed.filter(isShown)
+    const importantCount = [...open, ...closed].reduce((count, item) => count + importantPages(item).length, 0)
     const total = open.length + closed.length
     const found = shownLive.length + shownClosed.length
 
     const [closedOpen, setClosedOpen] = useState(() => localStorage.getItem(CLOSED_OPEN_KEY) === 'true')
-    const closedShown = closedOpen || finding || open.length === 0
+    const closedShown = closedOpen || finding || importantOnly || open.length === 0
 
     const list = useRef<HTMLDivElement>(null)
     // Until everything is read the page can be too short for the place it was left at, and `scrollTop` takes the shorter one.
@@ -252,6 +266,7 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
             paper={paper}
             ago={item.closedAt === undefined ? undefined : formatAgo(item.closedAt, Date.now())}
             query={query}
+            importantOnly={importantOnly}
             editing={editing?.id === item.sessionId}
             startsColumn={item.closedAt === undefined || editing?.id === item.sessionId ? editing?.columnStarts?.has(item.sessionId) : undefined}
             onGo={item.closedAt === undefined ? onShowSession : endClosedEdit}
@@ -289,6 +304,20 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
                         </span>
                     </div>
                 )}
+                {total > 0 && (
+                    <button
+                        type="button"
+                        aria-pressed={importantOnly}
+                        onClick={() => onImportantOnly(!importantOnly)}
+                        title={importantOnly ? 'Show all memos' : 'Show only the pages marked important'}
+                        data-memos-important
+                        className={`flex items-center gap-[5px] h-7 px-2.5 rounded-md border transition-colors ${importantOnly ? 'border-amber-400/60 bg-amber-400/15 text-amber-300' : 'border-white/10 bg-white/[0.03] text-gray-300 hover:text-white'}`}
+                    >
+                        <Star size={12} fill={importantOnly ? 'currentColor' : 'none'} aria-hidden />
+                        <span>Important</span>
+                        <span className="opacity-70 tabular-nums" data-memos-important-count>{importantCount}</span>
+                    </button>
+                )}
             </div>
             <div ref={list} data-memos-list className="flex-1 min-h-0 overflow-y-auto px-3.5 pt-2.5 pb-1" onScroll={(event) => { scrollTop.current = event.currentTarget.scrollTop }}>
                 {total === 0 ? (
@@ -296,10 +325,15 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
                         <strong className="text-sm font-medium text-gray-200">No memos yet</strong>
                         <span>{keys('toggleMemo') ? <>Press <kbd className="font-sans text-gray-300 border border-white/20 rounded px-1">{keys('toggleMemo')}</kbd> in a session to write one.</> : 'Open a session’s memo at its top right to write one.'} It shows up here.</span>
                     </div>
+                ) : found === 0 && importantOnly && importantCount === 0 ? (
+                    <div className="h-full flex flex-col items-center justify-center gap-1.5 text-[13px] text-gray-400 text-center" data-memos-no-important>
+                        <strong className="text-sm font-medium text-gray-200">No page is marked important yet</strong>
+                        <span>Press the star on a memo to mark the page you are on.</span>
+                    </div>
                 ) : found === 0 ? (
                     <div className="h-full flex flex-col items-center justify-center gap-1.5 text-[13px] text-gray-400 text-center" data-memos-no-match>
-                        <strong className="text-sm font-medium text-gray-200">No memo has “{query.trim()}”</strong>
-                        <span>Clear the search to see all {total}.</span>
+                        <strong className="text-sm font-medium text-gray-200">No {importantOnly ? 'important page' : 'memo'} has “{query.trim()}”</strong>
+                        <span>Clear the search to see all {importantOnly ? importantCount : total}.</span>
                     </div>
                 ) : (
                     <>
@@ -309,7 +343,7 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
                                 <button
                                     type="button"
                                     aria-expanded={closedShown}
-                                    disabled={finding || open.length === 0}
+                                    disabled={finding || importantOnly || open.length === 0}
                                     data-memos-closed-toggle
                                     onClick={() => {
                                         localStorage.setItem(CLOSED_OPEN_KEY, String(!closedOpen))

@@ -19,6 +19,7 @@ export interface StarSession {
     remoteHost?: string
     cwd?: string
     command?: string
+    claudeConfigDir?: string
 }
 
 export interface StarredMessagesDeps {
@@ -37,7 +38,7 @@ export interface StarredMessagesDeps {
     now?: () => number
 }
 
-const listed = ({ text: _text, command: _command, ...shown }: StoredStar): StarredMessage => shown
+const listed = ({ text: _text, command: _command, claudeConfigDir: _home, ...shown }: StoredStar): StarredMessage => shown
 
 const failure = (error: unknown): { ok: false; message: string } => ({ ok: false, message: error instanceof Error ? error.message : String(error) })
 
@@ -83,7 +84,8 @@ function starOn({ agent, read }: { agent: ChatAgent; read: ReadTurns }, turnInde
         ...(turn.via?.from ? { from: masked(turn.via.from) } : {}),
         ...(session.remoteHost ? { remoteHost: session.remoteHost } : {}),
         ...(session.cwd ? { cwd: session.cwd } : {}),
-        ...(command && masked(command) === command ? { command } : {})
+        ...(command && masked(command) === command ? { command } : {}),
+        ...(session.claudeConfigDir ? { claudeConfigDir: session.claudeConfigDir } : {})
     }
     return findStarredTurn(star, read) === turnIndex ? star : 'This message cannot be told apart from the others in this conversation.'
 }

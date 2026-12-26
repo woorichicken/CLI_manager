@@ -618,7 +618,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                     void transport.fetchRemoteFile(sessionId, path).then((result) => {
                         if (result.status === 'ok') {
                             setChatNotice(null)
-                            transport.openFile(sessionId, result.path, line ?? undefined, mode)
+                            transport.openFile(sessionId, result.path, line ?? undefined, mode, path)
                         } else {
                             setChatNotice(result.message)
                         }
@@ -929,12 +929,14 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         }
         // not among the turns loaded: load further back (bounded by the conversation's length), then look again
         const loaded = sourceSnapshot.turns.length
-        if (loaded >= sourceSnapshot.totalTurns || sourceSnapshot.truncated) {
+        const readable = Math.min(sourceSnapshot.totalTurns, CHAT_TURN_MAX)
+        if (loaded >= readable || sourceSnapshot.truncated) {
             clearThreadReveal(sessionId)
             return
         }
         const wanted = selectedThread.turnIndex !== undefined ? sourceSnapshot.totalTurns - selectedThread.turnIndex + 1 : loaded + moreTurns
-        setLimit((current) => Math.max(current, Math.min(sourceSnapshot.totalTurns, wanted)))
+        const target = sourceSnapshot.agent === 'claude' && wanted <= loaded && readable === sourceSnapshot.totalTurns ? readable : wanted
+        setLimit((current) => Math.max(current, Math.min(readable, target)))
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [selectedThread, sourceSnapshot, sessionId, sidePanel, revealAsked])
     const { marks: starMarks, press: pressStar, refAt: starRefAt, noting: starNoting, note: noteStar } = useStars({ stars: transport.stars, sessionId, source: sourceSnapshot, shown: snapshot, onError: setChatNotice })
@@ -1433,11 +1435,12 @@ function Turns({ snapshot, places, answerNumbers = null, foldWork, onFork, starM
     const agent = snapshot.agent ?? 'claude'
     const hidden = snapshot.totalTurns - snapshot.turns.length
     const previousGroups = useRef<ThreadGroups>(new Map())
+    const completeClaude = !threadView && snapshot.agent === 'claude' && snapshot.truncated === false && hidden === 0 ? snapshot : undefined
     const threadGroups = useMemo(() => {
-        const groups = groupThreadsByTurn(threads, previousGroups.current)
+        const groups = groupThreadsByTurn(threads, previousGroups.current, completeClaude)
         previousGroups.current = groups
         return groups
-    }, [threads])
+    }, [threads, completeClaude])
     return (
         <>
             {(threadView ? hasEarlierThreadReplies : snapshot.truncated || hidden > 0) && (

@@ -37,8 +37,9 @@ ssh + tmux, and terminals opened here on another Mac (slice 3a) on their existin
   edit in the window and never save it locally. A lost reply may mean the host saved it, so the
   next poll reconciles the row.
 - Who sent a message is the owning app's record too (2026-12-23): its API typed it. A viewer asks for that session's
-  senders while its Chat is being read (`GET /v1/sessions/:id/api-inputs`) and joins them with its own. Hashes, times and
-  sender names cross; the words do not.
+  senders while its Chat is being read (`GET /v1/sessions/:id/api-inputs`) and joins them with its own. The viewer waits up to
+  two seconds for the first lookup before showing newly arrived turns. If it is still waiting, the viewer shows the snapshot
+  with the sender records it already has. Hashes, times and sender names cross; the words do not.
 - The memo is the owning app's too (2026-12-23, report c4dcf724), for every session that runs in a host's daemon, those
   opened from here included. The poll's rows carry it (`sharedMemo`); an edit goes at once to the host's
   `POST /v1/sessions/:id/memo` with the pages it was written from. A memo is words nobody may lose, so unlike a name it is

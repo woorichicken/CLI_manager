@@ -42,6 +42,7 @@ test('T1153 another Mac\'s script job on its bot\'s screen', async () => {
         await page.locator('[data-sidebar-remote-bot-menu="h-mini/event"] [data-sidebar-bot-settings]').click()
         const row = page.locator(`[data-bot-detail="h-mini/event"] [data-bot-cron="${id}"]`)
         await expect(row.locator('[data-bot-cron-kind]')).toHaveText('script', { timeout: 30_000 })
+        await row.locator('[data-bot-cron-summary]').click()
         await expect(row.locator('[data-bot-cron-runs]')).toHaveText('Runs sh inbox.sh --bot event')
         if (process.env.T1153_SHOTS) {
             fs.mkdirSync(process.env.T1153_SHOTS, { recursive: true })
