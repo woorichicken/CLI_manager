@@ -58,7 +58,7 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 - Where: `src/renderer/src/utils/sendToAgent.ts` `sendToAgentText`(말 + 빈 줄 + 세션 정보 2~3줄) · Chat 에 사람이 직접 쓴 4줄 이상의 `/스킬 …`.
 - What: Claude Code 는 3줄 또는 800자가 넘는 붙여넣기를 `<pasted_content>` 로 감싸 보통 글로 읽는다(2.1.353 기록: 3줄까지 23건은 명령, 5줄·15줄은 아님). Send to agent 로 `/progress-report` 를 보내면 5줄이라 그렇게 된다. 글은 간다. 2.1.358 에 4줄짜리를 하나 보내 보니 감싼 글로 기록됐고, 그때는 모델이 글을 읽고 스킬을 스스로 불렀다 — 늘 그런다는 보장은 없다. Send to agent 자체는 코드로만 봤다. 모의 Claude 도 이제 같은 규칙이다.
 - Surfaced by: 답장하기(b7e9d057)의 PR 리뷰.
-- Fix direction: 스킬이면 `withSkillReply` 처럼 정보를 그 아래 한 줄로. Chat 은 3줄이 넘으면 입력칸에서 스킬 색을 빼거나 알려 준다.
+- Fix direction: 스킬이면 `withSkillQuotes` 처럼 정보를 그 아래 한 줄로. Chat 은 3줄이 넘으면 입력칸에서 스킬 색을 빼거나 알려 준다.
 
 ### 🐛 폰 Chat — `@`·`/` 목록의 맨 아랫줄이 뒤의 대화 글과 겹쳐 보인다
 - Date: 2026-12-24
@@ -207,13 +207,6 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 - What: Mac 메모에 글자 그대로 `k=[REDACTED]` 인 쪽 P0 와, `k=sk-…` 가 가려져 같은 모양이 된 쪽 P1 이 있을 때 폰에서 P0 를 지우면 제출본이 P0 의 모양과 먼저 맞아 P0 가 남고 P1(비밀 원문)이 빠진다. 서버는 가린 모양이 같은 두 쪽을 가를 수 없다. 마스크 글자를 그대로 적은 쪽이 있어야 하는 좁은 경우.
 - Surfaced by: PR #248 독립 검토(코드 추적, 실행 안 함).
 - Fix direction: GET 이 쪽마다 짧은 id(쪽 원문의 keyed hash)를 싣고 POST 가 그 id 로 쪽을 가리키게 한다 — 모양 대신 id 로 맞춘다. T255 에 이 경우를 단언한다.
-
-### 🐛 폰 메모 쓰기 — 다른 세션으로 옮긴 뒤 앞 세션의 저장이 실패하면 친 글이 말없이 사라진다
-- Date: 2026-12-25
-- Where: `src/renderer/src/phone/PhoneMemoPanel.tsx` — 옮긴 뒤에도 앞 세션의 패드가 남은 글을 보내는데, 그 답이 실패나 「Changed on the Mac」 이면 화면에 없는 패드의 상태만 바뀐다.
-- What: 저장이 가는 중에 더 치고 다른 세션으로 옮겼을 때만이다. 폰은 아무 말도 안 하고, 돌아와도 그 글은 없다. 성공하면 저장된다(#581 이 고친 것). 첫 저장의 답이 늦는 사이 돌아와 또 치고, 충돌 띠를 못 본 채 다시 떠나도 새 글을 잃는다.
-- Surfaced by: #581 의 PR 리뷰, 두 리뷰어가 따로 가짜 Mac 으로 재현.
-- Fix direction: 못 보낸 글을 세션마다 폰에 남겨 두고, 그 세션을 다시 열면 충돌 띠와 함께 보인다.
 
 ### 🐛 폰 메모 쓰기 — Mac 메모에 타자 중(0.5초 안)이면 폰의 저장이 「Saved」 뒤 사라진다
 - Date: 2026-12-02

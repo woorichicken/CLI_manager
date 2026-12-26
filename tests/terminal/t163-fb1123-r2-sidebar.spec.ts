@@ -328,7 +328,7 @@ test('T163 cbc0ee48: «No folder» folds like a folder, is remembered, joins col
     await expect(foldAll).toHaveAttribute('data-state', 'collapsed')
 })
 
-test('T163 6ab4bf73: the checklist chip is a small button — count and due dot, title in the tooltip, click opens the panel', async () => {
+test('T163 6ab4bf73: the checklist chip is a small button — count and due dot, title in the tooltip, click opens the tab', async () => {
     const { page } = await launch()
     const chip = page.getByTestId('checklist-chip')
     await expect(chip).toHaveAttribute('data-checklist-id', 'cl-t163')
@@ -347,7 +347,7 @@ test('T163 6ab4bf73: the checklist chip is a small button — count and due dot,
     const title = (await chip.getAttribute('title')) ?? ''
     expect(title.split('\n')[0]).toMatch(/^Checklists \(.+\) — Release checklist with a long title · 1\/3 · due /)
 
-    // A click opens the panel; ⌘⇧J still toggles it.
+    // A click opens the Checklists tab; ⌘⇧J sends it back and opens it.
     await chip.click()
     await expect(page.getByTestId('checklist-panel')).toBeVisible()
     await expect(page.getByTestId('checklist-title')).toHaveText('Release checklist with a long title')

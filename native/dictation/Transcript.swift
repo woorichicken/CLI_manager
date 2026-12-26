@@ -20,17 +20,23 @@ struct Transcript {
     private(set) var segment = ""
     private(set) var sealed = false
 
-    mutating func add(_ text: String, utteranceEnd: Bool = false) {
+    mutating func add(_ text: String, utteranceEnd: Bool = false, taskEnd: Bool = false) {
         // an empty result says nothing new; it must not wipe what was heard
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             if utteranceEnd { sealed = true }
-            return
+        } else {
+            if startsNewSegment(text) {
+                committed.append(segment.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            segment = text
+            sealed = utteranceEnd
         }
-        if startsNewSegment(text) {
-            committed.append(segment.trimmingCharacters(in: .whitespacesAndNewlines))
+        if taskEnd {
+            let finishedSegment = segment.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !finishedSegment.isEmpty { committed.append(finishedSegment) }
+            segment = ""
+            sealed = false
         }
-        segment = text
-        sealed = utteranceEnd
     }
 
     var text: String {

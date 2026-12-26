@@ -4,9 +4,21 @@ export interface ReplyTo {
     quote: string
 }
 
-/** How much of an answer goes with a reply to all of it, and of words picked in it. */
+export interface FileComment {
+    path: string
+    section: string | null
+    quote: string
+}
+
+export interface Quotes {
+    reply?: ReplyTo | null
+    comment?: FileComment | null
+}
+
+/** How much of an answer goes with a reply to all of it, and of words picked in it or in a file. */
 export const REPLY_HEAD_MAX = 300
 export const REPLY_PICK_MAX = 1500
+export const SECTION_MAX = 80
 
 /**
  * Claude Code runs a `/skill` only from a message this short: a longer paste it takes for quoted text, wraps in
@@ -19,9 +31,16 @@ const SKILL_QUOTE_MIN = 40
 
 const HEAD = '[Reply] To your answer'
 const WHICH = '\\[Reply\\] To your answer(?: of (\\d{4}-\\d\\d-\\d\\d) (\\d\\d:\\d\\d:\\d\\d) \\(UTC([+-]\\d\\d:\\d\\d)\\))?:'
-const BEFORE = new RegExp(`^\\s*${WHICH}\\n((?:>[^\\n]*(?:\\n|$))+)\\n?`)
-const AFTER = new RegExp(`\\n{1,2}${WHICH}[\\n ]((?:>[^\\n]*(?:\\n|$))+)\\s*$`)
-const BARE_COMMAND = /^(\s*\/\S+) (?=\[Reply\] To your answer)/
+const FILE_HEAD = '[Comment] On this part of '
+const QUOTED = '("(?:[^"\\\\\\n]|\\\\.)*")'
+const WHERE = `\\[Comment\\] On this part of ${QUOTED}(?: \\(under ${QUOTED}\\))?:`
+const before = (head: string): RegExp => new RegExp(`^\\s*${head}\\n((?:>[^\\n]*(?:\\n|$))+)\\n?`)
+const after = (head: string): RegExp => new RegExp(`\\n{1,2}${head}[\\n ]((?:>[^\\n]*(?:\\n|$))+)\\s*$`)
+const BEFORE = before(WHICH)
+const AFTER = after(WHICH)
+const FILE_BEFORE = before(WHERE)
+const FILE_AFTER = after(WHERE)
+const BARE_COMMAND = /^(\s*\/\S+) (?=\[Reply\] To your answer|\[Comment\] On this part of ")/
 
 function stamp(at: string | null): string | null {
     const date = at ? new Date(at) : null
@@ -43,50 +62,83 @@ const headOf = (reply: ReplyTo): string => {
     const when = stamp(reply.at)
     return `${HEAD}${when ? ` of ${when}` : ''}:`
 }
+const fileHeadOf = ({ path, section }: FileComment): string => `${FILE_HEAD}${JSON.stringify(path)}${section ? ` (under ${JSON.stringify(section)})` : ''}:`
 
-/** The message as the agent gets it: which answer, its words quoted, the person's own. `after` a `/skill`, which has to open it. */
-export function withReply(reply: ReplyTo, words: string, place: 'before' | 'after' = 'before'): string {
-    const quoted = reply.quote.split(/\r\n?|\n/).map((line) => (line.trim() ? `> ${line.trimEnd()}` : '>')).join('\n')
-    const block = `${headOf(reply)}\n${quoted}`
+function withBlock(head: string, quote: string, words: string, place: 'before' | 'after'): string {
+    const quoted = quote.split(/\r\n?|\n/).map((line) => (line.trim() ? `> ${line.trimEnd()}` : '>')).join('\n')
+    const block = `${head}\n${quoted}`
     return place === 'after' ? `${words.trimEnd()}\n\n${block}` : `${block}\n\n${words}`
 }
 
-/**
- * The same after a `/skill` for Claude Code: the quote is one line under the words, cut to what still runs. Null when they
- * leave it no room.
- */
-export function withSkillReply(reply: ReplyTo, words: string): string | null {
-    const opening = `${words.trimEnd()}\n${headOf(reply)} > `
-    const quote = reply.quote.replace(/\s+/g, ' ').trim()
-    const room = SKILL_CHARS_MAX - opening.length
-    if (opening.split(/\r\n?|\n/).length > SKILL_LINES_MAX || room < Math.min(SKILL_QUOTE_MIN, quote.length)) return null
-    return `${opening}${cutQuote(quote, room)}`
+/** The message as the agent gets it: which answer, its words quoted, the person's own. `after` a `/skill`, which has to open it. */
+export function withReply(reply: ReplyTo, words: string, place: 'before' | 'after' = 'before'): string {
+    return withBlock(headOf(reply), reply.quote, words, place)
 }
 
-/** A message one of the two made, taken apart again; any other comes back as its words. */
-export function splitReply(message: string): { reply: ReplyTo | null; words: string } {
-    if (!message.includes(HEAD)) return { reply: null, words: message }
-    // Claude Code records `/skill` and what follows on the next line as one line
-    const text = message.replace(/\r\n?/g, '\n').replace(BARE_COMMAND, '$1\n')
-    const opensWithCommand = /^\s*\//.test(text)
-    const found = (opensWithCommand ? AFTER : BEFORE).exec(text)
-    if (!found) return { reply: null, words: message }
-    const [whole, day, time, zone, quoted] = found
-    const at = day ? new Date(`${day}T${time}${zone}`) : null
-    return {
-        reply: {
-            at: at && !Number.isNaN(at.getTime()) ? at.toISOString() : null,
-            quote: quoted.replace(/\n$/, '').split('\n').map((line) => line.replace(/^> ?/, '')).join('\n')
-        },
-        words: opensWithCommand ? text.slice(0, found.index) : text.slice(whole.length)
+/** The same with a place in a file, and with an answer and a file at once: the file stands next to the words. */
+export function withQuotes({ reply, comment }: Quotes, words: string, place: 'before' | 'after' = 'before'): string {
+    const said = comment ? withBlock(fileHeadOf(comment), comment.quote, words, place) : words
+    return reply ? withReply(reply, said, place) : said
+}
+
+/**
+ * The same after a `/skill` for Claude Code: each quote is one line under the words, cut to what still runs. Null when they
+ * leave no room.
+ */
+export function withSkillQuotes({ reply, comment }: Quotes, words: string): string | null {
+    const parts = [...(comment ? [{ head: fileHeadOf(comment), quote: comment.quote }] : []), ...(reply ? [{ head: headOf(reply), quote: reply.quote }] : [])]
+        .map(({ head, quote }) => ({ opening: `\n${head} > `, quote: quote.replace(/\s+/g, ' ').trim() }))
+    const said = words.trimEnd()
+    const room = SKILL_CHARS_MAX - said.length - parts.reduce((sum, { opening }) => sum + opening.length, 0)
+    const share = Math.floor(room / parts.length)
+    if (said.split(/\r\n?|\n/).length + parts.length > SKILL_LINES_MAX || parts.some(({ quote }) => share < Math.min(SKILL_QUOTE_MIN, quote.length))) return null
+    return said + parts.map(({ opening, quote }) => `${opening}${cutQuote(quote, share)}`).join('')
+}
+
+const quoteIn = (quoted: string): string => quoted.replace(/\n$/, '').split('\n').map((line) => line.replace(/^> ?/, '')).join('\n')
+
+function unquote(text: string | undefined): string | null {
+    if (text === undefined) return null
+    try {
+        return JSON.parse(text) as string
+    } catch {
+        return null
     }
 }
 
-/** Two drafts in one box: it holds one quote, so the first's stays a quote and the second's stands among the words. */
+/** A message made here, taken apart again; any other comes back as its words. */
+export function splitReply(message: string): { reply: ReplyTo | null; comment?: FileComment; words: string } {
+    if (!message.includes(HEAD) && !message.includes(FILE_HEAD)) return { reply: null, words: message }
+    // Claude Code records `/skill` and what follows on the next line as one line
+    let text = message.replace(/\r\n?/g, '\n').replace(BARE_COMMAND, '$1\n')
+    const opensWithCommand = /^\s*\//.test(text)
+    const without = (found: RegExpExecArray): string => (opensWithCommand ? text.slice(0, found.index) : text.slice(found[0].length))
+    let reply: ReplyTo | null = null
+    let comment: FileComment | undefined
+    const answer = (opensWithCommand ? AFTER : BEFORE).exec(text)
+    if (answer) {
+        const [, day, time, zone, quoted] = answer
+        const at = day ? new Date(`${day}T${time}${zone}`) : null
+        reply = { at: at && !Number.isNaN(at.getTime()) ? at.toISOString() : null, quote: quoteIn(quoted) }
+        text = without(answer)
+    }
+    const place = (opensWithCommand ? FILE_AFTER : FILE_BEFORE).exec(text)
+    const path = unquote(place?.[1])
+    if (place && path) {
+        comment = { path, section: unquote(place[2]), quote: quoteIn(place[3]) }
+        text = without(place)
+    }
+    if (!reply && !comment) return { reply: null, words: message }
+    return { reply, ...(comment ? { comment } : {}), words: text }
+}
+
+/** Two drafts in one box: it holds one quote of a kind, so the first's stay quotes and the second's stand among the words. */
 export function joinMessages(first: string, second: string, gap = '\n'): string {
     const one = splitReply(first)
     const two = splitReply(second)
-    const reply = one.reply ?? two.reply
-    const words = [one.words, one.reply && two.reply ? second : two.words].filter((part) => part.trim()).join(gap)
-    return reply ? withReply(reply, words) : words
+    const left: Quotes = { reply: one.reply && two.reply, comment: one.comment && two.comment }
+    const leftWhole = Boolean(left.reply) === Boolean(two.reply) && Boolean(left.comment) === Boolean(two.comment)
+    const rest = !left.reply && !left.comment ? two.words : leftWhole ? second : withQuotes(left, two.words)
+    const words = [one.words, rest].filter((part) => part.trim()).join(gap)
+    return withQuotes({ reply: one.reply ?? two.reply, comment: one.comment ?? two.comment }, words)
 }

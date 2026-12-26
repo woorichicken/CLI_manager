@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CalendarClock, Play, Pause, Plus, Trash2, Pencil, ExternalLink, FolderOpen, MessageSquareText, PanelLeft, Repeat } from 'lucide-react'
+import { CalendarClock, Play, Pause, Plus, Trash2, Pencil, ExternalLink, FolderOpen, MessageSquareText, PanelLeft, Repeat, Search, X } from 'lucide-react'
 import { botOfCron, changedCronWords, type CronInput, type CronRun, type CronSaveResult, type CronState, type CronView } from '../../../../shared/autocron'
 import { DEFAULT_MISSED, MissedPolicy, nextRun, parseCron, WITHIN_MINUTES_MAX } from '../../../../shared/cron'
 import type { LoopProject } from '../../../../shared/types'
 import { AutocronChat, useOpenSessionIds } from './AutocronChat'
+import { jobMatches } from './jobSearch'
+import { otherLayerOpen } from '../../utils/pageEscapeLayers'
+import { hasPrimaryModifier } from '../../utils/platform'
 import { useLoopPageActive } from './loopPageActive'
 import type { LoopLayout } from './loopLayout'
 import { NarrowListDrawer } from './NarrowListDrawer'
@@ -605,7 +608,9 @@ function CronDetail({ cron, runs, onEdit, runOnOpen, onRanOnOpen, onShowLoop }: 
 // Panel
 // -------------------------------------------------------
 
-export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: LoopLayout; loopProjects: LoopProject[]; onShowLoop: (loopProjectId: string) => void }) {
+const SEARCH_THRESHOLD = 8
+
+export function AutocronPanel({ layout, loopProjects, onShowLoop, requestedJob }: { requestedJob?: { key: string } | null; layout: LoopLayout; loopProjects: LoopProject[]; onShowLoop: (loopProjectId: string) => void }) {
     const active = useLoopPageActive()
     const inFront = useRef(active)
     inFront.current = active
@@ -616,8 +621,26 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
     // a Mac that left the list takes its filter along
     const onMac = pickedMac === 'this' ? (others.macs.length > 0 ? 'this' : null) : others.macs.some((mac) => mac.id === pickedMac) ? pickedMac : null
     const olderMac = others.macs.find((mac) => mac.id === onMac && mac.older)
-    const ownShown = onMac === null || onMac === 'this' ? crons : []
-    const othersShown = others.crons.filter((entry) => onMac === null || entry.mac.id === onMac)
+    const root = useRef<HTMLDivElement>(null)
+    const find = useRef<HTMLInputElement>(null)
+    const [query, setQuery] = useState('')
+    const [here, setHere] = useState('')
+    const total = crons.length + others.crons.length
+    const searchable = total > SEARCH_THRESHOLD
+    const words = searchable ? query.trim() : ''
+    useEffect(() => {
+        if (!active || !searchable) return
+        let cancelled = false
+        window.api.getResourceMacs().then(({ here }) => {
+            if (!cancelled) setHere(here)
+        }).catch(() => undefined)
+        return () => { cancelled = true }
+    }, [active, searchable])
+    const ownShown = onMac === null || onMac === 'this'
+        ? crons.filter(c => !words || jobMatches(words, c.name, c.prompt, botOfCron(c), `This Mac ${here}`)) : []
+    const othersShown = others.crons.filter(({ mac, copy }) => (onMac === null || mac.id === onMac)
+        && (!words || jobMatches(words, copy.name, copy.prompt, copy.mode === 'bot' ? copy.runs : copy.ownerBot, mac.name)))
+    const shown = ownShown.length + othersShown.length
     const [selectedId, setSelectedId] = useState<string | null>(null)
     const [editing, setEditing] = useState<'new' | string | null>(null)
     const [editingThere, setEditingThere] = useState<{ cron: CronView; rev: string; mac: OwnerMac } | null>(null)
@@ -638,7 +661,10 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
     useEffect(() => {
         if (selectedId && selectedId !== awaitedId && !crons.some((c) => c.id === selectedId) && !others.crons.some((c) => c.key === selectedId)) setSelectedId(null)
         if (!selectedId && editing === null) setSelectedId(crons[0]?.id ?? others.crons[0]?.key ?? null)
-        if (awaitedId && others.crons.some((c) => c.key === awaitedId)) setAwaitedId(null)
+        if (awaitedId && (others.crons.some(c => c.key === awaitedId) || crons.some(c => c.id === awaitedId))) {
+            setAwaitedId(null)
+            setRequestedKey(null)
+        }
     }, [crons, others.crons, selectedId, editing, awaitedId])
 
     useEffect(() => {
@@ -655,8 +681,49 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
         setEditing(null)
         if (collapsed) closeListDrawer(true)
     }
+    const handled = useRef<typeof requestedJob>(null)
+    const [requestedKey, setRequestedKey] = useState<string | null>(null)
+    const [detailVersion, setDetailVersion] = useState(0)
+    useEffect(() => {
+        if (!active || !requestedJob || handled.current === requestedJob) return
+        handled.current = requestedJob
+        if (editing !== null && !window.confirm('Discard the open job form to see all runs?')) return
+        setEditing(null)
+        setOnMac(null)
+        setQuery('')
+        setSavedThere(null)
+        setListDrawerOpen(false)
+        setRequestedKey(requestedJob.key)
+        setAwaitedId(requestedJob.key)
+        setSelectedId(requestedJob.key)
+        setDetailVersion(version => version + 1)
+    }, [requestedJob, active, editing])
+
     const runsFor = useCallback((id: string) => runs.filter((r) => r.cronId === id), [runs])
     const collapsed = layout.mode === 'collapsed'
+
+    useEffect(() => {
+        if (!active || !searchable) return
+        let frame = 0
+        const onKeyDown = (event: KeyboardEvent): void => {
+            if (event.defaultPrevented || event.isComposing || !hasPrimaryModifier(event) || event.shiftKey || event.altKey || event.code !== 'KeyF') return
+            const page = root.current?.closest<HTMLElement>('[data-loop-page]') ?? root.current
+            const target = event.target as Node | null
+            if (!page || (target && target !== document.body && !page.contains(target)) || otherLayerOpen(page)) return
+            event.preventDefault()
+            event.stopPropagation()
+            if (collapsed) setListDrawerOpen(true)
+            frame = window.requestAnimationFrame(() => {
+                find.current?.focus()
+                find.current?.select()
+            })
+        }
+        window.addEventListener('keydown', onKeyDown)
+        return () => {
+            window.cancelAnimationFrame(frame)
+            window.removeEventListener('keydown', onKeyDown)
+        }
+    }, [active, searchable, collapsed])
 
     const jobsList = (
         <>
@@ -673,14 +740,39 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
                     <Plus size={12} /> New
                 </button>
             </div>
-            {others.macs.length > 0 && <OwnerMacFilter macs={others.macs} value={onMac} onChange={setOnMac} />}
+            {(searchable || others.macs.length > 0) && (
+                <div className={`flex gap-1.5 px-3 py-2 border-b border-white/5 shrink-0 ${layout.mode === 'wide' ? '' : 'flex-col'}`}>
+                    {searchable && (
+                        <div className={`flex items-center gap-1 h-7 min-w-0 px-1.5 rounded border border-white/10 bg-white/5 focus-within:border-blue-400 text-gray-400 ${layout.mode === 'wide' && others.macs.length ? 'w-[152px]' : 'w-full'}`}>
+                            <Search size={12} className="shrink-0" />
+                            <input ref={find} type="text" value={query} aria-label="Find jobs" placeholder="Find jobs"
+                                className="min-w-0 flex-1 bg-transparent text-xs text-gray-100 outline-none"
+                                onChange={event => setQuery(event.target.value)}
+                                onKeyDown={event => {
+                                    if (event.key !== 'Escape' || event.nativeEvent.isComposing || !query) return
+                                    event.preventDefault()
+                                    event.stopPropagation()
+                                    setQuery('')
+                                }} />
+                            {query && <>
+                                <span className="text-[11px] shrink-0" aria-live="polite">{shown} / {total}</span>
+                                <button type="button" aria-label="Clear search" className="p-0.5 hover:text-white" onClick={() => {
+                                    setQuery('')
+                                    find.current?.focus()
+                                }}><X size={12} /></button>
+                            </>}
+                        </div>
+                    )}
+                    {others.macs.length > 0 && <OwnerMacFilter macs={others.macs} value={onMac} onChange={setOnMac} />}
+                </div>
+            )}
             <div className="flex-1 overflow-y-auto">
-                {ownShown.length + othersShown.length === 0 && <p className="px-3 py-4 text-xs text-gray-600">{olderMac ? `${olderMac.name} runs an older CLI Manager — its jobs show here once it is updated.` : 'No jobs yet.'}</p>}
+                {shown === 0 && <p className="px-3 py-4 text-xs text-gray-400 break-words">{words ? `No job matches “${words}”` : olderMac ? `${olderMac.name} runs an older CLI Manager — its jobs show here once it is updated.` : 'No jobs yet.'}</p>}
                 {ownShown.map((c) => (
                     <button
                         key={c.id}
                         onClick={() => pick(c.id)}
-                        className={`w-full text-left px-3 py-2 border-b border-white/5 ${c.id === selectedId && editing === null ? 'bg-white/5' : 'hover:bg-white/[0.03]'}`}
+                        className={`w-full text-left px-3 py-2 border-b border-white/5 ${c.id === selectedId && editing === null ? 'bg-blue-500/20' : 'hover:bg-white/[0.03]'}`}
                         data-testid="autocron-item"
                     >
                         <div className="flex items-center gap-2">
@@ -691,7 +783,7 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
                             <span className={`truncate ${c.enabled && c.apiOff ? 'text-amber-400' : 'text-gray-500'}`}>
                                 {!c.enabled ? 'paused' : c.apiOff ? 'waits for the Control API' : `next ${formatWhen(c.nextRunAt)}`}
                             </span>
-                            <span className="shrink-0"><RunStatus run={c.lastRun} /></span>
+                            {c.lastRun && c.lastRun.status !== 'started' && <span className="shrink-0"><RunStatus run={c.lastRun} /></span>}
                         </div>
                     </button>
                 ))}
@@ -703,7 +795,7 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
     )
 
     return (
-        <div className="flex flex-1 min-h-0 min-w-0 relative" data-testid="autocron-panel">
+        <div ref={root} className="flex flex-1 min-h-0 min-w-0 relative" data-testid="autocron-panel">
             {!collapsed && (
                 <div className="flex flex-col border-r border-white/10 bg-black/30 shrink-0 overflow-hidden" style={{ width: layout.listWidth }}>
                     {jobsList}
@@ -770,7 +862,7 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
                     />
                 ) : selected ? (
                     <CronDetail
-                        key={selected.id}
+                        key={`${selected.id}:${detailVersion}`}
                         cron={selected}
                         runs={runsFor(selected.id)}
                         onEdit={() => setEditing(selected.id)}
@@ -780,7 +872,7 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
                     />
                 ) : selectedThere ? (
                     <OwnerCronDetailView
-                        key={selectedThere.key}
+                        key={`${selectedThere.key}:${detailVersion}`}
                         cron={selectedThere}
                         saved={savedThere?.key === selectedThere.key ? savedThere : null}
                         onEdit={(detail) => {
@@ -789,7 +881,7 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
                         }}
                     />
                 ) : awaitedId && awaitedId === selectedId ? (
-                    <p className="flex-1 p-5 text-xs text-gray-500" data-testid="autocron-awaited">Saved. Waiting for its Mac to list it…{savedThere?.problem ? ` ${savedThere.problem}` : ''}</p>
+                    <p className="flex-1 p-5 text-xs text-gray-500" data-testid="autocron-awaited">{requestedKey === awaitedId ? 'Waiting for the job to appear…' : 'Saved. Waiting for its Mac to list it…'}{savedThere?.problem ? ` ${savedThere.problem}` : ''}</p>
                 ) : (
                     <div className="flex-1 flex flex-col items-center justify-center gap-3 text-center px-6">
                         <CalendarClock size={36} className="text-purple-400/40" />

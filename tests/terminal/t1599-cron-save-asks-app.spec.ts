@@ -83,7 +83,9 @@ test('T1599 a job an agent changed while it was edited is not put over without a
         // the bot's screen edits the job as it was when Edit was pressed
         await page.locator('[data-sidebar-bots] [data-sidebar-bot="event"] [data-sidebar-bot-row]').click({ button: 'right' })
         await page.locator('[data-sidebar-bot-menu="event"] [data-sidebar-bot-settings]').click()
-        await page.locator(`[data-bot-detail="event"] [data-bot-cron="${checkIn}"] [data-bot-cron-edit]`).click()
+        const row = page.locator(`[data-bot-detail="event"] [data-bot-cron="${checkIn}"]`)
+        await row.locator('[data-bot-cron-summary]').click()
+        await row.locator('[data-bot-cron-edit]').click()
         const form = page.getByTestId('autocron-form').filter({ visible: true })
         await prompt(page).filter({ visible: true }).fill('Look at the reports and the inbox.')
         await agentChanges(checkIn, { name: 'Event morning round' })

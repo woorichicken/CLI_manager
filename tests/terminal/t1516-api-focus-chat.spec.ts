@@ -376,11 +376,12 @@ test('T1516 a memo or the checklists closed give the keyboard back to what is on
     await typedIntoChat('memo-esc', 'a memo closed with Esc')
 
     const checklists = page.getByTestId('checklist-panel')
+    const closeTab = page.locator('[data-page-tab-close="app:checklists"]')
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
     expect(await keyboardAt(page)).toBe('body')
     await press('J', 'meta', 'shift')
     await expect(checklists).toBeVisible()
-    await page.getByRole('button', { name: 'Close checklists' }).click()
+    await closeTab.click()
     await typedIntoChat('list-nobody', 'the checklists, when nobody had the keyboard')
 
     // on Terminal: back to the terminal, as before
@@ -394,17 +395,16 @@ test('T1516 a memo or the checklists closed give the keyboard back to what is on
     await expect.poll(() => keyboardAt(page), { message: 'a memo closed over a terminal with Esc' }).toBe(`terminal:${A}`)
     await press('J', 'meta', 'shift')
     await expect(checklists).toBeVisible()
-    await page.getByRole('button', { name: 'Close checklists' }).click()
+    await closeTab.click()
     await expect.poll(() => keyboardAt(page), { message: 'the checklists closed over a terminal' }).toBe(`terminal:${A}`)
 
     // the Chat came over that terminal while the checklists were open
     await press('J', 'meta', 'shift')
     await expect(checklists).toBeVisible()
-    await page.getByRole('button', { name: 'Close checklists' }).focus()
-    await press('M', 'meta', 'shift')
+    await page.getByTestId('view-toggle-chat').first().click()
     await expect(page.getByTestId('view-toggle')).toHaveAttribute('data-mode', 'chat')
     await page.waitForTimeout(400)
-    await page.getByRole('button', { name: 'Close checklists' }).click()
+    await closeTab.click()
     await typedIntoChat('list-view', 'the checklists, when the view changed under them')
     expect(ctx!.pageErrors).toEqual([])
 })

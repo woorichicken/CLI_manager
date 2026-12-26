@@ -47,13 +47,17 @@ function startsNewSegment(current: string, next: string, sealed: boolean): boole
 }
 
 /** One recognizer result (partial or final). `utteranceEnd`: the recognizer marked this result as an utterance's end. */
-export function addDictationResult(state: DictationTranscript, text: string, utteranceEnd = false): DictationTranscript {
-    // an empty result says nothing new; it must not wipe what was heard
-    if (!text.trim()) return utteranceEnd ? { ...state, sealed: true } : state
-    if (startsNewSegment(state.segment, text, state.sealed)) {
-        return { committed: [...state.committed, state.segment.trim()], segment: text, sealed: utteranceEnd }
+export function addDictationResult(state: DictationTranscript, text: string, utteranceEnd = false, taskEnd = false): DictationTranscript {
+    let next = state
+    if (text.trim()) {
+        const committed = startsNewSegment(state.segment, text, state.sealed) ? [...state.committed, state.segment.trim()] : state.committed
+        next = { committed, segment: text, sealed: utteranceEnd }
+    } else if (utteranceEnd) {
+        next = { ...state, sealed: true }
     }
-    return { committed: state.committed, segment: text, sealed: utteranceEnd }
+    if (!taskEnd) return next
+    const finishedSegment = next.segment.trim()
+    return { committed: finishedSegment ? [...next.committed, finishedSegment] : next.committed, segment: '', sealed: false }
 }
 
 export function dictationTranscriptText(state: DictationTranscript): string {

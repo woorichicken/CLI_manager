@@ -6,7 +6,7 @@ import { PREVIEW_SETTINGS } from '../../../shared/preview'
 import React, { useState, useEffect, useRef } from 'react'
 import { SAVED_PARTS, saveHeldBecause, SettingsSaveNote, type ReadParts, type SavedPart } from './SettingsSaveNote'
 import { UserSettings, EditorType, TerminalTemplate, HooksSettings, LoopDetectionConfig, LoopCountMode, DEFAULT_LOOP_DETECTION, DEFAULT_PHONE, effectiveShortcuts, mergeChangedFields, withChangedSettings, playgroundShown, sessionStatusShown } from '../../../shared/types'
-import { BotMessageSquare, Smartphone, PanelLeft, MessageSquare, Puzzle, Server, BookOpen } from 'lucide-react'
+import { BotMessageSquare, CornerDownRight, Smartphone, PanelLeft, MessageSquare, Puzzle, Server, BookOpen } from 'lucide-react'
 import { X, Check, AlertCircle, CircleAlert, Plus, Trash2, Code2, Play, Package, GitBranch, Terminal, Settings as SettingsIcon, Monitor, Github, FolderOpen, Folder, Download, RefreshCw, Loader2, Home, Keyboard, Bug, HelpCircle, ExternalLink, GripVertical, Bot } from 'lucide-react'
 import { Reorder } from 'framer-motion'
 import { v4 as uuidv4 } from 'uuid'
@@ -15,6 +15,8 @@ import { AgentIntegrationSettings } from './AgentIntegrationSettings'
 import { AgentSkillSettings } from './AgentSkillSettings'
 import { FinishedSessionsSetting } from './FinishedSessionsSetting'
 import { LocalClaudeAccountSetting } from './LocalClaudeAccountSetting'
+import { TextHooksSettings } from './Hooks/TextHooksSettings'
+import type { OpenTextHookForm } from './Hooks/TextHookForm'
 import { BotWebhookSettings } from './Bots/BotWebhookSettings'
 import { BotsFolderSetting } from './BotsFolderSetting'
 import { ControlApiSettings } from './ControlApiSettings'
@@ -106,6 +108,8 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
     const [editingTemplate, setEditingTemplate] = useState<TerminalTemplate | null>(null)
     const [activeCategory, setActiveCategory] = useState<SettingsCategory>(initialCategory)
     const claudeAccount = useLocalClaudeAccountDraft(isOpen)
+    const openHookForm = useRef<OpenTextHookForm | null>(null)
+    const [hasHookForm, setHasHookForm] = useState(false)
     /** the setting the search opened (74c893e6): its tab scrolls to it once drawn */
     const [revealTitle, setRevealTitle] = useState<{ title: string; at: number } | null>(null)
     const contentRef = useRef<HTMLDivElement>(null)
@@ -276,6 +280,10 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
             claudeAccount.reveal()
             return
         }
+        if (openHookForm.current?.changed() && !(await openHookForm.current.save())) {
+            setActiveCategory('hooks')
+            return
+        }
         // loop detection is edited apart from the rest; the App saves `settings` back whole after this, so it carries the same value
         await window.api.saveSettings({ ...settings, ...also, loopDetection: loopConfig })
         await window.api.saveTemplates(templates)
@@ -405,6 +413,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                 { id: 'templates', label: 'Templates', icon: <Play size={16} /> },
                 { id: 'agents', label: 'Agents', icon: <Bot size={16} /> },
                 { id: 'bots', label: 'Bots', icon: <BotMessageSquare size={16} /> },
+                { id: 'hooks', label: 'Hooks', icon: <CornerDownRight size={16} /> },
             ],
         },
         {
@@ -442,6 +451,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
             || (loaded.templates !== undefined && loaded.templates !== JSON.stringify(templates))
             || (loaded.loop !== undefined && loaded.loop !== JSON.stringify(loopConfig))
             || claudeAccount.changed
+            || (openHookForm.current?.changed() ?? false)
     }
     const OPENED_BEHIND = 'Opened in a tab. Save or Cancel your other changes to see it.'
 
@@ -1672,6 +1682,11 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                             )}
 
                             {activeCategory === 'bots' && <BotWebhookSettings />}
+                            {(activeCategory === 'hooks' || hasHookForm) && (
+                                <div className={activeCategory === 'hooks' ? undefined : 'hidden'}>
+                                    <TextHooksSettings openForm={openHookForm} onFormOpen={setHasHookForm} />
+                                </div>
+                            )}
 
                             {activeCategory === 'plugins' && (
                                 <PluginSettings
