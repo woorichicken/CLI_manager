@@ -286,11 +286,21 @@ export function checkNoticeTarget(
     return { ok: true, target }
 }
 
-/** The state shown for a push: sent, left in the input box, or waiting. Null when nothing was tried yet. */
-function pushState(push: NoticePush | undefined): { state: 'sent' | 'left' | 'pending'; at: number; reason?: NoticeWaitReason } | null {
+/** Older peers drop rows with an unfamiliar state, risking a second copy. Keep the distinction in an extra field. */
+export function noticeRowForMac(row: NoticeSessionView): NoticeSessionView {
+    const unknown = { state: 'left', unconfirmed: true } as const
+    return {
+        ...row,
+        ...(row.state === 'unknown' ? unknown : {}),
+        ...(row.release?.state === 'unknown' ? { release: { ...row.release, ...unknown } } : {})
+    }
+}
+
+/** Null when nothing was tried yet. */
+function pushState(push: NoticePush | undefined): NonNullable<NoticeSessionView['release']> | null {
     if (!push) return null
     if (push.sentAt !== undefined) return { state: 'sent', at: push.sentAt }
-    if (push.leftAt !== undefined) return { state: 'left', at: push.leftAt }
+    if (push.leftAt !== undefined) return { state: push.unconfirmed ? 'unknown' : 'left', at: push.leftAt }
     if (push.pending) return { state: 'pending', at: push.pending.since, reason: push.pending.reason }
     return null
 }
@@ -316,9 +326,9 @@ export function viewNotice(
         if (!record && (status !== 'active' || !targetMatches(notice.target, session))) continue
         const row: NoticeSessionView = { sessionId: session.id, name: session.name, workspaceName: session.workspaceName, state: 'pending' }
         const push = pushState(record)
-        if (push?.state === 'left') {
-            // Asking the API for notices does not clear a line stuck in the terminal.
-            row.state = 'left'
+        if (push?.state === 'left' || push?.state === 'unknown') {
+            // Asking the API for notices says nothing about submission in the terminal.
+            row.state = push.state
             row.at = push.at
             if (record?.readAt !== undefined) row.readAt = record.readAt
         } else if (record?.readAt !== undefined) {
@@ -379,7 +389,7 @@ export function viewNotice(
     }
 }
 
-/** The line went in, or was left in the input box, from this Mac. */
+/** The line was typed once, even if submission could not be confirmed. */
 export const typedLine = (record: NoticeSessionRecord | undefined): boolean => record?.sentAt !== undefined || record?.leftAt !== undefined
 
 /** The line went into that session already, as far as this Mac knows. */
@@ -557,8 +567,13 @@ export class NoticeStore {
             notice.delivered = { ...notice.delivered, [macId]: delivered }
             // kept as this Mac's own record too: it outlives the row there, and an older app here reads it
             for (const row of delivered.rows) {
-                const at = row.sentAt ?? (row.state === 'left' ? row.at : undefined)
-                if (at !== undefined && !wasReached(notice, row.sessionId)) notice.sessions[row.sessionId] = { ...notice.sessions[row.sessionId], sentAt: at }
+                if (wasReached(notice, row.sessionId)) continue
+                const record = notice.sessions[row.sessionId] ?? {}
+                if ((row.state === 'left' || row.state === 'unknown') && row.at !== undefined) {
+                    notice.sessions[row.sessionId] = { ...record, leftAt: row.at, ...(row.state === 'unknown' ? { unconfirmed: true } : {}) }
+                } else if (row.sentAt !== undefined) {
+                    notice.sessions[row.sessionId] = { ...record, sentAt: row.sentAt }
+                }
             }
             return true
         })
@@ -644,6 +659,10 @@ export class NoticeStore {
         this.notePush(id, sessionId, 'notice', { leftAt: now })
     }
 
+    noteUnknown(id: string, sessionId: string, which: 'notice' | 'release', now = Date.now()): void {
+        this.notePush(id, sessionId, which, { leftAt: now, unconfirmed: true })
+    }
+
     /** Target sessions open while the notice is in effect, shells included; one write for all the new ones. */
     noteSeen(id: string, sessionIds: string[], now = Date.now()): void {
         this.change(id, (notice) => {
@@ -723,7 +742,7 @@ export class NoticeStore {
         if (changed) this.save(kept)
     }
 
-    /** A line already typed (sent, or left in the box) keeps its record: nothing written later replaces it. */
+    /** A line already typed keeps its record: nothing written later replaces it. */
     private notePush(id: string, sessionId: string, which: 'notice' | 'release', push: NoticePush): void {
         this.change(id, (notice) => {
             const record: NoticeSessionRecord = { ...(notice.sessions[sessionId] ?? {}) }
@@ -736,6 +755,7 @@ export class NoticeStore {
                 delete record.pending
                 delete record.sentAt
                 delete record.leftAt
+                delete record.unconfirmed
                 Object.assign(record, push)
             }
             notice.sessions[sessionId] = record

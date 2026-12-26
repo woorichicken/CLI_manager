@@ -8,6 +8,7 @@ const STATE_COLOURS: Record<NoticeSessionView['state'], string> = {
     read: 'text-emerald-300',
     sent: 'text-blue-300',
     left: 'text-amber-300',
+    unknown: 'text-amber-300',
     pending: 'text-gray-400',
     skipped: 'text-gray-500'
 }
@@ -58,7 +59,8 @@ export function NoticeCard({ notice, editForm, onForm, onShowSession, onRelease,
     const tell = targets.filter((row) => releaseTo.has(row.sessionId)).map((row) => row.sessionId)
     const [foldChosen, setFoldChosen] = useState<boolean | null>(null)
     const listOpen = foldChosen ?? notice.sessions.length <= OPEN_SESSIONS_MAX
-    const waitingCount = notice.sessions.filter((s) => s.state === 'pending' || s.state === 'left').length
+    const waitingCount = notice.sessions.filter((s) => s.state === 'pending').length
+    const checkCount = notice.sessions.filter((s) => s.state === 'left' || s.state === 'unknown').length
 
     const toggle = (id: string): void => {
         setReleaseTo((current) => {
@@ -211,6 +213,7 @@ export function NoticeCard({ notice, editForm, onForm, onShowSession, onRelease,
                 {listOpen ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
                 <span>Sessions ({notice.sessions.length})</span>
                 {!listOpen && waitingCount > 0 && <span className="text-amber-300">· {waitingCount} not delivered yet</span>}
+                {!listOpen && checkCount > 0 && <span className="text-amber-300">· {checkCount} to check</span>}
             </button>
             {listOpen && <table className="w-full table-fixed text-xs border-t border-white/5">
                 <colgroup>

@@ -8,6 +8,8 @@ import { SessionScreenStatusPoller } from '../../src/main/SessionScreenStatus'
 import { UnseenDone } from '../../src/main/UnseenDone'
 import { inputHash, markApiTurns, type ApiInputEntry } from '../../src/main/ApiInputLog'
 import { ConversationService, type TurnEnd } from '../../src/main/ConversationService'
+import { parseClaudeTranscript } from '../../src/main/transcript/claudeTranscript'
+import { parseCodexTranscript } from '../../src/main/transcript/codexTranscript'
 import { TranscriptReader } from '../../src/main/TranscriptReader'
 import { FinishedSessions, finishedAnswer } from '../../src/main/FinishedSessions'
 import { PhonePush } from '../../src/main/phone/PhonePush'
@@ -165,20 +167,36 @@ const prompt: ConversationTurn = { role: 'user', ts: iso(105_000), via: { kind: 
 const silent: ConversationTurn = { role: 'assistant', ts: iso(110_000), parts: [], done: quiet(111_000) }
 const notice: ConversationTurn = { ...prompt, ts: iso(120_000), via: { kind: 'api', client: 'notice' }, done: quiet(129_000) }
 
-async function tellLead(turns: ConversationTurn[]) {
+async function tellLead(turns: ConversationTurn[], options: { waiting?: boolean; queued?: boolean; assigned?: boolean } = {}) {
+    let waiting = options.waiting
+    let queued = options.queued
+    let changedAt = 129_000
     const lines: string[] = []
     const teller = new FinishedSessions({
         store: { get: () => undefined, set: () => {} }, enabled: () => true, now: () => 140_000,
         session: (name) => ({ name, agent: true, local: true }), related: (from) => from === 'lead',
-        settle: async () => true, activity: () => ({ state: 'resting', changedAt: 129_000 }),
+        settle: async () => true, activity: () => ({ state: 'resting', changedAt }), queued: () => !!queued,
         lastWords: async (_, since) => {
             const answer = finishedAnswer(turns, since)
-            return answer === null ? { text: '', noReply: true } : { text: answer?.text ?? '' }
+            return { text: answer?.text ?? '', error: answer?.error }
         },
-        attempt: async (_, line) => { lines.push(line); return { status: 'sent' } }, onTyped: () => {}
+        attempt: async (_, line) => {
+            if (waiting) return { status: 'waiting', reason: 'working' }
+            lines.push(line)
+            return { status: 'sent' }
+        }, onTyped: () => {}
     })
     try {
-        teller.noteInput('worker', 'lead', 100_000)
+        if (options.assigned !== false) teller.noteInput('worker', 'lead', 100_000)
+        if (queued || waiting) {
+            expect(await teller.tick()).toBe(0)
+            if (queued) teller.noteRead('worker', 'lead')
+            expect(teller.list()).toHaveLength(1)
+            if (queued) turns.push({ ...prompt, ts: iso(130_000) }, { ...answer, ts: iso(131_000) })
+            else turns.push(notice, notice)
+            queued = waiting = false
+            changedAt = 131_000
+        }
         await teller.tick()
         await teller.tick()
         expect(teller.list()).toEqual([])
@@ -195,11 +213,76 @@ test('T1607 assigned work ending without words tells the lead once', async () =>
     expect(await tellLead([prompt, silent, notice])).toEqual(expected)
 })
 
-test('T1607 a silent notice sends no line and preserves an outstanding answer', async () => {
-    const answer: ConversationTurn = { role: 'assistant', ts: iso(110_000), parts: [{ kind: 'text', text: 'Completed' }] }
-    expect(await tellLead([notice])).toEqual([])
-    expect(await tellLead([{ ...notice, done: undefined }, { ...silent, done: notice.done }])).toEqual([])
+const answer: ConversationTurn = { role: 'assistant', ts: iso(110_000), parts: [{ kind: 'text', text: 'Completed' }] }
+
+test('T1607 notices create no request and cannot erase one or resurrect an old answer', async () => {
+    expect(await tellLead([notice], { assigned: false })).toEqual([])
+    expect(await tellLead([notice])).toEqual([expect.stringContaining('Finished with no reply.')])
     expect(await tellLead([prompt, answer, notice, notice])).toEqual([expect.stringContaining('Completed')])
-    expect(finishedAnswer([answer, notice], 115_000)).toBeNull()
-    expect(finishedAnswer([prompt, silent, notice], 115_000)).toBeNull()
+    expect(finishedAnswer([answer, notice], 115_000)?.text).toBe('Finished with no reply.')
+    expect(finishedAnswer([prompt, silent, notice], 115_000)?.text).toBe('Finished with no reply.')
 })
+
+test('T1607 a queued request survives a notice, and a busy lead still gets the original answer once', async () => {
+    for (const lines of [await tellLead([notice], { queued: true }), await tellLead([prompt, answer], { waiting: true })]) {
+        expect(lines).toEqual([expect.stringContaining('Completed')])
+    }
+})
+
+function workTurns(agent: 'claude' | 'codex', result: string, includeNotice: boolean): ConversationTurn[] {
+    const rows: string[] = []
+    const add = (at: number, data: object) => rows.push(JSON.stringify({ timestamp: iso(at), ...data }))
+    if (agent === 'claude') {
+        const user = (at: number, content: string) => add(at, { type: 'user', message: { role: 'user', content } })
+        const reply = (at: number, text: string, stop: string | null, error = false) => add(at, {
+            type: 'assistant', isApiErrorMessage: error, message: { role: 'assistant', id: String(at), stop_reason: stop, content: [{ type: 'text', text }] }
+        })
+        const end = (at: number) => add(at, { type: 'system', subtype: 'turn_duration', durationMs: 100 })
+        user(105_000, 'Work')
+        if (result === 'stop') {
+            reply(107_000, 'Looking.', null)
+            user(108_000, '[Request interrupted by user]')
+        } else if (result === 'error') reply(107_000, 'API Error: 529 overloaded', 'stop_sequence', true)
+        else { reply(107_000, 'Completed', 'end_turn'); end(108_000) }
+        if (includeNotice) { user(120_000, 'Update'); reply(121_000, '', 'end_turn'); end(122_000) }
+    } else {
+        const event = (at: number, type: string, payload: object = {}) =>
+            add(at, { type: 'event_msg', payload: { type, turn_id: at < 120_000 ? 'work' : 'notice', ...payload } })
+        const reply = (at: number, text: string) => {
+            add(at, { type: 'response_item', payload: { type: 'message', role: 'assistant', phase: 'final_answer', content: [{ type: 'output_text', text }] } })
+            event(at + 1, 'task_complete', { last_agent_message: text || null, duration_ms: 100 })
+        }
+        event(105_000, 'task_started')
+        event(106_000, 'user_message', { message: 'Work' })
+        if (result === 'stop') event(107_000, 'turn_aborted')
+        else if (result === 'limit') event(107_000, 'task_complete', { error: { message: 'usage limit reached' } })
+        else reply(107_000, 'Completed')
+        if (includeNotice) {
+            event(120_000, 'task_started')
+            event(121_000, 'user_message', { message: 'Update' })
+            reply(122_000, '')
+        }
+    }
+    const turns = (agent === 'claude' ? parseClaudeTranscript : parseCodexTranscript)(rows.join('\n'))
+    return markApiTurns(turns, [{ h: inputHash('Update'), at: 120_000, client: 'notice' }], undefined, agent)
+}
+
+for (const agent of ['claude', 'codex'] as const) {
+    for (const result of ['answer', 'stop', agent === 'claude' ? 'error' : 'limit']) {
+        test('T1607 ' + agent + ' ' + result + ' tells the lead once with or without a silent notice', async () => {
+            const work = workTurns(agent, result, false)
+            const followed = workTurns(agent, result, true)
+            expect(followed.at(-1)?.done?.noReply).toBe(true)
+            expect(followed.some(turn => turn.via?.client === 'notice')).toBe(true)
+            // The selection used by main before silent notices were recorded.
+            const original = work.filter(turn => turn.role === 'assistant').at(-1)?.parts.filter(part => part.kind === 'text').at(-1)
+            expect(finishedAnswer(work, 100_000)).toEqual(original)
+            expect(finishedAnswer(followed, 100_000)).toEqual(original)
+            const lines = await tellLead(work)
+            expect(lines).toHaveLength(1)
+            expect(await tellLead(followed)).toEqual(lines)
+            if (result === 'error') expect(lines[0]).toContain('Its last turn failed')
+            if (result === 'stop' && agent === 'claude') expect(await tellLead(work, { waiting: true })).toEqual(lines)
+        })
+    }
+}

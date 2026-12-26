@@ -265,7 +265,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                 workspaceName: workspace.name,
                 agent,
                 state,
-                ...(state === 'idle' && dot?.noReply ? { noReply: true } : {}),
+                ...((state === 'idle' || state === 'done') && dot?.noReply ? { noReply: true } : {}),
                 ...(state === 'waiting' && dot?.question ? { question: maskLine(dot.question) } : {}),
                 ...(state === 'error' && dot?.error ? { error: maskLine(dot.error) } : {}),
                 ...(state === 'working' && dot?.retry ? { retry: maskLine(dot.retry) } : {}),

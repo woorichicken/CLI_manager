@@ -257,8 +257,15 @@ export class NoticeShare {
     }
 }
 
-const STATES = new Set<NoticeSessionView['state']>(['read', 'sent', 'left', 'pending', 'skipped'])
+const STATES = new Set<NoticeSessionView['state']>(['read', 'sent', 'left', 'unknown', 'pending', 'skipped'])
 const ROWS_MAX = 500
+
+/** Unpack the extra flag sent alongside the legacy state by noticeRowForMac. */
+function stateFromMac(row: Record<string, unknown>): NoticeSessionView['state'] | null {
+    if (row.state === 'left' && row.unconfirmed === true) return 'unknown'
+    const state = row.state as NoticeSessionView['state']
+    return STATES.has(state) ? state : null
+}
 
 /** Rows another Mac gave: only what the list shows, each checked. */
 export function readRows(value: unknown): NoticeSessionView[] {
@@ -266,15 +273,17 @@ export function readRows(value: unknown): NoticeSessionView[] {
     if (!Array.isArray(raw)) return []
     return raw.slice(0, ROWS_MAX).flatMap((entry): NoticeSessionView[] => {
         const row = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>
-        if (typeof row.sessionId !== 'string' || typeof row.name !== 'string' || !STATES.has(row.state as never)) return []
+        const state = stateFromMac(row)
+        if (typeof row.sessionId !== 'string' || typeof row.name !== 'string' || !state) return []
         const time = (key: string): Record<string, number> => (typeof row[key] === 'number' && Number.isFinite(row[key]) ? { [key]: row[key] as number } : {})
         const release = (row.release && typeof row.release === 'object' ? row.release : null) as Record<string, unknown> | null
+        const releaseState = release && stateFromMac(release)
         return [{
             sessionId: row.sessionId.slice(0, 64), name: row.name.slice(0, 200), workspaceName: typeof row.workspaceName === 'string' ? row.workspaceName.slice(0, 200) : '',
-            state: row.state as NoticeSessionView['state'], ...time('at'), ...time('sentAt'), ...time('readAt'),
+            state, ...time('at'), ...time('sentAt'), ...time('readAt'),
             ...(typeof row.reason === 'string' ? { reason: row.reason.slice(0, 32) as NoticeSessionView['reason'] } : {}),
-            ...(release && typeof release.at === 'number' && ['sent', 'left', 'pending'].includes(release.state as string)
-                ? { release: { state: release.state as 'sent', at: release.at, ...(typeof release.reason === 'string' ? { reason: release.reason.slice(0, 32) as never } : {}) } }
+            ...(release && typeof release.at === 'number' && releaseState && releaseState !== 'read' && releaseState !== 'skipped'
+                ? { release: { state: releaseState, at: release.at, ...(typeof release.reason === 'string' ? { reason: release.reason.slice(0, 32) as never } : {}) } }
                 : {})
         }]
     })

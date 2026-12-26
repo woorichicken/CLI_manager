@@ -164,6 +164,8 @@ export class NoticeDelivery {
         if (result.status === 'sent') {
             if (job.kind === 'notice') store.noteSent(job.notice.id, job.sessionId, at)
             else store.noteReleaseSent(job.notice.id, job.sessionId, at)
+        } else if (result.status === 'unknown') {
+            store.noteUnknown(job.notice.id, job.sessionId, job.kind, at)
         } else if (job.kind === 'notice') {
             store.noteLeft(job.notice.id, job.sessionId, at)
         } else {

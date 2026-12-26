@@ -171,6 +171,12 @@ function stripTerminalControls(input: string): string {
  * tell it from typed text; its own TUI shows only the text, and so does the chat.
  */
 export function unwrapPastes(text: string): string {
+  // Claude Code 2.1.358 can split a single notice in the middle of a word, even into two pastes.
+  // Remove only the wrapper padding. A real newline inside a paste must survive.
+  if (/^\n\n<pasted_content id="[\w-]{1,64}">\n\[Notice (?:· until |released\])/.test(text)) {
+    const joined = text.replace(/\n\n<pasted_content id="([\w-]{1,64})">\n([^\r\n]*)\n<\/pasted_content id="\1">\n(?:\n(?!\n))?/g, "$2");
+    if (!joined.includes("\n")) return joined;
+  }
   let changed = false;
   const visible = text.replace(/<pasted_content id="([^"\r\n]+)">\r?\n([\s\S]*?)\r?\n<\/pasted_content id="([^"\r\n]+)">/g,
     (whole: string, opening: string, body: string, closing: string) => {

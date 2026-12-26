@@ -7,6 +7,42 @@ import { ConversationService } from '../../src/main/ConversationService'
 import { TerminalMirror } from '../../src/main/TerminalMirror'
 import { TranscriptReader } from '../../src/main/TranscriptReader'
 
+import { readFileSync } from 'node:fs'
+import Module from 'node:module'
+
+// Exercise TerminalManager's real distinction between typed keys and xterm reports without starting a shell.
+type Loader = (request: string, parent: unknown, isMain: boolean) => unknown
+const moduleWithLoad = Module as unknown as { _load: Loader }
+const realLoad = moduleWithLoad._load
+const { TerminalManager } = (() => {
+    const key = require.resolve('../../src/main/TerminalManager')
+    const previous = require.cache[key]
+    delete require.cache[key]
+    try {
+        moduleWithLoad._load = function (request, parent, isMain) {
+            if (request === 'node-pty') return {}
+            if (request === 'electron') return { ipcMain: { handle: () => undefined, on: () => undefined }, BrowserWindow: { getAllWindows: () => [] } }
+            return realLoad.call(this, request, parent, isMain)
+        }
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        return require('../../src/main/TerminalManager') as typeof import('../../src/main/TerminalManager')
+    } finally {
+        moduleWithLoad._load = realLoad
+        if (previous) require.cache[key] = previous
+        else delete require.cache[key]
+    }
+})()
+
+interface Recording {
+    agent: 'codex' | 'claude'
+    cols: number
+    rows: number
+    row: number
+    text: string
+    echo: string
+    reply?: string
+}
+
 const ID = 's'
 const CLIENT = 't1608'
 const RULE = '─'.repeat(98)
@@ -19,15 +55,20 @@ interface Options {
     identity?: 'explicit' | 'pending' | 'stored'
     bot?: boolean
     fold?: 'chars' | 'characters' | 'claude'
-    scenario?: 'stale' | 'edit' | 'editAfterEnter' | 'clipped' | 'clippedAfterEnter' | 'lostEnter' | 'keep' | 'personKey' | 'absorbedEnter'
+    scenario?: 'stale' | 'edit' | 'editAfterEnter' | 'clipped' | 'clippedAfterEnter' | 'lostEnter' | 'keep' | 'personKey' | 'absorbedEnter' | 'shellAfterText' | 'question' | 'busy'
+    recording?: Recording
     draft?: string
 }
 
 /** Only the program at the other end of the PTY is simulated. It can redraw a fold in history or leave it in the composer. */
-async function session({ agent = 'codex', paste = true, identity = 'stored', bot, fold, scenario, draft = '' }: Options = {}) {
+async function session({ agent = 'codex', paste = true, identity = 'stored', bot, fold, scenario, recording, draft = '' }: Options = {}) {
     const events = new EventEmitter()
     const mirror = new TerminalMirror({ events, getSize: () => null, hasTerminal: () => true } as never)
-    events.emit('created', ID, 100, 40)
+    const { cols, rows } = recording ?? { cols: 100, rows: 40 }
+    events.emit('created', ID, cols, rows)
+    const manager = new TerminalManager()
+    const terminals = (manager as unknown as { terminals: Map<string, unknown> }).terminals
+    terminals.set(ID, { pid: 42, write: () => {} })
     const draw = (text: string, history = '• Ready') => {
         const wrapped = text.match(/.{1,90}/g) ?? ['']
         const rows = wrapped.map((row, i) => (i ? '  ' : agent === 'claude' ? '❯ ' : '› ') + row)
@@ -37,27 +78,39 @@ async function session({ agent = 'codex', paste = true, identity = 'stored', bot
         events.emit('output', ID, '\x1b[2J\x1b[H' + screen.join('\r\n'))
     }
     if (paste) events.emit('output', ID, '\x1b[?2004h')
-    draw(draft)
+    if (recording) {
+        const { row } = recording
+        const rule = '─'.repeat(cols)
+        const box = agent === 'claude' ? rule + '\r\n❯ \r\n' + rule : '\r\n› \x1b[2mAsk Codex to do anything\x1b[0m'
+        events.emit('output', ID, '\x1b[' + (row - 1) + ';1H' + box + '\x1b[' + row + ';3H')
+    } else draw(draft)
     await mirror.flush(ID)
     expect(mirror.bracketedPaste(ID)).toBe(paste)
     const writes: string[] = []
     let shown = draft
-    let personTyped = false
     let enters = 0
     const clip = () => events.emit('output', ID, '\x1b[2J\x1b[H  ' + shown.slice(-60) + '\r\n' + RULE)
     const writeInput = (_id: string, data: string): true => {
         writes.push(data)
         if (data === '\r') {
             enters++
-            if (scenario === 'absorbedEnter') draw('[Pasted Content 1501 chars]')
+            if (recording || scenario === 'busy') draw('', '• Working (1s • esc to interrupt)')
+            else if (scenario === 'absorbedEnter') draw('[Pasted Content 1501 chars]')
             else if (scenario === 'editAfterEnter') draw(shown + '!')
-            else if (scenario === 'clippedAfterEnter') clip()
+            else if (scenario === 'clippedAfterEnter' || scenario === 'clipped') clip()
             else if (scenario !== 'keep' && !(scenario === 'lostEnter' && enters === 1)) draw('', fold ? '› ' + shown : '• Ready')
+        } else if (recording) {
+            if (recording.reply) {
+                events.emit('resized', ID, 90, 28)
+                manager.writeInput(ID, recording.reply)
+            }
+            events.emit('output', ID, recording.echo)
         } else if (scenario !== 'stale') {
             const text = data.replace(/\x1b\[20[01]~/g, '')
             shown = fold === 'claude' ? '[Pasted text #1]' : fold ? '[Pasted Content ' + text.length + ' ' + fold + ']' : text
-            // A key may arrive before its echo. Conversely, the echo alone must suffice to protect an edit.
-            personTyped = scenario === 'personKey'
+            // A human key may arrive before its echo, or a question before the first Enter.
+            if (scenario === 'personKey' || scenario === 'edit') manager.writeInput(ID, '!')
+            if (scenario === 'question') mirror.showsAwaitingInput = () => true
             if (scenario === 'clipped') clip()
             else draw(scenario === 'edit' ? shown + '!' : shown)
         }
@@ -75,8 +128,8 @@ async function session({ agent = 'codex', paste = true, identity = 'stored', bot
         store: { get: (key: string) => key === 'workspaces' ? [{ id: 'w', name: 'W', path: home, sessions: [stored] }] : undefined, set: () => {} },
         terminals: {
             events, hasTerminal: () => true, hasChildProcess: () => true, attachedPty: () => null, writeInput,
-            foregroundProgram: async () => tool ? '42' : null, foregroundReader: async () => tool ? 'program' : 'shell',
-            foregroundBotProcess: async () => tool ? '42:1' : { shellSince: 0 }, personTypedSince: () => personTyped
+            foregroundProgram: async () => tool && !(writes.length && scenario === 'shellAfterText') ? '42' : null, foregroundReader: async () => tool ? 'program' : 'shell',
+            foregroundBotProcess: async () => tool ? '42:1' : { shellSince: 0 }, personTypedSince: manager.personTypedSince.bind(manager)
         },
         mirror, broadcast: () => {}, hookStatus: () => null, relations: quiet, sessionFolders: { list: () => [] }, inbox: quiet, checklists: quiet,
         remoteHosts: () => [], noteApiInput: () => {}, pendingAgent: () => identity === 'pending' ? tool : undefined,
@@ -100,7 +153,7 @@ async function session({ agent = 'codex', paste = true, identity = 'stored', bot
         mirror, hasTerminal: () => true, writeInput, attachedPty: () => null, agentProcess: async () => '42', agentAgeSeconds: async () => null,
         type: api.typeForChat.bind(api), onChange: () => {}
     } as unknown as ConstructorParameters<typeof ConversationService>[0])
-    return { api, chat, writes, mirror }
+    return { api, chat, writes, mirror, manager }
 }
 
 for (const length of [199, 200, 900, 1500, 3000]) {
@@ -153,19 +206,21 @@ for (const source of ['wake', 'Autocron'] as const) {
 
 // Independent in-memory terminals share the real confirmation interval, without changing clocks or retry deadlines.
 for (const agent of ['codex', 'claude'] as const) {
-    test('T1608 ' + agent + ' notice checks the whole composer before each Enter and requires proof of submission', async () => {
+    test('T1608 ' + agent + ' notice protects human input and requires proof before retrying or recording success', async () => {
         test.setTimeout(30_000)
         const rows = [
-            ['stale', 0], ['edit', 0], ['editAfterEnter', 1], ['clipped', 0], ['clippedAfterEnter', 1], ['lostEnter', 2]
+            ['stale', 1, 'unknown'], ['edit', 0, 'unknown'], ['editAfterEnter', 1, 'unknown'],
+            ['clipped', 1, 'unknown'], ['clippedAfterEnter', 1, 'unknown'], ['lostEnter', 2, 'sent'],
+            ['shellAfterText', 0, 'unknown'], ['question', 0, 'unknown'], ['busy', 1, 'sent'], ['keep', 3, 'left']
         ] as const
         const text = line(1200)
-        const results = await Promise.all(rows.map(async ([scenario, enters]) => {
+        const results = await Promise.all(rows.map(async ([scenario, enters, status]) => {
             const { chat, writes } = await session({ agent, scenario })
             const attempt = await chat.deliverNotice(ID, text, 0)
-            return { scenario, enters, attempt, writes }
+            return { scenario, enters, status, attempt, writes }
         }))
-        for (const { scenario, enters, attempt, writes } of results) {
-            expect.soft(attempt, scenario).toEqual({ status: scenario === 'lostEnter' ? 'sent' : 'left' })
+        for (const { scenario, enters, status, attempt, writes } of results) {
+            expect.soft(attempt, scenario).toEqual({ status })
             expect.soft(writes, scenario).toEqual([agent === 'codex' ? pasted(text) : text, ...Array(enters).fill('\r')])
         }
     })
@@ -185,7 +240,7 @@ test('T1608 an opaque notice fold allows one Enter, none after a person types, a
     ))
     for (const { fold, scenario, attempt, writes, box } of results) {
         const caseName = fold + ' ' + scenario
-        expect.soft(attempt, caseName).toEqual({ status: 'left' })
+        expect.soft(attempt, caseName).toEqual({ status: scenario === 'keep' ? 'left' : 'unknown' })
         expect.soft(box?.typed, caseName).toBe(fold === 'claude' ? '[Pasted text #1]' : '[Pasted Content 1500 ' + fold + ']')
         expect.soft(writes, caseName).toEqual([fold === 'claude' ? text : pasted(text), ...(scenario === 'keep' ? ['\r'] : [])])
     }
@@ -202,4 +257,28 @@ test('T1608 a newline swallowed by the Codex paste is not a submission or permis
     const { api, writes } = await session({ fold: 'chars', scenario: 'absorbedEnter' })
     expect((await api.sendInput(ID, { text, client: CLIENT })).submitted).toBe(false)
     expect(writes).toEqual([pasted(text), '\r'])
+})
+
+// PTY output from Claude Code 2.1.358 and Codex 0.178.0, between the write and the first Enter.
+// Only the empty starting box and subsequent working screen are synthetic. Paths in the echoes are masked.
+const recordings: Recording[] = JSON.parse(readFileSync(join(__dirname, 'fixtures', 'notice-echo.json'), 'utf8'))
+for (const recording of recordings) {
+    const { agent, cols, rows, text, reply } = recording
+    test('T1608 recorded ' + agent + ' ' + cols + 'x' + rows + ' ' + text.length + (reply ? ' resize' : ''), async () => {
+        const { chat, writes } = await session({ agent, recording })
+        const outcome = await chat.deliverNotice(ID, text, 0)
+        expect(writes.slice(1)).toEqual(['\r'])
+        expect(outcome).toEqual({ status: 'sent' })
+    })
+}
+
+test('T1608 only actual typing interrupts a notice, including typing before its echo', async () => {
+    const { manager } = await session()
+    const since = performance.now()
+    for (const report of ['\x1b[27;3R', '\x1b[?1;2c', '\x1b[I', '\x1b[<0;9;3M', '\x1b[<0;9;3m', '\x1b[<65;9;3M', '\x1b[M !!']) {
+        manager.writeInput(ID, report)
+        expect(manager.personTypedSince(ID, since)).toBe(false)
+    }
+    manager.writeInput(ID, '한')
+    expect(manager.personTypedSince(ID, since)).toBe(true)
 })

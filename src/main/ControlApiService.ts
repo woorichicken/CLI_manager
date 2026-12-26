@@ -77,6 +77,7 @@ import { REACHED_MAX,
     isDayKey,
     noticeActive,
     noticeLine,
+    noticeRowForMac,
     targetMatches,
     releasedFromHere,
     typedFromHere,
@@ -607,7 +608,7 @@ export interface ApiNoticeSession extends Omit<NoticeSessionView, 'at' | 'sentAt
     at: string | null
     sentAt: string | null
     readAt: string | null
-    release: { state: 'sent' | 'left' | 'pending'; at: string; reason?: string } | null
+    release: { state: 'sent' | 'left' | 'unknown' | 'pending'; at: string; reason?: string } | null
 }
 
 export interface ApiInboxRequest extends Omit<InboxRequest, 'at' | 'createdAt' | 'readAt'> {
@@ -2115,23 +2116,25 @@ export class ControlApiService {
                     if (!submit) unsent = text
                 }
                 const pressEnter = async (retry = false): Promise<boolean> => {
-                    if (notice && (await this.frontIsShell(sessionId)) === true) return false
-                    await beforeWrite()
+                    if (notice) {
+                        const front = await this.lookBeforeWrite(sessionId, () => this.noticeProgramInFront(sessionId))
+                        if (front !== 'ready' || this.deps.mirror.hasExited(sessionId)) return false
+                    } else await beforeWrite()
+                    // No await between the last screen, question and human-input checks and the write.
                     refuseNewQuestion(text)
                     stillAllowed()
                     if (text.length === 0) this.refuseUnwanted(sessionId, finalCheck, agent)
                     if (interrupted()) return false
-                    if (notice) {
-                        const state = noticeBox(this.promptBox(sessionId, kind), text, kind)
-                        if (state !== 'exact' && (retry || state !== 'fold')) return false
-                    }
+                    if (notice && retry && noticeBox(this.promptBox(sessionId, kind), text, kind) !== 'exact') return false
                     write('\r')
                     return true
                 }
                 if (submit) {
                     await sleep(submitDelay(text.length))
                     if (notice) {
-                        submitted = await this.submitNotice(sessionId, text, kind, interrupted, pressEnter)
+                        const result = await this.submitNotice(sessionId, text, kind, interrupted, pressEnter)
+                        if (result === 'unknown') throw submissionUnknown()
+                        submitted = result === 'sent'
                     } else {
                         submitted = await pressEnter()
                         if (submitted && text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, pressEnter, placeholdersBefore, kind)
@@ -2140,7 +2143,9 @@ export class ControlApiService {
                     if (input.requireForeground === 'not-shell' && await this.shellLeft(sessionId, command)) throw agentEnded()
                 }
             } catch (error) {
-                if (typed && input.noticeSince !== undefined) return false
+                if (typed && input.noticeSince !== undefined) {
+                    throw inputStopped(OUTCOME_UNKNOWN_CODE, 'Could not confirm submission of the notice. Check the input box.', true)
+                }
                 if (typed && input.checkCronTarget &&
                     (error instanceof CronChangedError || (error instanceof ControlApiError && error.status === 409))) {
                     throw new CronChangedError('typed')
@@ -2245,39 +2250,53 @@ export class ControlApiService {
         return box || this.deps.mirror.bracketedPaste(sessionId) ? countPastePlaceholders(box?.typed ?? '') : null
     }
 
-    /** A busy agent can still show the old empty box after both writes. Observe the notice first.
-     * Only an uninterrupted view of that exact line warrants another Enter. Never retype the line. */
+    private async noticeProgramInFront(sessionId: string): Promise<boolean> {
+        if (this.requireSession(sessionId).session.remote) {
+            return (await this.deps.remoteForegroundReader?.(sessionId, FOREGROUND_READ_MS)) === 'program'
+        }
+        const program = await this.deps.terminals.foregroundProgram(sessionId)
+        return !!program && program !== 'unknown'
+    }
+
+    /** A paste can wrap, fold or scroll out of view. That can delay the first Enter, never veto it.
+     * A second Enter needs continuous proof of the exact draft. Never type the body again. */
     private async submitNotice(
         sessionId: string, text: string, agent: string, interrupted: () => boolean,
         enter: (retry: boolean) => Promise<boolean>
-    ): Promise<boolean> {
+    ): Promise<'sent' | 'left' | 'unknown'> {
+        let sawDraft = false
         const read = async () => {
             await this.requireCaughtUp(sessionId, true)
-            return noticeBox(this.promptBox(sessionId, agent), text, agent)
+            const box = this.promptBox(sessionId, agent)
+            sawDraft ||= !!(box?.typed.trim() || box?.clipped || box?.hiddenAbove)
+            return noticeBox(box, text, agent)
         }
         const until = Date.now() + SUBMIT_CONFIRM_MS
         let state = await read()
-        while (state !== 'exact' && state !== 'fold') {
-            if (interrupted() || Date.now() >= until) return false
+        while (agent === 'codex' && state !== 'exact' && state !== 'fold' && Date.now() < until) {
+            if (interrupted()) return 'unknown'
             await sleep(SUBMIT_GONE_POLL_MS)
             state = await read()
         }
         let retryable = state === 'exact'
         for (let attempt = 0; attempt <= SUBMIT_RETRIES; attempt++) {
-            if (!(await enter(attempt > 0))) return false
+            if (!(await enter(attempt > 0))) return 'unknown'
             const deadline = Date.now() + SUBMIT_CONFIRM_MS
             let empty = false
             do {
-                const seen = await read()
-                if (interrupted()) return false
-                if (seen === 'empty' && empty) return (await this.frontIsShell(sessionId)) !== true
-                empty = seen === 'empty'
-                if (seen !== 'exact') retryable = false
+                state = await read()
+                // The old, still-empty composer before a slow echo is not evidence of submission.
+                if (this.deps.mirror.screenStatus(sessionId).busy || (sawDraft && state === 'empty' && empty)) {
+                    return await this.noticeProgramInFront(sessionId) ? 'sent' : 'unknown'
+                }
+                if (interrupted()) return 'unknown'
+                empty = state === 'empty'
+                if (state !== 'exact') retryable = false
                 await sleep(SUBMIT_CONFIRM_POLL_MS)
             } while (Date.now() < deadline)
             if (!retryable) break
         }
-        return false
+        return state === 'exact' || state === 'fold' ? 'left' : 'unknown'
     }
 
     /** The prompt left the input after Enter; if it never did, Enter is pressed again (a lost Enter, T19 · T305). */
@@ -3647,7 +3666,7 @@ export class ControlApiService {
     }
 
     private ownRows(notice: Notice, sessions: NoticeSessionInfo[]): NoticeSessionView[] {
-        return viewNotice(notice, sessions, { folder: () => undefined, session: () => undefined }).sessions
+        return viewNotice(notice, sessions, { folder: () => undefined, session: () => undefined }).sessions.map(noticeRowForMac)
     }
 
     /**

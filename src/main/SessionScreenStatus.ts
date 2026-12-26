@@ -192,19 +192,19 @@ export class SessionScreenStatusPoller {
                 unseen?.forget(id)
                 return judged
             }
-            if (this.shown.get(id)?.noReply) return { ...judged, noReply: true }
+            if (this.shown.get(id)?.noReply) judged = { ...judged, noReply: true }
             if (previous?.state === 'working') {
                 const done = this.deps.lastTurnDone?.(id)
                 if (done?.noReply && done.client === 'notice') {
                     const after = done.started ? Math.floor(previous.since / 1000) * 1000 : previous.since
                     const at = Date.parse(done.at)
-                    if (at >= after && at <= now + SESSION_SCREEN_STATUS_INTERVAL_MS) return { ...judged, noReply: true }
+                    if (at >= after && at <= now + SESSION_SCREEN_STATUS_INTERVAL_MS) judged = { ...judged, noReply: true }
                 }
             }
         }
         if (!unseen) return judged
-        const since = unseen.observe(id, previous?.state, judged.state, now)
-        return since === null ? judged : { sessionId: id, state: 'done', unseenSince: since }
+        const since = unseen.observe(id, previous?.state, judged.state, now, judged.noReply)
+        return since === null ? judged : { ...judged, state: 'done', unseenSince: since }
     }
 
     private judge(id: string, now: number): SessionScreenStatus {

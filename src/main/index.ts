@@ -2205,10 +2205,10 @@ finishedSessions = new FinishedSessions({
     related: (parent, child) => sessionRelations.list().some((r) => r.from === parent && r.to === child && !r.anchor && !r.fromReplyThread),
     settle: (id) => terminalMirror.flush(id),
     activity: (id) => ({ state: finishedActivity(id), changedAt: terminalMirror.lastScreenChangeAt(id) ?? terminalMirror.lastOutputAt(id) }),
+    queued: (id) => conversationService.hasQueuedWork(id),
     lastWords: async (id, since) => {
         const { turns } = await conversationService.getConversation(id, FINISHED_ANSWER_TURNS)
         const answer = finishedAnswer(turns, since)
-        if (answer === null) return { text: '', noReply: true }
         const said = maskSecretLines([firstAnswerLine(answer?.text ?? '')], { homeDir: os.homedir(), username: currentUsername() }).lines.join(' ')
         return { text: said, ...(answer?.error ? { error: true } : {}) }
     },

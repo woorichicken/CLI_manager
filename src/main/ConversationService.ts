@@ -122,7 +122,7 @@ const CONVERSATION_CHANGED: ChatSendResult = {
     message: 'The agent moved to another conversation (/resume or /clear), so the waiting message was dropped.'
 }
 /** One try at typing a notice into a session (deliverNotice). */
-export type NoticeAttempt = { status: 'sent' } | { status: 'left' } | { status: 'gone' } | { status: 'waiting'; reason: NoticeWaitReason }
+export type NoticeAttempt = { status: 'sent' } | { status: 'left' } | { status: 'unknown' } | { status: 'gone' } | { status: 'waiting'; reason: NoticeWaitReason }
 
 /** The shell, started moments ago, is in front of a session with a conversation to resume: the app is restoring it. */
 const NO_AGENT_YET: ChatSendResult = {
@@ -522,6 +522,11 @@ export class ConversationService {
         this.wholeOutputPaths.delete(sessionId)
         this.recentPaths.delete(sessionId)
         this.deps.reader.forget(sessionId)
+    }
+
+    hasQueuedWork(sessionId: string): boolean {
+        const entry = this.watched.get(sessionId)
+        return !!entry && (entry.queue.length > 0 || entry.sending)
     }
 
     lastTurnDone(sessionId: string): TurnEnd | undefined {
@@ -1806,8 +1811,8 @@ export class ConversationService {
      * A session notice (decision 0025) typed once, only when the agent rests: its input drawn, nothing typed in it,
      * no question, not working, quiet for `quietMs`, and nothing of the Chat's own being typed or queued. Anything
      * else is a reason to come back later — the delivery keeps its own retries, never the Chat queue (a queued
-     * message that does not go is never typed again). Typed but not submitted is `left`: the line is in the box for
-     * the person, and typing it again would put it there twice.
+     * message that does not go is never typed again). A line still in the box is `left`. If we lost sight of it
+     * the outcome is `unknown`. Neither permits typing another copy.
      */
     async deliverNotice(sessionId: string, text: string, quietMs: number, options: { appLine?: boolean } = {}): Promise<NoticeAttempt> {
         const noticeSince = options.appLine ? undefined : performance.now()
@@ -1834,8 +1839,9 @@ export class ConversationService {
                 try {
                     return (await this.deps.type(sessionId, text, undefined, agentOf(this.deps.session(sessionId)) ?? undefined, { pty, noticeSince, ...options })) ? ({ status: 'sent' } as const) : ({ status: 'left' } as const)
                 } catch (error) {
-                    if (wasTyped(error)) return { status: 'left' } as const
                     const code = (error as { code?: string }).code
+                    if (code === OUTCOME_UNKNOWN_CODE) return { status: 'unknown' } as const
+                    if (wasTyped(error)) return { status: 'left' } as const
                     if (code === 'awaiting_input' || code === 'input_busy') return wait(code)
                     if (code === 'exited') return wait('exited')
                     if (code === SCREEN_BEHIND_CODE) return wait('screen_behind')
