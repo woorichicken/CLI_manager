@@ -371,10 +371,14 @@ export class MacGroup {
         return next
     }
 
+    private directMacs(): Map<string, GroupDirectMac> {
+        return new Map(this.deps.macs().flatMap((mac): Array<[string, GroupDirectMac]> => (mac.id ? [[mac.id, mac]] : [])))
+    }
+
     /** Who would join as things stand, or why nobody can. */
     private joiners(macIds: readonly string[], added?: NewMac): { adding: string[]; already: string[]; direct: Map<string, GroupDirectMac> } | string {
         const me = this.deps.me()
-        const direct = new Map(this.deps.macs().flatMap((mac): Array<[string, GroupDirectMac]> => (mac.id ? [[mac.id, mac]] : [])))
+        const direct = this.directMacs()
         const members = new Set(this.members())
         const asked = [...new Set(macIds)]
         const adding = asked.filter((id) => id !== me.id && !members.has(id))
@@ -395,7 +399,12 @@ export class MacGroup {
         if (typeof before === 'string') return no(before)
         const members = this.others()
         const asked = byCall ? [...members, ...before.adding] : before.adding
-        const answered = new Map(await Promise.all(asked.map(async (id) => [id, await this.asks(before.direct.get(id))] as const)))
+        const answered = new Map<string, boolean>()
+        const askAll = (ids: readonly string[], direct: Map<string, GroupDirectMac>): Promise<unknown> => Promise.all(ids.map(async (id) => answered.set(id, await this.asks(direct.get(id)))))
+        await askAll(asked, before.direct)
+        // one that has something new to say since it was asked may be in another group by now: asked once more, not until it rests
+        const since = this.directMacs()
+        await askAll(asked.filter((id) => since.get(id)?.mark && since.get(id)!.mark !== before.direct.get(id)?.mark), since)
         // all of it read again: Macs come and go, here and by the word of another member, while these were asked
         if (!isWanted()) return no('Cancelled. Nothing was changed.')
         this.followOwnId()
@@ -414,7 +423,7 @@ export class MacGroup {
         for (const id of adding) {
             const mac = direct.get(id)!
             // an app that is up and will not say who it is, is not taken for the one it was
-            if (mac.reachable && mac.mark && this.kept.seen[id]?.mark !== mac.mark) return no(`${mac.name} did not answer when it was asked. Try again — nothing was changed.`)
+            if (mac.reachable && mac.mark && !answered.get(id) && this.kept.seen[id]?.mark !== mac.mark) return no(`${mac.name} did not answer when it was asked. Try again — nothing was changed.`)
             const others = this.elsewhere(id)
             if (others) return no(`${mac.name} is in a group with ${macNames(others) || 'other Macs'}. Take it out there first — nothing was changed.`)
         }

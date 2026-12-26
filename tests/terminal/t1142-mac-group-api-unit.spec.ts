@@ -357,3 +357,55 @@ test('a Mac that has another name here than its own is the same Mac: what was sh
     expect(all.map(lines)).toEqual([0, 1, 1])
     expect(book.macRemoval('desk').plan.name).toBe('desk')
 })
+
+for (const way of ['the window', 'a call'] as const) {
+    test(`a Mac whose word changes while it is asked, by ${way}: taken when it answers, refused when it does not or is in another group by then`, async () => {
+        type Ask = (host: { target: string }) => Promise<unknown>
+        const run = async (meanwhile: (plain: GroupNet, answer: () => Promise<unknown>, time: number) => Promise<unknown>): Promise<{ ok: boolean; message?: string; asks: number; group: unknown }> => {
+            const plain = new GroupNet()
+            try {
+                for (const name of all) plain.add(name)
+                plain.linkAll(...all)
+                await plain.round(3)
+                const { group } = plain.macs.get('Book')!
+                const { deps } = group as unknown as { deps: { ask: Ask; macs: () => Array<{ id: string; mark: string }> } }
+                const mark = (): string => deps.macs().find((mac) => mac.id === plain.id('Office'))!.mark
+                const ask = deps.ask
+                const before = mark()
+                let asks = 0
+                deps.ask = (host) => meanwhile(plain, () => ask(host), ++asks)
+                const ids = [plain.id('Office')]
+                const answer = await (way === 'a call' ? group.joinByCall(ids) : group.confirm(ids))
+                expect(mark(), 'the exchange brought another mark meanwhile').not.toBe(before)
+                return { ...answer, asks, group: group.group }
+            } finally {
+                plain.close()
+            }
+        }
+        const exchanged = async (plain: GroupNet): Promise<void> => {
+            await plain.net.round()
+            await plain.net.round()
+        }
+        // what it says of itself changes, and the exchange brings the new mark here
+        const changes = async (plain: GroupNet, time: number): Promise<void> => {
+            plain.add(`New${time}`)
+            plain.link('Office', `New${time}`)
+            await exchanged(plain)
+        }
+        const refused = { ok: false, group: null }
+
+        expect(await run(async (plain, answer, time) => { const said = await answer(); if (time === 1) await changes(plain, time); return said })).toMatchObject({ ok: true, asks: 2 })
+        expect(await run(async (plain, answer, time) => { const said = await answer(); await changes(plain, time); return said }), 'it never rests').toMatchObject({ ok: true })
+        const silent = { ...refused, message: expect.stringContaining('Office did not answer when it was asked') }
+        expect(await run(async (plain, _answer, time) => { await changes(plain, time); throw new Error('ssh: timed out') })).toMatchObject(silent)
+        expect(await run(async (plain, answer, time) => { if (time > 1) throw new Error('ssh: timed out'); const said = await answer(); await changes(plain, time); return said }), 'it answered before the change only').toMatchObject(silent)
+        expect(await run(async (plain, answer, time) => {
+            const said = await answer()
+            if (time === 1) {
+                expect(await plain.confirm('Office', 'Studio')).toMatchObject({ ok: true })
+                await exchanged(plain)
+            }
+            return said
+        }), 'in a group with another Mac since it answered').toMatchObject({ ...refused, message: expect.stringContaining('Office is in a group with Studio') })
+    })
+}
