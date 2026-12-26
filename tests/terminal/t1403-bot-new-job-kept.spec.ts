@@ -128,7 +128,7 @@ test('T1403 collapsed jobs show their status and a late refusal reopens the job'
     await expect(job('pause')).toContainText('paused')
     await expect(job('stop')).toContainText('stopped')
     await expect(job('wait')).toContainText('waiting for API')
-    await expect(job('late').locator('[data-bot-cron-summary]').getByText('missed')).toHaveClass(/text-amber-400/)
+    await expect(job('late').locator('[data-bot-cron-summary]').getByText('missed')).toHaveClass(/text-ds-warning/)
     await answerEdit()
     await cancel()
     await view.page.evaluate(() => {

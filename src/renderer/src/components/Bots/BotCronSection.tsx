@@ -4,7 +4,7 @@ import { Button, ListRow } from '../ui'
 import type { BotCronView } from '../../../../shared/remoteBots'
 import { describeSchedule } from '../../../../shared/cron'
 import { cronRuns } from '../../../../shared/autocron'
-import { formatWhen, RunStatus } from '../LoopDashboard/AutocronPanel'
+import { formatWhen } from '../LoopDashboard/AutocronPanel'
 
 export type BotCronAction = 'run' | 'pause' | 'resume'
 
@@ -33,14 +33,17 @@ function nextWords(cron: BotCronView): string {
     return cron.nextRunAt ? formatWhen(cron.nextRunAt) : 'no next run'
 }
 
+function runColor(status: NonNullable<BotCronView['lastRun']>['status']) {
+    return status === 'started' ? 'text-ds-success' : status === 'missed' ? 'text-ds-warning' : 'text-ds-danger'
+}
+
 function LastRun({ cron }: { cron: BotCronView }): React.ReactElement {
     const run = cron.lastRun
     if (!run) return <span className="text-ds-ink-2" data-bot-cron-last="never">never ran</span>
-    const color = run.status === 'started' ? 'text-ds-success' : run.status === 'missed' ? 'text-ds-warning' : 'text-ds-danger'
     const word = run.status === 'started' ? (run.trigger === 'caught-up' ? 'caught up' : 'ran') : run.status
     return (
         <span className="min-w-0 break-words" data-bot-cron-last={run.status}>
-            <span className={color}>{word}</span>
+            <span className={runColor(run.status)}>{word}</span>
             <span className="text-ds-ink-2"> {formatWhen(run.at)}{run.trigger === 'manual' ? ' · manual' : ''}</span>
             {run.note && <span className="text-ds-ink-2" data-bot-cron-note> — {run.note}</span>}
         </span>
@@ -128,7 +131,7 @@ export function BotCronSection({ bot, crons, problem, onAllRuns, onAction, onEdi
                                     {cron.stoppedReason ? <span className="shrink-0 text-ds-danger" title={cron.stoppedReason}>stopped</span>
                                         : !cron.enabled ? <span className="shrink-0 text-ds-ink-2">paused</span>
                                         : cron.apiOff && <span className="shrink-0 text-ds-warning">waiting for API</span>}
-                                    {cron.lastRun && cron.lastRun.status !== 'started' && <span className="shrink-0"><RunStatus run={cron.lastRun} /></span>}
+                                    {cron.lastRun && cron.lastRun.status !== 'started' && <span className={`shrink-0 ${runColor(cron.lastRun.status)}`}>{cron.lastRun.status}</span>}
                                     <span className="w-[max(34%,10rem)] max-w-[49%] shrink-0 truncate text-right text-ds-ink-2" title={schedule} data-bot-cron-words>{schedule}</span>
                                     <Chevron size={14} className="shrink-0 text-ds-ink-2" />
                                 </ListRow>
