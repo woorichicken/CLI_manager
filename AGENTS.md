@@ -270,7 +270,7 @@ pnpm build && pnpm test:term
    - `components/TerminalView.tsx`: xterm.js 터미널 인스턴스
    - `components/StatusBar.tsx`: 포트 모니터링 정보 표시
    - `components/GitPanel.tsx`: Git 상태 관리 패널
-   - `components/DiffModal/`: Diff 리뷰 모달 (라인 인용 → 에이전트 터미널 전송)
+   - `components/DiffModal/`: Diff 리뷰 모달 (라인 인용 → 에이전트에게 Chat 보내기로 전송)
    - `components/UsageIndicator.tsx`: StatusBar 사용량 표시
    - `components/AgentIntegrationSettings.tsx`: Settings > Agents 패널
    - `components/Settings.tsx`: 설정 화면 — 왼쪽 목록은 묶음 다섯(App: General·Keyboard·Sidebar / Sessions: Terminal·Chat·Templates·Agents / Connections: Phone·Git (Local)·GitHub·Port Monitoring·Loop / Editor / Help: Guide — What's new 표·Show me·Open Keyboard, fb-1212 aaf7f12a), 제보 e3ac1981. 사이드바·헤더에 무엇을 보일지(글자 크기·세션 수·Home Workspace·Playground·탭·나무·Source Control·상태 점·Show Worktrees)는 Sidebar, Chat 설정은 Chat, 터미널 링크 둘(File Links·App Links)은 Terminal, 옛 Hooks 칸(Session Monitoring)은 Agents 맨 아래. Notifications 칸(Coming Soon 뿐)은 뺐다. 저장 키는 그대로 — 칸만 옮겼다 왼쪽 목록 위 검색칸(74c893e6, ⌘F — `SettingsCategoryList.tsx`): 낱말 모두·낱말 앞부분 일치로 칸을 거르고 맞은 설정 1~2개를 흐리게, Enter·누름이 그 칸을 열어 그 설정으로 스크롤·잠깐 강조. 찾을 설정은 `settingsIndex.ts` 표 한 곳(칸 id·그려지는 제목·낱말 — T208 이 제목이 실제로 그려지는지 본다). 단축키는 `SHORTCUT_LABELS` 에서 줄마다 항목이 저절로 생기고(이름·설명·묶음으로 찾음, fb-1201 16b8be39) 결과 끝 「Shortcuts」 묶음에 따로 나온다 — 줄마다 지금 키(Settings 가 들고 있는 값, 저장 전에 녹음한 키도) 또는 「Not set」, 누르면 Keyboard 칸의 그 줄로(r2 `searchShortcuts`). 한 칸에 맞은 설정이 2개를 넘으면 「+N more」를 눌러 전부 펼친다. Sidebar 의 「Header buttons」(d5efaf86, `HeaderButtonsSetting.tsx`) — 헤더 오른쪽 버튼마다 스위치(`hiddenHeaderButtons`, Source Control 은 옛 `showSourceControl`, Settings 는 끌 수 없음, 단축키는 숨겨도 동작 — `headerButtonShown` 은 `shared/types.ts`. Related 는 2026-12-02 에 뺐다가 2026-12-04 에 아이콘 하나로 돌아왔다 — 저장 id 는 옛 `'related'` 그대로라 그 전에 끈 사람은 꺼진 채, 0017)
@@ -584,6 +584,7 @@ main 이 로드 중 죽고 앱 구동 시험마다 `electron.launch` 가 180초�
   - T1356 Commit & Push — 푸시만 실패하면 커밋은 된 것으로 보이고 그렇게 말함 · 커밋이 실패하면 글이 남음 · 커밋 키를 두 번 눌러도 한 번 · 커밋이 안 만들어지면 까닭을 말함 · 충돌을 모두 이쪽으로 푼 병합도 버튼으로 커밋(저장소 맨 위 폴더에서만 — 워크트리·하위 폴더는 ⌘Enter). 전의 코드에서 20건 중 13건 실패
   - T1357 파일 검색의 늦은 답 — 앞 글자의 느린 답이 지금 글자의 결과를 안 덮음(이름·내용) · 답이 올 때까지 Searching · 비운 칸은 빈 채. 전의 코드에서 4건 모두 실패
   - T1362 다른 폴더를 보는 동안 끝난 git 일 — 시작한 폴더에서 끝나고, 돌아오면 됨 또는 실패한 까닭이 거기 있음 · 다른 폴더엔 아무것도 안 보임 · PR 을 만드는 동안 새로 쓴 제목·설명은 남음. 전의 코드에서 9건 중 6건 실패
+  - T1518 보내는 글과 화면의 질문 유닛 — Electron 없이 진짜 화면 위에서 Chat·공지·`/input`·봇 깨우기·웹훅·Loop 붙기(Claude·Codex·OpenCode·agy, 이 맥·다른 맥): 질문은 사람에게 남고, 글이 어디까지 갔는지 답하고, 두 번 안 감 · 질문처럼 읽히기만 하는 글(인용·목록·긴 글·붙여넣기 표시·셸 명령)은 그대로 감. Diff 창: `t1518-diff-review-window`(부품 창 — 안 간 코멘트는 까닭과 함께 남음)·`t1518-diff-review`(앱)
   - T1521 Source Control 의 키보드 — 부품만 띄운 창(실제 패널과 Chat 입력칸): 패널이 열린 채 폴더가 바뀌면 키보드가 패널에 남음(글 칸이 아니라 패널 자체) · 쓰던 커밋 글은 그 폴더에 그대로 · 키보드가 패널 밖에 있거나 패널이 닫혀 있으면 안 가져옴. 전의 코드에서 4건 중 2건 실패
   - T18 폴더 정렬 — 사이드바 폴더를 드래그 핸들로 옮기면 순서가 config.json 까지 저장되고,
     드래그가 펼침 클릭으로 오인되지 않는지

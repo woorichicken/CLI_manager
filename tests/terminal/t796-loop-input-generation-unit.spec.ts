@@ -38,7 +38,7 @@ function schedule(stop: Stop, phase: Phase) {
         store, terminals, broadcast() {}, hookStatus: () => null,
         mirror: {
             flush: async () => {}, hasExited: () => !live, inputBox: () => ({ typed }),
-            screen: () => [], screenStatus: () => ({ busy: false, question: null })
+            screen: () => [], screenStatus: () => ({ busy: false, question: null }), showsAwaitingInput: () => false
         }
     } as unknown as ControlApiDeps)
     const loops = new LoopManager(store, terminals as never, { rewriteCommand: () => null } as never,

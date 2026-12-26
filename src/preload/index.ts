@@ -549,8 +549,6 @@ const api = {
         ipcRenderer.invoke('git-diff-summary', workspaceId, base),
     getFileDiff: (workspaceId: string, filePath: string, base: DiffBase): Promise<IPCResult<FileDiff>> =>
         ipcRenderer.invoke('git-file-diff', workspaceId, filePath, base),
-    sendTextToTerminal: (terminalId: string, text: string): Promise<IPCResult<null>> =>
-        ipcRenderer.invoke('send-text-to-terminal', terminalId, text),
 
     // --- AI Control API ----------------------------------------------------
 

@@ -85,7 +85,7 @@ export function sendOutcome(result: ChatSendResult, target: PhoneDocTarget): Sen
             return result.draft !== undefined ? { kind: 'busy', draft: result.draft } : refused(true)
         // already typed, and Enter did not take: sending again would type it twice
         case 'not_submitted':
-            return refused(false, false, true, 'The words are in the terminal’s input box but did not send. Press Enter there.')
+            return refused(false, false, true)
         case 'no_agent':
         case 'exited':
         case 'not_running':

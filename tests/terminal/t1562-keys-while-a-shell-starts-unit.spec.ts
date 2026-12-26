@@ -3,6 +3,8 @@ import fs from 'fs'
 import Module from 'module'
 import path from 'path'
 import ts from 'typescript'
+import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
+import { ConversationService } from '../../src/main/ConversationService'
 
 /**
  * T1562 (unit) — keys typed right after the Enter that starts a new shell in the place of a lost one: they reach that shell,
@@ -165,36 +167,45 @@ test('T1562 what an app writes for an agent waits for no shell', async () => {
     expect(ptys[1].got).toEqual(['ls\r', 'words from the Chat'])
 })
 
-/** index.ts's own answer to a review sent from a diff. */
-function sendReview(manager: any): (text: string) => { success: boolean; error?: string } {
-    const entry = fs.readFileSync(path.join(__dirname, '../../src/main/index.ts'), 'utf8')
-    const from = entry.indexOf("ipcMain.handle('send-text-to-terminal'")
-    let answer: (event: null, id: string, text: string) => { success: boolean; error?: string } = () => ({ success: false })
-    new Function('ipcMain', 'terminalManager', ts.transpile(entry.slice(from, entry.indexOf('\n    })\n', from) + 7), { target: ts.ScriptTarget.ES2022 }))(
-        { handle: (_name: string, listener: typeof answer) => { answer = listener } }, manager
-    )
-    return (text) => answer(null, ID, text)
+/** A review sent from a diff goes as a message of the Chat does: the real Chat and the real typing path. */
+function sendReview(manager: any): (text: string) => Promise<{ status: string }> {
+    const mirror = new TerminalMirror(manager)
+    const quiet = new Proxy({}, { get: () => () => false })
+    const api = new ControlApiService({
+        store: { get: (key: string) => (key === 'workspaces' ? [{ id: 'w', name: 'W', path: '/', sessions: [{ id: ID, name: 'S' }] }] : undefined), set: () => undefined },
+        terminals: manager, mirror, broadcast: () => undefined, hookStatus: () => null, relations: quiet, noteApiInput: () => undefined
+    } as unknown as ControlApiDeps)
+    const chat = new ConversationService({
+        session: () => ({ cwd: '/', cliToolName: 'agy' }), mirror, reader: quiet, onChange: () => undefined, agentProcess: async () => '42',
+        hasTerminal: (id: string) => manager.hasTerminal(id), awaitsNewShell: (id: string) => manager.awaitsNewShell(id), attachedPty: (id: string) => manager.attachedPty(id),
+        writeInput: (id: string, data: string) => manager.writeInput(id, data),
+        type: (id: string, text: string, allowed: undefined, agent: string | undefined, options: object) => api.typeForChat(id, text, allowed, agent, options)
+    } as unknown as ConstructorParameters<typeof ConversationService>[0])
+    return (text) => chat.send(ID, text)
 }
 
 test('T1562 a review sent from a diff: said to be sent only when a running terminal took it, and it starts no shell', async () => {
-    const review = 'In a.ts:\nwhy?\r'
+    const review = 'In a.ts:\nwhy?'
     const { manager, type, started } = lost()
+    manager.foregroundReader = async () => 'program'
     const send = sendReview(manager)
-    expect(send(review)).toMatchObject({ success: false, error: expect.stringContaining('Nothing was sent') })
+    expect(await send(review)).toMatchObject({ status: 'rejected' })
     expect([ptys.length, manager.awaitsNewShell(ID)]).toEqual([1, true])
     type('\r')
-    expect(send(review).success).toBe(false)
+    expect(await send(review)).toMatchObject({ status: 'rejected' })
     await started()
     expect(ptys[1].got).toEqual([])
-    expect(send(review)).toEqual({ success: true, data: null })
-    expect(ptys[1].got).toEqual([review])
+    expect(await send(review)).toEqual({ status: 'sent' })
+    const taken = [...ptys[1].got]
+    expect(taken.at(-1)).toBe('\r')
+    expect(taken.join('')).toContain('why?')
     const pty = manager.terminals.get(ID)
     pty.writable = false
-    expect(send(review).success).toBe(false)
+    expect(await send(review)).toMatchObject({ status: 'rejected' })
     pty.writable = true
     ptys[1].end({ exitCode: 0 })
-    expect(send(review).success).toBe(false)
-    expect(ptys.map(({ got }) => got)).toEqual([[], [review]])
+    expect(await send(review)).toMatchObject({ status: 'rejected' })
+    expect(ptys.map(({ got }) => got)).toEqual([[], taken])
 })
 
 test('T1562 what the program that ended had the view report does not come before the words', async () => {

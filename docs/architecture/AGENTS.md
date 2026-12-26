@@ -453,7 +453,7 @@ User Action (Renderer)
 #### Diff Review (NEW)
 - `git-diff-summary`: 변경 파일 목록 (untracked 포함)
 - `git-file-diff`: 단일 파일 unified diff
-- `send-text-to-terminal`: 리뷰 코멘트를 세션 터미널에 입력 (**개행 없이** — 제출은 사용자가)
+- 리뷰 코멘트는 Chat 과 같은 `chat-send` 로 보낸다 — 에이전트에게 한 메시지로 가고, 일하는 중이면 대기열, 거절되면 글과 고른 줄이 창에 남고 까닭이 보인다(T1518)
 
 #### AI Control API (NEW)
 - `get-control-api-state` / `set-control-api`: 서버 실제 상태 조회 · 켜기/끄기/포트 적용 (즉시 반영)
