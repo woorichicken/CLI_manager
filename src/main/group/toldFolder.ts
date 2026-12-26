@@ -8,7 +8,7 @@ const TOLD_MAX_BYTES = 64 * 1024
 
 /**
  * What another Mac of the person's wrote here over ssh (`<dir>/<that Mac>.json`), each once: a file is read, handed on and
- * removed. There is no Control API call for it (decision 0035): a token alone adds no Mac.
+ * removed. No Control API call takes one in (decision 0035): there only this Mac's own callers change its group.
  */
 export class ToldFolder {
     private timer: ReturnType<typeof setInterval> | null = null
