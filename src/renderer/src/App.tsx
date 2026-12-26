@@ -4,7 +4,7 @@ import { SessionLabelsHost } from './components/Sidebar/SessionLabelsDialog'
 import { StarWindow } from './components/StarWindow'
 import { SendToAgentHost } from './components/SendToAgentDialog'
 import type { SessionWorkRole } from '../../shared/sessionLabels'
-import { Sidebar } from './components/Sidebar/index'
+import { Sidebar, type SidebarRenameRequest } from './components/Sidebar/index'
 import { PhoneBadge } from './components/PhoneBadge'
 import { TerminalView, requestOpenTerminalPath, requestTerminalPage } from './components/TerminalView'
 import { SessionMemo, SessionMemoHandle } from './components/SessionMemo'
@@ -78,7 +78,7 @@ import { setSessionCatalog } from './utils/sessionMentions'
 import { setScreenStatusOptions } from './hooks/useSessionScreenStatus'
 import { setActiveShortcuts, useShortcutHint, useShortcutKeys } from './utils/shortcutHints'
 import { useSessionTabs } from './hooks/useSessionTabs'
-import { SessionTabBar, type SessionTabEntry } from './components/SessionTabs/SessionTabBar'
+import { SessionTabBar, type SessionTabBarHandle, type SessionTabEntry } from './components/SessionTabs/SessionTabBar'
 import type { SessionTabMenuActions } from './components/SessionTabs/SessionTabMenu'
 import { closeSessionTab, stepTabRow, tabRow, tabsToClose } from '../../shared/sessionTabs'
 import { splitAfterDrop, SPLIT_DIVIDER_PX, splitHeadersWide, PANE_HEADER_WIDE_PX, PANE_HEADER_COMPACT_PX } from './utils/splitLayout'
@@ -417,6 +417,11 @@ function App() {
     // Sidebar state
     const [sidebarWidth, setSidebarWidth] = useState(256)
     const [isSidebarOpen, setIsSidebarOpen] = useState(true)
+    const sessionTabBarRef = useRef<SessionTabBarHandle>(null)
+    const [sidebarRenameRequest, setSidebarRenameRequest] = useState<SidebarRenameRequest | null>(null)
+    const handleSidebarRenameRequest = useCallback((request: SidebarRenameRequest) => {
+        setSidebarRenameRequest(current => current === request ? null : current)
+    }, [])
     // closed, the sidebar leaves its rail (479b53c7); too narrow for it, two buttons in the main header
     const roomForRail = useMediaQuery('(min-width: 640px)')
     const showRail = !isSidebarOpen && roomForRail
@@ -1965,9 +1970,11 @@ function App() {
         onClearSession: (sessionId: string) => {
             if (!pluginTabs.activeId) handleClearSession(sessionId)
         },
-        onRenameSession: (sessionId: string) => {
-            // Dispatch custom event to Sidebar
-            window.dispatchEvent(new CustomEvent('rename-session-request', { detail: { sessionId } }))
+        onRenameSession: (sessionId, fromSidebarRow) => {
+            if (!sessionOwnerById.has(sessionId)) return
+            if (!fromSidebarRow && sessionTabBarRef.current?.startRename(sessionId)) return
+            setIsSidebarOpen(true)
+            setSidebarRenameRequest({ sessionId, reveal: !fromSidebarRow })
         },
         // In a thread card (the keyboard inside it), the thread's own memo there (fb-1204 7d23416f)
         onToggleMemo: () => {
@@ -2521,6 +2528,8 @@ function App() {
                     onOpenSettings={() => handleOpenSettings('general')}
                     settingsOpen={settingsOpen}
                     onRenameSession={handleRenameSession}
+                    renameRequest={sidebarRenameRequest}
+                    onRenameRequestHandled={handleSidebarRenameRequest}
                     onReorderSessions={handleReorderSessions}
                     onReorderWorkspaces={handleReorderWorkspaces}
                     onTogglePin={handleTogglePin}
@@ -2805,6 +2814,7 @@ function App() {
                     sessions it would have no way back but View ▾ or its menu again, and no way to close (r3-pr5 ③). */}
                 {(sessionTabsEnabled ? sessionTabEntries.length > 0 || pluginTabs.tabs.length > 0 : pluginTabs.tabs.length > 0) && (
                     <SessionTabBar
+                        ref={sessionTabBarRef}
                         tabs={sessionTabsEnabled ? sessionTabEntries : NO_SESSION_TABS}
                         activeId={pluginTabs.activeId ? null : viewedSessionId}
                         visibleIds={splitLayout ? sessionPaneIds(splitLayout.sessionIds) : []}

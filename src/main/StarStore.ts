@@ -9,6 +9,8 @@ export interface StoredStar extends StarredMessage {
     text: string
     /** the start command to resume with; absent when it held a secret */
     command?: string
+    /** TerminalSession.claudeConfigDir */
+    claudeConfigDir?: string
 }
 
 export const STAR_MAX = 1000
@@ -158,7 +160,7 @@ function isStar(value: unknown): value is StoredStar {
     if (typeof value !== 'object' || value === null) return false
     const star = value as Partial<StoredStar>
     return [star.id, star.conversationId, star.preview, star.text, star.sessionId, star.sessionName, star.workspaceName].every(isText)
-        && [star.remoteHost, star.from, star.cwd, star.command, star.note].every(isTextOrAbsent)
+        && [star.remoteHost, star.from, star.cwd, star.command, star.claudeConfigDir, star.note].every(isTextOrAbsent)
         && [star.turnTs, star.saidAt].every(isTextOrNull)
         && [star.starredAt, star.turnIndex, star.words?.hash, star.words?.length].every(Number.isFinite)
         && (star.mayGrow === undefined || star.mayGrow === true)

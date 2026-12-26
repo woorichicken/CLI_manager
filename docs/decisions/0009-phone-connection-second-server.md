@@ -125,6 +125,15 @@ view-only device keeps the read-only panel and sees 📝 only where a memo exist
 - **A lost answer.** A write that reached the Mac but whose answer the phone never got comes back next time
   as 409 `memo_changed` carrying the phone's own text; the phone takes that as saved, not as a conflict.
   So does a read that finds the phone's own text on the Mac (r2) — it takes the version, no band.
+- **Words left behind** (2026-12-26). The phone keeps what was typed in a memo until a save of it is answered, a read finds the
+  same words on the Mac, or the person loads the Mac's. When the pad goes off the screen before that, the next time that memo is
+  open and nothing is being typed in it, the band asks, with the phone's words on screen: «The Mac does not have your last change»
+  when the Mac's pages are still the ones the phone last knew (compared as text: the revision changes when the app restarts), else
+  «Changed on the Mac». Opening the memo sends nothing; words that Keep mine could not save are sent once more as the memo is put
+  away, like any other unsaved words. Each of these settles only words typed before it, so the same words typed later are asked
+  about. Not kept: words the Mac had taken and then lost, and words whose twin the phone saw on the Mac. In the page's memory, not
+  in the phone's storage: a memo is the Mac's, and a phone that is lost or disconnected should not hold one. So reloading the page
+  loses them. A device that may only watch is not asked.
 
 ## Amendment 2026-12-03 — the phone may pin a session and move it between session folders
 

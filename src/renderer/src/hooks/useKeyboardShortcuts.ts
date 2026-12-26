@@ -57,7 +57,7 @@ interface UseKeyboardShortcutsConfig {
     onAddSession: (workspaceId: string, template?: TerminalTemplate) => void
     onCloseSession: (workspaceId: string, sessionId: string) => void
     onClearSession: (sessionId: string) => void
-    onRenameSession: (sessionId: string) => void
+    onRenameSession: (sessionId: string, fromSidebarRow: boolean) => void
     onToggleMemo: () => void
     /** A memo header button by keyboard, on the active session's memo. */
     onMemoAction: (action: MemoShortcutAction) => void
@@ -589,15 +589,10 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                     }
                 },
                 renameSession: () => {
-                    // Rename the currently active session
-                    if (splitLayout && splitLayout.sessionIds.length > 0) {
-                        const sessionId = splitLayout.sessionIds[activeSplitIndex]
-                        if (sessionId) {
-                            onRenameSession(sessionId)
-                        }
-                    } else if (activeSession) {
-                        onRenameSession(activeSession.id)
-                    }
+                    if (e.repeat || e.isComposing || pageTabInFront) return
+                    const sessionId = activeSessionId()
+                    const fromSidebarRow = e.target instanceof Element && Boolean(e.target.closest('[data-session-item], [data-thread-nav]'))
+                    if (sessionId) onRenameSession(sessionId, fromSidebarRow)
                 },
                 revealInFinder: () => {
                     const sessionId = activeSessionId()
