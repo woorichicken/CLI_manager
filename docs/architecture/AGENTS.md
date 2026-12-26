@@ -176,6 +176,8 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
   `tests/terminal/fixtures/dictation-transcript-cases.json` 하나로 T106 이 둘 다 본다(헬퍼는 `climanager-dictation accumulate`)
   인식 작업의 최종 결과나 무음 오류는 앞 문장을 확정한 뒤 새 기기 내 작업으로 이어진다. 캡처와 선택적 WAV 기록은 한 번의 받아쓰기로 이어지며,
   인식 작업 시작은 최소 2초 간격이다(T1575). 멈춤 또는 5분 상한에서는 마이크를 끄고 마지막 글을 초안으로 남긴다.
+  다시 열린 인식 작업의 `kAFAssistantErrorDomain` 1100은 2초 뒤 다시 시도하고, 인식 결과가 오지 않은 채 5회 이어지면 실패로 끝낸다. 첫 작업의 1100은 실패다.
+  재시도 또는 종료를 일으킨 인식 오류는 main의 앱 로그에 도메인·오류 번호·재인식 횟수를 남긴다([0039](../decisions/0039-app-log-says-what-happened-not-what-was-said.md), T1575).
 - **받아쓰기 기록**(Settings › Chat 「Keep dictation log」, 기본 꺼짐 — [`../decisions/0012-dictation-log-stays-on-this-mac.md`](../decisions/0012-dictation-log-stays-on-this-mac.md)):
   `src/main/DictationLog.ts` 가 `userData/dictation-log/YYYY-MM-DD.jsonl`(시작한 날, 0600, 폴더 0700)에 받아쓰기 한 번에 한 줄을 쓴다 —
   `{ v, id, startedAt, durationMs, locale, agent, partialCount, finalText, sentText, outcome, error?, audioFile }`.

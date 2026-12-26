@@ -35,9 +35,13 @@ setvbuf(stdout, nil, _IOLBF, 0)
 let maxListenSeconds: Double = 300
 /** After "stop", how long to wait for the recognizer's last result before giving what it has. */
 let finalWaitSeconds: Double = 4
-let minimumRecognitionTaskInterval: DispatchTimeInterval = .seconds(2)
-let noSpeechErrorDomain = "kAFAssistantErrorDomain"
+let recognitionTaskIntervalSeconds = 2
+let minimumRecognitionTaskInterval: DispatchTimeInterval = .seconds(recognitionTaskIntervalSeconds)
+let assistantErrorDomain = "kAFAssistantErrorDomain"
+let localSpeechErrorDomain = "kLSRErrorDomain"
 let noSpeechErrorCode = 1110
+let busyRecognitionErrorCode = 1100
+let maxConsecutiveBusyErrors = 5
 
 func emit(_ object: [String: Any]) {
     guard let data = try? JSONSerialization.data(withJSONObject: object),
@@ -75,34 +79,67 @@ let arguments = CommandLine.arguments
 
 struct DictationRecognition {
     enum Action: String {
-        case partial, restart, final, failure, none
+        case partial, restart, retry, final, failure, none
+
+        var reportsError: Bool { self == .retry || self == .failure }
+
+        func restartDeadline(startedAt: DispatchTime, now: DispatchTime = .now()) -> DispatchTime {
+            (self == .retry ? now : startedAt) + minimumRecognitionTaskInterval
+        }
     }
 
     private var transcript = Transcript()
+    private var taskStarted = false
+    private var consecutiveBusyErrors = 0
+    private(set) var restarts = 0
     var stopping = false
     var text: String { transcript.text }
 
+    mutating func beginTask() -> Bool {
+        guard !stopping else { return false }
+        if taskStarted { restarts += 1 }
+        taskStarted = true
+        return true
+    }
+
     mutating func receive(_ text: String?, utteranceEnd: Bool, isFinal: Bool, error: NSError?) -> Action {
-        let noSpeech = error?.domain == noSpeechErrorDomain && error?.code == noSpeechErrorCode
-        let restarting = !stopping && (noSpeech || (isFinal && error == nil))
+        if text != nil { consecutiveBusyErrors = 0 }
+        let assistantError = error?.domain == assistantErrorDomain
+        let noSpeech = assistantError && error?.code == noSpeechErrorCode
+        let busyReplacement = !stopping && restarts > 0 && assistantError && error?.code == busyRecognitionErrorCode
+        if busyReplacement { consecutiveBusyErrors += 1 }
+        let retry = busyReplacement && consecutiveBusyErrors < maxConsecutiveBusyErrors
+        let restarting = !stopping && (retry || noSpeech || (isFinal && error == nil))
         if text != nil || restarting {
             transcript.add(text ?? "", utteranceEnd: utteranceEnd, taskEnd: restarting)
         }
+        if retry { return .retry }
         if restarting { return .restart }
         if isFinal || error != nil { return stopping ? .final : .failure }
         return text == nil ? .none : .partial
     }
 }
 
+func recognitionDiagnostic(_ error: NSError, restarts: Int) -> [String: Any] {
+    let domain = [assistantErrorDomain, localSpeechErrorDomain].contains(error.domain) ? error.domain : "other"
+    return ["type": "recognition-error", "domain": domain, "code": error.code, "restarts": restarts]
+}
+
 if arguments.count > 1 && arguments[1] == "recognition-events" {
     var recognition = DictationRecognition()
+    var needsTask = true
     while let line = readLine() {
         guard let data = line.data(using: .utf8),
               let event = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { continue }
         if event["stop"] as? Bool == true {
             recognition.stopping = true
+            if needsTask {
+                emit(["action": DictationRecognition.Action.final.rawValue, "text": recognition.text])
+                break
+            }
             continue
         }
+        if needsTask && !recognition.beginTask() { break }
         let error = (event["errorDomain"] as? String).map {
             NSError(domain: $0, code: event["errorCode"] as? Int ?? 0)
         }
@@ -112,7 +149,18 @@ if arguments.count > 1 && arguments[1] == "recognition-events" {
             isFinal: event["final"] as? Bool ?? false,
             error: error
         )
-        emit(["action": action.rawValue, "text": recognition.text])
+        var response: [String: Any] = ["action": action.rawValue, "text": recognition.text]
+        if action.reportsError, let error {
+            response["diagnostic"] = recognitionDiagnostic(error, restarts: recognition.restarts)
+        }
+        if action == .retry {
+            let taskStart = DispatchTime(uptimeNanoseconds: 1_000_000_000)
+            let callbackTime = taskStart + .seconds(3)
+            let deadline = action.restartDeadline(startedAt: taskStart, now: callbackTime)
+            response["retryAfterMs"] = Int(deadline.uptimeNanoseconds / 1_000_000) - Int(callbackTime.uptimeNanoseconds / 1_000_000)
+        }
+        emit(response)
+        needsTask = action == .restart || action == .retry
         if action == .final || action == .failure { break }
     }
     exit(0)
@@ -324,7 +372,7 @@ func prepareRecognitionRequest() -> SFSpeechAudioBufferRecognitionRequest {
 }
 
 func startRecognition(with recognizer: SFSpeechRecognizer, request: SFSpeechAudioBufferRecognitionRequest) {
-    guard !recognition.stopping else { return }
+    guard recognition.beginTask() else { return }
     recognitionGeneration += 1
     let generation = recognitionGeneration
     let startedAt = DispatchTime.now()
@@ -338,16 +386,20 @@ func startRecognition(with recognizer: SFSpeechRecognizer, request: SFSpeechAudi
                                          error: error as NSError?)
         if action == .final { finish() }
         if result != nil { emit(["type": "partial", "text": recognition.text]) }
-        if action == .failure, let error {
-            emit(["type": "error", "code": "recognition_failed", "message": error.localizedDescription])
-            exit(3)
+        if action.reportsError, let error {
+            emit(recognitionDiagnostic(error as NSError, restarts: recognition.restarts))
+            if action == .failure {
+                emit(["type": "error", "code": "recognition_failed", "message": error.localizedDescription])
+                exit(3)
+            }
         }
-        if action == .restart {
+        if action == .restart || action == .retry {
+            let earliestStart = action.restartDeadline(startedAt: startedAt)
             recognitionGeneration += 1
             let nextRequest = prepareRecognitionRequest()
             activeRecognitionTask?.cancel()
             activeRecognitionTask = nil
-            DispatchQueue.main.asyncAfter(deadline: startedAt + minimumRecognitionTaskInterval) {
+            DispatchQueue.main.asyncAfter(deadline: earliestStart) {
                 startRecognition(with: recognizer, request: nextRequest)
             }
         }
