@@ -376,6 +376,12 @@ Any session may append to `## Open` without running a curation skill.
 - Fix direction: 키를 누르기 직전 시험이 읽은 포커스 칸(`focused`)과 App 의 `activeSplitIndex` 를 같이 찍어 어느 쪽이 늦는지 가른다.
 - Owner: 없음
 
+### 폰 ↔ Mac 격차 — md 파일에서 고른 글에 Comment (Mac 짝: 4ca8bede)
+
+- 관찰 (2026-12-26) — Mac 은 Chat 이 연 `.md` 미리보기에서 글을 고르면 Comment · Copy 가 뜬다. 폰의 파일 패널(`phone/PhoneFilePanel.tsx`)에는 없다. 코멘트가 든 메시지의 말풍선과 카드는 공용 부품이라 폰에서도 갈라 보인다.
+- 트리거 — 폰에서 문서를 읽다가 그 글을 두고 답하고 싶다는 요청.
+- 방향 — `draftStore.commentInDraft` 는 그대로 쓰고, 단추 자리는 답장의 「Reply to selection」 처럼 패널 아래에 둔다(안드로이드의 선택 메뉴와 겹치지 않게). 입력 가능한 기기만.
+
 ### 폰 ↔ Mac 격차 — 「Send to agent…」가 폰에 없음 (Mac 짝: 6b9dff6e)
 - Discovered: 2026-12-23 fb-round-1223 — Mac 세션 메뉴에 받을 세션·글·빠른 답을 골라 보내는 창이 생겼다.
 - Evidence: 폰 줄 메뉴(`phone/SessionRowMenu.tsx`)에는 「Copy for agent」도 「Send to agent…」도 없다.

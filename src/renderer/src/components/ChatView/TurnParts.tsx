@@ -5,7 +5,7 @@ import { splitReply } from '../../../../shared/replyTo'
 import { LinkedText, Markdown } from './markdown/Markdown'
 import { AttachmentThumb, ChatImageStrip } from './ChatImages'
 import { chatOpenMode, foldUserMessage, INTERRUPTED_TEXT, splitAppAttachments, type AppAttachmentMention } from './chatLib'
-import { ReplyQuote } from './ReplyCard'
+import { CommentQuote, ReplyQuote } from './ReplyCard'
 import { useChatActions, type GalleryImage } from './chatContext'
 import { isMac } from '../../utils/platform'
 
@@ -82,7 +82,7 @@ export const UserParts = memo(function UserParts({ parts, last = false }: { part
 
 /** The person's words; a long message folds to its first lines and «… +N lines», as Claude Code's (bcbbbec5). */
 function UserText({ text: message }: { text: string }) {
-    const { reply, words: text } = useMemo(() => splitReply(message), [message])
+    const { reply, comment, words: text } = useMemo(() => splitReply(message), [message])
     const fold = foldUserMessage(text)
     const [open, setOpen] = useState(false)
     const shown = fold && !open ? fold.head : text
@@ -92,6 +92,7 @@ function UserText({ text: message }: { text: string }) {
     return (
         <div className="chat-user-bubble" data-testid="chat-user-text">
             {reply && <ReplyQuote reply={reply} />}
+            {comment && <CommentQuote comment={comment} />}
             {parts.map((part, index) =>
                 typeof part === 'string' ? <LinkedText key={index} text={part} /> : <Attachment key={index} attachment={part} gallery={gallery} />
             )}

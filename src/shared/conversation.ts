@@ -780,7 +780,7 @@ export interface ChatTransport {
      * Shows a file the chat names (absolute, or relative to the session's folder), at a line when given.
      * `mode` is how the click asked for it (⌘-click: outside the app, ⌥-click: beside the session); a phone ignores it.
      */
-    openFile(sessionId: string, path: string, line?: number, mode?: ChatOpenMode): void
+    openFile(sessionId: string, path: string, line?: number, mode?: ChatOpenMode, hostPath?: string): void
     /**
      * An HTML document an answer names, ready to be drawn in the chat (decision 0013): `path` as the chat resolved it, the
      * host's in a remote session's chat (`remote` — copied here first). Absent (a phone): documents stay links.
