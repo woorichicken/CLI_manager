@@ -790,7 +790,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     // screen says «not working» for a second or two mid-turn — the row would blink (4359b4ee). Not once
     // the turn has written its final answer: then it is over, and the row goes at once.
     const lastTurn = turns.at(-1)
-    const settled = lastTurn?.role === 'assistant' && endedOnAnswer(lastTurn)
+    const settled = lastTurn?.done?.noReply || (lastTurn?.role === 'assistant' && endedOnAnswer(lastTurn))
     const heldWorking = useHeldTrue(Boolean(snapshot?.working && !prompt), WORKING_HOLD_MS)
     const working = (snapshot?.working || !settled ? heldWorking : false) && !prompt
     const todos = useMemo(() => latestTodos(turns), [turns])
@@ -1465,6 +1465,7 @@ function Turns({ snapshot, places, answerNumbers = null, foldWork, onFork, starM
                 <ChatTurn
                     key={`${places.get(turn)}-${turn.ts ?? ''}`}
                     turn={turn}
+                    noticeReply={turn.role === 'assistant' && snapshot.turns[index - 1]?.via?.client === 'notice'}
                     index={index}
                     last={index === snapshot.turns.length - 1}
                     working={snapshot.working}

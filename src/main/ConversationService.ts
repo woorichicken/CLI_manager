@@ -122,7 +122,7 @@ const CONVERSATION_CHANGED: ChatSendResult = {
     message: 'The agent moved to another conversation (/resume or /clear), so the waiting message was dropped.'
 }
 /** One try at typing a notice into a session (deliverNotice). */
-export type NoticeAttempt = { status: 'sent' } | { status: 'left' } | { status: 'gone' } | { status: 'waiting'; reason: NoticeWaitReason }
+export type NoticeAttempt = { status: 'sent' } | { status: 'left' } | { status: 'unknown' } | { status: 'gone' } | { status: 'waiting'; reason: NoticeWaitReason }
 
 /** The shell, started moments ago, is in front of a session with a conversation to resume: the app is restoring it. */
 const NO_AGENT_YET: ChatSendResult = {
@@ -252,6 +252,8 @@ export interface ConversationMirror {
     opencodeInput?(id: string): { typed: string; typedWithCuts?: string; suggestion?: string; clipped?: boolean; typedRows?: number } | null
 }
 
+export type TurnEnd = NonNullable<ConversationTurn['done']> & { client?: string }
+
 export interface ConversationServiceDeps {
     session(id: string): ConversationSessionInfo | null
     /** The bot of another Mac whose session this is (shown here by 0024 slice 3b): its Chat shows the words without the preamble. */
@@ -281,7 +283,7 @@ export interface ConversationServiceDeps {
      * the session owes it (ControlApiService decides, in its typing lane); `otherwise` is typed instead when it does not.
      * `pty`: the terminal it is for, refused `disconnected` in any other.
      */
-    type(id: string, text: string, allowed?: () => boolean, agent?: ChatAgent, options?: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean }): Promise<boolean>
+    type(id: string, text: string, allowed?: () => boolean, agent?: ChatAgent, options?: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean; noticeSince?: number }): Promise<boolean>
     /**
      * Which program the terminal's shell runs now (its child processes), null when only the shell is
      * there. A queued message goes only to the program it was queued for: once the agent exits, its
@@ -523,6 +525,28 @@ export class ConversationService {
         this.wholeOutputPaths.delete(sessionId)
         this.recentPaths.delete(sessionId)
         this.deps.reader.forget(sessionId)
+    }
+
+    hasQueuedWork(sessionId: string): boolean {
+        const entry = this.watched.get(sessionId)
+        return !!entry && (entry.queue.length > 0 || entry.sending)
+    }
+
+    lastTurnDone(sessionId: string): TurnEnd | undefined {
+        const info = this.deps.session(sessionId)
+        const agent = agentOf(info)
+        if (!info?.cliSessionId || !agent) return undefined
+        try {
+            const turns = this.deps.reader.statusTurns(sessionId, agent, info.cliSessionId, info.cwd)
+            const last = turns?.at(-1)
+            if (!turns || !last?.done?.noReply || !this.deps.markApiTurns) return last?.done
+            // Match the whole tail as Chat does so repeated prompts consume their own entries in order.
+            const marked = this.deps.markApiTurns(sessionId, turns, agent)
+            const prompt = marked.at(last.role === 'assistant' ? -2 : -1)
+            return { ...last.done, client: prompt?.via?.client }
+        } catch {
+            return undefined
+        }
     }
 
     async getConversation(sessionId: string, limit = CHAT_TURN_LIMIT): Promise<ConversationSnapshot> {
@@ -775,7 +799,8 @@ export class ConversationService {
     /** False too when the text went in and its Enter was refused: it is in the terminal's input line, unless that terminal was replaced. */
     private async typeOnce(...[sessionId, text, allowed, agent, options]: Parameters<ConversationServiceDeps['type']>): Promise<boolean> {
         try {
-            return await this.deps.type(sessionId, text, allowed, agent, { ...options, pty: this.lanePtys.get(sessionId) })
+            const current = agent ?? agentOf(this.deps.session(sessionId)) ?? undefined
+            return await this.deps.type(sessionId, text, allowed, current, { ...options, pty: this.lanePtys.get(sessionId) })
         } catch (error) {
             if (wasTyped(error) && !['disconnected', 'revoked', OUTCOME_UNKNOWN_CODE].includes((error as { code?: string }).code ?? '')) return false
             throw error
@@ -1795,10 +1820,11 @@ export class ConversationService {
      * A session notice (decision 0025) typed once, only when the agent rests: its input drawn, nothing typed in it,
      * no question, not working, quiet for `quietMs`, and nothing of the Chat's own being typed or queued. Anything
      * else is a reason to come back later — the delivery keeps its own retries, never the Chat queue (a queued
-     * message that does not go is never typed again). Typed but not submitted is `left`: the line is in the box for
-     * the person, and typing it again would put it there twice.
+     * message that does not go is never typed again). A line still in the box is `left`. If we lost sight of it
+     * the outcome is `unknown`. Neither permits typing another copy.
      */
     async deliverNotice(sessionId: string, text: string, quietMs: number, options: { appLine?: boolean } = {}): Promise<NoticeAttempt> {
+        const noticeSince = options.appLine ? undefined : performance.now()
         const wait = (reason: NoticeWaitReason): NoticeAttempt => ({ status: 'waiting', reason })
         const away = (): NoticeAttempt => wait(this.refusal(sessionId) === REMOTE_AGENT_STARTING ? 'starting' : 'remote_disconnected')
         if (!this.deps.session(sessionId)) return { status: 'gone' }
@@ -1820,10 +1846,11 @@ export class ConversationService {
             entry.sending = true
             return await this.inLane(sessionId, async () => {
                 try {
-                    return (await this.deps.type(sessionId, text, undefined, agentOf(this.deps.session(sessionId)) ?? undefined, { pty, ...options })) ? ({ status: 'sent' } as const) : ({ status: 'left' } as const)
+                    return (await this.deps.type(sessionId, text, undefined, agentOf(this.deps.session(sessionId)) ?? undefined, { pty, noticeSince, ...options })) ? ({ status: 'sent' } as const) : ({ status: 'left' } as const)
                 } catch (error) {
-                    if (wasTyped(error)) return { status: 'left' } as const
                     const code = (error as { code?: string }).code
+                    if (code === OUTCOME_UNKNOWN_CODE) return { status: 'unknown' } as const
+                    if (wasTyped(error)) return { status: 'left' } as const
                     if (code === 'awaiting_input' || code === 'input_busy') return wait(code)
                     if (code === 'exited') return wait('exited')
                     if (code === SCREEN_BEHIND_CODE) return wait('screen_behind')

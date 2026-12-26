@@ -179,6 +179,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
     const poller = new SessionScreenStatusPoller({
         mirror: deps.mirror,
         hookStatus: deps.hookStatus,
+        lastTurnDone: (id) => deps.conversation.lastTurnDone(id),
         ...(deps.lastTurnError ? { lastTurnError: deps.lastTurnError } : {}),
         ...(deps.unseenDone ? { unseenDone: deps.unseenDone } : {}),
         publish: (message) => {
@@ -260,6 +261,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                 workspaceName: workspace.name,
                 agent,
                 state,
+                ...((state === 'idle' || state === 'done') && dot?.noReply ? { noReply: true } : {}),
                 ...(state === 'waiting' && dot?.question ? { question: maskLine(dot.question) } : {}),
                 ...(state === 'error' && dot?.error ? { error: maskLine(dot.error) } : {}),
                 ...(state === 'working' && dot?.retry ? { retry: maskLine(dot.retry) } : {}),

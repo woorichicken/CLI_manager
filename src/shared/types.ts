@@ -1039,6 +1039,8 @@ export interface SessionScreenStatus {
     retry?: string
     /** When the unseen turn ended (ms since epoch), when done. */
     unseenSince?: number
+    /** Suppress completion alerts only for a confirmed silent session notice. */
+    noReply?: true
 }
 
 /** One message on SESSION_SCREEN_STATUS_CHANNEL. `reset` replaces everything the renderer holds. */
@@ -1584,8 +1586,10 @@ export type NoticeWaitReason =
 export interface NoticePush {
     /** Epoch ms the line was submitted. Never typed again after this. */
     sentAt?: number
-    /** Epoch ms the line was typed but Enter did not take: left in the input box for the person, never typed again. */
+    /** Epoch ms a typed line remained in the box or could not be verified. Older apps use this to prevent duplicates. */
     leftAt?: number
+    /** With leftAt, the app could establish neither submission nor that the line stayed in the box. */
+    unconfirmed?: true
     /** Not typed yet, and why. Cleared once it goes. */
     pending?: { reason: NoticeWaitReason; since: number }
 }
@@ -1656,21 +1660,21 @@ export interface NoticeMacView {
 }
 
 /** What a notice's list shows for one session. */
-export type NoticeSessionState = 'read' | 'sent' | 'left' | 'pending' | 'skipped'
+export type NoticeSessionState = 'read' | 'sent' | 'left' | 'unknown' | 'pending' | 'skipped'
 
 export interface NoticeSessionView {
     sessionId: string
     name: string
     workspaceName: string
     state: NoticeSessionState
-    /** sent / left / read: when; pending: since when */
+    /** sent / left / unknown / read: when; pending: since when */
     at?: number
     sentAt?: number
     readAt?: number
     /** pending: why; skipped: why it is not typed there (a shell) */
     /** shell: never typed into · other_mac: the Mac it runs on types it · not_shown_there: that Mac does not list it. */
     reason?: NoticeWaitReason | 'shell' | 'other_mac' | 'not_shown_there'
-    release?: { state: 'sent' | 'left' | 'pending'; at: number; reason?: NoticeWaitReason }
+    release?: { state: 'sent' | 'left' | 'unknown' | 'pending'; at: number; reason?: NoticeWaitReason }
     /** The other Mac it runs on, which typed it there. */
     mac?: string
 }

@@ -94,7 +94,13 @@ export interface ConversationTurn {
      * Antigravity: the last answer's `created_at`, which is when that step started — no `ms`, and `started` so the
      * chat says «last answer», not «done» (fb-1205 ddb24d92, #295 review 4).
      */
-    done?: { at: string; ms?: number; started?: true }
+    done?: {
+        at: string
+        ms?: number
+        started?: true
+        /** Confirmed completion without answer text. On the prompt itself if there is no assistant row. */
+        noReply?: true
+    }
     /** Claude's idle recap (`away_summary`) written after this answer */
     recap?: string
     /**

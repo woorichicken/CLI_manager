@@ -2,16 +2,18 @@ import React, { useEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
 import { Check, ChevronDown, ChevronRight, Copy, Pencil, Trash2 } from 'lucide-react'
 import type { NoticeSessionView, NoticeView } from '../../../../shared/types'
-import { formatNoticeTime, noticeForAgent, noticeMacLabel, noticeParts, waitingForNotice, noticeStatusLabel, releaseStateLabel, sessionStateLabel } from './noticeFormat'
+import { formatNoticeTime, noticeForAgent, noticeMacLabel, noticeParts, needsCheck, waitingForNotice, noticeStatusLabel, releaseStateLabel, sessionStateLabel } from './noticeFormat'
 
 const STATE_COLOURS: Record<NoticeSessionView['state'], string> = {
     read: 'text-emerald-300',
     sent: 'text-blue-300',
     left: 'text-amber-300',
+    unknown: 'text-amber-300',
     pending: 'text-amber-300',
     skipped: 'text-gray-500'
 }
 
+const notDone = (row: NoticeSessionView): boolean => waitingForNotice(row) || needsCheck(row)
 const placeOf = (row: NoticeSessionView): string => (row.mac ? `${row.mac} · ${row.workspaceName}` : row.workspaceName)
 
 /** A longer list starts folded: the header already counts who got it and who read it. */
@@ -47,7 +49,7 @@ export function NoticeCard({ selected, notice, editForm, onForm, onShowSession, 
     }, [])
     const active = notice.status === 'active'
     const sentCount = notice.sessions.filter((s) => s.state === 'sent' || s.state === 'read').length
-    const readCount = notice.sessions.filter((s) => s.state === 'read').length
+    const readCount = notice.sessions.filter((s) => s.state === 'read' || s.readAt !== undefined).length
     const targets = notice.sessions.filter((s) => s.state !== 'skipped')
     useEffect(() => {
         if (!active) {
@@ -67,6 +69,7 @@ export function NoticeCard({ selected, notice, editForm, onForm, onShowSession, 
     const [foldChosen, setFoldChosen] = useState<boolean | null>(null)
     const listOpen = foldChosen ?? notice.sessions.length <= OPEN_SESSIONS_MAX
     const waitingCount = active ? notice.sessions.filter(waitingForNotice).length : 0
+    const checkCount = notice.sessions.filter(needsCheck).length
 
     const toggle = (id: string): void => {
         setReleaseTo((current) => {
@@ -99,7 +102,7 @@ export function NoticeCard({ selected, notice, editForm, onForm, onShowSession, 
 
     const { title, body: rest } = noticeParts(notice.text)
     const body = rest.replace(/^[^\S\r\n]*(?:\r\n?|\n)?/u, '')
-    const rows = [...notice.sessions].sort((a, b) => Number(waitingForNotice(b)) - Number(waitingForNotice(a)))
+    const rows = [...notice.sessions].sort((a, b) => Number(notDone(b)) - Number(notDone(a)))
     return (
         <article data-notice={notice.id} data-notice-status={notice.status} className="break-words">
             <header className="flex flex-wrap items-start justify-between gap-2">
@@ -219,6 +222,7 @@ export function NoticeCard({ selected, notice, editForm, onForm, onShowSession, 
                 <span className="uppercase tracking-wide">Sessions ({notice.sessions.length})</span>
                 <span className="ml-auto">{sentCount} of {targets.length} sent · {readCount} read</span>
                 {!listOpen && waitingCount > 0 && <span className="text-amber-300">· {waitingCount} not delivered yet</span>}
+                {!listOpen && checkCount > 0 && <span className="text-amber-300">· {checkCount} to check</span>}
             </button>
             {listOpen && <table className="w-full table-fixed text-xs border-t border-white/5">
                 <colgroup>

@@ -5,7 +5,7 @@ import { isTextHookCommand } from "../../shared/textHooks";
 import { cutText } from "../../shared/cutText";
 import type { ConversationPart, ConversationTurn, TaskResult as OmoTaskResult } from "../../shared/conversation";
 import { claudeCommandEcho, invokedSkill } from "./skillActivity";
-import { agentTaskResult, claudePeerId, claudePeerNotice, isContextClear, MAX_TURNS, OMO_TASK_RESULT_MAX, toolSummary, type TranscriptParser } from "./records";
+import { finishWithoutReply, agentTaskResult, claudePeerId, claudePeerNotice, isContextClear, MAX_TURNS, OMO_TASK_RESULT_MAX, toolSummary, type TranscriptParser } from "./records";
 import { taskNotification, type SubagentDetail } from "./subagents";
 import { trimOutput } from "./toolOutput";
 import { base64Size, inlineImageType, MAX_IMAGE_BYTES } from "./images";
@@ -172,6 +172,12 @@ function stripTerminalControls(input: string): string {
  * tell it from typed text; its own TUI shows only the text, and so does the chat.
  */
 export function unwrapPastes(text: string): string {
+  // Claude Code 2.1.358 can split a single notice in the middle of a word, even into two pastes.
+  // Remove only the wrapper padding. A real newline inside a paste must survive.
+  if (/^\n\n<pasted_content id="[\w-]{1,64}">\n\[Notice (?:· until |released\])/.test(text)) {
+    const joined = text.replace(/\n\n<pasted_content id="([\w-]{1,64})">\n([^\r\n]*)\n<\/pasted_content id="\1">\n(?:\n(?!\n))?/g, "$2");
+    if (!joined.includes("\n")) return joined;
+  }
   let changed = false;
   const visible = text.replace(/<pasted_content id="([^"\r\n]+)">\r?\n([\s\S]*?)\r?\n<\/pasted_content id="([^"\r\n]+)">/g,
     (whole: string, opening: string, body: string, closing: string) => {
@@ -509,6 +515,7 @@ interface ClaudeParseState {
   atWork: boolean;
   /** Injected feedback can resume the model after a completed reply. */
   completed: boolean;
+  canBeSilent?: boolean;
   noticed: Set<string>;
   lastPrompt: { turn: ConversationTurn; parent: string | null | undefined; answered: boolean } | null;
   peersSeen: Set<string>;
@@ -656,7 +663,12 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
     if (entry.type === "system" && entry.subtype === "turn_duration") {
       const answer = answerBefore();
       const ms = typeof entry.durationMs === "number" ? entry.durationMs : Number.NaN;
-      if (answer && Number.isFinite(ms) && ms >= 0 && entry.timestamp) answer.done = { at: entry.timestamp, ms };
+      if (answer && Number.isFinite(ms) && ms >= 0 && entry.timestamp) {
+        answer.done = { at: entry.timestamp, ms };
+        // Claude can repeat end_turn on multiple fragments of one message. An empty thinking
+        // fragment may precede real text. Only turn_duration closes the entire response.
+        if (state.completed && state.canBeSilent && answer === turns.at(-1)) finishWithoutReply(turns, answer.done);
+      }
       return;
     }
     if (entry.type === "system" && entry.subtype === "away_summary") {
@@ -796,12 +808,15 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
       // an entry that names no stop reason is still at work when it calls a tool
       const stop = entry.message?.stop_reason;
       state.completed = stop === "end_turn";
+      state.canBeSilent = entry.isApiErrorMessage !== true && !content.some((block: unknown) =>
+        !block || typeof block !== "object" || !("type" in block) ||
+        !(block.type === "thinking" || (block.type === "text" && "text" in block && typeof block.text === "string")));
       state.atWork = stop === "tool_use" || (stop == null && content.some((block: unknown) => typeof block === "object" && block !== null && "type" in block && block.type === "tool_use"));
       if (entry.timestamp) turn.end_ts = entry.timestamp;
       for (const block of content) {
         if (typeof block !== "object" || block === null) continue;
         const b = block as { type?: string; text?: unknown; thinking?: unknown; name?: unknown; input?: unknown };
-        if (b.type === "text" && typeof b.text === "string" && b.text.length > 0) {
+        if (b.type === "text" && typeof b.text === "string" && b.text.trim().length > 0) {
           turn.parts.push({ kind: "text", text: b.text, ...(state.completed ? { phase: "final_answer" as const } : {}), ...(entry.isApiErrorMessage === true ? { error: true as const } : {}) });
         } else if (b.type === "thinking") {
           const thinking = typeof b.thinking === "string" ? b.thinking : typeof b.text === "string" ? b.text : "";

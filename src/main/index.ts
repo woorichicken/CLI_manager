@@ -115,7 +115,7 @@ import { NoticeDelivery } from './NoticeDelivery'
 import { ApiInputLog } from './ApiInputLog'
 import { HostApiInputs } from './HostApiInputs'
 import { hookSaysRunning } from './hookRunning'
-import { FINISHED_CLIENT, FinishedSessions, firstAnswerLine, type FinishedActivity } from './FinishedSessions'
+import { FINISHED_CLIENT, FinishedSessions, finishedAnswer, firstAnswerLine, type FinishedActivity } from './FinishedSessions'
 import { CHECKLISTS_CHANNEL, ChecklistStore, checkChecklistInput, checkItemTexts, cleanText } from './ChecklistStore'
 import { CronStore } from './CronStore'
 import { CronService, CRON_MADE_IN_WINDOW, LOOP_TYPE_NOTES } from './CronService'
@@ -2284,9 +2284,10 @@ finishedSessions = new FinishedSessions({
     related: (parent, child) => sessionRelations.list().some((r) => r.from === parent && r.to === child && !r.anchor && !r.fromReplyThread),
     settle: (id) => terminalMirror.flush(id),
     activity: (id) => ({ state: finishedActivity(id), changedAt: terminalMirror.lastScreenChangeAt(id) ?? terminalMirror.lastOutputAt(id) }),
-    lastWords: async (id) => {
+    queued: (id) => conversationService.hasQueuedWork(id),
+    lastWords: async (id, since) => {
         const { turns } = await conversationService.getConversation(id, FINISHED_ANSWER_TURNS)
-        const answer = turns.filter((turn) => turn.role === 'assistant').at(-1)?.parts.flatMap((part) => (part.kind === 'text' ? [part] : [])).at(-1)
+        const answer = finishedAnswer(turns, since)
         const said = maskSecretLines([firstAnswerLine(answer?.text ?? '')], { homeDir: os.homedir(), username: currentUsername() }).lines.join(' ')
         return { text: said, ...(answer?.error ? { error: true } : {}) }
     },
@@ -2557,6 +2558,7 @@ const sessionScreenStatus = new SessionScreenStatusPoller({
     mirror: terminalMirror,
     hookStatus: shownHookStatus,
     lastTurnError: lastTurnApiError,
+    lastTurnDone: (id) => conversationService.lastTurnDone(id),
     unseenDone,
     publish: (message) => broadcast(SESSION_SCREEN_STATUS_CHANNEL, message),
     // Tests read tick timings from main (window.__termDebug has no view of main).

@@ -68,7 +68,9 @@ export function sessionStateLabel(row: NoticeSessionView, noticeActive: boolean)
         case 'sent':
             return `Sent${when}`
         case 'left':
-            return `Left in its input box${when}`
+            return `Left in input box${when}`
+        case 'unknown':
+            return `Submission unconfirmed · Check input box${when}`
         case 'skipped':
             return 'Skipped · shell session'
         case 'pending':
@@ -79,7 +81,8 @@ export function sessionStateLabel(row: NoticeSessionView, noticeActive: boolean)
 
 export function releaseStateLabel(release: NonNullable<NoticeSessionView['release']>): string {
     if (release.state === 'sent') return `Release sent · ${formatNoticeTime(release.at)}`
-    if (release.state === 'left') return `Release left in its input box · ${formatNoticeTime(release.at)}`
+    if (release.state === 'left') return `Release left in input box · ${formatNoticeTime(release.at)}`
+    if (release.state === 'unknown') return `Release unconfirmed · Check input box · ${formatNoticeTime(release.at)}`
     return `Release waiting · ${release.reason ? NOTICE_WAIT_LABELS[release.reason] : ''}`
 }
 
@@ -128,4 +131,7 @@ export function noticeParts(text: string): { title: string; body: string } {
     return { title, body: text.slice(title.length) }
 }
 
-export const waitingForNotice = (row: NoticeSessionView): boolean => row.state === 'pending' || row.state === 'left'
+export const waitingForNotice = (row: NoticeSessionView): boolean => row.state === 'pending'
+
+/** Typed once and never again: it is in the input box, or nobody saw it go. */
+export const needsCheck = (row: NoticeSessionView): boolean => row.state === 'left' || row.state === 'unknown'

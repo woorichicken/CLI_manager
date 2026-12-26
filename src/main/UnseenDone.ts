@@ -17,6 +17,8 @@ import type { SessionScreenState } from '../shared/types'
 export class UnseenDone {
     /** session id → when its turn ended unseen (ms) */
     private readonly marks = new Map<string, number>()
+    /** Hidden during work until we know whether this turn was a silent notice. */
+    private readonly beforeWork = new Map<string, number>()
     private onScreen = new Set<string>()
 
     constructor(private readonly windowFocused: () => boolean) {}
@@ -24,6 +26,8 @@ export class UnseenDone {
     /** The sessions on the main window's screen (active session, visible split panes); empty while covered. */
     setOnScreen(ids: readonly string[]): void {
         this.onScreen = new Set(ids)
+        // The phone poller may miss a brief visit between two ticks.
+        if (this.windowFocused()) for (const id of ids) this.forget(id)
     }
 
     isSeen(id: string): boolean {
@@ -34,17 +38,28 @@ export class UnseenDone {
      * One judged state for one session. `previous` is what was judged on the tick before (undefined the first
      * time). Returns when the turn ended unseen, or null when the session should show as it was judged.
      *
-     * - working → idle while not seen: marked.
-     * - any other state (working again, waiting, error, gone): the mark goes — a dot from a turn that is no
-     *   longer the last thing that happened would be wrong, and a flicker to idle under load must not stay green.
-     * - idle and seen now: the mark goes (the person looked).
+     * Working hides the previous mark. A silent notice leaves it intact unless the person looked
+     * in the meantime. An ordinary finish replaces it, and a question or error clears it.
      */
-    observe(id: string, previous: SessionScreenState | undefined, next: SessionScreenState, now: number): number | null {
-        if (next !== 'idle') {
-            this.marks.delete(id)
+    observe(id: string, previous: SessionScreenState | undefined, next: SessionScreenState, now: number, silentNotice = false): number | null {
+        if (next === 'working') {
+            const since = this.marks.get(id)
+            if (since !== undefined) {
+                this.beforeWork.set(id, since)
+                this.marks.delete(id)
+            }
+            if (this.beforeWork.has(id) && this.isSeen(id)) this.beforeWork.delete(id)
             return null
         }
-        if (previous === 'working' && !this.marks.has(id) && !this.isSeen(id)) this.marks.set(id, now)
+        if (next !== 'idle') {
+            this.forget(id)
+            return null
+        }
+        if (previous === 'working') {
+            const ended = silentNotice ? this.beforeWork.get(id) : now
+            this.beforeWork.delete(id)
+            if (ended !== undefined) this.marks.set(id, ended)
+        }
         const since = this.marks.get(id)
         if (since === undefined) return null
         if (this.isSeen(id)) {
@@ -56,10 +71,12 @@ export class UnseenDone {
 
     forget(id: string): void {
         this.marks.delete(id)
+        this.beforeWork.delete(id)
     }
 
     clear(): void {
         this.marks.clear()
+        this.beforeWork.clear()
     }
 
     /** Sessions marked now, for tests and later views. */

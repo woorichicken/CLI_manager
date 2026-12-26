@@ -10,7 +10,7 @@
 // `thinking` and `tool_calls` ({ name, args }); a GENERIC step is a tool's result, with no call id.
 import type { ConversationPart, ConversationTurn, ToolPart } from '../../shared/conversation'
 import { cutText } from '../../shared/cutText'
-import { record, type TranscriptParser } from './records'
+import { finishWithoutReply, record, type TranscriptParser } from './records'
 import { trimOutput } from './toolOutput'
 
 /** The ref a cut tool output is fetched back by: the GENERIC step that holds it. */
@@ -22,6 +22,7 @@ interface Step {
     status: string
     ts: string | null
     content: string
+    blank: boolean
     thinking: string
     calls: { name: string; args: Record<string, unknown> }[]
 }
@@ -65,6 +66,7 @@ function stepOf(line: string): Step | null {
         type: value.type,
         status: typeof value.status === 'string' ? value.status : '',
         ts: typeof value.created_at === 'string' ? value.created_at : null,
+        blank: typeof value.content === 'string' && !value.content.trim() && value.error == null,
         content: typeof value.content === 'string' ? value.content : '',
         thinking: typeof value.thinking === 'string' ? value.thinking : '',
         calls
@@ -122,6 +124,9 @@ function turnsOf(steps: readonly Step[]): ConversationTurn[] {
                 // second, without a length. A call or a result after it takes it back.
                 if (step.calls.length === 0 && step.content.trim() && step.ts) turn.done = { at: step.ts, started: true }
                 else delete turn.done
+            }
+            if (step.blank && step.calls.length === 0 && step.ts && pending.length === 0) {
+                finishWithoutReply(turns, { at: step.ts, started: true })
             }
             continue
         }
