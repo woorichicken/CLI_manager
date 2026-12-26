@@ -159,8 +159,14 @@ const PLAN_LONG_NOTE = '… This plan is longer than this card. Read the rest an
 
 /** Codex's approval question (its first row — a narrow pane wraps it), the hint that closes it, the key after each option */
 const CODEX_APPROVAL = /^Would you like to (run|make|apply)\b/i
+/** The first option of the dialogs that question opens, and of no other Codex dialog (0.178). */
+const CODEX_PROCEED = /^Yes, proceed\b/i
+/** Any line that may open a Codex dialog, of the kinds read here or not. */
+const CODEX_ASKS = /^(?:Would you like to|Do you want to)\b/i
 /** the most rows a wrapped question takes (40 columns wrap the plan's over three) */
 const QUESTION_WRAP_ROWS = 4
+/** What Codex draws for the lines of a command it left out (0.178, recorded): `[… 66 lines] ⌃a view all`. */
+const CODEX_CUT = /^\[…\s*[\d,.]+ lines?\]/
 const CODEX_HINT = /^Press enter to confirm or esc to cancel$/i
 const CODEX_KEY_SUFFIX = /\s+\((y|p|a|n|esc)\)$/i
 /**
@@ -344,10 +350,17 @@ function menuIsLast(rows: string[], lastOptionRow: number, unnumbered: boolean):
     return words.split('·').map((part) => part.trim()).filter(Boolean).every((part) => HINT_PART.test(part) || PLAN_FILE_PART.test(part))
 }
 
-function kindOf(text: string, options: PromptOption[]): PromptKind {
-    if (/trust this folder|Do you trust the contents of this directory/i.test(text)) return 'trust'
-    if (options.some((option) => option.custom) || /Enter to select/i.test(text)) return 'question'
-    if (/Do you want to|Would you like to|Tab to amend/i.test(text)) return 'permission'
+const TRUST_WORDS = /trust this folder|Do you trust the contents of this directory/i
+const PERMISSION_WORDS = /Do you want to|Would you like to|Tab to amend/i
+
+/**
+ * What a dialog asks, from its own words: its question, its options and the key hint under them. The rows over the
+ * question are the conversation or the command it asks about — another program's words, which name no kind.
+ */
+function kindOf(dialog: { question: string; hint: string }, options: PromptOption[]): PromptKind {
+    if (options.some((option) => option.custom) || /Enter to select/i.test(dialog.hint)) return 'question'
+    if (PERMISSION_WORDS.test(dialog.question) || PERMISSION_WORDS.test(dialog.hint)) return 'permission'
+    if (TRUST_WORDS.test([dialog.question, ...options.map((option) => option.label)].join('\n'))) return 'trust'
     return 'menu'
 }
 
@@ -356,12 +369,16 @@ function kindOf(text: string, options: PromptOption[]): PromptKind {
  * top to bottom (TerminalMirror.screen).
  */
 export function readPrompt(screen: string[], agent: ConversationAgent): PromptMenu | null {
-    const below = belowInputBox(screen)
+    // Codex draws no input box of rules and no preview: lines that look like either are its command's
+    const below = agent === 'codex' ? screen : belowInputBox(screen)
     // the agent's input box on screen and a spinner over it: a turn runs, whatever dialog words are around
     // (only a screen with no input box — a dialog in its place — reads the turn from the dialog's rows, below)
     if (below !== screen && screen.some(isBusyRow)) return null
-    const { rows: drawn, preview, previewLines } = withoutPreview(below)
-    const kept = drawn.filter((line) => clean(line).trim() !== '').slice(-MENU_REGION_LINES)
+    const { rows: drawn, preview, previewLines } = agent === 'codex' ? { rows: below, preview: false, previewLines: [] } : withoutPreview(below)
+    const written = drawn.filter((line) => clean(line).trim() !== '')
+    // a Codex approval from its question on, however long the command under it
+    const codexAsksAt = agent === 'codex' ? findLast(written, (line) => CODEX_APPROVAL.test(clean(line).trim())) : -1
+    const kept = written.slice(-Math.max(MENU_REGION_LINES, codexAsksAt >= 0 ? written.length - codexAsksAt : 0))
     const { rows, quoted } = agent === 'claude' ? joinWrappedAskBar(kept.map(clean), kept.map((line) => QUOTE_BAR_ROW.test(line))) : { rows: kept.map(clean), quoted: kept.map((line) => QUOTE_BAR_ROW.test(line)) }
     if (agent === 'claude') {
         const mcp = readMcpConfirm(rows)
@@ -400,7 +417,8 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
         }
         if (match) {
             // A list that starts again (the agent's own numbered answer above the dialog): the last one is the menu.
-            if (options.length > 0 && Number(match[2]) <= (options[options.length - 1].number ?? 0)) {
+            // A menu starts at 1, whatever number the row over it had (`0. words` in a command).
+            if (options.length > 0 && (Number(match[2]) === 1 || Number(match[2]) <= (options[options.length - 1].number ?? 0))) {
                 options.length = 0
                 firstOptionRow = -1
                 submitRow = undefined
@@ -476,7 +494,10 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
     const above = firstOptionRow >= 0 ? rows.slice(0, firstOptionRow) : rows
     // Codex's approval asks above the lines it explains ("Reason: …?" under it ends in "?" too);
     // a narrow pane wraps it: it ends on the first row ending in "?"
-    const codexFrom = agent === 'codex' ? findLast(above, (line) => CODEX_APPROVAL.test(line.trim())) : -1
+    const codexFrom = agent === 'codex' && CODEX_PROCEED.test(options[0]?.label ?? '') ? findLast(above, (line) => CODEX_APPROVAL.test(line.trim())) : -1
+    // Two such questions on screen: which row opens the dialog is not known, so neither is where its command starts.
+    // Or Codex cut the command to fit the pane: the rest is behind its own key.
+    const codexUnsure = codexFrom >= 0 && (written.filter((line) => CODEX_ASKS.test(clean(line).trim())).length > 1 || above.slice(codexFrom).some((line) => CODEX_CUT.test(line.trim())))
     let codexAt = -1
     for (let row = codexFrom; row >= 0 && row < above.length && row < codexFrom + QUESTION_WRAP_ROWS && codexAt < 0; row++) {
         if (/\?\s*$/.test(above[row].trim())) codexAt = row
@@ -554,7 +575,7 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
           : plan
             ? plan.lines.slice(0, PLAN_MAX_LINES)
             : codexAt >= 0
-              ? above.slice(codexAt + 1).map((line) => line.trim()).filter(Boolean).slice(0, CONTEXT_MAX_LINES)
+              ? above.slice(codexAt + 1).map((line) => line.trim()).filter(Boolean)
               : (questionAt > 0 && edgeFound ? above.slice(top + 1, questionStart) : [])
                     .map((line) => line.trim())
                     .filter((line) => line && !SEPARATOR.test(line) && !/^Tip:/i.test(line) && !isTabBar(line))
@@ -584,8 +605,11 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
           : Math.min(...[questionStart, firstOptionRow, progress].filter((row) => row >= 0), rows.length)
     if (rows.slice(Math.max(0, dialogStart)).some(isBusyRow)) return null
 
+    // a narrow pane wraps the question: its first words may stand on the rows over its last
+    const asksOn = questionAt < 0 ? -1 : findLast(above.slice(0, questionAt + 1), (line) => /^(?:Do you want to|Would you like to)\b/i.test(line.trim()))
+    const questionWords = asksOn >= 0 && questionAt - asksOn < QUESTION_WRAP_ROWS ? joined(asksOn) : questionLine
     const multi = options.some((option) => option.checked !== undefined || CHECKBOX.test(option.label))
-    const kind: PromptKind = review ? 'review' : plan ? 'plan' : kindOf([text, ...options.map((option) => option.label)].join('\n'), options)
+    const kind: PromptKind = review ? 'review' : plan ? 'plan' : confirm && TRUST_WORDS.test(text) ? 'trust' : kindOf({ question: questionWords, hint: tail.map((line) => line.trim()).join(' ') }, options)
     const approval = agent === 'claude' && kind === 'permission' ? readApproval(below) : null
     if (approval) context.splice(0, context.length, ...approval.context)
     const highlighted = options.some((option) => option.selected)
@@ -594,7 +618,7 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
     const claudeAnswerable = agent === 'claude' && options.length > 0 && !(approval?.deletes && !approval.whole) && !planUnread && !(plan && !plan.whole) && (multi ? submitRow !== undefined && (highlighted || submitRow.selected) : highlighted)
     // Codex: its command and edit approvals, closed by their own hint and nothing after it (ovis codex.ts:147-166)
     // (the hint alone under the options, wrapped by a narrow pane perhaps)
-    const codexAnswerable = agent === 'codex' && kind === 'permission' && codexAt >= 0 && highlighted &&
+    const codexAnswerable = agent === 'codex' && kind === 'permission' && codexAt >= 0 && !codexUnsure && highlighted &&
         CODEX_HINT.test(tail.map((line) => line.trim()).join(' '))
     // Codex's question: open while its hint is all that is under its rows; the last row takes typed words
     const codexAsks = codexQuestion && highlighted && options.at(-1)?.custom === true &&
