@@ -478,7 +478,7 @@ User Action (Renderer)
 #### Starred messages
 - `stars-list` → `StarredMessage[]`(최근에 단 순서 — 보관한 글은 빼고 앞부분 `preview` 만) · `stars-changed` (main → 모든 창): 바뀔 때마다 전체 목록
 - `stars-star(sessionId, { conversationId, turnIndex, turnTs, role })` · `stars-unstar(id)` · `stars-restore(id)`(이번 실행에서 뺀 것) → `{ ok } | { ok: false, message }`. main 이 그 턴을 다시 읽어 맞을 때만 단다. 같은 말에 다시 달면 그대로 `ok`
-- `stars-move(id, sessionId | null, turn?)` → `{ ok, canUndo } | { ok: false, message }`: `turn` 이 없으면 마지막 답으로. 같은 별(id·순서·메모)이 저장 한 번으로 옮겨 가고, 거절이면 그대로 · `stars-undo-move(id)`: 이번 실행에서 처음 옮기기 전 자리로
+- `stars-move(id, sessionId | null, goesOn, turn?)` → `{ ok, canUndo, first } | { ok: false, message }`: `turn` 이 없으면 마지막 답으로. 같은 별(id·순서·메모)이 저장 한 번으로 옮겨 가고, 거절이면 그대로 · `goesOn` 은 줄에 떠 있는 옮기기를 잇는다는 뜻이고 `first` 는 그 처음 자리 · `stars-undo-move(id)`: `first` 로
 - `stars-text(id)` → 보관한 글 · `stars-reach(id)` → `closed`·`no-record`·`no-folder`·`remote` · `stars-reopen(id)` → `{ ok, sessionId }`(이미 열린 세션이면 그 id)
 - 저장: `userData/starred-messages.json` `{ version: 1, stars }`(0600) — config.json 이 아니다. 근거 [`../decisions/0032`](../decisions/0032-starred-messages-keep-their-words.md)
 

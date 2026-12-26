@@ -52,7 +52,7 @@ export interface StarPick {
     first: StarredMessage
 }
 
-export type StarMoveResult = { ok: true; canUndo: boolean } | { ok: false; message: string }
+export type StarMoveResult = { ok: true; canUndo: boolean; first: StarredMessage } | { ok: false; message: string }
 
 /**
  * Whether a star whose conversation is in no open session can be opened again. `closed`: ask the person. The rest say

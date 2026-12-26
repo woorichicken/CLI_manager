@@ -477,7 +477,7 @@ declare global {
             listStars: () => Promise<StarredMessage[]>
             starMessage: (sessionId: string, turn: StarTurnRef) => Promise<StarResult>
             unstarMessage: (id: string) => Promise<StarResult>
-            moveStar: (id: string, sessionId: string | null, turn?: StarTurnRef) => Promise<StarMoveResult>
+            moveStar: (id: string, sessionId: string | null, goesOn: boolean, turn?: StarTurnRef) => Promise<StarMoveResult>
             undoStarMove: (id: string) => Promise<StarResult>
             noteStar: (id: string, note: string) => Promise<StarResult>
             restoreStar: (id: string) => Promise<StarResult>

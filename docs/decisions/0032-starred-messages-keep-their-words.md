@@ -29,7 +29,7 @@ kept in the app; the Mac first, the phone in a later change.
   the list and its note, and the kept words are the new message's. Main reads the conversation again and names the message by
   the same rules, so a move never ends on one that could be another. It is one write of the file: refused or failed, the star is
   where it was, and the row says why — the session is closed, the message has a star of its own, the record cannot be read. Undo
-  goes to the message it was on before the first move, for as long as the app runs.
+  goes to the message it was on before the first of the moves its row still shows: the list left, the next move begins anew.
 - **Or to a message picked in the Chat itself**, not in a list of messages (the person, 2026-12-26): the session's Chat waits for
   one press, and nothing in a message can be pressed meanwhile. Only messages on screen can be picked, the person's own too, so
   one a filter hides cannot. Esc, Cancel, another session or Terminal end it with the star where it was.

@@ -98,10 +98,9 @@ export function startPicking(star: StarredMessage, sessionId: string): void {
 
 export async function moveStarToLatest(star: StarredMessage, sessionId: string | null): Promise<void> {
     const starId = star.id
-    const first = madeMove(starId)?.first ?? star
     try {
-        const result = await window.api.moveStar(starId, sessionId)
-        if (result.ok) setMove(starId, { kind: 'latest', canUndo: result.canUndo, first })
+        const result = await window.api.moveStar(starId, sessionId, madeMove(starId) !== undefined)
+        if (result.ok) setMove(starId, { kind: 'latest', canUndo: result.canUndo, first: result.first })
         else refuse(starId, result.message)
     } catch (error) {
         refuse(starId, messageOf(error))
@@ -176,9 +175,9 @@ export const chatStars: ChatStars = {
     pick: async (turn) => {
         const asked = picking
         if (!asked) return { ok: false, message: 'No star is being moved.' }
-        const result = await window.api.moveStar(asked.starId, asked.sessionId, turn)
+        const result = await window.api.moveStar(asked.starId, asked.sessionId, true, turn)
         if (result.ok) {
-            setMove(asked.starId, { kind: 'picked', canUndo: result.canUndo, first: asked.first })
+            setMove(asked.starId, { kind: 'picked', canUndo: result.canUndo, first: result.first })
             if (picking === asked) setPicking(null)
         }
         return result

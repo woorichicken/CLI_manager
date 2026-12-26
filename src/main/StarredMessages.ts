@@ -36,6 +36,8 @@ export interface StarredMessagesDeps {
     now?: () => number
 }
 
+const listed = ({ text: _text, command: _command, ...shown }: StoredStar): StarredMessage => shown
+
 const failure = (error: unknown): { ok: false; message: string } => ({ ok: false, message: error instanceof Error ? error.message : String(error) })
 
 const masked = (text: string): string => maskSecretLines(text.split('\n'), { joinLines: false }).lines.join('\n')
@@ -93,7 +95,7 @@ export class StarredMessages {
     constructor(private readonly deps: StarredMessagesDeps) {}
 
     list(): StarredMessage[] {
-        return this.deps.store.list().map(({ text: _text, command: _command, ...shown }) => shown)
+        return this.deps.store.list().map(listed)
     }
 
     /** The kept words, whole. Of the person's own message: without the answer it quotes, as Chat's Copy gives it. */
@@ -124,7 +126,7 @@ export class StarredMessages {
         }
     }
 
-    move(id: string, sessionId: string | null, ref?: StarTurnRef): StarMoveResult {
+    move(id: string, sessionId: string | null, goesOn: boolean, ref?: StarTurnRef): StarMoveResult {
         try {
             const star = this.deps.store.get(id)
             if (!star) return { ok: false, message: GONE }
@@ -143,13 +145,13 @@ export class StarredMessages {
             const made = starOn(target, turnIndex, star.conversationId, sessionId, session)
             if (typeof made === 'string') return { ok: false, message: made }
             const moved: StoredStar = { ...made, id, starredAt: star.starredAt, ...(star.note ? { note: star.note } : {}) }
-            const first = this.beforeFirstMove.get(id) ?? star
+            const first = (goesOn ? this.beforeFirstMove.get(id) : undefined) ?? star
             this.deps.store.replace(moved)
             const canUndo = !isSameMessage(first, moved)
             if (canUndo) this.beforeFirstMove.set(id, first)
             else this.beforeFirstMove.delete(id)
             this.deps.changed()
-            return { ok: true, canUndo }
+            return { ok: true, canUndo, first: listed(first) }
         } catch (error) {
             console.error('[stars] could not move a star', error)
             return failure(error)

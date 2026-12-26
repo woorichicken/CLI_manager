@@ -6253,7 +6253,7 @@ app.whenReady().then(async () => {
     ipcMain.handle('stars-unstar', (_e, id: string) => starredMessages.unstar(id))
     ipcMain.handle('stars-restore', (_e, id: string) => starredMessages.restore(id))
     ipcMain.handle('stars-note', (_e, id: unknown, note: unknown) => starredMessages.note(String(id), typeof note === 'string' ? note : ''))
-    ipcMain.handle('stars-move', (_e, id: string, sessionId: string | null, ref?: StarTurnRef) => starredMessages.move(id, sessionId, ref))
+    ipcMain.handle('stars-move', (_e, id: string, sessionId: string | null, goesOn: boolean, ref?: StarTurnRef) => starredMessages.move(id, sessionId, goesOn, ref))
     ipcMain.handle('stars-undo-move', (_e, id: string) => starredMessages.undoMove(id))
     ipcMain.handle('stars-text', (_e, id: string) => starredMessages.text(id))
     ipcMain.handle('stars-reach', (_e, id: string) => starredMessages.reach(id))
