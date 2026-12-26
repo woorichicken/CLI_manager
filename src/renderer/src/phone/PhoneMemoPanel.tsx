@@ -31,8 +31,42 @@ interface MemoConflict {
     pages: string[]
     hidden: boolean[]
     revision: string
-    /** `overwritten`: the Mac saved over what this phone had just saved (its pad was mid-typing) */
-    reason: 'changed' | 'overwritten'
+    /**
+     * `overwritten`: the Mac saved over what this phone had just saved (its pad was mid-typing).
+     * `unsaved`: opened again after a save that failed, and the Mac's pad is as it was. The save may have reached it and been
+     * undone there since: the phone cannot tell.
+     */
+    reason: 'changed' | 'overwritten' | 'unsaved'
+}
+const CONFLICT_WORDS: Record<MemoConflict['reason'], string> = {
+    changed: 'Changed on the Mac while you were writing.',
+    overwritten: 'The Mac saved over your last change.',
+    unsaved: 'The Mac does not have your last change.'
+}
+
+/** What was typed on a pad and is not known to be on the Mac. Typing more makes another. */
+interface UnsavedWords {
+    pages: string[]
+    hidden: boolean[]
+    pad: {
+        /** on the screen, or its save is on its way */
+        isBusy: () => boolean
+        /** the Mac's pages as it last knew them (JSON) */
+        saved: () => string | null
+    }
+}
+/**
+ * By session, oldest first. Words go when the Mac has them or the person takes the Mac's instead; a save that fails leaves them
+ * here. In memory only: typed words stay out of the phone's storage.
+ */
+const unsavedWords = new Map<string, readonly UnsavedWords[]>()
+const unsavedIn = (sessionId: string): readonly UnsavedWords[] => unsavedWords.get(sessionId) ?? []
+
+const samePages = (a: readonly string[], b: readonly string[]): boolean => JSON.stringify(a) === JSON.stringify(b)
+
+/** Of the words that were there `then`: the same words typed since are not settled by it. */
+function settleWords(sessionId: string, then: readonly UnsavedWords[], isSettled: (words: UnsavedWords) => boolean): void {
+    unsavedWords.set(sessionId, unsavedIn(sessionId).filter((words) => !(then.includes(words) && isSettled(words))))
 }
 
 /** A save that reached the Mac: the pad it was made on and what it put there (both as the phone sees them). */
@@ -139,7 +173,8 @@ export function judgeMemoPull(state: MemoPullState, reply: PhoneMemoResponse): M
  * A device that may type writes it too (decision 0009 amendment 2026-12-02): tap the page to type, and it
  * saves itself a moment later, and when the page turns or the pad closes. New page and Delete work as on the
  * Mac. Each write names the version it was made on; when the Mac changed the pad meanwhile nothing is
- * overwritten and the phone asks which to keep. A page that hides a secret is read-only here: what the phone
+ * overwritten and the phone asks which to keep. It asks the same when the memo is opened again after its pad went off
+ * the screen with words that the Mac did not take. A page that hides a secret is read-only here: what the phone
  * holds is the mask, not the Mac's text.
  */
 export function PhoneMemoPanel(props: PhoneMemoPanelProps) {
@@ -190,6 +225,18 @@ function MemoPad({ sessionId, name, canWrite, onClose }: PhoneMemoPanelProps) {
             onScreenRef.current = false
         }
     }, [])
+    const selfRef = useRef<UnsavedWords['pad']>({ isBusy: () => onScreenRef.current || inFlightRef.current, saved: () => savedRef.current })
+    /** this pad's own among the unsaved words */
+    const wordsRef = useRef<UnsavedWords | null>(null)
+    const settleOwn = useCallback((): void => settleWords(sessionId, unsavedIn(sessionId), (words) => words === wordsRef.current), [sessionId])
+    const holdWords = useCallback(
+        (held: string[], heldHidden: boolean[]): void => {
+            settleOwn()
+            wordsRef.current = { pages: held, hidden: heldHidden, pad: selfRef.current }
+            unsavedWords.set(sessionId, [...unsavedIn(sessionId), wordsRef.current])
+        },
+        [sessionId, settleOwn]
+    )
     /** Off the screen, a late answer must not close the pad opened since. */
     const closeAfterSave = (): void => {
         if (closeAfterSaveRef.current && onScreenRef.current) onCloseRef.current()
@@ -215,17 +262,52 @@ function MemoPad({ sessionId, name, canWrite, onClose }: PhoneMemoPanelProps) {
         setIndex((current) => Math.min(current, next.length - 1))
     }, [])
 
+    /** The band: what this phone holds stays on screen; Keep mine sends it, Load Mac's takes the Mac's. */
+    const askWhich = useCallback((macs: PhoneMemoResponse, reason: MemoConflict['reason']): void => {
+        conflictRef.current = true
+        closeAfterSaveRef.current = false
+        setConflict({ pages: macs.pages, hidden: macs.hidden, revision: macs.revision, reason })
+        setSaveState('failed')
+        setSaveError(null)
+    }, [])
+
     const pull = useCallback((): void => {
         if (pullingSinceRef.current !== null && Date.now() - pullingSinceRef.current < PULL_STALE_MS) return
         pullingSinceRef.current = Date.now()
         const seq = ++pullSeqRef.current
         const generationAtStart = generationRef.current
+        const unsavedAtStart = unsavedIn(sessionId)
         getJson<PhoneMemoResponse>(`${PHONE_API.memo}/${encodeURIComponent(sessionId)}`)
             .then((body) => {
-                if (seq !== pullSeqRef.current) return
+                if (seq !== pullSeqRef.current || !onScreenRef.current) return
                 // a refusal that carries a status (a device unpaired meanwhile) is not a pad: treated as a failed read
                 if (!Array.isArray(body?.pages) || typeof body?.revision !== 'string') throw new Error('not a memo')
                 const box = textareaRef.current
+                const focused = box !== null && document.activeElement === box
+                const shown = pagesRef.current === null ? null : JSON.stringify(pagesRef.current)
+                const isUntouched = shown === savedRef.current && !inFlightRef.current && !conflictRef.current && !composingRef.current && !focused
+                const macs = memoPagesShown(body.pages)
+                const isCurrent = generationAtStart === generationRef.current
+                // the Mac had these words after they were typed: only the answer to their save was lost
+                if (isCurrent) settleWords(sessionId, unsavedAtStart, (words) => samePages(words.pages, macs))
+                const left = canWrite && isUntouched && isCurrent ? unsavedIn(sessionId).find((words) => !words.pad.isBusy()) : undefined
+                if (left) {
+                    const leftSaved = left.pad.saved()
+                    left.pad = selfRef.current
+                    wordsRef.current = left
+                    showPad(body)
+                    pagesRef.current = left.pages
+                    // until it is answered: put away and opened again, the band says the same
+                    savedRef.current = leftSaved
+                    setPages(left.pages)
+                    setHidden(left.hidden)
+                    setIndex(Math.max(0, left.pages.findIndex((page, i) => page !== macs[i])))
+                    setFailed(false)
+                    setEditing(false)
+                    setConfirmingDelete(false)
+                    askWhich(body, JSON.stringify(macs) === leftSaved ? 'unsaved' : 'changed')
+                    return
+                }
                 const verdict = judgeMemoPull(
                     {
                         generationAtStart,
@@ -234,10 +316,10 @@ function MemoPad({ sessionId, name, canWrite, onClose }: PhoneMemoPanelProps) {
                         conflictShown: conflictRef.current,
                         knownRevision: revisionRef.current,
                         saved: savedRef.current,
-                        shown: pagesRef.current === null ? null : JSON.stringify(pagesRef.current),
+                        shown,
                         lastWrite: lastWriteRef.current,
                         composing: composingRef.current,
-                        focused: box !== null && document.activeElement === box
+                        focused
                     },
                     body
                 )
@@ -249,28 +331,21 @@ function MemoPad({ sessionId, name, canWrite, onClose }: PhoneMemoPanelProps) {
                     }
                     revisionRef.current = body.revision
                     savedRef.current = held
-                    if (held === JSON.stringify(pagesRef.current)) setSaveState((state) => (state === 'failed' ? 'saved' : state))
+                    if (held === JSON.stringify(pagesRef.current)) {
+                        settleOwn()
+                        setSaveState((state) => (state === 'failed' ? 'saved' : state))
+                    }
                 } else if (verdict === 'apply') {
                     showPad(body)
                     setFailed(false)
                     setConfirmingDelete(false)
                     setSaveState('idle')
                 } else if (verdict === 'conflict') {
-                    // what the phone holds stays on screen; Keep mine sends it, Load Mac's takes the Mac's
                     if (timerRef.current !== null) {
                         window.clearTimeout(timerRef.current)
                         timerRef.current = null
                     }
-                    conflictRef.current = true
-                    closeAfterSaveRef.current = false
-                    setConflict({
-                        pages: body.pages,
-                        hidden: body.hidden,
-                        revision: body.revision,
-                        reason: pagesRef.current !== null && JSON.stringify(pagesRef.current) !== savedRef.current ? 'changed' : 'overwritten'
-                    })
-                    setSaveState('failed')
-                    setSaveError(null)
+                    askWhich(body, shown !== null && shown !== savedRef.current ? 'changed' : 'overwritten')
                 }
             })
             .catch(() => {
@@ -280,7 +355,7 @@ function MemoPad({ sessionId, name, canWrite, onClose }: PhoneMemoPanelProps) {
             .finally(() => {
                 if (seq === pullSeqRef.current) pullingSinceRef.current = null
             })
-    }, [sessionId, showPad])
+    }, [sessionId, canWrite, showPad, askWhich, settleOwn])
 
     useEffect(() => pull(), [pull])
 
@@ -307,6 +382,7 @@ function MemoPad({ sessionId, name, canWrite, onClose }: PhoneMemoPanelProps) {
         if (!canWrite || !snapshot || conflictRef.current) return
         const sent = JSON.stringify(snapshot)
         if (sent === savedRef.current && !inFlightRef.current) {
+            settleOwn()
             closeAfterSave()
             return
         }
@@ -316,6 +392,7 @@ function MemoPad({ sessionId, name, canWrite, onClose }: PhoneMemoPanelProps) {
             return
         }
         inFlightRef.current = true
+        const unsavedAtStart = unsavedIn(sessionId)
         const base = savedRef.current === null ? null : (JSON.parse(savedRef.current) as string[])
         setSaveState('saving')
         setSaveError(null)
@@ -325,12 +402,14 @@ function MemoPad({ sessionId, name, canWrite, onClose }: PhoneMemoPanelProps) {
         try {
             reply = await postJson<PhoneMemoWriteResult>(`${PHONE_API.memo}/${encodeURIComponent(sessionId)}`, body, { keepalive })
         } catch (failure) {
+            const isSessionGone = failure instanceof PhoneApiError && failure.status === 404
+            if (isSessionGone) settleOwn()
             inFlightRef.current = false
             againRef.current = false
             closeAfterSaveRef.current = false
             setSaveState('failed')
             setSaveError(
-                failure instanceof PhoneApiError && failure.status === 404
+                isSessionGone
                     ? 'This session is gone on the Mac.'
                     : failure instanceof PhoneApiError && failure.status === 413
                       ? failure.message
@@ -346,11 +425,13 @@ function MemoPad({ sessionId, name, canWrite, onClose }: PhoneMemoPanelProps) {
             revisionRef.current = landed
             savedRef.current = sent
             lastWriteRef.current = base === null ? null : { base, mine: snapshot }
+            settleWords(sessionId, unsavedAtStart, (words) => samePages(words.pages, snapshot))
             if (againRef.current || JSON.stringify(pagesRef.current) !== sent) {
                 againRef.current = false
                 void save()
                 return
             }
+            settleOwn()
             setSaveState('saved')
             closeAfterSave()
             return
@@ -358,15 +439,12 @@ function MemoPad({ sessionId, name, canWrite, onClose }: PhoneMemoPanelProps) {
         againRef.current = false
         closeAfterSaveRef.current = false
         if (reply.status === 'memo_changed') {
-            conflictRef.current = true
-            setConflict({ pages: reply.pages, hidden: reply.hidden, revision: reply.revision, reason: 'changed' })
-            setSaveState('failed')
-            setSaveError(null)
+            askWhich(reply, 'changed')
             return
         }
         setSaveState('failed')
         setSaveError('message' in reply ? reply.message : 'The Mac did not answer.')
-    }, [canWrite, sessionId])
+    }, [canWrite, sessionId, settleOwn, askWhich])
 
     // Typing pauses → saved. Closing, turning a page, leaving the page or the phone locking send it at once.
     const scheduleSave = useCallback(() => {
@@ -387,9 +465,11 @@ function MemoPad({ sessionId, name, canWrite, onClose }: PhoneMemoPanelProps) {
         }
     }, [save])
 
-    const change = (next: string[]): void => {
+    const change = (next: string[], nextHidden = hidden): void => {
         pagesRef.current = next
+        holdWords(next, nextHidden)
         setPages(next)
+        setHidden(nextHidden)
         if (conflictRef.current) return
         // «Saved» was about the text before this change
         setSaveState((state) => (state === 'saving' ? state : 'idle'))
@@ -419,8 +499,7 @@ function MemoPad({ sessionId, name, canWrite, onClose }: PhoneMemoPanelProps) {
         if (!pages) return
         cancelDeleteConfirm()
         const next = [...pages, '']
-        setHidden((list) => [...list, false])
-        change(next)
+        change(next, [...hidden, false])
         setIndex(next.length - 1)
         setEditing(true)
         window.setTimeout(() => textareaRef.current?.focus(), 0)
@@ -437,9 +516,8 @@ function MemoPad({ sessionId, name, canWrite, onClose }: PhoneMemoPanelProps) {
         }
         cancelDeleteConfirm()
         const next = deleteMemoPage(pages, at)
-        setHidden((list) => (list.length <= 1 ? [false] : list.filter((_, i) => i !== at)))
         setEditing(false)
-        change(next.pages)
+        change(next.pages, hidden.length <= 1 ? [false] : hidden.filter((_, i) => i !== at))
         setIndex(next.index)
     }
 
@@ -462,6 +540,7 @@ function MemoPad({ sessionId, name, canWrite, onClose }: PhoneMemoPanelProps) {
         if (!conflict) return
         generationRef.current++
         conflictRef.current = false
+        settleWords(sessionId, unsavedIn(sessionId), (words) => samePages(words.pages, pagesRef.current ?? []))
         setConflict(null)
         setEditing(false)
         showPad({ pages: conflict.pages, hidden: conflict.hidden, revision: conflict.revision })
@@ -471,6 +550,7 @@ function MemoPad({ sessionId, name, canWrite, onClose }: PhoneMemoPanelProps) {
         if (!conflict) return
         generationRef.current++
         conflictRef.current = false
+        if (pagesRef.current) holdWords(pagesRef.current, hidden)
         revisionRef.current = conflict.revision
         // the base of this save is the Mac's pad, so a Mac save over it that does not keep it is told again
         savedRef.current = JSON.stringify(memoPagesShown(conflict.pages))
@@ -659,7 +739,7 @@ function MemoTools({
             </div>
             {conflict !== null && (
                 <div className="phone-memo-conflict" data-testid="phone-memo-conflict" data-reason={conflict} role="alert">
-                    <span>{conflict === 'overwritten' ? 'The Mac saved over your last change.' : 'Changed on the Mac while you were writing.'}</span>
+                    <span>{CONFLICT_WORDS[conflict]}</span>
                     <div className="phone-memo-conflict-actions">
                         <button type="button" data-testid="phone-memo-load-mac" onClick={onLoadMacs}>
                             Load Mac's

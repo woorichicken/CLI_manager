@@ -150,7 +150,7 @@ export interface PhoneBot {
     todo: number
 }
 
-/** One question a bot asked the person — the Mac checklist panel's ask box (ItemAskBox), oldest first. */
+/** One question a bot asked the person — the Mac Checklists tab's ask box (ItemAskBox), oldest first. */
 export interface PhoneBotQuestion {
     checklistId: string
     checklistTitle: string

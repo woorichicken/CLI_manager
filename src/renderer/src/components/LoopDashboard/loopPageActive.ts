@@ -1,3 +1,4 @@
+import { LOOP_TAB_ID, requestAppPageTab } from '../../hooks/usePluginTabs'
 import { createContext, useContext } from 'react'
 
 /**
@@ -10,4 +11,17 @@ export const LoopPageActiveContext = createContext(true)
 
 export function useLoopPageActive(): boolean {
     return useContext(LoopPageActiveContext)
+}
+
+let requestedJob: string | null = null
+
+export function showCronRuns(key: string): void {
+    requestedJob = key
+    requestAppPageTab(LOOP_TAB_ID, 'Loop')
+}
+
+export function takeRequestedJob(): string | null {
+    const key = requestedJob
+    requestedJob = null
+    return key
 }

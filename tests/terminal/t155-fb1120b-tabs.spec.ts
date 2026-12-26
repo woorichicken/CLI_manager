@@ -86,9 +86,9 @@ test('T155 13968765 · 0444a98b: rename a tab from its menu or a double-click; d
     await expect.poll(() => storedName('t155-c')).toBe('gamma renamed')
     expect(await page.locator('[data-session-tab]').evaluateAll((els) => els.map((el) => el.getAttribute('data-session-tab')))).toEqual(ids)
 
-    // 0444a98b: the sidebar rename (⌘R on the session on screen) — a drag selects letters, not the row
+    // 0444a98b: the sidebar rename (⌘R on its row) — a drag selects letters, not the row
     await activateSession(page, 'alpha session')
-    await page.locator('body').click({ position: { x: 700, y: 400 } })
+    await page.locator('[data-session-item="t155-a"] [role="button"]').focus()
     await page.keyboard.press('Meta+r')
     const sideField = page.locator('[data-session-item="t155-a"] input[type="text"]').first()
     await expect(sideField).toBeFocused({ timeout: 5000 })

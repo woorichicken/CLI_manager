@@ -52,7 +52,7 @@ export function DueEditor({ due, todayKey, complete, onSave, onStart, disabled =
     const hasSentRef = useRef(false)
     const saveDraftRef = useRef(() => {})
 
-    // the panel can close under the field, which then hears no blur: a day picked just before is saved all the same
+    // the tab can go behind under the field, which then hears no blur: a day picked just before is saved all the same
     useEffect(() => () => {
         if (!timerRef.current) return
         clearTimeout(timerRef.current)

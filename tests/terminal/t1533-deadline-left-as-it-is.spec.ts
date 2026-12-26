@@ -1,17 +1,17 @@
 import { test, expect } from '@playwright/test'
 import { openComponentPage, type ComponentPage } from './fixtures/component-page'
+import { CHECKLISTS_VIEW, pickChecklist } from './fixtures/checklists-view'
 
 /**
  * T1533 — a checklist's deadline field that is left without a change changes nothing, also when someone else set the
- * deadline while it was open; and a day picked right before the panel is closed is saved. The real header chip and panel,
- * with this Mac's checklist «Release» and Mini's «Theirs»; `due` is what is stored, `sent` what the panel asked for.
+ * deadline while it was open; and a day picked right before the tab goes behind is saved. The real header chip and tab,
+ * with this Mac's checklist «Release» and Mini's «Theirs»; `due` is what is stored, `sent` what the tab asked for.
  */
 
 const HEADER = `
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { HeaderChecklists } from '@r/components/Checklists/HeaderChecklists'
-
+${CHECKLISTS_VIEW}
 localStorage.clear()
 // the calendar would take the keys that are meant for the field
 HTMLInputElement.prototype.showPicker = () => { throw new Error('no calendar') }
@@ -41,11 +41,7 @@ Object.assign(window, { world, set, api: {
     },
     getOwnerChecklist: async () => ({ ok: true, value: { checklist: { ...own, id: 'b', title: 'Theirs', due: world.due.b ?? undefined }, revs: { rev: rev(), headRev: rev(), itemRevs: {} } } })
 } })
-function Header() {
-    const [open, setOpen] = useState(false)
-    return <><button data-testid="elsewhere">Elsewhere</button><HeaderChecklists open={open} onOpenChange={setOpen} compact={false} workspaces={[]} viewedSessionId={null} /></>
-}
-createRoot(document.getElementById('root')!).render(<Header />)
+createRoot(document.getElementById('root')!).render(<HeaderAndTab />)
 `
 
 interface World { due: Record<string, string | null>; sent: Array<string | null> }
@@ -64,7 +60,7 @@ test.beforeEach(async () => {
     await view.page.reload()
     await by('checklist-chip').click()
     await expect(by('checklist-title')).toHaveText('Release')
-    // the panel puts the keyboard there a moment after it opens, which would close a field opened before that
+    // the tab puts the keyboard there a moment after it opens, which would close a field opened before that
     await expect(by('checklist-add-input')).toBeFocused()
 })
 test.afterAll(async () => view.close())
@@ -75,7 +71,7 @@ const world = (): Promise<World> => view.page.evaluate(() => (window as unknown 
 const someoneSets = (id: string, due: string | null): Promise<void> => view.page.evaluate(([list, day]) => (window as unknown as { set: (id: string, due: string | null) => void }).set(list!, day), [id, due])
 const LISTS = [{ where: 'this Mac', id: 'a', show: async () => {} }, {
     where: 'another Mac', id: 'b', show: async () => {
-        await by('checklist-next').click()
+        await pickChecklist(view.page, 'Theirs')
         await expect(by('checklist-title')).toHaveText('Theirs')
     }
 }]
@@ -93,7 +89,7 @@ const takeOutParts = async (count: number): Promise<void> => {
 }
 
 for (const list of LISTS) {
-    for (const [how, leave] of [['Enter', () => field().press('Enter')], ['a press elsewhere in the panel', () => by('checklist-add-input').click()]] as const) {
+    for (const [how, leave] of [['Enter', () => field().press('Enter')], ['a press elsewhere in the tab', () => by('checklist-add-input').click()]] as const) {
         test(`T1533 ${list.where}: a deadline set while the empty field was open stays when it is left with ${how}`, async () => {
             await openField(list)
             await someoneSets(list.id, THEIRS)
@@ -113,7 +109,7 @@ for (const list of LISTS) {
         expect(await world()).toMatchObject({ due: { [list.id]: null }, sent: [] })
     })
 
-    test(`T1533 ${list.where}: a day picked right before a press outside the panel is saved, once`, async () => {
+    test(`T1533 ${list.where}: a day picked right before a session shown from the sidebar is saved, once`, async () => {
         await openField(list)
         await field().fill(MINE)
         await by('elsewhere').click()
@@ -123,7 +119,7 @@ for (const list of LISTS) {
         expect((await world()).sent).toEqual([MINE])
     })
 
-    for (const [how, leave] of [['the panel closed', () => by('elsewhere').click()], ['Enter', () => field().press('Enter')], ['a press elsewhere in the panel', () => by('checklist-add-input').click()]] as const) {
+    for (const [how, leave] of [['the tab going behind', () => by('elsewhere').click()], ['Enter', () => field().press('Enter')], ['a press elsewhere in the tab', () => by('checklist-add-input').click()]] as const) {
         test(`T1533 ${list.where}: a day picked that was the deadline already is not saved over a later one, ended with ${how}`, async () => {
             await openField(list)
             await someoneSets(list.id, MINE)
@@ -149,7 +145,7 @@ for (const list of LISTS) {
     })
 
     // in the real date field: its parts are month, day and year, in the order of the window's language
-    for (const [how, leave] of [['left with Enter', () => field().press('Enter')], ['the panel closed under it', () => by('elsewhere').click()]] as const) {
+    for (const [how, leave] of [['left with Enter', () => field().press('Enter')], ['the tab going behind under it', () => by('elsewhere').click()]] as const) {
         for (const parts of [1, 2]) {
             test(`T1533 ${list.where}: ${parts} of the 3 parts of the day taken out, ${how}: the deadline stays`, async () => {
                 await openField(list, THEIRS)
@@ -172,7 +168,7 @@ for (const list of LISTS) {
         })
     }
 
-    test(`T1533 ${list.where}: a day taken back with Esc is not saved when the panel closes`, async () => {
+    test(`T1533 ${list.where}: a day taken back with Esc is not saved when the tab goes behind`, async () => {
         await openField(list)
         await field().fill(MINE)
         await field().press('Escape')

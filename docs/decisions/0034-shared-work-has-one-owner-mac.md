@@ -3,7 +3,7 @@ description: When changing how notices, Autocron jobs, checklists, loops or the 
 authority: Rationale for one owner Mac per notice, job, checklist, loop and inbox request — copies for showing, edits asked of the owner — and for sending notices to each Mac directly
 status: proposed
 owner: maintainer
-last-reviewed: 2026-12-23
+last-reviewed: 2026-12-26
 ---
 
 # 0034. Notices, Autocron, checklists, loops and the inbox are seen on every Mac, and each has one owner Mac
@@ -61,6 +61,11 @@ checklist a lead made on one Mac is not in another's header.
 
    `rev` is taken when an edit begins, not when it is sent. A form that was refused says what the other person changed and
    may then be saved over it, by the person who has now been told.
+   **The same holds for a job of this Mac** (the person, 2026-12-26): an agent changes jobs over the Control API while their form is
+   open. The form sends the job as it was opened on, and main (`CronService.update`) refuses it with the job as it is now, in the
+   same words. Judged by what would be saved, not by what the form sends: a job made to wake a bot loses the bot it belonged to,
+   and that is asked about; one only paused meanwhile stays paused and is saved at once. What was said stays on the form until the
+   person changes a field. What gives no `seen` (Pause on a row, the Control API) is not asked.
    **Reading an inbox request is the one edit that is repeated:** it counts here at once and is told to its Mac until that
    Mac's copy says read (`inboxReadsElsewhere`), with the time the request had when it was seen instead of `rev`. Marking
    twice changes nothing, and a Mac that was off must not ring again for what the person has dealt with.

@@ -15,8 +15,11 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+- **다른 맥에서 손으로 친 `cswap run` 세션은 그 맥이 재시작된 뒤 기본 계정으로 다시 열림** (2026-12-26 코드로 확인, 재현 안 함) — `src/main/remoteResume.ts` `remoteStartCommand` 는 저장된 명령으로 다시 연다. 세션을 `cswap run 2 …` 로 연 때는 계정이 남는다. 셸에서 손으로 친 때는 저장된 명령이 없어 `claude --resume <id>` 를 치고, 기본 계정에는 그 대화가 없어 「No conversation found」가 나온다. Chat 은 맞게 이어진다. 트리거: 다른 맥에서 계정을 바꿔 쓰는 세션이 다시 안 열린다는 제보. 방향: `remoteTranscriptProbe.ts` 의 답에 폴더를 싣고 `RemoteConversation` 에 저장해 `inClaudeHome` 을 쓴다.
+- **붙여 넣거나 API 로 넣은 `cswap run` 줄은 다시 열 때 옵션을 잃음** (2026-12-26 T1566 을 쓰며 확인) — 앱은 한 글자씩 친 줄만 명령으로 기억한다(`src/main/CLISessionTracker.ts`). 붙여 넣은 줄은 세션의 첫 줄과 낱말이 같을 때만 그 줄로 다시 연다. 다르면 계정과 대화는 맞고 옵션은 모두 빠진다: 세션을 같은 계정의 `cswap run 2 …` 로 열었으면 `cswap run 2 -- --resume <id>`, 아니면 `CLAUDE_CONFIG_DIR='…' claude --resume <id>`. 첫 줄의 옵션을 대신 붙이지 않는다(더 넓은 권한일 수 있다). 붙여 넣은 줄의 `--model` 도, `--permission-mode plan` 도 빠진다. 손으로 붙여 넣은 `claude …` 줄도 전부터 같다. 트리거: 다시 켠 뒤 모델이나 권한이 달라졌다는 제보. 방향: 붙여 넣은 줄도 셸이 읽었을 때 `ps` 의 낱말과 견줘 기억한다.
+
 - **고른 받아쓰기 언어가 이 맥에 없으면 Chat 의 마이크 단추가 까닭 없이 사라짐** (2026-12-25 PR 리뷰에서 코드로 확인) — `src/renderer/src/components/ChatView/useDictation.ts` 는 main 이 「못 한다」고 답하면 단추를 그리지 않는다. 저장값은 그대로 남고 Settings › Chat 「Dictation language」에는 「(not on this Mac)」이 보이지만, Chat 에서는 이유를 알 수 없다. 트리거: 같은 제보, 또는 설정이 맥 사이에 옮겨지게 될 때. 방향: 단추를 남기고, 누르면 까닭을 말한다.
-- **화면보다 긴 계획을 Chat 카드로 승인하지 못하고 터미널에서 답하는 경우** (2026-12-25 계획 승인 카드를 고치며 정한 것) — 계획 파일을 이 맥의 `<Claude 설정 폴더>/plans` 에서 못 찾을 때(다른 맥의 세션 · 다른 `CLAUDE_CONFIG_DIR` 로 띄운 세션 · 256KB 가 넘는 파일)와 400줄이 넘는 계획이다. 트리거: 다른 맥 세션의 긴 계획을 Chat 이나 폰으로 승인하고 싶다는 말이 있을 때. 방향: 그 맥의 앱에 계획 글을 묻거나 `RemoteFiles` 와 같은 길로 가져온다.
+- **화면보다 긴 계획을 Chat 카드로 승인하지 못하고 터미널에서 답하는 경우** (2026-12-25 계획 승인 카드를 고치며 정한 것) — 계획 파일을 이 맥의 `<Claude 설정 폴더>/plans` 에서 못 찾을 때(다른 맥의 세션 · 256KB 가 넘는 파일)와 400줄이 넘는 계획이다. 트리거: 다른 맥 세션의 긴 계획을 Chat 이나 폰으로 승인하고 싶다는 말이 있을 때. 방향: 그 맥의 앱에 계획 글을 묻거나 `RemoteFiles` 와 같은 길로 가져온다.
 - **Autocron 폼에서 쓰던 글이나 남이 고친 것을 잃는 길 셋** (2026-12-25 PR 리뷰, 전부터) — ① 이 맥 예약의 Save 는 그사이 폰·에이전트·다른 창이 고친 것을 말없이 덮는다(`src/renderer/src/components/LoopDashboard/AutocronPanel.tsx`, 재현). 다른 맥 예약은 판을 견줘 막는다 ② 폼을 쓰다 목록의 다른 줄이나 다른 봇을 누르면 묻지 않고 글이 사라진다(두 리뷰어가 따로 봄) ③ 이 맥의 폴더 고르개를 연 채 맥을 바꾸고 고르면 이 맥의 폴더가 다른 맥 예약에 들어간다(드묾, 칸에는 보임). 트리거: 예약이 옛 내용으로 돌아갔거나 쓰던 폼이 사라졌다는 제보, 또는 이 폼을 다시 만질 때. 방향: 이 맥 것도 연 때의 판과 견주고, 고친 폼은 다른 줄을 누를 때 남겨 둔다.
 - **닫힌 세션의 메모에서 글을 잃을 수 있는 드문 길 둘** (2026-12-25 PR 리뷰에서 실제 화면 부품과 저장 모듈로 재현, 전부터) — ① Memos 카드를 고치는 채로 두고 세션이 50개 더 닫히면, 그 뒤 친 글이 말없이 저장되지 않는다: `src/main/ClosedMemos.ts` 는 최근에 닫힌 50개만 기억하고, `MemoCard.tsx` 는 거절을 읽지 않는다 ② 다른 맥 세션의 카드에 치는 0.5초 사이에 그 맥의 새 글이 오고 세션이 닫혔다 돌아오면 그 맥의 글이 없어진다: `src/main/index.ts` 의 `update-session-memo` 가 `lateSave` 에 보고 있던 글(`seen`)을 넘기지 않는다. 트리거: 메모가 옛 글로 돌아갔다는 제보, 또는 `ClosedMemos` 를 다시 만질 때(「다른 맥이 안 닿을 때 지운 메모」 항목과 함께). 방향: 남아 있는 닫힌 메모에는 늦은 저장도 받되 지운 메모는 되살리지 않는다. `seen` 을 넘겨 다르면 둘 다 남긴다.
 - **터미널 기록이 사라질 수 있는 좁은 길 둘** (2026-12-25 #579 리뷰에서 두 리뷰어가 유닛으로 재현, 전부터 — 실제로 겪은 사람은 없음) — `src/main/ScrollbackStore.ts` ① `load()` 가 읽기 오류도 「기록 없음」으로 돌려준다. 시작할 때 한 번 못 읽으면 다음 저장이 옛 기록을 덮는다 ② `run()` 의 `mirror.snapshot()` 이 `try` 밖이라 한 터미널의 읽기가 던지면(해석 안 된 출력이 50MB 넘게 밀릴 때) 같은 회차의 다른 세션 글도 저장되지 않는다. 트리거: 다시 켠 뒤 터미널 기록이 비었다는 제보, 또는 이 파일을 다시 만질 때. 방향: 못 읽은 것과 없는 것을 가르고, 못 읽었으면 그 세션은 덮어쓰지 않는다. 읽기는 세션마다 따로 잡는다.
@@ -46,7 +49,7 @@ Any session may append to `## Open` without running a curation skill.
 - **디스크가 찬 동안 전한 공지와 「끝난 세션」 알림이 다시 켠 뒤 한 번 더 감** (2026-12-25 PR 리뷰에서 재현, 전부터) — 보냈다는 표시가 메모리에만 있고 저장되지 않는다(`src/main/NoticeStore.ts` 의 `sentAt` · `src/main/FinishedSessions.ts` 의 `save`). 그 뒤 다른 저장이 되기 전에 앱을 다시 켜면 같은 줄을 또 친다. 자리가 먼저 나면 한 번만 간다. 트리거: 같은 공지나 알림이 두 번 왔다는 제보, 또는 두 저장을 다시 만질 때.
 - **한 번도 안 뜬 플러그인 서버에도 「its server stopped 4 times」라고 말함** (2026-12-25 같은 리뷰, 문구만) — `src/main/plugins/PluginManager.ts` `onServerExit` 의 문장이 떴다가 끝난 것과 아예 못 뜬 것을 가르지 않는다. 뒤의 `last:` 까닭은 맞다. 트리거: 위 항목을 고칠 때 함께.
 - **다른 맥 봇에게 보낸 답이 갔는지 모를 때, 이어 누른 빠른 답이 새 질문에 갈 수 있음** (2026-12-25 PR 리뷰, 코드로 확인, 전부터) — 답을 잃으면 `src/renderer/src/components/Sidebar/SidebarBots.tsx` `answerItem` 이 목록을 바로 다시 읽는다. 그사이 그 맥에서 질문이 바뀌었으면 새 질문이 뜨는데, 칸에는 「Check whether this answer went」 만 있고 질문이 바뀌었다는 말은 없다. 그 맥이 답을 거절한 뒤와 그 맥에 닿지 못한 뒤 20초마다의 읽기가 새 질문을 가져온 때도 같다: 같은 이름의 빠른 답이 같은 자리에 있어, 잠깐 뒤 다시 누르면 새 질문에 간다(거절된 때는 0.7초쯤 뒤로 재현, 닿지 못한 때는 코드로만). 거절된 때는 까닭과 새 질문이 이미 보인다. 더블클릭과 누르고 있기는 막혀 있다. 트리거: 읽지 않은 질문에 답이 갔다는 제보, 또는 `answerItem` 을 다시 만질 때. 방향: 새 질문이 떴으면 그 까닭을 칸에 말하거나, 쓴 답처럼 한 번 더 누르게 한다.
-- **마감의 한 부분만 지운 뒤 고르개의 Clear 를 누르고 패널 밖을 눌러 닫으면 마감이 안 지워짐** (2026-12-25 PR 리뷰에서 실제 고르개로 확인, 드묾) — `src/renderer/src/components/Checklists/DueEditor.tsx`. 날짜의 한 부분이 빈 채 Clear 를 누르면 Chromium 이 변경 신호를 안 주고, 패널이 사라질 때는 기다리던 저장만 한다. Enter 나 패널 안을 누르면 지워진다. 마감이 남는 쪽이고 다시 열면 그대로 보인다. 트리거: 지운 마감이 돌아왔다는 제보, 또는 이 칸을 다시 만질 때.
+- **마감의 한 부분만 지운 뒤 고르개의 Clear 를 누르고 패널 밖을 눌러 닫으면 마감이 안 지워짐** (2026-12-25 PR 리뷰에서 실제 고르개로 확인, 드묾) — `src/renderer/src/components/Checklists/DueEditor.tsx`. 날짜의 한 부분이 빈 채 Clear 를 누르면 Chromium 이 변경 신호를 안 주고, 패널이 사라질 때는 기다리던 저장만 한다. Enter 나 패널 안을 누르면 지워진다. 마감이 남는 쪽이고 다시 열면 그대로 보인다. 2026-12-26 부터 패널은 탭이다: 탭 밖을 누르면 칸이 먼저 포커스를 잃으므로 남는 길은 ⌘⇧J 로 뒤로 보내는 것이다(다시 재지는 않음). 트리거: 지운 마감이 돌아왔다는 제보, 또는 이 칸을 다시 만질 때.
 - **앱을 띄우는 시험이 그 기기의 진짜 봇 폴더를 읽는다** (2026-12-25, T131 이 다른 기기에서만 떨어져 찾음) — `CLIMANAGER_HOME` 을 안 주면 앱은 `~/.climanager/bots` 를 읽는다(`src/main/botHomes.ts`). T131 의 폰 목록 시험(길게 눌러 이름 바꾸기)은 봇이 여덟인 기기에서 누르려는 줄이 화면 밖으로 밀려 main 에서도 떨어지고, 빈 폴더를 주면 통과한다(6건씩 재 봄). 소스에서 센 같은 꼴: 앱을 띄우는 시험 파일 437 가운데 147 이 `CLIMANAGER_HOME` 도 `HOME` 도 안 준다(`test(` 줄 467). 그 가운데 폰 목록을 여는 것이 15 파일이다: T76 · T78 · T81 · T85 · T90 · T92 · T93 · T95 · T96 · T98 · T100 · T102 · T105 · T131 · T518. 사이드바의 Bots 구역도 같은 폴더를 읽는다. 트리거: 봇이 있는 기기에서만 떨어지는 시험, 또는 `tests/terminal/helpers.ts` 의 `launchAppWithWorkspaces` 를 만질 때. 방향: 그 도우미가 `CLIMANAGER_HOME` 을 늘 임시 폴더로 준다(시험이 준 값이 이김). 이 값이 있으면 시험 모드에서 막아 둔 것(Control API 서버, 그룹 폴더 읽기 · 쓰기)이 풀리므로, 그것이 꺼져 있다고 믿는 시험을 먼저 본다(안 돌려 봄).
 - **시험 앱에서도 Settings › Agents 의 훅 스위치는 막히지 않음** (2026-12-25, 코드로 확인) — `src/main/index.ts` 의 `set-hook-integration` 은 `hookIntegrationAllowed()` 를 보지 않는다. 가짜 `$HOME` 없이 띄운 시험 앱에서 누르면 켤 때도 끌 때도 진짜 `~/.claude/settings.json` 과 `~/.codex/config.toml` 을 고친다. 지금 앱에서 누르는 시험은 T11 · T1485 이고 둘 다 가짜 `$HOME` 이다. 트리거: 그 스위치를 누르는 앱 시험을 새로 쓸 때. 방향: 같은 판단으로 켜기와 끄기를 모두 막고, 막은 까닭을 화면에 보인다(지금 `AgentIntegrationSettings.tsx` 는 실패한 답에도 스위치를 바꾼다).
 - **시험 앱이 그 기기의 만들다 만 봇 집을 치움** (2026-12-25, 코드로 확인) — `CLIMANAGER_HOME` 을 안 주면 봇 목록을 읽을 때 진짜 `~/.climanager/bots` 에서 만들다 만 집을 지운다(`src/main/botHomes.ts`). 앱의 표지가 있고 10분이 넘었고 앱이 쓴 파일이 그대로일 때만이라, 사람의 글이 든 집은 안 지운다. 트리거·방향은 위의 「진짜 봇 폴더를 읽는다」 와 같다.
@@ -59,6 +62,9 @@ Any session may append to `## Open` without running a curation skill.
 - **시험들이 이 맥의 시스템 클립보드를 같이 써서 서로의 글을 읽음** (2026-12-24 resource-history-1224 작업 중 재현) — T1101 이 Copy 뒤 `clipboard.readText()` 로 다른 세션 시험의 글(「It is a single pixel…」)을 받았다. `heavy-run` 이 둘을 동시에 돌리면 T28·T72·T292·T349·T352 처럼 클립보드를 읽는 시험이 가끔 실패할 수 있다. T1101 은 페이지 안에서 `navigator.clipboard.writeText` 를 받아 피했다. 트리거: 클립보드를 읽는 시험이 단독으로는 통과하는데 가끔 실패할 때. 방향: 같은 방법을 `helpers.ts` 에 두고 옮긴다.
 - **맥 그룹 — 계정 이름에 `+`·공백·한글이 있는 맥은 앱이 로그인을 만들지 못함** (2026-12-24 beastbane 제보, 코드로 확인 — 실제로 겪은 사람은 없음) — `src/shared/macGroup.ts` `isGroupUser` 가 영문자·숫자·`._-` 만 받는다. 지금은 아무것도 안 바꾸고 까닭을 말하며 멈춘다(T1003·T1004). 트리거: 그런 계정(회사 계정 `corp+kim` 등)으로 맥을 넣으려는 사람이 있을 때. 방향: 그 이름이 `~/.climanager/group/config` 의 `User` 줄로 들어가므로 따옴표와 `%` 확장을 실제 ssh 로 먼저 확인하고 넓힌다.
 - **맥 그룹 — 한 번 나갔다 온 맥이 있으면, 사람이 넣은 맥이 드물게 도로 빠지고 양쪽의 Remote hosts 항목이 지워짐** (2026-12-25 148ffd6f 리뷰에서 가짜 망으로 재현, 1.62.0 에서도 같음 — 실제로 겪은 사람은 없음) — `src/main/group/MacGroup.ts` `saysItLeft` 는 상대 그룹에 있는 이 맥의 줄이 이 맥이 적어 둔 「나간」 버전(`kept.left`)보다 높을 때만 지금 함께 있는 것으로 본다. 그런데 넣는 쪽이 그보다 낮게 적는 길이 둘 있다: 1.62.0 인 맥이 넣을 때(제 그룹의 줄만 봄), 그리고 꺼진 맥을 옛 소식으로 넣을 때(`confirm` 은 답하는 맥만 다시 묻는다). 그래서 그 함수의 주석과 결정 0035 의 「나온 뒤의 줄」은 이 두 길에서는 맞지 않는다. 항목을 다시 등록하고 넣으면 풀린다. 트리거: 넣은 맥이 저절로 빠졌거나 등록 항목이 사라졌다는 제보, 또는 다음에 그룹을 고칠 때. 방향: 상대 그룹의 이 맥 줄이 지금 제 그룹의 바로 그 줄(버전·시각·쓴 맥이 같음)이면 버전과 상관없이 함께 있는 것으로 본다 — 리뷰어가 돌려 보아 재현이 모두 풀렸고 갈라 둔 그룹도 그대로였다(시안 `~/Downloads/_batches/pr-review/repro-group/patch-3.py`, june). 남는 틈: 그사이 그 줄이 또 낮은 버전으로 고쳐 쓰인 때. 이 함수는 고칠 때마다 다른 드문 순서가 나왔으니, 나감·합쳐짐·꺼짐의 순서표를 먼저 만들고 T1502 에 옮긴 뒤 고친다.
+- **맥 그룹 — 처음 받은 주소가 틀리면 「Sign in again…」으로도 안 풀림** (2026-12-25 june ↔ 회사 맥 격리 시험에서 두 번 재현 — 시험이 주소를 포트로 흉내 낸 경우이고, 실제로 겪은 사람은 없음) — 넣을 때 받은 카드의 주소로 저쪽에 못 닿으면 이 맥은 저쪽의 새 열쇠와 주소를 못 듣고, 저쪽은 이 맥에 못 들어온다. 멤버로는 보이지만 「Registering · 0 of 0」에 머문다. `src/main/group/MacGroup.ts` `signedInAgain` 은 들어간 길(`doors`)만 바꾸고, `AddMac.ts` 가 방금 다시 읽은 `reach` 로 카드를 고치지 않는다. 진짜 앱은 포트가 늘 22 라 사람의 ssh 가 방금 닿은 주소(`door.seen`)가 카드에 함께 들어가서 보통은 안 난다고 본다(코드로만). 프록시(`ProxyJump`)로만 닿는 맥은 확인하지 않았다. 빼는 것은 된다. 트리거: 넣은 맥이 「Registering」에 머문다는 제보, 또는 `AddMac`·`signedInAgain` 을 다시 만질 때. 방향: 다시 들어갔을 때 호스트 키가 같으면 읽은 주소로 그 맥의 카드를 고치고 로그인을 다시 만든다.
+- **맥 그룹 API — 빼기는 Remote hosts 항목의 id 를 모름** (2026-12-25 #545 리뷰에서 확인) — `src/main/ControlApiService.ts` `removeFromMacGroup`·`macRemoval` 은 `groupMac` 에 등록 목록을 넘기지 않아 항목 id 나 주소로 부르면 `404 unknown_mac` 이다. 넣기는 둘 다 받는다. 틀린 맥이 빠지지는 않는다. 트리거: 항목 id 로 뺐다가 404 를 받았다는 제보, 또는 이 두 부름을 다시 만질 때. 방향: 넣기처럼 등록 목록에서 그 맥을 찾되, 멤버가 아닌 항목이면 멤버가 아니라고 말한다.
+- **맥 그룹 — 맥 셋에서 하나를 뺀 뒤 이 맥의 그룹 번호가 바뀌고 그 맥을 다시 고르면, 말없이 한 방향이 안 열림** (2026-12-25 384d8034 리뷰에서 가짜 망으로 재현, 전부터 · 매우 드묾 — 실제로 겪은 사람은 없음) — 빠진 줄 모르는 맥이 말하는 옛 그룹에 이 맥의 새 번호가 없어서, `src/main/group/MacGroup.ts` `opens` 가 그 방향이 앱의 로그인이었는지 알지 못한다. 빼고 다시 넣으면 풀릴 것으로 본다(안 돌림). 트리거: 멤버인데 한쪽에서만 안 열린다는 제보, 또는 `opens` 를 다시 만질 때. 방향: 이 맥이 전에 쓰던 번호로도 옛 그룹의 줄을 찾는다.
 - **T409 「a shell in the daemon outlives a killed app」 은 임시 폴더 이름이 길면 실패** (2026-12-24 restore-input-1224 회귀 실행에서 확인, 옛 앱도 같음) — `tests/terminal/t409-pty-daemon.spec.ts:133` 은 `T409-WHILE-AWAY-5` 가 한 줄에 있기를 기다리는데, macOS 기본 `$TMPDIR` 과 긴 호스트 이름이 프롬프트에 붙으면 화면 폭에서 접힌다. `TMPDIR=/tmp` 로는 통과. 트리거: T409 를 고치거나 새 기계에서 전체 시험을 돌릴 때. 방향: 접힌 줄을 이어 읽는다.
 - **T838 이 확인을 다 통과하고도 뒷정리에서 가끔 떨어짐** (2026-12-24 맥 그룹 머지 전 검사, june) — `tests/terminal/t838-host-restart.spec.ts` 의 `finally` 가 터미널 데몬을 SIGKILL 한 바로 뒤 임시 폴더를 `rmSync` 로 지운다. 그때 끝나던 zsh 가 `home/.zsh_history` 를 쓰면 `ENOTEMPTY … rmdir …/home` 이 난다(남은 폴더 넷에 모두 그 파일이 있었다). v1.61.1(39bc1dad)에서 20번 중 2번, 맥 그룹 e20eee03 에서 7번 중 2번. 제품 문제는 아니다. 트리거: 전체 시험이나 새벽 릴리즈가 이 줄로 또 멈추거나 T838 을 다시 만질 때. 방향: 셸이 끝난 것을 보고 지우거나, 시험용 HOME 에서 zsh 기록을 끈다.
 - **화면보다 긴 보통 승인은 잘려 안 보이는 윗부분만 다르면 Chat 카드가 구별하지 못함** (2026-12-23 approval-alert-1223 작업 중 확인, 고치지 않음) — `src/main/promptScreen.ts` `readApproval` 은 화면에 남은 글로 서명을 만들고, 삭제 명령일 때만 `whole` 이 아니면 `answerable: false` 로 막는다. 트리거: 긴 명령·편집 승인에 다른 창의 답이 들어갔다는 제보가 있거나 승인 카드를 다시 만질 때. 방향: 윗부분이 화면 밖이면 보통 승인도 터미널에서만 답하게 한다.
@@ -239,13 +245,6 @@ Any session may append to `## Open` without running a curation skill.
   - 지운 맥의 인박스 요청을 셋째 맥이 계속 전하면, 읽은 것이 다시 안 읽음으로 돌아올 수 있다(`SharedInbox.ts`).
 - 트리거 — 누가 이 중 하나를 겪거나 그 파일을 다시 고칠 때. 쓰던 답이 사라지는 첫 줄부터.
 
-### 폰 — 다른 맥의 체크리스트·Loop (Mac 짝: 결정 0034 조각 4–5)
-### 맥 그룹을 API 로 만들고 빼기 (2026-12-24 사람 결정: 열기 — 다음 그룹 PR)
-
-- 관찰 — 그룹은 API 로 읽기만 된다(`GET /v1/group`). 결정 0035 「Only the person adds or removes」 가 막아 두었고, 멤버의 `DELETE /v1/hosts/:host` 는 409 `in_group` 이다. 사람(12-24): 「당연히 필요하고 관리할 수 있어야」.
-- 방향 — 이미 등록된 맥끼리 묶기와 빼기를 REST·MCP 로. 화면과 같은 함수(`MacGroup.confirm`·`remove`·`removePlan`)를 쓴다. 새 맥 넣기는 암호를 물을 수 있어 화면에서만. 같은 PR 에서 0035 의 그 규칙을 먼저 고친다.
-- 트리거 — 맥 그룹이 든 첫 판(12-25 새벽 릴리즈 예정)이 나간 뒤.
-
 ### 폰에서 맥 그룹에 넣기·빼기 (2026-12-24 사람 결정: 백로그)
 
 - 관찰 — My Macs(보기·넣기·빼기)는 Mac 화면에만 있다(결정 0035). 폰에서 맥끼리의 로그인을 바꾸는 길은 없다.
@@ -256,7 +255,7 @@ Any session may append to `## Open` without running a curation skill.
 - 관찰 — 이어 둔 연결은 `/tmp/climanager-ssh-<uid>`(`src/main/index.ts` `remoteSshControlDir`)에 있고 이름을 누구나 짐작할 수 있다. 링크나 남의 폴더인지 보는 `privateFolder`(`src/main/group/groupFiles.ts`)는 그룹의 연결(`AddMac.ts`·`groupOverSsh.ts`)만 부른다. 같은 맥에 다른 사용자가 있을 때만 문제가 된다. 코드로만 확인.
 - 트리거 — 여러 사람이 쓰는 맥에서 원격 연결을 쓰거나 `remoteSshControlDir` 를 다시 만질 때. 방향 — 폴더를 만드는 자리마다 `privateFolder` 를 부른다.
 
-### 폰 — 다른 맥의 예약·체크리스트·Loop·인박스 (Mac 짝: 결정 0034 조각 3–6)
+### 폰 — 다른 맥의 체크리스트·Loop (Mac 짝: 결정 0034 조각 4–5)
 
 - 관찰 — 폰에는 체크리스트·Loop 화면이 없다(인박스·Autocron·봇의 질문만 있다). Mac 은 이제 어느 맥에서나 모든 맥의 것을 보고 고친다.
 - 트리거 — 밖에서 체크리스트를 볼 일이 생길 때. 방향 — 보기부터. 사본(`HostCatalog.items`)은 폰을 내는 맥에 이미 있다.
@@ -374,6 +373,12 @@ Any session may append to `## Open` without running a curation skill.
 - Trigger: 분할·탭 단축키를 고칠 때, 또는 CI 가 이 시험으로 빨개질 때.
 - Fix direction: 키를 누르기 직전 시험이 읽은 포커스 칸(`focused`)과 App 의 `activeSplitIndex` 를 같이 찍어 어느 쪽이 늦는지 가른다.
 - Owner: 없음
+
+### 폰 ↔ Mac 격차 — md 파일에서 고른 글에 Comment (Mac 짝: 4ca8bede)
+
+- 관찰 (2026-12-26) — Mac 은 Chat 이 연 `.md` 미리보기에서 글을 고르면 Comment · Copy 가 뜬다. 폰의 파일 패널(`phone/PhoneFilePanel.tsx`)에는 없다. 코멘트가 든 메시지의 말풍선과 카드는 공용 부품이라 폰에서도 갈라 보인다.
+- 트리거 — 폰에서 문서를 읽다가 그 글을 두고 답하고 싶다는 요청.
+- 방향 — `draftStore.commentInDraft` 는 그대로 쓰고, 단추 자리는 답장의 「Reply to selection」 처럼 패널 아래에 둔다(안드로이드의 선택 메뉴와 겹치지 않게). 입력 가능한 기기만.
 
 ### 폰 ↔ Mac 격차 — 「Send to agent…」가 폰에 없음 (Mac 짝: 6b9dff6e)
 - Discovered: 2026-12-23 fb-round-1223 — Mac 세션 메뉴에 받을 세션·글·빠른 답을 골라 보내는 창이 생겼다.
@@ -700,10 +705,10 @@ Any session may append to `## Open` without running a curation skill.
 
 ### P1 증명 스펙 대부분이 CI 에 없다
 - Discovered: 2026-12-05 verify-system 적용.
-- Evidence: `.github/workflows/ci.yml` 은 loop-counter · t1 · t4 · t5 · t6 · t7 · t8 · t9 · t31 만 돈다. P1 지도의 증명 스펙 t15 · t21 · t74 · t75 · t76 · t79 · t11 은 없다 — `ci-green` 이 초록이어도 그 기능은 증명되지 않는다. ship-bar `e2e-changed` 가 로컬 실행으로 메운다.
+- Evidence: `.github/workflows/ci.yml` 의 시험 목록에 P1 지도의 증명 스펙 t15 · t21 · t74 · t76 · t11 이 없다(t75 · t79 는 2026-12-27 에 넣음) — `ci-green` 이 초록이어도 그 기능은 증명되지 않는다. ship-bar `e2e-changed` 가 로컬 실행으로 메운다.
 - Why deferred: CI 시간(이미 25분 상한 근처)과 macOS 러너 비용을 사람이 정해야 한다. CI 는 T3 경로다.
 - Trigger: P1 회귀가 로컬 `e2e-changed` 를 건너뛰고 머지된 일이 한 번이라도 생기면.
-- Fix direction: 단위(app 안 띄우는) 스펙 t75 · t79 부터 ci.yml 에 더하고 시간을 잰다. 앱을 띄우는 t15 · t74 · t76 은 따로 판단.
+- Fix direction: 앱을 띄우는 것만 남았다. june 단독 실행 t21 2.8초 · t11 18.9초 · t76 33.6초 · t15 41.3초 · t74 98.7초(2026-12-26) — 넣을지는 맥 러너 대기부터 줄인 뒤 판단.
 - Owner: 없음
 
 ### 폰 ↔ Mac 격차 — 메모를 한눈에 보는 화면이 폰에 없다 (Mac 짝: Memos 탭)
@@ -1565,16 +1570,15 @@ Any session may append to `## Open` without running a curation skill.
   (예: 다른 터미널에서 붙임) running이 안 잡힌다.
 - Owner: 없음 (외부 의존)
 
-### `src/renderer/src/components/` — 디자인 토큰/컴포넌트 가이드가 없다
+### `src/renderer/src/components/` — 승인한 디자인 값을 공용 부품으로 묶고 자동 검사하기
 - Discovered: 2026-08-16, 저장소 ops 부트스트랩 중 구조 감사가 검출
-- Why deferred: 이번 요청은 문서 구조 정리였고, 디자인 가이드를 쓰려면 실제 토큰 체계를 먼저
-  정해야 한다. 없는 체계를 문서로 만들어내면 그 문서가 곧 거짓이 된다.
-- Trigger: 테마 커스터마이징(root `AGENTS.md`의 Future Improvements)에 착수하거나, 컴포넌트가
-  20개를 더 넘어 색·간격이 갈리기 시작할 때
-- Evidence: `audit-repository.mjs`가 component/token 파일 27개를 검출했고 인덱스된 디자인 가이드
-  없음. 현재 디자인 규칙은 `.claude/rules/tip-box-style.md` 한 건뿐이고 나머지는 컴포넌트마다
-  하드코딩된 Tailwind 클래스다 — 패널 배경 `bg-[#1e1e20]` 하나만 해도 9개 파일에 흩어져 있다.
-- Owner: Human Review (디자인 방향 결정 필요)
+- Why deferred: [맥 화면 규칙과 부품 값](design/README.md)은 정했다. 이번 단계는 문서까지다.
+  `src/renderer/src/design/tokens.css`, 공용 부품 다섯 가지, 모음 화면과 자동 검사는 아직 없다.
+- Trigger: 공지·봇 작업·예약 찾기·루프 복사가 main에 들어간 뒤 공용 부품 작업을 시작할 때.
+  이후 기존 화면은 그 화면을 고칠 때 맞춘다.
+- Evidence: `Bots/BotCronSection.tsx`와 `LoopDashboard/AutocronPanel.tsx`는 같은 Run now 단추를
+  서로 다른 크기로 그리고, `LoopDashboard/OwnerLoops.tsx`는 복사 결과를 따로 표시한다.
+- Owner: maintainer
 
 ### `src/main/AgentStatusResolver.ts` — OSC title 계층이 인터페이스만 있고 구현이 없다
 - Discovered: 2026-08-16, 공식 훅 통합 구현 중

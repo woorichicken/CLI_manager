@@ -14,13 +14,22 @@ import { ThreadChip } from './ThreadChip'
 const AGENT_NAMES: Record<ChatAgent, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode' }
 const COPIED_MS = 1500
 
+let turnFormatters: { time: Intl.DateTimeFormat; day: Intl.DateTimeFormat } | undefined
+
 /** "14:02" today, "11/2 14:02" another day — on hover (ovis TurnTime). */
 function turnTime(ts: string | null): string | undefined {
     if (!ts) return undefined
     const date = new Date(ts)
     if (Number.isNaN(date.getTime())) return undefined
-    const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    return date.toDateString() === new Date().toDateString() ? time : `${date.toLocaleDateString([], { month: 'numeric', day: 'numeric' })} ${time}`
+    if (!turnFormatters) {
+        turnFormatters = {
+            time: new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit' }),
+            day: new Intl.DateTimeFormat([], { month: 'numeric', day: 'numeric' })
+        }
+        queueMicrotask(() => { turnFormatters = undefined })
+    }
+    const time = turnFormatters.time.format(date)
+    return date.toDateString() === new Date().toDateString() ? time : `${turnFormatters.day.format(date)} ${time}`
 }
 
 /** One turn: the person's message as a bubble, or the agent's answer with its work folded in between. */

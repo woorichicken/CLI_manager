@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
+import { checklistProgress } from '../../../shared/bots'
 import { Checklist, ChecklistItem } from '../../../shared/types'
 import type { OwnerMac } from '../../../shared/sharedCrons'
 import type { SharedChecklistItem } from '../../../shared/sharedWork'
+import { CHECKLISTS_TAB_ID, requestAppPageTab } from './usePluginTabs'
 
 /**
  * Header checklists from main (ChecklistStore), kept current — the same module-level
@@ -64,12 +66,36 @@ function writeLastViewed(id: string): void {
     }
 }
 
-/** Opens the header's checklist panel on one checklist — a bot row's «needs you» count (sidebar Bots section). */
-export const SHOW_CHECKLIST_EVENT = 'climanager:show-checklist'
+interface LookedAt {
+    key: string | null
+    onMac: string | null
+}
+
+let lookedAt: LookedAt | null = null
+const lookedAtListeners = new Set<() => void>()
+const readLookedAt = (): LookedAt => (lookedAt ??= { key: readLastViewed(), onMac: null })
+
+function changeLookedAt(change: Partial<LookedAt>): void {
+    lookedAt = { ...readLookedAt(), ...change }
+    if (change.key) writeLastViewed(change.key)
+    for (const listener of lookedAtListeners) listener()
+}
+
+function subscribeLookedAt(listener: () => void): () => void {
+    lookedAtListeners.add(listener)
+    return () => lookedAtListeners.delete(listener)
+}
+
+const selectChecklist = (key: string): void => changeLookedAt({ key })
+const showMac = (onMac: string | null): void => changeLookedAt({ onMac })
+
+export function openChecklistsTab(): void {
+    requestAppPageTab(CHECKLISTS_TAB_ID, 'Checklists')
+}
 
 export function requestShowChecklist(id: string): void {
-    writeLastViewed(id)
-    window.dispatchEvent(new CustomEvent<string>(SHOW_CHECKLIST_EVENT, { detail: id }))
+    changeLookedAt({ key: id, onMac: null })
+    openChecklistsTab()
 }
 
 /** A checklist in the header: this Mac's, or a copy of another Mac's (decision 0034). */
@@ -99,7 +125,7 @@ function itemOfCopy(copy: SharedChecklistItem): ChecklistItem {
 let others: { macs: OwnerMac[]; checklists: HeaderChecklist[]; read: boolean } = { macs: [], checklists: [], read: false }
 
 /** Two Macs set up from one copy can hold checklists of the same id. */
-const keyOf = (list: HeaderChecklist): string => (list.other ? `${list.other.mac.id}/${list.id}` : list.id)
+export const checklistKey = (list: HeaderChecklist): string => (list.other ? `${list.other.mac.id}/${list.id}` : list.id)
 const othersListeners = new Set<() => void>()
 let stopOthers: (() => void) | null = null
 
@@ -140,6 +166,12 @@ function subscribeOthers(listener: () => void): () => void {
     }
 }
 
+export function inListOrder(lists: readonly HeaderChecklist[]): HeaderChecklist[] {
+    const finished = (list: HeaderChecklist): boolean => checklistProgress(list.items).complete
+    const open = lists.filter((list) => !finished(list)).sort((a, b) => (a.due ?? '9').localeCompare(b.due ?? '9'))
+    return [...open, ...lists.filter(finished)]
+}
+
 export interface CurrentChecklist {
     checklists: HeaderChecklist[]
     /** Whatever the filter shows. */
@@ -166,40 +198,24 @@ export interface CurrentChecklist {
 export function useCurrentChecklist(viewedWorkspaceId?: string): CurrentChecklist {
     const own = useChecklists()
     const elsewhere = useSyncExternalStore(subscribeOthers, () => others)
-    const [pickedMac, setOnMac] = useState<string | null>(null)
+    const { key: lastViewed, onMac: pickedMac } = useSyncExternalStore(subscribeLookedAt, readLookedAt)
     // a Mac that left the list takes its filter along
     const onMac = pickedMac === 'this' && elsewhere.macs.length > 0 ? 'this' : elsewhere.macs.some((mac) => mac.id === pickedMac) ? pickedMac : null
-    const all = useMemo<HeaderChecklist[]>(() => [...own, ...elsewhere.checklists], [own, elsewhere])
+    const all = useMemo<HeaderChecklist[]>(() => inListOrder([...own, ...elsewhere.checklists]), [own, elsewhere])
     const checklists = useMemo(() => all.filter((list) => onMac === null || (list.other?.mac.id ?? 'this') === onMac), [all, onMac])
-    const [lastViewed, setLastViewed] = useState<string | null>(readLastViewed)
-    const byKey = checklists.findIndex((c) => keyOf(c) === lastViewed)
+    const byKey = checklists.findIndex((c) => checklistKey(c) === lastViewed)
     const found = byKey >= 0 ? byKey : checklists.findIndex((c) => c.id === lastViewed)
-    const index = found >= 0 ? found : checklists.length > 0 ? 0 : -1
-
-    const select = useCallback((id: string) => {
-        setLastViewed(id)
-        writeLastViewed(id)
-    }, [])
-    useEffect(() => {
-        const onShow = (event: Event): void => {
-            const id = (event as CustomEvent<string>).detail
-            if (typeof id !== 'string') return
-            setOnMac(null)
-            select(id)
-        }
-        window.addEventListener(SHOW_CHECKLIST_EVENT, onShow)
-        return () => window.removeEventListener(SHOW_CHECKLIST_EVENT, onShow)
-    }, [select])
+    const index = found >= 0 ? found : Math.max(checklists.findIndex((c) => !c.other), checklists.length > 0 ? 0 : -1)
 
     // What the header shows is what was looked at: without this, a new checklist with an earlier
     // deadline would take the header over before the user ever picked one.
     // The other Macs' lists are read a moment after this Mac's: one of them that was looked at last is waited for.
-    const shownId = index >= 0 && (found >= 0 || elsewhere.read) ? keyOf(checklists[index]) : null
+    const shownId = index >= 0 && (found >= 0 || elsewhere.read) ? checklistKey(checklists[index]) : null
     useEffect(() => {
-        if (shownId && shownId !== lastViewed) select(shownId)
-    }, [shownId, lastViewed, select])
+        if (shownId && shownId !== lastViewed) selectChecklist(shownId)
+    }, [shownId, lastViewed])
 
-    // Only a change of project moves the header: paging ‹ › inside one project stays as picked.
+    // Only a change of project moves the header: picking another inside one project stays as picked.
     // A list that arrives after the switch (first load) does not count as a switch either.
     const followedWorkspaceRef = useRef<string | undefined>(undefined)
     useEffect(() => {
@@ -208,17 +224,17 @@ export function useCurrentChecklist(viewedWorkspaceId?: string): CurrentChecklis
         const shown = index >= 0 ? checklists[index] : null
         if (shown?.workspaceId === viewedWorkspaceId) return
         const match = checklists.find((c) => c.workspaceId === viewedWorkspaceId)
-        if (match) select(match.id)
-    }, [viewedWorkspaceId, checklists, index, select])
+        if (match) selectChecklist(match.id)
+    }, [viewedWorkspaceId, checklists, index])
 
     const page = useCallback(
         (delta: 1 | -1) => {
             if (checklists.length === 0) return
             const next = (Math.max(index, 0) + delta + checklists.length) % checklists.length
-            select(keyOf(checklists[next]))
+            selectChecklist(checklistKey(checklists[next]))
         },
-        [checklists, index, select]
+        [checklists, index]
     )
 
-    return { checklists, all, current: index >= 0 ? checklists[index] : null, index, page, select, macs: elsewhere.macs, onMac, setOnMac }
+    return { checklists, all, current: index >= 0 ? checklists[index] : null, index, page, select: selectChecklist, macs: elsewhere.macs, onMac, setOnMac: showMac }
 }

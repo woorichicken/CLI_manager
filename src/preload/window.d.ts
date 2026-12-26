@@ -5,9 +5,10 @@ import type { FitHereReason, FitHereResult, HostSize } from '../shared/types'
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, WorkspaceFolder, LoopState, LoopUpdatePayload, LoopSession, LoopDetectionConfig, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, NoticeView, NoticeDraft, NoticeCallResult, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, AppPageTabWithStatus } from '../shared/types'
 import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
 import type { StarReach, StarredMessage, StarReopenResult, StarResult, StarTurnRef } from '../shared/stars'
+import type { TextHookInput, TextHookResult, TextHooksState } from '../shared/textHooks'
 import type { ClosedMemo } from '../shared/closedMemos'
 import type { PhoneMacOrderEntry, PhoneState } from '../shared/types'
-import type { CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
+import type { CronInput, CronOpenTerminal, CronRun, CronSaveResult, CronState, CronView } from '../shared/autocron'
 import type { PhoneEndedSession, PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
 import type { BrowserWindowApi } from '../shared/browser'
@@ -47,12 +48,12 @@ declare global {
             updateRemoteHost: (id: string, input: import('../shared/remoteHosts').RemoteHostInput) => Promise<import('../shared/remoteHosts').RemoteHostSaveResult>
             removeRemoteHost: (id: string) => Promise<boolean>
             getMacGroup: () => Promise<import('../shared/macGroup').MacGroupView>
-            confirmMacGroup: (macIds: string[]) => Promise<{ ok: true } | { ok: false; message: string }>
+            confirmMacGroup: (macIds: string[], shown: import('../shared/macGroup').GroupShown) => Promise<{ ok: true } | { ok: false; message: string }>
             startAddMac: (address: string, newKey?: boolean) => Promise<import('../shared/macGroup').GroupAddStep>
             signInToMac: (cols: number, rows: number) => Promise<boolean>
             typeToMac: (data: string) => void
             lookAtMac: () => Promise<import('../shared/macGroup').GroupAddStep>
-            confirmAddMac: () => Promise<{ ok: true } | { ok: false; message: string }>
+            confirmAddMac: () => Promise<{ ok: true } | { ok: false; message: string; changed?: true }>
             cancelAddMac: () => Promise<void>
             onMacSignIn: (callback: (said: { data?: string; signedIn?: boolean }) => void) => () => void
             planMacRemoval: (macId: string) => Promise<import('../shared/macGroup').GroupRemovePlan | null>
@@ -325,7 +326,7 @@ declare global {
             // Autocron
             listCrons: () => Promise<IPCResult<CronState>>
             createCron: (input: CronInput) => Promise<IPCResult<CronView>>
-            updateCron: (id: string, input: CronInput) => Promise<IPCResult<CronView>>
+            updateCron: (id: string, input: CronInput, seen?: CronView) => Promise<CronSaveResult>
             removeCron: (id: string) => Promise<IPCResult<boolean>>
             runCron: (id: string) => Promise<IPCResult<CronRun>>
             openCronSession: (sessionId: string, terminal?: CronOpenTerminal) => Promise<IPCResult<boolean>>
@@ -395,6 +396,13 @@ declare global {
             /** Drops every read request (the inbox's «Clear read»); resolves to how many went. */
             clearInboxRead: () => Promise<number>
             /** Session notices (decision 0025) with every target session's state. */
+            getTextHooks: () => Promise<TextHooksState>
+            onTextHooksChanged: (callback: () => void) => () => void
+            saveTextHook: (id: string | null, input: TextHookInput) => Promise<TextHookResult>
+            removeTextHook: (id: string) => Promise<TextHookResult>
+            undoTextHook: (id: string) => Promise<TextHookResult>
+            suggestTextHookFiles: (typed: string) => Promise<string[]>
+            pickTextHookFile: () => Promise<string | null>
             getNotices: () => Promise<NoticeView[]>
             /** The other Macs a notice can go to (decision 0034). */
             getNoticeMacs: () => Promise<Array<{ id: string; name: string }>>

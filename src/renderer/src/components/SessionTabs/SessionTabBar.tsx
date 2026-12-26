@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { useSessionScreenStatus } from '../../hooks/useSessionScreenStatus'
 import { SCREEN_STATUS_COLORS, screenStatusTitle } from '../Sidebar/SessionItem'
@@ -25,7 +25,12 @@ export interface SessionTabEntry {
     remoteHost?: string
 }
 
+export interface SessionTabBarHandle {
+    startRename(id: string): boolean
+}
+
 interface SessionTabBarProps {
+    ref?: React.Ref<SessionTabBarHandle>
     tabs: SessionTabEntry[]
     /** The tab on screen: the active session, or the focused split pane. */
     activeId: string | null
@@ -69,7 +74,7 @@ export const RENAME_FOCUS_GRACE_MS = 600
  * 200px); when they do not fit the row scrolls sideways (wheel, trackpad) and the tab on screen is
  * scrolled into view.
  */
-export function SessionTabBar({ tabs, activeId, visibleIds, onSelect, onClose, onMove, menu, compact = false, onRename, pages = [], activePageId = null, onSelectPage, onClosePage, onArrangePages }: SessionTabBarProps): React.ReactElement | null {
+export function SessionTabBar({ ref, tabs, activeId, visibleIds, onSelect, onClose, onMove, menu, compact = false, onRename, pages = [], activePageId = null, onSelectPage, onClosePage, onArrangePages }: SessionTabBarProps): React.ReactElement | null {
     const rowRef = useRef<HTMLDivElement>(null)
     const [dropIndex, setDropIndexState] = useState<number | null>(null)
     // The drop reads the ref: dragover and drop can come before a render in between.
@@ -78,6 +83,17 @@ export function SessionTabBar({ tabs, activeId, visibleIds, onSelect, onClose, o
     const draggingRef = useRef<string | null>(null)
     const [menuAt, setMenuAt] = useState<{ id: string; x: number; y: number } | null>(null)
     const [renamingId, setRenamingId] = useState<string | null>(null)
+    useImperativeHandle(ref, () => ({
+        startRename(id) {
+            if (!onRename || activePageId || !tabs.some((tab) => tab.id === id)) return false
+            setRenamingId(id)
+            return true
+        }
+    }), [activePageId, onRename, tabs])
+    useLayoutEffect(() => {
+        if (!renamingId) return
+        rowRef.current?.querySelector(`[data-session-tab="${CSS.escape(renamingId)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }, [renamingId])
     // a tab closed mid-rename takes its edit with it — reopened later it is a plain tab
     useEffect(() => {
         if (renamingId && !tabs.some((tab) => tab.id === renamingId)) setRenamingId(null)
@@ -279,7 +295,7 @@ export function TabNameInput({ name, onFinish, label = 'Session name' }: { name:
                 finish(event.currentTarget.value)
             }}
             onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing) return
+                if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
                 // by keyboard: back to the terminal or Chat box, as the sidebar's rename (2436e3ba)
                 if (event.key === 'Enter') { event.preventDefault(); finish(event.currentTarget.value); returnFocusToSession() }
                 if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finish(null); returnFocusToSession() }
