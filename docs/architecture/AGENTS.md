@@ -75,7 +75,7 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
   - Claude Code: statusLine payload의 `rate_limits.five_hour` / `.seven_day`
   - Codex: `~/.codex/sessions/**/rollout-*.jsonl`의 `rate_limits` — **주간 윈도우 기준**
 - 임계값 알림(Settings › Agents)과 Control API `/v1/usage`는 계속 이 두 값을 쓴다.
-- StatusBar를 누르거나 폰에서 Usage를 열면 main의 `UsageListReader`가 같은 목록을 준다. [사용량 플러그인](plugins.md#usage)이 없으면 막대는 앱 값만, 목록은 agent-swap에서 읽고 빠진 서비스만 앱 값으로 채운다.
+- StatusBar를 누르거나 폰에서 Usage를 열면 main의 `UsageListReader`가 같은 목록을 준다. [사용량 플러그인](plugins.md#usage)이 없으면 막대는 앱 값만, 목록은 agent-swap에서 읽고 빠진 서비스는 앱 값으로 채운다. Claude 계정에 상태만 있으면 그 아래에 앱 수치를 붙인다.
 
 #### 10. Diff Review (NEW)
 - 헤더 Source Control 옆 버튼 → 중앙 모달

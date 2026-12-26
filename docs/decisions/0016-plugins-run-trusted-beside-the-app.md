@@ -112,6 +112,8 @@ Main asks the first enabled provider in install order. Using one whole answer av
 providers. If it fails, keep its last answer in memory and show its age and the failure. Until the first good answer,
 or without a provider, keep the direct `aswap list --json` reader and fill missing services from `UsageTracker`.
 This keeps the accounts visible on a Mac where the app was updated before the plugin was installed.
+When the direct Claude rows show only status messages, append the tracker's windows in their own row.
+The tracker cannot tell which account those numbers belong to.
 An account that needs attention can have no current numbers. Keep its name and non-`ok` status in both lists
 and on the bar for the active account. During an outage the lists retain the last reading with its timestamp.
 The bar has no timestamp, so it drops expired windows to avoid showing an old limit as current.
@@ -119,6 +121,11 @@ The bar has no timestamp, so it drops expired windows to avoid showing an old li
 Only an enabled provider warrants a periodic read for the visible bar. Without one, the bar follows the tracker and
 only opening or refreshing a list can start the login shell. Alerts, `/v1/usage` and remote sessions' Follow aswap
 keep their own inputs. Revisit the direct reader when people who rely on its account list have a replacement on every Mac.
+
+The bar asks every five minutes. A slow agent-swap reading can finish after the reply deadline and leave the
+one-minute cache before the next request. On a failure or deadline the plugin can return a successful reading
+up to 30 minutes old with its original timestamp. The app's last-answer notice still applies when the plugin
+returns an error.
 
 ## Consequences
 

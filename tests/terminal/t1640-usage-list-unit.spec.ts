@@ -65,6 +65,29 @@ test('T1640 a non-ok account survives missing or expired windows in plugin and d
     expect((await reader.read()).services).toEqual([{ ...service, rows: [problem] }])
 })
 
+test('T1640 status-only Claude accounts keep the app windows until a direct window is available', async () => {
+    const fiveHour = { label: '5h', usedPercent: 54, windowMinutes: 300, resetsAt: Date.parse(resetsAt) / 1000 }
+    const sevenDay = { ...fiveHour, label: '7d', usedPercent: 22, windowMinutes: 10080 }
+    const snapshot = { ...app, claude: { fiveHour, sevenDay, updatedAt: now } }
+    const read = (reset: string) => {
+        const swap = new AgentSwapReader(async () => JSON.stringify({ schemaVersion: 1, accounts: [
+            { alias: 'work', email: 'work@example.invalid', active: true, usageStatus: 'unavailable' },
+            { alias: 'home', email: 'home@example.invalid', usageStatus: 'api_key', lastGoodUsage: { sevenDay: { pct: 31, resetsAt: reset } } }
+        ] }), () => now)
+        return new UsageListReader(() => null, swap, () => snapshot, () => now).read()
+    }
+    const statusOnly = await read(readAt)
+    expect(statusOnly.services.map(s => s.agent)).toEqual(['claude', 'codex'])
+    expect(statusOnly.services[0].rows).toEqual([
+        { label: 'work', active: true, status: 'unavailable', windows: [] },
+        { label: 'home', active: false, status: 'api_key', windows: [] },
+        { windows: [{ label: '5h', usedPercent: 54, resetsAt }, { label: '7d', usedPercent: 22, resetsAt }] }
+    ])
+    const mixed = await read(resetsAt)
+    expect(mixed.services[0].rows).toHaveLength(2)
+    expect(mixed.services[0].rows[1].windows).toEqual([{ ...limit, usedPercent: 31 }])
+})
+
 test('T1640 finite usage above the limit is displayed at 100 percent', async () => {
     const windows = [100.4, -1, Infinity, '103', NaN].map(usedPercent => ({ ...limit, usedPercent }))
     const list = parseUsageList({ readAt, services: [{ ...service, rows: [{ ...account, windows }] }] }, now)

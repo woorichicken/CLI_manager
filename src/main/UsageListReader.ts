@@ -122,7 +122,17 @@ function fallbackList(snapshot: UsageSnapshot, swap: AgentSwapUsage | null, now:
     ]
     const stamp = swap?.readAt ?? Math.max(claude?.updatedAt ?? 0, codex?.updatedAt ?? 0)
     const readAt = new Date(stamp).toISOString()
-    const services = parseUsageList({ readAt, services: [direct[0], tracker[0], direct[1], tracker[1]] }, now)?.services ?? []
+    const fromSwap = parseUsageList({ readAt, services: direct }, now)?.services ?? []
+    const fromApp = parseUsageList({ readAt, services: tracker }, now)?.services ?? []
+    const services: UsageService[] = []
+    for (const agent of ['claude', 'codex']) {
+        const primary = fromSwap.find(service => service.agent === agent)
+        const fallback = fromApp.find(service => service.agent === agent)
+        if (primary && fallback && !primary.rows.some(row => row.windows.length)) {
+            services.push({ ...primary, rows: [...primary.rows, ...fallback.rows] })
+        } else if (primary) services.push(primary)
+        else if (fallback) services.push(fallback)
+    }
     return { readAt: services.length && stamp ? readAt : null, services }
 }
 

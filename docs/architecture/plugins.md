@@ -89,9 +89,10 @@ shown in Settings and readable over the Control API via `GET /v1/plugins`, `GET 
 The app calls the first enabled plugin that declares `usage`, in install order. A panel is optional.
 The visible Mac bar reads at startup and every five minutes. Opening the list on either device or refreshing it
 on the phone can also request a reading. Share work across concurrent calls and respect each provider's refresh limits.
-The agent-swap plugin uses `aswap list --json` and reuses a reading for 60 seconds. If a read takes more than
-12 seconds, it returns an error to the app. The same command can finish within 45 seconds of starting and
-supply the next reading.
+The agent-swap plugin runs one `aswap list --json` at a time and reuses a reading for 60 seconds.
+If a read fails or takes more than 12 seconds, the plugin returns its last success from the past 30 minutes
+with the original `readAt`. Without a recent success it returns an error. A slow command can keep running for
+up to 45 seconds from its start and supply the next reading.
 
 Return this shape in `result`. All times are ISO 8601 strings with a time zone.
 
@@ -125,8 +126,10 @@ Return this shape in `result`. All times are ISO 8601 strings with a time zone.
 - On failure, timeout or an invalid reply, the list names the unavailable provider by its manifest title.
   It shows the last good reading with its time. The Mac bar still drops windows as they expire.
   Until a good reading exists the list uses the same fallback as a Mac without a
-  usage plugin. The list reads agent-swap directly and fills missing services from the app. Without a plugin
-  the bar uses only the app's values. Usage alerts and Control API `/v1/usage` always use the app's own tracker.
+  usage plugin. The list reads agent-swap directly and fills missing services from the app. If the direct
+  Claude accounts have only status messages, the list keeps them and adds the app's current windows as a
+  separate row. Without a plugin the bar uses only the app's values. Usage alerts and Control API
+  `/v1/usage` always use the app's own tracker.
 
 See `src/main/UsageListReader.ts` and tests T1640 (reading), T1641 (views) and T126 (phone and plugin switching).
 
