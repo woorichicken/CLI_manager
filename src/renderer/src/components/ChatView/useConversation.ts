@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import type { ChatTransport, ConversationSnapshot } from '../../../../shared/conversation'
 import { CHAT_TURN_LIMIT } from '../../../../shared/conversation'
 
+const MAX_PARTS_TO_COMPARE = 64
+
 function sameTurnValue(left: unknown, right: unknown): boolean {
     if (Object.is(left, right)) return true
     if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false
@@ -21,7 +23,7 @@ export function reuseUnchangedTurns(previous: ConversationSnapshot, next: Conver
         previous.turns.length !== next.turns.length) return next
     const turns = next.turns.map((turn, index) => {
         const prior = previous.turns[index]
-        return sameTurnValue(prior, turn) ? prior : turn
+        return turn.parts.length <= MAX_PARTS_TO_COMPARE && sameTurnValue(prior, turn) ? prior : turn
     })
     return { ...next, turns }
 }

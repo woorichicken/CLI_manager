@@ -43,3 +43,16 @@ test('chat starts fresh when a page moves, a conversation changes or a session c
         expect(reuseUnchangedTurns(before, next)).toBe(next)
     }
 })
+
+test('chat takes a tool-heavy turn directly while still reusing its neighbors', () => {
+    const before = read()
+    const tool = before.turns[1].parts[0]
+    before.turns[1].parts = Array.from({ length: 500 }, () => ({ ...tool }))
+    const next = structuredClone(before)
+    const shown = reuseUnchangedTurns(before, next)
+    expect(shown.turns[0]).toBe(before.turns[0])
+    expect(shown.turns[1]).toBe(next.turns[1])
+    expect(shown.turns[2]).toBe(before.turns[2])
+    next.turns[1].parts.push({ kind: 'text', text: 'The final answer' })
+    expect(reuseUnchangedTurns(before, next)).toEqual(next)
+})
