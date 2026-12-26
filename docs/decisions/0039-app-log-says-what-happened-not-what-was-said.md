@@ -3,7 +3,7 @@ description: When adding a line to the app's own log, changing what it may hold,
 authority: Rationale for the app log — on by default, this Mac only, and built so that words have no way in
 status: active
 owner: maintainer
-last-reviewed: 2026-12-24
+last-reviewed: 2026-12-26
 ---
 
 # 0039. The app log says what happened, not what was said
@@ -34,8 +34,15 @@ recognise a conversation. The person chose on 2026-12-24: a log on this Mac, on 
 - **Bounded.** 2 MB a file, 20 MB in all, 14 days. The same line again is counted and told after 1 minute, 10, then hourly
   (`again`). Under 500 MB of free disk, or after a failed write, it rests for a minute and then says how many lines are missing (`left`).
 - **Reasons use the codes the app already has** (`ControlApiError.code`), so the log and an answer to a caller say the same.
-- **Events are changes, not beats**: `remote-chat-cut` after three failed requests in a row and `remote-chat-answers` once;
-  `remote-chat-behind` after a minute behind and `remote-chat-caught-up` once; `input-refused`, `input-not-submitted` and
+- **Remote Chat** records `remote-chat-cut` once per route during a run of failures. On the usual route (`kept`),
+  record the third failure or the second consecutive empty failure, whichever comes first. This preserves the
+  reason even if the [fresh request](0028-remote-chat-transcripts.md) succeeds. Record a failed `fresh` request
+  separately. The next answer produces one `remote-chat-answers`.
+  Keep the exit or timeout code in `why`. The `route` field describes the SSH options used. With logging on,
+  classify at most the first 4 KiB of stderr in memory and discard the text. Only a fixed `reason` can reach
+  the log (`mux`, `dns`, `host-key`, `denied`, `refused`, `timeout`, `unreachable`, `reset`, `closed`, or `other`
+  for unknown or absent text). The label describes a diagnostic and cannot establish the underlying cause.
+- **Other changes** include `remote-chat-behind` after a minute behind and `remote-chat-caught-up` once, `input-refused`, `input-not-submitted` and
   `input-into-shell` — input that went in is not logged. `not-tidied-at-start` names what could
   not be saved before the first window (`step`), once a start.
 
