@@ -164,15 +164,17 @@ test('T214 turns, loops and usage over the live Control API', async () => {
     // Claude arrives through the statusLine hook event, the only place its rate limits are exposed
     const spool = path.join(climanagerHome, 'events')
     fs.mkdirSync(spool, { recursive: true })
+    const fiveHourReset = Math.floor(Date.now() / 1000) + 3_600
+    const sevenDayReset = fiveHourReset + 86_400
     fs.writeFileSync(
         path.join(spool, 'ev-t214'),
-        JSON.stringify({ climanager: { source: 'claude-statusline' }, payload: { session_id: 'claude-sess-t214', context_window: { used_percentage: 62 }, rate_limits: { five_hour: { used_percentage: 23.5, resets_at: 1_800_000_000 }, seven_day: { used_percentage: 41.2, resets_at: 1_800_100_000 } } } })
+        JSON.stringify({ climanager: { source: 'claude-statusline' }, payload: { session_id: 'claude-sess-t214', context_window: { used_percentage: 62 }, rate_limits: { five_hour: { used_percentage: 23.5, resets_at: fiveHourReset }, seven_day: { used_percentage: 41.2, resets_at: sevenDayReset } } } })
     )
     await expect.poll(async () => (await api('/v1/usage')).json.claude?.fiveHour?.usedPercent, { timeout: 30_000 }).toBe(23.5)
     const both = (await api('/v1/usage')).json
     expect(both.claude).toMatchObject({
-        fiveHour: { usedPercent: 23.5, resetsAt: new Date(1_800_000_000_000).toISOString() },
-        sevenDay: { usedPercent: 41.2, resetsAt: new Date(1_800_100_000_000).toISOString() }
+        fiveHour: { usedPercent: 23.5, resetsAt: new Date(fiveHourReset * 1000).toISOString() },
+        sevenDay: { usedPercent: 41.2, resetsAt: new Date(sevenDayReset * 1000).toISOString() }
     })
     expect(both.updatedAt).toBe(new Date(Math.max(Date.parse(both.claude.updatedAt), Date.parse(both.codex.updatedAt))).toISOString())
     expect(both).not.toHaveProperty('agentSwap')

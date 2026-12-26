@@ -22,6 +22,20 @@ export interface DictationStatus {
     mic: 'authorized' | 'denied' | 'restricted' | 'notDetermined' | 'unknown'
 }
 
+export interface DictationLocaleOption {
+    /** locale identifier passed to the helper's `--locale` flag (e.g. "en_US", "ko_KR") */
+    id: string
+    /** human-readable label from macOS */
+    label: string
+}
+
+export interface DictationLocalesResult {
+    /** the Mac's default recognizer locale identifier, or "" when unavailable */
+    systemLocale: string
+    /** locales this Mac can recognize on the device */
+    locales: DictationLocaleOption[]
+}
+
 /** Why a listening run ended without words. */
 export type DictationErrorCode =
     | 'speech_denied'

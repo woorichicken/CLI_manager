@@ -211,14 +211,20 @@ export function frontmatterFields(text: string): Record<string, string> {
     if (body) fields[BODY_LINE] = body
     if (!match) return fields
     let key: string | null = null
+    const blocks = new Set<string>()
     for (const line of match[1].split(/\r?\n/)) {
         const pair = /^([A-Za-z][\w-]*):\s*(.*)$/.exec(line)
         if (pair) {
             key = pair[1]
-            fields[key] = pair[2].replace(/^["'>|]\s*|["']$/g, '').trim()
+            // `>-`, `|2`: the text is on the lines below, folded or as written; the sign is not part of it
+            fields[key] = pair[2].replace(/^[>|][-+\d]*(?=\s|$)/, '').trim()
+            if (fields[key] !== pair[2].trim()) blocks.add(key)
         } else if (key && /^\s+\S/.test(line)) {
             fields[key] = `${fields[key]} ${line.trim()}`.trim()
         }
+    }
+    for (const [name, value] of Object.entries(fields)) {
+        if (name !== BODY_LINE && !blocks.has(name)) fields[name] = value.replace(/^(["'])([\s\S]*)\1$/, '$2').trim()
     }
     return fields
 }
@@ -418,10 +424,11 @@ export interface ChatCommandDirs {
  * and project skills and command files. `terminal` marks the ones whose screen only the terminal can
  * show — the chat switches to the terminal after sending one.
  */
-export function createChatCommandLister(dirs: ChatCommandDirs): (agent: CommandAgent, cwd: string | undefined) => ChatCommand[] {
+export function createChatCommandLister(dirs: ChatCommandDirs): (agent: CommandAgent, cwd: string | undefined, claudeHome?: string) => ChatCommand[] {
     const cache = new Map<string, { at: number; commands: ChatCommand[] }>()
-    return (agent, cwd) => {
-        const key = `${agent}\0${cwd ?? ''}`
+    return (agent, cwd, claudeHome) => {
+        const config = claudeHome ?? dirs.claudeConfigDir()
+        const key = `${agent}\0${cwd ?? ''}\0${config}`
         const hit = cache.get(key)
         if (hit && Date.now() - hit.at < CACHE_MS) return hit.commands
         const budget: Budget = { folders: MAX_FOLDERS }
@@ -430,7 +437,6 @@ export function createChatCommandLister(dirs: ChatCommandDirs): (agent: CommandA
         if (agent === 'agy') {
             all.push(...agyCommands(dirs, ancestors))
         } else if (agent === 'claude') {
-            const config = dirs.claudeConfigDir()
             for (const skill of skillsIn(join(config, 'skills'), budget)) all.push({ name: skill.name, description: skill.description, source: 'skill' })
             for (const directory of ancestors) {
                 for (const skill of skillsIn(join(directory, '.claude', 'skills'), budget)) all.push({ name: skill.name, description: skill.description, source: 'project' })
@@ -483,7 +489,7 @@ export function createChatCommandLister(dirs: ChatCommandDirs): (agent: CommandA
             return true
         })
         if (agent === 'claude') {
-            const usage = claudeSkillUsage(dirs)
+            const usage = claudeSkillUsage({ home: dirs.home, claudeConfigDir: () => config })
             for (const command of commands) {
                 const uses = usage[command.name]
                 if (uses) command.uses = uses

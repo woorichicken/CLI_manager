@@ -69,10 +69,25 @@ function fail(name, detail, fix) {
     if (fix) log(`        → ${fix}`)
 }
 
-/** Combined stdout+stderr; many CLIs report on stderr even when they succeed. */
+/** `out` is stdout+stderr: many CLIs report on stderr even when they succeed. An answer to read is in `stdout`. */
 function run(cmd, args, options = {}) {
     const r = spawnSync(cmd, args, { encoding: 'utf-8', ...options })
-    return { ok: r.status === 0 && !r.error, out: `${r.stdout ?? ''}${r.stderr ?? ''}`, status: r.status }
+    return { ok: r.status === 0 && !r.error, out: `${r.stdout ?? ''}${r.stderr ?? ''}`, stdout: r.stdout ?? '', status: r.status }
+}
+
+const siteGit = (...args) => run('git', args, { cwd: SITE_DIR })
+const linesOf = (text) => text.split('\n').filter(Boolean)
+
+/** Without the person's psqlrc: what it switches on (timing) is printed into the answers. */
+const psql = (args, options) => run('psql', [process.env.DATABASE_URL, '-X', ...args], options)
+
+const PSQL_NO_CONNECTION = 2
+
+/** Why psql failed, without the database's address: its connection errors name the host, the user, even the whole URL. */
+function psqlFailure({ status, out }) {
+    if (status === null) return 'psql did not run'
+    if (status === PSQL_NO_CONNECTION) return 'no connection to the database'
+    return linesOf(out.split(process.env.DATABASE_URL).join('<DATABASE_URL>')).slice(-2).join(' ')
 }
 
 const dmgNames = (version) => [`cli-manager-${version}-arm64.dmg`, `cli-manager-${version}-x64.dmg`]
@@ -89,12 +104,80 @@ const dmgNames = (version) => [`cli-manager-${version}-arm64.dmg`, `cli-manager-
 function checkWebsiteUpToDate() {
     const fetched = run('git', ['fetch', '-q', 'origin', 'main'], { cwd: SITE_DIR })
     if (!fetched.ok) {
-        warn('could not fetch website origin', fetched.out.split('\n')[0])
+        fail('could not fetch website origin', fetched.out.split('\n')[0], 'without it nobody knows what the site has; run this again')
         return
     }
     const behind = run('git', ['rev-list', '--count', 'HEAD..origin/main'], { cwd: SITE_DIR }).out.trim()
     if (behind === '0') pass('website up to date with origin/main')
     else fail('website behind origin/main', `${behind} commit(s)`, `git -C ${SITE_DIR} pull --ff-only origin main`)
+}
+
+const linkedVersion = (text) => /cli-manager-(\d+\.\d+\.\d+)-/.exec(text)?.[1] ?? null
+const withLinksTo = (text, from, to) => text.split(`cli-manager-${from}-`).join(`cli-manager-${to}-`)
+const linkCommitSubject = (version) => `chore: v${version} 다운로드 링크 갱신`
+
+/**
+ * What keeps a commit from being the link commit this script makes for `version`, or null. Its text is compared, not
+ * only its subject and files: this checkout is shared, and an edit someone was making can end up in the same files.
+ */
+function whyNotLinkCommit(sha, version) {
+    const subject = siteGit('log', '-1', '--format=%s', sha)
+    if (!subject.ok || subject.stdout.trim() !== linkCommitSubject(version)) return 'not the link commit of this version'
+
+    const changed = siteGit('diff', '--no-renames', '--name-only', `${sha}^`, sha)
+    const files = linesOf(changed.stdout)
+    if (!changed.ok || files.length === 0) return 'its changes could not be read'
+    const others = files.filter((file) => !SITE_LINK_FILES.includes(file))
+    if (others.length > 0) return `it also changes ${others.join(', ')}`
+
+    const textAt = (rev, file) => siteGit('cat-file', 'blob', `${rev}:${file}`)
+    const from = linkedVersion(textAt(`${sha}^`, SITE_LINK_FILES[0]).stdout)
+    const mixed = files.filter((file) => {
+        const before = textAt(`${sha}^`, file)
+        const after = textAt(sha, file)
+        return !from || !before.ok || !after.ok || after.stdout !== withLinksTo(before.stdout, from, version)
+    })
+    return mixed.length > 0 ? `more than the version changed in ${mixed.join(', ')}` : null
+}
+
+/**
+ * The commit this run may push: HEAD, when it is the one commit ahead of origin/main and is this version's link commit.
+ * `{ sha: null }` when nothing is ahead. Anything else is told and left as it is, for a person: null.
+ */
+function readWaitingLinkCommit(version) {
+    const head = siteGit('rev-parse', 'HEAD')
+    const sha = head.stdout.trim()
+    const ahead = siteGit('log', '--format=%h %s', `origin/main..${sha}`)
+    if (!head.ok || !ahead.ok) {
+        fail('could not compare the website with origin/main', (head.ok ? ahead : head).out.split('\n')[0])
+        return null
+    }
+    const commits = linesOf(ahead.stdout)
+    if (commits.length === 0) return { sha: null }
+
+    const why = commits.length > 1 ? 'more than one' : whyNotLinkCommit(sha, version)
+    if (!why) return { sha, line: commits[0] }
+    fail('website has commits this script does not publish', `${commits.join(' | ')} — ${why}`, 'nothing was published or undone; a person looks at them and decides')
+    return null
+}
+
+const websiteBranch = () => siteGit('rev-parse', '--abbrev-ref', 'HEAD').out.trim()
+
+/**
+ * On main, clean, and nothing ahead of origin/main but this version's link commit. Asked before the upload and again
+ * before the files are written: the upload takes minutes, and other sessions work in this checkout.
+ */
+function checkWebsiteIsUntouched(version) {
+    const dirty = linesOf(siteGit('status', '--porcelain').out).filter((l) => !l.startsWith('??'))
+    if (dirty.length === 0) pass('website repo clean')
+    else fail('website repo has uncommitted changes', dirty.join(', '), 'an edit someone is making, or links an earlier run wrote and did not commit; a person finishes them or puts them back')
+
+    const branch = websiteBranch()
+    if (branch === 'main') pass('website on main')
+    else fail('website not on main', branch)
+
+    const waiting = readWaitingLinkCommit(version)
+    if (waiting?.sha) warn('website link commit not published yet', `${waiting.line} — the release run publishes it`)
 }
 
 function preflight(version, { skipChangelog }) {
@@ -120,16 +203,8 @@ function preflight(version, { skipChangelog }) {
     else fail('R2 credentials missing', missingR2.join(', '), `set them in ${ENV_FILE} or the environment`)
 
     if (existsSync(SITE_DIR)) {
-        const dirty = run('git', ['status', '--porcelain'], { cwd: SITE_DIR })
-            .out.split('\n').filter(Boolean).filter((l) => !l.startsWith('??'))
-        if (dirty.length === 0) pass('website repo clean')
-        else fail('website repo has uncommitted changes', dirty.join(', '), 'commit or stash there first')
-
-        const branch = run('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: SITE_DIR }).out.trim()
-        if (branch === 'main') pass('website on main')
-        else fail('website not on main', branch)
-
         checkWebsiteUpToDate()
+        checkWebsiteIsUntouched(version)
     } else {
         fail('website repo not found', SITE_DIR)
     }
@@ -143,9 +218,9 @@ function preflight(version, { skipChangelog }) {
         fail('DATABASE_URL not set', '', 'export it, or pass --skip-changelog')
         return
     }
-    const db = run('psql', [process.env.DATABASE_URL, '-t', '-A', '-c', 'select 1'])
+    const db = psql(['-t', '-A', '-c', 'select 1'])
     if (db.ok) pass('changelog database reachable')
-    else fail('cannot reach changelog database', db.out.split('\n')[0])
+    else fail('cannot reach changelog database', psqlFailure(db))
 }
 
 // ---------------------------------------------------------------------------
@@ -197,22 +272,24 @@ function verifyR2(version) {
 // Step 2 — website
 // ---------------------------------------------------------------------------
 
-function currentSiteVersion() {
-    const sample = readFileSync(join(SITE_DIR, SITE_LINK_FILES[0]), 'utf-8')
-    return /cli-manager-(\d+\.\d+\.\d+)-/.exec(sample)?.[1] ?? null
-}
+const currentSiteVersion = () => linkedVersion(readFileSync(join(SITE_DIR, SITE_LINK_FILES[0]), 'utf-8'))
 
+/** True when it wrote the new links — only then is there something of ours to commit. */
 function updateWebsite(version) {
     section('Website links')
+
+    checkWebsiteUpToDate()
+    checkWebsiteIsUntouched(version)
+    if (failed) return false
 
     const previous = currentSiteVersion()
     if (!previous) {
         fail('could not read current version from the site', SITE_LINK_FILES[0])
-        return
+        return false
     }
     if (previous === version) {
         pass('already at this version', version)
-        return
+        return false
     }
     pass('current site version', previous)
 
@@ -224,7 +301,7 @@ function updateWebsite(version) {
             continue
         }
         const before = readFileSync(path, 'utf-8')
-        const after = before.split(`cli-manager-${previous}-`).join(`cli-manager-${version}-`)
+        const after = withLinksTo(before, previous, version)
         if (after !== before) {
             writeFileSync(path, after)
             changed++
@@ -236,7 +313,7 @@ function updateWebsite(version) {
 
     if (changed === 0) {
         fail('no files were updated')
-        return
+        return false
     }
 
     // A file outside the known list would leave the old build linked somewhere.
@@ -244,28 +321,53 @@ function updateWebsite(version) {
         .out.split('\n').filter((l) => l && !l.includes('node_modules'))
     if (stale.length === 0) pass('no stale version references remain')
     else fail('stale references still present', stale.slice(0, 3).join(' | '), 'add those files to SITE_LINK_FILES')
+    return true
 }
 
-function commitWebsite(version) {
+/** Publishes the commit that was looked at, by its id: what reached `main` or the checkout since then stays here. */
+function pushLinkCommit(version) {
+    const branch = websiteBranch()
+    if (branch !== 'main') {
+        fail('website left main while this ran', branch, 'nothing was published; a person looks at the website repository')
+        return
+    }
+    const waiting = readWaitingLinkCommit(version)
+    if (!waiting) return
+    if (waiting.sha) {
+        const push = siteGit('push', 'origin', `${waiting.sha}:refs/heads/main`)
+        if (!push.ok) {
+            const moved = /\[(remote )?rejected\]/.test(push.out)
+            fail(
+                'push failed',
+                linesOf(push.out).filter((l) => !l.startsWith('hint:')).slice(-2).join(' '),
+                moved ? 'origin/main refused it or moved meanwhile; a person looks at both' : 'run this again; it publishes the link commit'
+            )
+            return
+        }
+        if (siteGit('rev-list', '--count', `origin/main..${waiting.sha}`).stdout.trim() !== '0') {
+            fail('push said it worked, but origin/main does not have the link commit', waiting.line)
+            return
+        }
+    }
+
+    const served = linkedVersion(siteGit('cat-file', 'blob', `origin/main:${SITE_LINK_FILES[0]}`).stdout)
+    if (served === version) pass('origin/main links to this version', version)
+    else fail('origin/main does not link to this version', served ?? 'no link found', 'a person looks at the website repository')
+}
+
+function commitWebsite(version, wroteLinks) {
     section('Website publish')
 
-    const dirty = run('git', ['status', '--porcelain'], { cwd: SITE_DIR })
-        .out.split('\n').filter(Boolean).filter((l) => !l.startsWith('??'))
-    if (dirty.length === 0) {
-        pass('nothing to commit')
-        return
-    }
+    if (wroteLinks) {
+        // only these files, as they are on disk: what someone staged beside them stays theirs
+        const commit = siteGit('commit', '-m', linkCommitSubject(version), '--', ...SITE_LINK_FILES)
+        if (!commit.ok) {
+            fail('commit failed', commit.out.split('\n')[0])
+            return
+        }
+    } else pass('nothing to commit')
 
-    for (const rel of SITE_LINK_FILES) run('git', ['add', rel], { cwd: SITE_DIR })
-    const commit = run('git', ['commit', '-m', `chore: v${version} 다운로드 링크 갱신`], { cwd: SITE_DIR })
-    if (!commit.ok) {
-        fail('commit failed', commit.out.split('\n')[0])
-        return
-    }
-
-    const push = run('git', ['push', 'origin', 'main'], { cwd: SITE_DIR })
-    if (push.ok) pass('pushed', 'origin/main')
-    else fail('push failed', push.out.split('\n').slice(-2).join(' '))
+    pushLinkCommit(version)
 }
 
 // ---------------------------------------------------------------------------
@@ -281,11 +383,14 @@ function insertChangelog(version, notesPath) {
     }
     const notes = JSON.parse(readFileSync(notesPath, 'utf-8'))
 
-    const existing = run('psql', [
-        process.env.DATABASE_URL, '-t', '-A',
-        '-c', `select count(*) from changelogs where version = 'v${version}'`
-    ])
-    if (existing.out.trim() !== '0') {
+    const existing = psql(['-t', '-A', '-c', `select count(*) from changelogs where version = 'v${version}'`])
+    const count = existing.stdout.trim()
+    if (!existing.ok || !/^\d+$/.test(count)) {
+        const why = existing.ok ? 'psql did not answer with a number' : psqlFailure(existing)
+        fail('could not ask whether the changelog entry exists', why, 'nothing was inserted; run this again')
+        return
+    }
+    if (count !== '0') {
         pass('changelog entry already exists', `v${version}`)
         return
     }
@@ -301,8 +406,7 @@ function insertChangelog(version, notesPath) {
         INSERT INTO changelogs (version, date, title, description, improvements, fixes, is_featured)
         VALUES (:'v', :'d', :'t', :'desc', :'imp'::jsonb, :'fix'::jsonb, true);
     `
-    const result = run('psql', [
-        process.env.DATABASE_URL,
+    const result = psql([
         '-v', 'ON_ERROR_STOP=1',
         '-v', `v=v${version}`,
         '-v', `d=${date}`,
@@ -313,15 +417,13 @@ function insertChangelog(version, notesPath) {
     ], { input: sql })
 
     if (!result.ok) {
-        fail('insert failed', result.out.split('\n').filter(Boolean).slice(-2).join(' '))
+        fail('insert failed', psqlFailure(result))
         return
     }
 
-    const readBack = run('psql', [
-        process.env.DATABASE_URL, '-t', '-A', '-F', '|',
-        '-c', `select version, date, title from changelogs where version = 'v${version}'`
-    ])
-    if (readBack.out.trim()) pass('changelog inserted', readBack.out.trim())
+    const readBack = psql(['-t', '-A', '-F', '|', '-c', `select version, date, title from changelogs where version = 'v${version}'`])
+    if (!readBack.ok) fail('inserted but not read back', psqlFailure(readBack), 'check the table manually')
+    else if (readBack.stdout.trim()) pass('changelog inserted', readBack.stdout.trim())
     else fail('inserted but not readable back', 'check the table manually')
 }
 
@@ -361,12 +463,12 @@ function main() {
         return 1
     }
 
-    updateWebsite(version)
+    const wroteLinks = updateWebsite(version)
     if (failed) {
         log('\nWEBSITE UPDATE FAILED — nothing committed.')
         return 1
     }
-    commitWebsite(version)
+    commitWebsite(version, wroteLinks)
 
     if (!skipChangelog) {
         if (!notesPath) warn('changelog skipped', 'no --notes given')

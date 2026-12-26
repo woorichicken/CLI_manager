@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
+import { keepDrawing } from '../../../../shared/terminalCopy'
 import { macNames, type GroupAddPlan, type GroupAddStep } from '../../../../shared/macGroup'
 
 const ROWS = 10
@@ -12,6 +13,7 @@ function SignIn({ onDone }: { onDone: (ok: boolean) => void }) {
     done.current = onDone
     useEffect(() => {
         const term = new Terminal({ rows: ROWS, cols: COLS, fontSize: 11, fontFamily: 'Menlo, Monaco, monospace', cursorBlink: true, scrollback: 200, theme: { background: '#000000', foreground: '#e0e0e0' } })
+        keepDrawing(term)
         term.open(box.current!)
         const stop = window.api.onMacSignIn((said) => {
             if (said.data !== undefined) term.write(said.data)

@@ -8,6 +8,7 @@ import { isBotTextName, saveBotCommand, saveBotText } from './botEdit'
 import { botPictureView, pictureDataUrl, readBotPicture, readBotProfile, saveBotProfile, type BotPictureBytes, type ShrinkPng } from './botProfile'
 import type { BotMemoryView, BotTidyDraftPrint } from '../shared/botMemoryTidy'
 import type { ChecklistAssignee } from '../shared/types'
+import { decideAgentCommand } from '../shared/agentCommand'
 import { CronChangedError, type TidyRunState } from './CronService'
 
 /** The parts of a stored session a bot needs. */
@@ -17,6 +18,7 @@ export interface BotSessionInfo {
     cliToolName?: string
     cliSessionId?: string
     cliCommand?: string
+    claudeConfigDir?: string
     /** Opened on a new conversation: the first message still owes the preamble. */
     botPreamble?: boolean
     /**
@@ -30,7 +32,6 @@ export interface BotSessionInfo {
 export interface BotTypeGuard {
     requireForeground?: boolean | 'not-shell'
     stillWanted?: () => boolean
-    refuseNewQuestion?: true
     personWords?: true
 }
 
@@ -47,7 +48,7 @@ export interface BotOpenInput {
      */
     preamble?: boolean
     /** A resume: the conversation the session goes on with, stored once its terminal has started so its Chat reads it at once. */
-    conversation?: { agent: 'claude' | 'codex'; id: string; command: string }
+    conversation?: { agent: 'claude' | 'codex'; id: string; command: string; claudeConfigDir?: string }
     client: string
     caller?: string
     guard: BotTypeGuard
@@ -75,7 +76,7 @@ export interface BotServiceDeps {
     send(sessionId: string, text: string, client: string, caller: string | undefined, guard: BotTypeGuard): Promise<boolean>
     /** Opens a session the Control API's way, carrying the bot mark and the lead role. */
     open(input: BotOpenInput): Promise<BotOpened>
-    resumeCommand(agent: 'claude' | 'codex', conversationId: string, command: string | undefined): Promise<string>
+    resumeCommand(agent: 'claude' | 'codex', conversationId: string, command: string | undefined, claudeConfigDir?: string): Promise<string>
     /** Writes `TerminalSession.bot` (null clears it) and tells the windows. */
     assign(sessionId: string, bot: string | null): void
     /** The session's shell has exited — a lead left like that is closed and the bot woken in a new session. */
@@ -451,16 +452,20 @@ export class BotService {
         const placed = this.deps.sessions().find((s) => s.id === session.id)
         if (!placed || !this.isOwnSession({ ...session, workspacePath: placed.workspacePath })) return
         if (!this.exists(session.bot)) return
+        const home = botHome(this.deps.root(), session.bot)
         const program = botCommandProgram(session.cliCommand)
+        const own = readBotCommand(home)
+        const ranOwnWords = [own, decideAgentCommand(own, 'claude').storedCommand].includes(session.cliCommand ?? '')
         const record: BotSessionRecord = {
             agent: session.cliToolName,
             conversationId: session.cliSessionId,
             ...(program ? { command: program } : {}),
+            ...(session.claudeConfigDir ? { claudeConfigDir: session.claudeConfigDir, ...(ranOwnWords ? {} : { otherWords: true }) } : {}),
             at: this.now()
         }
-        const home = botHome(this.deps.root(), session.bot)
         const before = readBotSession(home)
-        if (before && before.agent === record.agent && before.conversationId === record.conversationId && before.command === record.command) return
+        if (before && before.agent === record.agent && before.conversationId === record.conversationId && before.command === record.command
+            && before.claudeConfigDir === record.claudeConfigDir && before.otherWords === record.otherWords) return
         try {
             writeBotSession(home, record)
         } catch (error) {
@@ -580,8 +585,8 @@ export class BotService {
         const command = readBotCommand(home)
         const last = readBotSession(home)
         const resumable = Boolean(last && RESUMABLE_AGENTS.has(last.agent) && CONVERSATION_ID.test(last.conversationId))
-        const base = last ? resumeBase(command, last.command) : command
-        const startCommand = resumable && last ? await this.deps.resumeCommand(last.agent as 'claude' | 'codex', last.conversationId, base) : command
+        const base = last ? resumeBase(command, last.command, last.otherWords) : command
+        const startCommand = resumable && last ? await this.deps.resumeCommand(last.agent as 'claude' | 'codex', last.conversationId, base, last.claudeConfigDir) : command
         if (this.sessionOf(bot)) return 'recheck'
         if (guard.stillWanted && !guard.stillWanted()) {
             throw new ControlApiError(409, 'superseded', 'A newer request replaced this one before a session was opened.')
@@ -593,7 +598,7 @@ export class BotService {
             prompt: prompt ?? '',
             bot,
             ...(resumable ? {} : { preamble: true }),
-            ...(resumable && last ? { conversation: { agent: last.agent as 'claude' | 'codex', id: last.conversationId, command: base } } : {}),
+            ...(resumable && last ? { conversation: { agent: last.agent as 'claude' | 'codex', id: last.conversationId, command: base, ...(last.claudeConfigDir ? { claudeConfigDir: last.claudeConfigDir } : {}) } } : {}),
             client: origin.client,
             ...(origin.caller ? { caller: origin.caller } : {}),
             guard
@@ -620,7 +625,8 @@ export function realPlace(folder: string): string {
     }
 }
 
-export function resumeBase(command: string, lastProgram: string | undefined): string {
+export function resumeBase(command: string, lastProgram: string | undefined, otherWords = false): string {
+    if (otherWords) return lastProgram ?? 'claude'
     if (!lastProgram || botCommandProgram(command) === lastProgram) return command
     return lastProgram
 }

@@ -7,6 +7,7 @@ import { BOT_TEXT_SHOWN_MAX, keepsLockedLines } from '../../src/shared/bots'
 import { readBotDetails } from '../../src/main/botHomes'
 import { saveBotCommand, saveBotText } from '../../src/main/botEdit'
 import { botMemoryView, tidyBotMemory, undoBotMemoryTidy } from '../../src/main/botMemory'
+import { saveBotProfile } from '../../src/main/botProfile'
 import { ControlApiError, ControlApiService } from '../../src/main/ControlApiService'
 import { BotService } from '../../src/main/BotService'
 import { RemoteBots } from '../../src/main/RemoteBots'
@@ -204,6 +205,16 @@ test.describe('T793 bot edits (unit)', () => {
         expect(shown()).toMatchObject({ commandFixed: 'bad_config' })
         expect(code(() => saveBotCommand(home, { command: 'claude', revision }))).toBe('not_editable')
         expect(read('bot.json')).toBe('{ not json')
+    })
+
+    test('bot.json with characters that are not UTF-8 in another key: its command and its shown name are not saved over them', () => {
+        const kept = Buffer.concat([Buffer.from('{"command":"claude","note":"'), Buffer.from([0xb0, 0xa1]), Buffer.from('"}')])
+        fs.writeFileSync(at('bot.json'), kept)
+        const { commandRevision, commandFixed, command } = shown()
+        expect(code(() => saveBotCommand(home, { command: 'codex', revision: commandRevision ?? 'none' }))).toBe('not_editable')
+        expect(code(() => saveBotProfile(home, { displayName: 'Scout' }, () => null))).toBe('not_editable')
+        expect(fs.readFileSync(at('bot.json')).equals(kept)).toBe(true)
+        expect({ commandFixed, command }, 'it still says what a wake starts').toEqual({ commandFixed: 'bad_config', command: 'claude' })
     })
 
     test("another Mac's bot is saved through that Mac's routes; an older app, a change there and this Mac's API off are said", async () => {

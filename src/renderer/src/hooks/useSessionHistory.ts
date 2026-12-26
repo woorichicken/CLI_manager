@@ -9,6 +9,13 @@ interface HistoryState {
     current?: string
 }
 
+/** The steps that lead somewhere: a closed session is skipped, and so is one that would show what is on screen already. */
+function stepsFrom(ids: string[], onScreen: string | undefined, exists: (id: string) => boolean): string[] {
+    const open = ids.filter(exists)
+    while (open.length > 0 && open[open.length - 1] === onScreen) open.pop()
+    return open
+}
+
 export interface SessionHistory {
     canGoBack: boolean
     canGoForward: boolean
@@ -35,8 +42,12 @@ export function useSessionHistory(activeSessionId: string | undefined, sessionEx
         })
     }, [activeSessionId])
 
+    // both nearest step last
+    const backSteps = stepsFrom(history.back, activeSessionId, sessionExists)
+    const forwardSteps = stepsFrom([...history.forward].reverse(), activeSessionId, sessionExists)
+
     const goBack = (): string | undefined => {
-        const back = history.back.filter(sessionExists)
+        const back = [...backSteps]
         const target = back.pop()
         if (!target) return undefined
         const forward = history.current ? [history.current, ...history.forward] : history.forward
@@ -45,17 +56,18 @@ export function useSessionHistory(activeSessionId: string | undefined, sessionEx
     }
 
     const goForward = (): string | undefined => {
-        const forward = history.forward.filter(sessionExists)
-        const target = forward.shift()
+        const steps = [...forwardSteps]
+        const target = steps.pop()
         if (!target) return undefined
+        const forward = steps.reverse()
         const back = history.current ? [...history.back, history.current].slice(-MAX_HISTORY) : history.back
         setHistory({ back, forward, current: target })
         return target
     }
 
     return {
-        canGoBack: history.back.some(sessionExists),
-        canGoForward: history.forward.some(sessionExists),
+        canGoBack: backSteps.length > 0,
+        canGoForward: forwardSteps.length > 0,
         goBack,
         goForward
     }

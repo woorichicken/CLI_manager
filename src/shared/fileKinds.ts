@@ -25,3 +25,27 @@ export function fileExtension(path: string): string {
     const dot = name.lastIndexOf('.')
     return dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
 }
+
+/** Pictures and documents: what the Mac's own app only shows. */
+const PICTURES_AND_DOCUMENTS: ReadonlySet<string> = new Set([
+    ...IMAGE_EXTENSIONS, 'avif', 'heic', 'heif', 'tif', 'tiff',
+    'pdf', 'docx', 'doc', 'xlsx', 'xls', 'pptx', 'ppt', 'hwp', 'hwpx', 'rtf'
+])
+
+/** A file named in the terminal that opens in the Mac's own app; everything else opens in the code editor. */
+export function opensInOwnApp(path: string): boolean {
+    return PICTURES_AND_DOCUMENTS.has(fileExtension(path))
+}
+
+/** What a name leads to is a picture or a document, or of the very kind the name says. */
+export function isWhatItsNameSays(named: string, real: string): boolean {
+    return opensInOwnApp(real) || fileExtension(real) === fileExtension(named)
+}
+
+export const FINDER_ALIAS_HEAD_BYTES = 12
+
+/** A Finder alias is a regular file that begins `book….mark`; the Mac opens what it points to. */
+export function isFinderAlias(head: Uint8Array): boolean {
+    const text = String.fromCharCode(...head.subarray(0, FINDER_ALIAS_HEAD_BYTES))
+    return text.length === FINDER_ALIAS_HEAD_BYTES && text.startsWith('book') && text.endsWith('mark')
+}

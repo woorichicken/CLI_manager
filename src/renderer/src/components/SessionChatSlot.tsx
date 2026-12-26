@@ -5,7 +5,7 @@ import { forgetReturnedPrompt } from './ChatView'
 import { ThreadSessionChat } from './ChatView/ThreadSessionChat'
 import { setSessionPeek, setSessionViewMode, useSessionPeek, useSessionViewMode } from '../hooks/useSessionViewMode'
 import { electronChatTransport } from '../utils/electronChatTransport'
-import { showSessionTerminal } from '../utils/showSessionTerminal'
+import { showSessionTerminal, TERMINAL_FOCUS_TRIES } from '../utils/showSessionTerminal'
 
 /**
  * The Chat view over one session's terminal, when that session is switched to
@@ -87,8 +87,7 @@ export function SessionChatSlot({
             isThread={isThread}
             focusOnShow={terminalSeen.current || (shouldFocusOnShow?.() ?? true)}
             onOpenSessionTerminal={(childId, command) => {
-                setSessionViewMode(childId, 'terminal')
-                if (command) setSessionPeek(childId, command)
+                showSessionTerminal(childId, command, TERMINAL_FOCUS_TRIES)
                 onSessionLink?.(`climanager://session/${childId}`)
             }}
             onOpenTerminal={(command) => showSessionTerminal(sessionId, command)}

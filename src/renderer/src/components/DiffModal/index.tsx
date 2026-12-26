@@ -57,6 +57,12 @@ export function DiffModal({ workspace, sessions, activeSessionId, onClose }: Dif
     const [comment, setComment] = useState('')
     const [targetSessionId, setTargetSessionId] = useState<string | undefined>(activeSessionId ?? sessions[0]?.id)
     const [sending, setSending] = useState(false)
+    const [notSent, setNotSent] = useState<string | null>(null)
+
+    // The comment lives only here: the window stays until it is known whether it went.
+    const close = useCallback(() => {
+        if (!sending) onClose()
+    }, [sending, onClose])
 
     const loadSummary = useCallback(async () => {
         setLoading(true)
@@ -125,11 +131,11 @@ export function DiffModal({ workspace, sessions, activeSessionId, onClose }: Dif
             const target = event.target as HTMLElement | null
             if (target?.tagName === 'TEXTAREA' && comment.length > 0) return
             event.stopPropagation()
-            onClose()
+            close()
         }
         window.addEventListener('keydown', onKeyDown, true)
         return () => window.removeEventListener('keydown', onKeyDown, true)
-    }, [onClose, comment])
+    }, [close, comment])
 
     const selectedLines = useMemo<DiffLine[]>(() => {
         if (!fileDiff) return []
@@ -168,15 +174,19 @@ export function DiffModal({ workspace, sessions, activeSessionId, onClose }: Dif
     const handleSend = async () => {
         if (!canSend || !targetSessionId || !selectedPath) return
         setSending(true)
+        setNotSent(null)
         try {
             const prompt = buildReviewPrompt(selectedPath, selectedLines, comment.trim())
-            const result = await window.api.sendTextToTerminal(targetSessionId, prompt)
-            if (!result.success) {
-                setError(result.error ?? 'Failed to send to terminal')
+            const result = await window.api.sendChatMessage(targetSessionId, prompt)
+            const whyStay = result.status === 'rejected' ? result.message : result.status === 'sent' ? result.notice : undefined
+            if (whyStay) {
+                setNotSent(whyStay)
                 return
             }
             // Hand the user straight back to the agent so they can watch it react.
             onClose()
+        } catch (e) {
+            setNotSent(`The comment may not have been sent — look at the session before sending it again. ${e instanceof Error ? e.message : String(e)}`)
         } finally {
             setSending(false)
         }
@@ -188,7 +198,7 @@ export function DiffModal({ workspace, sessions, activeSessionId, onClose }: Dif
         <div
             className="fixed inset-0 flex items-center justify-center bg-black/60 backdrop-blur-sm"
             style={{ zIndex: MENU_Z_INDEX }}
-            onClick={onClose}
+            onClick={close}
         >
             <div
                 className="bg-[#1e1e20] border border-white/10 rounded-lg shadow-2xl flex flex-col"
@@ -238,7 +248,12 @@ export function DiffModal({ workspace, sessions, activeSessionId, onClose }: Dif
                     >
                         <RefreshCw size={14} className={`text-gray-400 ${loading ? 'animate-spin' : ''}`} />
                     </button>
-                    <button onClick={onClose} className="p-1.5 hover:bg-white/10 rounded transition-colors" title="Close (Esc)">
+                    <button
+                        onClick={close}
+                        disabled={sending}
+                        className="p-1.5 hover:bg-white/10 rounded transition-colors disabled:opacity-40"
+                        title="Close (Esc)"
+                    >
                         <X size={14} className="text-gray-400" />
                     </button>
                 </div>
@@ -380,18 +395,24 @@ export function DiffModal({ workspace, sessions, activeSessionId, onClose }: Dif
                                             : 'Select a file first'
                                     }
                                     disabled={!selectedPath}
+                                    readOnly={sending}
                                     className="flex-1 bg-black/30 border border-white/10 rounded px-2 py-1.5 text-xs text-white resize-none focus:outline-none focus:border-blue-500 disabled:opacity-50"
                                 />
                                 <button
                                     onClick={() => void handleSend()}
                                     disabled={!canSend}
                                     className="px-3 self-stretch bg-blue-600 text-white rounded text-xs hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
-                                    title="Send to the selected agent's terminal (⌘↵)"
+                                    title="Send to the selected agent (⌘↵)"
                                 >
                                     <Send size={13} />
-                                    Send
+                                    {sending ? 'Sending…' : 'Send'}
                                 </button>
                             </div>
+                            {notSent && (
+                                <p role="alert" data-testid="diff-not-sent" className="text-[11px] text-amber-400 mt-1.5">
+                                    {notSent}
+                                </p>
+                            )}
                             {sessions.length === 0 && (
                                 <p className="text-[11px] text-amber-400 mt-1.5">
                                     This workspace has no terminal session to send feedback to.

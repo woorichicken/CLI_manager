@@ -23,6 +23,9 @@ import { botTidyPrompt } from '../../src/shared/botMemoryTidy'
  * 5. With the Control API off (a second app): a tidy job made in the Loop tab still wakes the bot, waits for its draft
  *    and applies it — nothing of the tidy-up goes through the API.
  *
+ * 6. A MEMORY.md with characters that are not UTF-8 (a third app): the draft is refused with nothing written, the bot is
+ *    asked once, the Bots screen and the run say why, and saved as UTF-8 the next run tidies it.
+ *
  * Fails on the code before this change: the form has no Task field and `/v1/bots/:name/memory/tidy` is no route.
  */
 
@@ -221,5 +224,56 @@ test.describe('T602 bot memory tidy-up', () => {
         expect(entry).toMatchObject({ kind: 'apply', retired: ['- 2026-12-10 Release v1.53 is in progress'] })
         expect(fs.existsSync(path.join(made.home, '.climanager/tidy/draft.json'))).toBe(false)
         if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `t602-${LABEL}-api-off.png`) })
+    })
+
+    test('MEMORY.md that is not UTF-8: the tidy-up is refused, the bot is asked once, the Bots screen and the run say why, and saved as UTF-8 it goes again', async () => {
+        test.setTimeout(300_000)
+        const home = tempDir('climanger-t602-cp949-home-')
+        const person = tempDir('climanger-t602-cp949-person-')
+        const bin = tempDir('climanger-t602-cp949-bin-')
+        const promptLog = path.join(bin, 'prompts.log')
+        const agent = path.join(bin, 'tidy-agent')
+        fs.writeFileSync(agent, `#!/bin/sh\nexec node ${MOCK} "$@"\n`, { mode: 0o755 })
+        const made = createBotHome(path.join(home, 'bots'), { name: BOT, soul: 'I keep notes.', command: agent })
+        if (!made.ok) throw new Error(made.message)
+        const memoryFile = path.join(made.home, 'MEMORY.md')
+        // «주인: 아침에 보고» as an editor saves it in CP949
+        const broken = Buffer.concat([Buffer.from([0xc1, 0xd6, 0xc0, 0xce, 0x3a, 0x20, 0xbe, 0xc6, 0xc4, 0xa7, 0xbf, 0xa1, 0x20, 0xba, 0xb8, 0xb0, 0xed, 0x0a]), Buffer.from(MEMORY)])
+        fs.writeFileSync(memoryFile, broken)
+
+        ctx = await launchAppWithWorkspaces([{ id: 'ws-1', name: 'T602WS', path: person, sessions: [{ id: 't602-cp949-person', name: 'Person' }] }], {
+            settings: { controlApi: { enabled: true, port: 0 } },
+            env: { CLIMANAGER_HOME: home, TIDY_MOCK_LOG: promptLog }
+        })
+        const { page } = ctx
+        await expect.poll(() => fs.existsSync(path.join(home, 'control-api.json')), { timeout: 15_000 }).toBe(true)
+        const api = apiFor(home)
+        const job = await api('POST', '/v1/crons', { name: 'T602 not UTF-8', schedule: '0 3 1 1 *', mode: 'bot', bot: BOT, task: 'tidy', prompt: '', runNow: true })
+        expect(job.status).toBe(201)
+        const cron = `/v1/crons/${job.json.cron.id}`
+        const lastNote = async (): Promise<string> => (await api('GET', `${cron}/runs`)).json.runs[0]?.note ?? ''
+        await expect.poll(lastNote, { timeout: 90_000 }).toContain('draft refused: not_editable — MEMORY.md is not plain UTF-8 text')
+        expect(fs.readFileSync(memoryFile).equals(broken)).toBe(true)
+        expect(fs.existsSync(path.join(made.home, '.climanager/tidy/history'))).toBe(false)
+
+        await page.locator(`[data-sidebar-bot="${BOT}"] [data-sidebar-bot-row]`).click({ button: 'right' })
+        await page.locator(`[data-sidebar-bot-menu="${BOT}"] [data-sidebar-bot-settings]`).click()
+        const detail = page.locator(`[data-bot-detail="${BOT}"]`)
+        await expect(detail.locator('[data-bot-detail-refused="not_editable"]')).toContainText('MEMORY.md is not plain UTF-8 text', { timeout: 20_000 })
+        await expect(detail.locator('[data-bot-cron-last="failed"] [data-bot-cron-note]')).toContainText('Its owner has to save it as UTF-8 in an editor', { timeout: 20_000 })
+        if (SHOTS) {
+            fs.mkdirSync(SHOTS, { recursive: true })
+            await page.screenshot({ path: path.join(SHOTS, `t602-${LABEL}-not-utf8.png`) })
+        }
+        // Autocron looks at its jobs every half a minute: the refused one is not sent to the bot again
+        await page.waitForTimeout(40_000)
+        expect(fs.readFileSync(promptLog, 'utf-8').split('[Memory tidy-up] Read MEMORY.md').length - 1).toBe(1)
+        expect((await api('GET', `${cron}/runs`)).json.runs).toHaveLength(1)
+
+        fs.writeFileSync(memoryFile, `주인: 아침에 보고\n${MEMORY}`)
+        expect((await api('POST', `${cron}/run`)).status).toBe(200)
+        await expect.poll(lastNote, { timeout: 90_000 }).toMatch(/^tidied: /)
+        await expect(detail.locator('[data-bot-detail-refused]')).toHaveCount(0, { timeout: 20_000 })
+        expect(fs.readFileSync(memoryFile, 'utf-8').startsWith('주인: 아침에 보고\n# keeper')).toBe(true)
     })
 })

@@ -11,9 +11,10 @@ import { serializeTerminal } from '../shared/terminalSnapshot'
 import { runStyle, sameRunStyle, trimLineEnd, lineText, STYLED_LINE_CELLS, type CellColor, type CellStyle, type StyledLine, type TailLine } from '../shared/terminalStyle'
 import { TerminalManager } from './TerminalManager'
 import { codexWorkingRow, isAgyCancelFooter, isBusyRow, isInputBoxRule, rowsWithoutSnow, ScreenSummary, screenRetry, screenShowsBusy, screenShowsIdleInputBox, screenShowsUnusedInputBox, screenSummary } from './screenLines'
-import { readPrompt, readTimedApproval, type TimedApproval } from './promptScreen'
+import { asksToProceed, readPrompt, readTimedApproval, type TimedApproval } from './promptScreen'
 import type { AgentRetry } from '../shared/conversation'
 import { resizeKeepingBottom } from '../shared/terminalResize'
+import { keepDrawing, type CopyDamage, type TerminalCopy } from '../shared/terminalCopy'
 import { wrappedRowCells } from '../shared/terminalWrap'
 import { EraseStatsWindow, type EraseStatsSnapshot, formatEraseStats, formatEraseStatsForResize } from './eraseStats'
 import type { ResizeBufferDelta } from './TerminalEventLog'
@@ -102,8 +103,12 @@ const AWAITING_INPUT_PATTERNS = [
  */
 const CODEX_MENU_FOOTER = /^\s*enter (?:(?:select|default)\b.*\besc back|continue · esc skip)\s*$/i
 
-/** Parsing normally finishes in milliseconds; this only guards against a disposed mirror. */
+/** Parsing normally finishes in milliseconds: this long without any is a mirror that does not follow its terminal, or a disposed one. */
 const FLUSH_TIMEOUT_MS = 1000
+/** A timer this much later than asked says the process was blocked (or the Mac slept): the parser had no turn either. */
+const FLUSH_LATE_MS = 100
+const FLUSH_MAX_WAITS = 10
+const AWAITED_SCREEN_POLL_MS = 25
 
 /**
  * Sequences that take the cursor back to rows already drawn (CUP, HVP, VPA, CUU, CPL, save/restore, reverse index): a
@@ -181,8 +186,21 @@ export const holdsWords = (box: Pick<InputBox, 'typed' | 'typedWithCuts'>, words
     return false
 }
 
+/** What reads the mirror through a narrow slice of it. Only `false` says that the screen is behind. */
+export interface Flushes {
+    flush(id: string): Promise<boolean | void>
+}
+
+const damageOf = ({ copy }: Mirror): { damage?: CopyDamage } => {
+    const damage = copy.damage()
+    return damage ? { damage } : {}
+}
+
+const isStalled = (mirror: Mirror): boolean => mirror.stalledAt !== null && mirror.stalledAt === mirror.parsedCount
+
 interface Mirror {
     term: HeadlessTerminal
+    copy: TerminalCopy
     serializer: SerializeAddon
     lastOutputAt: number
     lastScreenChangeAt: number
@@ -193,6 +211,10 @@ interface Mirror {
     parsedCount: number
     /** how many output chunks arrived: two in the same millisecond still differ (lastOutputAt does not) */
     outputCount: number
+    /** `parsedCount` when a flush gave up on it; it is behind for as long as that number stays. */
+    stalledAt: number | null
+    /** since when its host was seen owing the screen (`TerminalManager.awaitsScreen`); null once it came */
+    awaitingSince: number | null
     exited: boolean
     /** Attached to a pty that was already running, so earlier output is missing. */
     partial: boolean
@@ -232,6 +254,7 @@ export interface TerminalSnapshot {
     data: string
     cols: number
     rows: number
+    damage?: CopyDamage
 }
 
 export class TerminalMirror {
@@ -260,6 +283,7 @@ export class TerminalMirror {
             if (!mirror) return
             mirror.exited = false
             mirror.partial = false
+            mirror.stalledAt = null
             // In-place restart reuses the mirror; drop the previous run's CSI stats.
             mirror.eraseStats.reset()
             this.resize(mirror, cols, rows)
@@ -309,7 +333,7 @@ export class TerminalMirror {
         term.loadAddon(serializer)
         const eraseStats = new EraseStatsWindow()
         const mirror: Mirror = {
-            term, serializer, lastOutputAt: 0, outputCount: 0, parsedCount: 0,
+            term, copy: keepDrawing(term, undefined, this.now), serializer, lastOutputAt: 0, outputCount: 0, parsedCount: 0, stalledAt: null, awaitingSince: null,
             lastScreenChangeAt: 0, screenText: '', rowsScrolled: false, lastRepaintAt: 0, exited: false,
             partial: this.terminals.hasTerminal(id), title: null, eraseStats, seeding: false, adopted: 0
         }
@@ -397,25 +421,81 @@ export class TerminalMirror {
      * daemon's copy, becomes this mirror's starting point — no marker and no clear, because the program is still
      * running and its screen is current. Resolves once parsed; the caller releases the held output after that.
      */
-    adopt(id: string, size: { cols: number; rows: number }, history: string, title: string | null = null): Promise<void> {
-        const existing = this.mirrors.get(id)
-        if (existing) existing.term.reset()
+    adopt(id: string, size: { cols: number; rows: number }, history: string, title: string | null = null, damage: CopyDamage | null = null): Promise<void> {
+        const isRefilled = this.mirrors.has(id)
         this.attach(id, size)
         const mirror = this.mirrors.get(id)
         if (!mirror) return Promise.resolve()
-        this.resize(mirror, size.cols, size.rows)
         // The serialized history has no title in it: OpencodeSessionSync reads OpenCode's session name there (R4).
         mirror.title = title
         mirror.adopted++
+        mirror.stalledAt = null
+        mirror.awaitingSince = null
         mirror.seeding = true
         return new Promise((resolve) => {
+            // in the queue: output still waiting there belongs to the screen this one replaces
+            mirror.term.write('', () => {
+                if (isRefilled) mirror.term.reset()
+                this.resize(mirror, size.cols, size.rows)
+                mirror.copy.restored(null)
+            })
             mirror.term.write(history, () => {
+                if (damage) mirror.copy.restored(damage)
                 this.refreshScreen(id, mirror)
                 mirror.seeding = false
                 mirror.eraseStats.reset()
                 resolve()
             })
         })
+    }
+
+    /**
+     * A new program starts where the last one's screen stands: what a failed step left unknown was about that one. The
+     * history stays. True when it was how things are drawn: the text was laid down again without it, and the views have to
+     * be drawn again too.
+     */
+    async startOver(id: string): Promise<boolean> {
+        const mirror = this.mirrors.get(id)
+        if (!mirror) return false
+        // the shell waits for this: nothing left to draw and nothing lost is the rule
+        if (!mirror.seeding && mirror.parsedCount === mirror.outputCount && !mirror.copy.damage()) return false
+        await this.flush(id)
+        return new Promise((resolve) => {
+            // a disposed mirror never calls back, and the new shell waits for this
+            const timer = setTimeout(() => resolve(false), FLUSH_TIMEOUT_MS)
+            const done = (relaid: boolean): void => {
+                clearTimeout(timer)
+                resolve(relaid)
+            }
+            mirror.term.write('', () => {
+                const damage = mirror.copy.damage()
+                if (!damage) return done(false)
+                const history = damage === 'modes' ? this.serialize(mirror, { forDisk: true }).data : null
+                if (history !== null) mirror.term.reset()
+                mirror.copy.restored(null)
+                if (history === null) return done(false)
+                mirror.seeding = true
+                mirror.term.write(history, () => {
+                    this.refreshScreen(id, mirror)
+                    mirror.seeding = false
+                    mirror.eraseStats.reset()
+                    done(true)
+                })
+            })
+        })
+    }
+
+    private serialize(mirror: Mirror, options: SnapshotOptions = {}): TerminalSnapshot {
+        return {
+            data: serializeTerminal(mirror.serializer, mirror.term, {
+                scrollback: MIRROR_SCROLLBACK,
+                excludeModes: options.forDisk,
+                excludeAltBuffer: options.forDisk
+            }),
+            cols: mirror.term.cols,
+            rows: mirror.term.rows,
+            ...damageOf(mirror)
+        }
     }
 
     /**
@@ -427,15 +507,7 @@ export class TerminalMirror {
     snapshot(id: string, options: SnapshotOptions = {}): Promise<TerminalSnapshot | null> {
         const mirror = this.mirrors.get(id)
         if (!mirror) return Promise.resolve(null)
-        const serialize = (): TerminalSnapshot => ({
-            data: serializeTerminal(mirror.serializer, mirror.term, {
-                scrollback: MIRROR_SCROLLBACK,
-                excludeModes: options.forDisk,
-                excludeAltBuffer: options.forDisk
-            }),
-            cols: mirror.term.cols,
-            rows: mirror.term.rows
-        })
+        const serialize = (): TerminalSnapshot => this.serialize(mirror, options)
         return new Promise((resolve) => {
             // A mirror disposed mid-flush never calls back; serialize what it has.
             const timer = setTimeout(() => resolve(this.mirrors.has(id) ? serialize() : null), FLUSH_TIMEOUT_MS)
@@ -454,9 +526,44 @@ export class TerminalMirror {
         this.refreshScreen(id, mirror)
     }
 
-    /** True when output printed before the mirror was attached is missing from it. */
+    /** True when output is missing from it: printed before the mirror was attached, or received and not parsed any more. */
     isPartial(id: string): boolean {
-        return this.mirrors.get(id)?.partial ?? false
+        const mirror = this.mirrors.get(id)
+        return !!mirror && (mirror.partial || isStalled(mirror) || !mirror.copy.isCurrent() || this.awaitsScreen(id))
+    }
+
+    /** Output was received that the mirror does not show yet. */
+    isBehind(id: string): boolean {
+        const mirror = this.mirrors.get(id)
+        return !!mirror && (mirror.parsedCount !== mirror.outputCount || isStalled(mirror) || !mirror.copy.isCurrent() || this.awaitsScreen(id))
+    }
+
+    /** Since when the screen shown is not the terminal's: a step of it was lost, its host was first seen owing the screen, or its last output. Null: it is. */
+    behindSince(id: string): number | null {
+        if (!this.isBehind(id)) return null
+        const mirror = this.mirrors.get(id)!
+        // neither moves on with the output that still comes
+        const since = [mirror.awaitingSince, mirror.copy.lostSince()].filter((at) => at !== null)
+        return since.length > 0 ? Math.min(...since) : mirror.lastOutputAt
+    }
+
+    private awaitsScreen(id: string): boolean {
+        const awaits = this.terminals.awaitsScreen?.(id) === true
+        const mirror = this.mirrors.get(id)
+        if (mirror) mirror.awaitingSince = awaits ? (mirror.awaitingSince ?? Date.now()) : null
+        return awaits
+    }
+
+    /** Waits for a screen its host owes. False only while it is still owed: what ends the wait needs no output after it. */
+    private async screenArrived(id: string, mirror: Mirror): Promise<boolean> {
+        while (this.mirrors.get(id) === mirror && this.awaitsScreen(id)) {
+            if (Date.now() - mirror.awaitingSince! >= FLUSH_TIMEOUT_MS) return false
+            const asked = Date.now()
+            await new Promise((resolve) => setTimeout(resolve, AWAITED_SCREEN_POLL_MS))
+            const late = Date.now() - asked - AWAITED_SCREEN_POLL_MS
+            if (late >= FLUSH_LATE_MS && mirror.awaitingSince !== null) mirror.awaitingSince += late
+        }
+        return true
     }
 
     detach(id: string): void {
@@ -947,16 +1054,72 @@ export class TerminalMirror {
      * answer. Only the bottom of the screen counts: an open question sits where
      * the input would be, while one that was already answered and scrolled up
      * is history. Rows of `typed`, the text just typed, ask nothing; key hints stay, it may quote a menu's.
+     *
+     * `into`: the Enter of `typed` is next. With the agent's input on screen that is where it goes, so only the rows
+     * under the input can ask: what the agent said above it, and what `typed` itself says, is no menu.
      */
-    showsAwaitingInput(id: string, purpose: 'guard' | 'status' = 'guard', typed?: string): boolean {
-        const lines = this.screen(id)
-        const own = typed?.replace(/[\s│┃]+/g, '')
+    showsAwaitingInput(id: string, purpose: 'guard' | 'status' = 'guard', typed?: string, into?: { agent?: string }): boolean {
+        let lines = this.screen(id)
+        const own = typed === undefined ? undefined : withoutSpaces(typed)
+        if (into && own !== undefined) {
+            const under = this.rowsUnderInput(id, lines, own, into.agent)
+            if (under) return asksToProceed(under) || codexQuestion(lines, questionRegion(under)) !== null || showsQuestion(questionRegion(under))
+            lines = this.withoutTypedLine(id, lines, own)
+        }
         const region = questionRegion(lines).filter((row) => /\b(?:enter|esc)\b/i.test(row) || !own?.includes(row.replace(/^[\s│┃]*[❯›>]|[\s│┃]+/g, '')))
-        if (codexQuestion(lines, region) !== null) return true
+        if (codexQuestion(lines, region) !== null || asksToProceed(linesUnderInputBox(lines))) return true
         if (!showsQuestion(region)) return false
         if (purpose === 'guard') return true
         const working = codexWorkingRow(lines)
         return working < 0 || showsQuestion(questionRegion(lines.slice(working)))
+    }
+
+    /** The rows under the agent's input, or null when it is not on screen: a menu took its place, or it was not drawn yet. */
+    private rowsUnderInput(id: string, lines: string[], own: string, agent?: string): string[] | null {
+        const isOurs = (rows: string[]): boolean => {
+            const shown = withoutSpaces(rows.join('')).replace(/^[❯›>]/, '')
+            return shown !== '' && own.includes(shown)
+        }
+        if (agent === 'opencode') {
+            const end = lines.findLastIndex((row) => OPENCODE_COMPOSER_END.test(row))
+            return end < 0 ? null : lines.slice(end + 1)
+        }
+        if (agent === 'codex') {
+            const buffer = this.mirrors.get(id)?.term.buffer.active
+            const cell = buffer?.getNullCell()
+            let end = lines.findLastIndex((row, at) =>
+                row.startsWith(CODEX_PROMPT_GLYPH) && !buffer?.getLine(buffer.viewportY + at)?.getCell(0, cell)?.isDim())
+            // a menu highlights its option with the same glyph; in the input that row is the beginning of the text
+            if (end < 0 || (/^›\s*\d+\.\s/.test(lines[end]) && !own.startsWith(withoutSpaces(lines[end]).slice(1)))) return null
+            while (end + 1 < lines.length && (lines[end + 1].trim() === '' || isOurs([lines[end + 1]]))) end++
+            return lines.slice(end + 1)
+        }
+        const rules = lines.flatMap((row, at) => (isInputBoxRule(row.trim()) ? [at] : [])).slice(-2)
+        const bottom = rules.at(-1)
+        if (bottom === undefined) return null
+        // one rule: a draft taller than the screen pushed the upper one off
+        const held = lines.slice(rules.length === 2 ? rules[0] + 1 : 0, bottom).filter((row) => row.trim() !== '')
+        const isPrompt = rules.length === 2 && PROMPT_LINE.test(held[0]?.trim() ?? '')
+        return isPrompt || isOurs(rules.length === 2 ? held : held.slice(-1)) ? lines.slice(bottom + 1) : null
+    }
+
+    /** The screen without `own` where the cursor's line ends in the whole of it, after a prompt: a shell's, not a menu's. */
+    private withoutTypedLine(id: string, lines: string[], own: string): string[] {
+        const buffer = this.mirrors.get(id)?.term.buffer.active
+        if (!buffer || !own) return lines
+        const cursorRow = buffer.cursorY
+        let shown = withoutSpaces(buffer.getLine(buffer.baseY + cursorRow)?.translateToString(true, 0, buffer.cursorX) ?? '')
+        if (!shown) return lines
+        let first = cursorRow
+        while (first > 0 && !shown.endsWith(own) && own.endsWith(shown)) shown = withoutSpaces(lines[--first] ?? '') + shown
+        const promptLength = shown.length - own.length
+        if (promptLength <= 0 || !shown.endsWith(own)) return lines
+        let prompt = ''
+        for (const char of lines[first]) {
+            if (withoutSpaces(prompt).length >= promptLength) break
+            prompt += char
+        }
+        return [...lines.slice(0, first), prompt, ...lines.slice(cursorRow + 1)]
     }
 
     /**
@@ -977,7 +1140,7 @@ export class TerminalMirror {
         const lines = this.screen(id)
         const under = linesUnderInputBox(lines)
         const region = questionRegion(under)
-        const asked = showsQuestion(region)
+        const asked = showsQuestion(region) || asksToProceed(under)
         if (asked && under === lines && asksInItsOwnWords(lines)) return { busy: false, question: questionLine(region) }
         if (screenShowsBusy(asked && under === lines ? region : lines)) {
             const retry = screenRetry(lines)
@@ -1021,21 +1184,41 @@ export class TerminalMirror {
     }
 
     /**
-     * Resolves once everything written so far has been parsed. xterm parses
+     * Waits until everything written so far has been parsed. xterm parses
      * asynchronously, so reading right after output arrives can miss the tail.
+     * False: it was not — what the mirror shows is older than the terminal, and nothing may be typed by it.
+     * True without a mirror: there is nothing to be behind of.
      */
-    flush(id: string): Promise<void> {
+    async flush(id: string): Promise<boolean> {
         const mirror = this.mirrors.get(id)
-        if (!mirror) return Promise.resolve()
-        // Bounded: a mirror disposed mid-flush (the session was released
-        // during a wait) never calls back, and a wait must not hang on it.
-        return new Promise((resolve) => {
-            const timer = setTimeout(resolve, FLUSH_TIMEOUT_MS)
+        if (!mirror) return true
+        if (isStalled(mirror)) return false
+        if (!(await this.screenArrived(id, mirror))) return false
+        if (this.mirrors.get(id) !== mirror) return true
+        const parsed = await new Promise<boolean>((resolve) => {
+            let timer: ReturnType<typeof setTimeout>
+            let waits = 0
+            const wait = (): void => {
+                const parsed = mirror.parsedCount
+                const due = Date.now() + FLUSH_TIMEOUT_MS
+                timer = setTimeout(() => {
+                    // Disposed mid-flush (the session was released during a wait): it never calls back.
+                    if (this.mirrors.get(id) !== mirror) return resolve(true)
+                    const moves = mirror.parsedCount !== parsed || Date.now() - due >= FLUSH_LATE_MS
+                    if (moves && ++waits < FLUSH_MAX_WAITS) return wait()
+                    mirror.stalledAt = mirror.parsedCount
+                    resolve(false)
+                }, FLUSH_TIMEOUT_MS)
+            }
+            wait()
             mirror.term.write('', () => {
                 clearTimeout(timer)
-                resolve()
+                mirror.stalledAt = null
+                resolve(true)
             })
         })
+        // the host may have begun to owe it meanwhile
+        return parsed && (await this.screenArrived(id, mirror)) && mirror.copy.isCurrent()
     }
 
     disposeAll(): void {
@@ -1089,6 +1272,11 @@ function cursorBelowContent(term: HeadlessTerminal): string {
     }
     // CSI row;col H is 1-based; \r\n from the last row scrolls instead of overwriting.
     return lastRow < 0 ? '\x1b[0m\x1b[1;1H' : `\x1b[0m\x1b[${lastRow + 1};1H\r\n`
+}
+
+/** Text to compare with what the screen shows of it, however it wrapped there and with a box drawn around it. */
+function withoutSpaces(text: string): string {
+    return text.replace(/[\s│┃]+/g, '')
 }
 
 function collapseSpaces(text: string): string {
@@ -1225,7 +1413,7 @@ function questionRegion(screen: string[]): string[] {
 function asksInItsOwnWords(screen: string[]): boolean {
     const lastOption = screen.findLastIndex((line) => /^\s*(?:❯\s*)?\d+\.\s/.test(line))
     if (lastOption < 0 || screen.slice(lastOption).some(isBusyRow)) return false
-    return readPrompt(screen.map((line) => (isBusyRow(line) ? '' : line)), 'claude')?.answerable === true
+    return asksToProceed(screen) || readPrompt(screen.map((line) => (isBusyRow(line) ? '' : line)), 'claude')?.answerable === true
 }
 
 // Codex request_user_input ends in “esc to interrupt”, like a running turn. Only a live

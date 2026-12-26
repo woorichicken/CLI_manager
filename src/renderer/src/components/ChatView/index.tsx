@@ -30,6 +30,7 @@ import { ChatFind } from './ChatFind'
 import { useStars, useWantedStar } from './useStars'
 import { draftBackAfterStop } from './draftHandoff'
 import { apiReplyTurns, artifactLinks, answerRepliedTo, chatOpenTitle, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, onlyLeftOutTurns, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, threadPaneWaiting, turnShown, turnsFilteredOut, userTurnWords, type ChatFilter, type FilteredOut, type ReturnedDraft, type TurnFilters } from './chatLib'
+import { moveFocusOutFromUnderCard } from '../../utils/sessionInputFocus'
 import { useShortcutHint } from '../../utils/shortcutHints'
 import './chat.css'
 
@@ -248,6 +249,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const [sent, setSent] = useState<SentWaiting[]>([])
     const [now, setNow] = useState(() => Date.now())
     const [picked, setPicked] = useState<number | null>(null)
+    const [pickProblem, setPickProblem] = useState<{ signature: string; text: string } | null>(null)
     const [gallery, setGallery] = useState<{ images: GalleryImage[]; index: number } | null>(null)
     const [chatNotice, setChatNotice] = useState<string | null>(null)
     useEffect(() => {
@@ -531,7 +533,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         () => {
             if (panelLike) return
             return onChatCommand(sessionId, (command) => {
-                if (command === 'focus') composer.current?.focus()
+                if (command === 'focus') { composer.current?.focus(); moveFocusOutFromUnderCard() }
                 else if (command === 'dictation') composer.current?.toggleDictation()
                 else if (command === 'find') setFind((current) => ({ open: true, focus: current.focus + 1 }))
                 // the status row's chips by keyboard (653d44b2) — Agents only while its chip is there to click
@@ -731,8 +733,10 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         const prompt = snapshot?.prompt
         const option = prompt?.options.find((item) => item.number === picked)
         setPicked(null)
+        setPickProblem(null)
         if (!prompt || !option) return
-        await transport.answerPrompt(sessionId, { signature: prompt.signature, optionIndex: option.index }).catch(() => undefined)
+        const result = await transport.answerPrompt(sessionId, { signature: prompt.signature, optionIndex: option.index }).catch(() => undefined)
+        if (result?.status === 'rejected') setPickProblem({ signature: prompt.signature, text: result.message })
         refresh()
     }, [picked, refresh, sessionId, snapshot?.prompt, transport])
 
@@ -1188,6 +1192,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                                 onOpenTerminal={() => onOpenTerminal()}
                                 onAnswered={refresh}
                                 picked={picked}
+                                pickProblem={pickProblem?.signature === prompt.signature ? pickProblem.text : null}
                                 onConfirmPick={() => void confirmPick()}
                                 onCancelPick={() => setPicked(null)}
                                 readOnly={readOnly}

@@ -612,7 +612,7 @@ for (const [nth, name] of [[1, 'first'], [2, 'second']] as const) {
                     drawn = new Promise(resolve => setTimeout(resolve, 90)).then(() => draw('x'))
                 })
             }
-            await redrawn
+            return redrawn
         }
         try {
             const result = await h.run().catch(error => error)

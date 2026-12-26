@@ -1,0 +1,50 @@
+  > Quoted note: keep it short.
+
+  ---
+
+  Done when it prints hi.
+
+⏺ Updated plan
+  ⎿  /plan to preview
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Ready to code?
+ Here is Claude's plan:
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Plan: greet
+
+ Use bold and inline code, see the docs (https://example.com/docs) and notes. 한글 줄도 하나
+ 넣는다: 파일을 만들고 다시 읽는다.
+
+ 1. Create hello.py:
+ print("hi")  # greet
+ 2. Check it
+    - [ ] runs with python3 hello.py
+    - [x] prints <hi> & nothing else
+
+ ┌───────────┬────────────────────────────────────────────────┬───────┐
+ │   File    │                Why it is there                 │ Size  │
+ ├───────────┼────────────────────────────────────────────────┼───────┤
+ │ hello.py  │ says hi to the person who runs it from a shell │ small │
+ ├───────────┼────────────────────────────────────────────────┼───────┤
+ │ README.md │ tells how to run it                            │ tiny  │
+ └───────────┴────────────────────────────────────────────────┴───────┘
+
+ ▎ Quoted note: keep it short.
+
+ ---
+
+ Done when it prints hi.
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Would you like to proceed?
+
+ ❯ 1. Yes, and use auto mode
+   2. Yes, manually approve edits
+   3. Tell Claude what to change
+      shift+tab to approve with this feedback
+
+ ctrl+g to edit in Vim · …pper-wilkinson-of-00000000-0000-0000-0000-000000000000.md · esc to cancel
+

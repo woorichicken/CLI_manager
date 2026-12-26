@@ -252,6 +252,12 @@ test.describe('ConversationService.fork', () => {
         const fromTranscript = setup({ cliCommand: 'cldy' }, { permissionMode: 'acceptEdits' })
         await fromTranscript.service.fork('parent', request())
         expect(fromTranscript.calls[0]).toMatchObject({ command: `claude --permission-mode acceptEdits --resume ${ID} --fork-session` })
+        // that prompt was in the default mode, which has no word of its own: named too, or the alias would choose
+        const asks = setup({ cliCommand: 'cldy' }, { permissionMode: 'default' })
+        await asks.service.fork('parent', request())
+        expect(asks.calls[0]).toMatchObject({ command: `claude --permission-mode default --resume ${ID} --fork-session`, cliCommand: 'claude --permission-mode default' })
+        await asks.service.fork('parent', request({ scope: 'excerpt' }))
+        expect(asks.calls[1]).toMatchObject({ command: 'claude --permission-mode default' })
         // nothing names a mode: the start command as before
         const unknown = setup({ cliCommand: saved })
         await unknown.service.fork('parent', request())

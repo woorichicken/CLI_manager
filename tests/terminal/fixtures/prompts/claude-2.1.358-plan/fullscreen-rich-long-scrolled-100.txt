@@ -1,0 +1,43 @@
+
+  ⎿  /plan to preview
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+                                           ↑
+   3. Confirm that hello.py exists in the
+      project root after it is created.
+   4. Confirm that hello.py is a regular
+      file and not a directory.
+   5. Open hello.py and verify that it
+      holds exactly one line of code.
+   6. Verify that the line calls print
+      with a single argument.
+   7. Verify that the string passed to
+      print is exactly "hi".
+   8. Check that the comment # greet
+      follows the call on the same line.
+   9. Check that there are two spaces
+      before the # in hello.py.
+   10. Make sure that hello.py contains
+       no import statements.
+   11. Make sure that hello.py defines no
+       functions of its own.
+   12. Make sure that hello.py defines no
+       classes of its own.
+   13. Verify that hello.py ends with a
+       trailing newline character.
+   14. Verify that hello.py has no
+       trailing blank lines beyond its
+       final \n.
+   15. Check that hello.py is saved as
+       UTF-8 so that python3 reads it
+       cleanly.                            ↓
+  ────────────────────────────────────────
+   Would you like to proceed?
+
+   ❯ 1. Yes, and use auto mode
+     2. Yes, manually approve edits
+     3. Tell Claude what to change
+        shift+tab to approve with this
+        feedback
+
+   ctrl+g to edit in Vim · …00000000.md ·
+   esc to cancel

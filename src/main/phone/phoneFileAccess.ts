@@ -1,8 +1,9 @@
+import { realpath } from 'fs/promises'
 import path from 'path'
 
 /**
- * Which files a phone may read: the pure half of the judgement (decision 0010). Plain strings in and answers out,
- * so its table can be tested without a disk — phoneFiles.ts does the disk half and the order of the steps.
+ * Which files a phone may read: the judgement of decision 0010. Plain strings in and answers out, so its table can be
+ * tested without a disk; only `protectedPlaces` asks the disk. phoneFiles.ts has the rest of the disk and the order.
  *
  * Macs read names without regard to case (`~/.SSH/id_rsa` is `~/.ssh/id_rsa`), so everything here compares in
  * lower case, in the composed form. The list errs towards refusing: a Keynote `.key` that will not open costs a
@@ -103,4 +104,17 @@ export function isProtectedPath(target: string, homes: readonly string[], extra:
     if (nameIsProtected(target)) return true
     if (extra.some((place) => isInside(target, place))) return true
     return homes.some((home) => PROTECTED_IN_HOME.some((place) => isInside(target, `${home.replace(/\/+$/, '')}/${place}`)))
+}
+
+/**
+ * What `isProtectedPath` compares with on this Mac: the home folder by both its names, and where each protected place
+ * really is — a place behind a symlink (a moved data folder, settings kept in a repository) is protected there too.
+ */
+export async function protectedPlaces(home: string, named: readonly string[] = []): Promise<{ homes: string[]; places: string[] }> {
+    const real = (place: string): Promise<string> => realpath(place).catch(() => place)
+    const realHome = await real(home)
+    const inHome = await Promise.all(PROTECTED_IN_HOME.map((place) => real(path.join(home, place))))
+    // a link up to the home folder or over it would protect everything
+    const moved = inHome.filter((place) => !isInside(realHome, place))
+    return { homes: [home, realHome], places: [...named, ...(await Promise.all(named.map(real))), ...moved] }
 }

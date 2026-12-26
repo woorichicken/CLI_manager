@@ -18,6 +18,7 @@ import { launchAppWithWorkspaces, closeApp, resizeMainWindow, LaunchResult, Seed
  */
 
 type StoredSession = { id: string; sessionFolderId?: string }
+type Box = { x: number; y: number; width: number; height: number }
 type StoredFolder = { id: string; name: string; isExpanded?: boolean }
 
 const readConfig = (userDataDir: string) => JSON.parse(fs.readFileSync(path.join(userDataDir, 'config.json'), 'utf-8'))
@@ -30,15 +31,30 @@ const storedSession = (userDataDir: string, id: string): StoredSession | undefin
     return undefined
 }
 
-/** Press on a sidebar row and move onto `target` with the mouse; the button stays down. */
+/** Where `row` and `target` are once neither has moved between two looks. */
+async function settledBoxes(row: Locator, target: Locator): Promise<{ from: Box; to: Box }> {
+    let last = ''
+    await expect
+        .poll(async () => {
+            const before = last
+            last = JSON.stringify({ from: await row.boundingBox(), to: await target.boundingBox() })
+            return last === before && !last.includes('null')
+        })
+        .toBe(true)
+    return JSON.parse(last) as { from: Box; to: Box }
+}
+
+/**
+ * Press on a sidebar row and move onto `target` with the mouse; the button stays down. The boxes are read once the
+ * list stands still: a folder that has just been made pushes the rows down (y 145 to 228), and a press at the old
+ * place lands on «No folder», where no drag starts.
+ */
 async function dragRowOver(page: Page, sessionId: string, target: Locator): Promise<void> {
-    const from = await page.locator(`[data-session-item="${sessionId}"]`).boundingBox()
-    const to = await target.boundingBox()
-    expect(from && to).toBeTruthy()
-    await page.mouse.move(from!.x + from!.width / 2, from!.y + from!.height / 2)
+    const { from, to } = await settledBoxes(page.locator(`[data-session-item="${sessionId}"]`), target)
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
     await page.mouse.down()
-    await page.mouse.move(from!.x + from!.width / 2 + 6, from!.y + from!.height / 2 + 6, { steps: 3 })
-    await page.mouse.move(to!.x + to!.width / 2, to!.y + to!.height / 2, { steps: 12 })
+    await page.mouse.move(from.x + from.width / 2 + 6, from.y + from.height / 2 + 6, { steps: 3 })
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 })
 }
 
 test.describe('T58 session folders', () => {
@@ -110,6 +126,7 @@ test.describe('T58 session folders', () => {
         // The heading folds the folder, and the header's fold-all button acts on session folders —
         // one press, out of the … menu since 09aa3d01.
         await dragRowOver(page, 's-a1', heading)
+        await expect(heading).toHaveAttribute('data-drop-state', 'over')
         await page.mouse.up()
         await expect(body.locator('[data-session-item="s-a1"]')).toBeVisible()
         await heading.click()

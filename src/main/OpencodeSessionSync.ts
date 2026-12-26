@@ -3,6 +3,7 @@ import { realpathSync, statSync } from 'fs'
 import path from 'path'
 import { OPENCODE_SESSION_ID, opencodeTitleStart } from './transcript/opencodeTranscript'
 import { hasSession, sessionsIn, sessionsTitled } from './transcript/opencodeStore'
+import { beforeOpencodePrompt, isInteractiveOpencode, opencodeArguments, opencodeStartCommand, resumableOpencodeCommand as resumableCommand } from '../shared/agentCommand'
 import type { StoredLink } from './ClaudeSessionSync'
 
 /**
@@ -70,15 +71,9 @@ const DEFAULT_FULL_SCAN_MS = 30_000
 const MAX_DEPTH = 4
 /** ps prints whole seconds: a session made in the process's first second still counts. */
 const START_SLACK_MS = 2_000
+const PS_TIMEOUT_MS = 10_000
 /** lsof must not hold a tick forever (a network volume): the tick gives up, the next tries again. */
 const LSOF_TIMEOUT_MS = 10_000
-/** OpenCode 1.x/2.x subcommands outside the full-screen TUI, and CLI-only global switches. */
-const NOT_INTERACTIVE = new Set(['acp', 'agent', 'api', 'attach', 'auth', 'completion', 'db', 'debug', 'export', 'github', 'import', 'machine', 'mcp', 'mini', 'models', 'pair', 'plugin', 'pr', 'providers', 'reload', 'run', 'serve', 'service', 'session', 'stats', 'uninstall', 'update', 'upgrade', 'web', '-h', '--help', '-v', '--version', '--wizard', '--completions'])
-/** Its options that take a value, so the value stays with its option. */
-const VALUE_FLAGS = new Set(['-m', '--model', '--agent', '--port', '--hostname', '--log-level', '--mdns-domain', '--cors', '--server'])
-/** Options that name the session or the first prompt: dropped from a restart command (`--session <id>` is added). */
-const SESSION_FLAGS = new Set(['-s', '--session', '--prompt'])
-const SESSION_SWITCHES = new Set(['-c', '--continue', '--fork'])
 
 export class OpencodeSessionSync {
     private timer: NodeJS.Timeout | null = null
@@ -147,21 +142,31 @@ export class OpencodeSessionSync {
         if (mark === this.mark && titles === this.titles && now - this.scannedAt < (this.deps.fullScanMs ?? DEFAULT_FULL_SCAN_MS)) return
         const rows = await (this.deps.processes ?? readProcesses)()
         if (rows.length === 0) return // ps failed: next tick tries again
-        this.mark = mark
-        this.titles = titles
-        this.scannedAt = now
         const parents = new Map(rows.map((row) => [row.pid, row.ppid]))
         // a session bound to one terminal is no candidate for another in this pass
         const taken = new Set<string>()
         const found: { terminalId: string; id: string; args: string; pid: number }[] = []
+        const failed: { terminalId: string; named: string | null }[] = []
         for (const row of rows) {
             if (!isInteractiveOpencode(row.args)) continue
             const terminalId = terminalOf(row.pid, parents, ptyPids)
             if (!terminalId) continue
-            const id = await this.sessionOf(row, terminalId, store, rows, now, taken)
+            let id: string | null
+            try {
+                id = await this.sessionOf(row, terminalId, store, rows, now, taken)
+            } catch (error) {
+                console.warn('[OpencodeSessionSync] session lookup failed:', error)
+                failed.push({ terminalId, named: namedSession(row.args) })
+                continue
+            }
             if (!id) continue
             taken.add(id)
             found.push({ terminalId, id, args: row.args, pid: row.pid })
+        }
+        if (failed.length === 0) {
+            this.mark = mark
+            this.titles = titles
+            this.scannedAt = now
         }
         // the saved links, read once and only when a repeat is about to be skipped
         let links: ReadonlyMap<string, StoredLink> | undefined | null = null
@@ -176,7 +181,13 @@ export class OpencodeSessionSync {
             }
             return Boolean(link.cliSessionId) && this.reportedFrom.get(terminalId) === process
         }
+        const shownTitle = (terminalId: string): string | null => opencodeTitleStart(this.deps.title(terminalId) ?? '')
+        const mayBeOfAFailedOne = (terminalId: string, id: string): boolean => {
+            const title = shownTitle(terminalId)
+            return failed.some((other) => other.named === id || this.reported.get(other.terminalId) === id || (title !== null && shownTitle(other.terminalId) === title))
+        }
         for (const { terminalId, id, args, pid } of found) {
+            if (this.reported.get(terminalId) !== id && mayBeOfAFailedOne(terminalId, id)) continue
             if (repeat(terminalId, id, String(pid))) continue
             this.reported.set(terminalId, id)
             this.reportedFrom.set(terminalId, String(pid))
@@ -236,19 +247,6 @@ function realpath(folder: string): string {
     }
 }
 
-function words(args: string): string[] {
-    return args.trim().split(/\s+/).filter(Boolean)
-}
-
-/** The words after the opencode program — the native `opencode` (Homebrew runs `opencode.exe`), or a script run by node/bun — or null. */
-function opencodeArguments(args: string): string[] | null {
-    const all = words(args)
-    const program = all[0] ? path.basename(all[0]) : ''
-    if (program === 'opencode' || program === 'opencode.exe') return all.slice(1)
-    if ((program === 'node' || program === 'bun') && all[1] && path.basename(all[1]) === 'opencode') return all.slice(2)
-    return null
-}
-
 /** 2.4.3 puts the standalone TUI's SQLite connection in this direct child. */
 function isPrivateServer(args: string): boolean {
     const rest = opencodeArguments(args)
@@ -260,58 +258,17 @@ function storeFromFiles(files: string[]): string | undefined {
     return stores.find((file) => path.basename(path.dirname(file)) === 'opencode') ?? stores[0]
 }
 
-/** An opencode that shows a session in its TUI: not a subcommand (`run`, `serve`, `session list` …). */
-export function isInteractiveOpencode(args: string): boolean {
-    const rest = opencodeArguments(args)
-    if (rest === null) return false
-    if (rest.some((word) => NOT_INTERACTIVE.has(word.split('=')[0]) && word.startsWith('-'))) return false
-    // the first plain word is a subcommand or the project folder (`opencode ~/work`)
-    const first = rest.find((word, index) => !word.startsWith('-') && !VALUE_FLAGS.has(rest[index - 1] ?? '') && !SESSION_FLAGS.has(rest[index - 1] ?? ''))
-    return first === undefined || !NOT_INTERACTIVE.has(first)
-}
+export { isInteractiveOpencode, opencodeStartCommand, resumableCommand }
 
 /** The session `--session <id>` / `-s <id>` / `--session=<id>` names, or null. */
 export function namedSession(args: string): string | null {
-    const rest = opencodeArguments(args) ?? []
+    const rest = beforeOpencodePrompt(opencodeArguments(args) ?? [])
     for (let i = 0; i < rest.length; i++) {
         const word = rest[i]
         const value = word === '-s' || word === '--session' ? rest[i + 1] : /^--session=(.+)$/.exec(word)?.[1]
         if (value !== undefined) return OPENCODE_SESSION_ID.test(value) ? value : null
     }
     return null
-}
-
-/**
- * The command that started opencode, without the session it named and its first prompt, so `--session <id>`
- * can be added. A command line `ps` cannot hand back word for word (quotes, braces) is reduced to `opencode`;
- * a project folder argument is dropped (the restart runs in the session's folder).
- */
-export function resumableCommand(args: string): string {
-    const rest = opencodeArguments(args)
-    if (rest === null || /["'{}\\$`]/.test(args)) return 'opencode'
-    const kept: string[] = ['opencode']
-    for (let i = 0; i < rest.length; i++) {
-        const word = rest[i]
-        if (SESSION_SWITCHES.has(word)) continue
-        if (SESSION_FLAGS.has(word)) {
-            i++
-            continue
-        }
-        if (/^--(?:session|prompt)=/.test(word)) continue
-        if (!word.startsWith('-')) continue
-        kept.push(word)
-        if (VALUE_FLAGS.has(word) && i + 1 < rest.length) kept.push(rest[++i])
-    }
-    return kept.join(' ')
-}
-
-/**
- * The stored start command, when it is one `resumableCommand` could have made: `opencode` and plain flags.
- * Anything else (it is typed into the shell on restart) falls back to plain `opencode`.
- */
-export function opencodeStartCommand(stored: string | undefined): string {
-    // single spaces only: `\s` would take a newline, and the shell runs what follows it (agy review 11-25)
-    return stored && /^opencode(?: [A-Za-z0-9_.:=/@+,-]+)*$/.test(stored.trim()) ? stored.trim() : 'opencode'
 }
 
 function terminalOf(pid: number, parents: Map<number, number>, ptyPids: Map<number, string>): string | null {
@@ -338,7 +295,7 @@ export function etimeSeconds(value: string): number {
 
 function readProcesses(): Promise<OpencodeProcess[]> {
     return new Promise((resolve) => {
-        execFile('ps', ['-axww', '-o', 'pid=,ppid=,etime=,args='], { maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => {
+        execFile('ps', ['-axww', '-o', 'pid=,ppid=,etime=,args='], { maxBuffer: 16 * 1024 * 1024, timeout: PS_TIMEOUT_MS, killSignal: 'SIGKILL' }, (error, stdout) => {
             if (error) return resolve([])
             const rows: OpencodeProcess[] = []
             for (const line of stdout.split('\n')) {
@@ -353,7 +310,9 @@ function readProcesses(): Promise<OpencodeProcess[]> {
 /** The process's folder (`cwd`) and its open files, from one `lsof`. */
 function readOpenFiles(pid: number): Promise<{ cwd: string | null; files: string[] }> {
     return new Promise((resolve) => {
-        execFile('lsof', ['-a', '-p', String(pid), '-Ffn'], { maxBuffer: 8 * 1024 * 1024, timeout: LSOF_TIMEOUT_MS }, (_error, stdout) => {
+        execFile('lsof', ['-a', '-p', String(pid), '-Ffn'], { maxBuffer: 8 * 1024 * 1024, timeout: LSOF_TIMEOUT_MS, killSignal: 'SIGKILL' }, (error, stdout) => {
+            // the folder alone, without the store it holds open, would be looked for in the usual store
+            if (error?.killed) return resolve({ cwd: null, files: [] })
             // lsof exits 1 when some descriptors could not be read: what it printed still counts
             resolve(parseOpenFiles(stdout ?? ''))
         })

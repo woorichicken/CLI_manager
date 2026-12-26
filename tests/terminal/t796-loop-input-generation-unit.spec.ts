@@ -22,7 +22,7 @@ function schedule(stop: Stop, phase: Phase) {
     let live = true
     let typed = ''
     const terminals = {
-        events, hasTerminal: () => live, attachedPty: () => pty, foregroundProgram: async () => '42', foregroundBotProcess: async () => null,
+        events, hasTerminal: () => live, awaitsNewShell: () => false, attachedPty: () => pty, foregroundProgram: async () => '42', foregroundBotProcess: async () => null,
         // Restart interrupts the agent and launches it again in the same terminal.
         writeToTerminal() { typed = '' },
         writeInput(_id: string, data: string) {
@@ -38,7 +38,7 @@ function schedule(stop: Stop, phase: Phase) {
         store, terminals, broadcast() {}, hookStatus: () => null,
         mirror: {
             flush: async () => {}, hasExited: () => !live, inputBox: () => ({ typed }),
-            screen: () => [], screenStatus: () => ({ busy: false, question: null })
+            screen: () => [], screenStatus: () => ({ busy: false, question: null }), showsAwaitingInput: () => false
         }
     } as unknown as ControlApiDeps)
     const loops = new LoopManager(store, terminals as never, { rewriteCommand: () => null } as never,

@@ -32,6 +32,7 @@ function setup(home: string) {
     const terminals = {
         personTypedSince: (id: string, since: number) => (typedAt.get(id) ?? -Infinity) >= since,
         events,
+        awaitsNewShell: () => false,
         killTerminal: (id: string) => killed.push(id),
         forgetSession: () => undefined,
         getSize: (id: string) => id === 'claude' ? { cols: 112, rows: 40 } : { cols: 110, rows: 36 },
@@ -357,7 +358,7 @@ test('T757 DELETE checks the draft that arrives during the final mirror flush', 
     await flush('codex')
     api.mirror.flush = async id => {
         api.show(id, fixture('prompts/codex-0.166-typed.ans'))
-        await flush(id)
+        return flush(id)
     }
     expect(await api.close('/codex?refuseDraft=1')).toMatchObject(busy)
     expect(api.killed).toEqual([])
@@ -409,12 +410,13 @@ function drawDraftAfterFlush(api: ReturnType<typeof setup>, nth: number, draft: 
     let flushes = 0
     let drawn = false
     api.mirror.flush = async (id: string) => {
-        await flush(id)
-        if (++flushes !== nth) return
+        const caughtUp = await flush(id)
+        if (++flushes !== nth) return caughtUp
         setTimeout(() => {
             api.show(id, draft)
             drawn = true
         }, 0)
+        return caughtUp
     }
     return () => drawn
 }

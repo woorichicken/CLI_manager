@@ -11,7 +11,8 @@ interface WorkspaceItemProps {
     childWorktrees: Workspace[]
     expanded: boolean
     expandedSet: Set<string>  // 전체 expanded 상태를 관리하는 Set 추가
-    branchInfo?: { current: string; all: string[] }
+    /** Absent when the folder is in no repository. */
+    currentBranch?: string
     activeSessionId?: string
     sessionStatuses?: Map<string, { status: SessionStatus, isClaudeCode: boolean, source?: AgentStatusSource, awaitingInput?: boolean }>
     hooksSettings?: HooksSettings
@@ -46,7 +47,7 @@ export function WorkspaceItem({
     childWorktrees,
     expanded,
     expandedSet,
-    branchInfo,
+    currentBranch,
     activeSessionId,
     sessionStatuses,
     hooksSettings,
@@ -129,13 +130,13 @@ export function WorkspaceItem({
                             ) : null
                         })()}
                     </div>
-                    {branchInfo && (
+                    {currentBranch !== undefined && (
                         <div
                             className="ml-7 flex items-center gap-1 text-[10px] text-gray-500 hover:text-blue-400 transition-colors cursor-pointer"
                             onClick={(e) => onBranchClick(e, workspace)}
                         >
                             <GitBranch size={10} />
-                            <span className="truncate">{branchInfo.current}</span>
+                            <span className="truncate">{currentBranch}</span>
                         </div>
                     )}
                 </div>

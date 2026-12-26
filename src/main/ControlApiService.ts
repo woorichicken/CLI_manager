@@ -1,3 +1,4 @@
+import { FOREGROUND_READ_MS, type ForegroundReader } from './shellPrompt'
 import type { ResourceHistory } from './resources/ResourceHistory'
 import { readAtRequest, readHistoryRequest } from './resources/requests'
 import type { ResourceHistoryView, ResourcesAtView, ResourcesNow } from '../shared/resources'
@@ -25,15 +26,17 @@ import { applyHostHidden, applyHostMetadata, HOST_AI_MAX_AGE_MS, hostSessionsHos
 import type { RemoteHostResult } from './RemoteHostStore'
 import { REMOTE_API_METHODS, RemoteApiError, remoteApiPath, type RemoteApiRequest, type RemoteApiResponse } from './RemoteControlApi'
 import { parentsInForest, sessionForestFor, unlistedSessionIds, wouldMakeLoop } from '../renderer/src/utils/relatedSessions'
-import { commandAgent, newSessionOpensInChat } from '../shared/agentCommand'
+import { commandAgent, commandWords, newSessionOpensInChat } from '../shared/agentCommand'
 import { agentOfCommand, type AgentCli } from '../shared/gettingStarted'
 import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION_WORK_ROLES, type SessionWorkRole } from '../shared/sessionLabels'
 import { AgentConversations, AgentConversationError } from './agentConversations'
 import { CronChangedError, LOOP_TYPE_NOTES, type CronRunExpectation, type LoopTypeResult } from './CronService'
 import type { AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationList, ChatForkRequest, ChatForkResult, ConversationAgent, ConversationSnapshot, ConversationTurn } from '../shared/conversation'
+import { SCREEN_BEHIND_CODE } from '../shared/conversation'
 import { appUsageForPhone } from './phone/phoneUsage'
 import { firstPromptAgent, type AgentStarts, type FirstPromptOutcome } from './firstPrompt'
 import { AGENT_STARTING_CODE, REMOTE_AGENT_STARTING } from './remoteResume'
+import { OUTCOME_UNKNOWN_CODE } from './RemoteBots'
 import { maskSecretLines } from './maskSecrets'
 import type { HostCatalogRow } from '../shared/hostCatalog'
 import { PLUGIN_LOG_LINES, type PluginActionResult, type PluginFeedbackItem, type PluginInstallRequestResult, type PluginFeedbackList, type PluginFeedbackStatus, type PluginSource, type PluginState, type PluginsOverview, type PluginStatus } from '../shared/plugins'
@@ -55,7 +58,6 @@ import {
     ControlApiSessionChange,
     ControlApiSessionEvent,
     DEFAULT_CONTROL_API,
-    OrchestratorInfo,
     SessionFolder,
     SessionPeek,
     TerminalSession,
@@ -87,6 +89,8 @@ import { REACHED_MAX,
     type NoticeSessionInfo,
     type NoticeStore
 } from './NoticeStore'
+import type { TextHooks, TextHookWho } from './TextHooks'
+import type { TextHookResult, TextHooksState, TextHookView } from '../shared/textHooks'
 import type { NoticeSessionView, Notice, NoticeMacs, NoticeTarget, NoticeView } from '../shared/types'
 import { isApiMessage, readApiInputEntries, type ApiInputEntry } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, sameAnswer, type AnswerRef, type ItemFilter } from './ChecklistStore'
@@ -131,6 +135,8 @@ const REOPEN_MS = 90_000
 const REOPEN_UNREAD_MS = 5 * 60_000
 /** …and over REST, whose callers give a request 30 seconds. */
 const REOPEN_REQUEST_MS = 22_000
+/** …and no longer than this for a screen that stands still all along: waiting does not bring it back. */
+const REOPEN_BEHIND_MS = 5_000
 /** A restored agent's startup question is answered by the app itself (startupPrompts.ts); one that stays is for a person. */
 const REOPEN_QUESTION_MS = 5_000
 const READY_ASK_MS = 500
@@ -169,8 +175,6 @@ const SUBMIT_HEAD_CHARS = 16
 const ESCAPE_SETTLE_MS = 600
 const ESCAPE = '\x1b'
 
-export const ORCHESTRATOR_IDLE_MS = 30 * 60 * 1000
-const ORCHESTRATOR_SWEEP_MS = 60 * 1000
 
 const MAX_OUTPUT_LINES = 2000
 const DEFAULT_OUTPUT_LINES = 60
@@ -225,9 +229,31 @@ function disconnected(details?: { written: boolean }): ControlApiError {
     return new ControlApiError(409, 'disconnected', 'The session is no longer AI controlled.', details)
 }
 
+/** The program in front, or the shell that is, or «cannot tell». */
+type InFront = string | { shellSince: number } | null
+
+const AGENT_UNASKABLE = 'Typed without knowing that an agent is in front: that session\'s Mac has no tmux to ask, or did not say.'
+/** A login profile can take seconds; a caller that is refused without an answer waits longer than a person's message does. */
+const KNOWN_WITHIN_MS = 10_000
+/** A caller gives a request up after 30 seconds (clim, another Mac's app): asked by then, there is time left to type and to see it taken. */
+const ASKED_BY_MS = 20_000
+
 function inputStopped(code: string, message: string, written: boolean): ControlApiError {
     return new ControlApiError(409, code, written ? `${message} Part of it was already typed; read the screen before sending again.` : message, { written })
 }
+
+const LOST_AGENT_NOTE = 'A new shell runs here. The agent that was in this session was not opened again: start it in this shell. Until it is in front, text is refused (no_foreground) unless it starts an agent or force is true.'
+const RUNS_MORE_THAN_ITS_LAST_COMMAND = /[\r\n`|<>()]|(?<!&)&(?!&)/
+const SAME_SHELL_NOTE = 'The shell of this session was still running and is connected again. Nothing was typed.'
+
+/** Under output that never pauses the program was asked about a moment ago: the screen has the last word. */
+const LOOKS_BEFORE_WRITE = 5
+
+const screenBehind = (written: boolean): ControlApiError =>
+    inputStopped(SCREEN_BEHIND_CODE, `This app's copy of the screen has not caught up with the terminal, so ${written ? 'nothing more' : 'nothing'} was typed. Look at the terminal itself and go on there.`, written)
+
+const submissionUnknown = (): ControlApiError =>
+    inputStopped(OUTCOME_UNKNOWN_CODE, "The text was typed and Enter pressed, but this app's copy of the screen stopped following the terminal, so whether it went in is not known. Look at the terminal itself.", true)
 
 function stoppedByRelease(written: boolean): ControlApiError {
     return inputStopped('disconnected', 'The session was released or closed after this input was received, or its terminal was replaced by a new one, so the input stopped.', written)
@@ -267,13 +293,15 @@ export interface ApiSession {
     cwd: string
     command: string | null
     state: SessionState
+    agentGone?: true // On a busy row: its agent was killed and only the shell is left. A hint for the reader; no close, wait or event looks at it.
+    /** `state` is `exited` because the terminal host stopped, not the program: Enter alone starts a new shell. */
+    hostLost: boolean
     awaitingInput: boolean
     aiControlled: boolean
     controlledBy: string
     connectedAt: string
     screenPartial: boolean
     memo: string
-    orchestrator: { since: string; lastSeen: string; client: string; openedCount: number } | null
     openedBy: string | null
     sessionFolder: { id: string; name: string } | null
     /** `runsIn`: `cli-manager` — in that host's CLI Manager (its terminal daemon, decision 0024); `tmux` otherwise (0018). */
@@ -519,8 +547,12 @@ export interface SendInputInput {
     requireForeground?: boolean | 'not-shell'
     /** Internal (bots): asked right before the text is typed; false → 409 superseded and nothing is typed. */
     stillWanted?: () => boolean
-    /** Internal (answers): no text and no Enter into a question that came up after the first look, and no text into a shell left alone on another Mac. */
-    refuseNewQuestion?: true
+    /** Nothing goes into a shell the agent left. `known`: nor where the session's Mac does not say, this time, what is in front. */
+    holdFromShell?: 'sure' | 'known'
+    /** Internal: with `known`, when the answer is due, however long the input waited before it was asked. */
+    askedBy?: number
+    /** Internal: with `known`, it was typed without an answer. */
+    onUnaskable?: () => void
     /** Internal (bots): the person's own words, so the Chat does not show them as sent through the API. */
     personWords?: true
     checkCronTarget?: () => void
@@ -540,6 +572,8 @@ export interface SendInputInput {
     appLine?: boolean
     /** Internal: the longest this input waits for an agent the app is opening again after a restart. */
     reopenWaitMs?: number
+    /** Internal (`/input`, `send_input`): someone asked for these very keys, so Enter alone may start a new shell where the terminal host took the old one down. */
+    mayStartShell?: true
 }
 
 export interface WaitInput {
@@ -710,6 +744,8 @@ export interface ControlApiDeps {
     checklists: ChecklistStore
     /** Session notices (decision 0025): the store, and every session as a notice target sees it. */
     notices?: NoticeStore
+    /** Text hooks (decision 0040). */
+    textHooks?: TextHooks
     noticeSessions?: () => NoticeSessionInfo[]
     /** The other Macs a notice can go to (decision 0034). */
     noticeMacs?: () => NoticeMac[]
@@ -737,7 +773,7 @@ export interface ControlApiDeps {
     apiInputs?: (sessionId: string) => readonly ApiInputEntry[]
     remoteInputRefusal?: (sessionId: string, remote?: RemoteTarget) => string | null
     /** Asks a remote session's Mac whether its shell is alone in front; null: it cannot tell. */
-    remoteShellInFront?: (sessionId: string) => Promise<boolean | null>
+    remoteForegroundReader?: (sessionId: string, withinMs: number) => Promise<ForegroundReader | null>
     remoteConnection?: (sessionId: string) => RemoteConnectionInfo | undefined
     remoteHosts?: () => RemoteHost[]
     remoteHostStore?: {
@@ -876,9 +912,7 @@ export class ControlApiService {
         return run
     }
 
-    private readonly orchestrators = new Map<string, Omit<OrchestratorInfo, 'openedCount'>>()
     private readonly openedBy = new Map<string, { caller: string; intervened: boolean }>()
-    private sweepTimer: NodeJS.Timeout | null = null
 
     async listAgentConversations(sessionId: string): Promise<AgentConversationList> {
         return this.conversationAction((service) => service.list(sessionId))
@@ -898,10 +932,10 @@ export class ControlApiService {
     }
 
     constructor(private readonly deps: ControlApiDeps) {
-        deps.terminals.events.on('exited', (id: string) => this.dropOrchestrator(id))
         deps.terminals.events.on('replaced', (id: string) => {
             this.endControlGeneration(id)
             this.openedBy.delete(id)
+            this.withoutTheirAgent.delete(id)
         })
         deps.terminals.events.on('directInput', (id: string) => this.noteWorkInput(id))
         const opening = (typed: boolean) => (id: string): void => {
@@ -912,7 +946,10 @@ export class ControlApiService {
         deps.terminals.events.on('restoreInputFinished', (id: string) => {
             if (this.reopening.get(id)?.typed === false) this.reopening.delete(id)
         })
-        deps.terminals.events.on('exited', (id: string) => this.reopening.delete(id))
+        deps.terminals.events.on('exited', (id: string) => {
+            this.reopening.delete(id)
+            if (!deps.terminals.awaitsNewShell(id)) this.withoutTheirAgent.delete(id)
+        })
     }
 
     private noteWorkInput(sessionId: string, caller?: string): void {
@@ -951,6 +988,12 @@ export class ControlApiService {
     getSession(sessionId: string): ApiSession {
         const { workspace, session } = this.requireSession(sessionId)
         return this.describe(workspace, session)
+    }
+
+    async markAgentGone(rows: ApiSession[]): Promise<ApiSession[]> {
+        const quiet = (row: ApiSession): boolean => row.state === 'busy' && !row.remote && Date.now() - (this.deps.mirror.lastScreenChangeAt(row.id) ?? this.deps.mirror.lastOutputAt(row.id)) >= DEFAULT_QUIET_MS
+        const left = rows.some(quiet) ? await this.deps.terminals.shellsLeft(DEFAULT_QUIET_MS) : null
+        return rows.map((row) => left?.has(row.id) && quiet(row) ? { ...row, agentGone: true } : row)
     }
 
     async readOutput(
@@ -1476,7 +1519,7 @@ export class ControlApiService {
             ...(input.byPerson || input.focusByPerson ? { byPerson: true as const } : {})
         })
         if (caller) {
-            this.recordOpened(caller, session.id, input.client)
+            this.recordOpened(caller, session.id)
             this.deps.relations.recordOpened(caller, session.id)
         }
         if (input.openedFrom && this.hasSession(input.openedFrom)) this.deps.relations.recordOpened(input.openedFrom, session.id)
@@ -1624,7 +1667,7 @@ export class ControlApiService {
             const typedAt = Date.now()
             result.messageSent = await this.typeAndSubmit(session.id, { text: input.prompt, submit: true, generation }, input.allowed, (id) => this.deps.mirror.asksQuestion(id))
             if (input.aiClient && result.messageSent) this.deps.noteApiInput?.(session.id, input.prompt, { client: input.aiClient }, typedAt)
-            if (!result.messageSent) result.note = 'The first message is in the new session\'s input box but was not submitted. Press Enter there.'
+            if (!result.messageSent) result.note = 'The first message is in the new session\'s input box but was not submitted. Look there: answer a question first if one is open, then press Enter.'
         } catch (error) {
             if (error instanceof ControlApiError && error.code === 'revoked') throw error
             const written = error instanceof ControlApiError && error.details?.written === true
@@ -1708,35 +1751,92 @@ export class ControlApiService {
         return true
     }
 
-    async sendInput(sessionId: string, input: SendInputInput): Promise<ApiSession & { submitted?: boolean; note?: string }> {
-        if (input.controlledOnly) this.controlled(sessionId, { written: false })
-        else this.markAiControlled(sessionId, input.client)
+    async sendInput(sessionId: string, input: SendInputInput): Promise<ApiSession & { submitted?: boolean; agentConfirmed?: false; restarted?: true; note?: string }> {
+        const { session: target } = input.controlledOnly ? this.controlled(sessionId, { written: false }) : this.markAiControlled(sessionId, input.client)
+        if (input.mayStartShell && this.lostItsShell(target)) return this.startLostShell(target, input)
         if (this.swallowsPendingPrompt(sessionId, input)) {
             const { workspace, session } = this.requireSession(sessionId)
             return { ...this.describe(workspace, session), submitted: true, note: PROMPT_ALREADY_GIVEN }
         }
         const typedAt = Date.now()
-        const submitted = await this.typeAndSubmit(sessionId, { ...input, reopenWaitMs: REOPEN_REQUEST_MS })
+        let unconfirmed = false
+        const submitted = await this.typeAndSubmit(sessionId, { ...input, reopenWaitMs: REOPEN_REQUEST_MS, askedBy: typedAt + ASKED_BY_MS, onUnaskable: () => (unconfirmed = true) })
         if (isApiMessage(input, submitted) && input.text && !input.personWords) this.deps.noteApiInput?.(sessionId, input.text, { caller: input.caller, client: input.client }, typedAt)
         const { workspace, session } = this.requireSession(sessionId)
-        return { ...this.describe(workspace, session), ...(submitted ? {} : { submitted: false as const }) }
+        return { ...this.describe(workspace, session), ...(submitted ? {} : { submitted: false as const }), ...(unconfirmed ? { agentConfirmed: false as const, note: AGENT_UNASKABLE } : {}) }
+    }
+
+    /** The terminal host went down with the shell; its program did not end. A session of another Mac is that Mac's to start. */
+    private lostItsShell(session: TerminalSession): boolean {
+        return !session.remote && !session.fromOtherMac && this.deps.mirror.hasExited(session.id) && this.deps.terminals.awaitsNewShell(session.id)
+    }
+
+    /** Sessions with a new shell where their agent was, until an agent is seen in front: words are for the agent, not for the shell. */
+    private readonly withoutTheirAgent = new Set<string>()
+
+    /** Refuses words while the shell alone is in front. What cannot be told passes, as with `requireAgent`, and lifts nothing. */
+    private async asWordsForItsAgent(sessionId: string, input: SendInputInput): Promise<SendInputInput> {
+        const text = input.text?.trim()
+        if (!text || input.force) return input
+        await this.deps.aliasesReady?.().catch(() => undefined)
+        if (!RUNS_MORE_THAN_ITS_LAST_COMMAND.test(text) && (commandAgent(text, this.deps.resolveAlias) ?? agentOfCommand(commandWords(text)[0])) !== null) return input
+        const front = await this.inFront(sessionId, undefined)
+        if (front !== null && typeof front === 'object') {
+            throw inputStopped('no_foreground', 'The agent of this session went down with the terminal host: only a new shell is in front. Nothing was typed. Start the agent in it first, or pass force: true to type a command into the shell. Lines that hold backticks, parentheses, a pipe, a redirection, a single & or a line break always need force: true.', false)
+        }
+        if (front !== null) this.withoutTheirAgent.delete(sessionId)
+        return { ...input, requireForeground: input.requireForeground ?? 'not-shell' }
+    }
+
+    /** What Enter in its terminal does: a new shell under the history, and nothing is typed into it. */
+    private async startLostShell({ id: sessionId, bot }: TerminalSession, input: SendInputInput): Promise<ApiSession & { restarted?: true; note?: string }> {
+        const text = input.text ?? ''
+        const keys = (input.keys ?? []).map((key) => resolveKey(key))
+        if (input.text === undefined && keys.length === 0) throw new ControlApiError(400, 'bad_request', 'Provide text, keys, or both.')
+        if (bot) {
+            throw inputStopped('host_lost', `The terminal host stopped and took this bot's shell down. Nothing was typed. Open or wake the bot instead (POST /v1/bots/${bot}/open or /wake, MCP bot_open or bot_wake): it goes on with its conversation in a new session.`, false)
+        }
+        const enter = (input.text !== undefined && input.submit !== false) || /[\r\n]/.test(text) || keys.length > 0
+        if (!enter || /[^\r\n]/.test(text) || keys.some((key) => key !== '\r') || input.requireForeground) {
+            throw inputStopped('host_lost', 'The terminal host stopped and took this shell down. Nothing was typed. Send keys ["enter"] alone to start a new shell here.', false)
+        }
+        const { terminals } = this.deps
+        const generation = input.generation ?? this.controlGeneration(sessionId)
+        const { hadAgent, sameShell } = await this.inTypingLane(sessionId, async () => {
+            this.requireSession(sessionId)
+            const hadAgent = this.agentOf(sessionId) !== undefined || await this.startsAgent(sessionId)
+            const { workspace, session } = this.requireSession(sessionId)
+            if (this.controlGeneration(sessionId) !== generation) throw stoppedByRelease(false)
+            const before = terminals.attachedPty(sessionId)
+            await terminals.startUnseen(sessionId, session.cwd ?? workspace.path)
+            const sameShell = terminals.attachedPty(sessionId) === before
+            // still in the typing lane: nothing received meanwhile is typed before the mark is there
+            if (hadAgent && !sameShell && terminals.isAlive(sessionId)) this.withoutTheirAgent.add(sessionId)
+            return { hadAgent, sameShell }
+        })
+        const { workspace, session } = this.requireSession(sessionId)
+        if (!terminals.isAlive(sessionId)) throw inputStopped('restart_failed', 'No new shell started in this session. Send Enter again, or close it and open a new one.', false)
+        if (sameShell) return { ...this.describe(workspace, session), note: SAME_SHELL_NOTE }
+        return { ...this.describe(workspace, session), restarted: true, ...(hadAgent ? { note: LOST_AGENT_NOTE } : {}) }
     }
 
     async sendInputAndWait(
         sessionId: string, input: SendInputInput, timeoutMs: number, signal: AbortSignal
-    ): Promise<{ output: ApiWaitResult; submitted?: boolean }> {
-        const generation = this.controlGeneration(sessionId)
-        const { submitted } = await this.sendInput(sessionId, { ...input, generation })
+    ): Promise<{ output: ApiWaitResult; submitted?: boolean; restarted?: true; note?: string }> {
+        const received = this.controlGeneration(sessionId)
+        const { submitted, restarted, note } = await this.sendInput(sessionId, { ...input, generation: received })
+        // the new shell is a new terminal: what was received for the old one ended with it
+        const generation = restarted ? this.controlGeneration(sessionId) : received
         const output = await this.waitForIdle(sessionId, {
             timeoutMs, signal, client: input.client, caller: input.caller
         }, { generation })
-        return { output, submitted }
+        return { output, submitted, ...(restarted ? { restarted, note } : {}) }
     }
 
     async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean } = {}): Promise<boolean> {
         return this.typeAndSubmit(
             sessionId,
-            { text, submit: true, pty: options.pty, ...(options.appLine ? {} : { reopenWaitMs: REOPEN_REQUEST_MS }), ...(options.appLine ? { appLine: true, requireForeground: 'not-shell' as const } : {}), ...(options.botPreamble ? { botPreamble: true, ...(options.otherwise !== undefined ? { otherwise: options.otherwise } : {}) } : {}) },
+            { text, submit: true, pty: options.pty, holdFromShell: 'sure', ...(options.appLine ? {} : { reopenWaitMs: REOPEN_REQUEST_MS }), ...(options.appLine ? { appLine: true, requireForeground: 'not-shell' as const } : {}), ...(options.botPreamble ? { botPreamble: true, ...(options.otherwise !== undefined ? { otherwise: options.otherwise } : {}) } : {}) },
             allowed,
             (id) => this.deps.mirror.asksQuestion(id),
             agent
@@ -1761,7 +1861,7 @@ export class ControlApiService {
         const shellLeft = (): Promise<boolean> => this.shellLeft(terminalId, agent)
         const before = stopped()
         if (before) return before
-        await this.deps.mirror.flush(terminalId)
+        if ((await this.deps.mirror.flush(terminalId)) === false) return 'behind'
         const box = this.promptBox(terminalId, agent)
         if (box?.typed.trim()) return 'busy'
         const initialScreen = !box && agent === 'claude' ? this.deps.mirror.screen(terminalId) : undefined
@@ -1769,17 +1869,34 @@ export class ControlApiService {
         const readsKeys = box || this.deps.mirror.bracketedPaste(terminalId) ? 0 : null
         const line = text.replace(/[\r\n]+/g, ' ')
         await this.settleAfterEscape(terminalId)
-        if (await shellLeft()) return 'ended'
+        const looked = await this.lookBeforeWrite(terminalId, async () => !(await shellLeft()))
+        if (looked !== 'ready') return looked === 'behind' ? 'behind' : 'ended'
+        if (this.deps.mirror.showsAwaitingInput(terminalId)) return 'asking'
         const typedAt = Date.now()
         if (!write(line)) return stopped() ?? 'gone'
         await sleep(submitDelay(line.length))
-        const enter = async (): Promise<boolean> => !(await shellLeft()) && write('\r')
-        if (!(await enter())) return stopped() === 'released' ? 'released' : 'lost'
-        const submitted = await this.confirmSubmitted(terminalId, line, enter, readsKeys, agent, plainLoop)
+        let asked = false
+        const enter = async (): Promise<boolean> => {
+            const seen = await this.lookBeforeWrite(terminalId, async () => !(await shellLeft()))
+            if (seen === 'behind') throw screenBehind(true)
+            asked = seen === 'ready' && this.deps.mirror.showsAwaitingInput(terminalId, 'guard', line, { agent })
+            return seen === 'ready' && !asked && write('\r')
+        }
+        const entered = await enter().catch((error: unknown) => {
+            if (error instanceof ControlApiError && error.code === SCREEN_BEHIND_CODE) return null
+            throw error
+        })
+        if (entered === null) return 'stuck'
+        if (!entered) return stopped() === 'released' ? 'released' : asked ? 'asked' : 'lost'
+        const submitted = await this.confirmSubmitted(terminalId, line, enter, readsKeys, agent, plainLoop).catch((error: unknown) => {
+            if (error instanceof ControlApiError && error.code === OUTCOME_UNKNOWN_CODE) return null
+            throw error
+        })
+        if (submitted === null) return 'unknown'
         // A new or closed terminal, or a shell, also has an empty box. That does not confirm the old prompt.
         const after = stopped() ?? ((await shellLeft()) ? 'gone' : null)
         if (after) return after === 'gone' ? 'lost' : after
-        if (!submitted) return 'stuck'
+        if (!submitted) return asked ? 'asked' : 'stuck'
         this.deps.noteApiInput?.(terminalId, line, { client: 'autocron' }, typedAt)
         return 'submitted'
     }
@@ -1801,7 +1918,10 @@ export class ControlApiService {
         const generation = input.generation ?? this.controlGeneration(sessionId)
         const released = (): boolean =>
             this.controlGeneration(sessionId) !== generation || (input.pty !== undefined && this.deps.terminals.attachedPty(sessionId) !== input.pty)
-        return this.logInput(sessionId, this.inTypingLane(sessionId, () => this.typeAndSubmitNow(sessionId, input, released, allowed, asks, agent)))
+        return this.logInput(sessionId, this.inTypingLane(sessionId, async () => {
+            const checked = this.withoutTheirAgent.has(sessionId) && !released() ? await this.asWordsForItsAgent(sessionId, input) : input
+            return this.typeAndSubmitNow(sessionId, checked, released, allowed, asks, agent)
+        }))
     }
 
     /** One line for input that did not go to the agent: refused, left unsent, or taken by a shell in front (decision 0039). */
@@ -1849,7 +1969,7 @@ export class ControlApiService {
             throw new ControlApiError(413, 'too_large', `text is limited to ${MAX_TEXT_LENGTH} characters.`)
         }
 
-        await this.waitForReopen(sessionId, input.reopenWaitMs, stillAllowed)
+        await this.waitForReopen(sessionId, input.reopenWaitMs, stillAllowed, input.force)
         const started = await this.waitForPty(sessionId, PTY_START_TIMEOUT_MS)
         refuseRevoked()
         if (!started) {
@@ -1860,23 +1980,36 @@ export class ControlApiService {
         }
         this.refuseRemote(sessionId, written)
         const refuseQuestion = (): void => {
-            if (asks(sessionId)) {
-                throw new ControlApiError(
-                    409,
-                    'awaiting_input',
-                    'The screen shows a question or menu, where Enter would pick the highlighted option. ' +
-                        'Read the screen and answer with keys, or pass force: true to type text anyway.'
-                )
-            }
+            if (!asks(sessionId)) return
+            throw input.force ? newQuestion() : inputStopped(
+                'awaiting_input',
+                'The screen shows a question or menu, where Enter would pick the highlighted option. ' +
+                    'Read the screen and answer with keys, or pass force: true to type text anyway.',
+                false
+            )
         }
+        const newQuestion = (): ControlApiError =>
+            inputStopped('awaiting_input', `A question or menu came up on the screen after this was sent${written ? ', so Enter was not pressed' : '. Nothing was typed'}. Read the screen and answer it with keys first.`, written)
 
         if (input.checkCronTarget) await this.deps.aliasesReady?.().catch(() => undefined)
-        if (input.text !== undefined && !input.force) {
-            await this.deps.mirror.flush(sessionId)
-            stillAllowed()
-            refuseQuestion()
-            this.refuseUnwanted(sessionId, input, agent)
+        const readScreen = async (): Promise<void> => {
+            if (!input.force) await this.requireCaughtUp(sessionId, written)
         }
+        /** `force` is for the question that was up when it was sent. By a screen that is behind, whether one was is not known. */
+        let knowsScreen = true
+        if (!input.force) {
+            await readScreen()
+            stillAllowed()
+            if (input.text !== undefined) {
+                refuseQuestion()
+                this.refuseUnwanted(sessionId, input, agent)
+            }
+        } else {
+            knowsScreen = (await this.deps.mirror.flush(sessionId)) !== false
+            stillAllowed()
+        }
+        const hadQuestion = asks(sessionId)
+        const hadDraft = this.holdsDraft(sessionId, agent)
         this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent)
 
         const write = (data: string): void => {
@@ -1894,39 +2027,73 @@ export class ControlApiService {
         const agentEnded = (): ControlApiError =>
             inputStopped('no_foreground', `The ${own.bot ? "bot's " : ''}agent has ended: only a shell is in front in its session.${written ? '' : ' Nothing was typed.'} End that session, or start the agent in it, then send it again.`, written)
         let target: string | null = null
+        /** A shell this young may still be starting its agent: waited for, until it is up or 20 seconds are over. */
+        const outOfYoungShell = async (look: () => Promise<InFront>): Promise<InFront> => {
+            let current = await look()
+            while (!written && current && typeof current === 'object' && Date.now() - current.shellSince < AGENT_START_MS) {
+                await sleep(SUBMIT_CONFIRM_POLL_MS)
+                current = await look()
+                if (current && typeof current === 'object') continue
+                await this.waitForStartup(sessionId, true)
+                refuseQuestion()
+                current = await look()
+            }
+            return current
+        }
         const checkBot = async (): Promise<void> => {
             input.checkCronTarget?.()
             const { session } = this.requireSession(sessionId)
             const expectedAgent = input.checkCronTarget ? commandAgent(session.initialCommand, this.deps.resolveAlias) : undefined
             const look = () => this.inFront(sessionId, command, expectedAgent)
-            let current = await look()
             if (input.requireForeground === 'not-shell') {
-                while (!written && current && typeof current === 'object' && Date.now() - current.shellSince < AGENT_START_MS) {
-                    await sleep(SUBMIT_CONFIRM_POLL_MS)
-                    current = await look()
-                    if (current && typeof current === 'object') continue
-                    await this.waitForStartup(sessionId, true)
-                    refuseQuestion()
-                    current = await look()
-                }
+                const current = await outOfYoungShell(look)
                 if (current && typeof current === 'object') throw agentEnded()
-            } else if (!current || typeof current === 'object' || (target && target !== current)) {
-                if (input.checkCronTarget) throw new CronChangedError()
-                throw new ControlApiError(409, 'no_foreground', 'Cannot confirm the bot is still in front in this session.')
-            } else target = current
+            } else {
+                const current = await look()
+                if (!current || typeof current === 'object' || (target && target !== current)) {
+                    if (input.checkCronTarget) throw new CronChangedError()
+                    throw new ControlApiError(409, 'no_foreground', 'Cannot confirm the bot is still in front in this session.')
+                }
+                target = current
+            }
             stillAllowed()
-            this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent)
+            this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent, written)
         }
         const finalCheck = { refuseDraft: input.refuseDraft && !input.force, stillWanted: input.stillWanted }
-        const refreshBeforeWrite = async (): Promise<void> => {
-            if (finalCheck.refuseDraft) await this.deps.mirror.flush(sessionId)
-            if (input.requireForeground) await checkBot()
+        const refreshBeforeWrite = async (program = !!input.requireForeground): Promise<void> => {
+            if (input.force) {
+                knowsScreen = knowsScreen && (await this.deps.mirror.flush(sessionId)) !== false
+                return program ? checkBot() : undefined
+            }
+            if (!program) return readScreen()
+            const looked = await this.lookBeforeWrite(sessionId, async () => {
+                await checkBot()
+                return true
+            })
+            if (looked === 'behind') throw screenBehind(written)
         }
-        const refuseNewQuestion = async (text: string): Promise<void> => {
-            if (!input.refuseNewQuestion) return
-            await this.deps.mirror.flush(sessionId)
-            if (written ? this.deps.mirror.showsAwaitingInput(sessionId, 'guard', text) : asks(sessionId)) throw inputStopped('awaiting_input', 'A question came up on the screen.', written)
+        /** The session's Mac is asked before the first key, and first: that can take seconds. The screen has the last word. */
+        const beforeWrite = async (text = '', program?: boolean): Promise<void> => {
+            const asked = !!input.holdFromShell && !written
+            if (asked) {
+                const reader = await this.refuseShell(sessionId, input, () => outOfYoungShell(() => this.inFront(sessionId, command)))
+                if (reader === 'unaskable' || (reader === null && input.holdFromShell === 'known')) input.onUnaskable?.()
+            }
+            await refreshBeforeWrite(program)
+            if (!asked) return
+            if (input.force) await this.deps.mirror.flush(sessionId)
+            stillAllowed()
+            // keys and `force` are for the question that was up when they were sent, not for one that came up since
+            if (!hadQuestion) refuseQuestion()
+            if (text && !hadDraft && this.holdsDraft(sessionId, agent)) throw inputBusy(DRAFT_WOULD_MIX)
         }
+        /** Right after `beforeWrite`, which leaves the screen read: nothing is waited for between the last check and the key. */
+        const refuseNewQuestion = (text: string): void => {
+            if (hadQuestion || !knowsScreen) return
+            const asked = written ? this.deps.mirror.showsAwaitingInput(sessionId, 'guard', text, { agent: agent ?? this.agentOf(sessionId) }) : asks(sessionId)
+            if (asked) throw newQuestion()
+        }
+        let unsent = ''
         let submitted = true
         if (input.text !== undefined) {
             const submit = input.submit !== false
@@ -1943,18 +2110,17 @@ export class ControlApiService {
                 const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId, agent) : 0
                 if (text.length > 0) {
                     await this.settleAfterEscape(sessionId)
-                    if (input.refuseNewQuestion) await this.refuseRemoteShell(sessionId)
-                    await refreshBeforeWrite()
-                    await refuseNewQuestion(text)
+                    await beforeWrite(text)
+                    refuseNewQuestion(text)
                     stillAllowed()
                     this.refuseUnwanted(sessionId, finalCheck, agent)
                     write(this.encodeText(sessionId, text, !!input.checkCronTarget))
                     typed = true
+                    if (!submit) unsent = text
                 }
                 const pressEnter = async (): Promise<void> => {
-                    if (text.length === 0) await refreshBeforeWrite()
-                    else if (input.requireForeground) await checkBot()
-                    await refuseNewQuestion(text)
+                    await beforeWrite()
+                    refuseNewQuestion(text)
                     stillAllowed()
                     if (text.length === 0) this.refuseUnwanted(sessionId, finalCheck, agent)
                     write('\r')
@@ -1983,8 +2149,11 @@ export class ControlApiService {
             // Escape followed by any key would read as Alt+key, not two presses.
             // Escape twice stays fast: Claude Code reads a double Escape as its own gesture.
             if (key !== ESCAPE) await this.settleAfterEscape(sessionId)
-            if (input.requireForeground === 'not-shell') await checkBot()
+            await beforeWrite('', input.requireForeground === 'not-shell')
+            // the first keys after text that was not submitted are for that text; what a key opened, the next ones answer
+            if (unsent) refuseNewQuestion(unsent)
             write(key)
+            unsent = unsent && EDITS_THE_LINE.test(key) ? unsent + key.trim() : ''
         }
 
         return submitted
@@ -1995,6 +2164,10 @@ export class ControlApiService {
         return session?.cliToolName ?? this.deps.pendingAgent?.(sessionId)
             ?? session?.remote?.conversation?.agent
             ?? agentOfCommand(session?.remote?.command ?? session?.initialCommand) ?? undefined
+    }
+
+    private holdsDraft(sessionId: string, agent: string | undefined): boolean {
+        return !!this.promptBox(sessionId, agent ?? this.agentOf(sessionId))?.typed.trim()
     }
 
     /** Text in the input box on the current mirror. Callers near a write must flush it first. */
@@ -2009,16 +2182,34 @@ export class ControlApiService {
     }
 
     /** refuseDraft: text left in the input box → 409 input_busy. stillWanted false → 409 superseded. Reads the mirror as flushed. */
-    private refuseUnwanted(sessionId: string, input: Pick<SendInputInput, 'refuseDraft' | 'stillWanted'>, agent?: string): void {
+    private refuseUnwanted(sessionId: string, input: Pick<SendInputInput, 'refuseDraft' | 'stillWanted'>, agent?: string, written = false): void {
         if (input.refuseDraft && this.boxHoldsText(sessionId, agent ?? this.agentOf(sessionId))) throw inputBusy(DRAFT_WOULD_MIX)
         if (input.stillWanted && !input.stillWanted()) {
-            throw new ControlApiError(409, 'superseded', 'A newer request replaced this one before it was typed.')
+            throw inputStopped('superseded', 'A newer request replaced this one before it was sent.', written)
         }
     }
 
     private refuseRemote(sessionId: string, written: boolean): void {
         const refusal = this.deps.remoteInputRefusal?.(sessionId)
         if (refusal) throw inputStopped(refusal === REMOTE_AGENT_STARTING ? AGENT_STARTING_CODE : 'remote_disconnected', refusal, written)
+    }
+
+    /** What decides a key is read from the mirror: one that is behind the terminal decides nothing. */
+    private async requireCaughtUp(sessionId: string, written: boolean): Promise<void> {
+        if ((await this.deps.mirror.flush(sessionId)) === false) throw screenBehind(written)
+    }
+
+    /**
+     * The screen and the program in front, both as they are when this returns: asking `ps` takes a while, and what the
+     * terminal printed meanwhile is read before a key goes.
+     */
+    private async lookBeforeWrite(sessionId: string, programStands: () => Promise<boolean>): Promise<'ready' | 'behind' | 'program'> {
+        for (let look = 1; ; look++) {
+            if ((await this.deps.mirror.flush(sessionId)) === false) return 'behind'
+            if (look > LOOKS_BEFORE_WRITE) return 'ready'
+            if (!(await programStands())) return 'program'
+            if (!this.deps.mirror.isBehind?.(sessionId)) return 'ready'
+        }
     }
 
     private write(sessionId: string, data: string, begun: boolean): boolean {
@@ -2053,15 +2244,19 @@ export class ControlApiService {
     ): Promise<boolean> {
         const head = text.replace(/\s+/g, ' ').trim().slice(0, SUBMIT_HEAD_CHARS)
         if (!head) return true
+        // the first Enter is out: a later one that is withheld leaves it open whether that one took
+        const pressAgain = (): Promise<boolean | void> => pressEnter().catch((error: unknown) => {
+            throw error instanceof ControlApiError && error.code === SCREEN_BEHIND_CODE ? submissionUnknown() : error
+        })
         const kind = agent ?? this.findSession(sessionId)?.session.cliToolName ?? this.deps.pendingAgent?.(sessionId)
         const input = async (): Promise<ReturnType<TerminalMirror['inputBox']>> => {
-            await this.deps.mirror.flush(sessionId)
+            if ((await this.deps.mirror.flush(sessionId)) === false) throw submissionUnknown()
             return this.promptBox(sessionId, kind)
         }
         const holds = (box: ReturnType<TerminalMirror['inputBox']>): boolean =>
             box !== null && (holdsWords(box, head) || countPastePlaceholders(box.typed) > (placeholdersBefore ?? 0))
         if (kind === 'opencode') {
-            return this.confirmOpencodeSubmitted(sessionId, input, holds, pressEnter)
+            return this.confirmOpencodeSubmitted(sessionId, input, holds, pressAgain)
         }
         // the stored tool name outlives the agent: with only the shell left in front, a command is a shell command
         const boxRead = (kind === 'claude' || kind === 'codex') && (await this.frontIsShell(sessionId)) !== true
@@ -2101,7 +2296,7 @@ export class ControlApiService {
             // read again: the screen may have gone unread or asked since the last look
             if (sawTail || (await readBox()) !== 'in') continue
             console.warn(`[control-api] prompt still in the input box of ${sessionId}; pressing Enter again`)
-            if ((await pressEnter()) === false) return false
+            if ((await pressAgain()) === false) return false
         }
         return goneTwice()
     }
@@ -2156,20 +2351,30 @@ export class ControlApiService {
     }
 
     /** On another machine's session this Mac's processes are only the connection (a /bin/sh that keeps ssh up): «cannot tell». */
-    private async inFront(sessionId: string, command: string | undefined, expectedAgent?: ConversationAgent | null): Promise<string | { shellSince: number } | null> {
+    private async inFront(sessionId: string, command: string | undefined, expectedAgent?: ConversationAgent | null): Promise<InFront> {
         if (this.workspaces().some((workspace) => workspace.sessions.some((session) => session.id === sessionId && session.remote))) return null
         return this.deps.terminals.foregroundBotProcess(sessionId, command, expectedAgent)
     }
 
-    /** Refuses only a shell its Mac is sure of: an agent whose conversation is not found there looks the same from here. */
-    private async refuseRemoteShell(sessionId: string): Promise<void> {
+    /**
+     * Asked of the Mac the session runs on: an agent that ended can leave its input box on screen. Before the first key
+     * only; what was begun is then finished. `known`: no answer this time is a refusal too, which `force` lifts.
+     */
+    private async refuseShell(sessionId: string, { holdFromShell, force, askedBy = Infinity }: SendInputInput, letAgentStart: () => Promise<unknown>): Promise<ForegroundReader | null> {
         const remote = this.requireSession(sessionId).session.remote
-        if (!remote) return
-        await this.deps.mirror.flush(sessionId)
-        if (remote.conversation && this.promptBox(sessionId, remote.conversation.agent) !== null) return
-        if ((await this.deps.remoteShellInFront?.(sessionId).catch(() => null)) === true) {
-            throw inputStopped('no_foreground', 'Only a shell is in front in that session on its Mac.', false)
+        const withinMs = holdFromShell === 'known' ? Math.max(FOREGROUND_READ_MS, Math.min(KNOWN_WITHIN_MS, askedBy - Date.now())) : FOREGROUND_READ_MS
+        const ask = async (): Promise<ForegroundReader | null> =>
+            await (remote ? this.deps.remoteForegroundReader?.(sessionId, withinMs) : this.deps.terminals.foregroundReader?.(sessionId))?.catch(() => null) ?? null
+        let reader = await ask()
+        if (reader === 'shell' && !remote) {
+            await letAgentStart()
+            reader = await ask()
         }
+        if (reader === 'shell') throw inputStopped('no_foreground', `The agent has ended: only a shell is in front in that session${remote ? ' on its Mac' : ''}.`, false)
+        if (reader === null && holdFromShell === 'known' && !force) {
+            throw inputStopped('foreground_unknown', `Could not tell what is in front in that session${remote ? ': its Mac did not say' : ''}. Nothing was typed. Read the screen; if the agent is there, pass force: true.`, false)
+        }
+        return reader
     }
 
     /** A shell certainly reads what is typed here (TerminalManager.isShellInput); «cannot tell» is not a yes. */
@@ -2216,9 +2421,9 @@ export class ControlApiService {
 
         let timedOut = false
         for (;;) {
-            await this.deps.mirror.flush(sessionId)
+            const caughtUp = (await this.deps.mirror.flush(sessionId)) !== false
             const state = this.stateOf(checkWait(), quietMs)
-            const settled = (state === 'idle' && elapsed() >= quietMs) || state === 'exited'
+            const settled = (state === 'idle' && caughtUp && elapsed() >= quietMs) || state === 'exited'
             if (settled) break
             if (input.signal?.aborted) break
             if (elapsed() >= timeoutMs) {
@@ -2270,7 +2475,7 @@ export class ControlApiService {
 
     /** Closes a background session that shows an unused input box and carries nothing of anyone's; false: kept. */
     async closeIfUntouched(sessionId: string): Promise<boolean> {
-        await this.deps.mirror.flush(sessionId)
+        if ((await this.deps.mirror.flush(sessionId)) === false) return false
         const session = this.findSession(sessionId)?.session
         if (
             !session?.hidden || [session.memo, ...(session.memoPages ?? [])].some((page) => page?.trim()) ||
@@ -2754,7 +2959,7 @@ export class ControlApiService {
         let wake: ChecklistAnswerWake
         try {
             if (assignee.kind === 'bot') {
-                const result = await this.botService().wake(assignee.name, line, 'answer', { client, ...(caller ? { caller } : {}) }, { stillWanted, refuseNewQuestion: true })
+                const result = await this.botService().wake(assignee.name, line, 'answer', { client, ...(caller ? { caller } : {}) }, { stillWanted })
                 wake = { status: result.status, sessionId: result.sessionId, ...(result.note ? { note: result.note } : {}), at: Date.now() }
                 if (!result.promptSent) wake = { ...wake, status: 'failed', note: result.note ?? 'The answer was not typed.' }
             } else {
@@ -2762,7 +2967,7 @@ export class ControlApiService {
                 if (!this.hasSession(sessionId)) {
                     wake = { status: 'failed', sessionId, note: 'The assignee session is closed.', resend: true, at: Date.now() }
                 } else {
-                    const submitted = await this.typeAndSubmit(sessionId, { text: line, submit: true, caller, refuseDraft: true, stillWanted, refuseNewQuestion: true })
+                    const submitted = await this.typeAndSubmit(sessionId, { text: line, submit: true, caller, refuseDraft: true, stillWanted, holdFromShell: 'sure' })
                     if (submitted) this.deps.noteApiInput?.(sessionId, line, { caller, client }, Date.now())
                     wake = submitted
                         ? { status: 'typed', sessionId, at: Date.now() }
@@ -2799,7 +3004,7 @@ export class ControlApiService {
             !this.deps.terminals.hasTerminal(caller) || this.deps.mirror.hasExited(caller) ||
             !current || current.openedBy !== caller || !target?.session.aiControl ||
             current.role !== 'work' || current.bot !== null || current.state !== 'idle' ||
-            current.awaitingInput !== false || this.deps.mirror.showsAwaitingInput(sessionId) || current.memoPages.some(page => page.trim()) ||
+            current.awaitingInput !== false || this.deps.mirror.isBehind?.(sessionId) || this.deps.mirror.showsAwaitingInput(sessionId) || current.memoPages.some(page => page.trim()) ||
             this.typingLanes.has(sessionId) || this.openedBy.get(sessionId)?.intervened ||
             this.deps.hasOtherApiInput?.(sessionId, caller) ||
             this.deps.remoteInputRefusal?.(sessionId) || !this.deps.terminals.showsLiveScreen(sessionId)
@@ -2813,8 +3018,11 @@ export class ControlApiService {
     async closeSessionUnlessDraft(sessionId: string, handTo?: string): Promise<{ handedOver: number }> {
         this.requireSession(sessionId)
         const closeSince = performance.now()
-        await this.deps.mirror.flush(sessionId)
-        const draft = this.hasDraft(sessionId, this.agentOf(sessionId)) && !(await this.onlyShellLeft(sessionId))
+        const caughtUp = (await this.deps.mirror.flush(sessionId)) !== false
+        const agent = this.agentOf(sessionId)
+        const mayHoldDraft = caughtUp ? this.hasDraft(sessionId, agent) : !!agent && !this.deps.mirror.hasExited(sessionId)
+        const draft = mayHoldDraft && !(await this.onlyShellLeft(sessionId))
+        if (draft && !caughtUp) throw new ControlApiError(409, SCREEN_BEHIND_CODE, SCREEN_BEHIND_KEEPS_SESSION)
         if (draft || this.deps.terminals.personTypedSince(sessionId, closeSince)) throw inputBusy(DRAFT_KEEPS_SESSION)
         return this.closeSession(sessionId, handTo)
     }
@@ -2832,7 +3040,7 @@ export class ControlApiService {
         this.deps.onSessionForgotten?.(sessionId)
         this.deps.terminals.forgetSession(sessionId)
         this.lastEscapeAt.delete(sessionId)
-        this.forgetOrchestration(sessionId)
+        this.openedBy.delete(sessionId)
         this.deps.relations.forget(sessionId, { present: this.sessionIds(), bridge: handTo === undefined })
 
         const workspaces = this.workspaces()
@@ -3200,6 +3408,7 @@ export class ControlApiService {
             sessionsFromOtherMacs: () => this.sessionsFromOtherMacs(),
             claudeAccountOnThisMac: () => this.localClaudeAccount(),
             botWebhooks: () => this.botWebhooks(),
+            textHooks: () => this.listTextHooks(),
             remoteHosts: () => this.listRemoteHosts()
         }
         return SETTINGS_ELSEWHERE.map((entry) => {
@@ -3285,6 +3494,35 @@ export class ControlApiService {
             const said = /[.!?]$/.test(error.message) ? error.message : `${error.message}.`
             throw new ControlApiError(error.status, error.code, `${said} The request may have reached it — look before sending it again.`, { ...error.details, mayHaveReached: true })
         }
+    }
+
+    private textHookStore(): TextHooks {
+        if (!this.deps.textHooks) throw new ControlApiError(503, 'unavailable', 'Hooks are not available in this build.')
+        return this.deps.textHooks
+    }
+
+    /** Settings › Hooks (decision 0040). `removed`: taken out in the last week, for undo. */
+    listTextHooks(): { hooks: TextHookView[]; removed: TextHookView[]; problem?: string } {
+        const { hooks, problem }: TextHooksState = this.textHookStore().state()
+        const isRemoved = (hook: TextHookView): boolean => hook.change.what === 'removed'
+        return { hooks: hooks.filter((hook) => !isRemoved(hook)), removed: hooks.filter(isRemoved), ...(problem ? { problem } : {}) }
+    }
+
+    /** Every agent may add, change, remove and undo any hook (the person, 2026-12-26); who did it stays on the hook. */
+    changeTextHook(change: 'create' | 'update' | 'remove' | 'undo', id: string | undefined, body: Record<string, unknown>, client: string, caller?: string): { hook: TextHookView; problem?: string } {
+        const store = this.textHookStore()
+        const name = caller ? this.listSessionsForHooks().get(caller) : undefined
+        const who: TextHookWho = { via: 'api', by: name ?? client }
+        if (id !== undefined && !store.state().hooks.some((hook) => hook.id === id)) throw new ControlApiError(404, 'unknown_hook', `No hook ${id}. GET /v1/hooks lists them.`)
+        const result: TextHookResult =
+            change === 'create' ? store.create(body, who) : change === 'update' ? store.update(id!, body, who) : change === 'remove' ? store.remove(id!, who) : store.undo(id!, who)
+        if (!result.ok) throw new ControlApiError(400, 'bad_request', result.message)
+        const { hooks, problem } = store.state()
+        return { hook: hooks.find((hook) => hook.id === result.id)!, ...(problem ? { problem } : {}) }
+    }
+
+    private listSessionsForHooks(): Map<string, string> {
+        return new Map(((this.deps.store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((workspace) => (workspace.sessions ?? []).map((session) => [session.id, session.name] as const)))
     }
 
     listNotices(options: { session?: string } = {}): { notices: ApiNotice[] } {
@@ -3964,7 +4202,7 @@ export class ControlApiService {
         this.deps.onSessionForgotten?.(sessionId)
         this.deps.terminals.forgetSession(sessionId)
         this.lastEscapeAt.delete(sessionId)
-        this.forgetOrchestration(sessionId)
+        this.openedBy.delete(sessionId)
         this.deps.relations.forget(sessionId, { present: this.sessionIds() })
     }
 
@@ -3988,63 +4226,13 @@ export class ControlApiService {
         return peeks
     }
 
-    noteCaller(callerId: string): void {
-        const master = this.orchestrators.get(callerId)
-        if (master) master.lastSeen = Date.now()
-    }
-
-    clearOrchestrators(): void {
-        if (this.orchestrators.size === 0 && this.openedBy.size === 0) return
-        this.orchestrators.clear()
+    clearOpenedBy(): void {
         this.openedBy.clear()
-        this.stopSweep()
     }
 
-    private recordOpened(callerId: string, openedId: string, client: string): void {
+    private recordOpened(callerId: string, openedId: string): void {
         if (callerId === openedId) return
-        const now = Date.now()
-        const master = this.orchestrators.get(callerId)
-        if (master) master.lastSeen = now
-        else this.orchestrators.set(callerId, { since: now, lastSeen: now, client })
         this.openedBy.set(openedId, { caller: callerId, intervened: false })
-        this.startSweep()
-    }
-
-    private dropOrchestrator(sessionId: string): void {
-        if (!this.orchestrators.delete(sessionId)) return
-        if (this.orchestrators.size === 0) this.stopSweep()
-    }
-
-    private forgetOrchestration(sessionId: string): void {
-        const wasMaster = this.orchestrators.delete(sessionId)
-        const wasOpened = this.openedBy.delete(sessionId)
-        if (!wasMaster && !wasOpened) return
-        if (this.orchestrators.size === 0) this.stopSweep()
-    }
-
-    private openedCount(masterId: string): number {
-        let count = 0
-        for (const owner of this.openedBy.values()) if (owner.caller === masterId) count++
-        return count
-    }
-
-    private startSweep(): void {
-        if (this.sweepTimer) return
-        this.sweepTimer = setInterval(() => this.sweepIdleOrchestrators(), ORCHESTRATOR_SWEEP_MS)
-        this.sweepTimer.unref?.()
-    }
-
-    private stopSweep(): void {
-        if (this.sweepTimer) clearInterval(this.sweepTimer)
-        this.sweepTimer = null
-    }
-
-    private sweepIdleOrchestrators(): void {
-        const cutoff = Date.now() - ORCHESTRATOR_IDLE_MS
-        for (const [id, info] of this.orchestrators) {
-            if (info.lastSeen < cutoff) this.orchestrators.delete(id)
-        }
-        if (this.orchestrators.size === 0) this.stopSweep()
     }
 
     removeIfSpentEphemeral(workspaceId: string): boolean {
@@ -4337,10 +4525,10 @@ export class ControlApiService {
             cwd: session.cwd,
             command: session.remote ? session.remote.command ?? null : session.initialCommand ?? null,
             state: this.stateOf(session, DEFAULT_QUIET_MS),
+            hostLost: this.lostItsShell(session),
             awaitingInput: this.deps.mirror.showsAwaitingInput(session.id, 'status') || hook?.awaitingInput === true,
             screenPartial: this.deps.mirror.isPartial(session.id),
             memo: session.memo ?? '',
-            orchestrator: this.describeOrchestrator(session.id),
             openedBy: this.openedBy.get(session.id)?.caller ?? null,
             sessionFolder: this.sessionFolderOf(session),
             remote: session.remote
@@ -4355,17 +4543,6 @@ export class ControlApiService {
         if (!session.sessionFolderId) return null
         const folder = this.deps.sessionFolders.list().find((f) => f.id === session.sessionFolderId)
         return folder ? { id: folder.id, name: folder.name } : null
-    }
-
-    private describeOrchestrator(sessionId: string): ApiSession['orchestrator'] {
-        const info = this.orchestrators.get(sessionId)
-        if (!info) return null
-        return {
-            since: new Date(info.since).toISOString(),
-            lastSeen: new Date(info.lastSeen).toISOString(),
-            client: info.client,
-            openedCount: this.openedCount(sessionId)
-        }
     }
 
     private encodeText(sessionId: string, text: string, requireBracketedPaste: boolean): string {
@@ -4384,10 +4561,11 @@ export class ControlApiService {
      * After a restart the app types each agent's own command into a new shell. Anything typed before that agent reads
      * input runs as a shell command, and the resume is then not typed at all (index.ts beforeRestoredInput).
      */
-    private async waitForReopen(sessionId: string, waitMs = Infinity, stillAllowed: () => void): Promise<void> {
+    private async waitForReopen(sessionId: string, waitMs = Infinity, stillAllowed: () => void, force = false): Promise<void> {
         const windowMs = this.deps.reopenMs ?? REOPEN_MS
         const until = Date.now() + Math.min(waitMs, windowMs)
         let waited = false
+        let behindSince: number | undefined
         for (;;) {
             const opening = this.reopening.get(sessionId)
             const unopened = !this.deps.terminals.hasTerminal(sessionId) && this.deps.reopenPending?.(sessionId) === true
@@ -4397,9 +4575,15 @@ export class ControlApiService {
                 break
             }
             if (!waited && !(await this.startsAgent(sessionId))) break
-            if (opening?.typed && await this.agentReads(sessionId, opening.since)) {
+            const reads = opening?.typed ? await this.agentReads(sessionId, opening.since) : false
+            if (reads === true) {
                 this.reopening.delete(sessionId)
                 return
+            }
+            behindSince = reads === 'behind' ? (behindSince ?? Date.now()) : undefined
+            if (behindSince !== undefined && (Date.now() >= until || (waitMs < windowMs && Date.now() - behindSince >= REOPEN_BEHIND_MS))) {
+                if (force) return
+                throw screenBehind(false)
             }
             if (Date.now() >= until) {
                 throw inputStopped(AGENT_STARTING_CODE, "The app has restarted and this session's agent is not back yet, so nothing was typed. Look at its terminal, then send it again.", false)
@@ -4428,10 +4612,10 @@ export class ControlApiService {
         return (commandAgent(session.initialCommand, this.deps.resolveAlias) ?? agentOfCommand(session.initialCommand)) != null
     }
 
-    private async agentReads(sessionId: string, since: number): Promise<boolean> {
+    private async agentReads(sessionId: string, since: number): Promise<boolean | 'behind'> {
         const { mirror } = this.deps
         if (mirror.lastOutputAt(sessionId) <= since || (await this.frontIsShell(sessionId)) === true) return false
-        await mirror.flush(sessionId)
+        if ((await mirror.flush(sessionId)) === false) return 'behind'
         const stillFor = Date.now() - this.startupChangeAt(sessionId)
         if (mirror.showsAwaitingInput(sessionId)) return stillFor >= REOPEN_QUESTION_MS
         // a bot's own program may draw no input box this app knows
@@ -4486,7 +4670,10 @@ export class ControlApiService {
                     await sleep(WAIT_POLL_MS)
                     continue
                 }
-                await this.deps.mirror.flush(sessionId)
+                if ((await this.deps.mirror.flush(sessionId)) === false) {
+                    await sleep(WAIT_POLL_MS)
+                    continue
+                }
                 if (this.deps.mirror.showsAwaitingInput(sessionId)) return true
                 if (this.deps.mirror.showsComposer(sessionId) && Date.now() - this.startupChangeAt(sessionId) >= STARTUP_QUIET_MS && !this.deps.mirror.showsBusy(sessionId)) return true
                 await sleep(WAIT_POLL_MS)
@@ -4503,13 +4690,13 @@ export class ControlApiService {
             if (expectCommand && this.deps.starts && Date.now() - askedAt >= READY_ASK_MS) {
                 askedAt = Date.now()
                 const ready = await this.deps.starts.ready(sessionId, openedAt)
-                await this.deps.mirror.flush(sessionId)
+                const caughtUp = (await this.deps.mirror.flush(sessionId)) !== false
                 // without bracketed paste a line break in the prompt would press Enter
-                if (ready && this.deps.mirror.bracketedPaste(sessionId)) return true
+                if (ready && caughtUp && this.deps.mirror.bracketedPaste(sessionId)) return true
             }
-            await this.deps.mirror.flush(sessionId)
+            const caughtUp = (await this.deps.mirror.flush(sessionId)) !== false
             const quietSince = Math.max(this.startupChangeAt(sessionId), programSeenAt)
-            if (Date.now() - quietSince >= STARTUP_QUIET_MS && !this.deps.mirror.showsBusy(sessionId)) return true
+            if (caughtUp && Date.now() - quietSince >= STARTUP_QUIET_MS && !this.deps.mirror.showsBusy(sessionId)) return true
             await sleep(WAIT_POLL_MS)
         }
         return false
@@ -4525,11 +4712,16 @@ const INBOX_READS_MAX = 1_000
 /** Refusals made before the first character. Any other one may come after it, unless it says `written: false`. */
 const REFUSED_UNTYPED = new Set(['awaiting_input', 'input_busy', 'superseded', 'exited', 'not_started', 'busy', 'bot_not_found'])
 const DRAFT_WOULD_MIX = 'The input box already has text someone was typing. Send or clear it first, so the two do not mix.'
+const SCREEN_BEHIND_KEEPS_SESSION = "This app's copy of the screen has not caught up with the terminal, so whether its input box holds text is not known and the session was not closed. "
+    + 'Look at the terminal itself. To close it all the same, only if the user agreed: force: true (MCP), --force (clim), or no refuseDraft (REST).'
 const DRAFT_KEEPS_SESSION = 'The input box has text someone was typing, so the session was not closed. Send or clear it first. '
     + 'To discard it, only if the user agreed: force: true (MCP), --force (clim), or no refuseDraft (REST).'
 
+/** A key that adds to the line in the input, or completes it. */
+const EDITS_THE_LINE = /^[\t\p{L}\p{N}\p{P}\p{S} ]$/u
+
 function inputBusy(message: string): ControlApiError {
-    return new ControlApiError(409, 'input_busy', message)
+    return new ControlApiError(409, 'input_busy', message, { written: false })
 }
 
 const PROMPT_ALREADY_GIVEN = 'Not typed: this is the first prompt the session was opened with, and it goes in by itself. If the screen shows it never did, send it once more.'

@@ -291,6 +291,8 @@ export class DaemonPty {
     unsentSize: { cols: number; rows: number } | null = null
     /** The last size asked that the daemon has not confirmed (`size`); a reattach asks it again if the pty differs. */
     requestedSize: { cols: number; rows: number } | null = null
+    /** @internal Asked while this reattach went on: its copy can be of the size before, confirmed or not. */
+    sizeWhileReattaching: { cols: number; rows: number } | null = null
     /** @internal A resize went out since the last attach — a reattach does not send the wanted size twice. */
     resizedSinceAttach = false
     private resendsLeft = 0
@@ -341,8 +343,14 @@ export class DaemonPty {
         return this.client.isAttached(this)
     }
 
+    /** What a reattach asks for when the copy it brought has another size. */
+    get wantedSize(): { cols: number; rows: number } | null {
+        return this.unsentSize ?? this.requestedSize ?? this.sizeWhileReattaching
+    }
+
     resize(cols: number, rows: number): void {
         this.requestedSize = { cols, rows }
+        if (this.reattaching) this.sizeWhileReattaching = { cols, rows }
         this.resendsLeft = 1
         this.resizedSinceAttach = true
         this.unsentSize = this.client.send({ t: 'resize', id: this.id, cols, rows, ...this.fence() }) ? null : { cols, rows }
@@ -1179,6 +1187,7 @@ export class PtyDaemonClient {
     async reattach(p: DaemonPty): Promise<void> {
         if (p.reattaching) return
         p.reattaching = true
+        p.sizeWhileReattaching = null
         try {
             for (;;) {
                 const connection = this.socket
@@ -1206,7 +1215,7 @@ export class PtyDaemonClient {
                 if (this.closed || this.ptys.get(p.id) !== p) return
                 if (this.socket !== connection) continue
                 // A size the daemon never confirmed: dropped with the connection, or written into one that was dying.
-                const wanted = p.unsentSize ?? p.requestedSize
+                const wanted = p.wantedSize
                 p.unsentSize = null
                 if (wanted && !p.resizedSinceAttach && (wanted.cols !== reply.attach.cols || wanted.rows !== reply.attach.rows)) {
                     p.resize(wanted.cols, wanted.rows)

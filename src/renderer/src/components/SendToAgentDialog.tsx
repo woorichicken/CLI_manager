@@ -215,7 +215,7 @@ function SendToAgentDialog({ session, workspace, workspaces, relations, chat, on
                             <span className="truncate text-[10px] text-gray-400">{target.workspace}</span>
                             <span className="ml-auto shrink-0 text-[10px] text-gray-400">{peekWords(peeks.get(target.id))}</span>
                             {!done && (
-                                <button type="button" onClick={changeTarget} className="shrink-0 text-[11px] text-blue-300 hover:text-blue-200" data-send-change>
+                                <button type="button" onClick={changeTarget} disabled={status.state === 'sending'} className="shrink-0 text-[11px] text-blue-300 hover:text-blue-200 disabled:opacity-40 disabled:hover:text-blue-300" data-send-change>
                                     Change
                                 </button>
                             )}

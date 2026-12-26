@@ -8,7 +8,7 @@
 import { existsSync } from 'fs'
 import { createRequire } from 'module'
 import type { DatabaseSync as DatabaseSyncType } from 'node:sqlite'
-import { adaptOpencodeV2Message, OPENCODE_IMAGE_REF, OPENCODE_SESSION_ID, OPENCODE_TOOL_REF, opencodeImages, opencodeTerminalTitle, opencodeTitleStart, opencodeToolText, type OpencodeMessage } from './opencodeTranscript'
+import { adaptOpencodeV2Message, OPENCODE_IMAGE_REF, OPENCODE_SESSION_ID, OPENCODE_TOOL_REF, opencodeImages, opencodeTerminalTitles, opencodeTitleStart, opencodeToolText, type OpencodeMessage } from './opencodeTranscript'
 
 type Row = Record<string, unknown>
 
@@ -249,7 +249,7 @@ export function sessionsTitled(path: string | null, terminalTitle: string): stri
     return (
         withStore(path, (db, schema) =>
             (db.prepare(`SELECT id, title FROM (${sessionRows(schema)}) WHERE substr(title, 1, length(?)) = ?`).all(start, start) as { id: string; title: unknown }[]).flatMap((row) =>
-                typeof row.title === 'string' && opencodeTerminalTitle(row.title) === terminalTitle ? [row.id] : []
+                typeof row.title === 'string' && opencodeTerminalTitles(row.title).includes(terminalTitle) ? [row.id] : []
             )
         ) ?? []
     )

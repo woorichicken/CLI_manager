@@ -132,6 +132,11 @@ def store(pid):
     data = Path(os.getenv('XDG_DATA_HOME') or home / '.local/share')
     return data / 'opencode' / (os.getenv('OPENCODE_DB') or 'opencode.db')
 
+def terminal_title(name):
+    # OpenCode cuts a long title by UTF-16 units, where an emoji is two; half of one reaches the terminal as U+FFFD
+    units = name.encode('utf-16-le', 'surrogatepass')
+    return 'OC | ' + (name if len(units) <= 80 else units[:74].decode('utf-16-le', 'replace') + '…')
+
 def selected(db, tables, pid, title):
     sources = []
     if 'session_v2' in tables:
@@ -143,7 +148,7 @@ def selected(db, tables, pid, title):
         if title.startswith('OC | ') and folders.get(pid):
             query = 'SELECT id, title, revert FROM ' + table + ' WHERE parent_id IS NULL AND directory = ?' + exclude
             for key, name, revert in db.execute(query, (folders[pid],)):
-                if name and title == 'OC | ' + (name if len(name) <= 40 else name[:37] + '…'):
+                if name and title == terminal_title(name):
                     matches.append((table, key, revert))
         elif not title.startswith('OC | '):
             named = re.search(r'(?:^|\s)(?:-s |--session[ =])(ses_[a-zA-Z0-9]{1,64})(?:\s|$)', ' '.join(commands[pid]))
@@ -195,7 +200,8 @@ def snapshot(row, pid):
             if mid == boundary:
                 break
             result.append([mid, json.loads(data), blocks.get(mid), kind, created])
-        data = json.dumps([key, result], ensure_ascii=False, separators=(',', ':')).encode()
+        # half an emoji, where a text was cut, has no UTF-8 of its own: it goes escaped, as JSON may have it
+        data = json.dumps([key, result], ensure_ascii=False, separators=(',', ':')).encode('utf-8', 'backslashreplace')
         if len(data) <= ${MAX_SESSION_BYTES}:
             return key, version, data
 
@@ -208,11 +214,23 @@ def frame(row, agent='-', key='-', version='-', size=0, offset=0, data=b''):
     sys.stdout.buffer.write(header.encode())
     sys.stdout.buffer.write(data)
 
+def claude_folder(pid):
+    # an account of agent-swap runs with a folder of its own; nothing else of the environment is looked at
+    usual = Path(os.getenv('CLAUDE_CONFIG_DIR') or home / '.claude')
+    registry = Path('sessions') / (str(pid) + '.json')
+    if (usual / registry).is_file() or not any(os.path.basename(word) in ('claude', 'claude.js', 'cli.js') for word in commands[pid][:2]):
+        return usual
+    for line in command(['ps', 'eww', '-o', 'command=', '-p', str(pid)], check=False):
+        for folder in re.findall(r'(?:^|\s)CLAUDE_CONFIG_DIR=(.*?)(?=\s[A-Za-z_][A-Za-z0-9_]*=|$)', line):
+            if (Path(folder) / registry).is_file():
+                usual = Path(folder)
+    return usual
+
 def copy(row):
     global budget
-    config = Path(os.getenv('CLAUDE_CONFIG_DIR') or home / '.claude')
     for pid in row['tree']:
         agent = program(commands[pid])
+        config = claude_folder(pid)
         registry = config / 'sessions' / (str(pid) + '.json')
         if agent and not files_available:
             return

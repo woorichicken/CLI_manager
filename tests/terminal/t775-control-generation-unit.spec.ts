@@ -52,7 +52,7 @@ function fixture({ marked = true, start }: { marked?: boolean; start?: Start } =
     const service = new ControlApiService({
         store,
         terminals: {
-            events: new EventEmitter(), hasTerminal: () => start !== 'no terminal', killTerminal() {}, forgetSession() {}, hasChildProcess: () => start !== 'not ready',
+            events: new EventEmitter(), hasTerminal: () => start !== 'no terminal', awaitsNewShell: () => false, killTerminal() {}, forgetSession() {}, hasChildProcess: () => start !== 'not ready',
             writeInput(id: string, value: string) {
                 if (value === hooks.refuses) return false
                 writes.push({ value, to: sessions().find(s => s.id === id)?.name ?? 'nobody' })
@@ -457,7 +457,7 @@ const promptStops: [when: string, code: string, status: number, written: boolean
         f.hooks.afterWrite = count => { if (count === 2) f.hooks.dropped = true }
     }],
     ['the shell has exited', 'exited', 409, undefined, [], f => { f.hooks.exited = true }],
-    ['a question is drawn right before the text', 'awaiting_input', 409, undefined, [], f => askWhenPromptIsPrepared(f, false)],
+    ['a question is drawn right before the text', 'awaiting_input', 409, false, [], f => askWhenPromptIsPrepared(f, false)],
     ['the prompt is too long', 'too_large', 413, undefined, [], () => undefined, { prompt: 'A'.repeat(200_001) }]
 ]
 for (const [when, code, status, written, typed, stop, input] of promptStops) {

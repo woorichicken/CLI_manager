@@ -254,6 +254,10 @@ test.describe('T9 AgentHookBridge', () => {
 // ---------------------------------------------------------------------------
 
 test.describe('T9 UsageTracker', () => {
+    /** Windows that still run: one that is over is not shown or warned about. */
+    const RESETS = Math.floor(Date.now() / 1000) + 3_600
+    const NEXT_RESETS = RESETS + 5 * 3_600
+
     test('the weekly window is found by duration, not by slot', () => {
         // Observed on a real Pro account: the weekly window sat in `primary`
         // with `secondary: null`. Assuming a slot ordering would misreport it.
@@ -340,17 +344,17 @@ test.describe('T9 UsageTracker', () => {
             rate_limits: { five_hour: { used_percentage: pct, resets_at: resetsAt } }
         })
 
-        tracker.ingestClaudeStatusLine(payload(20, 1000) as never)
+        tracker.ingestClaudeStatusLine(payload(20, RESETS) as never)
         expect(alerts).toHaveLength(0)
 
-        tracker.ingestClaudeStatusLine(payload(70, 1000) as never)
-        tracker.ingestClaudeStatusLine(payload(75, 1000) as never)
-        tracker.ingestClaudeStatusLine(payload(80, 1000) as never)
+        tracker.ingestClaudeStatusLine(payload(70, RESETS) as never)
+        tracker.ingestClaudeStatusLine(payload(75, RESETS) as never)
+        tracker.ingestClaudeStatusLine(payload(80, RESETS) as never)
         // Still one alert: nagging on every poll would train the user to ignore it.
         expect(alerts).toHaveLength(1)
 
         // A new window (different reset time) is a new budget, so it re-arms.
-        tracker.ingestClaudeStatusLine(payload(60, 2000) as never)
+        tracker.ingestClaudeStatusLine(payload(60, NEXT_RESETS) as never)
         expect(alerts).toHaveLength(2)
     })
 
@@ -361,7 +365,7 @@ test.describe('T9 UsageTracker', () => {
         const alerts: string[] = []
         tracker.on('threshold', (a) => alerts.push(a.tool))
 
-        tracker.ingestClaudeStatusLine({ rate_limits: { five_hour: { used_percentage: 99, resets_at: 1 } } } as never)
+        tracker.ingestClaudeStatusLine({ rate_limits: { five_hour: { used_percentage: 99, resets_at: RESETS } } } as never)
         expect(alerts).toHaveLength(0)
     })
 
@@ -372,14 +376,14 @@ test.describe('T9 UsageTracker', () => {
         const alerts: string[] = []
         tracker.on('threshold', (a) => alerts.push(a.tool))
 
-        tracker.ingestClaudeStatusLine({ rate_limits: { five_hour: { used_percentage: 99, resets_at: 1 } } } as never)
+        tracker.ingestClaudeStatusLine({ rate_limits: { five_hour: { used_percentage: 99, resets_at: RESETS } } } as never)
         expect(alerts).toHaveLength(0)
     })
 
     test('a payload without rate limits keeps the previously known windows', () => {
         const tracker = new UsageTracker()
         tracker.ingestClaudeStatusLine({
-            rate_limits: { five_hour: { used_percentage: 30, resets_at: 1 } },
+            rate_limits: { five_hour: { used_percentage: 30, resets_at: RESETS } },
             context_window: { used_percentage: 40 }
         } as never)
 
@@ -395,7 +399,7 @@ test.describe('T9 UsageTracker', () => {
 
     test('an out-of-range percentage is clamped rather than rendered as a broken bar', () => {
         const tracker = new UsageTracker()
-        tracker.ingestClaudeStatusLine({ rate_limits: { five_hour: { used_percentage: 140, resets_at: 1 } } } as never)
+        tracker.ingestClaudeStatusLine({ rate_limits: { five_hour: { used_percentage: 140, resets_at: RESETS } } } as never)
         expect(tracker.getSnapshot().claude?.fiveHour?.usedPercent).toBe(100)
     })
 })

@@ -1,6 +1,7 @@
 import type { ResourceAnswer, ResourceHistoryView, ResourceRange, ResourcesAtView, ResourcesNow } from '../shared/resources'
 import type { OwnerAnswer, OwnerCronAction, OwnerCronChoices, OwnerCronDetail, OwnerMac, SharedWorkState } from '../shared/sharedCrons'
 import type { SharedKind } from '../shared/sharedWork'
+import { TEXT_HOOKS_CHANNEL, type TextHookInput, type TextHookResult, type TextHooksState } from '../shared/textHooks'
 import type { ChecklistEdit, ChecklistSaved, WholeChecklist } from '../shared/sharedChecklists'
 import type { InboxRow } from '../shared/sharedInbox'
 import type { NewLoop, OwnerLoopAction } from '../shared/sharedLoops'
@@ -34,7 +35,7 @@ import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCa
 import type { SessionTabsState } from '../shared/sessionTabs'
 import type { AgentCli, AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
 import type { OnboardingFinish, OnboardingState, SkillInstallResult } from '../shared/onboarding'
-import type { DictationCancelReason, DictationEvent, DictationOutcome, DictationStartContext, DictationStartResult, DictationStatus } from '../shared/dictation'
+import type { DictationCancelReason, DictationEvent, DictationLocalesResult, DictationOutcome, DictationStartContext, DictationStartResult, DictationStatus } from '../shared/dictation'
 
 // Custom APIs for renderer
 const browser: BrowserWindowApi = {
@@ -320,6 +321,8 @@ const api = {
     gitPull: (workspacePath: string): Promise<boolean> => ipcRenderer.invoke('git-pull', workspacePath),
     gitLog: (workspacePath: string, limit?: number): Promise<any[]> => ipcRenderer.invoke('git-log', workspacePath, limit),
     gitReset: (workspacePath: string, commitHash: string, hard?: boolean): Promise<boolean> => ipcRenderer.invoke('git-reset', workspacePath, commitHash, hard),
+    gitCurrentBranches: (folders: string[]): Promise<(string | null)[]> => ipcRenderer.invoke('git-current-branches', folders),
+    gitAskCurrentBranch: (folder: string): Promise<string | null> => ipcRenderer.invoke('git-ask-current-branch', folder),
     gitListBranches: (workspacePath: string): Promise<{ current: string; all: string[]; branches: any; worktreeBranches: string[] } | null> => ipcRenderer.invoke('git-list-branches', workspacePath),
     gitCheckout: (workspacePath: string, branchName: string): Promise<boolean> => ipcRenderer.invoke('git-checkout', workspacePath, branchName),
     gitMerge: (workspacePath: string, branchName: string): Promise<{ success: boolean; data?: { merged: boolean; conflicts?: string[] }; error?: string }> => ipcRenderer.invoke('git-merge', workspacePath, branchName),
@@ -340,6 +343,7 @@ const api = {
     // Editor
     openInEditor: (workspacePath: string, editorType?: string): Promise<{ success: boolean; editor?: string; error?: string }> => ipcRenderer.invoke('open-in-editor', workspacePath, editorType),
     openFileInEditor: (filePath: string, baseCwd: string, line?: number, column?: number): Promise<{ success: boolean; error?: string }> => ipcRenderer.invoke('open-file-in-editor', filePath, baseCwd, line, column),
+    openTerminalFileLink: (filePath: string, baseCwd: string, line?: number, column?: number): Promise<{ success: boolean; error?: string }> => ipcRenderer.invoke('open-terminal-file-link', filePath, baseCwd, line, column),
 
     // Dialog
     selectDirectory: (): Promise<string | null> => ipcRenderer.invoke('select-directory'),
@@ -546,8 +550,6 @@ const api = {
         ipcRenderer.invoke('git-diff-summary', workspaceId, base),
     getFileDiff: (workspaceId: string, filePath: string, base: DiffBase): Promise<IPCResult<FileDiff>> =>
         ipcRenderer.invoke('git-file-diff', workspaceId, filePath, base),
-    sendTextToTerminal: (terminalId: string, text: string): Promise<IPCResult<null>> =>
-        ipcRenderer.invoke('send-text-to-terminal', terminalId, text),
 
     // --- AI Control API ----------------------------------------------------
 
@@ -626,6 +628,17 @@ const api = {
     releaseNotice: (id: string, sessionIds: string[], text?: string): Promise<NoticeCallResult> => ipcRenderer.invoke('release-notice', id, sessionIds, text),
     stopNoticeHere: (id: string): Promise<NoticeCallResult> => ipcRenderer.invoke('stop-notice-here', id),
     removeNotice: (id: string): Promise<NoticeCallResult> => ipcRenderer.invoke('remove-notice', id),
+    getTextHooks: (): Promise<TextHooksState> => ipcRenderer.invoke('get-text-hooks'),
+    onTextHooksChanged: (callback: () => void) => {
+        const listener = () => callback()
+        ipcRenderer.on(TEXT_HOOKS_CHANNEL, listener)
+        return () => { ipcRenderer.removeListener(TEXT_HOOKS_CHANNEL, listener) }
+    },
+    saveTextHook: (id: string | null, input: TextHookInput): Promise<TextHookResult> => ipcRenderer.invoke('save-text-hook', id, input),
+    removeTextHook: (id: string): Promise<TextHookResult> => ipcRenderer.invoke('remove-text-hook', id),
+    undoTextHook: (id: string): Promise<TextHookResult> => ipcRenderer.invoke('undo-text-hook', id),
+    suggestTextHookFiles: (typed: string): Promise<string[]> => ipcRenderer.invoke('suggest-text-hook-files', typed),
+    pickTextHookFile: (): Promise<string | null> => ipcRenderer.invoke('pick-text-hook-file'),
     getChecklists: (): Promise<Checklist[]> => ipcRenderer.invoke('get-checklists'),
     onChecklists: (callback: (checklists: Checklist[]) => void) => {
         const listener = (_e: unknown, checklists: Checklist[]) => callback(checklists)
@@ -758,6 +771,7 @@ const api = {
     openDocPreview: (target: string): Promise<DocPreviewOpenResult> => ipcRenderer.invoke('doc-preview-open', target),
     // Chat dictation (macOS): src/main/Dictation.ts
     dictationStatus: (): Promise<DictationStatus> => ipcRenderer.invoke('dictation-status'),
+    dictationLocales: (): Promise<DictationLocalesResult> => ipcRenderer.invoke('dictation-locales'),
     startDictation: (context?: DictationStartContext): Promise<DictationStartResult> => ipcRenderer.invoke('dictation-start', context ?? {}),
     stopDictation: (id: number): Promise<void> => ipcRenderer.invoke('dictation-stop', id),
     cancelDictation: (id: number, reason?: DictationCancelReason): Promise<void> => ipcRenderer.invoke('dictation-cancel', id, reason),

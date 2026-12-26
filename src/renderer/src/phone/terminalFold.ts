@@ -171,8 +171,9 @@ export function rowHtml(line: FoldLine, cols: number, theme: FoldTheme, cursorX 
 
 /**
  * Grid rows [first, first + count) as folded lines: a row the Mac wrapped (`isWrapped`) joins the
- * line before it, blank lines after the last drawn one (and the cursor) are dropped — a 43-row
- * screen with 12 rows of output is 12 lines, not 12 and 31 empty ones.
+ * line before it cell by cell, so a space printed where the row ended stays. Blank lines after the
+ * last drawn one (and the cursor) are dropped — a 43-row screen with 12 rows of output is 12 lines,
+ * not 12 and 31 empty ones.
  * `cursor` is the absolute buffer row and column, or null when the cursor is hidden.
  */
 export function foldRows(
@@ -183,23 +184,27 @@ export function foldRows(
     theme: FoldTheme,
     cursor: { row: number; col: number } | null
 ): FoldedLine[] {
-    const lines: Array<FoldedLine & { text: string }> = []
+    const joined: Array<{ cells: FoldCell[]; cursorX: number }> = []
     for (let row = first; row < first + count; row++) {
         const line = lineAt(row)
         if (!line) break
+        if (!line.isWrapped || row === first) joined.push({ cells: [], cursorX: -1 })
+        const whole = joined[joined.length - 1]
         const onCursor = cursor !== null && cursor.row === row
         // the empty cell a wrapped wide character leaves is not drawn — unless the cursor sits on or past it
-        const cells = wrappedRowCells(line, lineAt(row + 1), cols)
-        const drawn = rowHtml(line, onCursor && cursor.col >= cells ? cols : cells, theme, onCursor ? cursor.col : -1)
-        const last = lines[lines.length - 1]
-        if (line.isWrapped && last && row > first) {
-            last.html += drawn.html
-            last.text += drawn.text
-            last.cursor ||= onCursor
-        } else {
-            lines.push({ html: drawn.html, text: drawn.text, cursor: onCursor, rule: false })
+        const printed = wrappedRowCells(line, lineAt(row + 1), cols)
+        const drawn = onCursor && cursor.col >= printed ? cols : printed
+        if (onCursor) whole.cursorX = whole.cells.length + Math.min(cursor.col, drawn - 1)
+        for (let x = 0; x < drawn; x++) {
+            const cell = line.getCell(x)
+            if (!cell) break
+            whole.cells.push(cell)
         }
     }
+    const lines = joined.map(({ cells, cursorX }) => ({
+        ...rowHtml({ isWrapped: false, getCell: (x) => cells[x] }, cells.length, theme, cursorX),
+        cursor: cursorX >= 0
+    }))
     let keep = lines.length
     while (keep > 0 && lines[keep - 1].text.trim() === '' && !lines[keep - 1].cursor) keep--
     return lines.slice(0, keep).map(({ html, text, cursor: onCursor }) => {

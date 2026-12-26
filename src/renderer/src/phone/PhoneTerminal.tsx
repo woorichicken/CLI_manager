@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { ArrowDownToLine, ChevronsDown, ChevronsUp, Eye, Keyboard, Maximize2, Minus, Plus, Send, WrapText } from 'lucide-react'
 import '@xterm/xterm/css/xterm.css'
 import type { PhoneRole } from '../../../shared/phone'
-import { KEY_BAR_ITEMS, controlCharacter, createKeyRepeat, isRepeatable, keyBarLabel, keySequence, type KeyBarItem } from './keyBar'
+import { KEY_BAR_ITEMS, controlCharacter, createKeyRepeat, isRepeatable, keyBarLabel, keySequence, maybeTyped, typedCharacter, type KeyBarItem, type LineSelection } from './keyBar'
 import { PhoneSecretInput } from './PhoneSecretInput'
 import { PhoneTerminalFold } from './PhoneTerminalFold'
 import { PhoneTerminalHistory } from './PhoneTerminalHistory'
@@ -33,8 +33,18 @@ const ZOOM_KEY = 'phone-terminal-zoom'
 /**
  * Each session's unsent input line, kept while this page is open (ovis terminalDraft.ts keeps one per
  * owner): another session's terminal starts with its own line, and coming back finds this one's.
+ * `onScreen` is the line as it was when the Mac's screen was last there to type under.
  */
-const drafts = new Map<string, string>()
+interface Draft {
+    line: string
+    onScreen: string
+}
+const drafts = new Map<string, Draft>()
+
+function keepDraft(sessionId: string, draft: Draft): void {
+    if (draft.line || draft.onScreen) drafts.set(sessionId, draft)
+    else drafts.delete(sessionId)
+}
 
 function readZoom(): number | null {
     try {
@@ -70,14 +80,14 @@ export function PhoneTerminal({ sessionId, deviceRole }: { sessionId: string; de
     const [typing, setTyping] = useState(false)
     const [ctrl, setCtrl] = useState(false)
     // one PhoneTerminal per session (keyed by it in SessionScreen): Type and Ctrl start fresh, the line is this session's
-    const [line, setLineState] = useState(() => drafts.get(sessionId) ?? '')
+    const [line, setLineState] = useState(() => drafts.get(sessionId)?.line ?? '')
+    const { drawn } = term
     const setLine = useCallback(
         (next: string) => {
-            if (next) drafts.set(sessionId, next)
-            else drafts.delete(sessionId)
+            keepDraft(sessionId, { line: next, onScreen: drawn > 0 && termHandle.current.isDrawn() ? next : (drafts.get(sessionId)?.onScreen ?? '') })
             setLineState(next)
         },
-        [sessionId]
+        [sessionId, drawn]
     )
     const pinch = useRef<{ distance: number; scale: number } | null>(null)
     const swipe = useRef<{ y: number } | null>(null)
@@ -160,21 +170,31 @@ export function PhoneTerminal({ sessionId, deviceRole }: { sessionId: string; de
     // A password prompt on the cursor's row (sudo, ssh …): the input line becomes a password field
     // whose value never enters React state (PhoneSecretInput, after ovis SecretInput.tsx).
     const [secret, setSecret] = useState<string | null>(null)
-    useEffect(() => {
-        const read = (): void => {
+    useLayoutEffect(() => {
+        /** Whether the cursor still stands on the prompt's own row, one that wrapped included. */
+        const read = (): boolean => {
             const xterm = termHandle.current.terminal()
-            if (!xterm) return
+            if (!xterm) return false
             const buffer = xterm.buffer.active
             const cursorRow = buffer.baseY + buffer.cursorY
             const rows: string[] = []
             for (let row = Math.max(0, cursorRow - SECRET_PROMPT_ROWS + 1); row <= cursorRow; row++) {
                 rows.push(buffer.getLine(row)?.translateToString(true) ?? '')
             }
-            setSecret(secretPrompt(cursorRowsText(rows), xterm.cols))
+            const prompt = secretPrompt(cursorRowsText(rows), xterm.cols)
+            setSecret(prompt)
+            const isOnItsRow = rows[rows.length - 1].trim() !== '' || buffer.getLine(cursorRow)?.isWrapped === true
+            return prompt !== null && isOnItsRow
         }
-        read()
+        if (drawn > 0) {
+            // What was typed while connecting is settled by the screen it was typed for.
+            const { line: typed, onScreen } = drafts.get(sessionId) ?? { line: '', onScreen: '' }
+            const kept = read() ? onScreen : typed
+            keepDraft(sessionId, { line: kept, onScreen: kept })
+            setLineState(kept)
+        }
         return subscribe(read)
-    }, [subscribe, term.status])
+    }, [subscribe, drawn, sessionId])
 
     const sendKey = useCallback((item: KeyBarItem) => {
         if (item.type === 'modifier') {
@@ -186,21 +206,36 @@ export function PhoneTerminal({ sessionId, deviceRole }: { sessionId: string; de
     }, [term, ctrl])
 
     // only a live connection takes input: while it reconnects the line keeps its text (ovis useTerminalSends.ts:158)
-    const connected = term.status === 'live'
+    const connected = term.status === 'live' && (drawn > 0 || term.late)
     const sendLine = useCallback(() => {
-        if (!term.sendLine(line, ENTER_GAP_MS)) return
-        setLine('')
-    }, [line, term, setLine])
+        if (!connected || !term.sendLine(line, ENTER_GAP_MS)) return
+        keepDraft(sessionId, { line: '', onScreen: '' })
+        setLineState('')
+    }, [connected, line, term, sessionId])
 
-    const onLineChange = (next: string): void => {
+    const lineSelection = useRef<LineSelection>({ from: 0, to: 0 })
+    const lineField = useRef<HTMLInputElement>(null)
+    const readLineSelection = useCallback((): void => {
+        const field = lineField.current
+        if (field) lineSelection.current = { from: field.selectionStart ?? 0, to: field.selectionEnd ?? 0 }
+    }, [])
+    // not onSelect: Chrome tells of it at the field, and React 19.2 hears it at the document only
+    useEffect(() => {
+        document.addEventListener('selectionchange', readLineSelection)
+        return () => document.removeEventListener('selectionchange', readLineSelection)
+    }, [readLineSelection])
+    useLayoutEffect(readLineSelection, [readLineSelection, line, typing, secret])
+    const onLineChange = ({ target: field, nativeEvent }: ChangeEvent<HTMLInputElement>): void => {
+        const next = field.value
         // Ctrl held + one typed character = that control key (Ctrl+R, Ctrl+D …), sent at once
-        if (ctrl && next.length === line.length + 1 && next.startsWith(line)) {
-            const control = controlCharacter(next.slice(-1))
-            if (control) {
-                term.send(control)
-                setCtrl(false)
-                return
-            }
+        const typed = ctrl && maybeTyped(nativeEvent as InputEvent) ? typedCharacter(line, next, lineSelection.current, field.selectionStart) : null
+        const control = typed && controlCharacter(typed)
+        if (control) {
+            term.send(control)
+            setCtrl(false)
+            // the field gets its line back, which puts the caret at its end
+            lineSelection.current = { from: line.length, to: line.length }
+            return
         }
         setLine(next)
     }
@@ -307,7 +342,8 @@ export function PhoneTerminal({ sessionId, deviceRole }: { sessionId: string; de
                 <div className="phone-term-sizer" style={natural ? { width: natural.width * scale, height: natural.height * scale } : undefined}>
                     <div ref={host} className="phone-term-host" style={{ transform: `scale(${scale})` }} data-testid="phone-terminal-host" />
                 </div>
-                {wrap && term.status !== 'connecting' && <PhoneTerminalFold term={term} />}
+                {/* once drawn it stays while a new connection is made: taken away, it would come back at its end */}
+                {wrap && (term.size !== null || term.status !== 'connecting') && <PhoneTerminalFold term={term} />}
                 {statusText && <div className="phone-term-status">{statusText}</div>}
             </div>
             {term.notice && <div className="phone-toast" role="status" data-testid="phone-terminal-notice">{term.notice}</div>}
@@ -319,7 +355,7 @@ export function PhoneTerminal({ sessionId, deviceRole }: { sessionId: string; de
                         ))}
                     </div>
                     {secret !== null ? (
-                        <PhoneSecretInput key={secret} prompt={secret} connected={connected} onSend={(value) => term.sendLine(value, ENTER_GAP_MS)} />
+                        <PhoneSecretInput key={secret} prompt={secret} connected={connected && drawn > 0} onSend={(value) => term.sendLine(value, ENTER_GAP_MS)} />
                     ) : (
                     <form
                         className="phone-line"
@@ -331,7 +367,9 @@ export function PhoneTerminal({ sessionId, deviceRole }: { sessionId: string; de
                         <input
                             data-testid="phone-terminal-line"
                             value={line}
-                            onChange={(event) => onLineChange(event.target.value)}
+                            ref={lineField}
+                            onKeyDown={readLineSelection}
+                            onChange={onLineChange}
                             placeholder={ctrl ? 'Ctrl + a letter…' : 'Type, then send (adds Enter)'}
                             autoCapitalize="off"
                             autoCorrect="off"

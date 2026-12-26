@@ -23,6 +23,15 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### 🐛 훅 연동 — 1.62.0 이 가져간 긴 글의 말이 진짜 알림이 될 수 있다
+- Date: 2026-12-25
+- Where: `src/main/HookInstaller.ts` `uninstall` · `installCodexNotify` 의 Codex 칸.
+- What: 1.62.0 은 `config.toml` 의 긴 글 속 `notify = …` 를 앱의 줄로 바꾸고 그 글의 말을 기억한다. 사람이 앱의 줄을 손댄 두 꼴에서 그 말이 말없이 진짜 `notify` 가 된다. 1.62.0 끼리는 안 생긴다. 알고 받아들였다.
+  - 끌 때: 앱이 시작할 때 앱의 줄이 `notify` 와 긴 글 **두 곳에** 있었고, 앱이 열린 채 글의 말을 되돌려 적으면서 앱의 다른 줄은 주석이나 `[표]` 안에만 남긴 뒤, 다시 시작하지 않고 끔. 시작을 한 번 더 거치면 안 생긴다. 앱의 줄이 글에만 있던 파일은 시작할 때 고쳐지므로 여기 안 닿는다. 다만 그 시작이 실패했으면(`~/.climanager` 에 못 씀, `config.toml` 을 못 읽음) 닿는다.
+  - 시작할 때: 1.62.0 으로 켠 채 **글 속의 앱의 줄만** 다른 명령으로 바꾸거나, `notify` 예시가 더 있는 글에서 그 줄을 지우거나 주석으로 만든 뒤 이 판을 시작함. 끄면 글의 옛 말이 `notify` 로 남는다.
+- Surfaced by: Codex 알림 고침의 리뷰, 임시 HOME 에서 두 꼴 모두 재현.
+- Fix direction: [`backlog.md`](backlog.md) 「기억해 둔 알림이 긴 글의 말인지, 끌 때에도 …」 는 앞의 꼴만 푼다. 뒤의 꼴은 기억이 누구의 말인지 따로 적어 두어야 풀린다(같은 문서 「1.62.0 이 이미 잃은 것과 …」 의 새 칸).
+
 ### 🐛 분할 — 문서·플러그인 칸의 × 를 누르면 활성이 쓰던 칸이 아닌 칸으로 간다
 - Date: 2026-12-25
 - Where: `src/renderer/src/components/HtmlDoc/DocSplitPane.tsx` · `Plugins/PluginSplitPane.tsx` 의 `onMouseDown={onActivate}`.
@@ -65,13 +74,6 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 - Surfaced by: Wake 표시 고침(T1402)의 리뷰, 리뷰어가 재현.
 - Fix direction: 안내를 뗀 글로 맞춘다. 스레드 첫 말의 안내(`stripThreadBrief`)도 같은 순서라 함께 본다.
 
-### 🐛 포트 목록 — 조회가 끝나기 전에 새로고침을 누르면 처음부터 다시 해서, 자주 누르면 끝내 안 뜬다
-- Date: 2026-12-24
-- Where: `src/main/PortManager.ts` `checkPorts`(새 조회가 앞 조회를 버림) · `parseLsof`(처음 보는 프로그램마다 `lsof -a -p <pid> -d cwd` 를 하나씩 차례로).
-- What: 버린 조회가 알아낸 폴더는 남지 않는다. 듣는 프로그램 67개, 부하가 큰 때 폴더 조회만 12초였다. T489 의 둘째 시험은 포트가 보일 때까지 약 1초마다 새로고침을 눌러서 바쁜 기계에서 30초 안에 「No active ports」 로 끝난다 — 같은 때에 번갈아 5번씩 돌려 main afd4b165 는 4번, 앱 로그 브랜치는 1번 실패했다.
-- Surfaced by: 앱 로그(결정 0039)의 관련 시험.
-- Fix direction: 조회가 도는 동안의 새로고침은 그 조회를 기다리게 하고, 폴더는 여러 pid 를 `lsof` 한 번으로 묻는다.
-
 ### 🐛 업데이트 — 다 받은 뒤 Squirrel 이 거절하면 작은 창은 「Update Ready」 그대로다
 - Date: 2026-12-24
 - Where: `src/main/index.ts` `download-update`(실패를 `downloadFailed` 로 알림) · `App.tsx` 의 `onUpdateStatus`(`ready` 는 안 바꿈) · electron-updater `MacUpdater.js` `updateDownloaded`·`quitAndInstall`.
@@ -85,13 +87,6 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 - What: 주인 맥에서는 「Not delivered: …」 와 「Send again」 이 보인다. 다른 맥에서 답한 사람은 못 전한 것을 모른다. 답은 주인 맥에 남아 있다.
 - Surfaced by: 넘겨받은 질문이 누구에게서 왔는지 고치던 것(T888)의 리뷰.
 - Fix direction: 다른 맥의 체크리스트에도 결과를 보인다. 「Send again」 은 주인 맥에 부탁한다.
-
-### 🐛 체크리스트 — 답을 보낼 때, 에이전트가 끝나고 셸만 남은 세션을 아직 다 가르지 못한다
-- Date: 2026-12-25
-- Where: `src/main/ControlApiService.ts` `finishWakeAfterAnswer` · `refuseRemoteShell`.
-- What: 다른 맥의 CLI Manager 에서 도는 세션은 셸만 앞에 있으면 보내지 않고 「Send again」 으로 남긴다(T925). 이 맥의 세션, ssh + tmux 세션, 감싼 스크립트가 안쪽 셸을 남긴 세션은 아직 가르지 못한다. 봇 깨우기·예약·Loop 는 이 맥에서 이미 가른다.
-- Surfaced by: 다른 맥 세션의 답을 고치던 중과 그 리뷰.
-- Fix direction: 화면이 아니라 세션이 도는 맥에 앞에 있는 프로그램을 묻는다(tmux 는 칸의 pid 로). 끝난 에이전트의 입력칸은 화면에 남을 수 있어 화면으로는 못 정한다.
 
 ### 🐛 Electron — 보이지 않는 창에서 자동완성 목록(`<datalist>`)이 뜨면 앱이 죽는다
 - Date: 2026-12-23

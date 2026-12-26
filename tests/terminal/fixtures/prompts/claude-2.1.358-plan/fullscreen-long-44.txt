@@ -1,0 +1,43 @@
+
+  ⎿  /plan to preview
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+   Ready to code?
+   Here is Claude's plan:
+
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+   Plan: Command Line Todo App in Python
+
+   Context
+
+   You want a small command line todo app
+   with four commands: add, list, done
+   and remove.
+   Tasks must persist between runs in a
+   JSON file.
+   The intended outcome is a
+   dependency-free tool that is easy to
+   read, test and extend.
+   Per your instruction, no research was
+   done, so existing files in the working
+   directory were not inspected.
+
+   Assumptions
+   - Python 3.9 or newer, standard
+     library only.
+   - Single user on one machine, no
+     syncing.
+   - Data file defaults to ~/.todo.json;
+     the TODO_FILE environment variable
+     overrides it.
+   - Task IDs are positive integers that   ↓
+  ────────────────────────────────────────
+   Would you like to proceed?
+
+   ❯ 1. Yes, and use auto mode
+     2. Yes, manually approve edits
+     3. Tell Claude what to change
+        shift+tab to approve with this
+        feedback
+
+   ctrl+g to edit in Vim · …00000000.md ·
+   esc to cancel

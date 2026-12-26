@@ -1,0 +1,43 @@
+
+ - Concurrent runs: two processes saving at once can lose one change. This is accepted for a
+   single-user tool, with no file locking.
+ - Corrupt data file: a hand edit can break the JSON. The app stops with an error and does not
+   overwrite it.
+ - Real data during tests: tests could touch ~/.todo.json. Every test sets TODO_FILE to a temporary
+   path.
+ - Non-ASCII titles: platform defaults could garble them. Read and write with encoding="utf-8".
+ - Format changes later: there is no version field. A missing field can be treated as version 1 if
+   one is added.
+
+ Out of scope
+
+ - Editing titles, due dates, priorities and tags.
+ - Syncing between machines.
+ - Packaging as an installable command.
+
+ Verification
+
+ Set export TODO_FILE="$(mktemp -d)/todo.json" first, then run these checks in order.
+
+ 1. Unit tests: python3 -m unittest -v passes.
+ 2. Empty list: python3 todo.py list prints No tasks. and exits 0.
+ 3. Add: python3 todo.py add "Buy milk" prints #1, and a second add prints #2.
+ 4. Persistence: a new list run shows both tasks, and the file parses with python3 -m json.tool
+    "$TODO_FILE".
+ 5. Done: python3 todo.py done 1 marks task 1 with [x], and repeating it exits 0.
+ 6. Remove without ID reuse: remove 2 followed by another add creates #3.
+ 7. Bad input: done 99 exits 1, done abc exits 2, and add "   " exits 1.
+ 8. Corrupt file: write oops into the file, run list, and confirm exit 1 with the contents
+    unchanged.
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Would you like to proceed?
+
+ ❯ 1. Yes, and use auto mode
+   2. Yes, manually approve edits
+   3. Tell Claude what to change
+      shift+tab to approve with this feedback
+ ↑ 71 more lines
+ ctrl+g to edit in Vim · …ening-lollipop-of-00000000-0000-0000-0000-000000000000.md · esc to cancel
+

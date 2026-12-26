@@ -246,7 +246,7 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
             const ran = runNow ? await window.api.actOnOwnerCron(mac.id, answer.value.cron.id, 'run', answer.value.rev) : null
             if (closed.current) return
             setSaving(false)
-            onSaved(answer.value.cron, runNow, { macId: mac.id, detail: answer.value, ...(ran && !ran.ok ? { problem: `Saved, but not run. ${ran.message}` } : {}) })
+            onSaved(answer.value.cron, runNow, { macId: mac.id, detail: answer.value, ...(ran && !ran.ok ? { problem: `Saved. Run now: ${ran.message}` } : {}) })
             return
         }
         const result = initial ? await window.api.updateCron(initial.id, input) : await window.api.createCron(input)

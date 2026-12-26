@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { REPO_ROOT, LaunchResult, closeApp, launchAppWithWorkspaces, openLoopTab, toggleSidebarView } from './helpers'
+import { REPO_ROOT, LaunchResult, closeApp, expectFakeAgents, fakeAgentShell, launchAppWithWorkspaces, openLoopTab, toggleSidebarView } from './helpers'
 
 /**
  * T167 — Autocron's background sessions in the app (2026-11-24):
@@ -76,12 +76,14 @@ test.describe('T167 autocron background sessions', () => {
         fs.mkdirSync(transcripts, { recursive: true })
         const agent = path.join(bin, 'claude')
         fs.writeFileSync(agent, `#!/bin/sh\nexec node ${MOCK} --transcript ${path.join(transcripts, 'seed.jsonl')} --copy-transcript --show-args --work-ms 500 "$@"\n`, { mode: 0o755 })
+        const fake = fakeAgentShell(tempDir('climanger-t167-fake-'))
         ctx = await launchAppWithWorkspaces([{ id: 'ws-1', name: 'T167WS', path: jobFolder, sessions: seeded ? [{ id: SEEDED, name: 'Person' }] : [] }], {
             settings: { controlApi: { enabled: true, port: 0 } },
-            env: { CLIMANAGER_HOME: home, CLAUDE_CONFIG_DIR: claudeDir, CLIMANAGER_TEST_CRON_TIMING: `1000,${idleCloseMs}` }
+            env: { CLIMANAGER_HOME: home, CLAUDE_CONFIG_DIR: claudeDir, CLIMANAGER_TEST_CRON_TIMING: `1000,${idleCloseMs}`, ...fake.env }
         })
         await expect.poll(() => fs.existsSync(path.join(home, 'control-api.json')), { timeout: 15_000 }).toBe(true)
         const api = apiFor(home)
+        if (seeded) await expectFakeAgents(api, SEEDED, fake.bin)
         const made = await api('POST', '/v1/crons', { name: 'T167 bg', schedule: '0 8 * * 0', agent, cwd: jobFolder, prompt: 'hello background', runNow: true })
         expect(made.status).toBe(201)
         expect(made.json.run).toMatchObject({ status: 'started' })

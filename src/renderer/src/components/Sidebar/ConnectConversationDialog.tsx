@@ -35,9 +35,9 @@ export function ConnectConversationDialog({ sessionId, sessionName, onClose, onR
     connectingRef.current = connecting
 
     const blocked = (item: AgentConversationItem, data = list): boolean => {
-        if (!data || item.linkedTo || data.front.kind === 'claude' || data.front.kind === 'unknown') return true
-        return data.front.kind === 'codex' &&
-            (item.agent !== 'codex' || (!!data.front.runningId && item.id !== data.front.runningId))
+        if (!data || item.linkedTo || data.front.kind === 'unknown') return true
+        return (data.front.kind === 'claude' || data.front.kind === 'codex') &&
+            (item.agent !== data.front.kind || (!!data.front.runningId && !item.running))
     }
 
     const load = useCallback(async (keepError = false): Promise<void> => {
@@ -54,7 +54,7 @@ export function ConnectConversationDialog({ sessionId, sessionName, onClose, onR
             setSelectedKey((previous) => {
                 const available = response.items.filter(item => !blocked(item, response))
                 const preferred = available.find(item => itemKey(item) === previous) ??
-                    available.find(item => item.id === response.front.runningId && item.agent === response.front.kind) ??
+                    available.find(item => item.running) ??
                     available.find(item => item.id === response.current?.id && item.agent === response.current.agent) ??
                     available.find(item => item.startedHere) ?? available[0]
                 return preferred ? itemKey(preferred) : ''
@@ -104,7 +104,8 @@ export function ConnectConversationDialog({ sessionId, sessionName, onClose, onR
 
     const selected = list?.items.find(item => itemKey(item) === selectedKey)
     const unverifiedCodex = list?.front.kind === 'codex' && !list.front.runningId
-    const force = !!unverifiedCodex && !!selected && !selected.startedHere
+    const unverifiedClaude = list?.front.kind === 'claude' && !list.front.runningId
+    const force = !!selected && (unverifiedClaude || (!!unverifiedCodex && !selected.startedHere))
     const canConnect = !!selected && !blocked(selected) && !loading && !connecting && !resumeTyped
     const buttonLabel = connecting ? 'Connecting…' : list?.front.kind === 'shell' ? 'Connect & resume' : force ? 'Connect anyway' : 'Connect'
 
@@ -165,7 +166,8 @@ export function ConnectConversationDialog({ sessionId, sessionName, onClose, onR
                     {resumeTyped && <p role="status" data-testid="conversation-resume-pending" className="text-xs text-amber-300 mb-3">Press Enter in the terminal to resume.</p>}
                     {loading && <p role="status" className="text-xs text-gray-400">Loading conversations…</p>}
                     {!loading && list && <>
-                        {list.front.kind === 'claude' && <p className="text-xs text-amber-300 mb-3">Exit Claude first. Its running conversation is kept in sync automatically.</p>}
+                        {list.front.kind === 'claude' && !unverifiedClaude && <p className="text-xs text-amber-300 mb-3">Claude is running: only its own conversation can be connected. Exit it to connect another.</p>}
+                        {unverifiedClaude && <p className="text-xs text-amber-300 mb-3">Which conversation the running Claude is on is not known. The one you choose may differ from the one on screen.</p>}
                         {list.front.kind === 'unknown' && <p className="text-xs text-amber-300 mb-3">Could not inspect the program in front. Refresh the list before connecting.</p>}
                         {unverifiedCodex && <p className="text-xs text-amber-300 mb-3">Codex is not holding a conversation file. This conversation may differ from the one on screen.</p>}
                         {(list.front.kind === 'other' || list.front.kind === 'none') && <p className="text-xs text-gray-400 mb-3">Connect saves the conversation for the next agent start.</p>}
@@ -173,7 +175,6 @@ export function ConnectConversationDialog({ sessionId, sessionName, onClose, onR
                         <div role="radiogroup" aria-label="Agent conversations" data-testid="conversation-list" className="space-y-2">
                             {list.items.map(item => {
                                 const disabled = blocked(item) || connecting
-                                const runningHere = item.agent === list.front.kind && item.id === list.front.runningId
                                 const current = item.agent === list.current?.agent && item.id === list.current?.id
                                 return <label
                                     key={itemKey(item)}
@@ -195,7 +196,7 @@ export function ConnectConversationDialog({ sessionId, sessionName, onClose, onR
                                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                                             <span className="font-medium text-gray-100">{agentName(item.agent)}</span>
                                             <span className="text-gray-400">{dateLabel(item.startedAt)}</span>
-                                            {runningHere ? <span className="text-emerald-300">Running here</span> : item.startedHere ? <span className="text-blue-300">Started here</span> : null}
+                                            {item.running ? <span className="text-emerald-300">Running here</span> : item.startedHere ? <span className="text-blue-300">Started here</span> : null}
                                             {current && <span className="text-gray-400">Connected</span>}
                                         </div>
                                         <p className="mt-1 text-gray-300 break-words">{item.firstMessage}</p>
@@ -213,7 +214,7 @@ export function ConnectConversationDialog({ sessionId, sessionName, onClose, onR
                         <RefreshCw size={14} />
                     </button>
                     <button ref={cancelRef} type="button" onClick={onClose} disabled={connecting} className="px-3 py-1.5 text-xs rounded text-gray-300 hover:bg-white/10 disabled:opacity-40">{resumeTyped ? 'Close' : 'Cancel'}</button>
-                    {list?.front.kind !== 'claude' && !resumeTyped && <button type="button" data-testid="conversation-connect" onClick={() => void connect()} disabled={!canConnect} className="px-3 py-1.5 text-xs rounded bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed">{buttonLabel}</button>}
+                    {!resumeTyped && <button type="button" data-testid="conversation-connect" onClick={() => void connect()} disabled={!canConnect} className="px-3 py-1.5 text-xs rounded bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed">{buttonLabel}</button>}
                 </div>
             </div>
         </div>,

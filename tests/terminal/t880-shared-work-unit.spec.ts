@@ -7,6 +7,9 @@ import { HOST_CATALOG_TOMBSTONE_MS, readHostCatalogRows } from '../../src/shared
 import { readSharedItem, readSharedKinds, SHARED_ITEMS_MAX, SHARED_KINDS, SHARED_TEXT_MAX, type SharedCron, type SharedItem } from '../../src/shared/sharedWork'
 import type { Checklist, InboxRequest, LoopState } from '../../src/shared/types'
 import type { HostCatalog } from '../../src/main/HostCatalog'
+import { NoticeShare } from '../../src/main/NoticeShare'
+import { typedFromHere, type NoticeStore } from '../../src/main/NoticeStore'
+import { OwnerCalls } from '../../src/main/OwnerCalls'
 import { maskSecretLines } from '../../src/main/maskSecrets'
 import { checklistItemRev, checklistRev, cronRev, SHARED_ROWS_REFRESH_MS, SharedWorkRows, type SharedWorkSources } from '../../src/main/sharedWorkRows'
 import { BASE_TIME, CatalogNet, sessionRows, sharedItems, type SimMac } from './fixtures/host-catalog-net'
@@ -241,6 +244,132 @@ test.describe('T880 copies between Macs', () => {
         expect(jobs(b)).toContain('c:renamed')
         expect(catalog(b).hostOf(catalog(c).macId)).toMatchObject({ host: { hostId: 'h-c' }, reachable: true })
         expect(catalog(b).hostOf('mac-nobody')).toBeNull()
+    })
+
+    test('an entry pointed at another Mac: an edit for the first one is not sent there while nobody has answered yet', async () => {
+        const a = net.add('a')
+        for (const name of ['b', 'c']) net.add(name, { items: sharedItems(name, { crons: 1, items: 0 }) })
+        net.link('a', 'b')
+        await rounds(net, 3)
+        const idOf = (name: string): string => catalog(net.macs.get(name)!).macId
+        const sentTo: string[] = []
+        const calls = new OwnerCalls({
+            hostOf: (macId) => catalog(a).hostOf(macId), nameOf: (macId) => catalog(a).nameOf(macId), apiOn: () => true, readAgain: async () => true,
+            call: async (host) => { sentTo.push(host.target); return { status: 201, body: Buffer.from('{}') } }
+        })
+        const make = (name: string) => calls.ask(idOf(name), { method: 'POST', path: '/v1/crons', body: { name: 'new' } })
+        expect(await make('b')).toMatchObject({ ok: true })
+        expect(sentTo.splice(0)).toEqual(['b'])
+
+        const [entry] = a.hosts
+        a.hosts = [{ ...entry, target: 'c' }]
+        net.resetStats()
+        expect(await make('b')).toMatchObject({ ok: false, why: 'unreachable', message: expect.stringContaining('nothing was changed') })
+        expect(sentTo).toEqual([])
+        expect(catalog(a).listedMacs(), 'nor a notice').toMatchObject([{ id: null, reachable: false }])
+        expect(catalog(a).otherMacs()).toMatchObject([{ id: idOf('b'), reachable: false }])
+        expect(net.stats.requests, 'and nothing more is asked for it').toBe(0)
+
+        // the same Mac under a second entry is still asked there
+        a.hosts = [{ ...entry, target: 'c' }, { ...entry, hostId: 'h-second' }]
+        await catalog(a).readNow('h-second')
+        expect(await make('b')).toMatchObject({ ok: true })
+        expect(sentTo.splice(0)).toEqual(['b'])
+
+        await rounds(net, 2)
+        expect(await make('c')).toMatchObject({ ok: true })
+        expect(sentTo.splice(0)).toEqual(['c'])
+        // put back before it was asked again: it is the Mac that answered there
+        a.hosts = [{ ...entry, target: 'b' }]
+        await rounds(net, 1)
+        a.hosts = [{ ...entry, target: 'c' }]
+        a.hosts = [{ ...entry, target: 'b' }]
+        expect(await make('b')).toMatchObject({ ok: true })
+        expect(sentTo.splice(0)).toEqual(['b'])
+        // a start does not have to hear from it first
+        net.restart('a')
+        expect(await make('b')).toMatchObject({ ok: true })
+    })
+
+    test('an entry pointed at another Mac: a session at the new address is not said to run on the first one', async () => {
+        const a = net.add('a')
+        for (const name of ['b', 'c']) net.add(name)
+        net.link('a', 'b')
+        await rounds(net, 3)
+        const runningAt = (host: string) => catalog(a).macRunning({ host, via: 'daemon' })
+        expect(runningAt('b')).toBe(catalog(net.macs.get('b')!).macId)
+
+        a.hosts = [{ ...a.hosts[0], target: 'c' }]
+        expect(runningAt('c'), 'nobody has answered there yet').toBeUndefined()
+        await rounds(net, 2)
+        expect(runningAt('c')).toBe(catalog(net.macs.get('c')!).macId)
+    })
+
+    test('the same Mac at a new address: when it answers there the windows are told it can be asked again, once', async () => {
+        const a = net.add('a')
+        const b = net.add('b', { items: sharedItems('b', { crons: 1, items: 0 }) })
+        net.link('a', 'b')
+        const [exchange, macOf] = [net.exchange.bind(net), net.macOf.bind(net)]
+        const known = (target: string): string => target.replace('.local', '')
+        net.exchange = (from, host, request) => exchange(from, { ...host, target: known(host.target) }, request)
+        net.macOf = (target) => macOf(known(target))
+        await rounds(net, 3)
+        const stands = () => catalog(a).otherMacs().map((mac) => [mac.id, mac.reachable])
+        expect(stands()).toEqual([[catalog(b).macId, true]])
+
+        a.hosts = [{ ...a.hosts[0], target: 'b.local' }]
+        const told = () => a.itemsTold + a.sent.length
+        const before = told()
+        catalog(a).emit()
+        expect(stands()).toEqual([[catalog(b).macId, false]])
+        const away = told()
+        expect(away).toBeGreaterThan(before)
+        await net.round()
+        expect(stands()).toEqual([[catalog(b).macId, true]])
+        expect(told(), 'nothing of its rows or items changed, and still they are told').toBe(away + 1)
+        await rounds(net, 3)
+        expect(told()).toBe(away + 1)
+    })
+
+    test('an entry pointed at a Mac on an app too old to say who it is: a notice for its sessions is typed from here, and the first Mac is gone', async () => {
+        const a = net.add('a')
+        for (const name of ['b', 'c']) net.add(name, { rows: sessionRows(name, 2), items: sharedItems(name, { crons: 1, items: 0 }) })
+        const c = net.macs.get('c')!
+        const updated = c.catalog.answer
+        net.link('a', 'b')
+        await rounds(net, 3)
+        expect(jobs(a)).toEqual(['b:b job 0 of the morning round'])
+
+        c.catalog.answer = undefined
+        a.hosts = [{ ...a.hosts[0], target: 'c' }]
+        await rounds(net, 1)
+        expect(catalog(a).listedMacs()).toMatchObject([{ id: null, targets: ['c'], reachable: true, current: false }])
+        const share = new NoticeShare({ store: {} as NoticeStore, me: () => ({ id: catalog(a).macId, name: 'a' }), macs: () => catalog(a).listedMacs(), call: async () => ({ status: 404, body: Buffer.from('{}') }) })
+        expect(typedFromHere({ macs: 'all' }, { id: 'c-s0000', name: '', workspaceName: '', agent: true, runsOn: 'c' }, share.macs())).toBe(true)
+        // five minutes on: not one more Mac in the list, that cannot be reached
+        await rounds(net, 30)
+        expect(catalog(a).state().hosts.map((host) => [host.hostId, host.unreachable, host.rows.map((row) => row.id)])).toEqual([['h-b', false, ['c-s0000', 'c-s0001']]])
+        expect(catalog(a).otherMacs()).toEqual([])
+        expect(jobs(a)).toEqual([])
+
+        c.catalog.answer = updated
+        await rounds(net, 2)
+        expect(catalog(a).listedMacs()).toMatchObject([{ id: catalog(c).macId, reachable: true, current: true }])
+        expect(jobs(a)).toEqual(['c:c job 0 of the morning round'])
+    })
+
+    test('looking whether the windows are to be told reads the list of hosts once: it is in the settings file', async () => {
+        const { a } = chain()
+        await rounds(net, 3)
+        let { hosts } = a
+        let reads = 0
+        Object.defineProperty(a, 'hosts', { get: () => { reads += 1; return hosts }, set: (next) => { hosts = next } })
+        catalog(a).emit()
+        expect(reads).toBe(1)
+        hosts = [{ ...hosts[0], target: 'c' }]
+        reads = 0
+        catalog(a).emit()
+        expect(reads, 'also when its address was changed').toBe(1)
     })
 
     test('pushed against what this Mac held before it lost it: not taken as whole, and all of it comes', async () => {

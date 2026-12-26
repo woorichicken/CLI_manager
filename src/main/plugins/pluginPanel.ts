@@ -5,7 +5,7 @@ import path from 'path'
 import { Readable } from 'stream'
 import { fileExtension } from '../../shared/fileKinds'
 import { bridgeOffset } from '../phone/phoneDoc'
-import { PLUGIN_CALL_MESSAGE, PLUGIN_FEEDBACK_MESSAGE, PLUGIN_LOG_MESSAGE, PLUGIN_ORIGIN, PLUGIN_PANEL_SANDBOX, PLUGIN_RESULT_MESSAGE } from '../../shared/plugins'
+import { PLUGIN_CALL_MESSAGE, PLUGIN_FEEDBACK_MESSAGE, PLUGIN_LOG_MESSAGE, PLUGIN_ORIGIN, PLUGIN_PANEL_LOG_INPUT_MAX, PLUGIN_PANEL_SANDBOX, PLUGIN_RESULT_MESSAGE } from '../../shared/plugins'
 
 /**
  * A plugin's panel frame (decision 0016): `climanager-plugin://plugin/<token>/<file>`, the same kind of frame as a
@@ -245,7 +245,7 @@ export const PLUGIN_PANEL_BRIDGE = String.raw`(function () {
     try { Object.defineProperty(window, 'climanager', { value: Object.freeze({ call: call, feedback: Object.freeze({ open: openFeedback }) }), configurable: false }) } catch (e) {}
     // forward console.error, uncaught exceptions and unhandled rejections to this plugin's log (never leaking the frame token)
     var cleanUrl = function (text) {
-        return String(text).replace(/climanager-plugin:\/\/plugin\/[^/\s)]+\//g, '')
+        return String(text).replace(/climanager-plugin:\/\/plugin\/[^/\s)'"<>?#]+\/?/g, '')
     }
     var formatValue = function (value) {
         if (value instanceof Error) {
@@ -257,7 +257,7 @@ export const PLUGIN_PANEL_BRIDGE = String.raw`(function () {
         try { return JSON.stringify(value) } catch (e) { return String(value) }
     }
     var postLog = function (text) {
-        try { parent.postMessage({ type: '${PLUGIN_LOG_MESSAGE}', text: cleanUrl(text).slice(0, 1000) }, '*') } catch (e) {}
+        try { parent.postMessage({ type: '${PLUGIN_LOG_MESSAGE}', text: cleanUrl(text).slice(0, ${PLUGIN_PANEL_LOG_INPUT_MAX}) }, '*') } catch (e) {}
     }
     var logWindowStart = 0
     var logWindowCount = 0

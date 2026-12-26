@@ -106,7 +106,12 @@ release, which is the safe state.
 
 Preflight also fetches the website repository and fails when its `main` is behind `origin/main`:
 a link commit made on a stale tree is rejected at push, after R2 and the site files were already
-touched (v1.11.0, `COMPLETED WITH FAILURES`).
+touched (v1.11.0, `COMPLETED WITH FAILURES`). A fetch that fails stops it too.
+
+A link commit whose push failed is published by the next run. Nothing else ever is: at most one commit may be ahead of
+`origin/main`, it must be this version's link commit, and its files must equal the parent's with only the version
+changed. It is pushed by its id, never forced. The website checkout is looked at before the upload and again before the
+links are written. Whatever else is found there is named and left as it is, for a person to decide.
 
 The site's version strings are found by reading the current version out of the
 files rather than assuming it, and a repository-wide grep afterwards fails the

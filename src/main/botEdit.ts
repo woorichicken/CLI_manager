@@ -99,7 +99,7 @@ export function saveBotCommand(home: string, input: { command: unknown; revision
         const now = readBotConfig(home)
         if ('fixed' in now) {
             if (now.fixed === 'hidden') throw new ControlApiError(409, BOT_HIDDEN_TEXT_CODE, 'The command holds a hidden value — edit bot.json in an editor.')
-            throw new ControlApiError(409, 'not_editable', 'bot.json is a link or not a JSON object — nothing was saved.')
+            throw new ControlApiError(409, 'not_editable', 'bot.json is a link or not a JSON object in UTF-8 — nothing was saved.')
         }
         if (botTextRevision(now.raw) !== revision) throw changed(BOT_CONFIG_FILE)
         const { command: before, ...rest } = now.config

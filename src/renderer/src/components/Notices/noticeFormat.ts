@@ -10,6 +10,7 @@ export const NOTICE_WAIT_LABELS: Record<NoticeWaitReason, string> = {
     not_running: 'terminal not running',
     exited: 'shell exited',
     remote_disconnected: 'host not connected',
+    screen_behind: 'its screen cannot be read now — look in its Terminal',
     failed: 'typing failed'
 }
 

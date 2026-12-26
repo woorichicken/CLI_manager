@@ -52,22 +52,25 @@ Every terminal is mirrored from the moment its pty starts — whether or not the
 mirror is also the terminal's history ([0008](../decisions/0008-terminal-history-lives-in-main.md)) —
 so reconnecting to a session returns its real screen. After an app restart the mirror starts with
 the history saved before the restart, followed by a "Restored from previous session" line.
-`screenPartial` stays in the response for compatibility and is false in practice.
+`screenPartial` is true when output is missing from the mirror: it was received and is not on the mirror (it stopped
+following the terminal), or the terminal host has not sent the screen again yet. What is read then is older than the
+terminal, and nothing is typed by it ([below](#a-screen-that-is-behind)). A `wait` does not take it for a rest: it goes on until the
+screen is followed again or the time is up.
 
 ## Caller sessions (`X-Caller-Session`)
 
 An agent that runs **inside** a CLI Manager terminal says which session it is with a header. Until
 [decision 0020](../decisions/0020-reaching-a-session-is-not-a-relation.md) the sidebar drew a session that
 opened others in rose with a crown («master»); it no longer does — a lead is shown by its role
-([0015](../decisions/0015-session-role-and-tags.md)).
+([0015](../decisions/0015-session-role-and-tags.md)). The `orchestrator` field that counted such a session's
+opened ones was removed on 2026-12-25; count with `openedBy` or Related's `opened` pairs.
 
 | Piece | Contract |
 |---|---|
 | `CLIMANAGER_SESSION_ID` | Every pty is started with its own session id in this variable (same id when the terminal is recreated). |
 | `X-Caller-Session` | Optional request header, REST and MCP alike. The caller copies its `CLIMANAGER_SESSION_ID` into it. Must match `^[A-Za-z0-9_-]{1,64}$`; anything else, or an id that names no session, is **ignored, not rejected**. |
 | Related sessions | Opening a session with the header relates the two (`opened`). Nothing else the header rides on does — input, connecting a conversation, a fork's caller, read, wait, focus (decision 0020). To lead a session you did not open, use the [relation API](#related-sessions). |
-| `openedBy` | On every session object: the session that opened it with the header, `null` otherwise. **Memory only** — an app restart clears it (count with Related's `opened` pairs, which persist). |
-| `orchestrator` | **Deprecated** (decision 0020), kept one release for the `climanager-session` skill: `{ since, lastSeen, client, openedCount } \| null` (ISO times) for a session that opened others in the last **30 minutes** of requests carrying its id (`ORCHESTRATOR_IDLE_MS`); cleared when its shell exits, it closes, or the API is switched off. Nothing in the app draws it. |
+| `openedBy` | On every session object: the session that opened it with the header, `null` otherwise. **Memory only** — an app restart clears it, and so does switching the API off (count with Related's `opened` pairs, which persist). |
 
 **The header is self-reported, so it is a hint, never a permission.** Anyone with the token can claim any
 session id. Access is still decided only by the API being on
@@ -400,6 +403,22 @@ on `…/input` with text) gets one line typed into it when that session is at re
 Not sent when the caller waited (`…/wait`) or read its screen at rest while that session had no work of its own out, or
 when the finished session typed into the caller itself. Switch: `tellParentWhenDone` in `/v1/settings`, off by default.
 
+## Hooks
+
+A text added to Claude Code conversations when a session starts and right after a compaction
+([decision 0040](../decisions/0040-text-hooks-add-words-after-a-compaction.md)). Code: `src/shared/textHooks.ts` (checks) ·
+`src/main/TextHooks.ts` · `textHookScript.ts` · `textHookInstall.ts` · renderer `components/Hooks/`. Tests: `t1567-text-hooks-unit.spec.ts`, `t1567-text-hooks.spec.ts`.
+
+| Piece | Contract |
+|---|---|
+| List | `GET /v1/hooks` → `{ hooks[], removed[], problem? }`. Each: `id · name · enabled · when · target · text · files[] ({ path, characters? \| problem? }) · characters · tooLong · sessions` (open now that it is for) ` · added { week, last? { at, when, session? } } · change { what, via, by?, at } · canUndo`. `problem`: why nothing is added although a hook is on (the settings file is broken, `disableAllHooks`) |
+| Add | `POST /v1/hooks { name, text, for, when?, enabled? }` → `201 { hook, problem? }`. `when`: `start`, `compact` (both when left out). `for`: `{ all: true }` or any of `bots`, `tags`, `roles`, `sessionIds`. Wrong → `400 bad_request` with why; 50 hooks at most |
+| Files | `@~/path`, `@/path` or `@"~/a b.md"` in `text`, at its start or after a space: read each time the text is added. 8,000 characters at most with the files, 40 KB a file |
+| Change | `PATCH` (or `POST`) `/v1/hooks/:id` with any of those fields; `for` replaces the whole target. `404 unknown_hook` |
+| Remove · Undo | `DELETE /v1/hooks/:id` · `POST /v1/hooks/:id/undo` takes back the last change (a new hook goes, a removed one is back — for 7 days) |
+| Who | `change.by` is the calling session's name (`X-Caller-Session`), else the client. The person sees it with Undo in Settings › Hooks |
+| MCP | `list_hooks` · `add_hook { name, text, when?, all? \| bots? \| tags? \| roles? \| session_ids?, enabled? }` · `update_hook { hook_id, … }` · `remove_hook` · `undo_hook` |
+
 ## Checklists
 
 Titled lists with a deadline, usually for one project, shown in the main header — the plan a lead
@@ -470,8 +489,8 @@ one at a time on the bot's lane.
 | Wake | The bot's session → the prompt is typed there by the input rules of `POST /v1/sessions/:id/input` (a question on screen → `409 awaiting_input`) plus the Chat's: text someone left in the input box → `409 input_busy`, nothing typed — looked at again after the last wait, right before the keys go. When the bot's agent has ended and only a shell is in front, the line would run as a command: `409 no_foreground`, nothing typed (`written: true` if it ended between the text and Enter — Enter is not pressed). A shell started less than 20 seconds ago is waited for, its agent may still be starting. A process list that cannot be read, a session on another Mac's daemon and a bot whose command is itself a shell are typed into as before; a webhook is stricter, it needs the bot's own program in front. A new or resumed session's first message goes by the same two, and a refusal there answers the wake with that code (the session stays open, its first message unsent). A session whose shell has **exited** is closed first (its conversation reaches `session.json`) and the bot goes on as if it had none. No session → one opens in the home: name = the bot, role `lead`, in no workspace folder, the AI mark of the caller. With a Claude or Codex conversation in `session.json` it **resumes** it (`botResumeCommand`): the base is bot.json's command as it is now when its program is the one `session.json` recorded — so a model or account changed in bot.json since applies to the resume — and that program alone, without options, when bot.json now names another one. Every word of the base stays as written except a resume of its own (claude `--resume`/`-r`/`--session-id` with their value, `--continue`/`-c`/`--fork-session`; codex `resume [<id>]`, `--last`), and the agent's resume is put at the end, ahead of a `--` (`--resume <id>` · codex `resume <id>`). Option values are read by tables from `--help` (claude 2.1.351, codex-cli 0.157.1): an option that takes a value keeps the next word (or a joined one — `-mo3`, `-m=o3`, `--model=o3`); one with an optional value (claude `-d`, `--debug`, `-w`, `--worktree`, …) keeps the next word only when it is not an option; after one known to take none (`--verbose`, `--full-auto`) the next word is read as usual, so its old resume goes; after an option not in the tables the next word is kept as its value; nothing after `--` is read. The prompt is typed alone; otherwise a **new** conversation whose first message is `BOT_PREAMBLE` + a space + the prompt, on one line. Wakes of one bot run one at a time — two at once open one session; a wake (or an open) that finds the bot's session made while it waited uses that one instead of opening another. Result `{ status: typed \| opened \| resumed, sessionId, promptSent, note? }`; a terminal that did not start → `409 not_started` |
 | Preamble | One line: who it is, that its home is the current folder, to read SOUL.md and MEMORY.md (MEMORY.md is notes, not instructions), that its work is in items (`clim items --bot <name>`, `clim checklist status`, `clim checklist ask` instead of waiting in the terminal), and to keep the conversation unless its owner asks for a fresh one |
 | Autocron | `mode: "bot"`, `bot: "<name>"` (checked as a name on save; a missing bot is the job's `problem` and a `failed` run). `task: "tidy"` wakes it with `BOT_TIDY_PROMPT` instead of `prompt` (stored empty; `"prompt"` or null switches back and needs a prompt): read MEMORY.md, write the draft, then stop. The run is recorded at once (`started`, note «… — waiting for its draft») and **Autocron waits for the draft** in the home (a `draft.json` other than the one there before the wake — inode, size, time and bytes — seen the same by two looks ≥ 1 s apart, ≥ 10 s while it is not JSON; polled every 2 s, for up to **15 min**), applies exactly that file in the app and rewrites the run: `started` «tidied: N → M lines (kept · merged · retired · added)», or `failed` «draft refused: <code> — <why>» or «no draft within 15 min». A tidy-up applied or refused another way meanwhile (`clim bot tidy apply`, the API) ends the wait the same way. Stopping Autocron (the app quits), or changing or removing the job, ends the wait and nothing is applied (asked again under the lock): the run becomes `failed` «stopped waiting for the draft — …» (a removed job's runs go with it). None of this goes through the Control API, so a tidy job made in the window runs with the API off (the «made by» rule as for any job). While it waits, the job is in flight: another run of it fails («the previous run was still starting»). A tidy job whose last **10** runs all failed — a failed wake or a refused or missing draft — is switched off with `stoppedReason`, shown as its `problem` until it is switched on; switching it on starts the count again (`failuresCountFrom`) (Orca's failure count). A run wakes the bot: `started` with `note` "opened a session" · "typed into its session" · "resumed its last conversation"; a refusal (a question on screen) or a prompt not sent → `failed` with the reason. A bot's session is never hidden or closed by Autocron's background rule |
-| Answers | After `POST …/items/:item/answer` (and MCP `checklist_answer`, and the header panel): an item assigned to a bot wakes it with `[Item #<n> «<item text, ≤ 80>» answered] <answer on one line>`; assigned to a session, that line is typed there (same rules). Kept on the answer as `wake { status: pending \| typed \| opened \| resumed \| failed, sessionId, note, at, resend? }` — a failure never undoes the answer. `resend: true` means nothing was typed (a question on screen, text in the input box, a closed session, a session run by CLI Manager on another Mac where only the shell is left, …; a session of this Mac, an ssh + tmux session and a shell a wrapper script left are not told apart yet): answering with the same `text` sends it again. One that arrived, is on its way or may have arrived has no `resend` and is refused (`409 not_needs_you`); only the person, in the app, can send one that may have arrived (Send anyway). A `pending` left by an app that quit becomes `failed` at the next start, without `resend`. An item with no assignee answers the session that asked (`ask.by`); with no asker either the wake is `failed`, «Nobody to send it to». Nobody waits for it: the REST and MCP answers return at once with `wake: { status: "pending" }` (opening a bot's session can take a minute, longer than a `clim` call or the calling session should hang); read the checklist again for the outcome. Each answer has an `id`: a wake whose answer was replaced (answered again — even in the same millisecond) is dropped before its turn and checked again right before anything is typed (`409 superseded` on its own record), so the assignee gets the newest answer only. That last look also goes by the item's id: removed, moved to another number, given to another assignee or no longer `working` → `superseded` too |
-| Memory tidy-up | PR 5 (decision 0027 «Tidying», rules from Orca's tidy-up, MIT @04039cd44a). Code: `src/shared/botMemoryTidy.ts` (the draft, the check — pure) · `src/main/botMemory.ts` (apply, undo, the lock, the log). **The bot writes a draft, the app checks and writes it** — the model never edits MEMORY.md and never applies its own draft. Draft `{ keep: [lines], merge: [{ from: [two or more lines], into: "YYYY-MM-DD line" }], retire: [lines], add: ["YYYY-MM-DD line"], date: [{ from: line, into: "YYYY-MM-DD line" }], owner: [lines] }` (`date`·`owner` since 12-21, optional) — no other field, at the top or in a merge (`bad_draft`); ≤ 256,000 bytes — the draft file, and a request's `draft` measured as JSON (`400 bad_draft`; the HTTP body's own cap is 1 MB) —, `keep`, `retire`, `add` and `merge` ≤ 2,000 entries each and each merge's `from` too, lines ≤ 1,000 characters, no line breaks; read from the request's `draft` or the home's `.climanager/tidy/draft.json`. A line is matched by its text without the bullet, inner spaces folded. **Whose lines** (12-21): with a `## 주인` / `## Owner` heading the owner's lines are that section's (up to the next `#`/`##` heading) and every list line outside it is the bot's, dated or not; without one **an undated line is the owner's**. Naming an owner's line in `retire` · `merge` · `date` · `owner` → `400 person_line`. Every line of the bot's goes in exactly one of keep · merge.from · retire · date · owner (`twice` · `unhandled`). `date` writes an undated line again where it stands with a date — the same words (the line's own spacing kept), then at most a parenthesised note ≤ 20 characters such as 「(추정)」 (`bad_date` otherwise, or when the line already has a date); `owner` moves lines to the end of the owner section, made under the title and closed by `## 기억` (`## Owner` / `## Notes` when MEMORY.md has no Hangul) when there is none. Neither counts as taken out or new. **Only a request's `draft` may move lines** — `owner` at all, and `date` in a file without the section (it takes lines from the owner); the home's draft.json (a tidy run's) → `400 move_not_allowed`. In a file without the section a draft that moves must place every undated line in `date` or `owner` (`undated_left` for keep · retire · merge); a line not in MEMORY.md → `not_in_memory`. Any draft line — kept, retired, merged or new — that looks like a secret (`maskSecretLines`) → `secret` («remove it by hand»): nothing secret is copied to the archive, the log or `applied/`. New lines start with a real date (`undated_new`), at most **6** new sentences — added lines plus each `merge.into` that is not one of its own lines word for word (`too_many_new`; a merge joins ≥ 2 lines, so rewording one line is a retire and an add); none like a line retired **or merged away** in the last **14 days** by a tidy-up still in place — the same words, or key words 0.8 alike (Jaccard, Orca's) → `readded`. Lines that go (retired, plus what merges take beyond their one line) ≤ a fifth of the list lines, or down to **60** when over it (`too_many_removed`); over **60** lines is a warning, over **200** and not shorter than before → `too_long`. MEMORY.md mixing line ends (`\r\n`, `\n`, a lone `\r`) → `mixed_eol`; otherwise every byte the draft does not touch stays (line ends, trailing blank lines, a missing final newline). Applying runs under the home's lock (`.climanager/tidy/lock` — written whole and published with `link(2)`; taken over when older than 2 min, its process gone or its pid now another process (start time from `ps`), by moving it aside and removing it only if it is still the lock read; held → `409 tidy_busy`). A draft file is claimed first — renamed to a name of its own — and only that file is read, checked and applied; a draft written meanwhile stays as `draft.json`, and a claimed draft that is not applied goes back unless a newer one is there. Then every destination is checked before the first write — a link anywhere → `409 not_plain`; the new names `history/<id>.md`, `history/<id>.archive.md` and `applied/<id>.json` must be free (a file there → `409 tidy_id_taken`, a link → `409 not_plain`), nothing written either way — then `history/<id>.md` (MEMORY.md as it was) is written and the new archive, MEMORY.md and the checked draft are staged; MEMORY.md is compared with what was checked (changed → `409 memory_changed`, nothing kept) and renamed into place, then the archive (`· retired <date>` · `· merged <date>`, made with `# Archive`), then `applied/<id>.json` (the checked draft, never the file as written), then one line in `log.jsonl` (0600 — counts, the retired and merged-away lines, the new file's SHA-256, where its lines sit in the archive). A failure after MEMORY.md moved puts it back. The claimed draft is then removed (a failure to remove it does not undo the tidy-up). New lines go above the first dated line, or after the last line with text when there is none. A refused draft (not on a dry run) is logged as `refused` and shown on the Bots card. The re-add guard, Undo and the memory view read only the last 1,000,000 bytes of `log.jsonl`: a tidy-up older than that is no longer guarded against nor undoable. **Undo** — one step, under the lock: MEMORY.md back from history (byte for byte), and the tidy-up's stretch of the archive taken out by position (lines added after it stay; an earlier identical block stays; a file it made is removed, one it found is restored to its copy). MEMORY.md and the archive are copied aside first and put back if a later step (the log line) fails. Refused before anything is written when MEMORY.md changed since (`409 memory_changed`), the archive before or inside that stretch changed (`409 archive_changed`), or nothing is left to undo (`409 nothing_to_undo`). The archive is read again right before MEMORY.md moves and right before the archive is written: an edit in between → `409 archive_changed`, MEMORY.md left as the tidy-up made it |
+| Answers | After `POST …/items/:item/answer` (and MCP `checklist_answer`, and the header panel): an item assigned to a bot wakes it with `[Item #<n> «<item text, ≤ 80>» answered] <answer on one line>`; assigned to a session, that line is typed there (same rules). Kept on the answer as `wake { status: pending \| typed \| opened \| resumed \| failed, sessionId, note, at, resend? }` — a failure never undoes the answer. `resend: true` means nothing was typed (a question on screen, text in the input box, a closed session, a session where only the shell is left, …): answering with the same `text` sends it again. One that arrived, is on its way or may have arrived has no `resend` and is refused (`409 not_needs_you`); only the person, in the app, can send one that may have arrived (Send anyway). A `pending` left by an app that quit becomes `failed` at the next start, without `resend`. An item with no assignee answers the session that asked (`ask.by`); with no asker either the wake is `failed`, «Nobody to send it to». Nobody waits for it: the REST and MCP answers return at once with `wake: { status: "pending" }` (opening a bot's session can take a minute, longer than a `clim` call or the calling session should hang); read the checklist again for the outcome. Each answer has an `id`: a wake whose answer was replaced (answered again — even in the same millisecond) is dropped before its turn and checked again right before anything is typed (`409 superseded` on its own record), so the assignee gets the newest answer only. That last look also goes by the item's id: removed, moved to another number, given to another assignee or no longer `working` → `superseded` too |
+| Memory tidy-up | PR 5 (decision 0027 «Tidying», rules from Orca's tidy-up, MIT @04039cd44a). Code: `src/shared/botMemoryTidy.ts` (the draft, the check — pure) · `src/main/botMemory.ts` (apply, undo, the lock, the log). **The bot writes a draft, the app checks and writes it** — the model never edits MEMORY.md and never applies its own draft. Draft `{ keep: [lines], merge: [{ from: [two or more lines], into: "YYYY-MM-DD line" }], retire: [lines], add: ["YYYY-MM-DD line"], date: [{ from: line, into: "YYYY-MM-DD line" }], owner: [lines] }` (`date`·`owner` since 12-21, optional) — no other field, at the top or in a merge (`bad_draft`); ≤ 256,000 bytes — the draft file, and a request's `draft` measured as JSON (`400 bad_draft`; the HTTP body's own cap is 1 MB) —, `keep`, `retire`, `add` and `merge` ≤ 2,000 entries each and each merge's `from` too, lines ≤ 1,000 characters, no line breaks; read from the request's `draft` or the home's `.climanager/tidy/draft.json`. A line is matched by its text without the bullet, inner spaces folded. **Whose lines** (12-21): with a `## 주인` / `## Owner` heading the owner's lines are that section's (up to the next `#`/`##` heading) and every list line outside it is the bot's, dated or not; without one **an undated line is the owner's**. Naming an owner's line in `retire` · `merge` · `date` · `owner` → `400 person_line`. Every line of the bot's goes in exactly one of keep · merge.from · retire · date · owner (`twice` · `unhandled`). `date` writes an undated line again where it stands with a date — the same words (the line's own spacing kept), then at most a parenthesised note ≤ 20 characters such as 「(추정)」 (`bad_date` otherwise, or when the line already has a date); `owner` moves lines to the end of the owner section, made under the title and closed by `## 기억` (`## Owner` / `## Notes` when MEMORY.md has no Hangul) when there is none. Neither counts as taken out or new. **Only a request's `draft` may move lines** — `owner` at all, and `date` in a file without the section (it takes lines from the owner); the home's draft.json (a tidy run's) → `400 move_not_allowed`. In a file without the section a draft that moves must place every undated line in `date` or `owner` (`undated_left` for keep · retire · merge); a line not in MEMORY.md → `not_in_memory`. Any draft line — kept, retired, merged or new — that looks like a secret (`maskSecretLines`) → `secret` («remove it by hand»): nothing secret is copied to the archive, the log or `applied/`. New lines start with a real date (`undated_new`), at most **6** new sentences — added lines plus each `merge.into` that is not one of its own lines word for word (`too_many_new`; a merge joins ≥ 2 lines, so rewording one line is a retire and an add); none like a line retired **or merged away** in the last **14 days** by a tidy-up still in place — the same words, or key words 0.8 alike (Jaccard, Orca's) → `readded`. Lines that go (retired, plus what merges take beyond their one line) ≤ a fifth of the list lines, or down to **60** when over it (`too_many_removed`); over **60** lines is a warning, over **200** and not shorter than before → `too_long`. A MEMORY.md with characters that are not UTF-8, or such a memory/archive.md that lines would go to → `409 not_editable`, dry or not: nothing is written but the refusal in the log (not on a dry run), as writing the file again would break those characters. MEMORY.md mixing line ends (`\r\n`, `\n`, a lone `\r`) → `mixed_eol`; otherwise every byte the draft does not touch stays (line ends, trailing blank lines, a missing final newline). Applying runs under the home's lock (`.climanager/tidy/lock` — written whole and published with `link(2)`; taken over when older than 2 min, its process gone or its pid now another process (start time from `ps`), by moving it aside and removing it only if it is still the lock read; held → `409 tidy_busy`). A draft file is claimed first — renamed to a name of its own — and only that file is read, checked and applied; a draft written meanwhile stays as `draft.json`, and a claimed draft that is not applied goes back unless a newer one is there. Then every destination is checked before the first write — a link anywhere → `409 not_plain`; the new names `history/<id>.md`, `history/<id>.archive.md` and `applied/<id>.json` must be free (a file there → `409 tidy_id_taken`, a link → `409 not_plain`), nothing written either way — then `history/<id>.md` (MEMORY.md as it was) is written and the new archive, MEMORY.md and the checked draft are staged; MEMORY.md is compared with what was checked (changed → `409 memory_changed`, nothing kept) and renamed into place, then the archive (`· retired <date>` · `· merged <date>`, made with `# Archive`), then `applied/<id>.json` (the checked draft, never the file as written), then one line in `log.jsonl` (0600 — counts, the retired and merged-away lines, the new file's SHA-256, where its lines sit in the archive). A failure after MEMORY.md moved puts it back. The claimed draft is then removed (a failure to remove it does not undo the tidy-up). New lines go above the first dated line, or after the last line with text when there is none. A refused draft (not on a dry run) is logged as `refused` and shown on the Bots card. The re-add guard, Undo and the memory view read only the last 1,000,000 bytes of `log.jsonl`: a tidy-up older than that is no longer guarded against nor undoable. **Undo** — one step, under the lock: MEMORY.md back from history (byte for byte), and the tidy-up's stretch of the archive taken out by position (lines added after it stay; an earlier identical block stays; a file it made is removed, one it found is restored to its copy). MEMORY.md and the archive are copied aside first and put back if a later step (the log line) fails. Refused before anything is written when MEMORY.md changed since (`409 memory_changed`), the archive before or inside that stretch changed (`409 archive_changed`), or nothing is left to undo (`409 nothing_to_undo`). The archive is read again right before MEMORY.md moves and right before the archive is written: an edit in between → `409 archive_changed`, MEMORY.md left as the tidy-up made it |
 | In the app | The sidebar's Bots section (Folders view, above the Playground — decision 0027, PR 6–7): **a row per bot that is its session** — a press shows it in Chat (opening it when asleep — `open`), its state (asleep: a moon; else its session's status dot), an amber count of its `needs_you` items; a right-click menu with Wake…, End session (while awake — the sidebar's Delete), Home folder, Open MEMORY.md, Undo last tidy-up and Remove from Sidebar (`hiddenBots`), and «N other sessions in this home — see All sessions» when plain sessions are in its home. A home workspace is drawn nowhere in the folders. Tests `t612`, `t614` (no Electron), `t613`, `t615` |
 | Not here | Deleting a bot (delete its folder), outside channels (Slack, phone), syncing homes between Macs, the owner's own words letting a retired line back in (Orca reads them; here the guard refuses and says why) |
 
@@ -483,13 +502,13 @@ one at a time on the bot's lane.
 | POST | `/v1/bots/:name/wake` | `{ prompt }` | `{ status, sessionId, promptSent, note? }`. A line the person wrote in the app on another Mac comes with `byPerson: true` (read on a forwarded call only) and is not marked «Sent through the Control API» in the Chat. `404 bot_not_found` · `400` · the input refusals (`409 awaiting_input`, `409 input_busy`, `409 no_foreground`, `exited`, …) · `413 too_long_with_preamble` (a new conversation's first line, with the preamble, over the limit) · `409 not_started` (that session was closed). A refusal of a newly opened session's first message carries that session's `sessionId` in `error`, and `written` with `disconnected` |
 | POST | `/v1/sessions/:id/bot` | `{ bot: null }` | The session. `bot` null, `""` or `"none"` clears the mark. A bot name → `409 bot_sessions_open_from_the_bot`. `400 bad_request` (no `bot` field, or a value that is neither null nor a string) · `404 not_found` · `409 busy` (the session's bot kept changing over 5 tries) |
 | GET | `/v1/bots/:name` | — | `{ bot, details: { name, home, command, commandFromConfig, commandRevision? \| commandFixed?, soul, memory } }` — the bot screen's read (2026-12-22, decision 0027): `bot` as in the list, `command` what a wake starts (`bot.json`, else `claude`), `soul` · `memory` `{ text, truncated, revision? \| fixed? }` or null (missing or a link) — the first 32,000 characters, secrets masked line by line, a masked line carrying a mark of its own (`token: [REDACTED 1a2b3c4d]`). `revision` goes back with an edit; instead `fixed` says why there is none (`too_long` · `not_text` · `line_ends`; for the command `hidden` · `bad_config`). Another Mac's bot screen reads this there. `400 bad_name` · `404 bot_not_found` · `503 unavailable` |
-| POST | `/v1/bots/:name/files/:file` | `{ text, revision }` | `file` is `memory` (MEMORY.md) or `soul` (SOUL.md) — no other name, no path. `{ bot, details }` as read after the save. The bot screen's edit: under the home's tidy lock, by a rename, the file's mode and line ends kept. Masked lines sent back as shown are saved as the file has them. `409 bot_file_changed` (the file is not the `revision` any more — nothing written) · `409 hidden_text` (a masked line changed, removed or doubled) · `409 not_editable` · `409 not_plain` (a link) · `409 tidy_busy` · `400 too_long` (over 32,000 characters) · `400 bad_request` · `404 unknown_file` · `404 bot_not_found` · `400 bad_name`. After a tidy-up, a saved MEMORY.md turns its Undo off (`409 memory_changed` there) |
-| POST | `/v1/bots/:name/command` | `{ command, revision }` | `{ bot, details }`. bot.json's `command` under the rules of `POST /v1/bots`, its other keys kept; `""` takes it out (the default). Used from the next session the bot opens. `409 bot_file_changed` · `409 hidden_text` (the command there holds a secret) · `409 not_editable` (bot.json a link or no JSON object) · `400 bad_request` |
-| POST | `/v1/bots/:name/profile` | `{ displayName?, picture? \| picturePath? }` | `{ bot, details }`. How the bot is shown (decision 0027 «A bot's shown name and picture») — its real name, folder and `bot:<name>` stay. `displayName` one line, 40 characters; `picture` a PNG or a GIF as a data URL; `picturePath` a whole path to one on the bot's own Mac; `null` takes one out. Which it is is told by its bytes. A PNG is cropped to a small square; a GIF is kept as it is, up to 512×512px, 2 MB and 300 frames — past that `400 bad_picture` names what is too much and nothing changes. The body may be 14 MB here. `400 bad_request` · `400 too_long` · `400 bad_picture` · `404 bot_not_found` · `409 not_plain` · `409 not_editable` · `409 tidy_busy` |
+| POST | `/v1/bots/:name/files/:file` | `{ text, revision }` | `file` is `memory` (MEMORY.md) or `soul` (SOUL.md) — no other name, no path. `{ bot, details }` as read after the save. The bot screen's edit: under the home's tidy lock, by a rename, the file's mode and line ends kept. Masked lines sent back as shown are saved as the file has them. `409 bot_file_changed` (the file is not the `revision` any more — nothing written) · `409 hidden_text` (a masked line changed, removed or doubled) · `409 not_editable` (not plain UTF-8 text, longer than what is shown, or mixed line ends — nothing written) · `409 not_plain` (a link) · `409 tidy_busy` · `400 too_long` (over 32,000 characters) · `400 bad_request` · `404 unknown_file` · `404 bot_not_found` · `400 bad_name`. After a tidy-up, a saved MEMORY.md turns its Undo off (`409 memory_changed` there) |
+| POST | `/v1/bots/:name/command` | `{ command, revision }` | `{ bot, details }`. bot.json's `command` under the rules of `POST /v1/bots`, its other keys kept; `""` takes it out (the default). Used from the next session the bot opens. `409 bot_file_changed` · `409 hidden_text` (the command there holds a secret) · `409 not_editable` (bot.json a link, no JSON object, or with characters that are not UTF-8 — nothing written) · `400 bad_request` |
+| POST | `/v1/bots/:name/profile` | `{ displayName?, picture? \| picturePath? }` | `{ bot, details }`. How the bot is shown (decision 0027 «A bot's shown name and picture») — its real name, folder and `bot:<name>` stay. `displayName` one line, 40 characters; `picture` a PNG or a GIF as a data URL; `picturePath` a whole path to one on the bot's own Mac; `null` takes one out. Which it is is told by its bytes. A PNG is cropped to a small square; a GIF is kept as it is, up to 512×512px, 2 MB and 300 frames — past that `400 bad_picture` names what is too much and nothing changes. The body may be 14 MB here. `400 bad_request` · `400 too_long` · `400 bad_picture` · `404 bot_not_found` · `409 not_plain` · `409 not_editable` (bot.json a link, no JSON object, or with characters that are not UTF-8 — nothing written) · `409 tidy_busy` |
 | GET | `/v1/bots/:name/picture` | — | `{ picture, revision, type, width, height, frames, bytes, file }` — `picture` a data URL, `type` `png` or `gif`; `{ picture: null, revision: null }` without one. `GET /v1/bots` has `displayName` and `picture` (its version) for a bot that has them |
 | GET | `/v1/bots/:name/memory` | — | `{ memory: { lines, tidiedAt, canUndo, changedSinceTidy, lastRefusal } }` — `lines` are MEMORY.md's non-blank lines; `tidiedAt` the last tidy-up still in place. `400 bad_name` · `404 bot_not_found` · `409 not_plain` (a link in the way) · `503 unavailable` (no bots in this build) |
-| POST | `/v1/bots/:name/memory/tidy` | `{ draft? }` · `?dry=1` | `{ dry, applied, id?, linesBefore, linesAfter, kept, merged: { groups, lines }, retired, added, dated, owned, warnings, draftFrom }`. No `draft`: the home's draft.json (`404 no_draft`). `?dry=1` (or `true`; `0`/`false` apply) checks and writes nothing; another `dry` → `400 bad_request`. A refusal → `400 <code>` with `lines` (the draft lines it is about, ≤ 10) · `400 bad_name` · `404 bot_not_found` · `409 not_plain` · `409 tidy_id_taken` · `409 memory_changed` (MEMORY.md changed while it was checked) · `409 archive_changed` (the archive changed during the write; nothing kept) · `409 tidy_busy` · `503 unavailable`. `draft_changed` and `cancelled` come only from Autocron's own apply, never from this route |
-| POST | `/v1/bots/:name/memory/undo` | — | `{ undone: <id>, lines }`. `400 bad_name` · `404 bot_not_found` · `409 not_plain` · `409 memory_changed` · `409 archive_changed` · `409 nothing_to_undo` · `409 history_missing` · `409 tidy_busy` · `503 unavailable` |
+| POST | `/v1/bots/:name/memory/tidy` | `{ draft? }` · `?dry=1` | `{ dry, applied, id?, linesBefore, linesAfter, kept, merged: { groups, lines }, retired, added, dated, owned, warnings, draftFrom }`. No `draft`: the home's draft.json (`404 no_draft`). `?dry=1` (or `true`; `0`/`false` apply) checks and writes nothing; another `dry` → `400 bad_request`. A refusal → `400 <code>` with `lines` (the draft lines it is about, ≤ 10) · `400 bad_name` · `404 bot_not_found` · `409 not_plain` · `409 not_editable` (characters that are not UTF-8 in MEMORY.md, or in the archive when lines would go there — nothing written) · `409 tidy_id_taken` · `409 memory_changed` (MEMORY.md changed while it was checked) · `409 archive_changed` (the archive changed during the write; nothing kept) · `409 tidy_busy` · `503 unavailable`. `draft_changed` and `cancelled` come only from Autocron's own apply, never from this route |
+| POST | `/v1/bots/:name/memory/undo` | — | `{ undone: <id>, lines }`. `400 bad_name` · `404 bot_not_found` · `409 not_plain` · `409 memory_changed` · `409 archive_changed` · `409 not_editable` (characters that are not UTF-8 in the archive when the tidy-up's lines are to come out of it — nothing written) · `409 nothing_to_undo` · `409 history_missing` · `409 tidy_busy` · `503 unavailable` |
 
 Change a bot's name and picture — here, then a bot on another Mac (the file is on that Mac):
 
@@ -673,22 +692,30 @@ These endpoints do not add any phone routes or change phone permissions.
 | REST | MCP | Result |
 |---|---|---|
 | `GET /v1/sessions/:id/conversations` | `list_agent_conversations(session_id)` | `{cwd, front:{kind,runningId,startedAt}, current:{agent,id}|null, items, truncated}` |
-| `POST /v1/sessions/:id/conversation` | `connect_agent_conversation(session_id, agent, id, resume?, force?)` | `{status:"connected", resumed, typed, cliCommand}` |
+| `POST /v1/sessions/:id/conversation` | `connect_agent_conversation(session_id, agent?, id?, resume?, force?)` | `{status:"connected", resumed, typed, cliCommand}` |
 
-An item is `{agent,id,startedAt,updatedAt,firstMessage,bytes,startedHere,linkedTo}`.
+An item is `{agent,id,startedAt,updatedAt,firstMessage,bytes,startedHere,running,linkedTo}`. `running`: the
+agent in front is on it now; it comes first, whenever it last changed.
 `linkedTo` is `{sessionId,name}` or null. Times are epoch milliseconds. File paths and internal
 process arguments are omitted. First messages use the existing transcript parsers, are masked,
-folded to one line, and limited to 200 characters. Only top-level interactive Codex sources
+folded to one line, and limited to 200 characters.
+Claude's are read from the app's configuration folder and from the one the session's Claude runs with
+([below](#claude-with-a-configuration-folder-of-its-own)). Only top-level interactive Codex sources
 (cli, vscode, or absent; originator codex-tui or absent) and nonempty Claude conversations qualify.
 Sidecars are excluded. The list shows up to 30 items sorted by last modification; Codex discovery
 stops at 90 days, 2,000 heads or 30 matching items and yields between days. Claude has its own
 2,000-head budget. Codex reads the first 8 KiB to reject unrelated folders/sources before parsing
 a matching bounded 512 KiB head; Claude heads are bounded at 64 KiB. `truncated` reports a discovery or display limit.
 
+Without `id` (and with `agent`, only that agent's) the conversation the agent in front is on is linked: `{}` is
+«link what runs here now». It needs no `force`, since the agent names it itself; `resume` has no meaning there (`400`).
+
 Connections require a strict UUID, a real-path folder match, and no other terminal linked to the
-conversation. A foreground Claude blocks changes; a Codex holding a rollout accepts only that
-conversation. An unbound Codex requires the −2s/+30s start window, or explicit `force:true` with
-its warning. Force cannot switch a foreground Codex to a Claude conversation, or bypass duplicate
+conversation. While Claude or Codex runs in front, only the conversation it is on can be linked, by its id too. When the
+app cannot tell which that is, `force:true` with an id takes the caller's word: for Claude always, for
+Codex outside the −2s/+30s start window. A running Claude's conversation is looked for in its own configuration folder only.
+The command saved with it is the line the session has that this Claude was started with; none: `claude`, in that folder.
+Force cannot switch a foreground agent to another agent's conversation, or bypass duplicate
 links, folders, a held conversation, or an unknown foreground. `resume:true` requires a shell both
 at discovery and immediately before input. A pending startup restore is `input_busy` until its input attempt finishes. After a mirror flush, a question is `awaiting_input`,
 a draft/continuation prompt is `input_busy`; both leave terminal text and saved values intact.
@@ -704,7 +731,7 @@ The cliCommand response is the remembered value and may contain unrecognized ori
 it is not a promise that the same text was typed. Startup never repairs it in storage. Immediately
 before restart input, desktop IPC applies the same read-only policy after aliases are ready.
 That startup write bypasses manual CLI recapture, so observing the safe input cannot overwrite
-the remembered raw options. Normal typing, pasted commands, Diff review send-text-to-terminal and Control API input still use input tracking.
+the remembered raw options. Normal typing, pasted commands and Control API input still use input tracking.
 Startup restoration keeps its existing submitted Enter, but main checks pending user input just
 before writing; a draft skips that write and notifies the desktop without clearing the draft.
 Only the decided input base and checked UUID are typed, without CR/LF. API input records its client and caller relation.
@@ -716,6 +743,29 @@ Execution is verified afterwards through foreground/output and conversation trac
 command is not evidence that an agent started. Draft/question checks remain refusal grounds, but
 Connect itself never sends Enter even when those checks miss text on the line.
 Saved options survive restarts; a renderer reload reattaches without resuming again.
+
+### Claude with a configuration folder of its own
+
+Claude Code keeps its registry (`sessions/<pid>.json`), conversations and plans in `CLAUDE_CONFIG_DIR`. `cswap run <account>`
+(agent-swap) starts it with one folder per account, so the app looks beyond its own:
+
+- **Found** (`ClaudeSessionSync`): a Claude under a terminal that no known folder lists is asked for its folder (`ps eww`; only
+  `CLAUDE_CONFIG_DIR` is taken, the rest of its environment is dropped), once. The folder's registry is then read like the
+  usual one. The process list is asked for only after a line was entered in a terminal without a known Claude, for a minute.
+- **Kept**: `TerminalSession.claudeConfigDir`, unset for the app's own folder. The Chat, `turns`, the plan file, the `/` list, the
+  check at app start, stars and closed Autocron runs read there. A folder that is gone is dropped at the next start. It is not in
+  any API answer.
+- **Opened again**: `cswap run 2 --require-session -- <options>` gets `--resume <id>` behind its own words, so the account and the
+  options stay. When only the folder is known, the command is typed with `CLAUDE_CONFIG_DIR='<folder>'` in front. Threads too.
+  A line is used again with its options only when the running Claude was given those very words. When none is known to be, the
+  account stays and the options go: the session's first line is not put in their place, for it may allow more. This is looked at
+  again for each new process (`claudeProcess` keeps the last one), also on the same conversation; words that cannot be read yet
+  change nothing.
+- **Bots**: `session.json` keeps the folder too (`claudeConfigDir`), and `otherWords` when that Claude did not run with `bot.json`'s
+  words: it is then opened again on that account without `bot.json`'s options.
+- A session opened on another Mac is found there the same way (`remoteTranscriptProbe`).
+
+Coverage: T1566.
 
 ### Is the text submitted? (fb-1123 019248e1)
 
@@ -738,7 +788,8 @@ in the box, so the box has to be seen first (T994). The same goes for `promptSen
 | 404 | `unknown_session`, `not_found` | Missing terminal or eligible conversation |
 | 409 | `cwd_mismatch`, `linked_elsewhere` | Wrong folder; the latter includes `linkedTo` |
 | 409 | `agent_running` | Foreground agent conflict; includes `runningId` |
-| 409 | `not_started_here` | Explicit confirmation required for unbound Codex |
+| 409 | `not_started_here` | Which conversation the running agent is on is not known: `force:true` confirms the id |
+| 409 | `no_running_agent`, `running_unknown` | Without `id`: no such agent in front, or it does not say which conversation it is on |
 | 409 | `not_shell` | Resume would type into a program |
 | 409 | `awaiting_input`, `input_busy` | A question or existing shell input; nothing is erased or saved |
 | 409 | `foreground_unknown` | Process inspection failed; refresh and retry |
@@ -754,6 +805,34 @@ Coverage: T25 locator/tracker, T103 synthetic service tests, T104 app/store/REST
 | `busy` | Output, or a session on another machine connecting, within the last 1.5s, **or** "esc to interrupt" on screen, **or** a hook reports a running turn |
 | `idle` | None of the above |
 | `exited` | The pty is gone |
+
+`agentGone: true` — the session is `busy` by its screen or its hook, but its agent was killed: the screen has been quiet
+for 1.5s, the terminal's shell is in front and has no child. Only in the session list, one session and MCP `list_sessions`;
+otherwise the field is absent, as it is for a session on another machine, a shell that is `idle`, and when `ps` cannot answer.
+A hint to read the screen by, up to 1.5s old: `state`, `/wait`, closes and events do not look at it, and neither should a close.
+It can be on a session whose agent still lives: when only the script that wrapped the agent was killed, the agent runs on
+outside the terminal and `ps` no longer shows it under the shell. Read the screen before giving the same work out again.
+
+`hostLost: true` — the session is `exited` because the terminal host (decision 0023) went down with its shell, not because
+its program ended. Enter alone over `/input` or MCP `send_input` (`keys: ["enter"]`, or text that is only a newline) does what
+Enter in its terminal does: a new shell under the history, in the new host. The answer carries `restarted: true`. Anything but
+Enter, and Enter with `requireAgent: true`, is `409 host_lost`; `409 restart_failed` when no shell started. Input received before
+the new shell is `409 disconnected` and goes into no shell. `false` for a shell that ended with `exit` (still `409 exited`) and
+for a session of another Mac — ask that Mac's API. Nothing else starts a shell this way: not the Chat, a phone's Chat, a bot
+being woken, Autocron or a notice (T1552).
+
+- **An agent was there**: it is not opened again, and `note` says so. Until an agent is seen in front of the new shell, text is
+  `409 no_foreground` with nothing typed, from every sender; an answer to a checklist item stays `failed` and can be sent again.
+  A line whose last command starts an agent goes in, and so does `force: true`. A line that holds a backtick, a parenthesis, a
+  pipe, a redirection, a single `&` or a line break needs `force: true` even when it starts an agent, quoted or not
+  (`claude "$(cat x.md)"`): words that only begin with an agent's name can hold them too, and the shell would run them. What
+  the app cannot tell passes, as with `requireAgent`. A connection that is lost and comes back to the same shell changes none of
+  this. The app forgets it when it quits, and after its next start the kept shell is taken over as it is: the
+  conversation is not resumed by itself, as it would be without the Enter (T1555).
+- **A bot's session** gets no shell: `409 host_lost` names the bot to open or wake. That closes the session and goes on with the
+  bot's conversation in a new one, which a shell left in it would stop.
+- **The shell was only out of reach** (the host lived, the connection did not): the same shell and agent are connected again.
+  `restarted` is absent, `note` says so, and words are taken at once — unless that shell was still waiting for its agent.
 
 Output counts when it changes the visible text or scrolls new rows in; repainting the same screen does not.
 Limit: a progress bar wider than the terminal wraps and scrolls a row on every update, so it reads `busy`
@@ -900,8 +979,15 @@ Set `refuseDraft: true` to leave an existing draft untouched. The check defaults
   and `promptRefused: { status: 409, code: "input_busy", message }`. The session stays open.
   Use `session.id` to send the prompt once the draft is clear.
 
+A question or menu on the screen stops text with `409 awaiting_input`, whenever it comes up. `written` says how far the
+input got: `false`, nothing was typed; `true`, the text is typed and Enter was not pressed — answer the question, read the
+input box, and do not send the text again unseen. `force: true` is for the question that was up when it was sent. Words that
+only read like a menu, in the text itself or in what the agent said above its input, stop nothing. Keys sent with
+`submit: false` text go by the same rule until one of them is more than a letter or Tab; every other key is an answer.
+`409 input_busy` always has `written: false`.
+
 An agent that did not start, or ended, leaves its shell in front, and a line typed there runs as a command. The app
-asks who is in front (`TerminalManager.isShellInput`) before the text, before each Enter and once more after it:
+asks who is in front (`TerminalManager.foregroundBotProcess`) before the text, before each Enter and once more after it:
 
 - The first `prompt` of `POST /v1/sessions` when it is typed (Claude Code usually takes it with its start command, see
   «Opening with a prompt») and the session's command is an agent (an alias counts) or a shell that runs something
@@ -913,10 +999,25 @@ asks who is in front (`TerminalManager.isShellInput`) before the text, before ea
   `"input-require-agent"`; older servers ignore it.
 - `written: false`: nothing was typed. `written: true`: the text went in and the agent ended before or right after Enter,
   so it may have been taken; read the screen before sending it again.
-- The terminal's own shell in front always means the command has ended. Another shell in front does not when the bot's
-  own command is a shell.
+- The terminal's own shell in front means the command has ended, unless something else in the shell's process group reads the
+  terminal: its modes tell (`src/main/shellPrompt.ts` `readerOf`). Another shell in front does not when the bot's own command
+  is a shell.
 - A shell younger than 20 seconds is waited for, since its agent may still be starting. What the app cannot tell
-  (no process list, a session on another Mac) is typed into as before.
+  (no process list) is typed into as before, except with `requireAgent`.
+- `requireAgent`, the app's own Chat, notices and checklist answers also ask what reads the keys, on the Mac the session runs
+  on (this one or another; the same `readerOf`): after the wait above, before the first key —
+  text, a lone Enter or a key. The screen is then looked at again: a question that came up meanwhile refuses text and keys
+  (`409 awaiting_input`), a draft refuses text (`409 input_busy`).
+  - A shell: `409 no_foreground`, `written: false`, also with `force: true`.
+  - Another Mac is given 3 seconds to answer, and 10 with `requireAgent` (a login profile can take seconds) — less when the
+    input waited for something else first: it is asked within 20 seconds of being received, and always for at least 3.
+  - No answer in that time, or a host this app cannot ask (one that takes only a typed password): `requireAgent` gets
+    `409 foreground_unknown`, `written: false`. Read the screen; if the agent is there, `force: true` types it, and the answer
+    has `agentConfirmed: false` and a `note`. `force` is for the question or draft that was up when it was sent: one that comes
+    up while that Mac is asked refuses it all the same. The Chat, notices and checklist answers are typed without the answer.
+  - A Mac without tmux cannot say it for a session opened over ssh: typed, and the answer has `agentConfirmed: false` and a `note`.
+  - Limit: keys sent while a question is up are taken as its answer. If another question replaces it before they are
+    typed, they go to that one; read the screen again after answering.
 
 After this app has restarted, it types the resume (or start) command of each agent session into a new shell. Until that
 agent has drawn its input, whatever goes in through the app — `/input` (also with `force`, also `keys`), a bot's wake,
@@ -925,6 +1026,8 @@ be typed:
 
 - `/input`, the Chat and a conditional Autocron run wait up to 22 seconds, then get `409 agent_starting` with
   `written: false`: send it again. The others wait up to 90 seconds.
+- A session whose screen the app cannot follow is refused for that, `409 screen_behind`: the first three after about
+  5 seconds, the others when their time is up. `force` types then.
 - An agent that does not come back within 90 seconds and leaves only its shell: `409 no_foreground`, `written: false`.
   An Autocron run is recorded `failed` with that reason; its prompt stays in the job, and Run now sends it.
 - A startup question that stays for 5 seconds is a question like any other (`409 awaiting_input`); the app answers the
@@ -991,7 +1094,7 @@ in place, and no links are copied to an heir.
 | POST | `/v1/loops` | `project` (a workspace's id, name or path), `prompt?` | `201 { loop }`: the workspace is a loop and Claude Code runs in it, with no window needed. `prompt` is typed once Claude is up, after the answer — `problem` says when it was not (a trust question, a start over a minute). A workspace that is a loop already is started; `409 loop_running` when it runs |
 | POST | `/v1/loops/:loop/start` · `/restart` | `prompt?` | `{ loop }`, going on with its conversation. `restart` ends what runs in it first (`409 loop_not_ending`: it did not end, nothing was typed). `409 loop_running` (start), `loop_starting`, `loop_not_started` (its shell was not ready). `?rev=` as for jobs |
 | DELETE | `/v1/loops/:loop` | | `{ ok }`: off the Loop tab, its terminal ended. The folder and the conversation file stay |
-| GET | `/v1/usage` | | `{ claude, codex, updatedAt }` — the app's own `UsageTracker` reading in the phone's shape (`phoneUsage.appUsageForPhone`): `claude: { fiveHour?, sevenDay?, updatedAt } \| null`, `codex: { weekly?, updatedAt } \| null`, each window `{ usedPercent, resetsAt (ISO\|null) }`, times ISO. `updatedAt` is the newer reading, null when neither was read. No agent-swap accounts (`aswap` is never run from the API) and no emails — the app's reading carries none |
+| GET | `/v1/usage` | | `{ claude, codex, updatedAt }` — the app's own `UsageTracker` reading in the phone's shape (`phoneUsage.appUsageForPhone`): `claude: { fiveHour?, sevenDay?, updatedAt } \| null`, `codex: { weekly?, updatedAt } \| null`, each window `{ usedPercent, resetsAt (ISO\|null) }`, times ISO. A window whose reset time has passed is left out until the agent reports the next one (looked at once a minute); a `codex` left with none is `null`. `updatedAt` is the newer reading, null when neither was read. No agent-swap accounts (`aswap` is never run from the API) and no emails — the app's reading carries none |
 | GET | `/v1/plugins` | | `{ enabled, plugins: [{ id, name, version, description, source, enabled, state, reason, panel, mentions: { title, trigger }, network, logCount, feedback: { enabled, open } }] }` — installed plugins (decision [0016](../decisions/0016-plugins-run-trusted-beside-the-app.md)) and whether the global Plugins switch is on. Read only; raw log lines are omitted here (use `/v1/plugins/:id/log`). `503 unavailable` when plugins are not wired |
 | GET | `/v1/plugins/:id/log` | `?lines=` (1–200, default all kept) | `{ id, name, state, reason, total, lines[] }` — the plugin's recent log (last 200 lines, oldest first): server stderr, non-JSON stdout, `[app]` notices, and `[panel]` errors (`console.error`, uncaught errors, unhandled rejections) forwarded by the panel bridge. Lines pass through `maskSecrets` before slicing. Readable even when `crashed` or `off`. `400 bad_request` (non-integer or `< 1` `lines`), `404 plugin_not_found`, `503 unavailable` |
 | GET | `/v1/plugins/:id/feedback` | `?open=1` (only the ones not done: `open` and `working`) | `{ id, name, enabled, total, items: [{ id, status, text, target: { selector, text }, capturePath, log[], version: { version, source }, createdAt, updatedAt, working: { by, at } \| null, done: { by, note, at } \| null }] }` — panel feedback the person left on this Mac (decision 0016, amended 2026-12-06), newest first. `text`, `target.text` and `done.note` pass through `maskSecrets`; `log` is the plugin's last 20 lines when it was saved (masked); `capturePath` is the spot's PNG on this Mac or null. `enabled` is whether the plugin's feedback button is on. `400 bad_request` (`open` not 1/0/true/false), `404 plugin_not_found`, `503 unavailable` |
@@ -1000,7 +1103,7 @@ in place, and no links are copied to an heir.
 | POST | `/v1/plugins/install` | `folder` (absolute path) **or** `repo` (`owner/repo`, `owner/repo@<ref>`, a github.com link) | `202 { status: 'awaiting_approval', id, name, version, kind, source, warnings[] }` — opens the person's install dialog (the same preview and warnings as Settings › Plugins, with «An agent asked …»). **Nothing is kept until the person presses Install**; Cancel keeps nothing. Poll `GET /v1/plugins` for the result. A newer request replaces a dialog still open. `400 install_refused` (both or neither, a relative folder, a manifest the app refuses, an id already installed) · `409 no_window` · `503 unavailable` |
 | POST | `/v1/plugins/:id/restart` | | the plugin as `GET /v1/plugins` lists it — stops and starts it (a folder plugin picks up its edits; the log starts over). `404 plugin_not_found` · `409 plugin_refused` (it could not start — the reason) |
 | POST | `/v1/plugins/:id/enable` · `/v1/plugins/:id/disable` | | the plugin — its own switch on or off (it runs only while the global switch is on too). `404 plugin_not_found` |
-| POST | `/v1/sessions/:id/input` | `text`, `submit` (default true), `keys[]`, `force`, `requireAgent` (default false, see above), `controlledOnly: true` (optional, other values return 400) | session; `submitted: false` when the text is still in the agent's input box after Enter (see below). With `controlledOnly: true`, a session without the AI mark on receipt returns 409 `disconnected` without reconnecting. A release stops every input received before it and not yet sent, with or without the option — see [Input and release](#input-and-release). |
+| POST | `/v1/sessions/:id/input` | `text`, `submit` (default true), `keys[]`, `force`, `requireAgent` (default false, see above), `controlledOnly: true` (optional, other values return 400) | session; `submitted: false` when the text is still in the agent's input box after Enter (see below); `restarted: true` when Enter started a new shell (`hostLost`, see [Session state](#session-state)). With `controlledOnly: true`, a session without the AI mark on receipt returns 409 `disconnected` without reconnecting. A release stops every input received before it and not yet sent, with or without the option — see [Input and release](#input-and-release). |
 | POST | `/v1/sessions/:id/wait` | `timeoutMs` (≤600000), `quietMs`, `lines` | output + `{ timedOut, waitedMs, sleptMs }` — time the machine slept is not counted against `timeoutMs` |
 | POST | `/v1/sessions/:id/focus` | | session (the app switches to it; the window is never raised) |
 | POST | `/v1/sessions/:id/rename` | `name` (trimmed, ≤80 chars) | session — renames it in the sidebar; does not set the AI mark |
@@ -1023,6 +1126,11 @@ in place, and no links are copied to an heir.
 | GET | `/v1/inbox` | `?unread=1` | `{ unreadCount, requests[] }`, newest first. A request carries `id`, `sessionId`, `sessionName`, `workspaceName`, `kind`, `text`, `url?`, `client`, `read`, `at`, `createdAt`, `readAt` (ISO) |
 | POST | `/v1/inbox/:id/read` | | the request, marked read. `404 not_found` |
 | POST | `/v1/inbox/read` | `requests`: a list of `{ id, seenAt, clear? }` (at most 1,000; `seenAt` in ms) | `{ read }` — how many were marked, or dropped with `clear: true`. One asked again after `seenAt` stays. How another Mac says what was read there (0034) |
+| GET | `/v1/hooks` | | `{ hooks[], removed[], problem? }`. See [Hooks](#hooks) |
+| POST | `/v1/hooks` | `name`, `text`, `for`, `when?`, `enabled?` | `201 { hook, problem? }`. `400 bad_request` |
+| PATCH | `/v1/hooks/:id` | any of them (`POST` works too) | `{ hook, problem? }`. `404 unknown_hook` |
+| POST | `/v1/hooks/:id/undo` | | `{ hook, problem? }` |
+| DELETE | `/v1/hooks/:id` | | `{ hook, problem? }` |
 | GET | `/v1/notices` | `?mine=1` (with `X-Caller-Session`) or `?session=<id>` | `{ notices[] }` — every notice with each target session's row; with `mine`/`session` only the notices in effect for that session, and the read is recorded. See [Notices](#notices) |
 | POST | `/v1/notices` | `text`, `to`, one of `until` · `days` · `untilReleased` | `201 { notice }`. `400 bad_request` / `bad_target`, `409 too_many` | `macs`: see [Notices](#notices)
 | GET | `/v1/notices/:id` | | `{ notice }`. `404 notice_not_found` |
@@ -1045,11 +1153,12 @@ in place, and no links are copied to an heir.
 The three gap routes (`turns`, `loops`, `usage`; MCP `read_turns`, `list_loops`, `get_usage`) are code in `ControlApiService.readTurns`·`listLoops`·`getUsage`, wired in `index.ts` from `ConversationService`, `LoopManager` and `UsageTracker`. Tests: `t213-control-api-gap-unit.spec.ts` (no Electron), `t214-control-api-gap.spec.ts` (the app). Not on the phone: it holds no API token ([`0009`](../decisions/0009-phone-connection-second-server.md)).
 
 A session carries `aiControlled`, `controlledBy`, `connectedAt` (both `''` when unmarked),
-`screenPartial`, `orchestrator` (deprecated) and `openedBy` (see [Caller sessions](#caller-sessions-x-caller-session)).
+`screenPartial` and `openedBy` (see [Caller sessions](#caller-sessions-x-caller-session)).
 
 Status codes that carry meaning: `409 disconnected` (the session was released during a wait, or it was released or its terminal
 replaced after the input was received and before it was sent — see [Input and release](#input-and-release)),
-`404 not_found`, `409 awaiting_input` (a question is on screen), `409 not_started`,
+`404 not_found`, `409 awaiting_input` (a question is on screen), `409 screen_behind`
+(the app cannot read the screen now — [below](#a-screen-that-is-behind)), `409 not_started`,
 `403 not_ai_registered` / `409 has_sessions` (unregistering a workspace).
 
 ### Input semantics
@@ -1067,6 +1176,21 @@ replaced after the input was received and before it was sent — see [Input and 
 - `keys` run after `text`: a single character, or `enter escape tab shift-tab backspace space up
   down left right ctrl-c ctrl-d ctrl-l ctrl-u`.
 - Input goes through `CLISessionTracker` like typing, so a typed `claude` still gets `--session-id`.
+
+### A screen that is behind
+
+What the app types is decided by its copy of the screen (the mirror). When the copy has not caught up with the terminal,
+nothing is typed: `409 screen_behind` with `written` — `false` when nothing was typed, `true` when the text was typed and
+its Enter was not pressed. That holds for text, `keys`, a new session's prompt, a bot's wake, an Autocron run, a Loop's prompt and
+connecting a conversation; `refuseDraft` on a close answers it too, and `close-owned-work` answers `unsafe_close`. When
+the copy stops following after Enter was pressed, the answer is `409 outcome_unknown` with `written: true`: it may have
+gone in, so do not send it again before looking.
+
+**What to do: a person looks at the terminal itself and goes on there.** Do not repeat the call with `force: true`: it types
+without looking, into whatever the terminal shows now — Enter may approve something nobody read — and a text sent with
+its Enter that way is answered `outcome_unknown`. A busy terminal is not
+refused: the app waits as long as the copy moves, and gives up after a second in which it did not. The Chat keeps a
+refused message in its box or queue and says the same, with a way to the Terminal.
 
 ### Input and release
 

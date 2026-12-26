@@ -87,7 +87,7 @@ test.describe('T508 a send whose agent box is gone from an unread screen is not 
                 rows = [RULE, '❯ a distinct first line someone is editing', RULE]
                 draw()
             }
-            await flush(id)
+            return flush(id)
         }
         expect(await service.typeForChat(SESSION, long)).toBe(false)
         expect(mirror.inputBox(SESSION)?.typed).toContain('someone is editing')
@@ -184,7 +184,7 @@ test.describe('T508 a send whose agent box is gone from an unread screen is not 
         let reads = 0
         let switched = false
         mirror.flush = async (id: string) => {
-            await flush(id)
+            const caughtUp = await flush(id)
             reads += 1
             if (!switched && writes.includes('\r') && reads >= 4) {
                 switched = true
@@ -193,6 +193,7 @@ test.describe('T508 a send whose agent box is gone from an unread screen is not 
                     skew += 10_000
                 }, 40)
             }
+            return caughtUp
         }
         try {
             expect(await service.typeForChat(SESSION, 'are you there')).toBe(false)

@@ -209,7 +209,7 @@ export function saveBotProfile(home: string, input: { displayName?: unknown; pic
             const now = readBotConfig(home)
             if ('fixed' in now) {
                 if (now.fixed === 'hidden') throw new ControlApiError(409, BOT_HIDDEN_TEXT_CODE, 'bot.json holds a hidden value — change displayName there in an editor.')
-                throw new ControlApiError(409, 'not_editable', 'bot.json is a link or not a JSON object — nothing was saved.')
+                throw new ControlApiError(409, 'not_editable', 'bot.json is a link or not a JSON object in UTF-8 — nothing was saved.')
             }
             const { displayName: before, ...rest } = now.config
             if (title !== (before ?? '')) putInHome(home, BOT_CONFIG_FILE, `${JSON.stringify(title ? { ...now.config, displayName: title } : rest, null, 2)}\n`)

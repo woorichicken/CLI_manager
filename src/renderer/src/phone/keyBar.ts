@@ -78,6 +78,27 @@ export function controlCharacter(text: string): string | null {
     return null
 }
 
+/** Where the caret stood in the line, or what was selected in it. */
+export interface LineSelection {
+    from: number
+    to: number
+}
+
+/** Letters are typed as these two; what is taken away, pasted, or put in as a whole word is no typed letter. */
+export function maybeTyped({ inputType, data }: Pick<InputEvent, 'inputType' | 'data'>): boolean {
+    return inputType === 'insertCompositionText' || (inputType === 'insertText' && (data?.length ?? 0) <= 1)
+}
+
+/**
+ * The one character that went in at `selected` and left the caret right behind it; null for any other change, such as
+ * a word the keyboard corrects by one letter.
+ */
+export function typedCharacter(before: string, after: string, selected: LineSelection, caret: number | null): string | null {
+    const typed = after.slice(selected.from, selected.from + 1)
+    const inPlace = typed !== '' && caret === selected.from + 1 && after === before.slice(0, selected.from) + typed + before.slice(selected.to)
+    return inPlace ? typed : null
+}
+
 // ---- hold to repeat (ovis keyRepeat.ts; checked there by scripts/key-bar-hold-repeat-regression.ts) ----
 
 export const KEY_REPEAT_DELAY_MS = 400

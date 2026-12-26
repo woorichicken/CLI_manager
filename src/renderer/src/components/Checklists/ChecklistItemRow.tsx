@@ -69,6 +69,7 @@ export function ChecklistItemRow({ owner, onEscape, checklistId, item, ops, read
     }, [editing])
 
     const commit = (): void => {
+        leaveRef.current = null
         setEditing(false)
         if (discardRef.current) {
             discardRef.current = false
@@ -77,6 +78,11 @@ export function ChecklistItemRow({ owner, onEscape, checklistId, item, ops, read
         const text = draft.replace(/\s+/g, ' ').trim()
         if (text && text !== seenRef.current.text) void ops.updateItem(item.id, { text }, seenRef.current.rev)
     }
+
+    // taken away while it is edited (the panel closes, another checklist takes its place): no blur comes
+    const leaveRef = useRef<(() => void) | null>(null)
+    leaveRef.current = editing ? commit : null
+    useEffect(() => () => leaveRef.current?.(), [])
 
     const keys = (e: React.KeyboardEvent<HTMLInputElement>): void => {
         e.stopPropagation()

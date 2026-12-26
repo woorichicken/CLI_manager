@@ -272,4 +272,83 @@ test.describe('T267 board fb-1203', () => {
         await page.locator(`[data-session-item="${AGY}"]`).click()
         await expect(board(page)).not.toHaveAttribute('data-active', 'true')
     })
+
+    test('checked agent that drops to 0 stays untickable and recovers focus (#260 review #10.1)', async () => {
+        ctx = await launch()
+        const { page, app } = ctx
+        await resizeMainWindow(app, 1280, 800)
+        await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1280)
+
+        await openBoard(page)
+        await page.locator('[data-board-menu="agent"]').click()
+        await page.locator('[data-board-menu-list="agent"] [data-board-menu-item="agy"]').click()
+        await page.keyboard.press('Escape')
+        await expect(page.locator('[data-board-card]')).toHaveCount(1)
+        await expect(card(page, AGY)).toBeVisible()
+
+        // Delete the sole Antigravity session while its agent filter is checked.
+        await app.evaluate(({ dialog }) => {
+            dialog.showMessageBox = (async () => ({ response: 1, checkboxChecked: false })) as unknown as typeof dialog.showMessageBox
+        })
+        await card(page, AGY).click({ button: 'right' })
+        await sessionMenu(page).getByRole('button', { name: 'Delete' }).click()
+        await expect.poll(() => saved(ctx!, AGY)).toBeUndefined()
+        await expect(page.locator('[data-board-card]')).toHaveCount(0)
+
+        // Agent ▾ keeps the 0-count checked item enabled so it can be unticked, then moves focus to the first enabled item.
+        await page.locator('[data-board-menu="agent"]').click()
+        const agyItem = page.locator('[data-board-menu-list="agent"] [data-board-menu-item="agy"]')
+        const claudeItem = page.locator('[data-board-menu-list="agent"] [data-board-menu-item="claude"]')
+        const noneItem = page.locator('[data-board-menu-list="agent"] [data-board-menu-item="none"]')
+        await expect(agyItem).toContainText('Antigravity0')
+        await expect(agyItem).toHaveAttribute('aria-checked', 'true')
+        await expect(agyItem).toBeEnabled()
+
+        await agyItem.click()
+        await expect(agyItem).toHaveAttribute('aria-checked', 'false')
+        await expect(agyItem).toBeDisabled()
+        await expect(claudeItem).toBeFocused()
+        await page.keyboard.press('ArrowDown')
+        await expect(noneItem).toBeFocused()
+        await page.keyboard.press('Escape')
+        await expect(page.locator('[data-board-card]')).not.toHaveCount(0)
+    })
+
+    test('deleting the active session from Board lands on its tab neighbor when session tabs are on (#260 review #10.2)', async () => {
+        ctx = await launch()
+        const { page, app } = ctx
+        await resizeMainWindow(app, 1280, 800)
+        await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1280)
+
+        // Keep three tabs [REN, SHELL, END]; make REN the most recent other session (and sidebar above SHELL),
+        // while END is SHELL's right tab neighbor so `landing = 'tab'` picks END instead of REN.
+        await chooseSidebarView(page, 'list')
+        for (const id of [REN, SHELL, END]) {
+            await page.locator(`[data-session-item="${id}"]`).click()
+            const tab = page.locator(`[data-session-tab="${id}"]`)
+            await expect(tab).toBeVisible()
+            await tab.click({ button: 'right' })
+            await page.getByRole('button', { name: 'Keep Open' }).click()
+            await expect(tab).not.toHaveAttribute('data-preview', 'true')
+        }
+        await page.locator(`[data-session-tab="${REN}"]`).click()
+        await expect(page.locator(`[data-session-tab="${REN}"]`)).toHaveAttribute('data-active', 'true')
+        await page.locator(`[data-session-tab="${SHELL}"]`).click()
+        await expect(page.locator(`[data-session-tab="${SHELL}"]`)).toHaveAttribute('data-active', 'true')
+
+        await openBoard(page)
+        await app.evaluate(({ dialog }) => {
+            dialog.showMessageBox = (async () => ({ response: 1, checkboxChecked: false })) as unknown as typeof dialog.showMessageBox
+        })
+        await card(page, SHELL).click({ button: 'right' })
+        await sessionMenu(page).getByRole('button', { name: 'Delete' }).click()
+        await expect.poll(() => saved(ctx!, SHELL)).toBeUndefined()
+        await expect(page.locator(`[data-session-tab="${SHELL}"]`)).toHaveCount(0)
+        await expect(board(page)).toHaveAttribute('data-active', 'true')
+
+        // Closing the Board tab reveals the tab neighbor (END) active underneath.
+        await page.locator('[data-page-tab-close="app:board"]').click()
+        await expect(board(page)).toHaveCount(0)
+        await expect(page.locator(`[data-session-tab="${END}"]`)).toHaveAttribute('data-active', 'true')
+    })
 })

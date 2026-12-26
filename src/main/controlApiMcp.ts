@@ -1,3 +1,4 @@
+import { TEXT_HOOK_MAX_CHARACTERS } from '../shared/textHooks'
 import { ApiChecklist, ApiOutput, ApiWaitResult, ControlApiError, ControlApiService, NAMED_KEYS } from './ControlApiService'
 import { BOT_GIF_MAX_BYTES, BOT_GIF_MAX_FRAMES, BOT_GIF_MAX_SIDE } from '../shared/bots'
 
@@ -55,6 +56,16 @@ const sessionIdProperty = {
     session_id: { type: 'string', description: 'Session id returned by open_session or list_sessions.' }
 }
 
+const HOOK_PROPERTIES = {
+    when: { type: 'array', items: { type: 'string', enum: ['start', 'compact'] }, description: 'start: the session starts. compact: right after a compaction. Both when left out.' },
+    all: { type: 'boolean', description: 'Every session.' },
+    bots: { type: 'array', items: { type: 'string' }, description: "Bots' names." },
+    tags: { type: 'array', items: { type: 'string' } },
+    roles: { type: 'array', items: { type: 'string', enum: ['lead', 'work', 'talk', 'watch'] } },
+    session_ids: { type: 'array', items: { type: 'string' }, description: 'Whole session ids.' },
+    enabled: { type: 'boolean' }
+}
+
 const TOOLS: ToolDefinition[] = [
     {
         name: 'list_workspaces',
@@ -73,7 +84,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'list_sessions',
         description:
-            'List sessions with their state (starting, busy, idle, exited). By default only the ones marked as AI-driven; scope "all" includes every session the user has open.',
+            'List sessions with their state (starting, busy, idle, exited; agentGone: true on a busy one means its agent was killed and only the shell is left). By default only the ones marked as AI-driven; scope "all" includes every session the user has open.',
         inputSchema: {
             type: 'object',
             properties: {
@@ -148,7 +159,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'send_input',
         description:
-            'Type into a session. text is submitted with Enter unless submit is false; multi-line text is sent as one paste. keys are pressed after the text. Set wait_seconds to wait for the session to settle and get its screen back in the same call. Text is refused while the screen shows a question or menu (Enter would pick the highlighted option) — answer those with keys.',
+            'Type into a session. text is submitted with Enter unless submit is false; multi-line text is sent as one paste. keys are pressed after the text. Set wait_seconds to wait for the session to settle and get its screen back in the same call. Text is refused while the screen shows a question or menu (Enter would pick the highlighted option) — answer those with keys. A session with hostLost true lost its shell with the terminal host: keys ["enter"] alone starts a new shell there, and restarted: true comes back; read its note. A bot\'s session is opened or woken instead (bot_open, bot_wake).',
         inputSchema: {
             type: 'object',
             properties: {
@@ -390,16 +401,16 @@ const TOOLS: ToolDefinition[] = [
     },
     {
         name: 'list_agent_conversations',
-        description: 'List recent Claude and Codex conversations in the terminal folder, with foreground and connection conflicts.',
+        description: 'List recent Claude and Codex conversations in the terminal folder, with foreground and connection conflicts. The one the agent in front is on comes first, with running:true.',
         inputSchema: { type: 'object', properties: { ...sessionIdProperty }, required: ['session_id'] }
     },
     {
         name: 'connect_agent_conversation',
-        description: 'Connect a terminal to a conversation UUID. resume:true prepares the command without Enter. Read the terminal with read_output, then explicitly send Enter with send_input to execute it. force only bypasses an ambiguous Codex start time; running-agent and duplicate-link conflicts cannot be forced.',
+        description: 'Connect a terminal to a conversation, so its Chat, turns and restart follow it. Without id: the one the running agent is on. With agent and id: that one — while an agent runs, only its own. resume:true prepares the command without Enter. Read the terminal with read_output, then explicitly send Enter with send_input to execute it. force only confirms an id when the app cannot tell which conversation the running agent is on; another conversation than the running one, and duplicate links, cannot be forced.',
         inputSchema: {
             type: 'object',
             properties: { ...sessionIdProperty, agent: { type: 'string', enum: ['claude', 'codex'] }, id: { type: 'string' }, resume: { type: 'boolean' }, force: { type: 'boolean' } },
-            required: ['session_id', 'agent', 'id']
+            required: ['session_id']
         }
     },
     {
@@ -761,6 +772,31 @@ const TOOLS: ToolDefinition[] = [
         name: 'remove_notice',
         description: 'Delete a notice and its record. Lines already typed stay in the sessions.',
         inputSchema: { type: 'object', properties: { notice_id: { type: 'string' } }, required: ['notice_id'] }
+    },
+    {
+        name: 'list_hooks',
+        description: "List the text hooks of Settings › Hooks: a text CLI Manager adds to a Claude Code conversation when a session starts and right after a compaction. Each says when, for whom, its words and files, who changed it last, and how often it was added this week.",
+        inputSchema: { type: 'object', properties: {} }
+    },
+    {
+        name: 'add_hook',
+        description: `Add a text hook. Say who it is for: all, or bots, tags, roles, session_ids. In the text "@~/path/file.md" names a file, read again each time it is added. ${TEXT_HOOK_MAX_CHARACTERS} characters at most, files included. The person sees who added it and can undo it.`,
+        inputSchema: { type: 'object', properties: { name: { type: 'string' }, text: { type: 'string' }, ...HOOK_PROPERTIES }, required: ['name', 'text'] }
+    },
+    {
+        name: 'update_hook',
+        description: 'Change a text hook, whoever made it: only what is given changes. Naming anyone it is for replaces the whole list.',
+        inputSchema: { type: 'object', properties: { hook_id: { type: 'string' }, name: { type: 'string' }, text: { type: 'string' }, ...HOOK_PROPERTIES }, required: ['hook_id'] }
+    },
+    {
+        name: 'remove_hook',
+        description: 'Remove a text hook. undo_hook brings it back for a week.',
+        inputSchema: { type: 'object', properties: { hook_id: { type: 'string' } }, required: ['hook_id'] }
+    },
+    {
+        name: 'undo_hook',
+        description: 'Take back the last change of a text hook.',
+        inputSchema: { type: 'object', properties: { hook_id: { type: 'string' } }, required: ['hook_id'] }
     },
     {
         name: 'inbox_list',
@@ -1226,6 +1262,19 @@ function checklistItemsArg(items: unknown): unknown {
         : items
 }
 
+/** add_hook / update_hook arguments as the REST body: a `for` object when any of its keys is given. */
+function hookArgs(args: Record<string, unknown>): Record<string, unknown> {
+    const target = { all: bool(args, 'all') || undefined, bots: strList(args, 'bots'), tags: strList(args, 'tags'), roles: strList(args, 'roles'), sessionIds: strList(args, 'session_ids') }
+    const body = {
+        name: str(args, 'name'),
+        text: str(args, 'text'),
+        when: strList(args, 'when'),
+        enabled: bool(args, 'enabled'),
+        for: Object.values(target).some((value) => value !== undefined) ? target : undefined
+    }
+    return Object.fromEntries(Object.entries(body).filter(([, value]) => value !== undefined))
+}
+
 /** add_notice / update_notice arguments as the REST body: a `to` object when any target key is given. */
 function noticeArgs(args: Record<string, unknown>, creating: boolean): Record<string, unknown> {
     const body: Record<string, unknown> = {}
@@ -1277,8 +1326,8 @@ function formatScreen(output: ApiOutput | ApiWaitResult): string {
     const s = output.session
     const header = [
         `session ${s.id} (${s.name}) · state: ${s.state} · awaitingInput: ${s.awaitingInput}`,
-        'timedOut' in output ? `waited ${Math.round(output.waitedMs / 100) / 10}s${output.timedOut ? ' · TIMED OUT (still busy)' : ''}${output.sleptMs > 0 ? ` · the machine slept ${Math.round(output.sleptMs / 1000)}s of that` : ''}` : null,
-        s.screenPartial ? 'screen copy started mid-session: output printed before that is missing' : null,
+        'timedOut' in output ? `waited ${Math.round(output.waitedMs / 100) / 10}s${output.timedOut ? s.screenPartial ? ' · TIMED OUT' : ' · TIMED OUT (still busy)' : ''}${output.sleptMs > 0 ? ` · the machine slept ${Math.round(output.sleptMs / 1000)}s of that` : ''}` : null,
+        s.screenPartial ? "this app's copy of the screen is behind the terminal: what is below is older than what the terminal shows, so do not answer by it — the user has to look at the terminal" : null,
         `--- ${output.mode} (${output.lines.length} lines${output.cols ? `, ${output.cols}x${output.rows}` : ''}) ---`
     ].filter(Boolean)
     const footer = output.suggestion
@@ -1308,12 +1357,12 @@ async function callTool(
             const scope = str(args, 'scope')
             if (scope !== undefined && scope !== 'ai' && scope !== 'all') throw new InvalidParams('scope must be "ai" or "all"')
             const role = str(args, 'role')
-            return JSON.stringify(service.listSessions({
+            return JSON.stringify(await service.markAgentGone(service.listSessions({
                 scope,
                 query: str(args, 'query'),
                 role: role ? service.checkRole(role) ?? undefined : undefined,
                 tag: str(args, 'tag') || undefined
-            }), null, 1)
+            })), null, 1)
         }
         case 'open_session': {
             const result = await service.openSession({
@@ -1343,13 +1392,15 @@ async function callTool(
                 submit: bool(args, 'submit'),
                 keys: strList(args, 'keys'),
                 force: bool(args, 'force'),
+                mayStartShell: true as const,
                 client,
                 caller
             }
             const waitMs = seconds(num(args, 'wait_seconds'), 0)
-            const note = 'The text is still in the input box (not submitted). Do not send it again: press Enter with keys ["enter"], or clear it.'
+            const note = 'The text is still in the input box (not submitted). Do not send it again: read the screen, answer a question first if one is open, then press Enter with keys ["enter"], or clear it.'
             if (waitMs > 0) {
-                const { output, submitted } = await service.sendInputAndWait(sessionId, input, waitMs, signal)
+                const { output, submitted, restarted, note: about } = await service.sendInputAndWait(sessionId, input, waitMs, signal)
+                if (restarted) return `restarted: true. ${about ?? 'A new shell runs here.'}\n\n${formatScreen(output)}`
                 return submitted === false ? `${note}\n\n${formatScreen(output)}` : formatScreen(output)
             }
             const { submitted, ...shown } = await service.sendInput(sessionId, input)
@@ -1434,7 +1485,7 @@ async function callTool(
             return JSON.stringify(await service.listAgentConversations(str(args, 'session_id', true)!), null, 1)
         case 'connect_agent_conversation':
             return JSON.stringify(await service.connectAgentConversation(str(args, 'session_id', true)!, {
-                agent: str(args, 'agent', true) as 'claude' | 'codex', id: str(args, 'id', true)!,
+                agent: str(args, 'agent') as 'claude' | 'codex' | undefined, id: str(args, 'id'),
                 resume: bool(args, 'resume'), force: bool(args, 'force')
             }, client, caller), null, 1)
         case 'focus_session':
@@ -1604,6 +1655,16 @@ async function callTool(
             return JSON.stringify(await service.changeNotice(str(args, 'notice_id', true)!, 'release', { sessions: strList(args, 'sessions'), text: str(args, 'text') }), null, 1)
         case 'remove_notice':
             return JSON.stringify(await service.changeNotice(str(args, 'notice_id', true)!, 'remove'), null, 1)
+        case 'list_hooks':
+            return JSON.stringify(service.listTextHooks(), null, 1)
+        case 'add_hook':
+            return JSON.stringify(service.changeTextHook('create', undefined, hookArgs(args), client, caller), null, 1)
+        case 'update_hook':
+            return JSON.stringify(service.changeTextHook('update', str(args, 'hook_id', true), hookArgs(args), client, caller), null, 1)
+        case 'remove_hook':
+            return JSON.stringify(service.changeTextHook('remove', str(args, 'hook_id', true), {}, client, caller), null, 1)
+        case 'undo_hook':
+            return JSON.stringify(service.changeTextHook('undo', str(args, 'hook_id', true), {}, client, caller), null, 1)
         case 'inbox_list':
             return JSON.stringify(service.listInbox({ unreadOnly: bool(args, 'unread_only') }), null, 1)
         case 'checklist_list': {

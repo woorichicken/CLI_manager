@@ -123,6 +123,16 @@ test.describe('T260 phoneFileNames', () => {
         expect(await search('pem')).toEqual([])
     })
 
+    test('a folder the list names by a symlink in home is not walked where it really is', async () => {
+        touch(path.join(home, 'dotfiles/kube/notes-cluster.txt'))
+        fs.symlinkSync(path.join(home, 'dotfiles/kube'), path.join(home, '.kube'))
+        try {
+            expect(await phoneFileNames({ root: path.join(home, 'dotfiles'), query: 'notes', home })).toEqual([])
+        } finally {
+            fs.unlinkSync(path.join(home, '.kube'))
+        }
+    })
+
     test('a folder on the list without a dot is not walked: the home key store, the app’s data folder', async () => {
         expect(await phoneFileNames({ root: home, query: 'notes-k', home })).toEqual([])
         // the same folder off the list: found (the judgement, not the dot, kept it out above)

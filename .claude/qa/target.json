@@ -1,0 +1,9 @@
+{
+  "name": "CLI Manager (desktop app)",
+  "baseUrl": "https://desktop.climanager.solhun.com",
+  "paths": { "envFile": ".env.local" },
+  "lasso": {
+    "projectId": "3fa1c5e0-971e-45df-a514-675b18af0085",
+    "annotationEnvKeys": ["VITE_DP_FEEDBACK_URL", "VITE_DP_FEEDBACK_KEY"]
+  }
+}

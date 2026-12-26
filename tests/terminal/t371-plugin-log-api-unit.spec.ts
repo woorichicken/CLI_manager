@@ -10,7 +10,7 @@ import { handleMcpBody } from '../../src/main/controlApiMcp'
 import { PluginInstaller } from '../../src/main/plugins/pluginInstall'
 import { PluginManager } from '../../src/main/plugins/PluginManager'
 import { PLUGIN_PANEL_BRIDGE, pluginPanelBase, pluginPanelContentSecurityPolicy } from '../../src/main/plugins/pluginPanel'
-import { PLUGIN_PANEL_SANDBOX } from '../../src/shared/plugins'
+import { PLUGIN_LOG_LINES, PLUGIN_PANEL_SANDBOX } from '../../src/shared/plugins'
 import { DEFAULT_CONTROL_API } from '../../src/shared/types'
 
 /**
@@ -337,6 +337,33 @@ test.describe('T371 Plugin log API', () => {
         } finally {
             await stop()
             manager.stopAll(true)
+        }
+    })
+
+    test('a private key whose first line left the log stays hidden, and what follows it does not', async () => {
+        const root = tmp()
+        const manager = await makeManager(root)
+        await installFolder(manager, copyPlugin(path.join(root, 'a')))
+        await manager.setGlobal(true)
+        const { call, stop } = await serve(makeService(manager))
+        try {
+            const body = Array.from({ length: 30 }, (_, row) => `${row}`.padStart(2, '0').repeat(32))
+            const after = Array.from({ length: PLUGIN_LOG_LINES - 10 }, (_, row) => `after ${row}.`)
+            for (const line of ['-----BEGIN ' + 'RSA PRIVATE KEY-----', ...body, '-----END RSA PRIVATE KEY-----', ...after]) expect(manager.recordPanelLog('hello-todos', line)).toBe(true)
+            const { lines } = (await call('/v1/plugins/hello-todos/log')).json as { lines: string[] }
+            for (const row of body) expect(lines.join('\n')).not.toContain(row)
+            expect(lines.filter((line) => line.startsWith('[panel] after '))).toHaveLength(after.length)
+
+            const words = Array.from({ length: PLUGIN_LOG_LINES + 130 }, () => 'a'.repeat(40))
+            for (const line of ['-----BEGIN ' + 'RSA PRIVATE KEY-----', ...words]) manager.recordPanelLog('hello-todos', line)
+            const later = (await call('/v1/plugins/hello-todos/log')).json.lines as string[]
+            // the server's own first line may come at any time
+            expect(later.filter((line) => line !== `[panel] ${words[0]}`).filter((line) => /REDACTED|PRIVATE/.test(line))).toEqual([])
+            expect(later.filter((line) => line === `[panel] ${words[0]}`).length).toBeGreaterThan(PLUGIN_LOG_LINES - 5)
+        } finally {
+            await stop()
+            manager.stopAll(true)
+            fs.rmSync(root, { recursive: true, force: true })
         }
     })
 

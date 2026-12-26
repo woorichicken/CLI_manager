@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Server } from 'lucide-react'
 import type { PhoneOtherMac, PhoneOtherSession } from '../../../shared/phone'
 import { SESSION_ROLE_ICONS } from '../components/Sidebar/SessionRoleIcon'
@@ -19,12 +19,18 @@ const STATE_WORDS: Record<PhoneOtherSession['state'], string> = {
 export function OtherMacRow({ session, mac, underOwnHeading, badge }: { session: PhoneOtherSession; mac: PhoneOtherMac; underOwnHeading: boolean; badge?: ReactNode }) {
     const [said, setSaid] = useState<string | null>(null)
     const [asking, setAsking] = useState(false)
+    const shown = useRef(true)
+    useEffect(() => {
+        shown.current = true
+        return () => void (shown.current = false)
+    }, [])
     const Icon = session.workRole ? SESSION_ROLE_ICONS[session.workRole] : Server
     const open = async (): Promise<void> => {
         if (said) return setSaid(null)
         if (!mac.url) return setSaid(mac.note)
         setAsking(true)
         const answers = await probeMacImage(mac.url)
+        if (!shown.current) return
         setAsking(false)
         if (answers) window.location.assign(fallbackTargetUrl(mac.url, `?session=${encodeURIComponent(session.id)}&view=chat`))
         else setSaid(`${mac.name} does not answer this phone.`)

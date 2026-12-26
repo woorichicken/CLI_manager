@@ -56,7 +56,7 @@ async function harness(): Promise<Harness> {
     let flushGate: Promise<void> | null = null
     let flushRelease: () => void = () => undefined
     const gated = Object.create(mirror) as TerminalMirror
-    gated.flush = async (id: string): Promise<void> => {
+    gated.flush = async (id: string): Promise<boolean> => {
         if (flushGate) {
             const gate = flushGate
             flushGate = null

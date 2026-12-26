@@ -3,10 +3,11 @@ import { EventEmitter } from 'events'
 import os from 'os'
 import { execFile, execSync } from 'child_process'
 import { existsSync } from 'fs'
-import { CLISessionTracker } from './CLISessionTracker'
+import { AGENT_STARTS_WITHIN_MS, CLISessionTracker, type EnteredStart } from './CLISessionTracker'
+import { type ForegroundReader, foregroundReaderOf, hasCompany, isShellInput, multiplexerInFront, runWithin, SHELL_NAMES, terminalReader, type TerminalReader } from './shellPrompt'
 import { type AgentProcess, readAgentProcesses, heldCodexRollouts, readCodexRolloutMeta, classifyAgentProcess, selectForegroundAgentProcess } from './CodexSessionLocator'
 import type { AgentConversationFront, ConversationAgent } from '../shared/conversation'
-import { readFile } from 'fs/promises'
+import { runningClaude } from './ClaudeSessionSync'
 import { basename, join } from 'path'
 import { SESSION_ID_ENV, type HostSize, TerminalAttachResult } from '../shared/types'
 import { SCREEN_WIPE_HOLD_MS, ScreenWipeGuard } from './screenWipeGuard'
@@ -16,10 +17,8 @@ import { hostRefusalOf, remoteDaemonRefusal, remoteDaemonRefusalLine } from './p
 import type { HostRefusal } from '../shared/hostCatalog'
 import { remoteDaemonAccountShell, type RemoteClaudeAccount } from '../shared/remoteSession'
 import { localClaudeAccountShell } from '../shared/localClaudeAccount'
+import type { CopyDamage } from '../shared/terminalCopy'
 const pty = require('node-pty')
-
-/** A login shell's own name, as `ps` shows it (without the leading `-`). */
-const SHELL_NAMES = /^(zsh|bash|sh|dash|ksh|mksh|tcsh|csh|fish|nu|xonsh|elvish|pwsh|powershell)$/
 
 // Default shell based on platform
 const DEFAULT_SHELL = os.platform() === 'win32' ? 'powershell.exe' : 'zsh'
@@ -40,10 +39,28 @@ const ANSI_REGEX = /\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07|\x1b[PX^_].*?\x1b\
 // for interactive echo but merges a whole TUI frame into one message.
 const OUTPUT_FLUSH_MS = 4
 type InputSource = 'direct' | 'startup' | 'control'
+/** A shell that has just been given a line still looks as if it read one: its editor is on until it takes that line. */
+const LINE_TAKEN_MS = 250
+/** An Enter waits this long at most for what is in front to be known: `ps` that does not end would hold Ctrl+C too. Shorter than `SUBMIT_CONFIRM_MS`, after which the Control API presses Enter again. */
+const ASK_FRONT_MS = 1_500
+/** Looks for a Codex typed ahead: soon at first, then as rarely as its conversation is looked for, and as long. */
+const CODEX_LOOK_MS = { first: 250, longest: 10_000, until: 15 * 60_000 }
+/** Words that must not reach a shell wait this long for the answer: without one they are refused or typed unseen. */
+const REFUSAL_WAITS_MS = 2_000
+/** `ps` gives a start time in whole seconds. */
+const PS_SECOND_MS = 1_000
+
+/** What is typed while a line that would start an agent waits to hear whether a shell reads it. Written in this order. */
+interface HeldInput {
+    pty: { pid: number; write(data: string): void }
+    writes: Array<{ data: string; start?: EnteredStart }>
+}
 /** xterm sends focus through onData like a key (Claude Code turns ?1004 on). Other reports share bytes with keys: a cursor position is also Shift+F3. */
 const FOCUS_REPORTS = new Set(['\x1b[I', '\x1b[O'])
 /** One SGR report of the pointer moving with no button held (35, plus Shift 4, Alt 8, Ctrl 16): Codex 0.178.0 turns ?1003 on. No key sends these bytes. */
 const POINTER_MOVE_REPORT = /^\x1b\[<(?:35|39|43|47|51|55|59|63);\d+;\d+M$/
+/** Any report of the mouse, in the encodings xterm sends: SGR, its default, and urxvt's. No key sends these bytes. */
+const MOUSE_REPORT = /^\x1b\[(?:<\d+;\d+;\d+[Mm]|M[^]{3}|\d+;\d+;\d+M)$/
 /** How long a daemon that is there but silent is waited for at startup before the sessions start without it. */
 /** A host this slow to answer is said to the person waiting on its session, with a way out (followup8 #2). */
 const HOST_WAIT_NOTICE_MS = 1_500
@@ -99,14 +116,14 @@ export interface TerminalHistoryProvider {
      */
     prepare(id: string, cols: number, rows: number, lastScreen?: { data: string; cols: number; rows: number; exitedAt?: number }): Promise<void>
     /** Everything printed so far, as escape sequences that redraw it, with the size to replay them at. */
-    snapshot(id: string): Promise<{ data: string; cols: number; rows: number } | null>
+    snapshot(id: string): Promise<{ data: string; cols: number; rows: number; damage?: CopyDamage } | null>
     /** The user cleared the terminal (Cmd+K). */
     clear(id: string): void
     /**
      * A pty the terminal daemon kept from the previous app run (decision 0023) is taken over: lay its history,
      * serialized by the daemon, into a fresh mirror before its held output is released.
      */
-    adopt?(id: string, snapshot: { data: string; cols: number; rows: number; title?: string | null }): Promise<void>
+    adopt?(id: string, snapshot: { data: string; cols: number; rows: number; title?: string | null; damage?: CopyDamage }): Promise<void>
 }
 
 /**
@@ -220,22 +237,16 @@ const TERMINAL_ANSWER = /^\x1b(?:\[[IO]|\[[?>=]?[\d;]*(?:[cnRt]|\$y)|[\]P])/
 /** A bridge refusal: the host answered, without a terminal daemon this Mac can list. */
 const BRIDGE_ANSWERED = /pty daemon refused: (no-daemon|daemon-too-old|protocol|no-app|token)/
 
-/** A shell reading commands: the terminal's own, or another one with no script or -c to run. */
-export function isShellInput(front: AgentProcess, shellPid: number, rows: AgentProcess[]): boolean {
-    const reads = (row: AgentProcess): boolean => SHELL_NAMES.test(basename(row.command).replace(/^-/, '')) && (row.pid === shellPid || /^\S+(?:\s+-[^\sc]+)*$/.test(row.argv))
-    // `( agent; more )`: zsh and bash run it in a copy of themselves, which ps shows under its parent's argv, and which waits for the agent
-    // The kernel hands what an ended agent left running to launchd: still in this group, no longer under this terminal's shell
-    const ours = (row: AgentProcess): boolean => row.ppid === shellPid || rows.some((parent) => parent.pid === row.ppid && ours(parent))
-    const waits = rows.some((row) => row.pid === front.ppid && row.argv === front.argv) && rows.some((row) => row.pgid === front.pgid && !reads(row) && ours(row))
-    return reads(front) && !waits
-}
-
 export class TerminalManager {
     private terminals: Map<string, any> = new Map()
+    private processes = { at: 0, rows: Promise.resolve<AgentProcess[] | null>(null) }
     // Output buffer for terminal preview (stores last N lines per terminal)
     private outputBuffers: Map<string, string[]> = new Map()
     private readonly PREVIEW_BUFFER_LINES = 10
     private cliTracker: CLISessionTracker | null = null
+    private readonly heldInput = new Map<string, HeldInput>()
+    private readonly lineWrittenAt = new Map<string, number>()
+    private readonly codexTypedAhead = new Map<string, symbol>()
     private pendingOutput: Map<string, PendingOutput> = new Map()
     private sizes: Map<string, { cols: number; rows: number }> = new Map()
     /** ptys whose program has exited — they stay in `terminals` (the view keeps showing them) but their fd is closed. */
@@ -304,9 +315,9 @@ export class TerminalManager {
     /** The last screen of a daemon pty found ended at takeover, for the history of the shell that starts in its place. */
     private lastScreens: Map<string, { data: string; cols: number; rows: number; exitedAt?: number }> = new Map()
     /**
-     * Input for a pty the daemon is still starting (the first one also waits for the daemon process, ~0.5s), sent
-     * once it runs. A view or the Control API may type as soon as the view exists; a pty in this process starts
-     * within the same tick, so it never needed this.
+     * Input for a pty that is still starting, sent once it runs, here or in the daemon: from the Enter that starts a
+     * shell in the place of a lost one (the view is there already, and its history is laid down first), else while the
+     * daemon is asked (the first one also waits for the daemon process, ~0.5s). Gone with the start it was typed for.
      */
     private daemonStartInput: Map<string, Array<{ data: string; source: InputSource | 'raw' }>> = new Map()
     /**
@@ -335,7 +346,11 @@ export class TerminalManager {
     /** Startup restore must not append to input typed while its command was being prepared. */
     public beforeRestoredInput?: (id: string) => boolean
 
-    constructor(cliTracker?: CLISessionTracker) {
+    constructor(
+        cliTracker?: CLISessionTracker,
+        private readonly reader: (shellPid: number) => Promise<TerminalReader> = terminalReader,
+        private readonly inMultiplexer: (shellPid: number) => Promise<boolean> = multiplexerInFront
+    ) {
         this.cliTracker = cliTracker ?? null
         this.setupIpc()
     }
@@ -569,7 +584,7 @@ export class TerminalManager {
             this.deliverOutput(id, FOREIGN_GONE_LINE)
             return false
         }
-        await this.history?.adopt?.(id, { data: taken.attach.snapshot, cols: taken.attach.cols, rows: taken.attach.rows, title: taken.attach.title ?? null }).catch(() => undefined)
+        await this.history?.adopt?.(id, { data: taken.attach.snapshot, cols: taken.attach.cols, rows: taken.attach.rows, title: taken.attach.title ?? null, damage: taken.attach.damage }).catch(() => undefined)
         if (this.cancelledStarts.has(id)) {
             daemon!.detach(taken.pty)
             return true
@@ -614,7 +629,7 @@ export class TerminalManager {
         try {
             const taken = await client.attach(id)
             if (taken && !taken.attach.exited) {
-                await this.history?.adopt?.(id, { data: taken.attach.snapshot, cols: taken.attach.cols, rows: taken.attach.rows, title: taken.attach.title ?? null }).catch(() => undefined)
+                await this.history?.adopt?.(id, { data: taken.attach.snapshot, cols: taken.attach.cols, rows: taken.attach.rows, title: taken.attach.title ?? null, damage: taken.attach.damage }).catch(() => undefined)
                 if (this.cancelledStarts.has(id)) {
                     if (route.attachOnly) client.detach(taken.pty)
                     else this.endCancelled(id, taken.pty, client)
@@ -695,10 +710,7 @@ export class TerminalManager {
             await this.restartAfterHostLoss(id)
             // An open view still shows the frame from before: draw it again from the mirror the attach refilled.
             if (this.remotePtys.has(id)) {
-                this.flushOutput(id)
-                for (const win of BrowserWindow.getAllWindows()) {
-                    if (!win.isDestroyed()) win.webContents.send(`terminal-redraw-${id}`)
-                }
+                this.redrawViews(id)
             }
             return
         }
@@ -1024,6 +1036,14 @@ export class TerminalManager {
         return this.hostSizeWords.get(id) ?? 0
     }
 
+    /** Open views draw this terminal again from the history, once the output queued for them has gone. */
+    redrawViews(id: string): void {
+        this.flushOutput(id)
+        for (const win of BrowserWindow.getAllWindows()) {
+            if (!win.isDestroyed()) win.webContents.send(`terminal-redraw-${id}`)
+        }
+    }
+
     /** Draw another Mac's session again from its daemon's copy, at the size it has there. */
     async redrawFromHost(id: string): Promise<void> {
         const target = this.remotePtys.get(id)
@@ -1053,14 +1073,7 @@ export class TerminalManager {
         }
         const ptyProcess = this.terminals.get(id)
         if (!ptyProcess) return this.queueDaemonStartInput(id, data, source)
-        if ((ptyProcess as { owner?: string }).owner === 'daemon' && !(ptyProcess as DaemonPty).writable) {
-            if (!this.keysRefusedTold.has(id)) {
-                this.keysRefusedTold.add(id)
-                this.deliverOutput(id, KEYS_REFUSED_LINE)
-            }
-            // The client is already reconnecting; the redraw from the daemon's copy once it is back clears this line.
-            return false
-        }
+        if (this.refusesKeys(id, ptyProcess)) return false
         if (source !== 'control' && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) this.personTypedAt.set(id, performance.now())
         this.wipeGuards.get(id)?.guard.input(data)
         if (!TERMINAL_ANSWER.test(data)) this.typed.set(id, (this.typed.get(id) ?? 0) + 1)
@@ -1069,21 +1082,145 @@ export class TerminalManager {
             else this.lineOpen.add(id)
         }
 
+        let start: EnteredStart | undefined
         if (this.cliTracker) {
             if (source === 'direct' && data === '\x1b') this.events.emit('directInput', id)
-            const intercepted = this.cliTracker.processInput(
+            this.cliTracker.processInput(
                 id,
                 data,
-                (d) => ptyProcess.write(d),
+                (entered) => { start = entered },
                 source === 'direct' && data !== '\x1b' ? () => this.events.emit('directInput', id) : undefined
             )
-            if (intercepted) return true
         } else if (source === 'direct' && data) {
             this.events.emit('directInput', id)
         }
 
-        ptyProcess.write(data)
+        if (this.hold(id, ptyProcess, data, start)) return true
+        this.writePty(id, ptyProcess, data)
         return true
+    }
+
+    /** The daemon's connection is down: its client is already reconnecting, and the redraw once it is back clears the line said here. */
+    private refusesKeys(id: string, ptyProcess: unknown): boolean {
+        if ((ptyProcess as { owner?: string }).owner !== 'daemon' || (ptyProcess as DaemonPty).writable) return false
+        if (!this.keysRefusedTold.has(id)) {
+            this.keysRefusedTold.add(id)
+            this.deliverOutput(id, KEYS_REFUSED_LINE)
+        }
+        return true
+    }
+
+    private writePty(id: string, ptyProcess: HeldInput['pty'], data: string): void {
+        if (/[\r\n]/.test(data)) this.lineWrittenAt.set(id, performance.now())
+        ptyProcess.write(data)
+    }
+
+    /** Whether `data` waits: for the answer about its own line, or behind one that does. */
+    private hold(id: string, ptyProcess: HeldInput['pty'], data: string, start?: EnteredStart): boolean {
+        const held = this.heldInput.get(id)
+        if (held?.pty === ptyProcess) {
+            held.writes.push({ data, start })
+            return true
+        }
+        // Which program reads a line on another Mac is not known here; its Claude is found in that Mac's registry.
+        if (!start || this.remotePtys.has(id)) return false
+        const waiting: HeldInput = { pty: ptyProcess, writes: [{ data, start }] }
+        this.heldInput.set(id, waiting)
+        void this.writeHeld(id, waiting)
+        return true
+    }
+
+    private async writeHeld(id: string, held: HeldInput): Promise<void> {
+        const { pty, writes } = held
+        try {
+            while (writes.length > 0) {
+                const { data, start } = writes[0]
+                const submit = start ? await this.submitterOf(id, pty, start) : null
+                if (this.heldInput.get(id) !== held || this.terminals.get(id) !== pty || this.refusesKeys(id, pty)) break
+                writes.shift()
+                try {
+                    if (submit) submit(data)
+                    else this.writePty(id, pty, data)
+                } catch (e) {
+                    // The line is in; what is kept of it was not saved (a full disk). The rest still goes in.
+                    console.warn(`[TerminalManager] a typed line of ${id} was not noted:`, e)
+                }
+            }
+        } finally {
+            if (this.heldInput.get(id) === held) this.heldInput.delete(id)
+        }
+    }
+
+    /** What reads the line, `program` when that is not known in time. */
+    private async inFront(shellPid: number, shellMayBeReady: boolean, askMultiplexer: boolean): Promise<TerminalReader | 'multiplexer'> {
+        const ask = async (): Promise<TerminalReader | 'multiplexer'> => {
+            const reader = shellMayBeReady ? await this.reader(shellPid) : 'program'
+            return reader === 'program' && askMultiplexer && await this.inMultiplexer(shellPid) ? 'multiplexer' : reader
+        }
+        let timer: NodeJS.Timeout | undefined
+        const tooLate = new Promise<'program'>((resolve) => { timer = setTimeout(resolve, ASK_FRONT_MS, 'program') })
+        return Promise.race([ask().catch(() => 'program' as const), tooLate]).finally(() => clearTimeout(timer))
+    }
+
+    /** How the Enter of a line that would start an agent goes in, by what reads it. */
+    private async submitterOf(id: string, pty: HeldInput['pty'], start: EnteredStart): Promise<(enter: string) => void> {
+        const tracker = this.cliTracker!
+        const again = (enter: string): void => tracker.submitToShell(id, start.typed, enter, (typed) => this.writePty(id, pty, typed))
+        const sinceLine = performance.now() - (this.lineWrittenAt.get(id) ?? -Infinity)
+        const reader = await this.inFront(pty.pid, sinceLine >= LINE_TAKEN_MS, tracker.mayTypeAgain(start))
+        if (reader === 'program' || reader === 'multiplexer') {
+            // A conversation inside tmux or screen is found in no other way.
+            if (reader === 'multiplexer') return again
+            return (enter) => {
+                this.writePty(id, pty, enter)
+                tracker.noteClaudeLine(id, start, false)
+                this.awaitCodexTypedAhead(id, pty, start)
+            }
+        }
+        this.codexTypedAhead.delete(id)
+        if (reader === 'prompt' && !start.gap) return again
+        return (enter) => {
+            this.writePty(id, pty, enter)
+            // A busy shell may be starting an agent from the line before, and these be words for that one.
+            tracker.noteClaudeLine(id, start, reader === 'prompt' || sinceLine > AGENT_STARTS_WITHIN_MS)
+            if (start.split) this.awaitCodexTypedAhead(id, pty, start)
+            else tracker.codexGivenToShell(id, start)
+        }
+    }
+
+    /**
+     * `codex` typed while a program runs may be words for that program, or the next command of the shell behind it. Told of
+     * only when a Codex with those very words comes up afterwards; there is no other way to find it later.
+     */
+    private awaitCodexTypedAhead(id: string, pty: HeldInput['pty'], start: EnteredStart): void {
+        if (!this.cliTracker!.isCodexStart(start.typed)) return
+        this.codexInFrontLater(id, pty, start).catch((e) => console.warn(`[TerminalManager] the Codex of ${id} was not noted:`, e))
+    }
+
+    private async codexInFrontLater(id: string, pty: HeldInput['pty'], start: EnteredStart): Promise<void> {
+        const looking = Symbol()
+        const entered = Date.now()
+        this.codexTypedAhead.set(id, looking)
+        const current = (): boolean => this.codexTypedAhead.get(id) === looking && this.terminals.get(id) === pty
+        let atPrompt = 0
+        for (let wait = CODEX_LOOK_MS.first; Date.now() - entered < CODEX_LOOK_MS.until; wait = Math.min(wait * 2, CODEX_LOOK_MS.longest)) {
+            await new Promise<void>((resolve) => { setTimeout(resolve, wait).unref() })
+            if (!current()) return
+            const front = await this.foregroundAgent(id)
+            const prompt = front.kind === 'shell' && await this.reader(pty.pid).catch(() => 'program' as const) === 'prompt'
+            if (!current()) return
+            atPrompt = prompt ? atPrompt + 1 : 0
+            if (front.kind === 'codex' || front.kind === 'claude' || atPrompt > 1) {
+                this.codexTypedAhead.delete(id)
+                const sinceEntered = (front.startedAt ?? 0) >= entered - PS_SECOND_MS
+                // A key changed the line in a way the app did not follow: its words are not the ones that ran, and only `codex` is kept.
+                const edited = start.gap === 'inside'
+                // Where the line was read is not known: what stands before `codex` in it may be words written in an editor.
+                if (front.kind === 'codex' && sinceEntered && (edited ? this.cliTracker?.isInteractiveCodex(front.argv ?? '') : this.cliTracker?.isCodexOf(start.typed, front.argv ?? ''))) this.cliTracker?.codexGivenToShell(id, edited ? start : { ...start, gap: 'before' })
+                return
+            }
+        }
+        if (current()) this.codexTypedAhead.delete(id)
     }
 
     /** Something was typed since the last Enter, ⌃C, ⌃D or ⌃U: the terminal's line may hold words not sent yet. */
@@ -1161,7 +1298,15 @@ export class TerminalManager {
         this.clearPendingOutput(id)
         this.clearWipeGuard(id)
         this.cliTracker?.cleanup(id)
+        this.heldInput.delete(id)
+        this.lineWrittenAt.delete(id)
+        this.codexTypedAhead.delete(id)
         this.events.emit('exited', id, { by: 'app' })
+    }
+
+    /** When a line last went into the terminal, by `performance.now()`. */
+    lineEnteredAt(id: string): number | undefined {
+        return this.lineWrittenAt.get(id)
     }
 
     /** Compared, never read: the same value as long as no other pty attached under `id`. */
@@ -1190,6 +1335,12 @@ export class TerminalManager {
         const ptyProcess = this.terminals.get(id)
         if (!ptyProcess || this.hostLost.has(id)) return false
         return (ptyProcess as { owner?: string }).owner !== 'daemon' || (ptyProcess as DaemonPty).attached
+    }
+
+    /** Its host takes keys again, but the screen from there has not come yet (output was dropped, or the connection was): main shows an older one. */
+    awaitsScreen(id: string): boolean {
+        const ptyProcess = this.terminals.get(id) as DaemonPty | undefined
+        return ptyProcess?.owner === 'daemon' && this.isAlive(id) && !this.hostLost.has(id) && ptyProcess.writable && !ptyProcess.attached
     }
 
     /** The terminal host took this session's shell down: Enter in it starts a new shell under its history. */
@@ -1338,7 +1489,7 @@ export class TerminalManager {
         // in the history too, so the new view gets it from the snapshot.
         this.flushOutput(id)
         const attachToken = this.holdOutput(id)
-        let snapshot: { data: string; cols: number; rows: number } | null = null
+        let snapshot: { data: string; cols: number; rows: number; damage?: CopyDamage } | null = null
         try {
             snapshot = (await this.history?.snapshot(id)) ?? null
         } catch (e) {
@@ -1349,6 +1500,7 @@ export class TerminalManager {
             existed,
             snapshot: snapshot?.data ?? null,
             snapshotSize: snapshot ? { cols: snapshot.cols, rows: snapshot.rows } : null,
+            ...(snapshot?.damage ? { damage: snapshot.damage } : {}),
             // the snapshot's own size: a later one is queued behind this answer, in its place in the output
             ...(this.attachOnlyPtys.has(id) || this.lentSizes.has(id) ? { hostSize: this.hostSizeOf(id, snapshot ?? this.sizes.get(id)) } : {}),
             attachToken
@@ -1402,12 +1554,17 @@ export class TerminalManager {
         }
         this.terminals.delete(id)
         this.remotePtys.delete(id)
+        // Not for another Mac: what answers there may be the program that ran on, on a screen nobody has seen yet.
+        if (!route) this.daemonStartInput.set(id, [])
         const start = (route ? this.openRemotePty(id, route, size.cols, size.rows) : this.spawnWithHistory(id, opened.cwd, size.cols, size.rows, opened.shell))
             .then((tookOver) => {
                 if (route && !tookOver && this.terminals.has(id)) this.onRemoteRestarted?.(id)
             })
             .catch((e) => console.warn(`[TerminalManager] new shell after host loss (${id}) failed:`, e))
-            .finally(() => this.spawning.delete(id))
+            .finally(() => {
+                this.spawning.delete(id)
+                this.cancelledStarts.delete(id)
+            })
         this.spawning.set(id, start)
         await start
     }
@@ -1498,7 +1655,7 @@ export class TerminalManager {
             return true
         }
         try {
-            await this.history?.adopt?.(id, { data: attach.snapshot, cols: attach.cols, rows: attach.rows, title: attach.title ?? null })
+            await this.history?.adopt?.(id, { data: attach.snapshot, cols: attach.cols, rows: attach.rows, title: attach.title ?? null, damage: attach.damage })
         } catch (e) {
             console.warn(`[TerminalManager] history adopt(${id}) failed:`, e)
         }
@@ -1507,6 +1664,7 @@ export class TerminalManager {
             this.endCancelled(id, daemonPty, this.daemon!)
             return true
         }
+        this.cliTracker?.noteTakenOver(id)
         this.registerPty(id, daemonPty, attach.cols, attach.rows, false)
         // Main's mirror holds the snapshot now; what the daemon held for us follows it, in order (invariant 6).
         daemonPty.confirmAttached()
@@ -1521,6 +1679,14 @@ export class TerminalManager {
 
     /** Starts a new pty; true only when the daemon already ran one with this id and it was taken over instead (R8). */
     private async spawnWithHistory(id: string, cwd: string, cols: number, rows: number, shell?: string, options: { inApp?: boolean } = {}): Promise<boolean> {
+        try {
+            return await this.startUnderHistory(id, cwd, cols, rows, shell, options)
+        } finally {
+            this.daemonStartInput.delete(id)
+        }
+    }
+
+    private async startUnderHistory(id: string, cwd: string, cols: number, rows: number, shell: string | undefined, options: { inApp?: boolean }): Promise<boolean> {
         const lastScreen = this.lastScreens.get(id)
         this.lastScreens.delete(id)
         try {
@@ -1529,6 +1695,7 @@ export class TerminalManager {
             // History is a convenience; a session must start without it.
             console.warn(`[TerminalManager] history prepare(${id}) failed:`, e)
         }
+        if (this.cancelledStarts.has(id)) return false
         if (this.daemon && this.daemonSpawnsNew && !options.inApp) {
             try {
                 await this.createDaemonTerminal(id, cwd, cols, rows, shell)
@@ -1553,13 +1720,12 @@ export class TerminalManager {
                 return false
             }
         }
-        if (this.cancelledStarts.has(id)) return false
         this.createTerminal(id, cwd, cols, rows, shell)
         this.flushStartInput(id)
         return false
     }
 
-    /** Input queued while a daemon spawn was asked goes to the pty the session got (here or in the daemon). */
+    /** Input queued while its pty started goes to the one the session got (here or in the daemon). */
     private flushStartInput(id: string): void {
         const leftover = this.daemonStartInput.get(id)
         this.daemonStartInput.delete(id)
@@ -1569,7 +1735,7 @@ export class TerminalManager {
 
     private async createDaemonTerminal(id: string, cwd: string, cols: number, rows: number, requestedShell?: string): Promise<void> {
         const { file, args, env } = this.spawnSpec(id, requestedShell)
-        this.daemonStartInput.set(id, [])
+        if (!this.daemonStartInput.has(id)) this.daemonStartInput.set(id, [])
         try {
             // The daemon's copy of the history starts where main's does (a previous run's saved scrollback).
             const history = (await this.history?.snapshot(id).catch(() => null))?.data
@@ -1582,19 +1748,16 @@ export class TerminalManager {
             }
             this.registerPty(id, daemonPty, cols, rows, false)
         } finally {
-            const queued = this.daemonStartInput.get(id) ?? []
-            this.daemonStartInput.delete(id)
-            // A failed daemon spawn falls back to a pty here (spawnWithHistory), which then gets the input instead.
-            if (this.terminals.has(id)) {
-                for (const { data, source } of queued) source === 'raw' ? this.writeToTerminal(id, data) : this.writeInput(id, data, source)
-            } else if (queued.length > 0) this.daemonStartInput.set(id, queued)
+            // A failed daemon spawn falls back to a pty here (startUnderHistory), which then gets the input instead.
+            if (this.terminals.has(id)) this.flushStartInput(id)
         }
     }
 
-    /** True when the input waits for a daemon pty that is starting (see `daemonStartInput`). */
+    /** True when the input waits for a pty that is starting (see `daemonStartInput`). */
     private queueDaemonStartInput(id: string, data: string, source: InputSource | 'raw'): boolean {
         const queued = this.daemonStartInput.get(id)
-        if (!queued) return false
+        // what a program that ended had asked the view to report is nothing to the shell that comes
+        if (!queued || TERMINAL_ANSWER.test(data) || MOUSE_REPORT.test(data)) return false
         queued.push({ data, source })
         return true
     }
@@ -1690,6 +1853,14 @@ export class TerminalManager {
         })
     }
 
+    /** What reads the keys typed into a terminal of this Mac, told as another Mac tells it; null when it cannot be told now. */
+    async foregroundReader(id: string): Promise<ForegroundReader | null> {
+        const pty = this.terminals.get(id)
+        if (!pty || this.remotePtys.has(id)) return null
+        const reader = await foregroundReaderOf(pty.pid, runWithin(REFUSAL_WAITS_MS))
+        return this.terminals.get(id) === pty ? reader : null
+    }
+
     /** A webhook may only type into the bot program. A shell or another interactive job
      * can take over a live session. Bind Enter (including retries) to the same process.
      * `shellSince`: the bot's program ended and a shell reads what is typed. Null: not the bot, or cannot tell. */
@@ -1702,7 +1873,12 @@ export class TerminalManager {
         if (!front) return null
         const name = basename(front.command).replace(/^-/, '')
         const expected = basename(command?.trim().split(/\s+/)[0] ?? '')
-        if (SHELL_NAMES.test(name)) return isShellInput(front, pty.pid, rows) && (front.pid === pty.pid || !SHELL_NAMES.test(expected)) ? { shellSince: front.startedAt } : null
+        if (SHELL_NAMES.test(name)) {
+            if (!isShellInput(front, pty.pid, rows) || (front.pid !== pty.pid && SHELL_NAMES.test(expected))) return null
+            // an agent in the shell's own group reads there, though the shell leads it
+            if (hasCompany(front, pty.pid, rows) && await this.foregroundReader(id) === 'program') return null
+            return { shellSince: front.startedAt }
+        }
         const agent = classifyAgentProcess(front)
         // Conditional runs supply an agent or null for a custom executable. Webhooks omit the expectation.
         if (expectedAgent !== undefined && agent !== expectedAgent) return null
@@ -1712,6 +1888,13 @@ export class TerminalManager {
             return null
         }
         return `${front.pid}:${front.startedAt}`
+    }
+
+    /** Terminals with nothing but their shell, from one `ps` for all of them that later readers share until it is `maxAgeMs` old. */
+    async shellsLeft(maxAgeMs: number): Promise<Set<string>> {
+        if (Date.now() - this.processes.at > maxAgeMs) this.processes = { at: Date.now(), rows: readAgentProcesses() }
+        const rows = await this.processes.rows ?? [], parents = new Set(rows.map(({ ppid }) => ppid))
+        return new Set([...this.terminals].flatMap(([id, { pid }]) => !this.remotePtys.has(id) && !parents.has(pid) && rows.some((row) => row.pid === pid && row.tpgid === pid && isShellInput(row, pid, rows)) ? [id] : []))
     }
 
     /**
@@ -1763,6 +1946,7 @@ export class TerminalManager {
         if (!current) return unknown
         const kind = classifyAgentProcess(current) ?? 'other'
         let runningId: string | null = null
+        let claudeConfigDir: string | undefined
         if (kind === 'codex') {
             const held = await heldCodexRollouts(current.pid)
             if (held === null) return unknown
@@ -1773,13 +1957,11 @@ export class TerminalManager {
             const ids = [...new Set(metas.map((meta) => meta.id))]
             if (ids.length === 1) runningId = ids[0]
         } else if (kind === 'claude') {
-            try {
-                const configDir = process.env.CLAUDE_CONFIG_DIR || join(os.homedir(), '.claude')
-                const entry = JSON.parse(await readFile(join(configDir, 'sessions', `${current.pid}.json`), 'utf8'))
-                if (typeof entry.sessionId === 'string') runningId = entry.sessionId
-            } catch { /* Registry files can disappear as a process exits. */ }
+            const running = await runningClaude(current.pid, process.env.CLAUDE_CONFIG_DIR || join(os.homedir(), '.claude'))
+            runningId = running.sessionId
+            claudeConfigDir = running.home
         }
-        return { kind, runningId, startedAt: current.startedAt, pid: current.pid, argv: current.argv }
+        return { kind, runningId, startedAt: current.startedAt, pid: current.pid, argv: current.argv, ...(claudeConfigDir ? { claudeConfigDir } : {}) }
     }
 
     /**
@@ -1849,7 +2031,7 @@ export class TerminalManager {
             if (!ptyProcess) this.queueDaemonStartInput(id, data, 'raw')
             if (ptyProcess) {
                 this.wipeGuards.get(id)?.guard.input(data)
-                ptyProcess.write(data)
+                if (!this.hold(id, ptyProcess, data)) this.writePty(id, ptyProcess, data)
             }
         } catch (e) {
             console.warn(`[TerminalManager] writeToTerminal(${id}) failed:`, e)
@@ -1930,7 +2112,7 @@ export class TerminalManager {
                 ...process.env,
                 TERM_PROGRAM: 'CLImanger',
                 // Lets an agent running here identify itself to the Control API
-                // (X-Caller-Session), so the sidebar can mark it as an orchestrator.
+                // (X-Caller-Session): what it opens is then known to be its own.
                 // Same id on recreate: the terminal id is the session id.
                 [SESSION_ID_ENV]: id,
                 // Disable zsh's partial line indicator (the % that appears when no newline at end)
@@ -1972,7 +2154,7 @@ export class TerminalManager {
                 if (attach.remote) this.events.emit('adopted', id, attach.remote)
                 this.keysRefusedTold.delete(id)
                 try {
-                    await this.history?.adopt?.(id, { data: attach.snapshot, cols: attach.cols, rows: attach.rows, title: attach.title ?? null })
+                    await this.history?.adopt?.(id, { data: attach.snapshot, cols: attach.cols, rows: attach.rows, title: attach.title ?? null, damage: attach.damage })
                 } catch (e) {
                     console.warn(`[TerminalManager] history adopt(${id}) after reattach failed:`, e)
                 }
@@ -1982,7 +2164,7 @@ export class TerminalManager {
                 // was dropped, so the pty is asked again now. Otherwise another app may have resized it meanwhile, and
                 // what getSize answers (phone, Control API) is the pty's.
                 // Not only dropped (unsentSize): one written into a dying connection never got a confirmation either.
-                const unsent = daemonPty.unsentSize ?? daemonPty.requestedSize
+                const unsent = daemonPty.wantedSize
                 daemonPty.unsentSize = null
                 if (unsent && (unsent.cols !== attach.cols || unsent.rows !== attach.rows)) {
                     daemonPty.resize(unsent.cols, unsent.rows)
@@ -1991,10 +2173,7 @@ export class TerminalManager {
                 } else this.sizes.set(id, { cols: attach.cols, rows: attach.rows })
                 // An open view still shows what it had: draw it again from the refilled mirror, as a view attaching now
                 // would (snapshot → attached → live, invariant 6). Output queued before this goes first.
-                this.flushOutput(id)
-                for (const win of BrowserWindow.getAllWindows()) {
-                    if (!win.isDestroyed()) win.webContents.send(`terminal-redraw-${id}`)
-                }
+                this.redrawViews(id)
             }
             ptyProcess.onData((data: string) => {
                 if (this.terminals.get(id) === ptyProcess) this.deliverOutput(id, data)
@@ -2071,6 +2250,7 @@ export class TerminalManager {
         // Store in preview buffer
         this.appendToBuffer(id, data)
         this.enqueueOutput(id, data)
+        this.cliTracker?.noteOutput(id, data)
         // Additive hook: notify LoopManager (or any observer) of raw output.
         // No-op when unset; does not affect existing rendering behavior.
         this.onOutput?.(id, data)

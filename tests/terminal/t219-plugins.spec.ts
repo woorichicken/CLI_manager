@@ -60,13 +60,13 @@ const git = (cwd: string, ...args: string[]): string =>
 
 /** Plugin server processes whose entry is under `root` — the count main really started. */
 function serverProcesses(root: string): number {
-    const out = execFileSync('ps', ['-A', '-o', 'command='], { encoding: 'utf8' })
+    const out = execFileSync('ps', ['-A', '-o', 'command='], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
     return out.split('\n').filter((line) => line.includes(root) && /server\.(js|ts)\b/.test(line)).length
 }
 
 /** Their process ids — a restart is a new one. */
 function serverPids(root: string): number[] {
-    const out = execFileSync('ps', ['-A', '-o', 'pid=,command='], { encoding: 'utf8' })
+    const out = execFileSync('ps', ['-A', '-o', 'pid=,command='], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
     return out
         .split('\n')
         .filter((line) => line.includes(root) && /server\.(js|ts)\b/.test(line))

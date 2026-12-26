@@ -96,10 +96,24 @@ const findButton = (page: Page, id: string) => page.locator(`[data-chat-find-ope
 const memoToggle = (page: Page, id: string) => page.locator(`[data-session-memo-toggle="${id}"]:visible`)
 const activeTestId = (page: Page): Promise<string | null> => page.evaluate(() => (document.activeElement as HTMLElement | null)?.getAttribute('data-testid') ?? null)
 
+/** Read after the pane has stopped moving: entering split view slides it up ~27px over ~250ms, and two reads taken
+ * apart during the slide differed by 1–3px (the 2.34px failure). */
+async function settledBox(locator: Locator): Promise<Box> {
+    let previous = ''
+    await expect.poll(async () => {
+        const current = JSON.stringify(await box(locator))
+        const settled = current === previous
+        previous = current
+        return settled
+    }, { intervals: [100] }).toBe(true)
+    return JSON.parse(previous) as Box
+}
+
 /** The button is on the memo toggle's row, just left of it, and not over it. */
 async function expectBesideMemo(page: Page, id: string, label: string): Promise<void> {
-    const button = await box(findButton(page, id))
-    const memo = await box(memoToggle(page, id))
+    await settledBox(memoToggle(page, id))
+    const button = await settledBox(findButton(page, id))
+    const memo = await settledBox(memoToggle(page, id))
     const where = `${label}: find ${JSON.stringify(button)} memo ${JSON.stringify(memo)}`
     expect(intersects(button, memo), where).toBe(false)
     expect(Math.abs(button.y - memo.y), where).toBeLessThanOrEqual(2)

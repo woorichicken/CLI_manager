@@ -182,7 +182,8 @@ export function* inlineMarks(source: string): Generator<RegExpExecArray> {
   // rendering exactly as it appears in the terminal and native transcript.
   // a bare or <angle> http(s) URL is a link too; it stops at the first non-ASCII character,
   // so `…/pull/36에서` links the address and leaves the Korean after it as text
-  const marker = /(`[^`\n]+`|:codex-file-citation\{(?:[ \t]*[a-z_]+="[^"\\\n]*(?:\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4})[^"\\\n]*)*")+[ \t]*\}|\\\(.+?\\\)|(?<![A-Za-z0-9\\$])\$(?:[^\s$\\`]|[^\s$`][^\n\r\u2028\u2029$`]*[^\s$\\`])\$(?![A-Za-z0-9_${#@*(`])|\[[^\]\n]+\]\([^\s)]+\)|<https?:\/\/[^\s<>]+>|file:\/\/\/[!#-;=?-_a-~]+|https?:\/\/[!-;=?-~]+|(?<![\w.@/-])www\.[!-;=?-~]+|\*\*[^*\n]+\*\*|(?<![\p{L}\p{N}\p{M}_])__(?=\S)[^\n]*?\S__(?![\p{L}\p{N}\p{M}_])|~~[^~\n]+~~|(?<!\*)\*[^*\n]+\*(?!\*)|(?<![\p{L}\p{N}\p{M}_])_(?=\S)[^\n]*?\S_(?![\p{L}\p{N}\p{M}_]))/yu;
+  // a `*` with a space on its inner side, or the one of `a*.log`, is a star someone wrote: `3 * 4 * 5`, `*.log and *.tmp`
+  const marker = /(`[^`\n]+`|:codex-file-citation\{(?:[ \t]*[a-z_]+="[^"\\\n]*(?:\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4})[^"\\\n]*)*")+[ \t]*\}|\\\(.+?\\\)|(?<![A-Za-z0-9\\$])\$(?:[^\s$\\`]|[^\s$`][^\n\r\u2028\u2029$`]*[^\s$\\`])\$(?![A-Za-z0-9_${#@*(`])|\[[^\]\n]+\]\((?:(?:[^\s()]|\([^\s()]*\))+|[^\s)]+)\)|<https?:\/\/[^\s<>]+>|file:\/\/\/[!#-;=?-_a-~]+|https?:\/\/[!-;=?-~]+|(?<![\w.@/-])www\.[!-;=?-~]+|\*\*[^*\n]+\*\*|(?<![\p{L}\p{N}\p{M}_])__(?=\S)[^\n]*?\S__(?![\p{L}\p{N}\p{M}_])|~~[^~\n]+~~|(?<!\*)\*(?![\s*])(?!(?<=[\p{L}\p{N}_]\*)\.)[^*\n]*[^*\s]\*(?!\*)|(?<![\p{L}\p{N}\p{M}_])_(?=\S)[^\n]*?\S_(?![\p{L}\p{N}\p{M}_]))/yu;
   // its last part alone, for a `__` that nothing closes as bold: one `_` may still close it
   const emphasis = /(?<![\p{L}\p{N}\p{M}_])_(?=\S)[^\n]*?\S_(?![\p{L}\p{N}\p{M}_])/yu;
   // what any part of `marker` starts with
@@ -326,8 +327,9 @@ export function isTableSeparator(line: string): boolean {
 }
 
 function cells(line: string): string[] {
-  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
-  return trimmed.split("|").map((cell) => cell.trim());
+  // `\|` is a pipe in its cell, in code too (GFM)
+  const trimmed = line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "");
+  return trimmed.split(/(?<!\\)\|/).map((cell) => cell.trim().replaceAll("\\|", "|"));
 }
 function lineAt(lines: string[], index: number): string {
   return lines[index] ?? "";
@@ -349,9 +351,32 @@ function parseTable(lines: string[], start: number, within = 0): { block: Markdo
 }
 
 
+/** A line that opens a fence: its indent, its backticks, and what follows them. With a backtick in that, it is a line of text. */
+const fenceOpen = /^([ \t]*)(`{3,})([^`]*)$/;
+/** A fence of `ticks` backticks ends at a line of as many, or more, up to three columns further in than it began. */
+function closesFence(line: string, ticks: number, indent: number): boolean {
+  const close = /^(\s*)(`{3,})\s*$/.exec(line);
+  return close !== null && (close[2] ?? "").length >= ticks && (close[1] ?? "").length <= indent + 3;
+}
+/** The code from line `start` on, without `indent`. In a list item (`within` > 0) it ends at a line outside the item too. */
+function parseFence(lines: string[], start: number, fence: RegExpExecArray, indent: string, within = 0): { block: MarkdownBlock; next: number; closed: boolean } {
+  const ticks = (fence[2] ?? "").length;
+  const outside = (line: string): boolean => line.trim() !== "" && !/^ *\t/.test(line) && (/^\s*/.exec(line)?.[0].length ?? 0) < within;
+  const body: string[] = [];
+  // outside its item a line of backticks closes code that has begun; before that it opens a block of its own
+  const closes = (line: string): boolean => closesFence(line, ticks, indent.length) && (!outside(line) || body.some((read) => read.trim() !== ""));
+  let index = start;
+  while (index < lines.length && !closes(lineAt(lines, index)) && !outside(lineAt(lines, index))) {
+    const line = lineAt(lines, index++);
+    body.push(line.startsWith(indent) ? line.slice(indent.length) : line.trimStart());
+  }
+  const closed = index < lines.length && closes(lineAt(lines, index));
+  return { block: { type: "code", language: /\S+/.exec(fence[3] ?? "")?.[0] ?? "", value: body.join("\n") }, next: closed ? index + 1 : index, closed };
+}
+
 function startsBlock(lines: string[], index: number, html = false): boolean {
   const line = lines[index] ?? "";
-  return (html && startsHtml(line)) || /^\s*(?:\\\[|\$\$)/.test(line) || /^\s{0,3}```/.test(line) || /^#{1,6}\s+/.test(line) || /^\s*>/.test(line) || /^(?:\s*[-*_]){3,}\s*$/.test(line) || listLine.test(line)
+  return (html && startsHtml(line)) || /^\s*(?:\\\[|\$\$)/.test(line) || fenceOpen.test(line) || /^#{1,6}\s+/.test(line) || /^\s*>/.test(line) || /^(?:\s*[-*_]){3,}\s*$/.test(line) || listLine.test(line)
     || startsTable(lines, index);
 }
 
@@ -390,7 +415,7 @@ function parseList(lines: string[], start: number): { block: ListBlock; next: nu
         index = table.next;
         continue;
       }
-      if (ahead < lines.length && sibling === null && indent >= baseIndent + 2 && !/^\s*```/.test(line)) {
+      if (ahead < lines.length && sibling === null && indent >= baseIndent + 2 && !fenceOpen.test(line)) {
         const item = block.items.at(-1)!;
         const last = item.blocks?.at(-1);
         if (last === undefined) {
@@ -420,8 +445,15 @@ function parseList(lines: string[], start: number): { block: ListBlock; next: nu
       continue;
     }
     if ((match[1] ?? "").length !== baseIndent || /\d/.test(match[2] ?? "") !== ordered) break;
-    block.items.push(listItem(match[3] ?? ""));
+    const text = match[3] ?? "";
     index += 1;
+    const fence = fenceOpen.exec(text);
+    const code = fence && parseFence(lines, index, fence, " ".repeat(match[0].length - text.length), baseIndent + 2);
+    // with no code and no closing line yet, the backticks are the item's words
+    if (code !== null && (code.closed || lines.slice(index, code.next).some((line) => line.trim() !== ""))) {
+      block.items.push({ content: [], blocks: [code.block] });
+      index = code.next;
+    } else block.items.push(listItem(text));
   }
   return { block, next: index };
 }
@@ -479,17 +511,11 @@ export function parseMarkdown(source: string, depth = 0, html = false): Markdown
     if (line.trim() === "") { index += 1; continue; }
 
     // a fence may be indented (inside a list item, as agents write them): its lines lose that indent
-    const fence = /^( {0,3})```\s*([^\s`]*)/.exec(line);
+    const fence = fenceOpen.exec(line);
     if (fence !== null) {
-      const indent = fence[1] ?? "";
-      const body: string[] = [];
-      index += 1;
-      while (index < lines.length && !/^\s{0,3}```\s*$/.test(lineAt(lines, index))) {
-        const bodyLine = lineAt(lines, index++);
-        body.push(bodyLine.startsWith(indent) ? bodyLine.slice(indent.length) : bodyLine.trimStart());
-      }
-      if (index < lines.length) index += 1;
-      blocks.push({ type: "code", language: fence[2] ?? "", value: body.join("\n") });
+      const code = parseFence(lines, index + 1, fence, fence[1] ?? "");
+      blocks.push(code.block);
+      index = code.next;
       continue;
     }
 
@@ -518,7 +544,7 @@ export function parseMarkdown(source: string, depth = 0, html = false): Markdown
         // a blank line (display math holds none) or a fence ends the search, and so does a line
         // that is a whole formula of its own, or one opening a formula with the other delimiter: it
         // is drawn as one, rather than closing this one or being hidden by it
-        if (next >= lines.length || lineAt(lines, next).trim() === "" || /^\s{0,3}```/.test(lineAt(lines, next)) || wholeFormula(lineAt(lines, next))
+        if (next >= lines.length || lineAt(lines, next).trim() === "" || fenceOpen.test(lineAt(lines, next)) || wholeFormula(lineAt(lines, next))
           || (open === "$$" ? /^\s*\\\[/ : /^\s*\$\$/).test(lineAt(lines, next))) break;
         part = lineAt(lines, next);
       }

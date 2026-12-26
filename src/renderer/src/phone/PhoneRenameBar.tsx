@@ -29,6 +29,15 @@ export function PhoneRenameBar({
     const [saving, setSaving] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const box = useRef<HTMLInputElement>(null)
+    // the session this bar is on screen for; none once it is closed
+    const shownFor = useRef<string | null>(null)
+
+    useEffect(() => {
+        shownFor.current = sessionId
+        return () => {
+            shownFor.current = null
+        }
+    }, [sessionId])
 
     useEffect(() => {
         box.current?.focus()
@@ -46,7 +55,8 @@ export function PhoneRenameBar({
         setError(null)
         try {
             const reply = await postJson<PhoneRenameResponse>(`${PHONE_API.rename}/${encodeURIComponent(sessionId)}`, { name: trimmed })
-            onDone(reply.name)
+            // gone on to another session meanwhile: the name is not that one's. The list brings it to its own row
+            if (shownFor.current === sessionId) onDone(reply.name)
         } catch (failure) {
             setSaving(false)
             setError(failure instanceof PhoneApiError && failure.status === 404 ? 'This session is gone on the Mac.' : "Couldn't rename it — the Mac did not answer.")

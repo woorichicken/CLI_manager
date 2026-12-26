@@ -4,6 +4,7 @@ import { sameChord } from './shortcutKeys'
 import type { MacMentionSetting } from './macMention'
 import type { SessionWorkRole } from './sessionLabels'
 import { remoteHostLabel, type RemoteTarget } from './remoteSession'
+import type { CopyDamage } from './terminalCopy'
 export type NotificationStatus = 'none' | 'info' | 'error' | 'success' | 'warning'
 
 // Session status for Claude Code monitoring (claude-squad 방식)
@@ -49,6 +50,13 @@ export interface TerminalSession {
      * `claude`). Resuming repeats it so an alias keeps whatever it carried.
      */
     cliCommand?: string
+    /**
+     * The Claude configuration folder (`CLAUDE_CONFIG_DIR`) that conversation is kept in — an account of agent-swap has its
+     * own. Unset: the one this app runs with.
+     */
+    claudeConfigDir?: string
+    /** The Claude there (`pid:startedAt`) that `cliCommand` was read from: seen again, it needs no second look. */
+    claudeProcess?: string
     memo?: string  // Quick notepad text per session — page 1 of the memo
     /**
      * Memo pages after the first. Page 1 stays in `memo`, the only field an app
@@ -1283,23 +1291,9 @@ export interface ControlApiSessionChange {
     memoWritten?: boolean
 }
 
-/**
- * A session that opened other sessions through the API (an orchestrator).
- * Identified by the self-reported X-Caller-Session header, so it is a display
- * hint only — never a permission. Held in memory: an app restart clears it.
- */
-export interface OrchestratorInfo {
-    since: number
-    /** Last API call carrying this session's id. Expires after a quiet period. */
-    lastSeen: number
-    client: string
-    /** Sessions it opened that are still open. */
-    openedCount: number
-}
-
 /** Environment variable every terminal gets, holding its own session id. */
 export const SESSION_ID_ENV = 'CLIMANAGER_SESSION_ID'
-/** Request header an orchestrator sets to the value of SESSION_ID_ENV. */
+/** Request header a session sets to the value of SESSION_ID_ENV, to say who is calling. */
 export const CALLER_SESSION_HEADER = 'x-caller-session'
 
 /**
@@ -1317,6 +1311,8 @@ export interface TerminalAttachResult {
      * at another row count, history lands on screen where the next agent repaint erases it.
      */
     snapshotSize: { cols: number; rows: number } | null
+    /** The snapshot may differ from the program's screen (terminalCopy); absent when it does not. */
+    damage?: CopyDamage
     /** The size another Mac gave this session: the view draws it instead of its box's (decision 0024). */
     hostSize?: HostSize
     attachToken: number
@@ -1472,8 +1468,7 @@ export interface SessionRelationAnchor {
 
 /**
  * Two sessions shown in each other's Related sessions dialog. At most one per
- * pair of sessions, whichever direction. Persisted (unlike the orchestrator
- * marks), and dropped as soon as either session closes.
+ * pair of sessions, whichever direction. Persisted, and dropped as soon as either session closes.
  */
 export interface SessionRelation {
     from: string
@@ -1579,6 +1574,8 @@ export type NoticeWaitReason =
     | 'not_running'
     | 'exited'
     | 'remote_disconnected'
+    /** the app's copy of its screen has not caught up with the terminal */
+    | 'screen_behind'
     | 'failed'
 
 /** One push of a notice (or of its release line) into one session. */

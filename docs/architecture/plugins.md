@@ -15,7 +15,7 @@ For people writing a plugin: the public guide is [climanager.solhun.com/docs/plu
 `climanager-plugin` skill (public: `npx skills add woorichicken/climanager-session@climanager-plugin -g`) scaffolds a folder and checks it
 with this file's manifest rules (its `manifest.test.mjs` compares its copy with `src/main/plugins/pluginManifest.ts` — change both together).
 
-A plugin is a folder with `climanager-plugin.json`. It can have three parts, each optional:
+A plugin is a folder with `climanager-plugin.json`. That file is a plain file at the top of the folder (no symbolic link) of at most 256 KB; anything else is refused at install, at preview and at start. It can have three parts, each optional:
 
 | Part | What it does | Runs where |
 |---|---|---|

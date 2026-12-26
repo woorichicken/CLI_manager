@@ -130,7 +130,7 @@ test.describe('ovis server/opencode.test.ts — an OpenCode 1.x session (session
         const parts = turns[1]!.parts as Extract<ConversationPart, { kind: 'tool' }>[]
         expect(parts[0]!.error).toBe(true)
         expect(parts[0]!.output).toBe('No changes to apply: oldString and newString are identical.')
-        expect(turns[1]!.parts).toContainEqual({ kind: 'text', text: 'Error: Rate limited', phase: 'final_answer' })
+        expect(turns[1]!.parts).toContainEqual({ kind: 'text', text: 'Error: Rate limited', phase: 'final_answer', error: true })
         // ovis: `{ kind: "unavailable", reason: "session_not_found" }`
         expect(conversation(s.path, 'ses_missing')).toEqual({ kind: 'missing' })
     })

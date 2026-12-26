@@ -1,44 +1,47 @@
-import { useState, useEffect } from 'react'
-import { Workspace } from '../../../shared/types'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { Workspace } from '../../../shared/types'
 
-interface BranchInfo {
-    current: string
-    all: string[]
-    worktreeBranches: string[]  // Branches checked out in worktrees
-}
+type BranchNames = ReadonlyMap<string, string>
+
+const sameNames = (a: BranchNames, b: BranchNames): boolean =>
+    a.size === b.size && [...a].every(([id, name]) => b.get(id) === name)
 
 /**
- * 워크스페이스별 브랜치 정보를 관리하는 커스텀 훅
- * worktreeBranches: worktree로 체크아웃된 브랜치 목록 (선택 불가)
+ * The branch each workspace's folder is on, by workspace id; a folder in no repository has no entry. Read again
+ * whenever the list changes, so a branch switched in a terminal shows soon after. One round runs at a time: what
+ * changes during it is read by the next, and an older answer never lands on a newer one.
  */
-export function useWorkspaceBranches(workspaces: Workspace[]) {
-    const [workspaceBranches, setWorkspaceBranches] = useState<Map<string, BranchInfo>>(new Map())
+export function useWorkspaceBranches(workspaces: Workspace[]): { branchNames: BranchNames; refreshBranchNames: () => void } {
+    const [branchNames, setBranchNames] = useState<BranchNames>(new Map())
+    const latest = useRef(workspaces)
+    const round = useRef({ running: false, wanted: false })
+
+    const refreshBranchNames = useCallback(async () => {
+        round.current.wanted = true
+        if (round.current.running) return
+        round.current.running = true
+        while (round.current.wanted) {
+            round.current.wanted = false
+            const asked = latest.current
+            try {
+                const branches = await window.api.gitCurrentBranches(asked.map(workspace => workspace.path))
+                const names = new Map<string, string>()
+                asked.forEach((workspace, i) => {
+                    const branch = branches[i]
+                    if (branch !== null) names.set(workspace.id, branch)
+                })
+                setBranchNames(shown => (sameNames(shown, names) ? shown : names))
+            } catch (err) {
+                console.error('Failed to read the branches:', err)
+            }
+        }
+        round.current.running = false
+    }, [])
 
     useEffect(() => {
-        const loadBranches = async () => {
-            const branchMap = new Map<string, BranchInfo>()
+        latest.current = workspaces
+        void refreshBranchNames()
+    }, [workspaces, refreshBranchNames])
 
-            for (const workspace of workspaces) {
-                try {
-                    const branches = await window.api.gitListBranches(workspace.path) as { current: string; all: string[]; branches: any; worktreeBranches?: string[] } | null
-                    if (branches) {
-                        branchMap.set(workspace.id, {
-                            current: branches.current,
-                            all: branches.all.filter((b: string) => !b.startsWith('remotes/')),
-                            worktreeBranches: branches.worktreeBranches ?? []
-                        })
-                    }
-                } catch (err) {
-                    // Workspace is not a git repo or error occurred
-                    console.debug(`Could not load branches for ${workspace.name}`)
-                }
-            }
-
-            setWorkspaceBranches(branchMap)
-        }
-
-        loadBranches()
-    }, [workspaces])
-
-    return { workspaceBranches, setWorkspaceBranches }
+    return { branchNames, refreshBranchNames }
 }

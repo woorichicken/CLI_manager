@@ -7,7 +7,7 @@ import type { SessionRelation, TerminalSession, Workspace } from '../../shared/t
 // group is the same because it is the same code over the same stored values, not a copy of it.
 import { sessionMentionsFor } from '../../renderer/src/utils/sessionMentions'
 import { workspacesInLoadOrder } from '../workspaceLoadOrder'
-import { isProtectedPath, withinRoots } from './phoneFileAccess'
+import { isProtectedPath, protectedPlaces, withinRoots } from './phoneFileAccess'
 
 /**
  * The phone Chat box's `@` menu (phone gap ①, decision 0010 amended 2026-12-03): the sessions it can name and the
@@ -96,10 +96,7 @@ export async function phoneFileNames(search: PhoneFileNameSearch): Promise<strin
     } catch {
         return []
     }
-    const realHome = await realpath(search.home).catch(() => search.home)
-    const homes = [search.home, realHome]
-    const named = search.protectedPlaces ?? []
-    const places = [...named, ...(await Promise.all(named.map((place) => realpath(place).catch(() => place))))]
+    const { homes, places } = await protectedPlaces(search.home, search.protectedPlaces)
     const isProtected = (target: string): boolean => isProtectedPath(target, homes, places)
     if (isProtected(root) || isProtected(realRoot)) return []
 

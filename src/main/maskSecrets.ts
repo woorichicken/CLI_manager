@@ -62,6 +62,11 @@ const URL_CREDENTIALS = /(:\/\/(?<=\b[a-z][a-z0-9+.-]*:\/\/)[^\s:@/]+:)([^\s@/]+
 
 const PRIVATE_KEY_BEGIN = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/
 const PRIVATE_KEY_END = /-----END [A-Z0-9 ]*PRIVATE KEY-----/
+/** Whether a key's end is on the line with no other key begun after it (two files printed one after the other can share a line). */
+function endsPrivateKey(line: string): boolean {
+    const lastOf = (mark: RegExp): number => [...line.matchAll(new RegExp(mark, 'g'))].at(-1)?.index ?? -1
+    return lastOf(PRIVATE_KEY_END) > lastOf(PRIVATE_KEY_BEGIN)
+}
 
 /**
  * Characters of a token (a key, a path, a URL). A row cut between two of them may have split a
@@ -98,7 +103,7 @@ export function maskSecretLines(lines: string[], options: MaskOptions = {}): Mas
     const { rows, joined } = options.joinLines === false ? { rows: lines, joined: lines.map(() => 1) } : joinSplitSecrets(lines, options)
     const out = rows.map((line) => {
         if (inPrivateKey || PRIVATE_KEY_BEGIN.test(line)) {
-            inPrivateKey = !PRIVATE_KEY_END.test(line)
+            inPrivateKey = !endsPrivateKey(line)
             masked++
             return MASK
         }
@@ -107,6 +112,37 @@ export function maskSecretLines(lines: string[], options: MaskOptions = {}): Mas
         return result.text
     })
     return { lines: out, masked, joined }
+}
+
+/** What a private key's lines look like after its first: base64, the headers of an encrypted one, its last line. */
+const PRIVATE_KEY_REST = /^\s*[A-Za-z0-9+/]+={0,2}\s*$|[A-Za-z0-9+/]{40,}|^\s*(?:Proc-Type|DEK-Info):|^\s*$|-----END [A-Z0-9 ]*PRIVATE KEY-----/
+
+/** More lines than a private key takes (8192 bits: 100). Read this many more than are shown, and what is cut knows it is a key. */
+export const PRIVATE_KEY_LINES = 120
+
+/**
+ * Keeps the last `max` lines, in place. The first line of a private key is what hides the rest of it: when that one goes
+ * and the key does not, it stands in for the first line kept. Only as long as the lines read like a key, and no further
+ * than one reaches (`PRIVATE_KEY_LINES`). A list trimmed again and again passes back what this returned: how far from
+ * the key's first line the one standing in is.
+ */
+export function keepLastLines(lines: string[], max: number, stoodFor = 0): number {
+    if (lines.length <= max) return stoodFor
+    let begin: string | null = null
+    let from = 0
+    lines.splice(0, lines.length - max).forEach((line, i) => {
+        const opens = PRIVATE_KEY_BEGIN.exec(line)?.[0]
+        if (opens) {
+            begin = opens
+            from = i === 0 ? stoodFor : 0
+        } else if (!PRIVATE_KEY_REST.test(line)) begin = null
+        if (endsPrivateKey(line)) begin = null
+        from++
+    })
+    const first = lines[0]
+    if (begin === null || from > PRIVATE_KEY_LINES || first === undefined || PRIVATE_KEY_BEGIN.test(first) || !PRIVATE_KEY_REST.test(first)) return 0
+    lines[0] = PRIVATE_KEY_END.test(first) ? `${begin}${first}` : begin
+    return from
 }
 
 /**

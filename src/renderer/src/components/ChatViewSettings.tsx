@@ -4,6 +4,7 @@ import { DEFAULT_QUICK_REPLIES } from '../../../shared/conversation'
 import { MAC_MENTION_TRIGGERS, macMentionTrigger, DEFAULT_MAC_MENTION_TRIGGER, type MacMentionSetting } from '../../../shared/macMention'
 import { QuickReplyEditor } from './QuickReplyEditor'
 import { DictationLogSettings, type DescribeSetting } from './DictationLogSettings'
+import { DictationLanguageSetting } from './DictationLanguageSetting'
 import { PreviewMark } from './PreviewMark'
 import { PREVIEW_SETTINGS } from '../../../shared/preview'
 
@@ -187,6 +188,7 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
                     toggle={toggle}
                     about={about}
                 />
+                <DictationLanguageSetting locale={chat.dictationLocale ?? ''} update={update} about={about} />
             </div>
         </div>
     )

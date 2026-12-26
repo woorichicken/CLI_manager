@@ -144,7 +144,8 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
   스스로 다시 치지 않는다. 접근을 잃은 기기의 글은 그대로 버린다
 - **셸이 바뀌면**(같은 세션 id 에 다른 PTY — `TerminalManager.attachedPty`): Chat 의 쓰기는 줄(`inLane`)에 설 때의 PTY 에만 간다. 아직 안 친 글은 대기열에 남아 새 셸에
   에이전트 입력칸이 보일 때 보낸 순서대로 가고(이 맥의 세션은 앞 프로그램이 달라져 「Not sent」가 된다), 치기 시작한 글과 화면을 보고 한 조작(질문 답·Stop·초안 옮기기)은 새 셸로 가지 않는다(T805).
-- `ConversationService` 는 Chat 이 열린 세션(또는 대기열이 있는 세션)만 0.7초마다 본다 — 기록 stat + 출력이 있었을 때만 화면 읽기. 바뀌면
+- `ConversationService` 는 Chat 이 열린 세션(또는 대기열이 있는 세션)만 0.7초마다 본다 — 기록 stat + 출력이 있었을 때만 화면 읽기. 세션마다 따로 돌아
+  한 세션의 기다림이 다른 세션을 안 붙잡고, 한 세션의 확인은 한 번에 하나다(T1519). 바뀌면
   `conversation-changed` 로 알리고 화면이 다시 가져간다
 - **폰과의 약속**: `ChatView/` 는 `window.api` 를 부르지 않는다 — `ChatTransport`(`src/shared/conversation.ts`: 가져오기 · 구독 · 보내기 · 대기 취소 ·
   카드 답)를 props 로 받는다. Electron 은 `utils/electronChatTransport.ts`(IPC), 폰 페이지는 같은 묶음을 HTTP·WebSocket 으로 채워 같은 부품을 쓴다.
@@ -281,13 +282,21 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
 - **재개는 원본 명령으로** — `cldy --resume <id>`. `claude --resume`로 재조립하면 별칭이 들고 있던
   플래그(bypass 모드·모델 선택)가 사라진다
 - `glm-on && cldy`처럼 앞에 준비 명령이 붙어도 마지막 명령으로 판정한다
+- **사람이 친 줄은 셸이 읽을 때만 바꿔 친다**(2026-12-25). 무엇이 읽는지는 `shellPrompt.ts` `readerOf` 하나로 정한다 — 앱이 넣는 글을 셸에 안 넣는 판정(control-api.md)도, 다른 맥에 묻는 것도 이것이다. `claude`·`codex` 로 시작하는 줄의 Enter 만
+  `shellPrompt.ts` `terminalReader` 에 묻는다: 앞의 프로그램이 스크립트도 `-c` 도 없는 셸이고(`-o extendedglob`·`--rcfile F` 처럼 값을 받는 옵션은 알아봄) 터미널이 줄 편집 모드(`-icanon` + `isig`, nu 처럼 `isig` 를 끄는 셸은 제 묶음에 혼자일 때)일 때만 셸이다(zsh·bash·sh·fish 4.10·nu 0.118 실측, xonsh·elvish 는 못 잼). 준비 중인 셸은 `icanon`, 에이전트의 raw 모드는 `-isig` 라 셸과 같은 묶음에 있어도 갈린다.
+  모르면 친 그대로 보낸다 — 줄 편집기가 없는 셸(dash), 다른 맥의 터미널, 앞 줄이 들어간 지 250ms 안(셸이 아직 안 읽음), 앱이 다 보지 못한 줄(`LineGap` — 붙여넣기·Tab·화살표·⌃R·ASCII 밖 글자, T1517. 그 뒤가 에이전트뿐이어도 다시 치지 않는다). ⌃L 은 줄을 안 바꾸므로 다 본 줄이다. 줄이 어디서 시작했는지는 출력으로 안다(`noteOutput`): 줄 가운데에 프롬프트가 새로 그려지거나(`?2004h`) 프로그램이 닫혔다는 신호(`?1l`·`?1049l`)가 오면, 그 전에 친 글자는 누가 읽었는지 알 수 없어 못 본 것으로 친다(oh-my-zsh 는 Enter 마다 그 신호를 낸다). 데몬에서 이어받은 터미널은 Enter·⌃C 를 누를 때까지 못 본 줄이다(`noteTakenOver` — 새 프롬프트로는 안 풀린다). 친 그대로 나간 줄의 Claude 는 `ClaudeSessionSync` 가 찾는다.
+  **찾은 Claude 의 명령**(`CLISessionTracker.commandOfFoundClaude`): 그 프로세스가 **실제로 받은 낱말**(`ps`)과 같은 줄만 적는다 — 친 줄, 없으면 세션에 저장돼 있던 명령(첫 말이 더 있어도 됨), 둘 다 아니면 `claude`. 견줄 때 별칭은 끝까지 풀고, 대화를 고르는 낱말(`--resume`·`-r`·`-c`·`--session-id`)은 뗀다. 같은 프로세스 안에서 대화만 바뀌면(`/resume`) 저장된 명령 그대로. 사람의 실행 스크립트로 떠 `ps` 에 다른 프로그램으로 보이면(`node …/launch.cjs`), 저장된 명령의 낱말이 그 안에 있고, 그 뒤에 다른 옵션이 없고, 그 앞(저장된 명령에 견줄 낱말이 없으면 받은 낱말 전체)에 권한을 정하는 옵션이 없을 때만 저장된 명령을 지킨다. 견줄 낱말이 있으면 그 앞에는 스크립트와 스크립트 자신의 옵션만 있어야 한다. 아니면 `claude`(T30·T167·T618).
+  적은 줄은 config.json 에 남고 재시작 때 다시 쳐진다. 셸이 읽은 것이 확실하고 손으로 다 친 줄만 앞 명령까지 통째로 적고(그 뒤에 다른 줄이 들어갔으면 아님), 나머지는 **마지막 명령만** 아는 옵션까지 적는다(`claudeCommandAlone` — 앞 명령과 첫 말은 뺌, 저장돼 있던 줄과 똑같으면 그대로 둠, 값이 설정·규칙·사람의 글인 옵션과 모르는 옵션이 있으면 안 적음, `--add-dir` 은 경로 꼴인 값까지만, 다 적을 수 없는 줄이면 안 적음).
+  Codex 는 레지스트리가 없어 나중에 찾을 수 없으므로, 앞이 셸이면(프롬프트든 바쁘든) 시작을 알린다 — 다 보지 못한 줄은 `codex` 부터만, 줄 가운데를 못 따라간 줄(⌃W·⌥⌫·Tab)은 `codex` 만. 다른 프로그램이 앞일 때 친 `codex …` 는 그 뒤에 **같은 낱말로 뜬** Codex 가 그 터미널의 앞에 보일 때만 알린다(줄 가운데를 못 따라간 줄은 견줄 낱말이 없어, Enter 뒤에 뜬 대화형 Codex 면 `codex` 만 알린다 — `codex exec`·`login` 은 아니다. `awaitCodexTypedAhead`: 0.25초부터 10초 간격까지, 15분, `codex` 부터만).
+  **한계**: ① 앞이 로컬 tmux·screen 이면 그 안에 무엇이 도는지 알 수 없고 나중에 찾을 길도 없어, 앱이 다 본 줄은 셸 줄로 본다. 거기서 다 보지 못한 줄로 연 Claude 는 이어지지 않는다 — Enter 나 ⌃C 를 한 번 누른 뒤에 치면 이어진다. ② 셸이 네 겹 이상(`script` 안의 셸에서 다시 연 셸 등)이거나 다른 멀티플렉서 안이면 `ClaudeSessionSync` 가 못 찾아 Chat 과 이어 열기가 없다. ③ `$X`·`*` 처럼 셸이 바꾼 글은 견줄 수 없어, 미리 친 Codex 는 못 알아보고 Claude 는 `claude` 로 적는다. Node 로 도는 Claude 는 `ps` 에 `claude` 만 남겨 마찬가지다. ④ 다 보지 못한 줄은 앞 명령을 안 적으므로, 그 대화는 다음 재시작에 앞 명령 없이 열린다. ⑤ 맥의 bash 3.2 는 프롬프트마다 신호를 내지 않아, 줄이 어디서 시작했는지 출력으로 알 수 없다.
+  묻는 동안 친 것은 `TerminalManager.heldInput` 이 순서대로 쥐었다 쓴다(`writeToTerminal` 도). 1.5초 안에 답이 없으면 모르는 것으로 보고 친 그대로 보낸다. 회귀는 `t1484-typed-agent-line-unit.spec.ts`(진짜 zsh·bash·screen 포함)
 - 시작 시 `validateCliSessionIds()`가 Claude 대화 파일이 없는 id를 지운다 — 그래서 대화 기록 저장이
   꺼진 세션은 재개되지 않는다. 회귀는 `t17-session-resume.spec.ts`
 - **Codex 자동 찾기**: `CodexSessionLocator` 공유 10초 타이머. 파일이 없어도 PID를 찾을 때까지 틱마다 비동기 ps를 재확인하고 확인 전에는 저장하지 않는다(최대 15분). 확인한 PID·시작 시각은 고정하고 생존은 kill(pid, 0). 머리 시각 날짜 ±1일 파일을 캐시하고 새 후보에만 비동기 lsof(-nP), 실패(null)는 자동 연결을 미루고 재시도한다.
   같은 실경로·source cli/vscode/없음·시작 −2초~+30초·미연결 id가 후보. 파일 보유 프로세스 우선, 없으면 머리 이전 가장 늦은 시작. 같은 폴더 시작이 10초 이내로 모호했던 파일은 영구 자동 제외하며 필요한 종료 시작 시각도 판정에 남긴다. 같은 터미널 대체 때 옛 시작 시각을 빼고 오래된 무관 항목은 정리한다. 명시적 UUID resume(붙여넣기 포함)는 후보일 뿐이고, 실제 전경 argv의 UUID·파일·폴더·다른 세션의 연결 여부를 확인한 뒤 저장한다. node 실행기·네이티브 codex 이름은 같은 판정기를 쓰며 불일치는 시한까지 재시도한다.
 - **수동 연결**: 사이드바 세션 우클릭 「Connect to agent conversation…」. `AgentConversations`가 목록과 연결을 IPC·REST·MCP에 공통 제공한다. Claude가 앞이면 종료 안내, Codex 앞의 Claude 줄은 force와 무관하게 거절, 파일 보유 Codex는 그 대화만, 미보유 Codex의 같은 도구 대화는 Started here 또는 경고 뒤 Connect anyway. 전경 조회 실패는 unknown으로 거절. 다른 프로그램에서는 저장만.
   수동 Connect & resume은 저장하고 명령을 Enter 없이 입력한 뒤 터미널을 선택·포커스하며 「Press Enter in the terminal to resume.」를 알린다. 첫 응답은 typed:true/resumed:false이고 실행은 사람 또는 화면을 확인한 API 호출자가 Enter로 한다. 미러 flush 뒤 질문을 거절하고, 입력 추적의 text/uncertain으로 작성 중인 글을 판정한다. 화면은 알려진 이어짐 프롬프트(dquote> 등)에만 쓰며 일반 프롬프트 기호는 추측하지 않는다. OSC/DCS·포커스·DSR 응답은 입력에서 걸러낸다. 글이 있거나 편집 상태가 불확실하면 409와 Enter 또는 Ctrl+C 안내를 보여준다. 글을 지우는 경로는 없다. 입력 직전 셸을 다시 확인한다. `typed:true`는 Enter 없는 명령 입력이며 이번 요청이 실행했다는 뜻이 아니다. 실제 실행은 이후 전경/출력·대화 추적으로 확인한다. 입력 판정이 빗나가 글이 붙더라도 수동 Connect가 Enter를 보내지는 않는다. API 입력은 AI 표시·호출자 관계를 기록한다.
-  기본 명령은 저장값 → 호환 initialCommand → 전경 argv → 도구 이름 순으로 고르고, 별칭은 풀어 판정하되 안전하면 별칭을 유지한다. 공용 `shared/agentCommand.ts` 판정은 storedCommand와 inputCommand를 구분한다. 확실한 프롬프트/옛 UUID는 입력에서 제거하고, 모르는 옵션이나 불완전한 값은 저장 원문을 유지하면서 입력만 도구 이름으로 바꾼다(값만 잘라 플래그를 남기지 않음). `$` 준비 구간은 원문을 유지하고 마지막 구간만 판정한다. 시작 때 cliCommand를 고쳐 쓰지 않는다. 첫 창은 별칭 읽기를 기다리지 않고, 별칭이 필요한 재시작은 입력 직전 `get-session-resume-command` IPC에서 별칭 준비를 기다린 뒤 읽기 전용으로 판정한다. 세션 재시작은 기존처럼 Enter를 포함한다. 직전 main의 getPendingInput에 글/불확실성이 있으면 입력하지 않고 「Your text is still on the line — resume was not typed」를 알린다. 복원 준비부터 입력 시도 완료 전까지 Connect는 input_busy다. 재시작 전용 입력은 이미 알려진 id를 새 수동 resume으로 다시 저장하지 않도록 CLI 재연결 관찰을 우회한다(새 PTY에서만, 재부착 때 입력 없음). Claude id를 처음 동기화할 때 저장 명령이 없으면 판정 가능한 initialCommand의 준비 구간도 보존한다. Claude projects 루트 자체를 읽지 못하면 id는 보존하고 Codex 검사는 계속한다. 루트 안의 일반 파일(.DS_Store 등)은 검사에서 제외한다.
+  기본 명령은 저장값 → 호환 initialCommand → 전경 argv → 도구 이름 순으로 고르고, 별칭은 풀어 판정하되 안전하면 별칭을 유지한다. 공용 `shared/agentCommand.ts` 판정은 storedCommand와 inputCommand를 구분한다. 확실한 프롬프트/옛 UUID는 입력에서 제거하고(프롬프트 앞뒤의 아는 옵션은 지키고, Codex 의 그림 `-i` 는 뒤의 낱말을 모두 값으로 받으므로 프롬프트와 함께 뺀다), 모르는 옵션이나 불완전한 값은 저장 원문을 유지하면서 입력만 도구 이름과 `SAFE` 옵션(권한을 줄이거나 권한과 무관한 것)으로 바꾼다(값만 잘라 플래그를 남기지 않음). 못 읽는 것이 프롬프트 뒤에 있으면 앞의 폴더·환경·별칭·옵션은 남기고 권한을 주는 옵션(`WIDENS`)은 뺀다 — 별칭이 그런 옵션을 가지면 풀어서 그것만 뺀다. 이때는 저장도 입력할 명령으로 한다. 전경 argv 는 따옴표가 없어 프롬프트 앞까지만 읽고, 프롬프트는 저장하지 않는다. `$` 준비 구간은 원문을 유지하고 마지막 구간만 판정한다. 시작 때 cliCommand를 고쳐 쓰지 않는다. 첫 창은 별칭 읽기를 기다리지 않고, 별칭이 필요한 재시작은 입력 직전 `get-session-resume-command` IPC에서 별칭 준비를 기다린 뒤 읽기 전용으로 판정한다. 세션 재시작은 기존처럼 Enter를 포함한다. 직전 main의 getPendingInput에 글/불확실성이 있으면 입력하지 않고 「Your text is still on the line — resume was not typed」를 알린다. 복원 준비부터 입력 시도 완료 전까지 Connect는 input_busy다. 재시작 전용 입력은 이미 알려진 id를 새 수동 resume으로 다시 저장하지 않도록 CLI 재연결 관찰을 우회한다(새 PTY에서만, 재부착 때 입력 없음). Claude id를 처음 동기화할 때 저장 명령이 없으면 판정 가능한 initialCommand의 준비 구간도 보존한다. Claude projects 루트 자체를 읽지 못하면 id는 보존하고 Codex 검사는 계속한다. 루트 안의 일반 파일(.DS_Store 등)은 검사에서 제외한다.
 - **Codex 안에서 바뀐 대화**: 이은 뒤에는 `CodexSessionLocator.follow` 가 30초마다 ps 1번 + lsof 1번(세션 수와 무관)으로, 앞에 있는 codex 프로세스가 **직접 쥔** 대화 파일 중 그 프로세스가 뜬 뒤 사람이나 모델이 마지막으로 말한 것으로 저장값을 옮긴다(`/new`·`/resume`·`/fork`). 시각은 파일 mtime 이 아니라 끝 256KB 안의 마지막 `response_item`(developer 제외) 기록의 시각이고, 쥔 것 중 하나라도 읽히지 않으면 옮기지 않는다. 그래서 열어만 본 대화와 첫 말 전의 새 대화로는 옮기지 않는다. 마지막으로 말한 것이 다른 폴더·다른 세션의 대화면 그대로 두고, 하위 에이전트 파일은 첫 줄의 source 로 뺀다. 사람이 연결한 것(`cliSessionPinnedAt`)은 그 codex 가 도는 동안 연결 뒤에 시작한 대화로만 바뀐다. 저장 직전에 ID·연결 시각·셸 PID 가 조회를 시작할 때와 같은지 다시 본다.
 - **한계**: 옵션 없는 `codex` 는 공용 app-server 가 파일을 쥐어 안에서 바꾼 대화를 따라가지 못한다. 앱에는 이미 이어진 세션의 연결 메뉴가 없어 `clim connect`(REST)로 잇는다. 시작→머리 표본은 5개뿐이므로 10초 밖 겹침의 시간 기반 오연결 위험은 `[codex-session] delta` 로그로 관찰한다. 실제 Codex 16분 무입력 시험은 메타데이터 파일이 312초에 먼저 생겼으므로 첫 파일 자체의 15분 초과 지연은 시계 fixture로만 검증했다. Mac과 인증 Control API 전용이며 폰에 새 경로는 없다.
 - **id 는 Claude 가 실제로 쓰는 대화를 따라간다** — Claude 안에서 `/resume` 하면 새 id 로 옮겨 가고 주입한 id 에는 대화 파일이
@@ -405,7 +414,9 @@ User Action (Renderer)
 - `get-settings` · `save-settings`(통째 저장 — main `commitSettings` 가 적용, 바로 적용되는 넷(`LIVE_SETTINGS` — phone·controlApi·agentHooks·usageAlerts)은 main 값 유지) · `settings-changed`(main → 창, Control API `PATCH /v1/settings` 뒤에만 — `{ changed, settings, previous }`. 메인 창·열린 Settings 가 바뀐 키만 받는다: 둘 다 설정을 통째로 다시 저장하므로 안 받으면 옛 값을 되돌린다. 창이 저장한 것은 방송하지 않는다)
 
 #### Git Operations
-- `git-list-branches`: 브랜치 목록 조회
+- `git-list-branches`: 브랜치 목록 조회 (브랜치 메뉴)
+- `git-current-branches`: 여러 폴더의 지금 브랜치 이름 — 저장소 파일에서 읽고, 파일로 알 수 없을 때만 git
+- `git-ask-current-branch`: 폴더 하나의 지금 브랜치를 git 에 새로 묻기 (Pull from main)
 - `git-checkout`: 브랜치 전환
 - `git-status`: Git 상태 조회
 - `git-commit`, `git-push`, `git-pull`: Git 기본 작업
@@ -442,7 +453,7 @@ User Action (Renderer)
 #### Diff Review (NEW)
 - `git-diff-summary`: 변경 파일 목록 (untracked 포함)
 - `git-file-diff`: 단일 파일 unified diff
-- `send-text-to-terminal`: 리뷰 코멘트를 세션 터미널에 입력 (**개행 없이** — 제출은 사용자가)
+- 리뷰 코멘트는 Chat 과 같은 `chat-send` 로 보낸다 — 에이전트에게 한 메시지로 가고, 일하는 중이면 대기열, 거절되면 글과 고른 줄이 창에 남고 까닭이 보인다(T1518)
 
 #### AI Control API (NEW)
 - `get-control-api-state` / `set-control-api`: 서버 실제 상태 조회 · 켜기/끄기/포트 적용 (즉시 반영)

@@ -4,6 +4,7 @@ import type { FitHereReason, FitHereResult, HostSize } from '../shared/types'
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, WorkspaceFolder, LoopState, LoopUpdatePayload, LoopSession, LoopDetectionConfig, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, NoticeView, NoticeDraft, NoticeCallResult, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, AppPageTabWithStatus } from '../shared/types'
 import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
 import type { StarReach, StarredMessage, StarReopenResult, StarResult, StarTurnRef } from '../shared/stars'
+import type { TextHookInput, TextHookResult, TextHooksState } from '../shared/textHooks'
 import type { ClosedMemo } from '../shared/closedMemos'
 import type { PhoneMacOrderEntry, PhoneState } from '../shared/types'
 import type { CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
@@ -18,7 +19,7 @@ import type { RemoteBotAnswerResult, RemoteBotItems } from '../shared/botItems'
 import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginInstallPreview, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { AgentCli, AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
 import type { OnboardingFinish, OnboardingState, SkillInstallResult } from '../shared/onboarding'
-import type { DictationCancelReason, DictationEvent, DictationOutcome, DictationStartContext, DictationStartResult, DictationStatus } from '../shared/dictation'
+import type { DictationCancelReason, DictationEvent, DictationLocalesResult, DictationOutcome, DictationStartContext, DictationStartResult, DictationStatus } from '../shared/dictation'
 
 declare global {
     interface Window {
@@ -173,6 +174,8 @@ declare global {
             gitPull: (workspacePath: string) => Promise<boolean>
             gitLog: (workspacePath: string, limit?: number) => Promise<any[]>
             gitReset: (workspacePath: string, commitHash: string, hard?: boolean) => Promise<boolean>
+            gitCurrentBranches: (folders: string[]) => Promise<(string | null)[]>
+            gitAskCurrentBranch: (folder: string) => Promise<string | null>
             gitListBranches: (workspacePath: string) => Promise<{ current: string; all: string[]; branches: any; worktreeBranches: string[] } | null>
             gitCheckout: (workspacePath: string, branchName: string) => Promise<boolean>
             gitMerge: (workspacePath: string, branchName: string) => Promise<{ success: boolean; data?: { merged: boolean; conflicts?: string[]; alreadyUpToDate?: boolean; uncommittedChanges?: boolean }; error?: string }>
@@ -193,6 +196,8 @@ declare global {
             // Editor
             openInEditor: (workspacePath: string, editorType?: string) => Promise<{ success: boolean; editor?: string; error?: string }>
             openFileInEditor: (filePath: string, baseCwd: string, line?: number, column?: number) => Promise<{ success: boolean; error?: string }>
+            /** ⌘-click on a terminal file link: pictures and documents in the Mac's own app, text and code (or any line) in the editor */
+            openTerminalFileLink: (filePath: string, baseCwd: string, line?: number, column?: number) => Promise<{ success: boolean; error?: string }>
 
             // Terminal
             /** Opens a view on a terminal, spawning it if needed. Draw `snapshot`, then call terminalAttached. */
@@ -341,7 +346,6 @@ declare global {
             // Diff review
             getDiffSummary: (workspaceId: string, base: DiffBase) => Promise<IPCResult<DiffSummary>>
             getFileDiff: (workspaceId: string, filePath: string, base: DiffBase) => Promise<IPCResult<FileDiff>>
-            sendTextToTerminal: (terminalId: string, text: string) => Promise<IPCResult<null>>
 
             // AI Control API
             getControlApiState: () => Promise<ControlApiState>
@@ -388,6 +392,13 @@ declare global {
             /** Drops every read request (the inbox's «Clear read»); resolves to how many went. */
             clearInboxRead: () => Promise<number>
             /** Session notices (decision 0025) with every target session's state. */
+            getTextHooks: () => Promise<TextHooksState>
+            onTextHooksChanged: (callback: () => void) => () => void
+            saveTextHook: (id: string | null, input: TextHookInput) => Promise<TextHookResult>
+            removeTextHook: (id: string) => Promise<TextHookResult>
+            undoTextHook: (id: string) => Promise<TextHookResult>
+            suggestTextHookFiles: (typed: string) => Promise<string[]>
+            pickTextHookFile: () => Promise<string | null>
             getNotices: () => Promise<NoticeView[]>
             /** The other Macs a notice can go to (decision 0034). */
             getNoticeMacs: () => Promise<Array<{ id: string; name: string }>>
@@ -497,6 +508,7 @@ declare global {
             openChatPath: (target: string, sessionId?: string) => Promise<{ success: boolean; error?: string }>
             openDocPreview: (target: string) => Promise<DocPreviewOpenResult>
             dictationStatus: () => Promise<DictationStatus>
+            dictationLocales: () => Promise<DictationLocalesResult>
             startDictation: (context?: DictationStartContext) => Promise<DictationStartResult>
             stopDictation: (id: number) => Promise<void>
             cancelDictation: (id: number, reason?: DictationCancelReason) => Promise<void>

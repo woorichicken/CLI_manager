@@ -22,6 +22,8 @@ export function SidebarStarred({ rows, selectedId, onOpen }: {
     const [failure, setFailure] = useState<string | null>(null)
     const [copiedId, setCopiedId] = useState<string | null>(null)
     const [noting, setNoting] = useState<string | null>(null)
+    // the whole words of the stars taken off here: main gives them only while the star is on
+    const removedWords = useRef(new Map<string, string>())
     useEffect(() => {
         const tick = window.setInterval(() => setNow(Date.now()), TIME_REFRESH_MS)
         return () => window.clearInterval(tick)
@@ -29,17 +31,24 @@ export function SidebarStarred({ rows, selectedId, onOpen }: {
     const starredIds = new Set(rows.map((row) => row.star.id))
     const drawn = [...rows, ...removed.filter((gone) => !rows.some((row) => isSameMessage(row.star, gone.star)))].sort((a, b) => b.star.starredAt - a.star.starredAt)
 
+    const wholeWords = (id: string): Promise<string | null> => window.api.getStarText(id).catch(() => null)
+
     const press = async (row: StarredRow, starred: boolean): Promise<void> => {
         const id = row.star.id
-        if (starred) setRemoved((kept) => [...kept.filter((other) => other.star.id !== id), row])
+        if (starred) {
+            setRemoved((kept) => [...kept.filter((other) => other.star.id !== id), row])
+            const words = await wholeWords(id)
+            if (words !== null) removedWords.current.set(id, words)
+        }
         const result = await (starred ? window.api.unstarMessage(id) : window.api.restoreStar(id))
         setFailure(result.ok ? null : result.message)
     }
 
     const copy = async (star: StarredMessage): Promise<void> => {
-        const text = await window.api.getStarText(star.id).catch(() => null)
+        const text = (await wholeWords(star.id)) ?? removedWords.current.get(star.id)
+        if (text === undefined) return setFailure('Could not copy the message')
         try {
-            await navigator.clipboard.writeText(text ?? star.preview)
+            await navigator.clipboard.writeText(text)
         } catch {
             return setFailure('Could not copy the message')
         }

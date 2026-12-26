@@ -156,7 +156,7 @@ function optionalBoolean(body: Record<string, unknown>, key: string): boolean | 
     return value
 }
 
-function testRunWithoutIsolatedHome(): boolean {
+export function testRunWithoutIsolatedHome(): boolean {
     return Boolean(process.env.CLIMANGER_TEST_USERDATA && !process.env.CLIMANAGER_HOME)
 }
 
@@ -226,7 +226,7 @@ export class ControlApiServer {
     }
 
     async stop(): Promise<void> {
-        this.options.service.clearOrchestrators()
+        this.options.service.clearOpenedBy()
         this.removeOwnDiscovery()
         const server = this.server
         this.server = null
@@ -359,7 +359,6 @@ export class ControlApiServer {
             const method = req.method ?? 'GET'
             const caller = parseCaller(req.headers[CALLER_SESSION_HEADER])
             const forwarded = req.headers[FORWARDED_HEADER.toLowerCase()] !== undefined
-            if (caller) this.options.service.noteCaller(caller)
 
             const hostApi = HOST_API_PATTERN.exec(url.pathname)
             if (hostApi) {
@@ -502,12 +501,12 @@ export class ControlApiServer {
                 if (scope === 'all' && query.get('view') === 'host-metadata') return service.listHostMetadata()
                 if (scope === 'all' && query.get('view') === 'catalog') return service.listCatalog()
                 const role = query.get('role')
-                return service.listSessions({
+                return service.markAgentGone(service.listSessions({
                     scope,
                     query: query.get('query') ?? undefined,
                     role: role ? service.checkRole(role) ?? undefined : undefined,
                     tag: query.get('tag') || undefined
-                })
+                }))
             }),
             route('POST', '/v1/sessions', ({ body, client, caller }) =>
                 service.openSession({
@@ -530,11 +529,11 @@ export class ControlApiServer {
                     caller
                 })
             ),
-            route('GET', '/v1/sessions/:id', ({ params }) => service.getSession(params.id)),
+            route('GET', '/v1/sessions/:id', async ({ params }) => (await service.markAgentGone([service.getSession(params.id)]))[0]),
             route('GET', '/v1/sessions/:id/conversations', ({ params }) => service.listAgentConversations(params.id)),
             route('POST', '/v1/sessions/:id/conversation', ({ params, body, client, caller }) => service.connectAgentConversation(params.id, {
                 agent: optionalString(body, 'agent') as 'claude' | 'codex',
-                id: optionalString(body, 'id') ?? '',
+                id: optionalString(body, 'id'),
                 resume: optionalBoolean(body, 'resume'),
                 force: optionalBoolean(body, 'force')
             }, client, caller)),
@@ -608,7 +607,8 @@ export class ControlApiServer {
                     force: optionalBoolean(body, 'force'),
                     controlledOnly: body.controlledOnly,
                     refuseDraft: optionalBoolean(body, 'refuseDraft'),
-                    ...(optionalBoolean(body, 'requireAgent') ? { requireForeground: 'not-shell' as const } : {}),
+                    mayStartShell: true,
+                    ...(optionalBoolean(body, 'requireAgent') ? { requireForeground: 'not-shell' as const, holdFromShell: 'known' as const } : {}),
                     client,
                     caller
                 })
@@ -780,6 +780,12 @@ export class ControlApiServer {
             route('POST', '/v1/notice-copies', ({ body }) => service.keepNoticeCopies(body)),
             route('POST', '/v1/notice-copies/:notice', ({ params, body }) => service.receiveNotice(params.notice, body)),
             route('DELETE', '/v1/notices/:notice', ({ params }) => service.changeNotice(params.notice, 'remove')),
+            route('GET', '/v1/hooks', () => service.listTextHooks()),
+            route('POST', '/v1/hooks', ({ body, client, caller }) => created(service.changeTextHook('create', undefined, body, client, caller))),
+            route('PATCH', '/v1/hooks/:hook', ({ params, body, client, caller }) => service.changeTextHook('update', params.hook, body, client, caller)),
+            route('POST', '/v1/hooks/:hook', ({ params, body, client, caller }) => service.changeTextHook('update', params.hook, body, client, caller)),
+            route('POST', '/v1/hooks/:hook/undo', ({ params, client, caller }) => service.changeTextHook('undo', params.hook, {}, client, caller)),
+            route('DELETE', '/v1/hooks/:hook', ({ params, client, caller }) => service.changeTextHook('remove', params.hook, {}, client, caller)),
             route('GET', '/v1/checklists', ({ query }) => {
                 const status = query.get('status') ?? undefined
                 if (status !== undefined && status !== 'open' && status !== 'done' && status !== 'all') {

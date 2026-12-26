@@ -26,6 +26,7 @@ export function PromptCard({
     onAnswered,
     customInComposer = false,
     picked = null,
+    pickProblem = null,
     onConfirmPick,
     onCancelPick,
     readOnly = false
@@ -39,6 +40,8 @@ export function PromptCard({
     customInComposer?: boolean
     /** an option number typed in the composer, waiting for Enter (ovis "type its number") */
     picked?: number | null
+    /** why the picked number was not answered */
+    pickProblem?: string | null
     onConfirmPick?: () => void
     onCancelPick?: () => void
     /** a view-only phone: the card is shown, its answers are not offered */
@@ -46,7 +49,8 @@ export function PromptCard({
 }) {
     const [sending, setBusy] = useState(false)
     const busy = sending || readOnly
-    const [error, setError] = useState<string | null>(null)
+    const [refused, setError] = useState<string | null>(null)
+    const error = refused ?? pickProblem
     const [customText, setCustomText] = useState('')
     const [collapsed, setCollapsed] = useState(false)
     const screenTicks = (): number[] => prompt.options.filter((option) => option.checked).map((option) => option.index)

@@ -12,6 +12,9 @@ const VALUE = 'hunter2-T1013'
 /** Assembled at run time: the repository's secret scan rejects credential-shaped literals. */
 const JWT_START = ['ey', 'J'].join('')
 
+const KEY_BEGIN = ['-----BEGIN', 'PRIVATE KEY-----'].join(' ')
+const KEY_END = ['-----END', 'PRIVATE KEY-----'].join(' ')
+
 const one = (line: string): string => maskSecretLines([line]).lines[0]
 const fill = (unit: string, length: number): string => unit.repeat(Math.ceil(length / unit.length))
 
@@ -35,7 +38,9 @@ test.describe('T1013 masking a long line', () => {
         ['letters and dots, as before ://', (n) => `token ${fill('a.', n)}`],
         ['starts of a JWT', (n) => `token ${fill(`${JWT_START}abcdefgh-`, n)}`],
         ['spaces after a name', (n) => `token${fill(' ', n)}`],
-        ['values to mask again and again', (n) => fill('token: abcd ', n)]
+        ['values to mask again and again', (n) => fill('token: abcd ', n)],
+        ['ends of a key again and again, then a start', (n) => `${fill(KEY_END, n)}${KEY_BEGIN}`],
+        ['starts of a key again and again', (n) => fill(KEY_BEGIN, n)]
     ]
     for (const [name, line] of shapes) {
         test(`linear time: ${name}`, () => {

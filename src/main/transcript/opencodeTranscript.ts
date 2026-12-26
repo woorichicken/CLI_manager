@@ -1,6 +1,6 @@
 // After ovis (https://github.com/devswha/ovis, 175d24c) — MIT, Copyright (c) 2026 devswha. Modified.
 // Source: server/opencode.ts (opencodeDatabasePath, adaptMessage1, opencodeRecord, opencodeTurns,
-// sessionMetadata1, opencodeTerminalTitle) and server/skill-invocations/opencode.ts. OpenCode 1.x joins
+// sessionMetadata1, opencodeTerminalTitles) and server/skill-invocations/opencode.ts. OpenCode 1.x joins
 // message rows with their parts. 2.x keeps typed messages in sequence order and stores answer blocks
 // inline in older rows, or by ordinal in session_part. Both adapt to the same turn format.
 // Rows can be rewritten as a step streams, so the chat rereads a changed session.
@@ -77,18 +77,26 @@ export function opencodeDatabasePath(env: Record<string, string | undefined>, ho
     return named ? resolve(data, named) : join(data, 'opencode.db')
 }
 
+const TITLE_SHOWN_WHOLE_MAX = 40
+const TITLE_CUT_AT = 37
+/** OpenCode 2 ends a cut title with the one character, OpenCode 1 with three dots (`app.tsx`, v2.4.3 and v1.18.15). */
+const TITLE_CUT_MARKS = ['…', '...']
+
 /**
- * The terminal title OpenCode's TUI sets on a session with this title: `OC | <title>`, cut to 40 characters
- * with an ellipsis. An untitled session (and the home screen) is plain `OpenCode`: it names no session.
+ * The terminal titles OpenCode's TUI may set on a session with this title: `OC | <title>`, cut when it is longer than
+ * 40. OpenCode cuts by UTF-16 units, so the cut can fall inside an emoji; the half left over reaches the terminal as
+ * U+FFFD. An untitled session (and the home screen) is plain `OpenCode`: it names no session.
  */
-export function opencodeTerminalTitle(title: string): string {
-    return `OC | ${title.length > 40 ? `${title.slice(0, 37)}…` : title}`
+export function opencodeTerminalTitles(title: string): string[] {
+    if (title.length <= TITLE_SHOWN_WHOLE_MAX) return [`OC | ${title}`]
+    const shown = Buffer.from(title.slice(0, TITLE_CUT_AT), 'utf8').toString('utf8')
+    return TITLE_CUT_MARKS.map((mark) => `OC | ${shown}${mark}`)
 }
 
 /** The start of the titles a terminal title may stand for (the shown title, or the part kept by a cut), or null. */
 export function opencodeTitleStart(terminalTitle: string): string | null {
     if (!terminalTitle.startsWith('OC | ')) return null
-    const start = terminalTitle.slice('OC | '.length).replace(/…$/, '')
+    const start = terminalTitle.slice('OC | '.length).replace(/\uFFFD?(?:…|\.\.\.)$/, '')
     return start === '' ? null : start
 }
 
@@ -195,7 +203,7 @@ function stepParts(message: OpencodeMessage): ConversationPart[] {
     const name = text(error.name) ?? text(error.type) ?? ''
     const said = text(record(error.data).message) ?? text(error.message)
     // Esc ends a step as `MessageAbortedError`: the TUI says it was interrupted, not that anything failed
-    if (!/abort|interrupt/i.test(name) && said !== null) parts.push({ kind: 'text', text: `Error: ${said}` })
+    if (!/abort|interrupt/i.test(name) && said !== null) parts.push({ kind: 'text', text: `Error: ${said}`, error: true })
     return parts
 }
 
@@ -249,23 +257,26 @@ export function opencodeTurns(messages: readonly OpencodeMessage[], end = messag
     return turns.filter((turn) => turn.parts.length > 0)
 }
 
-/** The model the newest step names, and its usage as the context filled (OpenCode records no window, no effort). */
+/** What a step filled the context with. A step stopped with Esc counted nothing: all zero. */
+function contextUsed(tokens: unknown): number {
+    const usage = record(tokens)
+    const cache = record(usage.cache)
+    return count(usage.input) + count(usage.output) + count(usage.reasoning) + count(cache.read) + count(cache.write)
+}
+
+/** The model the newest step names, and the usage of the newest that counted any as the context filled (OpenCode records no window, no effort). */
 export function opencodeMeta(messages: readonly OpencodeMessage[], end = messages.length): ConversationMeta | null {
     let model: string | null = null
-    let usage: Row | null = null
+    let used = 0
     for (let index = end - 1; index >= 0; index--) {
         const data = messages[index].data
         if (data.role !== 'assistant' || data.summary === true) continue
         if (model === null) model = text(data.modelID)
-        if (usage === null && data.tokens !== undefined) usage = record(data.tokens)
-        if (model !== null && usage !== null) break
+        if (used === 0) used = contextUsed(data.tokens)
+        if (model !== null && used > 0) break
     }
-    if (model === null && usage === null) return null
+    if (model === null && used === 0) return null
     const meta: ConversationMeta = { model, effort: null }
-    if (usage !== null) {
-        const cache = record(usage.cache)
-        const used = count(usage.input) + count(usage.output) + count(usage.reasoning) + count(cache.read) + count(cache.write)
-        if (used > 0) meta.context = { used, window: null }
-    }
+    if (used > 0) meta.context = { used, window: null }
     return meta
 }

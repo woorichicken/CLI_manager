@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Folder, Search, Server, X } from 'lucide-react'
 import type { PhoneSession, PhoneSessionsResponse } from '../../../shared/phone'
 import { PhoneMemoPanel } from './PhoneMemoPanel'
@@ -181,10 +181,16 @@ export function SessionList({
     // the summary hides while the search box is open (as on the Mac, even before a word is typed), and its filter
     // waits until the box closes — a filter the line no longer shows would hide rows without saying why
     const shownFilter = searching ? null : filter
-    const treeShownLines = data && treeShown ? treeLines(data, shownFilter, folded) : null
-    const lines = found ?? (treeShownLines ? foldTreeLines(treeShownLines, treeFolded, activeId) : data ? listLines(data, folded, shownFilter) : [])
+    const treeShownLines = data && treeShown ? treeLines(data, shownFilter, folded, renamingId) : null
+    const lines = found ?? (treeShownLines ? foldTreeLines(treeShownLines, treeFolded, activeId) : data ? listLines(data, folded, shownFilter, renamingId) : [])
+    // a row gone from the list (ended, folded away) takes its name box along: back later, it must not open by itself
+    // and take the keyboard from where the person types now
+    const renamingShown = lines.some((line) => line.kind === 'row' && line.session.id === renamingId)
+    useEffect(() => {
+        if (renamingId !== null && !renamingShown) setRenamingId(null)
+    }, [renamingId, renamingShown])
     // nothing in that state (not: all of it inside folded folders — their headings still say so)
-    const filteredEmpty = !!data && !!shownFilter && !listedSessions(data).some((session) => session.state === shownFilter)
+    const filteredEmpty = !!data && !!shownFilter && !renamingShown && !listedSessions(data).some((session) => session.state === shownFilter)
     // the parts List heads now (session folders and «No folder»): what fold-all folds. Counted from the headings drawn,
     // not the saved set — that can hold a folder deleted since. None in Tree or without session folders.
     // searching (even with the box still empty) hides it: the result is flat, and the box is what the head is for now

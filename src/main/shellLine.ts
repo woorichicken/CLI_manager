@@ -2,14 +2,14 @@ import { cursorRowsText, secretPrompt, SECRET_PROMPT_ROWS } from '../renderer/sr
 import { canTakeLine, sameFront, shellLineProblem, showsWordsAfterPrompt, type ShellFront, type ShellLineRequest, type ShellLineResult } from '../shared/shellLine'
 import { maskSecretLines, type MaskOptions } from './maskSecrets'
 import type { TerminalManager } from './TerminalManager'
-import type { TerminalMirror } from './TerminalMirror'
+import type { Flushes, TerminalMirror } from './TerminalMirror'
 
 const CLEAR_LINE = '\x15'
 const INTERRUPT = '\x03'
 
 export interface ShellLineDeps {
     terminals: Pick<TerminalManager, 'hasTerminal' | 'frontProgram' | 'mayHoldLine' | 'sharesKeyboard' | 'startFailure' | 'awaitsNewShell' | 'writeInput'>
-    mirror: Pick<TerminalMirror, 'has' | 'flush' | 'hasExited' | 'usesWholeScreen' | 'rowsToCursor' | 'lineToCursor' | 'size'>
+    mirror: Pick<TerminalMirror, 'has' | 'hasExited' | 'usesWholeScreen' | 'rowsToCursor' | 'lineToCursor' | 'size'> & Flushes
     /** why nothing can be typed into a session on another machine, or null */
     refusal: (sessionId: string) => string | null
     /** one writer at a time per terminal: the Chat's, the Control API's and this one's lines never mix */
@@ -28,7 +28,7 @@ export async function readShellFront(sessionId: string, deps: Omit<ShellLineDeps
         return { kind: 'closed', reason: 'The shell has ended.' }
     }
     const front = await terminals.frontProgram(sessionId)
-    await mirror.flush(sessionId)
+    if ((await mirror.flush(sessionId)) === false) return { kind: 'closed', reason: 'What this terminal shows cannot be read right now, so nothing is typed from here. Go to the session.' }
     const name = front.kind === 'program' ? front.name : undefined
     if (mirror.usesWholeScreen(sessionId)) return { kind: 'fullscreen', ...(name ? { name } : {}) }
     const prompt = secretPrompt(cursorRowsText(mirror.rowsToCursor(sessionId, SECRET_PROMPT_ROWS)), mirror.size(sessionId)?.cols)

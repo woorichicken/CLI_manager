@@ -11,7 +11,7 @@ function fakeStore() {
     return { get: (key: string) => data[key], set: (key: string, value: unknown) => void (data[key] = value) }
 }
 
-const stand = { clearOrchestrators: () => {}, noteCaller: () => {} } as unknown as ControlApiService
+const stand = { clearOpenedBy: () => {} } as unknown as ControlApiService
 
 const effective = (saved: Partial<ControlApiSettings> | undefined): ControlApiSettings => ({ ...DEFAULT_CONTROL_API, ...(saved ?? {}) })
 

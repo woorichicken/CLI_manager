@@ -401,7 +401,7 @@ test.describe('T548 a slow host does not end a remote daemon session', () => {
             remoteInputRefusal: (id: string) => (where === 'remote' ? remotes.inputRefusal(id, true) : null)
         } as unknown as ControlApiDeps)
         for (const id of ['lead', 'work']) await (tm as any).attachView(id, os.tmpdir(), 90, 24)
-        service['recordOpened']('lead', 'work', 'lead')
+        service['recordOpened']('lead', 'work')
         const state = (): string | undefined => {
             try { return service.getSession('work').state } catch { return undefined }
         }

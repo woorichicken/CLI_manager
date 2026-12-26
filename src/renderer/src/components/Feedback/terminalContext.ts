@@ -6,6 +6,8 @@ import type { FeedbackTerminalContext, FeedbackTerminalState, TerminalEventKind,
 const SESSION_ATTRIBUTE = 'data-session-id'
 /** Set by the sidebar on each session row — picking a row is pointing at that session too. */
 const SIDEBAR_SESSION_ATTRIBUTE = 'data-session-item'
+/** The widget marks its own layers with this; the report is made while its dialog is still up. */
+const FEEDBACK_UI = '[data-feedback-kit]'
 
 /** A report must not wait on main; past this it goes out with what it has. */
 const CONTEXT_TIMEOUT_MS = 2000
@@ -84,7 +86,7 @@ function sessionContaining(element: ElementInfo, doc: Document): string | null {
     const y = box.y + box.height / 2
     let best: { id: string; area: number } | null = null
     for (const [el, attribute] of [
-        ...visibleWith(doc, SESSION_ATTRIBUTE).map((el) => [el, SESSION_ATTRIBUTE] as const),
+        ...visibleSessionContainers(doc).map((el) => [el, SESSION_ATTRIBUTE] as const),
         ...visibleWith(doc, SIDEBAR_SESSION_ATTRIBUTE).map((el) => [el, SIDEBAR_SESSION_ATTRIBUTE] as const)
     ]) {
         const rect = el.getBoundingClientRect()
@@ -97,7 +99,25 @@ function sessionContaining(element: ElementInfo, doc: Document): string | null {
 }
 
 function visibleSessionContainers(doc: Document): Element[] {
-    return visibleWith(doc, SESSION_ATTRIBUTE)
+    return visibleWith(doc, SESSION_ATTRIBUTE).filter((el) => !isUnderPage(el, doc))
+}
+
+/**
+ * A page tab (the Board, the Map, Loop, a plugin …) is drawn over the terminals, which stay `visible` under it: something
+ * opaque lies over the whole container. What floats over a part of it, a see-through backdrop and the feedback
+ * widget's own dialog are not that.
+ */
+function isUnderPage(el: Element, doc: Document): boolean {
+    const box = el.getBoundingClientRect()
+    for (const above of doc.elementsFromPoint(box.left + box.width / 2, box.top + box.height / 2)) {
+        if (el.contains(above)) return false
+        if (above.contains(el) || above.closest(FEEDBACK_UI)) continue
+        const over = above.getBoundingClientRect()
+        const coversAll = over.left <= box.left + 1 && over.top <= box.top + 1 && over.right >= box.right - 1 && over.bottom >= box.bottom - 1
+        // a computed colour with any transparency reads `rgba(…)`
+        if (coversAll && doc.defaultView?.getComputedStyle(above).backgroundColor.startsWith('rgb(')) return true
+    }
+    return false
 }
 
 /** Hidden terminals stay laid out at full size with `visibility: hidden` (App.tsx), so size alone says nothing. */

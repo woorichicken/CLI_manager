@@ -1,0 +1,43 @@
+ 30. Verify that the standard output of python3 hello.py contains the word hi.
+ 31. Verify that the output is one line long when piped into wc -l.
+ 32. Make sure that the output is three bytes long when piped into wc -c, counting \n.
+ 33. Make sure that python3 hello.py writes nothing to stderr.
+ 34. Confirm that the output has no leading space before hi.
+ 35. Confirm that the output has no trailing punctuation after hi.
+ 36. Check that the comment greet does not appear in the program output.
+ 37. Check that the output shows no quote marks around hi.
+ 38. Verify that running python3 hello.py twice prints the same result both times.
+ 39. Verify that redirecting with > out.txt captures the full greeting in the file.
+ 40. Delete the temporary out.txt file after the redirect check is done.
+ 41. Make sure that python3 hello.py < /dev/null still prints the same greeting.
+ 42. Make sure that running the script by its absolute path to hello.py also works.
+ 43. Confirm that running hello.py from another directory gives the same output.
+ 44. Confirm that python3 -I hello.py works in isolated mode too.
+ 45. Check that python3 -W error hello.py raises no warnings.
+ 46. Check that running the script leaves no new files behind when you compare ls output.
+ 47. Verify that README.md exists next to hello.py.
+ 48. Verify that README.md is not empty by running test -s README.md.
+ 49. Make sure that README.md mentions the exact command python3 hello.py.
+ 50. Make sure that README.md says the expected output is the word hi.
+ 51. Confirm that README.md spells the file name hello.py the same way every time.
+ 52. Confirm that README.md stays tiny, which wc -l README.md can show.
+ 53. Check that every code block in README.md has a closing fence.
+ 54. Check that the command in README.md works when copied and pasted into zsh.
+ 55. Verify that README.md does not ask the reader to install packages with pip.
+ 56. Verify that hello.py still has one line, which keeps it small as the table says.
+ 57. Make sure that the project holds no extra scripts besides hello.py.
+ 58. Make sure that no secrets or personal details appear in hello.py or README.md.
+ 59. Confirm that cat hello.py shows the same line as the code block in this plan.
+ 60. Finish by running python3 hello.py one last time and seeing hi on the screen.
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Would you like to proceed?
+
+ ❯ 1. Yes, and use auto mode
+   2. Yes, manually approve edits
+   3. Tell Claude what to change
+      shift+tab to approve with this feedback
+ ↑ 59 more lines
+ ctrl+g to edit in Vim · …-curious-gizmo-of-00000000-0000-0000-0000-000000000000.md · esc to cancel
+

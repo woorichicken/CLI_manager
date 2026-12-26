@@ -1,4 +1,5 @@
 import { groupSshArgs, sshControlPath } from './group/groupFiles'
+import { type AskedTerminal, type ForegroundReader, readerScript, readForeground } from './shellPrompt'
 import { spawn } from 'child_process'
 import { chmodSync, closeSync, existsSync, fstatSync, ftruncateSync, mkdirSync, openSync, readSync, rmSync, writeSync } from 'fs'
 import { join } from 'path'
@@ -78,7 +79,7 @@ export function remoteSyncScript(rows: RemoteSyncRow[], sentinel: string, chunk 
         'procs=$(ps -A -o pid= -o ppid= 2>/dev/null) || exit 1',
         'conv_of() {',
         // breadth-first under the pane: children before grandchildren, so the agent closest to the shell wins
-        '  for p in $(printf \'%s\\n\' "$procs" | awk -v r="$1" \'{ c[$2] = c[$2] " " $1 } END { q = r; out = ""; while (q != "") { n = split(q, a, " "); q = ""; for (i = 1; i <= n; i++) { out = out " " a[i]; q = q c[a[i]] } } print out }\'); do',
+        '  for p in $(printf \'%s\\n\' "$procs" | awk -v r="$1" \'{ c[$2] = c[$2] " " $1 } END { q = r; out = ""; while (q != "") { n = split(q, a, " "); q = ""; for (i = 1; i <= n; i++) { out = out " " a[i]; q = q c[a[i]]; delete c[a[i]] } } print out }\'); do',
         '    f="$HOME/.claude/sessions/$p.json"',
         '    [ -f "$f" ] || continue',
         // `claude -p` and the SDK write a registry entry too: a one-off run, not this terminal's conversation
@@ -90,7 +91,7 @@ export function remoteSyncScript(rows: RemoteSyncRow[], sentinel: string, chunk 
         '}',
         // every command line in front there, nearest to the shell first
         'front_of() {',
-        `  ps -axww -o pid= -o ppid= -o pgid= -o tpgid= -o args= 2>/dev/null | awk -v r="$1" '{ p = $1; c[$2] = c[$2] " " p; g[p] = $3; if (p == r) t = $4; $1 = $2 = $3 = $4 = ""; a[p] = substr($0, 5) } END { q = r; while (q != "") { m = split(q, b, " "); q = ""; for (i = 1; i <= m; i++) { p = b[i]; if ((t <= 0 || g[p] == t) && length(a[p]) <= ${FRONT_LINE_CHARS} && n++ < ${FRONT_LINES}) print a[p]; q = q c[p] } } }'`,
+        `  ps -axww -o pid= -o ppid= -o pgid= -o tpgid= -o args= 2>/dev/null | awk -v r="$1" '{ p = $1; c[$2] = c[$2] " " p; g[p] = $3; if (p == r) t = $4; $1 = $2 = $3 = $4 = ""; a[p] = substr($0, 5) } END { q = r; while (q != "") { m = split(q, b, " "); q = ""; for (i = 1; i <= m; i++) { p = b[i]; if ((t <= 0 || g[p] == t) && length(a[p]) <= ${FRONT_LINE_CHARS} && n++ < ${FRONT_LINES}) print a[p]; q = q c[p]; delete c[p] } } }'`,
         '}',
         // our socket, or the person's own tmux (an attached session, ④)
         `tm() { if [ "$1" = default ]; then shift; tmux "$@"; else shift; tmux -L ${REMOTE_TMUX_SOCKET} "$@"; fi; }`,
@@ -353,6 +354,14 @@ export class RemoteTranscripts {
         return answer === 'shell' ? true : answer === 'busy' ? false : null
     }
 
+    /** What reads the keys typed into that terminal on `host`; null when it did not say in time. */
+    async foregroundReader(host: string, terminal: AskedTerminal, withinMs: number): Promise<ForegroundReader | null> {
+        const mark = `__CLIM_READS_${Math.random().toString(36).slice(2)}__`
+        const script = isValidRemoteHost(host) ? readerScript(terminal, mark) : null
+        const output = script && (await this.run(host, script, undefined, withinMs))
+        return output ? readForeground(output.toString('utf8'), mark) : null
+    }
+
     /** Frames of the sessions still attached to the terminal they were asked about. */
     private async request(host: string, rows: (RemoteSyncRow & { pty: unknown })[], pending: Map<string, Set<string>>): Promise<RemoteSyncFrame[]> {
         if (!rows.length || pending.has(host)) return []
@@ -504,8 +513,9 @@ export class RemoteTranscripts {
     /**
      * One ssh, multiplexed over a kept connection: what the host answered, also when the line was cut or went silent
      * (parseRemoteSync leaves out the frame that was cut). `ended`: whether it came whole, and how fast when that shows.
+     * `withinMs`: the whole answer is due by then, however much a login profile prints first.
      */
-    private run(host: string, script: string, ended?: (whole: boolean, bytesPerMs: number | undefined, how: { why: string; bytes: number }) => void): Promise<Buffer | null> {
+    private run(host: string, script: string, ended?: (whole: boolean, bytesPerMs: number | undefined, how: { why: string; bytes: number }) => void, withinMs?: number): Promise<Buffer | null> {
         mkdirSync(this.deps.controlDir, { recursive: true, mode: 0o700 })
         return new Promise((resolve) => {
             const chunks: Buffer[] = []
@@ -529,11 +539,11 @@ export class RemoteTranscripts {
             const timer = setTimeout(() => {
                 silent = true
                 child.kill('SIGKILL')
-            }, REMOTE_SYNC_TIMEOUT_MS)
+            }, withinMs ?? REMOTE_SYNC_TIMEOUT_MS)
             child.stdout.on('data', (chunk: Buffer) => {
                 size += chunk.length
                 last = Date.now()
-                timer.refresh()
+                if (withinMs === undefined) timer.refresh()
                 if (!first && size >= RESUME_OVERLAP_BYTES) first = { at: last, size }
                 // more than every session's chunk plus headers is not an answer to this script
                 if (size > REMOTE_SYNC_CHUNK_BYTES * 64) {

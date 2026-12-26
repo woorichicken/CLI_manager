@@ -2,13 +2,14 @@ import { forwardRef, useEffect, useImperativeHandle, useState } from 'react'
 import { AlertTriangle, ArrowUp, Clock, Copy, Pencil, RotateCw, X } from 'lucide-react'
 import { splitReply } from '../../../../shared/replyTo'
 import { MessageWords } from './ReplyCard'
-import type { ChatTransport, ConversationSnapshot, QueuedMessage, UnsentMessage } from '../../../../shared/conversation'
+import { SCREEN_BEHIND_CODE, type ChatTransport, type ConversationSnapshot, type QueuedMessage, type UnsentMessage } from '../../../../shared/conversation'
 
 const HELD_WORDS: Record<string, string> = {
     input_busy: "Waiting — the terminal's input line has text. Send or clear it there and this goes.",
     awaiting_input: 'Waiting — the agent is asking a question. Answer it and this goes.',
     agent_starting: 'Waiting — the agent is still starting. This goes once its input box is up.',
-    no_input_line: "Waiting — the agent's input line is not on screen."
+    no_input_line: "Waiting — the agent's input line is not on screen.",
+    [SCREEN_BEHIND_CODE]: "Waiting — this app cannot read the terminal's screen right now."
 }
 
 export function heldWords(reason: string, message: string): string {
@@ -198,7 +199,7 @@ export const QueuedMessages = forwardRef<QueuedMessagesHandle, {
                                 </div>
                             ) : (
                                 <div className="chat-queued-actions">
-                                    {message.reason !== 'not_submitted' && message.reason !== 'left_input' && (
+                                    {message.reason !== 'not_submitted' && message.reason !== 'left_input' && message.reason !== 'not_known' && (
                                         <button type="button" data-testid="chat-unsent-retry" disabled={busy !== null} title="Retry — send it again from here" onClick={() => void sendNow(message)}>
                                             <RotateCw size={12} aria-hidden="true" /> Retry
                                         </button>
@@ -223,7 +224,7 @@ export const QueuedMessages = forwardRef<QueuedMessagesHandle, {
                     <AlertTriangle size={12} aria-hidden="true" />
                     <span>
                         {heldWords(held.reason, held.message)}
-                        {held.reason === 'no_input_line' && onOpenTerminal && (
+                        {(held.reason === 'no_input_line' || held.reason === SCREEN_BEHIND_CODE) && onOpenTerminal && (
                             <>
                                 {' '}
                                 <button type="button" className="chat-link-button" data-testid="chat-queued-open-terminal" onClick={onOpenTerminal}>

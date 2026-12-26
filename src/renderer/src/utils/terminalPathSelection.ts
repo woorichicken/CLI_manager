@@ -52,11 +52,15 @@ const NEVER_PATH_START = new Set(['•', '●', '⏺', '⎿', '…', '│', '├
 /** Markers that are a bullet only when a space follows (`- item`), not when part of a path (`-ncdigitec`). */
 const BULLET_WITH_SPACE = new Set(['-', '*', '+', '>'])
 
-interface Entry {
+export interface StitchedEntry {
     ch: string
     row: number
     col: number
+    /** cells it takes: 2 for a wide character */
+    width: number
 }
+
+type Entry = StitchedEntry
 
 const WHITESPACE = /^\s*$/
 
@@ -76,20 +80,23 @@ function readRow(buffer: PathBuffer, y: number): { entries: Entry[]; painted: nu
         if (width === 0) continue // right half of a wide character
         const chars = cell.getChars()
         const ch = chars === '' ? ' ' : chars
-        entries.push({ ch, row: y, col: x })
+        entries.push({ ch, row: y, col: x, width })
         if (chars !== '') painted = x + width
     }
     return { entries, painted }
 }
 
 /**
- * True when the program had to break the text after this row: it paints up to the screen edge, or the next
- * row's first word would not have fitted. The second form covers wraps at a hyphen (`…8d40` ⏎ `-3dd…` on a 118
- * column screen stops at 103 cells), where the row ends well before the edge.
+ * True when the program had to break the text after this row: it paints up to the screen edge, or it wrapped at a
+ * hyphen (`…8d40` ⏎ `-3dd…` on a 118 column screen stops at 103 cells) because the next row's first word would not
+ * have fitted. A row that ends before the edge anywhere else ended there: a list of paths, one a row.
  */
-function brokeAtEdge(painted: number, columns: number, nextWordCells: number): boolean {
-    return painted >= columns - EDGE_SLACK_COLUMNS || painted + nextWordCells > columns
+function brokeAtEdge(painted: number, columns: number, nextWordCells: number, atHyphen: boolean): boolean {
+    return painted >= columns - EDGE_SLACK_COLUMNS || (atHyphen && painted + nextWordCells > columns)
 }
+
+/** What only the start of a path or an address looks like, never the rest of one. */
+const PATH_OR_ADDRESS_START = /^(?:~\/|[a-z][a-z0-9+.-]*:\/\/)/i
 
 /** Cells taken by the first word of the row, after its indent. */
 function firstWordCells(entries: Entry[], firstText: number): number {
@@ -120,8 +127,10 @@ function continuesBelow(buffer: PathBuffer, y: number, columns: number): 'wrap' 
     if (!upper || !lower) return null
     const firstText = lower.entries.findIndex((e) => !WHITESPACE.test(e.ch))
     if (firstText < 1) return null
-    if (!brokeAtEdge(upper.painted, columns, firstWordCells(lower.entries, firstText))) return null
     const word = lastWord(upper.entries)
+    const atHyphen = word.endsWith('-') || lower.entries[firstText].ch === '-'
+    if (!brokeAtEdge(upper.painted, columns, firstWordCells(lower.entries, firstText), atHyphen)) return null
+    if (PATH_OR_ADDRESS_START.test(textOf(lower.entries, firstText, lower.entries.length))) return null
     if (!word.includes('/') || word.length < MIN_BROKEN_WORD_LENGTH) return null
     // `  0-3dd…`: at least one space, then a path character right away (not a bullet or a sentence).
     if (startsListItem(lower.entries, firstText)) return null
@@ -150,7 +159,7 @@ interface Stitched {
 }
 
 /** Stitches the logical text around rows `[fromRow, toRow]`, dropping the indent of continuation rows. */
-function stitch(buffer: PathBuffer, columns: number, fromRow: number, toRow: number): Stitched {
+export function stitchPathRows(buffer: PathBuffer, columns: number, fromRow: number, toRow: number): Stitched {
     let first = fromRow
     let steps = 0
     while (first > 0 && steps < MAX_STITCHED_ROWS && continuesBelow(buffer, first - 1, columns)) {
@@ -159,25 +168,25 @@ function stitch(buffer: PathBuffer, columns: number, fromRow: number, toRow: num
     }
     const entries: Entry[] = []
     let row = first
-    let budget = MAX_STITCHED_ROWS + (toRow - fromRow)
+    let budget = MAX_STITCHED_ROWS + (toRow - first)
     for (;;) {
         const current = readRow(buffer, row)
         if (!current) break
         const rowEntries = current.entries
-        // Trailing blanks are painted padding, not text — except the single gap that separates words.
+        const more = continuesBelow(buffer, row, columns)
+        // Trailing blanks are painted padding, not text — unless the line goes on by itself below: what was printed there is a space.
         let keep = rowEntries.length
-        while (keep > 0 && rowEntries[keep - 1].ch === ' ') keep--
+        while (keep > 0 && rowEntries[keep - 1].ch === ' ' && (more !== 'wrap' || rowEntries[keep - 1].col >= current.painted)) keep--
         const kind = row > first ? continuesBelow(buffer, row - 1, columns) : null
         let from = 0
         if (kind === 'indent') {
             while (from < rowEntries.length && WHITESPACE.test(rowEntries[from].ch)) from++
         }
         for (let i = from; i < keep; i++) entries.push(rowEntries[i])
-        const more = continuesBelow(buffer, row, columns)
         if (!more && row >= toRow) break
         if (!more) {
             // A hard line break between two rows of the selection: keep it as whitespace.
-            entries.push({ ch: '\n', row, col: current.entries.length })
+            entries.push({ ch: '\n', row, col: current.entries.length, width: 1 })
         }
         row++
         if (--budget <= 0) break
@@ -232,7 +241,7 @@ function locate(
     const { start, end } = selection
     // `end` is exclusive; a selection ending at column 0 stops with the previous row.
     const lastRow = end.x === 0 && end.y > start.y ? end.y - 1 : end.y
-    const { entries } = stitch(buffer, columns, start.y, lastRow)
+    const { entries } = stitchPathRows(buffer, columns, start.y, lastRow)
     if (entries.length === 0) return null
     const from = indexOfPosition(entries, start.x, start.y)
     const to = end.x === 0 && end.y > start.y ? indexOfPosition(entries, columns, end.y - 1) : indexOfPosition(entries, end.x, end.y)

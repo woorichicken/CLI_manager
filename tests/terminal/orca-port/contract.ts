@@ -101,7 +101,8 @@ const FROZEN: Record<number, { client: Shape; daemon: Shape; attach: string[]; t
             size: ['cols', 'gen', 'id', 'rows']
         },
         // `remote?` added without a bump (QA-07): an optional field an older client ignores.
-        attach: ['cols', 'exited', 'gen', 'pid', 'remote?', 'rows', 'snapshot', 'title?'],
+        // `damage?` the same way, announced as feature `copy-damage`: a client that does not know it does not read it.
+        attach: ['cols', 'damage?', 'exited', 'gen', 'pid', 'remote?', 'rows', 'snapshot', 'title?'],
         // `meta?` (decision 0024): where a pty came from; absent for the host's own ptys and from older daemons.
         terminalInfo: ['cols', 'exited', 'gen', 'id', 'hostOwn?', 'meta?', 'pid', 'rows']
     }

@@ -438,6 +438,13 @@ export function SessionItem({
         else onRenameCancel()
     }
 
+    // A search draws a session under its project and again among the sessions: the second box takes the keyboard from the first.
+    const handleRenameBlur = (e: React.FocusEvent<HTMLInputElement>) => {
+        const toItsOtherBox = e.relatedTarget instanceof HTMLElement && e.relatedTarget.dataset.renameSession === session.id
+        if (toItsOtherBox && e.currentTarget.value === nameAtEditStart.current) return
+        handleRenameSubmit()
+    }
+
     const handleKeyDown = (e: React.KeyboardEvent) => {
         if (e.key === 'Enter') {
             handleRenameSubmit()
@@ -663,7 +670,8 @@ export function SessionItem({
                             ref={inputRef}
                             type="text"
                             defaultValue={session.name}
-                            onBlur={handleRenameSubmit}
+                            data-rename-session={session.id}
+                            onBlur={handleRenameBlur}
                             onKeyDown={handleKeyDown}
                             className="flex-1 bg-black/50 border border-blue-500/50 rounded px-1 py-0.5 text-xs text-white focus:outline-none min-w-0"
                             onClick={(e) => e.stopPropagation()}

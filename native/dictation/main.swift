@@ -3,6 +3,7 @@
 // The app's main process runs this as a child and reads one JSON object per line from stdout:
 //
 //   climanager-dictation status            → {"type":"status", "supported", "onDevice", "locale", "speech", "mic"}
+//   climanager-dictation locales           → {"type":"locales", "systemLocale", "locales":[{"id","label"}, …]} (on-device only)
 //   climanager-dictation listen            → {"type":"listening"} · {"type":"partial","text"} · {"type":"final","text"}
 //                                             or {"type":"error","code","message"}; "stop" on stdin (or EOF) ends it
 //                        [--audio-out <path>] also writes what the microphone heard to <path> (WAV) — the
@@ -81,11 +82,34 @@ if arguments.count > 1 && arguments[1] == "accumulate" {
     exit(0)
 }
 
-// The language the Mac is set to. A locale flag is accepted for tests and a later language setting.
+let command = arguments.count > 1 ? arguments[1] : "status"
+
+if command == "locales" {
+    let current = Locale.current
+    var seen = Set<String>()
+    var items: [[String: String]] = []
+    for locale in SFSpeechRecognizer.supportedLocales() {
+        let id = locale.identifier
+        guard !id.isEmpty, seen.insert(id).inserted else { continue }
+        guard let candidate = SFSpeechRecognizer(locale: locale), candidate.supportsOnDeviceRecognition else { continue }
+        let label = current.localizedString(forIdentifier: id)
+            ?? Locale(identifier: id).localizedString(forIdentifier: id)
+            ?? id
+        items.append(["id": id, "label": label])
+    }
+    items.sort { ($0["label"] ?? "").localizedCaseInsensitiveCompare($1["label"] ?? "") == .orderedAscending }
+    emit([
+        "type": "locales",
+        "systemLocale": SFSpeechRecognizer()?.locale.identifier ?? "",
+        "locales": items
+    ])
+    exit(0)
+}
+
+// The language the Mac is set to, or an explicit `--locale <id>` from Settings › Chat › Dictation language.
 var localeId: String? = nil
 if let index = arguments.firstIndex(of: "--locale"), index + 1 < arguments.count { localeId = arguments[index + 1] }
 let recognizer: SFSpeechRecognizer? = localeId.map { SFSpeechRecognizer(locale: Locale(identifier: $0)) } ?? SFSpeechRecognizer()
-let command = arguments.count > 1 ? arguments[1] : "status"
 
 if command == "status" {
     emit([
@@ -101,7 +125,9 @@ if command == "status" {
 
 guard command == "listen" else { fail("usage", "Unknown command: \(command)") }
 guard let recognizer, recognizer.supportsOnDeviceRecognition else {
-    fail("unsupported", "This Mac cannot recognize speech on the device for its language.")
+    let reason = localeId.map { "This Mac cannot recognize speech on the device for \($0)." }
+        ?? "This Mac cannot recognize speech on the device for its language."
+    fail("unsupported", reason)
 }
 
 // ---- permissions (each asks once; the answer is remembered by macOS) ---------------------------

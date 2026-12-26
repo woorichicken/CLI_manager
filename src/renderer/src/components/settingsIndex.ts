@@ -18,6 +18,7 @@ export type SettingsCategory =
     | 'keyboard'
     | 'agents'
     | 'bots'
+    | 'hooks'
     | 'phone'
     | 'port-monitoring'
     | 'templates'
@@ -82,6 +83,7 @@ const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'chat', title: 'Quick replies', keywords: 'quick reply replies chip chips phrase colour color' },
     { category: 'chat', title: 'Keep dictation log', keywords: 'dictation voice microphone mic speech log' },
     { category: 'chat', title: 'Also keep audio', keywords: 'dictation audio wav sound' },
+    { category: 'chat', title: 'Dictation language', keywords: 'dictation voice microphone mic speech language locale korean english' },
     { category: 'templates', title: 'Terminal Templates', keywords: 'template templates command agent logo' },
     { category: 'agents', title: 'AI Control API', keywords: 'api mcp token port control ai' },
     { category: 'agents', title: 'Agent Skill', keywords: 'skill skills install npx climanager-session claude codex antigravity opencode' },
@@ -92,6 +94,7 @@ const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'agents', title: 'Usage Alerts', keywords: 'usage limit alert alerts rate notification' },
     { category: 'agents', title: 'Session Monitoring', keywords: 'monitoring status badge' },
     { category: 'bots', title: 'Webhooks', keywords: 'bot webhook server port wake github signature secret header tailscale funnel' },
+    { category: 'hooks', title: 'Hooks', keywords: 'hook text rules rule guide compaction compact start session add context remind file' },
     { category: 'phone', title: 'Phone', keywords: 'phone mobile tailscale pair device qr remote' },
     { category: 'remote-hosts', title: 'Remote hosts', keywords: 'remote host hosts ssh server machine mac mini linux tmux where connect' },
     { category: 'remote-hosts', title: 'Sessions from other Macs', keywords: 'main server fallback other mac macbook off phone daemon host keep running from other macs' },

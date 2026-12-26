@@ -5,6 +5,7 @@ import { SessionBreadcrumb } from './SessionBreadcrumb'
 import { SessionViewToggle } from './SessionViewToggle'
 import { ParentSessionButton, SessionHistoryButtons } from './SessionNavButtons'
 import { isAgentSession } from '../utils/agentSession'
+import { noteScreenChoice } from '../utils/screenChoice'
 import type { BreadcrumbSegment } from '../utils/sessionBreadcrumb'
 import type { SessionHistory } from '../hooks/useSessionHistory'
 import type { RelatedEntry } from '../utils/relatedSessions'
@@ -153,6 +154,8 @@ export function SplitTerminalHeader({
 
     const handleRemoveClick = useCallback((e: React.MouseEvent) => {
         choosesPane(e)
+        // it picks no pane, and is still the person's choice: a bot that opens late must not take the pane left
+        noteScreenChoice()
         onRemove(session.id)
     }, [session.id, onRemove])
 
