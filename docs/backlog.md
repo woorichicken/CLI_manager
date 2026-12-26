@@ -1579,14 +1579,14 @@ Any session may append to `## Open` without running a curation skill.
   (예: 다른 터미널에서 붙임) running이 안 잡힌다.
 - Owner: 없음 (외부 의존)
 
-### `src/renderer/src/components/` — 승인한 디자인 값을 공용 부품으로 묶고 자동 검사하기
+### `src/renderer/src/components/` — 남은 맥 화면에 공용 부품 적용
 - Discovered: 2026-08-16, 저장소 ops 부트스트랩 중 구조 감사가 검출
-- Why deferred: [맥 화면 규칙과 부품 값](design/README.md)은 정했다. 이번 단계는 문서까지다.
-  `src/renderer/src/design/tokens.css`, 공용 부품 다섯 가지, 모음 화면과 자동 검사는 아직 없다.
-- Trigger: 공지·봇 작업·예약 찾기·루프 복사가 main에 들어간 뒤 공용 부품 작업을 시작할 때.
-  이후 기존 화면은 그 화면을 고칠 때 맞춘다.
-- Evidence: `Bots/BotCronSection.tsx`와 `LoopDashboard/AutocronPanel.tsx`는 같은 Run now 단추를
-  서로 다른 크기로 그리고, `LoopDashboard/OwnerLoops.tsx`는 복사 결과를 따로 표시한다.
+- Why deferred: 1.65.0 작업과 같은 파일을 고치게 된다. [맥 화면 규칙](design/README.md)을 따라
+  예약 작업과 다른 맥의 예약 작업, 공지, 메모, 설정, 사이드바, 채팅, 체크리스트에 차례로 적용한다.
+- Trigger: 1.65.0 변경이 main에 들어오면 해당 화면의 동작 시험을 확인하고 옮긴다.
+  이후에는 화면을 고칠 때마다 직접 그리는 곳을 줄이고 파일별 검사 기록도 낮춘다.
+- Evidence: `LoopDashboard/AutocronPanel.tsx`의 찾기 칸과 Run now, `OwnerCrons.tsx`의 단추,
+  `Settings.tsx`의 스위치가 아직 화면마다 따로 있다.
 - Owner: maintainer
 
 ### `src/main/AgentStatusResolver.ts` — OSC title 계층이 인터페이스만 있고 구현이 없다

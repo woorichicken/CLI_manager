@@ -19,7 +19,7 @@ last-reviewed: 2026-12-27
 |---|---|---|
 | 1. 목록은 두 줄까지 | 좁으면 첫 줄은 제목만, 둘째 줄은 시각·상태를 흐리게 쓰고 넓으면 한 줄에 나란히 둔다. 긴 글과 지난 결과, 단추는 고른 항목의 오른쪽이나 바로 아래에 펼친다. | [봇 작업을 한 줄씩 펼치기](../../src/renderer/src/components/Bots/BotCronSection.tsx) |
 | 2. 여덟 항목을 넘으면 찾기 | 거르기 전 목록이 아홉 항목 이상이면 목록 위에 찾기 칸을 둔다. 찾는 동안 결과가 줄어도 칸을 유지하고 열어 둔 상세는 바꾸지 않는다. | [예약 작업 찾기](../../src/renderer/src/components/LoopDashboard/AutocronPanel.tsx) |
-| 3. 붙여 넣을 값 옆에 복사 | 이름·맥·폴더 경로 옆에 항상 보이는 복사 단추를 두고, 화면에서 줄인 값도 전체를 복사한다. 상태나 횟수에는 붙이지 않는다. | [루프 상세의 CopyValue](../../src/renderer/src/components/LoopDashboard/OwnerLoops.tsx) |
+| 3. 붙여 넣을 값 옆에 복사 | 이름·맥·폴더 경로 옆에 항상 보이는 복사 단추를 두고, 화면에서 줄인 값도 전체를 복사한다. 상태나 횟수에는 붙이지 않는다. | [루프 상세의 CopyButton](../../src/renderer/src/components/LoopDashboard/OwnerLoops.tsx) |
 | 4. 같은 키는 같은 일 | ⌘F는 보고 있는 탭의 찾기 칸으로 초점을 옮기고, 찾기 칸에서 Esc는 검색어부터 지운다. ⌘R은 사이드바가 닫혀 있어도 보고 있는 세션 탭에서 이름을 고치도록 한다. | [메모에서 ⌘F와 Esc 처리](../../src/renderer/src/components/Memos/MemosPage.tsx) |
 | 5. 색은 뜻이 있을 때만 | 고른 줄은 어두운 파랑, 기다림은 노랑, 실패는 빨강으로 표시하고 상태를 글로도 쓴다. 끝난 공지에는 대기 색을 쓰지 않는다. | [공지 선택과 미전달 수](../../src/renderer/src/components/Notices/NoticesPage.tsx) |
 
@@ -70,14 +70,32 @@ Board와 Map에는 목록 배치를 적용하지 않는다. Settings 안의 목�
 | `--ds-danger` | `#f87171` | 실패·삭제 |
 | `--ds-success` | `#6ee7b7` | 복사 성공 |
 
-## 지금 있는 것과 만들 자리
+## 공용 부품을 쓸 때
 
-지금은 위 본보기 파일에서 화면마다 따로 그린다. 배치와 동작은 해당 예를 보고, 크기와 색은 위 표를 따른다.
-아래 파일·화면·검사는 아직 없다. 표의 `--ds-*` 이름도 만들 때 쓸 이름이다.
+맥 화면은 [tokens.css](../../src/renderer/src/design/tokens.css)를 불러온다.
+[Tailwind 설정](../../tailwind.config.cjs)에서 연결한 `text-ds-label`, `bg-ds-selected`, `border-ds-line`처럼 역할에 맞는 이름을 쓴다.
+폰에는 이 값을 불러오지 않는다.
 
-| 만들 자리 | 맡을 일 |
+[components/ui](../../src/renderer/src/components/ui/index.ts)에서 아래 부품을 가져온다. 부품은 접근성 이름과 초점선, 결과 안내를 맡는다.
+화면은 실행과 삭제 확인, 목록 거르기, 단축키 연결을 맡는다. `ref`, `data-*`, `title`, `aria-*`는 실제 단추나 입력 칸으로 전달된다.
+
+| 부품 | 쓰는 법과 본보기 |
 |---|---|
-| `src/renderer/src/design/tokens.css` | 위 글자·바탕·선·상태 값을 한 곳에서 정의한다. |
-| `src/renderer/src/components/ui/` | `ListRow.tsx`, `Button.tsx`, `Switch.tsx`, `FindField.tsx`, `CopyButton.tsx`를 `index.ts`로 내보낸다. 이름·초점·결과 안내는 부품이, 실행·필터·삭제 확인은 화면이 맡는다. |
-| 개발 빌드의 Settings › Developer › Interface (제안) | Components에서 부품 상태를, Screens에서 조립한 화면을 본다. |
-| 변경분 자동 검사 | 맥 화면에서 공용 부품 밖에 직접 그린 부품과 직접 적은 글자 크기·바탕색을 센다. 검사가 생기면 그 결과를 개수의 원본으로 삼는다. |
+| [Button](../../src/renderer/src/components/ui/Button.tsx) | 기본은 보통 단추다. 폼을 마칠 때 `variant="primary"`, 삭제할 때 `variant="danger"`를 쓴다. `iconOnly`에는 `aria-label`이 필요하다. [루프 시작과 삭제](../../src/renderer/src/components/LoopDashboard/OwnerLoops.tsx) |
+| [Switch](../../src/renderer/src/components/ui/Switch.tsx) | 이름 `label`, 한 줄 설명 `description`, 원문 `more`를 준다. 화면에서 `checked`와 `onClick`을 연결한다. |
+| [FindField](../../src/renderer/src/components/ui/FindField.tsx) | 검색어 `value`와 `onChange`, 일치 수 `matches`와 전체 수 `total`을 준다. 화면이 ⌘F로 초점을 옮길 때만 `shortcut`을 켠다. 한글 조합 중에는 Esc로 검색어를 지우지 않는다. |
+| [ListRow](../../src/renderer/src/components/ui/ListRow.tsx) | `selected`로 선택을 표시한다. [루프 목록](../../src/renderer/src/components/LoopDashboard/OwnerLoops.tsx)처럼 `secondary`를 주면 두 줄이다. [봇 작업](../../src/renderer/src/components/Bots/BotCronSection.tsx)처럼 한 줄을 펼칠 때는 `aria-expanded`를 준다. |
+| [CopyButton](../../src/renderer/src/components/ui/CopyButton.tsx) | 복사할 대상의 이름 `label`과 전체 값 `value`를 준다. [루프 상세](../../src/renderer/src/components/LoopDashboard/OwnerLoops.tsx)에서 맥 이름과 경로 옆에 `-my-1.5`를 쓴다. |
+
+개발 빌드에서 **Settings › Interface**를 열면 [다섯 부품의 상태](../../src/renderer/src/design/InterfaceGallery.tsx)를 한 화면에서 확인할 수 있다.
+첫 찾기 칸에 ⌘F로 가서 입력한 뒤 Esc를 누르면 검색어가 지워진다. 한 번 더 누르면 모음이 닫힌다.
+
+## 변경을 확인할 때
+
+`pnpm check:publish`에 [디자인 검사](../../scripts/design-check.cjs)가 포함된다. 이것만 보려면 `node scripts/prepublish-check.cjs --only=design`을 실행한다.
+Git이 추적하는 맥 화면에서 직접 만든 스위치·찾기 칸·복사 단추·작은 테두리 단추와 글자 크기·바탕색을 파일별, 종류별로 센다.
+터미널 출력, 문서 내용, 폰, `components/ui/`, `design/`은 제외한다.
+
+[기록](../../scripts/design-baseline.json)보다 늘면 실패한다. 표시된 파일과 줄에서 제안한 공용 부품이나 값을 쓴다.
+줄면 경고에 나온 항목만 새 개수로 낮춘다. 0이 된 항목은 지운다. 파일 경로는 `src/renderer/src/`부터의 상대 경로다.
+검사는 소스에 적힌 이름·속성·클래스와 값을 살핀다. 실행 중 조합되는 모양과 줄 정렬은 화면에서도 확인한다.
