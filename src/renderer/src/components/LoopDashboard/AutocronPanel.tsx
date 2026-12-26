@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CalendarClock, Play, Pause, Plus, Trash2, Pencil, ExternalLink, FolderOpen, MessageSquareText, PanelLeft, Repeat } from 'lucide-react'
-import { botOfCron, type CronInput, type CronRun, type CronState, type CronView } from '../../../../shared/autocron'
+import { botOfCron, changedCronWords, type CronInput, type CronRun, type CronSaveResult, type CronState, type CronView } from '../../../../shared/autocron'
 import { DEFAULT_MISSED, MissedPolicy, nextRun, parseCron, WITHIN_MINUTES_MAX } from '../../../../shared/cron'
 import type { LoopProject } from '../../../../shared/types'
 import { AutocronChat, useOpenSessionIds } from './AutocronChat'
@@ -109,16 +109,6 @@ interface FormProps {
 
 /** CronStore's own words for a job that is not there. */
 const NO_SUCH_JOB = 'no such job'
-
-/** What another person changed of a job while it was edited here, in words. */
-function changedWords(before: CronView, now: CronView): string {
-    const parts: Array<[string, (job: CronView) => unknown]> = [
-        ['name', (job) => job.name], ['schedule', (job) => job.schedule], ['prompt', (job) => job.prompt], ['«paused»', (job) => job.enabled],
-        ['what it runs', (job) => [job.mode, job.agent, job.template, job.cwd, job.loopProjectId, job.bot, job.task]], ['«if missed»', (job) => job.missed]
-    ]
-    const changed = parts.filter(([, of]) => JSON.stringify(of(before)) !== JSON.stringify(of(now))).map(([name]) => name)
-    return changed.length ? `its ${changed.join(', ')} ${changed.length === 1 ? 'was' : 'were'} changed` : 'it was changed'
-}
 
 export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onCancel, onSaved, macs = [], owner }: FormProps) {
     // the job the form was opened on, also when it leaves the list meanwhile: Save must not make it anew
@@ -240,7 +230,7 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
                 if (!now?.ok || !base) return setError(answer.message)
                 setRev(now.value.rev)
                 setBase(now.value.cron)
-                return setError(`On ${mac.name}, ${changedWords(base, now.value.cron)} meanwhile. Save again to put yours over it, or Cancel to look at it.`)
+                return setError(`On ${mac.name}, ${changedCronWords(base, now.value.cron)} meanwhile. Save again to put yours over it, or Cancel to look at it.`)
             }
             // run as it was saved, now — not whenever its row is next looked at
             const ran = runNow ? await window.api.actOnOwnerCron(mac.id, answer.value.cron.id, 'run', answer.value.rev) : null
@@ -249,8 +239,12 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
             onSaved(answer.value.cron, runNow, { macId: mac.id, detail: answer.value, ...(ran && !ran.ok ? { problem: `Saved. Run now: ${ran.message}` } : {}) })
             return
         }
-        const result = initial ? await window.api.updateCron(initial.id, input) : await window.api.createCron(input)
+        const result: CronSaveResult = initial ? await window.api.updateCron(initial.id, input, base) : await window.api.createCron(input)
         setSaving(false)
+        if (result.changed && base) {
+            setBase(result.changed)
+            return setError(`Meanwhile, ${changedCronWords(base, result.changed)}. Save again to put yours over it, or Cancel to look at it.`)
+        }
         // nothing runs unless the save went through — a bad form keeps its error and stays open
         if (result.success && result.data) onSaved(result.data, runNow)
         else setError(result.error === NO_SUCH_JOB ? 'This job was deleted meanwhile — nothing was saved.' : result.error ?? 'Could not save')
@@ -419,7 +413,15 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
                             {saving ? 'Saving…' : 'Save & run now'}
                         </button>
                     )}
-                    <button type="button" disabled={saving} onClick={() => save(false)} className={initial ? PRIMARY_BUTTON : SECONDARY_BUTTON} data-testid="autocron-save">
+                    {/* the second press of a double click, or a key held down, is no answer to «Save again» */}
+                    <button
+                        type="button"
+                        disabled={saving}
+                        onClick={(e) => (e.detail < 2 ? save(false) : undefined)}
+                        onKeyDown={(e) => { if (e.repeat) e.preventDefault() }}
+                        className={initial ? PRIMARY_BUTTON : SECONDARY_BUTTON}
+                        data-testid="autocron-save"
+                    >
                         {saving && initial ? 'Saving…' : 'Save'}
                     </button>
                     <button type="button" onClick={onCancel} className="px-3 py-1.5 rounded border border-white/10 text-xs text-gray-400 hover:text-gray-200">Cancel</button>

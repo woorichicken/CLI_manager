@@ -6,7 +6,7 @@ import type { AgentConversationList, AgentConversationConnectInput, AgentConvers
 import type { StarReach, StarredMessage, StarReopenResult, StarResult, StarTurnRef } from '../shared/stars'
 import type { ClosedMemo } from '../shared/closedMemos'
 import type { PhoneMacOrderEntry, PhoneState } from '../shared/types'
-import type { CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
+import type { CronInput, CronOpenTerminal, CronRun, CronSaveResult, CronState, CronView } from '../shared/autocron'
 import type { PhoneEndedSession, PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
 import type { BrowserWindowApi } from '../shared/browser'
@@ -324,7 +324,7 @@ declare global {
             // Autocron
             listCrons: () => Promise<IPCResult<CronState>>
             createCron: (input: CronInput) => Promise<IPCResult<CronView>>
-            updateCron: (id: string, input: CronInput) => Promise<IPCResult<CronView>>
+            updateCron: (id: string, input: CronInput, seen?: CronView) => Promise<CronSaveResult>
             removeCron: (id: string) => Promise<IPCResult<boolean>>
             runCron: (id: string) => Promise<IPCResult<CronRun>>
             openCronSession: (sessionId: string, terminal?: CronOpenTerminal) => Promise<IPCResult<boolean>>

@@ -15,7 +15,7 @@ import type { GroupAddStep, GroupRemovePlan, MacGroupView } from '../shared/macG
 import { electronAPI } from '@electron-toolkit/preload'
 import type { BrowserState, BrowserWindowApi, BrowserZoomKey } from '../shared/browser'
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, LOOP_CHANNELS, LoopState, LoopSession, LoopDetectionConfig, LoopUpdatePayload, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, NoticeView, NoticeDraft, NoticeCallResult, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, SESSION_SCREEN_STATUS_CHANNEL, AppPageTabWithStatus, APP_PAGE_TAB_OPEN_CHANNEL, SETTINGS_CHANGED_CHANNEL, type SettingsChangedEvent } from '../shared/types'
-import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
+import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRun, CronSaveResult, CronState, CronView } from '../shared/autocron'
 import type { StarReach, StarredMessage, StarReopenResult, StarResult, StarTurnRef } from '../shared/stars'
 import type { ClosedMemo } from '../shared/closedMemos'
 import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, RemoteFileResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
@@ -298,7 +298,7 @@ const api = {
     // Autocron (Loop tab › Autocron)
     listCrons: (): Promise<IPCResult<CronState>> => ipcRenderer.invoke(CRON_CHANNELS.list),
     createCron: (input: CronInput): Promise<IPCResult<CronView>> => ipcRenderer.invoke(CRON_CHANNELS.create, input),
-    updateCron: (id: string, input: CronInput): Promise<IPCResult<CronView>> => ipcRenderer.invoke(CRON_CHANNELS.update, { id, input }),
+    updateCron: (id: string, input: CronInput, seen?: CronView): Promise<CronSaveResult> => ipcRenderer.invoke(CRON_CHANNELS.update, { id, input, seen }),
     removeCron: (id: string): Promise<IPCResult<boolean>> => ipcRenderer.invoke(CRON_CHANNELS.remove, { id }),
     runCron: (id: string): Promise<IPCResult<CronRun>> => ipcRenderer.invoke(CRON_CHANNELS.run, { id }),
     openCronSession: (sessionId: string, terminal?: CronOpenTerminal): Promise<IPCResult<boolean>> => ipcRenderer.invoke(CRON_CHANNELS.openSession, { sessionId, terminal }),

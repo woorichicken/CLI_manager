@@ -119,7 +119,7 @@ import { botsRoot } from './botHomes'
 import { BotWebhooks } from './BotWebhooks'
 import { BOT_FILE_CHANGED_CODE, botResumeCommand, wakeUnconfirmed, type BotDetails, type BotSaveResult } from '../shared/bots'
 import { waitForWindowLoad } from './windowLoad'
-import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRunConversation } from '../shared/autocron'
+import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRunConversation, CronSaveResult, CronView } from '../shared/autocron'
 import { SessionScreenStatusPoller } from './SessionScreenStatus'
 import { StatusPollerReasons } from './statusPollerReasons'
 import { UnseenDone } from './UnseenDone'
@@ -3347,11 +3347,12 @@ app.whenReady().then(async () => {
         if (!made.ok) throw new Error(made.message)
         return made.cron
     }))
-    ipcMain.handle(CRON_CHANNELS.update, (_, { id, input }: { id: string; input: CronInput }) => cronResult(() => {
-        const updated = cronService.update(id, input)
-        if (!updated.ok) throw new Error(updated.message)
-        return updated.cron
-    }))
+    ipcMain.handle(CRON_CHANNELS.update, (_, { id, input, seen }: { id: string; input: CronInput; seen?: CronView }): CronSaveResult => {
+        const updated = cronResult(() => cronService.update(id, input, seen))
+        if (!updated.data) return { success: false, error: updated.error }
+        const { data } = updated
+        return data.ok ? { success: true, data: data.cron } : { success: false, error: data.message, ...(data.changed ? { changed: data.changed } : {}) }
+    })
     ipcMain.handle(CRON_CHANNELS.remove, (_, { id }: { id: string }) => cronResult(() => cronService.remove(id)))
     ipcMain.handle(CRON_CHANNELS.run, async (_, { id }: { id: string }) => {
         try {
