@@ -1,13 +1,34 @@
 import { execFile } from 'child_process'
 import type { UsageSnapshot, UsageWindow } from '../../shared/types'
-import type { PhoneUsageAccount, PhoneUsageResponse, PhoneUsageWindow } from '../../shared/phone'
 
-/**
- * The phone's usage view (3b4efdfc): what the app reads itself, plus agent-swap's accounts when
- * the `aswap` command is installed. agent-swap is the user's own tool, not ours — it is asked
- * only while a phone looks at this view, at most once a minute, and a missing or failing command
- * leaves the app's own numbers.
- */
+export interface ReadingWindow {
+    windowMinutes?: number
+    usedPercent: number
+    resetsAt: string | null
+}
+
+interface AgentSwapAccount {
+    label: string
+    active: boolean
+    status?: string
+    fiveHour?: ReadingWindow
+    sevenDay?: ReadingWindow & {
+        projectedExhaustionAt?: string
+        willLastToReset?: boolean
+    }
+    ageSeconds?: number
+}
+
+interface AppUsage {
+    claude?: { fiveHour?: ReadingWindow; sevenDay?: ReadingWindow; updatedAt: number }
+    codex?: { weekly?: ReadingWindow; updatedAt: number }
+}
+
+export interface AgentSwapUsage {
+    accounts: AgentSwapAccount[]
+    codex?: { primary?: ReadingWindow; secondary?: ReadingWindow }
+    readAt: number
+}
 
 /** a reading is reused this long: the view is opened, closed, opened again */
 export const AGENT_SWAP_CACHE_MS = 60_000
@@ -17,8 +38,6 @@ export const AGENT_SWAP_TIMEOUT_MS = 10_000
 const AGENT_SWAP_MAX_BYTES = 1024 * 1024
 /** letters of an email's name kept in view */
 const EMAIL_NAME_SHOWN = 2
-
-export type AgentSwapUsage = NonNullable<PhoneUsageResponse['agentSwap']>
 
 /** runs `aswap list --json` and gives its stdout; rejects when it is not installed, fails, or times out */
 export type AgentSwapRun = () => Promise<string>
@@ -37,15 +56,20 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 function isoOrNull(value: unknown): string | null {
     if (typeof value === 'string' && !Number.isNaN(Date.parse(value))) return new Date(value).toISOString()
     // Codex's windows carry epoch seconds
-    if (typeof value === 'number' && Number.isFinite(value) && value > 0) return new Date(value * 1000).toISOString()
+    if (typeof value === 'number' && value > 0 && Number.isFinite(new Date(value * 1000).getTime())) return new Date(value * 1000).toISOString()
     return null
 }
 
-function windowOf(value: unknown, percentKey: 'pct' | 'usedPercent'): PhoneUsageWindow | undefined {
+function windowOf(value: unknown, percentKey: 'pct' | 'usedPercent'): ReadingWindow | undefined {
     if (!isRecord(value)) return undefined
     const used = value[percentKey]
     if (typeof used !== 'number' || !Number.isFinite(used)) return undefined
-    return { usedPercent: used, resetsAt: isoOrNull(value.resetsAt) }
+    const minutes = value.windowMinutes
+    return {
+        usedPercent: used,
+        resetsAt: isoOrNull(value.resetsAt),
+        ...(typeof minutes === 'number' && Number.isSafeInteger(minutes) && minutes > 0 ? { windowMinutes: minutes } : {})
+    }
 }
 
 /**
@@ -60,7 +84,7 @@ export function parseAgentSwapList(stdout: string, readAt: number): AgentSwapUsa
         return null
     }
     if (!isRecord(body) || body.schemaVersion !== 1 || 'error' in body || !Array.isArray(body.accounts)) return null
-    const accounts: PhoneUsageAccount[] = []
+    const accounts: AgentSwapAccount[] = []
     for (const row of body.accounts) {
         if (!isRecord(row) || typeof row.email !== 'string') continue
         // the human view falls back to the last good reading when the current one is too old to trust
@@ -72,7 +96,7 @@ export function parseAgentSwapList(stdout: string, readAt: number): AgentSwapUsa
         accounts.push({
             label: typeof row.alias === 'string' && row.alias.trim() ? row.alias.trim() : shortenEmail(row.email),
             active: row.active === true,
-            status: typeof row.usageStatus === 'string' ? row.usageStatus : 'unknown',
+            status: typeof row.usageStatus === 'string' ? row.usageStatus : undefined,
             ...(fiveHour ? { fiveHour } : {}),
             ...(weekly
                 ? {
@@ -148,14 +172,14 @@ export function runAgentSwapInLoginShell(
         })
 }
 
-function fromAppWindow(window: UsageWindow | undefined): PhoneUsageWindow | undefined {
+function fromAppWindow(window: UsageWindow | undefined): ReadingWindow | undefined {
     if (!window) return undefined
     return { usedPercent: window.usedPercent, resetsAt: window.resetsAt ? new Date(window.resetsAt * 1000).toISOString() : null }
 }
 
 /** The app's own reading, in the phone's shape. */
-export function appUsageForPhone(snapshot: UsageSnapshot): PhoneUsageResponse['app'] {
-    const app: PhoneUsageResponse['app'] = {}
+export function appUsageForPhone(snapshot: UsageSnapshot): AppUsage {
+    const app: AppUsage = {}
     if (snapshot.claude) {
         const fiveHour = fromAppWindow(snapshot.claude.fiveHour)
         const sevenDay = fromAppWindow(snapshot.claude.sevenDay)

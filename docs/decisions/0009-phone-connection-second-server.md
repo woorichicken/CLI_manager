@@ -253,6 +253,12 @@ has to be seen there, and an answer given there must not be lost without a word.
 
 `sw.js` previously kept no cache. To let a phone reach another Mac when this Mac is already off (or its app is closed behind `tailscale serve`), `sw.js` now pre-caches a small offline fallback page (`/phone/offline.html`, `/phone/offline.js`, `/phone/icon-192.png`) and serves it on failed main-page navigations (network error or 502–504, never `/doc/` frames or `/api/`). The offline page reads the Mac order saved in same-origin `localStorage` from `/api/phone/me` and probes each other Mac via `/phone/icon-192.png` (`img-src` allows `https://*.ts.net`, while `connect-src 'self'` and every `/api/phone/` access rule stay unchanged). Pairing cookies and Web Push subscriptions remain per origin. See [0024](0024-host-keeps-serving-what-runs-on-it.md) «Slice 4».
 
+## Amendment 2026-12-27 — Usage stays read only
+
+`GET /api/phone/usage` serves the Mac's [Usage list](0016-plugins-run-trusted-beside-the-app.md) to both drive and
+watch devices. Main validates the provider's numbers, shortens email addresses and masks text before sending it.
+The phone draws the list itself. It cannot open a plugin panel or call a plugin method.
+
 ## Consequences
 
 - While on, a port listens on loopback and the Mac answers phones on the tailnet. The sidebar shows

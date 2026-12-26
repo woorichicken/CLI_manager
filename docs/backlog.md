@@ -35,7 +35,6 @@ Any session may append to `## Open` without running a curation skill.
 - **다른 맥에서 도는 OpenCode 1.x 의 긴 제목 세션은 Chat 에 안 나올 수 있음** (2026-12-26 코드로 확인, 재현 안 함) — `src/main/remoteTranscriptProbe.ts` `terminal_title` 은 잘린 제목의 끝을 `…` 로만 안다. 1.x 는 `...` 로 자른다. 이 맥의 세션은 `opencodeTerminalTitles` 가 둘 다 안다. 트리거: 다른 맥의 OpenCode Chat 이 비어 있다는 제보. 방향: 그 함수도 둘 다 견준다.
 - **OpenCode 2.x 를 `-p` 로 연 세션은 다시 열 때 대화를 잇지 못할 수 있음** (2026-12-25 회사 맥의 2.5.1 도움말로 확인, 재현 안 함) — 2.x 에서 `-p` 는 `--prompt` 의 짧은 꼴인데 `src/shared/agentCommand.ts` 는 모른다. 되살리는 명령에 `-p` 가 남으면 뒤의 `--session` 을 제 값으로 먹는다. 1.x 의 `attach` 에서는 `-p` 가 비밀번호라 그냥 더하면 안 된다. 2.5.1 의 `opencode --help` 에는 `--agent`·`--model` 도 없다. 트리거: OpenCode 되살리기를 다시 만질 때, 또는 다시 켠 뒤 새 대화로 열렸다는 제보.
 - **다른 맥의 백그라운드 예약 세션에 Mac 앱에서 글을 써도 그 맥이 10분 뒤 닫을 수 있음** (2026-12-24 폰 쪽을 고치며 코드로 확인, 재현 안 함) — 사이드바 검색이나 인박스 요청으로 연 경우다. `src/main/index.ts` 의 `push-recent-session` 은 이 맥의 숨김만 풀고, `shared-inbox-open` 은 이미 목록에 있는 세션이면 그 맥에 부탁하지 않는다. Loop 탭의 「Open session」은 부탁한다. 트리거: 다른 맥 세션에서 이야기하던 중 세션이 사라졌다는 제보, 또는 그 두 IPC 를 다시 만질 때. 방향: 폰이 쓰는 `src/main/HostSessionKeeper.ts` `written()` 을 Mac Chat 보내기에서도 부른다.
-- **폰 Usage 화면이 글 없이 빈 채로 열릴 수 있음** (2026-12-25 PR 리뷰에서 코드로 확인, 재현 안 함) — `src/renderer/src/phone/PhoneUsagePanel.tsx` 의 `nothing` 은 Claude 값이 있기만 하면 「있음」으로 본다. 5시간·주간 창이 모두 끝나 빠졌거나 API 키를 써서 처음부터 없으면 막대도 안내 글도 안 나온다. Codex 와 agent-swap 의 값도 없을 때다. 트리거: Usage 가 비어 있다는 제보, 또는 그 화면을 다시 만질 때. 방향: 그릴 창이 하나도 없으면 「No usage yet」 안내를 보인다.
 - **앞에서 도는 프로그램을 묻는 `ps` 에는 시간 제한이 없음** (2026-12-26 코드로 확인, 겪은 적 없음) — `src/main/TerminalManager.ts` `frontProgram`·`shellName`·`foregroundProgram`·`processAgeSeconds`. 답이 안 오면 그 세션에 글을 넣는 일이 기다린다. 한 프로세스만 묻는 `ps -p` 라 멈출 일은 드물다. 트리거: 한 세션만 글이 안 들어간다는 제보. 방향: 대화 찾기의 `ps` 처럼 `timeout`·`killSignal` 을 주고, 넘으면 지금의 「모름」으로 답한다.
 - **폰에서 닫힌 예약 세션을 다시 열 수 없음** (2026-12-24) — Autocron 실행 줄에 「Closed」만 보인다. Mac 은 대화를 이어 새 세션으로 연다. 폰이 세션을 새로 여는 일이라 결정 0009 를 먼저 고쳐야 한다. 트리거: 밖에서 지난 실행의 대화를 잇고 싶다는 요청.
 - **다른 맥이 안 닿을 때 지운 메모가 되살아날 수 있음** (2026-12-24 PR 리뷰에서 재현, 전부터) — 그 맥에 못 전한 지우기는 이 맥의 세션 기록(`hostMemo.unsent`)에만 있는데, `src/main/ClosedMemos.ts` `keep` 은 빈 메모를 보관하지 않는다. 그 세션이 목록에서 빠졌다가 다시 보이면 지웠다는 것을 잊고 그 맥의 옛 글을 받는다. Memos 카드에 휴지통이 생겨(ad465d91) 만나기 쉬워졌다. 트리거: 지운 메모가 돌아왔다는 제보, 또는 `ClosedMemos`·`HostMemos` 를 다시 만질 때. 방향: 못 전한 지우기면 빈 메모도 `base` 와 함께 남겼다가 다시 보일 때 먼저 보낸다.
@@ -1087,14 +1086,6 @@ Any session may append to `## Open` without running a curation skill.
 - Evidence: 대화는 SQLite `~/.local/share/devin/cli/sessions.db`(`sessions`·`message_nodes`·`tool_call_state`, 보이는 대화는 `main_chain_id` 조상만, 노드 `created_at` 은 믿을 수 없음, ovis `server/devin.ts:60`). 스키마가 닫힌 바이너리 것이라 3000.11 ↔ 3000.12 사이에도 달라졌다 — 읽기는 안 되는 쪽으로 닫아야 한다. 세션 id 는 ovis 가 `devin acp` 자식의 `session_locks/<id>.lock` flock 으로(리눅스 `/proc` 전용) — macOS 는 `ps`+`lsof` 로 agy 처럼 하되 미실측. 재시작 `devin --resume <id>`, fork 는 앱 안 `/fork` 뿐. 멈추기 Esc 두 번(약 150ms, ovis `src/lib/hermesStop.ts:47`) — 우리 `ESC_TO_INTERRUPT` 가 「esc twice to interrupt」를 못 잡는다. herdr `devin.toml` 7규칙(신뢰 `Do you trust the authors of this directory?` · 권한 `approve once`). 옮길 원본 시험 약 30건(`devin.test.ts` 25 · `devin-session.test.ts` 6 + 스킬).
 - Why deferred: 이 Mac 에 없고 `devin auth login` 이 필요하다(픽스처에 「Free plan」 — 유료 아닐 가능성, 미확인).
 - Trigger: 사람이 설치·로그인하면 → 실제 DB·화면·lock 캡처 → agy 와 같은 1차. `node:sqlite` 읽기는 opencode 이식(`feat/opencode-1127`)이 먼저 깐 길을 쓴다.
-- Owner: 없음
-
-### 사용량이 두 출처로 갈려 보인다 — 앱 값과 agent-swap 값을 한 목록으로 (플러그인 작업 뒤)
-- Discovered: 2026-11-27 CLI 팀장 대화 세션(`~/Downloads/_batches/talk-resource-usage-1126/notes.md` 「11-26 실측」).
-- Evidence: 폰 `src/renderer/src/phone/PhoneUsagePanel.tsx` 가 「Claude Code」·「Codex」(앱 `UsageTracker`)와 「agent-swap accounts」·「Codex (agent-swap)」(`src/main/phone/phoneUsage.ts` 의 `aswap list --json`)를 칸을 나눠 따로 그린다. 데스크톱 `src/renderer/src/components/UsageIndicator.tsx` 는 앱 값만 읽는다. 앱의 Claude 값은 statusLine 브리지가 마지막으로 받은 페이로드 하나(계정 표시 없음, 쉬는 세션은 갱신 안 함)라, statusLine 을 래핑하지 않은 Mac 에서는 비어 있다(11-26 이 Mac: statusLine = omc-hud). 같은 날 aswap 은 work 7d 98% · codex·muse `timed out`.
-- 제안(대화에서 낸 것): 숫자 출처를 하나로 — agent-swap 이 있으면 그것, 없으면 앱 값을 같은 모양으로. 계정마다 한 줄(「work 98% · 리셋 · n분 전」), 데스크톱·폰이 같은 데이터를 쓴다. 앱 값만 따로 있는 칸은 없앤다.
-- Why deferred: 사람 결정 11-27 — 「플러그인으로 해결해 보고 싶다, 플러그인 작업 이후로」.
-- Trigger: 플러그인 작업이 끝나 사용량을 플러그인이 낼 수 있게 되면 — 이 제안을 그 설계에 맞춰 다시 본다. codex·muse 시간 초과는 agent-swap 쪽 몫(agent-swap 팀장).
 - Owner: 없음
 
 ### agy 판정 다듬기 — 점자 스피너 범위 · `>` 프롬프트 셸의 흐린 글 · 복원 감시 60초 · 목록의 hidden 표시

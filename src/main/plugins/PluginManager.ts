@@ -1,3 +1,4 @@
+import type { UsageProvider } from '../UsageListReader'
 import { mkdir, realpath } from 'fs/promises'
 import path from 'path'
 import type {
@@ -77,6 +78,7 @@ export interface PluginManagerOptions {
 }
 
 interface Live {
+    usage?: UsageProvider
     server: PluginServer | null
     budget: RestartBudget
     manifest: PluginManifest | null
@@ -328,6 +330,15 @@ export class PluginManager {
         return [...new Set(triggers.filter((trigger): trigger is string => !!trigger && trigger !== PLUGIN_MENTION_DEFAULT_TRIGGER))]
     }
 
+    usageProvider(): UsageProvider | null {
+        if (!this.stored.enabled) return null
+        for (const record of this.stored.list) {
+            const usage = record.enabled && this.live.get(record.id)?.usage
+            if (usage) return usage
+        }
+        return null
+    }
+
     /** A panel's `window.climanager.call`: only to the plugin the frame belongs to (the caller says which, from the frame). */
     async call(id: string, method: unknown, params: unknown): Promise<PluginCallResult> {
         if (typeof method !== 'string' || !METHOD.test(method)) return { ok: false, error: 'method must be a plain name' }
@@ -487,6 +498,7 @@ export class PluginManager {
         const live = this.liveFor(record.id)
         if (live.server?.running) return
         live.problem = null
+        live.usage = undefined
         const read = await readManifestIn(record.dir)
         if ('error' in read) {
             live.manifest = null
@@ -534,6 +546,9 @@ export class PluginManager {
             (line) => this.appendLog(live, line)
         )
         live.server = server
+        if (manifest.usage) {
+            live.usage = { id: record.id, title: manifest.usage.title, read: () => this.call(record.id, 'usage.read', {}) }
+        }
         server.start()
     }
 

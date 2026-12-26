@@ -140,7 +140,9 @@ import { chatAgentOf, MAX_CHAT_TEXT_LENGTH, SCREEN_BEHIND_CODE } from '../shared
 import { relayFeedbackRequest } from './FeedbackRelay'
 import { FeedbackModeState } from './feedbackMode'
 import { setupPhone, phoneConversationListeners, type PhoneSetup } from './phone/phoneSetup'
-import { runAgentSwapInLoginShell } from './phone/phoneUsage'
+import type { UsageList } from '../shared/usageList'
+import { UsageListReader } from './UsageListReader'
+import { AgentSwapReader, runAgentSwapInLoginShell } from './phone/phoneUsage'
 import { PHONE_ENDED_SESSION_CHANNEL } from '../shared/phone'
 import { EndedSessions } from './EndedSessions'
 import { ENDED_SESSIONS_CHANNEL, SESSION_RESTORED_CHANNEL, UNDO_END_MS } from '../shared/endedSessions'
@@ -1169,6 +1171,27 @@ const sessionById = (sessionId: string): TerminalSession | undefined =>
 
 
 let pluginManager: PluginManager | null = null
+const readSwap = process.env.CLIMANGER_TEST_USERDATA && !process.env.CLIMANAGER_AGENT_SWAP_FAKE
+    ? async () => { throw new Error('agent-swap is not asked in tests') }
+    : runAgentSwapInLoginShell(process.env.CLIMANGER_TEST_USERDATA ? process.env.CLIMANAGER_AGENT_SWAP_FAKE : undefined)
+const sendUsageBar = (list: UsageList): void => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('usage-bar-update', list)
+}
+const usageList = new UsageListReader(
+    () => pluginManager?.usageProvider() ?? null,
+    new AgentSwapReader(readSwap),
+    () => usageTracker.getSnapshot(),
+    Date.now,
+    sendUsageBar
+)
+let usageTimer: ReturnType<typeof setTimeout> | undefined
+function syncUsageBar(): void {
+    clearTimeout(usageTimer)
+    const visible = !!mainWindow && !mainWindow.isDestroyed() && (isTestHeadless || mainWindow.isVisible()) && !mainWindow.isMinimized()
+    const delay = usageList.poll(visible)
+    if (delay !== null) usageTimer = setTimeout(syncUsageBar, delay)
+    if (visible) sendUsageBar(usageList.bar())
+}
 
 let browserService: BrowserService | null = null
 
@@ -2641,6 +2664,7 @@ agentStatusResolver.on('ask', ({ terminalId, detail }) => approvalAlerts.hookAsk
 
 usageTracker.on('update', (snapshot: UsageSnapshot) => {
     broadcast('usage-update', snapshot)
+    if (!pluginManager?.usageProvider()) sendUsageBar(usageList.bar())
 })
 
 usageTracker.on('threshold', (alert: UsageThresholdAlert) => {
@@ -2996,6 +3020,12 @@ function createWindow(options: { hidden?: boolean } = {}): void {
         if (statusPollerReasons.clearTabs()) applySessionStatusReasons()
     }
     window.on('closed', clearPageTabReasons)
+    window.on('ready-to-show', syncUsageBar)
+    window.on('show', syncUsageBar)
+    window.on('hide', syncUsageBar)
+    window.on('minimize', syncUsageBar)
+    window.on('restore', syncUsageBar)
+    window.on('closed', syncUsageBar)
     // «Seen» follows the main window's focus: judge the green dots at once, not on the next tick (#235 review)
     window.on('focus', () => sessionScreenStatus.nudge())
     window.on('blur', () => sessionScreenStatus.nudge())
@@ -3253,7 +3283,7 @@ app.whenReady().then(async () => {
             if (session) return { name: session.name, cwd: session.cwd || ws.path }
         }
         return null
-    })
+    }, syncUsageBar)
 
     // Headless test mode: keep the app out of the macOS dock
     if (isTestHeadless && process.platform === 'darwin') {
@@ -5806,6 +5836,8 @@ app.whenReady().then(async () => {
     // Agent integration IPC
     // ---------------------------------------------------------------------
 
+    ipcMain.handle('get-usage-list', () => usageList.read())
+    ipcMain.handle('get-usage-bar', () => usageList.bar())
     ipcMain.handle('get-usage-snapshot', (): UsageSnapshot => usageTracker.getSnapshot())
 
     ipcMain.handle('get-agent-status-snapshot', (): AgentStatusUpdate[] => agentStatusResolver.snapshot())
@@ -6703,17 +6735,11 @@ app.whenReady().then(async () => {
         mirror: terminalMirror,
         eventLog: terminalEventLog,
         conversation: conversationService,
-        usageSnapshot: () => usageTracker.getSnapshot(),
+        usage: () => usageList.read(),
         otherMacs: () => {
             hostCatalog.looked()
             return hostCatalog.state().hosts
         },
-        // tests: a fake agent-swap (never the user's own accounts). The packaged app ignores it.
-        ...(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_AGENT_SWAP_FAKE
-            ? { agentSwapRun: runAgentSwapInLoginShell(process.env.CLIMANAGER_AGENT_SWAP_FAKE) }
-            : process.env.CLIMANGER_TEST_USERDATA
-              ? { agentSwapRun: () => Promise.reject(new Error('agent-swap is not asked in tests')) }
-              : {}),
         renameSession: async (id, name) => {
             try {
                 return (await controlApiService.renameSession(id, name)).name
