@@ -280,8 +280,8 @@ export function LoopDashboard({ active, terminalFontSize, reveal }: LoopDashboar
             if (closeDrawer) closeListDrawer(false)
         } } : {})
     })
-    const selectedProject = projects.find((p) => p.id === selectedProjectId) ?? null
-    const selectedSession = selectedProject ? sessionForProject(selectedProject.id) : undefined
+    const localProject = paneTaken ? null : projects.find((p) => p.id === selectedProjectId)
+    const selectedSession = localProject ? sessionForProject(localProject.id) : undefined
     const collapsed = layout.mode === 'collapsed'
 
     return (
@@ -365,30 +365,31 @@ export function LoopDashboard({ active, terminalFontSize, reveal }: LoopDashboar
 
                 {/* Right pane: narrow toggle bar + terminal(s) — inert while the overlay drawer is open so Tab/keys never reach the covered terminal */}
                 <div className="flex-1 min-w-0 flex flex-col" inert={collapsed && listDrawerOpen}>
-                    {collapsed && (
-                        <div className="h-8 flex items-center justify-between gap-2 px-3 border-b border-white/5 bg-black/20 shrink-0">
-                            <button
-                                ref={listToggleRef}
-                                type="button"
-                                onClick={() => setListDrawerOpen((open) => !open)}
-                                aria-expanded={listDrawerOpen}
-                                className="flex items-center gap-1.5 text-xs text-gray-300 hover:text-white min-w-0"
-                                data-loop-list-toggle
-                            >
-                                <PanelLeft size={13} className="shrink-0 text-purple-400" />
-                                <span className="truncate">{there?.copy.name ?? selectedProject?.name ?? 'Loop Projects'}</span>
-                                {projects.length + otherLoops.length > 0 && <span className="text-gray-500 font-mono shrink-0">({projects.length + otherLoops.length})</span>}
-                            </button>
-                        </div>
-                    )}
-                    {!paneTaken && selectedProject && (
+                    {(collapsed || localProject) && (
                         <div className="flex items-center gap-2 h-8 px-3 shrink-0 border-b border-white/5 text-xs text-gray-400">
-                            <span className="truncate mr-auto" title={selectedProject.path}>{selectedProject.name}</span>
-                            <button type="button" title="View loop statistics" className="p-1 hover:text-white" onClick={() => handleShowStats(selectedProject.id)}><BarChart3 size={14} /></button>
-                            {selectedSession?.status === 'stopped' && (
-                                <button type="button" title="Restart loop" className="p-1 hover:text-white" onClick={() => handleRestart(selectedSession.id)}><RotateCcw size={14} /></button>
+                            {collapsed ? (
+                                <button
+                                    ref={listToggleRef}
+                                    type="button"
+                                    onClick={() => setListDrawerOpen((open) => !open)}
+                                    aria-expanded={listDrawerOpen}
+                                    className="flex items-center gap-1.5 text-xs text-gray-300 hover:text-white min-w-0 mr-auto"
+                                    data-loop-list-toggle
+                                >
+                                    <PanelLeft size={13} className="shrink-0 text-purple-400" />
+                                    <span className="truncate">{localProject?.name ?? 'Loop Projects'}</span>
+                                    {projects.length + otherLoops.length > 0 && <span className="text-gray-500 font-mono shrink-0">({projects.length + otherLoops.length})</span>}
+                                </button>
+                            ) : localProject && (
+                                <span className="truncate mr-auto" title={localProject.path}>{localProject.name}</span>
                             )}
-                            <button type="button" title="Remove from Loop Dashboard" className="p-1 hover:text-red-400" onClick={() => handleRemove(selectedProject.id)}><X size={14} /></button>
+                            {localProject && <>
+                                <button type="button" title="View loop statistics" className="p-1 hover:text-white" onClick={() => handleShowStats(localProject.id)}><BarChart3 size={14} /></button>
+                                {selectedSession?.status === 'stopped' && (
+                                    <button type="button" title="Restart loop" className="p-1 hover:text-white" onClick={() => handleRestart(selectedSession.id)}><RotateCcw size={14} /></button>
+                                )}
+                                <button type="button" title="Remove from Loop Dashboard" className="p-1 hover:text-red-400" onClick={() => handleRemove(localProject.id)}><X size={14} /></button>
+                            </>}
                         </div>
                     )}
                     <div className="flex-1 min-w-0 relative bg-black/10">

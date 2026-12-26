@@ -283,3 +283,38 @@ for (const { how, end } of [
         await expect(view.page.locator('[data-notice]')).toHaveCount(0)
     })
 }
+
+test('notice display hides only the separator and keeps the original for copying and editing', async () => {
+    const text = 'Payment update.   \n  Keep this indent.\n\n  And this one.'
+    await becomes({ text })
+    const body = view.page.locator('[data-notice-body]')
+    await expect(view.page.locator('[data-notice-title]')).toHaveText('Payment update.')
+    expect(await body.textContent()).toBe('  Keep this indent.\n\n  And this one.')
+    await view.page.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (value: string) => { document.body.dataset.copied = value } } })
+    })
+    await view.page.locator('[data-notice-copy]').click()
+    expect(await view.page.locator('body').getAttribute('data-copied')).toContain(text)
+    await view.page.locator('[data-notice-edit]').click()
+    await expect(view.page.locator('[data-notice-text]')).toHaveValue(text)
+})
+
+test('notice display drops the space before a same-line body', async () => {
+    const rest = '두 칸  유지.\n' + '본문 '.repeat(30)
+    await becomes({ text: '이번 주에는 결제 화면을 배포하지 마세요. ' + rest })
+    await expect(view.page.locator('[data-notice-body]')).toBeVisible()
+    expect(await view.page.locator('[data-notice-body]').textContent()).toBe(rest)
+})
+
+test('posting a notice while another is selected picks the new notice when its list arrives late', async () => {
+    const old = { id: 'n2', text: 'Earlier', status: 'active', target: { all: true }, targetLabel: 'All sessions', until: null, createdAt: 2, client: 'app', sessions: [], macs: [] }
+    await becomes({}, [old])
+    await view.page.locator('[data-notice-row="n2"]').click()
+    await view.page.locator('[data-notice-new]').click()
+    await view.page.locator('[data-notice-text]').fill('Delivery paused')
+    await view.page.locator('[data-notice-post]').click()
+    await expect(view.page.locator('[data-notice-form]')).toHaveCount(0)
+    await becomes({ id: 'new', text: 'Delivery paused', createdAt: 3 }, [{ ...old, id: 'n1' }, old])
+    await expect(view.page.locator('[data-notice-row="new"]')).toHaveAttribute('aria-pressed', 'true')
+    await expect(view.page.locator('[data-notice="new"]')).toBeVisible()
+})

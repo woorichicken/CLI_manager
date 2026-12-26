@@ -17,7 +17,8 @@ const crons = [
     cron,
     { ...cron, id: 'pause', enabled: false },
     { ...cron, id: 'stop', enabled: false, stoppedReason: 'No such bot' },
-    { ...cron, id: 'wait', apiOff: true }
+    { ...cron, id: 'wait', apiOff: true },
+    { ...cron, id: 'late', lastRun: { status: 'missed', trigger: 'scheduled', at: 1 } }
 ]
 let answer = () => {}
 const api = {
@@ -127,6 +128,7 @@ test('T1403 collapsed jobs show their status and a late refusal reopens the job'
     await expect(job('pause')).toContainText('paused')
     await expect(job('stop')).toContainText('stopped')
     await expect(job('wait')).toContainText('waiting for API')
+    await expect(job('late').locator('[data-bot-cron-summary]').getByText('missed')).toHaveClass(/text-amber-400/)
     await answerEdit()
     await cancel()
     await view.page.evaluate(() => {

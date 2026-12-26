@@ -30,6 +30,17 @@ test('copy a complete loop name, host or folder from the selected loop', async (
             await resizeMainWindow(app, width, 800)
             await expect(page.locator('[data-loop-layout]')).toHaveAttribute('data-loop-layout', width === 1200 ? 'wide' : 'compact')
             if (width === 900) expect(await detail.locator('h2').evaluate(h => h.scrollWidth > h.clientWidth)).toBeTruthy()
+            const lines = await detail.locator('dl').evaluate(dl => Array.from(dl.querySelectorAll('dt'), label => {
+                const value = label.nextElementSibling!
+                const top = value.querySelector('span > span')?.getBoundingClientRect().top ?? value.getBoundingClientRect().top
+                return [label.getBoundingClientRect().top, top]
+            }))
+            expect(lines).toHaveLength(5)
+            lines.forEach(([label, value], i) => {
+                expect(label - lines[0][0]).toBe(22 * i)
+                expect(value).toBe(label)
+            })
+            expect((await copy('folder').boundingBox())!.height).toBe(20)
             await copy('loop name').press('Enter')
             await expect(detail.getByText('Copied')).toBeVisible()
             await expect(page.locator('body')).toHaveAttribute('data-copied', values['loop name'])

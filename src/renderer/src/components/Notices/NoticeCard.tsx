@@ -66,7 +66,7 @@ export function NoticeCard({ selected, notice, editForm, onForm, onShowSession, 
     const tell = targets.filter((row) => releaseTo.has(row.sessionId)).map((row) => row.sessionId)
     const [foldChosen, setFoldChosen] = useState<boolean | null>(null)
     const listOpen = foldChosen ?? notice.sessions.length <= OPEN_SESSIONS_MAX
-    const waitingCount = notice.sessions.filter(waitingForNotice).length
+    const waitingCount = active ? notice.sessions.filter(waitingForNotice).length : 0
 
     const toggle = (id: string): void => {
         setReleaseTo((current) => {
@@ -97,7 +97,8 @@ export function NoticeCard({ selected, notice, editForm, onForm, onShowSession, 
     if (editing) return <div hidden={!selected} data-notice-editing={notice.id}>{editForm(() => setEditing(false))}</div>
     if (!selected) return null
 
-    const { title, body } = noticeParts(notice.text)
+    const { title, body: rest } = noticeParts(notice.text)
+    const body = rest.replace(/^[^\S\r\n]*(?:\r\n?|\n)?/u, '')
     const rows = [...notice.sessions].sort((a, b) => Number(waitingForNotice(b)) - Number(waitingForNotice(a)))
     return (
         <article data-notice={notice.id} data-notice-status={notice.status} className="break-words">
@@ -237,7 +238,7 @@ export function NoticeCard({ selected, notice, editForm, onForm, onShowSession, 
                                 </button>
                             </td>
                             <td data-notice-session-mac={row.mac} className="px-2 py-1.5 text-gray-500 truncate" title={placeOf(row)}>{placeOf(row)}</td>
-                            <td data-notice-session-state className={clsx('pl-1 py-1.5', STATE_COLOURS[row.state])}>
+                            <td data-notice-session-state className={clsx('pl-1 py-1.5', !active && waitingForNotice(row) ? 'text-gray-400' : STATE_COLOURS[row.state])}>
                                 {sessionStateLabel(row, active)}
                                 {row.release && <span className="block text-[10px] text-gray-400">{releaseStateLabel(row.release)}</span>}
                             </td>

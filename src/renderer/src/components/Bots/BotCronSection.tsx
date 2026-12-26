@@ -3,7 +3,7 @@ import { CalendarClock, ChevronDown, ChevronRight, Pause, Pencil, Play, Plus, Sp
 import type { BotCronView } from '../../../../shared/remoteBots'
 import { describeSchedule } from '../../../../shared/cron'
 import { cronRuns } from '../../../../shared/autocron'
-import { formatWhen } from '../LoopDashboard/AutocronPanel'
+import { formatWhen, RunStatus } from '../LoopDashboard/AutocronPanel'
 
 export type BotCronAction = 'run' | 'pause' | 'resume'
 
@@ -130,7 +130,7 @@ export function BotCronSection({ bot, crons, problem, onAllRuns, onAction, onEdi
                                     {cron.stoppedReason ? <span className="shrink-0 text-red-400" title={cron.stoppedReason}>stopped</span>
                                         : !cron.enabled ? <span className="shrink-0 text-gray-400">paused</span>
                                         : cron.apiOff && <span className="shrink-0 text-amber-300">waiting for API</span>}
-                                    {cron.lastRun?.status === 'failed' && <span className="shrink-0 text-red-400">failed</span>}
+                                    {cron.lastRun && cron.lastRun.status !== 'started' && <span className="shrink-0"><RunStatus run={cron.lastRun} /></span>}
                                     <span className="max-w-[49%] truncate text-gray-400" title={schedule} data-bot-cron-words>{schedule}</span>
                                     <Chevron size={13} className="shrink-0 text-gray-500" />
                                 </button>

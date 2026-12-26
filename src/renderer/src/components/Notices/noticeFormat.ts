@@ -112,12 +112,16 @@ export function daysLeft(until: string, now = new Date()): number {
     return Math.round((new Date(year, month - 1, day).getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86_400_000) + 1
 }
 
-const TITLE_LIMIT = 64
+const TITLE_LIMIT = 160
 
 export function noticeParts(text: string): { title: string; body: string } {
     const line = text.split(/[\r\n]/, 1)[0]
-    const first = line.length > TITLE_LIMIT ? line.match(/^.*?(?:[.!?]+(?=\s)|[。！？])/)?.[0] ?? line : line
-    const title = cutText(first, TITLE_LIMIT)
+    const first = line.match(/^.*?(?:[.!?]+(?=\s|$)|[。！？])/u)?.[0] ?? line
+    let title = first.trimEnd()
+    if (title.length > TITLE_LIMIT) {
+        const space = title.slice(0, TITLE_LIMIT + 1).search(/\s\S*$/u)
+        title = space > 0 ? title.slice(0, space).trimEnd() : cutText(title, TITLE_LIMIT)
+    }
     return { title, body: text.slice(title.length) }
 }
 

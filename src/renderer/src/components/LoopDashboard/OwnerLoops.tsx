@@ -63,7 +63,7 @@ function CopyValue({ label, value }: { label: string; value: string }): React.Re
         timer.current = setTimeout(() => setResult(null), COPY_FEEDBACK_MS)
     }
     return (
-        <span className="relative inline-flex shrink-0">
+        <span className="relative inline-flex shrink-0 -my-0.5">
             <button type="button" aria-label={`Copy ${label}`} title={`Copy ${label}`} onClick={() => void copy()}
                 className="rounded p-1 text-gray-400 hover:bg-white/10 hover:text-white focus-visible:ring-1 focus-visible:ring-blue-400">
                 {result === 'Copied' ? <Check size={12} className="text-emerald-300" /> : <Copy size={12} />}

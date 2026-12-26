@@ -30,7 +30,7 @@ test('Notices shows one whole message beside its list and keeps drafts across pi
                 status: index < 3 ? 'active' : index === 3 ? 'released' : 'expired', releasedAt: index === 3 ? now - hour : null,
                 sessions: names.slice(0, index ? 3 : 7).map((name, i) => ({
                     sessionId: String(i), name, workspaceName: i % 2 ? '예약 앱' : '온라인 서점', at: now - hour,
-                    state: i === 6 ? 'pending' : i < 2 ? 'read' : 'sent', reason: i === 6 ? 'working' : undefined
+                    state: i === 6 || (index >= 3 && i === 2) ? 'pending' : i < 2 ? 'read' : 'sent', reason: i === 6 ? 'working' : undefined
                 }))
             }))
             ipcMain.removeHandler('get-notices')
@@ -46,6 +46,10 @@ test('Notices shows one whole message beside its list and keeps drafts across pi
         await expect(rows).toHaveCount(texts.length)
         await expect(rows.first()).toContainText('1 not delivered')
         await expect(page.locator('[data-notice-session]').first()).toHaveAttribute('data-state', 'pending')
+        for (const index of [3, 4]) {
+            await expect(rows.nth(index)).not.toContainText('not delivered')
+            await expect(rows.nth(index)).toContainText('1d')
+        }
         const pick = (i: number) => page.locator(`[data-notice-row="${i}"]`).click()
         const resize = (width: number) => app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setSize(w, 800), width)
         for (const width of [1200, 900]) {
@@ -54,7 +58,8 @@ test('Notices shows one whole message beside its list and keeps drafts across pi
             if (process.env.LIST_SHOTS) await page.screenshot({ path: path.join(process.env.LIST_SHOTS, `notices-built-${width}.png`) })
             await pick(1)
             await expect(page.locator('[data-notice]')).toHaveCount(1)
-            expect(await page.locator('[data-notice-title], [data-notice-body]').allTextContents().then(parts => parts.join(''))).toBe(texts[1])
+            expect(await page.locator('[data-notice-title]').textContent()).toBe(texts[1].split('\r\n')[0])
+            expect(await page.locator('[data-notice-body]').textContent()).toBe('\n  새 세션 창에서 맥을 고릅니다.')
             await pick(0)
         }
         await page.locator('[data-notice-new]').click()

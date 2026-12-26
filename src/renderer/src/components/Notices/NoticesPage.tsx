@@ -84,11 +84,21 @@ function NoticesBody({ active: inFront, workspaces, onShowSession, onForm }: Omi
     const visible = useRef(inFront)
     visible.current = inFront
     const request = useRef(0)
+    const posted = useRef<{ previousIds: Set<string>; text: string } | null>(null)
     const load = useCallback(() => {
         if (!visible.current) return
         const seq = ++request.current
         window.api.getNotices().then(rows => {
-            if (seq === request.current) setNotices(rows)
+            if (seq !== request.current) return
+            const pending = posted.current
+            if (pending) {
+                const created = rows.find(n => !pending.previousIds.has(n.id) && !n.from && n.client === 'app' && n.text === pending.text)
+                if (created) {
+                    posted.current = null
+                    setPicked(created.id)
+                }
+            }
+            setNotices(rows)
         }).catch((error) => console.error('[notices] read failed', error))
     }, [])
     useEffect(() => {
@@ -144,6 +154,7 @@ function NoticesBody({ active: inFront, workspaces, onShowSession, onForm }: Omi
     }, [notices, selected?.id])
 
     const choose = (id: string | null): void => {
+        posted.current = null
         if (id === null) setComposing(true)
         else setPicked(id)
         setShowNew(id === null)
@@ -202,7 +213,7 @@ function NoticesBody({ active: inFront, workspaces, onShowSession, onForm }: Omi
             {items.map(notice => {
                 const { title } = noticeParts(notice.text)
                 const chosen = !showNew && selected?.id === notice.id
-                const waiting = notice.sessions.filter(waitingForNotice).length
+                const waiting = notice.status === 'active' ? notice.sessions.filter(waitingForNotice).length : 0
                 return (
                     <button key={notice.id} data-notice-row={notice.id} type="button" aria-pressed={chosen} title={title}
                         onClick={() => choose(notice.id)}
@@ -252,9 +263,11 @@ function NoticesBody({ active: inFront, workspaces, onShowSession, onForm }: Omi
                             onCancel={cancel} onPost={async (draft) => {
                                 const result = await window.api.createNotice(draft)
                                 if (!result.ok) return result.message
+                                posted.current = {
+                                    previousIds: new Set(ordered.map(n => n.id)),
+                                    text: draft.text.trim().replace(/^[ \t]+$/gm, '')
+                                }
                                 cancel()
-                                setPicked(null)
-                                previous.current = []
                                 load()
                                 return null
                             }} />
