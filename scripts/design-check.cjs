@@ -5,12 +5,36 @@ const prefix = 'src/renderer/src/'
 const excluded = /^(?:phone\/|design\/|components\/(?:ui\/|HtmlDoc\/|ChatView\/(?:markdown\/|InlineDocuments\.)|(?:Fullscreen)?TerminalView\.|(?:Chat)?FilePreview(?:Selection|Resize)?\.))/
 const replacements = {
     switch: 'Switch', find: 'FindField', copy: 'CopyButton', button: 'Button',
+    dialog: 'Dialog', field: 'Input, Select or TextArea',
     font: 'text-ds-meta, text-ds-control, text-ds-label or text-ds-detail-title',
     background: 'bg-ds-page, bg-ds-surface or bg-ds-fill'
 }
 
 const size = /^[\d.]+(?:px|rem|em)$/
 const color = /^(?:#[\da-f]+\b|(?:rgba?|hsla?|oklch)\(|black\b|white\b)/i
+const nonFieldType = /['"](?:button|checkbox|color|file|hidden|image|radio|range|reset|submit)['"]/i
+
+function markedDialog(node) {
+    const tag = node.tagName.getText()
+    if (tag === 'dialog') return true
+    if (!/^[a-z]/.test(tag)) return false
+    return node.attributes.properties.some(attr => {
+        if (!ts.isJsxAttribute(attr)) return false
+        const name = attr.name.getText()
+        const value = attr.initializer?.getText() ?? ''
+        return (name === 'role' && /['"]alertdialog['"]/.test(value)) ||
+            (name === 'aria-modal' && (!value || /\btrue\b/.test(value)))
+    })
+}
+
+function dialogLayer(node, css) {
+    if (!/\bfixed\b/.test(css) || !/\binset-0\b/.test(css) || !/\b(?:justify|place-items)-center\b/.test(css)) return false
+    return !ts.isJsxOpeningElement(node) || !node.parent.children.some(child => {
+        const panel = ts.isJsxElement(child) ? child.openingElement : child
+        return (ts.isJsxOpeningElement(panel) || ts.isJsxSelfClosingElement(panel)) &&
+            (panel.tagName.getText() === 'Dialog' || markedDialog(panel))
+    })
+}
 
 function fileChecker(tree) {
     const options = { noLib: true, noResolve: true, types: [], target: ts.ScriptTarget.Latest }
@@ -78,13 +102,17 @@ function scan(file, source) {
             const at = line(node.getStart())
             const native = /^[a-z]/.test(tag)
             const button = tag === 'button' || (native && /['"]button['"]/.test(attr('role')))
-            const css = button ? classes(attrs.get('className')) : ''
+            const css = native ? classes(attrs.get('className')) : ''
             const content = ts.isJsxOpeningElement(node) ? node.parent.getText() : node.getText()
+            const canBeLayer = native && (!attr('role') || /['"]dialog['"]/.test(attr('role')))
+            if (markedDialog(node) || (canBeLayer && dialogLayer(node, css))) add('dialog', at)
             if ((native && /['"]switch['"]/.test(attr('role'))) ||
                 (button && !attr('role') && /rounded-full/.test(css) && /\bw-/.test(css) && /\bh-/.test(css) && /translate-x-|aria-pressed|aria-checked/.test(content))) {
                 add('switch', at)
             } else if (tag === 'input' && ['type', 'role', 'placeholder', 'aria-label'].some(name => /find|filter|search|찾기|검색/i.test(attr(name)))) {
                 add('find', at)
+            } else if (tag === 'select' || tag === 'textarea' || (tag === 'input' && !nonFieldType.test(attr('type')))) {
+                add('field', at)
             } else if (button) {
                 if (/copy|clipboard\.writeText/i.test([attr('onClick'), attr('aria-label'), attr('title')].join(' ')) || /<Copy\b|>\s*Copy\b/.test(content)) {
                     add('copy', at)
