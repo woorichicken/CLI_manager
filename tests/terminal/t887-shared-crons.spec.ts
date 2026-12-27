@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Locator, type Page } from '@playwright/test'
 import fs from 'fs'
 import path from 'path'
 import { agent, withTwoMacs } from './fixtures/two-macs'
@@ -11,12 +11,12 @@ import { openLoopTab, resizeMainWindow } from './helpers'
  * answer its jobs stay, read only. T887_SHOTS · T887_LABEL save captures (1200×800, 900×700); T887_BEFORE=1 only those.
  */
 
-async function shot(page: Page, name: string): Promise<void> {
+async function shot(page: Page, name: string, target: Page | Locator = page): Promise<void> {
     if (!process.env.T887_SHOTS) return
     fs.mkdirSync(process.env.T887_SHOTS, { recursive: true })
     await page.mouse.move(700, 780)
     await page.waitForTimeout(400)
-    await page.screenshot({ path: path.join(process.env.T887_SHOTS, `${name}-${process.env.T887_LABEL ?? 'run'}.png`) })
+    await target.screenshot({ path: path.join(process.env.T887_SHOTS, `${name}-${process.env.T887_LABEL ?? 'run'}.png`) })
 }
 
 test('T887 the Mini\'s jobs, looked at and changed on the MacBook', async () => {
@@ -123,5 +123,35 @@ test('T887 the Mini\'s jobs, looked at and changed on the MacBook', async () => 
         await shot(page, '4-off')
         await resizeMainWindow(mac.app, 900, 700)
         await shot(page, '5-off-narrow')
+    })
+})
+
+test('T887 the owner marks and a refused edit name the same registered Mac', async () => {
+    await withTwoMacs(undefined, async ({ mac: { page }, miniCall }) => {
+        const renamed = await page.evaluate(() => window.api.updateRemoteHost('h-mini', { name: 'Studio' }))
+        expect(renamed.ok).toBe(true)
+        const made = await miniCall('POST', '/v1/crons', { name: 'Daily briefing', schedule: '0 8 1 1 *', agent: 'claude', cwd: '/tmp', prompt: 'Summarize the open tasks.' })
+        expect(made.status).toBe(201)
+        await openLoopTab(page)
+        await page.getByRole('button', { name: 'Autocron', exact: true }).first().click()
+        const row = page.getByTestId('autocron-owner-item').filter({ hasText: 'Daily briefing' })
+        await row.click({ timeout: 40_000 })
+        const detail = page.getByTestId('autocron-owner-detail')
+        await expect(detail.getByTestId('autocron-owner-edit')).toBeEnabled({ timeout: 20_000 })
+
+        const confirm = page.waitForEvent('dialog')
+        const remove = detail.getByTestId('autocron-owner-delete').click()
+        const dialog = await confirm
+        const changed = await miniCall('POST', `/v1/crons/${made.json.cron.id}`, { schedule: '5 8 1 1 *' })
+        if (changed.status === 200) await dialog.accept()
+        else await dialog.dismiss()
+        await remove
+        expect(changed.status).toBe(200)
+        await expect(detail.getByTestId('autocron-owner-message')).toContainText('changed on Studio meanwhile', { timeout: 20_000 })
+        await shot(page, 'desktop-autocron', page.getByTestId('autocron-panel'))
+        await expect(row.locator('[data-owner-mac]')).toHaveText('Studio')
+        await expect(detail.locator('[data-owner-mac]')).toHaveText('Studio')
+        await expect(detail.locator('dt:has-text("Runs on") + dd')).toHaveText('Studio')
+        expect(dialog.message()).toContain('on Studio?')
     })
 })

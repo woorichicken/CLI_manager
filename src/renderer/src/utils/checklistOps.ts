@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ChecklistEdit, WholeChecklist } from '../../../shared/sharedChecklists'
 import type { Checklist, ChecklistItem } from '../../../shared/types'
+import { ownerMacName } from '../../../shared/sharedCrons'
 import { asOfWords } from '../../../shared/hostCatalog'
 import type { HeaderChecklist } from '../hooks/useChecklists'
 
@@ -79,7 +80,7 @@ function there(list: HeaderChecklist, seen: Seen, say: (problem: string | null) 
     // an edit with nothing to compare would be taken whatever the item says by now
     const guarded = async (edit: ChecklistEdit, rev: string | undefined): Promise<ChecklistOpResult> => {
         if (rev) return ask(edit, rev)
-        const message = `Still reading it from ${mac.name} — try again in a moment.`
+        const message = `Still reading it from ${ownerMacName(mac)} — try again in a moment.`
         say(message)
         return { ok: false, message }
     }
@@ -176,9 +177,9 @@ export function useChecklistOps(list: HeaderChecklist | null): ChecklistInPanel 
     const askedHere = useMemo(() => new Set([...asked].filter((entry) => entry.startsWith(`${of} `)).map((entry) => entry.slice(`${of} `.length))), [asked, of])
 
     const why = !mac ? null
-        : mac.older ? `${mac.name} runs an older CLI Manager — update it to change its checklists from here.`
-            : !mac.reachable ? `Can't reach ${mac.name}${mac.asOf ? ` · as of ${asOfWords(mac.asOf)}` : ''}. It can be read, not changed, until it answers.`
-                : !mac.direct ? `${mac.name} is known here only through another Mac. Add it in Settings › Remote hosts to change its checklists from here.` : null
+        : mac.older ? `${ownerMacName(mac)} runs an older CLI Manager — update it to change its checklists from here.`
+            : !mac.reachable ? `Can't reach ${ownerMacName(mac)}${mac.asOf ? ` · as of ${asOfWords(mac.asOf)}` : ''}. It can be read, not changed, until it answers.`
+                : !mac.direct ? `${ownerMacName(mac)} is known here only through another Mac. Add it in Settings › Remote hosts to change its checklists from here.` : null
     const partly = unread && unread.of === of && !view.titleWhole ? `Only a short copy is shown: ${unread.message} Trying again…` : null
     return {
         shown: view.shown, readOnly: why !== null, ops, problem: why ?? said.get(of ?? id ?? '') ?? partly, asked: askedHere,

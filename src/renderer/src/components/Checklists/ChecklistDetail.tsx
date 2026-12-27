@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useMemo, useRef } from 'react'
 import { Plus } from 'lucide-react'
+import { ownerMacName } from '../../../../shared/sharedCrons'
 import type { Workspace } from '../../../../shared/types'
 import { checklistProgress } from '../../../../shared/bots'
 import type { CurrentChecklist } from '../../hooks/useChecklists'
@@ -83,7 +84,7 @@ export function ChecklistDetail({ nav, workspaces, todayKey, addRef, onShowSessi
             </div>
             <div className="flex flex-wrap items-center gap-1.5 px-3 pt-1.5 pb-2 text-[11px] text-gray-400">
                 {other && <OwnerMacMark mac={other.mac} />}
-                {other?.project && <span data-testid="checklist-project-name" className="max-w-[14rem] truncate" title={`Project on ${other.mac.name}`}>{other.project}</span>}
+                {other?.project && <span data-testid="checklist-project-name" className="max-w-[14rem] truncate" title={`Project on ${ownerMacName(other.mac)}`}>{other.project}</span>}
                 {!other && (
                     <select
                         data-testid="checklist-project"

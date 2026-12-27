@@ -3,7 +3,7 @@ import { Play, RotateCcw, Trash2 } from 'lucide-react'
 import { Button, CopyButton, ListRow } from '../ui'
 import type { LoopStatus } from '../../../../shared/types'
 import { asOfWords } from '../../../../shared/hostCatalog'
-import type { OwnerCronChoices, OwnerMac } from '../../../../shared/sharedCrons'
+import { ownerMacName, type OwnerCronChoices, type OwnerMac } from '../../../../shared/sharedCrons'
 import type { OwnerLoopAction } from '../../../../shared/sharedLoops'
 import type { OwnerCopy } from '../../hooks/useSharedCrons'
 import { formatRelativeTime } from '../../utils/loopTime'
@@ -42,15 +42,17 @@ export function OwnerLoopRow({ loop, selected, onPick }: { loop: OwnerLoop; sele
 }
 
 function whyReadOnly(mac: OwnerMac): string | null {
-    if (mac.older) return `${mac.name} runs an older CLI Manager — update it to change its loops from here.`
-    if (!mac.reachable) return `Can't reach ${mac.name}${mac.asOf ? ` · as of ${asOfWords(mac.asOf)}` : ''}. It can't be changed from here meanwhile.`
-    if (!mac.direct) return `${mac.name} is known here only through another Mac. Add it in Settings › Remote hosts to change its loops from here.`
+    const macName = ownerMacName(mac)
+    if (mac.older) return `${macName} runs an older CLI Manager — update it to change its loops from here.`
+    if (!mac.reachable) return `Can't reach ${macName}${mac.asOf ? ` · as of ${asOfWords(mac.asOf)}` : ''}. It can't be changed from here meanwhile.`
+    if (!mac.direct) return `${macName} is known here only through another Mac. Add it in Settings › Remote hosts to change its loops from here.`
     return null
 }
 
 /** A loop of another Mac: how it goes, and what can be asked of it. Its terminal is on that Mac. */
 export function OwnerLoopDetail({ loop }: { loop: OwnerLoop }): React.ReactElement {
     const { copy, mac } = loop
+    const macName = ownerMacName(mac)
     const [busy, setBusy] = useState<OwnerLoopAction | null>(null)
     const [message, setMessage] = useState<string | null>(null)
     const readOnly = whyReadOnly(mac)
@@ -67,7 +69,7 @@ export function OwnerLoopDetail({ loop }: { loop: OwnerLoop }): React.ReactEleme
         if (window.confirm(question)) void act(action)
     }
     const rows: Array<[string, React.ReactNode]> = [
-        ['Runs on', <span className="flex items-center gap-1"><span className="min-w-0">{mac.name}</span><CopyButton className="-my-1.5" label="Mac name" value={mac.name} /></span>],
+        ['Runs on', <span className="flex items-center gap-1"><span className="min-w-0">{macName}</span><CopyButton className="-my-1.5" label="Mac name" value={macName} /></span>],
         ['Folder', copy.folder && copy.folder !== '—' ? <span className="flex items-center gap-1"><span className="min-w-0">{copy.folder}</span><CopyButton className="-my-1.5" label="folder" value={copy.folder} /></span> : '—'],
         ['Now', !mac.reachable ? 'not known' : STATUS_WORDS[status ?? 'stopped']],
         ['Rounds', String(copy.loopCount)],
@@ -83,11 +85,11 @@ export function OwnerLoopDetail({ loop }: { loop: OwnerLoop }): React.ReactEleme
                 </div>
                 <div className="flex flex-wrap gap-2 shrink-0" title={readOnly ?? undefined}>
                     {copy.running ? (
-                        <Button disabled={off} onClick={() => confirmed(`Restart "${copy.name}" on ${mac.name}? What it is doing now is stopped.`, 'restart')} data-testid="loop-owner-restart"><RotateCcw size={14} /> {busy === 'restart' ? 'Restarting…' : 'Restart'}</Button>
+                        <Button disabled={off} onClick={() => confirmed(`Restart "${copy.name}" on ${macName}? What it is doing now is stopped.`, 'restart')} data-testid="loop-owner-restart"><RotateCcw size={14} /> {busy === 'restart' ? 'Restarting…' : 'Restart'}</Button>
                     ) : (
                         <Button disabled={off} onClick={() => void act('start')} data-testid="loop-owner-start"><Play size={14} /> {busy === 'start' ? 'Starting…' : 'Start'}</Button>
                     )}
-                    <Button disabled={off} onClick={() => confirmed(`Remove "${copy.name}" from the loops on ${mac.name}? What runs in it is ended; its folder stays.`, 'remove')} iconOnly variant="danger" aria-label="Remove" title="Remove" data-testid="loop-owner-remove"><Trash2 size={14} /></Button>
+                    <Button disabled={off} onClick={() => confirmed(`Remove "${copy.name}" from the loops on ${macName}? What runs in it is ended; its folder stays.`, 'remove')} iconOnly variant="danger" aria-label="Remove" title="Remove" data-testid="loop-owner-remove"><Trash2 size={14} /></Button>
                 </div>
             </div>
             {readOnly && <p className="mt-3 text-ds-control text-ds-warning" data-testid="loop-owner-readonly">{readOnly}</p>}
@@ -153,7 +155,7 @@ export function NewLoopForm({ macs, onDone }: { macs: OwnerMac[]; onDone: () => 
                     <span className={LABEL}>On which Mac</span>
                     <select className={FIELD} value={macId} onChange={(event) => { setMacId(event.target.value); setFolder(''); setError(null) }} data-testid="loop-form-mac">
                         {!macId && <option value="">Pick a Mac…</option>}
-                        {macs.map((entry) => <option key={entry.id} value={entry.id} disabled={!entry.reachable || entry.older}>{entry.name}{!entry.reachable ? ' — can\'t be reached' : entry.older ? ' — runs an older CLI Manager' : ''}</option>)}
+                        {macs.map((entry) => <option key={entry.id} value={entry.id} disabled={!entry.reachable || entry.older}>{ownerMacName(entry)}{!entry.reachable ? ' — can\'t be reached' : entry.older ? ' — runs an older CLI Manager' : ''}</option>)}
                     </select>
                 </label>
                 <label>
@@ -166,7 +168,7 @@ export function NewLoopForm({ macs, onDone }: { macs: OwnerMac[]; onDone: () => 
                 <label>
                     <span className={LABEL}>First prompt</span>
                     <textarea className={`${FIELD} h-24 font-mono`} value={prompt} onChange={(event) => { setPrompt(event.target.value); setError(null) }} placeholder="/loop 10m look at the queue and work on the next one" data-testid="loop-form-prompt" />
-                    <span className="mt-1 block text-ds-meta text-ds-ink-2">Claude Code starts in that folder{mac ? ` on ${mac.name}` : ''}, and this is typed once it is up.</span>
+                    <span className="mt-1 block text-ds-meta text-ds-ink-2">Claude Code starts in that folder{mac ? ` on ${ownerMacName(mac)}` : ''}, and this is typed once it is up.</span>
                 </label>
                 {error && <p className="text-ds-control text-ds-danger" role="alert" data-testid="loop-form-error">{error}</p>}
                 <div className="flex gap-2">

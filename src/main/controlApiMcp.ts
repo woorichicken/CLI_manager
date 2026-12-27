@@ -1,3 +1,4 @@
+import { BOT_TIDY_MAX_NEW, BOT_TIDY_READD_DAYS, BOT_TIDY_REMOVE_SHARE, BOT_TIDY_TARGET_LINES } from '../shared/botMemoryTidy'
 import { TEXT_HOOK_MAX_CHARACTERS } from '../shared/textHooks'
 import { ApiChecklist, ApiOutput, ApiWaitResult, ControlApiError, ControlApiService, NAMED_KEYS } from './ControlApiService'
 import { BOT_GIF_MAX_BYTES, BOT_GIF_MAX_FRAMES, BOT_GIF_MAX_SIDE } from '../shared/bots'
@@ -35,7 +36,7 @@ When the user explicitly asks to split the conversation — to move one topic in
 
 The user may post session notices — «today, Claude runs on the work account» — that CLI Manager types into sessions with "[Notice · …]" in front. Take one as standing context, do not reply to it, and go on with your work. When you start and after your context is compacted, list_notices mine: true shows the ones in effect for you.
 
-When you need the user's hands — sign in to something in a browser, review a page or a diff, answer a question you cannot decide — call inbox_notify. The request shows in CLI Manager's inbox with your session, and it is marked read when the user opens your session. Keep the text to one line saying what to do; put the page in url.
+When you need the user's hands — sign in to something in a browser, review a page or a diff, answer a question you cannot decide — call inbox_notify. The request appears in CLI Manager's inbox. Opening your session leaves it unread. Keep the text to one line saying what to do and put the page in url.
 
 Rules: the first time you read, type into, wait on or focus a session it is marked as AI-driven and highlighted in green, so the user can see where you are working. They may type into it or disconnect it at any time — re-read the screen before acting. If a call reports "disconnected", the user took the session back: stop working in it unless they ask you to continue. Closing a session kills whatever runs in it; never close one you did not open unless the user asked. If a screen shows a question (awaitingInput: true) — a permission prompt, or Claude Code asking whether to trust a new folder — read the options and answer with send_input keys (e.g. ["down","enter"], ["1"]); text is refused until the question is gone. Trusting a folder or approving an action is the user's call: only accept when the user's request clearly covers it.`
 
@@ -450,7 +451,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'inbox_notify',
         description:
-            "Ask the user for something only they can do — sign in (login), look at a result (review), answer a question (question), or anything else (other). It appears in CLI Manager's inbox with a count and a Dock badge; clicking it opens your session, and opening your session marks it read. Repeating the same unread request does not add a second one. The session is session_id, or the one in your X-Caller-Session header.",
+            "Ask the user for something only they can do — sign in (login), look at a result (review), answer a question (question), or anything else (other). It appears in CLI Manager's inbox with a count and a Dock badge. Clicking the request opens the session. Opening a session does not mark its requests as read. The user can check it off or choose Mark all read. To mark a resolved request as read, use clim inbox read <request-id> (POST /v1/inbox/:id/read). Repeating the same unread request does not add a second one. The session is session_id, or the one in your X-Caller-Session header.",
         inputSchema: {
             type: 'object',
             properties: {
@@ -1026,7 +1027,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'bot_memory_tidy',
         description:
-            "Tidy a bot's MEMORY.md from a draft: { keep: [lines kept], merge: [{ from: [lines], into: \"YYYY-MM-DD one line\" }], retire: [lines moved to memory/archive.md], add: [\"YYYY-MM-DD new line\", at most 6] }. Without draft, the bot's .climanager/tidy/draft.json is read. Every dated line goes in exactly one of keep, merge.from or retire; lines without a date are the owner's and stay. Refused when it names a line not in MEMORY.md, touches an owner's line, takes out more than a fifth, adds back a line retired in the last 14 days, or writes something that looks like a secret. dry: check only. The app writes the file — one Undo puts it back.",
+            `Tidy a bot's MEMORY.md using a draft like { keep: [lines kept], merge: [{ from: [lines], into: "YYYY-MM-DD one line" }], retire: [lines moved to memory/archive.md], add: ["YYYY-MM-DD new line"] }. Write at most ${BOT_TIDY_MAX_NEW} new lines in total. Each add entry counts. Each merge.into also counts unless it matches one of its own from lines, ignoring list markers and differences in whitespace. Without draft, the bot's .climanager/tidy/draft.json is read. Leave the "Owner" or "주인" section untouched. Without one, preserve bullets that do not start with a date. Account for each remaining bullet once. Retirements and merges may remove up to 1/${BOT_TIDY_REMOVE_SHARE} of all original bullets (round up) or enough to leave ${BOT_TIDY_TARGET_LINES}, whichever allows more. A merge of N bullets removes N − 1. The app refuses drafts with missing lines, possible secrets or lines restored within ${BOT_TIDY_READD_DAYS} days of retirement. Set dry to true to check without writing. The app writes the file. One Undo puts it back.`,
         inputSchema: {
             type: 'object',
             properties: {
@@ -1158,7 +1159,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'list_session_relations',
         description:
-            'The sessions related to this one (shown in its Related dialog): which it opened, which opened it, which were added by hand. Pairs the user removed are not listed.',
+            'List the sessions directly related to this one, including the kind and direction of each link. View related sessions in Map › Around <session> › List. Pairs the user removed are not listed.',
         inputSchema: { type: 'object', properties: { ...sessionIdProperty }, required: ['session_id'] }
     },
     {

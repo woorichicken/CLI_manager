@@ -41,6 +41,8 @@ test('T921 the Mini\'s requests in the MacBook\'s bell', async () => {
         const row = popover.locator(`[data-inbox-request="${first}"]`)
         await expect(row).toContainText('Mini lead')
         await expect(row.locator('[data-owner-mac]')).toHaveText('Mini')
+        expect((await page.evaluate(() => window.api.updateRemoteHost('h-mini', { name: 'Studio' }))).ok).toBe(true)
+        await expect(row.locator('[data-owner-mac]')).toHaveText('Studio')
         await expect(popover.locator('[data-inbox-request]').filter({ hasText: 'Look at the draft' }).locator('[data-owner-mac]')).toHaveCount(0)
         await shot(page, '1-bell')
 

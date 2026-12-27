@@ -465,8 +465,8 @@ export class HostCatalog {
     }
 
     /** Every Remote hosts entry that leads to a Mac: it can be listed under two names. */
-    hostsOf(macId: string): HostSessionsHost[] {
-        return this.deps.hosts().filter((host) => this.leadsTo(host) === macId)
+    hostsOf(macId: string, hosts = this.deps.hosts()): HostSessionsHost[] {
+        return hosts.filter((host) => this.leadsTo(host) === macId)
     }
 
     /** The Mac an entry leads to; null: nobody answered yet, or not since the person changed its address. */
@@ -488,7 +488,11 @@ export class HostCatalog {
     }
 
     nameOf(macId: string): string | undefined {
-        return this.store.mac(macId)?.name
+        return this.displayName(macId, this.hostsOf(macId))
+    }
+
+    private displayName(macId: string, current: HostSessionsHost[]): string | undefined {
+        return current[0]?.name ?? this.store.mac(macId)?.name
     }
 
     private views(): Map<string, HostReachView> {
@@ -577,12 +581,14 @@ export class HostCatalog {
         const hosts = this.deps.hosts()
         return this.store.macIds().filter((id) => id !== this.store.me.id && this.inRange(id)).map((id) => {
             const entries = hosts.filter((host) => this.entries.get(host.hostId)?.macId === id)
+            const current = this.hostsOf(id, entries)
             // kept while its address leads to nobody known: what waits for that Mac is told once it answers there
-            const direct = this.bestHost(entries.filter((host) => this.leadsTo(host) === id), views) ?? this.bestHost(entries, views)
+            const direct = this.bestHost(current, views) ?? this.bestHost(entries, views)
             const view = direct ? views.get(direct.host.hostId) : views.get(`mac:${id}`)
             const appClosed = !!direct && this.apiDown(direct.host.hostId)
             return {
-                id, name: this.store.mac(id)?.name ?? '', direct: !!direct, hostIds: entries.map((host) => host.hostId), older: direct?.older ?? false,
+                id, name: this.store.mac(id)?.name ?? '', displayName: this.displayName(id, current),
+                direct: !!direct, hostIds: entries.map((host) => host.hostId), older: direct?.older ?? false,
                 reachable: !!view && !view.unreachable && !appClosed && (!direct || this.leadsTo(direct.host) === id),
                 asOf: view?.asOf ?? (appClosed ? this.entries.get(direct!.host.hostId)!.readAt : null)
             }

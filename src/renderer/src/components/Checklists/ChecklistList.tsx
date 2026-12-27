@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react'
 import { Plus } from 'lucide-react'
+import { ownerMacName } from '../../../../shared/sharedCrons'
 import type { Workspace } from '../../../../shared/types'
 import { checklistProgress, itemState } from '../../../../shared/bots'
 import { checklistKey, type CurrentChecklist, type HeaderChecklist } from '../../hooks/useChecklists'
@@ -56,7 +57,7 @@ export function ChecklistList({ nav, workspaces, activeWorkspaceId, todayKey, st
                     >
                         <option value="">All Macs</option>
                         <option value="this">This Mac</option>
-                        {macs.map((mac) => <option key={mac.id} value={mac.id}>{mac.name}</option>)}
+                        {macs.map((mac) => <option key={mac.id} value={mac.id}>{ownerMacName(mac)}</option>)}
                     </select>
                 )}
                 {!writing && (
