@@ -454,6 +454,7 @@ export class ConversationService {
      * so they outlive a closed view, until Retry or ✕ (or the session closes). Never typed again on their own.
      */
     private readonly unsent = new Map<string, UnsentItem[]>()
+    private readonly sends = new Set<{ sessionId: string }>()
     /**
      * Threads whose first message went with the brief while this app runs (fb-1204 a71d6af7): a second message sent
      * before the agent records the first must not get it again. After a restart the transcript says it (`needsBrief`).
@@ -513,6 +514,16 @@ export class ConversationService {
             if (this.lanes.get(sessionId) === tail) this.lanes.delete(sessionId)
         })
         return run
+    }
+
+    /** Sessions with a message or an answer on its way into the terminal. */
+    sendsUnderway(): string[] {
+        return [...this.lanes.keys(), ...[...this.sends].map((send) => send.sessionId)]
+    }
+
+    /** Messages that wait for a turn to end or did not go, in all sessions. They are in memory only: a quit drops them. */
+    messagesHeld(): number {
+        return [...this.watched.values(), ...[...this.unsent.values()].map((queue) => ({ queue }))].reduce((sum, { queue }) => sum + queue.length, 0)
     }
 
     /** The session closed: forget it, queued text included. */
@@ -917,6 +928,16 @@ export class ConversationService {
 
     /** `from`: who sends it, when not this Mac (ChatSender). */
     async send(sessionId: string, raw: string, from?: From, options: ChatSendOptions = {}): Promise<ChatSendResult> {
+        const underway = { sessionId }
+        this.sends.add(underway)
+        try {
+            return await this.sendNow(sessionId, raw, from, options)
+        } finally {
+            this.sends.delete(underway)
+        }
+    }
+
+    private async sendNow(sessionId: string, raw: string, from: From | undefined, options: ChatSendOptions): Promise<ChatSendResult> {
         const sender = senderOf(from)
         const text = raw.replace(/\s+$/, '')
         if (!text.trim()) return { status: 'rejected', reason: 'empty', message: 'Nothing to send.' }

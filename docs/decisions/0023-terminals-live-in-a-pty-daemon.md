@@ -3,7 +3,7 @@ description: When changing who owns a terminal's pty (the app or the terminal da
 authority: Rationale for running ptys in a separate Node daemon the app reattaches to, the stage-1 compatibility rule (same protocol keeps the old daemon, a new protocol starts its own), and what was measured before building it
 status: proposed
 owner: maintainer
-last-reviewed: 2026-12-06
+last-reviewed: 2026-12-27
 ---
 
 # 0023. Terminals can live in a pty daemon the app reattaches to
@@ -97,6 +97,7 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
   - `install-update` with the switch on: `killAll({ keepDaemonPtys: true })` — the daemon's ptys are let go, not ended;
     ptys in the app end as before. The new version takes them over. With the switch off they end as at a quit (QA-05).
   - The app crashing or being killed: the daemon's ptys keep running (T409).
+  - ⌘Q's «Quit, Keep N Sessions Running»: let go of, as in an update («Quitting and keeping sessions» below).
   - «Terminate All & Quit», the tray's Quit, a deleted session, and the test app's quit: end them, then `shutdown`.
   - The daemon exits by itself after 10 s with no pty and no app connected.
 - **Stage 1 compatibility rule — the protocol number decides** (herdr's default «keep compatible servers»). The socket
@@ -229,8 +230,53 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
 - **Claude's fullscreen renderer.** Claude Code 2.1.337 may run on the alternate screen (`tui: fullscreen`, a trial it
   turns on by itself): there is no terminal scrollback to keep, with or without the daemon. With `tui: default` the
   real-claude run (T415: 200 lines, app SIGKILLed mid-answer, relaunch at another size) lost and broke nothing.
-- **The quit dialog** still offers only «Keep Running in Background» / «Terminate All & Quit». Whether to add «Quit,
-  keep sessions» is a person's decision.
+- **The quit dialog** — decided 2026-12-26, «Quitting and keeping sessions» below.
+
+## Quitting and keeping sessions (2026-12-27)
+
+The person, 2026-12-26: ⌘Q gets «Quit, Keep N Sessions Running». Asked for first in PR #336 (2026-12-08); rebuilt on the
+quit paths of 1.64.0. The dialog is `src/main/quitDialog.ts`, the order of a quit is `quitPhase` in `src/main/index.ts`.
+
+| Button | What it does |
+| --- | --- |
+| **Keep Running in Background** (default, Enter) | As before: the window hides, everything runs on. |
+| Quit, Keep N Sessions Running | Histories are saved, the app's own shells end, the host's are let go of. The next start takes them over. |
+| Terminate All & Quit | As before: every shell and the host end. |
+
+- **The background one stays the default** (the person, 2026-12-08): the other also stops phone access, Autocron and the
+  AI Control API, which the dialog says in one line.
+- **N is what the host says it runs**, asked when ⌘Q is pressed: a session no view took over yet counts, one that ended
+  does not, another Mac's never does. Shells in the app itself (opened before the switch went on, or «Start a new shell»)
+  end at any quit and are named on a line of their own. Nothing in the host, or the switch off: the dialog before, word
+  for word.
+- **A host that is there and does not answer within a second**: no number, and the dialog says that what runs in it is not
+  known and that Terminate All & Quit may not end it — also when the app knows of nothing in it.
+- **A quit that keeps sessions ends none of the host's shells, and neither does the start after it.** Whether anybody used
+  a shell cannot be told from its processes: a first version opened idle ones anew at the next start, and a line another
+  Mac had written into one went with it (review, 2026-12-27).
+- **One count, right before the host is let go of** (`notInYet` in `src/main/index.ts`): messages on their way, first
+  prompts, words that wait to go in, a phone's line whose Enter comes a moment later, start commands, the connection to
+  the host, and what a host — this Mac's or another's — has not read yet (a long paste into one that does not answer is in
+  the app's memory only). While any is left the quit looks again; at zero the host is let go of in the same breath, so nothing begins in between, and what comes later finds no terminal.
+  No entrance knows of a quit — closing each of them was tried, and every review found one more. **A new way to type into
+  a terminal that is neither written at once nor in `inTypingLane` or the Chat's lane has to be added to that count.**
+- **A start command is waited for until the app typed it or nothing is left to type it** (its window closed or loaded anew):
+  keys typed into that shell before it say nothing about it.
+- **What is promised is this Mac's sessions.** A shell in another Mac's terminal host stays there however this app goes, and
+  its start command is not waited for. Of words sent there only those still in this app are counted: what ssh took is not known.
+- **Fifteen seconds from the choice, whatever else goes on.** Then the app does not quit and says what is left in which
+  session. Messages that wait in Chat live in the app's memory only: the dialog says how many are lost, and is drawn again
+  when there are more of them by then.
+- **An End** pressed while the app waits is carried out at once, without Undo.
+- **⌘Q again** while the dialog is up or the histories are saved changes nothing. Before, a second ⌘Q let the app go before
+  the shells were ended, so with the switch on «Terminate All & Quit» left them all running.
+- **An update** goes past the dialog and does what it did before; one started while the dialog is up wins over whatever is
+  answered there. Pressed while the quit waits, Install does nothing by itself later: a quit called off says that
+  nothing was installed.
+- **With no terminal, nothing to undo and no host** the quit is not held back even for a moment: a log out or shutdown of
+  the Mac asks in the same way.
+- **The tray's Quit** still ends everything without asking, so the rolling-back steps below hold.
+- Test mode quits without asking; `CLIMANAGER_TEST_QUIT_DIALOG=1` brings the dialog back (T1588, T1589).
 
 ## Eighth follow-up — the open decisions made (2026-12-07)
 
@@ -305,8 +351,8 @@ the fix; T404 (unit) · T405 (app). Orca 04039cd (MIT) is the reference unless s
   ours rewrote it, the kept one is refused: count, end and the start check try the kept token, then the shared file
   (qa round 9: no Settings button, nothing could end it; T404 «QA-01 (qa round 9)», with the real old-p2 build). Orca
   does not take over a drained legacy daemon either; it retires it.
-- **Going back to a release without the daemon** (QA-05): Settings says, while the switch is on, to quit or turn it off
-  first. Off, while the host still runs terminals, «End N sessions kept running in the background» ends them and the
+- **Going back to a release without the daemon** (QA-05): Settings says, while the switch is on, to quit with «Terminate
+  All & Quit» or turn it off first. Off, while the host still runs terminals, «End N sessions kept running in the background» ends them and the
   host (each open one offers a new shell in the app), and an update with the switch off ends them as a quit does
   (T408).
 

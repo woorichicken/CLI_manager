@@ -480,6 +480,7 @@ const api = {
         ipcRenderer.invoke('download-update'),
     installUpdate: (): Promise<void> =>
         ipcRenderer.invoke('install-update'),
+    installUpdateLater: (): void => ipcRenderer.send('install-update-later'),
     onUpdateStatus: (callback: (status: { status: string; version?: string; percent?: number; message?: string; downloadFailed?: boolean }) => void): () => void => {
         const listener = (_: any, data: any) => callback(data)
         ipcRenderer.on('update-status', listener)

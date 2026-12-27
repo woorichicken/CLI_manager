@@ -883,6 +883,7 @@ const FOLDERS_ARE_LOCAL = 'Session folders differ between Macs: a notice for a f
 export class ControlApiService {
     private readonly lastEscapeAt = new Map<string, number>()
     private readonly typingLanes = new Map<string, Promise<void>>()
+    private readonly firstPrompts = new Set<string>()
     /** Read with controlGeneration, raised with endControlGeneration; never lowered or dropped, since an id can come back. */
     private readonly controlGenerations = new Map<string, number>()
     /** Bot sessions whose preamble is being typed: the stored mark stays until the message is seen submitted. */
@@ -905,6 +906,21 @@ export class ControlApiService {
     /** Asked once a new session's start is over, before what else kept its first message out: a release comes first. */
     private releasedSince(sessionId: string, generation: number): ControlApiError | null {
         return this.controlGeneration(sessionId) === generation ? null : stoppedByRelease(false)
+    }
+
+    /** Sessions with input on its way, or with a first prompt the app still has to give. */
+    inputUnderway(): string[] {
+        return [...this.typingLanes.keys(), ...[...this.firstPrompts].filter((id) => !this.deps.starts?.agentHasPrompt(id))]
+    }
+
+    /** `began` names the session once there is one. */
+    private async givingFirstPrompt<T>(work: (began: (sessionId: string) => void) => Promise<T>): Promise<T> {
+        let session: string | null = null
+        try {
+            return await work((sessionId) => this.firstPrompts.add(session = sessionId))
+        } finally {
+            if (session !== null) this.firstPrompts.delete(session)
+        }
     }
 
     inTypingLane<T>(terminalId: string, work: () => Promise<T>): Promise<T> {
@@ -1094,7 +1110,14 @@ export class ControlApiService {
     }
 
     /** The first prompt of a loop just started: waits for its agent, and says what went wrong. */
-    async typeFirstLoopPrompt(terminalId: string, prompt: string): Promise<string | null> {
+    typeFirstLoopPrompt(terminalId: string, prompt: string): Promise<string | null> {
+        return this.givingFirstPrompt((began) => {
+            began(terminalId)
+            return this.typeFirstLoopPromptNow(terminalId, prompt)
+        })
+    }
+
+    private async typeFirstLoopPromptNow(terminalId: string, prompt: string): Promise<string | null> {
         const generation = this.controlGeneration(terminalId)
         if (!(await this.waitForStartup(terminalId, true))) return 'The agent did not finish starting within a minute, so the prompt was not typed.'
         if (this.deps.mirror.showsAwaitingInput(terminalId)) return 'It asks a question first (for example whether to trust this folder), so the prompt was not typed. Answer it in the Loop tab.'
@@ -1398,7 +1421,11 @@ export class ControlApiService {
     }
 
 
-    async openSession(input: OpenSessionInput): Promise<OpenSessionResult> {
+    openSession(input: OpenSessionInput): Promise<OpenSessionResult> {
+        return this.givingFirstPrompt((began) => this.openSessionNow(input, began))
+    }
+
+    private async openSessionNow(input: OpenSessionInput, began: (sessionId: string) => void): Promise<OpenSessionResult> {
         const role = input.role === undefined ? undefined : this.checkRole(input.role)
         if (input.tags !== undefined && !Array.isArray(input.tags)) {
             throw new ControlApiError(400, 'bad_request', 'tags must be an array of strings.')
@@ -1500,6 +1527,7 @@ export class ControlApiService {
         const caller = input.caller && this.hasSession(input.caller) ? input.caller : undefined
         const generation = this.controlGeneration(session.id)
         const hasPrompt = Boolean(input.prompt?.trim())
+        if (hasPrompt) began(session.id)
         if (hasPrompt && !remote && !input.bot) this.offerFirstPrompt(session.id, command, input.prompt!, () => this.controlGeneration(session.id) === generation)
 
         this.deps.mirror.attach(session.id)
@@ -1614,7 +1642,11 @@ export class ControlApiService {
         return result
     }
 
-    async openFork(input: ForkOpenInput): Promise<ForkOpenResult> {
+    openFork(input: ForkOpenInput): Promise<ForkOpenResult> {
+        return this.givingFirstPrompt((began) => this.openForkNow(input, began))
+    }
+
+    private async openForkNow(input: ForkOpenInput, began: (sessionId: string) => void): Promise<ForkOpenResult> {
         const { workspace, session: parent } = this.requireSession(input.parentId)
         const session: TerminalSession = {
             id: uuidv4(),
@@ -1632,6 +1664,7 @@ export class ControlApiService {
         }
         const generation = this.controlGeneration(session.id)
         const hasPrompt = Boolean(input.prompt.trim())
+        if (hasPrompt) began(session.id)
         // judged by the parent's own command: the fork's is that one with the fork's words added by this app
         if (hasPrompt) this.offerFirstPrompt(session.id, input.cliCommand, input.prompt, () => this.controlGeneration(session.id) === generation && (input.allowed?.() ?? true))
         this.deps.mirror.attach(session.id)

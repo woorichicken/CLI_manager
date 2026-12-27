@@ -326,8 +326,11 @@ export class DaemonPty {
         if (this.earlyExit) listener(this.earlyExit)
     }
 
+    /** The connection ended with input to this pty still in this process: it did not go, and is not sent again. */
+    onInputLost?: () => void
+
     write(data: string): void {
-        this.client.send({ t: 'input', id: this.id, data, ...this.fence() })
+        this.client.send({ t: 'input', id: this.id, data, ...this.fence() }, (error) => { if (error) this.onInputLost?.() })
     }
 
     /**
@@ -630,6 +633,17 @@ export class PtyDaemonClient {
         return running.command.includes(this.launch.entry) && Math.abs(running.startedAtMs - startedAtMs) <= START_TIME_TOLERANCE_MS
     }
 
+    /** As `list`, of a daemon that listens now: none is started, waited for or ended for it. Null when it does not answer. */
+    async listIfListening(): Promise<PtyDaemonTerminalInfo[] | null> {
+        try {
+            await this.connectExisting()
+        } catch {
+            return null
+        }
+        const reply = await this.request({ t: 'list', rid: 0 })
+        return reply.ok ? reply.terminals ?? [] : null
+    }
+
     /** The running daemon, which outlives app updates: null when none runs. `version` is null for one that did not note it. */
     running(): PtyDaemonRunning | null {
         if (!this.daemonAlive()) return null
@@ -738,10 +752,15 @@ export class PtyDaemonClient {
 
     /** @internal */
     /** False when there is no connection to write it to (it is dropped). */
-    send(message: ClientMessage): boolean {
+    send(message: ClientMessage, left?: (error?: Error | null) => void): boolean {
         if (!this.socket || this.socket.destroyed) return false
-        this.socket.write(JSON.stringify(message) + '\n')
+        this.socket.write(JSON.stringify(message) + '\n', left)
         return true
+    }
+
+    /** Some of what was sent is in this process's memory only: the daemon reads too slowly, or not at all. */
+    get behind(): boolean {
+        return Boolean(this.socket?.writableLength)
     }
 
     private get abandonedFile(): string {

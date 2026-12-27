@@ -234,6 +234,11 @@ export class AgentStarts {
         return entry?.status === 'idle'
     }
 
+    /** The agent runs with the file that holds its first prompt: it goes on without this app. */
+    agentHasPrompt(sessionId: string): boolean {
+        return this.handovers.get(sessionId)?.agentPid !== undefined
+    }
+
     /** A first prompt was given and the agent has not taken it yet. */
     awaitsFirstPrompt(sessionId: string): boolean {
         return this.handovers.has(sessionId)

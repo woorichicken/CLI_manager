@@ -62,6 +62,14 @@ function keepAlive(ws: WebSocket): () => void {
     return () => clearInterval(timer)
 }
 
+interface FinishingLine { sessionId: string; keys: string[]; length: number }
+const finishingLines = new Set<FinishingLine>()
+
+/** Sessions with a line from a phone whose Enter, and what was typed behind it, is not in yet. */
+export function phoneLinesUnderway(): string[] {
+    return [...finishingLines].map((line) => line.sessionId)
+}
+
 /**
  * `stillAllowed`: the access this socket was opened with, asked again before each input — a revoked
  * device's socket is only closing (ws keeps emitting its frames until the phone answers the close).
@@ -108,7 +116,7 @@ export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: Pho
     ws.on('error', cleanup)
 
     let typed = false
-    let finishingLine: { keys: string[]; length: number } | null = null
+    let finishingLine: FinishingLine | null = null
     ws.on('message', (raw) => {
         // closing (revoked, Phone off, exited) or no longer allowed: nothing more reaches the pty
         if (closed || ws.readyState !== ws.OPEN || !stillAllowed()) return
@@ -171,6 +179,7 @@ export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: Pho
             (deps.terminals.isAlive?.(sessionId) !== false && deps.terminals.attachedPty?.(sessionId) === pty))
         const enter = (): void => {
             const keys = finishingLine?.keys ?? []
+            if (finishingLine) finishingLines.delete(finishingLine)
             finishingLine = null
             if (!canWrite() || !deps.terminals.writeInput(sessionId, '\r')) {
                 sendMessage({ type: 'error', lineId, reason: 'input_refused', message: 'Enter was not sent. Check the terminal before sending again.' })
@@ -186,7 +195,8 @@ export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: Pho
         }
         // Queue both parts for the same start. A running shell needs the usual gap.
         if (starting) return enter()
-        finishingLine = { keys: [], length: 0 }
+        finishingLine = { sessionId, keys: [], length: 0 }
+        finishingLines.add(finishingLine)
         setTimeout(enter, PHONE_ENTER_GAP_MS)
     })
 

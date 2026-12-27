@@ -857,7 +857,6 @@ function App() {
                 setUpdateStatus('failed')
                 setShowUpdateNotification(true)
             } else if (data.status === 'installing') {
-                // Also covers an install started from Settings.
                 setInstallingUpdate(true)
             }
         })
@@ -3471,11 +3470,9 @@ function App() {
                         setUpdateStatus('downloading')
                         window.api.downloadUpdate()
                     }}
-                    onInstall={() => {
-                        setInstallingUpdate(true)
-                        window.api.installUpdate()
-                    }}
+                    onInstall={() => window.api.installUpdate()}
                     onLater={() => {
+                        window.api.installUpdateLater()
                         setShowUpdateNotification(false)
                         if (updateStatus === 'failed') setUpdateStatus('available')
                     }}

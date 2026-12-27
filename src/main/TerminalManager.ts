@@ -73,6 +73,8 @@ const FRESH_IN_APP_LINE =
     '\x1b[2m[Started in the app — the terminal host did not answer; the shell it held here ends when it does. This shell will not survive an update.]\x1b[0m\r\n'
 /** Between tries at a daemon that is there but did not answer. */
 const DAEMON_RETRY_MS = 1_000
+/** ⌘Q waits this long for the terminal host to say what it runs, then asks with what the app knows. */
+const HOST_ANSWERS_AT_QUIT_MS = 1_000
 const OUTPUT_FLUSH_BYTES = 256 * 1024
 
 /**
@@ -134,6 +136,8 @@ export interface TerminalHistoryProvider {
  */
 export interface TerminalEvents {
     created: (id: string, cols: number, rows: number) => void
+    /** A window opens a session that has no terminal yet: it types the start command once the new shell is there. */
+    askedByView: (id: string) => void
     /** The other Mac started nothing for this session; `startFailure` says why. */
     startFailed: (id: string) => void
     directInput: (id: string) => void
@@ -238,6 +242,12 @@ const CSI_ANSWER = /\x1b\[(?:[IO]|[?>=]?[\d;]*(?:[cnRt]|\$y))/
 const TERMINAL_ANSWER = new RegExp('^(?:' + CSI_ANSWER.source + '|' + /\x1b[\]P]/.source + ')')
 const STRING_ANSWER = /\x1b[\]P][^\x07\x1b]*(?:\x07|\x1b\\)/
 const NOTICE_REPORTS = new RegExp('^(?:' + [CSI_ANSWER, STRING_ANSWER, MOUSE].map(r => r.source).join('|') + ')+$')
+/** Where things stood when a quit was asked for. `host`: the terminal host this app was connected to. */
+export interface QuitWatch {
+    since: number
+    host: number | null
+}
+
 /** A bridge refusal: the host answered, without a terminal daemon this Mac can list. */
 const BRIDGE_ANSWERED = /pty daemon refused: (no-daemon|daemon-too-old|protocol|no-app|token)/
 
@@ -870,6 +880,10 @@ export class TerminalManager {
     }
 
     private startedFresh = new Set<string>()
+    /** When words for a terminal last went nowhere: its terminal host was not connected. */
+    private readonly wordsDroppedAt = new Map<string, number>()
+    /** The app is going: a session asked for now gets its shell, and its start command, at the next start. */
+    startsNoMore = false
     private toldHostReplaced = new Set<string>()
 
     /** Tell the windows a session waits on the host (true) or no longer does (false). */
@@ -1078,7 +1092,10 @@ export class TerminalManager {
         }
         const ptyProcess = this.terminals.get(id)
         if (!ptyProcess) return this.queueDaemonStartInput(id, data, source)
-        if (this.refusesKeys(id, ptyProcess)) return false
+        if (this.refusesKeys(id, ptyProcess)) {
+            if (data && !TERMINAL_ANSWER.test(data) && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) this.wordsDroppedAt.set(id, performance.now())
+            return false
+        }
         if (source !== 'control' && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) {
             const now = performance.now()
             this.personTypedAt.set(id, now)
@@ -1145,7 +1162,11 @@ export class TerminalManager {
             while (writes.length > 0) {
                 const { data, start } = writes[0]
                 const submit = start ? await this.submitterOf(id, pty, start) : null
-                if (this.heldInput.get(id) !== held || this.terminals.get(id) !== pty || this.refusesKeys(id, pty)) break
+                if (this.heldInput.get(id) !== held || this.terminals.get(id) !== pty) break
+                if (this.refusesKeys(id, pty)) {
+                    this.wordsDroppedAt.set(id, performance.now())
+                    break
+                }
                 writes.shift()
                 try {
                     if (submit) submit(data)
@@ -1493,6 +1514,7 @@ export class TerminalManager {
 
     private async attachView(id: string, cwd: string, cols: number, rows: number, shell?: string): Promise<TerminalAttachResult> {
         if (!this.openedIn.has(id)) this.openedIn.set(id, { cwd, ...(shell ? { shell } : {}) })
+        if (!this.terminals.has(id) && !this.spawning.has(id)) this.events.emit('askedByView', id)
         const existed = await this.ensurePty(id, cwd, cols, rows, shell)
 
         // One attach at a time per terminal: output held for an earlier view
@@ -1531,6 +1553,67 @@ export class TerminalManager {
         if (!this.daemon) return 0
         const listed = await this.daemon.list()
         return listed === null ? null : listed.filter((t) => !t.exited && !t.meta?.from).length
+    }
+
+    /**
+     * What a quit that keeps the terminal host's sessions leaves running, asked of the host itself: a session it holds
+     * that no view took over yet counts, one that ended meanwhile does not. A host that is there and does not answer in
+     * time is `answers: false`, with the sessions this app has in it or waits for. Empty with the switch off.
+     */
+    async sessionsHostKeeps(): Promise<{ answers: boolean; ids: string[] }> {
+        const daemon = this.daemon
+        if (!daemon || !this.hostMayHold()) return { answers: true, ids: [] }
+        const ownHere = (id: string): boolean => !this.foreignPtys.has(id) && !this.remotePtys.has(id)
+        const known = [...this.terminals.keys()].filter((id) => this.ptyOwner(id) === 'daemon' && this.isAlive(id) && ownHere(id))
+        for (const id of this.spawning.keys()) {
+            if (!this.terminals.has(id) && !this.remoteRoute?.(id) && !this.foreignRoute?.(id)) known.push(id)
+        }
+        const rows = await Promise.race([
+            daemon.listIfListening(),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), HOST_ANSWERS_AT_QUIT_MS))
+        ])
+        if (rows) return { answers: true, ids: rows.filter((t) => !t.exited && !t.meta?.from).map((t) => t.id) }
+        return daemon.daemonAlive() ? { answers: false, ids: known } : { answers: true, ids: [] }
+    }
+
+    /** With the switch on: a terminal host runs, or a session waits for one. Told without asking it. */
+    hostMayHold(): boolean {
+        return this.daemonSpawnsNew && this.daemon !== null && (this.daemon.connected || this.spawning.size > 0 || this.daemon.daemonAlive())
+    }
+
+    /** Running shells that are this process's own children: any quit ends them. */
+    sessionsInApp(): string[] {
+        return [...this.terminals.keys()].filter((id) => this.ptyOwner(id) === 'app' && this.isAlive(id))
+    }
+
+    /** The connection to the terminal host now, to compare with once the quit was chosen. */
+    hostLink(): QuitWatch {
+        return { since: performance.now(), host: this.daemon?.connected ? this.daemon.daemon?.pid ?? null : null }
+    }
+
+    /**
+     * Sessions with an Enter that waits to hear what reads it, and all that was typed behind it, or whose words were
+     * dropped since `watch`.
+     */
+    typedNotIn(watch: QuitWatch): string[] {
+        const dropped = [...this.wordsDroppedAt].filter(([, at]) => at >= watch.since).map(([id]) => id)
+        return [...this.heldInput.keys(), ...dropped]
+    }
+
+    /** Terminal hosts that have not taken all that was sent to them: '' for this Mac's, another Mac's by its target. */
+    hostsBehind(): string[] {
+        const others = [...this.remoteDaemons].filter(([, client]) => client.behind).map(([target]) => target)
+        return this.daemon?.behind ? ['', ...others] : others
+    }
+
+    /** The terminal host this app was connected to then is not there now: what it took last is not known. */
+    lostHostSince(watch: QuitWatch): boolean {
+        return watch.host !== null && !(this.daemon?.connected && this.daemon.daemon?.pid === watch.host)
+    }
+
+    /** Shells the terminal host was asked for, with what was typed for them, and those of `ids` it runs. */
+    startsNotIn(ids: Iterable<string>): string[] {
+        return [...this.daemonStartInput.keys(), ...[...ids].filter((id) => this.ptyOwner(id) === 'daemon')]
     }
 
     /** Shells the terminal host runs now, also the ones no view here took over; [] when it is not connected (it is not started for this). */
@@ -1709,7 +1792,7 @@ export class TerminalManager {
             // History is a convenience; a session must start without it.
             console.warn(`[TerminalManager] history prepare(${id}) failed:`, e)
         }
-        if (this.cancelledStarts.has(id)) return false
+        if (this.startsNoMore || this.cancelledStarts.has(id)) return false
         if (this.daemon && this.daemonSpawnsNew && !options.inApp) {
             try {
                 await this.createDaemonTerminal(id, cwd, cols, rows, shell)
@@ -1726,7 +1809,7 @@ export class TerminalManager {
                 }
                 // A session must still start: it lives in this process then, as it did before the daemon.
                 console.warn(`[TerminalManager] daemon spawn(${id}) failed; starting it in the app:`, e)
-                if (this.cancelledStarts.has(id)) return false
+                if (this.startsNoMore || this.cancelledStarts.has(id)) return false
                 this.createTerminal(id, cwd, cols, rows, shell)
                 // The switch says this session survives an update; it will not — the person is told where they look.
                 if (this.terminals.has(id)) this.deliverOutput(id, hostUnavailableLine(e))
@@ -1755,6 +1838,7 @@ export class TerminalManager {
             const history = (await this.history?.snapshot(id).catch(() => null))?.data
             // Never `from`: that marks another Mac's pty, which this app's quit keeps and does not take over.
             const { from: _from, ...meta } = this.localMeta?.(id) ?? {}
+            if (this.startsNoMore) return
             const daemonPty = await this.daemon!.spawn({ id, file, args, cwd, cols, rows, env, ...(history ? { history } : {}), ...(Object.keys(meta).length ? { meta } : {}) })
             if (this.terminals.has(id) || this.cancelledStarts.has(id)) {
                 daemonPty.kill()
@@ -2160,6 +2244,7 @@ export class TerminalManager {
                 this.events.emit('resized', id, hostCols, hostRows, true)
                 this.tellHostSize(id)
             }
+            ;(ptyProcess as DaemonPty).onInputLost = () => this.wordsDroppedAt.set(id, performance.now())
             ;(ptyProcess as DaemonPty).onGap = (dropped) => this.events.emit('outputGap', id, dropped)
             // After a gap or a dropped connection the daemon's copy is the whole history again: main's mirror takes it
             // (decision 0008 — main stays the one history views and readers attach to; the daemon only refills it).

@@ -1883,6 +1883,14 @@ Any session may append to `## Open` without running a curation skill.
 - Fix direction: 입력칸 폭을 `ResizeObserver` 로 보고 높이를 다시 잰다 · 줄에 `scrollbar-color` 를 준다(폰 캡처와 함께).
 - Owner: 없음
 
+### ⌘Q 「세션은 남기고 종료」 — 검수가 남긴 것 둘 (2026-12-27, 코드로만 읽음)
+- Discovered: 2026-12-27 `3765ac144` 검수.
+- Evidence: ① Chat 에서 기다리는 글을 건수로만 견준다(`src/main/index.ts` `quitAndKeep` 의 `moreMessages`) — 창을 본 뒤 하나가 나가고 다른 하나가 기다리면 다시 묻지 않는다. ② `killAll` 이 던지면 앱은 남고 다시 종료할 수 있지만, 그 전에 놓은 터미널은 돌아오지 않는다. 던지는 순서는 찾지 못했다.
+- Why deferred: ① 은 창이 이미 같은 수를 잃는다고 말한 뒤이고, ② 는 일어난 적이 없다.
+- Trigger: 종료 뒤 Chat 글이 없어졌다는 제보, 또는 로그의 `[quit] called off`.
+- Fix direction: ① 글마다의 id 로 견준다. ② 던진 뒤 놓은 터미널을 데몬에서 다시 이어받는다.
+- Owner: 없음
+
 ## Blocked
 
 없음.
