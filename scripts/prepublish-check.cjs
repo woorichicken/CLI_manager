@@ -256,9 +256,9 @@ const CHECKS = {
     'large-files': checkLargeFiles,
     unpushed: checkReleaseCommitPushed,
     design(files) {
-        if (!files.some(file => file.startsWith('src/renderer/src/'))) return
+        if (!files.some(file => file.startsWith('src/renderer/src/') || file === 'scripts/design-baseline.json')) return
         const { measure, compare } = require('./design-check.cjs')
-        compare(measure(files, readTextFile), require('./design-baseline.json'), fail)
+        compare(measure(files, readTextFile), require('./design-baseline.json'), fail, warn)
     }
 }
 

@@ -144,7 +144,10 @@ Release preflight keeps `--exclude=design` so every other check, including futur
 The `design` check follows the [Mac screen rules](../docs/design/README.md). Both increases and decreases
 from the recorded count for a file and kind fail the check. For an increase, use the suggested replacement
 at the reported lines. For a decrease, lower that entry in `design-baseline.json` to the reported count
-or remove it if the count is zero. T1621 exercises both paths in an isolated repository.
+or remove it if the count is zero. A class reference such as `style.action` follows the local value
+of `action` in `const style = { action }`. The scanner skips tracked files it cannot read as text
+(including binary files, files over 2 MiB and files missing from the working tree) and warns once per file.
+If Git no longer tracks a file, any remaining positive count for it still fails the check. T1621 covers these cases.
 
 The `ignored-but-tracked` check exists because `.gitignore` once listed
 `.claude/` while ten files under it were tracked: new rule files were dropped

@@ -7,23 +7,27 @@ const prefix = 'src/renderer/src/'
 const root = path.resolve(__dirname, '../..')
 const { measure, counts } = require('../../scripts/design-check.cjs')
 
-test('T1621 the publish gate rejects a new switch even if one disappeared from another file', async ({}, info) => {
-    const cwd = info.outputPath('fixture')
+function designFixture(cwd: string) {
     fs.mkdirSync(path.join(cwd, 'scripts'), { recursive: true })
     for (const file of ['prepublish-check.cjs', 'design-check.cjs', 'release.cjs', 'app-chips.cjs']) {
         fs.copyFileSync(path.join(root, 'scripts', file), path.join(cwd, 'scripts', file))
     }
+    fs.mkdirSync(path.join(cwd, prefix), { recursive: true })
+    execFileSync('git', ['init', '-q'], { cwd })
+    return (...args: string[]) => spawnSync(process.execPath, args, {
+        cwd, encoding: 'utf8', env: { ...process.env, NODE_PATH: path.join(root, 'node_modules') }
+    })
+}
+
+test('T1621 the publish gate rejects a new switch even if one disappeared from another file', async ({}, info) => {
+    const cwd = info.outputPath('fixture')
+    const run = designFixture(cwd)
     fs.writeFileSync(path.join(cwd, 'scripts/design-baseline.json'), JSON.stringify({
         'Old.tsx': { switch: 1 }, 'New.tsx': { button: 1 }
     }))
-    fs.mkdirSync(path.join(cwd, prefix), { recursive: true })
     const screen = path.join(cwd, prefix, 'New.tsx')
     fs.writeFileSync(screen, 'export const example = (\n    <button role="switch" aria-checked={true} />\n)')
-    execFileSync('git', ['init', '-q'], { cwd })
     execFileSync('git', ['add', 'src'], { cwd })
-    const run = (...args: string[]) => spawnSync(process.execPath, args, {
-        cwd, encoding: 'utf8', env: { ...process.env, NODE_PATH: path.join(root, 'node_modules') }
-    })
     const check = (...args: string[]) => run('scripts/prepublish-check.cjs', ...args)
     const release = () => run('-e', `
         const r = require('./scripts/release.cjs')
@@ -64,6 +68,49 @@ test('T1621 the publish gate rejects a new switch even if one disappeared from a
 })
 
 const buttonLines = (source: string) => measure([prefix + 'ScopeProbe.tsx'], () => source)['ScopeProbe.tsx']?.button ?? []
+
+test('T1621 a shorthand class property uses its value binding and respects shadowing', () => {
+    const source = [
+        "const action = 'border text-xs'",
+        'const style = { action }',
+        'const Example = () => <button className={style.action}>Edit</button>',
+        'function Parameter(action: string) { const style = { action }; return <button className={style.action} /> }',
+        'function Dynamic() { const action = getStyle(); const style = { action }; return <button className={style.action} /> }',
+        'const unknown = { missing }',
+        'const Other = () => <button className={unknown.missing} />'
+    ]
+    expect(buttonLines(source.join('\n'))).toEqual([3])
+})
+
+test('T1621 unreadable tracked files warn once each but a deleted file still fails with a stale count', async ({}, info) => {
+    const cwd = info.outputPath('fixture')
+    const run = designFixture(cwd)
+    const check = () => run('scripts/prepublish-check.cjs', '--only=design')
+    const baseline = { 'Large.tsx': { button: 1, font: 1 }, 'Missing.tsx': { button: 1 }, 'Binary.css': { background: 1 } }
+    fs.writeFileSync(path.join(cwd, 'scripts/design-baseline.json'), JSON.stringify(baseline))
+    fs.writeFileSync(path.join(cwd, prefix, 'Large.tsx'), ' '.repeat(2 * 1024 * 1024 + 1))
+    fs.writeFileSync(path.join(cwd, prefix, 'Missing.tsx'), '<button className="border text-xs" />')
+    fs.writeFileSync(path.join(cwd, prefix, 'Binary.css'), Buffer.from([0, 1]))
+    execFileSync('git', ['add', 'src', 'scripts/design-baseline.json'], { cwd })
+    fs.unlinkSync(path.join(cwd, prefix, 'Missing.tsx'))
+    const skipped = check()
+    expect(skipped.status, skipped.stdout + skipped.stderr).toBe(0)
+    const warnings = skipped.stdout.split('\n').filter(line => line.includes('WARN  [design]'))
+    expect(warnings).toHaveLength(3)
+    for (const file of Object.keys(baseline)) expect(warnings.filter(line => line.includes(prefix + file))).toHaveLength(1)
+
+    execFileSync('git', ['add', '-u', prefix + 'Missing.tsx'], { cwd })
+    const deleted = check()
+    expect(deleted.status, deleted.stdout).toBe(1)
+    expect(deleted.stdout).toContain('FAIL  [design] Lower button in scripts/design-baseline.json from 1 to 0')
+    expect(deleted.stdout).toContain(prefix + 'Missing.tsx')
+    expect(deleted.stdout).toContain('1 failure(s), 2 warning(s)')
+
+    execFileSync('git', ['rm', '-r', '--cached', 'src'], { cwd })
+    const empty = check()
+    expect(empty.status, empty.stdout).toBe(1)
+    expect(empty.stdout).toContain('4 failure(s), 0 warning(s)')
+})
 
 test('T1621 a sibling component can neither hide a button nor turn a plain one into a violation', () => {
     const existing = "function Existing() { const action = 'border text-xs'; return <button className={action}>Edit</button> }"
