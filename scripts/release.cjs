@@ -240,9 +240,9 @@ function checkNotarizationAccess() {
 
 function checkRepoHygiene() {
     section('Repository hygiene')
-    const result = tryRun('node', [join(ROOT, 'scripts', 'prepublish-check.cjs')])
+    const result = tryRun('node', [join(ROOT, 'scripts', 'prepublish-check.cjs'), '--exclude=design'])
     if (result.ok) pass('prepublish-check')
-    else fail('prepublish-check failed', '', 'node scripts/prepublish-check.cjs')
+    else fail('prepublish-check failed', '', 'node scripts/prepublish-check.cjs --exclude=design')
 }
 
 /**
@@ -647,4 +647,4 @@ function main() {
 
 if (require.main === module) process.exit(main())
 
-module.exports = { checkInstalledDependencies, verifyArtifacts, hasFailed: () => failed }
+module.exports = { checkInstalledDependencies, checkRepoHygiene, verifyArtifacts, hasFailed: () => failed }

@@ -1576,14 +1576,13 @@ Any session may append to `## Open` without running a curation skill.
   (예: 다른 터미널에서 붙임) running이 안 잡힌다.
 - Owner: 없음 (외부 의존)
 
-### `src/renderer/src/components/` — 승인한 디자인 값을 공용 부품으로 묶고 자동 검사하기
+### `src/renderer/src/components/` — 남은 맥 화면에 공용 부품 적용
 - Discovered: 2026-08-16, 저장소 ops 부트스트랩 중 구조 감사가 검출
-- Why deferred: [맥 화면 규칙과 부품 값](design/README.md)은 정했다. 이번 단계는 문서까지다.
-  `src/renderer/src/design/tokens.css`, 공용 부품 다섯 가지, 모음 화면과 자동 검사는 아직 없다.
-- Trigger: 공지·봇 작업·예약 찾기·루프 복사가 main에 들어간 뒤 공용 부품 작업을 시작할 때.
-  이후 기존 화면은 그 화면을 고칠 때 맞춘다.
-- Evidence: `Bots/BotCronSection.tsx`와 `LoopDashboard/AutocronPanel.tsx`는 같은 Run now 단추를
-  서로 다른 크기로 그리고, `LoopDashboard/OwnerLoops.tsx`는 복사 결과를 따로 표시한다.
+- Why deferred: 이번 적용은 루프 상세, 봇의 예약 작업, 예약 작업, 공지, 메모 위쪽 줄, Settings › Sidebar까지다.
+  다른 설정 칸과 Header buttons 목록, 사이드바, 채팅, 체크리스트는 해당 화면을 고칠 때 [맥 화면 규칙](design/README.md)에 맞춘다.
+- Trigger: 해당 화면에서 단추·스위치·찾기를 고치면 기존 동작을 확인하고 공용 부품으로 옮긴 만큼 파일별 검사 기록을 낮춘다.
+- Evidence: `HeaderButtonsSetting.tsx`의 스위치, `Sidebar/SidebarSearch.tsx`와 `ChatView/ChatFind.tsx`의 찾기 칸,
+  `Checklists/HeaderChecklists.tsx`의 단추를 화면에서 직접 그린다.
 - Owner: maintainer
 
 ### `src/main/AgentStatusResolver.ts` — OSC title 계층이 인터페이스만 있고 구현이 없다

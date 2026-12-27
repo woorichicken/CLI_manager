@@ -1,0 +1,23 @@
+/* Desktop only. The phone also loads assets/index.css. */
+:root {
+    --ds-meta: 11px;
+    --ds-control: 12px;
+    --ds-label: 14px;
+    --ds-detail-title: 16px;
+
+    --ds-page: #121216;
+    --ds-surface: #1e1e20;
+    --ds-fill: #252526;
+    --ds-line: rgb(255 255 255 / 10%);
+    --ds-ink: #e5e7eb;
+    --ds-ink-2: #9ca3af;
+    --ds-selected: #1b2740;
+    --ds-primary: #2563eb;
+    --ds-primary-pressed: #1d4ed8;
+    --ds-focus: #60a5fa;
+    --ds-switch-on: #059669;
+    --ds-warning: #fcd34d;
+    --ds-warning-fill: rgb(252 211 77 / 12%);
+    --ds-danger: #f87171;
+    --ds-success: #6ee7b7;
+}

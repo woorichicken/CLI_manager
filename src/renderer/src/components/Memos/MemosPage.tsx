@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, Search, Star } from 'lucide-react'
+import { ChevronDown, ChevronRight, Star } from 'lucide-react'
 import type { ClosedMemo } from '../../../../shared/closedMemos'
 import type { MemoPaper, TerminalSession, Workspace, WorkspaceFolder } from '../../../../shared/types'
 import { usePageTabEscape } from '../../hooks/usePageTabEscape'
@@ -14,6 +14,7 @@ import { otherLayerOpen } from '../../utils/pageEscapeLayers'
 import { hasPrimaryModifier } from '../../utils/platform'
 import { useShortcutKeys } from '../../utils/shortcutHints'
 import { memoPagesOf } from '../SessionMemo'
+import { Button, FindField } from '../ui'
 import { MemoCard } from './MemoCard'
 import './memoPaper.css'
 
@@ -282,41 +283,23 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
             <div className="shrink-0 flex items-center gap-2 px-3.5 py-[9px] border-b border-white/10 text-xs text-gray-400">
                 <span data-memos-total>{total} {total === 1 ? 'memo' : 'memos'}</span>
                 {total > 0 && (
-                    <div className="ml-1.5 flex items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.03] px-2 h-7 focus-within:border-blue-400/70">
-                        <Search size={12} className="shrink-0 text-gray-500" aria-hidden />
-                        <input
-                            ref={find}
-                            value={query}
-                            onChange={(event) => onQuery(event.target.value)}
-                            onKeyDown={(event) => {
-                                if (event.key !== 'Escape' || !query || event.nativeEvent.isComposing) return
-                                event.preventDefault()
-                                event.stopPropagation()
-                                onQuery('')
-                            }}
-                            placeholder="Find in memos (⌘F)"
-                            aria-label="Find in memos"
-                            data-memos-find
-                            className="w-[150px] bg-transparent text-gray-200 placeholder:text-gray-500 outline-none"
-                        />
-                        <span className={`shrink-0 w-[52px] text-right tabular-nums text-[11px] ${found ? '' : 'text-amber-400/80'}`} data-memos-found>
-                            {finding ? (found ? `${found} of ${total}` : 'No match') : ''}
-                        </span>
+                    <div className="w-[248px] min-w-0">
+                        <FindField ref={find} label="Find in memos" shortcut data-memos-find value={query}
+                            onChange={onQuery} matches={found} total={total} />
                     </div>
                 )}
                 {total > 0 && (
-                    <button
-                        type="button"
+                    <Button
                         aria-pressed={importantOnly}
                         onClick={() => onImportantOnly(!importantOnly)}
                         title={importantOnly ? 'Show all memos' : 'Show only the pages marked important'}
                         data-memos-important
-                        className={`flex items-center gap-[5px] h-7 px-2.5 rounded-md border transition-colors ${importantOnly ? 'border-amber-400/60 bg-amber-400/15 text-amber-300' : 'border-white/10 bg-white/[0.03] text-gray-300 hover:text-white'}`}
+                        className={importantOnly ? '!border-amber-400/60 !bg-amber-400/15 !text-amber-300' : undefined}
                     >
-                        <Star size={12} fill={importantOnly ? 'currentColor' : 'none'} aria-hidden />
+                        <Star size={14} fill={importantOnly ? 'currentColor' : 'none'} aria-hidden />
                         <span>Important</span>
                         <span className="opacity-70 tabular-nums" data-memos-important-count>{importantCount}</span>
-                    </button>
+                    </Button>
                 )}
             </div>
             <div ref={list} data-memos-list className="flex-1 min-h-0 overflow-y-auto px-3.5 pt-2.5 pb-1" onScroll={(event) => { scrollTop.current = event.currentTarget.scrollTop }}>

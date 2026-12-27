@@ -23,6 +23,7 @@ gains an outward-facing effect belongs there, documented, not here.
 | `build-dictation.cjs` | `build:mac` / `publish:mac` / `build:dictation` | Builds the Chat dictation helper (`native/dictation/main.swift`) into a universal `native/dictation/bin/climanager-dictation`; electron-builder copies it to `Resources/dictation/`. Not macOS: skips, exit 0 | Writes `native/dictation/bin/` (gitignored) |
 | `build-resources-helper.cjs` | `build:mac` / `publish:mac` / `build:resources` | Builds the System Monitor's recorder (`native/resources/main.swift`) into a universal `native/resources/bin/climanager-resources`; electron-builder copies it to `Resources/resources/`. Not macOS: skips, exit 0. T1101 builds it when it is missing | Writes `native/resources/bin/` (gitignored) |
 | `prepublish-check.cjs` | manual / CI | Repository hygiene gate: committed credentials, personal absolute paths, tracked-but-ignored files, oversized files, unpushed release commits | None (read-only) |
+| `design-check.cjs` | via `prepublish-check.cjs` | Compares desktop controls, font sizes and background colors with the counts in `design-baseline.json` for each file | None (read-only) |
 | `sync-node-pty-prebuilds.cjs` | automatic | Runs on `postinstall`. Repairs `node-pty` native binaries when an install leaves wrong-arch `pty.node` / non-executable `spawn-helper`. | Rewrites files under `node_modules/node-pty/build/Release` |
 | `after-pack.cjs` | electron-builder, once per chip (`afterPack` in `electron-builder.yml`) | Puts node-pty for the app's own chip into the app, before it is signed. `node_modules` holds this Mac's chip only; the other one is compiled from the same patched source in a temporary folder (about 2 s). Then stops the build when any program in the app is for another chip. Test T1410 | Writes in the packed app only; `node_modules` is read |
 | `app-chips.cjs` | manual / `after-pack.cjs` / `release.cjs` | `node scripts/app-chips.cjs <path to the .app> x64\|arm64`: names every Mach-O file of the app, in `app.asar` too, that does not hold that chip (exit 1) | None (read-only) |
@@ -133,7 +134,17 @@ otherwise, which fails as a syntax error.
 pnpm check:publish                       # every check
 node scripts/prepublish-check.cjs --list # check names
 node scripts/prepublish-check.cjs --only=secrets
+node scripts/prepublish-check.cjs --only=design
 ```
+
+On PRs and pushes, the CI `checks` job runs `--only=secrets` and `--exclude=design` before installation.
+It runs `--only=design` immediately after installation because the scanner needs TypeScript and PostCSS.
+Release preflight keeps `--exclude=design` so every other check, including future checks, still runs.
+
+The `design` check follows the [Mac screen rules](../docs/design/README.md). Both increases and decreases
+from the recorded count for a file and kind fail the check. For an increase, use the suggested replacement
+at the reported lines. For a decrease, lower that entry in `design-baseline.json` to the reported count
+or remove it if the count is zero. T1621 exercises both paths in an isolated repository.
 
 The `ignored-but-tracked` check exists because `.gitignore` once listed
 `.claude/` while ten files under it were tracked: new rule files were dropped

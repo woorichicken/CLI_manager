@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { Button } from '../ui'
 import clsx from 'clsx'
 import { Check, ChevronDown, ChevronRight, Copy, Pencil, Trash2 } from 'lucide-react'
 import type { NoticeSessionView, NoticeView } from '../../../../shared/types'
@@ -106,52 +107,52 @@ export function NoticeCard({ selected, notice, editForm, onForm, onShowSession, 
     return (
         <article data-notice={notice.id} data-notice-status={notice.status} className="break-words">
             <header className="flex flex-wrap items-start justify-between gap-2">
-                <h2 data-notice-title className="min-w-0 text-base font-semibold text-gray-100 whitespace-pre-wrap">{title}</h2>
-                <div className="flex flex-wrap items-center gap-1.5 text-gray-300">
-                    <button
+                <h2 data-notice-title className="min-w-0 text-ds-detail-title font-semibold text-ds-ink whitespace-pre-wrap">{title}</h2>
+                <div className="flex flex-wrap items-center gap-2">
+                    <Button
                         type="button"
                         data-notice-copy
                         onClick={() => void copyForAgent()}
                         aria-label="Copy for agent"
                         title="Its words, who it is for, until when and its id, to paste to an agent"
-                        className="h-7 px-2 rounded text-xs flex items-center gap-1 border border-white/10 text-gray-400 hover:bg-white/10 hover:text-gray-200"
                     >
-                        {copied === 'yes' ? <Check size={12} /> : <Copy size={12} />}
-                        {copied === 'yes' ? 'Copied' : copied === 'failed' ? 'Could not copy' : 'Copy'}
-                    </button>
+                        {copied === 'yes' ? <Check size={14} /> : <Copy size={14} />}
+                        <span role="status">{copied === 'yes' ? 'Copied' : copied === 'failed' ? 'Could not copy' : 'Copy'}</span>
+                    </Button>
                     {active && (
-                        <button
+                        <Button
                             type="button"
                             data-notice-edit
                             onClick={() => setEditing(true)}
                             title="Change its words, who gets it or how long it lasts"
-                            className="h-7 px-2 rounded text-xs flex items-center gap-1 border border-white/10 text-gray-400 hover:bg-white/10 hover:text-gray-200"
                         >
-                            <Pencil size={12} /> Edit
-                        </button>
+                            <Pencil size={14} /> Edit
+                        </Button>
                     )}
                     {active && (
-                        <button
+                        <Button
                             type="button"
                             data-notice-release-open
                             onClick={() => setReleasing((open) => !open)}
-                            className="h-7 px-2.5 flex items-center gap-1 rounded text-xs border border-white/10 text-gray-300 hover:bg-white/10"
                         >
-                            <Check size={12} /> Release…
-                        </button>
+                            <Check size={14} /> Release…
+                        </Button>
                     )}
-                    <button
+                    <Button
                         type="button"
                         data-notice-delete
                         data-state={confirmDelete ? 'confirm' : undefined}
                         onClick={() => void remove()}
                         onBlur={() => setConfirmDelete(false)}
                         title={confirmDelete ? 'Click again to delete' : 'Delete this notice and its record'}
-                        className={clsx('h-7 px-2 rounded text-xs flex items-center gap-1 border border-white/10', confirmDelete ? 'bg-red-500/20 text-red-200' : 'text-gray-400 hover:bg-white/10')}
+                        variant="danger"
+                        iconOnly={!confirmDelete}
+                        aria-label={confirmDelete ? 'Confirm delete' : 'Delete'}
+                        className={confirmDelete ? 'bg-red-500/20' : undefined}
                     >
-                        <Trash2 size={12} />
+                        <Trash2 size={14} />
                         {confirmDelete && 'Delete?'}
-                    </button>
+                    </Button>
                 </div>
             </header>
             {body && <p data-notice-body className="mt-3 text-sm leading-relaxed text-gray-300 whitespace-pre-wrap">{body}</p>}
@@ -192,20 +193,20 @@ export function NoticeCard({ selected, notice, editForm, onForm, onShowSession, 
                     />
                     <div className="flex flex-wrap justify-end gap-2">
                         {notice.from && (
-                            <button
+                            <Button
                                 type="button"
                                 data-notice-stop-here
                                 onClick={() => void onStopHere().then(setError)}
                                 title={`No session of this Mac gets it any more. The other Macs keep it — for when ${notice.from} can't be reached.`}
-                                className="mr-auto h-7 px-3 rounded text-xs border border-white/10 text-gray-300 hover:bg-white/10"
+                                className="mr-auto"
                             >
                                 Stop on this Mac only
-                            </button>
+                            </Button>
                         )}
-                        <button type="button" onClick={() => setReleasing(false)} className="h-7 px-3 rounded text-xs text-gray-300 hover:bg-white/10">Cancel</button>
-                        <button type="button" data-notice-release-confirm onClick={() => void release()} className="h-7 px-3 rounded text-xs bg-blue-500/80 text-white hover:bg-blue-500">
+                        <Button type="button" onClick={() => setReleasing(false)}>Cancel</Button>
+                        <Button type="button" data-notice-release-confirm onClick={() => void release()}>
                             {tell.length > 0 ? `Release and tell ${tell.length}` : 'Release'}
-                        </button>
+                        </Button>
                     </div>
                 </div>
             )}

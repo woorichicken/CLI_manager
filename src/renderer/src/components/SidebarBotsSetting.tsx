@@ -1,3 +1,4 @@
+import { Switch } from './ui'
 import React from 'react'
 import { botsShown, hiddenBotNames, type UserSettings } from '../../../shared/types'
 import { PREVIEW_SIDEBAR_SECTIONS } from '../../../shared/preview'
@@ -18,27 +19,15 @@ export function SidebarBotsSetting({ settings, setSettings }: SidebarBotsSetting
     const hidden = hiddenBotNames(settings)
     return (
         <div className="space-y-2" data-testid="settings-sidebar-bots">
-            <div className="flex items-center justify-between">
-                <div>
-                    <p className="text-sm text-gray-300">{PREVIEW_SIDEBAR_SECTIONS.has('bots') ? <PreviewMark>Show Bots</PreviewMark> : 'Show Bots'}</p>
-                    <p className="text-xs text-gray-500 mt-1">
-                        The Bots section under the sidebar's list, in Folders and in All sessions: a row per bot — click it to talk. Off hides the section
-                        and the bots&apos; home folders with it, like the Playground; their sessions keep running and stay
-                        in All sessions.
-                    </p>
-                </div>
-                <button
-                    type="button"
-                    role="switch"
-                    aria-checked={on}
-                    aria-label="Show Bots"
-                    data-testid="settings-show-bots"
-                    onClick={() => setSettings((prev) => ({ ...prev, showBots: !botsShown(prev) }))}
-                    className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ml-4 ${on ? 'bg-emerald-600' : 'bg-white/20'}`}
-                >
-                    <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${on ? 'translate-x-6' : 'translate-x-1'}`} />
-                </button>
-            </div>
+            <Switch
+                label={PREVIEW_SIDEBAR_SECTIONS.has('bots') ? <PreviewMark>Show Bots</PreviewMark> : 'Show Bots'}
+                description="Show one row per bot. Hidden bots keep running."
+                more={"The Bots section under the sidebar's list, in Folders and in All sessions: a row per bot — click it to talk. Off hides the section and the bots' home folders with it, like the Playground; their sessions keep running and stay in All sessions."}
+                checked={on}
+                aria-label="Show Bots"
+                data-testid="settings-show-bots"
+                onClick={() => setSettings((prev) => ({ ...prev, showBots: !botsShown(prev) }))}
+            />
             {hidden.length > 0 && (
                 <div className="pl-3 border-l border-white/10 space-y-1" data-testid="settings-hidden-bots">
                     <p className="text-xs text-gray-500">Removed from the sidebar:</p>

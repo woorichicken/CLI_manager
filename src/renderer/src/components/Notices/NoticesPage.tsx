@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Button, ListRow } from '../ui'
 import { PanelLeft, Plus } from 'lucide-react'
 import type { NoticeView, SessionFolder, Workspace } from '../../../../shared/types'
 import { chatAgentOf } from '../../../../shared/conversation'
@@ -209,24 +210,24 @@ function NoticesBody({ active: inFront, workspaces, onShowSession, onForm }: Omi
 
     const group = (items: NoticeView[], label: string): React.ReactElement | null => !items.length ? null : (
         <section data-notices-active={label === 'Active' || undefined} data-notices-ended={label === 'Ended' || undefined}>
-            <h2 className="px-4 pt-2.5 pb-1.5 text-[11px] uppercase tracking-wide text-gray-500">{label}</h2>
+            <h2 className="px-3 pt-2.5 pb-1.5 text-ds-meta uppercase tracking-wide text-ds-ink-2">{label}</h2>
             {items.map(notice => {
                 const { title } = noticeParts(notice.text)
                 const chosen = !showNew && selected?.id === notice.id
                 const waiting = notice.status === 'active' ? notice.sessions.filter(waitingForNotice).length : 0
                 const toCheck = notice.status === 'active' ? notice.sessions.filter(needsCheck).length : 0
                 return (
-                    <button key={notice.id} data-notice-row={notice.id} type="button" aria-pressed={chosen} title={title}
+                    <ListRow key={notice.id} data-notice-row={notice.id} selected={chosen} title={title}
                         onClick={() => choose(notice.id)}
-                        className={`block mx-1.5 w-[calc(100%-12px)] rounded-md px-2.5 py-2 text-left ${chosen ? 'bg-blue-500/20 text-white' : 'hover:bg-white/5 ' + (notice.status === 'active' ? 'text-gray-200' : 'text-gray-400')}`}>
-                        <span className="block truncate text-sm font-medium">{title}</span>
-                        <span className="mt-0.5 flex justify-between gap-1 text-[11px] text-gray-400">
+                        secondary={<>
                             <span className="truncate">{noticeStatusLabel(notice)}</span>
-                            {waiting ? <span className="shrink-0 text-amber-300">{waiting} not delivered</span>
-                                : toCheck ? <span className="shrink-0 text-amber-300">{toCheck} to check</span>
-                                : <span>{formatAgo(notice.createdAt, Date.now())}</span>}
-                        </span>
-                    </button>
+                            {waiting ? <span className="shrink-0 text-ds-warning">{waiting} not delivered</span>
+                                : toCheck ? <span className="shrink-0 text-ds-warning">{toCheck} to check</span>
+                                : <span className="shrink-0">{formatAgo(notice.createdAt, Date.now())}</span>}
+                        </>}
+                    >
+                        <span className={notice.status === 'active' ? undefined : 'text-ds-ink-2'}>{title}</span>
+                    </ListRow>
                 )
             })}
         </section>
@@ -234,12 +235,11 @@ function NoticesBody({ active: inFront, workspaces, onShowSession, onForm }: Omi
 
     const list = (
         <>
-            <div className="flex items-center justify-between px-3 py-2 border-b border-white/5 text-xs text-gray-400">
+            <div className="flex items-center justify-between px-3 py-2 border-b border-ds-line text-ds-control text-ds-ink-2">
                 <span>{active.length} active</span>
-                <button type="button" data-notice-new aria-label="New notice" onClick={() => choose(null)}
-                    className="flex items-center gap-1 text-purple-300 hover:text-purple-200">
-                    <Plus size={12} /> {composing ? 'Draft' : 'New'}
-                </button>
+                <Button data-notice-new aria-label="New notice" onClick={() => choose(null)}>
+                    <Plus size={14} /> {composing ? 'Draft' : 'New'}
+                </Button>
             </div>
             <div className="flex-1 overflow-y-auto">
                 {group(active, 'Active')}

@@ -36,10 +36,13 @@ jobs:
         run: node scripts/prepublish-check.cjs --only=secrets
 
       - name: Repository hygiene checks
-        run: node scripts/prepublish-check.cjs
+        run: node scripts/prepublish-check.cjs --exclude=design
 
       - name: Install dependencies without native builds
         run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Design checks
+        run: node scripts/prepublish-check.cjs --only=design
 
       - name: Loop counter tests
         run: pnpm exec playwright test --max-failures=3 --workers=1 tests/terminal/loop-counter.spec.ts

@@ -1,13 +1,14 @@
+import { Switch } from './ui'
 import { useEffect, useRef } from 'react'
 import { sessionStatusShown, type UserSettings } from '../../../shared/types'
 
 type StatusOptionKey = 'markUnseenDone' | 'statusSummary' | 'summarizeCollapsedBranches'
 
 /** The three switches under Show Session Status, in the words of the agent-visualisation mock (round 5). */
-export const SESSION_STATUS_OPTIONS: ReadonlyArray<{ key: StatusOptionKey; title: string; detail: string }> = [
-    { key: 'markUnseenDone', title: 'Mark finished sessions you have not seen', detail: 'A green dot in the sidebar until you open the session — the Board always shows it' },
-    { key: 'statusSummary', title: 'Status summary', detail: 'Counts above the list: waiting · error · done — click one to filter' },
-    { key: 'summarizeCollapsedBranches', title: 'Summarize collapsed branches', detail: 'A folded lead shows what is inside: +4 · 1 waiting' }
+export const SESSION_STATUS_OPTIONS: ReadonlyArray<{ key: StatusOptionKey; title: string; description: string; detail: string }> = [
+    { key: 'markUnseenDone', title: 'Mark finished sessions you have not seen', description: 'Keep a green dot until you open the session.', detail: 'A green dot in the sidebar until you open the session — the Board always shows it' },
+    { key: 'statusSummary', title: 'Status summary', description: 'Filter the list by waiting, error or done.', detail: 'Counts above the list: waiting · error · done — click one to filter' },
+    { key: 'summarizeCollapsedBranches', title: 'Summarize collapsed branches', description: 'Show session counts on folded branches.', detail: 'A folded lead shows what is inside: +4 · 1 waiting' }
 ]
 
 /** On unless turned off: settings saved before these existed have no value. */
@@ -46,25 +47,19 @@ export function SessionStatusOptions({ settings, onChange, ready = true }: {
             {SESSION_STATUS_OPTIONS.map((option) => {
                 const on = statusOptionOn(settings, option.key)
                 return (
-                    <div key={option.key} className="flex items-center justify-between">
-                        <div>
-                            <p className="text-sm text-gray-300">{option.title}</p>
-                            <p className="text-xs text-gray-500 mt-1">{option.detail}</p>
-                        </div>
-                        <button
-                            type="button"
-                            role="switch"
-                            aria-checked={on}
-                            aria-pressed={on}
-                            aria-label={option.title}
-                            data-testid="settings-session-status-option"
-                            data-status-option={option.key}
-                            onClick={() => onChange((prev) => ({ ...prev, [option.key]: !statusOptionOn(prev, option.key) }))}
-                            className={`relative w-11 h-6 rounded-full ${animate ? 'transition-colors' : ''} shrink-0 ml-4 ${on ? 'bg-emerald-600' : 'bg-white/20'}`}
-                        >
-                            <div className={`absolute top-1 w-4 h-4 bg-white rounded-full ${animate ? 'transition-transform' : ''} ${on ? 'translate-x-6' : 'translate-x-1'}`} />
-                        </button>
-                    </div>
+                    <Switch
+                        key={option.key}
+                        label={option.title}
+                        description={option.description}
+                        more={option.detail}
+                        checked={on}
+                        aria-pressed={on}
+                        aria-label={option.title}
+                        data-testid="settings-session-status-option"
+                        data-status-option={option.key}
+                        onClick={() => onChange((prev) => ({ ...prev, [option.key]: !statusOptionOn(prev, option.key) }))}
+                        className={animate ? 'transition-colors' : undefined}
+                    />
                 )
             })}
         </div>
