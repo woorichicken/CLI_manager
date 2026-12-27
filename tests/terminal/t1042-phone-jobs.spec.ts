@@ -172,11 +172,15 @@ test('T1042 the phone looks at Autocron jobs, runs one once, pauses and resumes 
     await shot(phone, 'list')
     await at('phone-jobs-list').evaluate((el) => (el.scrollTop = 200))
     if (SHOTS) await shot(phone, 'list-scrolled')
+    // its place in the list depends on the weekday: keep where the row's own scroll left the list
+    await row('job-1').scrollIntoViewIfNeeded()
+    const leftAt = await at('phone-jobs-list').evaluate((el) => el.scrollTop)
+    expect(leftAt).toBeGreaterThan(0)
     await tap(row('job-1'))
     await expect(at('phone-job-detail')).toContainText(NAMES[1])
     await tap(at('phone-job-back'))
     await expect(at('phone-job-detail')).toHaveCount(0)
-    expect(await at('phone-jobs-list').evaluate((el) => el.scrollTop)).toBe(200)
+    expect(await at('phone-jobs-list').evaluate((el) => el.scrollTop)).toBe(leftAt)
 
     // one job
     await tap(row('quick'))
