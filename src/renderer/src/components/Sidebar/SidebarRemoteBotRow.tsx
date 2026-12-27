@@ -47,14 +47,16 @@ export function SidebarRemoteBotRow({ host, bot, sessionId, active, opening, rev
     const stillBad = useWakeDraft(remoteBotKey(host.hostId, bot.name)).status.message?.text === message?.text
     const connection = useRemoteBotConnection(host, sessionId)
     const elsewhere = !sessionId && bot.sessionId !== null
-    const state = sessionId ? 'awake' : elsewhere ? 'elsewhere' : 'asleep'
+    const state = sessionId ? 'awake' : elsewhere ? 'elsewhere' : bot.copy ? 'unknown' : 'asleep'
     const named = botFaceTitle(bot)
     const shown = botFaceTitle({ ...bot, hostName: host.hostName })
     const title = sessionId
         ? shown
         : elsewhere
             ? `${named} is awake on ${host.hostName} — click to talk`
-            : `${named} is asleep on ${host.hostName} — click to talk`
+            : bot.copy
+                ? `${named} on ${host.hostName}, which can't be read now — its notes here are a copy (Bot settings)`
+                : `${named} is asleep on ${host.hostName} — click to talk`
     return (
         <div data-sidebar-remote-bot={remoteBotKey(host.hostId, bot.name)} data-sidebar-bot-host={host.host} data-state={state}>
             <div
@@ -88,7 +90,7 @@ export function SidebarRemoteBotRow({ host, bot, sessionId, active, opening, rev
                 <RemoteHostMark host={host.host} label={host.hostName} connection={connection} yields />
                 {elsewhere
                     ? <span data-sidebar-bot-elsewhere className={`w-2 h-2 rounded-full shrink-0 bg-sky-300/60 ${opening ? 'animate-pulse' : ''}`} title={opening ? 'Opening…' : `Awake on ${host.hostName}`} />
-                    : <BotState sessionId={sessionId} opening={opening} />}
+                    : (!bot.copy || opening) && <BotState sessionId={sessionId} opening={opening} />}
                 <BotSettingsButton onPress={onSettings} />
                 <BotItemsCount rowRef={rowRef} needsYou={bot.needsYou} openItems={bot.openItems} pressed={itemsOpen} onPress={onItems} where={`on ${host.hostName}`} />
             </div>

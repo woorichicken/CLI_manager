@@ -8,6 +8,7 @@ import { useBots } from '../../hooks/useBots'
 import { reloadRemoteBots, useRemoteBots } from '../../hooks/useRemoteBots'
 import { useRemoteBotConnection } from '../../hooks/useRemoteBotConnection'
 import { setSessionViewMode } from '../../hooks/useSessionViewMode'
+import { alsoOnWords } from '../../utils/bots'
 import { noteScreenChoice, screenChoiceCount } from '../../utils/screenChoice'
 import { BOTS_PAGE_REQUEST_EVENT, botsPageKey, takeBotsPageRequest, type BotsPageSection, type BotsPageTarget } from '../../utils/botsPageRequest'
 import { botTitle } from '../../../../shared/bots'
@@ -38,7 +39,7 @@ export function wakeJobPrompt(name: string): string {
 
 const ROW = 'w-full text-left px-3 py-1.5 flex items-center gap-2 text-sm rounded transition-colors'
 
-function RemoteBotListRow({ host, bot, selected, onPick }: { host: RemoteBotHost; bot: RemoteBotView; selected: boolean; onPick: () => void }): React.ReactElement {
+function RemoteBotListRow({ host, bot, alsoOn, selected, onPick }: { host: RemoteBotHost; bot: RemoteBotView; alsoOn?: string; selected: boolean; onPick: () => void }): React.ReactElement {
     const connection = useRemoteBotConnection(host, bot.sessionId)
     return (
         <BotListRow
@@ -47,17 +48,21 @@ function RemoteBotListRow({ host, bot, selected, onPick }: { host: RemoteBotHost
             mark={<RemoteHostMark host={host.host} label={host.hostName} connection={connection} compact />}
             awake={bot.sessionId !== null}
             needsYou={bot.needsYou}
+            alsoOn={alsoOn}
             selected={selected}
             onPick={onPick}
         />
     )
 }
 
-function BotListRow({ bot, sub, mark, awake, needsYou, selected, onPick, testKey }: { bot: BotFaceInfo; sub?: string; mark?: React.ReactNode; awake: boolean; needsYou: number; selected: boolean; onPick: () => void; testKey: string }): React.ReactElement {
+function BotListRow({ bot, sub, alsoOn, mark, awake, needsYou, selected, onPick, testKey }: { bot: BotFaceInfo; sub?: string; alsoOn?: string; mark?: React.ReactNode; awake: boolean; needsYou: number; selected: boolean; onPick: () => void; testKey: string }): React.ReactElement {
     return (
         <button type="button" className={`${ROW} ${selected ? 'bg-blue-500/20 text-white' : 'text-gray-300 hover:bg-white/5'}`} onClick={onPick} title={botFaceTitle(bot)} data-bots-page-row={testKey} aria-current={selected ? 'true' : undefined}>
             <BotFace bot={bot} size={18} awake={awake} />
-            <span className="truncate flex-1 min-w-0">{botTitle(bot)}</span>
+            <span className="flex-1 min-w-0">
+                <span className="block truncate">{botTitle(bot)}</span>
+                {alsoOn && <span className="block truncate text-ds-meta text-gray-500" title={alsoOn} data-bots-page-also-on>{alsoOn}</span>}
+            </span>
             {mark}
             {sub && <span className="shrink-0 text-[10.5px] text-gray-500 truncate max-w-[90px]">{sub}</span>}
             {needsYou > 0 && <span className="shrink-0 text-[10.5px] text-amber-300 tabular-nums" title={`${needsYou} waiting for you`}>{needsYou}</span>}
@@ -270,6 +275,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                                 bot={{ ...entry, hostId: null }}
                                 awake={entry.sessionId !== null}
                                 needsYou={entry.needsYou}
+                                alsoOn={alsoOnWords(entry.name, null, bots, hosts)}
                                 selected={selectedKey === entry.name}
                                 sub={(() => {
                                     const count = cronsOfBot(allCrons, entry.name)?.length ?? 0
@@ -290,6 +296,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                                         key={rowKey}
                                         host={host}
                                         bot={entry}
+                                        alsoOn={alsoOnWords(entry.name, host.hostId, bots, hosts)}
                                         selected={selectedKey === rowKey}
                                         onPick={() => pick({ hostId: host.hostId, name: entry.name })}
                                     />

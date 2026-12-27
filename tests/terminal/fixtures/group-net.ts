@@ -1,3 +1,6 @@
+import fs from 'fs'
+import path from 'path'
+import { BotCopyRows } from '../../../src/main/botCopyRows'
 import type { GroupInfo, GroupTold, MacGroupView } from '../../../src/shared/macGroup'
 import { readGroupTold } from '../../../src/shared/macGroup'
 import type { SharedItem } from '../../../src/shared/sharedWork'
@@ -16,6 +19,10 @@ export interface GroupSimMac {
     /** Its app is from before decision 0035. */
     build: typeof MacGroup
     before35: boolean
+    /** Its app is from before decision 0041: it neither sends nor reads bots. */
+    before41: boolean
+    /** Its bots folder. */
+    bots: string
     /** Other names of the same Mac here, by host id. */
     names: Array<{ hostId: string; name: string }>
     machine: string
@@ -38,8 +45,10 @@ export class GroupNet {
     constructor() {
         this.net.extras = (sim) => {
             const mac = (): GroupSimMac | undefined => this.macs.get(sim.name)
+            const rows = new BotCopyRows(() => this.botsOf(sim.name))
             return {
-                group: { shares: (id) => mac()?.group.shares(id) ?? true, members: () => mac()?.group.members() ?? [], mark: () => mac()?.group.mark() ?? 'none' },
+                group: { shares: (id) => mac()?.group.shares(id) ?? true, members: () => mac()?.group.members() ?? [], mark: () => mac()?.group.mark() ?? 'none', isAt: (id, target) => mac()?.group.isAt?.(id, target) ?? false },
+                ownBots: () => rows.read(this.net.now + sim.clockOffset),
                 onOutside: () => mac()?.notices?.dropCopiesFrom((id) => !this.catalog(sim.name).inRange(id)),
                 onLooked: () => void 0
             }
@@ -47,6 +56,11 @@ export class GroupNet {
         const exchange = this.net.exchange.bind(this.net)
         this.net.exchange = async (from, host, request) => {
             const to = this.macs.get(host.target)
+            const noBots = to?.before41 || this.macs.get(from.name)?.before41
+            if (noBots && request.body) {
+                const { bots: _b, ...asked } = JSON.parse(request.body.toString('utf8')) as Record<string, unknown>
+                request = { ...request, body: Buffer.from(JSON.stringify(asked)) }
+            }
             const old = to?.before35 || this.macs.get(from.name)?.before35
             if (old && request.body) {
                 const asked = JSON.parse(request.body.toString('utf8')) as { shared?: { away?: unknown } }
@@ -63,15 +77,20 @@ export class GroupNet {
         }
     }
 
+    /** A real folder, as the app's bots folder is. */
+    botsOf(name: string): string {
+        return path.join(this.net.root, `bots-of-${name}`)
+    }
+
     catalog(name: string): HostCatalog {
         return this.net.macs.get(name)!.catalog as unknown as HostCatalog
     }
 
     /** `build`: another version's own code, to have Macs of two versions in one group. */
-    add(name: string, options: { items?: SharedItem[]; before35?: boolean; build?: { MacGroup: typeof MacGroup; HostCatalog: typeof HostCatalog } } = {}): GroupSimMac {
-        const sim = this.net.add(name, { source: options.build?.HostCatalog, items: options.items ?? sharedItems(name, { crons: 1, items: 0 }) })
+    add(name: string, options: { items?: SharedItem[]; clockOffset?: number; before35?: boolean; before41?: boolean; build?: { MacGroup: typeof MacGroup; HostCatalog: typeof HostCatalog } } = {}): GroupSimMac {
+        const sim = this.net.add(name, { clockOffset: options.clockOffset, source: options.build?.HostCatalog, items: options.items ?? sharedItems(name, { crons: 1, items: 0 }) })
         const config = new Map<string, unknown>()
-        const mac: GroupSimMac = { sim, config, group: null as unknown as MacGroup, waiting: [], before35: options.before35 ?? false, build: options.build?.MacGroup ?? MacGroup, names: [], machine: `machine-${name}` }
+        const mac: GroupSimMac = { sim, config, group: null as unknown as MacGroup, waiting: [], before35: options.before35 ?? false, before41: options.before41 ?? false, bots: this.botsOf(name), build: options.build?.MacGroup ?? MacGroup, names: [], machine: `machine-${name}` }
         this.macs.set(name, mac)
         this.startGroup(name)
         return mac
@@ -82,6 +101,12 @@ export class GroupNet {
         this.net.link(from, to)
         const mac = this.macs.get(from)!
         mac.names.push({ hostId: `h-${to}`, name: to }, ...more.map((name, index) => ({ hostId: `h-${to}-${index + 2}`, name })))
+    }
+
+    /** The person puts back the entries that went with a Mac that was taken out. */
+    linkMissing(from: string): void {
+        const { names } = this.macs.get(from)!
+        for (const to of this.macs.keys()) if (to !== from && !names.some((known) => known.hostId === `h-${to}`)) this.link(from, to)
     }
 
     linkAll(...names: string[]): void {
@@ -101,9 +126,11 @@ export class GroupNet {
             reached: () => this.catalog(name).reached(),
             machine: () => mac.machine,
             macs: () => this.catalog(name).listedMacs().map((entry) => {
-                const own = mac.names.filter((known) => known.hostId.startsWith(`h-${entry.host.target}`))
+                // as index.ts has it: every entry that leads there, with its own address
+                const entries = entry.targets.flatMap((target) => mac.names.filter(({ hostId }) => hostId === `h-${target}` || hostId.startsWith(`h-${target}-`)).map(({ hostId, name }) => ({ hostId, name, destination: target })))
+                const own = [...entries.filter(({ destination }) => destination === entry.host.target), ...entries.filter(({ destination }) => destination !== entry.host.target)]
                 return {
-                    id: entry.id, name: own[0]?.name ?? entry.name, host: entry.host, hostIds: own.map((known) => known.hostId), entries: own.map((known) => ({ hostId: known.hostId, destination: entry.host.target })), otherNames: own.slice(1).map((known) => known.name),
+                    id: entry.id, name: own[0]?.name ?? entry.name, host: entry.host, hostIds: own.map((known) => known.hostId), entries: own.map(({ hostId, destination }) => ({ hostId, destination })), otherNames: own.slice(1).map((known) => known.name),
                     reachable: entry.reachable, appClosed: entry.apiOff, asOf: entry.asOf, mark: entry.groupMark, was: entry.was
                 }
             }),
@@ -136,10 +163,24 @@ export class GroupNet {
     }
 
     /** The app quits and starts again on what it kept. */
-    async restart(name: string, options: { lose?: boolean } = {}): Promise<void> {
+    /** `killed`: it had no moment to write what it knew. */
+    async restart(name: string, options: { lose?: boolean; killed?: boolean } = {}): Promise<void> {
         await this.macs.get(name)!.group.look()
-        this.net.restart(name, options)
+        if (options.killed) this.net.start(this.net.macs.get(name)!)
+        else this.net.restart(name, options)
         this.startGroup(name)
+    }
+
+    /** `to` starts on a copy of `from`'s disk: its store, its settings and its bots. `isNoticed` false: as if both were one machine. */
+    async copyDisk(from: string, to: string, isNoticed: boolean): Promise<void> {
+        const source = this.macs.get(from)!
+        const copy = this.add(to)
+        fs.cpSync(source.sim.dir, copy.sim.dir, { recursive: true })
+        fs.cpSync(this.botsOf(from), this.botsOf(to), { recursive: true, preserveTimestamps: true })
+        for (const [key, value] of source.config) copy.config.set(key, structuredClone(value))
+        for (const { target } of source.sim.hosts) this.link(to, target)
+        if (!isNoticed) copy.machine = source.machine
+        await this.restart(to)
     }
 
     /** One 10 s round: the exchanges, then the group's own look, then what was written there is read. */

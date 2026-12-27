@@ -126,6 +126,17 @@ export function firstNeedsYouChecklist(checklists: readonly Checklist[], bot: st
     return needsYouRows(checklists).find((row) => row.bot === bot)?.checklistId ?? null
 }
 
+/** «Also on <Mac>» for a bot whose name another of the listed Macs has too: neither is the other's copy. */
+export function alsoOnWords(name: string, hostId: string | null, own: readonly { name: string }[] | null, hosts: readonly { hostId: string; macId?: string; hostName: string; bots: readonly { name: string }[] }[]): string | undefined {
+    const has = (bots: readonly { name: string }[] | null): boolean => !!bots?.some((bot) => bot.name === name)
+    // listed under two names it is one Mac, with one bot
+    const macOf = (host: { hostId: string; macId?: string }): string => host.macId ?? host.hostId
+    const here = hosts.find((host) => host.hostId === hostId)
+    const others = new Map(hosts.filter((host) => host.hostId !== hostId && (!here || macOf(host) !== macOf(here)) && has(host.bots)).map((host) => [macOf(host), host.hostName]))
+    const macs = [...(hostId !== null && has(own) ? ['this Mac'] : []), ...others.values()]
+    return macs.length ? `Also on ${macs.join(', ')}` : undefined
+}
+
 /** «tidied 3h ago» — the memory line under a bot's right-click menu. */
 export function tidiedWords(at: number | null, now: number): string {
     if (at === null) return 'never tidied'

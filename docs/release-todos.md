@@ -29,6 +29,11 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **`clim bot copies`** (decision 0041)
+  - **Waits for**: the release that carries it — `GET /v1/bot-copies` answers 200, an older app 404 `no_route`.
+  - **Do**: in `~/skills/macbook-cc/climanager-session/scripts/clim.mjs` add `bot copies [<Mac> <bot>]` over `GET /v1/bot-copies[/:mac/:name]`:
+    print whose it is, `asOf` and the answer's `note` above the text, and no edit, wake or save. One line on it in `references/app.md`.
+  - **Not before**: an older app has no such route.
 - **Usage plugins** (`feat/usage-list-plugin-1227`) — Once the release with `usage.read` is installed (`GET /v1/health` version ≥1.65.0), sync `~/skills/macbook-cc/climanager-plugin/scripts/manifest.mjs` with `src/main/plugins/pluginManifest.ts`, run `manifest.test.mjs` and document the version floor. Earlier apps ignore `usage`.
 
 - **Teach `clim` to start a session whose shell was lost** (branch `fix/lost-shell-enter-1225`)

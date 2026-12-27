@@ -5,6 +5,8 @@
 import { cutText } from './cutText'
 
 export const HOST_CATALOG_POLL_MS = 10_000
+/** An exchange is one message each way and is refused whole past this: every list in it is then lost with it. */
+export const HOST_CATALOG_MESSAGE_BYTES = 16 * 1024 * 1024
 export const HOST_CATALOG_CHANNEL = 'host-catalog-changed'
 
 /** A row the host gave: what a list line needs, nothing more (no memo, no path, no token). */

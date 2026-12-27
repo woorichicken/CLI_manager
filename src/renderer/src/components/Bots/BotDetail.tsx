@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { FolderOpen, MessageSquare, RefreshCw, Sunrise, Undo2 } from 'lucide-react'
-import { BOT_CONFIG_FILE, BOT_MEMORY_FILE, BOT_SOUL_FILE, type BotDetails, type BotProfileChange, type BotSaveResult, type BotTextName } from '../../../../shared/bots'
+import { BOT_CONFIG_FILE, BOT_MEMORY_FILE, BOT_SOUL_FILE, BOT_TEXT_SHOWN_MAX, type BotDetails, type BotProfileChange, type BotSaveResult, type BotTextFile, type BotTextName } from '../../../../shared/bots'
 import type { BotWebhookList } from '../../../../shared/botWebhooks'
 import type { BotMemoryView } from '../../../../shared/botMemoryTidy'
-import type { BotCronView, RemoteBotHost } from '../../../../shared/remoteBots'
+import type { BotCronView, RemoteBotCopy, RemoteBotHost } from '../../../../shared/remoteBots'
+import type { BotCopyText } from '../../../../shared/botCopies'
+import { asOfWords } from '../../../../shared/hostCatalog'
 import type { RemoteConnectionState } from '../../../../shared/remoteSession'
 import type { BotItemView } from '../../../../shared/botItems'
 import { botItemSections } from '../../../../shared/botItems'
@@ -37,6 +39,12 @@ export interface BotScreenBot {
     memoryProblem: string | null
     details: BotDetails | null
     detailsProblem: string | null
+    /** Its notes as they were, where its Mac could not be read; null: none are here though that Mac is one of the group. */
+    copy?: RemoteBotCopy | null
+    /** Known only by that copy: whether it is awake and what it has to do is not. */
+    isStateUnknown?: boolean
+    /** Another Mac has a bot of this name too. */
+    alsoOn?: string
     crons: BotCronView[] | null
     cronsProblem: string | null
     items: BotItemView[] | null
@@ -85,6 +93,34 @@ function BotHostLine({ host, connection }: { host: RemoteBotHost; connection: Re
     )
 }
 
+/** From when on the line says that the copy goes. */
+const GOES_SOON_MS = 7 * 24 * 60 * 60 * 1000
+
+/** That the note under it is not the bot's own file, and from when it is. */
+function CopyLine({ copy, hostName }: { copy: RemoteBotCopy; hostName: string }): React.ReactElement {
+    const goesSoon = copy.goesAt - Date.now() < GOES_SOON_MS
+    return (
+        <p className="text-xs text-amber-300" role="status" data-bot-copy>
+            {hostName} can&apos;t be read now: this is a copy, read only.{copy.asOf !== null ? ` As of ${asOfWords(copy.asOf)}.` : ''}
+            {goesSoon ? ` The copy goes on ${asOfWords(copy.goesAt)} unless ${hostName} answers.` : ''}
+        </p>
+    )
+}
+
+const NO_COPY = 'No copy of this bot is here.'
+
+/** Without the file's version: nothing can be saved from it. */
+const asFile = (text: BotCopyText | null | undefined): BotTextFile | null => (text ? { text: text.text, truncated: text.cut } : null)
+
+function CopyTimes({ file, text }: { file: string; text: BotCopyText | null | undefined }): React.ReactElement | null {
+    if (!text) return null
+    return (
+        <p className="text-ds-meta text-gray-500" data-bot-copy-changed={file}>
+            {file} changed there {asOfWords(text.changedAt)}.{text.cut ? ` Only the first ${BOT_TEXT_SHOWN_MAX.toLocaleString('en-US')} characters are copied.` : ''}
+        </p>
+    )
+}
+
 function ItemsList({ items, problem }: { items: BotItemView[] | null; problem: string | null }): React.ReactElement {
     if (problem && !items?.length) return <p className="text-xs text-amber-300">{problem}</p>
     if (!items) return <p className="text-xs text-gray-600">Reading…</p>
@@ -124,6 +160,9 @@ export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScre
             : bot.details ? undefined : bot.detailsProblem ?? `Not read from ${bot.host.hostName} yet.`
     const where = bot.host ? ` on ${bot.host.hostName}` : ''
     const memory = bot.memory
+    const copy = bot.details ? undefined : bot.copy
+    const copyLine = copy && bot.host ? <CopyLine copy={copy} hostName={bot.host.hostName} /> : null
+    const noText = bot.details ? null : copy === null ? NO_COPY : copy ? 'It had none when it was copied.' : 'Read on its own Mac only.'
 
     // what went well was read here; what did not stays said until something is done about it
     const said = useRef(message)
@@ -148,7 +187,7 @@ export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScre
         sayOfBot(bot.key, { text: await actions.onUndo(), bad: false })
         setDoing(null)
     }
-    const undoWhy = !memory
+    const undoWhy = copy ? 'This is a copy: nothing in it can be undone.' : !memory
         ? bot.memoryProblem ?? 'MEMORY.md could not be read.'
         : memory.canUndo
             ? 'Put MEMORY.md back as it was before the last tidy-up'
@@ -169,8 +208,9 @@ export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScre
                             onSave={actions.onSaveProfile}
                         />
                         {bot.host && <BotHostLine host={bot.host} connection={connection} />}
+                        {bot.alsoOn && <p className="text-xs text-gray-400" data-bot-also-on>{bot.alsoOn}: another bot of this name, with notes of its own.</p>}
                         <p className="text-xs text-gray-500 mt-0.5" data-bot-detail-state>
-                            {bot.awake ? `Awake${where}` : `Asleep${where}`} · {bot.openItems} open · {bot.needsYou} needs you
+                            {bot.isStateUnknown ? 'Whether it is awake is not known.' : `${bot.awake ? 'Awake' : 'Asleep'}${where} · ${bot.openItems} open · ${bot.needsYou} needs you`}
                         </p>
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -245,9 +285,9 @@ export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScre
 
             <section data-bot-section="memory" className="space-y-2">
                 <h3 className={HEADING}>Memory</h3>
-                <p className="text-xs text-gray-400" data-bot-memory-line>
+                {copyLine ?? <p className="text-xs text-gray-400" data-bot-memory-line>
                     {memory ? `${memory.lines} line${memory.lines === 1 ? '' : 's'} · ${tidiedWords(memory.tidiedAt, Date.now())}` : bot.memoryProblem ?? 'Not readable (a link in the home?)'}
-                </p>
+                </p>}
                 {memory?.lastRefusal && (
                     <p className="text-xs text-amber-300/90" data-bot-detail-refused={memory.lastRefusal.code}>Last tidy-up draft refused: {memory.lastRefusal.message}</p>
                 )}
@@ -257,8 +297,8 @@ export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScre
                 <BotTextEditor
                     botKey={bot.key}
                     name="memory"
-                    file={bot.details?.memory ?? null}
-                    empty={bot.details ? 'No MEMORY.md, or it is a link.' : 'Read on its own Mac only.'}
+                    file={bot.details?.memory ?? asFile(copy?.memory)}
+                    empty={noText ?? 'No MEMORY.md, or it is a link.'}
                     offWhy={offWhy}
                     onSave={(text, revision) => actions.onSaveText('memory', text, revision)}
                     reread={actions.onRefresh}
@@ -267,26 +307,29 @@ export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScre
                     saveNote={memory?.canUndo ? 'Saving turns off Undo last tidy-up.' : undefined}
                 >
                     <span title={undoWhy}>
-                        <button type="button" className={BUTTON} disabled={busy !== null || !memory?.canUndo} onClick={() => void undo()} data-bot-detail-undo>
+                        <button type="button" className={BUTTON} disabled={busy !== null || Boolean(copy) || !memory?.canUndo} onClick={() => void undo()} data-bot-detail-undo>
                             <Undo2 size={12} /> Undo last tidy-up
                         </button>
                     </span>
                 </BotTextEditor>
+                <CopyTimes file={BOT_MEMORY_FILE} text={copy?.memory} />
             </section>
 
             <section data-bot-section="soul" className="space-y-2">
                 <h3 className={HEADING}>Soul</h3>
+                {copyLine}
                 <BotTextEditor
                     botKey={bot.key}
                     name="soul"
-                    file={bot.details?.soul ?? null}
-                    empty={bot.details ? 'No SOUL.md, or it is a link.' : 'Read on its own Mac only.'}
+                    file={bot.details?.soul ?? asFile(copy?.soul)}
+                    empty={noText ?? 'No SOUL.md, or it is a link.'}
                     offWhy={offWhy}
                     onSave={(text, revision) => actions.onSaveText('soul', text, revision)}
                     reread={actions.onRefresh}
                     onOpenInEditor={openFile ? () => openFile(BOT_SOUL_FILE) : undefined}
                     editorWhy={editorWhy}
                 />
+                <CopyTimes file={BOT_SOUL_FILE} text={copy?.soul} />
             </section>
 
             {!bot.host && <BotHooksSection bot={bot.name} />}
