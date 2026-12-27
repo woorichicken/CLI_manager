@@ -21,7 +21,7 @@ import { rgPath } from '@vscode/ripgrep'
 import { appLog } from './appLog'
 import { startAppLog } from './appLogSetup'
 import { tidyAtStart } from './tidyAtStart'
-import { TerminalManager, processAgeSeconds } from './TerminalManager'
+import { TerminalManager, processAgeSeconds, type QuitWatch } from './TerminalManager'
 import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
 import { FOREIGN_SESSIONS_FOLDER, ForeignSessions, SESSIONS_FROM_OTHER_MACS_CHANNEL } from './ForeignSessions'
@@ -142,6 +142,7 @@ import type { ChatAgent, ChatForkRequest, ChatForkResult, ChatThread, ChatThread
 import { chatAgentOf, chatSendOptions, MAX_CHAT_TEXT_LENGTH, SCREEN_BEHIND_CODE } from '../shared/conversation'
 import { relayFeedbackRequest } from './FeedbackRelay'
 import { FeedbackModeState } from './feedbackMode'
+import { phoneLinesUnderway } from './phone/phoneSockets'
 import { setupPhone, phoneConversationListeners, type PhoneSetup } from './phone/phoneSetup'
 import { phoneListed } from './phone/phoneListed'
 import type { UsageList } from '../shared/usageList'
@@ -183,6 +184,8 @@ import { LOCAL_CLAUDE_ACCOUNT_CHANNEL, localClaudeAccountFor } from '../shared/l
 import { checkRemoteHost } from './RemoteHostCheck'
 import { RemoteApiError, RemoteControlApi } from './RemoteControlApi'
 import { restoredHistoryMarker } from './restoredHistoryMarker'
+import { resumeCommandFor } from '../renderer/src/utils/resumeCommand'
+import { quitCalledOff, quitDialogFor, type NotInYet } from './quitDialog'
 
 /**
  * ⌘W with the keys inside a plugin's frame (decision 0016): the renderer never sees it (the frame is another process).
@@ -718,6 +721,83 @@ function currentUsername(): string | undefined {
 
 /** Bounded: quitting must not wait on a mirror that never answers, nor stop at a save that fails. */
 const HISTORY_SAVE_ON_QUIT_TIMEOUT_MS = 2000
+
+/** Shells the window asked for and has not typed the start or resume command into yet. */
+const awaitingStartCommand = new Set<string>()
+terminalManager.events.on('askedByView', (id: string) => {
+    const session = sessionById(id)
+    // One in another Mac's terminal host stays there however this app goes, with or without its command.
+    if (!session || session.fromOtherMac || session.remote?.via === 'daemon') return
+    if (session.remote || session.initialCommand || resumeCommandFor(session)) awaitingStartCommand.add(id)
+})
+// Taken over: its command was typed by the app that started it.
+terminalManager.events.on('adopted', (id: string) => awaitingStartCommand.delete(id))
+terminalManager.events.on('startCommandTyped', (id: string) => awaitingStartCommand.delete(id))
+terminalManager.events.on('exited', (id: string) => awaitingStartCommand.delete(id))
+terminalManager.events.on('restoreInputFinished', (id: string) => awaitingStartCommand.delete(id))
+/** From the choice on, whatever other sessions do meanwhile: longer than a message takes whose Enter was lost twice. */
+const GO_IN_BEFORE_QUIT_MS = 15_000
+
+/**
+ * What would be lost if the app went now. Everything that is on its way into a terminal is counted here and nowhere
+ * else: no entrance has to know of a quit.
+ */
+function notInYet(watch: QuitWatch): NotInYet[] {
+    const rows: Array<[NotInYet['what'], string[]]> = [
+        ['message', [...conversationService.sendsUnderway(), ...controlApiService.inputUnderway()]],
+        ['typed', [...terminalManager.typedNotIn(watch), ...phoneLinesUnderway()]],
+        ['start', terminalManager.startsNotIn(awaitingStartCommand)],
+        ['host', terminalManager.lostHostSince(watch) ? [''] : []]
+    ]
+    return [
+        ...rows.flatMap(([what, ids]) => [...new Set(ids)].map((id) => ({ what, session: sessionNameOf(id) ?? 'a terminal' }))),
+        ...terminalManager.hostsBehind().map((target) => ({ what: 'behind' as const, session: target && remoteHostLabel(target) }))
+    ]
+}
+
+/**
+ * Quits and leaves the terminal host's sessions running, once all is in: that is seen and the host let go of in one go,
+ * so nothing can begin in between; what comes after finds no terminal and is refused as always.
+ */
+async function quitAndKeep(watch: QuitWatch, messagesTold: number): Promise<void> {
+    if (quitPhase === 'ending' || quitPhase === 'ended') return
+    quitPhase = 'ending'
+    const until = performance.now() + GO_IN_BEFORE_QUIT_MS
+    await saveHistoryBeforeQuit()
+    for (;;) {
+        const left = notInYet(watch)
+        const moreMessages = conversationService.messagesHeld() > messagesTold
+        if (left.length === 0 && !moreMessages) break
+        if (left.length > 0 && performance.now() < until) {
+            await new Promise((resolve) => setTimeout(resolve, 20))
+            continue
+        }
+        quitPhase = 'open'
+        if (left.length === 0) return app.quit()
+        await dialog.showMessageBox({ type: 'info', title: 'Quit CLI Manager', ...quitCalledOff(left, installAsked) })
+        installAsked = false
+        return
+    }
+    terminalManager.startsNoMore = true
+    void terminalManager.killAll({ keepDaemonPtys: true })
+    quitPhase = 'ended'
+    app.quit()
+}
+
+/** Runs once, however often a quit is asked meanwhile. */
+async function endAllAndQuit(): Promise<void> {
+    if (quitPhase === 'ending') return
+    quitPhase = 'ending'
+    try {
+        await saveHistoryBeforeQuit()
+        terminalManager.startsNoMore = true
+        await terminalManager.killAll()
+    } catch (error) {
+        console.error('[quit] could not finish before quitting', error)
+    }
+    quitPhase = 'ended'
+    app.quit()
+}
 
 async function saveHistoryBeforeQuit(): Promise<void> {
     endedSessions.finishAll()
@@ -2731,7 +2811,8 @@ usageTracker.on('threshold', (alert: UsageThresholdAlert) => {
 
 // Background mode state
 let tray: Tray | null = null
-let isQuitting = false  // True when user confirms to quit completely
+/** `asking`: the dialog is up. `ending`: histories are being saved and terminals ended. `ended`: the app may go. */
+let quitPhase: 'open' | 'asking' | 'ending' | 'ended' = 'open'
 let isBackgroundMode = false  // True when running in background (window hidden)
 
 // Main window reference for IPC communication
@@ -3061,9 +3142,12 @@ function createWindow(options: { hidden?: boolean } = {}): void {
     const clearPageTabReasons = (): void => {
         if (window !== mainWindow) return
         loopPageActive = false
+        // the page that would have typed them is gone; the next one types nothing into a shell that runs
+        awaitingStartCommand.clear()
         if (statusPollerReasons.clearTabs()) applySessionStatusReasons()
     }
     window.on('closed', clearPageTabReasons)
+    window.webContents.on('did-navigate', clearPageTabReasons)
     window.on('ready-to-show', syncUsageBar)
     window.on('show', syncUsageBar)
     window.on('hide', syncUsageBar)
@@ -3682,6 +3766,7 @@ app.whenReady().then(async () => {
             return remoteSessions.launchCommand(sessionId, remote)
         } catch (error) {
             console.error('[remote] could not write the launcher:', error)
+            awaitingStartCommand.delete(sessionId)
             return undefined
         }
     })
@@ -3838,7 +3923,10 @@ app.whenReady().then(async () => {
         const session = ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions).find((s) => s.id === terminalId)
         const agent = chatAgentOf(session?.cliToolName)
         const command = session?.cliSessionId && agent ? await conversationResumeCommand(agent, session.cliSessionId, savedCommandOf(session), claudeHomeOf(session)) : undefined
-        if (command === undefined) pendingSessionRestores.delete(terminalId)
+        if (command === undefined) {
+            pendingSessionRestores.delete(terminalId)
+            awaitingStartCommand.delete(terminalId)
+        }
         return command
     })
 
@@ -4298,7 +4386,12 @@ app.whenReady().then(async () => {
         return kept ?? true
     })
 
-    ipcMain.handle('end-session-with-undo', (_, workspaceId: string, sessionId: string): boolean => endedSessions.end(workspaceId, sessionId))
+    ipcMain.handle('end-session-with-undo', (_, workspaceId: string, sessionId: string): boolean => {
+        if (quitPhase !== 'ending') return endedSessions.end(workspaceId, sessionId)
+        // Nobody will be there to undo it, and the window may be gone before its own steps are done: all of it, now.
+        controlApiService.closeSession(sessionId)
+        return true
+    })
     ipcMain.handle('undo-session-end', (_, sessionId: string): boolean => endedSessions.undo(sessionId))
     ipcMain.handle('get-ended-sessions', () => endedSessions.rows())
     ipcMain.handle('remove-session', (_, workspaceId: string, sessionId: string) => {
@@ -6991,73 +7084,83 @@ app.on('will-quit', () => {
 })
 
 // Handle app quit request (Cmd+Q or close button)
-app.on('before-quit', async (event) => {
-    // If already confirmed to quit, proceed
-    if (isQuitting) {
-        return
-    }
-
-    // Automated tests must never be blocked by the quit confirmation dialog
-    if (process.env.CLIMANGER_TEST_USERDATA) {
-        isQuitting = true
-        event.preventDefault()
-        endedSessions.finishAll()
-        void terminalManager.killAll().finally(() => app.quit())
-        return
-    }
-
-    // Check if there are active terminals
-    // (an ended session that still waits for Undo is not one to ask about — decision 0036)
-    const terminalCount = terminalManager.listTerminalIds().filter((id) => !endedSessions.holds(id)).length
-    if (terminalCount === 0) {
-        if (endedSessions.ids().length > 0) {
-            isQuitting = true
-            event.preventDefault()
-            void saveHistoryBeforeQuit().then(() => terminalManager.killAll()).finally(() => app.quit())
-            return
-        }
-        // No active terminals — just quit. Session IDs preserved for resume.
-        // validateCliSessionIds() on next startup cleans up stale ones.
-        return
-    }
-
-    // Get count of terminals with running processes
-    const runningCount = terminalManager.getRunningProcessCount()
-
-    // Prevent quit to show dialog
+app.on('before-quit', (event) => {
+    if (quitPhase === 'ended') return
+    const asksForNothing = quitPhase === 'open' && endedSessions.ids().length === 0 && terminalManager.listTerminalIds().length === 0
+    // Not held back even for a moment: a log out or shutdown of the Mac asks this way too.
+    if (asksForNothing && !terminalManager.hostMayHold()) return
     event.preventDefault()
+    // Asked again while the dialog is up, or while terminals are being ended: the first one goes on.
+    if (quitPhase !== 'open') return
 
-    const dialogIcon = nativeImage.createFromPath(logoIcon)
-    let message: string
-    if (runningCount > 0) {
-        message = `${runningCount} of ${terminalCount} terminal(s) have running processes.`
-    } else {
-        message = `There are ${terminalCount} active terminal(s).`
+    // Automated tests must never be blocked by the quit confirmation dialog, unless one is about it
+    if (process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_QUIT_DIALOG !== '1') {
+        quitPhase = 'ending'
+        endedSessions.finishAll()
+        void terminalManager.killAll().finally(() => {
+            quitPhase = 'ended'
+            app.quit()
+        })
+        return
     }
 
+    quitPhase = 'asking'
+    void askThenQuit().catch((error) => {
+        console.error('[quit] called off', error)
+        if (quitPhase === 'ended') return
+        quitPhase = 'open'
+        terminalManager.startsNoMore = false
+    })
+})
+
+async function askThenQuit(): Promise<void> {
+    const watch = terminalManager.hostLink()
+    // An ended session that still waits for Undo is not one to ask about (decision 0036)
+    const asksAbout = (id: string): boolean => !endedSessions.holds(id)
+    const kept = await terminalManager.sessionsHostKeeps()
+    const host = { answers: kept.answers, sessions: kept.ids.filter(asksAbout).length }
+    const terminals = new Set([...terminalManager.listTerminalIds(), ...kept.ids].filter(asksAbout)).size
+    // An update that began meanwhile takes the app down by itself.
+    if (quitPhase !== 'asking') return
+    if (terminals === 0 && host.answers) {
+        // Session IDs preserved for resume; validateCliSessionIds() on next startup cleans up stale ones.
+        // What the host was not seen to hold is left to it.
+        return endedSessions.ids().length > 0 ? endAllAndQuit() : quitAndKeep(watch, conversationService.messagesHeld())
+    }
+
+    const messagesHeld = conversationService.messagesHeld()
+    const quitDialog = quitDialogFor({
+        terminals,
+        running: terminalManager.getRunningProcessCount(),
+        host,
+        // A remote session's tmux runs on at its host, whatever ends here.
+        inApp: terminalManager.sessionsInApp().filter((id) => asksAbout(id) && !sessionById(id)?.remote).length,
+        messagesHeld,
+        installAsked
+    })
+    installAsked = false
+    const dialogIcon = nativeImage.createFromPath(logoIcon)
     const { response } = await dialog.showMessageBox({
         type: 'question',
         title: 'Quit CLI Manager',
-        message: message,
-        detail: 'What would you like to do?',
-        buttons: ['Keep Running in Background', 'Terminate All & Quit', 'Cancel'],
-        defaultId: 0,
-        cancelId: 2,
+        message: quitDialog.message,
+        detail: quitDialog.detail,
+        buttons: quitDialog.buttons,
+        defaultId: quitDialog.defaultId,
+        cancelId: quitDialog.cancelId,
         icon: dialogIcon.isEmpty() ? undefined : dialogIcon
     })
+    if (quitPhase !== 'asking') return
 
-    if (response === 0) {
-        // Keep running in background
-        enterBackgroundMode()
-    } else if (response === 1) {
-        // Session IDs preserved — validateCliSessionIds() cleans up on next startup
-        isQuitting = true
-        await saveHistoryBeforeQuit()
-        await terminalManager.killAll()
-        app.quit()
+    const choice = quitDialog.choices[response] ?? 'cancel'
+    // Session IDs preserved — validateCliSessionIds() cleans up on next startup
+    if (choice === 'keep-sessions') await quitAndKeep(watch, messagesHeld)
+    else if (choice === 'terminate') await endAllAndQuit()
+    else {
+        quitPhase = 'open'
+        if (choice === 'background') enterBackgroundMode()
     }
-    // Cancel (2) - do nothing, stay open
-})
+}
 
 /**
  * Create system tray icon with context menu
@@ -7088,12 +7191,7 @@ function createTray(): void {
         { type: 'separator' },
         {
             label: 'Quit',
-            click: async () => {
-                isQuitting = true
-                await saveHistoryBeforeQuit()
-                await terminalManager.killAll()
-                app.quit()
-            }
+            click: () => void endAllAndQuit()
         }
     ])
 
@@ -7264,9 +7362,14 @@ ipcMain.handle('pty-daemon-end-legacy', async () => {
     return true
 })
 
+/** Install was pressed while a quit waited: when that quit is called off, the person is told nothing was installed. */
+let installAsked = false
+ipcMain.on('install-update-later', () => { installAsked = false })
 ipcMain.handle('install-update', () => {
-    // Set isQuitting flag to skip before-quit dialog
-    isQuitting = true
+    installAsked = quitPhase === 'ending'
+    if (installAsked) return
+    // Skips the before-quit dialog
+    quitPhase = 'ended'
     // Killing every pty and handing over to the installer blocks this process
     // for seconds; tell the windows first so they show why instead of freezing.
     sendUpdateStatus('installing')

@@ -60,8 +60,8 @@ export function KeptSessionsNote({ on }: { on: boolean }): ReactElement | null {
             <>
             {legacyButton}
             <p className="text-xs text-gray-400 mt-2" data-testid="kept-sessions-revert-note">
-                Going back to an older version without this setting? Quit CLI Manager first, or turn this off — otherwise
-                the terminals it keeps go on running where no window reaches them.
+                Going back to an older version without this setting? Quit with Terminate All &amp; Quit first, or turn
+                this off — otherwise the terminals it keeps go on running where no window reaches them.
             </p>
             </>
         )

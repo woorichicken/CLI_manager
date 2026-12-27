@@ -34,7 +34,11 @@ export function commandTransport(file: string, args: string[], describe: string,
             // Not Duplex.from: it closes when stdout ends, often before the child's last stderr line was read.
             const pipe = new Duplex({
                 read: () => void child.stdout.resume(),
-                write: (chunk, _encoding, done) => void child.stdin.write(chunk, () => done()),
+                write: (chunk, _encoding, done) => void child.stdin.write(chunk, (error) => {
+                    // told once the pipe closed: told now, it would end the pipe before the child's last words
+                    if (error && !pipe.closed) pipe.once('close', () => done(error))
+                    else done(error)
+                }),
                 final: (done) => void child.stdin.end(() => done())
             })
             child.stdout.on('data', (chunk: Buffer) => {

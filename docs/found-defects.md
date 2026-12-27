@@ -81,6 +81,20 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 - Surfaced by: 받기가 끊기면 창이 멈추던 고침(#525, T1007).
 - Fix direction: Squirrel 까지 받은 뒤에만 「Update Ready」로 — `download-update` 가 성공으로 끝난 때를 쓴다.
 
+### 🐛 업데이트 설치가 실패하면 「Installing update…」 덮개가 안 걷히고 터미널이 돌아오지 않는다
+- Date: 2026-12-27
+- Where: `src/main/index.ts` `install-update`·`autoUpdater.on('error')` · `src/renderer/src/App.tsx` 의 덮개.
+- What: Install 은 터미널을 먼저 놓고(스위치 끔이면 끝내고) 설치기를 부른다. 그 뒤 설치기가 오류를 내면 앱은 남지만 세션은 연결이 끊긴 채이고 덮개도 남는다. ⌘Q 는 묻지 않고 꺼진다. 앱을 다시 켜면 데몬의 세션은 이어진다. 설치기가 창을 닫은 뒤 오류를 내는 순서를 시험 앱에서 봤다(1.64.0 의 코드도 같음).
+- Surfaced by: 「세션은 남기고 종료」(T1587) 검수.
+- Fix direction: 오류를 받는 한 자리에서 세션을 다시 이어받고 덮개를 걷는다. 받는 중에 온 오류도 같은 자리로.
+
+### 🐛 막 연 세션을 두고 앱이 꺼지면 시작 명령이 끝내 안 들어간다
+- Date: 2026-12-27
+- Where: `src/main/TerminalManager.ts` `openPty`·`openRemotePty`(살아 있으면 이어받음) · `TerminalView.tsx`(이어받은 세션에는 시작 명령을 안 침).
+- What: 데몬에 새 셸이 뜬 뒤 약 0.5초 안에 앱이 꺼지면 셸은 살아 있고, 다음 실행이 빈 셸을 이어받아 시작 명령을 건너뛴다. 사람에게 알리는 말도 없다. 업데이트 설치·강제 종료와 다른 맥의 데몬에서 생긴다. ⌘Q 「세션은 남기고 종료」는 이 맥 세션의 시작 명령이 들어간 뒤에 끈다. 잃는 글은 없다.
+- Surfaced by: 「세션은 남기고 종료」(T1587) 검수.
+- Fix direction: 시작 명령을 창이 아니라 데몬이 셸을 띄울 때 함께 넘긴다. 빈 셸로 보인다고 새로 열지 않는다 — 다른 맥이 그 셸에 쓰던 글이 사라졌다(0023 검수).
+
 ### 🐛 체크리스트 — 주인이 아닌 맥의 패널에서 답하면, 답이 전해지지 못해도 「Answered」만 보인다
 - Date: 2026-12-25
 - Where: `src/renderer/src/components/Checklists/ChecklistItemRow.tsx` — 전해졌는지 말하는 줄(`AnswerDelivery`)을 이 맥의 체크리스트에만 그린다(`here`).
