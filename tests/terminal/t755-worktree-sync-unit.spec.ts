@@ -1,16 +1,18 @@
 import { expect, test } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { realpath } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { simpleGit } from 'simple-git'
 import ts from 'typescript'
+import { WorktreeEdits } from '../../src/main/worktreeEdits'
 import type { Workspace } from '../../src/shared/types'
 
 // Run the main-process functions without starting Electron. Each store read returns a snapshot.
 const source = ts.createSourceFile('index.ts', readFileSync(require.resolve('../../src/main/index.ts'), 'utf8'), ts.ScriptTarget.Latest)
-const functions = ['storedWorkspaces', 'parseWorktreeListPorcelain', 'syncWorktreeWorkspaces']
+const functions = ['storedWorkspaces', 'eachWorkspace', 'folderIdentity', 'parseWorktreeListPorcelain', 'syncWorktreeWorkspaces']
 const body = source.statements
     .filter(node => ts.isFunctionDeclaration(node) && functions.includes(node.name?.text ?? ''))
     .map(node => node.getText(source)).join('\n')
@@ -24,6 +26,11 @@ const collectHandlers = (node: ts.Node): void => {
 collectHandlers(source)
 const script = ts.transpileModule([body, ...handlers].join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
 
+const reads = {
+    listing: () => false,
+    read: (_folder: string, _kind: string, run: () => Promise<unknown>) => run()
+}
+
 const parent: Workspace = { id: 'repo', path: '/repo', name: 'repo', createdAt: 1, sessions: [] }
 const child: Workspace = { ...parent, id: 'tree', parentWorkspaceId: parent.id, path: '/tree', name: 'topic', branchName: 'topic', sessions: [] }
 const session = { id: 'task', name: 'task', cwd: child.path, type: 'regular' as const }
@@ -34,12 +41,16 @@ function fixture(initial: Workspace[], scan: () => Promise<string> = async () =>
         get: (key: keyof typeof state) => structuredClone(state[key]),
         set: (key: 'workspaces', value: Workspace[]) => { state[key] = structuredClone(value) }
     }
-    const simpleGit = () => ({ checkIsRepo: async () => true, raw: scan })
+    const listed: string[] = []
     const { syncWorktreeWorkspaces: sync } = runInNewContext(
         script + '\n;({syncWorktreeWorkspaces})',
-        { store, simpleGit, path, uuidv4: () => 'imported', ipcMain: { handle: () => undefined } }
+        { store, realpath: async (folder: string) => folder, workspaceReads: { ...reads, listedWorktree: (folder: string) => listed.push(folder) }, worktreeEdits: new WorktreeEdits(() => {}), broadcast: () => {},
+            readWorktrees: async (_dir: string, apply: (list: string) => boolean) => {
+                const list = await scan()
+                return apply(list)
+            }, path, uuidv4: () => 'imported', ipcMain: { handle: () => undefined } }
     )
-    return { state, sync }
+    return { state, sync, listed }
 }
 
 /** The three handlers that wait before they save. `during` runs while the folder dialog or Git is still busy. */
@@ -50,6 +61,7 @@ function editFixture(initial: Workspace[], during: (state: { workspaces: Workspa
     const forgotten: string[] = []
     let ids = 0
     runInNewContext(script, {
+        worktreeEdits: new WorktreeEdits(() => {}),
         store: {
             get: (key: keyof typeof state) => structuredClone(state[key]),
             set: (key: 'workspaces', value: Workspace[]) => { state[key] = structuredClone(value) }
@@ -77,7 +89,11 @@ function editFixture(initial: Workspace[], during: (state: { workspaces: Workspa
         controlApiService: { forgetSession: (id: string) => forgotten.push(id) },
         checklists: { forgetWorkspace: () => undefined },
         existsSync: (file: string) => file === '/link/tree',
-        realpathSync: (file: string) => file.replace('/link', ''),
+        workspaceReads: reads,
+        realpath: async (file: string) => {
+            if (file === '/tree' && !trees) throw Object.assign(new Error(), { code: 'ENOENT' })
+            return file.replace('/link', '')
+        },
         mkdirSync: () => undefined,
         console: { log: () => undefined, error: () => undefined },
         path,
@@ -109,6 +125,14 @@ test('a session created while Git is listing worktrees survives a branch update'
     })
     expect((await sync()).updated).toBe(1)
     expect(state.workspaces[1]).toEqual({ ...child, branchName: 'switched', sessions: [session] })
+})
+
+test('only live worktrees in the Git answer can share the parent check', async () => {
+    const { sync, listed } = fixture([parent, child], async () =>
+        'worktree /repo\nbranch refs/heads/main\n\nworktree /tree\nbranch refs/heads/topic\n\n' +
+        'worktree /off\nbranch refs/heads/off\nprunable missing\n\nworktree /locked\ndetached\nlocked\n\n')
+    await sync()
+    expect(listed).toEqual(['/tree'])
 })
 
 test('a prunable worktree keeps its saved name and position while the folder is unavailable', async () => {
@@ -259,6 +283,13 @@ async function realTree(root: string, change: (at: { git: (cwd: string, ...args:
         store: {
             get: (key: 'workspaces') => structuredClone(state[key]),
             set: (key: 'workspaces', value: Workspace[]) => { state[key] = structuredClone(value) }
+        },
+        worktreeEdits: new WorktreeEdits(() => {}),
+        broadcast: () => {},
+        workspaceReads: { ...reads, listedWorktree: () => {} }, realpath,
+        readWorktrees: async (dir: string, apply: (list: string) => boolean) => {
+            const list = await simpleGit(dir).raw(['worktree', 'list', '--porcelain'])
+            return apply(list)
         },
         simpleGit: (dir: string) => {
             const real = simpleGit(dir)

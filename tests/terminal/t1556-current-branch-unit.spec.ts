@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test'
 import fs from 'fs'
 import path from 'path'
 import { simpleGit } from 'simple-git'
+import { currentGitBranch } from '../../src/main/workspaceReads'
 import { CurrentBranches } from '../../src/main/currentBranch'
 import { git, makeShapes, newRepo, newRoot } from './fixtures/git-shapes'
 
@@ -27,9 +28,9 @@ test.beforeEach(() => {
     errors = []
     clock = 0
     branches = new CurrentBranches({
-        askGit: (folder) => {
+        askGit: (folder, signal) => {
             asked.push(folder)
-            return askGit(folder)
+            return currentGitBranch(folder, signal)
         },
         onError: (error) => errors.push(error),
         now: () => clock
@@ -37,14 +38,14 @@ test.beforeEach(() => {
 })
 test.afterEach(() => fs.rmSync(root, { recursive: true, force: true }))
 
-const read = async (folder: string): Promise<string | null> => (await branches.read([folder]))[0]
+const read = async (folder: string): Promise<string | null | undefined> => (await branches.read([folder]))[0]
 
 test('every shape of folder keeps its name, and only the unusual ones cost a question to git', async () => {
     const { ordinary, onlyGitKnows } = makeShapes(root)
     const shapes = { ...ordinary, ...onlyGitKnows }
     const names = Object.keys(shapes)
     const expected = await Promise.all(names.map((name) => askGit(shapes[name])))
-    const byName = (values: (string | null)[]): Record<string, string | null> => Object.fromEntries(names.map((name, i) => [name, values[i]]))
+    const byName = (values: (string | null | undefined)[]) => Object.fromEntries(names.map((name, i) => [name, values[i]]))
 
     expect(byName(await branches.read(Object.values(shapes)))).toEqual(byName(expected))
     expect(asked.sort()).toEqual(Object.values(onlyGitKnows).sort())

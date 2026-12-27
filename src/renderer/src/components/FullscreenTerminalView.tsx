@@ -70,9 +70,20 @@ export function FullscreenTerminalView({
 
     // Load workspaces and sidebar folders on mount (folders feed the header path)
     useEffect(() => {
-        window.api.getWorkspaces().then(setWorkspaces)
+        let cancelled = false
+        let waiting: string | undefined
+        const load = () => window.api.getWorkspaces().then(rows => {
+            if (cancelled) return
+            waiting = rows.find(w => w.isHome)?.pendingHomePath
+            setWorkspaces(rows)
+        })
+        void load()
+        const off = window.api.onWorkspaceReadDelay?.(({ retry, folder }) => {
+            if (retry && waiting === folder) void load()
+        })
         window.api.getFolders().then(setFolders)
         window.api.getSessionFolders().then(setSessionFolders)
+        return () => { cancelled = true; off?.() }
     }, [])
 
     // Listen for session updates from main window (one-way sync: main → grid)
@@ -142,7 +153,7 @@ export function FullscreenTerminalView({
                                 onRemove={handleRemoveFromFullscreen}
                             />
                             <div className="flex-1 min-h-0 overflow-hidden">
-                                <TerminalView
+                                {!workspace?.pendingHomePath && <TerminalView
                                     id={session.id}
                                     cwd={session.cwd}
                                     visible={true}
@@ -154,7 +165,7 @@ export function FullscreenTerminalView({
                                     hooksSettings={hooksSettings}
                                     fileLinksEnabled={fileLinksEnabled}
                                     linkSchemes={linkSchemes}
-                                />
+                                />}
                             </div>
                         </div>
                     )

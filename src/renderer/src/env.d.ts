@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import type { UsageList } from '../../shared/usageList'
 
-import type { FitHereReason, FitHereResult, HostSize } from '../../shared/types'
+import type { WorktreeChanges, FitHereReason, FitHereResult, HostSize } from '../../shared/types'
 import type { BotWebhookChange, BotWebhookState } from '../../shared/botWebhooks'
 import { ElectronAPI } from '@electron-toolkit/preload'
 import { Workspace, TerminalSession, UserSettings, IPCResult, PortInfo, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource } from '../../shared/types'
@@ -10,8 +10,10 @@ declare global {
     interface Window {
         electron: ElectronAPI
         api: {
-            getWorkspaces: () => Promise<Workspace[]>
-            syncWorktreeWorkspaces: () => Promise<IPCResult<{ imported: number; removed: number; updated: number }>>
+            getWorkspaces: (restoring?: boolean) => Promise<Workspace[]>
+            onWorktreesChanged: (callback: (changes: WorktreeChanges) => void) => () => void
+            onWorkspaceReadDelay: (callback: (data: { folder: string; retry: boolean; treesDone?: boolean }) => void) => () => void
+            syncWorktreeWorkspaces: (onlyFolder?: string) => Promise<IPCResult<{ imported: number; removed: number; updated: number }>>
             addWorkspace: () => Promise<IPCResult<Workspace> | null>
             clearOpenInChat: (sessionId: string) => Promise<boolean>
             addSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host?: string; hostId?: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }) => Promise<IPCResult<TerminalSession> | null>
@@ -51,7 +53,7 @@ declare global {
             remoteNetworkOnline: () => void
             onRemoteSessionState: (callback: (data: { sessionId: string; info: import('../../shared/remoteSession').RemoteConnectionInfo | null }) => void) => () => void
             addWorktreeWorkspace: (parentWorkspaceId: string, branchName: string) => Promise<IPCResult<Workspace>>
-            removeWorkspace: (id: string, deleteBranch?: boolean) => Promise<boolean | { notice: string }>
+            removeWorkspace: (id: string, deleteBranch?: boolean) => Promise<boolean | { notice: string } | { error: string }>
             removeSession: (workspaceId: string, sessionId: string) => Promise<boolean>
             renameSession: (workspaceId: string, sessionId: string, newName: string) => Promise<true | { error: string }>
             reorderSessions: (workspaceId: string, sessionIds: string[]) => Promise<boolean>
@@ -96,7 +98,7 @@ declare global {
             gitPull: (workspacePath: string) => Promise<boolean>
             gitLog: (workspacePath: string, limit?: number) => Promise<any[]>
             gitReset: (workspacePath: string, commitHash: string, hard?: boolean) => Promise<boolean>
-            gitCurrentBranches: (folders: string[]) => Promise<(string | null)[]>
+            gitCurrentBranches: (folders: string[]) => Promise<(string | null | undefined)[]>
             gitAskCurrentBranch: (folder: string) => Promise<string | null>
             gitListBranches: (workspacePath: string) => Promise<{ current: string; all: string[]; branches: any } | null>
             gitCheckout: (workspacePath: string, branchName: string) => Promise<boolean>

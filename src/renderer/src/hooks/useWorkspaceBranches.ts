@@ -25,12 +25,14 @@ export function useWorkspaceBranches(workspaces: Workspace[]): { branchNames: Br
             const asked = latest.current
             try {
                 const branches = await window.api.gitCurrentBranches(asked.map(workspace => workspace.path))
-                const names = new Map<string, string>()
-                asked.forEach((workspace, i) => {
-                    const branch = branches[i]
-                    if (branch !== null) names.set(workspace.id, branch)
+                setBranchNames(shown => {
+                    const names = new Map<string, string>()
+                    asked.forEach(({ id }, i) => {
+                        const branch = branches[i] === undefined ? shown.get(id) : branches[i]
+                        if (branch != null) names.set(id, branch)
+                    })
+                    return sameNames(shown, names) ? shown : names
                 })
-                setBranchNames(shown => (sameNames(shown, names) ? shown : names))
             } catch (err) {
                 console.error('Failed to read the branches:', err)
             }
@@ -42,6 +44,10 @@ export function useWorkspaceBranches(workspaces: Workspace[]): { branchNames: Br
         latest.current = workspaces
         void refreshBranchNames()
     }, [workspaces, refreshBranchNames])
+
+    useEffect(() => window.api.onWorkspaceReadDelay?.(({ folder, retry }) => {
+        if (retry && latest.current.some(w => w.path === folder)) void refreshBranchNames()
+    }), [refreshBranchNames])
 
     return { branchNames, refreshBranchNames }
 }

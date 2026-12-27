@@ -1,7 +1,7 @@
 import type { UsageList } from '../shared/usageList'
 import { ElectronAPI } from '@electron-toolkit/preload'
 import type { ResourceAnswer, ResourceHistoryView, ResourceRange, ResourcesAtView, ResourcesNow } from '../shared/resources'
-import type { FitHereReason, FitHereResult, HostSize } from '../shared/types'
+import type { WorktreeChanges, FitHereReason, FitHereResult, HostSize } from '../shared/types'
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, WorkspaceFolder, LoopState, LoopUpdatePayload, LoopSession, LoopDetectionConfig, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, NoticeView, NoticeDraft, NoticeCallResult, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, AppPageTabWithStatus } from '../shared/types'
 import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
 import type { StarMoveResult, StarReach, StarredMessage, StarReopenResult, StarResult, StarTurnRef } from '../shared/stars'
@@ -29,8 +29,10 @@ declare global {
         api: {
             browser: BrowserWindowApi
             termDebugEnabled: boolean
-            getWorkspaces: () => Promise<Workspace[]>
-            syncWorktreeWorkspaces: () => Promise<IPCResult<{ imported: number; removed: number; updated: number }>>
+            getWorkspaces: (restoring?: boolean) => Promise<Workspace[]>
+            onWorktreesChanged: (callback: (changes: WorktreeChanges) => void) => () => void
+            onWorkspaceReadDelay: (callback: (data: { folder: string; retry: boolean; treesDone?: boolean }) => void) => () => void
+            syncWorktreeWorkspaces: (onlyFolder?: string) => Promise<IPCResult<{ imported: number; removed: number; updated: number }>>
             addWorkspace: () => Promise<IPCResult<Workspace> | null>
             addSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host?: string; hostId?: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }) => Promise<IPCResult<TerminalSession> | null>
             getRemoteLaunchCommand: (sessionId: string) => Promise<string | undefined>
@@ -92,7 +94,7 @@ declare global {
             remoteNetworkOnline: () => void
             onRemoteSessionState: (callback: (data: { sessionId: string; info: import('../shared/remoteSession').RemoteConnectionInfo | null }) => void) => () => void
             addWorktreeWorkspace: (parentWorkspaceId: string, branchName: string) => Promise<IPCResult<Workspace>>
-            removeWorkspace: (id: string, deleteBranch?: boolean) => Promise<boolean | { notice: string }>
+            removeWorkspace: (id: string, deleteBranch?: boolean) => Promise<boolean | { notice: string } | { error: string }>
             removeSession: (workspaceId: string, sessionId: string) => Promise<boolean>
             /** Ends it after the Undo wait (decision 0036); false when nothing waits here — end it with killTerminal + removeSession. */
             endSessionWithUndo: (workspaceId: string, sessionId: string) => Promise<boolean>
@@ -178,7 +180,7 @@ declare global {
             gitPull: (workspacePath: string) => Promise<boolean>
             gitLog: (workspacePath: string, limit?: number) => Promise<any[]>
             gitReset: (workspacePath: string, commitHash: string, hard?: boolean) => Promise<boolean>
-            gitCurrentBranches: (folders: string[]) => Promise<(string | null)[]>
+            gitCurrentBranches: (folders: string[]) => Promise<(string | null | undefined)[]>
             gitAskCurrentBranch: (folder: string) => Promise<string | null>
             gitListBranches: (workspacePath: string) => Promise<{ current: string; all: string[]; branches: any; worktreeBranches: string[] } | null>
             gitCheckout: (workspacePath: string, branchName: string) => Promise<boolean>

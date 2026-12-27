@@ -10,8 +10,10 @@ import { CHORD_TIMEOUT_MS, chordDigit, frameShortcutFor, type KeyPress } from '.
 import { v4 as uuidv4 } from 'uuid'
 import { simpleGit } from 'simple-git'
 import { CurrentBranches } from './currentBranch'
+import { WorktreeEdits } from './worktreeEdits'
+import { WorkspaceReads, currentGitBranch, listWorktrees, probeFolder } from './workspaceReads'
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, readFileSync } from 'fs'
-import { open } from 'fs/promises'
+import { access, open, realpath } from 'fs/promises'
 import { exec, execFile, execFileSync } from 'child_process'
 import { createHash } from 'crypto'
 import { promisify } from 'util'
@@ -51,7 +53,7 @@ import { SharedLoops } from './SharedLoops'
 import { SharedInbox } from './SharedInbox'
 import type { InboxRow, ReadRequest } from '../shared/sharedInbox'
 import type { OwnerAnswer } from '../shared/sharedCrons'
-import type { InboxRequest } from '../shared/types'
+import type { InboxRequest, WorktreeChanges } from '../shared/types'
 import { LoopLauncher } from './LoopLauncher'
 import { isSharedKind } from '../shared/sharedWork'
 import { REMOTE_BOT_SHOW_MS, RemoteBots, REMOTE_BOT_LOOK_AGAIN_MS, REMOTE_BOTS_CLIENT } from './RemoteBots'
@@ -1408,6 +1410,7 @@ const controlApiService: ControlApiService = new ControlApiService({
         return conversationService.fork(sessionId, request, undefined, { aiClient })
     },
     holdsWorkspace: (id) => endedSessions.holdsWorkspace(id),
+    checkingHome: () => !!pendingHomePath(),
     onWorkspaceRemoving: (id) => endedSessions.finishWhere((_session, workspaceId) => workspaceId === id),
     closedMemos,
     memoStarred: (sessionId, stars) => broadcast('memo-starred', { sessionId, stars }),
@@ -1990,19 +1993,19 @@ const shrinkPicture: ShrinkPng = (png, size) => {
         .resize({ width: size, height: size, quality: 'best' })
         .toPNG()
 }
+function botListing(workspaces: Workspace[], homeWorkspacePaths = botHomeWorkspaceFinder(workspaces)) {
+    return {
+        sessions: botSessionsIn(workspaces),
+        itemCounts: botItemCounter(() => checklists.items({ open: true })),
+        homeWorkspacePaths
+    }
+}
 const botService: BotService = new BotService({
     root: localBotsRoot,
     shrinkPicture,
     sessions: () => botSessionsIn(storedWorkspaces()),
     itemCounts: (name) => botItemCounter(() => checklists.items({ assignee: { kind: 'bot', name }, open: true }))(name),
-    listing: () => {
-        const workspaces = storedWorkspaces()
-        return {
-            sessions: botSessionsIn(workspaces),
-            itemCounts: botItemCounter(() => checklists.items({ open: true })),
-            homeWorkspacePaths: botHomeWorkspaceFinder(workspaces)
-        }
-    },
+    listing: () => botListing(storedWorkspaces()),
     send: async (sessionId, text, client, caller, guard) => {
         const result = await controlApiService.sendInput(sessionId, {
             text,
@@ -2586,7 +2589,12 @@ const apiErrorReader = new TranscriptReader({ claudeConfigDir: claudeConfigDirFo
  * config.json — 0.9–1.8ms, too much for every idle session every second).
  */
 let claudeSessions: Map<string, { cliSessionId: string; cwd: string; claudeConfigDir?: string }> | null = null
-store.onDidChange('workspaces', () => {
+const worktreeEdits = new WorktreeEdits(id => {
+    const parent = storedWorkspaces().find(w => w.id === id)
+    if (parent) void syncWorktreeWorkspaces(parent.path)
+})
+store.onDidChange('workspaces', (rows?: Workspace[], before?: Workspace[]) => {
+    worktreeEdits.changed(rows ?? [], before ?? [])
     claudeSessions = null
     textHooks.sessionsChanged()
 })
@@ -2821,18 +2829,23 @@ let mainWindow: BrowserWindow | null = null
 // Grid window reference for split view
 let gridWindow: BrowserWindow | null = null
 
-// Validate if a path exists and is accessible
-function isValidPath(dirPath: string): boolean {
-    try {
-        return existsSync(dirPath)
-    } catch {
-        return false
-    }
+const workspaceReads = new WorkspaceReads(
+    (folder, retry, treesDone) => broadcast('workspace-read-delay', { folder, retry, treesDone }),
+    testNumber('CLIMANAGER_TEST_FOLDER_TIMEOUT_MS'),
+    testNumber('CLIMANAGER_TEST_FOLDER_RETRY_MS'),
+    testNumber('CLIMANAGER_TEST_FOLDER_KILL_MS'),
+    probeFolder
+)
+
+let checkedHome: { folder: string; exists: boolean } | undefined
+
+function pendingHomePath(): string | undefined {
+    const settings = store.get('settings') as UserSettings | undefined
+    const requested = settings?.homeWorkspacePath
+    if (settings?.showHomeWorkspace !== false && requested?.trim() && checkedHome?.folder !== requested) return requested
 }
 
-// Create or get home workspace (with defensive programming)
-// Returns null if home workspace is disabled or path is invalid
-function ensureHomeWorkspace(): Workspace | null {
+function ensureHomeWorkspace(checked?: { folder: string; exists: boolean }): Workspace | null {
     try {
         const settings = store.get('settings') as UserSettings | undefined
         const workspaces = store.get('workspaces') as Workspace[]
@@ -2853,27 +2866,12 @@ function ensureHomeWorkspace(): Workspace | null {
             return null
         }
 
-        // Determine home path (custom or system default)
         const customPath = settings?.homeWorkspacePath
-        let homePath: string
-
-        if (customPath && customPath.trim()) {
-            // Use custom path if valid
-            if (isValidPath(customPath)) {
-                homePath = customPath
-            } else {
-                console.warn('[Home Workspace] Custom path invalid, falling back to system home:', customPath)
-                homePath = os.homedir()
-            }
-        } else {
-            homePath = os.homedir()
-        }
-
-        // Validate home path exists
-        if (!isValidPath(homePath)) {
-            console.error('[Home Workspace] Home path does not exist:', homePath)
-            return null
-        }
+        const confirmed = checked?.folder === customPath ? checked?.exists : undefined
+        // The row and its session identities belong to the first snapshot, even if its
+        // directory has not answered. Never overwrite a saved cwd with a guess.
+        if (customPath?.trim() && confirmed === undefined && existingHome) return existingHome
+        const homePath = customPath?.trim() && confirmed !== false ? customPath : os.homedir()
 
         // Update existing home workspace path if changed
         if (existingHome) {
@@ -2939,10 +2937,12 @@ function ensureHomeWorkspace(): Workspace | null {
 
 interface ParsedWorktree {
     path: string
+    available: boolean
     branchName?: string
 }
 
 interface WorktreeSyncSummary {
+    pending?: boolean
     imported: number
     removed: number
     updated: number
@@ -2972,6 +2972,7 @@ function parseWorktreeListPorcelain(output: string): ParsedWorktree[] {
         if (worktreePath && (branchName || lines.includes('detached'))) {
             parsed.push({
                 path: path.resolve(worktreePath),
+                available: !lines.some(line => /^(prunable|locked)( |$)/.test(line)),
                 branchName
             })
         }
@@ -2980,105 +2981,152 @@ function parseWorktreeListPorcelain(output: string): ParsedWorktree[] {
     return parsed
 }
 
-async function syncWorktreeWorkspaces(): Promise<WorktreeSyncSummary> {
-    const summary: WorktreeSyncSummary = { imported: 0, removed: 0, updated: 0 }
+// Keep a large sidebar from launching a process for every path at once.
+async function eachWorkspace(rows: Workspace[], visit: (row: Workspace) => Promise<void>, timeoutMs?: number): Promise<void> {
+    let next = 0
+    const workers = Promise.all(Array.from({ length: Math.min(8, rows.length) }, async () => {
+        while (next < rows.length) await visit(rows[next++])
+    }))
+    if (timeoutMs === undefined) {
+        await workers
+        return
+    }
+    // Stop scheduling rows at the shared deadline. In-flight reads can still serve other callers.
+    let timer: NodeJS.Timeout
+    const deadline = new Promise<void>(resolve => {
+        timer = setTimeout(() => {
+            next = rows.length
+            resolve()
+        }, timeoutMs)
+    })
+    try {
+        await Promise.race([workers, deadline])
+    } finally {
+        clearTimeout(timer!)
+    }
+}
 
-    const workspaces = (store.get('workspaces') as Workspace[]) || []
-    const parentWorkspaces = workspaces.filter(w => !w.parentWorkspaceId && !w.isPlayground && !w.isHome)
-
-    // parentWorkspaceId -> (resolvedPath -> branchName)
-    const discoveredByParent = new Map<string, Map<string, string | undefined>>()
-
-    for (const parent of parentWorkspaces) {
+// null is a confirmed absence. A timeout or other failure leaves the identity unknown.
+async function folderIdentity(folder: string): Promise<string | null | undefined> {
+    return workspaceReads.read(folder, 'identity', async () => {
         try {
-            const git = simpleGit(parent.path)
-            const isRepo = await git.checkIsRepo()
-            if (!isRepo) continue
-
-            const worktreeOutput = await git.raw(['worktree', 'list', '--porcelain'])
-            const parsed = parseWorktreeListPorcelain(worktreeOutput)
-            const parentResolvedPath = path.resolve(parent.path)
-
-            const discovered = new Map<string, string | undefined>()
-            for (const item of parsed) {
-                if (item.path === parentResolvedPath) continue
-                discovered.set(item.path, item.branchName)
-            }
-
-            discoveredByParent.set(parent.id, discovered)
+            return (await realpath(folder)).normalize()
         } catch (error) {
-            // Skip this workspace on scan failure to avoid accidental stale deletion.
+            if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return null
+            throw error
+        }
+    }).catch(() => undefined)
+}
+
+// Share the reconciliation too, but release the Git read before waiting for other
+// folders' identities. Two parents can each have an alias in the other's list.
+const readWorktrees = async (folder: string, apply: (output: string) => Promise<boolean>) => {
+    const answer = await workspaceReads.read(folder, 'worktrees', async (signal, inside) => {
+        const output = await worktreeEdits.watch(() => listWorktrees(folder, signal, inside))
+        signal.throwIfAborted()
+        if (output === null) return true
+        const applied = worktreeEdits.watch(() => apply(output)).catch(() => false)
+        return { applied }
+    })
+    return typeof answer === 'object' ? answer.applied : answer
+}
+
+async function syncWorktreeWorkspaces(onlyFolder?: string): Promise<WorktreeSyncSummary> {
+    const summary: WorktreeSyncSummary = { imported: 0, removed: 0, updated: 0 }
+    const saved = storedWorkspaces()
+    // Check parents with saved children first so the sidebar can reuse the listing.
+    const withChildren = new Set(saved.map(w => w.parentWorkspaceId))
+    const parents = saved.filter(w => !w.parentWorkspaceId && !w.isPlayground && !w.isHome
+        && (onlyFolder === undefined || w.path === onlyFolder))
+        .sort((a, b) => Number(withChildren.has(b.id)) - Number(withChildren.has(a.id)))
+
+    // The common case already has a row at every Git path. Resolve aliases only
+    // for unmatched entries, sharing the work across this round of discovery.
+    const identities = new Map<string, ReturnType<typeof folderIdentity>>()
+    const identify = (folder: string) => {
+        if (!identities.has(folder)) identities.set(folder, folderIdentity(folder))
+        return identities.get(folder)!
+    }
+    const scan = async (parent: Workspace): Promise<void> => {
+        const version = worktreeEdits.version(parent.id)
+        if (version === undefined) {
+            summary.pending = true
+            return
+        }
+        try {
+            const answer = await readWorktrees(parent.path, async output => {
+                const items = parseWorktreeListPorcelain(output)
+                const before = storedWorkspaces()
+                const paths = new Set(before.map(w => path.resolve(w.path).normalize()))
+                const places = new Map<string, string | null | undefined>()
+                const listed = new Set(items.map(item => item.path.normalize()))
+                const importing = items.some(item => item.branchName && !paths.has(item.path.normalize()))
+                const candidates = before.filter(w => (importing || w.parentWorkspaceId === parent.id)
+                    && !listed.has(path.resolve(w.path).normalize())
+                    && (w.id === parent.id || !workspaceReads.listing(w.path)))
+                await eachWorkspace(candidates, async w => {
+                    places.set(w.path, await identify(w.path))
+                })
+                const rows = storedWorkspaces()
+                const current = rows.find(w => w.id === parent.id)
+                if (!current) return true
+                if (worktreeEdits.version(parent.id) !== version || current.path !== parent.path) {
+                    worktreeEdits.retry(parent.id)
+                    return false
+                }
+                const found = new Map<string, string | undefined>()
+                const place = (w: Workspace) => places.get(w.path) ?? path.resolve(w.path).normalize()
+                for (const item of items) {
+                    if (item.path.normalize() === place(parent)) continue
+                    if (item.available) workspaceReads.listedWorktree(item.path)
+                    found.set(item.path.normalize(), item.branchName)
+                }
+                const changes: WorktreeChanges = { added: [], removed: [], updated: [] }
+                const next: Workspace[] = []
+                for (const row of rows) {
+                    if (row.parentWorkspaceId === parent.id) {
+                        const folder = place(row)
+                        const unknown = places.has(row.path) && places.get(row.path) === undefined
+                        if (!unknown && !found.has(folder) && !row.sessions?.length) {
+                            changes.removed.push(row.id)
+                            continue
+                        }
+                        const branchName = found.get(folder)
+                        if (branchName && row.branchName !== branchName) {
+                            changes.updated.push({ id: row.id, branchName })
+                            next.push({ ...row, branchName })
+                            continue
+                        }
+                    }
+                    next.push(row)
+                }
+                const registered = new Set(rows.map(place))
+                for (const { path: folder, branchName } of items) {
+                    if (!branchName || registered.has(folder.normalize())) continue
+                    changes.added.push({
+                        id: uuidv4(), name: branchName, path: folder, sessions: [],
+                        createdAt: Date.now(), parentWorkspaceId: parent.id, branchName
+                    })
+                }
+                if (!changes.added.length && !changes.removed.length && !changes.updated.length) return true
+                store.set('workspaces', [...next, ...changes.added])
+                summary.imported += changes.added.length
+                summary.removed += changes.removed.length
+                summary.updated += changes.updated.length
+                broadcast('worktrees-changed', changes)
+                return true
+            })
+            if (!answer) summary.pending = true
+        } catch (error) {
+            summary.pending = true
             console.error('[sync-worktree-workspaces] Failed to scan parent workspace:', parent.path, error)
         }
     }
 
-    let changed = false
-    const nextWorkspaces: Workspace[] = []
-
-    for (const workspace of storedWorkspaces()) { // Sessions may have changed while Git was running.
-        if (!workspace.parentWorkspaceId) {
-            nextWorkspaces.push(workspace)
-            continue
-        }
-
-        const discovered = discoveredByParent.get(workspace.parentWorkspaceId)
-        if (!discovered) {
-            nextWorkspaces.push(workspace)
-            continue
-        }
-
-        const workspaceResolvedPath = path.resolve(workspace.path)
-        const discoveredBranchName = discovered.get(workspaceResolvedPath)
-        if (!discovered.has(workspaceResolvedPath) && !(workspace.sessions ?? []).length) {
-            summary.removed += 1
-            changed = true
-            continue
-        }
-
-        discovered.delete(workspaceResolvedPath)
-
-        if (discoveredBranchName && workspace.branchName !== discoveredBranchName) {
-            summary.updated += 1
-            changed = true
-            nextWorkspaces.push({
-                ...workspace,
-                branchName: discoveredBranchName
-            })
-            continue
-        }
-
-        nextWorkspaces.push(workspace)
-    }
-
-    for (const parent of parentWorkspaces) {
-        const discovered = discoveredByParent.get(parent.id)
-        if (!discovered || discovered.size === 0 || !nextWorkspaces.some(w => w.id === parent.id)) continue
-
-        for (const [worktreePath, branchName] of discovered.entries()) {
-            if (!branchName) continue // Keep known detached trees, but only import branches.
-            const alreadyTracked = nextWorkspaces.some(workspace => path.resolve(workspace.path) === worktreePath)
-            if (alreadyTracked) continue
-
-            const importedWorkspace: Workspace = {
-                id: uuidv4(),
-                name: branchName,
-                path: worktreePath,
-                sessions: [],
-                createdAt: Date.now(),
-                parentWorkspaceId: parent.id,
-                branchName
-            }
-
-            nextWorkspaces.push(importedWorkspace)
-            summary.imported += 1
-            changed = true
-        }
-    }
-
-    if (changed) {
-        store.set('workspaces', nextWorkspaces)
-    }
-
+    let next = 0
+    await Promise.all(Array.from({ length: Math.min(4, parents.length) }, async () => {
+        while (next < parents.length) await scan(parents[next++])
+    }))
     return summary
 }
 
@@ -4095,17 +4143,29 @@ app.whenReady().then(async () => {
         return result
     })
 
-    ipcMain.handle('get-workspaces', () => {
-        // Ensure home workspace exists and is first
-        ensureHomeWorkspace()
-        const workspaces = store.get('workspaces') as Workspace[]
-
-        return workspacesInLoadOrder(workspaces)
+    ipcMain.handle('get-workspaces', async (_, restoring?: boolean) => {
+        const settings = store.get('settings') as UserSettings | undefined
+        const custom = settings?.homeWorkspacePath
+        if (!restoring && settings?.showHomeWorkspace !== false && custom?.trim()) {
+            const exists = await workspaceReads.read(custom, 'home', () => access(custom).then(() => true, () => false))
+            if (exists !== undefined && custom === (store.get('settings') as UserSettings)?.homeWorkspacePath) {
+                checkedHome = { folder: custom, exists }
+            }
+        }
+        const home = ensureHomeWorkspace(checkedHome)
+        const rows = storedWorkspaces().filter(w => !w.isHome || w.id === home?.id)
+        const requested = pendingHomePath()
+        if (requested) {
+            const row = rows.find(w => w.isHome)
+            if (row) row.pendingHomePath = requested // response only
+        }
+        return workspacesInLoadOrder(rows)
     })
 
-    ipcMain.handle('sync-worktree-workspaces', async (): Promise<IPCResult<WorktreeSyncSummary>> => {
+    ipcMain.handle('sync-worktree-workspaces', async (_, onlyFolder?: string): Promise<IPCResult<WorktreeSyncSummary>> => {
         try {
-            const result = await syncWorktreeWorkspaces()
+            const result = await syncWorktreeWorkspaces(onlyFolder)
+            if (result.pending) return { success: false, error: 'Some worktrees could not be checked. Their saved rows were kept.' }
             return { success: true, data: result }
         } catch (e: any) {
             console.error('[sync-worktree-workspaces] ERROR:', e)
@@ -4271,6 +4331,7 @@ app.whenReady().then(async () => {
             mkdirSync(worktreesDir, { recursive: true })
         }
 
+        const finish = worktreeEdits.begin(parentWorkspaceId)
         try {
             // Check if it's a git repository
             const isRepo = await git.checkIsRepo()
@@ -4312,14 +4373,17 @@ app.whenReady().then(async () => {
                 baseBranch: branches.current || 'main'  // The branch we branched from
             }
 
-            if (!storedWorkspaces().some((w) => w.id === parentWorkspaceId)) {
+            const current = storedWorkspaces()
+            if (!current.some((w) => w.id === parentWorkspaceId)) {
                 return { success: false, error: 'Parent workspace not found', errorType: 'UNKNOWN_ERROR' }
             }
-            store.set('workspaces', [...storedWorkspaces(), newWorktreeWorkspace])
+            store.set('workspaces', [...current, newWorktreeWorkspace])
             return { success: true, data: newWorktreeWorkspace }
         } catch (e: any) {
             console.error('Failed to create worktree:', e)
             return { success: false, error: e.message, errorType: 'UNKNOWN_ERROR' }
+        } finally {
+            finish()
         }
     })
 
@@ -4336,54 +4400,84 @@ app.whenReady().then(async () => {
             return false
         }
 
-        endedSessions.finishWhere((_session, workspaceId) => workspaceId === id)
+        const finish = worktreeEdits.begin(workspace.parentWorkspaceId ?? id)
+        try {
+            const sharedNotice = { notice: 'Only the row was removed. Another workspace uses this folder.' }
+            const unconfirmed = { notice: `Only the row was removed: the worktree at ${workspace.path} could not be confirmed as this row's.` }
+            if (workspace.parentWorkspaceId && workspace.branchName) {
+                const parentWorkspace = workspaces.find((w: Workspace) => w.id === workspace.parentWorkspaceId)
 
-        // Worktree workspace인 경우 git worktree remove 실행
-        if (workspace.parentWorkspaceId && workspace.branchName) {
-            const parentWorkspace = workspaces.find((w: Workspace) => w.id === workspace.parentWorkspaceId)
+                if (parentWorkspace) {
+                    const git = simpleGit(parentWorkspace.path)
 
-            if (parentWorkspace) {
-                const git = simpleGit(parentWorkspace.path)
-
-                const folderExists = existsSync(workspace.path)
-                const treePath = folderExists ? realpathSync(workspace.path) : path.resolve(workspace.path) // Git lists real paths.
-                const trees = parseWorktreeListPorcelain(await git.raw(['worktree', 'list', '--porcelain']).catch(() => ''))
-                const listed = trees.find((tree) => tree.path.normalize() === treePath.normalize())
-                const branch = listed?.branchName
-                // The sidebar shows the name; a sync moves only branchName to the branch now at this path.
-                const onSavedBranch = !!branch && [workspace.branchName, workspace.name].every((name) => name.normalize() === branch.normalize())
-                if (listed ? !!branch && !onSavedBranch : folderExists) kept = { notice: `Only the row was removed: the worktree at ${workspace.path} could not be confirmed as this row's.` }
-                try {
-                    // 1. git worktree remove <path>
-                    if (!kept) {
-                        await git.raw(['worktree', 'remove', listed?.path ?? workspace.path, '--force'])
-                        console.log(`Removed worktree: ${workspace.path}`)
+                    const identity = await folderIdentity(workspace.path)
+                    const savedPath = path.resolve(workspace.path).normalize()
+                    const treePath = identity ?? savedPath
+                    const trees = parseWorktreeListPorcelain(await git.raw(['worktree', 'list', '--porcelain']).catch(() => ''))
+                    const others = storedWorkspaces().filter(w => w.id !== id)
+                    const places = new Map<string, string | null | undefined>()
+                    await eachWorkspace(others, async w => {
+                        // The parent just answered our own Git query. Check its path with
+                        // this operation, without waiting for a background listing of it.
+                        const place = w.id === parentWorkspace.id && trees.length
+                            ? await workspaceReads.read(workspace.path, 'owner', async () => (await realpath(w.path)).normalize()).catch(() => undefined)
+                            : await folderIdentity(w.path)
+                        places.set(w.path, place)
+                    }, workspaceReads.timeoutMs)
+                    // Re-read after the checks. New or unanswered rows rule out a forced removal.
+                    const latest = storedWorkspaces()
+                    const uncertain = latest.some(w => w.id !== id && places.get(w.path) === undefined)
+                    const sharedPath = latest.some(w => {
+                        if (w.id === id) return false
+                        const other = path.resolve(w.path).normalize()
+                        return other === savedPath || other === treePath || places.get(w.path) === treePath
+                    })
+                    if (sharedPath) kept = sharedNotice
+                    else if (identity === undefined || !latest.some(w => w.id === id && w.path === workspace.path)) kept = unconfirmed
+                    const listed = trees.find(tree => tree.path.normalize() === treePath)
+                    const branch = listed?.branchName
+                    // The sidebar shows the name; a sync moves only branchName to the branch now at this path.
+                    const onSavedBranch = !!branch && [workspace.branchName, workspace.name].every((name) => name.normalize() === branch.normalize())
+                    if (listed ? !!branch && !onSavedBranch : identity !== null) kept = unconfirmed
+                    if (identity === null && listed?.available) kept = unconfirmed
+                    if (!kept && listed) {
+                        try {
+                            // Match Git's refusal without depending on the user's language.
+                            if (uncertain) git.env({ PATH: process.env.PATH, HOME: process.env.HOME, LC_ALL: 'C' })
+                            await git.raw(['worktree', 'remove', listed.path, ...(identity && !uncertain ? ['--force'] : [])])
+                            console.log(`Removed worktree: ${workspace.path}`)
+                        } catch (error) {
+                            if (uncertain && /modified or untracked files/i.test(String(error))) {
+                                return { error: 'Kept uncommitted changes. Couldn’t check another workspace folder.' }
+                            }
+                            return { error: 'Git could not remove the worktree. Its workspace and branch were kept.' }
+                        }
                     }
-                } catch (e) {
-                    console.error('Failed to remove worktree:', e)
-                    // Continue even if failed (may already be deleted)
-                }
 
-                // 2. Delete local branch (if deleteBranch is true and this worktree was still on it)
-                if (deleteBranch && onSavedBranch) {
-                    try {
-                        // -D flag for force delete (including unmerged branches)
-                        await git.branch(['-D', workspace.branchName])
-                        console.log(`Deleted local branch: ${workspace.branchName}`)
-                    } catch (e) {
-                        console.error('Failed to delete branch:', e)
-                        // Continue with workspace deletion even if branch deletion fails
+                    // Delete the local branch only if requested and this worktree was still on it.
+                    if (!kept && deleteBranch && onSavedBranch) {
+                        try {
+                            // -D flag for force delete (including unmerged branches)
+                            await git.branch(['-D', workspace.branchName])
+                            console.log(`Deleted local branch: ${workspace.branchName}`)
+                        } catch (e) {
+                            console.error('Failed to delete branch:', e)
+                            // Continue with workspace deletion even if branch deletion fails
+                        }
                     }
                 }
             }
-        }
 
-        // Forget the sessions while they are still stored: a remote session's end (decision 0018) reads its
-        // target from the store, and after the filter below it is gone — its tmux session would keep running.
-        for (const session of storedWorkspaces().find((w) => w.id === id)?.sessions ?? []) controlApiService.forgetSession(session.id)
-        store.set('workspaces', storedWorkspaces().filter((w) => w.id !== id))
-        checklists.forgetWorkspace(id)
-        return kept ?? true
+            endedSessions.finishWhere((_session, workspaceId) => workspaceId === id)
+            // Forget the sessions while they are still stored: a remote session's end (decision 0018) reads its
+            // target from the store, and after the filter below it is gone — its tmux session would keep running.
+            for (const session of storedWorkspaces().find((w) => w.id === id)?.sessions ?? []) controlApiService.forgetSession(session.id)
+            store.set('workspaces', storedWorkspaces().filter((w) => w.id !== id))
+            checklists.forgetWorkspace(id)
+            return kept ?? true
+        } finally {
+            finish()
+        }
     })
 
     ipcMain.handle('end-session-with-undo', (_, workspaceId: string, sessionId: string): boolean => {
@@ -5074,10 +5168,12 @@ app.whenReady().then(async () => {
         return (await git.checkIsRepo()) ? (await git.branch()).current : null
     }
     const currentBranches = new CurrentBranches({
-        askGit: askGitForBranch,
+        reads: workspaceReads,
+        askGit: currentGitBranch,
         onError: (e) => console.error('Git current branch error:', e)
     })
-    ipcMain.handle('git-current-branches', (_, folders: string[]) => currentBranches.read(folders))
+    ipcMain.handle('git-current-branches', (_, folders: string[]) =>
+        currentBranches.read(folders, (store.get('settings') as UserSettings | undefined)?.showWorktrees !== false))
 
     // A branch about to be merged: git itself, never a name read earlier
     ipcMain.handle('git-ask-current-branch', async (_, folder: string) => {
@@ -6399,9 +6495,23 @@ app.whenReady().then(async () => {
             return { ok: false, message: error instanceof ControlApiError ? error.message : String(error) }
         }
     })
-    ipcMain.handle('list-bots', () => {
+    ipcMain.handle('list-bots', async () => {
         try {
-            return controlApiService.listBots()
+            // Sidebar startup must not realpathSync every registered workspace. Resolve links
+            // only when there are bots, using the same snapshot for the whole list.
+            const workspaces = storedWorkspaces()
+            const result = botService.list(botListing(workspaces, () => []))
+            if (result.bots.length) {
+                const places = new Map<string, string>()
+                const probeFirst = (store.get('settings') as UserSettings | undefined)?.showWorktrees !== false
+                await eachWorkspace(workspaces.filter(w => !w.parentWorkspaceId && !w.isPlayground), async w => {
+                    const place = await workspaceReads.read(w.path, 'place', () => realpath(w.path).catch(() => path.resolve(w.path)), probeFirst)
+                    if (place !== undefined) places.set(w.path, place)
+                })
+                const paths = botHomeWorkspaceFinder(workspaces, folder => places.get(folder) ?? path.resolve(folder))
+                for (const bot of result.bots) bot.homeWorkspacePaths = paths(bot.home)
+            }
+            return result
         } catch {
             return { root: '', bots: [] }
         }
@@ -7063,6 +7173,7 @@ app.on('window-all-closed', () => {
 
 // Remove the discovery file so tools do not try a server that is gone.
 app.on('will-quit', () => {
+    workspaceReads.close()
     addMac.cancel()
     macGroup.closeDoors()
     approvalAlerts.stop()

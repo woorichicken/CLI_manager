@@ -47,6 +47,7 @@ function fixture({ marked = true, start }: { marked?: boolean; start?: Start } =
         asks?: boolean
         refuses?: string
         dropped?: boolean
+        checkingHome?: boolean
         starting?: boolean
         exited?: boolean
         keepDraft?: boolean
@@ -54,6 +55,7 @@ function fixture({ marked = true, start }: { marked?: boolean; start?: Start } =
     const box = (id: string) => ({ typed: typed.get(id) ?? '' })
     const service = new ControlApiService({
         store,
+        checkingHome: () => hooks.checkingHome,
         terminals: {
             events: new EventEmitter(), hasTerminal: () => start !== 'no terminal', awaitsNewShell: () => false, killTerminal() {}, forgetSession() {}, hasChildProcess: () => start !== 'not ready',
             writeInput(id: string, value: string) {
@@ -574,6 +576,17 @@ test('T775 a release while a fork starts keeps its first message out', async () 
         onOpened: (id: string) => { setTimeout(() => f.service.releaseSession(id), 20) }
     } as Parameters<ControlApiService['openFork']>[0])
     expect(result).toMatchObject({ messageSent: false, note: expect.stringContaining('released') })
+    expect(f.writes).toEqual([])
+})
+
+test('T775 a pending Home check explains why its new terminal has not started', async () => {
+    const f = fixture({ start: 'no terminal' })
+    const [home] = f.store.get('workspaces') as Workspace[]
+    f.store.set('workspaces', [{ ...home, isHome: true }])
+    f.hooks.checkingHome = true
+    const { result } = await openWithPrompt(f, 'rest', { command: 'claude' })
+    expect(result).toMatchObject({ terminalStarted: false, promptSent: false, note: expect.stringContaining('checking the Home folder') })
+    expect(result.note).not.toContain('main window')
     expect(f.writes).toEqual([])
 })
 
