@@ -125,8 +125,8 @@ export type ConversationAgent = 'claude' | 'codex'
 
 /**
  * Every agent whose conversation the chat reads. `ConversationAgent` stays the agents the chat can
- * also drive (fork, question cards): a function typed with it cannot be handed another agent by mistake.
- * Antigravity CLI (`agy`) and OpenCode (`opencode`) are read and sent to; agy's `/` menu is `CommandAgent`.
+ * also fork: a function typed with it cannot be handed another agent by mistake.
+ * OpenCode questions have a separate screen reader and key sequence.
  */
 export type ChatAgent = ConversationAgent | 'agy' | 'opencode'
 
@@ -151,14 +151,11 @@ export function drivesChat(agent: ChatAgent | null): agent is ConversationAgent 
     return agent === 'claude' || agent === 'codex'
 }
 
-/**
- * The agents whose `/` commands the chat's menu lists: the driven ones, and Antigravity CLI (75c9209c — its
- * skills and built-ins; a picked one is only typed into the box and sent the usual way). OpenCode lists none yet.
- */
-export type CommandAgent = ConversationAgent | 'agy'
+/** Every Chat agent offers completions. The inserted prefix is agent-specific. */
+export type CommandAgent = ChatAgent
 
 export function listsCommands(agent: ChatAgent | null): agent is CommandAgent {
-    return drivesChat(agent) || agent === 'agy'
+    return agent !== null
 }
 
 /** One option of a question menu read off the screen. */
@@ -198,7 +195,7 @@ export interface PromptStep {
  * and main refuses to send keys when the screen no longer shows the same menu.
  */
 export interface PromptMenu {
-    agent: ConversationAgent
+    agent: ConversationAgent | 'opencode'
     kind: PromptKind
     /** the question line ("Do you want to proceed?") */
     question: string
@@ -315,7 +312,8 @@ export interface AgentRetry {
 
 /** A retry in one line, without its countdown: `Retrying 6/10 — Can't reach the API server …`. */
 export function retryWords(retry: AgentRetry): string {
-    return `Retrying${retry.attempt !== undefined ? ` ${retry.attempt}/${retry.of}` : ''} — ${retry.reason}`
+    const attempt = retry.attempt === undefined ? '' : retry.of === undefined ? ` ${retry.attempt}` : ` ${retry.attempt}/${retry.of}`
+    return `Retrying${attempt} — ${retry.reason}`
 }
 
 export interface ConversationSnapshot {
@@ -397,7 +395,7 @@ export interface ConversationSnapshot {
 export function terminalCommand(text: string, commands: ChatCommand[]): string | null {
     const match = /^\/([\w:.-]+)(\s+\S[\s\S]*)?$/.exec(text.trim())
     if (!match) return null
-    const command = commands.find((item) => item.trigger !== '$' && item.name === match[1])
+    const command = commands.find((item) => item.trigger === undefined && item.name === match[1])
     if (!command?.terminal) return null
     return command.terminal === 'always' || !match[2] ? `/${match[1]}` : null
 }
@@ -556,8 +554,8 @@ export interface ChatCommand {
      * commands (a remote host's skills could not be read), never chosen or typed.
      */
     source: 'builtin' | 'skill' | 'command' | 'project' | 'prompt' | 'notice'
-    /** typed with this (Codex skills: `$`); `/` when absent */
-    trigger?: '$'
+    /** Inserted prefix for Codex and OpenCode skills. Defaults to `/`. */
+    trigger?: '$' | '@'
     /**
      * Only the terminal can show what it opens (a panel, a picker): the chat shows the terminal after
      * sending it — `always`, or only when sent `bare` (no argument).

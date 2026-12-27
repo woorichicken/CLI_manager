@@ -164,6 +164,9 @@ def snapshot(row, pid):
     if not file or not file.is_file():
         return
     title = row.get('title') or ''
+    # /new leaves --session on the command line. Never reopen it behind an empty composer.
+    if row.get('opencodeHome') and not title.startswith('OC | '):
+        return
     with contextlib.closing(sqlite3.connect(file.as_uri() + '?mode=ro', uri=True, timeout=0.25)) as db:
         db.execute('BEGIN')
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}

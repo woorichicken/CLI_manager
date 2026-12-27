@@ -1,0 +1,535 @@
+{
+  "version": "opencode v2.5.1",
+  "cases": [
+    {
+      "name": "reject",
+      "input": "reject-command → Reject",
+      "expected": "Chat rejects the shell tool without executing it"
+    },
+    {
+      "name": "stale",
+      "input": "Allow once on first card after second appears",
+      "expected": "Old signature rejected and second request stays open"
+    },
+    {
+      "name": "successive",
+      "input": "successive-permissions → Allow once twice",
+      "expected": "Separate approvals run the two commands in order"
+    },
+    {
+      "name": "always",
+      "input": "always-command → Always allow → Confirm always allow → followup-command",
+      "expected": "Show the project pattern before explicit confirmation, then allow a matching command without another prompt"
+    }
+  ],
+  "screens": {
+    "home": [
+      "                                                                 ▄",
+      "                                █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█",
+      "                                █  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀",
+      "                                ▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀",
+      "              ┃",
+      "              ┃  Ask anything… \"Fix broken tests\"",
+      "              ┃",
+      "              ┃  Build · Alpha Gold",
+      "              ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "              <project>                                 shift+tab agents  ctrl+p commands",
+      "                                                                                                2.5.1"
+    ],
+    "reject": [
+      " ! Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 17ms",
+      "  ┃",
+      "  ┃  reject-command",
+      "  ┃",
+      "  ┃",
+      "  ┃  ⠼ printf rejected-sample",
+      "  ┃",
+      "  ┃",
+      "  ┃  △ Permission required",
+      "  ┃",
+      "  ┃  $ printf rejected-sample",
+      "  ┃",
+      "  ┃",
+      "  ┃   Allow once   Always allow   Reject                ctrl+f fullscreen  ⇆ select  enter confirm",
+      "  ┃"
+    ],
+    "rejected": [
+      " • Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 17ms",
+      "  ┃",
+      "  ┃  reject-command",
+      "  ┃",
+      "     + 1 command",
+      "     Build · Alpha · 2.3s · interrupted",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "first": [
+      " ! Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 17ms",
+      "  ┃",
+      "  ┃  reject-command",
+      "  ┃",
+      "     + 1 command",
+      "     Build · Alpha · 2.3s · interrupted",
+      "  ┃",
+      "  ┃  successive-permissions",
+      "  ┃",
+      "  ┃",
+      "  ┃  ⠼ printf first-sample",
+      "  ┃",
+      "  ┃",
+      "  ┃  △ Permission required",
+      "  ┃",
+      "  ┃  $ printf first-sample",
+      "  ┃",
+      "  ┃",
+      "  ┃   Allow once   Always allow   Reject                ctrl+f fullscreen  ⇆ select  enter confirm",
+      "  ┃"
+    ],
+    "second": [
+      " ! Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 17ms",
+      "  ┃",
+      "  ┃  reject-command",
+      "  ┃",
+      "     + 1 command",
+      "     Build · Alpha · 2.3s · interrupted",
+      "  ┃",
+      "  ┃  successive-permissions",
+      "  ┃",
+      "     + 1 command",
+      "  ┃",
+      "  ┃  ⠼ printf second-sample",
+      "  ┃",
+      "  ┃",
+      "  ┃  △ Permission required",
+      "  ┃",
+      "  ┃  $ printf second-sample",
+      "  ┃",
+      "  ┃",
+      "  ┃   Allow once   Always allow   Reject                ctrl+f fullscreen  ⇆ select  enter confirm",
+      "  ┃"
+    ],
+    "after-stale": [
+      " ! Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 17ms",
+      "  ┃",
+      "  ┃  reject-command",
+      "  ┃",
+      "     + 1 command",
+      "     Build · Alpha · 2.3s · interrupted",
+      "  ┃",
+      "  ┃  successive-permissions",
+      "  ┃",
+      "     + 1 command",
+      "  ┃",
+      "  ┃  ⠴ printf second-sample",
+      "  ┃",
+      "  ┃",
+      "  ┃  △ Permission required",
+      "  ┃",
+      "  ┃  $ printf second-sample",
+      "  ┃",
+      "  ┃",
+      "  ┃   Allow once   Always allow   Reject                ctrl+f fullscreen  ⇆ select  enter confirm",
+      "  ┃"
+    ],
+    "successive-permissions-answered": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 17ms",
+      "  ┃",
+      "  ┃  reject-command",
+      "  ┃",
+      "     + 1 command",
+      "     Build · Alpha · 2.3s · interrupted",
+      "  ┃",
+      "  ┃  successive-permissions",
+      "  ┃",
+      "     + 2 commands",
+      "     response-04c49268b452",
+      "     Build · Alpha · 7.1s",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "always": [
+      " ! Gold conversation             +",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 17ms",
+      "  ┃",
+      "  ┃  reject-command",
+      "  ┃",
+      "     + 1 command",
+      "     Build · Alpha · 2.3s · interrupted",
+      "  ┃",
+      "  ┃  successive-permissions",
+      "  ┃",
+      "     + 2 commands",
+      "     response-04c49268b452",
+      "     Build · Alpha · 7.1s",
+      "  ┃",
+      "  ┃  always-command",
+      "  ┃",
+      "  ┃",
+      "  ┃  ⠼ printf allowed-sample",
+      "  ┃",
+      "  ┃",
+      "  ┃  △ Permission required",
+      "  ┃",
+      "  ┃  $ printf allowed-sample",
+      "  ┃",
+      "  ┃",
+      "  ┃   Allow once   Always allow   Reject                ctrl+f fullscreen  ⇆ select  enter confirm",
+      "  ┃"
+    ],
+    "pattern": [
+      " ! Gold conversation             +",
+      "     Build · Alpha · 17ms",
+      "  ┃",
+      "  ┃  reject-command",
+      "  ┃",
+      "     + 1 command",
+      "     Build · Alpha · 2.3s · interrupted",
+      "  ┃",
+      "  ┃  successive-permissions",
+      "  ┃",
+      "     + 2 commands",
+      "     response-04c49268b452",
+      "     Build · Alpha · 7.1s",
+      "  ┃",
+      "  ┃  always-command",
+      "  ┃",
+      "  ┃",
+      "  ┃  ⠦ printf allowed-sample",
+      "  ┃",
+      "  ┃",
+      "  ┃  △ Permission required",
+      "  ┃",
+      "  ┃  This will always allow the following patterns for this project.",
+      "  ┃",
+      "  ┃  - printf *",
+      "  ┃",
+      "  ┃",
+      "  ┃   Allow once   Always allow   Reject                ctrl+f fullscreen  ⇆ select  enter confirm",
+      "  ┃"
+    ],
+    "always-command-answered": [
+      " • Gold conversation             +",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 17ms",
+      "  ┃",
+      "  ┃  reject-command",
+      "  ┃",
+      "     + 1 command",
+      "     Build · Alpha · 2.3s · interrupted",
+      "  ┃",
+      "  ┃  successive-permissions",
+      "  ┃",
+      "     + 2 commands",
+      "     response-04c49268b452",
+      "     Build · Alpha · 7.1s",
+      "  ┃",
+      "  ┃  always-command",
+      "  ┃",
+      "     + 1 command",
+      "     response-a8bed196eb6f",
+      "     Build · Alpha · 5.3s",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "followup-command-answered": [
+      "   Gold conversation             +",
+      "     Build · Alpha · 2.3s · interrupted",
+      "  ┃",
+      "  ┃  successive-permissions",
+      "  ┃",
+      "     + 2 commands",
+      "     response-04c49268b452",
+      "     Build · Alpha · 7.1s",
+      "  ┃",
+      "  ┃  always-command",
+      "  ┃",
+      "     + 1 command",
+      "     response-a8bed196eb6f",
+      "     Build · Alpha · 5.3s",
+      "  ┃",
+      "  ┃  followup-command",
+      "  ┃",
+      "     + 1 command",
+      "     response-4eeb86ef42f9",
+      "     Build · Alpha · 30ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "last": [
+      "   Gold conversation             +",
+      "     Build · Alpha · 2.3s · interrupted",
+      "  ┃",
+      "  ┃  successive-permissions",
+      "  ┃",
+      "     + 2 commands",
+      "     response-04c49268b452",
+      "     Build · Alpha · 7.1s",
+      "  ┃",
+      "  ┃  always-command",
+      "  ┃",
+      "     + 1 command",
+      "     response-a8bed196eb6f",
+      "     Build · Alpha · 5.3s",
+      "  ┃",
+      "  ┃  followup-command",
+      "  ┃",
+      "     + 1 command",
+      "     response-4eeb86ef42f9",
+      "     Build · Alpha · 30ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ]
+  },
+  "rows": [
+    {
+      "seq": 4,
+      "type": "user",
+      "text": "first-message",
+      "parts": []
+    },
+    {
+      "seq": 5,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-d8bde2f04a3c"
+        }
+      ]
+    },
+    {
+      "seq": 11,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 17,
+      "type": "user",
+      "text": "reject-command",
+      "parts": []
+    },
+    {
+      "seq": 18,
+      "type": "assistant",
+      "model": "alpha",
+      "error": "aborted",
+      "parts": [
+        {
+          "type": "tool",
+          "name": "shell",
+          "state": {
+            "status": "error"
+          }
+        }
+      ]
+    },
+    {
+      "seq": 26,
+      "type": "idle",
+      "outcome": "interrupted",
+      "parts": []
+    },
+    {
+      "seq": 30,
+      "type": "user",
+      "text": "successive-permissions",
+      "parts": []
+    },
+    {
+      "seq": 31,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "tool",
+          "name": "shell",
+          "state": {
+            "status": "completed",
+            "content": [
+              {
+                "type": "text",
+                "text": "first-sample"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "seq": 39,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "tool",
+          "name": "shell",
+          "state": {
+            "status": "completed",
+            "content": [
+              {
+                "type": "text",
+                "text": "second-sample"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "seq": 47,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-04c49268b452"
+        }
+      ]
+    },
+    {
+      "seq": 53,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 57,
+      "type": "user",
+      "text": "always-command",
+      "parts": []
+    },
+    {
+      "seq": 58,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "tool",
+          "name": "shell",
+          "state": {
+            "status": "completed",
+            "content": [
+              {
+                "type": "text",
+                "text": "allowed-sample"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "seq": 66,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-a8bed196eb6f"
+        }
+      ]
+    },
+    {
+      "seq": 72,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 76,
+      "type": "user",
+      "text": "followup-command",
+      "parts": []
+    },
+    {
+      "seq": 77,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "tool",
+          "name": "shell",
+          "state": {
+            "status": "completed",
+            "content": [
+              {
+                "type": "text",
+                "text": "followup-sample"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "seq": 85,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-4eeb86ef42f9"
+        }
+      ]
+    },
+    {
+      "seq": 91,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    }
+  ]
+}

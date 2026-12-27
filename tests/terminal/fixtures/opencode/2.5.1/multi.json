@@ -1,0 +1,460 @@
+{
+  "version": "opencode v2.5.1",
+  "cases": [
+    {
+      "name": "pair-view",
+      "input": "left-first, right-first",
+      "expected": "Each Chat shows only its own SQLite conversation"
+    },
+    {
+      "name": "pair-send",
+      "input": "left-chat, right-chat",
+      "expected": "Each Chat submission goes once to the correct conversation"
+    },
+    {
+      "name": "new-empty",
+      "input": "/new",
+      "expected": "The new blank conversation does not show the previous session"
+    },
+    {
+      "name": "new-track",
+      "input": "new-first, new-chat, neighbor-chat",
+      "expected": "Both Chats follow their own sessions after /new and leave the old one intact"
+    },
+    {
+      "name": "same-title",
+      "input": "same-title-left and same-title-right",
+      "expected": "Ambiguous titles never show the neighboring or previous conversation"
+    }
+  ],
+  "screens": {
+    "left-first": [
+      " • response-c64cd245e7ec         +",
+      "  ┃",
+      "  ┃  left-first",
+      "  ┃",
+      "     response-2e429c28c057",
+      "     Build · Alpha · 18ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "right-first": [
+      "   response-c64cd245e7ec         • response-b022e6b0bb13 +",
+      "  ┃",
+      "  ┃  right-first",
+      "  ┃",
+      "     response-9790e0aca551",
+      "     Build · Alpha · 17ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "left-chat": [
+      " • response-c64cd245e7ec         • response-b022e6b0bb13         +",
+      "  ┃",
+      "  ┃  left-first",
+      "  ┃",
+      "     response-2e429c28c057",
+      "     Build · Alpha · 18ms",
+      "  ┃",
+      "  ┃  left-chat",
+      "  ┃",
+      "     response-057bd7472be6",
+      "     Build · Alpha · 11ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "right-chat": [
+      "   response-c64cd245e7ec         • response-b022e6b0bb13         +",
+      "  ┃",
+      "  ┃  right-first",
+      "  ┃",
+      "     response-9790e0aca551",
+      "     Build · Alpha · 17ms",
+      "  ┃",
+      "  ┃  right-chat",
+      "  ┃",
+      "     response-880c8d3d4dae",
+      "     Build · Alpha · 11ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "new-home": [
+      "   response-c64cd245e7ec         • response-b022e6b0bb13         + New session",
+      "                                                                 ▄",
+      "                                █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█",
+      "                                █  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀",
+      "                                ▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀",
+      "              ┃",
+      "              ┃  Ask anything… \"What is the tech stack of this project?\"",
+      "              ┃",
+      "              ┃  Build · Alpha Gold",
+      "              ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "              <project>                                 shift+tab agents  ctrl+p commands",
+      "                                                                                                2.5.1"
+    ],
+    "new-first": [
+      "   response-c64cd245e7ec         • response-b022e6b0bb13         • response-2056f4b4e6eb     +",
+      "  ┃",
+      "  ┃  new-first",
+      "  ┃",
+      "     response-4b0960db10eb",
+      "     Build · Alpha · 13ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "new-chat": [
+      "   response-c64cd245e7ec         • response-b022e6b0bb13         • response-2056f4b4e6eb         +",
+      "  ┃",
+      "  ┃  new-first",
+      "  ┃",
+      "     response-4b0960db10eb",
+      "     Build · Alpha · 13ms",
+      "  ┃",
+      "  ┃  new-chat",
+      "  ┃",
+      "     response-730bbdf4bd02",
+      "     Build · Alpha · 9ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "neighbor-chat": [
+      "   response-c64cd245e7ec         • response-b022e6b0bb13           response-2056f4b4e6eb         +",
+      "  ┃",
+      "  ┃  right-first",
+      "  ┃",
+      "     response-9790e0aca551",
+      "     Build · Alpha · 17ms",
+      "  ┃",
+      "  ┃  right-chat",
+      "  ┃",
+      "     response-880c8d3d4dae",
+      "     Build · Alpha · 11ms",
+      "  ┃",
+      "  ┃  neighbor-chat",
+      "  ┃",
+      "     response-8250bf3af7d2",
+      "     Build · Alpha · 9ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "same-title-left": [
+      "   response-c64cd245e7ec  • response-b022e6b0bb13    response-2056f4b4e6eb  • Matching titles        +",
+      "  ┃",
+      "  ┃  same-title-left",
+      "  ┃",
+      "     response-a74aeb31222a",
+      "     Build · Alpha · 10ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "same-title-right": [
+      "   response-c64cd24   response-b022e6b   response-2056f4b   Matching titles  • Matching titles       +",
+      "  ┃",
+      "  ┃  same-title-right",
+      "  ┃",
+      "     response-e45164e6af92",
+      "     Build · Alpha · 10ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ]
+  },
+  "rows": [
+    {
+      "conversation": "left-first",
+      "title": "response-c64cd245e7ec",
+      "seq": 4,
+      "type": "user",
+      "text": "left-first",
+      "parts": []
+    },
+    {
+      "conversation": "left-first",
+      "title": "response-c64cd245e7ec",
+      "seq": 5,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-2e429c28c057"
+        }
+      ]
+    },
+    {
+      "conversation": "left-first",
+      "title": "response-c64cd245e7ec",
+      "seq": 11,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "conversation": "left-first",
+      "title": "response-c64cd245e7ec",
+      "seq": 17,
+      "type": "user",
+      "text": "left-chat",
+      "parts": []
+    },
+    {
+      "conversation": "left-first",
+      "title": "response-c64cd245e7ec",
+      "seq": 18,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-057bd7472be6"
+        }
+      ]
+    },
+    {
+      "conversation": "left-first",
+      "title": "response-c64cd245e7ec",
+      "seq": 24,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "conversation": "new-first",
+      "title": "response-2056f4b4e6eb",
+      "seq": 4,
+      "type": "user",
+      "text": "new-first",
+      "parts": []
+    },
+    {
+      "conversation": "new-first",
+      "title": "response-2056f4b4e6eb",
+      "seq": 5,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-4b0960db10eb"
+        }
+      ]
+    },
+    {
+      "conversation": "new-first",
+      "title": "response-2056f4b4e6eb",
+      "seq": 11,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "conversation": "new-first",
+      "title": "response-2056f4b4e6eb",
+      "seq": 17,
+      "type": "user",
+      "text": "new-chat",
+      "parts": []
+    },
+    {
+      "conversation": "new-first",
+      "title": "response-2056f4b4e6eb",
+      "seq": 18,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-730bbdf4bd02"
+        }
+      ]
+    },
+    {
+      "conversation": "new-first",
+      "title": "response-2056f4b4e6eb",
+      "seq": 24,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "conversation": "right-first",
+      "title": "response-b022e6b0bb13",
+      "seq": 4,
+      "type": "user",
+      "text": "right-first",
+      "parts": []
+    },
+    {
+      "conversation": "right-first",
+      "title": "response-b022e6b0bb13",
+      "seq": 5,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-9790e0aca551"
+        }
+      ]
+    },
+    {
+      "conversation": "right-first",
+      "title": "response-b022e6b0bb13",
+      "seq": 11,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "conversation": "right-first",
+      "title": "response-b022e6b0bb13",
+      "seq": 17,
+      "type": "user",
+      "text": "right-chat",
+      "parts": []
+    },
+    {
+      "conversation": "right-first",
+      "title": "response-b022e6b0bb13",
+      "seq": 18,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-880c8d3d4dae"
+        }
+      ]
+    },
+    {
+      "conversation": "right-first",
+      "title": "response-b022e6b0bb13",
+      "seq": 24,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "conversation": "right-first",
+      "title": "response-b022e6b0bb13",
+      "seq": 28,
+      "type": "user",
+      "text": "neighbor-chat",
+      "parts": []
+    },
+    {
+      "conversation": "right-first",
+      "title": "response-b022e6b0bb13",
+      "seq": 29,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-8250bf3af7d2"
+        }
+      ]
+    },
+    {
+      "conversation": "right-first",
+      "title": "response-b022e6b0bb13",
+      "seq": 35,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "conversation": "same-title-left",
+      "title": "Matching titles",
+      "seq": 4,
+      "type": "user",
+      "text": "same-title-left",
+      "parts": []
+    },
+    {
+      "conversation": "same-title-left",
+      "title": "Matching titles",
+      "seq": 5,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-a74aeb31222a"
+        }
+      ]
+    },
+    {
+      "conversation": "same-title-left",
+      "title": "Matching titles",
+      "seq": 11,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "conversation": "same-title-right",
+      "title": "Matching titles",
+      "seq": 4,
+      "type": "user",
+      "text": "same-title-right",
+      "parts": []
+    },
+    {
+      "conversation": "same-title-right",
+      "title": "Matching titles",
+      "seq": 5,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-e45164e6af92"
+        }
+      ]
+    },
+    {
+      "conversation": "same-title-right",
+      "title": "Matching titles",
+      "seq": 11,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    }
+  ]
+}

@@ -1,0 +1,130 @@
+{
+  "version": "opencode v2.5.1",
+  "cases": [
+    {
+      "name": "phone-question",
+      "input": "Phone Chat → question → Red",
+      "expected": "Phone answer matches SQLite and the question card closes"
+    }
+  ],
+  "screens": {
+    "phone-question": [
+      " ? Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 21ms",
+      "  ┃",
+      "  ┃  question",
+      "  ┃",
+      "     → Asked 1 question",
+      "  ┃",
+      "  ┃  Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃",
+      "  ┃  1. Blue",
+      "  ┃     Ocean",
+      "  ┃  2. Red",
+      "  ┃     Fire",
+      "  ┃  3. Type your own answer",
+      "  ┃",
+      "  ┃  ↑↓ select  enter submit  esc dismiss",
+      "  ┃"
+    ],
+    "last": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 21ms",
+      "  ┃",
+      "  ┃  question",
+      "  ┃",
+      "  ┃",
+      "  ┃  # Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃  Red",
+      "  ┃",
+      "     response-1f5087db919c",
+      "     Build · Alpha · 3.9s",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ]
+  },
+  "rows": [
+    {
+      "seq": 4,
+      "type": "user",
+      "text": "first-message",
+      "parts": []
+    },
+    {
+      "seq": 5,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-d8bde2f04a3c"
+        }
+      ]
+    },
+    {
+      "seq": 11,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 17,
+      "type": "user",
+      "text": "question",
+      "parts": []
+    },
+    {
+      "seq": 18,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "tool",
+          "name": "question",
+          "state": {
+            "status": "completed",
+            "content": [
+              {
+                "type": "text",
+                "text": "User has answered your questions: \"Which sample colour?\"=\"Red\". You can now continue with the user's answers in mind."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "seq": 26,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-1f5087db919c"
+        }
+      ]
+    },
+    {
+      "seq": 32,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    }
+  ]
+}

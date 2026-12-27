@@ -207,6 +207,18 @@ function continuesAbove(row: string): boolean {
     return /^\s+\S/.test(row) && !CODEX_DETAIL_ROW.test(row)
 }
 
+function opencodeRetry(rows: readonly string[]): AgentRetry | null {
+    const visible = rows.filter(row => row.trim() !== '')
+    let index = visible.length - 2
+    if (!/^\s*╹▀{8,}\s*$/.test(visible[index] ?? '')) return null
+    const model = visible[--index]?.trim().replace(/^┃\s*/, '')
+    while (index >= 0 && /^\s*┃/.test(visible[index])) index--
+    const step = visible[index]?.trim()
+    if (!step?.includes(' · ') || !model?.startsWith(step)) return null
+    const retry = /^\s*⚠\s+Retrying in [^·]+·\s+attempt (\d+)\s+·\s+(.+?)\s*$/.exec(visible[index - 1] ?? '')
+    return retry ? { attempt: Number(retry[1]), reason: retry[2] } : null
+}
+
 /**
  * The agent retries its API request: read only from the rows right above its input box, where the spinner sits — the
  * same words quoted in an answer further up are no retry. A narrow pane wraps the row (Claude 2.1.351 at 70 columns
@@ -215,6 +227,7 @@ function continuesAbove(row: string): boolean {
  * reader would announce each one.
  */
 export function screenRetry(rows: readonly string[]): AgentRetry | null {
+    if (opencodeBusyRow(rows)) return opencodeRetry(rows)
     const box = promptBox(rows)
     if (!box) return null
     let row = box.top - 1

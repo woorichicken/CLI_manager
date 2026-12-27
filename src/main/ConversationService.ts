@@ -1,3 +1,5 @@
+import { EMPTY_SHELL_MESSAGE, emptyOpenCodeShell, openCodeBuiltins } from './opencodeCommands'
+import { openCodeKeys, OPENCODE_TERMINAL_ANSWER, type OpenCodeFrame } from './opencodePrompt'
 import { createHash } from 'node:crypto'
 import type {
     AgentRetry,
@@ -249,7 +251,7 @@ export interface ConversationMirror {
     inputBox(id: string): { typed: string; typedWithCuts?: string; suggestion?: string; clipped?: boolean; hiddenAbove?: boolean; typedRows?: number; boxRows?: number } | null
     /** TerminalMirror.codexInput — Codex's `›` line; Codex has no box for inputBox to read. */
     codexInput(id: string): { typed: string; typedWithCuts?: string; suggestion?: string; clipped?: boolean; typedRows?: number } | null
-    /** TerminalMirror.opencodeInput — OpenCode's `┃` composer; without it an OpenCode session reads no draft. */
+    opencodePrompt?(id: string, session: string): OpenCodeFrame | null
     opencodeInput?(id: string): { typed: string; typedWithCuts?: string; suggestion?: string; clipped?: boolean; typedRows?: number } | null
 }
 
@@ -462,8 +464,14 @@ export class ConversationService {
     private readonly briefedThreads = new Set<string>()
     private timer: NodeJS.Timeout | null = null
 
+    // Equal words can come back in a second tool request. Once a card leaves the
+    // screen, a new copy must not accept a click still in flight from the first.
+    private readonly openCodeDialogs = new Map<string, { dialog: string; serial: number }>()
+    private openCodeSerial = 0
+
     constructor(private readonly deps: ConversationServiceDeps) {
         deps.mirror.onParsed?.((id) => {
+            if (this.openCodeDialogs.has(id)) this.openCodeFrame(id)
             if (this.lastAnswer.has(id)) this.lookForAnsweredQuestion(id)
         })
     }
@@ -533,6 +541,7 @@ export class ConversationService {
         this.watched.delete(sessionId)
         this.unsent.delete(sessionId)
         this.briefedThreads.delete(sessionId)
+        this.openCodeDialogs.delete(sessionId)
         this.letAnswerGo(sessionId)
         this.wholeOutputPaths.delete(sessionId)
         this.recentPaths.delete(sessionId)
@@ -949,6 +958,10 @@ export class ConversationService {
         if (!this.deps.hasTerminal(sessionId)) return { status: 'rejected', reason: 'not_running', message: 'The terminal for this session is not running.' }
         if (this.deps.mirror.hasExited(sessionId)) return { status: 'rejected', reason: 'exited', message: 'The shell in this session has exited.' }
 
+        // Refuse before the queue or a request to clear an existing terminal draft.
+        if (agentOf(info) === 'opencode' && emptyOpenCodeShell(text)) {
+            return { status: 'rejected', reason: 'empty', message: EMPTY_SHELL_MESSAGE }
+        }
         const changed = (typed = false): ChatSendResult | null => {
             if (options.draftTarget === undefined) return null
             const currentTarget = draftTarget(sessionId, this.deps.session(sessionId)) ?? null
@@ -1583,6 +1596,7 @@ export class ConversationService {
         if (!agent || !this.deps.listCommands) return []
         // an agy chat on another machine is not read (RemoteTranscripts reads Claude only): no host list to show
         if (info?.remoteHost && agent === 'agy') return []
+        if (info?.remoteHost && agent === 'opencode') return withBuiltins(this.deps.remoteCommands?.cached(sessionId) ?? [], openCodeBuiltins())
         // this Mac's skills and command files are not the host's: the host's own, and the agent's built-ins
         if (info?.remoteHost) return withBuiltins(this.deps.remoteCommands?.cached(sessionId) ?? [], this.deps.listCommands(agent, undefined))
         return this.deps.listCommands(agent, info?.cwd, info?.claudeConfigDir)
@@ -1595,9 +1609,9 @@ export class ConversationService {
      */
     async commandsFor(sessionId: string): Promise<ChatCommand[]> {
         const info = this.deps.session(sessionId)
-        const agent = drivenAgentOf(info)
-        if (!info?.remoteHost || !agent || !this.deps.listCommands || !this.deps.remoteCommands) return this.listCommands(sessionId)
-        const all = this.deps.listCommands(agent, undefined)
+        const agent = commandAgentOf(info)
+        if (!info?.remoteHost || !agent || agent === 'agy' || !this.deps.listCommands || !this.deps.remoteCommands) return this.listCommands(sessionId)
+        const all = agent === 'opencode' ? openCodeBuiltins() : this.deps.listCommands(agent, undefined)
         const reading = this.deps.remoteCommands.read(sessionId).catch(() => ({ commands: [], unavailable: 'Host skills unavailable.' }))
         // A cold host takes seconds (macmini 5.7 s: the login shell alone 4 s): the menu does not stay blank for
         // that. Past the wait it shows the built-ins (and any list kept from before) with a line saying the host's
@@ -1649,7 +1663,6 @@ export class ConversationService {
         }
         if ((await this.deps.mirror.flush(sessionId)) === false) return { status: 'rejected', reason: 'not_answerable', message: NOT_ANSWERED_BEHIND }
         const driven = drivenAgentOf(this.deps.session(sessionId))
-        // agy's and OpenCode's dialogs have no card yet (no reader for them): answered in the terminal
         const current = readsOnly(agentOf(this.deps.session(sessionId))) ? null : this.promptOn(sessionId, this.deps.mirror.screen(sessionId), driven ?? 'claude')
         const alreadyAnswered = current !== null && this.stillAnswered(sessionId, current)
         if (!current || current.signature !== answer.signature || alreadyAnswered) {
@@ -1660,6 +1673,7 @@ export class ConversationService {
             return { status: 'rejected', reason: 'prompt_changed', message: 'The question on screen changed. Look at it again before answering.' }
         }
         if (!current.answerable) return { status: 'rejected', reason: 'not_answerable', message: 'Answer this question in the terminal.' }
+        if (current.agent === 'opencode') return this.answerOpenCode(sessionId, current, answer, sender)
         let steps
         try {
             steps = answerSteps(current, answer)
@@ -1717,8 +1731,75 @@ export class ConversationService {
         return { status: 'answered' }
     }
 
+    private openCodeFrame(id: string): OpenCodeFrame | null {
+        const info = this.deps.session(id)
+        const frame = agentOf(info) === 'opencode' ? this.deps.mirror.opencodePrompt?.(id, JSON.stringify([id, info?.cliSessionId])) : null
+        if (!frame) {
+            this.openCodeDialogs.delete(id)
+            return null
+        }
+        const { menu } = frame
+        let active = this.openCodeDialogs.get(id)
+        if (active?.dialog !== menu.dialog) {
+            active = { dialog: menu.dialog, serial: ++this.openCodeSerial }
+            this.openCodeDialogs.set(id, active)
+        }
+        const identity = (hash: string) => createHash('sha256').update(active.serial + '/' + hash).digest('hex')
+        return { ...frame, menu: { ...menu, dialog: identity(menu.dialog), signature: identity(menu.signature) } }
+    }
+
+    private async answerOpenCode(id: string, menu: PromptMenu, answer: PromptAnswer, sender: ChatSender | null): Promise<PromptAnswerResult> {
+        let keys
+        try {
+            keys = openCodeKeys(menu, answer)
+        } catch (error) {
+            if (error instanceof PromptAnswerError) return { status: 'rejected', reason: 'bad_answer', message: error.message }
+            throw error
+        }
+
+        const entry = this.entry(id)
+        entry.sending = true
+        this.holdAnswer(id, menu)
+        let finished = false
+        try {
+            for (const [index, key] of keys.entries()) {
+                // Wait only for the redraw caused by our previous key, never for a missing dialog to return.
+                const deadline = Date.now() + CONFIRM_MS
+                for (;;) {
+                    if (await this.deps.mirror.flush(id) === false) {
+                        return { status: 'rejected', reason: 'not_answerable', message: index ? ANSWER_CUT_SHORT : NOT_ANSWERED_BEHIND }
+                    }
+                    if (sender && !sender.allowed()) return REVOKED
+                    const shown = this.openCodeFrame(id)
+                    if (shown?.menu.dialog === menu.dialog && key.ready(shown)) {
+                        if (key.requiredColumns && key.requiredColumns > (shown.customColumns ?? 0)) {
+                            return { status: 'rejected', reason: 'bad_answer', message: OPENCODE_TERMINAL_ANSWER }
+                        }
+                        break
+                    }
+                    if (!index || shown?.menu.dialog !== menu.dialog || Date.now() >= deadline) {
+                        return { status: 'rejected', reason: 'prompt_changed', message: 'The question changed. Check the terminal before answering again.' }
+                    }
+                    await sleep(CONFIRM_POLL_MS)
+                }
+                const refusal = this.refusal(id)
+                if (refusal || !this.write(id, key.data)) {
+                    return { status: 'rejected', reason: 'not_running', message: refusal ?? NOT_TAKING_INPUT }
+                }
+            }
+            finished = true
+            return { status: 'answered' }
+        } finally {
+            if (!finished) this.letAnswerGo(id)
+            entry.sending = false
+            this.bump(id, entry)
+            this.dropIfIdle(id, entry)
+        }
+    }
+
     /** The question on these rows. A plan the screen holds only a part of is read from its file, when that is this plan's. */
     private promptOn(sessionId: string, rows: string[], agent: ConversationAgent): PromptMenu | null {
+        if (agentOf(this.deps.session(sessionId)) === 'opencode') return this.openCodeFrame(sessionId)?.menu ?? null
         const menu = readPrompt(rows, agent)
         const entry = this.watched.get(sessionId)
         if (!menu?.plan || menu.plan.whole) {
@@ -2124,7 +2205,6 @@ export class ConversationService {
         const agent = drivesChat(reading) ? reading : null
         // readPrompt reads a turn in progress only from the dialog's own rows: a dialog drawn last is what the
         // agent waits on, whatever its words above it say (f7bff999 — «(esc to interrupt)» in them hid the card).
-        // agy's and OpenCode's dialogs have no card reader yet: none, and the chat says to answer in the terminal.
         entry.prompt = exited || readsOnly(reading) ? null : this.promptOn(sessionId, screen, agent ?? 'claude')
         const asked = mirror.asksQuestion?.(sessionId)
         entry.working = !exited && entry.prompt === null && asked !== true && screenShowsBusy(screen)
@@ -2366,20 +2446,20 @@ function agentOf(info: ConversationSessionInfo | null): ChatAgent | null {
 
 /** An agent the chat reads and sends to, with no card for its dialogs (answered in the terminal). */
 function readsOnly(agent: ChatAgent | null): boolean {
-    return agent === 'agy' || agent === 'opencode'
+    return agent === 'agy'
 }
 
 /** The `/` menu's wait for a remote host's list before it shows the built-ins and a «Reading skills…» line (a warm
  *  host answers in about 1 s — macmini 0.8–1.5 s). */
 export const REMOTE_COMMANDS_MENU_WAIT_MS = 1_500
 
-/** The agent whose `/` commands the menu lists (the driven ones and agy, 75c9209c); null for the rest. */
+/** The agent whose `/` commands the menu lists. */
 function commandAgentOf(info: ConversationSessionInfo | null): CommandAgent | null {
     const agent = agentOf(info)
     return listsCommands(agent) ? agent : null
 }
 
-/** The agent when the chat drives it (sends, answers, forks); null for one it only reads (agy). */
+/** The agent when the chat drives it (Claude or Codex). */
 function drivenAgentOf(info: ConversationSessionInfo | null): ConversationAgent | null {
     const agent = agentOf(info)
     return drivesChat(agent) ? agent : null
@@ -2411,6 +2491,6 @@ function rejection(error: unknown): ChatSendResult {
 
 /** The host's commands first, then the agent's built-ins whose name the host does not use (a skill replaces a built-in). */
 function withBuiltins(host: ChatCommand[], all: ChatCommand[]): ChatCommand[] {
-    const names = new Set(host.map((command) => command.name))
+    const names = new Set(host.filter(command => command.trigger !== '@').map(command => command.name))
     return [...host, ...all.filter((command) => command.source === 'builtin' && !names.has(command.name))]
 }

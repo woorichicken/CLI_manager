@@ -1,3 +1,4 @@
+import { readOpencodePrompt, type OpenCodeFrame } from './opencodePrompt'
 import type { IBuffer, IBufferCell, IBufferLine, Terminal as HeadlessTerminal } from '@xterm/headless'
 // Imported by file, not by package name: @xterm/headless 6.0.0 points its
 // "module" field at lib/xterm.mjs, which the package does not ship, and
@@ -92,7 +93,9 @@ const AWAITING_INPUT_PATTERNS = [
     // OpenCode's question (`↑↓ select  enter submit  esc dismiss`, opencode 1.18.15 recorded 2026-11-27) and its
     // permission prompt (herdr manifests/opencode.toml, Apache-2.0 — not recorded here)
     // — inside its `┃` panel: the same words quoted in an answer are no dialog (Codex review)
-    /┃\s*↑↓ select\s+enter (?:submit|confirm|toggle)\s+esc dismiss/,
+    /┃\s*(?:⇆ tab\s+)?↑↓ select\s+enter (?:submit|confirm|toggle)\s+esc dismiss/,
+    /┃\s*⇆ tab\s+enter submit\s+esc dismiss/,
+    /┃\s*enter submit\s+esc close/,
     /┃\s*△ Permission required/
 ]
 
@@ -152,6 +155,10 @@ export interface InputBox {
     boxRows?: number
     /** `typed` with a line break in place of the space where the box may have cut a word to wrap it; only when there is such a row. */
     typedWithCuts?: string
+    /** The single slash word still below OpenCode's no-match menu, before dim text is filtered. */
+    unmatchedCommand?: string
+    /** A single slash word in the OpenCode composer, with no menu or other draft rows. */
+    completedCommand?: string
 }
 
 /** Claude hides the top of a long draft: what it still shows is the end of `text`, so `text` has not left the box. */
@@ -625,6 +632,35 @@ export class TerminalMirror {
         return trimTrailingBlank(lines)
     }
 
+    // OpenCode indicates the active tab with bold and a permission choice by its background.
+    // Text offsets count UTF-16 units. The mirror's cells count columns, including wide glyphs.
+    opencodePrompt(id: string, session: string): OpenCodeFrame | null {
+        const buffer = this.mirrors.get(id)?.term.buffer.active
+        if (!buffer || buffer.type !== 'alternate') return null
+        return readOpencodePrompt(this.screen(id), (row, offset) => {
+            const line = buffer.getLine(buffer.viewportY + row)
+            if (!line || offset < 0) return
+            let index = 0
+            for (let col = 0; col < line.length; col++) {
+                const cell = line.getCell(col)
+                if (!cell || !cell.getWidth()) continue
+                if (index === offset) {
+                    const mode = cell.getBgColorMode()
+                    const color = cell.getBgColor()
+                    // The panel can stop before a sidebar. Measure the background in cells, not string offsets.
+                    let end = col + 1
+                    while (end < line.length) {
+                        const next = line.getCell(end)
+                        if (!next || next.getBgColorMode() !== mode || next.getBgColor() !== color) break
+                        end++
+                    }
+                    return { bg: mode + '/' + color, bold: !!cell.isBold(), backgroundColumns: end - col }
+                }
+                index += cell.getChars().length || 1
+            }
+        }, session)
+    }
+
     /** Only known continuation prompts are read from the screen; ordinary prompt themes are arbitrary. */
     hasContinuationPrompt(id: string): boolean {
         const mirror = this.mirrors.get(id)
@@ -1031,7 +1067,17 @@ export class TerminalMirror {
             if (collapsed && !hint) typed.push(collapsed)
         }
         const joined = joinWithCuts(drafts, rowText(bottom).trimEnd().length)
-        return { typed: typed.join(' '), typedRows: typed.length, suggestion: '', ...(joined.includes('\n') ? { typedWithCuts: joined } : {}) }
+        // A menu can be dim. Count the original rows, including any dim ones.
+        const completedCommand = nonBlank.length === 1
+            ? /^┃\s+(\/[^\s┃]+)$/.exec(rowText(nonBlank[0]).trim())?.[1] : undefined
+        const unmatchedCommand = nonBlank.length === 2 && /^┃\s+No matching commands\s+┃$/.test(rowText(nonBlank[0]).trim())
+            ? /^┃\s+(\/\S+)$/.exec(rowText(nonBlank[1]).trim())?.[1] : undefined
+        return {
+            typed: typed.join(' '), typedRows: typed.length, suggestion: '',
+            ...(joined.includes('\n') ? { typedWithCuts: joined } : {}),
+            ...(completedCommand && completedCommand === typed[0] ? { completedCommand } : {}),
+            ...(unmatchedCommand ? { unmatchedCommand } : {})
+        }
     }
 
     /** The screen currently shows an agent turn in progress. */

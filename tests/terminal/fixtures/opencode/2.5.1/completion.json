@@ -1,0 +1,453 @@
+{
+  "version": "opencode v2.5.1",
+  "cases": [
+    {
+      "name": "file",
+      "input": "please read @notes.txt",
+      "expected": "Submit the final @word once with a terminating space"
+    },
+    {
+      "name": "skill",
+      "input": "use @gold-probe",
+      "expected": "Submit the final @word once with a terminating space"
+    },
+    {
+      "name": "pick",
+      "input": "/gold-p → Enter → Enter",
+      "expected": "Submit the final @word once with a terminating space"
+    },
+    {
+      "name": "goldreview",
+      "input": "/goldreview",
+      "expected": "Offer the command in Chat and expand the bare command once via clim as in Terminal"
+    },
+    {
+      "name": "goldrev",
+      "input": "/goldrev",
+      "expected": "Offer the command in Chat and expand the bare command once via clim as in Terminal"
+    },
+    {
+      "name": "goldglobal",
+      "input": "/goldglobal",
+      "expected": "Offer the command in Chat and expand the bare command once via clim as in Terminal"
+    }
+  ],
+  "screens": {
+    "home": [
+      "                                                                 ▄",
+      "                                █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█",
+      "                                █  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀",
+      "                                ▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀",
+      "              ┃",
+      "              ┃  Ask anything… \"Fix broken tests\"",
+      "              ┃",
+      "              ┃  Build · Alpha Gold",
+      "              ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "              <project>                                 shift+tab agents  ctrl+p commands",
+      "                                                                                                2.5.1"
+    ],
+    "file": [
+      " • Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 22ms",
+      "  ┃",
+      "  ┃  please read @notes.txt",
+      "  ┃",
+      "     response-415a6ed9481d",
+      "     Build · Alpha · 16ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "skill": [
+      " • Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 22ms",
+      "  ┃",
+      "  ┃  please read @notes.txt",
+      "  ┃",
+      "     response-415a6ed9481d",
+      "     Build · Alpha · 16ms",
+      "  ┃",
+      "  ┃  use @gold-probe",
+      "  ┃",
+      "     response-8d692baf5423",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "pick": [
+      " • Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 22ms",
+      "  ┃",
+      "  ┃  please read @notes.txt",
+      "  ┃",
+      "     response-415a6ed9481d",
+      "     Build · Alpha · 16ms",
+      "  ┃",
+      "  ┃  use @gold-probe",
+      "  ┃",
+      "     response-8d692baf5423",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃  @gold-probe",
+      "  ┃",
+      "     response-e9ba437bf05b",
+      "     Build · Alpha · 17ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "native": [
+      " • Gold conversation             +",
+      "  ┃",
+      "  ┃  please read @notes.txt",
+      "  ┃",
+      "     response-415a6ed9481d",
+      "     Build · Alpha · 16ms",
+      "  ┃",
+      "  ┃  use @gold-probe",
+      "  ┃",
+      "     response-8d692baf5423",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃  @gold-probe",
+      "  ┃",
+      "     response-e9ba437bf05b",
+      "     Build · Alpha · 17ms",
+      "  ┃",
+      "  ┃  Review",
+      "  ┃",
+      "     response-aff0766a5290",
+      "     Build · Alpha · 13ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "goldreview": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  use @gold-probe",
+      "  ┃",
+      "     response-8d692baf5423",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃  @gold-probe",
+      "  ┃",
+      "     response-e9ba437bf05b",
+      "     Build · Alpha · 17ms",
+      "  ┃",
+      "  ┃  Review",
+      "  ┃",
+      "     response-aff0766a5290",
+      "     Build · Alpha · 13ms",
+      "  ┃",
+      "  ┃  Review",
+      "  ┃",
+      "     response-aff0766a5290",
+      "     Build · Alpha · 15ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "goldrev": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  @gold-probe",
+      "  ┃",
+      "     response-e9ba437bf05b",
+      "     Build · Alpha · 17ms",
+      "  ┃",
+      "  ┃  Review",
+      "  ┃",
+      "     response-aff0766a5290",
+      "     Build · Alpha · 13ms",
+      "  ┃",
+      "  ┃  Review",
+      "  ┃",
+      "     response-aff0766a5290",
+      "     Build · Alpha · 15ms",
+      "  ┃",
+      "  ┃  Review",
+      "  ┃",
+      "     response-aff0766a5290",
+      "     Build · Alpha · 15ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "goldglobal": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  Review",
+      "  ┃",
+      "     response-aff0766a5290",
+      "     Build · Alpha · 13ms",
+      "  ┃",
+      "  ┃  Review",
+      "  ┃",
+      "     response-aff0766a5290",
+      "     Build · Alpha · 15ms",
+      "  ┃",
+      "  ┃  Review",
+      "  ┃",
+      "     response-aff0766a5290",
+      "     Build · Alpha · 15ms",
+      "  ┃",
+      "  ┃  Review",
+      "  ┃",
+      "     response-aff0766a5290",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "last": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  Review",
+      "  ┃",
+      "     response-aff0766a5290",
+      "     Build · Alpha · 13ms",
+      "  ┃",
+      "  ┃  Review",
+      "  ┃",
+      "     response-aff0766a5290",
+      "     Build · Alpha · 15ms",
+      "  ┃",
+      "  ┃  Review",
+      "  ┃",
+      "     response-aff0766a5290",
+      "     Build · Alpha · 15ms",
+      "  ┃",
+      "  ┃  Review",
+      "  ┃",
+      "     response-aff0766a5290",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ]
+  },
+  "rows": [
+    {
+      "seq": 4,
+      "type": "user",
+      "text": "first-message",
+      "parts": []
+    },
+    {
+      "seq": 5,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-d8bde2f04a3c"
+        }
+      ]
+    },
+    {
+      "seq": 11,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 17,
+      "type": "user",
+      "text": "please read @notes.txt ",
+      "parts": []
+    },
+    {
+      "seq": 18,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-415a6ed9481d"
+        }
+      ]
+    },
+    {
+      "seq": 24,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 27,
+      "type": "user",
+      "text": "use @gold-probe ",
+      "parts": []
+    },
+    {
+      "seq": 28,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-8d692baf5423"
+        }
+      ]
+    },
+    {
+      "seq": 34,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 37,
+      "type": "user",
+      "text": "@gold-probe ",
+      "parts": []
+    },
+    {
+      "seq": 38,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-e9ba437bf05b"
+        }
+      ]
+    },
+    {
+      "seq": 44,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 48,
+      "type": "user",
+      "text": "Review",
+      "parts": []
+    },
+    {
+      "seq": 49,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-aff0766a5290"
+        }
+      ]
+    },
+    {
+      "seq": 55,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 59,
+      "type": "user",
+      "text": "Review",
+      "parts": []
+    },
+    {
+      "seq": 60,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-aff0766a5290"
+        }
+      ]
+    },
+    {
+      "seq": 66,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 70,
+      "type": "user",
+      "text": "Review",
+      "parts": []
+    },
+    {
+      "seq": 71,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-aff0766a5290"
+        }
+      ]
+    },
+    {
+      "seq": 77,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 81,
+      "type": "user",
+      "text": "Review",
+      "parts": []
+    },
+    {
+      "seq": 82,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-aff0766a5290"
+        }
+      ]
+    },
+    {
+      "seq": 88,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    }
+  ]
+}

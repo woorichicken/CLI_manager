@@ -19,7 +19,8 @@ import type { StoredLink } from './ClaudeSessionSync'
  *    (a title cut at 40 characters, a title used twice): the one used since the process started. The home
  *    screen and an unnamed session are titled `OpenCode`: no session yet. The title follows a `/sessions`
  *    switch inside the TUI.
- * 2. Without a session title on screen, `--session <id>` / `-s <id>` on the command line.
+ * 2. Until the TUI shows a named session, `--session <id>` / `-s <id>` on the command line. Once it
+ *    does, the startup argument can be stale after `/new` and must not restore the old conversation.
  *
  * Bound only when exactly one session is left. Two OpenCodes in one folder whose sessions share a title, or
  * a title not written to the store yet, stay unbound until it is clear — a wrong session in the chat is worse
@@ -48,6 +49,8 @@ export interface OpencodeSessionSyncDeps {
     title: (terminalId: string) => string | null
     /** A terminal's OpenCode shows another session than last reported. `command` starts it again, resumed. */
     onSession: (terminalId: string, sessionId: string, command: string) => void
+    screen?: (terminalId: string) => string[]
+    onUnbound?: (terminalId: string, previousId: string) => void
     /**
      * The link each terminal's session has saved (`cliToolName` · `cliSessionId`), read at most once a pass.
      * The same session found again is told again when the saved link no longer names it and either the link
@@ -84,6 +87,7 @@ export class OpencodeSessionSync {
     private readonly reported = new Map<string, string>()
     /** the process each last report came from */
     private readonly reportedFrom = new Map<string, string>()
+    private readonly titledProcess = new Map<string, number>()
 
     constructor(private readonly deps: OpencodeSessionSyncDeps) {}
 
@@ -102,6 +106,7 @@ export class OpencodeSessionSync {
     forget(terminalId: string): void {
         this.reported.delete(terminalId)
         this.reportedFrom.delete(terminalId)
+        this.titledProcess.delete(terminalId)
     }
 
     async tick(now = Date.now()): Promise<void> {
@@ -138,14 +143,14 @@ export class OpencodeSessionSync {
         if (ptyPids.size === 0) return
         const titled = [...ptyPids.values()].map((id) => ({ id, title: this.deps.title(id) ?? '' }))
         if (!mark && !titled.some(({ title }) => title === 'OpenCode' || opencodeTitleStart(title) !== null)) return
-        const titles = titled.map(({ id, title }) => `${id}=${title}`).join('\n')
+        const titles = titled.map(({ id, title }) => `${id}=${title}:${title === 'OpenCode' && this.atHome(id)}`).join('\n')
         if (mark === this.mark && titles === this.titles && now - this.scannedAt < (this.deps.fullScanMs ?? DEFAULT_FULL_SCAN_MS)) return
         const rows = await (this.deps.processes ?? readProcesses)()
         if (rows.length === 0) return // ps failed: next tick tries again
         const parents = new Map(rows.map((row) => [row.pid, row.ppid]))
         // a session bound to one terminal is no candidate for another in this pass
         const taken = new Set<string>()
-        const found: { terminalId: string; id: string; args: string; pid: number }[] = []
+        const found: { terminalId: string; id: string; args: string; pid: number; title: string | null }[] = []
         const failed: { terminalId: string; named: string | null }[] = []
         for (const row of rows) {
             if (!isInteractiveOpencode(row.args)) continue
@@ -161,7 +166,7 @@ export class OpencodeSessionSync {
             }
             if (!id) continue
             taken.add(id)
-            found.push({ terminalId, id, args: row.args, pid: row.pid })
+            found.push({ terminalId, id, args: row.args, pid: row.pid, title: this.deps.title(terminalId) })
         }
         if (failed.length === 0) {
             this.mark = mark
@@ -186,13 +191,32 @@ export class OpencodeSessionSync {
             const title = shownTitle(terminalId)
             return failed.some((other) => other.named === id || this.reported.get(other.terminalId) === id || (title !== null && shownTitle(other.terminalId) === title))
         }
-        for (const { terminalId, id, args, pid } of found) {
+        for (const { terminalId, id, args, pid, title } of found) {
+            // Another terminal's lsof can outlast /new and even the first keystrokes on the home screen.
+            if (this.deps.title(terminalId) !== title) continue
             if (this.reported.get(terminalId) !== id && mayBeOfAFailedOne(terminalId, id)) continue
             if (repeat(terminalId, id, String(pid))) continue
             this.reported.set(terminalId, id)
             this.reportedFrom.set(terminalId, String(pid))
             this.deps.onSession(terminalId, id, resumableCommand(args))
         }
+    }
+
+    /** /new can be followed immediately by Quit, before the next process scan. */
+    noteScreen(terminalId: string): void {
+        const pid = this.titledProcess.get(terminalId)
+        if (pid && this.reported.has(terminalId) && this.atHome(terminalId)) this.unbind(terminalId, pid)
+    }
+
+    private atHome(terminalId: string): boolean {
+        return this.deps.title(terminalId) === 'OpenCode' && isOpencodeHome(this.deps.screen?.(terminalId))
+    }
+
+    private unbind(terminalId: string, pid: number): void {
+        const previous = this.reported.get(terminalId)
+        if (!previous || this.reportedFrom.get(terminalId) !== String(pid) || !this.deps.onUnbound) return
+        this.reported.delete(terminalId)
+        this.deps.onUnbound(terminalId, previous)
     }
 
     private async sessionOf(row: OpencodeProcess, terminalId: string, fallbackStore: string | null, rows: OpencodeProcess[], now: number, taken: Set<string>): Promise<string | null> {
@@ -209,7 +233,14 @@ export class OpencodeSessionSync {
         }
         if (!store) return null
         const fromTitle = this.titled(row, terminalId, open.cwd, store, now, taken)
-        if (fromTitle !== undefined) return fromTitle
+        if (fromTitle !== undefined) {
+            if (fromTitle) this.titledProcess.set(terminalId, row.pid)
+            return fromTitle
+        }
+        if (this.titledProcess.get(terminalId) === row.pid) {
+            if (this.atHome(terminalId)) this.unbind(terminalId, row.pid)
+            return null
+        }
         // no session title on screen yet: the one the command line opened
         const named = namedSession(row.args)
         return named && !taken.has(named) && hasSession(store, named) ? named : null
@@ -235,8 +266,23 @@ export class OpencodeSessionSync {
         // the same title twice (a cut title stands for several): the one used since this process started
         const since = now - row.age * 1000 - START_SLACK_MS
         const recent = titled.filter((session) => session.updated >= since)
-        return recent.length === 1 ? free(recent[0].id) : null
+        if (recent.length === 1) return free(recent[0].id)
+        // A switch between scans can skip the home frame. Clear a previous link only when ruled out.
+        if (titled.length > 1 && !titled.some(session => session.id === this.reported.get(terminalId))) this.unbind(terminalId, row.pid)
+        return null
     }
+}
+
+/** A bare OpenCode title alone can be a redraw. Check for the home hint inside the actual composer. */
+export function isOpencodeHome(rows?: readonly string[]): boolean {
+    if (!rows) return false
+    const bottom = rows.findLastIndex(row => /^\s*╹▀{8,}\s*$/.test(row))
+    if (bottom < 0) return false
+    const edge = rows[bottom].indexOf('╹')
+    for (let i = bottom - 1; i >= 0 && rows[i][edge] === '┃'; i--) {
+        if (/^\s*Ask anything(?:…|\.\.\.) "/.test(rows[i].slice(edge + 1))) return true
+    }
+    return false
 }
 
 function realpath(folder: string): string {

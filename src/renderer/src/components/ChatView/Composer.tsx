@@ -126,6 +126,7 @@ export interface ComposerProps {
     transport: ChatTransport
     agentName: string
     codex: boolean
+    openCode?: boolean
     /** built-in `/` commands only opening the message (Antigravity CLI) — after a space or on a later line, skills only */
     builtinsAtStartOnly?: boolean
     /** a skill runs only from a short message (Claude Code, `SKILL_LINES_MAX`) */
@@ -182,7 +183,7 @@ export interface ComposerProps {
  * Stop (and Esc) while the agent works, one-tap replies, the length limit, and the card's numbers.
  */
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-    { sessionId, transport, agentName, codex, builtinsAtStartOnly = false, shortSkills = false, working, promptOptions, promptDialog, readingConversation, draftTarget, pendingPick, onTypedAnswer, onPick, onConfirmPick, onCancelPick, preferences, touch = false, autoFocus = true, escapeStops = true, placeholder: messagePlaceholder, onSend, onInterrupt, onOpenTerminal, onShowSession, status, suggestion = null, queuedCount = 0, onSendQueuedNow, onEmptyChange },
+    { sessionId, transport, agentName, codex, openCode = false, builtinsAtStartOnly = false, shortSkills = false, working, promptOptions, promptDialog, readingConversation, draftTarget, pendingPick, onTypedAnswer, onPick, onConfirmPick, onCancelPick, preferences, touch = false, autoFocus = true, escapeStops = true, placeholder: messagePlaceholder, onSend, onInterrupt, onOpenTerminal, onShowSession, status, suggestion = null, queuedCount = 0, onSendQueuedNow, onEmptyChange },
     ref
 ) {
     const [text, setText] = useState(() => splitReply(readDraft(sessionId)).words)
@@ -573,7 +574,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     }, [pluginChar, pluginQuery, sessionId, transport])
 
     const usage = useMemo(readUsage, [trigger?.kind])
-    const commandChoices = trigger?.kind === 'slash' && commands ? rankCommands(commands, trigger, usage) : []
+    const commandChoices = trigger?.kind === 'slash' && commands ? rankCommands(commands, trigger, usage, openCode) : []
     const shownSessions = trigger?.kind === 'file' && sessionMentions.query === trigger.query ? sessionMentions.rows : []
     const shownPlugins = pluginChar !== null && pluginMentions.char === pluginChar && pluginMentions.query === pluginQuery ? pluginChoices(pluginMentions.groups) : []
     const shownMacs = macMenu && trigger?.kind === 'plugin' && trigger.char === macSymbol ? macChoices(macs, macMenu.query, macSymbol) : []

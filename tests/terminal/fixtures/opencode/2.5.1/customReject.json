@@ -1,0 +1,273 @@
+{
+  "version": "opencode v2.5.1",
+  "cases": [
+    {
+      "name": "custom-overflow",
+      "input": "80 columns → I would rather have a deep teal colour with a little grey in it, because the blue one looks too bright on the wall / 한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한",
+      "expected": "Keep wrapped answers in Chat, direct the user to Terminal and leave the OpenCode question unchanged"
+    },
+    {
+      "name": "custom-ellipsis",
+      "input": "120 columns → Green… maybe → 삼각형",
+      "expected": "Refuse the ellipsis before typing, preserve the question and accept one short replacement"
+    }
+  ],
+  "screens": {
+    "home": [
+      "                                                                 ▄",
+      "                                █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█",
+      "                                █  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀",
+      "                                ▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀",
+      "              ┃",
+      "              ┃  Ask anything… \"Fix a TODO in the codebase\"",
+      "              ┃",
+      "              ┃  Build · Alpha Gold",
+      "              ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "              <project>                                 shift+tab agents  ctrl+p commands",
+      "                                                                                                2.5.1"
+    ],
+    "english-before": [
+      " ? Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 24ms",
+      "  ┃",
+      "  ┃  custom-answer",
+      "  ┃",
+      "     → Asked 1 question",
+      "  ┃",
+      "  ┃  Questions",
+      "  ┃",
+      "  ┃  Which sample shape?",
+      "  ┃",
+      "  ┃  1. Circle",
+      "  ┃     Round",
+      "  ┃  2. Square",
+      "  ┃     Four sides",
+      "  ┃  3. Type your own answer",
+      "  ┃",
+      "  ┃  ↑↓ select  enter submit  esc dismiss",
+      "  ┃"
+    ],
+    "english": [
+      " ? Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 24ms",
+      "  ┃",
+      "  ┃  custom-answer",
+      "  ┃",
+      "     → Asked 1 question",
+      "  ┃",
+      "  ┃  Questions",
+      "  ┃",
+      "  ┃  Which sample shape?",
+      "  ┃",
+      "  ┃  1. Circle",
+      "  ┃     Round",
+      "  ┃  2. Square",
+      "  ┃     Four sides",
+      "  ┃  3. Type your own answer",
+      "  ┃",
+      "  ┃  ↑↓ select  enter submit  esc dismiss",
+      "  ┃"
+    ],
+    "korean-before": [
+      " ? Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 24ms",
+      "  ┃",
+      "  ┃  custom-answer",
+      "  ┃",
+      "     → Asked 1 question",
+      "  ┃",
+      "  ┃  Questions",
+      "  ┃",
+      "  ┃  Which sample shape?",
+      "  ┃",
+      "  ┃  1. Circle",
+      "  ┃     Round",
+      "  ┃  2. Square",
+      "  ┃     Four sides",
+      "  ┃  3. Type your own answer",
+      "  ┃",
+      "  ┃  ↑↓ select  enter submit  esc dismiss",
+      "  ┃"
+    ],
+    "korean": [
+      " ? Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 24ms",
+      "  ┃",
+      "  ┃  custom-answer",
+      "  ┃",
+      "     → Asked 1 question",
+      "  ┃",
+      "  ┃  Questions",
+      "  ┃",
+      "  ┃  Which sample shape?",
+      "  ┃",
+      "  ┃  1. Circle",
+      "  ┃     Round",
+      "  ┃  2. Square",
+      "  ┃     Four sides",
+      "  ┃  3. Type your own answer",
+      "  ┃",
+      "  ┃  ↑↓ select  enter submit  esc dismiss",
+      "  ┃"
+    ],
+    "ellipsis-before": [
+      " ? Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 24ms",
+      "  ┃",
+      "  ┃  custom-answer",
+      "  ┃",
+      "     → Asked 1 question",
+      "  ┃",
+      "  ┃  Questions",
+      "  ┃",
+      "  ┃  Which sample shape?",
+      "  ┃",
+      "  ┃  1. Circle",
+      "  ┃     Round",
+      "  ┃  2. Square",
+      "  ┃     Four sides",
+      "  ┃  3. Type your own answer",
+      "  ┃",
+      "  ┃  ↑↓ select  enter submit  esc dismiss",
+      "  ┃"
+    ],
+    "ellipsis": [
+      " ? Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 24ms",
+      "  ┃",
+      "  ┃  custom-answer",
+      "  ┃",
+      "     → Asked 1 question",
+      "  ┃",
+      "  ┃  Questions",
+      "  ┃",
+      "  ┃  Which sample shape?",
+      "  ┃",
+      "  ┃  1. Circle",
+      "  ┃     Round",
+      "  ┃  2. Square",
+      "  ┃     Four sides",
+      "  ┃  3. Type your own answer",
+      "  ┃",
+      "  ┃  ↑↓ select  enter submit  esc dismiss",
+      "  ┃"
+    ],
+    "last": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 24ms",
+      "  ┃",
+      "  ┃  custom-answer",
+      "  ┃",
+      "  ┃",
+      "  ┃  # Questions",
+      "  ┃",
+      "  ┃  Which sample shape?",
+      "  ┃  삼각형",
+      "  ┃",
+      "     response-8651df5bf566",
+      "     Build · Alpha · 1.2s",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                                          shift+tab agents  ctrl+p commands"
+    ]
+  },
+  "rows": [
+    {
+      "seq": 4,
+      "type": "user",
+      "text": "first-message",
+      "parts": []
+    },
+    {
+      "seq": 5,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-d8bde2f04a3c"
+        }
+      ]
+    },
+    {
+      "seq": 11,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 17,
+      "type": "user",
+      "text": "custom-answer",
+      "parts": []
+    },
+    {
+      "seq": 18,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "tool",
+          "name": "question",
+          "state": {
+            "status": "completed",
+            "content": [
+              {
+                "type": "text",
+                "text": "User has answered your questions: \"Which sample shape?\"=\"삼각형\". You can now continue with the user's answers in mind."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "seq": 26,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-8651df5bf566"
+        }
+      ]
+    },
+    {
+      "seq": 32,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    }
+  ]
+}

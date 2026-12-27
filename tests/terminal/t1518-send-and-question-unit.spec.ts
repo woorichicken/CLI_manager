@@ -174,6 +174,8 @@ for (const [what, agent, text, options] of HEALTHY) for (const remote of [undefi
         ]
         for (const send of senders) {
             const it = await session(agent, { ...options, remote })
+            // The real OpenCode TUI enables bracketed paste. Without it newlines would be Enter keys.
+            if (agent === 'opencode') it.show(['\x1b[?2004h', ...DRAWN.opencode('')])
             const result = await send(it)
             expect(it.writes.map((data) => (data === '\r' ? 'enter' : 'text')).slice(0, 2), JSON.stringify(result)).toEqual(['text', 'enter'])
         }

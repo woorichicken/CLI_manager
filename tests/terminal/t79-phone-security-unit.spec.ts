@@ -265,9 +265,12 @@ test.describe('T79 F05 a SKILL.md that is not a plain file cannot stall main', (
     // forever) or a link to /dev/zero (a read that never ends): Electron main stops. The lister runs in a child
     // node so a hang is a timeout here, not a stuck test runner.
     const list = (project: string, home: string): { status: number | null; names: string[] } => {
-        const dir = tmp('lister')
-        // package.json says commonjs: an .mts copy lets node load the TypeScript as a module
-        fs.copyFileSync(path.join(ROOT, 'src/main/chatCommands.ts'), path.join(dir, 'chatCommands.mts'))
+        const dir = path.join(tmp('lister'), 'modules.noindex')
+        fs.mkdirSync(dir)
+        // Node loads the lister as ESM here and needs the explicit .mts extension for its command table.
+        fs.copyFileSync(path.join(ROOT, 'src/main/opencodeCommands.ts'), path.join(dir, 'opencodeCommands.mts'))
+        const source = fs.readFileSync(path.join(ROOT, 'src/main/chatCommands.ts'), 'utf8')
+        fs.writeFileSync(path.join(dir, 'chatCommands.mts'), source.replace("'./opencodeCommands'", "'./opencodeCommands.mts'"))
         const runner = path.join(dir, 'run.mjs')
         fs.writeFileSync(
             runner,
@@ -278,6 +281,7 @@ test.describe('T79 F05 a SKILL.md that is not a plain file cannot stall main', (
             ].join('\n')
         )
         const run = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', runner], { timeout: 8000, encoding: 'utf8' })
+        if (run.status && run.stderr) throw new Error(run.stderr)
         return { status: run.status, names: run.status === 0 ? (JSON.parse(run.stdout.trim()) as string[]) : [] }
     }
     const project = (): { root: string; home: string; skill: (name: string) => string } => {

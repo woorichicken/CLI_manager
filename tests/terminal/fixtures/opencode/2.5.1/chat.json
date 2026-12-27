@@ -1,0 +1,596 @@
+{
+  "version": "opencode v2.5.1",
+  "cases": [
+    {
+      "name": "start",
+      "input": "opencode --standalone + first-message",
+      "expected": "Bind the named conversation to the terminal"
+    },
+    {
+      "name": "text",
+      "input": "first-message",
+      "expected": "Both turns in Chat match SQLite"
+    },
+    {
+      "name": "idle",
+      "input": "after first answer",
+      "expected": "No pending question or working indicator"
+    },
+    {
+      "name": "short",
+      "input": "hello",
+      "expected": "Exactly one identical user row and complete SQLite answer in Chat"
+    },
+    {
+      "name": "korean",
+      "input": "한글 입력 확인",
+      "expected": "Exactly one identical user row and complete SQLite answer in Chat"
+    },
+    {
+      "name": "long",
+      "input": "long abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef end",
+      "expected": "Exactly one identical user row and complete SQLite answer in Chat"
+    },
+    {
+      "name": "answer",
+      "input": "long-answer",
+      "expected": "Exactly one identical user row and complete SQLite answer in Chat"
+    },
+    {
+      "name": "multiline",
+      "input": "line one\nline two\nline three",
+      "expected": "Matches a native three-line submission exactly once"
+    },
+    {
+      "name": "remote",
+      "input": "fake SSH, live database",
+      "expected": "Same text in order through remote Chat reader"
+    },
+    {
+      "name": "working",
+      "input": "working",
+      "expected": "Working while the provider holds the response"
+    },
+    {
+      "name": "queue",
+      "input": "queued during working",
+      "expected": "Queued until completion then delivered once"
+    },
+    {
+      "name": "done",
+      "input": "queued reply",
+      "expected": "Successful idle record and no working indicator"
+    }
+  ],
+  "screens": {
+    "home": [
+      "                                                                 ▄",
+      "                                █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█",
+      "                                █  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀",
+      "                                ▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀",
+      "              ┃",
+      "              ┃  Ask anything… \"Fix broken tests\"",
+      "              ┃",
+      "              ┃  Build · Alpha Gold",
+      "              ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "              <project>                                 shift+tab agents  ctrl+p commands",
+      "                                                                                                2.5.1"
+    ],
+    "first": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 18ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "short": [
+      " • Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 18ms",
+      "  ┃",
+      "  ┃  hello",
+      "  ┃",
+      "     response-2cf24dba5fb0",
+      "     Build · Alpha · 8ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "korean": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 18ms",
+      "  ┃",
+      "  ┃  hello",
+      "  ┃",
+      "     response-2cf24dba5fb0",
+      "     Build · Alpha · 8ms",
+      "  ┃",
+      "  ┃  한글 입력 확인",
+      "  ┃",
+      "     response-f158cb45bbd9",
+      "     Build · Alpha · 9ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "long": [
+      " • Gold conversation             +",
+      "  ┃  abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef",
+      "  ┃  abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef",
+      "  ┃  abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef",
+      "  ┃  abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef",
+      "  ┃  abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef",
+      "  ┃  abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef",
+      "  ┃  abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef",
+      "  ┃  abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef",
+      "  ┃  abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef",
+      "  ┃  abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef",
+      "  ┃  abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef",
+      "  ┃  abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef",
+      "  ┃  abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef",
+      "  ┃  abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef",
+      "  ┃  abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef",
+      "  ┃  abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef",
+      "  ┃  abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef",
+      "  ┃  abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef",
+      "  ┃  abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef",
+      "  ┃  abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef",
+      "  ┃  abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef",
+      "  ┃  abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef",
+      "  ┃  abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef",
+      "  ┃  abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef",
+      "  ┃  abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef",
+      "  ┃  abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef",
+      "  ┃  abcdef abcdef abcdef end",
+      "  ┃",
+      "     response-56e59d432389",
+      "     Build · Alpha · 9ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "answer": [
+      "   Gold conversation             +",
+      "     line442 line443 line444 line445 line446 line447 line448 line449 line450 line451 line452 line453",
+      "     line454 line455 line456 line457 line458 line459 line460 line461 line462 line463 line464 line465",
+      "     line466 line467 line468 line469 line470 line471 line472 line473 line474 line475 line476 line477",
+      "     line478 line479 line480 line481 line482 line483 line484 line485 line486 line487 line488 line489",
+      "     line490 line491 line492 line493 line494 line495 line496 line497 line498 line499 line500 line501",
+      "     line502 line503 line504 line505 line506 line507 line508 line509 line510 line511 line512 line513",
+      "     line514 line515 line516 line517 line518 line519 line520 line521 line522 line523 line524 line525",
+      "     line526 line527 line528 line529 line530 line531 line532 line533 line534 line535 line536 line537",
+      "     line538 line539 line540 line541 line542 line543 line544 line545 line546 line547 line548 line549",
+      "     line550 line551 line552 line553 line554 line555 line556 line557 line558 line559 line560 line561",
+      "     line562 line563 line564 line565 line566 line567 line568 line569 line570 line571 line572 line573",
+      "     line574 line575 line576 line577 line578 line579 line580 line581 line582 line583 line584 line585",
+      "     line586 line587 line588 line589 line590 line591 line592 line593 line594 line595 line596 line597",
+      "     line598 line599 line600 line601 line602 line603 line604 line605 line606 line607 line608 line609",
+      "     line610 line611 line612 line613 line614 line615 line616 line617 line618 line619 line620 line621",
+      "     line622 line623 line624 line625 line626 line627 line628 line629 line630 line631 line632 line633",
+      "     line634 line635 line636 line637 line638 line639 line640 line641 line642 line643 line644 line645",
+      "     line646 line647 line648 line649 line650 line651 line652 line653 line654 line655 line656 line657",
+      "     line658 line659 line660 line661 line662 line663 line664 line665 line666 line667 line668 line669",
+      "     line670 line671 line672 line673 line674 line675 line676 line677 line678 line679 line680 line681",
+      "     line682 line683 line684 line685 line686 line687 line688 line689 line690 line691 line692 line693",
+      "     line694 line695 line696 line697 line698 line699 line700 line701 line702 line703 line704 line705",
+      "     line706 line707 line708 line709 line710 line711 line712 line713 line714 line715 line716 line717",
+      "     line718 line719 line720 line721 line722 line723 line724 line725 line726 line727 line728 line729",
+      "     line730 line731 line732 line733 line734 line735 line736 line737 line738 line739 line740 line741",
+      "     line742 line743 line744 line745 line746 line747 line748 line749 line750 line751 line752 line753",
+      "     line754 line755 line756 line757 line758 line759 line760 line761 line762 line763 line764 line765",
+      "     line766 line767 line768 line769 line770 line771 line772 line773 line774 line775 line776 line777",
+      "     line778 line779 line780 line781 line782 line783 line784 line785 line786 line787 line788 line789",
+      "     line790 line791 line792 line793 line794 line795 line796 line797 line798 line799",
+      "     Build · Alpha · 9ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "multiline": [
+      "   Gold conversation             +",
+      "     line562 line563 line564 line565 line566 line567 line568 line569 line570 line571 line572 line573",
+      "     line574 line575 line576 line577 line578 line579 line580 line581 line582 line583 line584 line585",
+      "     line586 line587 line588 line589 line590 line591 line592 line593 line594 line595 line596 line597",
+      "     line598 line599 line600 line601 line602 line603 line604 line605 line606 line607 line608 line609",
+      "     line610 line611 line612 line613 line614 line615 line616 line617 line618 line619 line620 line621",
+      "     line622 line623 line624 line625 line626 line627 line628 line629 line630 line631 line632 line633",
+      "     line634 line635 line636 line637 line638 line639 line640 line641 line642 line643 line644 line645",
+      "     line646 line647 line648 line649 line650 line651 line652 line653 line654 line655 line656 line657",
+      "     line658 line659 line660 line661 line662 line663 line664 line665 line666 line667 line668 line669",
+      "     line670 line671 line672 line673 line674 line675 line676 line677 line678 line679 line680 line681",
+      "     line682 line683 line684 line685 line686 line687 line688 line689 line690 line691 line692 line693",
+      "     line694 line695 line696 line697 line698 line699 line700 line701 line702 line703 line704 line705",
+      "     line706 line707 line708 line709 line710 line711 line712 line713 line714 line715 line716 line717",
+      "     line718 line719 line720 line721 line722 line723 line724 line725 line726 line727 line728 line729",
+      "     line730 line731 line732 line733 line734 line735 line736 line737 line738 line739 line740 line741",
+      "     line742 line743 line744 line745 line746 line747 line748 line749 line750 line751 line752 line753",
+      "     line754 line755 line756 line757 line758 line759 line760 line761 line762 line763 line764 line765",
+      "     line766 line767 line768 line769 line770 line771 line772 line773 line774 line775 line776 line777",
+      "     line778 line779 line780 line781 line782 line783 line784 line785 line786 line787 line788 line789",
+      "     line790 line791 line792 line793 line794 line795 line796 line797 line798 line799",
+      "     Build · Alpha · 9ms",
+      "  ┃",
+      "  ┃  line one",
+      "  ┃  line two",
+      "  ┃  line three",
+      "  ┃",
+      "     response-de049b95daa7",
+      "     Build · Alpha · 30ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "native-lines": [
+      "   Gold conversation             +",
+      "     line586 line587 line588 line589 line590 line591 line592 line593 line594 line595 line596 line597",
+      "     line598 line599 line600 line601 line602 line603 line604 line605 line606 line607 line608 line609",
+      "     line610 line611 line612 line613 line614 line615 line616 line617 line618 line619 line620 line621",
+      "     line622 line623 line624 line625 line626 line627 line628 line629 line630 line631 line632 line633",
+      "     line634 line635 line636 line637 line638 line639 line640 line641 line642 line643 line644 line645",
+      "     line646 line647 line648 line649 line650 line651 line652 line653 line654 line655 line656 line657",
+      "     line658 line659 line660 line661 line662 line663 line664 line665 line666 line667 line668 line669",
+      "     line670 line671 line672 line673 line674 line675 line676 line677 line678 line679 line680 line681",
+      "     line682 line683 line684 line685 line686 line687 line688 line689 line690 line691 line692 line693",
+      "     line694 line695 line696 line697 line698 line699 line700 line701 line702 line703 line704 line705",
+      "     line706 line707 line708 line709 line710 line711 line712 line713 line714 line715 line716 line717",
+      "     line718 line719 line720 line721 line722 line723 line724 line725 line726 line727 line728 line729",
+      "     line730 line731 line732 line733 line734 line735 line736 line737 line738 line739 line740 line741",
+      "     line742 line743 line744 line745 line746 line747 line748 line749 line750 line751 line752 line753",
+      "     line754 line755 line756 line757 line758 line759 line760 line761 line762 line763 line764 line765",
+      "     line766 line767 line768 line769 line770 line771 line772 line773 line774 line775 line776 line777",
+      "     line778 line779 line780 line781 line782 line783 line784 line785 line786 line787 line788 line789",
+      "     line790 line791 line792 line793 line794 line795 line796 line797 line798 line799",
+      "     Build · Alpha · 9ms",
+      "  ┃",
+      "  ┃  line one",
+      "  ┃  line two",
+      "  ┃  line three",
+      "  ┃",
+      "     response-de049b95daa7",
+      "     Build · Alpha · 30ms",
+      "  ┃",
+      "  ┃  line one",
+      "  ┃  line two",
+      "  ┃  line three",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "native-lines-sent": [
+      "   Gold conversation             +",
+      "     line682 line683 line684 line685 line686 line687 line688 line689 line690 line691 line692 line693",
+      "     line694 line695 line696 line697 line698 line699 line700 line701 line702 line703 line704 line705",
+      "     line706 line707 line708 line709 line710 line711 line712 line713 line714 line715 line716 line717",
+      "     line718 line719 line720 line721 line722 line723 line724 line725 line726 line727 line728 line729",
+      "     line730 line731 line732 line733 line734 line735 line736 line737 line738 line739 line740 line741",
+      "     line742 line743 line744 line745 line746 line747 line748 line749 line750 line751 line752 line753",
+      "     line754 line755 line756 line757 line758 line759 line760 line761 line762 line763 line764 line765",
+      "     line766 line767 line768 line769 line770 line771 line772 line773 line774 line775 line776 line777",
+      "     line778 line779 line780 line781 line782 line783 line784 line785 line786 line787 line788 line789",
+      "     line790 line791 line792 line793 line794 line795 line796 line797 line798 line799",
+      "     Build · Alpha · 9ms",
+      "  ┃",
+      "  ┃  line one",
+      "  ┃  line two",
+      "  ┃  line three",
+      "  ┃",
+      "     response-de049b95daa7",
+      "     Build · Alpha · 30ms",
+      "  ┃",
+      "  ┃  line one",
+      "  ┃  line two",
+      "  ┃  line three",
+      "  ┃",
+      "     response-26a5cd654e54",
+      "     Build · Alpha · 10ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "working": [
+      " ⠹ Gold conversation             +",
+      "     line730 line731 line732 line733 line734 line735 line736 line737 line738 line739 line740 line741",
+      "     line742 line743 line744 line745 line746 line747 line748 line749 line750 line751 line752 line753",
+      "     line754 line755 line756 line757 line758 line759 line760 line761 line762 line763 line764 line765",
+      "     line766 line767 line768 line769 line770 line771 line772 line773 line774 line775 line776 line777",
+      "     line778 line779 line780 line781 line782 line783 line784 line785 line786 line787 line788 line789",
+      "     line790 line791 line792 line793 line794 line795 line796 line797 line798 line799",
+      "     Build · Alpha · 9ms",
+      "  ┃",
+      "  ┃  line one",
+      "  ┃  line two",
+      "  ┃  line three",
+      "  ┃",
+      "     response-de049b95daa7",
+      "     Build · Alpha · 30ms",
+      "  ┃",
+      "  ┃  line one",
+      "  ┃  line two",
+      "  ┃  line three",
+      "  ┃",
+      "     response-26a5cd654e54",
+      "     Build · Alpha · 10ms",
+      "  ┃",
+      "  ┃  working",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "   ■■■■■⬝⬝⬝ esc interrupt                                           shift+tab agents  ctrl+p commands"
+    ],
+    "last": [
+      "   Gold conversation             +",
+      "  ┃  line three",
+      "  ┃",
+      "     response-de049b95daa7",
+      "     Build · Alpha · 30ms",
+      "  ┃",
+      "  ┃  line one",
+      "  ┃  line two",
+      "  ┃  line three",
+      "  ┃",
+      "     response-26a5cd654e54",
+      "     Build · Alpha · 10ms",
+      "  ┃",
+      "  ┃  working",
+      "  ┃",
+      "     response-dd5ace9e018d",
+      "     Build · Alpha · 5.0s",
+      "  ┃",
+      "  ┃  queued",
+      "  ┃",
+      "     response-d36be6494248",
+      "     Build · Alpha · 9ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ]
+  },
+  "rows": [
+    {
+      "seq": 4,
+      "type": "user",
+      "text": "first-message",
+      "parts": []
+    },
+    {
+      "seq": 5,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-d8bde2f04a3c"
+        }
+      ]
+    },
+    {
+      "seq": 11,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 17,
+      "type": "user",
+      "text": "hello",
+      "parts": []
+    },
+    {
+      "seq": 18,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-2cf24dba5fb0"
+        }
+      ]
+    },
+    {
+      "seq": 24,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 28,
+      "type": "user",
+      "text": "한글 입력 확인",
+      "parts": []
+    },
+    {
+      "seq": 29,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-f158cb45bbd9"
+        }
+      ]
+    },
+    {
+      "seq": 35,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 39,
+      "type": "user",
+      "text": "long abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef end",
+      "parts": []
+    },
+    {
+      "seq": 40,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-56e59d432389"
+        }
+      ]
+    },
+    {
+      "seq": 46,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 50,
+      "type": "user",
+      "text": "long-answer",
+      "parts": []
+    },
+    {
+      "seq": 51,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "line0 line1 line2 line3 line4 line5 line6 line7 line8 line9 line10 line11 line12 line13 line14 line15 line16 line17 line18 line19 line20 line21 line22 line23 line24 line25 line26 line27 line28 line29 line30 line31 line32 line33 line34 line35 line36 line37 line38 line39 line40 line41 line42 line43 line44 line45 line46 line47 line48 line49 line50 line51 line52 line53 line54 line55 line56 line57 line58 line59 line60 line61 line62 line63 line64 line65 line66 line67 line68 line69 line70 line71 line72 line73 line74 line75 line76 line77 line78 line79 line80 line81 line82 line83 line84 line85 line86 line87 line88 line89 line90 line91 line92 line93 line94 line95 line96 line97 line98 line99 line100 line101 line102 line103 line104 line105 line106 line107 line108 line109 line110 line111 line112 line113 line114 line115 line116 line117 line118 line119 line120 line121 line122 line123 line124 line125 line126 line127 line128 line129 line130 line131 line132 line133 line134 line135 line136 line137 line138 line139 line140 line141 line142 line143 line144 line145 line146 line147 line148 line149 line150 line151 line152 line153 line154 line155 line156 line157 line158 line159 line160 line161 line162 line163 line164 line165 line166 line167 line168 line169 line170 line171 line172 line173 line174 line175 line176 line177 line178 line179 line180 line181 line182 line183 line184 line185 line186 line187 line188 line189 line190 line191 line192 line193 line194 line195 line196 line197 line198 line199 line200 line201 line202 line203 line204 line205 line206 line207 line208 line209 line210 line211 line212 line213 line214 line215 line216 line217 line218 line219 line220 line221 line222 line223 line224 line225 line226 line227 line228 line229 line230 line231 line232 line233 line234 line235 line236 line237 line238 line239 line240 line241 line242 line243 line244 line245 line246 line247 line248 line249 line250 line251 line252 line253 line254 line255 line256 line257 line258 line259 line260 line261 line262 line263 line264 line265 line266 line267 line268 line269 line270 line271 line272 line273 line274 line275 line276 line277 line278 line279 line280 line281 line282 line283 line284 line285 line286 line287 line288 line289 line290 line291 line292 line293 line294 line295 line296 line297 line298 line299 line300 line301 line302 line303 line304 line305 line306 line307 line308 line309 line310 line311 line312 line313 line314 line315 line316 line317 line318 line319 line320 line321 line322 line323 line324 line325 line326 line327 line328 line329 line330 line331 line332 line333 line334 line335 line336 line337 line338 line339 line340 line341 line342 line343 line344 line345 line346 line347 line348 line349 line350 line351 line352 line353 line354 line355 line356 line357 line358 line359 line360 line361 line362 line363 line364 line365 line366 line367 line368 line369 line370 line371 line372 line373 line374 line375 line376 line377 line378 line379 line380 line381 line382 line383 line384 line385 line386 line387 line388 line389 line390 line391 line392 line393 line394 line395 line396 line397 line398 line399 line400 line401 line402 line403 line404 line405 line406 line407 line408 line409 line410 line411 line412 line413 line414 line415 line416 line417 line418 line419 line420 line421 line422 line423 line424 line425 line426 line427 line428 line429 line430 line431 line432 line433 line434 line435 line436 line437 line438 line439 line440 line441 line442 line443 line444 line445 line446 line447 line448 line449 line450 line451 line452 line453 line454 line455 line456 line457 line458 line459 line460 line461 line462 line463 line464 line465 line466 line467 line468 line469 line470 line471 line472 line473 line474 line475 line476 line477 line478 line479 line480 line481 line482 line483 line484 line485 line486 line487 line488 line489 line490 line491 line492 line493 line494 line495 line496 line497 line498 line499 line500 line501 line502 line503 line504 line505 line506 line507 line508 line509 line510 line511 line512 line513 line514 line515 line516 line517 line518 line519 line520 line521 line522 line523 line524 line525 line526 line527 line528 line529 line530 line531 line532 line533 line534 line535 line536 line537 line538 line539 line540 line541 line542 line543 line544 line545 line546 line547 line548 line549 line550 line551 line552 line553 line554 line555 line556 line557 line558 line559 line560 line561 line562 line563 line564 line565 line566 line567 line568 line569 line570 line571 line572 line573 line574 line575 line576 line577 line578 line579 line580 line581 line582 line583 line584 line585 line586 line587 line588 line589 line590 line591 line592 line593 line594 line595 line596 line597 line598 line599 line600 line601 line602 line603 line604 line605 line606 line607 line608 line609 line610 line611 line612 line613 line614 line615 line616 line617 line618 line619 line620 line621 line622 line623 line624 line625 line626 line627 line628 line629 line630 line631 line632 line633 line634 line635 line636 line637 line638 line639 line640 line641 line642 line643 line644 line645 line646 line647 line648 line649 line650 line651 line652 line653 line654 line655 line656 line657 line658 line659 line660 line661 line662 line663 line664 line665 line666 line667 line668 line669 line670 line671 line672 line673 line674 line675 line676 line677 line678 line679 line680 line681 line682 line683 line684 line685 line686 line687 line688 line689 line690 line691 line692 line693 line694 line695 line696 line697 line698 line699 line700 line701 line702 line703 line704 line705 line706 line707 line708 line709 line710 line711 line712 line713 line714 line715 line716 line717 line718 line719 line720 line721 line722 line723 line724 line725 line726 line727 line728 line729 line730 line731 line732 line733 line734 line735 line736 line737 line738 line739 line740 line741 line742 line743 line744 line745 line746 line747 line748 line749 line750 line751 line752 line753 line754 line755 line756 line757 line758 line759 line760 line761 line762 line763 line764 line765 line766 line767 line768 line769 line770 line771 line772 line773 line774 line775 line776 line777 line778 line779 line780 line781 line782 line783 line784 line785 line786 line787 line788 line789 line790 line791 line792 line793 line794 line795 line796 line797 line798 line799"
+        }
+      ]
+    },
+    {
+      "seq": 57,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 61,
+      "type": "user",
+      "text": "line one\nline two\nline three ",
+      "parts": []
+    },
+    {
+      "seq": 62,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-de049b95daa7"
+        }
+      ]
+    },
+    {
+      "seq": 68,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 72,
+      "type": "user",
+      "text": "line one\nline two\nline three",
+      "parts": []
+    },
+    {
+      "seq": 73,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-26a5cd654e54"
+        }
+      ]
+    },
+    {
+      "seq": 79,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 83,
+      "type": "user",
+      "text": "working",
+      "parts": []
+    },
+    {
+      "seq": 84,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-dd5ace9e018d"
+        }
+      ]
+    },
+    {
+      "seq": 90,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 94,
+      "type": "user",
+      "text": "queued",
+      "parts": []
+    },
+    {
+      "seq": 95,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-d36be6494248"
+        }
+      ]
+    },
+    {
+      "seq": 101,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    }
+  ]
+}

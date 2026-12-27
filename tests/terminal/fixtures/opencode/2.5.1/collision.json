@@ -1,0 +1,810 @@
+{
+  "version": "opencode v2.5.1",
+  "cases": [
+    {
+      "name": "question-race",
+      "input": "1",
+      "expected": "A racing paste and Shift+Enter leave the dialog pending, with no later submit"
+    },
+    {
+      "name": "permission-race",
+      "input": "a1r",
+      "expected": "A racing paste and Shift+Enter leave the dialog pending, with no later submit"
+    }
+  ],
+  "screens": {
+    "home": [
+      "                                                                 ▄",
+      "                                █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█",
+      "                                █  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀",
+      "                                ▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀",
+      "              ┃",
+      "              ┃  Ask anything… \"What is the tech stack of this project?\"",
+      "              ┃",
+      "              ┃  Build · Alpha Gold",
+      "              ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "              <project>                                 shift+tab agents  ctrl+p commands",
+      "                                                                                                2.5.1"
+    ],
+    "question-typed-before": [
+      " ? Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 19ms",
+      "  ┃",
+      "  ┃  question",
+      "  ┃",
+      "     → Asked 1 question",
+      "  ┃",
+      "  ┃  Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃",
+      "  ┃  1. Blue",
+      "  ┃     Ocean",
+      "  ┃  2. Red",
+      "  ┃     Fire",
+      "  ┃  3. Type your own answer",
+      "  ┃",
+      "  ┃  ↑↓ select  enter submit  esc dismiss",
+      "  ┃"
+    ],
+    "question-typed": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 19ms",
+      "  ┃",
+      "  ┃  question",
+      "  ┃",
+      "  ┃",
+      "  ┃  # Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃  Blue",
+      "  ┃",
+      "     response-1f5087db919c",
+      "     Build · Alpha · 218ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "question-pasted-before": [
+      " ? Gold conversation             +",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 19ms",
+      "  ┃",
+      "  ┃  question",
+      "  ┃",
+      "  ┃",
+      "  ┃  # Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃  Blue",
+      "  ┃",
+      "     response-1f5087db919c",
+      "     Build · Alpha · 218ms",
+      "  ┃",
+      "  ┃  question",
+      "  ┃",
+      "     → Asked 1 question",
+      "  ┃",
+      "  ┃  Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃",
+      "  ┃  1. Blue",
+      "  ┃     Ocean",
+      "  ┃  2. Red",
+      "  ┃     Fire",
+      "  ┃  3. Type your own answer",
+      "  ┃",
+      "  ┃  ↑↓ select  enter submit  esc dismiss",
+      "  ┃"
+    ],
+    "question-pasted": [
+      " ? Gold conversation             +",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 19ms",
+      "  ┃",
+      "  ┃  question",
+      "  ┃",
+      "  ┃",
+      "  ┃  # Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃  Blue",
+      "  ┃",
+      "     response-1f5087db919c",
+      "     Build · Alpha · 218ms",
+      "  ┃",
+      "  ┃  question",
+      "  ┃",
+      "     → Asked 1 question",
+      "  ┃",
+      "  ┃  Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃",
+      "  ┃  1. Blue",
+      "  ┃     Ocean",
+      "  ┃  2. Red",
+      "  ┃     Fire",
+      "  ┃  3. 1",
+      "  ┃",
+      "  ┃  enter submit  esc close",
+      "  ┃"
+    ],
+    "question-shift-before": [
+      " ? Gold conversation             +",
+      "  ┃",
+      "  ┃  # Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃  Blue",
+      "  ┃",
+      "     response-1f5087db919c",
+      "     Build · Alpha · 218ms",
+      "  ┃",
+      "  ┃  question",
+      "  ┃",
+      "     → Asked 1 question",
+      "     Build · Alpha · 989ms · interrupted",
+      "  ┃",
+      "  ┃  question",
+      "  ┃",
+      "     → Asked 1 question",
+      "  ┃",
+      "  ┃  Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃",
+      "  ┃  1. Blue",
+      "  ┃     Ocean",
+      "  ┃  2. Red",
+      "  ┃     Fire",
+      "  ┃  3. Type your own answer",
+      "  ┃",
+      "  ┃  ↑↓ select  enter submit  esc dismiss",
+      "  ┃"
+    ],
+    "question-shift": [
+      " ? Gold conversation             +",
+      "  ┃",
+      "  ┃  # Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃  Blue",
+      "  ┃",
+      "     response-1f5087db919c",
+      "     Build · Alpha · 218ms",
+      "  ┃",
+      "  ┃  question",
+      "  ┃",
+      "     → Asked 1 question",
+      "     Build · Alpha · 989ms · interrupted",
+      "  ┃",
+      "  ┃  question",
+      "  ┃",
+      "     → Asked 1 question",
+      "  ┃",
+      "  ┃  Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃",
+      "  ┃  1. Blue",
+      "  ┃     Ocean",
+      "  ┃  2. Red",
+      "  ┃     Fire",
+      "  ┃  3. Type your own answer",
+      "  ┃",
+      "  ┃  ↑↓ select  enter submit  esc dismiss",
+      "  ┃"
+    ],
+    "question-app-before": [
+      " ? Gold conversation             +",
+      "     response-1f5087db919c",
+      "     Build · Alpha · 218ms",
+      "  ┃",
+      "  ┃  question",
+      "  ┃",
+      "     → Asked 1 question",
+      "     Build · Alpha · 989ms · interrupted",
+      "  ┃",
+      "  ┃  question",
+      "  ┃",
+      "     → Asked 1 question",
+      "     Build · Alpha · 633ms · interrupted",
+      "  ┃",
+      "  ┃  question",
+      "  ┃",
+      "     → Asked 1 question",
+      "  ┃",
+      "  ┃  Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃",
+      "  ┃  1. Blue",
+      "  ┃     Ocean",
+      "  ┃  2. Red",
+      "  ┃     Fire",
+      "  ┃  3. Type your own answer",
+      "  ┃",
+      "  ┃  ↑↓ select  enter submit  esc dismiss",
+      "  ┃"
+    ],
+    "question-app": [
+      " ? Gold conversation             +",
+      "     response-1f5087db919c",
+      "     Build · Alpha · 218ms",
+      "  ┃",
+      "  ┃  question",
+      "  ┃",
+      "     → Asked 1 question",
+      "     Build · Alpha · 989ms · interrupted",
+      "  ┃",
+      "  ┃  question",
+      "  ┃",
+      "     → Asked 1 question",
+      "     Build · Alpha · 633ms · interrupted",
+      "  ┃",
+      "  ┃  question",
+      "  ┃",
+      "     → Asked 1 question",
+      "  ┃",
+      "  ┃  Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃",
+      "  ┃  1. Blue",
+      "  ┃     Ocean",
+      "  ┃  2. Red",
+      "  ┃     Fire",
+      "  ┃  3. 1",
+      "  ┃",
+      "  ┃  enter submit  esc close",
+      "  ┃"
+    ],
+    "permission-typed-before": [
+      " ! Gold conversation             +",
+      "  ┃  question",
+      "  ┃",
+      "     → Asked 1 question",
+      "     Build · Alpha · 989ms · interrupted",
+      "  ┃",
+      "  ┃  question",
+      "  ┃",
+      "     → Asked 1 question",
+      "     Build · Alpha · 633ms · interrupted",
+      "  ┃",
+      "  ┃  question",
+      "  ┃",
+      "     → Asked 1 question",
+      "     Build · Alpha · 986ms · interrupted",
+      "  ┃",
+      "  ┃  permission",
+      "  ┃",
+      "  ┃",
+      "  ┃  ⠹ printf sample-output",
+      "  ┃",
+      "  ┃",
+      "  ┃  △ Permission required",
+      "  ┃",
+      "  ┃  $ printf sample-output",
+      "  ┃",
+      "  ┃",
+      "  ┃   Allow once   Always allow   Reject                ctrl+f fullscreen  ⇆ select  enter confirm",
+      "  ┃"
+    ],
+    "permission-typed": [
+      " ! Gold conversation             +",
+      "  ┃  question",
+      "  ┃",
+      "     → Asked 1 question",
+      "     Build · Alpha · 989ms · interrupted",
+      "  ┃",
+      "  ┃  question",
+      "  ┃",
+      "     → Asked 1 question",
+      "     Build · Alpha · 633ms · interrupted",
+      "  ┃",
+      "  ┃  question",
+      "  ┃",
+      "     → Asked 1 question",
+      "     Build · Alpha · 986ms · interrupted",
+      "  ┃",
+      "  ┃  permission",
+      "  ┃",
+      "  ┃",
+      "  ┃  ⠧ printf sample-output",
+      "  ┃",
+      "  ┃",
+      "  ┃  △ Permission required",
+      "  ┃",
+      "  ┃  $ printf sample-output",
+      "  ┃",
+      "  ┃",
+      "  ┃   Allow once   Always allow   Reject                ctrl+f fullscreen  ⇆ select  enter confirm",
+      "  ┃"
+    ],
+    "permission-pasted-before": [
+      " ! Gold conversation             +",
+      "  ┃  question",
+      "  ┃",
+      "     → Asked 1 question",
+      "     Build · Alpha · 633ms · interrupted",
+      "  ┃",
+      "  ┃  question",
+      "  ┃",
+      "     → Asked 1 question",
+      "     Build · Alpha · 986ms · interrupted",
+      "  ┃",
+      "  ┃  permission",
+      "  ┃",
+      "     + 1 command",
+      "     Build · Alpha · 642ms · interrupted",
+      "  ┃",
+      "  ┃  permission",
+      "  ┃",
+      "  ┃",
+      "  ┃  ⠹ printf sample-output",
+      "  ┃",
+      "  ┃",
+      "  ┃  △ Permission required",
+      "  ┃",
+      "  ┃  $ printf sample-output",
+      "  ┃",
+      "  ┃",
+      "  ┃   Allow once   Always allow   Reject                ctrl+f fullscreen  ⇆ select  enter confirm",
+      "  ┃"
+    ],
+    "permission-pasted": [
+      " ! Gold conversation             +",
+      "  ┃  question",
+      "  ┃",
+      "     → Asked 1 question",
+      "     Build · Alpha · 633ms · interrupted",
+      "  ┃",
+      "  ┃  question",
+      "  ┃",
+      "     → Asked 1 question",
+      "     Build · Alpha · 986ms · interrupted",
+      "  ┃",
+      "  ┃  permission",
+      "  ┃",
+      "     + 1 command",
+      "     Build · Alpha · 642ms · interrupted",
+      "  ┃",
+      "  ┃  permission",
+      "  ┃",
+      "  ┃",
+      "  ┃  ⠧ printf sample-output",
+      "  ┃",
+      "  ┃",
+      "  ┃  △ Permission required",
+      "  ┃",
+      "  ┃  $ printf sample-output",
+      "  ┃",
+      "  ┃",
+      "  ┃   Allow once   Always allow   Reject                ctrl+f fullscreen  ⇆ select  enter confirm",
+      "  ┃"
+    ],
+    "permission-shift-before": [
+      " ! Gold conversation             +",
+      "  ┃  question",
+      "  ┃",
+      "     → Asked 1 question",
+      "     Build · Alpha · 986ms · interrupted",
+      "  ┃",
+      "  ┃  permission",
+      "  ┃",
+      "     + 1 command",
+      "     Build · Alpha · 642ms · interrupted",
+      "  ┃",
+      "  ┃  permission",
+      "  ┃",
+      "     + 1 command",
+      "     Build · Alpha · 636ms · interrupted",
+      "  ┃",
+      "  ┃  permission",
+      "  ┃",
+      "  ┃",
+      "  ┃  ⠹ printf sample-output",
+      "  ┃",
+      "  ┃",
+      "  ┃  △ Permission required",
+      "  ┃",
+      "  ┃  $ printf sample-output",
+      "  ┃",
+      "  ┃",
+      "  ┃   Allow once   Always allow   Reject                ctrl+f fullscreen  ⇆ select  enter confirm",
+      "  ┃"
+    ],
+    "permission-shift": [
+      " ! Gold conversation             +",
+      "  ┃  question",
+      "  ┃",
+      "     → Asked 1 question",
+      "     Build · Alpha · 986ms · interrupted",
+      "  ┃",
+      "  ┃  permission",
+      "  ┃",
+      "     + 1 command",
+      "     Build · Alpha · 642ms · interrupted",
+      "  ┃",
+      "  ┃  permission",
+      "  ┃",
+      "     + 1 command",
+      "     Build · Alpha · 636ms · interrupted",
+      "  ┃",
+      "  ┃  permission",
+      "  ┃",
+      "  ┃",
+      "  ┃  ⠧ printf sample-output",
+      "  ┃",
+      "  ┃",
+      "  ┃  △ Permission required",
+      "  ┃",
+      "  ┃  $ printf sample-output",
+      "  ┃",
+      "  ┃",
+      "  ┃   Allow once   Always allow   Reject                ctrl+f fullscreen  ⇆ select  enter confirm",
+      "  ┃"
+    ],
+    "permission-app-before": [
+      " ! Gold conversation             +",
+      "  ┃  permission",
+      "  ┃",
+      "     + 1 command",
+      "     Build · Alpha · 642ms · interrupted",
+      "  ┃",
+      "  ┃  permission",
+      "  ┃",
+      "     + 1 command",
+      "     Build · Alpha · 636ms · interrupted",
+      "  ┃",
+      "  ┃  permission",
+      "  ┃",
+      "     + 1 command",
+      "     Build · Alpha · 635ms · interrupted",
+      "  ┃",
+      "  ┃  permission",
+      "  ┃",
+      "  ┃",
+      "  ┃  ⠹ printf sample-output",
+      "  ┃",
+      "  ┃",
+      "  ┃  △ Permission required",
+      "  ┃",
+      "  ┃  $ printf sample-output",
+      "  ┃",
+      "  ┃",
+      "  ┃   Allow once   Always allow   Reject                ctrl+f fullscreen  ⇆ select  enter confirm",
+      "  ┃"
+    ],
+    "permission-app": [
+      " ! Gold conversation             +",
+      "  ┃  permission",
+      "  ┃",
+      "     + 1 command",
+      "     Build · Alpha · 642ms · interrupted",
+      "  ┃",
+      "  ┃  permission",
+      "  ┃",
+      "     + 1 command",
+      "     Build · Alpha · 636ms · interrupted",
+      "  ┃",
+      "  ┃  permission",
+      "  ┃",
+      "     + 1 command",
+      "     Build · Alpha · 635ms · interrupted",
+      "  ┃",
+      "  ┃  permission",
+      "  ┃",
+      "  ┃",
+      "  ┃  ⠧ printf sample-output",
+      "  ┃",
+      "  ┃",
+      "  ┃  △ Permission required",
+      "  ┃",
+      "  ┃  $ printf sample-output",
+      "  ┃",
+      "  ┃",
+      "  ┃   Allow once   Always allow   Reject                ctrl+f fullscreen  ⇆ select  enter confirm",
+      "  ┃"
+    ],
+    "last": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  permission",
+      "  ┃",
+      "     + 1 command",
+      "     Build · Alpha · 642ms · interrupted",
+      "  ┃",
+      "  ┃  permission",
+      "  ┃",
+      "     + 1 command",
+      "     Build · Alpha · 636ms · interrupted",
+      "  ┃",
+      "  ┃  permission",
+      "  ┃",
+      "     + 1 command",
+      "     Build · Alpha · 635ms · interrupted",
+      "  ┃",
+      "  ┃  permission",
+      "  ┃",
+      "     + 1 command",
+      "     Build · Alpha · 634ms · interrupted",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ]
+  },
+  "rows": [
+    {
+      "seq": 4,
+      "type": "user",
+      "text": "first-message",
+      "parts": []
+    },
+    {
+      "seq": 5,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-d8bde2f04a3c"
+        }
+      ]
+    },
+    {
+      "seq": 11,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 17,
+      "type": "user",
+      "text": "question",
+      "parts": []
+    },
+    {
+      "seq": 18,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "tool",
+          "name": "question",
+          "state": {
+            "status": "completed",
+            "content": [
+              {
+                "type": "text",
+                "text": "User has answered your questions: \"Which sample colour?\"=\"Blue\". You can now continue with the user's answers in mind."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "seq": 26,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-1f5087db919c"
+        }
+      ]
+    },
+    {
+      "seq": 32,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 36,
+      "type": "user",
+      "text": "question",
+      "parts": []
+    },
+    {
+      "seq": 37,
+      "type": "assistant",
+      "model": "alpha",
+      "error": "aborted",
+      "parts": [
+        {
+          "type": "tool",
+          "name": "question",
+          "state": {
+            "status": "error"
+          }
+        }
+      ]
+    },
+    {
+      "seq": 45,
+      "type": "idle",
+      "outcome": "interrupted",
+      "parts": []
+    },
+    {
+      "seq": 49,
+      "type": "user",
+      "text": "question",
+      "parts": []
+    },
+    {
+      "seq": 50,
+      "type": "assistant",
+      "model": "alpha",
+      "error": "aborted",
+      "parts": [
+        {
+          "type": "tool",
+          "name": "question",
+          "state": {
+            "status": "error"
+          }
+        }
+      ]
+    },
+    {
+      "seq": 58,
+      "type": "idle",
+      "outcome": "interrupted",
+      "parts": []
+    },
+    {
+      "seq": 62,
+      "type": "user",
+      "text": "question",
+      "parts": []
+    },
+    {
+      "seq": 63,
+      "type": "assistant",
+      "model": "alpha",
+      "error": "aborted",
+      "parts": [
+        {
+          "type": "tool",
+          "name": "question",
+          "state": {
+            "status": "error"
+          }
+        }
+      ]
+    },
+    {
+      "seq": 71,
+      "type": "idle",
+      "outcome": "interrupted",
+      "parts": []
+    },
+    {
+      "seq": 75,
+      "type": "user",
+      "text": "permission",
+      "parts": []
+    },
+    {
+      "seq": 76,
+      "type": "assistant",
+      "model": "alpha",
+      "error": "aborted",
+      "parts": [
+        {
+          "type": "tool",
+          "name": "shell",
+          "state": {
+            "status": "error"
+          }
+        }
+      ]
+    },
+    {
+      "seq": 84,
+      "type": "idle",
+      "outcome": "interrupted",
+      "parts": []
+    },
+    {
+      "seq": 88,
+      "type": "user",
+      "text": "permission",
+      "parts": []
+    },
+    {
+      "seq": 89,
+      "type": "assistant",
+      "model": "alpha",
+      "error": "aborted",
+      "parts": [
+        {
+          "type": "tool",
+          "name": "shell",
+          "state": {
+            "status": "error"
+          }
+        }
+      ]
+    },
+    {
+      "seq": 97,
+      "type": "idle",
+      "outcome": "interrupted",
+      "parts": []
+    },
+    {
+      "seq": 101,
+      "type": "user",
+      "text": "permission",
+      "parts": []
+    },
+    {
+      "seq": 102,
+      "type": "assistant",
+      "model": "alpha",
+      "error": "aborted",
+      "parts": [
+        {
+          "type": "tool",
+          "name": "shell",
+          "state": {
+            "status": "error"
+          }
+        }
+      ]
+    },
+    {
+      "seq": 110,
+      "type": "idle",
+      "outcome": "interrupted",
+      "parts": []
+    },
+    {
+      "seq": 114,
+      "type": "user",
+      "text": "permission",
+      "parts": []
+    },
+    {
+      "seq": 115,
+      "type": "assistant",
+      "model": "alpha",
+      "error": "aborted",
+      "parts": [
+        {
+          "type": "tool",
+          "name": "shell",
+          "state": {
+            "status": "error"
+          }
+        }
+      ]
+    },
+    {
+      "seq": 123,
+      "type": "idle",
+      "outcome": "interrupted",
+      "parts": []
+    }
+  ]
+}
