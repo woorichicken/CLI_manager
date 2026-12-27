@@ -42,7 +42,7 @@ test('T943 Settings › Chat: one line each, the rest on its (i), and still foun
     const more = await chat.locator('[data-setting-more]').evaluateAll((els) => els.map((el) => [el.getAttribute('title'), el.getAttribute('aria-label')]))
     expect(more).toHaveLength(13)
     for (const [title, label] of more) expect(title && title === label).toBe(true)
-    expect(more[0][0]).toContain('remote sessions always start on the terminal')
+    expect(more[0][0]).toContain('On another Mac, Chat waits for the agent’s conversation')
 
     const search = page.getByTestId('settings-search')
     await search.fill('new sessions')
