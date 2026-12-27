@@ -928,6 +928,8 @@ export class TerminalMirror {
      * A draft started with an empty line shows a bare `›` over its words (found-defects «Codex multi-line draft»). Reading
      * Codex by Claude's box rules took a table's `────────  ────────` separators for the box and the
      * table row between them for typed text — every Chat send was refused (codex-cli 0.166.0, recorded).
+     * An empty composer can have stars drawn in it (0.178, `isCodexStar`): they are no draft while its dim placeholder
+     * is there and nothing else is bright.
      * Null when no composer is on screen.
      */
     codexInput(id: string): InputBox | null {
@@ -940,7 +942,11 @@ export class TerminalMirror {
             if (!line?.translateToString(true).startsWith(CODEX_PROMPT_GLYPH)) continue
             line.getCell(0, cell)
             if (cell.isDim()) continue
+            const textColour = cell.isFgRGB() ? cell.getFgColor() : null
             const rowText = (at: number): string => buffer.getLine(buffer.viewportY + at)?.translateToString(true) ?? ''
+            let placeholder = false
+            let stars = false
+            let otherText = false
             let boxBottom = -1
             if (row > 0 && CODEX_BOX_EDGE.test(rowText(row - 1))) {
                 for (let below = row + 1; below < mirror.term.rows && boxBottom < 0; below++) if (CODEX_BOX_EDGE.test(rowText(below))) boxBottom = below
@@ -968,11 +974,16 @@ export class TerminalMirror {
                     const chars = cell.getChars()
                     typed += chars.trim() === '' || cell.isDim() ? ' ' : chars
                     if (!cell.isDim()) noteTypedCell(span, chars, col, cell.getWidth())
+                    if (chars.trim() === '') continue
+                    if (cell.isDim()) placeholder ||= next === row
+                    else if (isCodexStar(cell, textColour)) stars = true
+                    else otherText = true
                 }
                 const words = collapseSpaces(typed)
                 drafts.push(draftRow(words, span))
                 if (words) rowsTyped.push(words)
             }
+            if (stars && placeholder && !otherText) return { typed: '', typedRows: 0, suggestion: '' }
             const text = rowsTyped.join(' ')
             const joined = joinWithCuts(drafts, mirror.term.cols)
             return { typed: text, typedRows: rowsTyped.length, suggestion: '', ...(joined.includes('\n') ? { typedWithCuts: joined } : {}) }
@@ -1421,6 +1432,29 @@ const BOX_BORDER = /[│┃╭╮╰╯─━┌┐└┘]/g
 
 /** An edge of Codex 0.178's composer box: a rule from the row's first column (a draft's rows are indented under `›`). */
 const CODEX_BOX_EDGE = /^[─━]{8,}\s*$/
+const CODEX_STAR_GLYPH = /^[⠁⠂⠄⠈⠐⠠⡀⢀]$/
+/** The brightest star recorded was 0.55 of the way from the composer's background to its text colour. */
+const CODEX_STAR_MAX_BLEND = 0.6
+const COLOUR_ROUNDING = 1
+
+/**
+ * A star of Codex 0.178's `tui.effects.starfield` (recorded 2026-12-28 on GPT-6.3-Astra in truecolor, dark and light):
+ * one braille dot, not dim, in a blend of the composer's background and its text colour. The same dot typed or pasted
+ * by a person is drawn in the text colour itself.
+ */
+function isCodexStar(cell: IBufferCell, textColour: number | null): boolean {
+    if (textColour === null || cell.isDim() || !cell.isFgRGB() || !cell.isBgRGB() || !CODEX_STAR_GLYPH.test(cell.getChars())) return false
+    const channels = (colour: number): number[] => [(colour >> 16) & 0xff, (colour >> 8) & 0xff, colour & 0xff]
+    const text = channels(textColour)
+    const star = channels(cell.getFgColor())
+    const background = channels(cell.getBgColor())
+    const range = text.map((value, at) => value - background[at])
+    const widest = range.reduce((best, value, at) => (Math.abs(value) > Math.abs(range[best]) ? at : best), 0)
+    if (range[widest] === 0) return false
+    const blend = (star[widest] - background[widest]) / range[widest]
+    return blend > 0 && blend <= CODEX_STAR_MAX_BLEND
+        && star.every((value, at) => Math.abs(value - (background[at] + blend * range[at])) <= COLOUR_ROUNDING)
+}
 
 /** The bottom edge of OpenCode's composer: `╹` and a heavy half-block rule. */
 const OPENCODE_COMPOSER_END = /^\s*╹▀{8,}\s*$/

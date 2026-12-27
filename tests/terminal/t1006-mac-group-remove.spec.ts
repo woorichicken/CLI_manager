@@ -67,9 +67,10 @@ test('T1006 a Mac taken out has no way in, and what the person set up stays', as
         await expect(row(page, 'Studio')).toHaveCount(0)
         await expect.poll(async () => (await Studio.call('GET', '/v1/group')).json.group, { timeout: 60_000 }).toBeNull()
         // Office mini stays in: where the group made it a login of its own to MacBook, that one line and entry stay with it
-        const isMade = appLogin((await MacBook.call('GET', '/v1/group')).json.group, ids['Office mini'], ids.MacBook)
+        const { group } = (await MacBook.call('GET', '/v1/group')).json
+        const isMade = appLogin(group, ids['Office mini'], ids.MacBook)
         const keys = (): string[] => [MacBook, office, Studio].map((mac) => fs.readFileSync(mac.box.keysFile, 'utf8'))
-        const made = (text: string): string[] => text.split('\n').filter((line) => line.includes(`gate' ${ids['Office mini']}"`))
+        const made = (text: string): string[] => text.split('\n').filter((line) => line.includes(`gate' ${ids['Office mini']}"`) && line.includes(` ${group.cards?.[ids['Office mini']]?.key} `))
         await expect.poll(() => keys().map((text) => made(text).reduce((left, line) => left.replace(`${line}\n`, ''), text)), { timeout: 60_000 }).toEqual(before)
         expect(keys().map((text) => made(text).length)).toEqual([isMade ? 1 : 0, 0, 0])
         expect(signIn(Studio, 'MacBook')).not.toBe('in')
