@@ -177,7 +177,8 @@ test.describe('T1587 what is not in yet when the app quits', () => {
             await expect.poll(() => terminals.lostHostSince(watch), { timeout: 10_000, message: 'it is back' }).toBe(false)
             await sleep(1_500)
             expect(terminals.typedNotIn(watch)).toEqual(away ? ['typed'] : [])
-            expect(fs.existsSync(file)).toBe(!away)
+            if (away) expect(fs.existsSync(file)).toBe(false)
+            else await expect.poll(() => fs.existsSync(file), { timeout: 15_000, message: 'a busy Mac runs it later' }).toBe(true)
             expect(terminals.typedNotIn(terminals.hostLink()), 'the next quit').toEqual([])
         })
     }

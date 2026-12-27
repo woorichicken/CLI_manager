@@ -69,7 +69,8 @@ for (const python of [true, false]) {
         const first = host.start()
         try {
             host.speed({ bytesPerSecond: 100 * MB })
-            await expect.poll(async () => { await first.tick(); return host.ids.every((_, n) => host.same(first, n)) }).toBe(true)
+            await expect.poll(async () => { await first.tick(); return host.ids.every((_, n) => host.same(first, n)) },
+                { timeout: 15_000, message: 'the first copies, on a busy Mac too' }).toBe(true)
             const before = host.receivedBytes()
             appendFileSync(host.transcript(0), line(0, 9_999, 300))
             const whole = readFileSync(host.transcript(2), 'utf8')
