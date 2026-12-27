@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { Copy, CornerDownRight, Plus, Trash2, Undo2 } from 'lucide-react'
 import { textHookTargetLabels, TEXT_HOOKS_FOR_AGENT, type TextHookResult, type TextHookView } from '../../../../shared/textHooks'
 import { useTextHooks } from '../../hooks/useTextHooks'
+import { OtherMacsHooks } from './OtherMacsHooks'
 import { TextHookForm, type OpenTextHookForm } from './TextHookForm'
 import { addedWords, changeWords, hookTextPieces, noRoomWords, whenWords } from './textHookWords'
 
@@ -92,6 +93,7 @@ export function TextHooksSettings({ openForm, onFormOpen }: TextHooksSettingsPro
             <p className="text-gray-500">
                 For Claude Code sessions opened in CLI Manager on this Mac. Codex and other agents do not get it. While a hook is on, two lines stand under SessionStart in ~/.claude/settings.json; a Claude with a settings file of its own (CLAUDE_CONFIG_DIR) does not read them.
             </p>
+            <OtherMacsHooks />
         </section>
     )
 }
