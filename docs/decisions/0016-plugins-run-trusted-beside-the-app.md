@@ -3,7 +3,7 @@ description: When adding, installing, running or drawing a plugin (Settings › 
 authority: Rationale for running a person's chosen plugins as trusted code in a process beside the app, drawn in an isolated frame, shared from a pinned Git commit
 status: active
 owner: maintainer
-last-reviewed: 2026-12-06
+last-reviewed: 2026-12-23
 ---
 
 # 0016. Plugins run trusted beside the app, drawn in an isolated frame, pinned to a commit
@@ -62,7 +62,8 @@ those do not is three accidents, not a new trust boundary:
   folder search lists up to 30, which would push a plugin's rows out of view). A plugin's answer that takes longer than 1.5 s, throws,
   or is not the documented shape is skipped for that keystroke; the menu never waits for it. A `requires.climanager` range the
   app does not meet keeps the plugin off, with the reason shown.
-- **Plugin menus and panels stay on the Mac.** The phone can read the app's Usage list (2026-12-27 amendment below).
+- **Plugin panels stay on the Mac.** The phone's Chat box has the menus of the Mac it is connected to (2026-12-23 amendment
+  below), and the phone can read the app's Usage list (2026-12-27 amendment below).
 
 ## Amended 2026-12-06 — Plugin log API and panel error forwarding
 
@@ -138,6 +139,26 @@ returns an error.
   Quitting kills them at once (SIGKILL); a server must also end when its stdin closes, which is what it sees if the app dies.
 - A plugin needs no build step from the app, so a TypeScript plugin with imports must ship its bundled output in the commit.
 - Updates are by hand: Check for update compares the default branch's head with the pinned commit and shows the diff.
+
+## Amended 2026-12-23 — the Chat menus on the phone
+
+The person, 2026-12-23: 「플러그인들 보면 핸드폰에는 적용안된거 같은데」 and, offered the menus first and the panels later, 「일단 폰 june
+둘다 원함」. The phone's Chat box opens the plugins of **the Mac it is connected to**: their groups in `@`, and a menu of
+their own on `mentions.trigger`.
+
+- **Two reads, no more.** `GET /api/phone/chat/<id>/plugin-mentions?q=&trigger=` is `PluginManager.mentions` with the stored
+  session's name and folder (never the request's), and `GET /api/phone/plugin-triggers` the characters. The phone cannot
+  call any other method of a plugin, list, install, restart or turn one on, and it has no panel.
+- **The `@` names' doors** ([0010](0010-phone-reads-only-what-the-chat-names.md)): from the phone page only (403), a device
+  that can type; a view-only device gets empty lists and no plugin is asked; a device disconnected while a plugin answers
+  gets 401, and a session closed meanwhile 404, as one that is not there. A character no plugin may take asks nobody. The query is cut at 200 characters.
+- **Masked.** The group's title, and each row's label, detail and the text a pick puts in the box, go through the phone's mask.
+  A row's fields are masked as the plugin wrote them, before they are put on one line and cut. A row that holds something that
+  looks like a secret is therefore sent with that part hidden, unlike on the Mac. A field over
+  8,000 characters is not read: it is sent hidden whole, or as empty when it is blank. The phone gets row ids made here from the
+  plugin's, not the plugin's: the same row keeps its id when the rows come in another order.
+- **The set of characters is read again when the page is shown**, so a plugin turned on at the Mac needs no reload. If
+  that read fails, what was known stays.
 
 ## Reversal
 

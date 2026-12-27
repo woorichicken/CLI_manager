@@ -17,6 +17,9 @@ import type { SessionRelation } from '../../src/shared/types'
  *  Files: `@notes` lists names under the session's folder, relative, `.env`·key files never (`.env.example` is);
  *  picking one puts `@<path>` in the box and grants nothing — the phone's file route still answers `not_mentioned`.
  *
+ *  Plugins (decision 0016 amended 2026-12-23): `&` lists the rows of the plugin that took it, a pick is sent; `@` keeps
+ *  the others' group; a plugin turned on at the Mac shows once the page is visible again.
+ *
  * T261_SHOTS=<dir> + T261_LABEL save 390 captures before the checks; T261_BEFORE=1 only takes them (the old build:
  * the review's «before»).
  */
@@ -231,4 +234,93 @@ test('T261 phone @: the Mac’s Sessions group and order, a picked link is sent;
         return { status: res.status, body: (await res.json()) as { reason?: string } }
     }, { id: ME, file: path.join(project, 'notes-alpha.md') })
     expect(asked.body.reason).toBe('not_mentioned')
+})
+
+test('T261 phone plugin menus: `&` lists the Mac’s plugin rows, a pick is sent; a plugin turned on later shows when the page is back', async () => {
+    test.setTimeout(240_000)
+    const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t261p-')))
+    tempDirs.push(home)
+    const project = path.join(home, 'project')
+    fs.mkdirSync(project, { recursive: true })
+    fs.writeFileSync(path.join(project, 'review-notes.txt'), 'x')
+    const plugin = (id: string, trigger?: string): Record<string, unknown> => {
+        const dir = path.join(home, 'plugins', id)
+        fs.cpSync(path.join(REPO_ROOT, 'tests/fixtures/plugins/hello-todos'), dir, { recursive: true })
+        const file = path.join(dir, 'climanager-plugin.json')
+        const manifest = JSON.parse(fs.readFileSync(file, 'utf8'))
+        fs.writeFileSync(file, JSON.stringify({ ...manifest, id, name: id, mentions: { title: `Group ${id}`, ...(trigger ? { trigger } : {}) } }))
+        return { id, source: { kind: 'folder' }, dir, enabled: true, installedAt: 1 }
+    }
+    const amp = plugin('amp-todos', '&')
+    // it calls all its rows by one id
+    const ampServer = path.join(home, 'plugins', 'amp-todos', 'server.js')
+    fs.writeFileSync(ampServer, fs.readFileSync(ampServer, 'utf8').replace('({ id: todo.id, label', "({ id: 'same', label"))
+    const claudeDir = path.join(home, 'claude')
+    const transcript = path.join(claudeDir, 'projects', slug(project), `${CLAUDE_ID}.jsonl`)
+    fs.mkdirSync(path.dirname(transcript), { recursive: true })
+    fs.writeFileSync(transcript, '')
+    const statusFile = path.join(home, 'tailscale-status.json')
+    fs.writeFileSync(statusFile, JSON.stringify({ BackendState: 'Running', Self: { UserID: 42, DNSName: 'mac.tail1234.ts.net.', TailscaleIPs: ['100.100.1.1'] }, User: { '42': { LoginName: OWNER } } }))
+    result = await launchAppWithWorkspaces(
+        [{ id: 'w-t261p', name: 'T261 project', path: project, sessions: [{ id: ME, name: 'T261 Claude', cliSessionId: CLAUDE_ID, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript} --work-ms 300` }] }],
+        {
+            settings: { phone: { enabled: true, port: 0 }, showHomeWorkspace: false },
+            config: { plugins: { enabled: true, list: [amp, plugin('at-todos'), { ...plugin('late-todos', '%'), enabled: false }] } },
+            env: { CLAUDE_CONFIG_DIR: claudeDir, CLIMANAGER_PHONE_TAILSCALE_STATUS: statusFile, CLIMANAGER_HOME: path.join(home, 'climanager'), CODEX_HOME: path.join(home, 'codex') }
+        }
+    )
+    const { app, page } = result
+    await expect.poll(() => page.evaluate(() => window.api.getPhoneState().then((s) => s.running)), { timeout: 15_000 }).toBe(true)
+    const port = (await page.evaluate(() => window.api.getPhoneState())).port
+    await expect.poll(async () => (await termText(page, ME)).includes('Claude Code (mock)'), { timeout: 30_000 }).toBe(true)
+    await expect.poll(() => page.evaluate(() => window.api.pluginMentionTriggers()), { timeout: 15_000 }).toEqual(['&'])
+
+    const { phone, cdp } = await openPhone(app, `http://127.0.0.1:${port}/`)
+    const row = `[data-testid="phone-session-row"][data-session-id="${ME}"]`
+    await expect(phone.locator(row)).toBeVisible({ timeout: 15_000 })
+    await tap(cdp, phone, row)
+    const box = phone.getByTestId('chat-composer')
+    await expect(box).toBeVisible({ timeout: 15_000 })
+    const menu = phone.getByTestId('chat-complete')
+    const rows = (): Promise<string[]> =>
+        menu.locator('[data-testid="chat-complete-row"]').evaluateAll((list) => list.map((el) => `${el.getAttribute('data-kind')}:${el.getAttribute('data-plugin-mention') ?? ''}`))
+
+    await box.focus()
+    await phone.keyboard.type('&re')
+    await shot(phone, 'P7-amp-390')
+    if (BEFORE) return
+    await expect.poll(rows, { timeout: 10_000 }).toEqual(['plugin:amp-todos', 'plugin:amp-todos'])
+    await expect(menu.getByTestId('chat-complete-group')).toHaveText(['Group amp-todos'])
+    const menuBox = (await menu.boundingBox())!
+    expect(menuBox.x).toBeGreaterThanOrEqual(0)
+    expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(390.5)
+
+    await tap(cdp, phone, '[data-testid="chat-complete"] [data-plugin-mention="amp-todos"]')
+    await expect(box).toHaveValue('[todo t1] Write the release notes ')
+    await expect(menu).toBeHidden()
+    await shot(phone, 'P8-amp-picked-390')
+    await phone.waitForTimeout(600)
+    expect(await termText(page, ME)).not.toContain('ANSWER[1]')
+    await tap(cdp, phone, '[data-testid="chat-send"]')
+    await expect.poll(() => termText(page, ME), { timeout: 15_000 }).toContain('ANSWER[1]: [todo t1] Write the release notes')
+
+    // the second of two rows the plugin gave one id is the one the keyboard picks
+    await box.fill('&re')
+    await expect.poll(rows, { timeout: 10_000 }).toEqual(['plugin:amp-todos', 'plugin:amp-todos'])
+    await box.press('ArrowDown')
+    await box.press('Enter')
+    await expect(box).toHaveValue('[todo t2] Review the plugin PR ')
+
+    // `@` keeps the other plugin's group, above the files
+    await box.fill('@review')
+    await expect.poll(rows, { timeout: 10_000 }).toEqual(['plugin:at-todos', 'file:'])
+
+    // `%` opens nothing until its plugin is on; then coming back to the page is enough
+    await box.fill('%re')
+    await phone.waitForTimeout(800)
+    await expect(menu).toBeHidden()
+    await page.evaluate(() => window.api.setPluginEnabled('late-todos', true))
+    await expect.poll(() => page.evaluate(() => window.api.pluginMentionTriggers()), { timeout: 15_000 }).toEqual(['&', '%'])
+    await phone.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await expect.poll(rows, { timeout: 10_000 }).toEqual(['plugin:late-todos', 'plugin:late-todos'])
 })

@@ -595,6 +595,8 @@ export const PHONE_API = {
     chat: '/api/phone/chat',
     /** what a file is and how to draw it (`phoneFiles.ts`) */
     file: '/api/phone/file',
+    /** GET: the characters besides `@` that open a plugin's Chat menu (decision 0016 amended 2026-12-23) */
+    pluginTriggers: '/api/phone/plugin-triggers',
     /** a file's bytes */
     fileRaw: '/api/phone/file/raw',
     /** POST: a token for one document (`phoneDoc.ts`) */

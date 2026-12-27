@@ -1279,6 +1279,15 @@ function syncUsageBar(): void {
     if (visible) sendUsageBar(usageList.bar())
 }
 
+/** What a plugin is told about the session its Chat menu was opened in — from the window and from the phone alike. */
+function pluginSessionOf(id: string): { name: string; cwd: string } | null {
+    for (const ws of store.get('workspaces') as Workspace[]) {
+        const session = ws.sessions.find((entry) => entry.id === id)
+        if (session) return { name: session.name, cwd: session.cwd || ws.path }
+    }
+    return null
+}
+
 let browserService: BrowserService | null = null
 
 // Decision 0034 slice 5: a loop begins, on this Mac or asked for by another, with no Loop page open.
@@ -3453,13 +3462,7 @@ app.whenReady().then(async () => {
         sessionName: sessionNameOf
     })
     // plugins (decision 0016): nothing runs unless Settings › Plugins is on
-    pluginManager = setupPlugins(store as unknown as { get(key: string): unknown; set(key: string, value: unknown): void }, (id) => {
-        for (const ws of store.get('workspaces') as Workspace[]) {
-            const session = ws.sessions.find((entry) => entry.id === id)
-            if (session) return { name: session.name, cwd: session.cwd || ws.path }
-        }
-        return null
-    }, syncUsageBar)
+    pluginManager = setupPlugins(store as unknown as { get(key: string): unknown; set(key: string, value: unknown): void }, pluginSessionOf, syncUsageBar)
 
     // Headless test mode: keep the app out of the macOS dock
     if (isTestHeadless && process.platform === 'darwin') {
@@ -6987,6 +6990,13 @@ app.whenReady().then(async () => {
     phone = setupPhone({
         store,
         remoteState: (id) => remoteSessions.state(id),
+        plugins: {
+            mentions: async (id, query, trigger, mask) => {
+                const session = pluginSessionOf(id)
+                return (await pluginManager?.mentions(query, session ? { id, ...session } : null, trigger, mask)) ?? []
+            },
+            triggers: () => pluginManager?.mentionTriggers() ?? []
+        },
         toldByApprovalAlerts: (id) => approvalAlerts.tells(id),
         terminals: terminalManager,
         mirror: terminalMirror,

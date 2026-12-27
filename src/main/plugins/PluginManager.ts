@@ -96,20 +96,24 @@ const oneLine = (value: unknown, max: number): string | null => {
     return line ? line.slice(0, max) : null
 }
 
-/** A plugin's `mentions.search` answer, read defensively: an array of rows (or `{ items }`), each with a label. */
-export function readMentionItems(answer: unknown): PluginMentionItem[] {
+/**
+ * A plugin's `mentions.search` answer, read defensively: an array of rows (or `{ items }`), each with a label.
+ * `mask` gets each field as the plugin wrote it, before it is put on one line and cut.
+ */
+export function readMentionItems(answer: unknown, mask: (written: string) => string = (written) => written): PluginMentionItem[] {
+    const field = (value: unknown, max: number): string | null => (typeof value === 'string' ? oneLine(mask(value), max) : null)
     const rows = Array.isArray(answer) ? answer : answer && typeof answer === 'object' && Array.isArray((answer as { items?: unknown }).items) ? (answer as { items: unknown[] }).items : []
     const items: PluginMentionItem[] = []
     for (const row of rows) {
         if (!row || typeof row !== 'object') continue
         const r = row as Record<string, unknown>
-        const label = oneLine(r.label, 120)
+        const label = field(r.label, 120)
         if (!label) continue
         items.push({
             id: oneLine(r.id, 120) ?? `${items.length}`,
             label,
-            detail: oneLine(r.detail, 120),
-            text: oneLine(r.text, PLUGIN_MENTION_TEXT_MAX) ?? label
+            detail: field(r.detail, 120),
+            text: field(r.text, PLUGIN_MENTION_TEXT_MAX) ?? label
         })
         if (items.length >= PLUGIN_MENTIONS_MAX) break
     }
@@ -305,7 +309,7 @@ export class PluginManager {
      * The groups of the menu `trigger` opens, in install order, after the app's own. Each plugin gets
      * `PLUGIN_MENTION_TIMEOUT_MS`; one that is slow, throws or answers in another shape is skipped for this keystroke.
      */
-    async mentions(query: string, session: { id: string; name: string; cwd: string } | null, trigger: string = PLUGIN_MENTION_DEFAULT_TRIGGER): Promise<PluginMentionGroup[]> {
+    async mentions(query: string, session: { id: string; name: string; cwd: string } | null, trigger: string = PLUGIN_MENTION_DEFAULT_TRIGGER, mask?: (written: string) => string): Promise<PluginMentionGroup[]> {
         if (!this.stored.enabled) return []
         const asks = this.stored.list.map(async (record): Promise<PluginMentionGroup | null> => {
             const live = this.live.get(record.id)
@@ -314,7 +318,7 @@ export class PluginManager {
             const title = mentions.title
             try {
                 const answer = await live.server.call('mentions.search', { query: query.slice(0, 200), session }, PLUGIN_MENTION_TIMEOUT_MS)
-                const items = readMentionItems(answer)
+                const items = readMentionItems(answer, mask)
                 return items.length > 0 ? { pluginId: record.id, title, items } : null
             } catch {
                 return null

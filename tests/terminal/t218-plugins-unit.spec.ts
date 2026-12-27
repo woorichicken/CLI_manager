@@ -468,6 +468,31 @@ test.describe('T218 manager', () => {
         m.stopAll()
     })
 
+    test('a plugin that answers with an error of any shape is left out alone; the others keep their rows', async () => {
+        const root = tmp()
+        const { m } = manager(root)
+        await m.start()
+        const odd: unknown[] = [{ toString: 1, valueOf: 1 }, [{ toString: null, valueOf: null }], { message: { a: 1 } }, 7, 'text']
+        for (const [i, error] of odd.entries()) {
+            const folder = copyPlugin(path.join(root, `odd${i}`), (manifest) => {
+                manifest.id = `odd-${i}`
+            })
+            fs.writeFileSync(
+                path.join(folder, 'server.js'),
+                `require('readline').createInterface({ input: process.stdin }).on('line', (line) => process.stdout.write(JSON.stringify({ id: JSON.parse(line).id, error: ${JSON.stringify(error)} }) + '\\n'))`
+            )
+            await installFolder(m, folder)
+        }
+        await installFolder(m, copyPlugin(path.join(root, 'good')))
+        await m.setGlobal(true)
+        try {
+            expect((await m.mentions('re', null)).map((group) => group.pluginId)).toEqual(['hello-todos'])
+            for (const i of odd.keys()) expect(await m.call(`odd-${i}`, 'any', null)).toMatchObject({ ok: false, error: expect.any(String) })
+        } finally {
+            m.stopAll(true)
+        }
+    })
+
     test('a plugin with its own trigger answers only that menu; the triggers list names it once while it is on', async () => {
         const root = tmp()
         const { m } = manager(root)

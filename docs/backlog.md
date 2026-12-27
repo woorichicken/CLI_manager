@@ -46,6 +46,7 @@ Any session may append to `## Open` without running a curation skill.
 - **OpenCode 2.x 를 `-p` 로 연 세션은 다시 열 때 대화를 잇지 못할 수 있음** (2026-12-25 회사 맥의 2.5.1 도움말로 확인, 재현 안 함) — 2.x 에서 `-p` 는 `--prompt` 의 짧은 꼴인데 `src/shared/agentCommand.ts` 는 모른다. 되살리는 명령에 `-p` 가 남으면 뒤의 `--session` 을 제 값으로 먹는다. 1.x 의 `attach` 에서는 `-p` 가 비밀번호라 그냥 더하면 안 된다. 2.5.1 의 `opencode --help` 에는 `--agent`·`--model` 도 없다. 트리거: OpenCode 되살리기를 다시 만질 때, 또는 다시 켠 뒤 새 대화로 열렸다는 제보.
 - **다른 맥의 백그라운드 예약 세션에 Mac 앱에서 글을 써도 그 맥이 10분 뒤 닫을 수 있음** (2026-12-24 폰 쪽을 고치며 코드로 확인, 재현 안 함) — 사이드바 검색이나 인박스 요청으로 연 경우다. `src/main/index.ts` 의 `push-recent-session` 은 이 맥의 숨김만 풀고, `shared-inbox-open` 은 이미 목록에 있는 세션이면 그 맥에 부탁하지 않는다. Loop 탭의 「Open session」은 부탁한다. 트리거: 다른 맥 세션에서 이야기하던 중 세션이 사라졌다는 제보, 또는 그 두 IPC 를 다시 만질 때. 방향: 폰이 쓰는 `src/main/HostSessionKeeper.ts` `written()` 을 Mac Chat 보내기에서도 부른다.
 - **앞에서 도는 프로그램을 묻는 `ps` 에는 시간 제한이 없음** (2026-12-26 코드로 확인, 겪은 적 없음) — `src/main/TerminalManager.ts` `frontProgram`·`shellName`·`foregroundProgram`·`processAgeSeconds`. 답이 안 오면 그 세션에 글을 넣는 일이 기다린다. 한 프로세스만 묻는 `ps -p` 라 멈출 일은 드물다. 트리거: 한 세션만 글이 안 들어간다는 제보. 방향: 대화 찾기의 `ps` 처럼 `timeout`·`killSignal` 을 주고, 넘으면 지금의 「모름」으로 답한다.
+- **열어 둔 플러그인 메뉴는 닫았다 열어야 바뀐 플러그인이 보임** (2026-12-27 PR #698 리뷰에서 코드로 확인) — 폰에서 `@` 메뉴를 띄워 둔 채 Mac 에서 플러그인을 켜거나 끄고 돌아오면, 여는 글자 목록이 그대로일 때는 전의 줄이 남는다. `src/renderer/src/phone/phoneChatTransport.ts` `onPluginTriggersChanged` 는 글자만 다시 묻고 `src/renderer/src/components/ChatView/Composer.tsx` 는 줄을 다시 묻지 않는다. 트리거: 끈 플러그인의 줄이 보인다는 제보, 또는 이 메뉴를 다시 만질 때. 방향: 글자 목록이 같아도 열린 메뉴의 줄을 다시 묻는다.
 - **폰에서 닫힌 예약 세션을 다시 열 수 없음** (2026-12-24) — Autocron 실행 줄에 「Closed」만 보인다. Mac 은 대화를 이어 새 세션으로 연다. 폰이 세션을 새로 여는 일이라 결정 0009 를 먼저 고쳐야 한다. 트리거: 밖에서 지난 실행의 대화를 잇고 싶다는 요청.
 - **다른 맥이 안 닿을 때 지운 메모가 되살아날 수 있음** (2026-12-24 PR 리뷰에서 재현, 전부터) — 그 맥에 못 전한 지우기는 이 맥의 세션 기록(`hostMemo.unsent`)에만 있는데, `src/main/ClosedMemos.ts` `keep` 은 빈 메모를 보관하지 않는다. 그 세션이 목록에서 빠졌다가 다시 보이면 지웠다는 것을 잊고 그 맥의 옛 글을 받는다. Memos 카드에 휴지통이 생겨(ad465d91) 만나기 쉬워졌다. 트리거: 지운 메모가 돌아왔다는 제보, 또는 `ClosedMemos`·`HostMemos` 를 다시 만질 때. 방향: 못 전한 지우기면 빈 메모도 `base` 와 함께 남겼다가 다시 보일 때 먼저 보낸다.
 - **낮은 창에서 위로 밀린 메뉴도 창 끌기 영역에 걸려 안 눌릴 수 있음** (2026-12-24 6e36cb4e 를 고치며 코드로 확인, 재현 안 함) — 세션 우클릭 메뉴와 봇 메뉴는 창 위쪽 y 8 까지 올라가고 헤더의 끌기 영역은 y 9~49 다: `Sidebar/ContextMenus.tsx`, `SidebarBotMenu.tsx`, `SidebarRemoteBotMenu.tsx`, `PageSessionMenu.tsx`. 트리거: 메뉴 위쪽 줄이 안 눌린다는 제보. 방향: 봇 일감 목록에 한 것처럼 그 메뉴들을 끌기 영역에서 뺀다.
@@ -1055,12 +1056,12 @@ Any session may append to `## Open` without running a curation skill.
 - Fix direction: 설치 창에 「어디에」 — 이 맥만(기본) · 그룹의 맥 골라서 · 그룹 전체. 정할 것: ① 한 번의 승인으로 되나, 맥마다 승인하나 ② 업데이트·끄기·지우기도 같이 가나 ③ 나중에 들어온 맥에도 설치하나 ④ 폴더 설치(`source.kind: 'folder'`)는 그 경로가 상대 맥에 없을 수 있다 — GitHub 설치만 되게 하거나 경로를 먼저 확인 ⑤ 토큰 같은 비밀은 옮기지 않고 「이 맥에는 설정이 필요함」을 보인다 ⑥ 꺼진 맥은 켜지면 이어서. 폰은 붙은 맥의 것을 쓰면 되므로 따로 고를 것이 없다.
 - Owner: 없음
 
-### 폰 ↔ Mac 격차 — 플러그인(`@` 묶음·패널)이 폰에 없다
-- Discovered: 2026-11-29 talk-paseo-plugins-1124 사람 결정 「1차는 Mac 만, 백로그에 적기」(결정 0016).
-- Evidence: `ChatTransport.listPluginMentions` 는 선택 메서드고 Mac 만 구현한다(`utils/electronChatTransport.ts`). `phone/phoneChatTransport.ts` 에 없어 폰 `@` 메뉴에 플러그인 묶음이 말없이 없다. 패널은 Mac 창의 `climanager-plugin:` 칸과 다리(`PluginPanelView.tsx`)로만 그린다 — 폰 서버(0009)에는 경로가 없다.
-- Why deferred: 폰이 플러그인 서버를 부르게 하는 것은 0009(폰은 정해진 경로만) 를 넓히는 일이라 그 결정과 함께 정한다.
-- Trigger: 폰에서 플러그인 `@` 묶음·패널을 쓰고 싶다는 사람 요청.
-- Fix direction: `@` 묶음 먼저 — 폰 서버 `GET /api/phone/chat/<id>/plugin-mentions?q=`(drive·watch 둘 다 읽기만, main `PluginManager.mentions` 그대로). 패널은 0011 의 `/doc/` 처럼 토큰 경로 + 다리를 폰 서버에 — 0009 갱신이 먼저.
+### 폰 ↔ Mac 격차 — 플러그인 패널이 폰에 없다
+- Discovered: 2026-11-29 talk-paseo-plugins-1124 사람 결정 「1차는 Mac 만, 백로그에 적기」(결정 0016). Chat 메뉴(`@` 묶음·`&` 같은 자기 글자)는 2026-12-23 에 넣음(0016 고침, T260·T261).
+- Evidence: 패널은 Mac 창의 `climanager-plugin:` 칸과 다리(`PluginPanelView.tsx`)로만 그린다 — 폰 서버(0009)에는 경로가 없다.
+- Why deferred: 폰이 플러그인의 다른 메서드를 부르게 하는 것은 0009(폰은 정해진 경로만)를 넓히는 일이라 그 결정과 함께 정한다.
+- Trigger: 폰에서 플러그인 패널을 쓰고 싶다는 사람 요청.
+- Fix direction: 0011 의 `/doc/` 처럼 토큰 경로 + 다리를 폰 서버에 — 0009 갱신이 먼저.
 - Owner: 없음
 
 ### 폰 ↔ Mac 격차 — 아직 정하지 않은 줄(폰에 필요한지부터)

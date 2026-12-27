@@ -1,5 +1,7 @@
 import type { AttachResult, BackgroundTaskList, ChatCommand, ChatForkResult, ChatSendResult, ChatThread, DraftFromTerminalResult, DraftToTerminalResult, ChatTransport, ConversationSnapshot, InterruptResult, PromptAnswerResult, SessionMention } from '../../../shared/conversation'
 import { MAX_ATTACH_BYTES } from '../../../shared/conversation'
+import { PHONE_API } from '../../../shared/phone'
+import type { PluginMentionGroup } from '../../../shared/plugins'
 import { chatPath, getJson, postJson, socketUrl } from './api'
 import { reconnectDelay } from './usePhoneTerminal'
 
@@ -23,6 +25,7 @@ export function createPhoneChatTransport(onViewOnly?: (message: string) => void,
         if (/view_only|only watch/i.test(message)) onViewOnly?.(message)
         return { status: 'rejected', reason: 'not_running', message }
     }
+    let pluginTriggers: string[] = []
     // the chips' listeners, told by the chat socket `subscribe` opened for the same session — one socket per chat
     const threadListeners = new Map<string, Set<() => void>>()
     const threadsChanged = (sessionId: string): void => {
@@ -181,6 +184,24 @@ export function createPhoneChatTransport(onViewOnly?: (message: string) => void,
             (await getJson<{ files: string[] }>(`${chatPath(sessionId, 'files')}?q=${encodeURIComponent(query)}`).catch(() => ({ files: [] as string[] }))).files,
         listSessionMentions: async (sessionId, query) =>
             (await getJson<{ sessions: SessionMention[] }>(`${chatPath(sessionId, 'mentions')}?q=${encodeURIComponent(query)}`).catch(() => ({ sessions: [] as SessionMention[] }))).sessions,
+        // the Mac's plugins (decision 0016 amended 2026-12-23): their menu rows only, no panels
+        listPluginMentions: async (sessionId, query, trigger) => {
+            const params = new URLSearchParams({ q: query, ...(trigger ? { trigger } : {}) })
+            return (await getJson<{ groups: PluginMentionGroup[] }>(`${chatPath(sessionId, 'plugin-mentions')}?${params}`).catch(() => ({ groups: [] as PluginMentionGroup[] }))).groups
+        },
+        // a phone just woken often has no network yet: what was known stays rather than the menus going away
+        listPluginTriggers: async () => {
+            pluginTriggers = (await getJson<{ triggers: string[] }>(PHONE_API.pluginTriggers).catch(() => ({ triggers: pluginTriggers }))).triggers
+            return pluginTriggers
+        },
+        // a plugin turned on at the Mac while this page was away: asked again when the person comes back to it
+        onPluginTriggersChanged(callback) {
+            const onVisible = (): void => {
+                if (document.visibilityState === 'visible') callback()
+            }
+            document.addEventListener('visibilitychange', onVisible)
+            return () => document.removeEventListener('visibilitychange', onVisible)
+        },
         openFile: (sessionId, path, line) => onOpenFile?.(sessionId, path, line),
         openLink(url) {
             if (/^(https?:|mailto:)/i.test(url)) window.open(url, '_blank', 'noopener,noreferrer')

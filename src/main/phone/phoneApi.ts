@@ -1,4 +1,7 @@
 import { maskUsageList } from '../UsageListReader'
+import { MASK } from '../maskSecrets'
+import { maskOneLine } from '../maskText'
+import { createHash } from 'crypto'
 import type http from 'http'
 import type {
     AttachResult,
@@ -20,6 +23,7 @@ import type {
 } from '../../shared/conversation'
 import { ATTACHMENT_IMAGE_REF, chatSendOptions, MAX_ATTACH_BYTES, MAX_CHAT_TEXT_LENGTH } from '../../shared/conversation'
 import type { PhoneSessionsResponse } from '../../shared/phone'
+import { PLUGIN_MENTION_DEFAULT_TRIGGER, PLUGIN_MENTION_TRIGGERS, type PluginMentionGroup } from '../../shared/plugins'
 import {
     PHONE_API,
     PHONE_MEMO_MAX_PAGE_CHARS,
@@ -180,6 +184,13 @@ export interface PhoneApiDeps {
     sessionMentions?(sessionId: string, query: string): SessionMention[]
     /** the Chat box's `@` file names under the session's folder — names only, protected files left out (phoneMentions.ts). Absent: none */
     sessionFileNames?(sessionId: string, query: string): Promise<string[]>
+    /**
+     * The rows turned-on plugins offer in this Mac's Chat menu for `trigger` (PluginManager.mentions). `mask` is for
+     * what a plugin wrote, before it is cut. A plugin's panel is not on the phone (decision 0016 amended 2026-12-23). Absent: none.
+     */
+    pluginMentions?(sessionId: string, query: string, trigger: string, mask: (written: string) => string): Promise<PluginMentionGroup[]>
+    /** the characters besides `@` that open a plugin's menu. Absent: none */
+    pluginTriggers?(): string[]
     /** a file on its way to a device: stopped if the device is disconnected */
     trackDownload(stop: () => void): () => void
 }
@@ -223,6 +234,48 @@ export function askedByThePage(req: http.IncomingMessage): boolean {
     if (origin !== undefined && !sameOrigin(origin, req.headers.host)) return false
     const site = header('sec-fetch-site')
     return site === undefined || site === 'same-origin' || site === 'none'
+}
+
+/** A longer field of a plugin's is not read: the menu shows 300 characters at most, and masking a very long one holds up main. */
+const PLUGIN_WORDS_MAX = 8_000
+
+/** What a plugin wrote, masked and on one line. */
+function maskPluginWords(written: string, maskLines: (lines: string[]) => string[]): string {
+    if (written.length > PLUGIN_WORDS_MAX) return written.trim() === '' ? '' : MASK
+    return maskOneLine(written, maskLines)
+}
+
+const PLUGIN_ROW_ID_LENGTH = 12
+
+/**
+ * Row ids for a phone: a plugin's own id is its words too, so it is not sent. The same id gives the same one each time, which keeps
+ * the picked row when the rows come back in another order; rows that share one get a number.
+ */
+function pluginRowIds(items: readonly { id: string }[]): string[] {
+    const times = new Map<string, number>()
+    return items.map((item) => {
+        const id = createHash('sha256').update(item.id).digest('hex').slice(0, PLUGIN_ROW_ID_LENGTH)
+        const time = (times.get(id) ?? 0) + 1
+        times.set(id, time)
+        return time === 1 ? id : `${id}-${time}`
+    })
+}
+
+/** Plugins' groups as a phone gets them: every word masked, rows under ids made here. */
+function pluginGroupsForPhone(groups: PluginMentionGroup[], mask: (text: string) => string): PluginMentionGroup[] {
+    return groups.map(({ pluginId, title, items }) => {
+        const ids = pluginRowIds(items)
+        return {
+            pluginId,
+            title: mask(title),
+            items: items.map((item, index) => ({
+                id: ids[index],
+                label: mask(item.label),
+                detail: item.detail === null ? null : mask(item.detail),
+                text: mask(item.text)
+            }))
+        }
+    })
 }
 
 const DRIVE_ONLY = new Set(['send', 'draft-to-terminal', 'draft-from-terminal', 'cancel-queued', 'discard-queued', 'send-queued-now', 'interrupt', 'answer', 'attach', 'fork'])
@@ -283,6 +336,16 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
     }
     if (path === PHONE_API.pushTest && method === 'POST') {
         send(res, 200, await deps.push.test())
+        return
+    }
+
+    // Which characters open a plugin's menu in the Chat box: a view-only device has no box, so it gets none.
+    if (path === PHONE_API.pluginTriggers && method === 'GET') {
+        if (!askedByThePage(req)) {
+            send(res, 403, { error: 'cross_site' })
+            return
+        }
+        send(res, 200, { triggers: deps.access.role === 'drive' && deps.pluginTriggers ? deps.pluginTriggers() : [] })
         return
     }
 
@@ -659,6 +722,28 @@ async function handleChat(
                 }
                 const files = drive && deps.sessionFileNames ? await deps.sessionFileNames(sessionId, query) : []
                 answer({ files })
+                return
+            }
+            case 'plugin-mentions': {
+                // the `@` names' rules: from the page, and a view-only device gets nothing (no plugin is asked)
+                if (!askedByThePage(req)) {
+                    send(res, 403, { error: 'cross_site' })
+                    return
+                }
+                const trigger = url.searchParams.get('trigger') ?? PLUGIN_MENTION_DEFAULT_TRIGGER
+                const known = trigger === PLUGIN_MENTION_DEFAULT_TRIGGER || (PLUGIN_MENTION_TRIGGERS as readonly string[]).includes(trigger)
+                const ask = deps.access.role === 'drive' && known ? deps.pluginMentions : undefined
+                const query = (url.searchParams.get('q') ?? '').slice(0, MAX_MENTION_QUERY)
+                const { maskLine, maskLines = (lines: string[]) => lines.map(maskLine) } = deps
+                const mask = (written: string): string => maskPluginWords(written, maskLines)
+                const groups = ask ? await ask(sessionId, query, trigger, mask) : []
+                // a plugin may take a second and a half: the device may be disconnected by then, or the session closed
+                if (!deps.stillAllowed()) return refuseRevoked(res)
+                if (!deps.sessionExists(sessionId)) {
+                    send(res, 404, { error: 'unknown_session' })
+                    return
+                }
+                send(res, 200, { groups: pluginGroupsForPhone(groups, mask) })
                 return
             }
             case 'background': {
