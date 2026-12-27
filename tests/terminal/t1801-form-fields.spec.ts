@@ -5,7 +5,6 @@ const entry = `
     import { useState } from 'react'
     import { createRoot } from 'react-dom/client'
     import { NewSessionDialog } from '@r/components/NewSessionDialog'
-    import { PRPromptModal } from '@r/components/Sidebar/Modals'
     import '@r/design/tokens.css'
 
     window.api = {
@@ -22,9 +21,8 @@ const entry = `
         const related = open === 'Related'
         return <main style={{ position: 'relative', height: '100vh' }} data-revision={revision}
             onKeyDown={e => { if (e.key === 'F2') update(revision + 1) }}>
-            {['Sessions', 'Related', 'PR'].map(place => <button key={place} onClick={() => show(place)}>{place}</button>)}
-            {open === 'PR' ? <PRPromptModal onCancel={cancel} onSubmit={(title, body) => window.toMain(title, body)} />
-                : open && <NewSessionDialog defaultWorkspaceId="shop"
+            {['Sessions', 'Related'].map(place => <button key={place} onClick={() => show(place)}>{place}</button>)}
+            {open && <NewSessionDialog defaultWorkspaceId="shop"
                     source={related ? 'related' : 'all-sessions'} overlay={related ? 'parent' : 'window'} allowRemote={!related}
                     workspaces={[{ id: 'shop', name: 'Shop', path: '/shop' }, { id: 'books', name: '서점', path: '/books' }]}
                     templates={[{ id: 'docs', name: 'Docs', command: 'docs' }]}
@@ -142,37 +140,100 @@ test('T1801 Related leaves Escape to its parent after the project list closes', 
     }
 })
 
-test('T1801 PR keeps both fields through Escape, outside clicks and redraw, then clears both on submit', async () => {
-    const { page, received, close } = await openComponentPage(entry, { appStyles: true })
+const panelEntry = `
+    import { useState } from 'react'
+    import { createRoot } from 'react-dom/client'
+    import { GitPanel } from '@r/components/GitPanel'
+
+    window.api = {
+        getGitStatus: async () => null,
+        gitLog: async () => [],
+        ghCheckAuth: async () => ({ authenticated: true }),
+        ghRepoView: async () => null,
+        ghListPRs: async () => [],
+        ghWorkflowStatus: async () => ({ success: true, data: [] }),
+        ghCreatePR: async (...args) => {
+            await window.toMain(...args)
+            throw new Error('No commits between branches')
+        }
+    }
+
+    function Example() {
+        const [folder, setFolder] = useState('/shop')
+        const [open, setOpen] = useState(true)
+        return <>
+            {['/shop', '/books'].map(path => <button key={path} onClick={() => {
+                setFolder(path)
+                setOpen(true)
+            }}>{path}</button>)}
+            <GitPanel workspacePath={folder} isOpen={open} onClose={() => setOpen(false)} />
+        </>
+    }
+    createRoot(document.getElementById('root')).render(<Example />)
+`
+
+test('T1801 Source Control only sends a PR on click and keeps the draft and reason on failure', async () => {
+    const { page, received, close } = await openComponentPage(panelEntry)
     try {
-        await page.getByRole('button', { name: 'PR', exact: true }).click()
-        const title = page.getByPlaceholder('PR title')
-        const description = page.getByPlaceholder('PR description')
-        await expect(title).toBeFocused()
-        await expect(page.getByRole('button', { name: 'Create PR' })).toBeDisabled()
+        await page.getByTitle('GitHub').click()
+        const title = page.getByLabel('Title', { exact: true })
+        const description = page.getByLabel('Description (optional)', { exact: true })
+        const create = page.getByRole('button', { name: 'Create PR' })
+        await expect(create).toBeDisabled()
+        await title.fill('   ')
+        await expect(create).toBeDisabled()
+        await composeAndPressEnter(title, '제목')
         await title.fill('Draft')
+        await expect(create).toBeEnabled()
+        await title.press('Enter')
         await description.fill('Notes')
         await description.press('End')
         await description.press('Enter')
         await page.keyboard.type('More')
-        await page.keyboard.press('Escape')
-        await page.mouse.click(8, 8)
-        await title.press('F2')
-        await expect(page.locator('main')).toHaveAttribute('data-revision', '1')
-        await expect(title).toHaveValue('Draft')
         await expect(description).toHaveValue('Notes\nMore')
         expect(await received()).toEqual([])
-        await title.press('Enter')
-        await expect.poll(received).toEqual([['Draft', 'Notes\nMore']])
+        await create.click()
+        await expect(page.getByText('No commits between branches')).toBeVisible()
+        expect(await received()).toEqual([['/shop', 'Draft', 'Notes\nMore']])
+        await expect(title).toHaveValue('Draft')
+        await expect(description).toHaveValue('Notes\nMore')
+        await expect(create).toBeEnabled()
+        await page.evaluate(() => { window.api.getGitStatus = () => new Promise(() => {}) })
+        await page.getByTitle('Refresh', { exact: true }).click()
+        await expect(create).toBeDisabled()
+    } finally {
+        await close()
+    }
+})
+
+test('T1801 Source Control restores both PR fields per folder after closing and reopening', async () => {
+    const { page, close } = await openComponentPage(panelEntry)
+    try {
+        const title = page.getByLabel('Title', { exact: true })
+        const description = page.getByLabel('Description (optional)', { exact: true })
+        const reopen = async (folder: string) => {
+            await page.getByTitle('Close', { exact: true }).click()
+            await expect(title).toHaveCount(0)
+            await page.getByRole('button', { name: folder }).click()
+        }
+        await page.getByTitle('GitHub').click()
+        await title.fill('Cart')
+        await description.fill('Keep items')
+        await reopen('/shop')
+        await expect(title).toHaveValue('Cart')
+        await expect(description).toHaveValue('Keep items')
+        await reopen('/books')
+        await page.getByTitle('GitHub').click()
         await expect(title).toHaveValue('')
         await expect(description).toHaveValue('')
-        await composeAndPressEnter(description, '본문')
-        expect(await received()).toHaveLength(1)
-        await description.fill('')
-        await composeAndPressEnter(title, '제목')
-        await expect.poll(received).toEqual([['Draft', 'Notes\nMore'], ['제목', '']])
-        await page.getByRole('button', { name: 'Cancel' }).click()
-        await expectClosed(page, title)
+        await title.fill('Index')
+        await description.fill('Sort titles')
+        await reopen('/shop')
+        await expect(title).toHaveValue('Cart')
+        await expect(description).toHaveValue('Keep items')
+        await reopen('/books')
+        await expect(title).toHaveValue('Index')
+        await expect(description).toHaveValue('Sort titles')
     } finally {
         await close()
     }

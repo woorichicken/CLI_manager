@@ -23,9 +23,8 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
-### ❓ 새 세션과 PR 창에서 한글 조합 중 Enter가 제출로 이어진다
+### ❓ 새 세션 창에서 한글 조합 중 Enter가 제출로 이어진다
 - 2026-12-27 T1801에서 Electron의 `Input.imeSetComposition`으로 한글을 넣고 `isComposing`이 참인 Enter를 확인했다. `NewSessionDialog.tsx`의 Name과 Folder on host는 세션 만들기를 호출한다. Project는 선택하거나 제출하지 않는다.
-- `Sidebar/Modals.tsx`의 PRPromptModal은 제목에서 같은 키로 제출하고, 제출 결과를 기다리지 않고 제목과 설명을 지운다. 현재 앱에서 이 창을 여는 호출부는 찾지 못했다.
 - 공용 부품 적용 전후 동작을 유지했다. 실제 입력기에서 한글 확정 키를 누를 때도 제출되는지 확인한 뒤 제출 조건을 정한다.
 
 <a id="html-resize-drag"></a>

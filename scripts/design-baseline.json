@@ -57,7 +57,7 @@
   "components/FileSearch.tsx": {"dialog":1,"find":1},
   "components/FinishedSessionsSetting.tsx": {"switch":1},
   "components/GettingStarted/GettingStartedCard.tsx": {"font":7},
-  "components/GitPanel.tsx": {"background":2,"field":3,"copy":1},
+  "components/GitPanel.tsx": {"background":2,"field":1,"copy":1},
   "components/GuideSettings.tsx": {"font":2},
   "components/HeaderButtonsSetting.tsx": {"switch":2},
   "components/Hooks/TextHookForm.tsx": {"background":1,"field":3},

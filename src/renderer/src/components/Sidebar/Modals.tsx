@@ -1,6 +1,5 @@
 import React from 'react'
 import { createPortal } from 'react-dom'
-import { Button, Dialog, DialogActions, Field, Input, TextArea } from '../ui'
 import { MENU_Z_INDEX } from '../../constants/styles'
 
 interface BranchPromptModalProps {
@@ -57,48 +56,6 @@ export function BranchPromptModal({ onSubmit, onCancel }: BranchPromptModalProps
                 </form>
             </div>
         </div>,
-        document.body
-    )
-}
-
-interface PRPromptModalProps {
-    onSubmit: (title: string, body: string) => void
-    onCancel: () => void
-}
-
-/**
- * Pull Request 생성 모달
- */
-export function PRPromptModal({ onSubmit, onCancel }: PRPromptModalProps) {
-    const [prTitle, setPRTitle] = React.useState('')
-    const [prBody, setPRBody] = React.useState('')
-
-    const handleSubmit = (e: React.FormEvent) => {
-        e.preventDefault()
-        if (prTitle) {
-            onSubmit(prTitle, prBody)
-            setPRTitle('')
-            setPRBody('')
-        }
-    }
-
-    return createPortal(
-        <Dialog title={<h3>Create Pull Request</h3>} layer={{ style: { zIndex: MENU_Z_INDEX } }} onClick={e => e.stopPropagation()}>
-            <form onSubmit={handleSubmit}>
-                <div className="space-y-3">
-                    <Field label="Title">
-                        <Input type="text" autoFocus value={prTitle} onChange={e => setPRTitle(e.target.value)} placeholder="PR title" />
-                    </Field>
-                    <Field label="Description (optional)">
-                        <TextArea value={prBody} onChange={e => setPRBody(e.target.value)} placeholder="PR description" rows={4} />
-                    </Field>
-                </div>
-                <DialogActions>
-                    <Button onClick={onCancel}>Cancel</Button>
-                    <Button type="submit" variant="primary" disabled={!prTitle}>Create PR</Button>
-                </DialogActions>
-            </form>
-        </Dialog>,
         document.body
     )
 }

@@ -1,6 +1,7 @@
 import React, { Component, useState, useEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { GitBranch, GitCommit, GitPullRequest, Upload, RefreshCw, Check, X, FileText, Github, ExternalLink, Play, CheckCircle2, XCircle, Clock, AlertTriangle, GitMerge, Trash2, FilePlus, ArrowRightLeft, FileEdit, Copy } from 'lucide-react'
+import { GitBranch, GitCommit, Upload, RefreshCw, Check, X, FileText, Github, ExternalLink, Play, CheckCircle2, XCircle, Clock, AlertTriangle, GitMerge, Trash2, FilePlus, ArrowRightLeft, FileEdit, Copy } from 'lucide-react'
+import { Button, DialogActions, Field, Input, TextArea } from './ui'
 
 interface RenamedFile {
     from: string
@@ -102,6 +103,8 @@ function FolderGitPanel({ workspacePath, isOpen, onClose, panel }: GitPanelProps
     const [showWorkflows, setShowWorkflows] = useState(false)
     const [prTitle, setPrTitle] = useState('')
     const [prBody, setPrBody] = useState('')
+    const prTitleId = React.useId()
+    const prBodyId = React.useId()
 
     // File context menu state
     const [fileContextMenu, setFileContextMenu] = useState<{ x: number; y: number; filePath: string; isDeleted: boolean } | null>(null)
@@ -550,29 +553,32 @@ function FolderGitPanel({ workspacePath, isOpen, onClose, panel }: GitPanelProps
                             <div className="space-y-3">
                                 {/* Create PR */}
                                 <div>
-                                    <label className="text-xs text-gray-400 block mb-1">Create Pull Request</label>
-                                    <input
-                                        type="text"
-                                        value={prTitle}
-                                        onChange={e => setPrTitle(e.target.value)}
-                                        placeholder="PR title"
-                                        className="w-full bg-black/30 border border-white/10 rounded px-3 py-1.5 text-sm text-white focus:outline-none focus:border-purple-500 mb-2"
-                                    />
-                                    <textarea
-                                        value={prBody}
-                                        onChange={e => setPrBody(e.target.value)}
-                                        placeholder="PR description (optional)"
-                                        className="w-full bg-black/30 border border-white/10 rounded px-3 py-1.5 text-sm text-white focus:outline-none focus:border-purple-500 resize-none"
-                                        rows={2}
-                                    />
-                                    <button
-                                        onClick={handleCreatePR}
-                                        disabled={loading || !prTitle.trim()}
-                                        className="mt-2 w-full px-3 py-1.5 text-sm bg-purple-600 hover:bg-purple-500 text-white rounded transition-colors disabled:opacity-50"
-                                    >
-                                        <GitPullRequest size={14} className="inline mr-1" />
-                                        Create PR
-                                    </button>
+                                    <h4 className="text-xs font-semibold text-gray-400 mb-2">Create Pull Request</h4>
+                                    <div className="space-y-3">
+                                        <Field label="Title" htmlFor={prTitleId}>
+                                            <Input
+                                                id={prTitleId}
+                                                type="text"
+                                                value={prTitle}
+                                                onChange={e => setPrTitle(e.target.value)}
+                                                placeholder="PR title"
+                                            />
+                                        </Field>
+                                        <Field label="Description (optional)" htmlFor={prBodyId}>
+                                            <TextArea
+                                                id={prBodyId}
+                                                value={prBody}
+                                                onChange={e => setPrBody(e.target.value)}
+                                                placeholder="PR description"
+                                                rows={2}
+                                            />
+                                        </Field>
+                                    </div>
+                                    <DialogActions>
+                                        <Button variant="primary" onClick={handleCreatePR} disabled={loading || !prTitle.trim()}>
+                                            Create PR
+                                        </Button>
+                                    </DialogActions>
                                 </div>
 
                                 {/* PR List */}
