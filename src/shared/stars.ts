@@ -23,6 +23,10 @@ export interface StarredMessage {
     sessionId: string
     sessionName: string
     workspaceName: string
+    /** the workspace its session was in; absent on a star made before this was kept */
+    workspaceId?: string
+    /** its session was a row of the session list when it closed. Absent: it was not, or nobody can tell */
+    listedWhenClosed?: true
     cwd?: string
 }
 

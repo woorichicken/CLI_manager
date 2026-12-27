@@ -1,5 +1,5 @@
 ---
-description: When changing what a starred message keeps, where, how a star finds its message again, or when tempted to send stars to a phone, the Control API or a report
+description: When changing what a starred message keeps, where, how a star finds its message again, which stars a phone reads, or when tempted to let a phone change one or to send stars to the Control API or a report
 authority: Rationale for one star, the kept copy of its words, and refusing to go to a message that does not fit
 status: active
 owner: maintainer
@@ -34,8 +34,8 @@ kept in the app; the Mac first, the phone in a later change.
 - **Or to a message picked in the Chat itself**, not in a list of messages (the person, 2026-12-26): the session's Chat waits for
   one press, and nothing in a message can be pressed meanwhile. Only messages on screen can be picked, the person's own too, so
   one a filter hides cannot. Esc, Cancel, another session or pane, Terminal, or leaving the list end it with the star where it was.
-- **This Mac's windows only.** No phone route, no Control API, no feedback report. A phone's snapshot does not carry the
-  conversation id either.
+- **Made and changed in this Mac's windows only.** A phone reads them (amendment below). No Control API, no feedback report. No
+  phone gets a conversation's id, neither here nor in a Chat's snapshot.
 - **A star belongs to a conversation, not to a session**: the agent's conversation id, the machine it ran on, the turn's time and
   role, and a 32-bit fingerprint of its words (too short to try words against). All must be the same; only an
   answer starred while it was the conversation's last may have gone on. When several turns fit, only its own place decides. Nothing fits: the window shows the kept words. It
@@ -44,6 +44,44 @@ kept in the app; the Mac first, the phone in a later change.
   command. A session that ran on another Mac is not reopened; its kept words are shown.
 - **A damaged file never stops the app.** What can be read is used and the file is copied beside itself first; one that cannot be
   read at all is not written over.
+- **Two apps on the same data do not write over each other's stars.** Every change is made on what the file holds then; one that
+  was changed since and cannot be read or understood is left as it is, and the change is refused. A note of a close (below)
+  is not taken over from the file while the app runs, so a session closed in the other app can be missing on this one's phones.
+  There is no lock: two writes within the same few milliseconds can still lose one.
+
+## Amendment 2026-12-26 — every phone that may look reads the stars; none changes one
+
+The person, 2026-12-26, on the question whether a view-only phone may see the ★ list and the kept words: yes, reading only. Until
+then no phone saw a star. `GET /api/phone/stars` is the list and `GET /api/phone/stars/<id>` one star's kept words
+(`src/main/phone/phoneStars.ts`), the same for a device that can type and one that only watches. Any other method is 403
+`read_only` for both.
+
+**What a phone may read now that it could not before.** Judged against [0009](0009-phone-connection-second-server.md) (a phone
+reaches what the Mac's lists show) and [0010](0010-phone-reads-only-what-the-chat-names.md) (what it was not given, it is not told
+exists). What is not plainly covered is not given; the list only says how many there are.
+
+| The star's conversation | Given | Why |
+|---|---|---|
+| A session holds it that the phone's list has (this Mac's, or another Mac's shown here) | yes | The phone reads that whole Chat already |
+| No session holds it; the one that did was in that list when it closed, in the star's own workspace, which the list still draws | yes | **New.** The phone could have read it while it was open, and the person chose to keep these words. They are masked, and no file is read for them |
+| Anything else | no | Not shown to the phone, or nobody can tell any more: it is only counted |
+
+- **Why a closed star may be missing on the phone.** The note that a conversation closed as a listed one (`listedWhenClosed`) is made as
+  its session closes and goes when it is opened again. Where an end can be undone ([0036](0036-ending-a-session-can-wait.md)), the
+  list as the person pressed End is what counts, kept with the session that waits: when the wait is over the lists may show what they
+  did not show then. A star from before the app kept its workspace has no note, nor has one whose session went on to another
+  conversation or ran on another Mac or was listed again because its end failed at first, nor one that was moved, or taken off and
+  put back, since. Nothing is guessed. When the disk refuses a change of a note, it holds at once and is written with the next save;
+  only an app that dies before that starts with the old one.
+- **Refused while it is on screen.** The open words are asked for again every few seconds and leave the screen once the Mac refuses
+  them. A star that is gone and one that is not given get the same answer.
+- **What leaves the Mac.** The beginning of the message, the note, who said it, session and workspace name, when, and the listed
+  session's id. Not the conversation's id, the folder or the host. All of it is masked once more on its way, each text whole before
+  it is cut or put on one line, and a view-only device gets no address that may sign it in (`maskFor`, as in the inbox).
+- **Limits.** The newest 200 stars an answer, and 20,100 characters of one message.
+- **Who is refused.** A device that is not paired or was disconnected (401), and another site's page (403).
+- **Left on the Mac:** starring and taking a star off, its note, moving it, going to the message inside the Chat, and opening a
+  closed conversation again (0009: a phone makes no session).
 
 ## Consequences
 
@@ -54,4 +92,4 @@ kept in the app; the Mac first, the phone in a later change.
 ## Reversal
 
 Stars that people report as «not found» for messages that are plainly there: the fingerprint is too strict for how agents
-rewrite their records. Or people want stars on a phone: then the phone's access rules (0009, 0010) decide what it is given.
+rewrite their records.

@@ -45,6 +45,7 @@ import { handlePhoneInbox, maskFor, maskSentAnswer } from './phoneInbox'
 import type { PhoneInboxDeps } from './phoneInboxRows'
 import type { PhoneSentAnswer } from '../../shared/phoneInbox'
 import { handlePhoneJobs, type PhoneJobsDeps } from './phoneJobs'
+import { handlePhoneStars, type PhoneStarsDeps } from './phoneStars'
 import { chatAttachmentRoot } from '../chatAttachments'
 import { memoRevision, phoneMemoView, restorePhoneMemo, type MemoMask } from './phoneMemo'
 import { readBody, readJson, send } from './PhoneServer'
@@ -169,6 +170,8 @@ export interface PhoneApiDeps {
     inbox?: PhoneInboxDeps
     /** absent: no Autocron routes (phoneJobs.ts) */
     jobs?: PhoneJobsDeps
+    /** absent: no starred messages (phoneStars.ts) */
+    stars?: PhoneStarsDeps
     /** absent: no file routes (phoneFiles.ts) */
     files?: PhoneFilesDeps
     /** where the Chat saves attachments; absent: the app's (chatAttachmentRoot) */
@@ -561,6 +564,7 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
 
     if (await handlePhoneInbox(req, res, path, method, deps)) return
     if (await handlePhoneJobs(req, res, path, method, deps)) return
+    if (await handlePhoneStars(req, res, path, method, deps)) return
 
     const chat = /^\/api\/phone\/chat\/([^/]+)\/([a-z-]+)$/.exec(path)
     if (chat) {

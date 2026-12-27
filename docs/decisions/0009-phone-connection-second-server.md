@@ -1,9 +1,9 @@
 ---
-description: When changing how a phone reaches the app (Settings › Phone), who it lets in, whether a phone may resize a terminal, or what a phone may do with bots, the inbox or Autocron jobs
+description: When changing how a phone reaches the app (Settings › Phone), who it lets in, whether a phone may resize a terminal, or what a phone may do with bots, the inbox, Autocron jobs or starred messages
 authority: Rationale for the phone connection's separate server, its access rule, and the Mac-size terminal
 status: active
 owner: maintainer
-last-reviewed: 2026-12-24
+last-reviewed: 2026-12-26
 ---
 
 # 0009. A phone reaches the app through a second, opt-in server — never the Control API
@@ -248,6 +248,12 @@ has to be seen there, and an answer given there must not be lost without a word.
   In that minute the end of the session's turn is not told on top; a question on its screen is. The other Macs'
   requests are told by those Macs. «A session finished» to its lead (0037) stays off the phone.
 - **Still on the Mac.** Replying in the row, links of other apps, and Send anyway for an answer that may have arrived.
+
+## Amendment 2026-12-26 — the phone reads the starred messages
+
+`GET /api/phone/stars` and `/api/phone/stars/<id>`, for watch and drive devices alike, from the phone page only; nothing is
+written there. With it a phone reads words of a closed session for the first time: which ones, and why the others are only counted,
+is the table in [0032](0032-starred-messages-keep-their-words.md).
 
 ## Amendment 2026-12-13 — offline fallback page in `sw.js` for switching Macs (0024 slice 4)
 

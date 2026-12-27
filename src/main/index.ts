@@ -142,6 +142,7 @@ import { chatAgentOf, chatSendOptions, MAX_CHAT_TEXT_LENGTH, SCREEN_BEHIND_CODE 
 import { relayFeedbackRequest } from './FeedbackRelay'
 import { FeedbackModeState } from './feedbackMode'
 import { setupPhone, phoneConversationListeners, type PhoneSetup } from './phone/phoneSetup'
+import { phoneListed } from './phone/phoneListed'
 import type { UsageList } from '../shared/usageList'
 import { UsageListReader } from './UsageListReader'
 import { AgentSwapReader, runAgentSwapInLoginShell } from './phone/phoneUsage'
@@ -1330,6 +1331,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     memoStarred: (sessionId, stars) => broadcast('memo-starred', { sessionId, stars }),
     onSessionForgotten: (sessionId) => {
         closedMemos.keep(sessionById(sessionId), workspaceNameOf(sessionId))
+        noteStarsOfClosing(sessionId)
         approvalAlerts.forget(sessionId)
         // still stored here: a bot's last conversation goes to its home for the next wake to resume
         botService.noteSession(sessionById(sessionId))
@@ -1370,10 +1372,20 @@ const controlApiService: ControlApiService = new ControlApiService({
     }
 })
 // Settings › Sidebar «Undo After Ending a Session» (decision 0036).
+/** While a session that waited is closed: where it was listed as its end was pressed (EndedSessionsDeps.close). */
+const waitedInList = new Map<string, string | null>()
 const endedSessions = new EndedSessions({
     store,
     enabled: () => (store.get('settings') as UserSettings | undefined)?.undoSessionEnd === true,
-    close: (sessionId) => void controlApiService.closeSession(sessionId),
+    isListed: isPhoneRow,
+    close: (sessionId, listedIn) => {
+        waitedInList.set(sessionId, listedIn)
+        try {
+            controlApiService.closeSession(sessionId)
+        } finally {
+            waitedInList.delete(sessionId)
+        }
+    },
     setRelationsAside: (sessionId) => sessionRelations.setAside(sessionId, allSessionIds()),
     bringRelationsBack: (session) => {
         sessionRelations.bringBack(allSessionIds())
@@ -2395,6 +2407,7 @@ function persistDetectedSession(info: { terminalId: string; cliSessionId: string
         }
         store.set('workspaces', workspaces)
         botService.noteSession(session)
+        starredMessages.conversationOpened(conversationOf(session))
         broadcast('cli-session-detected', {
             workspaceId: ws.id, sessionId: info.terminalId,
             cliSessionId: info.cliSessionId, cliToolName: info.cliToolName, cliCommand: session.cliCommand
@@ -2412,7 +2425,7 @@ const isFolder = (dir: string): boolean => {
         return false
     }
 }
-// Starred messages: made in the Chat view, listed in the sidebar. This Mac's windows only — no phone, no Control API.
+// Starred messages: made in the Chat view, listed in the sidebar. A phone reads them (phoneStars.ts) — no Control API.
 const starredMessages = new StarredMessages({
     store: new StarStore(path.join(app.getPath('userData'), 'starred-messages.json')),
     conversation: (sessionId, ref) => conversationService.turnToStar(sessionId, ref),
@@ -2427,7 +2440,7 @@ const starredMessages = new StarredMessages({
         const session = workspace?.sessions.find((s) => s.id === sessionId)
         if (!workspace || !session) return null
         const place = session.remote ? { remoteHost: session.remote.host } : { cwd: session.cwd || workspace.path, command: savedCommandOf(session), claudeConfigDir: claudeHomeOf(session) }
-        return { name: session.name, workspaceName: workspace.name, ...place }
+        return { name: session.name, workspaceName: workspace.name, workspaceId: workspace.id, ...place }
     },
     openSession: (conversation) => storedWorkspaces().flatMap((w) => w.sessions ?? []).find((s) => {
         const held = conversationOf(s)
@@ -2455,6 +2468,19 @@ const starredMessages = new StarredMessages({
     },
     changed: () => broadcast('stars-changed', starredMessages.list())
 })
+
+function noteStarsOfClosing(sessionId: string): void {
+    const workspace = storedWorkspaces().find((w) => w.sessions?.some((s) => s.id === sessionId))
+    const session = workspace?.sessions.find((s) => s.id === sessionId)
+    if (!workspace || !session) return
+    const waited = waitedInList.get(sessionId)
+    starredMessages.sessionClosing({ id: sessionId, conversation: conversationOf(session) }, () => (waited !== undefined ? waited : isPhoneRow(sessionId) ? workspace.id : null))
+}
+
+function isPhoneRow(sessionId: string): boolean {
+    const from = { workspaces: storedWorkspaces(), settings: store.get('settings') as UserSettings | undefined, folders: (store.get('folders') || []) as WorkspaceFolder[] }
+    return phoneListed(from, sessionRelations.list()).some((entry) => entry.session.id === sessionId)
+}
 
 // Phone connection (Settings › Phone): a second server, off by default, set up once the app is ready.
 let phone: PhoneSetup | null = null
@@ -3941,6 +3967,7 @@ app.whenReady().then(async () => {
         if (cliCommand) session.cliCommand = cliCommand
         store.set('workspaces', workspaces)
         botService.noteSession(session)
+        starredMessages.conversationOpened(conversationOf(session))
         // The window's own copy of the session learns it too: the Chat button reads it, and a session
         // started from a template (`cldy` …) showed no Chat until the app restarted (fb a0699080 · fcd92be3).
         broadcast('cli-session-detected', { workspaceId, sessionId, cliSessionId, cliToolName, cliCommand: session.cliCommand })
@@ -6835,6 +6862,7 @@ app.whenReady().then(async () => {
             unread: () => inboxUnread,
             markSeen: (requests) => markInboxSeen(requests)
         },
+        stars: { list: () => starredMessages.list(), text: (id) => starredMessages.text(id) },
         jobs: {
             own: () => cronService.views(),
             others: () => ({ macs: hostCatalog.otherMacs(), items: hostCatalog.items('cron').filter((entry) => !entry.own).map(({ owner, item }) => ({ owner, item })) }),

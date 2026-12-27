@@ -849,11 +849,12 @@ Any session may append to `## Open` without running a curation skill.
 - Trigger: 별표가 다른 말로 갔다는 제보, 또는 에이전트가 턴 id 를 기록에 남기기 시작할 때.
 - Owner: 없음
 
-### 폰에서 별표 보기·달기 (952d50ec · 2f128ff1 · c899d111 의 폰 짝)
-- Discovered: 2026-12-22. Mac 은 별표 하나로 끝났다(「메시지 태그」 — 사람 결정 12-22: 저장·할 일 구분 없음, [`decisions/0032`](decisions/0032-starred-messages-keep-their-words.md)).
-- Evidence: 폰 Chat 에는 별 버튼이 없다(`phoneChatTransport` 에 `stars` 없음). 목업은 별표 리뷰 페이지 8·9번 — 답·내 말의 별, 목록 ⋯ › Starred, 닫힌 세션은 보관한 글만(0009).
-- Why deferred: 사람이 「Mac 먼저, 폰은 다음 PR」로 정했다. 폰에 보관한 글을 주는 길이라 접근 규칙(0009·0010)을 같이 봐야 한다.
-- Trigger: Mac 별표가 머지된 뒤 바로 다음 PR.
+### 폰에서 별표 달기·빼기 · 그 말로 바로 가기 · 메모 (952d50ec · 2f128ff1 · c899d111 의 폰 짝)
+- Discovered: 2026-12-22. 보기는 됐다(사람 결정 2026-12-26, 모든 폰이 읽기만 — [`decisions/0032`](decisions/0032-starred-messages-keep-their-words.md) 고침).
+- Evidence: 폰 Chat 에는 별 버튼이 없다(`phoneChatTransport` 에 `stars` 없음). 목록에서 글을 눌러도 그 세션의 Chat 까지만 가고 그 말로는 안 간다. 메모 고치기·별 옮기기는 Mac 만.
+- 안 주는 별: 폴더가 지워진 워크트리의 닫힌 세션과 다른 맥에서 닫힌 세션은 수만 보인다. 폰이 볼 수 있던 세션인지 알 수 없어서다 — 주려면 별을 달 때 그것을 함께 적어야 한다.
+- Why deferred: 쓰는 길은 폰 접근 규칙(0009)을 따로 봐야 하고, 그 말로 가려면 대화 id 없이 main 이 자리를 정해 줘야 한다.
+- Trigger: 폰에서 별을 달거나 옮기고 싶다는 제보.
 - Owner: 없음
 
 ### All sessions — 세션 폴더 여러 개 골라 거르기 · 정렬 바꾸기 (b592c929 남은 것, 기능 요청)

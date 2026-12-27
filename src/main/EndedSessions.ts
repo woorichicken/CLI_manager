@@ -6,11 +6,13 @@ import { indexAfter, placeInList, type EndedSessionRow, type PlaceInList, type R
 /** The sessions whose end waits: kept on disk, so an app that dies meanwhile ends them at its next start. */
 export const ENDED_SESSIONS_KEY = 'endedSessions'
 
-interface WaitingEnd extends PlaceInList {
+export interface WaitingEnd extends PlaceInList {
     workspaceId: string
     /** That workspace's parent, when it is a worktree's. */
     parentWorkspaceId?: string
     session: TerminalSession
+    /** It was a row of the phone's list as its end was pressed. Absent: it was not, or nobody can tell. */
+    wasListed?: true
     /** The workspace it was listed in again, by an end or an Undo that was then not written in full. */
     listedIn?: string
     endsAt: number
@@ -18,11 +20,19 @@ interface WaitingEnd extends PlaceInList {
     endFailed?: true
 }
 
+/** What is stored under ENDED_SESSIONS_KEY; anything else that is there counts as none. */
+export const waitingEnds = (stored: unknown): WaitingEnd[] => (Array.isArray(stored) ? stored.filter((entry) => typeof entry?.session?.id === 'string') : [])
+
 export interface EndedSessionsDeps {
     store: { get(key: string): unknown; set(key: string, value: unknown): void }
     enabled(): boolean
-    /** The ordinary close (ControlApiService.closeSession): reads the session from the store, where it is again by then. */
-    close(sessionId: string): void
+    /** Whether the phone's list shows it now. */
+    isListed?(sessionId: string): boolean
+    /**
+     * The ordinary close (ControlApiService.closeSession): reads the session from the store, where it is again by then. `listedIn`:
+     * the workspace it was a row of the phone's list in as its end was pressed, or null — not to be counted again now.
+     */
+    close(sessionId: string, listedIn: string | null): void
     setRelationsAside(sessionId: string): void
     bringRelationsBack(session: TerminalSession): void
     /** Writes a memo into a record that is not in the store (HostMemos.writeInto). */
@@ -77,6 +87,7 @@ export class EndedSessions {
             workspaceId,
             parentWorkspaceId: workspace.parentWorkspaceId,
             session: workspace.sessions[at],
+            ...(this.isListed(sessionId) ? { wasListed: true as const } : {}),
             endsAt: Date.now() + this.deps.waitMs,
             ...placeInList(workspace.sessions.map((s) => s.id), sessionId, waitingHere)
         }
@@ -94,6 +105,15 @@ export class EndedSessions {
         this.startTimer(sessionId)
         this.deps.changed(this.rows())
         return true
+    }
+
+    private isListed(sessionId: string): boolean {
+        try {
+            return this.deps.isListed?.(sessionId) ?? false
+        } catch (error) {
+            console.error('[ended-sessions] could not tell whether', sessionId, 'is listed:', error)
+            return false
+        }
     }
 
     /** The session is listed and goes on — the disk did not take its end, or Undo put it back: it must not be ended when the app quits. */
@@ -200,7 +220,7 @@ export class EndedSessions {
             console.error('[ended-sessions] could not bring back the relations of', sessionId, error)
         }
         try {
-            this.deps.close(sessionId)
+            this.deps.close(sessionId, entry.wasListed ? entry.workspaceId : null)
         } catch (error) {
             console.error('[ended-sessions] could not end', sessionId, error)
         }
@@ -237,12 +257,12 @@ export class EndedSessions {
 
     /** At startup: what waited when the last run died is ended now. */
     recover(): void {
-        const stored = this.deps.store.get(ENDED_SESSIONS_KEY)
-        if (!Array.isArray(stored) || stored.length === 0) return
+        const stored = waitingEnds(this.deps.store.get(ENDED_SESSIONS_KEY))
+        if (stored.length === 0) return
         const here = new Set(this.workspaces().flatMap((w) => w.sessions ?? []).map((s) => s.id))
-        for (const entry of stored as WaitingEnd[]) {
+        for (const entry of stored) {
             // still listed: the run died before the session left the list, so to the person it never ended
-            if (typeof entry?.session?.id === 'string' && !here.has(entry.session.id)) this.waiting.set(entry.session.id, entry)
+            if (!here.has(entry.session.id)) this.waiting.set(entry.session.id, entry)
         }
         this.finishAll()
         for (const entry of [...this.waiting.values()]) this.tryLater(entry)
@@ -263,6 +283,8 @@ export class EndedSessions {
             const listed = sessions.find((s) => s.id === entry.session.id)
             if (!listed) continue
             entry.session = listed
+            // it went on in the list, where it can be hidden or take up another conversation
+            delete entry.wasListed
             return { workspaceId: id, order: sessions.map((s) => s.id) }
         }
         if (workspaces.some((w) => w.id === entry.listedIn)) return null
