@@ -223,10 +223,10 @@ test('T890 asked of the Mac it runs on: made, started, restarted, removed; a loo
 })
 
 test('T898 a first prompt nobody saw go in is not called unsent: it may be in, and sent again it would run twice', async () => {
-    const say = async (typed: LoopTypeResult): Promise<string | null> => ControlApiService.prototype.typeFirstLoopPrompt.call({
-        controlGeneration: () => 1, waitForStartup: async () => true, typeIntoLoop: async () => typed,
+    const say = async (typed: LoopTypeResult): Promise<string | null> => ControlApiService.prototype.typeFirstLoopPrompt.call(Object.assign(Object.create(ControlApiService.prototype), {
+        firstPrompts: new Set(), controlGeneration: () => 1, waitForStartup: async () => true, typeIntoLoop: async () => typed,
         deps: { mirror: { showsAwaitingInput: () => false }, terminals: { foregroundProgram: async () => 'claude' } }
-    } as unknown as ControlApiService, 'term', 'go')
+    }), 'term', 'go')
     expect(await say('submitted')).toBeNull()
     for (const maybe of ['lost', 'released'] as const) {
         expect(await say(maybe), maybe).toMatch(/check the (loop|terminal) before sending/)

@@ -12,7 +12,8 @@ import { ConversationService, type ConversationServiceDeps } from '../../src/mai
 import { CronStore } from '../../src/main/CronStore'
 import { RemoteSessions } from '../../src/main/RemoteSessions'
 import { ScreenWipeGuard } from '../../src/main/screenWipeGuard'
-import { RemoteTranscripts } from '../../src/main/RemoteTranscripts'
+import { batchRemoteConversations, RemoteTranscripts } from '../../src/main/RemoteTranscripts'
+import { preferredSessionView } from '../../src/shared/agentCommand'
 import { TranscriptReader } from '../../src/main/TranscriptReader'
 import { PtyDaemonClient, ptyDaemonPaths } from '../../src/main/ptyDaemon/PtyDaemonClient'
 import * as remoteResume from '../../src/main/remoteResume'
@@ -207,7 +208,8 @@ function app(kind: Kind, own?: string) {
     const scope: Record<string, unknown> = {
         ...remoteResume,
         terminalManager: tm, terminalMirror: mirror, remoteSessions, store, sessionById, statSync: () => ({ size: 1 }), path, os, process,
-        remoteSshControlDir: path.join(os.tmpdir(), 't844-ssh'), RemoteTranscripts: Transcripts, app: { getPath: () => path.join(os.tmpdir(), 't844-none') },
+        remoteSshControlDir: path.join(os.tmpdir(), 't844-ssh'), RemoteTranscripts: Transcripts,
+        batchRemoteConversations, preferredSessionView, storedWorkspaces: () => store.get('workspaces'), remoteBots: { botOf: () => undefined }, app: { getPath: () => path.join(os.tmpdir(), 't844-none') },
         broadcast: () => {}, ptyPidOf: () => 1, cliSessionTracker, conversationService: { isWatched: () => false }, hostCatalog: { inputRefusal: () => null },
         ipcMain: { handle: (name: string, handler: (event: unknown, id: string) => Promise<string | undefined>) => { handlers[name] = handler } },
         setTimeout: (run: () => void, ms: number) => setTimeout(run, ms / FASTER)
