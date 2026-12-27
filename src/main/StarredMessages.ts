@@ -2,20 +2,24 @@ import { randomUUID } from 'crypto'
 import type { ChatAgent, ConversationTurn } from '../shared/conversation'
 import { findStarredTurn, isSameConversation, isSameMessage, STAR_NOTE_MAX, wordsOf, type ConversationPlace, type ReadTurns, type StarMoveResult, type StarReach, type StarredMessage, type StarReopenResult, type StarResult, type StarTurnRef } from '../shared/stars'
 import { splitReply } from '../shared/replyTo'
+import { cutText } from '../shared/cutText'
 import { userTurnWords } from '../renderer/src/components/ChatView/chatLib'
 import { answerText, threadQuote } from '../renderer/src/components/ChatView/threadTurns'
 import { maskSecretLines } from './maskSecrets'
+import { maskOneLine, maskText } from './maskText'
 import type { StarStore, StoredStar } from './StarStore'
 
 /** The kept copy of one message; past this it is cut. */
 export const STAR_TEXT_MAX = 20_000
 /** Read well past the cut, so a secret across it is masked whole. */
 const MASKED_AT_MOST = STAR_TEXT_MAX * 4
+const PREVIEW_MAX = 240
 const CUT_MARK = '\n\n… (cut)'
 
 export interface StarSession {
     name: string
     workspaceName: string
+    workspaceId?: string
     remoteHost?: string
     cwd?: string
     command?: string
@@ -42,11 +46,16 @@ const listed = ({ text: _text, command: _command, claudeConfigDir: _home, ...sho
 
 const failure = (error: unknown): { ok: false; message: string } => ({ ok: false, message: error instanceof Error ? error.message : String(error) })
 
-const masked = (text: string): string => maskSecretLines(text.split('\n'), { joinLines: false }).lines.join('\n')
+const maskLines = (lines: string[]): string[] => maskSecretLines(lines, { joinLines: false }).lines
+const masked = (text: string): string => maskText(text, maskLines)
+const maskedLine = (text: string): string => maskOneLine(text, maskLines)
 
-/** One line, masked before it is cut, as the kept words are. */
+/** The beginning of a message for a list, from its words as they are kept. */
+export const starPreview = (text: string): string => threadQuote(splitReply(text).words) || cutText(text.trim(), PREVIEW_MAX)
+
+/** Masked before it is cut, as the kept words are. */
 function keptNote(note: string): string {
-    const line = masked(note.replace(/\s+/g, ' ').trim())
+    const line = maskedLine(note)
     return line.length <= STAR_NOTE_MAX ? line : line.slice(0, STAR_NOTE_MAX).replace(/[\uD800-\uDBFF]$/, '')
 }
 
@@ -76,12 +85,13 @@ function starOn({ agent, read }: { agent: ChatAgent; read: ReadTurns }, turnInde
         words: wordsOf(turn),
         ...(turn.role === 'assistant' && turnIndex === read.turns.length - 1 ? { mayGrow: true as const } : {}),
         saidAt: turn.end_ts ?? turn.ts,
-        preview: threadQuote(splitReply(text).words) || text.trim().slice(0, 240),
+        preview: starPreview(text),
         text,
         sessionId,
-        sessionName: masked(session.name),
-        workspaceName: masked(session.workspaceName),
-        ...(turn.via?.from ? { from: masked(turn.via.from) } : {}),
+        sessionName: maskedLine(session.name),
+        workspaceName: maskedLine(session.workspaceName),
+        ...(session.workspaceId ? { workspaceId: session.workspaceId } : {}),
+        ...(turn.via?.from ? { from: maskedLine(turn.via.from) } : {}),
         ...(session.remoteHost ? { remoteHost: session.remoteHost } : {}),
         ...(session.cwd ? { cwd: session.cwd } : {}),
         ...(command && masked(command) === command ? { command } : {}),
@@ -95,7 +105,9 @@ export class StarredMessages {
     private readonly reopening = new Map<string, Promise<StarReopenResult>>()
     private readonly beforeFirstMove = new Map<string, StoredStar>()
 
-    constructor(private readonly deps: StarredMessagesDeps) {}
+    constructor(private readonly deps: StarredMessagesDeps) {
+        deps.store.onTakenOver = deps.changed
+    }
 
     list(): StarredMessage[] {
         return this.deps.store.list().map(listed)
@@ -111,6 +123,7 @@ export class StarredMessages {
 
     star(sessionId: string, ref: StarTurnRef): StarResult {
         try {
+            this.deps.store.catchUp()
             const target = this.deps.conversation(sessionId, ref)
             const session = this.deps.session(sessionId)
             if (!target || !session) return { ok: false, message: MESSAGE_CHANGED }
@@ -129,8 +142,37 @@ export class StarredMessages {
         }
     }
 
+    /**
+     * A session is about to close. A star of the conversation it holds is on record as listed only when the lists showed that session
+     * in the star's own workspace — `listedIn`, null when they did not or nobody can tell. One made here in another conversation is
+     * not: nothing tells how that one ended.
+     */
+    sessionClosing(session: { id: string; conversation?: ConversationPlace }, listedIn: () => string | null): void {
+        const { id, conversation } = session
+        let place: string | null | undefined
+        this.noteListed((star) => {
+            if (!conversation || !isSameConversation(star, conversation)) return star.sessionId === id ? false : undefined
+            if (place === undefined) place = listedIn()
+            return place !== null && star.workspaceId === place
+        })
+    }
+
+    /** Open in a session again: how it closed before says nothing of how it goes on. */
+    conversationOpened(conversation: ConversationPlace | undefined): void {
+        this.noteListed((star) => (conversation && isSameConversation(star, conversation) ? false : undefined))
+    }
+
+    private noteListed(listed: (star: StoredStar) => boolean | undefined): void {
+        try {
+            this.deps.store.setListed(listed)
+        } catch (error) {
+            console.error('[stars] could not write down where a session closed', error)
+        }
+    }
+
     move(id: string, sessionId: string | null, goesOn: boolean, ref?: StarTurnRef): StarMoveResult {
         try {
+            this.deps.store.catchUp()
             const star = this.deps.store.get(id)
             if (!star) return { ok: false, message: GONE }
             const session = sessionId === null ? null : this.deps.session(sessionId)
@@ -163,6 +205,12 @@ export class StarredMessages {
     }
 
     undoMove(id: string, sessionId: string | null = null): StarResult {
+        try {
+            this.deps.store.catchUp()
+        } catch (error) {
+            console.error('[stars] could not undo a move', error)
+            return failure(error)
+        }
         const star = this.deps.store.get(id)
         const first = this.beforeFirstMove.get(id)
         if (!star) return { ok: false, message: GONE }

@@ -611,6 +611,8 @@ export const PHONE_API = {
     bots: '/api/phone/bots',
     inbox: '/api/phone/inbox',
     jobs: '/api/phone/jobs',
+    /** GET: the starred messages · GET `/api/phone/stars/<id>`: the kept words of one. Nothing here is written */
+    stars: '/api/phone/stars',
     /** POST `{ checklistId, itemId, askId?, text }`: answer a bot's question (drive devices) */
     botAnswer: '/api/phone/checklist-items/answer'
 } as const

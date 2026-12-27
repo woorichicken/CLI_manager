@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Bell, CalendarClock, Gauge, Layers, MessageSquareWarning, MoreHorizontal } from 'lucide-react'
+import { Bell, CalendarClock, Gauge, Layers, MessageSquareWarning, MoreHorizontal, Star } from 'lucide-react'
 import type { PhoneDockItem, PhoneMac, PhoneMe, PhoneSession, PhoneSessionsResponse } from '../../../shared/phone'
 import { getMe, getSessions, PhoneApiError } from './api'
 import { candidateFallbackMacs, clearOfflineSelfRetry, fallbackTargetUrl, pickFirstReachableMac, probeMacImage, readStoredPhoneMacs, writeStoredPhoneMacs } from './macFallback'
@@ -19,6 +19,7 @@ import { PhoneFilePanel, type PhoneDockDocTarget, type PhoneFileTarget } from '.
 import { openPhoneFeedback, phoneFeedbackConfigured, PhoneFeedback } from './feedback/PhoneFeedback'
 import { PhoneSettingsMenu } from './PhoneSettingsMenu'
 import { PhoneUsagePanel } from './PhoneUsagePanel'
+import { isStarsEntry, PhoneStarredPanel, starOfEntry, STARS_ENTRY } from './PhoneStarredPanel'
 import { HandoffNoticeToast } from '../components/ChatView/HandoffNoticeToast'
 import { parseSessionLink } from '../utils/sessionLink'
 import { setSessionCatalog } from '../utils/sessionMentions'
@@ -60,10 +61,12 @@ const USAGE_ENTRY = 'phone-usage'
  */
 const BOARD_ENTRY = 'phone-board'
 const MAP_ENTRY = 'phone-map'
-/** The inbox and Autocron, each open while its entry is the current one, as the Board is: Back from a session opened there lands on it again. */
-const WORK_ENTRIES = { inbox: 'phone-inbox', jobs: JOBS_ENTRY } as const
+/** The inbox, Autocron and the starred messages, each open while its entry is the current one, as the Board is: Back from a session opened there lands on it again. */
+const WORK_ENTRIES = { inbox: 'phone-inbox', jobs: JOBS_ENTRY, stars: STARS_ENTRY } as const
 type WorkPanel = keyof typeof WORK_ENTRIES
-const workPanelOf = (state: unknown): WorkPanel | null => (state === WORK_ENTRIES.inbox ? 'inbox' : isJobsEntry(state) ? 'jobs' : null)
+const workPanelOf = (state: unknown): WorkPanel | null => (state === WORK_ENTRIES.inbox ? 'inbox' : isJobsEntry(state) ? 'jobs' : isStarsEntry(state) ? 'stars' : null)
+/** One job or one star: an entry of its own on its list's. */
+const isItemEntry = (state: unknown): boolean => jobOfEntry(state) !== null || starOfEntry(state) !== null
 /**
  * The entry the session's Related sheet pushed (same address). On a wide screen the list stays tappable beside the
  * sheet, so Board, Dock, Usage or a row can be opened over it: each takes this entry's place, as they take one
@@ -401,14 +404,14 @@ export function PhoneApp() {
         setRelatedOpen(false)
     }, [])
 
-    /** A view opened over one Autocron job takes the place of the panel, which is two entries deep there: the job's comes off first. */
-    const overJob = useCallback((show: () => void) => {
-        if (jobOfEntry(window.history.state) === null) return show()
+    /** A view opened over one job or one star takes the place of the panel, which is two entries deep there: the item's comes off first. */
+    const overItem = useCallback((show: () => void) => {
+        if (!isItemEntry(window.history.state)) return show()
         afterHistoryBack(show)
         window.history.back()
     }, [])
 
-    const openDockPanel = useCallback(() => overJob(() => {
+    const openDockPanel = useCallback(() => overItem(() => {
         setDrawer(false)
         // on a wide screen the list stays tappable under an open panel: a second entry would make ✕ take two presses
         if (readRoute().dockPanel) return
@@ -421,7 +424,7 @@ export function PhoneApp() {
         if (isViewEntry(window.history.state)) window.history.replaceState(DOCK_PANEL_ENTRY, '', addressWithDockPanel(true))
         else window.history.pushState(DOCK_PANEL_ENTRY, '', addressWithDockPanel(true))
         setRoute(readRoute())
-    }), [overJob])
+    }), [overItem])
 
     const closeDockPanel = useCallback(() => {
         if (window.history.state === DOCK_PANEL_ENTRY) {
@@ -483,7 +486,7 @@ export function PhoneApp() {
         }
     }, [])
 
-    const openUsage = useCallback(() => overJob(() => {
+    const openUsage = useCallback(() => overItem(() => {
         setDrawer(false)
         // on a wide screen the list stays tappable under the view: a second entry would make ✕ take two presses
         if (window.history.state === USAGE_ENTRY) return
@@ -497,7 +500,7 @@ export function PhoneApp() {
         setWorkPanel(null)
         setRelatedOpen(false)
         setUsageOpen(true)
-    }), [overJob])
+    }), [overItem])
     const closeUsage = useCallback(() => {
         setUsageOpen(false)
         // ✕ takes back the entry opening it pushed, so the next Back leaves the page where it was
@@ -513,7 +516,7 @@ export function PhoneApp() {
         return () => window.removeEventListener('popstate', pop)
     }, [usageOpen])
 
-    const openBoard = useCallback(() => overJob(() => {
+    const openBoard = useCallback(() => overItem(() => {
         setDrawer(false)
         // on a wide screen the list stays tappable under the Board: a second entry would make ✕ take two presses
         if (window.history.state === BOARD_ENTRY) {
@@ -530,7 +533,7 @@ export function PhoneApp() {
         else window.history.pushState(BOARD_ENTRY, '', addressWithDockPanel(false))
         setRoute(readRoute())
         setBoardOpen(true)
-    }), [overJob])
+    }), [overItem])
     const closeBoard = useCallback(() => {
         setBoardOpen(false)
         setMapOpen(false)
@@ -539,7 +542,7 @@ export function PhoneApp() {
         if (window.history.state === BOARD_ENTRY) window.history.back()
     }, [])
 
-    const openMap = useCallback(() => overJob(() => {
+    const openMap = useCallback(() => overItem(() => {
         setDrawer(false)
         if (window.history.state === MAP_ENTRY) {
             setMapOpen(true)
@@ -553,14 +556,14 @@ export function PhoneApp() {
         else window.history.pushState(MAP_ENTRY, '', addressWithDockPanel(false))
         setRoute(readRoute())
         setMapOpen(true)
-    }), [overJob])
+    }), [overItem])
     const closeMap = useCallback(() => {
         setMapOpen(false)
         setWorkPanel(null)
         if (window.history.state === MAP_ENTRY) window.history.back()
     }, [])
 
-    const openWorkPanel = useCallback((panel: WorkPanel) => overJob(() => {
+    const openWorkPanel = useCallback((panel: WorkPanel) => overItem(() => {
         setDrawer(false)
         setUsageOpen(false)
         setRelatedOpen(false)
@@ -572,11 +575,10 @@ export function PhoneApp() {
         }
         setRoute(readRoute())
         setWorkPanel(panel)
-    }), [overJob])
+    }), [overItem])
     const closeWorkPanel = useCallback(() => {
         setWorkPanel(null)
-        // a job's own entry lies on the list's
-        if (workPanelOf(window.history.state) !== null) window.history.go(jobOfEntry(window.history.state) ? -2 : -1)
+        if (workPanelOf(window.history.state) !== null) window.history.go(isItemEntry(window.history.state) ? -2 : -1)
     }, [])
 
     // the session's Related sheet: drawn by SessionScreen, its entry kept here with the panels' (see RELATED_ENTRY)
@@ -790,6 +792,9 @@ export function PhoneApp() {
                             </button>
                             {listMore && (
                                 <div className="phone-menu" role="menu" data-testid="phone-list-more-menu" onClick={() => setListMore(false)}>
+                                    <button type="button" role="menuitem" className="phone-menu-item" data-testid="phone-stars-entry" onClick={() => openWorkPanel('stars')}>
+                                        <Star size={15} aria-hidden="true" /> Starred
+                                    </button>
                                     <button type="button" role="menuitem" className="phone-menu-item" data-testid="phone-jobs-entry" onClick={() => openWorkPanel('jobs')}>
                                         <CalendarClock size={15} aria-hidden="true" /> Autocron
                                     </button>
@@ -824,7 +829,7 @@ export function PhoneApp() {
                         if (tab === 'map') return openMap()
                         setLayout(tab)
                         if (!wide && session && !drawer) {
-                            overJob(() => navigate(null, null, isViewEntry(window.history.state)))
+                            overItem(() => navigate(null, null, isViewEntry(window.history.state)))
                             return
                         }
                         if (boardOpen) closeBoard()
@@ -883,6 +888,7 @@ export function PhoneApp() {
                 />
             )}
             {workPanel === 'jobs' && <PhoneJobsPanel role={me.role} macName={me.macName ?? 'This Mac'} onClose={closeWorkPanel} onOpenSession={openBotSession} />}
+            {workPanel === 'stars' && <PhoneStarredPanel onClose={closeWorkPanel} onOpenSession={openBotSession} />}
             {dockPanelOpen && <PhoneDockPanel onClose={closeDockPanel} onOpenSession={openDockSession} {...(me.role === 'drive' ? { onOpenDoc: openDockDoc } : {})} />}
             {dockPanelOpen && dockFile && me.role === 'drive' && ('dock' in dockFile || opensAsDocument(dockFile) ? (
                 <PhoneDocPanel

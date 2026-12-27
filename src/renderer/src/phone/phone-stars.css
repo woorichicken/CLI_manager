@@ -1,0 +1,119 @@
+/* Starred (PhoneStarredPanel): the Dock panel's frame, and the kept words in the phone's sheet (phone.css .phone-end-sheet). */
+
+.phone-stars-panel > .phone-dock-head .phone-icon-button {
+    width: 44px;
+    height: 44px;
+    margin: -4px -8px -4px 0;
+}
+.phone-stars-icon {
+    color: var(--ph-ln-fbbf24);
+}
+.phone-stars-panel .phone-dock-order {
+    text-align: left;
+    font-size: 12px;
+}
+.phone-stars-note {
+    padding: 20px 16px;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--text-secondary);
+}
+
+.phone-star-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+    padding: 12px;
+    text-align: left;
+    color: var(--text-primary);
+    border-bottom: 1px solid var(--border-color);
+}
+.phone-star-row:active {
+    background: var(--button-hover-bg);
+}
+.phone-star-words {
+    font-size: 14px;
+    line-height: 1.45;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+.phone-star-note {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--ph-fg-fbbf24);
+    overflow-wrap: anywhere;
+}
+.phone-star-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--text-secondary);
+}
+.phone-star-where {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.phone-star-closed {
+    flex-shrink: 0;
+    padding: 0 7px;
+    font-size: 11px;
+    border: 1px solid var(--ph-ln-255-255-255-018);
+    border-radius: 999px;
+}
+.phone-star-age {
+    flex-shrink: 0;
+}
+
+.phone-star-sheet {
+    max-height: calc(var(--phone-visible-height, 100dvh) - 24px);
+}
+.phone-star-kept {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-height: 0;
+    padding-left: 12px;
+    border-left: 2px solid var(--ph-ln-fbbf24);
+}
+.phone-star-text {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    font-size: 15px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
+    -webkit-user-select: text;
+}
+.phone-star-from {
+    flex-shrink: 0;
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+}
+.phone-star-sheet .phone-star-note {
+    flex-shrink: 0;
+}
+.phone-star-foot {
+    flex-shrink: 0;
+    justify-content: stretch;
+}
+.phone-star-foot .phone-end-button {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0 8px;
+}

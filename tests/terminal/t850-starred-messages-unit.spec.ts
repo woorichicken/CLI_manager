@@ -237,6 +237,190 @@ test.describe('T850 the file', () => {
         expect(fs.readdirSync(dir)).toEqual(['starred-messages.json'])
     })
 
+    test.describe('open in two apps', () => {
+        const onDisk = (): Record<string, StoredStar> => Object.fromEntries(new StarStore(file()).list().map((star) => [star.id, star]))
+        /** Three stars, s-9 taken off in the second, and what the first then does to s-1, s-2 and a new one. */
+        const both = (closed = false): { first: StarStore; second: StarStore } => {
+            const first = new StarStore(file())
+            for (const n of [1, 2, 3, 9]) first.add(starOn(said, n, { note: 'before' }))
+            if (closed) first.setListed(() => true)
+            const second = new StarStore(file())
+            second.remove('s-9')
+            return { first, second }
+        }
+        const change = (first: StarStore): void => {
+            first.setNote('s-1', 'after')
+            first.remove('s-2')
+            first.add(starOn(said, 4))
+        }
+
+        for (const [name, write] of [
+            ['a session that closes', (store) => store.setListed((star) => (star.id === 's-3' ? true : undefined))],
+            ['a new star', (store) => store.add(starOn(said, 5))],
+            ['a star taken off', (store) => store.remove('s-3')],
+            ['one put back', (store) => store.restore('s-9')],
+            ['a note', (store) => store.setNote('s-3', 'mine')],
+            ['a star moved', (store) => store.replace(starOn(said, 3, { text: 'moved' }))]
+        ] as Array<[string, (store: StarStore) => unknown]>) {
+            test(`${name} in one leaves what the other wrote`, () => {
+                const { first, second } = both()
+                change(first)
+                write(second)
+                const now = onDisk()
+                expect(now['s-1']).toMatchObject({ note: 'after' })
+                expect(now['s-2']).toBeUndefined()
+                expect(now['s-4']).toBeDefined()
+                expect(second.list(), 'and has it from there on').toEqual(Object.values(now))
+                first.setNote('s-4', 'mine')
+                const { listedWhenClosed: _note, ...third } = now['s-3'] ?? {}
+                expect(onDisk(), 'and the other way round, but for the note of a close').toEqual({ ...now, ...(now['s-3'] ? { 's-3': third } : {}), 's-4': { ...now['s-4'], note: 'mine' } })
+            })
+        }
+
+        test('the same size and the same time are not the same file', () => {
+            const { first, second } = both()
+            const { mtime, size } = fs.statSync(file())
+            first.setNote('s-1', 'AFTER!')
+            fs.utimesSync(file(), mtime, mtime)
+            expect(fs.statSync(file()).size).toBe(size)
+            second.setListed((star) => (star.id === 's-3' ? true : undefined))
+            expect(onDisk()['s-1'].note).toBe('AFTER!')
+        })
+
+        test('what the disk refused from one is put on what the other wrote since', () => {
+            const { first, second } = both(true)
+            fs.chmodSync(dir, 0o500)
+            try {
+                expect(() => second.setListed((star) => (star.id === 's-1' ? false : undefined))).toThrow()
+            } finally {
+                fs.chmodSync(dir, 0o700)
+            }
+            change(first)
+            expect(onDisk()['s-1'].listedWhenClosed, 'not yet').toBe(true)
+            second.setListed(() => undefined)
+            const now = onDisk()
+            expect(now['s-1']).toMatchObject({ note: 'after' })
+            expect(now['s-1'].listedWhenClosed).toBeUndefined()
+            expect(now['s-3'].listedWhenClosed).toBe(true)
+            expect(Object.keys(now).sort()).toEqual(['s-1', 's-3', 's-4'])
+        })
+
+        test('what holds no more, noted while the file could not be read, holds against what it says then', () => {
+            const { second } = both(true)
+            const whole = fs.readFileSync(file())
+            fs.writeFileSync(file(), '')
+            expect(() => second.setListed((star) => (star.id === 's-1' ? false : undefined))).toThrow(/left as it is/)
+            fs.writeFileSync(file(), whole)
+            second.setNote('s-3', 'mine')
+            expect(second.get('s-1')!.listedWhenClosed).toBeUndefined()
+            const now = onDisk()
+            expect(now['s-1'].listedWhenClosed).toBeUndefined()
+            expect(now['s-3']).toMatchObject({ note: 'mine', listedWhenClosed: true })
+        })
+
+        const closedBefore = (): Buffer => {
+            both(true)
+            return fs.readFileSync(file())
+        }
+        for (const [name, meanwhile] of [
+            ['could not be read', (second, theirs) => {
+                fs.writeFileSync(file(), '')
+                expect(() => second.setListed(() => false)).toThrow(/left as it is/)
+                fs.writeFileSync(file(), theirs)
+            }],
+            ['was not there', (second, theirs) => {
+                fs.rmSync(file())
+                second.setListed(() => false)
+                fs.writeFileSync(file(), theirs)
+            }],
+            ['is an older one again', (second, theirs) => {
+                second.setListed(() => false)
+                fs.writeFileSync(file(), theirs)
+            }],
+            ['has a star this app did not know', (second, theirs) => {
+                second.remove('s-3')
+                fs.writeFileSync(file(), theirs)
+            }]
+        ] as Array<[string, (second: StarStore, theirs: Buffer) => void]>) {
+            test(`a file that ${name}: its stars are taken over, no note of a close with them`, () => {
+                const theirs = closedBefore()
+                fs.rmSync(file())
+                const { second } = both()
+                meanwhile(second, theirs)
+                second.catchUp()
+                const saved = (JSON.parse(theirs.toString()) as { stars: StoredStar[] }).stars
+                expect(saved.map(({ id, listedWhenClosed }) => [id, listedWhenClosed])).toEqual([['s-3', true], ['s-2', true], ['s-1', true]])
+                const taken = saved.map(({ listedWhenClosed: _note, ...star }) => star)
+                expect(second.list()).toEqual(taken)
+                fs.writeFileSync(file(), JSON.stringify({ version: 1, stars: saved.map((star) => ({ ...star, note: 'after' })) }))
+                second.catchUp()
+                expect(second.list(), 'read once more before anything is saved').toEqual(taken.map((star) => ({ ...star, note: 'after' })))
+                second.setNote('s-3', 'mine')
+                expect(Object.values(onDisk())).toEqual(taken.map((star) => ({ ...star, note: star.id === 's-3' ? 'mine' : 'after' })))
+            })
+        }
+
+        for (const [name, theirs, stays] of [
+            ['in another workspace', { workspaceId: 'w-2' }, false],
+            ['with the words of an answer that went on', { text: 'p and more', preview: 'p and more', words: { hash: 2, length: 10 } }, false],
+            ['with another line of the person', { note: 'after' }, true]
+        ] as Array<[string, Partial<StoredStar>, boolean]>) {
+            test(`the same star in the file ${name}: the note of a close ${stays ? 'stays' : 'goes'}`, () => {
+                const star = starOn(said, 1, { mayGrow: true, workspaceId: 'w-1', note: 'before', listedWhenClosed: true })
+                const write = (one: StoredStar): void => fs.writeFileSync(file(), JSON.stringify({ version: 1, stars: [one] }))
+                write(star)
+                const store = new StarStore(file())
+                write({ ...star, ...theirs })
+                store.catchUp()
+                const { listedWhenClosed, ...taken } = { ...star, ...theirs }
+                expect(store.list()).toEqual([stays ? { ...taken, listedWhenClosed } : taken])
+            })
+        }
+
+        test('a note of a close stays when both have it, and goes when the other took it back', () => {
+            const { first, second } = both(true)
+            first.setListed((star) => (star.id === 's-1' ? false : undefined))
+            second.setNote('s-2', 'mine')
+            expect(Object.values(onDisk()).map(({ id, listedWhenClosed }) => [id, listedWhenClosed])).toEqual([['s-3', true], ['s-2', true], ['s-1', undefined]])
+        })
+
+        test('one put back that the file has already, on another message: it is there once', () => {
+            const store = new StarStore(file())
+            store.add(starOn(said, 1))
+            store.remove('s-1')
+            fs.writeFileSync(file(), JSON.stringify({ version: 1, stars: [starOn(turn('user', 'another message', at(7)), 7, { id: 's-1' })] }))
+            expect(store.restore('s-1')).toBe(true)
+            const saved = (JSON.parse(fs.readFileSync(file(), 'utf8')) as { stars: StoredStar[] }).stars
+            expect(saved.map(({ id, turnIndex }) => [id, turnIndex])).toEqual([['s-1', 7]])
+            expect(store.list()).toEqual(saved)
+        })
+
+        for (const [name, spoil, mend] of [
+            ['damaged', () => fs.writeFileSync(file(), '{"version":1,"stars":[{"id":"s'), undefined],
+            ['one star in it is', () => fs.writeFileSync(file(), JSON.stringify({ version: 1, stars: [starOn(said, 1), { id: 's-7' }] })), undefined],
+            ['not to be read', () => fs.chmodSync(file(), 0), () => fs.chmodSync(file(), 0o600)]
+        ] as Array<[string, () => void, (() => void) | undefined]>) {
+            test(`changed since and ${name}: left as it is, and used again once it is whole`, () => {
+                const { first, second } = both(true)
+                change(first)
+                const whole = fs.readFileSync(file())
+                spoil()
+                const left = mend ? whole : fs.readFileSync(file())
+                for (const write of [() => second.add(starOn(said, 5)), () => second.remove('s-3'), () => second.setNote('s-3', 'mine'), () => second.restore('s-9'), () => second.replace(starOn(said, 3)),
+                    () => second.setListed((star) => (star.id === 's-3' ? false : undefined))]) expect(write).toThrow(/left as it is/)
+                expect(second.get('s-3')!.listedWhenClosed, 'a note holds all the same').toBeUndefined()
+                mend?.()
+                expect(fs.readFileSync(file())).toEqual(left)
+                fs.writeFileSync(file(), whole)
+                second.setNote('s-3', 'mine')
+                const now = onDisk()
+                expect(now['s-3']).toMatchObject({ note: 'mine' })
+                expect(now['s-3'].listedWhenClosed).toBeUndefined()
+                expect(now['s-1']).toMatchObject({ note: 'after', listedWhenClosed: true })
+            })
+        }
+    })
+
     test(`past ${STAR_MAX} a new star is refused, none is dropped`, () => {
         fs.writeFileSync(file(), JSON.stringify({ version: 1, stars: Array.from({ length: STAR_MAX }, (_, n) => starOn(said, n)) }))
         const store = new StarStore(file())
@@ -275,6 +459,29 @@ test.describe('T850 what is kept, and opening it again', () => {
         expect(stars.list()[0]).toMatchObject({ sessionName: 'Parser', workspaceName: 'shop', cwd: dir, preview: 'The answer.' })
         expect(stars.list()[0]).not.toHaveProperty('text')
         expect(stars.list()[0]).not.toHaveProperty('command')
+    })
+
+    test('two apps with the same file: one star on a message, and one moved keeps the note the other gave it', () => {
+        const said = turn('assistant', 'The answer.', at(4))
+        const [one, two] = [service(said), service(said)]
+        expect(one.stars.star('a', ref)).toEqual({ ok: true })
+        expect(two.stars.star('a', ref)).toEqual({ ok: true })
+        const [star] = new StarStore(path.join(dir, 'starred-messages.json')).list()
+        expect(two.stars.list().map(({ id }) => id)).toEqual([star.id])
+        expect(two.changes, 'its windows are told of the star that was there').toHaveLength(1)
+        one.stars.note(star.id, 'from the other')
+        expect(two.stars.move(star.id, 'a', false, { ...ref, turnIndex: 1, turnTs: at(1) })).toMatchObject({ ok: true })
+        one.stars.note(star.id, 'and again')
+        expect(two.stars.undoMove(star.id, null)).toEqual({ ok: true })
+        expect(new StarStore(path.join(dir, 'starred-messages.json')).list()).toMatchObject([{ id: star.id, note: 'and again', text: 'The answer.' }])
+        expect(one.stars.unstar(star.id)).toEqual({ ok: true })
+        expect(two.stars.move(star.id, 'a', false, { ...ref, turnIndex: 1, turnTs: at(1) })).toMatchObject({ ok: false, message: 'That star is no longer here.' })
+        const told = one.changes.length
+        two.stars.star('a', ref)
+        expect(one.stars.note(star.id, 'gone')).toMatchObject({ ok: false })
+        expect(one.changes, 'also when nothing came of what was asked').toHaveLength(told + 1)
+        two.stars.unstar(two.stars.list()[0].id)
+        expect(new StarStore(path.join(dir, 'starred-messages.json')).list()).toEqual([])
     })
 
     test('the answer is kept, not the work around it; secrets are masked, also in a start command', () => {

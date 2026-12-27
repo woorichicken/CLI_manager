@@ -15,12 +15,12 @@ import type { TerminalManager } from '../TerminalManager'
 import type { TerminalMirror } from '../TerminalMirror'
 import type { PhoneBot, PhoneBotAnswerResponse, PhoneBotOpenResponse, PhoneBotQuestion, PhoneBotTodo, PhoneSession, PhoneSessionsResponse, PhoneSessionState, PhoneUsageResponse } from '../../shared/phone'
 import type { AgentStatusUpdate, AppConfig, Checklist, PhoneSettings, PhoneState, SessionFolder, SessionRelation, TerminalSession, TerminalTemplate, UserSettings, Workspace, WorkspaceFolder } from '../../shared/types'
-import { visibleAiControl, botsShown, DEFAULT_PHONE, hiddenBotNames, playgroundShown } from '../../shared/types'
+import { visibleAiControl, botsShown, DEFAULT_PHONE, hiddenBotNames } from '../../shared/types'
 import { remoteHostLabel, type RemoteConnectionState } from '../../shared/remoteSession'
 import { chatAgentOf, DEFAULT_QUICK_REPLIES, keepQuickReplyColors, type ChatThread } from '../../shared/conversation'
 // The sidebar's own ordering functions (pure, types only): the phone's list is the Mac's All
 // sessions List exactly because it is computed by the same code, not a copy of it.
-import { groupBySessionFolder, orderForAllSessions, sessionsInSidebarOrder, type SessionEntry } from '../../renderer/src/utils/sessionNavigation'
+import { groupBySessionFolder, orderForAllSessions, type SessionEntry } from '../../renderer/src/utils/sessionNavigation'
 import { unlistedSessionIds } from '../../renderer/src/utils/relatedSessions'
 import { mergedForest } from '../../renderer/src/utils/otherMacs'
 import type { HostReachView } from '../../shared/hostCatalog'
@@ -30,11 +30,13 @@ import { botSessionTitle, type BotProfile, type BotView } from '../../shared/bot
 import { botItemSections, botItemsOf } from '../../shared/botItems'
 import type { PhoneBotAnswered, PhoneRefusal } from './phoneApi'
 import type { BotPictureBytes } from '../botProfile'
-import { workspacesInLoadOrder } from '../workspaceLoadOrder'
+import { ENDED_SESSIONS_KEY, waitingEnds } from '../EndedSessions'
 import { PhoneDevices } from './PhoneDevices'
 import { dockHostFiles, dockLocation, PhoneDock } from './phoneDock'
 import { phoneOwnerMac, phoneInbox, sentAnswers, type PhoneBell } from './phoneInboxRows'
 import type { PhoneJobsDeps, PhoneJobsSource } from './phoneJobs'
+import { drawnWorkspaces, phoneListed, type DrawnFrom } from './phoneListed'
+import type { PhoneStarsDeps, PhoneStarsSource } from './phoneStars'
 import { PhonePush } from './PhonePush'
 import { PhoneServer } from './PhoneServer'
 import { phoneTemplateLogo } from './templateLogos'
@@ -112,6 +114,7 @@ export interface PhoneSetupDeps {
     /** the Mac's bell. Absent: no inbox on the phone */
     inbox?: PhoneBell
     jobs?: PhoneJobsSource
+    stars?: PhoneStarsSource
     /** The other Macs as the sidebar shows them (decision 0030); called while a phone looks. Absent: none on the phone. */
     otherMacs?(): HostReachView[]
     /** the feedback widget on the phone page: main's relay and terminal context (phoneFeedback.ts) */
@@ -189,12 +192,13 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
 
     // The sessions the sidebar draws, in its order (sessionsInSidebarOrder, or the renderer's own when it reported one)
     const drawnSessions = (all: Workspace[], settings: UserSettings | undefined, folders: WorkspaceFolder[]): SessionEntry[] => {
-        const loadOrder = sessionsInSidebarOrder(workspacesInLoadOrder([...all]), folders, settings?.showWorktrees ?? true, playgroundShown(settings))
+        const loadOrder = drawnWorkspaces({ workspaces: all, settings, folders }).flatMap((workspace) => (workspace.sessions ?? []).map((session) => ({ workspace, session })))
         const reported = deps.sidebarSessionOrder()
         if (!reported) return loadOrder
         // The renderer's order wins (a workspace drag lives only there). Names, pins and folders are
         // read fresh from the store; a session it has not reported yet follows in load order.
-        const byId = new Map(all.flatMap((workspace) => (workspace.sessions ?? []).map((session) => [session.id, { workspace, session }] as const)))
+        // Only the order is its: what it reported before a workspace was hidden is not drawn any more.
+        const byId = new Map(loadOrder.map((entry) => [entry.session.id, entry] as const))
         const listed = reported.map((id) => byId.get(id)).filter((entry): entry is SessionEntry => entry !== undefined)
         const seen = new Set(listed.map((entry) => entry.session.id))
         return [...listed, ...loadOrder.filter((entry) => !seen.has(entry.session.id))]
@@ -361,6 +365,22 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
             }
         }
     }
+    const stars: PhoneStarsDeps | undefined = deps.stars && {
+        ...deps.stars,
+        around: () => {
+            const from: DrawnFrom = {
+                workspaces: workspaces(),
+                settings: deps.store.get('settings') as UserSettings | undefined,
+                folders: (deps.store.get('folders') as WorkspaceFolder[] | undefined) ?? []
+            }
+            const botOf = botOfSession(deps.bots?.homes() ?? [])
+            return {
+                stored: [...from.workspaces.flatMap((workspace) => workspace.sessions ?? []), ...waitingEnds(deps.store.get(ENDED_SESSIONS_KEY as keyof AppConfig)).map(({ session }) => session)],
+                listed: new Map(phoneListed(from, deps.sessionRelations?.() ?? []).map(({ workspace, session }) => [session.id, { sessionName: botSessionTitle(session.name, botOf(session)), workspaceName: workspace.name }])),
+                workspaces: new Set(drawnWorkspaces(from).map((workspace) => workspace.id))
+            }
+        }
+    }
     const botSentAnswers = (name: string) => sentAnswers(deps.bots?.checklists() ?? [], shownBotNames).filter((row) => row.bot === name)
     const botPicture = (name: string): BotPictureBytes | null => (shownBotNames().includes(name) ? deps.bots?.picture?.(name) ?? null : null)
 
@@ -474,6 +494,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         ...(deps.personWrites ? { personWrites: deps.personWrites } : {}),
         ...(inbox ? { inbox } : {}),
         ...(jobs ? { jobs } : {}),
+        ...(stars ? { stars } : {}),
         dock,
         conversation: deps.conversation,
         saveAttachment: (name, bytes) => saveChatAttachment(join(os.tmpdir(), 'climanager-chat'), name, bytes),
