@@ -3,7 +3,7 @@ description: When changing how a phone reaches the app (Settings › Phone), who
 authority: Rationale for the phone connection's separate server, its access rule, and the Mac-size terminal
 status: active
 owner: maintainer
-last-reviewed: 2026-12-26
+last-reviewed: 2026-12-27
 ---
 
 # 0009. A phone reaches the app through a second, opt-in server — never the Control API
@@ -286,3 +286,14 @@ The phone draws the list itself. It cannot open a plugin panel or call a plugin 
   third party into the path and needs its own decision.
 - If the Control API grows per-session scoped tokens, the phone could ride it instead of a second
   server — only if Funnel and the Control API's full reach stay unreachable from the phone.
+
+## Amendment 2026-12-27 — End session in the open session (c55d8836)
+
+Drive devices also get End session last in the session’s ⋯ menu. Both menus open the same sheet
+with Cancel focused. A session owned by another Mac (`hostOwned`, decision 0030) leaves this
+Mac’s list and keeps running there. The sheet says Close and names the host. For a remote session
+started and owned here the usual End and interruption warnings still apply.
+
+The phone replaces the current session’s history entry with the list on success or when the
+session is already gone. A refusal leaves the sheet open with a reason. A late list response
+from before the close cannot put the row back.

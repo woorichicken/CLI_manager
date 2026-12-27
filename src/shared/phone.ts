@@ -92,6 +92,7 @@ export interface PhoneSession {
      * workspace as on the Mac's row, and how its connection stands (`waiting` = 대기, it reconnects).
      */
     host?: string
+    hostOwned?: true
     hostState?: RemoteConnectionState
     pinned?: boolean
     /**

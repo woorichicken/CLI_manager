@@ -1830,6 +1830,15 @@ body.phone-body #root {
     font-size: 14px;
     color: var(--text-primary);
 }
+.phone-menu .phone-menu-item.is-danger {
+    border-top: 1px solid var(--border-color);
+    color: var(--ph-fg-f87171);
+}
+.phone-session-more .phone-menu {
+    width: min(250px, calc(100vw - 112px));
+    max-height: calc(100dvh - 72px - env(safe-area-inset-top));
+    overflow-y: auto;
+}
 .phone-session-more {
     position: relative;
 }

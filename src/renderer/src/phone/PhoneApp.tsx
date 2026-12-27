@@ -655,8 +655,13 @@ export function PhoneApp() {
     const renamedFromList = (id: string, name: string): void => {
         setData((current) => (current ? { ...current, sessions: current.sessions.map((s) => (s.id === id ? { ...s, name } : s)) } : current))
     }
-    // ended from the list (f683eafe r2): the row goes now, not at the next poll; an open session falls back to the list
-    const endedFromList = (id: string): void => {
+    const sessionEnded = (id: string): void => {
+        shownSeq.current = ++listSeq.current
+        if (lastSessionId.current === id) lastSessionId.current = null
+        if (openIdRef.current === id) {
+            setDrawer(false)
+            navigate(null, null, true)
+        }
         setData((current) => (current ? { ...current, sessions: current.sessions.filter((s) => s.id !== id) } : current))
     }
     // pinned or moved from the list (decision 0009 amendment 2026-12-03): main orders the list, so read it now
@@ -680,7 +685,7 @@ export function PhoneApp() {
         setDrawer(false)
         navigate(childId, 'chat')
         if (!data?.sessions.some((s) => s.id === childId)) {
-            void getSessions().then(setData).catch(() => undefined)
+            changedFromList()
         }
     }
     const openBotSession = (sessionId: string): void => {
@@ -816,7 +821,7 @@ export function PhoneApp() {
                             <span className="phone-spinner" aria-hidden="true" /> Refreshing…
                         </div>
                     )}
-                    <SessionList data={data} layout={layout} activeId={session?.id ?? null} canRename={me.role === 'drive'} onOpen={open} onRenamed={renamedFromList} onEnded={endedFromList} onChanged={changedFromList} onOpenBotSession={openBotSession} />
+                    <SessionList data={data} layout={layout} activeId={session?.id ?? null} canRename={me.role === 'drive'} onOpen={open} onRenamed={renamedFromList} onEnded={sessionEnded} onChanged={changedFromList} onOpenBotSession={openBotSession} />
                 </aside>
             )}
             {tabbarShown && (
@@ -842,6 +847,7 @@ export function PhoneApp() {
             {session && (
                 <main className="phone-main">
                     <SessionScreen
+                        onEnded={sessionEnded}
                         session={session}
                         lens={lens}
                         role={me.role}

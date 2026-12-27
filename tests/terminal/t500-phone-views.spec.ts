@@ -235,7 +235,7 @@ test('T500 app: the tab bar, the session header, and the Map (Around · All)', a
             return { width: box.width, height: box.height, icon: icon ? icon.width : 0 }
         })
     )
-    expect(items.length).toBe(2)
+    expect(items.length).toBe(3)
     for (const item of items) {
         expect(item.width).toBeGreaterThan(150)
         expect(item.height).toBeLessThan(60)

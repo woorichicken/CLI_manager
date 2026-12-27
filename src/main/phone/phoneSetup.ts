@@ -271,6 +271,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                 ...(state === 'working' && dot?.retry ? { retry: maskLine(dot.retry) } : {}),
                 ...(folderId ? { sessionFolderId: folderId } : {}),
                 ...(session.remote ? { host: remoteHostLabel(session.remote.host), ...(hostState ? { hostState } : {}) } : {}),
+                ...(session.remote?.hostOwned ? { hostOwned: true as const } : {}),
                 ...(session.isPinned ? { pinned: true } : {}),
                 ...(filledMemoPages(session) > 0 ? { memoPages: filledMemoPages(session) } : {}),
                 ...(icon ? { icon } : {}),

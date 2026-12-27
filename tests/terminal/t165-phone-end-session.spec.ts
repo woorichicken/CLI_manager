@@ -275,3 +275,118 @@ test('T165 app: ⋯ → End session → a sheet; Cancel keeps it, End closes it 
     await expect(phone.getByTestId('phone-session-rename')).toHaveCount(0)
     await expect(phone.locator(row(KEPT))).toBeVisible()
 })
+
+test('T1784 a host-owned session stays running, other remote sessions still warn', () => {
+    const work = { agent: 'claude', state: 'working', host: 'studio' } as const
+    expect(endWarning(work)).toContain('will be stopped')
+    expect(endWarning({ ...work, hostOwned: true })).not.toMatch(/stopped/)
+    expect(endWarning({ ...work, hostOwned: true, state: 'waiting' })).not.toMatch(/drops/)
+})
+
+test('T1784 app: end from Chat, cancel, rejected request, replace history and watch-only', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 't1784-'))
+    tempDirs.push(home)
+    const status = path.join(home, 'status.json')
+    fs.writeFileSync(status, JSON.stringify({ BackendState: 'Running', Self: { UserID: 42, DNSName: 'studio.tail1234.ts.net.', TailscaleIPs: ['100.100.1.1'] }, User: { '42': { LoginName: OWNER } } }))
+    const project = path.join(home, 'Forest')
+    const conv = '00000000-0000-4000-8000-000000001784'
+    const dir = path.join(home, 'claude', 'projects', project.replace(/[^A-Za-z0-9]/g, '-'))
+    fs.mkdirSync(project)
+    fs.mkdirSync(dir, { recursive: true })
+    const transcript = path.join(dir, conv + '.jsonl')
+    fs.writeFileSync(transcript, '')
+    result = await launchAppWithWorkspaces([{
+        id: 'forest', name: 'Forest', path: project, sessions: [
+            { id: ENDED, name: 'Lake trail', cliToolName: 'claude', cliSessionId: conv, cliCommand: `node ${path.resolve(__dirname, '../../scripts/mock-cli/chat-mock.cjs')} --transcript ${transcript}` },
+            { id: KEPT, name: 'Forest notes' }
+        ]
+    }], {
+        settings: { phone: { enabled: true, port: 0 }, showHomeWorkspace: false },
+        env: { CLIMANAGER_PHONE_TAILSCALE_STATUS: status, CLIMANAGER_HOME: path.join(home, 'app'), CLAUDE_CONFIG_DIR: path.join(home, 'claude') }
+    })
+    const { app, page, userDataDir } = result
+    await expect.poll(() => page.evaluate(async () => (await window.api.getPhoneState()).running)).toBe(true)
+    const base = `http://127.0.0.1:${(await page.evaluate(() => window.api.getPhoneState())).port}/`
+    const { phone, cdp } = await openPhone(app, base)
+    const press = async (id: string) => {
+        await expect(phone.getByTestId(id)).toBeVisible()
+        await tap(cdp, phone, `[data-testid="${id}"]`)
+    }
+    const capture = async (name: string) => {
+        const folder = process.env.T1784_SHOTS
+        if (!folder) return
+        fs.mkdirSync(folder, { recursive: true })
+        await phone.waitForTimeout(280)
+        await phone.screenshot({ path: path.join(folder, name + '.png'), scale: 'css' })
+    }
+    const sheet = phone.getByTestId('phone-end-sheet')
+    const menu = phone.getByTestId('phone-session-more-menu')
+    const row = `[data-testid="phone-session-row"][data-session-id="${ENDED}"]`
+    await phone.addInitScript(() => {
+        const read = window.fetch.bind(window)
+        window.fetch = async (...args) => {
+            const mode = sessionStorage.getItem('phone-test')
+            const response = await read(...args)
+            const url = new URL(response.url)
+            if (mode === 'watch' && url.pathname === '/api/phone/me') return Response.json({ ...await response.json(), role: 'watch' })
+            if (mode === 'host' && url.pathname === '/api/phone/sessions') {
+                const list = await response.json()
+                Object.assign(list.sessions[0], { hostOwned: true, host: 'studio', state: 'working' })
+                return Response.json(list)
+            }
+            return response
+        }
+    })
+    const role = async (mode: string) => {
+        await phone.evaluate(value => sessionStorage.setItem('phone-test', value), mode)
+        await phone.goto(base)
+        await expect(phone.locator(row)).toBeVisible()
+        await tap(cdp, phone, row)
+        await expect(phone.getByTestId('phone-session')).toBeVisible()
+        await press('phone-session-more')
+        await expect(menu).toBeVisible()
+    }
+    await role('watch')
+    await expect(menu.getByText('End session')).toHaveCount(0)
+    await role('host')
+    await expect(menu.getByRole('menuitem').last()).toHaveText('End session')
+    await press('phone-session-end')
+    await expect(sheet).toContainText('keeps running on studio')
+    await expect(sheet).not.toContainText('will be stopped')
+    await capture('host-owned')
+    await press('phone-end-cancel')
+    for (const theme of ['dark', 'light']) {
+        for (const width of [344, 390]) {
+            await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: width === 344 ? 758 : 844, deviceScaleFactor: 1, mobile: true })
+            await phone.evaluate(value => localStorage.setItem('phone-theme', value), theme)
+            await role('drive')
+            await expect(phone.locator('html')).toHaveAttribute('data-phone-theme', theme)
+            await expect(menu.getByRole('menuitem').last()).toHaveText('End session')
+            expect((await menu.boundingBox())!.x).toBeGreaterThanOrEqual(0)
+            await capture(`${theme}-${width}-menu`)
+            await press('phone-session-end')
+            await expect(phone.getByTestId('phone-end-cancel')).toBeFocused()
+            await expect(sheet).toContainText('Lake trail')
+            await capture(`${theme}-${width}-sheet`)
+            await press('phone-end-cancel')
+            await expect(sheet).toHaveCount(0)
+            expect(storedIds(userDataDir)).toContain(ENDED)
+        }
+    }
+    await press('phone-session-more')
+    await press('phone-session-end')
+    await phone.route('**/api/phone/end/*', route => route.fulfill({ status: 401, json: { status: 'rejected', error: 'revoked' } }), { times: 1 })
+    await press('phone-end-confirm')
+    await expect(phone.getByTestId('phone-end-error')).toContainText('disconnected')
+    expect(storedIds(userDataDir)).toContain(ENDED)
+    await capture('error')
+    await press('phone-end-confirm')
+    await expect.poll(() => storedIds(userDataDir)).toEqual([KEPT])
+    await expect(phone.getByTestId('phone-session-list')).toBeVisible()
+    await expect(phone.locator(row)).toHaveCount(0)
+    await expect(phone).toHaveURL(base)
+    await capture('returned')
+    await phone.goBack()
+    await expect(phone).toHaveURL(base)
+    await expect(phone.getByTestId('phone-session')).toHaveCount(0)
+})
