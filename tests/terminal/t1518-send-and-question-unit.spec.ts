@@ -74,7 +74,7 @@ async function session(agent: Agent, { above, after, remote, afterEnter, idle = 
         store: { get: (key: string) => (key === 'workspaces' ? [{ id: 'w', name: 'W', path: '/tmp/w', sessions: [stored] }] : undefined), set: () => {} },
         terminals: {
             events, hasTerminal: () => true, hasChildProcess: () => true, attachedPty: () => null, writeInput, foregroundProgram: async () => '42',
-            foregroundReader: async () => 'program', foregroundBotProcess: async () => (remote ? null : '42:1')
+            noticeInterruptedSince: () => false, foregroundReader: async () => 'program', foregroundBotProcess: async () => (remote ? null : '42:1')
         },
         mirror, broadcast: () => {}, hookStatus: () => null, relations: quiet, sessionFolders: { list: () => [] }, inbox: quiet, checklists: quiet,
         remoteHosts: () => [], noteApiInput: () => {}, pendingAgent: () => undefined, remoteForegroundReader: async () => 'program'
@@ -97,7 +97,7 @@ const refused = (written: boolean) => expect.objectContaining({ code: 'awaiting_
 
 const SENDERS: Array<[string, (it: Session) => Promise<unknown>, unknown]> = [
     ['the Chat', (it) => it.chat.send(ID, WORDS), expect.objectContaining({ status: 'rejected', reason: 'not_submitted', message: expect.stringContaining('Answer the question first') })],
-    ['a notice', async (it) => (await it.rest(), it.chat.deliverNotice(ID, WORDS, 100)), { status: 'left' }],
+    ['a notice', async (it) => (await it.rest(), it.chat.deliverNotice(ID, WORDS, 100)), { status: 'unknown' }],
     ['/input', (it) => it.input({ text: WORDS }), refused(true)],
     ['/input with requireAgent', (it) => it.input({ text: WORDS, ...REQUIRE_AGENT }), refused(true)],
     ['/input with force', (it) => it.input({ text: WORDS, force: true }), refused(true)],

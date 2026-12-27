@@ -9,6 +9,9 @@ import { CronStore } from '../../src/main/CronStore'
 import { TerminalMirror } from '../../src/main/TerminalMirror'
 import type { AgentProcess } from '../../src/main/CodexSessionLocator'
 import type { TerminalSession } from '../../src/shared/types'
+import { skipWaits } from './fixtures/skip-waits'
+
+skipWaits()
 
 type TerminalInput = (event: unknown, id: string, data: string, restoring?: boolean) => void
 type Loader = (request: string, parent: unknown, isMain: boolean) => unknown
@@ -114,6 +117,7 @@ function fixture() {
             attach: () => {}, hasExited: () => state.exited,
             flush: async () => { if (++state.flushes === 3) state.beforeWrite() },
             inputBox: box, codexInput: box, bracketedPaste: () => true, lastOutputAt: () => 0, lastScreenChangeAt: () => 0, showsIdleInputBox: () => true,
+            screenStatus: (id: string) => ({ busy: !box() && writes.some(([target, key]) => target === id && key === '\r'), question: state.question ? 'Continue?' : null }),
             showsBusy: () => false, showsAwaitingInput: () => state.question, isPartial: () => false
         }
     } as unknown as ControlApiDeps)

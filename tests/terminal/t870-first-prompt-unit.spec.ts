@@ -257,7 +257,7 @@ test.describe('T870 the opener', () => {
             attach() {}, detach() {}, flush: async () => {}, screen: () => ['x'], inputBox: () => null, codexInput: () => null, opencodeInput: () => null,
             hasExited: () => false, lastOutputAt: () => live.printed, lastScreenChangeAt: () => 0, showsBusy: () => writes.length > 0, showsIdleInputBox: () => false,
             showsUnusedInputBox: () => live.unused, showsAwaitingInput: () => live.asks, asksQuestion: () => live.asks, isPartial: () => false, bracketedPaste: () => true,
-            summary: () => ({ text: '' })
+            screenStatus: () => ({ busy: writes.length > 0, question: live.asks ? 'Trust this folder?' : null }), summary: () => ({ text: '' })
         }
         const agentStarts = new AgentStarts({
             files: new FirstPromptFiles(path.join(root, 'prompts')), shellName: async () => (live.handsOver ? 'zsh' : 'fish'), front: async () => live.front,

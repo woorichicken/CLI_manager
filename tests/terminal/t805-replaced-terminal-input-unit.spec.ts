@@ -18,6 +18,9 @@ import { RemoteApiError } from '../../src/main/RemoteControlApi'
 import { REMOTE_AGENT_STARTING } from '../../src/main/remoteResume'
 import { TranscriptReader } from '../../src/main/TranscriptReader'
 import { DEFAULT_CONTROL_API, type TerminalSession, type Workspace } from '../../src/shared/types'
+import { skipWaits } from './fixtures/skip-waits'
+
+skipWaits()
 
 /**
  * T805 — a request belongs to the terminal its session had when it was received. A host that restarted between two looks
@@ -917,7 +920,7 @@ const messages: {
     later?: (c: Chatting, answer: unknown) => Promise<unknown>
     again?: (c: Chatting) => Promise<unknown>
     done: unknown
-    left: (c: Chatting, answer: unknown, replaced: boolean) => Promise<void>
+    left: (c: Chatting, answer: unknown, replaced: boolean, remoteBot?: boolean) => Promise<void>
 }[] = [
     {
         way: 'Send now', done: { status: 'sent' },
@@ -945,7 +948,7 @@ const messages: {
         way: 'a session notice', done: { status: 'sent' },
         go: (c) => c.chat.deliverNotice(SESSION, WORDS, 0),
         later: async (c, answer) => (answer as { status: string }).status === 'waiting' ? c.chat.deliverNotice(SESSION, WORDS, 0) : undefined,
-        left: async (_c, answer) => { expect.soft(answer).toEqual({ status: 'left' }) }
+        left: async (_c, answer, _replaced, remoteBot) => { expect.soft(answer).toEqual({ status: remoteBot ? 'left' : 'unknown' }) }
     },
     {
         way: 'a message at rest', done: { status: 'sent' },
@@ -1406,7 +1409,7 @@ for (const { way, go, later, left } of messages) for (const { name, kind, replac
         const c = await chattingAcross(kind)
         const back = arm(c)
         const answer = await go(c)
-        await left(c, answer, replaced)
+        await left(c, answer, replaced, true)
         await back()
         if (!replaced) c.a.enter()
         c.state.working = false

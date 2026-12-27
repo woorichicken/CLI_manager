@@ -38,8 +38,9 @@ const answer = (n: number): string =>
 function writeTranscript(file: string): string {
     const entries: unknown[] = []
     let n = 0
+    let records = 0
     const ts = (): string => new Date(Date.UTC(2026, 11, 1, 1, 0, 0) + n++ * 1000).toISOString()
-    const uuid = (): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+    const uuid = (): string => `00000000-0000-4000-8000-${String(records++).padStart(12, '0')}`
     let anchorTs = ''
     for (let pair = 1; pair <= PAIRS; pair++) {
         entries.push({ type: 'user', uuid: uuid(), timestamp: ts(), message: { role: 'user', content: question(pair) } })

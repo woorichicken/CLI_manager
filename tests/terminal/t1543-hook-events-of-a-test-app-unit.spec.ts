@@ -49,6 +49,7 @@ async function start(): Promise<number> {
     agentHookBridge.on('agent-event', () => events++)
     const given = {
         hookInstaller, agentHookBridge, hookIntegrationAllowed, testRunWithoutIsolatedHome, getHookSettings: () => ({ enabled: false }),
+        textHooks: { start: () => {} },
         usageTracker: { setAlertSettings: () => {}, start: () => {} }, getUsageAlertSettings: () => ({})
     }
     new Function(...Object.keys(given), lines)(...Object.values(given))

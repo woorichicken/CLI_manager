@@ -133,7 +133,8 @@ test('T761 a stalled OpenCode snapshot does not block Claude on the same host', 
             'cat "out-$$"'
         ].join('\n'), { mode: 0o755 })
         first = remote.tick()
-        await expect.poll(() => existsSync(stalled)).toBe(true)
+        // macOS checks each command written above the first time it runs (0.3 s apiece, measured): 6 s together on a busy Mac
+        await expect.poll(() => existsSync(stalled), { timeout: 20_000 }).toBe(true)
         expect(readFileSync(remote.copyPath('cc'), 'utf8')).toBe('first\n')
         expect(remote.fileFor('ses_large', 'oc')).toBeUndefined()
         appendFileSync(transcript, 'second\n')

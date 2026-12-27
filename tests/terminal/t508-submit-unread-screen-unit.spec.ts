@@ -4,6 +4,9 @@ import { TerminalMirror } from '../../src/main/TerminalMirror'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { ConversationService, type ConversationServiceDeps } from '../../src/main/ConversationService'
 import { TranscriptReader } from '../../src/main/TranscriptReader'
+import { skipWaits } from './fixtures/skip-waits'
+
+skipWaits()
 
 /**
  * T508 — fb-1217-chat W1 (lead's review of fb134ed3): after the Enter the send asks whether the prompt left the

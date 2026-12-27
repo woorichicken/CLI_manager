@@ -166,6 +166,9 @@ delete require.cache[MANAGER]
 const { TerminalMirror } = require('../../src/main/TerminalMirror') as typeof import('../../src/main/TerminalMirror')
 moduleWithLoad._load = realLoad
 
+/** How often this daemon went keep-tail for a pty (its log): from then on the client's next output starts with a `gap`. */
+const stalls = (paths: PtyDaemonPaths, id: string): number => fs.readFileSync(path.join(paths.dir, 'daemon.log'), 'utf8').split(`client stalled on ${id} `).length - 1
+
 async function waitFor<T>(read: () => T | Promise<T>, ok: (v: T) => boolean, ms: number): Promise<T> {
     const until = Date.now() + ms
     let v = await read()
@@ -240,7 +243,7 @@ test.describe('T398 pty daemon fourth review (unit)', () => {
         const socket = (app as unknown as { socket: net.Socket }).socket
         socket.pause()
         fs.writeFileSync(go, '')
-        await sleep(5_000)
+        await expect.poll(() => stalls(paths, 'tick'), { timeout: 10_000 }).toBe(1)
         socket.resume()
         await expect.poll(() => mirror.tail('tick', 3).join('\n'), { timeout: 30_000 }).toContain('DONE-MARK')
         await sleep(500)
@@ -263,7 +266,7 @@ test.describe('T398 pty daemon fourth review (unit)', () => {
         tm.setPtyDaemon(app, { spawnNew: true })
         await (tm as any).attachView('keep', os.tmpdir(), 80, 24)
         ;(app as unknown as { socket: net.Socket }).socket.destroy()
-        await sleep(3_000)
+        await expect.poll(() => app.isAttached((tm as any).terminals.get('keep')), { timeout: 3_000 }).toBe(true)
         expect(exits, 'no exit').toEqual([])
         expect(mirror.tail('keep', 5).join('\n'), 'no «host stopped» line').not.toContain('Terminal host stopped')
         tm.writeInput('keep', 'ping\r')
@@ -286,8 +289,10 @@ test.describe('T398 pty daemon fourth review (unit)', () => {
     /** A pty at `cols`×`rows` that draws `screen` and waits; attach from another client and replay the snapshot. */
     async function adoptedScreen(screen: string, cols: number, rows: number): Promise<Terminal> {
         const { client: owner, paths } = await startDaemon()
-        await owner.spawn({ id: 'tui', file: '/bin/sh', args: ['-c', `printf '${screen}'; sleep 120`], cwd: os.tmpdir(), cols, rows, env: SH_ENV })
-        await sleep(800)
+        const tui = await owner.spawn({ id: 'tui', file: '/bin/sh', args: ['-c', `printf '${screen}'; sleep 120`], cwd: os.tmpdir(), cols, rows, env: SH_ENV })
+        let drawn = ''
+        tui.onData((data) => { drawn += data })
+        await expect.poll(() => drawn.endsWith(screen.slice(-4)), { intervals: [10] }).toBe(true)
         const app = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
         const taken = await app.attach('tui')
         const term = new Terminal({ cols: taken!.attach.cols, rows: taken!.attach.rows, scrollback: 100, allowProposedApi: true })
@@ -398,8 +403,9 @@ client.ensure().then(async () => {
             // A daemon that crashed: its socket file stays, nothing listens on it.
             const holder = spawn(process.execPath, ['-e', `require('net').createServer().listen(${JSON.stringify(paths.socket)}, () => process.stdout.write('up'))`], { stdio: ['ignore', 'pipe', 'ignore'] })
             await new Promise<void>((resolve) => holder.stdout!.once('data', () => resolve()))
+            const ended = new Promise((resolve) => holder.once('exit', resolve))
             holder.kill('SIGKILL')
-            await sleep(100)
+            await ended
             expect(fs.existsSync(paths.socket), 'the leftover is there').toBe(true)
             let polling = true
             let sawPublish = false
@@ -415,7 +421,7 @@ client.ensure().then(async () => {
             const d = spawn(electronBinary, [entry], { stdio: 'ignore', detached: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', CLIMANGER_TEST_USERDATA: paths.dir, CLIMANAGER_PTY_DAEMON_DIR: paths.dir, CLIMANAGER_PTY_DAEMON_SOCKET: paths.socket } })
             d.unref()
             pids.push(d.pid!)
-            await expect.poll(() => { sawPublish = fs.existsSync(path.join(paths.dir, 'daemon.pid')); return sawPublish }, { timeout: 10_000 }).toBe(true)
+            await expect.poll(() => { sawPublish = fs.existsSync(path.join(paths.dir, 'daemon.pid')); return sawPublish }, { timeout: 10_000, intervals: [20] }).toBe(true)
             polling = false
             rounds++
         }
@@ -430,8 +436,7 @@ client.ensure().then(async () => {
         let closed = false
         silent.on('close', () => { closed = true })
         silent.on('error', () => undefined)
-        await sleep(3_000)
-        expect(closed, 'closed after the hello deadline').toBe(true)
+        await expect.poll(() => closed, { timeout: 3_000, message: 'closed after the hello deadline' }).toBe(true)
     })
 
     test('7: deleting a session no view took over does not kill a pty another app started under its id since', async () => {
@@ -454,9 +459,9 @@ client.ensure().then(async () => {
 
     test('8: keep-tail never hands the app half of a surrogate pair', async () => {
         test.setTimeout(180_000)
-        const { client: owner, paths } = await startDaemon({ CLIMANAGER_PTY_DAEMON_STALL_MS: '800' })
+        const { client: owner, paths } = await startDaemon({ CLIMANAGER_PTY_DAEMON_STALL_MS: '300' })
         // Emoji only (two UTF-16 units each), after one odd ASCII byte per line: cuts land on both parities.
-        await owner.spawn(shell('emoji', `while :; do printf 'x'; i=0; while [ $i -lt 400 ]; do printf '\\360\\237\\230\\200'; i=$((i+1)); done; printf '\\n'; done`))
+        await owner.spawn(shell('emoji', `e=$(printf '\\360\\237\\230\\200'); l=x; i=0; while [ $i -lt 400 ]; do l=$l$e; i=$((i+1)); done; while :; do printf '%s\\n' $l; done`))
         owner.disconnect()
         const c = await raw(paths)
         c.send({ t: 'attach', rid: 1, id: 'emoji' })
@@ -465,13 +470,15 @@ client.ensure().then(async () => {
         const lone: string[] = []
         for (let cycle = 0; cycle < 8; cycle++) {
             const from = c.lines.length
+            const before = stalls(paths, 'emoji')
             c.socket.pause()
-            // Long enough for the sh loop to queue 200 KiB on a loaded machine (2.5 s missed a gap in a full run).
-            await sleep(5_000)
+            // However long the sh loop takes to queue 200 KiB on a loaded machine; then the tail is cut on for a while.
+            await expect.poll(() => stalls(paths, 'emoji'), { timeout: 20_000 }).toBeGreaterThan(before)
+            await sleep(300)
             c.socket.resume()
             await expect.poll(() => c.lines.slice(from).some((m) => m.t === 'gap'), { timeout: 10_000 }).toBe(true)
-            await sleep(300)
             const gapAt = c.lines.findIndex((m, i) => i >= from && m.t === 'gap')
+            await expect.poll(() => c.lines.slice(gapAt + 1).some((m) => m.t === 'output')).toBe(true)
             const next = c.lines.slice(gapAt + 1).find((m) => m.t === 'output')
             const first = next?.data.charCodeAt(0) ?? 0
             if (first >= 0xdc00 && first <= 0xdfff) lone.push(`cycle ${cycle}`)
