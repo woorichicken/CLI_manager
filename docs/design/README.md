@@ -92,7 +92,7 @@ Board와 Map에는 목록 배치를 적용하지 않는다. Settings 안의 목�
 | [CopyButton](../../src/renderer/src/components/ui/CopyButton.tsx) | 복사할 대상의 이름 `label`과 전체 값 `value`를 준다. [루프 상세](../../src/renderer/src/components/LoopDashboard/OwnerLoops.tsx)에서 맥 이름과 경로 옆에 `-my-1.5`를 쓴다. |
 
 창을 여는 화면이 Esc·Enter·한글 조합 처리와 초점 이동, 초안 보관을 맡는다. `layer`는 덮는 영역에, 나머지 HTML 속성은 안쪽 패널에 전달된다.
-[별표 창](../../src/renderer/src/components/StarWindow.tsx)은 두 곳에 각각 ref를 연결해 초점을 돌려준다. [PR 창](../../src/renderer/src/components/Sidebar/Modals.tsx)은 폼의 제출 동작을 유지한다.
+[별표 창](../../src/renderer/src/components/StarWindow.tsx)은 두 곳에 각각 ref를 연결해 초점을 돌려준다. [Source Control의 PR 입력 칸](../../src/renderer/src/components/GitPanel.tsx)에서 제목의 Enter는 제출하지 않고 설명의 Enter는 줄을 바꾼다. Create PR을 눌러 제출한다.
 
 개발 빌드에서 **Settings › Interface**를 열면 [공용 부품의 상태](../../src/renderer/src/design/InterfaceGallery.tsx)를 한 화면에서 확인할 수 있다.
 첫 찾기 칸에 ⌘F로 가서 입력한 뒤 Esc를 누르면 검색어가 지워진다. 한 번 더 누르면 모음이 닫힌다. 아래쪽에서 맥을 고르고 PR 제목을 써 볼 수 있다. 예시의 Create PR은 예시 창만 닫는다.
