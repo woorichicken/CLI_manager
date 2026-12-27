@@ -285,8 +285,8 @@ export function SessionList({
                     <button type="button" className="phone-status-empty-clear" data-testid="phone-list-filter-clear" onClick={() => setFilter(null)}>Clear filter</button>
                 </div>
             )}
-            {data?.bots && data.bots.length > 0 && !searching && onOpenBotSession && (
-                <PhoneBotsGroup bots={data.bots} activeId={activeId} canDrive={canRename} onOpened={onOpenBotSession} onItems={(bot, part) => setBotItems({ bot, part })} />
+            {data && !searching && onOpenBotSession && (
+                <PhoneBotsGroup data={data} activeId={activeId} canDrive={canRename} onOpened={onOpenBotSession} onItems={(bot, part) => setBotItems({ bot, part })} />
             )}
             {found && found.length === 0 && <div className="phone-empty" data-testid="phone-list-search-empty">No session matches “{query.trim()}”.</div>}
             {!data && <div className="phone-empty">Loading sessions…</div>}

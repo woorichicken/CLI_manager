@@ -7104,6 +7104,7 @@ app.whenReady().then(async () => {
         staticDir: join(__dirname, '../renderer'),
         recentSessions: () => recentSessions.list(),
         isRemoteBot: (session) => session.remote?.hostOwned === true && remoteBots.botOf(session.remote.host, session.id) !== undefined,
+        remoteBots: () => remoteBots.phoneList(),
         remoteBotOf: (session) => (session.remote?.hostOwned ? remoteBots.shownBotOf(session.remote.host, session.id) : undefined),
         sidebarSessionOrder: () => sidebarSessionOrder,
         sessionRelations: () => sessionRelations.list(),

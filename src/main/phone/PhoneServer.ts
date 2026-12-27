@@ -423,7 +423,7 @@ export class PhoneServer {
             }
             await handlePhoneApi(req, res, url, {
                 ...this.deps,
-                listSessions: () => ({ ...this.deps.listSessions(), chatSettingsRev: this.chatSettingsRev() }),
+                listSessions: (remoteBots) => ({ ...this.deps.listSessions(remoteBots), chatSettingsRev: this.chatSettingsRev() }),
                 access,
                 owner: who.owner!,
                 stillAllowed: () => this.stillAllowed(access),

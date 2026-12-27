@@ -155,13 +155,6 @@ export function PhoneApp() {
     // back older than the list already shown is dropped (phone-gap ②, independent review).
     const listSeq = useRef(0)
     const shownSeq = useRef(0)
-    const readList = useCallback(async (): Promise<PhoneSessionsResponse | null> => {
-        const seq = ++listSeq.current
-        const next = await getSessions()
-        if (seq < shownSeq.current) return null
-        shownSeq.current = seq
-        return next
-    }, [])
     // the box paints a picked `@` session — name and link — blue by its name (a9ed0f1c, mentionNameFor): on the Mac
     // App fills that catalog from its state; here the list's rows are the sessions the phone knows by name
     useEffect(() => {
@@ -202,6 +195,16 @@ export function PhoneApp() {
     const [refreshing, setRefreshing] = useState(false)
     const refreshTicket = useRef(0)
     const wide = useWide()
+    const session = data?.sessions.find((s) => s.id === route.sessionId) ?? null
+    const showList = wide || !session || drawer
+    const requestBots = showList && (wide || !route.sessionId || !!data) && !boardOpen && !mapOpen && !workPanel && !usageOpen && !route.dockPanel
+    const readList = useCallback(async (): Promise<PhoneSessionsResponse | null> => {
+        const seq = ++listSeq.current
+        const next = await getSessions(requestBots && document.visibilityState === 'visible')
+        if (seq < shownSeq.current) return null
+        shownSeq.current = seq
+        return next
+    }, [requestBots])
     const chatSettings = usePhoneChatSettings()
     const edge = useRef<{ x: number; y: number } | null>(null)
     const [droplet, setDroplet] = useState<Droplet | null>(null)
@@ -641,7 +644,6 @@ export function PhoneApp() {
         )
     if (me.access === 'none') return <PairScreen reason={me.reason} onPaired={loadMe} />
 
-    const session = data?.sessions.find((s) => s.id === route.sessionId) ?? null
     const lens: SessionLens = route.view ?? (session ? rememberedLens(session.id) : null) ?? 'chat'
     const open = (next: PhoneSession): void => {
         setDrawer(false)
@@ -704,7 +706,6 @@ export function PhoneApp() {
         const target = data?.sessions.find((s) => s.id === sessionId)
         if (target) navigate(target.id, target.agent ? rememberedLens(target.id) ?? 'chat' : 'terminal', true)
     }
-    const showList = wide || !session || drawer
     const tabbarShown = wide || (!dockPanelOpen && !usageOpen)
     const onSessionScreen = !wide && !!session && !drawer && !boardOpen && !mapOpen && !workPanel
     const activeTab: PhoneTab | null = workPanel ? null : mapOpen ? 'map' : boardOpen ? 'board' : onSessionScreen ? null : layout === 'tree' && data?.tree ? 'tree' : 'list'

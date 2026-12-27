@@ -153,6 +153,12 @@ export interface PhoneBot {
     todo: number
 }
 
+export interface PhoneRemoteBot extends PhoneBot {
+    hostId: string
+    hostName: string
+    unavailable?: 'asleep' | 'not_shown' | 'offline'
+}
+
 /** One question a bot asked the person — the Mac Checklists tab's ask box (ItemAskBox), oldest first. */
 export interface PhoneBotQuestion {
     checklistId: string
@@ -318,6 +324,9 @@ export interface PhoneSessionsResponse {
      * Mac, or its «Show Bots» off.
      */
     bots?: PhoneBot[]
+    remoteBots?: PhoneRemoteBot[]
+    remoteBotsApiOff?: true
+    remoteBotProblems?: Array<{ hostId: string; hostName: string; reason: 'offline' }>
     /** `PhoneMe.chatSettingsRev` as it is now: another value here means the page's copy of Settings › Chat is old. Absent: an older Mac. */
     chatSettingsRev?: string
     /** Unread requests in the Mac's bell and answers that never reached their bot. Absent: this Mac has no inbox route. */

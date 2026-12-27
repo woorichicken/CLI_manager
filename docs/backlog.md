@@ -406,14 +406,12 @@ Any session may append to `## Open` without running a curation skill.
 ### 폰 ↔ Mac 격차 — 다른 맥 봇 세션의 사진 (Mac 짝: 55b297f1, 결정 0027 「A bot's shown name and picture」)
 
 - 관찰 (2026-12-23) — 폰 목록의 다른 맥 봇 세션은 보여 줄 이름만 따라오고 사진 자리는 예전 아이콘이다(`/api/phone/bots/<name>/picture` 는 그 맥 자기 봇만).
-- 트리거 — 다른 맥 봇이 폰 Bots 묶음에 들어올 때(아래 항목) 같이.
+- 트리거 — 폰에서 다른 맥 봇 사진도 요청하면 호스트와 이름을 함께 확인하는 방법을 정한다. 2026-12-27 fa251c9f의 원격 봇 줄은 봇 아이콘과 맥 이름표를 쓴다.
 
-### 폰 ↔ Mac 격차 — 다른 맥의 봇이 폰 Bots 묶음에 없음 (Mac 짝: 결정 0027 「Bots on another Mac」)
-- Discovered: 2026-12-20 #415(폰 봇)를 main 에 합치며 — main 의 remote-bots-1219 가 Mac Bots 구역에 다른 맥 봇 줄(호스트 표지·누르면 그 맥에서 열어 3b 세션 Chat)을 더했다.
-- Evidence: 폰 Bots 묶음(`phone/PhoneBotsGroup.tsx`)은 이 맥 `BotService` 봇만 그린다 — `RemoteBots` 목록을 안 읽고, 3b 세션의 봇 표지(`useRemoteBotOf` 짝)도 폰 목록에 없다.
-- Why deferred: #415 범위는 이 맥 봇(결정 0009 고침 2026-12-18). 원격 봇 열기는 그 맥 `POST /v1/bots/:name/open` 을 부르는 길이라 0009 를 또 넓힌다.
-- Trigger: 폰에서 다른 맥 봇을 보거나 깨우고 싶다는 요청.
-- Fix direction: `/api/phone/sessions` 에 `RemoteBots` 마지막 목록(호스트 표지)을 싣고, 누름은 Mac `open-remote-bot` 과 같은 길 — 0009 에 한 줄 더 고친 뒤.
+### 폰에서 다른 맥 봇 깨우기와 질문에 답하기 (결정 0009 · 0027)
+
+- 관찰 (2026-12-27, fa251c9f) — `phone/PhoneBotsGroup.tsx`에서 다른 맥 봇을 보고 이미 여기 보이는 대화로 갈 수 있다. 잠든 봇이나 여기 없는 대화를 열고 질문을 읽고 답하는 일은 맥에서만 한다.
+- 트리거 — 폰에서도 이 동작을 원할 때. `RemoteBots.open`과 질문·답변을 폰에 허용할 범위, 보기 전용과 drive의 차이, 같은 이름의 봇을 맥까지 구분하는 검증을 0009에서 먼저 정한다.
 
 ### 폰 ↔ Mac 격차 — 폰 Bots (Mac 짝: 사이드바 Bots 구역, 결정 0027)
 - Discovered: 2026-12-17 bots PR 3 — Mac 에 앱 탭 `app:bots`(Needs you 묶음·봇 카드·Wake…·New bot…)가 생겼다. 2026-12-18 PR 6 에 탭은 사이드바 Bots 구역(봇 줄·세션·앰버 수·우클릭 메뉴)으로 옮겼다.

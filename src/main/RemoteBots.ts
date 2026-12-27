@@ -3,7 +3,7 @@ import { checkedPictureUrl } from './botProfile'
 import type { KeptBotCopy } from './botCopyApi'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { parseRemoteBotItems, type RemoteBotAnswerResult, type RemoteBotItems } from '../shared/botItems'
-import type { BotCronRunView, BotCronView, RemoteBotActionResult, RemoteBotDetails, RemoteBotHost, RemoteBotOpenResult, RemoteBotView } from '../shared/remoteBots'
+import { REMOTE_BOTS_REFRESH_MS, type BotCronRunView, type BotCronView, type RemoteBotActionResult, type RemoteBotDetails, type RemoteBotHost, type RemoteBotOpenResult, type RemoteBotView } from '../shared/remoteBots'
 import type { BotWebhook, BotWebhookList } from '../shared/botWebhooks'
 import type { HostSessionsHost } from './HostSessions'
 import { remoteAnswerError, RemoteApiError } from './RemoteControlApi'
@@ -64,7 +64,11 @@ export interface RemoteBotsDeps {
     now?(): number
 }
 
+type ReadMode = 'refresh' | 'poll'
+
 interface Known {
+    startedAt: number
+    listed: boolean
     bots: RemoteBotView[]
     problem: string | null
     failedAt: number | null
@@ -279,20 +283,39 @@ export class RemoteBots {
     constructor(private readonly deps: RemoteBotsDeps) {}
 
     async list(waitMs = REMOTE_BOTS_LIST_WAIT_MS): Promise<RemoteBotHost[]> {
+        const { hosts, reads, apiOff } = this.startList('refresh')
+        if (reads.length) await Promise.race([Promise.all(reads), sleep(waitMs)])
+        return hosts.map((host) => {
+            const macId = !apiOff && this.deps.macAt?.(host.target)
+            return { ...this.snapshot(host, apiOff), ...(macId ? { macId } : {}), ...this.copiedAt(host) }
+        })
+    }
+
+    phoneList(): RemoteBotHost[] {
+        const { hosts, apiOff } = this.startList('poll')
+        return hosts.flatMap((host) => {
+            const known = this.known.get(host.target)
+            return known?.listed && !known.bots.length ? [] : [this.snapshot(host, apiOff)]
+        })
+    }
+
+    private startList(mode: ReadMode) {
         const hosts = this.deps.hosts()
         if (!this.deps.apiOn()) {
             this.known.clear()
-            return hosts.map((host) => ({ hostId: host.hostId, hostName: host.name, host: host.target, bots: [], problem: API_OFF, ...this.copiedAt(host), apiOff: true as const }))
+            return { hosts, reads: [], apiOff: true }
         }
         const listed = new Set(hosts.map((host) => host.target))
-        for (const target of [...this.known.keys()]) if (!listed.has(target)) this.known.delete(target)
-        await Promise.race([Promise.all(hosts.map((host) => this.refresh(host))), sleep(waitMs)])
-        return hosts.map((host) => {
-            const known = this.known.get(host.target)
-            const bots = known?.problem && !known.bots.length ? this.rowsOfCopies(host) : known?.bots ?? []
-            const macId = this.deps.macAt?.(host.target)
-            return { hostId: host.hostId, hostName: host.name, host: host.target, bots, ...(macId ? { macId } : {}), problem: known?.problem ?? null, ...this.copiedAt(host) }
-        })
+        for (const target of this.known.keys()) if (!listed.has(target)) this.known.delete(target)
+        return { hosts, reads: hosts.map((host) => this.refresh(host, mode)), apiOff: false }
+    }
+
+    private snapshot(host: HostSessionsHost, apiOff: boolean): RemoteBotHost {
+        const owner = { hostId: host.hostId, hostName: host.name, host: host.target }
+        if (apiOff) return { ...owner, bots: [], problem: API_OFF, apiOff: true }
+        const known = this.known.get(host.target)
+        const bots = known?.problem && !known.bots.length ? this.rowsOfCopies(host) : known?.bots ?? []
+        return { ...owner, bots, problem: known?.problem ?? null }
     }
 
     private copiedAt(host: HostSessionsHost): Pick<RemoteBotHost, 'copied'> {
@@ -672,23 +695,25 @@ export class RemoteBots {
         return true
     }
 
-    private refresh(host: HostSessionsHost): Promise<void> {
+    private refresh(host: HostSessionsHost, mode: ReadMode = 'refresh'): Promise<void> {
         const running = this.reading.get(host.target)
         if (running) return running
         const known = this.known.get(host.target)
         const now = this.deps.now?.() ?? Date.now()
         if (known?.failedAt !== null && known?.failedAt !== undefined && now - known.failedAt < REMOTE_BOTS_RETRY_MS) return Promise.resolve()
-        const read = this.read(host).finally(() => this.reading.delete(host.target))
+        if (mode === 'poll' && known && now - known.startedAt < REMOTE_BOTS_REFRESH_MS) return Promise.resolve()
+        const read = this.read(host, now).finally(() => this.reading.delete(host.target))
         this.reading.set(host.target, read)
         return read
     }
 
-    private async read(host: HostSessionsHost): Promise<void> {
+    private async read(host: HostSessionsHost, startedAt: number): Promise<void> {
+        const previous = this.known.get(host.target)
         const keep = (bots: RemoteBotView[], problem: string | null, failed: boolean): void => {
-            if (!this.deps.hosts().some((entry) => entry.target === host.target)) return
-            this.known.set(host.target, { bots, problem, failedAt: failed ? this.deps.now?.() ?? Date.now() : null })
+            if (!this.deps.apiOn() || !this.deps.hosts().some((entry) => entry.target === host.target)) return
+            this.known.set(host.target, { startedAt, listed: !failed || previous?.listed === true, bots, problem, failedAt: failed ? this.deps.now?.() ?? Date.now() : null })
         }
-        const last = this.known.get(host.target)?.bots ?? []
+        const last = previous?.bots ?? []
         try {
             const answer = await this.deps.call(host, { method: 'GET', path: '/v1/bots' })
             if (answer.status === 200) {

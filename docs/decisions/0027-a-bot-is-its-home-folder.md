@@ -3,7 +3,7 @@ description: When changing what a bot is, where bots show in the app (the sideba
 authority: Rationale for bots as home folders — the folder on the machine it lives on is the source of truth, the app keeps only which session is a bot's
 status: proposed
 owner: maintainer
-last-reviewed: 2026-12-23
+last-reviewed: 2026-12-27
 ---
 
 # 0027. A bot is its home folder; the app keeps only which session is a bot's
@@ -215,3 +215,31 @@ If bots must be listed or woken on a Mac that cannot read the home (the bot live
 seen here without that Mac's API), or a sync of homes between Macs is chosen, the app would keep a mirror of bots — and
 this record's «no bot list in the app» goes. If a person regularly wants two live sessions of one bot, «one session per
 bot» goes — and with it the refusal to mark another session.
+
+## Amendment 2026-12-27 — another Mac’s bots in the phone list (fa251c9f)
+
+Show the sidebar’s remote bots after this Mac’s bots. The host id and bot name identify a row.
+Show Bots and hidden rows apply here too. The phone can open a chat that this Mac already lists.
+A sleeping bot, an unlisted session or a Mac that does not answer gets an explanation in its row.
+If this Mac’s Control API is off, the phone says so once for the whole group. Other Macs have
+not been asked, so none is marked Offline for that reason.
+Remote counts are labels. Waking and answering would need a separate decision in 0009.
+Keep the fold on the phone, initially open, and show the total waiting count even when folded.
+
+The desktop still requests a fresh list on opening, every 20 seconds in front and on window focus.
+A timer arriving 19,990 ms after the last one still reads. Focus can follow a timer immediately.
+
+Only the phone checks the age of the last read. A visible list asks on its existing sessions poll.
+For 20 seconds from the start of a read by the desktop or any phone, phones reuse the result.
+After that the first phone poll can start a read. Both clients share in-flight reads and the
+30-second retry delay after failure. The phone returns the last list without waiting for ssh and
+picks up a completed read on its next poll. No phone timer runs on the Mac.
+If reading these lists on a phone costs too much, remove the request from the phone and keep the sidebar.
+
+For 2 / 5 / 10 Macs including this one, a single reader with 8 bots per peer needs at most 1 / 4 / 9
+GET /v1/bots requests over 1 / 4 / 9 ssh calls per normal round. Phones polling within 20 seconds of a sidebar read
+add zero calls. Example JSON for sleeping bot0 through bot7 in /bots, no items, memory
+or workspace paths, totals 985 / 3,940 / 8,865 bytes from peers. With labels like Mini0 and
+ids like h0, the corresponding rows add about 903 / 3,567 / 8,007 bytes
+per phone poll, with no extra HTTP request from the phone. Estimates exclude headers and initial
+connection setup. Paths and display names change the size.
