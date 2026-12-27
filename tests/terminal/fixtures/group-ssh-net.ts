@@ -4,7 +4,7 @@ import path from 'path'
 import { aliasMac, type GroupProblem, type MacGroupView } from '../../../src/shared/macGroup'
 import { remoteHostDestination, type RemoteHost } from '../../../src/shared/remoteHosts'
 import { GroupLogins } from '../../../src/main/group/GroupLogins'
-import { groupSshArgs } from '../../../src/main/group/groupFiles'
+import { groupSshArgs, ownDestinations } from '../../../src/main/group/groupFiles'
 import { MacGroup, type GroupDirectMac, type NewMac } from '../../../src/main/group/MacGroup'
 import { tellOverSsh } from '../../../src/main/group/groupOverSsh'
 import { ToldFolder } from '../../../src/main/group/toldFolder'
@@ -52,7 +52,7 @@ export class GroupSshNet {
 
     /** As 1.62.0 reads and passes on a group. */
     private static as162<T>(value: T): T {
-        return JSON.parse(JSON.stringify(value, (key, entry) => (['noLogins', 'over', 'features'].includes(key) ? undefined : entry)))
+        return JSON.parse(JSON.stringify(value, (key, entry) => (['noLogins', 'over', 'features', 'own'].includes(key) ? undefined : entry)))
     }
 
     constructor() {
@@ -117,7 +117,7 @@ export class GroupSshNet {
             await sent
         }
         mac.group = new MacGroup({
-            store, me: () => this.catalog(name).me, reached: () => this.catalog(name).reached(), macs: () => this.direct(mac), logins: mac.logins, tell,
+            store, me: () => this.catalog(name).me, reached: () => this.catalog(name).reached(), ownLogins: () => this.catalog(name).ownLogins(ownDestinations(mac.hosts.list())), macs: () => this.direct(mac), logins: mac.logins, tell,
             reach,
             entries: () => Object.fromEntries(this.direct(mac).flatMap((there) => {
                 const own = mac.hosts.list().find((host) => host.id === there.hostIds[0])
@@ -145,7 +145,7 @@ export class GroupSshNet {
             const made = there.targets.flatMap((target) => aliasMac(target) ?? [])[0] ?? null
             return {
                 id: there.id ?? made, name: own[0]?.name ?? there.name, host: there.host, hostIds: own.map((host) => host.id), entries: own.map((host) => ({ hostId: host.id, destination: remoteHostDestination(host.target)! })), otherNames: own.slice(1).map((host) => host.name),
-                reachable: there.reachable, appClosed: there.apiOff, asOf: there.asOf, mark: there.groupMark, was: there.was ?? (there.id !== null && made !== there.id ? made : null)
+                reachable: there.reachable, isFresh: there.isFresh, appClosed: there.apiOff, asOf: there.asOf, mark: there.groupMark, was: there.was ?? (there.id !== null && made !== there.id ? made : null)
             }
         })
     }

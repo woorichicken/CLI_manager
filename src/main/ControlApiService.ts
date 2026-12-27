@@ -16,7 +16,7 @@ import {
     type RemoteHostInput,
     type RemoteHostInputError
 } from '../shared/remoteHosts'
-import type { GroupInfo, GroupRemovePlan, MacGroupView } from '../shared/macGroup'
+import { macNames, type GroupInfo, type GroupRemovePlan, type MacGroupView } from '../shared/macGroup'
 import type { GroupAnswer, JoinAnswer } from './group/MacGroup'
 import type { SizeAnswer, SizeHandover } from './sizeHandover'
 import type { ClosedMemos } from './ClosedMemos'
@@ -3453,6 +3453,10 @@ export class ControlApiService {
                     `Every Remote hosts entry for ${plan.name} goes, on each member, and the members' entries go on ${plan.name}: also ones the person added, with their folder and Claude account. entries lists the ones on this Mac.`,
                     `Sessions running on ${plan.name} leave the lists of the others. They go on there; one over plain ssh, without tmux or CLI Manager there, may end.`,
                     ...(plan.madeLogins ? [`The ssh logins CLI Manager made between ${plan.name} and the others go, and connections open over them are closed.`] : []),
+                    ...(plan.ownInto.length ? [`${plan.name} can still sign in on ${macNames(plan.ownInto)} with a key the person added (~/.ssh/authorized_keys there): that one stays.`] : []),
+                    ...(plan.ownFrom.length ? [`${macNames(plan.ownFrom)} can still sign in on ${plan.name} with a key the person added: that one stays.`] : []),
+                    ...(plan.unknownInto.length ? [`It is not known whether ${plan.name} has a key of the person's on ${macNames(plan.unknownInto)}. If it has, that key stays.`] : []),
+                    ...(plan.unknownFrom.length ? [`It is not known whether ${macNames(plan.unknownFrom)} can still sign in on ${plan.name} with a key of the person's.`] : []),
                     `Notices, jobs, checklists, loops and the inbox are not shared with ${plan.name} any more.`,
                     'To take it in again it has to be registered again first, on both sides.'
                 ]

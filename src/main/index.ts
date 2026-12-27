@@ -38,7 +38,7 @@ import { createPullRequest, ripgrepJson } from './textCommands'
 import { TailscaleStatus } from './phone/tailscaleStatus'
 import { AddMac } from './group/AddMac'
 import { remoteHostLabel, setRemoteHostNames } from '../shared/remoteSession'
-import { groupDir, signInControlPath, signInHostKeys, writePrivate } from './group/groupFiles'
+import { groupDir, ownDestinations, signInControlPath, signInHostKeys, writePrivate } from './group/groupFiles'
 import { GroupLogins } from './group/GroupLogins'
 import { MacGroup, type GroupDirectMac } from './group/MacGroup'
 import { readSelfReach, type SelfReach } from './group/selfReach'
@@ -1694,6 +1694,7 @@ const macGroup: MacGroup = new MacGroup({
     },
     me: () => hostCatalog.me,
     reached: () => hostCatalog.reached(),
+    ownLogins: () => hostCatalog.ownLogins(ownDestinations(remoteHostStore.list())),
     apiOn: () => controlApiServer.state().running,
     machine: machineMark,
     macs: () => groupMacs(),
@@ -1770,7 +1771,7 @@ function groupMacs(): GroupDirectMac[] {
         const made = mac.targets.flatMap((target) => aliasMac(target) ?? [])[0] ?? null
         return {
             id: mac.id ?? made, name: own[0]?.name ?? mac.name, host: mac.host, hostIds: own.map((entry) => entry.id), entries: own.map((entry) => ({ hostId: entry.id, destination: entry.destination! })), otherNames: own.slice(1).map((entry) => entry.name),
-            reachable: mac.reachable, appClosed: mac.apiOff, asOf: mac.asOf, mark: mac.groupMark, was: mac.was ?? (mac.id !== null && made !== mac.id ? made : null)
+            reachable: mac.reachable, isFresh: mac.isFresh, appClosed: mac.apiOff, asOf: mac.asOf, mark: mac.groupMark, was: mac.was ?? (mac.id !== null && made !== mac.id ? made : null)
         }
     })
 }
@@ -3887,9 +3888,9 @@ app.whenReady().then(async () => {
         return macGroup.view()
     })
     ipcMain.handle('mac-group-remove-plan', (_e, macId: unknown) => (typeof macId === 'string' ? macGroup.removePlan(macId) : null))
-    ipcMain.handle('mac-group-remove', (event, macId: unknown) => {
+    ipcMain.handle('mac-group-remove', (event, macId: unknown, shown: unknown) => {
         fromMainWindow(event)
-        return macGroup.remove(typeof macId === 'string' ? macId : '')
+        return macGroup.remove(typeof macId === 'string' ? macId : '', shown && typeof shown === 'object' ? shown : {})
     })
     ipcMain.handle('mac-group-stop-waiting', (event, macId: unknown) => {
         fromMainWindow(event)

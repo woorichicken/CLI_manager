@@ -8,25 +8,49 @@ export function RemoveMacDialog({ macId, onClose }: { macId: string; onClose: ()
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const cancel = useRef<HTMLButtonElement>(null)
+    const refusal = useRef<HTMLParagraphElement>(null)
     const close = useRef(onClose)
     close.current = onClose
+    const removing = useRef(false)
+    const read = useRef<() => Promise<void>>(async () => undefined)
     useEffect(() => {
-        let gone = false
-        void window.api.planMacRemoval(macId).then((next) => { if (!gone) next ? setPlan(next) : close.current() }).catch(() => close.current())
-        return () => { gone = true }
+        let latest = 0
+        let isShown = false
+        read.current = async () => {
+            const mine = ++latest
+            const next = await window.api.planMacRemoval(macId).catch(() => undefined)
+            if (mine !== latest) return
+            if (next) {
+                isShown = true
+                setPlan(next)
+            // its own answer says how a removal went
+            } else if (!removing.current && (next === null || !isShown)) close.current()
+        }
+        void read.current()
+        const stop = window.api.onMacGroupChanged(() => void read.current())
+        return () => {
+            latest = -1
+            stop()
+        }
     }, [macId])
-    useEffect(() => { cancel.current?.focus() }, [plan])
+    const isOpen = plan !== null
+    useEffect(() => { if (isOpen) cancel.current?.focus() }, [isOpen])
+    // the pressed button lost the keyboard while it was off; on a button, one more Enter would close or remove unread
+    useEffect(() => { if (error) refusal.current?.focus() }, [error])
     if (!plan) return null
     const remove = async (): Promise<void> => {
         setBusy(true)
         setError(null)
+        removing.current = true
         try {
-            const answer = await window.api.removeFromMacGroup(macId)
-            if (answer.ok) onClose()
-            else setError(answer.message)
+            const answer = await window.api.removeFromMacGroup(macId, plan)
+            if (answer.ok) return onClose()
+            await read.current()
+            setError(answer.message)
         } catch {
             setError('Could not take it out. Nothing was changed.')
         } finally {
+            removing.current = false
             setBusy(false)
         }
     }
@@ -68,7 +92,8 @@ export function RemoveMacDialog({ macId, onClose }: { macId: string; onClose: ()
                 )}
                 {plan.unknownInto.length > 0 && <p className="text-amber-300" data-testid="remove-mac-unknown">It is not known whether {name} has a key of yours on {macNames(plan.unknownInto)}. If it has, that key stays: see <code className="font-mono">~/.ssh/authorized_keys</code> there.</p>}
                 {plan.ownFrom.length > 0 && <p className="text-ds-ink-2">{macNames(plan.ownFrom)} can still sign in there the same way.</p>}
-                {error && <p className="text-ds-danger" role="alert">{error}</p>}
+                {plan.unknownFrom.length > 0 && <p className="text-ds-ink-2" data-testid="remove-mac-unknown-from">It is not known whether {macNames(plan.unknownFrom)} can still sign in there with a key of yours.</p>}
+                {error && <p ref={refusal} tabIndex={-1} className="text-ds-danger outline-none" role="alert">{error}</p>}
             </div>
             <DialogActions>
                 <Button ref={cancel} onClick={onClose}>Cancel</Button>

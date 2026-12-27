@@ -146,7 +146,7 @@ const api = {
         return () => ipcRenderer.removeListener('mac-sign-in', handler)
     },
     planMacRemoval: (macId: string): Promise<GroupRemovePlan | null> => ipcRenderer.invoke('mac-group-remove-plan', macId),
-    removeFromMacGroup: (macId: string): Promise<{ ok: true } | { ok: false; message: string }> => ipcRenderer.invoke('mac-group-remove', macId),
+    removeFromMacGroup: (macId: string, shown: GroupRemovePlan): Promise<{ ok: true } | { ok: false; message: string }> => ipcRenderer.invoke('mac-group-remove', macId, shown),
     stopWaitingForMac: (macId: string): Promise<void> => ipcRenderer.invoke('mac-group-stop-waiting', macId),
     makeMacLogins: (macId: string): Promise<{ ok: true } | { ok: false; message: string }> => ipcRenderer.invoke('mac-group-make-logins', macId),
     macGroupNotNow: (): Promise<void> => ipcRenderer.invoke('mac-group-not-now'),

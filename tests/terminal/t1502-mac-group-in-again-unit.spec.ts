@@ -184,7 +184,7 @@ for (const older of OLD_SRC ? ['', 'Studio', 'Office', 'Office Studio'] : ['']) 
     const add = (name: string): void => {
         const isOlder = older.split(' ').includes(name)
         sim.add(name, isOlder ? { build } : {})
-        expect('isInAnotherGroup' in g(name), `${name} runs ${isOlder ? 'the older app' : 'this one'}`).toBe(!isOlder)
+        expect('ownLogin' in g(name), `${name} runs ${isOlder ? 'the older app' : 'this one'}`).toBe(!isOlder)
     }
     /** «from>to»: a login that is gone, as the app's line is once a Mac is out. */
     const shut = new Set<string>()
@@ -428,8 +428,8 @@ for (const older of OLD_SRC ? ['', 'Studio', 'Office', 'Office Studio'] : ['']) 
             both('Office', 'Book')
             await sim.round(2)
             expect(sim.members('Book'), 'it has not heard').toEqual(['Book', 'Office'])
-            if (older.includes('Office')) {
-                // the older app takes nobody in that still says it is in a group
+            if (!('isInAnotherGroup' in g('Office'))) {
+                // that app takes nobody in that still says it is in a group
                 expect(await sim.confirm('Office', 'Book')).toMatchObject({ ok: false, message: expect.stringContaining('Take it out there first') })
                 return
             }

@@ -297,7 +297,7 @@ test.describe('T1572 whom a copy is taken from', () => {
         const [desk, lab] = ['mac-desk-0001', 'mac-lab-00001']
         const listed = (id: string, target: string, sign: string, reachable = true): GroupDirectMac => {
             const host = { hostId: `h-${target}`, name: target, target }
-            return { id, name: target, host, hostIds: [host.hostId], entries: [{ hostId: host.hostId, destination: target }], otherNames: [], reachable, appClosed: false, asOf: null, mark: sign, was: null }
+            return { id, name: target, host, hostIds: [host.hostId], entries: [{ hostId: host.hostId, destination: target }], otherNames: [], reachable, isFresh: reachable, appClosed: false, asOf: null, mark: sign, was: null }
         }
         const isMoving = what !== 'the same one'
         const moved = (reachable: boolean): GroupDirectMac[] => [listed(desk, 'second', mark, reachable), listed(lab, 'first', 'of the Lab')]
@@ -305,7 +305,7 @@ test.describe('T1572 whom a copy is taken from', () => {
         const kept = new Map<string, unknown>()
         const group = new MacGroup({
             store: { get: (key) => kept.get(key), set: (key, value) => void kept.set(key, structuredClone(value)) },
-            me: () => ({ id: 'mac-book-0001', name: 'Book' }), macs: () => macs, reached: () => macs.flatMap(({ id }) => id ?? []),
+            me: () => ({ id: 'mac-book-0001', name: 'Book' }), macs: () => macs, reached: () => macs.flatMap(({ id }) => id ?? []), ownLogins: () => ({ to: macs.flatMap(({ id }) => id ?? []) }),
             ask: async ({ target }) => {
                 if (target === 'first' && isMoving) macs = moved(isUp)
                 if (target === 'second' && !macs[0].reachable) throw new Error('ssh: timed out')

@@ -3,10 +3,17 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { aliasMac, appLogin, groupAlias, isEd25519Key, type GroupCard, type GroupData } from '../../shared/macGroup'
+import { remoteHostDestination, type RemoteHost } from '../../shared/remoteHosts'
 import { shQuote } from '../../shared/remoteSession'
 
 /** The app's own folder for the group: its key, the other Macs' host keys, ssh's config for them and the gate. */
 export const groupDir = (): string => path.join(process.env.CLIMANAGER_HOME ?? path.join(os.homedir(), '.climanager'), 'group')
+
+/** Where the entries lead that the person made: ssh goes there without the app's config, so with their own keys. */
+export const ownDestinations = (entries: readonly RemoteHost[]): string[] => entries.flatMap((entry) => {
+    const destination = remoteHostDestination(entry.target)
+    return destination && !aliasMac(destination) ? [destination] : []
+})
 
 /**
  * ssh's options for a destination: a member reached with the app's key is known only to the app's own config, so ssh gets

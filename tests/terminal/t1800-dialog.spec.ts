@@ -12,7 +12,7 @@ const entry = `
     const star = { id: 'star', sessionName: 'Exports', workspaceName: 'Shop', agent: 'claude', preview: 'Keep…' }
     const plan = {
         id: 'mini', name: 'Mac mini', from: ['MacBook'], names: 1, madeLogins: true,
-        ownInto: [], ownFrom: [], unknownInto: [], off: false, offMembers: []
+        ownInto: [], ownFrom: [], unknownInto: [], unknownFrom: [], off: false, offMembers: []
     }
     const pending = (id) => new Promise(resolve => {
         window.failRequest = () => resolve({ ok: false, message: 'Unavailable: ' + id })
@@ -21,6 +21,7 @@ const entry = `
         getStarText: async () => 'Keep this message',
         reopenStar: pending,
         planMacRemoval: async () => plan,
+        onMacGroupChanged: () => () => {},
         removeFromMacGroup: pending
     }
     function Example() {

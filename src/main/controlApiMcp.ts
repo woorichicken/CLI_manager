@@ -492,7 +492,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'group_remove_mac',
         description:
-            "Take a Mac out of the group, on every Mac of it. Only when the user asked for it. It cannot simply be undone: all Remote hosts entries for that Mac go on every member, and the members' on it, also ones the person added, with their folder and Claude account; the logins CLI Manager made go and connections open over them close; its sessions leave the lists of the others and go on there. Logins the person set up stay. Call it with dry_run true first: nothing changes and plan says what would go.",
+            "Take a Mac out of the group, on every Mac of it. Only when the user asked for it. It cannot simply be undone: all Remote hosts entries for that Mac go on every member, and the members' on it, also ones the person added, with their folder and Claude account; the logins CLI Manager made go and connections open over them close; its sessions leave the lists of the others and go on there. Logins the person set up stay: plan names them (ownInto, ownFrom), and where that is not known (unknownInto, unknownFrom) — tell the user both. Call it with dry_run true first: nothing changes and plan says what would go.",
         inputSchema: {
             type: 'object',
             properties: {

@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { execFileSync, spawn, type ChildProcess } from 'child_process'
 import fs from 'fs'
 import path from 'path'
-import { goneFrom, groupAlias, type GroupData, type GroupRow } from '../../src/shared/macGroup'
+import { goneFrom, groupAlias, readGroupInfo, type GroupData, type GroupRow } from '../../src/shared/macGroup'
 import { withoutOurs } from '../../src/main/group/authorizedKeys'
 import { groupSshArgs, openConnections } from '../../src/main/group/groupFiles'
 import { MacGroup, TELL_LEAVING_MAX_MS, type NewMac } from '../../src/main/group/MacGroup'
@@ -339,6 +339,218 @@ test.describe('T1005 taking a Mac out', () => {
         expect(net.macs.get('Book')!.group.removePlan(net.id('Office'))).toMatchObject({ ownInto: [], unknownInto: ['Book', 'June'], offMembers: ['June'], off: false })
     })
 
+    // of Office and Book: what the group's rows say, what Office says itself, and what is said before Office is taken out
+    const said = (name = 'Office'): Record<string, string[]> => {
+        const { ownInto, ownFrom, unknownInto, unknownFrom } = net.macs.get('Book')!.group.removePlan(net.id(name))!
+        return Object.fromEntries(Object.entries({ ownInto, ownFrom, unknownInto, unknownFrom }).filter(([, names]) => names?.length))
+    }
+    /** Book and Office in a group; `back`: Office had its own entry for Book when it was made. */
+    const pair = async (back: boolean, office: Parameters<GroupNet['add']>[1] = {}): Promise<void> => {
+        net.add('Book')
+        net.add('Office', office)
+        net.link('Book', 'Office')
+        if (back) net.link('Office', 'Book')
+        await net.round(3)
+        expect((await net.confirm('Book', 'Office')).ok).toBe(true)
+        await net.round(2)
+    }
+    const unlink = (from: string, to: string): void => {
+        const mac = net.macs.get(from)!
+        mac.names = mac.names.filter(({ name }) => name !== to)
+        mac.sim.hosts = mac.sim.hosts.filter(({ target }) => target !== to)
+    }
+
+    test('it has looked and says it cannot: nothing is said of a key', async () => {
+        await pair(false)
+        expect(said()).toEqual({ ownFrom: ['Book'] })
+    })
+
+    test('an entry made after the group counts', async () => {
+        await pair(false)
+        net.link('Office', 'Book')
+        await net.round(3)
+        expect(said()).toEqual({ ownInto: ['Book'], ownFrom: ['Book'] })
+    })
+
+    test('it is still looking, or has an entry nobody looks at: not known', async () => {
+        await pair(false)
+        net.macs.get('Office')!.unlooked = ['server']
+        await net.round(3)
+        expect(said()).toEqual({ ownFrom: ['Book'], unknownInto: ['Book'] })
+        net.macs.get('Office')!.unlooked = []
+        await net.round(3)
+        expect(said()).toEqual({ ownFrom: ['Book'] })
+    })
+
+    test('off, its app closed, or started again without an answer yet: not known, whatever it said before', async () => {
+        await pair(false)
+        const office = net.macs.get('Office')!
+        office.sim.down = true
+        await net.round(2)
+        expect(said()).toEqual({ ownFrom: ['Book'], unknownInto: ['Book'] })
+        office.sim.down = false
+        await net.round(3)
+        expect(said()).toEqual({ ownFrom: ['Book'] })
+        office.sim.appClosed = true
+        await net.round(2)
+        expect(said()).toEqual({ ownFrom: ['Book'], unknownInto: ['Book'] })
+        office.sim.appClosed = false
+        await net.round(3)
+        await net.restart('Book')
+        expect(said()).toEqual({ ownFrom: ['Book'], unknownInto: ['Book'] })
+        await net.round(3)
+        expect(said()).toEqual({ ownFrom: ['Book'] })
+    })
+
+    test('an answer from before a sleep is not one of now', async () => {
+        await pair(false)
+        expect(said()).toEqual({ ownFrom: ['Book'] })
+        net.net.now += 8 * 3_600_000
+        expect(said()).toEqual({ ownFrom: ['Book'], unknownInto: ['Book'] })
+        await net.round(1)
+        expect(said()).toEqual({ ownFrom: ['Book'] })
+        // listed twice: the name that answered lately speaks for it
+        const catalog = net.catalog('Book') as unknown as { entries: Map<string, object>; deps: { hosts: () => Array<{ hostId: string; target: string; name: string }> } }
+        const { hosts } = catalog.deps
+        catalog.entries.set('h-second', { ...catalog.entries.get('h-Office')!, macTarget: 'second' })
+        catalog.deps.hosts = () => [...hosts(), { hostId: 'h-second', target: 'second', name: 'Office 2' }]
+        Object.assign(catalog.entries.get('h-Office')!, { catalogAt: net.net.now - 40_000 })
+        expect(net.catalog('Book').listedMacs()).toEqual([expect.objectContaining({ targets: ['Office', 'second'], reachable: true, isFresh: true })])
+        expect(said()).toEqual({ ownFrom: ['Book'] })
+    })
+
+    test('a Mac whose own entry has not answered since its app started is not sure', async () => {
+        await pair(true)
+        net.add('Studio')
+        net.link('Office', 'Studio')
+        net.macs.get('Studio')!.sim.down = true
+        await net.round(3)
+        expect(net.macs.get('Office')!.group.info().own).toEqual({ to: [net.id('Book')], unsure: true })
+        net.macs.get('Studio')!.sim.down = false
+        await net.round(1)
+        const both = [net.id('Book'), net.id('Studio')].sort()
+        expect(net.macs.get('Office')!.group.info().own).toEqual({ to: both })
+        await net.restart('Office')
+        expect(net.macs.get('Office')!.group.info().own).toEqual({ to: both, unsure: true })
+    })
+
+    test('an app from before this: its entry is told, and without one it is not known', async () => {
+        await pair(false, { is166: true })
+        expect(said()).toEqual({ ownFrom: ['Book'], unknownInto: ['Book'] })
+        net.close()
+        net = new GroupNet()
+        await pair(true, { is166: true })
+        expect(said()).toEqual({ ownInto: ['Book'], ownFrom: ['Book'] })
+    })
+
+    test('the rows and a Mac differ, either way round: the one that names a login counts', async () => {
+        net.add('Studio')
+        await pair(true)
+        // Studio cannot open the others, so the rows name what each could do
+        net.link('Book', 'Studio')
+        net.link('Office', 'Studio')
+        await net.round(3)
+        await net.confirm('Book', 'Studio')
+        await net.round(3)
+        const rows = net.macs.get('Book')!.group.group!.rows
+        expect(rows.find((row) => row.name === 'Studio')!.hasLogin).toMatchObject({ to: [] })
+        expect(said('Studio')).toEqual({ ownFrom: ['Book', 'Office'] })
+        // named by the rows, and by Book and Office no more
+        unlink('Office', 'Studio')
+        await net.round(3)
+        expect(net.macs.get('Office')!.group.info().own).toEqual({ to: [net.id('Book')] })
+        expect(said('Studio')).toEqual({ ownFrom: ['Book', 'Office'] })
+        // not named by the rows, and by Studio
+        net.link('Studio', 'Office')
+        await net.round(3)
+        expect(said('Studio')).toEqual({ ownInto: ['Office'], ownFrom: ['Book', 'Office'] })
+    })
+
+    test('what is known of its keys changed while the window was open: it is shown first, and the next press takes it out', async () => {
+        await pair(false)
+        const { group } = net.macs.get('Book')!
+        const shown = group.removePlan(net.id('Office'))!
+        net.link('Office', 'Book')
+        await net.round(3)
+        expect(group.remove(net.id('Office'), shown)).toMatchObject({ ok: false, message: expect.stringContaining('nothing was changed') })
+        expect(net.members('Book')).toEqual(['Book', 'Office'])
+        expect(group.remove(net.id('Office'), group.removePlan(net.id('Office'))!)).toEqual({ ok: true })
+        expect(net.members('Book')).toBeNull()
+    })
+
+    test('nothing worse became known, or no window asked: it is taken out at once', async () => {
+        await pair(true)
+        const { group } = net.macs.get('Book')!
+        const shown = { ...group.removePlan(net.id('Office'))!, unknownInto: ['Book'] }
+        net.macs.get('Office')!.sim.down = true
+        await net.round(1)
+        expect(group.remove(net.id('Office'), shown)).toEqual({ ok: true })
+        net.close()
+        net = new GroupNet()
+        await pair(false)
+        net.link('Office', 'Book')
+        await net.round(3)
+        expect(net.macs.get('Book')!.group.remove(net.id('Office'))).toEqual({ ok: true })
+    })
+
+    test('a member under a new id is still the one an entry leads to, for a Mac that has not asked it since', async () => {
+        for (const name of ['Book', 'Office', 'June']) net.add(name)
+        net.linkAll('Book', 'Office', 'June')
+        await net.round(3)
+        await net.confirm('Book', 'Office', 'June')
+        await net.round(3)
+        const { exchange } = net.net
+        net.net.exchange = async (from, host, request) => {
+            if (from.name === 'Office' && host.target === 'June') throw new Error('timed out')
+            return exchange(from, host, request)
+        }
+        const old = net.id('June')
+        await net.restart('June', { lose: true })
+        await net.round(8)
+        expect(net.id('June')).not.toBe(old)
+        expect(net.macs.get('Office')!.group.info().own!.to).toContain(old)
+        expect(said('June')).toEqual({ ownInto: ['Book', 'Office'], ownFrom: ['Book', 'Office'] })
+        expect(said('Office')).toEqual({ ownInto: ['Book', 'June'], ownFrom: ['Book', 'June'] })
+    })
+
+    test('kept by an app that did not read all of an answer: asked once more, and an older app not again and again', async () => {
+        await pair(false)
+        const { config } = net.macs.get('Book')!
+        const kept = config.get('macGroup') as { seen: Record<string, { info: { own?: unknown } }> }
+        for (const { info } of Object.values(kept.seen)) delete info.own
+        ;(net as unknown as { startGroup(name: string): void }).startGroup('Book')
+        expect(said()).toEqual({ ownFrom: ['Book'], unknownInto: ['Book'] })
+        await net.round(2)
+        expect(said()).toEqual({ ownFrom: ['Book'] })
+        net.close()
+        net = new GroupNet()
+        await pair(false, { is166: true })
+        await net.restart('Book')
+        const atStart = net.asks
+        await net.round(3)
+        expect(net.asks - atStart).toBe(1)
+        const before = net.asks
+        await net.round(5)
+        expect(net.asks).toBe(before)
+    })
+
+    test('a steady group asks nobody anything more', async () => {
+        await pair(true)
+        await net.round(3)
+        const before = net.asks
+        await net.round(5)
+        expect(net.asks).toBe(before)
+    })
+
+    test('a word that is not whole is no word: what is missing of it is not known', () => {
+        const mac = { id: 'mac-office-1', name: 'Office' }
+        const own = (value: unknown): unknown => readGroupInfo({ mac, group: null, reaches: [], own: value })!.own
+        expect(own({ to: ['mac-book-0001'] })).toEqual({ to: ['mac-book-0001'] })
+        expect(own({ to: ['mac-book-0001', '../x', 7] })).toEqual({ to: ['mac-book-0001'], unsure: true })
+        expect(own({ to: [], unsure: 'yes' })).toEqual({ to: [], unsure: true })
+        for (const value of [undefined, null, 'x', {}, { to: 'mac-book-0001' }]) expect(own(value)).toBeUndefined()
+    })
+
     test('a Mac under a new id, taken out after: it is gone too', () => {
         const row = (id: string, more: Partial<GroupRow> = {}): GroupRow => ({ id, name: id, version: 1, at: 1, by: 'a', ...more })
         const group = (...rows: GroupRow[]): GroupData => ({ id: 'group-11', rows })
@@ -426,7 +638,7 @@ test.describe('T1005 taking a Mac out', () => {
             card: { rev: 0, user: 'june', port: 22, hosts: ['studio.local'], hostKey: key }
         }
         const group = new MacGroup({
-            store: { get: (name) => kept.get(name), set: (name, value) => void kept.set(name, value) }, me: () => ({ id: 'mac-book-1', name: 'Book' }), reached: () => [], macs: () => [],
+            store: { get: (name) => kept.get(name), set: (name, value) => void kept.set(name, value) }, me: () => ({ id: 'mac-book-1', name: 'Book' }), reached: () => [], ownLogins: () => ({ to: [] }), macs: () => [],
             ask: async () => { throw new Error('off') }, tell: () => new Promise((_resolve, reject) => { fails.push(() => reject(new Error('Connection closed'))) }),
             closeDoor: (destination) => { closed.push(destination) }, onRange: () => undefined, onChange: () => undefined, now: () => 1_000_000
         })
