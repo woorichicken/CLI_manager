@@ -155,8 +155,9 @@ their own on `mentions.trigger`.
 - **Masked.** The group's title, and each row's label, detail and the text a pick puts in the box, go through the phone's mask.
   A row's fields are masked as the plugin wrote them, before they are put on one line and cut. A row that holds something that
   looks like a secret is therefore sent with that part hidden, unlike on the Mac. A field over
-  8,000 characters is not read: it is sent hidden whole, or as empty when it is blank. The phone gets row ids made here from the
-  plugin's, not the plugin's: the same row keeps its id when the rows come in another order.
+  8,000 characters is only checked for being blank: it is sent hidden whole, or as empty when it is blank, and neither masked nor
+  sent as written. The phone gets row ids made here from the plugin's, not the plugin's: the same row keeps its id when the rows
+  come in another order, as long as the plugin gives each row an id of its own.
 - **The set of characters is read again when the page is shown**, so a plugin turned on at the Mac needs no reload. If
   that read fails, what was known stays.
 
