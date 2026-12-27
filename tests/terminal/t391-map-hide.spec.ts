@@ -67,7 +67,7 @@ async function launch(): Promise<LaunchResult> {
             }
         ],
         {
-            settings: { showHomeWorkspace: false, showSessionStatus: false },
+            settings: { showBots: false, showHomeWorkspace: false, showSessionStatus: false },
             config: {
                 sessionRelations: [
                     { from: CHIEF, to: LEAD_A, kind: 'opened', at: 1 },
@@ -171,9 +171,10 @@ test('T391 Hide in Map: branch, project, Focus sets, reload, Around centre, the 
 
     await page.getByTestId('sidebar-view-menu').click()
     await page.getByTestId('sidebar-view-menu-list').locator('[data-view-tab="board"]').click()
+    await page.locator(`[data-work-lead="${CHIEF}"]`).click()
     await expect.poll(() => page.locator('[data-board-card]').evaluateAll(els => els.map(el => (el as HTMLElement).dataset.boardCard)), { timeout: 15_000 })
         .toEqual(expect.arrayContaining([A1, A2]))
-    await expect(page.locator(`[data-board-lane="${LEAD_A}"]`)).toHaveCount(1)
+    await expect(page.locator(`[data-work-tree-row="${LEAD_A}"]`)).toHaveCount(1)
     await page.locator(`[data-board-card="${A1}"]`).first().click({ button: 'right' })
     await expect(sessionMenu(page)).toBeVisible()
     await expect(sessionMenu(page).getByTestId('session-menu-hide-in-map')).toHaveCount(0)

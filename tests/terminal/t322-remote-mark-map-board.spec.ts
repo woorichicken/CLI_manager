@@ -68,7 +68,7 @@ test('T322 a remote session carries its host mark on the Map, its card, the Boar
             { id: PORTED, name: 'T322 ported', remote: { host: 'ssh://bob@fakehost:2200', cwd: '~' } }
         ] }],
         {
-            settings: { showSessionStatus: false, showHomeWorkspace: false },
+            settings: { showBots: false, showSessionStatus: false, showHomeWorkspace: false },
             env: { CLIMANAGER_HOME: apiHome, CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh') }
         }
     )

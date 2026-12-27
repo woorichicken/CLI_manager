@@ -36,7 +36,7 @@ const openAppTab = (id: string, title: string) => async (page: Page): Promise<vo
 }
 
 const CASES: PageCase[] = [
-    { name: 'board', tabId: 'app:board', title: 'Board', root: '[data-board-page]', oldTitles: ['Board'], open: openAppTab('app:board', 'Board') },
+    { name: 'board', tabId: 'app:board', title: 'Work', root: '[data-board-page]', oldTitles: ['Board'], open: openAppTab('app:board', 'Work') },
     { name: 'map', tabId: 'app:map', title: 'Map', root: '[data-map-page]', oldTitles: ['Map'], open: openAppTab('app:map', 'Map') },
     { name: 'system-monitor', tabId: 'app:monitor', title: 'System Monitor', root: '[data-system-monitor-page]', oldTitles: ['System Monitor'], open: openAppTab('app:monitor', 'System Monitor'), ready: '[data-system-monitor="cpu"]' },
     { name: 'plugins', tabId: 'app:plugins', title: 'Plugins', root: '[data-plugins-page]', oldTitles: ['Plugins'], open: openAppTab('app:plugins', 'Plugins') },

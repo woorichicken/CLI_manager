@@ -687,7 +687,7 @@ export function sessionHideLabel({ hidden, others }: Pick<SessionHideItem, 'hidd
     return others > 0 ? `Hide with ${others} below` : 'Hide'
 }
 
-export const SESSION_HIDE_TITLE = 'Leaves the sidebar, the Board, the Map and the phone — it keeps running. Bring it back from «Hidden» under the list'
+export const SESSION_HIDE_TITLE = 'Leaves the sidebar, Work, the Map and the phone — it keeps running. Bring it back from «Hidden» under the list'
 
 interface SessionContextMenuProps {
     x: number
@@ -905,7 +905,7 @@ export function SessionContextMenu({
                         hideItem.run()
                         onClose()
                     }}
-                    title={hideItem.hidden ? 'Back in the sidebar, the Board, the Map and the phone' : SESSION_HIDE_TITLE}
+                    title={hideItem.hidden ? 'Back in the sidebar, Work, the Map and the phone' : SESSION_HIDE_TITLE}
                     data-session-hide={hideItem.hidden ? 'show' : 'hide'}
                 >
                     {hideItem.hidden ? <Eye size={12} className="text-gray-400 shrink-0" /> : <EyeOff size={12} className="text-gray-400 shrink-0" />}

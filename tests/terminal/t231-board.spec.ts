@@ -5,21 +5,23 @@ import path from 'path'
 import { launchAppWithWorkspaces, closeApp, writeToTerminal, resizeMainWindow, chooseSidebarView, LaunchResult, REPO_ROOT } from './helpers'
 
 /**
- * T231 — the Board tab (agent visualisation ③, mocks A · A' · V).
+ * T231 — the Work tab (`app:board`) without bots (the page with bots: T1822).
  *
  * A seeded tree like the mock's (a chief, three leads, workers, a helper, loose sessions) with mock agents for the
  * states. Settings › Sidebar 「Show Session Status」 stays OFF: the Board must get its states anyway (main runs the
  * poller for an open Board tab), the sidebar must still show no dots, and closing the tab must stop the poller.
  *
- * View ▾ › Board → opens a tab (the sidebar's view keeps its ✓), again → the same tab · lanes per lead, the question
- * card on top in amber · Group: Status · the eye menu's Session ID survives a reload · a card shows its session (the
- * Board goes behind) · lanes scroll sideways at 1280 and 900 and no card spills out of its lane.
+ * View ▾ › Work → opens a tab (the sidebar's view keeps its ✓), again → the same tab · the questions on top, one row
+ * per lead, a lead's tree · Group: Status · the eye menu's Session ID survives a reload · a row shows its session (the
+ * page goes behind) · nothing scrolls sideways at 1280 and 900 and no row spills out of the list.
  *
  * Fails on the code before this change: View ▾ has no `[data-view-tab]` row and there is no `[data-board-page]`.
  * `T231_SHOTS=<dir>` leaves 1280 and 900 captures (`<T231_LABEL>-<name>-<width>.png`).
  * `T231_BEFORE=1` (with T231_SHOTS, for the build before this change) only captures View ▾ open and the session screen.
  */
 
+/** Rows a filter let through, without the leads kept above them. */
+const PASSING = '[data-board-card]:not([data-aside] *)'
 const SHOTS = process.env.T231_SHOTS
 const LABEL = process.env.T231_LABEL ?? 'after'
 const BEFORE_ONLY = process.env.T231_BEFORE === '1'
@@ -90,6 +92,7 @@ async function launch(): Promise<LaunchResult> {
         }],
         {
             settings: {
+showBots: false,
                 hooks: { enabled: false, claudeCode: { enabled: true, detectRunning: true, detectReady: true, detectError: false, showInSidebar: true, autoDismissSeconds: 5 } },
                 showSessionStatus: false
             },
@@ -136,17 +139,15 @@ async function openBoardFromMenu(page: Page): Promise<void> {
     await viewMenu(page).locator('[data-view-tab="board"]').click()
 }
 
-/** Every card inside its lane box and not wider than itself; the lanes' scroller as measured. */
+/** Every row inside the list and not wider than itself; the scroller as measured. */
 async function layoutFit(page: Page) {
     return page.evaluate(() => {
         const scroller = document.querySelector('[data-board-page][data-active="true"] [data-board-scroll]') as HTMLElement
         const spills: string[] = []
-        for (const lane of Array.from(document.querySelectorAll('[data-board-page][data-active="true"] [data-board-lane], [data-board-page][data-active="true"] [data-board-column]')) as HTMLElement[]) {
-            const box = lane.getBoundingClientRect()
-            for (const c of Array.from(lane.querySelectorAll('[data-board-card]')) as HTMLElement[]) {
-                const r = c.getBoundingClientRect()
-                if (r.left < box.left - 0.5 || r.right > box.right + 0.5 || c.scrollWidth > c.clientWidth + 1) spills.push(c.dataset.boardCard!)
-            }
+        const box = scroller.getBoundingClientRect()
+        for (const row of Array.from(scroller.querySelectorAll('[data-board-card]')) as HTMLElement[]) {
+            const r = row.getBoundingClientRect()
+            if (r.left < box.left - 0.5 || r.right > box.right + 0.5 || row.scrollWidth > row.clientWidth + 1) spills.push(row.dataset.boardCard!)
         }
         // the top row: the pills and the controls never overlap (a narrow window wraps the controls)
         const a = (document.querySelector('[data-board-page][data-active="true"] [data-board-pills]') as HTMLElement).getBoundingClientRect()
@@ -157,7 +158,7 @@ async function layoutFit(page: Page) {
 }
 
 test.describe('T231 board tab', () => {
-    test('View ▾ opens the Board as a tab; lanes, question on top, Status, eye menu, card click, sizes, and the poller follows the tab', async () => {
+    test('View ▾ opens the Board as a tab; questions on top, the tree of a lead, Status, eye menu, card click, sizes, and the poller follows the tab', async () => {
         ctx = await launch()
         const { page, app } = ctx
         await chooseSidebarView(page, 'tree')
@@ -198,7 +199,7 @@ test.describe('T231 board tab', () => {
         const boardRow = viewMenu(page).locator('[data-view-tab="board"]')
         await expect(boardRow).toBeVisible()
         await expect(viewMenu(page).locator('[data-view-tab]')).toHaveCount(4)
-        await expect(boardRow).toHaveAttribute('title', 'Opens Board in a tab — the sidebar stays on Tree')
+        await expect(boardRow).toHaveAttribute('title', 'Opens Work in a tab — the sidebar stays on Tree')
         if (SHOTS) {
             await page.keyboard.press('Escape')
             for (const width of [1280, 900]) {
@@ -225,34 +226,40 @@ test.describe('T231 board tab', () => {
         await writeToTerminal(page, DONE, 'go\r')
         await expect.poll(() => termText(page, DONE), { timeout: 20_000 }).toContain('ANSWER[1]: go')
 
-        // Lead: the chief on top, a lane per lead in the tree's order, then Not in a tree.
-        await expect(page.locator('[data-board-chief]')).toHaveAttribute('data-board-chief', CHIEF)
-        await expect(page.locator('[data-board-lane]')).toHaveCount(6)
-        expect(await page.locator('[data-board-lane]').evaluateAll(els => els.map(el => el.getAttribute('data-board-lane')))).toEqual([L1, L2, L3, L4, L5, 'loose'])
-        // the question first in its lane, amber, its question as the line; the unseen finished turn next; then working
-        await expect(card(page, ASK1)).toHaveAttribute('data-state', 'waiting', { timeout: 15_000 })
-        await expect(card(page, DONE)).toHaveAttribute('data-state', 'done', { timeout: 15_000 })
-        await expect(card(page, BUSY1)).toHaveAttribute('data-state', 'working', { timeout: 15_000 })
-        const lane1 = page.locator(`[data-board-lane="${L1}"] [data-board-card]`)
-        await expect.poll(() => lane1.evaluateAll(els => els.slice(0, 3).map(el => el.getAttribute('data-board-card')))).toEqual([ASK1, DONE, BUSY1])
-        await expect(card(page, ASK1).locator('[data-board-card-line]')).toHaveAttribute('data-board-card-line', 'question')
-        await expect(card(page, ASK1).locator('[data-board-card-line]')).toHaveCSS('color', 'rgb(252, 211, 77)')
-        // a worker with a helper: the helper indented under it, ↳ finished/all on the worker
-        await expect(card(page, HELPER)).toHaveAttribute('data-depth', '1')
-        await expect(card(page, BUSY2).locator('[data-board-card-sub]')).toHaveText('↳ 1/1')
-        // lane header: progress bar and counts
-        await expect(page.locator(`[data-board-lane-head="${L1}"] [data-board-lane-counts]`)).toContainText('1 waiting')
-        // finished (done + idle) — 「done」 stays the unseen green only
-        await expect(page.locator(`[data-board-lane-head="${L1}"] [data-board-lane-counts]`)).toContainText('3/5 finished')
-        await expect(page.locator(`[data-board-lane-head="${L1}"] [data-board-lane-counts]`)).not.toContainText('done')
-        await expect(page.locator(`[data-board-lane-head="${L1}"] [data-board-lane-progress]`)).toBeVisible()
-        // the pills count the whole board
-        await expect(page.locator('[data-board-pill="waiting"]')).toHaveText('2 waiting')
-        await expect(page.locator('[data-board-pill="done"]')).toHaveText('1 not seen')
-        // the seeded 22 and the home workspace's session — the sidebar's sessions, no more
+        // Lead: the questions of every session on top, then the turn that ended unseen, the chief's row, the loose ones.
+        // No bot here: no Bots | Everything switch.
+        await expect(board(page)).toHaveAttribute('data-work-shown', 'all')
+        await expect(page.locator('[data-work-scope]')).toHaveCount(0)
+        const inOrder = (selector: string, name: string) => page.locator(selector).evaluateAll((els, attribute) => els.map(el => el.getAttribute(attribute)), name)
+        await expect.poll(async () => (await inOrder('[data-work-question]', 'data-work-question')).sort(), { timeout: 15_000 }).toEqual([ASK1, ASK2].sort())
+        await expect.poll(() => inOrder('[data-work-turn]', 'data-work-turn'), { timeout: 15_000 }).toEqual([DONE])
+        expect(await inOrder('[data-work-lead]', 'data-work-lead')).toEqual([CHIEF])
+        expect(await inOrder('[data-work-section]', 'data-work-section')).toEqual(['waiting', 'your-turn', 'leads', 'loose'])
+        for (const id of LOOSE) await expect(page.locator(`[data-work-section="loose"] [data-board-card="${id}"]`)).toHaveCount(1)
+        await expect(page.locator(`[data-work-lead="${CHIEF}"] [data-work-members]`)).toHaveAttribute('data-work-members', '22')
+        // the pills count the whole page
+        await expect(page.locator('[data-board-pill="waiting"]')).toHaveText('Waiting 2')
+        await expect(page.locator('[data-board-pill="done"]')).toHaveText('Not seen 1')
+        // the seeded 26 and the home workspace's session — the sidebar's sessions, no more
         await expect(page.locator('[data-board-total]')).toHaveText('27')
-        // the question cards fit on screen without scrolling
-        for (const id of [ASK1, ASK2]) await expect(card(page, id)).toBeInViewport()
+        for (const id of [ASK1, ASK2]) await expect(page.locator(`[data-work-question="${id}"]`)).toBeInViewport()
+
+        // The chief opened: a big tree starts folded; a branch opens to its sessions with their states
+        await page.locator(`[data-work-lead="${CHIEF}"]`).click()
+        await expect(board(page)).toHaveAttribute('data-work-shown', 'tree')
+        expect(await inOrder('[data-work-tree-row]', 'data-work-tree-row')).toEqual([CHIEF, L1, L2, L3, L4, L5])
+        await page.locator(`[data-work-tree-fold="${L1}"]`).click()
+        await page.locator(`[data-work-tree-fold="${L3}"]`).click()
+        await page.locator(`[data-work-tree-fold="${BUSY2}"]`).click()
+        await expect(card(page, ASK1)).toHaveAttribute('data-state', 'waiting')
+        await expect(card(page, DONE)).toHaveAttribute('data-state', 'done')
+        await expect(card(page, BUSY1)).toHaveAttribute('data-state', 'working')
+        await expect(card(page, ASK1).locator('[data-board-card-line]')).toHaveAttribute('data-board-card-line', 'question')
+        await expect(page.locator(`[data-work-tree-row="${HELPER}"]`)).toHaveAttribute('data-depth', '3')
+        await page.locator('[data-work-back]').click()
+        await expect(board(page)).toHaveAttribute('data-work-shown', 'all')
+        await page.keyboard.press('Escape')
+        await expect(page.locator('[data-session-peek]')).toHaveCount(0)
 
         // States came with the setting off: no sidebar dot anywhere, while the poller now runs.
         await expect(page.locator('[data-session-status]')).toHaveCount(0)
@@ -273,29 +280,27 @@ test.describe('T231 board tab', () => {
             const fit = await layoutFit(page)
             expect(fit.spills).toEqual([])
             expect(fit.barOverlap).toBe(false)
-                // the mock's six narrow lanes fit at 1280 (no sideways scroll); at 900 they scroll sideways
-            if (width === 1280) expect(fit.scrollWidth).toBeLessThanOrEqual(fit.clientWidth)
-            if (width === 900) expect(fit.scrollWidth).toBeGreaterThan(fit.clientWidth)
+            expect(fit.scrollWidth).toBeLessThanOrEqual(fit.clientWidth)
             await shot(ctx, 'lead', width)
         }
         await resizeMainWindow(app, 1280, 800)
 
-        // A pill filters: only the waiting cards remain.
+        // A pill filters: only the waiting sessions remain, those inside a tree too.
         await page.locator('[data-board-pill="waiting"]').click()
-        await expect(page.locator('[data-board-card]')).toHaveCount(2)
+        await expect(page.locator(PASSING)).toHaveCount(2)
+        // each still under the lead that opened it, which does not wait itself
+        await expect(page.locator('[data-board-group-body="lead"] [data-work-tree-row][data-aside]').first()).toBeVisible()
         await page.locator('[data-board-pill="waiting"]').click()
 
-        // Agent ▾ lists all five, the unused ones greyed out (fb-1203 172d3f35 — T267); Codex keeps the two Codex cards
-        // (and the lanes they sit in, headers only).
+        // Filter ▾ by agent (T267): Codex keeps the two Codex sessions
         const allCards = await page.locator('[data-board-card]').count()
-        await page.locator('[data-board-menu="agent"]').click()
-        expect(await page.locator('[data-board-menu-list="agent"] [data-board-menu-item]').evaluateAll(els => els.map(el => el.getAttribute('data-board-menu-item')))).toEqual(['claude', 'codex', 'agy', 'opencode', 'none'])
-        await expect(page.locator('[data-board-menu-list="agent"] [data-board-menu-item="agy"]')).toBeDisabled()
-        await page.locator('[data-board-menu-list="agent"] [data-board-menu-item="codex"]').click()
+        const codex = page.locator('[data-board-menu-list="filter"] [data-board-menu-item="agent:codex"]')
+        await page.locator('[data-board-menu="filter"]').click()
+        await codex.click()
         await page.keyboard.press('Escape')
-        expect((await page.locator('[data-board-card]').evaluateAll(els => els.map(el => el.getAttribute('data-board-card')))).sort()).toEqual(['b-w15', 'b-w33'])
-        await page.locator('[data-board-menu="agent"]').click()
-        await page.locator('[data-board-menu-list="agent"] [data-board-menu-item="codex"]').click()
+        expect((await page.locator(PASSING).evaluateAll(els => els.map(el => el.getAttribute('data-board-card')))).sort()).toEqual(['b-w15', 'b-w33'])
+        await page.locator('[data-board-menu="filter"]').click()
+        await codex.click()
         await page.keyboard.press('Escape')
         await expect(page.locator('[data-board-card]')).toHaveCount(allCards)
 

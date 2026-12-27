@@ -1,15 +1,9 @@
 import React from 'react'
-import { Flag } from 'lucide-react'
 import type { SessionScreenState } from '../../../../shared/types'
 import type { AgentCli } from '../../../../shared/gettingStarted'
 import { AgentLogo } from '../Sidebar/AgentLogo'
 import { useTemplateLogo } from '../../hooks/useTemplateLogos'
-import type { BoardDisplay } from '../../utils/board'
-import { hasPrimaryModifier } from '../../utils/platform'
-import { pressAction } from '../../utils/sessionPeek'
 import type { BotFaceInfo } from '../../hooks/useBotFaces'
-import { BotFace, botFaceTitle } from '../BotFace'
-import { RemoteHostMark } from '../RemoteHostMark'
 
 /** One colour per state — the sidebar's dot colours (blue · amber · red · green · grey). */
 export const BOARD_STATE_COLOURS: Record<SessionScreenState, string> = {
@@ -74,13 +68,12 @@ export interface BoardCardModel {
     id: string
     name: string
     state: SessionScreenState
-    /** the question when waiting, the error's words when error, else the last line */
+    /** the question when waiting, the error's words when error, else the agent's last words or the last line on screen */
     line: string
     lineKind: 'question' | 'error' | 'line'
     ago: string
     agent: AgentCli | null
     templateId?: string
-    sub: { finished: number; total: number } | null
     leadName: string | null
     tags: string[]
     workspaceName: string
@@ -90,75 +83,10 @@ export interface BoardCardModel {
     /** the session's shell has exited (its peek): said on the card, whatever its last state */
     exited?: boolean
     bot?: BotFaceInfo
+    /** its conversation can be read, so its last words can stand for the last line on screen */
+    chat: boolean
+    /** when it last printed (ms); absent while it works, where it moves on every read */
+    quietSince?: number
+    /** when its last turn nobody was watching ended (ms) */
+    turnEndedAt?: number
 }
-
-const CARD_TONES: Record<SessionScreenState, string> = {
-    waiting: 'border-amber-400/55 bg-amber-400/[0.06]',
-    error: 'border-red-500/55 bg-red-500/[0.06]',
-    done: 'border-emerald-400/40 bg-[#141419]',
-    working: 'border-white/10 bg-[#141419]',
-    idle: 'border-white/10 bg-[#141419] opacity-[0.62]'
-}
-
-const LINE_TONES: Record<BoardCardModel['lineKind'], string> = {
-    question: 'text-amber-300 text-[11.5px]',
-    error: 'text-red-300 font-mono text-[11px]',
-    line: 'text-gray-400 font-mono text-[11px]'
-}
-
-interface BoardCardProps {
-    card: BoardCardModel
-    display: BoardDisplay
-    /** 1+ for a session under another card — drawn indented */
-    depth?: number
-    shortId: string
-    /** a press: `byKeyboard` for Enter or Space (event.detail 0) */
-    onShow: (id: string, byKeyboard: boolean) => void
-}
-
-/**
- * A session on the Board: status icon · name, its question (amber) or last line, then #id · lead · ↳ finished/all ·
- * tags · workspace · time · agent mark — each part as the eye menu says. A click opens the session in a panel beside
- * the Board (fb-1203 cd60f1da); Enter goes to the session (the Board goes to the back).
- */
-export const BoardCard = React.memo(function BoardCard({ card, display, depth = 0, shortId, onShow }: BoardCardProps): React.ReactElement {
-    const showLine = card.lineKind !== 'line' || display.lastLine
-    return (
-        <button
-            type="button"
-            data-board-card={card.id}
-            data-state={card.state}
-            data-exited={card.exited ? 'true' : undefined}
-            data-depth={depth}
-            onClick={event => onShow(card.id, pressAction(event.detail, hasPrimaryModifier(event)) === 'go')}
-            title={`${card.name} — ${card.exited ? EXITED_LABEL : BOARD_STATE_LABELS[card.state]}\nClick to open it beside the Board · ⌘ Click or Enter to go to the session · Right-click for its menu`}
-            style={depth > 0 ? { marginLeft: Math.min(depth, 2) * 12 } : undefined}
-            className={`block w-auto min-w-0 text-left rounded-[7px] border px-2 py-1.5 transition-colors hover:border-white/25 focus:outline-none focus-visible:ring-1 focus-visible:ring-blue-400 ${CARD_TONES[card.state]}`}
-        >
-            <div className="flex items-center gap-1.5 text-xs text-gray-100 min-w-0">
-                {display.statusIcon && <BoardStatusIcon state={card.state} />}
-                {card.bot && <BotFace bot={card.bot} size={14} fallback={null} />}
-                <span className="truncate min-w-0" data-board-card-name title={card.bot && botFaceTitle(card.bot)}>{card.name}</span>
-                {card.exited && <span className="shrink-0 rounded px-1 text-[10px] text-red-300 bg-red-500/15" data-board-card-exited>{EXITED_LABEL}</span>}
-                {card.remoteHost && <RemoteHostMark host={card.remoteHost} sessionId={card.id} cwd={card.remoteCwd} compact />}
-            </div>
-            {showLine && card.line && (
-                <div className={`mt-[3px] truncate ${LINE_TONES[card.lineKind]}`} data-board-card-line={card.lineKind}>{card.line}</div>
-            )}
-            <div className="flex items-center gap-1.5 mt-[5px] text-[10.5px] text-gray-500 min-w-0">
-                {display.sessionId && <span className="font-mono shrink-0" data-board-card-id>#{shortId}</span>}
-                {display.leadName && card.leadName && (
-                    <span className="flex items-center gap-1 min-w-0 truncate" data-board-card-lead>
-                        <Flag size={10} className="shrink-0 text-rose-400" />
-                        <span className="truncate">{card.leadName}</span>
-                    </span>
-                )}
-                {display.subDone && card.sub && <span className="shrink-0" data-board-card-sub>↳ {card.sub.finished}/{card.sub.total}</span>}
-                {display.tags && card.tags.length > 0 && <span className="truncate min-w-0" data-board-card-tags>{card.tags.map(tag => `#${tag}`).join(' ')}</span>}
-                {display.workspace && <span className="truncate min-w-0" data-board-card-workspace>{card.workspaceName}</span>}
-                <span className="ml-auto shrink-0" data-board-card-time>{display.time ? card.ago : ''}</span>
-                {display.agentLogo && <BoardAgentMark agent={card.agent} templateId={card.templateId} />}
-            </div>
-        </button>
-    )
-})

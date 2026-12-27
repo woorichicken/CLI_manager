@@ -1,5 +1,7 @@
 import { useMemo, useRef, useSyncExternalStore } from 'react'
 import { SessionScreenState, SessionScreenStatus, SessionScreenStatusMessage } from '../../../shared/types'
+import { questionsOver } from '../utils/questionDrafts'
+import { noteYourTurn } from './useYourTurn'
 
 /**
  * Sidebar status dots judged in main from each screen (Settings > Sidebar
@@ -56,6 +58,8 @@ function apply(message: SessionScreenStatusMessage): void {
     const statuses = new Map<string, SessionScreenStatus>()
     for (const [id, row] of rows) if (row.status) statuses.set(id, row.status)
     all = { running: message.running ?? message.enabled, statuses }
+    noteYourTurn(message.changes)
+    questionsOver(id => statuses.get(id)?.state === 'waiting')
     notify()
 }
 

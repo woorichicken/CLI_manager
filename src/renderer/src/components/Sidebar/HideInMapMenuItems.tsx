@@ -83,7 +83,7 @@ export function HideInMapMenuItems({ sessionId, projectName, below, onHide, onCl
                     event.preventDefault()
                     openByKey()
                 }}
-                title="Leave it out of the Map for now — the sidebar, the Board and notifications still show it"
+                title="Leave it out of the Map for now — the sidebar, Work and notifications still show it"
             >
                 <EyeOff size={12} className="text-gray-400 shrink-0" />
                 <span className="flex-1 truncate">Hide in Map</span>

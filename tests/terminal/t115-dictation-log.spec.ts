@@ -62,7 +62,7 @@ async function launch(chat: Record<string, unknown> = {}): Promise<{ app: Electr
             path: project,
             sessions: [{ id: SESSION, name: 'T115 Session', cliSessionId: '00000000-0000-4000-8000-000000011500', cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript} --work-ms 300` }]
         }],
-        { env: { CLAUDE_CONFIG_DIR: claudeDir, CLIMANAGER_DICTATION_HELPER: FAKE, FAKE_DICTATION_MODE: 'pause' }, settings: Object.keys(chat).length ? { chat } : {} }
+        { env: { CLAUDE_CONFIG_DIR: claudeDir, CLIMANAGER_DICTATION_HELPER: FAKE, FAKE_DICTATION_MODE: 'pause' }, settings: { showBots: false, ...(Object.keys(chat).length ? { chat } : {}) } }
     )
     const { app, page } = result
     await resizeMainWindow(app, 1280, 800)

@@ -42,7 +42,7 @@ test.describe('T358 Board empty wording without filters', () => {
         test.setTimeout(90_000)
         ctx = await launchAppWithWorkspaces(
             [{ id: 'ws-358', name: 'T358 Empty', path: dir, sessions: [] }],
-            { noTerminals: true, settings: { showSessionStatus: false, showHomeWorkspace: false } }
+            { noTerminals: true, settings: { showBots: false, showSessionStatus: false, showHomeWorkspace: false } }
         )
         const { page, app } = ctx
         await resizeMainWindow(app, 1200, 800)
@@ -58,8 +58,8 @@ test.describe('T358 Board empty wording without filters', () => {
         await expect(page.locator('[data-board-empty]')).toHaveText('No sessions yet.')
 
         // Turn on a filter -> "No sessions match."
-        await page.locator('[data-board-menu="role"]').click()
-        await page.locator('[data-board-menu-list="role"] [data-board-menu-item="talk"]').click()
+        await page.locator('[data-board-menu="filter"]').click()
+        await page.locator('[data-board-menu-list="filter"] [data-board-menu-item="role:talk"]').click()
         await page.keyboard.press('Escape')
         await expect(page.locator('[data-board-empty]')).toHaveText('No sessions match.')
 
@@ -69,8 +69,8 @@ test.describe('T358 Board empty wording without filters', () => {
         await expect(page.locator('[data-board-empty]')).toHaveText('No sessions match.')
 
         // Clear filter -> back to "No sessions yet."
-        await page.locator('[data-board-menu="role"]').click()
-        await page.locator('[data-board-menu-list="role"] [data-board-menu-item="talk"]').click()
+        await page.locator('[data-board-menu="filter"]').click()
+        await page.locator('[data-board-menu-list="filter"] [data-board-menu-item="role:talk"]').click()
         await page.keyboard.press('Escape')
         await expect(page.locator('[data-board-empty]')).toHaveText('No sessions yet.')
     })

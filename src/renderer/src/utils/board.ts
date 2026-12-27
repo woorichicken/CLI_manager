@@ -1,8 +1,8 @@
 import type { SessionScreenState } from '../../../shared/types'
 
 /**
- * The Board tab (agent visualisation ③): every session as a card, grouped by who opened it (Lead) or by what it
- * needs (Status). Pure functions only — the page (components/Board) feeds them the sidebar's session tree and the
+ * The Work tab (`app:board`): every session, by who opened it (Lead) or by what it needs (Status). Its bots, questions
+ * and opened trees are in utils/work. Pure functions only — the page (components/Board) feeds them the sidebar's session tree and the
  * screen status store.
  *
  * Card order inside a lane follows the backlog's 「보드 보기」 rule: a question waiting > an error > a turn that
@@ -112,7 +112,7 @@ function laneFor(lead: BoardNode, stateOf: StateOf): LeadLane {
     return { leadId: lead.id, cards, members: descendantIds(lead) }
 }
 
-function mostUrgentFirst(ids: readonly string[], stateOf: StateOf): string[] {
+export function mostUrgentFirst(ids: readonly string[], stateOf: StateOf): string[] {
     return ids
         .map((id, index) => ({ id, index, rank: BOARD_STATE_ORDER[stateOf(id)] }))
         .sort((a, b) => a.rank - b.rank || a.index - b.index)
@@ -201,18 +201,7 @@ export function countStates(ids: readonly string[], stateOf: StateOf): Record<Se
     return counts
 }
 
-/** ↳ finished / all under a card. Finished = nothing running and nothing asked: idle or done. */
-export function subProgress(node: BoardNode | undefined, stateOf: StateOf): { finished: number; total: number } | null {
-    if (!node || node.children.length === 0) return null
-    const ids = descendantIds(node)
-    const finished = ids.filter(id => {
-        const state = stateOf(id)
-        return state === 'idle' || state === 'done'
-    }).length
-    return { finished, total: ids.length }
-}
-
-/** Lookup from id to its node, for sub-progress on any card. */
+/** Lookup from id to its node. */
 export function nodeIndex(roots: readonly BoardNode[]): Map<string, BoardNode> {
     const index = new Map<string, BoardNode>()
     const walk = (node: BoardNode): void => {
@@ -234,51 +223,31 @@ export function leadIndex(board: LeadBoard): Map<string, string> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The eye menu: what a card and a lane header show. Saved per group in localStorage; a bad value falls back.
+// The eye menu: what a row shows. Saved in localStorage; a bad value falls back.
 // ---------------------------------------------------------------------------------------------------------------
 
 export interface BoardDisplay {
-    statusIcon: boolean
     lastLine: boolean
-    agentLogo: boolean
-    time: boolean
-    subDone: boolean
-    sessionId: boolean
+    counts: boolean
     leadName: boolean
+    time: boolean
+    agentLogo: boolean
+    sessionId: boolean
     tags: boolean
     workspace: boolean
-    progressBar: boolean
-    counts: boolean
 }
 
-export const BOARD_DISPLAY_KEYS: Array<keyof BoardDisplay> = [
-    'statusIcon', 'lastLine', 'agentLogo', 'time', 'subDone', 'sessionId', 'leadName', 'tags', 'workspace', 'progressBar', 'counts'
-]
+export const BOARD_DISPLAY_KEYS: Array<keyof BoardDisplay> = ['lastLine', 'counts', 'leadName', 'time', 'agentLogo', 'sessionId', 'tags', 'workspace']
 
-/** The mock's first values (review-agent-viz r5); the lead's name is on in Status, where the lanes no longer say it. */
-export function defaultBoardDisplay(group: BoardGroup): BoardDisplay {
-    return {
-        statusIcon: true,
-        lastLine: true,
-        agentLogo: true,
-        time: true,
-        subDone: true,
-        sessionId: false,
-        leadName: group === 'status',
-        tags: false,
-        workspace: false,
-        progressBar: true,
-        counts: true
-    }
+export const DEFAULT_BOARD_DISPLAY: Readonly<BoardDisplay> = {
+    lastLine: true, counts: true, leadName: true, time: true, agentLogo: false, sessionId: false, tags: false, workspace: false
 }
 
-export function boardDisplayStorageKey(group: BoardGroup): string {
-    return `board-display-${group}`
-}
+export const BOARD_DISPLAY_KEY = 'work-display'
 
 /** A saved value read defensively: unknown keys dropped, non-booleans and bad JSON fall back to the default. */
-export function parseBoardDisplay(raw: string | null, group: BoardGroup): BoardDisplay {
-    const fallback = defaultBoardDisplay(group)
+export function parseBoardDisplay(raw: string | null, defaults: Readonly<BoardDisplay> = DEFAULT_BOARD_DISPLAY): BoardDisplay {
+    const fallback = { ...defaults }
     if (!raw) return fallback
     let parsed: unknown
     try {
@@ -295,15 +264,39 @@ export function parseBoardDisplay(raw: string | null, group: BoardGroup): BoardD
     return out
 }
 
+/** What the Board saved for each grouping before Work took its place; left as they are, for a way back. */
+const OLD_DISPLAY_KEYS: Record<BoardGroup, string> = { lead: 'board-display-lead', status: 'board-display-status' }
+const OLD_DISPLAY_DEFAULTS: Record<BoardGroup, Readonly<BoardDisplay>> = {
+    lead: { ...DEFAULT_BOARD_DISPLAY, agentLogo: true, leadName: false },
+    status: { ...DEFAULT_BOARD_DISPLAY, agentLogo: true, leadName: true }
+}
+
+/**
+ * The Board's two saved choices as one; null when it saved none. Only what the person changed counts, and where the two
+ * groupings differ, off wins: a line they took off the screen does not come back.
+ */
+export function displayFromOldBoard(read: (key: string) => string | null): BoardDisplay | null {
+    const saved = (['lead', 'status'] as const).flatMap(group => {
+        const raw = read(OLD_DISPLAY_KEYS[group])
+        return raw === null ? [] : [{ display: parseBoardDisplay(raw, OLD_DISPLAY_DEFAULTS[group]), before: OLD_DISPLAY_DEFAULTS[group] }]
+    })
+    if (saved.length === 0) return null
+    const out = { ...DEFAULT_BOARD_DISPLAY }
+    for (const key of BOARD_DISPLAY_KEYS) {
+        if (saved.some(({ display, before }) => display[key] !== before[key])) out[key] = saved.every(({ display }) => display[key])
+    }
+    return out
+}
+
 export function parseBoardGroup(raw: string | null): BoardGroup {
     return raw === 'status' ? 'status' : 'lead'
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Filters: the pills (waiting · error · not seen), Agent ▾ and Role ▾. Empty = everything.
+// Filters: the pills (waiting · error · not seen · working), and Filter ▾'s agents and roles. Empty = everything.
 // ---------------------------------------------------------------------------------------------------------------
 
-export type BoardStateFilter = 'waiting' | 'error' | 'done'
+export type BoardStateFilter = Exclude<SessionScreenState, 'idle'>
 
 export interface BoardFilter {
     states: BoardStateFilter[]
@@ -352,20 +345,6 @@ export function isFilterActive(filter: BoardFilter): boolean {
 /** Empty-state wording for the Board (fb-1205b a9c40760): only blame filters when a filter is active. */
 export function boardEmptyMessage(filtered: boolean): string {
     return filtered ? 'No sessions match.' : 'No sessions yet.'
-}
-
-/** A lead board with only the cards that pass: a lane stays when its lead or one of its cards passes. */
-export function filterLeadBoard(board: LeadBoard, passes: (id: string) => boolean): LeadBoard {
-    return {
-        chiefs: board.chiefs.filter(passes),
-        lanes: board.lanes
-            .map(lane => ({ ...lane, cards: lane.cards.filter(card => passes(card.id)) }))
-            .filter(lane => passes(lane.leadId) || lane.cards.length > 0),
-        direct: board.direct
-            .map(group => ({ ...group, ids: group.ids.filter(passes) }))
-            .filter(group => group.ids.length > 0),
-        loose: board.loose.filter(passes)
-    }
 }
 
 /** 「now」 under a minute, then minutes, hours, days — the mock's `ago`. */

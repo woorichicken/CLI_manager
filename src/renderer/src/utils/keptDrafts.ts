@@ -30,6 +30,7 @@ export function keptDrafts<Status>(idle: Status, gap = '\n') {
     return {
         get,
         set,
+        ids: (): string[] => [...drafts.keys()],
         /**
          * Sends what is in the box, which is empty meanwhile: what is typed then is the next message. Words that did not go
          * (`back`) return in front of it.

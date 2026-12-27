@@ -16,25 +16,21 @@ export function MapSample() {
     )
 }
 
-const BOARD_COLUMNS: { name: string; cards: { label: string; dot: string }[] }[] = [
-    { name: 'Needs you', cards: [{ label: 'web', dot: 'bg-amber-400' }] },
-    { name: 'Working', cards: [{ label: 'api', dot: 'bg-blue-400' }, { label: 'docs', dot: 'bg-blue-400' }] },
-    { name: 'Done', cards: [{ label: 'tests', dot: 'bg-emerald-400' }] }
+const WORK_ROWS: { name: string; words: string; dot: string }[] = [
+    { name: 'web', words: 'Search index rebuilt. Drop the old one?', dot: 'bg-emerald-400' },
+    { name: 'release', words: '4 below', dot: 'bg-blue-400' }
 ]
 
 export function BoardSample() {
     return (
-        <div className={`${FRAME} grid grid-cols-3 gap-1.5 p-2`} aria-hidden="true" data-whats-new-sample="board">
-            {BOARD_COLUMNS.map((column) => (
-                <div key={column.name} className="rounded-md bg-white/[0.03] p-1.5">
-                    <div className="mb-1 text-[9.5px] font-semibold uppercase tracking-wide text-gray-500">{column.name}</div>
-                    <div className="space-y-1">
-                        {column.cards.map((card) => (
-                            <div key={card.label} className="flex items-center gap-1.5 rounded border border-white/10 bg-[#1f1f27] px-1.5 py-1 text-[10px] text-gray-200">
-                                <i className={`${DOT} ${card.dot}`} />{card.label}
-                            </div>
-                        ))}
-                    </div>
+        <div className={`${FRAME} space-y-1 p-2 text-[10px]`} aria-hidden="true" data-whats-new-sample="board">
+            <div className="flex items-center gap-1.5 rounded-md border border-amber-400/30 bg-[#1f1f27] px-2 py-1.5 text-gray-100">
+                <i className={`${DOT} bg-amber-400`} /><span className="min-w-0 flex-1 truncate font-medium">Ship 1.8 now?</span>
+                {['Ship', 'Tomorrow'].map((answer) => <span key={answer} className="rounded border border-white/15 px-1.5 text-gray-200">{answer}</span>)}
+            </div>
+            {WORK_ROWS.map((row) => (
+                <div key={row.name} className="flex items-center gap-1.5 px-2 py-0.5 text-gray-400">
+                    <i className={`${DOT} ${row.dot}`} /><span className="text-gray-200">{row.name}</span><span className="min-w-0 truncate">{row.words}</span>
                 </div>
             ))}
         </div>

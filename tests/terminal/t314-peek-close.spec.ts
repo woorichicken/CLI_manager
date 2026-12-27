@@ -64,7 +64,7 @@ const mapPage = (page: Page) => page.locator('[data-map-page]')
 const boardPage = (page: Page) => page.locator('[data-board-page]')
 const pill = (page: Page, id: string) => page.locator(`[data-map-page] [data-map-node="${id}"]`)
 // a session with sessions under it heads a lane (or is the chief's row); a leaf is a card
-const card = (page: Page, id: string) => page.locator(`[data-board-card="${id}"], [data-board-lane-head="${id}"], [data-board-chief="${id}"]`).first()
+const card = (page: Page, id: string) => page.locator(`[data-board-card="${id}"]`).first()
 const peek = (page: Page, id?: string) => page.locator(id ? `[data-session-peek="${id}"]` : '[data-session-peek]')
 
 async function openPage(page: Page, tab: 'map' | 'board'): Promise<void> {

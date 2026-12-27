@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Bot, Columns3, Globe, ListChecks, Megaphone, Monitor, Puzzle, Repeat, Share2, StickyNote, X, type LucideIcon } from 'lucide-react'
+import { Bot, Globe, ListChecks, ListTree, Megaphone, Monitor, Puzzle, Repeat, Share2, StickyNote, X, type LucideIcon } from 'lucide-react'
 import { BOARD_TAB_ID, BOTS_TAB_ID, CHECKLISTS_TAB_ID, isAppPageTab, LOOP_TAB_ID, MAP_TAB_ID, MEMOS_TAB_ID, MONITOR_TAB_ID, NOTICES_TAB_ID, PLUGINS_TAB_ID } from '../../hooks/usePluginTabs'
 import { openerLabel, type BrowserTab } from '../../../../shared/browser'
 import { TabNameInput } from './SessionTabBar'
@@ -10,7 +10,7 @@ const TAB_WIDTH = 'flex-none min-w-[80px] max-w-[200px]'
 
 /** The app's own pages: icon and the tooltip's second half. One table for the tab and its page (fb-1203). */
 export const APP_PAGES: Readonly<Record<string, { icon: LucideIcon; about: string }>> = {
-    [BOARD_TAB_ID]: { icon: Columns3, about: 'every session as a card' },
+    [BOARD_TAB_ID]: { icon: ListTree, about: 'what waits for you, your bots and every session' },
     [MAP_TAB_ID]: { icon: Share2, about: 'who opened whom' },
     [MONITOR_TAB_ID]: { icon: Monitor, about: "this Mac's CPU, memory, disk and queues" },
     [PLUGINS_TAB_ID]: { icon: Puzzle, about: 'install, browse and turn plugins on or off' },
@@ -48,7 +48,7 @@ export function PageTab(props: PageTabProps): React.ReactElement {
     const { id, title, active, onSelect, onClose, onDragStart, onDragOver, onDragEnd, dropBefore = false, dropAfter = false } = props
     const appPage = isAppPageTab(id)
     const known = APP_PAGES[id]
-    const Icon = known?.icon ?? (appPage ? Columns3 : Puzzle)
+    const Icon = known?.icon ?? (appPage ? ListTree : Puzzle)
     return (
         <div
             data-page-tab={id}

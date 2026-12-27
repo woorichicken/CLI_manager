@@ -48,6 +48,9 @@
  *                         Code 2.1.353 registers a `--fork-session` child's new id at once and writes no file until the
  *                         first message (fb-1220 2025aa5c, measured 25 s with none)
  *
+ *   --says <text>         what a plain turn answers, instead of the echo and its table (T1822)
+ *   --question <q|a|about a|b|about b>  the words of the QUESTION menu (T1822)
+ *
  * A paste of more than 3 lines or 800 characters is recorded inside `<pasted_content>` (Claude), and one that opens with
  * `/name` is then plain words: Claude Code 2.1.353 ran a skill from 3 lines, not from 5 or 15.
  *
@@ -108,8 +111,9 @@ const arg = (name, fallback) => {
     const index = process.argv.indexOf(name)
     return index > 0 ? process.argv[index + 1] : fallback
 }
+const MENU_WORDS = arg('--question', '어떤 색이 좋아?|빨강|빨간색을 선택합니다|파랑|파란색을 선택합니다').split('|')
 /** the mock's own options; the rest of argv is what the app typed after the saved command */
-const OWN_VALUE_FLAGS = new Set(['--transcript', '--agent', '--work-ms', '--user-delay-ms', '--name', '--spinner', '--mode-row', '--permission-mode', '--fresh-transcript', '--suggest', '--lose-enters', '--drop-enters', '--give-back', '--start-delay-ms'])
+const OWN_VALUE_FLAGS = new Set(['--transcript', '--agent', '--work-ms', '--user-delay-ms', '--name', '--spinner', '--mode-row', '--permission-mode', '--fresh-transcript', '--suggest', '--lose-enters', '--drop-enters', '--give-back', '--start-delay-ms', '--says', '--question'])
 const OWN_FLAGS = new Set(['--continue', '--show-args', '--copy-transcript', '--paste-placeholder', '--registry', '--fork-file-on-first'])
 const START_ARGS = []
 for (let i = 2; i < process.argv.length; i++) {
@@ -315,7 +319,7 @@ function menuLines() {
         menu.options.forEach((option, index) => lines.push(`${index === menu.selected ? ' ❯' : '  '} ${index + 1}. ${option.label}`))
         lines.push('', ' Esc to cancel · Tab to amend')
     } else if (menu.kind === 'question') {
-        lines.push(rule(), ' ☐ 색 선택 ', '', '어떤 색이 좋아?', '')
+        lines.push(rule(), ' ☐ 색 선택 ', '', MENU_WORDS[0], '')
         menu.options.forEach((option, index) => {
             if (option.chat) lines.push(rule())
             const label = option.custom && menu.customText ? menu.customText : option.label
@@ -466,7 +470,7 @@ function answerTurn(text, answer = null) {
     }, 100)
     workTimer = setTimeout(() => {
         endWork()
-        const said = answer ?? `Echo: ${text}\n\n| key | value |\n| --- | --- |\n| length | ${text.length} |`
+        const said = answer ?? arg('--says', null) ?? `Echo: ${text}\n\n| key | value |\n| --- | --- |\n| length | ${text.length} |`
         recordAnswer(said)
         say(`⏺ ${said.split('\n')[0]}`)
         if (text === 'FRUITS') for (const line of codexTableRows(said)) say(line)
@@ -542,8 +546,8 @@ function openMenu(kind) {
             selected: 0,
             customText: '',
             options: [
-                { label: '빨강', description: '빨간색을 선택합니다' },
-                { label: '파랑', description: '파란색을 선택합니다' },
+                { label: MENU_WORDS[1], description: MENU_WORDS[2] },
+                { label: MENU_WORDS[3], description: MENU_WORDS[4] },
                 { label: 'Type something.', custom: true },
                 { label: 'Chat about this', chat: true }
             ]

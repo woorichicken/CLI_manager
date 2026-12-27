@@ -179,12 +179,14 @@ test.describe('T1498 written words are kept', () => {
         const answer = await hold('rename-session')
         const name = page.locator('[data-page-rename-input]')
         const rename = async (id: string): Promise<void> => {
-            await page.locator(`[data-board-card="${id}"]`).click({ button: 'right' })
+            // at the row's start: the name box opened from the first row's middle lies over the rows under it
+            await page.locator(`[data-board-card="${id}"]`).click({ button: 'right', position: { x: id === OTHER ? 20 : 500, y: 12 } })
             await page.locator('[data-sidebar-menu="session"]').getByRole('button', { name: 'Rename' }).click()
             await expect(name).toBeFocused()
         }
         await page.getByTestId('sidebar-view-menu').click()
         await page.locator('[data-view-tab="board"]').click()
+        await page.locator('[data-work-scope="all"]').click()
         await rename(ASKS)
         await name.fill('asked')
         await name.press('Enter')

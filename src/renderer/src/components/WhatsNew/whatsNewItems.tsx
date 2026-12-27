@@ -38,13 +38,13 @@ export const WHATS_NEW_ITEMS: readonly WhatsNewItem[] = [
     },
     {
         id: 'board',
-        title: 'Board',
-        tip: 'See every session as a card on a Board — questions waiting for you come first.',
-        body: 'Every session as a card, grouped by its lead or by what it needs — the ones waiting for you come first. Click a card to read and answer it without leaving the Board.',
+        title: 'Work',
+        tip: 'See what waits for you across every bot and session in one place.',
+        body: 'Questions waiting for you come first, then the turns that ended while you were away, then your bots and leads with the sessions under them. Answer on the page, or click a row to read it beside the list.',
         Sample: BoardSample,
-        place: { kind: 'page', tabId: BOARD_TAB_ID, tabName: 'Board' },
+        place: { kind: 'page', tabId: BOARD_TAB_ID, tabName: 'Work' },
         shortcut: 'openBoard',
-        path: 'View ▾ › Board',
+        path: 'View ▾ › Work',
         preview: PREVIEW_TAB_PAGES.has('board')
     },
     {
@@ -81,7 +81,7 @@ export const WHATS_NEW_ITEMS: readonly WhatsNewItem[] = [
         id: 'map-hide',
         title: 'Hide in Map',
         tip: 'Hide a project, a branch or one session from the Map — and save what you hide as a Focus.',
-        body: 'Right-click a pill in the Map and choose Hide in Map to drop a session, its branch or its whole project from the Map only — the sidebar, the Board and notifications stay as they are. Save what you hid under Focus ▾ and switch back with one click.',
+        body: 'Right-click a pill in the Map and choose Hide in Map to drop a session, its branch or its whole project from the Map only — the sidebar, Work and notifications stay as they are. Save what you hid under Focus ▾ and switch back with one click.',
         Sample: MapHideSample,
         place: { kind: 'page', tabId: MAP_TAB_ID, tabName: 'Map' },
         path: 'Map › right-click a pill › Hide in Map',

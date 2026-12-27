@@ -847,7 +847,7 @@ export const SHORTCUT_LABELS: Record<ShortcutAction, ShortcutInfo> = {
     viewFolders:     { label: 'Folders View',        description: 'Show sessions under their workspace folders in the sidebar (opens the sidebar)', group: 'views' },
     viewList:        { label: 'List View',           description: 'Show every session as a list in the sidebar (opens the sidebar)', group: 'views' },
     viewTree:        { label: 'Tree View',           description: 'Show each session under the session that opened it (needs Show Session Tree)', group: 'views' },
-    openBoard:       { label: 'Board Tab',           description: 'Open the Board tab, or bring it to the front', group: 'views' },
+    openBoard:       { label: 'Work Tab',            description: 'Open the Work tab, or bring it to the front', group: 'views' },
     openMap:         { label: 'Map Tab',             description: 'Open the Map tab on all sessions, or bring it to the front', group: 'views' },
     openMemos:       { label: 'Memos Tab',           description: 'Open every session\'s memo in a tab, or bring it to the front', group: 'views' },
 }

@@ -2,8 +2,7 @@ import { test, expect } from '@playwright/test'
 import {
     BOARD_STATE_ORDER,
     countStates,
-    defaultBoardDisplay,
-    filterLeadBoard,
+    DEFAULT_BOARD_DISPLAY,
     formatAgo,
     leadBoard,
     leadIndex,
@@ -14,7 +13,6 @@ import {
     shortSessionId,
     splitMore,
     statusBoard,
-    subProgress,
     treeFromRows,
     urgencyOf,
     type BoardTreeRow
@@ -22,9 +20,9 @@ import {
 import type { SessionScreenState } from '../../src/shared/types'
 
 /**
- * T230 — the Board tab's pure parts (agent visualisation ③), without Electron: lanes from the sidebar's session
+ * T230 — the Work tab's pure parts (agent visualisation ③), without Electron: lanes from the sidebar's session
  * forest, card order (waiting > error > done > working > idle, a quiet card whose helper waits counts as waiting),
- * the Status columns and 「+N more」, ↳ finished/all, the eye menu's saved value read defensively, the filters.
+ * the Status columns and 「+N more」, the eye menu's saved value read defensively, the filters.
  *
  * Fails on the code before this change: utils/board.ts does not exist.
  */
@@ -67,9 +65,6 @@ test.describe('T230 board — lanes', () => {
         const board = leadBoard(rows, [], id => (id === 'solo-b' ? 'waiting' : 'idle'))
         expect(board.lanes.map(lane => lane.leadId)).toEqual(['l1'])
         expect(board.direct).toEqual([{ chiefId: 'c', ids: ['solo-b', 'solo-a'] }])
-        // the filter keeps a group with a card that passes and drops one with none
-        expect(filterLeadBoard(board, id => id === 'solo-a').direct).toEqual([{ chiefId: 'c', ids: ['solo-a'] }])
-        expect(filterLeadBoard(board, id => id === 'w1').direct).toEqual([])
         // no lane, so no lead to name
         expect(leadIndex(board).get('solo-a')).toBeUndefined()
     })
@@ -97,8 +92,6 @@ test.describe('T230 board — lanes', () => {
         expect(leadIndex(board).get('L3')).toBe('L3')
         // without the role it is the card it was
         expect(leadBoard(ROWS, [], stateOf).direct).toEqual([{ chiefId: 'chief', ids: ['L3'] }])
-        // a filter that passes the lead keeps its (empty) lane
-        expect(filterLeadBoard(board, id => id === 'L3').lanes.map(lane => lane.leadId)).toEqual(['L3'])
     })
 
     test('a root whose sessions opened nothing is a chief when one of them is a role lead', () => {
@@ -156,16 +149,11 @@ test.describe('T230 board — lanes', () => {
         expect(roots[0].children.map(child => child.id)).toEqual(['b', 'c'])
     })
 
-    test('urgency, sub-progress and the lead of each session', () => {
+    test('urgency and the lead of each session', () => {
         const roots = treeFromRows(ROWS)
         const nodes = nodeIndex(roots)
         expect(urgencyOf(nodes.get('L2')!, stateOf)).toBe(BOARD_STATE_ORDER.waiting)
         expect(urgencyOf(nodes.get('L3')!, stateOf)).toBe(BOARD_STATE_ORDER.idle)
-        // finished = idle or done: under L1 only w11 (done) of three; under w21 its helper waits
-        expect(subProgress(nodes.get('L1'), stateOf)).toEqual({ finished: 1, total: 3 })
-        expect(subProgress(nodes.get('w21'), stateOf)).toEqual({ finished: 0, total: 1 })
-        expect(subProgress(nodes.get('w11'), stateOf)).toBeNull()
-        expect(subProgress(undefined, stateOf)).toBeNull()
         const leads = leadIndex(leadBoard(ROWS, [], stateOf))
         expect(leads.get('w21a')).toBe('L2')
         expect(leads.get('L1')).toBe('L1')
@@ -195,18 +183,13 @@ test.describe('T230 board — status columns', () => {
 })
 
 test.describe('T230 board — eye menu and filters', () => {
-    test('defaults are the mock\'s first values; the lead\'s name is on in Status only', () => {
-        expect(defaultBoardDisplay('lead')).toMatchObject({ statusIcon: true, lastLine: true, agentLogo: true, time: true, subDone: true, sessionId: false, leadName: false, tags: false, workspace: false, progressBar: true, counts: true })
-        expect(defaultBoardDisplay('status').leadName).toBe(true)
-    })
-
     test('a saved value is read defensively', () => {
-        expect(parseBoardDisplay(null, 'lead')).toEqual(defaultBoardDisplay('lead'))
-        expect(parseBoardDisplay('not json', 'lead')).toEqual(defaultBoardDisplay('lead'))
-        expect(parseBoardDisplay('[true]', 'lead')).toEqual(defaultBoardDisplay('lead'))
-        expect(parseBoardDisplay('null', 'status')).toEqual(defaultBoardDisplay('status'))
-        const saved = parseBoardDisplay(JSON.stringify({ sessionId: true, time: 'yes', extra: true, counts: false }), 'lead')
-        expect(saved).toEqual({ ...defaultBoardDisplay('lead'), sessionId: true, counts: false })
+        expect(parseBoardDisplay(null)).toEqual(DEFAULT_BOARD_DISPLAY)
+        expect(parseBoardDisplay('not json')).toEqual(DEFAULT_BOARD_DISPLAY)
+        expect(parseBoardDisplay('[true]')).toEqual(DEFAULT_BOARD_DISPLAY)
+        expect(parseBoardDisplay('null')).toEqual(DEFAULT_BOARD_DISPLAY)
+        const saved = parseBoardDisplay(JSON.stringify({ sessionId: true, time: 'yes', extra: true, counts: false }))
+        expect(saved).toEqual({ ...DEFAULT_BOARD_DISPLAY, sessionId: true, counts: false })
         expect(saved).not.toHaveProperty('extra')
         expect(parseBoardGroup('status')).toBe('status')
         expect(parseBoardGroup('weird')).toBe('lead')
@@ -223,14 +206,6 @@ test.describe('T230 board — eye menu and filters', () => {
         expect(matchesBoardFilter(claudeLead, { states: [], agents: ['codex'], roles: [] })).toBe(false)
         expect(matchesBoardFilter(claudeLead, { states: [], agents: [], roles: ['lead'] })).toBe(true)
         expect(matchesBoardFilter(shell, { states: [], agents: [], roles: ['work'] })).toBe(false)
-    })
-
-    test('a filtered lead board keeps a lane whose lead or card passes', () => {
-        const board = leadBoard(ROWS, ['x1', 'x3'], stateOf)
-        const waiting = filterLeadBoard(board, id => stateOf(id) === 'waiting')
-        expect(waiting.lanes.map(lane => [lane.leadId, lane.cards.map(card => card.id)])).toEqual([['L1', ['w13']], ['L2', ['w21a']]])
-        expect(waiting.loose).toEqual(['x3'])
-        expect(waiting.chiefs).toEqual([])
     })
 
     test('time and short id', () => {

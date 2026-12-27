@@ -32,8 +32,9 @@ export function reuseUnchangedTurns(previous: ConversationSnapshot, next: Conver
  * The session's conversation through the transport: one fetch on mount, then
  * one per change notice. Notices that arrive while a fetch is in flight fold
  * into one more fetch after it, so a busy turn never queues dozens of reads.
+ * `live` false (a page behind the sessions) reads nothing and keeps what it has.
  */
-export function useConversation(transport: ChatTransport, sessionId: string, limit: number = CHAT_TURN_LIMIT): {
+export function useConversation(transport: ChatTransport, sessionId: string, limit: number = CHAT_TURN_LIMIT, live = true): {
     snapshot: ConversationSnapshot | null
     refresh: () => void
 } {
@@ -42,6 +43,7 @@ export function useConversation(transport: ChatTransport, sessionId: string, lim
     const refreshRef = useRef<() => void>(() => {})
 
     useEffect(() => {
+        if (!live) return
         const local = { inFlight: false, again: false, live: true }
         let previous: ConversationSnapshot | undefined
         let previousClock: string | undefined
@@ -76,9 +78,10 @@ export function useConversation(transport: ChatTransport, sessionId: string, lim
         fetchNow()
         return () => {
             local.live = false
+            refreshRef.current = () => {}
             unsubscribe()
         }
-    }, [transport, sessionId, limit])
+    }, [transport, sessionId, limit, live])
 
     // a different session starts empty; a longer limit keeps the turns on screen until the next read
     useEffect(() => setSnapshot(null), [transport, sessionId])

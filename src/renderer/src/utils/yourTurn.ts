@@ -1,0 +1,76 @@
+import type { SessionScreenStatus } from '../../../shared/types'
+
+/**
+ * «Your turn»: a session whose turn ended while the person was not looking, kept until they answer it or press Done.
+ * The green `done` mark goes away on the first look, so a question asked in plain words was lost with it.
+ */
+export interface YourTurnMark {
+    /** when the turn ended (ms) */
+    at: number
+    /** pressed Done: kept so the same ended turn does not come back while its session is still green */
+    checked?: true
+    /** a new turn is running: hidden until it is known how that one ends */
+    working?: true
+}
+
+export type YourTurnMarks = Readonly<Record<string, YourTurnMark>>
+
+export const YOUR_TURN_KEY = 'work-your-turn'
+export const YOUR_TURN_MAX = 200
+
+const without = (marks: YourTurnMarks, id: string): YourTurnMarks => {
+    const { [id]: _gone, ...rest } = marks
+    return rest
+}
+
+function next(marks: YourTurnMarks, status: SessionScreenStatus): YourTurnMarks {
+    const id = status.sessionId
+    const mark = marks[id]
+    if (status.state === 'done') {
+        const at = status.unseenSince ?? 0
+        if (mark && mark.at === at) return mark.working ? { ...marks, [id]: { at, ...(mark.checked ? { checked: true } : {}) } } : marks
+        return { ...marks, [id]: { at } }
+    }
+    if (!mark) return marks
+    if (status.state === 'working') return mark.working ? marks : { ...marks, [id]: { at: mark.at, ...(mark.checked ? { checked: true } : {}), working: true } }
+    if (status.state !== 'idle') return without(marks, id)
+    if (!mark.working) return marks
+    if (!status.noReply) return without(marks, id)
+    return { ...marks, [id]: { at: mark.at, ...(mark.checked ? { checked: true } : {}) } }
+}
+
+export function applyYourTurn(marks: YourTurnMarks, changes: readonly SessionScreenStatus[]): YourTurnMarks {
+    const after = changes.reduce(next, marks)
+    if (after === marks) return marks
+    const entries = Object.entries(after)
+    if (entries.length <= YOUR_TURN_MAX) return after
+    return Object.fromEntries(entries.sort(([, a], [, b]) => b.at - a.at).slice(0, YOUR_TURN_MAX))
+}
+
+/** Done, for the turn the person had in front of them (`at`): one that ended since stays. */
+export function checkYourTurn(marks: YourTurnMarks, id: string, at: number): YourTurnMarks {
+    return yourTurnAt(marks, id) === at ? { ...marks, [id]: { at, checked: true } } : marks
+}
+
+export function yourTurnAt(marks: YourTurnMarks, id: string): number | null {
+    const mark = marks[id]
+    return mark && !mark.checked && !mark.working ? mark.at : null
+}
+
+export function parseYourTurn(raw: string | null): YourTurnMarks {
+    if (!raw) return {}
+    let saved: unknown
+    try {
+        saved = JSON.parse(raw)
+    } catch {
+        return {}
+    }
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {}
+    const out: Record<string, YourTurnMark> = {}
+    for (const [id, value] of Object.entries(saved as Record<string, unknown>)) {
+        const mark = value as Partial<YourTurnMark> | null
+        if (!mark || typeof mark !== 'object' || typeof mark.at !== 'number' || !Number.isFinite(mark.at)) continue
+        out[id] = { at: mark.at, ...(mark.checked === true ? { checked: true } : {}), ...(mark.working === true ? { working: true } : {}) }
+    }
+    return out
+}
