@@ -58,7 +58,10 @@ function scan(file, source) {
         if (!node) return ''
         if (ts.isIdentifier(node)) {
             checker ??= fileChecker(tree)
-            const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration
+            let declaration = checker.getSymbolAtLocation(node)?.valueDeclaration
+            if (declaration && ts.isShorthandPropertyAssignment(declaration)) {
+                declaration = checker.getShorthandAssignmentValueSymbol(declaration)?.valueDeclaration
+            }
             if (!declaration || !ts.isVariableDeclaration(declaration)) return ''
             const value = declaration.initializer
             return value && (ts.isStringLiteralLike(value) || ts.isTemplateExpression(value)) ? value.getText() : ''
@@ -103,7 +106,10 @@ function measure(files, read) {
         const key = file.slice(prefix.length)
         if (excluded.test(key)) continue
         const source = read(file)
-        if (source == null) continue
+        if (source == null) {
+            result[key] = null
+            continue
+        }
         const hits = scan(key, source)
         if (Object.keys(hits).length) result[key] = hits
     }
@@ -111,13 +117,17 @@ function measure(files, read) {
 }
 
 function counts(measurements) {
-    return Object.fromEntries(Object.entries(measurements).map(([file, hits]) => [
+    return Object.fromEntries(Object.entries(measurements).filter(([, hits]) => hits !== null).map(([file, hits]) => [
         file, Object.fromEntries(Object.entries(hits).map(([kind, lines]) => [kind, lines.length]))
     ]))
 }
 
-function compare(actual, recorded, fail) {
+function compare(actual, recorded, fail, warn) {
     for (const file of new Set([...Object.keys(actual), ...Object.keys(recorded)])) {
+        if (actual[file] === null) {
+            warn('design', `Skipped unreadable tracked file ${prefix}${file}`)
+            continue
+        }
         for (const [kind, replacement] of Object.entries(replacements)) {
             const lines = actual[file]?.[kind] ?? []
             const limit = recorded[file]?.[kind] ?? 0
