@@ -279,7 +279,9 @@ is the table in [0032](0032-starred-messages-keep-their-words.md).
 
 `GET /api/phone/usage` serves the Mac's [Usage list](0016-plugins-run-trusted-beside-the-app.md) to both drive and
 watch devices. Main validates the provider's numbers, shortens email addresses and masks text before sending it.
-The phone draws the list itself. It cannot open a plugin panel or call a plugin method.
+The phone draws the list itself. It cannot open a plugin panel or choose a plugin method. What it can ask of a plugin is
+the rows of its Chat menu, through the two reads of
+[0016](0016-plugins-run-trusted-beside-the-app.md) «Amended 2026-12-23 — the Chat menus on the phone».
 
 ## Consequences
 

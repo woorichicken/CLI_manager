@@ -46,6 +46,17 @@ export class RestartBudget {
     }
 }
 
+/** A plugin may answer any JSON as its error, an object that has no text included. */
+function errorText(error: unknown): string {
+    const message = error && typeof error === 'object' ? (error as { message?: unknown }).message : error
+    if (typeof message === 'string') return message
+    try {
+        return String(error)
+    } catch {
+        return 'the plugin answered with an error that has no text'
+    }
+}
+
 interface Pending {
     resolve: (value: unknown) => void
     reject: (error: Error) => void
@@ -187,8 +198,7 @@ export class PluginServer {
         this.pending.delete(reply.id as number)
         clearTimeout(pending.timer)
         if (reply.error !== undefined && reply.error !== null) {
-            const err = reply.error as { message?: unknown }
-            pending.reject(new Error(typeof err === 'object' && typeof err.message === 'string' ? err.message.slice(0, PLUGIN_LOG_LINE_MAX) : String(reply.error).slice(0, PLUGIN_LOG_LINE_MAX)))
+            pending.reject(new Error(errorText(reply.error).slice(0, PLUGIN_LOG_LINE_MAX)))
         } else {
             pending.resolve(reply.result ?? null)
         }

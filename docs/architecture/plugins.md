@@ -3,13 +3,14 @@ description: When writing a plugin for CLI Manager, or changing the plugin contr
 authority: The plugin contract — manifest, server protocol, panel bridge, install and update rules
 status: active
 owner: maintainer
-last-reviewed: 2026-12-06
+last-reviewed: 2026-12-23
 ---
 
 # Plugins
 
 Why it is built this way: [decision 0016](../decisions/0016-plugins-run-trusted-beside-the-app.md). Plugins run on the Mac.
-The phone can read the app's [Usage list](#usage). Plugin panels and menu groups stay on the Mac.
+The phone can read the app's [Usage list](#usage), and its Chat box has the menus of the Mac it is connected to (0016, amended
+2026-12-23). Panels are on the Mac only (backlog 「폰 ↔ Mac 격차 — 플러그인 패널」).
 
 For people writing a plugin: the public guide is [climanager.solhun.com/docs/plugins](https://climanager.solhun.com/docs/plugins), and the
 `climanager-plugin` skill (public: `npx skills add woorichicken/climanager-session@climanager-plugin -g`) scaffolds a folder and checks it

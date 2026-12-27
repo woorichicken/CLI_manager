@@ -4,9 +4,12 @@ import os from 'os'
 import path from 'path'
 import { PhoneDevices } from '../../src/main/phone/PhoneDevices'
 import { PhoneServer } from '../../src/main/phone/PhoneServer'
+import { MASK, maskSecretLines } from '../../src/main/maskSecrets'
+import { readMentionItems } from '../../src/main/plugins/PluginManager'
 import { phoneFileNames, phoneSessionMentions, PHONE_FILE_NAME_RESULTS } from '../../src/main/phone/phoneMentions'
 import { sessionMentionsFor } from '../../src/renderer/src/utils/sessionMentions'
 import type { SessionMention } from '../../src/shared/conversation'
+import type { PluginMentionGroup } from '../../src/shared/plugins'
 import type { SessionRelation, Workspace } from '../../src/shared/types'
 
 /**
@@ -21,6 +24,9 @@ import type { SessionRelation, Workspace } from '../../src/shared/types'
  *  GET /api/phone/chat/<id>/mentions|files?q= on a real PhoneServer: no cookie or revoked 401, another site's
  *   Origin or Sec-Fetch-Site 403, unknown session 404, view-only 200 with empty lists (nothing asked), a device
  *   revoked while the folder is walked 401.
+ *  GET …/plugin-mentions?q=&trigger= and /api/phone/plugin-triggers (decision 0016 amended 2026-12-23): the same doors;
+ *   words masked by the app's own mask (as the plugin wrote them, before they are cut), rows numbered by the route, an
+ *   unknown trigger asks no plugin, a session closed while a plugin answers 404.
  */
 
 const ws = (id: string, name: string, createdAt: number, sessions: Array<{ id: string; name: string }>, isHome = false): Workspace =>
@@ -203,6 +209,16 @@ test.describe('T260 phone server: GET /api/phone/chat/<id>/mentions|files', () =
     let devices: PhoneDevices
     const asked: string[] = []
     let hold: { release: () => void } | null = null
+    // made up, and put together here so that no scan takes this file for a leak
+    const FAKE_KEY = ['ghp', 'Fake0Fake1Fake2Fake3Fake4Fake5'].join('_')
+    const TITLE = 'Todos'
+    const ROWS: unknown[] = [
+        { id: '1', label: `Rotate ${FAKE_KEY}`, detail: `today ${FAKE_KEY}`, text: `Rotate ${FAKE_KEY} [standup:0b0f1a2c-1111-4222-8333-944455566677]` },
+        { id: '2', label: 'Plain' }
+    ]
+    let title = TITLE
+    let rows = ROWS
+    const openSessions = new Set(['s1'])
     const MENTION: SessionMention = { id: 'other-1', name: 'Other', workspace: 'W', relation: 'below' }
     const pairAs = (role: 'drive' | 'watch', label: string): { cookie: string; id: string } => {
         const { code } = devices.startPairing(role)
@@ -224,13 +240,24 @@ test.describe('T260 phone server: GET /api/phone/chat/<id>/mentions|files', () =
             onStateChange: () => undefined,
             statusPoller: { start: () => undefined, stop: () => undefined },
             listSessions: () => ({ sessions: [] }) as never,
-            sessionExists: (id: string) => id === 's1',
+            sessionExists: (id: string) => openSessions.has(id),
             conversation: {} as never,
             saveAttachment: () => ({ status: 'attached', path: '/tmp/x' }) as never,
-            maskLine: (line: string) => line,
+            // as phoneSetup hands them over
+            maskLine: (line: string) => maskSecretLines([line]).lines[0] ?? '',
+            maskLines: (lines: string[]) => maskSecretLines(lines, { joinLines: false }).lines,
             recordPhoneInput: () => undefined,
             terminals: {} as never,
             subscribeConversation: () => () => undefined,
+            pluginMentions: async (id: string, query: string, trigger: string, mask: (written: string) => string): Promise<PluginMentionGroup[]> => {
+                asked.push(`plugins:${id}:${trigger}:${query}`)
+                if (hold) await new Promise<void>((resolve) => (hold!.release = resolve))
+                return [{ pluginId: 'todos', title, items: readMentionItems(rows, mask) }]
+            },
+            pluginTriggers: () => {
+                asked.push('triggers')
+                return ['&', '%']
+            },
             sessionMentions: (id: string, query: string) => {
                 asked.push(`mentions:${id}:${query}`)
                 return [MENTION]
@@ -248,6 +275,9 @@ test.describe('T260 phone server: GET /api/phone/chat/<id>/mentions|files', () =
     test.beforeEach(() => {
         asked.length = 0
         hold = null
+        title = TITLE
+        rows = ROWS
+        openSessions.add('s1')
     })
 
     test('who may ask: no cookie or revoked 401, another site 403, unknown 404 — nothing asked', async () => {
@@ -301,5 +331,146 @@ test.describe('T260 phone server: GET /api/phone/chat/<id>/mentions|files', () =
         const res = await pending
         expect(res.status).toBe(401)
         expect(JSON.stringify(await res.json())).not.toContain('notes.md')
+    })
+    const plugins = (cookie?: string, query = 'q=ro&trigger=%26', headers: Record<string, string> = {}, id = 's1') =>
+        fetch(`${base}/api/phone/chat/${id}/plugin-mentions?${query}`, { headers: { ...(cookie ? { cookie } : {}), ...headers } })
+    const triggers = (cookie?: string, headers: Record<string, string> = {}) =>
+        fetch(`${base}/api/phone/plugin-triggers`, { headers: { ...(cookie ? { cookie } : {}), ...headers } })
+
+    test('plugin menus: no cookie or revoked 401, another site 403, unknown session 404 — no plugin asked', async () => {
+        const gone = pairAs('drive', 'Lost phone')
+        devices.revoke(gone.id)
+        const drive = pairAs('drive', 'Phone')
+        for (const ask of [(c?: string, h?: Record<string, string>) => plugins(c, undefined, h), triggers]) {
+            expect((await ask()).status).toBe(401)
+            expect((await ask(gone.cookie)).status).toBe(401)
+            expect((await ask(drive.cookie, { origin: 'https://evil.example' })).status).toBe(403)
+            expect((await ask(drive.cookie, { 'sec-fetch-site': 'cross-site' })).status).toBe(403)
+        }
+        expect((await plugins(drive.cookie, undefined, {}, 'nope')).status).toBe(404)
+        expect(asked).toEqual([])
+    })
+
+    test('plugin menus on a view-only device: nothing, and no plugin asked', async () => {
+        const watch = pairAs('watch', 'Watcher')
+        expect(await (await plugins(watch.cookie)).json()).toEqual({ groups: [] })
+        expect(await (await triggers(watch.cookie)).json()).toEqual({ triggers: [] })
+        expect(asked).toEqual([])
+    })
+
+    test('plugin menus on a drive device: the triggers, and the rows of the one asked for, masked', async () => {
+        const drive = pairAs('drive', 'Phone')
+        expect(await (await triggers(drive.cookie)).json()).toEqual({ triggers: ['&', '%'] })
+        expect(await (await plugins(drive.cookie)).json()).toEqual({
+            groups: [
+                {
+                    pluginId: 'todos',
+                    title: 'Todos',
+                    items: [
+                        { id: expect.any(String), label: `Rotate ${MASK}`, detail: `today ${MASK}`, text: `Rotate ${MASK} [standup:0b0f1a2c-1111-4222-8333-944455566677]` },
+                        { id: expect.any(String), label: 'Plain', detail: null, text: 'Plain' }
+                    ]
+                }
+            ]
+        })
+        // without a trigger it is the `@` menu; one no plugin may take is not passed on; a long query is cut
+        await plugins(drive.cookie, 'q=')
+        expect(await (await plugins(drive.cookie, 'q=ro&trigger=%2F')).json()).toEqual({ groups: [] })
+        await plugins(drive.cookie, `q=${'x'.repeat(500)}&trigger=%25`)
+        expect(asked).toEqual(['triggers', 'plugins:s1:&:ro', 'plugins:s1:@:', `plugins:s1:%:${'x'.repeat(200)}`])
+    })
+
+    test('plugin menus: the title is masked, and rows have ids of their own whatever the plugin called them', async () => {
+        const drive = pairAs('drive', 'Phone')
+        title = `Of ${FAKE_KEY}`
+        rows = [{ id: FAKE_KEY, label: 'First', text: 'one' }, { id: FAKE_KEY, label: 'Second', text: 'two' }, { id: '3', label: 'Third' }, { label: 'Fourth' }]
+        const body = await (await plugins(drive.cookie)).text()
+        expect(body).not.toContain(FAKE_KEY)
+        const [group] = (JSON.parse(body) as { groups: PluginMentionGroup[] }).groups
+        expect(group.title).toBe(`Of ${MASK}`)
+        expect(group.items.map((item) => item.label)).toEqual(['First', 'Second', 'Third', 'Fourth'])
+        expect(new Set(group.items.map((item) => item.id)).size).toBe(4)
+    })
+
+    test('plugin menus: a row keeps its id when the rows come back in another order', async () => {
+        const drive = pairAs('drive', 'Phone')
+        const alpha = { id: 'alpha', label: 'Alpha entry' }
+        const beta = { id: 'beta', label: 'Beta entry' }
+        const idOf = async (): Promise<Record<string, string>> => {
+            const { groups } = (await (await plugins(drive.cookie)).json()) as { groups: PluginMentionGroup[] }
+            return Object.fromEntries(groups[0].items.map((item) => [item.label, item.id]))
+        }
+        rows = [alpha, beta]
+        const before = await idOf()
+        rows = [beta, alpha]
+        expect(await idOf()).toEqual(before)
+        expect(before['Alpha entry']).not.toBe(before['Beta entry'])
+    })
+
+    test('plugin menus: a field over 8,000 characters is not read — blank stays blank, words are hidden whole', async () => {
+        const drive = pairAs('drive', 'Phone')
+        const itemsOf = async (given: unknown[]): Promise<PluginMentionGroup['items']> => {
+            rows = given
+            return ((await (await plugins(drive.cookie)).json()) as { groups: PluginMentionGroup[] }).groups[0].items
+        }
+        for (const length of [7_999, 8_000, 8_001]) {
+            const blank = ' '.repeat(length)
+            const words = 'plain words '.repeat(700).slice(0, length)
+            // blank labels are no rows: they do not push the real one out
+            const kept = await itemsOf([...Array.from({ length: 8 }, () => ({ label: blank })), { label: 'Real', detail: blank, text: blank }])
+            expect(kept, `${length} blank`).toEqual([{ id: expect.any(String), label: 'Real', detail: null, text: 'Real' }])
+            const [row] = await itemsOf([{ label: words, detail: words, text: words }])
+            const shown = (max: number): string => (length > 8_000 ? MASK : words.slice(0, max))
+            expect([row.label, row.detail, row.text].map((text) => text!.trim()), `${length} words`).toEqual([120, 120, 300].map((max) => shown(max).trim()))
+        }
+    })
+
+    test('plugin menus: masked as the plugin wrote it, then put on one line and cut', async () => {
+        const drive = pairAs('drive', 'Phone')
+        const [head, tail] = [FAKE_KEY.slice(0, 16), FAKE_KEY.slice(16)]
+        const overLines = `Key (new)\n${head}\n${tail}\n(end)`
+        const longToken = (length: number): string => ['eyJ' + 'fake0fake0', 'Fake1'.repeat(length / 5), 'Fake2Fake3'].join('.')
+        const pad = (max: number): string => 'x'.repeat(max - 12) + ' '
+        rows = [
+            { label: overLines, detail: overLines, text: overLines },
+            { label: pad(120) + FAKE_KEY, detail: pad(120) + FAKE_KEY, text: pad(300) + FAKE_KEY },
+            { label: 'Two\nplain   lines', text: 'kept\nas one' },
+            { label: 'Long', detail: `${' '.repeat(7990)}${FAKE_KEY}`, text: `${'plain words '.repeat(600)}${FAKE_KEY}` },
+            { label: 'Longer', detail: longToken(3000), text: longToken(9000) }
+        ]
+        const body = await (await plugins(drive.cookie)).text()
+        for (const part of [head, tail, FAKE_KEY.slice(0, 8), 'Fake1Fake1']) expect(body).not.toContain(part)
+        const [first, second, third, fourth, fifth] = (JSON.parse(body) as { groups: PluginMentionGroup[] }).groups[0].items
+        for (const shown of [first.label, first.detail, first.text]) expect(shown).toBe(`Key (new) ${MASK} (end)`)
+        expect([second.label.length, second.detail?.length, second.text.length].every((length, i) => length! <= [120, 120, 300][i])).toBe(true)
+        expect(third).toEqual({ id: expect.any(String), label: 'Two plain lines', detail: null, text: 'kept as one' })
+        expect(fourth.detail).toBe(MASK)
+        expect(fourth.text).toBe('plain words '.repeat(25).trim())
+        expect([fifth.detail, fifth.text]).toEqual([MASK, MASK])
+    })
+
+    test('a session closed while a plugin answers is answered as one that never was', async () => {
+        const drive = pairAs('drive', 'Phone')
+        const never = await plugins(drive.cookie, undefined, {}, 'nope')
+        hold = { release: () => undefined }
+        const pending = plugins(drive.cookie)
+        await expect.poll(() => asked.length).toBe(1)
+        openSessions.delete('s1')
+        hold.release()
+        const res = await pending
+        expect(res.status).toBe(never.status)
+        expect(await res.json()).toEqual(await never.json())
+    })
+
+    test('a device revoked while a plugin answers gets no rows', async () => {
+        const drive = pairAs('drive', 'Phone')
+        hold = { release: () => undefined }
+        const pending = plugins(drive.cookie)
+        await expect.poll(() => asked.length).toBe(1)
+        devices.revoke(drive.id)
+        hold.release()
+        const res = await pending
+        expect(res.status).toBe(401)
+        expect(JSON.stringify(await res.json())).not.toContain('Plain')
     })
 })

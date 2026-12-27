@@ -797,8 +797,8 @@ export interface ChatTransport {
      */
     listSessionMentions?(sessionId: string, query: string): Promise<SessionMention[]>
     /**
-     * Plugins' `@` groups (decision 0016), in install order. Absent on the phone for now (backlog): the menu then has no
-     * plugin rows. Each plugin answers within PLUGIN_MENTION_TIMEOUT_MS or is left out for that keystroke.
+     * Plugins' `@` groups (decision 0016), in install order. The phone asks its Mac for them (`plugin-mentions`).
+     * Absent: the menu has no plugin rows. Each plugin answers within PLUGIN_MENTION_TIMEOUT_MS or is left out for that keystroke.
      */
     listPluginMentions?(sessionId: string, query: string, trigger?: string): Promise<PluginMentionGroup[]>
     /** The characters besides `@` that open a plugin's menu (`mentions.trigger`), and a call when that set may change. */

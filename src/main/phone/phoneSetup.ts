@@ -28,6 +28,7 @@ import type { HostReachView } from '../../shared/hostCatalog'
 import { phoneOtherMacs } from './phoneOtherMacs'
 import { botItems, botOwnSession, needsYouCount, needsYouRows, openItemCount, sidebarBots } from '../../renderer/src/utils/bots'
 import { botSessionTitle, type BotProfile, type BotView } from '../../shared/bots'
+import type { PluginMentionGroup } from '../../shared/plugins'
 import { botItemSections, botItemsOf } from '../../shared/botItems'
 import type { PhoneBotAnswered, PhoneRefusal } from './phoneApi'
 import type { BotPictureBytes } from '../botProfile'
@@ -95,6 +96,11 @@ export interface PhoneSetupDeps {
     isRemoteBot?(session: TerminalSession): boolean
     /** That bot, and the name it is shown by. */
     remoteBotOf?(session: TerminalSession): Pick<BotView, 'name' | 'displayName'> | undefined
+    /** the Chat menu rows of this Mac's plugins and the characters that open them (PluginManager). Absent: none on the phone */
+    plugins?: {
+        mentions(sessionId: string, query: string, trigger: string, mask: (written: string) => string): Promise<PluginMentionGroup[]>
+        triggers(): string[]
+    }
     /** the Related sessions pairs (SessionRelations) — the phone's Tree is the sidebar's (7c4165af) */
     sessionRelations?(): SessionRelation[]
     /**
@@ -522,6 +528,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         readRelated,
         sessionMentions,
         sessionFileNames,
+        ...(deps.plugins ? { pluginMentions: deps.plugins.mentions, pluginTriggers: deps.plugins.triggers } : {}),
         ...(deps.renameSession ? { renameSession: deps.renameSession } : {}),
         ...(deps.writeMemo ? { writeMemo: deps.writeMemo } : {}),
         ...(deps.endSession ? { endSession: deps.endSession } : {}),
