@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto'
 import fs from 'fs'
 import path from 'path'
+import { BOT_COPIES_FILE, BotCopies, type BotCopiesDeps } from './BotCopies'
 import { maskSecretLines } from './maskSecrets'
 import {
     HOST_CATALOG_ASKED_MS,
@@ -98,11 +99,12 @@ export interface HostCatalogDeps {
     ownRows(): HostCatalogRow[]
     /** This Mac's own jobs, checklists, loops and inbox requests as another Mac keeps them (decision 0034). */
     ownItems?(): SharedItem[]
+    ownBots?: BotCopiesDeps['ownBots']
     /** This Mac's name, as the others show it. */
     macName(): string
     dismissed(target: string): string[]
     /** The person's group (decision 0035): whom decision 0034's things are shared with, and the mark this Mac gives with every answer. */
-    group?: { shares(macId: string): boolean; members(): string[]; mark(): string }
+    group?: { shares(macId: string): boolean; members(): string[]; mark(): string } & BotCopiesDeps['group']
     /** Another Mac said this one is outside its group, or no longer is. */
     onOutside?(): void
     /** The hosts were asked: how each stands is as fresh as it gets. */
@@ -166,6 +168,8 @@ interface ExchangeAnswer {
     shared: SharedPart
     /** Absent from an app from before decision 0035. */
     group?: { mark: string }
+    /** For `BotCopies` to read (decision 0041). */
+    bots?: unknown
 }
 
 /**
@@ -178,6 +182,7 @@ export class HostCatalog {
     private readonly entries = new Map<string, HostEntry>()
     private store: CatalogStore
     private shared: SharedItemStore
+    readonly bots: BotCopies
     private timer: ReturnType<typeof setInterval> | null = null
     private ticking: Promise<void> | null = null
     private lastSent = ''
@@ -205,6 +210,7 @@ export class HostCatalog {
     constructor(private readonly deps: HostCatalogDeps) {
         this.store = this.freshStore()
         this.shared = new SharedItemStore(this.store)
+        this.bots = new BotCopies(deps, (value) => this.writeFile(BOT_COPIES_FILE, value))
     }
 
     private now(): number {
@@ -232,6 +238,7 @@ export class HostCatalog {
         if (this.timer) clearInterval(this.timer)
         this.timer = null
         if (this.dirty) this.save()
+        this.bots.save()
     }
 
     /** What the store on disk says, before any host is asked. Slice 1's per-host copies are removed. */
@@ -244,7 +251,9 @@ export class HostCatalog {
             names = []
         }
         for (const name of names) {
-            if (name !== STORE_FILE && name !== ITEMS_FILE && name.endsWith('.json')) removeQuietly(path.join(this.deps.dir, name))
+            // what an app that was killed left half written
+            const isLeft = name.startsWith(`${BOT_COPIES_FILE}.`)
+            if (isLeft || (name !== STORE_FILE && name !== ITEMS_FILE && name !== BOT_COPIES_FILE && name.endsWith('.json'))) removeQuietly(path.join(this.deps.dir, name))
         }
         try {
             const raw = JSON.parse(fs.readFileSync(path.join(this.deps.dir, STORE_FILE), 'utf8')) as Record<string, unknown>
@@ -270,6 +279,7 @@ export class HostCatalog {
         } catch {
             // no store yet, or one that does not read: a new one starts
         }
+        this.bots.load()
         this.emit()
     }
 
@@ -680,7 +690,9 @@ export class HostCatalog {
         const refused = macId !== null && !this.store.mac(macId)
         const [kinds, held] = isNew ? [[], {}] : [entry.kinds, entry.holds]
         const shared: SharedPart = macId !== null && !this.ownGroupHas(macId) ? this.nothingShared() : { kinds: refused ? [] : SHARED_KINDS, holds: this.holdsFor(macId, kinds, true), ...this.shared.newerThan(held, kinds), away: this.awayHere() }
-        const body = Buffer.from(JSON.stringify({ mac: { id: this.store.me.id, name: this.store.me.name }, since, yourPulse, resting, macs: push.macs, rows: push.rows, whole: push.whole, shared }))
+        const lists = { mac: { id: this.store.me.id, name: this.store.me.name }, since, yourPulse, resting, macs: push.macs, rows: push.rows, whole: push.whole, shared }
+        const asked = this.withBots((bots) => bots.ask(macId, host, lists))
+        const body = Buffer.from(JSON.stringify({ ...lists, ...asked }))
         let answer: { status: number; body: Buffer }
         try {
             answer = await this.deps.call(host, { method: 'POST', path: HOST_CATALOG_EXCHANGE_PATH, body }, HOST_CATALOG_CLIENT)
@@ -742,6 +754,7 @@ export class HostCatalog {
         entry.holds = parsed.shared.holds
         entry.groupMark = parsed.group?.mark ?? null
         this.takeItems(parsed.shared, parsed.mac.id, true)
+        this.withBots((bots) => bots.take(host, parsed!.mac, asked?.bots, parsed!.bots))
         // a Mac new here came with its changed rows only, or its counter went back: ask everything next time
         this.askWhole(result.unknown)
         // turned on while this one was away: what came back starts at `since`, not at the beginning
@@ -838,10 +851,22 @@ export class HostCatalog {
         const yourPulse = peer ? this.store.mac(peer)?.pulse ?? 0 : 0
         const shared: SharedPart = member ? { kinds: SHARED_KINDS, holds: this.holdsFor(peer, theirs.kinds, false), ...items, away: this.awayHere() } : this.nothingShared()
         const group = this.deps.group ? { group: { mark: this.deps.group.mark() } } : {}
-        return { mac: { id: this.store.me.id, name: this.store.me.name }, seq: this.store.seq, full, yourPulse, resend, macs: out.macs, rows: out.rows, whole: out.whole ?? [], shared, ...group }
+        const lists = { mac: { id: this.store.me.id, name: this.store.me.name }, seq: this.store.seq, full, yourPulse, resend, macs: out.macs, rows: out.rows, whole: out.whole ?? [], shared, ...group }
+        return { ...lists, ...this.withBots((bots) => bots.answer(raw.bots, peer, this.store.me.id, lists)) }
+    }
+
+    /** The copies come along in this exchange: whatever goes wrong with them, it goes on without. */
+    private withBots<T>(step: (bots: BotCopies) => T): T | undefined {
+        try {
+            return step(this.bots)
+        } catch (error) {
+            console.warn('[host-catalog] went on without the notes of bots:', error)
+            return undefined
+        }
     }
 
     private saveIfDue(): void {
+        this.withBots((bots) => bots.tidy())
         if (!this.dirty) return
         const now = this.now()
         if (!this.rowsDirty && !this.itemsDirty && now >= this.savedAt && now - this.savedAt < HOST_CATALOG_SAVE_MS) return
@@ -1008,6 +1033,7 @@ function readExchangeAnswer(value: unknown): ExchangeAnswer | null {
         rows: batch.rows,
         whole: batch.whole ?? [],
         shared: readSharedPart(raw.shared),
+        bots: raw.bots,
         ...(typeof group?.mark === 'string' && GROUP_MARK.test(group.mark) ? { group: { mark: group.mark } } : {})
     }
 }

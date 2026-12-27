@@ -26,6 +26,7 @@ import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
 import { FOREIGN_SESSIONS_FOLDER, ForeignSessions, SESSIONS_FROM_OTHER_MACS_CHANNEL } from './ForeignSessions'
 import { HostSessions, hostSessionsHosts, type HostSessionsHost } from './HostSessions'
+import { BotCopyRows } from './botCopyRows'
 import { HostCatalog } from './HostCatalog'
 import { HOST_CATALOG_CHANNEL } from '../shared/hostCatalog'
 import { cronRev, SharedWorkRows } from './sharedWorkRows'
@@ -1235,6 +1236,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     resources: () => resourceHistory,
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
     hostCatalogExchange: (body) => hostCatalog.answer(body),
+    botCopies: () => hostCatalog.bots.list(),
     pendingAgent: (id) => (codexAwaitingFirstMessage.has(id) ? 'codex' : undefined),
     aliasesReady: () => ensureShellAliases(),
     reopenPending: (id) => pendingSessionRestores.has(id),
@@ -1486,6 +1488,8 @@ const sharedWorkRows = new SharedWorkRows({
     mask: (text) => maskSecretLines([text], { joinLines: false, homeDir: os.homedir(), username: currentUsername() }).lines[0],
     homeDir: os.homedir()
 })
+// Decision 0041: this Mac's bots as the group's other Macs keep them.
+const botCopyRows = new BotCopyRows(() => localBotsRoot())
 // Decision 0030: the last session list of each of those hosts, kept when it stops answering — its sessions stay in
 // view (dimmed, «Can't reach … · as of …»), and the ones the daemon cannot give show as read-only list rows.
 const hostCatalog: HostCatalog = new HostCatalog({
@@ -1503,6 +1507,7 @@ const hostCatalog: HostCatalog = new HostCatalog({
     },
     ownRows: () => controlApiService.listCatalog(),
     ownItems: () => sharedWorkRows.rows(Date.now()),
+    ownBots: () => botCopyRows.read(Date.now()),
     macName: thisMacName,
     // the headless test window is never shown: it counts as showing
     visible: () => !!mainWindow && !mainWindow.isDestroyed() && (mainWindow.isVisible() || isTestHeadless) && !mainWindow.isMinimized(),
@@ -1511,7 +1516,7 @@ const hostCatalog: HostCatalog = new HostCatalog({
     phoneUrl: () => phone?.ownUrl() ?? '',
     onChange: (state) => broadcast(HOST_CATALOG_CHANNEL, state),
     onItemsChange: () => tellSharedWork(),
-    group: { shares: (macId) => macGroup.shares(macId), members: () => macGroup.members(), mark: () => macGroup.mark() },
+    group: { shares: (macId) => macGroup.shares(macId), members: () => macGroup.members(), mark: () => macGroup.mark(), isAt: (macId, target) => macGroup.isAt(macId, target) },
     onOutside: () => dropNoticesOutside(),
     onLooked: () => {
         void macGroup.look()
@@ -1824,7 +1829,9 @@ const remoteBots = new RemoteBots({
     },
     apiOn: () => controlApiServer.state().running,
     noteBotSession: (host, name, sessionId) => noteRemoteBotSession(host, name, sessionId),
-    show: (host, sessionId, waitMs) => showHostSession(host, sessionId, waitMs)
+    show: (host, sessionId, waitMs) => showHostSession(host, sessionId, waitMs),
+    copiesAt: (host) => hostCatalog.bots.at(host),
+    macAt: (target) => hostCatalog.macRunning({ host: target })
 })
 // ---------------------------------------------------------------------------
 // Autocron (Loop tab › Autocron, Control API /v1/crons): jobs CLI Manager starts on a

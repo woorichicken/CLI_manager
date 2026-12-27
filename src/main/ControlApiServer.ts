@@ -16,11 +16,10 @@ import { FORWARDED_HEADER } from './RemoteControlApi'
 import { ITEM_CHANGED_CODE } from './OwnerCalls'
 import { cronRev } from './sharedWorkRows'
 import { BOT_PICTURE_SOURCE_MAX_BYTES } from '../shared/bots'
+import { HOST_CATALOG_MESSAGE_BYTES } from '../shared/hostCatalog'
 
 const HOST = '127.0.0.1'
 const MAX_BODY_BYTES = 1024 * 1024
-/** A first catalog exchange carries every Mac's rows this Mac knows (decision 0030 slice 5): as large as an answer may be. */
-const HOST_CATALOG_BODY_BYTES = 16 * 1024 * 1024
 const HOST_CATALOG_ROUTE = '/v1/host-catalog'
 const TOKEN_BYTES = 24
 const TOKEN_STORE_KEY = 'controlApiToken'
@@ -34,7 +33,7 @@ const BOT_PROFILE_BODY_BYTES = Math.ceil((BOT_PICTURE_SOURCE_MAX_BYTES * 4) / 3)
 const BOT_PROFILE_PATTERN = /^\/v1\/bots\/[^/]+\/profile$/
 
 function bodyLimitOf(path: string): number {
-    if (path === HOST_CATALOG_ROUTE) return HOST_CATALOG_BODY_BYTES
+    if (path === HOST_CATALOG_ROUTE) return HOST_CATALOG_MESSAGE_BYTES
     return BOT_PROFILE_PATTERN.test(path) ? BOT_PROFILE_BODY_BYTES : MAX_BODY_BYTES
 }
 
@@ -644,12 +643,14 @@ export class ControlApiServer {
             route('GET', '/v1/webhooks', () => service.botWebhooks()),
             route('POST', '/v1/webhooks', ({ body }) => service.changeBotWebhooks(body)),
             route('GET', '/v1/bots/:name/webhooks', ({ params }) => service.listBotWebhooks(params.name)),
+            route('GET', '/v1/bot-copies', ({ forwarded }) => service.listBotCopies(forwarded)),
+            route('GET', '/v1/bot-copies/:mac/:name', ({ params, forwarded }) => service.botCopy(params.mac, params.name, forwarded)),
             route('GET', '/v1/bots', () => service.listBots()),
             route('POST', '/v1/bots', ({ body }) => created(service.createBot(body))),
             route('POST', '/v1/bots/:name/wake', ({ params, body, client, caller, forwarded }) =>
                 service.wakeBot(params.name, body.prompt, { client, caller }, forwarded && body.byPerson === true)),
             route('POST', '/v1/bots/:name/open', ({ params, client, caller }) => service.openBot(params.name, { client, caller })),
-            route('GET', '/v1/bots/:name', ({ params }) => service.botDetails(params.name)),
+            route('GET', '/v1/bots/:name', ({ params, forwarded }) => service.botDetails(params.name, forwarded)),
             route('POST', '/v1/bots/:name/files/:file', ({ params, body }) => service.saveBotText(params.name, params.file, { text: body.text, revision: body.revision })),
             route('POST', '/v1/bots/:name/command', ({ params, body }) => service.saveBotCommand(params.name, { command: body.command, revision: body.revision })),
             route('POST', '/v1/bots/:name/profile', ({ params, body }) => service.saveBotProfile(params.name, body)),

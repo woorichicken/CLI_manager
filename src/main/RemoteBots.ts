@@ -1,5 +1,6 @@
 import { BOT_FILE_CHANGED_CODE, BOT_TEXT_SHOWN_MAX, ITEM_WORK_LIMITS, isBotName, readableBotProfile, wakeUnconfirmed, type BotCommandFixed, type BotDetails, type BotSaveResult, type BotTextFile, type BotTextFixed } from '../shared/bots'
 import { checkedPictureUrl } from './botProfile'
+import type { KeptBotCopy } from './botCopyApi'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { parseRemoteBotItems, type RemoteBotAnswerResult, type RemoteBotItems } from '../shared/botItems'
 import type { BotCronRunView, BotCronView, RemoteBotActionResult, RemoteBotDetails, RemoteBotHost, RemoteBotOpenResult, RemoteBotView } from '../shared/remoteBots'
@@ -56,6 +57,10 @@ export interface RemoteBotsDeps {
      * closes here (SessionRelations.noteBotSession, decision 0027 2026-12-20). Called for every read; idempotent.
      */
     noteBotSession?(host: HostSessionsHost, name: string, sessionId: string): void
+    /** The copies here of the bots at that host's address (decision 0041); null: none are kept of it. */
+    copiesAt?(host: HostSessionsHost): Array<Omit<KeptBotCopy, 'ownerName'>> | null
+    /** The Mac at that address, by the id it gives itself. */
+    macAt?(target: string): string | undefined
     now?(): number
 }
 
@@ -277,15 +282,28 @@ export class RemoteBots {
         const hosts = this.deps.hosts()
         if (!this.deps.apiOn()) {
             this.known.clear()
-            return hosts.map((host) => ({ hostId: host.hostId, hostName: host.name, host: host.target, bots: [], problem: API_OFF, apiOff: true as const }))
+            return hosts.map((host) => ({ hostId: host.hostId, hostName: host.name, host: host.target, bots: [], problem: API_OFF, ...this.copiedAt(host), apiOff: true as const }))
         }
         const listed = new Set(hosts.map((host) => host.target))
         for (const target of [...this.known.keys()]) if (!listed.has(target)) this.known.delete(target)
         await Promise.race([Promise.all(hosts.map((host) => this.refresh(host))), sleep(waitMs)])
         return hosts.map((host) => {
             const known = this.known.get(host.target)
-            return { hostId: host.hostId, hostName: host.name, host: host.target, bots: known?.bots ?? [], problem: known?.problem ?? null }
+            const bots = known?.problem && !known.bots.length ? this.rowsOfCopies(host) : known?.bots ?? []
+            const macId = this.deps.macAt?.(host.target)
+            return { hostId: host.hostId, hostName: host.name, host: host.target, bots, ...(macId ? { macId } : {}), problem: known?.problem ?? null, ...this.copiedAt(host) }
         })
+    }
+
+    private copiedAt(host: HostSessionsHost): Pick<RemoteBotHost, 'copied'> {
+        const copied = (this.deps.copiesAt?.(host) ?? []).map(({ owner, mark, asOf, bot }) => ({ name: bot.id, owner, mark, asOf }))
+        return copied.length ? { copied } : {}
+    }
+
+    /** That Mac did not answer since this app started: its bots by the copies here, with nothing said of how they are. */
+    private rowsOfCopies(host: HostSessionsHost): RemoteBotView[] {
+        return (this.deps.copiesAt?.(host) ?? []).map(({ bot }): RemoteBotView => ({ name: bot.id, ...(bot.displayName ? { displayName: bot.displayName } : {}), sessionId: null, needsYou: 0, openItems: 0, copy: true }))
+            .sort((a, b) => a.name.localeCompare(b.name))
     }
 
     async open(hostId: unknown, name: unknown, showMs = REMOTE_BOT_SHOW_MS): Promise<RemoteBotOpenResult> {
@@ -439,9 +457,20 @@ export class RemoteBots {
 
     /**
      * What the bot screen shows of a bot on another Mac: its memory summary, its home's text (SOUL.md · MEMORY.md, read
-     * there — masked there) the Autocron jobs and the webhooks that wake it there. Read when the person picks the bot on the screen.
+     * there — masked there) the Autocron jobs and the webhooks that wake it there. Read when the person picks the bot on
+     * the screen. The copy here comes along only when that text could not be read.
      */
     async details(hostId: unknown, name: unknown): Promise<RemoteBotDetails> {
+        // its address can be another one by the time it answered
+        const host = this.hostOf(hostId)
+        const read = { ...(await this.readDetails(hostId, name)), ...(host ? { host: host.target } : {}) }
+        const copies = read.details || !host ? null : this.deps.copiesAt?.(host)
+        if (!copies) return read
+        const copy = copies.find(({ bot }) => bot.id === name)
+        return { ...read, copy: copy ? { owner: copy.owner, mark: copy.mark, asOf: copy.asOf, goesAt: copy.goesAt, soul: copy.bot.soul, memory: copy.bot.memory } : null }
+    }
+
+    private async readDetails(hostId: unknown, name: unknown): Promise<RemoteBotDetails> {
         const now = this.deps.now?.() ?? Date.now()
         const empty = (why: string): RemoteBotDetails => ({ memory: null, details: null, crons: null, webhooks: null, problems: { memory: why, details: why, crons: why, webhooks: why }, readAt: now })
         const host = this.hostOf(hostId)

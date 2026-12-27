@@ -368,7 +368,7 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
                     )}
                     {remoteHosts.filter((host) => !host.apiOff && host.problem && host.bots.length > 0).map((host) => (
                         <p key={`problem-${host.hostId}`} className="px-2 text-[10.5px] text-gray-500 truncate" title={host.problem ?? undefined} data-sidebar-remote-bots-problem={host.hostId}>
-                            {host.hostName}: last list shown — {host.problem}
+                            {host.hostName}: {host.bots.some((bot) => bot.copy) ? 'known from copies here' : 'last list shown'} — {host.problem}
                         </p>
                     ))}
                     {hiddenHere > 0 && (

@@ -68,19 +68,22 @@ function pictureEntry(home: string): { file: string; mtimeMs: number; size: numb
     return found.sort((a, b) => b.mtimeMs - a.mtimeMs)[0] ?? null
 }
 
-/** The shown name and the picture's version, as the bot list carries them. */
-export function readBotProfile(home: string): BotProfile {
-    let displayName: unknown
+/** What bot.json has as the shown name, as it is there. */
+export function readBotDisplayName(home: string): unknown {
     const config = join(home, BOT_CONFIG_FILE)
     try {
         const entry = lstatSync(config)
-        if (entry.isFile() && entry.size <= CONFIG_READ_MAX_BYTES) displayName = (JSON.parse(readFileSync(config, 'utf-8')) as { displayName?: unknown } | null)?.displayName
+        return entry.isFile() && entry.size <= CONFIG_READ_MAX_BYTES ? (JSON.parse(readFileSync(config, 'utf-8')) as { displayName?: unknown } | null)?.displayName : undefined
     } catch {
-        displayName = undefined
+        return undefined
     }
+}
+
+/** The shown name and the picture's version, as the bot list carries them. */
+export function readBotProfile(home: string): BotProfile {
     const entry = pictureEntry(home)
     const picture = entry ? `${Math.round(entry.mtimeMs).toString(36)}-${entry.size.toString(36)}` : undefined
-    return readableBotProfile({ displayName, picture })
+    return readableBotProfile({ displayName: readBotDisplayName(home), picture })
 }
 
 /** `path`'s bytes when it is a plain file of at most `max`; a link is not followed. */

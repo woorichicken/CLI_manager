@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'crypto'
 import {
-    aliasMac, appLogin, eachHasTheOther, goneFrom, GROUP_FEATURES, GROUP_MAC_ID, GROUP_MACS_MAX, GROUP_VERSION_MAX, groupMacName, groupOf, heardCards, isGroupUser, KEEPS_NO_LOGINS, liveRows, macNames, mergeRows, readGroupCard, readGroupData,
+    aliasMac, appLogin, eachHasTheOther, goneFrom, GROUP_FEATURES, GROUP_MAC_ID, GROUP_MACS_MAX, GROUP_VERSION_MAX, groupMacName, groupOf, heardCards, idNow, isGroupUser, KEEPS_NO_LOGINS, liveRows, macNames, mergeRows, readGroupCard, readGroupData,
     readGroupInfo, rowsMissing, sameCard, userRefusedText, type GroupCandidate, type GroupCard, type GroupData, type GroupInfo, type GroupMacView, type GroupRemovePlan, type GroupProblem, type GroupReach, type GroupRow,
     type GroupLogin, type GroupShown, type GroupTold, type LeavingMacView, type MacGroupView
 } from '../../shared/macGroup'
@@ -95,6 +95,8 @@ interface Kept {
     doors: Record<string, KeptDoor>
     /** Macs taken out here, until they and every member have heard. */
     leaving: Record<string, Leaving>
+    /** By member with an entry of the person's own: the address the group knows it by. */
+    addresses: Record<string, string>
 }
 
 /** What is left to do for a Mac that was taken out here. */
@@ -175,6 +177,7 @@ function readKept(value: unknown): Kept {
         seen,
         left: Object.fromEntries(left.slice(-LEFT_MAX)),
         aliases: readIdList(raw.aliases),
+        addresses: Object.fromEntries(Object.entries((raw.addresses && typeof raw.addresses === 'object' ? raw.addresses : {}) as Record<string, unknown>).filter((entry): entry is [string, string] => GROUP_MAC_ID.test(entry[0]) && typeof entry[1] === 'string')),
         notNow: Array.isArray(raw.notNow) ? raw.notNow.filter((id): id is string => typeof id === 'string') : [],
         leaving: Object.fromEntries(Object.entries((raw.leaving && typeof raw.leaving === 'object' ? raw.leaving : {}) as Record<string, unknown>).flatMap(([id, entry]) => {
             const left = GROUP_MAC_ID.test(id) ? readLeaving(entry) : null
@@ -319,6 +322,33 @@ export class MacGroup {
         return liveRows(this.kept.group).map((row) => row.id)
     }
 
+    /** `target` is where the group knows this member to be: the name the app made for it, or the address it was heard at. */
+    isAt(macId: string, target: string): boolean {
+        if (!this.members().includes(macId)) return false
+        const made = aliasMac(target)
+        return made ? idNow(this.kept.group?.rows ?? [], made) === macId : this.kept.addresses[macId] === target
+    }
+
+    /** One address a member, until the person's list has it no more. */
+    private noteAddress(macId: string, target: string): void {
+        if (this.kept.addresses[macId] || aliasMac(target)) return
+        const others = Object.entries(this.kept.addresses).filter(([, address]) => address !== target)
+        this.kept.addresses = { ...Object.fromEntries(others), [macId]: target }
+    }
+
+    private dropAddresses(macs: readonly GroupDirectMac[]): void {
+        const listed = new Set(macs.flatMap((mac) => mac.entries.map((entry) => entry.destination)))
+        const members = new Set(this.members())
+        const kept = Object.entries(this.kept.addresses).filter(([id, address]) => members.has(id) && listed.has(address))
+        if (kept.length === Object.keys(this.kept.addresses).length) return
+        this.kept.addresses = Object.fromEntries(kept)
+        this.save()
+    }
+
+    private lacksAddress(mac: GroupDirectMac): boolean {
+        return !!mac.id && this.members().includes(mac.id) && !this.kept.addresses[mac.id] && !aliasMac(mac.host.target)
+    }
+
     private others(): string[] {
         const me = this.deps.me().id
         return this.members().filter((id) => id !== me)
@@ -400,7 +430,12 @@ export class MacGroup {
         const members = this.others()
         const asked = byCall ? [...members, ...before.adding] : before.adding
         const answered = new Map<string, boolean>()
-        const askAll = (ids: readonly string[], direct: Map<string, GroupDirectMac>): Promise<unknown> => Promise.all(ids.map(async (id) => answered.set(id, await this.asks(direct.get(id)))))
+        const heardAt = new Map<string, string>()
+        const askAll = (ids: readonly string[], direct: Map<string, GroupDirectMac>): Promise<unknown> => Promise.all(ids.map(async (id) => {
+            const mac = direct.get(id)
+            answered.set(id, await this.asks(mac))
+            if (mac && answered.get(id)) heardAt.set(id, mac.host.target)
+        }))
         await askAll(asked, before.direct)
         // one that has something new to say since it was asked may be in another group by now: asked once more, not until it rests
         const since = this.directMacs()
@@ -481,6 +516,8 @@ export class MacGroup {
         this.alsoKnownAs(...othersIds)
         // this Mac is with them under that id again: one that has not heard yet and asks first would take it for gone
         this.kept.left = Object.fromEntries(Object.entries(this.kept.left).filter(([id]) => !othersIds.includes(id)))
+        // one that has another address by now is heard there later
+        for (const id of adding) if (heardAt.get(id) === direct.get(id)!.host.target) this.noteAddress(id, heardAt.get(id)!)
         this.setGroup(next, me.id)
         const leftOut = isFirst ? this.candidates().map((mac) => mac.name) : []
         void this.look()
@@ -817,6 +854,7 @@ export class MacGroup {
         if (this.now() - this.appliedAt >= TELL_AGAIN_MS) await this.applyLogins()
         this.keepSaid()
         const macs = this.deps.macs()
+        this.dropAddresses(macs)
         await Promise.all(macs.map((mac) => this.hear(mac)))
         this.endUntaken(macs)
         await Promise.all([...macs.map((mac) => this.tellOne(mac)), ...this.behindDoors(macs), this.tellLeaving()])
@@ -835,7 +873,7 @@ export class MacGroup {
 
     /** A steady group costs nothing here: a Mac is asked only when its mark in the exchange is not the one last seen. */
     private async hear(mac: GroupDirectMac, now = false): Promise<void> {
-        if (!mac.id || !mac.reachable || !mac.mark || (!now && this.kept.seen[mac.id]?.mark === mac.mark)) return
+        if (!mac.id || !mac.reachable || !mac.mark || (!now && this.kept.seen[mac.id]?.mark === mac.mark && !this.lacksAddress(mac))) return
         let info: GroupInfo | null
         try {
             info = readGroupInfo(await this.deps.ask(mac.host))
@@ -849,6 +887,7 @@ export class MacGroup {
         // a member asked directly is heard too: the Mac a change was confirmed on may have no way to this one
         const members = new Set(this.members())
         const member = members.has(mac.id) || (mac.was !== null && members.has(mac.was))
+        if (member) this.noteAddress(mac.id, mac.host.target)
         if (!(member && info.group && liveRows(info.group).some((row) => row.id === mac.id) && this.mergeWith(info.group, mac.id))) this.save()
     }
 

@@ -7,6 +7,7 @@ import type { BotWebhookState } from '../../../../shared/botWebhooks'
 import { botItemsOf } from '../../../../shared/botItems'
 import { useChecklists } from '../../hooks/useChecklists'
 import { useRemoteBotItems } from '../../hooks/useRemoteBotItems'
+import { alsoOnWords } from '../../utils/bots'
 import { reloadRemoteBots } from '../../hooks/useRemoteBots'
 import type { BotsPageTarget } from '../../utils/botsPageRequest'
 import type { BotScreenBot } from './BotDetail'
@@ -122,16 +123,25 @@ export function useBotScreen(target: BotsPageTarget | null, active: boolean, bot
     const [localDetails, setLocalDetails] = useState<{ name: string; details: BotDetails | null; problem: string | null } | null>(null)
     const [remoteDetails, setRemoteDetails] = useState<{ key: string; read: RemoteBotDetails } | null>(null)
     const key = target ? (target.hostId ? `${target.hostId}/${target.name}` : target.name) : null
-    const keyRef = useRef(key)
-    keyRef.current = key
+    // another address in the same entry is another Mac: what the one before said is not shown for it
+    const readKey = target?.hostId ? `${key}\n${hosts.find((entry) => entry.hostId === target.hostId)?.host ?? ''}` : key
+    const keyRef = useRef(readKey)
+    keyRef.current = readKey
+    const turns = useRef({ asked: 0, shown: 0 })
 
     const refresh = useCallback(async (): Promise<void> => {
-        if (!target || !key) return
-        const asked = key
+        if (!target || !readKey) return
+        // the bot this one is of: an action on it can end after another was picked
+        const asked = readKey
         if (target.hostId) {
             reloadRemoteBots()
+            const turn = ++turns.current.asked
             await window.api.remoteBotDetails(target.hostId, target.name).then((read) => {
-                if (keyRef.current === asked) setRemoteDetails({ key: asked, read })
+                const answered = read.host === undefined ? asked : `${key}\n${read.host}`
+                // one asked before what is shown is older than it, however late it comes
+                if (keyRef.current !== answered || turn < turns.current.shown) return
+                turns.current.shown = turn
+                setRemoteDetails({ key: answered, read })
             }).catch(() => {})
             return
         }
@@ -142,7 +152,7 @@ export function useBotScreen(target: BotsPageTarget | null, active: boolean, bot
             setLocalDetails(answer.ok ? { name: target.name, details: answer.details, problem: null } : { name: target.name, details: null, problem: answer.message })
         }).catch(() => {})
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [key])
+    }, [readKey])
 
     useEffect(() => {
         if (!active || !key) return
@@ -152,12 +162,30 @@ export function useBotScreen(target: BotsPageTarget | null, active: boolean, bot
         return () => window.removeEventListener('focus', read)
     }, [active, key, refresh])
 
+    // that Mac answers again: what stands in for its notes goes
+    const problem = target?.hostId ? hosts.find((entry) => entry.hostId === target.hostId)?.problem ?? null : null
+    const lacksNotes = remoteDetails !== null && remoteDetails.key === readKey && !remoteDetails.read.details
+    const lacksRef = useRef(lacksNotes)
+    lacksRef.current = lacksNotes
+    useEffect(() => {
+        if (active && problem === null && lacksRef.current) void refresh()
+    }, [active, problem, refresh])
+
+    // of a copy only the one kept here now is shown: the list says which that is, and another one is read once
+    const listed = target?.hostId ? hosts.find((entry) => entry.hostId === target.hostId)?.copied?.find((entry) => entry.name === target.name) : undefined
+    const held = remoteDetails?.key === readKey ? remoteDetails.read.copy : undefined
+    const listedId = listed && `${listed.owner}/${listed.mark}`
+    const heldId = held && `${held.owner}/${held.mark}`
+    useEffect(() => {
+        if (active && listedId && listedId !== heldId && lacksRef.current) void refresh()
+    }, [active, listedId, heldId, refresh])
+
     const bot = useMemo<BotScreenBot | null>(() => {
         if (!target || !key) return null
         if (target.hostId) {
             const host = hosts.find((entry) => entry.hostId === target.hostId)
             const row = host?.bots.find((entry) => entry.name === target.name)
-            const read = remoteDetails?.key === key ? remoteDetails.read : null
+            const read = remoteDetails?.key === readKey ? remoteDetails.read : null
             return {
                 key,
                 name: target.name,
@@ -172,6 +200,9 @@ export function useBotScreen(target: BotsPageTarget | null, active: boolean, bot
                 memoryProblem: read ? read.problems.memory ?? (read.memory ? null : read.problems.details ?? null) : 'Reading…',
                 details: read?.details ?? null,
                 detailsProblem: read?.problems.details ?? null,
+                copy: held && listed && heldId === listedId ? { ...held, asOf: listed.asOf } : held === null ? null : undefined,
+                isStateUnknown: row ? row.copy === true : Boolean(host?.problem),
+                alsoOn: alsoOnWords(target.name, target.hostId, bots, hosts),
                 crons: read ? read.crons : null,
                 cronsProblem: read?.problems.crons ?? null,
                 items: remoteItems.list ? remoteItems.list.items : null,
@@ -194,6 +225,7 @@ export function useBotScreen(target: BotsPageTarget | null, active: boolean, bot
             memoryProblem: row && !row.memory ? 'MEMORY.md could not be read (a link in the home?)' : null,
             details: read?.details ?? null,
             detailsProblem: read?.problem ?? null,
+            alsoOn: alsoOnWords(target.name, null, bots, hosts),
             crons: cronsOfBot(crons, target.name),
             cronsProblem: null,
             items: botItemsOf(checklists, target.name),
@@ -202,7 +234,7 @@ export function useBotScreen(target: BotsPageTarget | null, active: boolean, bot
             webhooksProblem: webhooks.problem,
             webhookPort: webhooks.state?.port
         }
-    }, [target, key, hosts, remoteDetails, remoteItems.list, bots, localDetails, crons, checklists, webhooks])
+    }, [target, key, readKey, hosts, listed, held, listedId, heldId, remoteDetails, remoteItems.list, bots, localDetails, crons, checklists, webhooks])
 
     return { bot, refresh }
 }

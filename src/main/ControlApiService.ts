@@ -106,6 +106,7 @@ import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from '.
 import { answerGoesTo, BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong, isBotName, isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, withBotPreamble, type BotDetails, type BotOpenResult, type BotPictureView, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
 import type { BotWebhooks } from './BotWebhooks'
 import type { BotWebhookList, BotWebhookState } from '../shared/botWebhooks'
+import { findBotCopy, listBotCopies, type BotCopySummary, type BotCopyWhole, type KeptBotCopy } from './botCopyApi'
 import type { BotService } from './BotService'
 import type { BotTidyResult, BotUndoResult } from './botMemory'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
@@ -818,6 +819,8 @@ export interface ControlApiDeps {
     botWebhooks?: () => BotWebhooks
     /** Bots (decision 0027): their homes, the bot mark on sessions and the one way to wake one. */
     bots?: () => BotService | null
+    /** The notes here of the bots on the group's other Macs (decision 0041). */
+    botCopies?: () => readonly KeptBotCopy[]
     /** A bot session's conversation already holds the person's words (ConversationService.holdsPersonWords). */
     botConversationStarted?: (sessionId: string) => boolean
     /** An agent the session runs before its conversation is stored: a Codex awaiting its first message (index.ts). */
@@ -2951,10 +2954,34 @@ export class ControlApiService {
     }
 
     /** `GET /v1/bots/:name` — the bot's list row and what its screen shows: the wake command, SOUL.md and MEMORY.md. */
-    botDetails(name: string): { bot: BotView; details: BotDetails } {
+    botDetails(name: string, forwarded = false): { bot: BotView; details: BotDetails } {
         const bots = this.botService()
-        const details = bots.details(name)
-        return { bot: bots.view(details.name), details }
+        try {
+            const details = bots.details(name)
+            return { bot: bots.view(details.name), details }
+        } catch (error) {
+            const owners = !forwarded && error instanceof ControlApiError && error.code === 'bot_not_found' ? (this.deps.botCopies?.() ?? []).filter((copy) => copy.bot.id === name) : []
+            if (!owners.length) throw error
+            throw new ControlApiError(404, 'bot_not_found', `${(error as Error).message} One of that name runs on ${owners.map((copy) => copy.ownerName).join(', ')}: GET /v1/bot-copies/<Mac>/${name} has a copy of its notes, to read.`)
+        }
+    }
+
+    /** `GET /v1/bot-copies` — read only, here and there: no call changes, wakes or makes a bot of one (decision 0041). */
+    listBotCopies(forwarded: boolean): { copies: BotCopySummary[] } {
+        return { copies: listBotCopies(this.keptBotCopies(forwarded)) }
+    }
+
+    /** `GET /v1/bot-copies/:mac/:name` — with both texts. */
+    botCopy(mac: string, name: string, forwarded: boolean): BotCopyWhole {
+        const copies = this.keptBotCopies(forwarded)
+        const macs = this.deps.macGroup ? this.meAndMembers(this.deps.macGroup.view()) : []
+        return findBotCopy(copies, macs.map(({ id }) => id), mac, name)
+    }
+
+    private keptBotCopies(forwarded: boolean): readonly KeptBotCopy[] {
+        // a copy goes from its owner to a Mac of the group and no further
+        if (forwarded) throw new ControlApiError(403, 'forwarded_call', 'A copy is read on the Mac that keeps it. For another Mac\'s bot, ask that Mac: GET /v1/hosts/<host>/api/v1/bots/<name>.')
+        return this.deps.botCopies?.() ?? []
     }
 
     async saveBotText(name: unknown, file: unknown, input: { text: unknown; revision: unknown }): Promise<{ bot: BotView; details: BotDetails }> {
@@ -3344,8 +3371,8 @@ export class ControlApiService {
         if (unknown.length || !Array.isArray(macs) || !macs.length || !macs.every((ref) => typeof ref === 'string' && ref.trim())) {
             throw new ControlApiError(400, 'bad_request', `${unknown.length ? `"${unknown.join('", "')}" is not known here. ` : ''}Give macs only: a list of Macs by id or name, from GET /v1/group candidates.`)
         }
-        const { me, candidates, macs: members } = group.view()
-        const known = [me, ...this.membersByName(members), ...candidates]
+        const view = group.view()
+        const known = [...this.meAndMembers(view), ...view.candidates]
         const picked = new Map(macs.map((ref: string) => groupMac(ref, known, this.deps.remoteHosts?.())).map((mac) => [mac.id, mac.name]))
         const answer = await group.join([...picked.keys()])
         if (!answer.ok && (answer.update?.length || answer.silent?.length)) throw new ControlApiError(409, 'needs_update', answer.message, { update: answer.update, silent: answer.silent })
@@ -3358,8 +3385,9 @@ export class ControlApiService {
     /** What taking it out does, in words too: some of it cannot be brought back by adding the Mac again. */
     macRemoval(ref: string): { plan: ApiGroupRemoval } {
         const group = this.groupOfMacs()
-        const { me, macs } = group.view()
-        const mac = groupMac(ref, [me, ...this.membersByName(macs)])
+        const view = group.view()
+        const { me, macs } = view
+        const mac = groupMac(ref, this.meAndMembers(view))
         if (mac.id === me.id) throw new ControlApiError(409, 'this_mac', 'A Mac is taken out on another Mac of the group, not on itself.')
         const plan = group.removePlan(mac.id)
         if (!plan) throw new ControlApiError(404, 'unknown_mac', `"${ref}" is not in the group any more.`)
@@ -3388,9 +3416,9 @@ export class ControlApiService {
         return { removed: true, plan }
     }
 
-    private membersByName(members: MacGroupView['macs']): Array<{ id: string; name: string; otherNames: string[]; hostIds: string[] }> {
+    private meAndMembers({ me, macs }: Pick<MacGroupView, 'me' | 'macs'>): Parameters<typeof groupMac>[1] {
         const hosts = this.deps.remoteHosts?.() ?? []
-        return (members ?? []).map(({ id, name, hostIds }) => ({ id, name, hostIds, otherNames: hosts.filter((host) => hostIds.includes(host.id)).map((host) => host.name) }))
+        return [me, ...(macs ?? []).map(({ id, name, hostIds }) => ({ id, name, hostIds, otherNames: hosts.filter((host) => hostIds.includes(host.id)).map((host) => host.name) }))]
     }
 
     sessionsFromOtherMacs(): { enabled: boolean } {

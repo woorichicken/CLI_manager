@@ -230,7 +230,7 @@ export function appLogin(group: GroupData, from: string, to: string): boolean {
 }
 
 /** The id a Mac has now: its own can change, and the row it had says to which. */
-function idNow(rows: readonly GroupRow[], id: string): string {
+export function idNow(rows: readonly GroupRow[], id: string): string {
     for (let steps = 0; steps < rows.length; steps++) {
         const next = rows.find((row) => row.id === id && row.removed)?.now
         if (!next) break

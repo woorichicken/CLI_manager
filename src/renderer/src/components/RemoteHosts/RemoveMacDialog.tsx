@@ -51,6 +51,7 @@ export function RemoveMacDialog({ macId, onClose }: { macId: string; onClose: ()
                 <ul className="list-disc pl-5 space-y-1.5 text-xs text-gray-200">
                     {plan.madeLogins && <li>The lines and keys CLI Manager added are taken out, and connections still open are closed.</li>}
                     <li>Notices, jobs, checklists, loops and the inbox are no longer shared with it. Its own stay on it.</li>
+                    <li data-testid="remove-mac-bot-copies">Copies of bots&apos; memory are deleted on both sides. On a Mac that is off they stay until CLI Manager is open there again.</li>
                 </ul>
                 {plan.offMembers.length > 0 && <p className="text-xs text-gray-400" data-testid="remove-mac-off-members">{macNames(plan.offMembers)} {plan.offMembers.length > 1 ? 'are' : 'is'} off: {name} is taken off there when {plan.offMembers.length > 1 ? 'they are' : 'it is'} on, and not before.</p>}
                 {plan.off && <p className="text-xs text-gray-400" data-testid="remove-mac-off">It is off or does not answer. Its own side is cleaned when it is on and CLI Manager is open there.</p>}

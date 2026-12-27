@@ -17,7 +17,7 @@ starts a new one that re-reads yesterday's notes. Orca (MIT @04039cd44a) keeps a
 asks for a fresh one.
 
 The person decided (2026-12-17): 「봇이 사는 곳을 원본으로 두는 걸로 하자, 동기화 관련해서는 고민 중이야」 — the bot's
-home on the machine it lives on is the original; syncing it elsewhere is undecided.
+home on the machine it lives on is the original; the group's other Macs keep read-only copies of its two notes ([0041](0041-a-bots-memory-is-copied-in-the-group.md)).
 
 ## Decision
 
@@ -185,7 +185,7 @@ folder, its address (`/v1/bots/<name>`), `bot:<name>` on items and the name of i
 
 - A bot moves, is backed up or is edited with ordinary file tools; deleting a bot is deleting its folder.
 - Two Macs that each run CLI Manager see their own bots folders. A bot lives on one machine; reaching it from another
-  goes through that machine's Control API (PR 4), not a synced copy.
+  goes through that machine's Control API (PR 4); a copy of its notes stands in only while that Mac cannot be read ([0041](0041-a-bots-memory-is-copied-in-the-group.md)).
 - The app must read the folder to list bots or check a name (a stat per bot); there is no cache to go stale.
 - `MEMORY.md` is plain text the bot is told to treat as notes; the app enforces what goes in it only when a tidy-up
   writes it (above) — a bot or a person editing the file by hand is not checked.
