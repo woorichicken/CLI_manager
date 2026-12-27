@@ -3476,7 +3476,7 @@ app.whenReady().then(async () => {
         sessionName: sessionNameOf
     })
     // plugins (decision 0016): nothing runs unless Settings › Plugins is on
-    pluginManager = setupPlugins(store as unknown as { get(key: string): unknown; set(key: string, value: unknown): void }, pluginSessionOf, syncUsageBar)
+    pluginManager = setupPlugins(store as unknown as { get(key: string): unknown; set(key: string, value: unknown): void }, pluginSessionOf, syncUsageBar, () => browserService?.privateVisible === true)
 
     // Headless test mode: keep the app out of the macOS dock
     if (isTestHeadless && process.platform === 'darwin') {

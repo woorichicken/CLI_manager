@@ -41,6 +41,8 @@ import type { DictationCancelReason, DictationEvent, DictationLocalesResult, Dic
 
 // Custom APIs for renderer
 const browser: BrowserWindowApi = {
+    shown: (id) => ipcRenderer.invoke('browser-shown', id),
+    extensions: (action, id) => ipcRenderer.invoke('browser-extensions', action, id),
     state: () => ipcRenderer.invoke('browser-state'),
     onState: (listener) => {
         const wrapped = (_event: Electron.IpcRendererEvent, state: BrowserState): void => listener(state)

@@ -13,7 +13,7 @@ const FeedbackWidget = lazy(() => import('./FeedbackWidget'))
  * Mounts the feedback widget when this build and machine may show it (see utils/feedbackGate).
  * Settings > Feedback dispatches FEEDBACK_TOGGLE_EVENT; this component owns the password prompt.
  */
-export function FeedbackGate() {
+export function FeedbackGate({ blockCapture = false }: { blockCapture?: boolean }) {
     const devHost = isDevFeedbackHost(window.location.hostname)
     const [unlocked, setUnlocked] = useState(() => readUnlocked())
     const [promptOpen, setPromptOpen] = useState(false)
@@ -70,7 +70,7 @@ export function FeedbackGate() {
 
     return (
         <>
-            {(devHost || unlocked) && (
+            {!blockCapture && (devHost || unlocked) && (
                 <Suspense fallback={null}>
                     <FeedbackWidget />
                 </Suspense>

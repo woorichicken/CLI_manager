@@ -45,3 +45,17 @@ test('T1766 the main bundle imports only packages shipped by electron-builder', 
     expect(manifest.dependencies.tldts, 'tldts is supplied by the main bundle').toBeUndefined()
     expect(manifest.devDependencies.tldts).toBeDefined()
 })
+
+test('T1766 the private extension bridge ships with the application', () => {
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
+    expect(manifest.devDependencies['electron-chrome-extensions']).toBe('4.10.0')
+    expect(manifest.dependencies['electron-chrome-extensions']).toBeUndefined()
+    const main = path.join(builtApp, 'out/main')
+    expect(fs.existsSync(path.join(main, 'chrome-extension-api.preload.js'))).toBe(true)
+    const bundled = fs.readdirSync(main, { recursive: true, encoding: 'utf8' })
+        .filter(name => name.endsWith('.js'))
+        .map(name => fs.readFileSync(path.join(main, name), 'utf8'))
+    expect(bundled.some(text => text.includes('crx-mv3-preload'))).toBe(true)
+    expect(bundled.some(text => text.includes('tabs.insertCSS'))).toBe(false)
+    expect(bundled.some(text => /runtime\.(connectNative|sendNativeMessage)|class NativeMessagingHost/.test(text))).toBe(false)
+})

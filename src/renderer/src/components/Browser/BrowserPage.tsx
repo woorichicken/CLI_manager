@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Bot, Check, Copy, Crosshair, Globe, Plus, RotateCw, X } from 'lucide-react'
-import { BROWSER_PARTITION, openerLabel, pickMessage, type BrowserPick, type BrowserState, type BrowserTab } from '../../../../shared/browser'
+import { ArrowLeft, ArrowRight, Bot, Check, Copy, Crosshair, Globe, LockKeyhole, Plus, RotateCw, X } from 'lucide-react'
+import { BROWSER_PARTITION, PRIVATE_BROWSER_PARTITION, openerLabel, pickMessage, type BrowserPick, type BrowserState, type BrowserTab } from '../../../../shared/browser'
 import { usePageTabFocus } from '../../hooks/usePageTabFocus'
 import { hasPageTabEscapeLayer, usePageTabEscape } from '../../hooks/usePageTabEscape'
+import { BrowserExtensions } from './BrowserExtensions'
 import { BrowserLoginSuggestion, LoginImport } from './LoginImport'
 import { AddressSuggestions, SUGGESTION_LIST_ID, suggestionId, useAddressSuggestions } from './AddressSuggestions'
 import { nextBrowserZoom, setBrowserZoomTarget } from './browserZoom'
@@ -97,7 +98,7 @@ export function BrowserPage({ active, shownId, state, sessions, onBack, onNewTab
     }, [active, shownId, zoomTab])
 
     const startPick = useCallback(async () => {
-        if (!activeTab || picking) return
+        if (!activeTab || activeTab.isPrivate || picking) return
         setPicking(true)
         const result = await window.api.browser.pick(activeTab.id)
         setPicking(false)
@@ -120,22 +121,24 @@ export function BrowserPage({ active, shownId, state, sessions, onBack, onNewTab
         return () => window.removeEventListener('keydown', onKey, true)
     }, [active, picking, cancelPick])
 
-    const logins = useBrowserLogins(activeTab, state.tabs, active && state.activeId === shownId)
+    const logins = useBrowserLogins(activeTab, state.tabs, !activeTab?.isPrivate && active && state.activeId === shownId)
     return (
         <div
             ref={root}
             tabIndex={-1}
             data-browser-page
+            data-feedback-kit={activeTab?.isPrivate ? 'private' : undefined}
+            data-feedback-private={activeTab?.isPrivate ? '' : undefined}
             data-active={active ? 'true' : undefined}
             aria-hidden={!active}
             className={`absolute inset-0 z-[60] flex flex-col overflow-hidden bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
         >
-            <BrowserToolbar active={active} loginButton={logins.button} tab={activeTab} picking={picking} sessions={sessions} onPick={startPick} onCancelPick={cancelPick} onNewTab={onNewTab} />
+            <BrowserToolbar key={activeTab?.isPrivate ? 'private' : 'regular'} active={active} loginButton={logins.button} tab={activeTab} picking={picking} sessions={sessions} onPick={startPick} onCancelPick={cancelPick} onNewTab={onNewTab} />
             <div className="relative flex-1 min-h-0 mb-4 rounded-b-md overflow-hidden" data-browser-viewport>
                 {state.tabs.map((tab) => (
                     <BrowserWebview key={tab.id} tab={tab} visible={active && tab.id === shownId} retained={tab.inUse !== null} />
                 ))}
-                {(!activeTab || activeTab.url === 'about:blank') && <EmptyBrowser />}
+                {(!activeTab || activeTab.url === 'about:blank') && <EmptyBrowser isPrivate={activeTab?.isPrivate} />}
                 {logins.card}
                 {picking && (
                     <div data-browser-picking className="absolute top-2 left-1/2 -translate-x-1/2 z-10 px-3 py-1.5 rounded bg-amber-500/90 text-black text-xs shadow">
@@ -240,7 +243,7 @@ function BrowserToolbar({ active, loginButton, tab, picking, sessions, onPick, o
     const [error, setError] = useState<string | null>(null)
     const [suggesting, setSuggesting] = useState(false)
     const [pickedUrl, setPickedUrl] = useState<string | null>(null)
-    const suggestions = useAddressSuggestions(suggesting, draft ?? '')
+    const suggestions = useAddressSuggestions(suggesting && !tab?.isPrivate, draft ?? '')
     const field = useRef<HTMLInputElement>(null)
     const blank = !tab || tab.url === 'about:blank'
     useEffect(() => {
@@ -294,8 +297,13 @@ function BrowserToolbar({ active, loginButton, tab, picking, sessions, onPick, o
                         <RotateCw size={13} className="text-gray-300" />
                     </button>
                 )}
+                {tab?.isPrivate && (
+                    <span data-browser-private-lock className="inline-flex items-center gap-1.5 text-xs font-medium text-violet-300" title="Private tab · No agent access">
+                        <LockKeyhole size={14} />Private
+                    </span>
+                )}
                 <form
-                    className="relative flex-1 min-w-[220px]"
+                    className="relative flex-1 min-w-[110px]"
                     onSubmit={(event) => {
                         event.preventDefault()
                         void go(suggestions.rows[picked]?.url)
@@ -377,35 +385,38 @@ function BrowserToolbar({ active, loginButton, tab, picking, sessions, onPick, o
                     </button>
                 )}
                 {meta && <span className="hidden lg:inline text-[11px] text-gray-400 truncate max-w-[160px] shrink-0" data-browser-tab-meta title={meta}>{meta}</span>}
-                <label className="flex items-center gap-1 shrink-0 text-[11px] text-gray-400" title="Picks from this tab go to this session first, and its agent may drive the tab">
-                    <span className="shrink-0">For</span>
-                    <select
-                        data-browser-session
-                        disabled={!tab || Boolean(heldBy)}
-                        value={tab?.sessionId ?? ''}
-                        onChange={(event) => tab && void window.api.browser.assign(tab.id, event.target.value || null)}
-                        className="h-7 w-[112px] min-[1100px]:w-[140px] rounded bg-black/30 border border-white/10 text-xs text-gray-300 px-1"
+                {!tab?.isPrivate && <>
+                    <label className="flex items-center gap-1 shrink-0 text-[11px] text-gray-400" title="Picks from this tab go to this session first, and its agent may drive the tab">
+                        <span className="shrink-0">For</span>
+                        <select
+                            data-browser-session
+                            disabled={!tab || Boolean(heldBy)}
+                            value={tab?.sessionId ?? ''}
+                            onChange={(event) => tab && void window.api.browser.assign(tab.id, event.target.value || null)}
+                            className="h-7 w-[112px] min-[1100px]:w-[140px] rounded bg-black/30 border border-white/10 text-xs text-gray-300 px-1"
+                        >
+                            <option value="">No session</option>
+                            {tab?.sessionId && !sessions.some((entry) => entry.id === tab.sessionId) && <option value={tab.sessionId}>{tab.sessionId.slice(0, 8)}</option>}
+                            {sessions.map((entry) => (
+                                <option key={entry.id} value={entry.id}>{entry.name}</option>
+                            ))}
+                        </select>
+                    </label>
+                    {loginButton}
+                    <button
+                        type="button"
+                        data-browser-pick
+                        disabled={!tab || !tab.url.startsWith('http') || (Boolean(heldBy) && !picking)}
+                        onClick={picking ? onCancelPick : onPick}
+                        className={`h-7 px-2 flex items-center gap-1 rounded text-xs shrink-0 disabled:opacity-40 ${picking ? 'bg-amber-500/30 text-amber-200' : 'hover:bg-white/10 text-gray-300'}`}
+                        title={!tab || !tab.url.startsWith('http') ? 'Open a web page first' : busyWhy ?? 'Point at an element: copy it, or put it in a session\'s input box'}
+                        aria-label={picking ? 'Cancel pick' : 'Pick an element'}
                     >
-                        <option value="">No session</option>
-                        {tab?.sessionId && !sessions.some((entry) => entry.id === tab.sessionId) && <option value={tab.sessionId}>{tab.sessionId.slice(0, 8)}</option>}
-                        {sessions.map((entry) => (
-                            <option key={entry.id} value={entry.id}>{entry.name}</option>
-                        ))}
-                    </select>
-                </label>
-                {loginButton}
-                <button
-                    type="button"
-                    data-browser-pick
-                    disabled={!tab || !tab.url.startsWith('http') || (Boolean(heldBy) && !picking)}
-                    onClick={picking ? onCancelPick : onPick}
-                    className={`h-7 px-2 flex items-center gap-1 rounded text-xs shrink-0 disabled:opacity-40 ${picking ? 'bg-amber-500/30 text-amber-200' : 'hover:bg-white/10 text-gray-300'}`}
-                    title={!tab || !tab.url.startsWith('http') ? 'Open a web page first' : busyWhy ?? 'Point at an element: copy it, or put it in a session\'s input box'}
-                    aria-label={picking ? 'Cancel pick' : 'Pick an element'}
-                >
-                    <Crosshair size={13} />
-                    <span className="hidden min-[1100px]:inline">{picking ? 'Cancel' : 'Pick'}</span>
-                </button>
+                        <Crosshair size={13} />
+                        <span className="hidden min-[1100px]:inline">{picking ? 'Cancel' : 'Pick'}</span>
+                    </button>
+                </>}
+                <BrowserExtensions key={tab?.id} />
                 <button type="button" className={button} title="New tab" aria-label="New tab" data-browser-new-tab onClick={onNewTab}>
                     <Plus size={14} className="text-gray-300" />
                 </button>
@@ -451,7 +462,9 @@ function BrowserWebview({ tab, visible, retained }: { tab: BrowserTab; visible: 
     return React.createElement('webview', {
         ref,
         src: initialUrl,
-        partition: BROWSER_PARTITION,
+        partition: tab.isPrivate ? PRIVATE_BROWSER_PARTITION : BROWSER_PARTITION,
+        'data-feedback-kit': tab.isPrivate ? 'private' : undefined,
+        'data-feedback-private': tab.isPrivate ? '' : undefined,
         allowpopups: 'true',
         'data-browser-webview': tab.id,
         // Orca browser-client-page-paint-retention: Chromium composites only a sized, onscreen guest — a tab an agent is using
@@ -467,7 +480,14 @@ function BrowserWebview({ tab, visible, retained }: { tab: BrowserTab; visible: 
     })
 }
 
-function EmptyBrowser() {
+function EmptyBrowser({ isPrivate }: { isPrivate?: boolean }) {
+    if (isPrivate) return (
+        <div data-browser-empty className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm text-gray-400">
+            <LockKeyhole size={26} className="text-violet-300" />
+            <p className="text-gray-200 font-medium">Private tab</p>
+            <p className="text-xs">Only you and enabled extensions can use this tab. Site data stays on this Mac.</p>
+        </div>
+    )
     return (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-gray-500 text-sm" data-browser-empty>
             <Globe size={28} className="text-gray-600" />

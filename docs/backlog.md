@@ -27,6 +27,7 @@ Any session may append to `## Open` without running a curation skill.
 - **폰에서 임시 주소 만료 뒤 저장** (119a50bc, 2026-12-27) — 원격 파일의 30분 수명이나 보관 한도를 넘기면 저장 단추가 404를 연다. 다시 열기 안내를 붙일 때 세션과 대화 허용을 재확인한다.
 - **남은 창과 입력 칸** (2026-12-27) — 이번에는 네 창만 옮겼다. `scripts/design-baseline.json`의 `dialog`·`field`가 남은 화면은 다음에 그 화면을 고칠 때 기존 동작을 시험으로 확인하고 `src/renderer/src/components/ui/` 부품으로 옮긴다. 아주 낮은 창에서는 맥 빼기가 열릴 때 Cancel로 초점이 가면서 좁아진 본문이 더 많이 스크롤돼 제목이 전보다 더 가려진다.
 
+- **알림 없이 남는 브라우저 확장 구버전** (2026-12-27, [0026](decisions/0026-browser-tab-in-its-own-partition.md)) — `src/main/browser/browserSetup.ts`는 `browser-extensions`에 복사한 판만 복원해 Chrome의 보안 수정이 비밀번호 확장에 반영되지 않는다. 비밀번호 확장 지원을 정식으로 제공하기 전 최신 판 안내와 권한 재검토 절차를 정한다.
 - **맥 HTML 미리보기 크기 조절** (2026-12-27, T1791 준비 중) — 다음에 `src/renderer/src/components/FilePreviewResize.tsx`를 고칠 때 [오른쪽 테두리에서 본문으로 넘어가는 드래그](found-defects.md#html-resize-drag)를 실제 마우스와 Playwright에서 대조한다. 확대 단추를 넣기 전부터 격리 앱에서 재현돼 별도로 남긴다.
 
 - **맥 HTML 문서의 트랙패드 핀치** (2026-12-27, 2a0d05f0) — 다음에 문서 확대를 손볼 때 `src/renderer/src/components/HtmlDoc/HtmlDocView.tsx`에서 문서가 직접 처리하지 않은 핀치만 그 칸의 배율에 연결할 수 있는지 확인한다. 모의 핀치 1.4배에서는 창과 문서가 모두 100%였다. 지도가 자체 확대를 처리할 때 두 번 확대될 수 있어 실제 트랙패드로 지도와 일반 보고서를 대조하기 전까지 미뤘다.

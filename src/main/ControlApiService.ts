@@ -1259,7 +1259,7 @@ export class ControlApiService {
     listBrowserTabs(caller: string | undefined, client = 'api'): Promise<{ tabs: ApiBrowserTab[]; activeId: string | null }> {
         return this.browserCall((browser) => {
             const holder = this.browserHolder(browser, caller, client)
-            const state = browser.state()
+            const state = browser.agentState()
             return { tabs: state.tabs.map((tab) => this.describeBrowserTab(browser, tab, state.activeId, holder)), activeId: state.activeId }
         })
     }
@@ -1274,7 +1274,7 @@ export class ControlApiService {
             if (input.name !== undefined && typeof input.name !== 'string') throw new ControlApiError(400, 'bad_request', 'name must be a string.')
             const tab = browser.open({ url: input.url, opener, tags: input.tags, name: input.name, activate: input.activate === true })
             browser.claim(tab.id, holder)
-            return this.describeBrowserTab(browser, tab, browser.state().activeId, holder)
+            return this.describeBrowserTab(browser, tab, browser.agentState().activeId, holder)
         })
     }
 
@@ -1286,6 +1286,7 @@ export class ControlApiService {
     ): Promise<ApiBrowserTab> {
         return this.browserCall(async (browser) => {
             const holder = this.browserHolder(browser, caller, client)
+            browser.agentTab(id)
             const text = (value: unknown, name: string): string => {
                 if (typeof value !== 'string') throw new ControlApiError(400, 'bad_request', `${name} is required.`)
                 return value
@@ -1304,11 +1305,11 @@ export class ControlApiService {
             else if (action.kind === 'press') await browser.press(id, text(action.key, 'key'), holder)
             else {
                 browser.claim(id, holder)
-                const tab = this.describeBrowserTab(browser, browser.tab(id), browser.state().activeId, holder)
+                const tab = this.describeBrowserTab(browser, browser.tab(id), browser.agentState().activeId, holder)
                 browser.close(id)
                 return tab
             }
-            return this.describeBrowserTab(browser, browser.tab(id), browser.state().activeId, holder)
+            return this.describeBrowserTab(browser, browser.tab(id), browser.agentState().activeId, holder)
         })
     }
 
@@ -1316,7 +1317,7 @@ export class ControlApiService {
         return this.browserCall(async (browser) => {
             const holder = this.browserHolder(browser, caller, client)
             const { tab, ...snapshot } = await browser.snapshot(id, holder)
-            return { tab: this.describeBrowserTab(browser, tab, browser.state().activeId, holder), ...snapshot }
+            return { tab: this.describeBrowserTab(browser, tab, browser.agentState().activeId, holder), ...snapshot }
         })
     }
 
@@ -1324,7 +1325,7 @@ export class ControlApiService {
         return this.browserCall(async (browser) => {
             const holder = this.browserHolder(browser, caller, client)
             const { tab, ...shot } = await browser.screenshot(id, holder)
-            return { tab: this.describeBrowserTab(browser, tab, browser.state().activeId, holder), ...shot }
+            return { tab: this.describeBrowserTab(browser, tab, browser.agentState().activeId, holder), ...shot }
         })
     }
 
@@ -1333,7 +1334,7 @@ export class ControlApiService {
         return this.browserCall(async (browser) => {
             const holder = this.browserHolder(browser, caller, client)
             const { tab, endpoint, httpEndpoint } = await browser.cdp(id, holder)
-            return { tab: this.describeBrowserTab(browser, tab, browser.state().activeId, holder), endpoint, httpEndpoint }
+            return { tab: this.describeBrowserTab(browser, tab, browser.agentState().activeId, holder), endpoint, httpEndpoint }
         })
     }
 

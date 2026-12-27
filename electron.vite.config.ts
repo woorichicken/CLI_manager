@@ -1,4 +1,5 @@
 import { resolve } from 'path'
+import { readFileSync } from 'node:fs'
 import { defineConfig } from 'electron-vite'
 
 /**
@@ -9,6 +10,18 @@ import { defineConfig } from 'electron-vite'
  */
 export default defineConfig({
   main: {
+    resolve: {
+      alias: [{ find: /^electron-chrome-extensions$/, replacement: resolve(__dirname, 'node_modules/electron-chrome-extensions/dist/esm/index.mjs') }]
+    },
+    plugins: [{
+      name: 'private-extension-preload',
+      buildStart() {
+        const fileName = 'chrome-extension-api.preload.js'
+        const file = resolve(__dirname, 'node_modules/electron-chrome-extensions/dist', fileName)
+        this.addWatchFile(file)
+        this.emitFile({ type: 'asset', fileName, source: readFileSync(file) })
+      }
+    }],
     // The phone server bundles `ws`. Vite turns its optional native helpers (bufferutil,
     // utf-8-validate) into empty objects, so ws's try/require "succeeds" and calls a missing
     // `unmask` on every client frame of 32 bytes or more — main froze for minutes (T76).

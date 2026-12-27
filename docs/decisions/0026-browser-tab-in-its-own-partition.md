@@ -3,10 +3,10 @@ description: When changing the Browser tab (app:browser), its webview gate or pa
 authority: Rationale for a real browser tab beside the sessions, driven by agents and the person, kept apart from the app and from report frames (0013)
 status: active
 owner: maintainer
-last-reviewed: 2026-12-27
+last-reviewed: 2026-12-28
 ---
 
-# 0026. A Browser tab in its own partition, any session drives it one at a time (CDP as Orca), picks go to an input box
+# 0026. A Browser tab in its own partition, any session drives ordinary tabs one at a time (CDP as Orca), picks go to an input box
 
 ## Context
 
@@ -26,19 +26,19 @@ The same day the person asked that a remote session's Chat open the files it nam
 ## Decision
 
 - **A `<webview>` on the main window only, admitted by main.** `webviewTag` is on for the main window; `will-attach-webview`
-  rejects any other partition, any address that is not http(s) or `about:blank`, deletes a preload and forces sandbox, context
+  accepts only the ordinary and private partitions below, rejects any address that is not http(s) or `about:blank`, deletes a preload and forces sandbox, context
   isolation and no Node. The page is another process: it has no `window.api` (Orca `browser-page-attach.ts` · emdash do the same).
   Not a `WebContentsView` (Paradev): a view sits above the page and would not follow tab bars, splits or the page-tab rules.
-- **Its own persistent partition, `persist:climanager-browser`.** Its cookies are not the app's and not a report frame's. Only
+- **Ordinary tabs share one persistent partition, `persist:climanager-browser`.** Its cookies are not the app's and not a report frame's. Only
   `clipboard-sanitized-write` and `fullscreen` are granted; camera, notifications, location and the rest are refused. Pop-ups open
   as a new tab; a navigation to `file:`, `javascript:` or a custom scheme is stopped in main.
-- **Main holds the tab list** (`BrowserService`, 20 at most, not saved): url, title, who opened it (`person` · `session` · `api`),
+- **Main holds the tab list** (`BrowserService`, 20 per partition at most, not saved): url, title, who opened it (`person` · `session` · `api`),
   the session it is for, tags, a name, and who is using it now. **Each page is a tab of its own in the main tab row**
   (`app:browser:<id>`, review 12-15 — not a strip inside one Browser tab): it shows the name (else the page title), an «in use»
   badge that takes it back, closes the page on ×/⌘W, and is renamed by a double-click (`POST …/name` for an agent); the toolbar
   says «by <session> · #tag». One host draws every page's webview (a webview that moves reloads) and tells main its
   `webContents` id after attach; main checks it is a webview of the main window in the partition.
-- **Any session uses any tab, one at a time.** The first caller to read, act on, open or ask CDP for a tab holds it
+- **Any session uses ordinary tabs, one at a time.** The first caller to read, act on, open or ask CDP for a tab holds it
   (`inUse`: `session:<id>` or `api:<client>`); another gets 409 `tab_in_use` naming the holder. The hold ends when the holder
   releases it (`DELETE …/claim`), when it has no CDP client and sends nothing for 60 s, when its session closes, or when the
   person clicks the badge. The person is never refused: while an agent holds the tab, a strip under the toolbar names it and
@@ -90,7 +90,7 @@ The same day the person asked that a remote session's Chat open the files it nam
 - A web page is an app page tab (`app:browser:<id>`), not saved, opened by the header button (a blank page when there is none)
   or the toolbar's +; an agent's page joins the row in the background. A pick can also be copied as text instead of put in a box.
 - A download uses Electron's default save dialog: the person chooses or cancels.
-- Copied cookies are the person's sessions: any session can act as them on that site through any tab. That is why import names
+- Copied cookies are the person's sessions: any session can act as them on that site through an ordinary tab. That is why import names
   sites, and why each page's tab says who is using it.
 - A CDP client can do what DevTools can in that page (read its storage, run script, put a local file in an upload field). The token
   is only on this Mac's loopback and only for the holder — but the holder is named by `X-Caller-Session`, which the Control API
@@ -162,7 +162,91 @@ mixed one beside a word such as code or step) is left empty and the address stay
 a visit. A one-time code in a path that says nothing about signing in cannot be told from an ordinary page. «Clear history»
 deletes the file. A page an agent opened counts too. The list stays on this Mac: no Control API route, no phone, no report.
 
+### Extensions and private tabs (2026-12-27, report d13fd9c9)
+
+Electron loads an extension for a whole persistent session. A claim cannot suspend an injected script, popup or worker.
+Unloading the extension leaves the page and any form entries intact. The first trial blocked all Browser automation
+until quit. That prevented a person and an agent using different tabs at the same time.
+
+- **Separate from creation.** Enable opens a new blank private tab when there is room. Reaching the 20-tab limit leaves the extension enabled. Extensions → New private tab also works without
+  an extension. Private guests and their popups stay in `persist:climanager-browser-private`, including links opened in
+  a new window. No existing tab changes partition. Both gates force the sandbox, remove any supplied preload and check the address.
+  Main checks the guest's session against the tab at attach. The application, documents and plugins never load extensions.
+- **Invisible to agents.** Private IDs are absent from the agent list, active ID and ordinary quota. A lookup, claim,
+  release, close or CDP request for one gets the same error as an unknown ID. REST and MCP only create ordinary tabs.
+  Active ordinary leases survive enabling, disabling and removing an extension. While a private tab is selected or still on screen, agent opens and popups from ordinary pages stay in the background. The private field keeps keyboard focus.
+- **Private means separate from agents.** Both tab and toolbar show a lock. The tab row keeps a generic name.
+  Pick, Chrome login import and suggestions, new visit records and feedback capture are off on private pages.
+  Stored site data persists across restarts within this partition. The site and any extensions granted access can
+  read the page. This boundary does not protect against other programs on this Mac or operating system capture.
+- **Review a copy.** Choose a Manifest V3 folder or the latest installed version under Chrome's Default profile.
+  Main stages the code in `userData/browser-extension-review`. The person reviews source, extension ID, version, permissions, optional
+  access and site matches. Enable checks that the copy still matches the review, moves it into
+  `userData/browser-extensions`, and loads it with file access off. The approvals in
+  `userData/browser-extensions-enabled.json` bind a copy to its extension ID, source and SHA-256 digest. Only an unchanged approved copy
+  loads on restart. Changes to version, permissions or code require review again. Updates from Chrome are manual.
+  Disable unloads the extension and keeps its data. Reload pages to clear injected changes.
+- **Chrome compatibility is confined to the private partition.** The app bundles the patched ESM entry of
+  `electron-chrome-extensions` 4.10.0 (MIT) and emits its matching preload beside the main entry. The session
+  preload adds APIs only to extension documents and extension service workers. The other partitions and ordinary
+  web pages, including web workers on private sites, receive no bridge. Only private guests are tracked as site tabs.
+  Extension documents and action popups use sandboxed child windows without the application preload. Web links,
+  tabs and window requests from extensions open private tabs. The app does not launch external handlers for them.
+- **No native hosts.** A request for native messaging is shown before enable. The bridge denies native connections
+  and messages even when declared. Debugger permission prevents enable. Browser notifications, extension download
+  calls, changes to privacy settings and sync and managed storage are unavailable. Only local extension storage
+  works. The package patch removes argument logging and prevents these other storage areas aliasing local data.
+  An unsupported request rejects a Promise or calls the supplied callback with a temporary `runtime.lastError`.
+  A rejected Promise alone left an extension waiting for its managed-storage callback at startup (T1765).
+- **1Password is a preview.** Open 1Password leads to the extension's own welcome page. An isolated test with
+  8.12.50.20 reached the Sign in button without a Mac app connection. Only the person signs in. Inline filling
+  after login is unverified. A copy of the profile is accessible to programs running under the same Mac account.
+
+#### Enforcing the review and deleting data (2026-12-28)
+
+- **Each caller gets its own view.** The patched router checks the extension frame or worker origin and the loaded ID in
+  the private session. `extensionPolicy.ts` allows named handlers and events only. It filters tab queries before testing
+  URL and title, then filters replies and events per recipient, including window tabs, change records and frames.
+  The bridge requires `tabs` or matching required host access for the URL, pending URL, title or favicon. Frame calls and
+  events also require `webNavigation`. Optional grants and content script matches confer no bridge access.
+  The bridge provides no legacy CSS or script injection or permission changes.
+- **Extensions can finish startup without a toolbar.** Action setters and context menu calls finish locally, including
+  callbacks. Action getters can read local state. The app displays no action icon or menu item. This keeps a rejected
+  display request from stopping the worker. Other unsupported APIs still report failure.
+- **Changes have an owner.** The bridge allows tab updates and removals only for tracked private tabs and the caller’s
+  own extension windows. It checks the whole removal list before closing anything. Navigation accepts HTTP(S),
+  about:blank and the caller’s extension origin, opening a separate surface when crossing between a site and an
+  extension document. Window updates and removals are limited to child windows belonging to that extension.
+  A private tab never gives its extension control of the containing app window.
+- **Every enabled extension can see the URLs and titles of all private tabs.** Electron’s native `chrome.tabs.query` in extension subframes runs outside the bridge, even without `tabs` or matching host access.
+- **Cookie scope includes the top-level site.** The caller needs `cookies` and host access. A domain cookie needs a
+  wildcard covering the domain. A partitioned cookie also needs access to its partition site. Opaque keys are excluded.
+  Electron 39's Cookies API omits the partition key. Main uses a blank sandboxed WebContentsView in the private
+  session with just two fixed internal debugger commands to read and set keyed cookies. Removal expires the precise
+  cookie. The view is outside the bridge tab list. It exposes no debugger endpoint, closes on navigation and closes
+  after the last outstanding command. A later command replaces a navigated view. Electron change notifications
+  trigger a comparison of scoped snapshots while a cookies extension is loaded. Rapid changes may coalesce.
+  Prefer Electron's Cookies API once it can identify and modify individual partitions and report their keys on changes.
+- **Remove and Disable have different lifetimes.** `extensionStorage.ts` remembers the Chrome profile or canonical
+  folder even while disabled. A different source or an old copy without a known source requires removal first.
+  If approvals are malformed the app retains the damaged file alongside the settings, discards all approvals and
+  treats remaining data as untrusted. A failed read or backup blocks changes. The ID alone proves no authorship. Remove records pending deletion before unloading, closes extension windows,
+  clears origin storage (including IndexedDB, Cache Storage and workers), and removes the code. At startup before
+  opening the partition, main deletes only the named ID's extension settings directories. It retries clearing the
+  origin before restoring any approvals. A failed cleanup keeps the ID blocked. Only 32 lowercase letters a through p
+  qualify as an extension ID. Session storage expires with the session. Sync and managed access remain unavailable.
+- **Site sign-ins are separate.** Extensions → Clear private site data clears cookies, local storage, IndexedDB,
+  service workers and HTTP authentication in the private partition, excluding extension origins from site data removal.
+  Existing pages may need a reload. Ordinary tab storage stays intact.
+
+#### Risk of outdated extensions
+
+The app never updates an approved extension automatically. A password manager can keep running an older copy without security fixes even after Chrome updates it. Review the latest copy manually before relying on it.
+
 ## Reversal
+
+- Keep the two cookie stores separate even if extension support is withdrawn. Require a person to confirm
+  successful filling before describing it as supported. Keep native messaging off without a separate trust decision.
 
 - If agents should be kept to their own tabs again, the hold check (`BrowserService.claim`) is the one place.
 - If the loopback port proves a risk, keep the lease and drop the proxy: the REST verbs do not need it.

@@ -35,7 +35,7 @@ export interface BrowserServiceDeps {
     dataDir: string
     sessionName: (sessionId: string) => string | undefined
     /** The partition's session, to check a guest really is one of ours. */
-    isBrowserSession: (contents: WebContents) => boolean
+    isBrowserSession: (contents: WebContents, isPrivate: boolean) => boolean
     /** The main window's renderer: the only host a tab may attach to. */
     hostContents: () => WebContents | null
     now?: () => number
@@ -44,6 +44,7 @@ export interface BrowserServiceDeps {
 }
 
 export interface OpenTabInput {
+    isPrivate?: boolean
     url: string
     opener: BrowserOpener
     sessionId?: string | null
@@ -79,6 +80,7 @@ const KEY_CODES = new Set(['Enter', 'Tab', 'Escape', 'Backspace', 'Delete', 'Arr
 export class BrowserService {
     private tabs: BrowserTab[] = []
     private activeId: string | null = null
+    private shownId: string | null = null
     private readonly guests = new Map<string, WebContents>()
     private readonly waiting = new Map<string, Array<(contents: WebContents | null) => void>>()
     private readonly now: () => number
@@ -94,6 +96,29 @@ export class BrowserService {
         this.now = deps.now ?? Date.now
     }
 
+    shown(id: string | null): void {
+        this.shownId = id
+    }
+
+    get privateVisible(): boolean {
+        return this.tabs.some(tab => tab.id === this.shownId && tab.isPrivate)
+    }
+
+    private get privateSelected(): boolean {
+        return this.tabs.some(tab => tab.isPrivate && (tab.id === this.shownId || tab.id === this.activeId))
+    }
+
+    agentState(): BrowserState {
+        const tabs = this.state().tabs.filter(tab => !tab.isPrivate)
+        return { tabs, activeId: tabs.some(tab => tab.id === this.activeId) ? this.activeId : null }
+    }
+
+    agentTab(id: string): BrowserTab {
+        const tab = this.tab(id)
+        if (tab.isPrivate) throw new BrowserError(404, 'tab_not_found', `No browser tab "${id}".`)
+        return tab
+    }
+
     state(): BrowserState {
         return { tabs: this.tabs.map((tab) => ({ ...tab, tags: [...tab.tags], inUse: tab.inUse ? { ...tab.inUse } : null })), activeId: this.activeId }
     }
@@ -107,9 +132,12 @@ export class BrowserService {
     open(input: OpenTabInput): BrowserTab {
         const url = normalizeBrowserUrl(input.url)
         if (!url) throw new BrowserError(400, 'bad_url', 'Only http and https addresses open in the Browser tab.')
-        if (this.tabs.length >= BROWSER_TAB_LIMIT) throw new BrowserError(409, 'too_many_tabs', `The Browser holds ${BROWSER_TAB_LIMIT} tabs at most — close one first.`)
+        const isPrivate = input.isPrivate === true
+        if (isPrivate && input.opener.kind !== 'person') throw new BrowserError(403, 'not_allowed', 'Only a person can open a private tab.')
+        if (this.tabs.filter(tab => !!tab.isPrivate === isPrivate).length >= BROWSER_TAB_LIMIT) throw new BrowserError(409, 'too_many_tabs', `The Browser holds ${BROWSER_TAB_LIMIT} tabs at most — close one first.`)
         const tab: BrowserTab = {
             id: randomUUID().slice(0, 8),
+            ...(isPrivate ? { isPrivate: true } : {}),
             url,
             title: url,
             favicon: null,
@@ -125,7 +153,8 @@ export class BrowserService {
             zoom: 1
         }
         this.tabs.push(tab)
-        if (input.activate !== false || !this.activeId) this.activeId = tab.id
+        const canActivate = input.opener.kind === 'person' || !this.privateSelected
+        if (!this.activeId || (input.activate !== false && canActivate)) this.activeId = tab.id
         this.changed()
         return tab
     }
@@ -211,7 +240,7 @@ export class BrowserService {
 
     /** Any session may use any tab, one at a time: a holder keeps it until release, idle or its session ends. */
     claim(id: string, holder: BrowserHolder): BrowserTab {
-        const tab = this.tab(id)
+        const tab = this.agentTab(id)
         this.expire(tab)
         if (tab.inUse && tab.inUse.key !== holder.key) {
             throw new BrowserError(409, 'tab_in_use', `${tab.inUse.label} is using this tab. Try again when it is done, or ask the person to release it.`)
@@ -244,7 +273,7 @@ export class BrowserService {
 
     /** `holderKey` given: only that holder may let go. Absent: the person releases whoever holds it. */
     release(id: string, holderKey?: string): BrowserTab {
-        const tab = this.tab(id)
+        const tab = holderKey ? this.agentTab(id) : this.tab(id)
         if (!tab.inUse) return tab
         if (holderKey && tab.inUse.key !== holderKey) throw new BrowserError(409, 'tab_in_use', `${tab.inUse.label} is using this tab — only it or the person can release it.`)
         tab.inUse = null
@@ -311,7 +340,7 @@ export class BrowserService {
     attach(id: string, contents: WebContents | undefined): boolean {
         const tab = this.tabs.find((entry) => entry.id === id)
         const host = this.deps.hostContents()
-        if (!tab || !contents || contents.isDestroyed() || contents.getType() !== 'webview' || !host || contents.hostWebContents !== host || !this.deps.isBrowserSession(contents)) {
+        if (!tab || !contents || contents.isDestroyed() || contents.getType() !== 'webview' || !host || contents.hostWebContents !== host || !this.deps.isBrowserSession(contents, !!tab.isPrivate)) {
             return false
         }
         if (this.guests.get(id) === contents) return true
@@ -403,7 +432,10 @@ export class BrowserService {
             const tab = this.tabs.find((entry) => entry.id === id)
             if (tab && isAllowedBrowserUrl(url) && url !== 'about:blank') {
                 try {
-                    this.open({ url, opener: tab.openedBy, sessionId: tab.sessionId, tags: tab.tags })
+                    this.open({
+                        url, isPrivate: tab.isPrivate, opener: tab.openedBy, sessionId: tab.sessionId, tags: tab.tags,
+                        activate: tab.isPrivate || !this.privateSelected
+                    })
                 } catch {
                     // too many tabs: the popup is simply not opened
                 }
@@ -506,6 +538,7 @@ export class BrowserService {
 
     /** The person points at an element; null when they pressed Esc or the pick was cancelled. */
     async pick(id: string): Promise<BrowserPick | null> {
+        if (this.tab(id).isPrivate) throw new BrowserError(403, 'private_tab', 'Pick is off in private tabs.')
         const contents = await this.guest(id)
         contents.focus()
         const picked = await this.run<Omit<BrowserPick, 'screenshotPath'> | null>(contents, PICK_SCRIPT)

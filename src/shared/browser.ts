@@ -2,6 +2,7 @@
 
 /** Its own cookie store: nothing the app, a document frame (0013) or a plugin (0016) keeps is in it. */
 export const BROWSER_PARTITION = 'persist:climanager-browser'
+export const PRIVATE_BROWSER_PARTITION = 'persist:climanager-browser-private'
 
 export const BROWSER_TAB_LIMIT = 20
 /** A claim with no CDP client lasts this long after its last command. */
@@ -10,6 +11,7 @@ export const BROWSER_CLAIM_IDLE_MS = 60_000
 export type BrowserOpener = { kind: 'person' } | { kind: 'session'; sessionId: string; name: string } | { kind: 'api'; client: string }
 
 export interface BrowserTab {
+    isPrivate?: boolean
     id: string
     url: string
     title: string
@@ -50,6 +52,32 @@ export interface BrowserHolder {
     label: string
     sessionId: string | null
 }
+
+export interface BrowserExtension {
+    id: string
+    name: string
+    version: string
+    required: string[]
+    optional: string[]
+    sites: string[]
+    icon?: string
+    popup?: string
+    extensionId?: string
+    source?: string
+    onePassword?: boolean
+    enabled: boolean
+    blocked?: string
+}
+
+export type ChromeExtensionChoice = Pick<BrowserExtension, 'id' | 'name' | 'version'>
+
+export interface BrowserExtensionList {
+    installed: BrowserExtension[]
+    review?: BrowserExtension
+    chrome?: ChromeExtensionChoice[]
+}
+
+export type ExtensionAction = 'list' | 'chrome' | 'choose' | 'review' | 'cancel' | 'enable' | 'disable' | 'remove' | 'popup' | 'welcome' | 'private' | 'clear-private'
 
 export interface BrowserState {
     tabs: BrowserTab[]
@@ -179,7 +207,8 @@ export function cleanBrowserName(raw: unknown): string | null {
 }
 
 /** What the tab row calls a tab: its name, else the page title, else the address. */
-export function browserTabLabel(tab: Pick<BrowserTab, 'name' | 'title' | 'url'>): string {
+export function browserTabLabel(tab: Pick<BrowserTab, 'name' | 'title' | 'url' | 'isPrivate'>): string {
+    if (tab.isPrivate) return 'Private tab'
     if (tab.name) return tab.name
     if (!tab.url || tab.url === 'about:blank') return 'New tab'
     return tab.title || tab.url
@@ -245,6 +274,8 @@ export interface BrowserZoomKey {
 }
 
 export interface BrowserWindowApi {
+    shown: (id: string | null) => Promise<BrowserResult<void>>
+    extensions: (action: ExtensionAction, id?: string) => Promise<BrowserResult<BrowserExtensionList>>
     state: () => Promise<BrowserResult<BrowserState>>
     onState: (listener: (state: BrowserState) => void) => () => void
     open: (url: string) => Promise<BrowserResult<BrowserTab>>
