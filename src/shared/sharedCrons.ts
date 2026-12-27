@@ -5,6 +5,7 @@ import type { SharedItem, SharedKind } from './sharedWork'
 export interface OwnerMac {
     id: string
     name: string
+    displayName?: string
     /** Its Remote hosts entries here: one Mac can be listed under two names. */
     hostIds: string[]
     /** It is in Remote hosts here, so it can be asked to change something; else its items are only looked at. */
@@ -14,6 +15,10 @@ export interface OwnerMac {
     older: boolean
     /** While it does not answer: when it last did (ms), or null. */
     asOf: number | null
+}
+
+export function ownerMacName(mac: Pick<OwnerMac, 'name' | 'displayName'>): string {
+    return mac.displayName ?? mac.name
 }
 
 export interface SharedWorkState<K extends SharedKind> {

@@ -220,10 +220,10 @@ test.describe('T1040 phone server: Autocron', () => {
             asked++
             return detail(...args)
         }
-        macs = [mac({ reachable: false, asOf: Date.now() })]
+        macs = [mac({ name: 'node-01', displayName: 'Mini', reachable: false, asOf: Date.now() })]
         const off = (await (await get('/api/phone/jobs/mini/far-1', drive.cookie)).json()) as PhoneJobDetail
         expect(off.copyOnly).toContain('Can\'t reach Mini · as of ')
-        expect(off.job.mac).toMatchObject({ reachable: false, readOnly: off.copyOnly })
+        expect(off.job.mac).toMatchObject({ name: 'Mini', reachable: false, readOnly: off.copyOnly })
         expect([off.prompt, off.history, off.job.lastRun?.at, asked]).toEqual(['a cut prompt', null, 2_000, 0])
         macs = [mac()]
         jobs.detail = async () => ({ ok: false, message: 'Mini did not answer.' })

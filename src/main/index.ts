@@ -992,6 +992,7 @@ const remoteHostStore = new RemoteHostStore(store, (hosts) => {
     remoteControlApi.hostsChanged()
     controlApiService.expireHostAiMarks()
     hostCatalog.emit()
+    if (sharedInbox && !sharedInbox.idle) showInbox()
     broadcast(MAC_GROUP_CHANNEL, null)
 })
 setRemoteHostNames(remoteHostStore.list())

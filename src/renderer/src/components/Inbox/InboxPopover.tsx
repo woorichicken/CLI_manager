@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { Check, CheckCheck, ChevronDown, ChevronRight, ExternalLink, Trash2 } from 'lucide-react'
 import clsx from 'clsx'
 import { Workspace } from '../../../../shared/types'
+import { ownerMacName } from '../../../../shared/sharedCrons'
 import type { InboxRow } from '../../../../shared/sharedInbox'
 import { isLinkAllowed } from '../../utils/terminalLinks'
 import { OwnerMacMark } from '../LoopDashboard/OwnerCrons'
@@ -45,7 +46,7 @@ function locate(workspaces: Workspace[], { sessionId, owner, sessionName }: Inbo
             }
         }
     }
-    if (owner) return { session: sessionName ?? 'A session', workspace: '', replyBlocked: `It runs on ${owner.name} — open it first` }
+    if (owner) return { session: sessionName ?? 'A session', workspace: '', replyBlocked: `It runs on ${ownerMacName(owner)} — open it first` }
     return { session: 'Closed session', workspace: '', replyBlocked: 'This session is closed' }
 }
 
@@ -160,7 +161,7 @@ export function InboxPopover({
                         >
                             {request.text}
                         </p>
-                        {request.linkHidden && <p className="mt-0.5 text-[11px] text-gray-500">Its link is left out here — open it on {request.owner?.name}.</p>}
+                        {request.linkHidden && <p className="mt-0.5 text-[11px] text-gray-500">Its link is left out here — open it on {request.owner && ownerMacName(request.owner)}.</p>}
                         {problems[request.id] && <p role="alert" data-testid="inbox-owner-problem" className="mt-0.5 text-[11px] text-amber-300">{problems[request.id]}</p>}
                         {request.url && (
                             <LinkButton url={request.url} allowed={linkAllowed} onOpen={() => onOpenLink(request)} />

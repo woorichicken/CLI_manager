@@ -36,9 +36,11 @@ export interface PhoneInboxParts {
 
 /** Another Mac as a row names it: its phone page when the person's Mac order has it on, by any of the names it is listed under. */
 export function phoneOwnerMac(owner: OwnerMac, hosts: readonly HostReachView[], macs: readonly PhoneMacItem[]): PhoneOwnerMac {
-    const addresses = hosts.filter((host) => owner.hostIds.includes(host.hostId) || host.hostId === `mac:${owner.id}`).map((host) => phoneAddressOf(host, macs))
-    const address = addresses.find((entry) => entry.url !== null) ?? addresses[0] ?? { url: null, why: `This Mac does not know where ${owner.name}'s phone page is.` }
-    return { id: owner.id, name: owner.name, reachable: owner.reachable, url: address.url, ...(address.url === null ? { why: address.why } : {}) }
+    const matches = hosts.filter((host) => owner.hostIds.includes(host.hostId) || host.hostId === `mac:${owner.id}`)
+    const name = owner.displayName ?? owner.name
+    const addresses = matches.map(({ phoneUrl }) => phoneAddressOf({ name, phoneUrl }, macs))
+    const address = addresses.find((entry) => entry.url !== null) ?? addresses[0] ?? { url: null, why: `This Mac does not know where ${name}'s phone page is.` }
+    return { id: owner.id, name, reachable: owner.reachable, url: address.url, ...(address.url === null ? { why: address.why } : {}) }
 }
 
 /** The answers to `bots`' questions they are not known to have, the last given first. */

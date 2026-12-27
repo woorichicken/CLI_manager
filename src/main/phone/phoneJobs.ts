@@ -68,14 +68,17 @@ function oncePerPress(key: string, act: () => Promise<OwnerAnswer<null>>): Promi
 
 const reading = (jobs: PhoneJobsDeps, deps: PhoneApiDeps): Reading => ({ ...jobs.around(), maskLine: deps.maskLine })
 
-function readOnlyWhy(mac: OwnerMac): string | null {
-    if (!mac.reachable) return `${cannotReachWords(mac.name, mac.asOf)}. Its jobs can only be looked at until it answers.`
-    if (mac.older) return `${mac.name} runs an older CLI Manager. Update it to change its jobs from here.`
-    if (!mac.direct) return `${mac.name} is known here only through another Mac. Add it in Settings › Remote hosts on this Mac to change its jobs.`
+function readOnlyWhy(mac: OwnerMac, name: string): string | null {
+    if (!mac.reachable) return `${cannotReachWords(name, mac.asOf)}. Its jobs can only be looked at until it answers.`
+    if (mac.older) return `${name} runs an older CLI Manager. Update it to change its jobs from here.`
+    if (!mac.direct) return `${name} is known here only through another Mac. Add it in Settings › Remote hosts on this Mac to change its jobs.`
     return null
 }
 
-const phoneMac = (mac: OwnerMac, { macOf }: Reading): PhoneJobMac => ({ ...macOf(mac), readOnly: readOnlyWhy(mac) })
+function phoneMac(mac: OwnerMac, { macOf }: Reading): PhoneJobMac {
+    const owner = macOf(mac)
+    return { ...owner, readOnly: readOnlyWhy(mac, owner.name) }
+}
 
 /** A session another Mac runs in its terminal host is in this Mac's list too, under the same id. */
 function runSession(run: Pick<CronRun, 'sessionId' | 'closedAt'>, mode: string, mac: OwnerMac | null, { listed, stored }: Reading): PhoneJobRunSession | null {
@@ -169,11 +172,11 @@ async function jobDetail(jobs: PhoneJobsDeps, macId: string | null, jobId: strin
     }
     const known = findJob(jobs, macId, jobId)
     if (!known?.mac) return null
-    const unreachable = known.mac.reachable ? null : readOnlyWhy(known.mac)
-    const answer: OwnerAnswer<OwnerCronDetail> = unreachable ? { ok: false, message: unreachable } : await jobs.detail(known.mac.id, known.job.id)
-    if (answer.ok) return wholeJob(answer.value, known.mac, jobs, deps)
-    const read = reading(jobs, deps)
-    return { job: phoneJob(known.job, known.mac, read), prompt: maskText(known.job.prompt, deps), history: null, rev: known.job.rev, copyOnly: deps.maskLine(answer.message) }
+    const answer = known.mac.reachable ? await jobs.detail(known.mac.id, known.job.id) : null
+    if (answer?.ok) return wholeJob(answer.value, known.mac, jobs, deps)
+    const job = phoneJob(known.job, known.mac, reading(jobs, deps))
+    const why = answer?.message ?? job.mac?.readOnly
+    return { job, prompt: maskText(known.job.prompt, deps), history: null, rev: known.job.rev, copyOnly: why == null ? null : deps.maskLine(why) }
 }
 
 function sendGone(res: http.ServerResponse, jobs: PhoneJobsDeps, macId: string | null): void {
@@ -181,7 +184,7 @@ function sendGone(res: http.ServerResponse, jobs: PhoneJobsDeps, macId: string |
     const mac = jobs.others().macs.find((entry) => entry.id === macId)
     send(res, 404, {
         error: mac ? 'unknown_job' : 'unknown_mac',
-        message: mac ? `This job is no longer in ${mac.name}'s list.` : 'This Mac no longer lists the Mac this job is on. The job may still run there.'
+        message: mac ? `This job is no longer in ${jobs.around().macOf(mac).name}'s list.` : 'This Mac no longer lists the Mac this job is on. The job may still run there.'
     })
 }
 

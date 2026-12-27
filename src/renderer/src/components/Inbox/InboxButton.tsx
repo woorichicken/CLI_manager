@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Bell } from 'lucide-react'
 import clsx from 'clsx'
 import { Workspace } from '../../../../shared/types'
+import { ownerMacName } from '../../../../shared/sharedCrons'
 import type { InboxRow } from '../../../../shared/sharedInbox'
 import { useInbox } from '../../hooks/useInbox'
 import { screenChoiceCount } from '../../utils/screenChoice'
@@ -49,8 +50,9 @@ export function InboxButton({ placement, workspaces, linkSchemes, onShowSession,
     const here = (sessionId: string): boolean => workspaces.some((workspace) => workspace.sessions?.some((session) => session.id === sessionId))
     const openRequest = async (request: InboxRow): Promise<void> => {
         if (request.owner && !here(request.sessionId)) {
+            const macName = ownerMacName(request.owner)
             const choices = screenChoiceCount()
-            setProblems((kept) => ({ ...kept, [request.id]: `Opening it from ${request.owner!.name}…` }))
+            setProblems((kept) => ({ ...kept, [request.id]: `Opening it from ${macName}…` }))
             const answer = await window.api.openInboxElsewhere(request.owner.id, request.sessionId)
             if (answer.ok) setComing({ request, choices, until: Date.now() + COMING_MS })
             else setProblems((kept) => ({ ...kept, [request.id]: answer.message }))
@@ -69,7 +71,7 @@ export function InboxButton({ placement, workspaces, linkSchemes, onShowSession,
             setProblems(({ [request.id]: _done, ...kept }) => (problem ? { ...kept, [request.id]: problem } : kept))
         }
         if (!here(request.sessionId)) {
-            const late = setTimeout(() => settle(`Its session did not come up here. Open it on ${request.owner!.name}.`), Math.max(0, until - Date.now()))
+            const late = setTimeout(() => settle(`Its session did not come up here. Open it on ${ownerMacName(request.owner!)}.`), Math.max(0, until - Date.now()))
             return () => clearTimeout(late)
         }
         settle()

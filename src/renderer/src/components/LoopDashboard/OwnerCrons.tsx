@@ -3,7 +3,7 @@ import { ExternalLink, Pause, Pencil, Play, Trash2 } from 'lucide-react'
 import clsx from 'clsx'
 import { Button, ListRow } from '../ui'
 import { asOfWords } from '../../../../shared/hostCatalog'
-import type { OwnerCronAction, OwnerCronDetail, OwnerMac } from '../../../../shared/sharedCrons'
+import { ownerMacName, type OwnerCronAction, type OwnerCronDetail, type OwnerMac } from '../../../../shared/sharedCrons'
 import { useOwnerCron, type OwnerCron } from '../../hooks/useSharedCrons'
 import { screenChoiceCount } from '../../utils/screenChoice'
 import { ownerBotWords } from './AutocronOwnerBotField'
@@ -12,16 +12,17 @@ import { useLoopPageActive } from './loopPageActive'
 
 /** The Mac a job is on; grey, with the time it last answered, while it does not. */
 export function OwnerMacMark({ mac, plain }: { mac: OwnerMac; plain?: boolean }): React.ReactElement {
+    const macName = ownerMacName(mac)
     return (
         <span
             data-owner-mac={mac.id}
             data-reachable={mac.reachable ? 'true' : 'false'}
-            title={mac.reachable ? `On ${mac.name}` : `Can't reach ${mac.name}${mac.asOf ? ` · as of ${asOfWords(mac.asOf)}` : ''}`}
+            title={mac.reachable ? `On ${macName}` : `Can't reach ${macName}${mac.asOf ? ` · as of ${asOfWords(mac.asOf)}` : ''}`}
             className={clsx('shrink-0 max-w-[96px] truncate', plain ? 'text-ds-meta text-ds-ink-2' : [
                 'rounded px-1 text-[10px] border', mac.reachable ? 'border-sky-400/30 text-sky-300' : 'border-dashed border-white/20 text-gray-500'
             ])}
         >
-            {mac.name}
+            {macName}
         </span>
     )
 }
@@ -38,7 +39,7 @@ export function OwnerMacFilter({ macs, value, onChange }: { macs: OwnerMac[]; va
             >
                 <option value="">All Macs</option>
                 <option value="this">This Mac</option>
-                {macs.map((mac) => <option key={mac.id} value={mac.id}>{mac.name}</option>)}
+                {macs.map((mac) => <option key={mac.id} value={mac.id}>{ownerMacName(mac)}</option>)}
             </select>
         </div>
     )
@@ -65,9 +66,10 @@ export function OwnerCronRow({ cron: { mac, copy }, selected, onPick }: { cron: 
 
 /** What this Mac cannot do about the job, and why; null when it can. */
 function whyReadOnly(mac: OwnerMac): string | null {
-    if (!mac.reachable) return `Can't reach ${mac.name}${mac.asOf ? ` · as of ${asOfWords(mac.asOf)}` : ''}. If it is off, this job does not run until it is on again. It can't be changed from here meanwhile.`
-    if (mac.older) return `${mac.name} runs an older CLI Manager — update it to change its jobs from here.`
-    if (!mac.direct) return `${mac.name} is known here only through another Mac. Add it in Settings › Remote hosts to change its jobs from here.`
+    const macName = ownerMacName(mac)
+    if (!mac.reachable) return `Can't reach ${macName}${mac.asOf ? ` · as of ${asOfWords(mac.asOf)}` : ''}. If it is off, this job does not run until it is on again. It can't be changed from here meanwhile.`
+    if (mac.older) return `${macName} runs an older CLI Manager — update it to change its jobs from here.`
+    if (!mac.direct) return `${macName} is known here only through another Mac. Add it in Settings › Remote hosts to change its jobs from here.`
     return null
 }
 
@@ -75,6 +77,7 @@ function whyReadOnly(mac: OwnerMac): string | null {
 /** A job of another Mac: its copy at once, the whole of it when that Mac answers; every change is asked of that Mac. */
 export function OwnerCronDetailView({ cron, saved, onEdit }: { cron: OwnerCron; saved: { detail: OwnerCronDetail; problem?: string } | null; onEdit: (detail: OwnerCronDetail) => void }): React.ReactElement {
     const { mac, copy } = cron
+    const macName = ownerMacName(mac)
     // this view stays drawn behind the Loops tab: there it is not what the person looks at
     const inFront = useLoopPageActive()
     const { detail, problem, settle } = useOwnerCron(cron, inFront, saved?.detail)
@@ -103,7 +106,7 @@ export function OwnerCronDetailView({ cron, saved, onEdit }: { cron: OwnerCron; 
     }, [inFront])
 
     const remove = (): void => {
-        if (window.confirm(`Delete "${copy.name}" and its run history on ${mac.name}?`)) void act('remove')
+        if (window.confirm(`Delete "${copy.name}" and its run history on ${macName}?`)) void act('remove')
     }
     const open = async (runId: string): Promise<void> => {
         setBusy(runId)
@@ -121,11 +124,11 @@ export function OwnerCronDetailView({ cron, saved, onEdit }: { cron: OwnerCron; 
     const enabled = whole?.enabled ?? copy.enabled
     const ownerBot = copy.mode === 'bot' ? undefined : whole ? whole.ownerBot : copy.ownerBot
     const rows: Array<[string, React.ReactNode]> = [
-        ['Runs on', mac.name],
+        ['Runs on', macName],
         ['Schedule', <span key="s" className="font-mono">{whole?.schedule ?? copy.schedule}</span>],
-        ['Next run', !mac.reachable ? `not while ${mac.name} is off` : !enabled ? 'paused' : whole?.apiOff ? `waits for the Control API on ${mac.name}` : formatWhen(whole?.nextRunAt ?? copy.nextRunAt)],
+        ['Next run', !mac.reachable ? `not while ${macName} is off` : !enabled ? 'paused' : whole?.apiOff ? `waits for the Control API on ${macName}` : formatWhen(whole?.nextRunAt ?? copy.nextRunAt)],
         ...(whole ? [['If missed', `${MISSED_LABELS[whole.missed.policy]}${whole.missed.policy === 'once' ? ` (within ${whole.missed.withinMinutes / 60} h)` : ''}`] as [string, React.ReactNode]] : []),
-        ...(ownerBot ? [['Belongs to', <span key="b" className={whole?.ownerBotMissing ? 'text-ds-warning' : undefined} data-testid="autocron-owner-bot-line">{ownerBotWords(ownerBot, whole?.ownerBotMissing, mac.name)}</span>] as [string, React.ReactNode]] : []),
+        ...(ownerBot ? [['Belongs to', <span key="b" className={whole?.ownerBotMissing ? 'text-ds-warning' : undefined} data-testid="autocron-owner-bot-line">{ownerBotWords(ownerBot, whole?.ownerBotMissing, macName)}</span>] as [string, React.ReactNode]] : []),
         ['Prompt', <span key="p" className="font-mono whitespace-pre-wrap">{copy.tidy ? 'Tidy memory — the tidy-up request' : whole?.prompt ?? `${copy.prompt}${copy.cut ? ' …' : ''}`}</span>]
     ]
 
@@ -161,9 +164,9 @@ export function OwnerCronDetailView({ cron, saved, onEdit }: { cron: OwnerCron; 
 
             <h3 className="mt-6 mb-2 text-ds-meta uppercase tracking-wide text-ds-ink-2">Runs</h3>
             {!detail ? (
-                <p className="text-xs text-gray-500">{copy.lastRun ? <>Last: {formatWhen(copy.lastRun.at)} <RunStatus run={copy.lastRun} />{copy.lastRun.note ? ` · ${copy.lastRun.note}` : ''}</> : 'No runs yet.'}{!readOnly && !problem && ` Reading the rest from ${mac.name}…`}</p>
+                <p className="text-xs text-gray-500">{copy.lastRun ? <>Last: {formatWhen(copy.lastRun.at)} <RunStatus run={copy.lastRun} />{copy.lastRun.note ? ` · ${copy.lastRun.note}` : ''}</> : 'No runs yet.'}{!readOnly && !problem && ` Reading the rest from ${macName}…`}</p>
             ) : !detail.runs ? (
-                <p className="text-xs text-ds-warning">Its runs could not be read from {mac.name}.</p>
+                <p className="text-xs text-ds-warning">Its runs could not be read from {macName}.</p>
             ) : detail.runs.length === 0 ? (
                 <p className="text-xs text-gray-600">No runs yet.</p>
             ) : (
