@@ -134,7 +134,7 @@ const UPDATE_CHECK_FOCUS_THROTTLE_MS = 30 * 60 * 1000
 /** How long a session link problem (closed or ambiguous session) stays on screen. */
 const SESSION_NOTICE_MS = 4000
 const VIEW_PAGES = {
-    board: { id: BOARD_TAB_ID, title: 'Board' },
+    board: { id: BOARD_TAB_ID, title: 'Work' },
     map: { id: MAP_TAB_ID, title: 'Map' },
     memos: { id: MEMOS_TAB_ID, title: 'Memos' }
 } as const
@@ -2989,7 +2989,11 @@ function App() {
                                 folders={folders}
                                 showWorktrees={settings.showWorktrees ?? true}
                                 showPlayground={playgroundShown(settings)}
+                                showBots={showBots}
+                                hiddenBots={hiddenBots}
+                                linkSchemes={settings.terminalLinkSchemes}
                                 onShowSession={(id) => showSessions([id])}
+                                onOpenMap={openMapAround}
                                 fontSize={settings.fontSize}
                                 chatPreferences={chatPreferences}
                                 onRenameSession={renameSessionById}

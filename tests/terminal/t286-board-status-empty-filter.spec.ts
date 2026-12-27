@@ -32,7 +32,7 @@ test('T286 45c5863b: an empty filter result says «No sessions match.» in the S
             { id: 's-one', name: 'T286 one', cliToolName: 'claude', role: 'work' },
             { id: 's-two', name: 'T286 two', role: 'lead' }
         ] }],
-        { settings: { showSessionStatus: false } }
+        { settings: { showBots: false, showSessionStatus: false } }
     )
     const { page } = ctx
     await openBoard(page)
@@ -40,12 +40,12 @@ test('T286 45c5863b: an empty filter result says «No sessions match.» in the S
     await page.locator('[data-board-menu="group"]').click()
     await page.locator('[data-board-menu-list="group"] [data-board-menu-item="status"]').click()
     await expect(board).toHaveAttribute('data-board-group', 'status')
-    await expect(page.locator('[data-board-column]')).toHaveCount(4)
+    await expect(page.locator('[data-board-column]')).toHaveCount(1)
     await expect(page.locator('[data-board-empty]')).toHaveCount(0)
 
     // nobody has the Talk role
-    await page.locator('[data-board-menu="role"]').click()
-    await page.locator('[data-board-menu-list="role"] [data-board-menu-item="talk"]').click()
+    await page.locator('[data-board-menu="filter"]').click()
+    await page.locator('[data-board-menu-list="filter"] [data-board-menu-item="role:talk"]').click()
     await page.keyboard.press('Escape')
     await expect(page.locator('[data-board-card]')).toHaveCount(0)
     await expect(page.locator('[data-board-empty]')).toHaveText('No sessions match.')
@@ -58,10 +58,10 @@ test('T286 45c5863b: an empty filter result says «No sessions match.» in the S
     // take the filter off in the Status group: the columns are back
     await page.locator('[data-board-menu="group"]').click()
     await page.locator('[data-board-menu-list="group"] [data-board-menu-item="status"]').click()
-    await page.locator('[data-board-menu="role"]').click()
-    await page.locator('[data-board-menu-list="role"] [data-board-menu-item="talk"]').click()
+    await page.locator('[data-board-menu="filter"]').click()
+    await page.locator('[data-board-menu-list="filter"] [data-board-menu-item="role:talk"]').click()
     await page.keyboard.press('Escape')
     await expect(page.locator('[data-board-empty]')).toHaveCount(0)
-    await expect(page.locator('[data-board-column]')).toHaveCount(4)
+    await expect(page.locator('[data-board-column]')).toHaveCount(1)
     await expect(page.locator('[data-board-card]')).not.toHaveCount(0)
 })

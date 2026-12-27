@@ -42,7 +42,8 @@ test('T1451 one press of Back after ending a session', async () => {
 
 test('T1451 Back brings back the session whose tab was closed after another was ended', async () => {
     ctx = await launchAppWithWorkspaces(
-        [{ id: 'w', name: 'T1451', path: folder, sessions: [{ id: ID.first, name: 'first one' }, { id: ID.second, name: 'second one' }, { id: ID.third, name: 'third one' }] }]
+        [{ id: 'w', name: 'T1451', path: folder, sessions: [{ id: ID.first, name: 'first one' }, { id: ID.second, name: 'second one' }, { id: ID.third, name: 'third one' }] }],
+        { settings: { showBots: false } }
     )
     const { page } = ctx
     for (const name of ['first one', 'second one', 'third one']) await activateSession(page, name)
@@ -77,7 +78,8 @@ async function endUnderTheBoard({ app, page }: LaunchResult, id: string): Promis
 
 test('T1451 with the Board in front, Back goes to the session that came under it when one was ended', async () => {
     ctx = await launchAppWithWorkspaces(
-        [{ id: 'w', name: 'T1451', path: folder, sessions: [{ id: ID.first, name: 'first one' }, { id: ID.second, name: 'second one' }, { id: ID.third, name: 'third one' }] }]
+        [{ id: 'w', name: 'T1451', path: folder, sessions: [{ id: ID.first, name: 'first one' }, { id: ID.second, name: 'second one' }, { id: ID.third, name: 'third one' }] }],
+        { settings: { showBots: false } }
     )
     const { page } = ctx
     for (const name of ['first one', 'second one', 'third one']) await activateSession(page, name)
@@ -92,7 +94,8 @@ test('T1451 with the Board in front, Back goes to the session that came under it
 
 test('T1451 with the Board in front, Back is there also when only one session is left', async () => {
     ctx = await launchAppWithWorkspaces(
-        [{ id: 'w', name: 'T1451', path: folder, sessions: [{ id: ID.first, name: 'first one' }, { id: ID.second, name: 'second one' }] }]
+        [{ id: 'w', name: 'T1451', path: folder, sessions: [{ id: ID.first, name: 'first one' }, { id: ID.second, name: 'second one' }] }],
+        { settings: { showBots: false } }
     )
     const { page } = ctx
     for (const name of ['first one', 'second one']) await activateSession(page, name)

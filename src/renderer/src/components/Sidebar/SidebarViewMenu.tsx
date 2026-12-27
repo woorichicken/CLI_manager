@@ -26,7 +26,7 @@ export type ViewTabPage = 'board' | 'map' | 'bots' | 'memos'
 
 const TAB_PAGES: ViewTabPage[] = ['board', 'map', 'bots', 'memos']
 
-const TAB_LABELS: Record<ViewTabPage, string> = { board: 'Board', map: 'Map', bots: 'Bots', memos: 'Memos' }
+const TAB_LABELS: Record<ViewTabPage, string> = { board: 'Work', map: 'Map', bots: 'Bots', memos: 'Memos' }
 
 const TAB_IDS: Record<ViewTabPage, string> = { board: BOARD_TAB_ID, map: MAP_TAB_ID, bots: BOTS_TAB_ID, memos: MEMOS_TAB_ID }
 

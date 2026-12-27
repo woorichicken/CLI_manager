@@ -4,11 +4,8 @@
   "components/AgentIntegrationSettings.tsx": {"font":4,"switch":1},
   "components/AgentSkillSettings.tsx": {"font":1,"button":1,"copy":1},
   "components/AppLogSetting.tsx": {"switch":1},
-  "components/Board/BoardCard.tsx": {"background":4,"font":5},
-  "components/Board/BoardLanes.tsx": {"background":5,"font":16},
+  "components/Board/BoardCard.tsx": {"background":1},
   "components/Board/BoardMenu.tsx": {"font":4,"background":1},
-  "components/Board/BoardPage.tsx": {"background":1},
-  "components/Board/BoardToolbar.tsx": {"font":2},
   "components/Bots/BotCommandEditor.tsx": {"font":1},
   "components/Bots/BotDetail.tsx": {"font":1,"button":5},
   "components/Bots/BotHooksSection.tsx": {"font":2,"button":1},
@@ -185,5 +182,5 @@
   "components/UsageIndicator.tsx": {"font":6,"background":1},
   "components/WhatsNew/WhatsNewCard.tsx": {"background":1,"font":6},
   "components/WhatsNew/WhatsNewTip.tsx": {"background":1},
-  "components/WhatsNew/samples.tsx": {"background":9,"font":19}
+  "components/WhatsNew/samples.tsx": {"background":9,"font":18}
 }

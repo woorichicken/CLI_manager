@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react'
-import { Bot, Columns3, Map as MapIcon, PanelLeft, Search, Smartphone, StickyNote, type LucideIcon } from 'lucide-react'
+import { Bot, ListTree, Map as MapIcon, PanelLeft, Search, Smartphone, StickyNote, type LucideIcon } from 'lucide-react'
 import type { ShortcutAction } from '../../../../shared/types'
 import type { BotView } from '../../../../shared/bots'
 import { remoteBotKey } from '../../../../shared/remoteBots'
@@ -14,7 +14,7 @@ import { useShortcutHint } from '../../utils/shortcutHints'
 
 /** Pages that open as a tab; the rail stays. One line per page. */
 const RAIL_PAGES: readonly { id: string; label: string; icon: LucideIcon; action?: ShortcutAction }[] = [
-    { id: BOARD_TAB_ID, label: 'Board', icon: Columns3, action: 'openBoard' },
+    { id: BOARD_TAB_ID, label: 'Work', icon: ListTree, action: 'openBoard' },
     { id: MAP_TAB_ID, label: 'Map', icon: MapIcon, action: 'openMap' },
     { id: BOTS_TAB_ID, label: 'Bots', icon: Bot },
     { id: MEMOS_TAB_ID, label: 'Memos', icon: StickyNote, action: 'openMemos' }

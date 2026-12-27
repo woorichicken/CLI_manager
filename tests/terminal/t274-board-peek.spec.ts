@@ -71,7 +71,7 @@ async function launch(): Promise<{ app: LaunchResult['app']; page: Page }> {
             { id: SHELL, name: 'T274 shell' }
         ] }],
         {
-            settings: { showSessionStatus: false },
+            settings: { showBots: false, showSessionStatus: false },
             env: { CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(home, 'codex'), CLIMANAGER_HOME: path.join(home, 'clim') }
         }
     )

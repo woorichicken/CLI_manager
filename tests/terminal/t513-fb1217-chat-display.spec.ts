@@ -89,7 +89,7 @@ test('T513 b9d3e230: a retrying Claude and a reconnecting Codex say so in the Ch
             { id: 't513-claude', name: 'T513 Claude', cliSessionId: CLAUDE_ID, cliToolName: 'claude', cliCommand: `'${claude}'` },
             { id: 't513-codex', name: 'T513 Codex', cliToolName: 'codex', initialCommand: `'${codex}'` }
         ] }],
-        { env: { CLAUDE_CONFIG_DIR: box.claudeDir, CODEX_HOME: path.join(box.home, 'codex') } }
+        { settings: { showBots: false }, env: { CLAUDE_CONFIG_DIR: box.claudeDir, CODEX_HOME: path.join(box.home, 'codex') } }
     )
     const { app, page } = ctx
     await resizeMainWindow(app, 1280, 800)
@@ -123,7 +123,7 @@ test('T513 db194774: an exited shell has no box in its Chat, a resumable one is 
         [{ id: 'w-t513', name: 'T513', path: box.project, sessions: [
             { id: 't513-ended', name: 'T513 Ended', cliSessionId: CLAUDE_ID, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript}` }
         ] }],
-        { env: { CLAUDE_CONFIG_DIR: box.claudeDir, CODEX_HOME: path.join(box.home, 'codex') } }
+        { settings: { showBots: false }, env: { CLAUDE_CONFIG_DIR: box.claudeDir, CODEX_HOME: path.join(box.home, 'codex') } }
     )
     const { app, page } = ctx
     await resizeMainWindow(app, 1280, 800)
@@ -210,7 +210,7 @@ test('T513 found-defects 12-07: a fresh chat whose only prompt Stop sent back re
         [{ id: 'w-t513', name: 'T513', path: box.project, sessions: [
             { id: 't513-stop', name: 'T513 Stop', cliSessionId: CLAUDE_ID, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript} --restore-on-esc --work-ms 8000` }
         ] }],
-        { env: { CLAUDE_CONFIG_DIR: box.claudeDir, CODEX_HOME: path.join(box.home, 'codex') } }
+        { settings: { showBots: false }, env: { CLAUDE_CONFIG_DIR: box.claudeDir, CODEX_HOME: path.join(box.home, 'codex') } }
     )
     const { app, page } = ctx
     await resizeMainWindow(app, 1280, 800)
@@ -238,7 +238,7 @@ test('T513 W2 #5: a send that throws takes its faded bubble away and gives the w
         [{ id: 'w-t513', name: 'T513', path: box.project, sessions: [
             { id: 't513-throw', name: 'T513 Throw', cliSessionId: CLAUDE_ID, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript}` }
         ] }],
-        { env: { CLAUDE_CONFIG_DIR: box.claudeDir, CODEX_HOME: path.join(box.home, 'codex') } }
+        { settings: { showBots: false }, env: { CLAUDE_CONFIG_DIR: box.claudeDir, CODEX_HOME: path.join(box.home, 'codex') } }
     )
     const { app, page } = ctx
     await resizeMainWindow(app, 1280, 800)
@@ -268,7 +268,7 @@ test('T513 found-defects 12-04: text dragged right after the Chat opens stays se
         [{ id: 'w-t513', name: 'T513', path: box.project, sessions: [
             { id: 't513-select', name: 'T513 Select', cliSessionId: CLAUDE_ID, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript}` }
         ] }],
-        { env: { CLAUDE_CONFIG_DIR: box.claudeDir, CODEX_HOME: path.join(box.home, 'codex') } }
+        { settings: { showBots: false }, env: { CLAUDE_CONFIG_DIR: box.claudeDir, CODEX_HOME: path.join(box.home, 'codex') } }
     )
     const { app, page } = ctx
     await resizeMainWindow(app, 1280, 800)

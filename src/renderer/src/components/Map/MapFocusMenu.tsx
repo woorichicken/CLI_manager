@@ -71,7 +71,7 @@ export function MapFocusMenu({ hiddenCount }: MapFocusMenuProps): React.ReactEle
                     onClick={() => (open ? close(false) : setOpen(true))}
                     aria-haspopup="menu"
                     aria-expanded={open}
-                    title="Hide projects, branches or sessions in the Map — and keep a set of them under a name. Nothing else changes: the sidebar, the Board, the tabs and notifications show everything."
+                    title="Hide projects, branches or sessions in the Map — and keep a set of them under a name. Nothing else changes: the sidebar, Work, the tabs and notifications show everything."
                     className={`flex items-center gap-1 h-7 max-w-[180px] rounded-md border px-2 ${current ? 'border-blue-500/30 bg-blue-500/10 text-blue-200' : 'border-white/10 bg-white/[0.03] text-gray-300 hover:text-white'}`}
                     data-map-focus-chip={current ? current.name : ''}
                 >

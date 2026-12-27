@@ -93,7 +93,7 @@ test('T465 a shell beside the Board or the Map is drawn as a terminal (fb-1212 2
             { id: SHELL, name: 'T465 shell' }
         ] }],
         {
-            settings: { showSessionStatus: false },
+            settings: { showBots: false, showSessionStatus: false },
             env: { CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(home, 'codex'), CLIMANAGER_HOME: path.join(home, 'clim') }
         }
     )

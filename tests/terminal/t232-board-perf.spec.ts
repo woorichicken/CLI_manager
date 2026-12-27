@@ -93,7 +93,7 @@ async function cpu(ctx: LaunchResult): Promise<{ main: number; renderer: number 
     })
 }
 
-/** T68's DevTools hook; Board cards are found by their props (`card` + `shortId`), the App as the first function fiber. */
+/** T68's DevTools hook; the page's session rows are the memo components with a `card`, the App as the first function fiber. */
 const RENDER_HOOK = `(() => {
     const PERFORMED_WORK = 1
     const stats = { commits: 0, appRenders: 0, cardRenders: 0 }
@@ -118,7 +118,7 @@ const RENDER_HOOK = `(() => {
                     if (fiber !== lastApp && (fiber.flags & PERFORMED_WORK)) stats.appRenders++
                     lastApp = fiber
                 }
-                if (props && props.card && typeof props.shortId === 'string' && (fiber.tag === 0 || fiber.tag === 15 || fiber.tag === 14)) {
+                if (props && props.card && typeof props.card.id === 'string' && (fiber.tag === 15 || fiber.tag === 14)) {
                     const key = props.card.id
                     if (lastCard.get(key) !== fiber && (fiber.flags & PERFORMED_WORK)) stats.cardRenders++
                     lastCard.set(key, fiber)
@@ -148,7 +148,8 @@ test.describe('T232 board cost', () => {
         const ctx = await launchAppWithWorkspaces(seed(), {
             settings: {
                 hooks: { enabled: false, claudeCode: { enabled: true, detectRunning: true, detectReady: true, detectError: false, showInSidebar: true, autoDismissSeconds: 5 } },
-                showSessionStatus: false
+                showSessionStatus: false,
+                showBots: false
             }
         })
         let n = 0

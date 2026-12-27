@@ -58,7 +58,7 @@ test.describe('T361 Cmd+Click goes straight to session on Map and Board', () => 
                 ]
             }],
             {
-                settings: { showSessionStatus: false },
+                settings: { showBots: false, showSessionStatus: false },
                 config: {
                     sessionRelations: [
                         { from: 's-361-a', to: 's-361-b', kind: 'opened', at: 1700000000000 }
@@ -102,14 +102,21 @@ test.describe('T361 Cmd+Click goes straight to session on Map and Board', () => 
         await expect(page.locator('[data-crumb="session"]:visible')).toHaveText('Bravo worker')
         await expect(page.locator('[data-session-peek]')).toHaveCount(0)
 
-        // --- Board tab: ⌘+Click on card and lane header goes straight to session ---------------
+        // --- Board tab: ⌘+Click on card and lead row goes straight to session ---------------
         await openBoard(page)
+        await page.locator('[data-board-menu="group"]').click()
+        await page.locator('[data-board-menu-list="group"] [data-board-menu-item="status"]').click()
         const cardB = page.locator('[data-board-card="s-361-b"]')
         await expect(cardB).toBeVisible()
         await expect(cardB).toHaveAttribute('title', /⌘ Click/)
 
-        // ⌘+Click lane header Alpha -> goes straight to Alpha
-        const laneHeadA = page.locator('[data-board-lane-head="s-361-a"]')
+        // ⌘+Click lead row Alpha -> goes straight to Alpha
+        const groupByLead = async (): Promise<void> => {
+            await page.locator('[data-board-menu="group"]').click()
+            await page.locator('[data-board-menu-list="group"] [data-board-menu-item="lead"]').click()
+        }
+        await groupByLead()
+        const laneHeadA = page.locator('[data-work-lead="s-361-a"]')
         await expect(laneHeadA).toBeVisible()
         await expect(laneHeadA).toHaveAttribute('title', /⌘ Click/)
         await laneHeadA.click({ modifiers: ['Meta'] })
@@ -119,6 +126,8 @@ test.describe('T361 Cmd+Click goes straight to session on Map and Board', () => 
 
         // Re-open Board, ⌘+Click card Bravo -> goes straight to Bravo
         await openBoard(page)
+        await page.locator('[data-board-menu="group"]').click()
+        await page.locator('[data-board-menu-list="group"] [data-board-menu-item="status"]').click()
         await cardB.click({ modifiers: ['Meta'] })
         await expect(page.locator('[data-board-page]')).not.toHaveAttribute('data-active', 'true')
         await expect(page.locator('[data-crumb="session"]:visible')).toHaveText('Bravo worker')
@@ -126,7 +135,8 @@ test.describe('T361 Cmd+Click goes straight to session on Map and Board', () => 
 
         // Re-open Board, plain click card Alpha still opens peek panel
         await openBoard(page)
-        await page.locator('[data-board-lane-head="s-361-a"]').click()
+        await groupByLead()
+        await page.locator('[data-work-lead="s-361-a"]').click()
         await expect(page.locator('[data-session-peek]')).toBeVisible({ timeout: 5_000 })
     })
 })

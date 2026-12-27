@@ -69,7 +69,7 @@ test('T325 2b12a31d: «Agents hidden» is one choice — moved from the old list
             { id: B, name: 'T325 B', cliSessionId: conv(2), cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcripts[1]} --work-ms 200` },
             { id: LEAD, name: 'T325 Lead' }
         ] }],
-        { settings: { controlApi: { enabled: true, port: 0 } }, env }
+        { settings: { showBots: false, controlApi: { enabled: true, port: 0 } }, env }
     )
     const { app, page } = result
     await resizeMainWindow(app, 1280, 800)
