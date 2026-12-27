@@ -20,7 +20,7 @@ import {
     wheelBrowserZoom
 } from '../../shared/browser'
 import { CdpProxy, HIDDEN_CAPTURE } from './cdp/cdpProxy'
-import { BROWSER_WORLD_ID, CANCEL_PICK_SCRIPT, focusForFillScript, locateScript, PICK_SCRIPT, snapshotScript, zoomWheelScript } from './browserScripts'
+import { BROWSER_WORLD_ID, CANCEL_PICK_SCRIPT, escapeReturnScript, focusForFillScript, locateScript, PICK_SCRIPT, snapshotScript, zoomWheelScript } from './browserScripts'
 
 export class BrowserError extends Error {
     constructor(readonly status: number, readonly code: string, message: string) {
@@ -73,6 +73,7 @@ export interface BrowserSnapshot {
 const SNAPSHOT_ELEMENTS = 300
 const SNAPSHOT_TEXT = 4000
 const ATTACH_TIMEOUT_MS = 15_000
+const ESCAPE_SIGNAL_MS = 500
 const KEY_CODES = new Set(['Enter', 'Tab', 'Escape', 'Backspace', 'Delete', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Space'])
 
 export class BrowserService {
@@ -87,6 +88,7 @@ export class BrowserService {
     private sweeper: ReturnType<typeof setInterval> | null = null
     /** What a tab's isolated-world wheel listener logs before a zoom delta: the page cannot read it, so it cannot fake one. */
     private readonly wheelTag = `climanager-zoom-${randomBytes(8).toString('hex')}:`
+    private readonly escapeInputs = new WeakMap<WebContents, number>()
 
     constructor(private readonly deps: BrowserServiceDeps) {
         this.now = deps.now ?? Date.now
@@ -215,6 +217,8 @@ export class BrowserService {
             throw new BrowserError(409, 'tab_in_use', `${tab.inUse.label} is using this tab. Try again when it is done, or ask the person to release it.`)
         }
         if (!tab.inUse) {
+            const guest = this.guests.get(id)
+            if (guest) this.escapeInputs.delete(guest)
             tab.inUse = { key: holder.key, label: holder.label, sessionId: holder.sessionId, since: this.now(), cdp: false }
             this.changed()
         }
@@ -314,7 +318,6 @@ export class BrowserService {
         this.guests.set(id, contents)
         this.watch(tab.id, contents)
         if (id === this.activeId) this.applyZoom(id)
-        this.listenForWheelZoom(contents)
         // the page may have set its title before the window could report the guest
         const title = contents.getTitle()
         const url = contents.getURL()
@@ -328,6 +331,12 @@ export class BrowserService {
     }
 
     private watch(id: string, contents: WebContents): void {
+        const escapeTag = `climanager-escape-${randomBytes(16).toString('hex')}`
+        const installInputListeners = (): void => {
+            this.escapeInputs.delete(contents)
+            this.listenForWheelZoom(contents)
+            if (!contents.isDestroyed()) void this.run(contents, escapeReturnScript(escapeTag)).catch(() => undefined)
+        }
         const update = (change: Partial<BrowserTab>): void => {
             const tab = this.tabs.find((entry) => entry.id === id)
             if (!tab || this.guests.get(id) !== contents) return
@@ -347,8 +356,16 @@ export class BrowserService {
             update({ url, ...history() })
             if (id === this.activeId) this.applyZoom(id)
         })
-        contents.on('dom-ready', () => this.listenForWheelZoom(contents))
+        contents.on('dom-ready', installInputListeners)
+        installInputListeners()
         contents.on('before-input-event', (event, input) => {
+            if (input.key === 'Escape' && input.type === 'keyDown') {
+                const tab = this.tabs.find((entry) => entry.id === id)
+                if (id === this.activeId && tab && !tab.inUse && !input.isAutoRepeat && !input.isComposing) {
+                    this.escapeInputs.set(contents, this.now())
+                } else this.escapeInputs.delete(contents)
+                return
+            }
             // a key pressed in the page reaches the guest's own event, not the window's (Electron 39, measured: T651)
             const key = browserZoomKey(input, process.platform === 'darwin')
             if (!key || this.tabs.find((entry) => entry.id === id)?.inUse) return
@@ -357,6 +374,16 @@ export class BrowserService {
         })
         contents.on('console-message', (details) => {
             const message = details.message
+            if (message === escapeTag) {
+                const pressedAt = this.escapeInputs.get(contents)
+                const tab = this.tabs.find((entry) => entry.id === id)
+                this.escapeInputs.delete(contents)
+                if (pressedAt !== undefined && this.now() - pressedAt <= ESCAPE_SIGNAL_MS &&
+                    id === this.activeId && tab && !tab.inUse && this.guests.get(id) === contents && details.frame === contents.mainFrame) {
+                    this.deps.send('browser-escape', id)
+                }
+                return
+            }
             if (typeof message !== 'string' || !message.startsWith(this.wheelTag)) return
             const deltaY = Number(message.slice(this.wheelTag.length))
             const tab = this.tabs.find((entry) => entry.id === id)

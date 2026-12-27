@@ -158,3 +158,58 @@ export function zoomWheelScript(tag: string): string {
   }, { passive: false });
 })()`
 }
+
+export function escapeReturnScript(tag: string): string {
+    return `(() => {
+  if (window.__climReturnOnEscape) return;
+  window.__climReturnOnEscape = true;
+  const candidates = new WeakMap();
+  const overlaySelector = '[aria-modal="true"], [role="dialog"], [popover]:popover-open, [role="menu"], [role="listbox"]';
+  const visible = (element) => {
+    if (element.closest('[hidden], [aria-hidden="true"], [inert]') ||
+        !element.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) return false;
+    const box = element.getBoundingClientRect();
+    return box.right > Math.max(0, box.left) && box.bottom > Math.max(0, box.top) &&
+      box.left < window.innerWidth && box.top < window.innerHeight;
+  };
+  const visibleOverlays = () => Array.from(document.querySelectorAll(overlaySelector)).filter(visible);
+  const sameOverlays = (before, after) =>
+    before.length === after.length && before.every((layer, index) => layer === after[index]);
+  let remainingOverlays = [];
+  window.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !event.isTrusted ||
+        event.repeat || event.isComposing || event.keyCode === 229 ||
+        document.fullscreenElement || Array.from(document.querySelectorAll('dialog[open]')).some(visible)) return;
+    const overlays = visibleOverlays();
+    if (!overlays.length) remainingOverlays = [];
+    else if (!sameOverlays(overlays, remainingOverlays)) {
+      remainingOverlays = [];
+      setTimeout(() => {
+        if (sameOverlays(overlays, visibleOverlays())) remainingOverlays = overlays;
+      }, 0);
+      return;
+    }
+    if (event.defaultPrevented) return;
+    const target = event.composedPath()[0];
+    const select = target?.closest?.('select');
+    if (select?.matches(':open')) return;
+    if (document.designMode === 'on') return;
+    const editable = target?.isContentEditable ||
+      target?.closest?.('textarea, input:not([type="button"], [type="submit"], [type="reset"], [type="checkbox"], [type="radio"], [type="image"], [type="range"])');
+    candidates.set(event, { field: editable ? document.activeElement : null });
+  }, true);
+  window.addEventListener('keydown', (event) => {
+    const candidate = candidates.get(event);
+    if (!candidate) return;
+    setTimeout(() => {
+      if (event.defaultPrevented) return;
+      if (candidate.field) {
+        if (document.activeElement === candidate.field) candidate.field.blur();
+        return;
+      }
+      remainingOverlays = [];
+      console.debug(${JSON.stringify(tag)});
+    }, 0);
+  });
+})()`
+}

@@ -16,6 +16,18 @@ export function isMenuPress(e: Pick<MouseEvent, 'button' | 'ctrlKey'>): boolean 
     return e.button === 2 || (isMac && e.ctrlKey)
 }
 
+export const browserLinkHint = `${isMac ? '⌘' : 'Ctrl'}+click to open in the Browser tab · Esc comes back`
+export const BROWSER_LINK_HINT_WIDTH = 352
+
+export function isBrowserLinkPress(e: Pick<MouseEvent, 'button' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>): boolean {
+    return e.button === 0 && !e.altKey && !e.shiftKey && (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)
+}
+
+export function movedSincePress(start: { x: number; y: number } | null, end: { clientX: number; clientY: number }): boolean {
+    const dragThreshold = 4
+    return start !== null && Math.hypot(end.clientX - start.x, end.clientY - start.y) >= dragThreshold
+}
+
 /** Ctrl on macOS — a key meant for the terminal, never an app shortcut. */
 export function hasTerminalOnlyModifier(e: KeyboardEvent): boolean {
     return isMac && e.ctrlKey

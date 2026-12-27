@@ -25,7 +25,7 @@ import { SessionStatus, HooksSettings, type TerminalAttachResult } from '../../.
 import { resizeKeepingBottom } from '../../../shared/terminalResize'
 import { keepDrawing } from '../../../shared/terminalCopy'
 import { fontToFitHostSize, type GridSize } from '../utils/hostSizedTerminal'
-import { isMenuPress } from '../utils/platform'
+import { BROWSER_LINK_HINT_WIDTH, browserLinkHint, isBrowserLinkPress, isMenuPress, movedSincePress } from '../utils/platform'
 import type { HostSize } from '../../../shared/types'
 import { useFitHere } from '../hooks/useFitHere'
 import { noteRemoteTyping, useSessionViewMode } from '../hooks/useSessionViewMode'
@@ -196,6 +196,8 @@ export function TerminalView({
     // The terminal is built once; a link click must reach the latest handler.
     const onSessionLinkRef = useRef(onSessionLink)
     onSessionLinkRef.current = onSessionLink
+    const onOpenLinkInAppRef = useRef(onOpenLinkInApp)
+    onOpenLinkInAppRef.current = onOpenLinkInApp
     // Read at click time: the OSC 8 handler is installed once when xterm is created.
     const linkSchemesRef = useRef(linkSchemes)
     linkSchemesRef.current = linkSchemes
@@ -214,6 +216,7 @@ export function TerminalView({
         onLink: boolean
     }>(NO_CONTEXT_MENU)
     const hoveredLinkRef = useRef<string | null>(null)
+    const [linkHint, setLinkHint] = useState<{ x: number; y: number } | null>(null)
 
     // keyboardSettings가 변경될 때 ref 업데이트 (실시간 적용)
     useEffect(() => {
@@ -596,6 +599,30 @@ export function TerminalView({
     useEffect(() => {
         if (!terminalRef.current) return
 
+        let press: { x: number; y: number } | null = null
+        const rememberPress = (event: MouseEvent): void => {
+            press = { x: event.clientX, y: event.clientY }
+            setLinkHint(null)
+        }
+        const activateWebLink = (event: MouseEvent, uri: string): void => {
+            if (isMenuPress(event)) return
+            const openInApp = onOpenLinkInAppRef.current
+            const address = openInApp ? webAddressOf(uri) : null
+            if (openInApp && address && isBrowserLinkPress(event)) {
+                if (event.detail < 2 && !movedSincePress(press, event)) openInApp(id, address)
+                return
+            }
+            openLinkExternally(uri, linkSchemesRef.current)
+        }
+        const hoverLink = (event: MouseEvent, uri: string): void => {
+            hoveredLinkRef.current = uri
+            if (onOpenLinkInAppRef.current && webAddressOf(uri)) setLinkHint({ x: event.clientX, y: event.clientY })
+        }
+        const leaveLink = (): void => {
+            hoveredLinkRef.current = null
+            setLinkHint(null)
+        }
+
         const term = new Terminal({
             theme: {
                 background: '#0f0f1200', // Transparent
@@ -627,10 +654,10 @@ export function TerminalView({
                         onSessionLinkRef.current?.(uri)
                         return
                     }
-                    openLinkExternally(uri, linkSchemesRef.current)
+                    activateWebLink(event, uri)
                 },
-                hover: (_event, uri) => { hoveredLinkRef.current = uri },
-                leave: () => { hoveredLinkRef.current = null }
+                hover: hoverLink,
+                leave: leaveLink
             }
         })
 
@@ -639,15 +666,14 @@ export function TerminalView({
         const copy = keepDrawing(term, () => drawAgain('if-current'))
 
         // URL links addon (http://, https://, localhost, etc.)
-        const webLinksAddon = new WebLinksAddon((event, uri) => {
-            if (!isMenuPress(event)) openLinkExternally(uri, linkSchemesRef.current)
-        }, {
-            hover: (_event, uri) => { hoveredLinkRef.current = uri },
-            leave: () => { hoveredLinkRef.current = null }
+        const webLinksAddon = new WebLinksAddon(activateWebLink, {
+            hover: hoverLink,
+            leave: leaveLink
         })
         term.loadAddon(webLinksAddon)
 
         term.open(terminalRef.current)
+        terminalRef.current.addEventListener('mousedown', rememberPress, true)
 
         debugRegisterTerminal(id, term)
 
@@ -1064,6 +1090,7 @@ export function TerminalView({
             resizeObserver.disconnect()
             terminalElement?.removeEventListener('contextmenu', contextMenuHandler, { capture: true })
             terminalElement?.removeEventListener('mousedown', marginHandler, { capture: true })
+            terminalElement?.removeEventListener('mousedown', rememberPress, true)
             terminalElement?.removeEventListener('mousemove', marginHandler, { capture: true })
             terminalElement?.removeEventListener('copy', copyHandler, { capture: true })
             resizeManagerRef.current?.dispose()
@@ -1312,6 +1339,16 @@ export function TerminalView({
                 onPasteCapture={onRemoteInput}
             />
             <HostWaitingNotice id={id} />
+            {visible && !covered && linkHint && onOpenLinkInApp && createPortal(
+                <div
+                    role="tooltip"
+                    className="pointer-events-none fixed z-[9998] whitespace-nowrap rounded bg-gray-800 px-2 py-1 text-xs text-gray-100 shadow-lg"
+                    style={{ left: Math.max(8, Math.min(linkHint.x, window.innerWidth - BROWSER_LINK_HINT_WIDTH)), top: Math.max(0, linkHint.y - 30) }}
+                >
+                    {browserLinkHint}
+                </div>,
+                document.body
+            )}
             {hostSizeNote && !fitAsking && (
                 <HostSizeNote
                     host={hostSizeNote}

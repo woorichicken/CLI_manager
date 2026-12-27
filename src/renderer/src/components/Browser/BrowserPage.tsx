@@ -1,9 +1,9 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Bot, Check, Copy, Crosshair, Globe, Plus, RotateCw, X } from 'lucide-react'
 import { BROWSER_PARTITION, openerLabel, pickMessage, type BrowserPick, type BrowserState, type BrowserTab } from '../../../../shared/browser'
 import { usePageTabFocus } from '../../hooks/usePageTabFocus'
-import { usePageTabEscape } from '../../hooks/usePageTabEscape'
-import { LoginImport } from './LoginImport'
+import { hasPageTabEscapeLayer, usePageTabEscape } from '../../hooks/usePageTabEscape'
+import { BrowserLoginSuggestion, LoginImport } from './LoginImport'
 import { AddressSuggestions, SUGGESTION_LIST_ID, suggestionId, useAddressSuggestions } from './AddressSuggestions'
 import { nextBrowserZoom, setBrowserZoomTarget } from './browserZoom'
 
@@ -52,9 +52,22 @@ export function BrowserPage({ active, shownId, state, sessions, onBack, onNewTab
     const [picking, setPicking] = useState(false)
     const [pick, setPick] = useState<{ tabId: string; pick: BrowserPick } | null>(null)
     usePageTabFocus(root, active)
-    usePageTabEscape(root, active && !picking && !pick, onBack)
 
     const activeTab = state.tabs.find((tab) => tab.id === shownId) ?? null
+    const held = Boolean(activeTab?.inUse)
+    usePageTabEscape(root, active && !held && !picking && !pick, onBack, true)
+    useEffect(() => {
+        if (!active || !shownId || held || picking || pick) return
+        return window.api.browser.onEscape((id) => {
+            const page = root.current
+            const focused = document.activeElement
+            if (id !== shownId || !page || !(focused instanceof HTMLElement) ||
+                !page.contains(focused) || focused.getAttribute('data-browser-webview') !== id ||
+                hasPageTabEscapeLayer(page)) return
+            focused.blur()
+            onBack()
+        })
+    }, [active, held, onBack, pick, picking, shownId])
     // main's active tab follows the tab row: a pick, the address bar and the API's `active` all mean the one in front
     useEffect(() => {
         if (active && shownId) void window.api.browser.select(shownId)
@@ -96,7 +109,7 @@ export function BrowserPage({ active, shownId, state, sessions, onBack, onNewTab
     }, [activeTab])
 
     useEffect(() => {
-        if (!picking) return
+        if (!active || !picking) return
         const onKey = (event: KeyboardEvent): void => {
             if (event.key !== 'Escape') return
             event.preventDefault()
@@ -105,8 +118,9 @@ export function BrowserPage({ active, shownId, state, sessions, onBack, onNewTab
         }
         window.addEventListener('keydown', onKey, true)
         return () => window.removeEventListener('keydown', onKey, true)
-    }, [picking, cancelPick])
+    }, [active, picking, cancelPick])
 
+    const logins = useBrowserLogins(activeTab, state.tabs, active && state.activeId === shownId)
     return (
         <div
             ref={root}
@@ -116,12 +130,13 @@ export function BrowserPage({ active, shownId, state, sessions, onBack, onNewTab
             aria-hidden={!active}
             className={`absolute inset-0 z-[60] flex flex-col overflow-hidden bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
         >
-            <BrowserToolbar active={active} tab={activeTab} picking={picking} sessions={sessions} onPick={startPick} onCancelPick={cancelPick} onNewTab={onNewTab} />
+            <BrowserToolbar active={active} loginButton={logins.button} tab={activeTab} picking={picking} sessions={sessions} onPick={startPick} onCancelPick={cancelPick} onNewTab={onNewTab} />
             <div className="relative flex-1 min-h-0 mb-4 rounded-b-md overflow-hidden" data-browser-viewport>
                 {state.tabs.map((tab) => (
                     <BrowserWebview key={tab.id} tab={tab} visible={active && tab.id === shownId} retained={tab.inUse !== null} />
                 ))}
                 {(!activeTab || activeTab.url === 'about:blank') && <EmptyBrowser />}
+                {logins.card}
                 {picking && (
                     <div data-browser-picking className="absolute top-2 left-1/2 -translate-x-1/2 z-10 px-3 py-1.5 rounded bg-amber-500/90 text-black text-xs shadow">
                         Click an element on the page · Esc to cancel
@@ -144,8 +159,76 @@ export function BrowserPage({ active, shownId, state, sessions, onBack, onNewTab
     )
 }
 
-function BrowserToolbar({ active, tab, picking, sessions, onPick, onCancelPick, onNewTab }: {
+function useBrowserLogins(tab: BrowserTab | null, tabs: BrowserTab[], loginHintActive: boolean) {
+    const [open, setOpen] = useState(false)
+    const [closed, setClosed] = useState(new Map<string, string>())
+    useEffect(() => {
+        setClosed((previous) => {
+            if (!previous.size) return previous
+            const remaining = new Map([...previous].filter(([id, host]) => {
+                const entry = tabs.find((tab) => tab.id === id)
+                if (!entry) return false
+                const url = new URL(entry.url)
+                return !['http:', 'https:'].includes(url.protocol) || url.hostname === host
+            }))
+            return remaining.size === previous.size ? previous : remaining
+        })
+    }, [tabs])
+    const [loginHintsEnabled, setLoginHintsEnabled] = useState<boolean | null>(null)
+    const loginTabId = tab?.id
+    const loginUrl = tab?.url
+    const loginLoading = tab?.loading
+    const loginHeld = Boolean(tab?.inUse)
+    const loginPage = useMemo(
+        () => ({ active: loginHintActive, id: loginTabId, url: loginUrl, loading: loginLoading, held: loginHeld }),
+        [loginHintActive, loginTabId, loginUrl, loginLoading, loginHeld]
+    )
+    const currentLoginPage = useRef(loginPage)
+    currentLoginPage.current = loginPage
+    const [clearedLoginPage, setClearedLoginPage] = useState<typeof loginPage | null>(null)
+    useEffect(() => {
+        let current = true
+        void window.api.browser.loginHintSettings().then((result) => {
+            if (current && result.ok !== undefined) setLoginHintsEnabled(result.ok)
+        }).catch(() => undefined)
+        return () => { current = false }
+    }, [])
+    const updateLoginHints = async (enabled: boolean): Promise<boolean> => {
+        const result = await window.api.browser.setLoginHintEnabled(enabled).catch(() => null)
+        if (result?.ok === undefined) return false
+        setLoginHintsEnabled(result.ok)
+        return true
+    }
+
+    return {
+        button: (
+            <LoginImport
+                open={open}
+                setOpen={setOpen}
+                currentUrl={tab?.url}
+                onReload={tab ? () => void window.api.browser.history(tab.id, 'reload') : undefined}
+                suggestionsEnabled={loginHintsEnabled}
+                onToggleSuggestions={updateLoginHints}
+                onClear={() => setClearedLoginPage(currentLoginPage.current)}
+            />
+        ),
+        card: loginHintActive && loginHintsEnabled && tab && !loginHeld && tab.url !== 'about:blank'
+            && clearedLoginPage !== loginPage && !closed.has(tab.id) && (
+                <BrowserLoginSuggestion
+                    key={tab.id}
+                    tabId={tab.id}
+                    url={tab.url}
+                    loading={tab.loading}
+                    hidden={open}
+                    onClose={() => setClosed((previous) => new Map(previous).set(tab.id, new URL(tab.url).hostname))}
+                />
+            )
+    }
+}
+
+function BrowserToolbar({ active, loginButton, tab, picking, sessions, onPick, onCancelPick, onNewTab }: {
     active: boolean
+    loginButton: React.ReactNode
     tab: BrowserTab | null
     picking: boolean
     sessions: BrowserSessionChoice[]
@@ -310,7 +393,7 @@ function BrowserToolbar({ active, tab, picking, sessions, onPick, onCancelPick, 
                         ))}
                     </select>
                 </label>
-                <LoginImport currentUrl={tab?.url} onReload={tab ? () => void window.api.browser.history(tab.id, 'reload') : undefined} />
+                {loginButton}
                 <button
                     type="button"
                     data-browser-pick

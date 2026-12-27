@@ -9,7 +9,7 @@ import {
     webContextProviders, webDiagnosticsOptions
 } from '@solhun/feedback-kit-web'
 import { feedbackPageUrl } from '../../utils/feedbackGate'
-import { loadTerminalContext, resolveTerminalTarget, sessionOfNode, terminalExtra, withTerminalEvents } from './terminalContext'
+import { feedbackSafeElement, loadTerminalContext, resolveTerminalTarget, sessionOfNode, terminalExtra, withTerminalEvents } from './terminalContext'
 
 const ENDPOINT = import.meta.env.VITE_DP_FEEDBACK_URL ?? ''
 const TOKEN = import.meta.env.VITE_DP_FEEDBACK_KEY ?? ''
@@ -81,9 +81,10 @@ export default function FeedbackWidget() {
             createReport: async (parts: ReportParts) => {
                 // Every report carries the terminal it is about and what happened to it lately.
                 // Read at submit time; if main does not answer in time the report goes without it.
-                const target = resolveTerminalTarget(parts.element, lastFocusedSessionRef.current)
+                const element = feedbackSafeElement(parts.element)
+                const target = resolveTerminalTarget(element, lastFocusedSessionRef.current)
                 const terminal = await loadTerminalContext(target)
-                return buildReport(parts, {
+                return buildReport({ ...parts, element }, {
                     app: APP_NAME,
                     platform: 'web',
                     sessionId,

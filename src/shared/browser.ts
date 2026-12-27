@@ -97,6 +97,16 @@ export function isAllowedBrowserUrl(raw: string): boolean {
     }
 }
 
+export function browserLoginHostname(url: string | undefined): string {
+    if (!url) return ''
+    try {
+        const { protocol, hostname } = new URL(url)
+        return ALLOWED_PROTOCOLS.has(protocol) ? hostname : ''
+    } catch {
+        return ''
+    }
+}
+
 export function cleanBrowserTags(raw: unknown): string[] {
     if (!Array.isArray(raw)) return []
     const seen = new Set<string>()
@@ -254,13 +264,33 @@ export interface BrowserWindowApi {
     /** Sets the tab's page zoom (1 = 100%). */
     zoom: (id: string, factor: number) => Promise<BrowserResult<BrowserTab>>
     onZoomKey: (listener: (request: BrowserZoomKey) => void) => () => void
-    cookieSources: () => Promise<BrowserResult<BrowserCookieSource[]>>
+    onEscape: (listener: (id: string) => void) => () => void
+    cookieSources: (hostname: string) => Promise<BrowserResult<{ sources: BrowserCookieSource[]; defaultHost: string }>>
     importCookies: (sourceId: string, domains: string[]) => Promise<BrowserResult<BrowserCookieImport>>
     clearCookies: () => Promise<BrowserResult<boolean>>
+    loginHint: (tabId: string) => Promise<BrowserResult<BrowserLoginHint | null>>
+    loginHintSettings: () => Promise<BrowserResult<boolean>>
+    setLoginHintEnabled: (enabled: boolean) => Promise<BrowserResult<boolean>>
+    dismissLoginHint: (tabId: string, hintId: string) => Promise<BrowserResult<boolean>>
+    useLoginHint: (tabId: string, hintId: string, sourceId: string) => Promise<BrowserResult<BrowserLoginOutcome>>
     /** Pages opened before that hold every word of the query. */
     suggest: (query: string) => Promise<BrowserResult<BrowserVisit[]>>
     clearVisits: () => Promise<BrowserResult<boolean>>
 }
+
+export interface BrowserLoginProfile {
+    id: string
+    label: string
+    sharedDomains: string[]
+}
+
+export interface BrowserLoginHint {
+    id: string
+    host: string
+    profiles: BrowserLoginProfile[]
+}
+
+export type BrowserLoginOutcome = 'loaded' | 'still-sign-in' | 'could-not-verify'
 
 export interface BrowserCookieSource {
     id: string
