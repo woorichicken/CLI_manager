@@ -628,9 +628,11 @@ export const BOT_TIDY_PROMPT =
     '[Memory tidy-up] Read MEMORY.md and write a tidy-up draft to ' +
     BOT_TIDY_DRAFT_FILE +
     ' as JSON: {"keep": [lines kept as they are], "merge": [{"from": [two or more lines], "into": "YYYY-MM-DD the one line they become"}], ' +
-    '"retire": [lines moved to memory/archive.md], "add": ["YYYY-MM-DD a new line", at most ' +
+    '"retire": [lines moved to memory/archive.md], "add": ["YYYY-MM-DD a new line"]}. Write at most ' +
     BOT_TIDY_MAX_NEW +
-    ']}. Copy lines word for word. Every line that starts with a date goes in exactly one of keep, merge.from or retire; ' +
+    ' new lines in all: every add counts, and so does every merge.into that is not one of its from lines word for word. Past that, put the old lines in keep as they are and write no more this time. ' +
+    'Merge only lines that state the same fact; never put different facts into one line to have fewer lines. ' +
+    'Copy lines word for word. Every line that starts with a date goes in exactly one of keep, merge.from or retire; ' +
     "lines without a date are your owner's — leave them out, they stay. Retire work state (done, in progress, next): " +
     'it belongs in checklist items. Never write a secret. Write the file once, then stop: do not edit MEMORY.md and do not apply ' +
     'the draft — CLI Manager checks it and writes MEMORY.md itself.'

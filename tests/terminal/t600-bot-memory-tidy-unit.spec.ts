@@ -439,6 +439,15 @@ test.describe('T600 owner section and dating lines (bots-care 12-21)', () => {
         )
     })
 
+    test('the tidy request counts add and reworded merges as one limit, and merges only the same fact', () => {
+        for (const prompt of [BOT_TIDY_PROMPT, botTidyPrompt(SECTIONED), botTidyPrompt(LEGACY)]) {
+            expect(prompt).toContain(`Write at most ${BOT_TIDY_MAX_NEW} new lines in all: every add counts, and so does every merge.into that is not one of its from lines word for word`)
+            expect(prompt).toContain('Past that, put the old lines in keep as they are and write no more this time')
+            expect(prompt).not.toMatch(/a new line", at most/)
+            expect(prompt).toContain('Merge only lines that state the same fact; never put different facts into one line')
+        }
+    })
+
     test('the request for a sectioned file says whose lines are whose and how to date one; a legacy file keeps the old sentence', () => {
         const sectioned = botTidyPrompt(SECTIONED)
         expect(sectioned).not.toMatch(/[\r\n]/)
