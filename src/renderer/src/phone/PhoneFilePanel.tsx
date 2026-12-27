@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { ArrowLeft, Download, FileQuestion, RotateCw, ShieldAlert } from 'lucide-react'
-import type { PhoneFileInfo, PhoneFileRefused } from '../../../shared/phone'
-import { PHONE_API } from '../../../shared/phone'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { ArrowLeft, Download } from 'lucide-react'
+import type { PhoneFileInfo } from '../../../shared/phone'
+import { PhoneFileStatus, usePhoneFile } from './PhoneFileStatus'
 import { HighlightedCode } from '../components/ChatView/markdown/HighlightedCode'
 import { countLines, languageForFence, LINE_ELEMENT_LIMIT } from '../components/ChatView/markdown/highlight'
 import { Markdown } from '../components/ChatView/markdown/Markdown'
@@ -14,8 +14,8 @@ import './phone-file.css'
 
 export interface PhoneFileTarget {
     sessionId: string
-    /** absolute, as the chat resolved it */
     path: string
+    remoteHost?: string
     line?: number
 }
 
@@ -26,8 +26,6 @@ export interface PhoneDockDocTarget {
     sessionId: string | null
 }
 
-type Loaded = { state: 'loading' } | { state: 'offline' } | { state: 'refused'; refused: PhoneFileRefused } | { state: 'ok'; info: PhoneFileInfo }
-
 const MARKDOWN_NAME = /\.(?:md|mdx|markdown)$/i
 
 const formatSize = (bytes: number): string => {
@@ -37,20 +35,6 @@ const formatSize = (bytes: number): string => {
 }
 
 const formatTime = (iso: string): string => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-
-async function fetchFile(target: PhoneFileTarget): Promise<Loaded> {
-    const query = new URLSearchParams({ session: target.sessionId, path: target.path })
-    try {
-        const response = await fetch(`${PHONE_API.file}?${query}`, { credentials: 'same-origin' })
-        const body = (await response.json()) as PhoneFileInfo | PhoneFileRefused | { error?: string }
-        if ('status' in body && body.status === 'ok') return { state: 'ok', info: body }
-        if ('status' in body && body.status === 'refused') return { state: 'refused', refused: body }
-        // the server's own gates (the phone switched off, pairing) answer in their own shape: not a verdict on this file
-        return { state: 'offline' }
-    } catch {
-        return { state: 'offline' }
-    }
-}
 
 /**
  * Lines of a very long file shown at once. Past LINE_ELEMENT_LIMIT, HighlightedCode draws one block of text with no
@@ -145,15 +129,10 @@ function DownloadBody({ info }: { info: Extract<PhoneFileInfo, { kind: 'download
 }
 
 export function PhoneFilePanel({ target, onClose }: { target: PhoneFileTarget; onClose: () => void }) {
-    const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' })
-    const load = useCallback(() => {
-        setLoaded({ state: 'loading' })
-        void fetchFile(target).then(setLoaded)
-    }, [target])
-    useEffect(load, [load])
-
-    const name = loaded.state === 'ok' ? loaded.info.name : (target.path.split('/').pop() ?? target.path)
-    const info = loaded.state === 'ok' ? loaded.info : null
+    const { loaded, retry, offline } = usePhoneFile(target, 'file')
+    const info = loaded.state === 'ok' ? loaded.data : null
+    const imageUrl = loaded.state === 'ok' ? loaded.imageUrl : undefined
+    const name = info?.name ?? target.path.split('/').pop() ?? target.path
     return (
         <div
             className="phone-file-panel"
@@ -168,8 +147,9 @@ export function PhoneFilePanel({ target, onClose }: { target: PhoneFileTarget; o
                     <ArrowLeft size={18} />
                 </button>
                 <span className="phone-header-title" data-testid="phone-file-name">
-                    {name}
+                    <span className="phone-header-name">{name}</span>
                 </span>
+                {target.remoteHost && <span className="phone-host-tag" data-testid="phone-file-host">{target.remoteHost}</span>}
                 {info && info.kind !== 'download' && (
                     <a className="phone-icon-button" href={`${info.rawUrl}&download=1`} download={info.name} aria-label={`Download ${info.name}`} data-testid="phone-file-save">
                         <Download size={18} />
@@ -177,31 +157,14 @@ export function PhoneFilePanel({ target, onClose }: { target: PhoneFileTarget; o
                 )}
             </header>
             <div className="phone-file-body" data-testid="phone-file-body">
-                {loaded.state === 'loading' && (
-                    <p className="phone-file-center phone-file-note" data-testid="phone-file-loading">
-                        Reading from the Mac…
-                    </p>
-                )}
-                {loaded.state === 'offline' && (
-                    <div className="phone-file-center" data-testid="phone-file-offline">
-                        <p className="phone-file-big">The Mac is not answering</p>
-                        <p className="phone-file-path">{target.path}</p>
-                        <button type="button" className="phone-file-button" data-testid="phone-file-retry" onClick={load}>
-                            <RotateCw size={15} aria-hidden="true" /> Retry
-                        </button>
-                    </div>
-                )}
-                {loaded.state === 'refused' && (
-                    <div className="phone-file-center" data-testid="phone-file-refused" data-reason={loaded.refused.reason}>
-                        {loaded.refused.reason === 'protected' ? <ShieldAlert size={24} aria-hidden="true" /> : <FileQuestion size={24} aria-hidden="true" />}
-                        <p className="phone-file-big">{loaded.refused.message}</p>
-                        <p className="phone-file-path">{target.path}</p>
-                    </div>
-                )}
+                {loaded.state !== 'ok' && <PhoneFileStatus target={target} mode="file" loaded={loaded} retry={retry} />}
                 {info?.kind === 'image' && (
                     <div className="phone-file-picture">
-                        {/* the bytes are a request of their own: the Mac can go away between it and the answer above */}
-                        <img src={info.rawUrl} alt={info.name} data-testid="phone-file-image" onError={() => setLoaded({ state: 'offline' })} />
+                        <img
+                            src={imageUrl ?? info.rawUrl} alt={info.name} data-testid="phone-file-image"
+                            onLoad={() => { if (imageUrl) URL.revokeObjectURL(imageUrl) }}
+                            onError={offline}
+                        />
                     </div>
                 )}
                 {/* HTML reads as code here; the document view takes this place (decision 0011) */}

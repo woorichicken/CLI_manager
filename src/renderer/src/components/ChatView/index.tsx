@@ -611,7 +611,9 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
             sessionId,
             transport,
             openPath: (target: string, mode?: ChatOpenMode) => {
+                if (!canOpenFiles) return
                 const { path, line } = fileLineTarget(target)
+                if (remoteHost && transport.openRemoteFile) return transport.openRemoteFile(sessionId, path, line ?? undefined)
                 if (remoteHost && transport.fetchRemoteFile) {
                     // the host's path: copied here first (decision 0026), then shown like a file of this Mac
                     setChatNotice(`Copying ${path} from ${remoteHost}…`)
@@ -625,13 +627,11 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                     }).catch(() => setChatNotice(`Could not copy ${path} from ${remoteHost}.`))
                     return
                 }
-                transport.openFile(sessionId, resolveChatPath(path, cwd, home), line ?? undefined, mode)
+                if (!remoteHost) transport.openFile(sessionId, resolveChatPath(path, cwd, home), line ?? undefined, mode)
             },
             // a touch screen has no ⌘ or ⌥ to press: its links say only what they open
             openTitle: (target: string) => (touch ? `Open ${target}` : chatOpenTitle(target, isMac)),
-            // a remote session's paths are the host's: words, not links to a file of the same name here
-            // a remote session's paths are the host's: copied from there when the app can (fetchRemoteFile), else words
-            canOpenPaths: canOpenFiles && (!remoteHost || Boolean(transport.fetchRemoteFile)),
+            canOpenPaths: canOpenFiles && (!remoteHost || Boolean(transport.openRemoteFile || transport.fetchRemoteFile)),
             openSessionLink: onSessionLink,
             documents: drawsDocuments
                 ? {

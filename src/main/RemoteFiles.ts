@@ -4,10 +4,13 @@ import type { Readable, Writable } from 'stream'
 import { createHash, randomBytes } from 'crypto'
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'fs'
 import { basename, join } from 'path'
-import { shQuote } from '../shared/remoteSession'
+import { isValidRemoteHost, shQuote } from '../shared/remoteSession'
 import type { AttachResult, RemoteFileResult } from '../shared/conversation'
 import { MAX_ATTACH_BYTES } from '../shared/conversation'
-import { isProtectedPath } from './phone/phoneFileAccess'
+import { fileExtension } from '../shared/fileKinds'
+import { PHONE_MAX_DOWNLOAD_BYTES, PHONE_MAX_DOC_BYTES, type PhoneFileRefusal } from '../shared/phone'
+import { phoneHostBytes, phoneHostCheck, phoneReadScript } from './phone/phoneHostRead'
+import { isProtectedPath, MAX_PATH_BYTES, usablePath } from './phone/phoneFileAccess'
 import { remoteSyncCommand } from './RemoteTranscripts'
 import { resolveChatPath } from '../renderer/src/components/ChatView/chatLib'
 
@@ -50,8 +53,62 @@ export function tidyHostPath(path: string): string {
     return path === '/~' || path.startsWith('/~/') ? path.slice(1) : path
 }
 
+export type PhoneHostFile =
+    | { ok: true; bytes: Buffer; requested: string; name: string; extension: string; modifiedAt: string }
+    | { ok: false; reason: PhoneFileRefusal }
+
 export class RemoteFiles {
     constructor(private readonly deps: RemoteFilesDeps) {}
+
+    session(id: string): RemoteFileSession | null {
+        return this.deps.session(id)
+    }
+
+    async phoneNamed(id: string, requested: string): Promise<boolean> {
+        const session = this.session(id)
+        if (!session) return false
+        const names = await this.deps.mentioned(id, session.cwd)
+        return [...names].some(name => tidyHostPath(name) === requested)
+    }
+
+    async fetchPhone(sessionId: string, raw: string, signal: AbortSignal): Promise<PhoneHostFile> {
+        const session = this.session(sessionId)
+        if (!session || !isValidRemoteHost(session.host)) return { ok: false, reason: 'unknown_session' }
+        if (!raw || Buffer.byteLength(raw) > MAX_PATH_BYTES || /[\u0000-\u001f\u007f]/.test(raw)) return { ok: false, reason: 'bad_path' }
+        const requested = remoteChatPath(raw, session.cwd)
+        if (!session.cwd && !requested.startsWith('/') && !requested.startsWith('~/')) return { ok: false, reason: 'unknown_cwd' }
+        const absolute = requested.startsWith('~/') ? '/' + requested : requested
+        if (usablePath(absolute) !== absolute) return { ok: false, reason: 'bad_path' }
+        const refused = (): PhoneFileRefusal | null => {
+            if (signal.aborted) return 'revoked'
+            const latest = this.session(sessionId)
+            if (!latest) return 'unknown_session'
+            return latest.host === session.host && latest.cwd === session.cwd ? null : 'session_changed'
+        }
+        if (!(await this.phoneNamed(sessionId, requested))) return { ok: false, reason: 'not_mentioned' }
+        const beforeProbe = refused()
+        if (beforeProbe) return { ok: false, reason: beforeProbe }
+
+        const limit = Math.min(REMOTE_FILE_MAX_BYTES, PHONE_MAX_DOWNLOAD_BYTES, PHONE_MAX_DOC_BYTES)
+        const ask = async (size: number, timeout: number, fingerprint?: string) => {
+            const marker = `CLIM-PHONE-${randomBytes(16).toString('hex')}`
+            const script = phoneReadScript(requested, session.cwd, limit, marker, fingerprint)
+            const output = await this.ssh(session.host, script, size + 64 * 1024, timeout, undefined, signal)
+            return output && afterSentinel(output, marker)
+        }
+        const probe = await ask(0, PROBE_TIMEOUT_MS)
+        const beforeCopy = refused()
+        if (beforeCopy) return { ok: false, reason: beforeCopy }
+        if (!probe) return { ok: false, reason: 'unreachable' }
+        const checked = phoneHostCheck(probe, limit)
+        if (!checked.ok) return checked
+        const copy = await ask(checked.size, COPY_TIMEOUT_MS, checked.fingerprint)
+        const afterCopy = refused()
+        if (afterCopy) return { ok: false, reason: afterCopy }
+        const bytes = phoneHostBytes(copy, checked.size)
+        if (typeof bytes === 'string') return { ok: false, reason: bytes }
+        return { ok: true, bytes, requested, name: basename(requested).normalize('NFC'), extension: fileExtension(checked.real), modifiedAt: checked.modifiedAt }
+    }
 
     /** `maxBytes`: a smaller limit than the app's own — the host says the size before anything is copied. */
     async fetch(sessionId: string, raw: string, maxBytes = REMOTE_FILE_MAX_BYTES): Promise<RemoteFileResult> {
@@ -120,7 +177,7 @@ export class RemoteFiles {
         rmSync(join(this.deps.dir, sessionId), { recursive: true, force: true })
     }
 
-    private ssh(host: string, script: string, maxBytes: number, timeoutMs: number, input?: Uint8Array): Promise<Buffer | null> {
+    private ssh(host: string, script: string, maxBytes: number, timeoutMs: number, input?: Uint8Array, signal?: AbortSignal): Promise<Buffer | null> {
         mkdirSync(this.deps.controlDir, { recursive: true, mode: 0o700 })
         return new Promise((resolve) => {
             const chunks: Buffer[] = []
@@ -139,20 +196,27 @@ export class RemoteFiles {
                 child.stdin.on('error', () => undefined)
                 child.stdin.end(Buffer.from(input.buffer, input.byteOffset, input.byteLength))
             }
-            const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs)
+            const stop = (): void => {
+                chunks.length = 0
+                child.kill('SIGKILL')
+            }
+            signal?.addEventListener('abort', stop, { once: true })
+            const timer = setTimeout(stop, timeoutMs)
             child.stdout.on('data', (chunk: Buffer) => {
                 size += chunk.length
-                if (size > maxBytes) {
-                    child.kill('SIGKILL')
+                if (signal?.aborted || size > maxBytes) {
+                    stop()
                     return
                 }
                 chunks.push(chunk)
             })
             child.on('error', () => {
+                signal?.removeEventListener('abort', stop)
                 clearTimeout(timer)
                 resolve(null)
             })
             child.on('close', (code) => {
+                signal?.removeEventListener('abort', stop)
                 clearTimeout(timer)
                 resolve(code === 0 && size <= maxBytes ? Buffer.concat(chunks) : null)
             })

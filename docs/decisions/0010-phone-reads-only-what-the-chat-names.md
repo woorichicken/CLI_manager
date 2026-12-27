@@ -101,3 +101,55 @@ decision's road and no other: `/api/phone/chat/<id>/image?ref=attachment:<path>`
 in the attachments folder (as on the Mac — any other picture the chat names stays a chip) and be a picture, and is held to the phone's picture limit (`PHONE_IMAGE_PREVIEW_BYTES`, 10 MB) — over it, or refused at any
 step, the answer is `{ image: null }` and the bubble keeps its chip. A view-only device keeps the chip. Nothing new is
 granted: it is the same file a tap on the chip already opens in the file panel.
+
+## Amendment 2026-12-27 — a file named by a session on another Mac
+
+A tap in a remote chat asks for one file. When a phone connected to one Mac reads a session on another,
+the same path on the first Mac can point at somebody else's work. The phone never gets the desktop
+preview's copy or permission to read its folder.
+
+- A device that can type sends `POST /api/phone/remote-file` with the session, the link and whether
+  to open a document. The existing phone access, origin and page checks apply on open and on raw reads.
+  Frame navigation uses the grant saved at open, as in [0011](0011-phone-documents-in-a-sandboxed-frame.md).
+  A watching device sees plain text. Remote `@` search stays empty.
+- `RemoteFiles.fetchPhone` gets the destination and folder from the session. It checks
+  `ConversationService.remoteMentionedPaths` before any file SSH request. An unmentioned path gives the
+  same refusal whether it exists or not. SSH with tmux, daemon sessions and host-owned sessions use
+  this same route. Without a recorded remote folder only absolute and `~/` paths can be resolved.
+  A failure never falls back to a local path.
+- `phoneHostRead` uses Python 3 on the host. The probe reports the host's home and real home, the
+  resolved file, moved protected locations, matching home, temp or session roots, and file identity.
+  On macOS it checks for developer tools before running the system Python to avoid an install prompt.
+  The host also returns the spelling on disk from `F_GETPATH` on macOS. Other hosts use the resolved
+  spelling. Older versions of Python on macOS use command 50 when the constant is missing.
+  Only a missing or unexecutable Python, including missing developer tools for the system Python,
+  triggers the Python notice. Other abnormal exits give a read error.
+  The phone checks roots first, then protection on requested, resolved and stored names,
+  then regular file type and the 64 MiB limit. If permission to get the stored name is denied,
+  the available names still decide folder and protection refusals before the read error. No copy starts.
+  A second SSH request checks the probe again, walks the resolved path without
+  following new links, opens nonblocking, and verifies the descriptor and the path before and after
+  the bounded read. Changed results are discarded. A host without the helper runtime cannot serve a file.
+- `PhoneRemoteFiles` holds the bytes in memory for at most 30 minutes, eight files or 128 MiB across
+  the server. Each random address grants one file for the paired device ID or the Tailscale owner's
+  login. The owner's address can change between IPv4 and IPv6. Owner API calls still require a valid
+  tailnet address. Every request checks the session, destination and folder. Opens and raw reads
+  check the conversation each time. Frame GETs for one address can share one conversation check
+  for three seconds from its start. A negative answer removes the address.
+  Disconnect, session removal and switching the phone server off cancel transfers and discard grants.
+  The server accepts two concurrent fetches, one per owner. Previews (frames and inline images)
+  and downloads each have four slots, two per owner, sharing the same snapshot store. Removing
+  a snapshot stops its previews. A stalled response gets ten seconds to make progress. A busy
+  open or picture offers Retry.
+  File events contain kind and size on success. Refusals for protected, outside or unmentioned paths
+  record the reason alone. Text previews use the same masking and preview limits as local ones.
+- HTML uses [0011](0011-phone-documents-in-a-sandboxed-frame.md)'s sandbox, bridge and Send sheet.
+  Only the document itself loads. A note warns that pictures may be missing. A line link shows source.
+  The phone displays the Mac label it already has. Both panels leave the chat and its draft mounted.
+
+The protected list is one for this Mac's files, another Mac's files on the desktop and the phone's remote files. Names are
+compared more widely for a refusal than for an allowed root, so the wider comparison can only refuse.
+
+The cost is two SSH requests per successful tap and bounded memory on the connected Mac. A report
+that needs adjacent assets must embed them or be opened on its Mac. Reverting this change restores
+plain text links on the phone. No saved settings or host installation need to change.

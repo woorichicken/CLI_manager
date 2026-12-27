@@ -1513,8 +1513,8 @@ export class ConversationService {
             if (!read) return new Set()
             if (read.changed) this.bump(sessionId, entry)
             return new Set([...mentionedPaths(read.turns, remoteCwd, REMOTE_CHAT_HOME)].map(tidyHostPath))
-        } catch (error) {
-            console.error('[conversation] remote mentions failed', sessionId, error)
+        } catch {
+            console.error('[conversation] remote mentions failed', sessionId)
             return new Set()
         } finally {
             this.dropIfIdle(sessionId, entry)

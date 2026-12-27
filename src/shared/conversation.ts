@@ -816,9 +816,10 @@ export interface ChatTransport {
     openDocument?(sessionId: string, path: string, request: ChatDocumentRequest, remote: boolean): Promise<ChatDocumentResult>
     /**
      * A remote session's chat (decision 0026 · 0018): copies a file the conversation names from the host to this Mac, to
-     * be shown with openFile. Absent (a phone): a remote chat's paths stay words.
+     * be shown with openFile.
      */
     fetchRemoteFile?(sessionId: string, path: string): Promise<RemoteFileResult>
+    openRemoteFile?(sessionId: string, path: string, line?: number): void
     /** A remote session's chat: writes an attached file on the host and answers the host's path. Absent: attaching is refused there. */
     uploadRemoteAttachment?(sessionId: string, file: File): Promise<AttachResult>
     /** Opens a web address outside the app. */

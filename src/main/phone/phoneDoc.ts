@@ -27,10 +27,11 @@ import { readJson, send } from './PhoneServer'
 const TOKEN_TTL_MS = 30 * 60 * 1000
 /** Past this a device's oldest token goes: a panel is one document, these are the ones not yet expired. */
 const TOKENS_PER_OWNER = 8
-const TITLE_SCAN_BYTES = 64 * 1024
+export const TITLE_SCAN_BYTES = 64 * 1024
 const CHARSET_SCAN_BYTES = 1024
+export const documentBridge = Buffer.from(`<script>${PHONE_DOC_BRIDGE}</script>`, 'latin1')
 
-const DOCUMENT_EXTENSIONS = new Set(['html', 'htm'])
+export const DOCUMENT_EXTENSIONS = new Set(['html', 'htm'])
 
 /** What a page may load from beside itself. Nothing else leaves the folder: `.env` and `.json` are not here. */
 const FILE_TYPES: Record<string, string> = {
@@ -136,7 +137,7 @@ const headerOf = (req: http.IncomingMessage, name: string): string | null => {
 }
 
 /** `<scheme>://<host>/doc/<token>/`. The Host passed `hostAllowed`; serve says https. */
-function tokenBase(req: http.IncomingMessage, token: string): string {
+export function tokenBase(req: http.IncomingMessage, token: string): string {
     const scheme = headerOf(req, 'x-forwarded-proto') === 'https' ? 'https' : 'http'
     return `${scheme}://${headerOf(req, 'host')}${PHONE_DOC_PREFIX}${token}/`
 }
@@ -208,7 +209,7 @@ const REFUSAL_MESSAGE: Record<PhoneDocRefusal, string> = {
     not_html: 'Not an HTML document'
 }
 
-function refuse(res: http.ServerResponse, reason: PhoneDocRefusal): void {
+export function refuseDocument(res: http.ServerResponse, reason: PhoneDocRefusal): void {
     const body: PhoneDocRefused = { status: 'refused', reason, message: REFUSAL_MESSAGE[reason] }
     send(res, REFUSAL_STATUS[reason], body)
 }
@@ -264,10 +265,10 @@ export async function handlePhoneDocOpen(req: http.IncomingMessage, res: http.Se
         return
     }
     const body = await readJson(req)
-    if (deps.role !== 'drive') return refuse(res, 'view_only')
-    if (!deps.stillAllowed()) return refuse(res, 'revoked')
+    if (deps.role !== 'drive') return refuseDocument(res, 'view_only')
+    if (!deps.stillAllowed()) return refuseDocument(res, 'revoked')
     const asked = await documentSource(body, deps)
-    if (typeof asked === 'string') return refuse(res, asked)
+    if (typeof asked === 'string') return refuseDocument(res, asked)
     const { source, sessionId, rawQuery } = asked
     const note = (detail: string): void => {
         // a Dock row with no session has no event log to write in
@@ -276,17 +277,17 @@ export async function handlePhoneDocOpen(req: http.IncomingMessage, res: http.Se
     const result = await openGrantedFile(source, { role: deps.role, fetchSite: headerOf(req, 'sec-fetch-site'), home: deps.files.home, ...(deps.files.protectedPlaces ? { protectedPlaces: deps.files.protectedPlaces } : {}) })
     if (!result.ok) {
         if (result.reason === 'protected' || result.reason === 'outside_roots' || result.reason === 'not_mentioned') note(`document refused (${result.reason})`)
-        return refuse(res, result.reason)
+        return refuseDocument(res, result.reason)
     }
     const { file } = result
     try {
         // the name on disk: a link called report.html that points at notes.txt is notes.txt
         const real = await realpath(path.normalize(source.path))
-        if (!DOCUMENT_EXTENSIONS.has(fileExtension(real))) return refuse(res, 'not_html')
-        if (file.size > PHONE_MAX_DOC_BYTES) return refuse(res, 'too_large')
-        if (!deps.stillAllowed()) return refuse(res, 'revoked')
+        if (!DOCUMENT_EXTENSIONS.has(fileExtension(real))) return refuseDocument(res, 'not_html')
+        if (file.size > PHONE_MAX_DOC_BYTES) return refuseDocument(res, 'too_large')
+        if (!deps.stillAllowed()) return refuseDocument(res, 'revoked')
         const head = await headOf(file.handle, Math.min(file.size, TITLE_SCAN_BYTES))
-        if (documentCharset(head) === null) return refuse(res, 'not_html')
+        if (documentCharset(head) === null) return refuseDocument(res, 'not_html')
         const root = path.dirname(real)
         const realHome = await realpath(deps.files.home).catch(() => deps.files.home)
         const sideFiles = !(await sharedFolders(deps.files.home)).has(root)
@@ -355,23 +356,28 @@ const mayLoad = (name: string): boolean => {
 
 const notFound = (res: http.ServerResponse): void => send(res, 404, { error: 'not_found' })
 
+export function allowDocumentRequest(req: http.IncomingMessage, res: http.ServerResponse): boolean {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+        send(res, 405, { error: 'method' })
+        return false
+    }
+    if (req.headers['tailscale-funnel-request'] !== undefined) {
+        send(res, 403, { error: 'funnel' })
+        return false
+    }
+    if (!isLoopbackAddress(req.socket.remoteAddress)) {
+        send(res, 403, { error: 'not_local' })
+        return false
+    }
+    return true
+}
+
 /**
  * `GET /doc/<token>/<path>`. Order: the method, Funnel and this Mac (what decidePhoneAccess asks first — this route is
  * outside `/api/`, so nothing else asks), the token, whoever minted it may still, the path, then openGrantedFile.
  */
 export async function handlePhoneDocFile(req: http.IncomingMessage, res: http.ServerResponse, url: URL, deps: PhoneDocServeDeps): Promise<void> {
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
-        send(res, 405, { error: 'method' })
-        return
-    }
-    if (req.headers['tailscale-funnel-request'] !== undefined) {
-        send(res, 403, { error: 'funnel' })
-        return
-    }
-    if (!isLoopbackAddress(req.socket.remoteAddress)) {
-        send(res, 403, { error: 'not_local' })
-        return
-    }
+    if (!allowDocumentRequest(req, res)) return
     const match = /^\/doc\/([A-Za-z0-9_-]+)\/(.+)$/.exec(url.pathname)
     const token = match ? deps.tokens.use(match[1]) : null
     if (!match || !token || !deps.files || !deps.stillAllowed(token.access)) return notFound(res)
@@ -429,7 +435,7 @@ async function serveDocument(req: http.IncomingMessage, res: http.ServerResponse
         return notFound(res)
     }
     const at = bridgeOffset(head)
-    const bridge = Buffer.from(`<script>${PHONE_DOC_BRIDGE}</script>`, 'latin1')
+    const bridge = documentBridge
     res.setHeader('Content-Type', `text/html; charset=${charset}`)
     res.setHeader('Content-Length', String(file.size + bridge.length))
     streamBytes(req, res, file, at, Buffer.concat([head.subarray(0, at), bridge]), access, deps)
