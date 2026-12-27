@@ -1,8 +1,9 @@
 import { PHONE_CHAT_TURN_PAGE, type ChatPreferences } from '../../../shared/conversation'
+import { PhoneEndSheet } from './PhoneEndSheet'
 import { PhoneHostTag } from './SessionRow'
 import { carryDraft } from '../components/ChatView/draftHandoff'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Bell, MessageSquareText, PanelLeft, MoreHorizontal, Network, Search, StickyNote, TerminalSquare, X } from 'lucide-react'
+import { Bell, CircleStop, MessageSquareText, PanelLeft, MoreHorizontal, Network, Search, StickyNote, TerminalSquare, X } from 'lucide-react'
 import { sendChatCommand } from '../components/ChatView/chatContext'
 import type { PhoneRole, PhoneSession, PhoneSessionState } from '../../../shared/phone'
 import { ChatView } from '../components/ChatView'
@@ -47,6 +48,7 @@ export function SessionScreen({
     session,
     lens,
     role,
+    onEnded,
     onLens,
     onMenu,
     showMenuButton,
@@ -67,6 +69,7 @@ export function SessionScreen({
     session: PhoneSession
     lens: SessionLens
     role: PhoneRole
+    onEnded: (id: string) => void
     onLens: (lens: SessionLens) => void
     onMenu: () => void
     showMenuButton: boolean
@@ -128,7 +131,13 @@ export function SessionScreen({
         document.addEventListener('pointerdown', close)
         return () => document.removeEventListener('pointerdown', close)
     }, [moreOpen])
-    useEffect(() => setMemoOpen(false), [session.id])
+    const [endingId, setEndingId] = useState<string | null>(null)
+    const cancelEnd = useCallback(() => setEndingId(null), [])
+    useEffect(() => {
+        setMemoOpen(false)
+        setMoreOpen(false)
+        setEndingId(null)
+    }, [session.id])
     // the Related sheet (Map › Around › List on the Mac): PhoneApp keeps its history entry, so Back closes it
     const closeRelated = onCloseRelated ?? (() => undefined)
     // renaming (0a4bdfff, drive devices): the name the Mac kept shows until the list brings it
@@ -236,6 +245,11 @@ export function SessionScreen({
                             >
                                 <Network size={16} aria-hidden="true" /> Related sessions
                             </button>
+                            {role === 'drive' && (
+                                <button type="button" role="menuitem" className="phone-menu-item is-danger" data-testid="phone-session-end" onClick={() => setEndingId(session.id)}>
+                                    <CircleStop size={16} aria-hidden="true" /> End session
+                                </button>
+                            )}
                         </div>
                     )}
                 </div>
@@ -318,6 +332,9 @@ export function SessionScreen({
                     </>
                 )}
             </div>
+            {role === 'drive' && endingId === session.id && (
+                <PhoneEndSheet session={{ ...session, name: shownName }} onCancel={cancelEnd} onEnded={onEnded} />
+            )}
             {relatedOpen && (
                 <PhoneRelatedSheet
                     key={session.id}

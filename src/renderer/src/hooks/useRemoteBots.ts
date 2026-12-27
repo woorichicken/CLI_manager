@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react'
-import type { RemoteBotHost } from '../../../shared/remoteBots'
+import { REMOTE_BOTS_REFRESH_MS, type RemoteBotHost } from '../../../shared/remoteBots'
 import type { TerminalSession } from '../../../shared/types'
 
 export interface RemoteBotMark {
@@ -24,8 +24,7 @@ interface Known {
     marks: ReadonlyMap<string, RemoteBotMark>
 }
 
-/** Each read is an ssh call per host: slower than this Mac's own folder, and none while the window is away. */
-export const REMOTE_BOTS_REFRESH_MS = 20_000
+export { REMOTE_BOTS_REFRESH_MS }
 
 /** The window is in front: nobody looks at the rows otherwise, so another Mac is not asked. */
 function windowInFront(): boolean {

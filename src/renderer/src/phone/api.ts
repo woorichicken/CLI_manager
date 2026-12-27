@@ -38,7 +38,8 @@ export const getMe = (): Promise<PhoneMe> => getJson<PhoneMe>(PHONE_API.me)
 
 export const pair = (code: string, label: string): Promise<PhonePairResult> => postJson<PhonePairResult>(PHONE_API.pair, { code, label })
 
-export const getSessions = (): Promise<PhoneSessionsResponse> => getJson<PhoneSessionsResponse>(PHONE_API.sessions)
+export const getSessions = (remoteBots = false): Promise<PhoneSessionsResponse> =>
+    getJson<PhoneSessionsResponse>(remoteBots ? `${PHONE_API.sessions}?remoteBots=1` : PHONE_API.sessions)
 
 export async function getDock(): Promise<PhoneDockResponse> {
     const list = await getJson<PhoneDockResponse>(PHONE_API.dock)

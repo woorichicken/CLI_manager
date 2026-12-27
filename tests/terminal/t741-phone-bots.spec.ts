@@ -346,3 +346,110 @@ test('T741 phone: the Bots group — rows, a tap talks (an asleep bot opened onc
     expect(await fromPhone(phone, 'GET', '/api/phone/bots/sleepy/questions')).toEqual([404, 'unknown_bot'])
     expect(await fromPhone(phone, 'POST', '/api/phone/bots/sleepy/open')).toEqual([404, 'unknown_bot'])
 })
+
+test('T1789 phone: remote bots by Mac, folded questions, existing chat only and no remote reads outside the list', async () => {
+    const home = tempDir('climanger-t1789-')
+    const status = path.join(home, 'status.json')
+    fs.writeFileSync(status, JSON.stringify({ BackendState: 'Running', Self: { UserID: 42, DNSName: 'studio.tail1234.ts.net.', TailscaleIPs: ['100.100.1.1'] }, User: { '42': { LoginName: OWNER } } }))
+    const project = path.join(home, 'Forest')
+    fs.mkdirSync(project)
+    const dir = path.join(home, 'claude', 'projects', claudeProjectSlug(project))
+    fs.mkdirSync(dir, { recursive: true })
+    const sessions = ['Lake trail', 'Forest notes'].map((name, i) => {
+        const conv = `00000000-0000-4000-8000-00000000178${i}`
+        const transcript = path.join(dir, conv + '.jsonl')
+        fs.writeFileSync(transcript, '')
+        return { id: 'trail-' + i, name, cliToolName: 'claude', cliSessionId: conv, cliCommand: `node ${MOCK} --transcript ${transcript}` }
+    })
+    ctx = await launchAppWithWorkspaces([{ id: 'forest', path: project, name: 'Forest', sessions }], {
+        settings: { phone: { enabled: true, port: 0 }, showHomeWorkspace: false },
+        env: { CLIMANAGER_HOME: path.join(home, 'app'), CLAUDE_CONFIG_DIR: path.join(home, 'claude'), CLIMANAGER_PHONE_TAILSCALE_STATUS: status }
+    })
+    const { app, page } = ctx
+    await expect.poll(() => page.evaluate(() => window.api.getPhoneState().then(s => s.running))).toBe(true)
+    const base = `http://127.0.0.1:${(await page.evaluate(() => window.api.getPhoneState())).port}/`
+    const { phone, cdp } = await openPhone(app, base, 't1789')
+    await phone.addInitScript(() => {
+        const read = window.fetch.bind(window)
+        window.fetch = async (...args) => {
+            const res = await read(...args)
+            const url = new URL(res.url)
+            if (url.pathname.startsWith('/api/phone/bots/')) sessionStorage.setItem('botAction', url.pathname)
+            if (url.pathname !== '/api/phone/sessions') return res
+            const list = await res.json()
+            const remote = url.searchParams.get('remoteBots') === '1'
+            sessionStorage.setItem('lastList', remote ? 'remote' : 'local')
+            if (!remote) return Response.json(list)
+            if (sessionStorage.getItem('apiOff')) return Response.json({ ...list, remoteBotsApiOff: true })
+            list.remoteBots = ['Trail guide', 'Trail guide', 'Weather', 'Photos', 'Plants', 'Weekend', 'Field notes', 'Maps'].map((displayName, i) => ({
+                name: i < 2 ? 'guide' : 'bot-' + i, displayName, hostName: i === 1 ? 'Studio' : 'Mini', hostId: i === 1 ? 'studio' : 'mini',
+                sessionId: i < 2 ? 'trail-' + i : null, state: i < 2 ? (i ? 'waiting' : 'working') : undefined,
+                unavailable: i < 2 ? undefined : i === 2 ? 'not_shown' : i === 3 ? 'offline' : 'asleep',
+                needsYou: i === 1 ? 2 : 0, todo: 0
+            }))
+            if (sessionStorage.getItem('mixed')) {
+                list.bots = [{ name: 'guide', sessionId: null, needsYou: 1, todo: 0 }]
+                list.remoteBotProblems = [{ hostId: 'desk', hostName: 'Desk', reason: 'offline' }]
+            }
+            return Response.json(list)
+        }
+    })
+    const toggle = '[data-testid="phone-bots-toggle"]'
+    const group = phone.getByTestId('phone-bots')
+    const rows = group.getByTestId('phone-bot-row')
+    const capture = async (name: string) => {
+        const folder = process.env.T1789_SHOTS
+        if (!folder) return
+        fs.mkdirSync(folder, { recursive: true })
+        await phone.waitForTimeout(220)
+        await phone.screenshot({ path: path.join(folder, name + '.png'), scale: 'css' })
+    }
+    for (const theme of ['dark', 'light']) {
+        for (const width of [344, 390]) {
+            await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: width === 344 ? 758 : 844, deviceScaleFactor: 1, mobile: true })
+            await phone.evaluate(value => localStorage.setItem('phone-theme', value), theme)
+            await phone.reload()
+            await expect(rows).toHaveCount(8)
+            await expect(phone.locator('html')).toHaveAttribute('data-phone-theme', theme)
+            await expect(rows.nth(0)).toContainText('Mini')
+            await expect(rows.nth(1)).toContainText('Studio')
+            await expect(rows.nth(2)).toContainText('Not shown here')
+            await expect(rows.nth(3)).toContainText('Offline')
+            await expect(rows.nth(4)).toContainText('Asleep')
+            for (const i of [2, 3, 4]) await expect(rows.nth(i)).toBeDisabled()
+            await expect(group.getByTestId('phone-bot-needs')).toHaveCount(0)
+            expect(await group.evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0)
+            await capture(`${theme}-${width}-bots`)
+            await tap(cdp, phone, toggle)
+            await expect(rows).toHaveCount(0)
+            await phone.reload()
+            await expect(phone.locator(toggle)).toHaveAttribute('aria-expanded', 'false')
+            await expect(phone.locator(toggle)).toContainText('2 waiting')
+            await capture(`${theme}-${width}-fold`)
+            await tap(cdp, phone, toggle)
+            await expect(rows).toHaveCount(8)
+        }
+    }
+    await phone.evaluate(() => sessionStorage.setItem('apiOff', 'true'))
+    await phone.reload()
+    await expect(group.locator('.phone-bot-problem')).toHaveText(['This Mac’s Control API is off, so bots on other Macs are not read.'])
+    await capture('api-off')
+    await phone.evaluate(() => {
+        sessionStorage.removeItem('apiOff')
+        sessionStorage.setItem('mixed', 'true')
+    })
+    await phone.reload()
+    await expect(rows).toHaveCount(9)
+    await expect(group.locator('.phone-bot-problem')).toHaveText(['Desk — Offline'])
+    await expect(phone.locator(toggle)).toContainText('3 waiting')
+    await capture('mixed')
+    await tap(cdp, phone, botRow('guide') + '[data-host-id="studio"]')
+    await expect(phone).toHaveURL(base + '?session=trail-1&view=chat')
+    await expect(phone.getByTestId('phone-lens-chat')).toHaveAttribute('aria-pressed', 'true')
+    await expect.poll(() => phone.evaluate(() => sessionStorage.getItem('lastList'))).toBe('local')
+    await tap(cdp, phone, '[data-testid="phone-menu-button"]')
+    await expect(rows).toHaveCount(9)
+    await tap(cdp, phone, botRow('guide') + '[data-host-id="mini"]')
+    await expect(phone).toHaveURL(base + '?session=trail-0&view=chat')
+    expect(await phone.evaluate(() => sessionStorage.getItem('botAction'))).toBeNull()
+})

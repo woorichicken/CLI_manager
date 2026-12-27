@@ -155,13 +155,6 @@ export function PhoneApp() {
     // back older than the list already shown is dropped (phone-gap ②, independent review).
     const listSeq = useRef(0)
     const shownSeq = useRef(0)
-    const readList = useCallback(async (): Promise<PhoneSessionsResponse | null> => {
-        const seq = ++listSeq.current
-        const next = await getSessions()
-        if (seq < shownSeq.current) return null
-        shownSeq.current = seq
-        return next
-    }, [])
     // the box paints a picked `@` session — name and link — blue by its name (a9ed0f1c, mentionNameFor): on the Mac
     // App fills that catalog from its state; here the list's rows are the sessions the phone knows by name
     useEffect(() => {
@@ -202,6 +195,16 @@ export function PhoneApp() {
     const [refreshing, setRefreshing] = useState(false)
     const refreshTicket = useRef(0)
     const wide = useWide()
+    const session = data?.sessions.find((s) => s.id === route.sessionId) ?? null
+    const showList = wide || !session || drawer
+    const requestBots = showList && (wide || !route.sessionId || !!data) && !boardOpen && !mapOpen && !workPanel && !usageOpen && !route.dockPanel
+    const readList = useCallback(async (): Promise<PhoneSessionsResponse | null> => {
+        const seq = ++listSeq.current
+        const next = await getSessions(requestBots && document.visibilityState === 'visible')
+        if (seq < shownSeq.current) return null
+        shownSeq.current = seq
+        return next
+    }, [requestBots])
     const chatSettings = usePhoneChatSettings()
     const edge = useRef<{ x: number; y: number } | null>(null)
     const [droplet, setDroplet] = useState<Droplet | null>(null)
@@ -641,7 +644,6 @@ export function PhoneApp() {
         )
     if (me.access === 'none') return <PairScreen reason={me.reason} onPaired={loadMe} />
 
-    const session = data?.sessions.find((s) => s.id === route.sessionId) ?? null
     const lens: SessionLens = route.view ?? (session ? rememberedLens(session.id) : null) ?? 'chat'
     const open = (next: PhoneSession): void => {
         setDrawer(false)
@@ -655,8 +657,13 @@ export function PhoneApp() {
     const renamedFromList = (id: string, name: string): void => {
         setData((current) => (current ? { ...current, sessions: current.sessions.map((s) => (s.id === id ? { ...s, name } : s)) } : current))
     }
-    // ended from the list (f683eafe r2): the row goes now, not at the next poll; an open session falls back to the list
-    const endedFromList = (id: string): void => {
+    const sessionEnded = (id: string): void => {
+        shownSeq.current = ++listSeq.current
+        if (lastSessionId.current === id) lastSessionId.current = null
+        if (openIdRef.current === id) {
+            setDrawer(false)
+            navigate(null, null, true)
+        }
         setData((current) => (current ? { ...current, sessions: current.sessions.filter((s) => s.id !== id) } : current))
     }
     // pinned or moved from the list (decision 0009 amendment 2026-12-03): main orders the list, so read it now
@@ -680,7 +687,7 @@ export function PhoneApp() {
         setDrawer(false)
         navigate(childId, 'chat')
         if (!data?.sessions.some((s) => s.id === childId)) {
-            void getSessions().then(setData).catch(() => undefined)
+            changedFromList()
         }
     }
     const openBotSession = (sessionId: string): void => {
@@ -699,7 +706,6 @@ export function PhoneApp() {
         const target = data?.sessions.find((s) => s.id === sessionId)
         if (target) navigate(target.id, target.agent ? rememberedLens(target.id) ?? 'chat' : 'terminal', true)
     }
-    const showList = wide || !session || drawer
     const tabbarShown = wide || (!dockPanelOpen && !usageOpen)
     const onSessionScreen = !wide && !!session && !drawer && !boardOpen && !mapOpen && !workPanel
     const activeTab: PhoneTab | null = workPanel ? null : mapOpen ? 'map' : boardOpen ? 'board' : onSessionScreen ? null : layout === 'tree' && data?.tree ? 'tree' : 'list'
@@ -816,7 +822,7 @@ export function PhoneApp() {
                             <span className="phone-spinner" aria-hidden="true" /> Refreshing…
                         </div>
                     )}
-                    <SessionList data={data} layout={layout} activeId={session?.id ?? null} canRename={me.role === 'drive'} onOpen={open} onRenamed={renamedFromList} onEnded={endedFromList} onChanged={changedFromList} onOpenBotSession={openBotSession} />
+                    <SessionList data={data} layout={layout} activeId={session?.id ?? null} canRename={me.role === 'drive'} onOpen={open} onRenamed={renamedFromList} onEnded={sessionEnded} onChanged={changedFromList} onOpenBotSession={openBotSession} />
                 </aside>
             )}
             {tabbarShown && (
@@ -842,6 +848,7 @@ export function PhoneApp() {
             {session && (
                 <main className="phone-main">
                     <SessionScreen
+                        onEnded={sessionEnded}
                         session={session}
                         lens={lens}
                         role={me.role}

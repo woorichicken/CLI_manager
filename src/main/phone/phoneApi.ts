@@ -90,7 +90,7 @@ export interface PhoneApiDeps {
     owner: string
     devices: PhoneDevices
     push: PhonePush
-    listSessions(): PhoneSessionsResponse
+    listSessions(remoteBots?: boolean): PhoneSessionsResponse
     sessionExists(id: string): boolean
     /** the Artifact Dock list; absent, this Mac has none as far as the phone can tell */
     dock?: Pick<PhoneDock, 'installed' | 'read' | 'docFor'>
@@ -247,7 +247,12 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
     }
 
     if (path === PHONE_API.sessions && method === 'GET') {
-        send(res, 200, deps.listSessions())
+        const remoteBots = url.searchParams.get('remoteBots') === '1'
+        if (remoteBots && !askedByThePage(req)) {
+            send(res, 403, { error: 'cross_site' })
+            return
+        }
+        send(res, 200, deps.listSessions(remoteBots))
         return
     }
 

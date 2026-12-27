@@ -3,7 +3,7 @@ description: When changing how a phone reaches the app (Settings › Phone), who
 authority: Rationale for the phone connection's separate server, its access rule, and the Mac-size terminal
 status: active
 owner: maintainer
-last-reviewed: 2026-12-26
+last-reviewed: 2026-12-27
 ---
 
 # 0009. A phone reaches the app through a second, opt-in server — never the Control API
@@ -188,6 +188,22 @@ The person, 2026-12-18: 「모바일에서 bot 사용이 어려운데 관련 개
 - **Still on the Mac.** Making a bot, Wake… with words, End session, the memory and its tidy-up, Remove from Sidebar,
   and any checklist that is not a bot's.
 
+## Amendment 2026-12-27 — see bots from other Macs (fa251c9f)
+
+A phone looking at the list asks for `GET /api/phone/sessions?remoteBots=1` from the page.
+Both watch and drive may read this part. Regular session reads, including notifications and
+document pickers, do not ask for it. When Show Bots is off, omit the group and skip the lookup.
+A hidden `<host id>/<bot name>` excludes just that row.
+
+The Mac adds the host id and label, bot name and optional display name, counts and availability.
+A chat link requires a listed, visible, chat-capable session owned by that host with the same id.
+The phone opens that existing Chat. A missing session, sleeping bot or unavailable host gets a
+reason instead. A host that does not answer is marked Offline by name. If the connected Mac’s
+Control API is off, the response carries a single `remoteBotsApiOff: true` flag instead of host
+errors. The phone gets no remote picture, command, raw error or host address from these
+rows. The local open, questions and answer routes still take local bots only. See
+[0027](0027-a-bot-is-its-home-folder.md) for the shared read interval.
+
 ## Amendment 2026-12-24 — the phone sees Autocron jobs, pauses them and runs one now
 
 The person, 2026-12-24, asked for the Mac's work to be reachable from the phone, and set how far for Autocron: see the
@@ -286,3 +302,14 @@ The phone draws the list itself. It cannot open a plugin panel or call a plugin 
   third party into the path and needs its own decision.
 - If the Control API grows per-session scoped tokens, the phone could ride it instead of a second
   server — only if Funnel and the Control API's full reach stay unreachable from the phone.
+
+## Amendment 2026-12-27 — End session in the open session (c55d8836)
+
+Drive devices also get End session last in the session’s ⋯ menu. Both menus open the same sheet
+with Cancel focused. A session owned by another Mac (`hostOwned`, decision 0030) leaves this
+Mac’s list and keeps running there. The sheet says Close and names the host. For a remote session
+started and owned here the usual End and interruption warnings still apply.
+
+The phone replaces the current session’s history entry with the list on success or when the
+session is already gone. A refusal leaves the sheet open with a reason. A late list response
+from before the close cannot put the row back.

@@ -13,9 +13,10 @@ import { phoneFileNames, phoneSessionMentions } from './phoneMentions'
 import type { TerminalEventLog } from '../TerminalEventLog'
 import type { TerminalManager } from '../TerminalManager'
 import type { TerminalMirror } from '../TerminalMirror'
-import type { PhoneBot, PhoneBotAnswerResponse, PhoneBotOpenResponse, PhoneBotQuestion, PhoneBotTodo, PhoneSession, PhoneSessionsResponse, PhoneSessionState, PhoneUsageResponse } from '../../shared/phone'
+import type { PhoneBot, PhoneBotAnswerResponse, PhoneBotOpenResponse, PhoneBotQuestion, PhoneBotTodo, PhoneRemoteBot, PhoneSession, PhoneSessionsResponse, PhoneSessionState, PhoneUsageResponse } from '../../shared/phone'
 import type { AgentStatusUpdate, AppConfig, Checklist, PhoneSettings, PhoneState, SessionFolder, SessionRelation, TerminalSession, TerminalTemplate, UserSettings, Workspace, WorkspaceFolder } from '../../shared/types'
 import { visibleAiControl, botsShown, DEFAULT_PHONE, hiddenBotNames } from '../../shared/types'
+import { remoteBotKey, type RemoteBotHost } from '../../shared/remoteBots'
 import { remoteHostLabel, type RemoteConnectionState } from '../../shared/remoteSession'
 import { chatAgentOf, DEFAULT_QUICK_REPLIES, keepQuickReplyColors, type ChatThread } from '../../shared/conversation'
 // The sidebar's own ordering functions (pure, types only): the phone's list is the Mac's All
@@ -109,6 +110,7 @@ export interface PhoneSetupDeps {
      * amendment 2026-12-18). Absent: no Bots group and no bot routes.
      */
     bots?: PhoneBotsDeps
+    remoteBots?(): RemoteBotHost[]
     /** see PhoneApiDeps.personWrites */
     personWrites?(sessionId: string): void
     /** the Mac's bell. Absent: no inbox on the phone */
@@ -145,6 +147,39 @@ export interface PhoneSetup {
     ownUrl(): string
     /** a session was deleted */
     forgetSession(sessionId: string): void
+}
+
+function phoneRemoteBots(hosts: RemoteBotHost[], hidden: string[], ordered: SessionEntry[], sessions: PhoneSession[]): Pick<PhoneSessionsResponse, 'remoteBots' | 'remoteBotsApiOff' | 'remoteBotProblems'> {
+    if (hosts.some(host => host.apiOff)) return { remoteBotsApiOff: true }
+    const remoteBots: PhoneRemoteBot[] = []
+    const remoteBotProblems: NonNullable<PhoneSessionsResponse['remoteBotProblems']> = []
+    const shown = new Map<string, { host: string; row: PhoneSession }>()
+    ordered.forEach(({ session }, index) => {
+        const row = sessions[index]
+        if (session.remote?.hostOwned && row.agent && !row.thread && !row.putAway) shown.set(session.id, { host: session.remote.host, row })
+    })
+    for (const host of hosts) {
+        const { hostId, hostName } = host
+        if (host.problem && !host.bots.length) remoteBotProblems.push({ hostId, hostName, reason: 'offline' })
+        for (const bot of host.bots) {
+            if (hidden.includes(remoteBotKey(hostId, bot.name))) continue
+            const { name, displayName, needsYou, sessionId } = bot
+            const item = { hostId, hostName, name, ...(displayName ? { displayName } : {}), needsYou, todo: Math.max(0, bot.openItems - needsYou) }
+            const match = sessionId ? shown.get(sessionId) : undefined
+            const row = match?.host === host.host ? match.row : undefined
+            if (host.problem || row?.hostState === 'waiting' || row?.hostState === 'failing') {
+                remoteBots.push({ ...item, sessionId: null, unavailable: 'offline' })
+            } else if (row) {
+                remoteBots.push({ ...item, sessionId: row.id, state: row.state })
+            } else {
+                remoteBots.push({ ...item, sessionId: null, unavailable: sessionId ? 'not_shown' : 'asleep' })
+            }
+        }
+    }
+    return {
+        ...(remoteBots.length ? { remoteBots } : {}),
+        ...(remoteBotProblems.length ? { remoteBotProblems } : {})
+    }
 }
 
 export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
@@ -213,7 +248,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
     const phoneMacs = (saved = deps.store.get('settings') as UserSettings | undefined) =>
         resolvePhoneMacOrder((saved?.phone ?? DEFAULT_PHONE).macOrder, { self: tailscale.peek()?.selfMac ?? null, peers: tailscale.peek()?.peers ?? [] })
 
-    const listSessions = (): PhoneSessionsResponse => {
+    const listSessions = (remoteBots = false): PhoneSessionsResponse => {
         const dots = new Map(poller.snapshot().changes.map((c) => [c.sessionId, c]))
         const settings = deps.store.get('settings') as UserSettings | undefined
         const folders = (deps.store.get('folders') as WorkspaceFolder[] | undefined) ?? []
@@ -271,6 +306,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                 ...(state === 'working' && dot?.retry ? { retry: maskLine(dot.retry) } : {}),
                 ...(folderId ? { sessionFolderId: folderId } : {}),
                 ...(session.remote ? { host: remoteHostLabel(session.remote.host), ...(hostState ? { hostState } : {}) } : {}),
+                ...(session.remote?.hostOwned ? { hostOwned: true as const } : {}),
                 ...(session.isPinned ? { pinned: true } : {}),
                 ...(filledMemoPages(session) > 0 ? { memoPages: filledMemoPages(session) } : {}),
                 ...(icon ? { icon } : {}),
@@ -306,6 +342,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         return {
             sessions,
             ...(bots && bots.length > 0 ? { bots } : {}),
+            ...(remoteBots && botsShown(settings) && deps.remoteBots ? phoneRemoteBots(deps.remoteBots(), hiddenBotNames(settings), ordered, sessions) : {}),
             ...(Object.keys(templateLogos).length > 0 ? { templateLogos } : {}),
             sessionFolders: grouped.folders
                 .filter((group) => group.rows.some(({ session }) => !threads.has(session.id)))

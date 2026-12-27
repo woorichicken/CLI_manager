@@ -4,28 +4,13 @@ import os from 'os'
 import path from 'path'
 import { closeApp, launchAppWithWorkspaces, type LaunchResult, REPO_ROOT, resizeMainWindow } from './helpers'
 
-/**
- * T631 — the views' bar fixed to the bottom (fb-1218b 8762880f · cb0c5a9d), a 390×844 touch phone let in as the owner.
- *  1. The list: the bar spans the width at the bottom edge; the list ends at its top, so the last row scrolled into
- *     view is not under it (8762880f — it floated over the last rows).
- *  2. A session: the same bar under the chat box and under the terminal's key bar, no tab marked; List goes to the
- *     list screen (a history entry — Back is the session), Board opens over the session above the bar (cb0c5a9d).
- *  3. The keyboard up (Chrome shrinks the page to 416): the bar goes and the chat box keeps its place; down, it is back.
- *  4. The drawer: the bar is the drawer's width and the drawer ends above it.
- *  r2 (review ①–③): the rules that give the bar the home indicator's inset (no padding of their own under it) reach
- *  only what ends on the bar — on a narrow phone the chat box, the key bar, the Board's list and the Map's zoom; on a
- *  wide screen the bar is under the sidebar only, so the session beside it, the Board and the Map keep theirs.
- * Fails on the code before it: a floating pill, no bar on a session. `T631_SHOTS=<dir>` + `T631_LABEL` save captures,
- * `T631_BEFORE=1` only captures (for the old build under CLIMANAGER_TEST_APP_ROOT).
- */
-
 const SHOTS = process.env.T631_SHOTS
 const LABEL = process.env.T631_LABEL ?? 'after'
 const BEFORE = process.env.T631_BEFORE === '1'
-const OWNER = 'owner-t631@example.com'
+const OWNER = 'guide@example.test'
 const CHAT = path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock.cjs')
 const CHAT_ID = 's-t631-chat'
-const FILLER = Array.from({ length: 22 }, (_, i) => ({ id: `s-t631-${String(i).padStart(2, '0')}`, name: `T631 session ${String(i).padStart(2, '0')}` }))
+const FILLER = Array.from({ length: 22 }, (_, i) => ({ id: `s-t631-${String(i).padStart(2, '0')}`, name: `Walking route ${String(i + 1).padStart(2, '0')}` }))
 const LAST = FILLER[FILLER.length - 1].id
 
 let result: LaunchResult | null = null
@@ -52,10 +37,10 @@ async function launch(): Promise<{ app: ElectronApplication; port: number }> {
     result = await launchAppWithWorkspaces(
         [{
             id: 'ws-t631',
-            name: 'T631 project',
+            name: 'Trail guide',
             path: project,
             sessions: [
-                { id: CHAT_ID, name: 'T631 chat', cliSessionId: conv, cliToolName: 'claude', cliCommand: `node ${CHAT} --transcript ${transcript}` },
+                { id: CHAT_ID, name: 'Winter lake walk', cliSessionId: conv, cliToolName: 'claude', cliCommand: `node ${CHAT} --transcript ${transcript}` },
                 ...FILLER
             ]
         }],
@@ -108,7 +93,8 @@ async function shot(page: Page, name: string): Promise<void> {
     if (!SHOTS) return
     fs.mkdirSync(SHOTS, { recursive: true })
     await page.waitForTimeout(400)
-    await page.screenshot({ path: path.join(SHOTS, `${name}-${LABEL}.png`) })
+    const variant = await page.evaluate(() => document.documentElement.dataset.phoneTheme + '-' + window.innerWidth)
+    await page.screenshot({ path: path.join(SHOTS, `${variant}-${name}-${LABEL}.png`), scale: 'css' })
 }
 
 const rect = (page: Page, selector: string) =>
@@ -167,23 +153,40 @@ test('T631 before: captures only', async () => {
     await shot(phone, 'cb0c5a9d-session')
 })
 
-test('T631 app: the bar is fixed to the bottom of the list, a session, the Board and the drawer', async () => {
+async function expectBar(page: Page, width: number, height: number, inset = 0) {
+    const bar = await rect(page, BAR)
+    expect(bar.left).toBeCloseTo(12, 0)
+    expect(bar.right).toBeCloseTo(width - 12, 0)
+    expect(bar.bottom).toBeCloseTo(height - inset - 8, 0)
+    expect(bar.top).toBeCloseTo(height - inset - 64, 0)
+    await expect(page.locator(BAR)).toHaveCSS('border-top-left-radius', '30px')
+    const tabs = await page.locator(`${BAR} .phone-tab`).evaluateAll(nodes => nodes.map(node => {
+        const r = node.getBoundingClientRect()
+        return r.width >= 44 && r.height >= 44 && node.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+    }))
+    expect(tabs).toEqual([true, true, true, true])
+    return bar
+}
+
+async function checkNarrow(width: number, height: number, theme: string) {
     test.skip(BEFORE, 'captures only')
     test.setTimeout(180_000)
     const { app, port } = await launch()
-    const { phone, cdp } = await openPhone(app, `http://127.0.0.1:${port}/`)
+    const { phone, cdp } = await openPhone(app, `http://127.0.0.1:${port}/`, { width, height })
+    await phone.evaluate(value => localStorage.setItem('phone-theme', value), theme)
+    await phone.reload()
+    await expect(phone.locator('html')).toHaveAttribute('data-phone-theme', theme)
     await expect(phone.getByTestId('phone-session-list')).toBeVisible({ timeout: 20_000 })
 
-    const bar = await rect(phone, BAR)
-    expect(bar.left, 'the bar starts at the left edge').toBeLessThanOrEqual(0.5)
-    expect(bar.right, 'and spans to the right edge').toBeGreaterThanOrEqual(389.5)
-    expect(Math.abs(bar.bottom - 844), 'on the bottom edge').toBeLessThanOrEqual(1)
-    expect((await rect(phone, '.phone-list')).bottom, 'the list ends at the bar').toBeLessThanOrEqual(bar.top + 0.5)
+    const bar = await expectBar(phone, width, height)
+    expect((await rect(phone, '.phone-list')).bottom).toBeCloseTo(height - 72, 0)
     await scrollListNearEnd(phone)
+    expect((await rect(phone, '.phone-list')).bottom).toBeCloseTo(bar.top - 8, 0)
+    expect(await onTop(phone, BAR)).toBe(true)
     await shot(phone, '8762880f-list-scrolling')
     await scrollListToEnd(phone)
     const last = await rect(phone, row(LAST))
-    expect(last.bottom, 'the last row is above the bar').toBeLessThanOrEqual(bar.top + 0.5)
+    expect(last.bottom, 'the last row clears the reserved area').toBeLessThanOrEqual(bar.top - 19)
     expect(await onTop(phone, row(LAST)), 'nothing is drawn over the last row').toBe(true)
     await shot(phone, '8762880f-list')
 
@@ -192,10 +195,9 @@ test('T631 app: the bar is fixed to the bottom of the list, a session, the Board
     await expect(phone.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 })
     await expect(phone.locator(BAR), 'the bar under a session').toBeVisible()
     await expect(phone.locator(`${BAR} [aria-current="page"]`), 'no view is marked on a session').toHaveCount(0)
-    const sessionBar = await rect(phone, BAR)
-    expect(Math.abs(sessionBar.bottom - 844)).toBeLessThanOrEqual(1)
-    expect((await rect(phone, '[data-testid="chat-composer"]')).bottom, 'the chat box sits above the bar').toBeLessThanOrEqual(sessionBar.top + 0.5)
-    expect((await rect(phone, '.phone-main')).bottom, 'the session ends at the bar').toBeLessThanOrEqual(sessionBar.top + 0.5)
+    const sessionBar = await expectBar(phone, width, height)
+    expect((await rect(phone, '[data-testid="chat-composer"]')).bottom, 'the chat box sits above the bar').toBeLessThanOrEqual(sessionBar.top - 7.5)
+    expect((await rect(phone, '.phone-main')).bottom, 'the session ends at the bar').toBeLessThanOrEqual(sessionBar.top - 7.5)
     expect(await onTop(phone, '[data-testid="chat-composer"]')).toBe(true)
     expect(await barRules(phone, '.phone-session-body .chat-view', 'padding-bottom'), 'the chat leaves the inset to the bar').not.toEqual([])
     await shot(phone, 'cb0c5a9d-session')
@@ -214,16 +216,22 @@ test('T631 app: the bar is fixed to the bottom of the list, a session, the Board
     await tap(cdp, phone, '[data-testid="phone-board-entry"]')
     await expect(phone.getByTestId('phone-board-panel')).toBeVisible()
     await expect(phone.getByTestId('phone-board-entry')).toHaveAttribute('aria-current', 'page')
-    expect((await rect(phone, '[data-testid="phone-board-panel"]')).bottom, 'the Board ends at the bar').toBeLessThanOrEqual(sessionBar.top + 0.5)
+    expect((await rect(phone, '[data-testid="phone-board-panel"]')).bottom, 'the Board ends at the bar').toBeLessThanOrEqual(sessionBar.top - 7.5)
     expect(await onTop(phone, BAR)).toBe(true)
     expect(await barRules(phone, '[data-testid="phone-board-list"]', 'padding-bottom'), 'the Board list leaves the inset to the bar').not.toEqual([])
+    const lastBoardRow = phone.getByTestId('phone-board-row').last()
+    await lastBoardRow.scrollIntoViewIfNeeded()
+    await expect(lastBoardRow).toBeInViewport({ ratio: 0.99 })
+    expect(await lastBoardRow.evaluate(el => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(sessionBar.top - 7.5)
     await shot(phone, 'cb0c5a9d-board')
     await tap(cdp, phone, '[data-testid="phone-tab-map"]')
     await expect(phone.getByTestId('phone-map-panel')).toBeVisible()
     await tap(cdp, phone, '[data-testid="phone-map-mode-all"]')
     await expect(phone.getByTestId('phone-map-zoom-level')).toBeVisible()
     expect(await barRules(phone, '.phone-map-zoom', 'bottom'), 'the Map zoom leaves the inset to the bar').not.toEqual([])
-    expect((await rect(phone, '.phone-map-zoom')).bottom).toBeLessThanOrEqual(sessionBar.top)
+    expect((await rect(phone, '.phone-map-zoom')).bottom).toBeLessThanOrEqual(sessionBar.top - 8)
+    expect(await onTop(phone, '[data-testid="phone-map-zoom-in"]')).toBe(true)
+    await shot(phone, 'map')
     await tap(cdp, phone, '[data-testid="phone-tab-list"]')
     await expect.poll(() => sessionParam(phone)).toBeNull()
     await expect(phone.getByTestId('phone-board-panel')).toHaveCount(0)
@@ -235,13 +243,13 @@ test('T631 app: the bar is fixed to the bottom of the list, a session, the Board
     await expect(phone.getByTestId('phone-terminal-type')).toBeVisible({ timeout: 20_000 })
     await tap(cdp, phone, '[data-testid="phone-terminal-type"]')
     await expect(phone.getByTestId('phone-key-bar')).toBeVisible({ timeout: 20_000 })
-    expect((await rect(phone, '[data-testid="phone-key-bar"]')).bottom, 'the key bar sits above the bar').toBeLessThanOrEqual(sessionBar.top + 0.5)
+    expect((await rect(phone, '[data-testid="phone-key-bar"]')).bottom, 'the key bar sits above the bar').toBeLessThanOrEqual(sessionBar.top - 7.5)
     await shot(phone, 'cb0c5a9d-terminal')
     await tap(cdp, phone, '[data-testid="phone-lens-chat"]')
     await expect(phone.getByTestId('chat-composer')).toBeVisible()
 
     await phone.getByTestId('chat-composer').focus()
-    await metrics(cdp, 416)
+    await metrics(cdp, 416, width)
     await expect.poll(() => phone.evaluate(() => window.innerHeight)).toBe(416)
     await expect(phone.locator('html')).toHaveAttribute('data-keyboard', '')
     await expect(phone.locator(BAR), 'the bar goes with the keyboard up').toBeHidden()
@@ -249,18 +257,36 @@ test('T631 app: the bar is fixed to the bottom of the list, a session, the Board
     expect((await rect(phone, '.phone-main')).bottom, 'the chat takes the bar\'s room').toBeGreaterThanOrEqual(415)
     await shot(phone, 'cb0c5a9d-keyboard')
     await phone.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
-    await metrics(cdp, 844)
+    await metrics(cdp, height, width)
     await expect(phone.locator('html')).not.toHaveAttribute('data-keyboard', '')
     await expect(phone.locator(BAR)).toBeVisible()
 
     await tap(cdp, phone, '[data-testid="phone-menu-button"]')
     await expect(phone.getByTestId('phone-sidebar')).toBeVisible()
     const drawer = await rect(phone, '[data-testid="phone-sidebar"]')
-    const drawerBar = await rect(phone, BAR)
-    expect(drawerBar.right, 'the bar is the drawer\'s width').toBeLessThanOrEqual(drawer.right + 0.5)
-    expect(drawer.bottom, 'the drawer ends at the bar').toBeLessThanOrEqual(drawerBar.top + 0.5)
-    expect(await onTop(phone, BAR)).toBe(true)
+    const drawerBar = await expectBar(phone, drawer.width, height)
+    expect(drawer.bottom).toBeCloseTo(drawerBar.top - 8, 0)
+    await scrollListToEnd(phone)
+    expect(await onTop(phone, row(LAST))).toBe(true)
     await shot(phone, 'cb0c5a9d-drawer')
+}
+
+test('T631 app: the bar under the list, session, Board, Map and drawer', () => checkNarrow(390, 844, 'light'))
+test('T1785 app: 390 dark', () => checkNarrow(390, 844, 'dark'))
+test('T1785 app: 344 dark', () => checkNarrow(344, 758, 'dark'))
+test('T1785 app: 344 light', () => checkNarrow(344, 758, 'light'))
+
+test('T1786 app: the bottom safe area adds to the reserved space', async () => {
+    test.skip(BEFORE, 'captures only')
+    const { app, port } = await launch()
+    const { phone, cdp } = await openPhone(app, `http://127.0.0.1:${port}/`)
+    await expect(phone.getByTestId('phone-session-list')).toBeVisible()
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 34 } })
+    await expect.poll(async () => (await rect(phone, '.phone-list')).bottom).toBe(844 - 72 - 34)
+    await expectBar(phone, 390, 844, 34)
+    await scrollListToEnd(phone)
+    expect(await onTop(phone, row(LAST))).toBe(true)
+    await shot(phone, 'safe-area')
 })
 
 test('T631 r2 wide: the bar under the sidebar only — the session, the Board and the Map keep the inset', async () => {
@@ -270,11 +296,8 @@ test('T631 r2 wide: the bar under the sidebar only — the session, the Board an
     const { phone, cdp } = await openPhone(app, `http://127.0.0.1:${port}/?session=${CHAT_ID}&view=chat`, { width: 1024, height: 768 })
     await expect(phone.getByTestId('phone-app')).toHaveClass(/phone-wide/, { timeout: 20_000 })
     await expect(phone.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 })
-    const bar = await rect(phone, BAR)
-    expect(bar.left).toBeLessThanOrEqual(0.5)
-    expect(Math.abs(bar.width - 300), 'the sidebar\'s width').toBeLessThanOrEqual(1)
-    expect(Math.abs(bar.bottom - 768)).toBeLessThanOrEqual(1)
-    expect((await rect(phone, '.phone-list')).bottom, 'the list ends at the bar').toBeLessThanOrEqual(bar.top + 0.5)
+    const bar = await expectBar(phone, 300, 768)
+    expect((await rect(phone, '.phone-list')).bottom).toBeCloseTo(bar.top - 8, 0)
     expect((await rect(phone, '.phone-main')).bottom, 'the session beside it runs to the bottom').toBeGreaterThanOrEqual(767)
     expect(await barRules(phone, '.phone-session-body .chat-view', 'padding-bottom'), 'the chat keeps its inset').toEqual([])
     await shot(phone, 'cb0c5a9d-wide-session')

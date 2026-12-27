@@ -15,8 +15,13 @@ import { useSheetDrag } from './useSheetDrag'
  */
 
 /** What ending interrupts, from the state the list shows; null when nothing is going on. */
-export function endWarning(session: Pick<PhoneSession, 'agent' | 'state'>): string | null {
+export function endWarning(session: Pick<PhoneSession, 'agent' | 'state' | 'hostOwned'>): string | null {
     const who = session.agent ? CHAT_AGENT_NAMES[session.agent] : null
+    if (session.hostOwned) {
+        if (session.state === 'waiting') return `${who ?? 'The session'} is waiting for your answer.`
+        if (session.state === 'working') return `${who ?? 'The session'} is still working.`
+        return null
+    }
     if (session.state === 'waiting') return `${who ?? 'The session'} is waiting for your answer — ending drops the question.`
     if (session.state === 'working') return who ? `${who} is still working — it will be stopped.` : 'Something is still running — it will be stopped.'
     return null
@@ -66,18 +71,23 @@ export function PhoneEndSheet({
     }, [cancelIfIdle])
 
     const end = async (): Promise<void> => {
-        if (ending) return
+        if (endingRef.current) return
         // at once, not at the next render: a tap on the scrim right after End is still a no
         endingRef.current = true
         setEnding(true)
         setError(null)
         try {
-            await postJson<PhoneEndResponse>(`${PHONE_API.end}/${encodeURIComponent(session.id)}`, {})
-            onEnded(session.id)
+            const result = await postJson<PhoneEndResponse | { status: 'rejected' }>(`${PHONE_API.end}/${encodeURIComponent(session.id)}`, {})
+            if (result?.status === 'ended') onEnded(session.id)
+            else {
+                setEnding(false)
+                setError(result?.status === 'rejected' ? 'This device was disconnected from the Mac.' : 'The Mac did not confirm the change.')
+            }
         } catch (failure) {
             setEnding(false)
             // already closed on the Mac (or from another phone): the row goes, as if this End did it
             if (failure instanceof PhoneApiError && failure.status === 404) onEnded(session.id)
+            else if (failure instanceof PhoneApiError && failure.status === 401) setError('This device was disconnected from the Mac.')
             else if (failure instanceof PhoneApiError && failure.status === 403) setError('This device can only watch.')
             else setError("Couldn't end it — the Mac did not answer.")
         }
@@ -90,10 +100,12 @@ export function PhoneEndSheet({
                 <div className="phone-sheet-grab phone-end-grab" data-testid="phone-end-grab" {...grab}>
                     <div className="phone-sheet-handle" aria-hidden="true" />
                     <h2 id="phone-end-title" className="phone-end-title">
-                        End <strong>{session.name}</strong>?
+                        {session.hostOwned ? 'Close' : 'End'} <strong>{session.name}</strong>?
                     </h2>
                     <p id="phone-end-note" className="phone-end-note">
-                        The terminal closes and the session leaves the list.
+                        {session.hostOwned
+                            ? `The session leaves this Mac’s list and keeps running on ${session.host || 'the other Mac'}.`
+                            : 'The terminal closes and the session leaves the list.'}
                     </p>
                 </div>
                 {warning && (
@@ -111,7 +123,7 @@ export function PhoneEndSheet({
                         Cancel
                     </button>
                     <button type="button" className="phone-end-button is-danger" data-testid="phone-end-confirm" disabled={ending} onClick={() => void end()}>
-                        {ending ? 'Ending…' : 'End'}
+                        {session.hostOwned ? (ending ? 'Closing…' : 'Close') : (ending ? 'Ending…' : 'End')}
                     </button>
                 </footer>
             </section>

@@ -226,3 +226,25 @@
     line-height: 16px;
     color: var(--text-tertiary);
 }
+
+.phone-bot-remote:disabled {
+    opacity: 1;
+    color: var(--text-secondary);
+}
+.phone-bot-remote .phone-bot-sub {
+    color: var(--text-secondary);
+}
+.phone-bot-remote .phone-host-failing {
+    color: var(--ph-fg-fca5a5);
+}
+.phone-bot-remote .phone-host-tag,
+.phone-bot-remote .phone-bot-count {
+    align-self: center;
+}
+.phone-bot-remote .phone-bot-count {
+    font-size: 12px;
+    color: var(--ph-vpillcolor-fcd34d);
+}
+.phone-bot-remote .phone-host-tag {
+    max-width: 28%;
+}

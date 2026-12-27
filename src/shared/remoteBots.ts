@@ -4,6 +4,8 @@ import type { BotDetails, BotProfile } from './bots'
 import type { BotMemoryView } from './botMemoryTidy'
 import type { CronMode } from './autocron'
 
+export const REMOTE_BOTS_REFRESH_MS = 20_000
+
 /** A bot that lives on another Mac (a Remote hosts entry that runs CLI Manager), as this app's sidebar shows it. */
 export interface RemoteBotView extends BotProfile {
     name: string

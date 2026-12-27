@@ -45,17 +45,18 @@ test.describe('T733 other Macs\' bots: one shared reader (unit)', () => {
         const g = globalThis as unknown as { window?: FakeWindow; document?: unknown; setInterval: typeof setInterval; clearInterval: typeof clearInterval }
         const realSetInterval = g.setInterval
         const realClearInterval = g.clearInterval
-        let calls = 0
+        let tick: () => void = () => { throw new Error('No sidebar timer') }
+        const requests: unknown[][] = []
         const focus = new Set<() => void>()
         const timers = new Set<number>()
         let nextTimer = 1
         g.window = {
-            api: { listRemoteBots: () => { calls += 1; return Promise.resolve([]) } },
+            api: { listRemoteBots: (...args: unknown[]) => { requests.push(args); return Promise.resolve([]) } },
             addEventListener: (type, listener) => { if (type === 'focus') focus.add(listener) },
             removeEventListener: (type, listener) => { if (type === 'focus') focus.delete(listener) }
         }
         g.document = { visibilityState: 'visible', hasFocus: () => true }
-        g.setInterval = ((() => { const id = nextTimer++; timers.add(id); return id }) as unknown) as typeof setInterval
+        g.setInterval = (((callback: () => void) => { tick = callback; const id = nextTimer++; timers.add(id); return id }) as unknown) as typeof setInterval
         g.clearInterval = ((id: number) => { timers.delete(id) }) as unknown as typeof clearInterval
         try {
             const stopSidebar = startRemoteBotsReading()
@@ -65,7 +66,12 @@ test.describe('T733 other Macs\' bots: one shared reader (unit)', () => {
             await new Promise(resolve => setTimeout(resolve, 0))
             expect(timers.size, 'one timer for both').toBe(1)
             expect(focus.size, 'one focus listener for both').toBe(1)
-            expect(calls, 'each start asks once').toBe(2)
+            expect(requests, 'each start asks once').toHaveLength(2)
+            tick()
+            await new Promise(resolve => setTimeout(resolve, 0))
+            for (const onFocus of focus) onFocus()
+            await new Promise(resolve => setTimeout(resolve, 0))
+            expect(requests.slice(2), 'timer and focus both request a normal desktop refresh').toEqual([[], []])
             stopSidebar()
             stopSidebar()
             expect(timers.size, 'the Map still reads').toBe(1)
