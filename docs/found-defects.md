@@ -23,6 +23,14 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+<a id="html-resize-drag"></a>
+### 🐛 맥 HTML 미리보기에서 본문 위로 끌면 폭이 그대로일 때가 있다
+- Date: 2026-12-27
+- Where: `src/renderer/src/components/FilePreviewResize.tsx`의 `startDrag`와 `HtmlDocView.tsx`의 iframe.
+- What: 1200×800 창의 HTML 미리보기에서 오른쪽 테두리를 눌러 `data-dragging`이 켜진 뒤 x=650까지 다섯 걸음으로 당겼다. y=400(본문)에서는 폭이 1136px 그대로였고 y=69(머리)에서는 420px가 됐다.
+- Surfaced by: T1791 준비 중 격리한 Electron에서 Playwright 마우스로 확인했다. 2d4168b45와 확대 단추를 넣은 판이 같았다. 실제 마우스는 확인 전이다.
+- Fix direction: 포인터가 다른 프로세스의 프레임 위로 갈 때 어느 쪽이 move와 up을 받는지 확인한다.
+
 ### 🐛 훅 연동 — 1.62.0 이 가져간 긴 글의 말이 진짜 알림이 될 수 있다
 - Date: 2026-12-25
 - Where: `src/main/HookInstaller.ts` `uninstall` · `installCodexNotify` 의 Codex 칸.

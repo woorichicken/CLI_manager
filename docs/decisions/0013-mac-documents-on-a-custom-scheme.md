@@ -73,6 +73,17 @@ An answer that names an HTML document can draw it right there: Settings › Chat
 - **The phone keeps the link.** Its frames are limited to 8 tokens a device and a page inside a scrolling chat takes the
   finger's scroll (0011) — `docs/backlog.md`.
 
+## Zoom in the preview and split panes (2026-12-27, report 2a0d05f0)
+
+Opening a drawn HTML report from Chat gives the preview window the focus. The first zoom key reaches the report
+and Escape can still close the window. Once the person clicks inside the page, Escape belongs to the page as before.
+Closing returns the focus to Chat. Putting a report beside the session keeps the session active.
+
+The header shows the current percentage between minus and plus. Pressing the percentage restores 100%.
+Each set of buttons controls its own frame, even when another frame shows the same file. Only a new view reads the
+last zoom for that path. Source, images and Markdown have no HTML frame to scale. Revisit this if those viewers
+gain zoom of their own.
+
 ## Consequences
 
 - A report's web fonts and web pictures do not load, as on the phone. Its links to the web do nothing; the Browser button opens

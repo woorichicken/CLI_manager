@@ -137,7 +137,7 @@ test('T209 app: ⌘+ ⌘+ zooms the focused document only, ⌘0 brings it back, 
     // ⌘0: 100% again
     await zoomKey(result, '0')
     await expect(frameElement).toHaveAttribute('data-zoom', '1')
-    await expect(preview.getByTestId('html-doc-zoom')).toHaveCount(0)
+    await expect(preview.getByTestId('html-doc-zoom')).toHaveText('100%')
     expect(await drawnScale(frameElement)).toBeCloseTo(1, 2)
 
     // Side by side: the split pane's document zooms from its own frame

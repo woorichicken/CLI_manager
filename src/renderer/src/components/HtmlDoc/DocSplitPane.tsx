@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import { ChevronRight, Globe, X } from 'lucide-react'
 import type { DocPane } from '../../utils/docPanes'
 import { HtmlDocView, type DocLeaveGuard } from './HtmlDocView'
@@ -26,6 +26,7 @@ export function DocSplitPane({ paneId, pane, isActive, wide, className = '', lea
     // typed and not copied in the page: closing this pane asks first (ec4c1682)
     const ownGuard: DocLeaveGuard = useRef(null)
     const leaveGuard = ownedGuard ?? ownGuard
+    const [zoomSlot, setZoomSlot] = useState<HTMLDivElement | null>(null)
     const parts = pane.path.split('/').filter(Boolean)
     const name = parts.pop() ?? pane.path
     const folders = parts.slice(-2)
@@ -63,7 +64,7 @@ export function DocSplitPane({ paneId, pane, isActive, wide, className = '', lea
             >
                 <div className="flex items-center gap-1 min-w-0 flex-1 text-xs text-gray-400" title={pane.path}>
                     {folders.map((folder, index) => (
-                        <span key={`${folder}-${index}`} className="flex items-center gap-1 min-w-0 shrink">
+                        <span key={`${folder}-${index}`} className="doc-folder flex items-center gap-1 min-w-0 shrink">
                             <span className="truncate">{folder}</span>
                             <ChevronRight size={11} className="shrink-0 text-gray-600" />
                         </span>
@@ -72,6 +73,7 @@ export function DocSplitPane({ paneId, pane, isActive, wide, className = '', lea
                     <span className="truncate text-gray-200">{name}</span>
                     {pane.line !== undefined && <span className="shrink-0 text-gray-500">:{pane.line}</span>}
                 </div>
+                <div ref={setZoomSlot} className="doc-zoom-slot empty:hidden" />
                 <div className="flex items-center rounded border border-white/10 overflow-hidden text-[11px] shrink-0" role="group" aria-label="Preview or source">
                     {segment(false, 'Preview', 'doc-pane-preview')}
                     {segment(true, 'Source', 'doc-pane-source')}
@@ -103,7 +105,7 @@ export function DocSplitPane({ paneId, pane, isActive, wide, className = '', lea
                 </button>
             </div>
             <div className="flex-1 min-h-0">
-                <HtmlDocView path={pane.path} line={pane.line} source={pane.source} onNavigate={onNavigate} onFrameFocus={onActivate} leaveGuard={leaveGuard} />
+                <HtmlDocView zoomSlot={zoomSlot} path={pane.path} line={pane.line} source={pane.source} onNavigate={onNavigate} onFrameFocus={onActivate} leaveGuard={leaveGuard} />
             </div>
         </div>
     )

@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { AlertCircle, Loader2 } from 'lucide-react'
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism'
 import type { DocPreviewOpenResult } from '../../../../shared/docPreview'
 import { DOC_PREVIEW_CHAT_FRAME, DOC_PREVIEW_MESSAGE, DOC_PREVIEW_SANDBOX, docPreviewSibling } from '../../../../shared/docPreview'
 import { nextDocZoom } from '../../utils/docZoom'
+import { DocZoomControls } from './DocZoomControls'
 
 /**
  * An HTML report, drawn or as its source — the preview window's body (A) and a split pane's (B).
@@ -25,6 +27,7 @@ interface HtmlDocViewProps {
     path: string
     line?: number
     source: boolean
+    zoomSlot?: HTMLElement | null
     /** a link to another page of the folder: the owner shows that path instead */
     onNavigate?: (path: string) => void
     /** the page took the focus (a click inside it): clicks in a frame never reach this document */
@@ -48,7 +51,7 @@ export function HtmlDocView({ line, source, ...frame }: HtmlDocViewProps) {
 /** each document's zoom while the app runs (memory only — not saved) */
 const zoomByPath = new Map<string, number>()
 /** the drawn frames on screen, each with its zoom key handler */
-const zoomTargets = new Map<HTMLIFrameElement, (key: string) => void>()
+const zoomTargets = new Map<HTMLElement, (key: string) => void>()
 
 /**
  * ⌘+ / ⌘- / ⌘0 (main sends them as `terminal-zoom`): zooms the document that has the focus — the page itself (a frame
@@ -58,8 +61,8 @@ const zoomTargets = new Map<HTMLIFrameElement, (key: string) => void>()
 export function zoomFocusedDocument(key: string): boolean {
     const active = document.activeElement
     if (!active || active === document.body) return false
-    for (const [frame, zoom] of zoomTargets) {
-        if (active === frame || frame.closest('[data-doc-zoom-scope]')?.contains(active)) {
+    for (const [target, zoom] of zoomTargets) {
+        if (active === target || target.closest('[data-doc-zoom-scope]')?.contains(active)) {
             zoom(key)
             return true
         }
@@ -67,29 +70,29 @@ export function zoomFocusedDocument(key: string): boolean {
     return false
 }
 
-function HtmlFrame({ path, onNavigate, onFrameFocus, leaveGuard, opened: openedByOwner, sandbox = DOC_PREVIEW_SANDBOX, folded, onDirty }: Omit<HtmlDocViewProps, 'line' | 'source'>) {
+function HtmlFrame({ path, zoomSlot, onNavigate, onFrameFocus, leaveGuard, opened: openedByOwner, sandbox = DOC_PREVIEW_SANDBOX, folded, onDirty }: Omit<HtmlDocViewProps, 'line' | 'source'>) {
     const [opened, setOpened] = useState<DocPreviewOpenResult | null>(openedByOwner ?? null)
     const frameRef = useRef<HTMLIFrameElement>(null)
     // ⌘+ / ⌘- (5c6ddf8f): the frame element is drawn larger and laid out smaller, as a browser zooms — the page's own
     // CSS, its policy and the bridge stay as they are (decision 0013)
     const [zoom, setZoom] = useState(() => zoomByPath.get(path) ?? 1)
     useEffect(() => setZoom(zoomByPath.get(path) ?? 1), [path])
-    const live = opened?.status === 'ok'
-    useEffect(() => {
-        const frame = frameRef.current
-        if (!frame || !live) return
-        zoomTargets.set(frame, (key) =>
-            setZoom((current) => {
-                const next = nextDocZoom(current, key) ?? current
-                if (next === 1) zoomByPath.delete(path)
-                else zoomByPath.set(path, next)
-                return next
-            })
-        )
+    const changeZoom = useCallback((key: string) => {
+        setZoom(current => {
+            const next = nextDocZoom(current, key) ?? current
+            if (next === 1) zoomByPath.delete(path)
+            else zoomByPath.set(path, next)
+            return next
+        })
+    }, [path])
+    useLayoutEffect(() => {
+        const target = zoomSlot ?? frameRef.current
+        if (!target || opened?.status === 'refused') return
+        zoomTargets.set(target, changeZoom)
         return () => {
-            zoomTargets.delete(frame)
+            zoomTargets.delete(target)
         }
-    }, [path, live])
+    }, [zoomSlot, opened, changeZoom])
     const tellFolded = useCallback(() => {
         // the page's origin is opaque, so the message can name no other target
         if (folded !== undefined) frameRef.current?.contentWindow?.postMessage({ type: DOC_PREVIEW_MESSAGE, folded }, '*')
@@ -190,15 +193,12 @@ function HtmlFrame({ path, onNavigate, onFrameFocus, leaveGuard, opened: openedB
                 className="w-full h-full border-0 bg-white block"
                 style={zoom === 1 ? undefined : { width: `${100 / zoom}%`, height: `${100 / zoom}%`, transform: `scale(${zoom})`, transformOrigin: '0 0' }}
             />
-            {zoom !== 1 && (
+            {zoomSlot ? createPortal(<DocZoomControls zoom={zoom} onZoom={changeZoom} />, zoomSlot) : zoom !== 1 && (
                 <button
                     type="button"
                     data-testid="html-doc-zoom"
                     title="Zoom — ⌘0 or click for 100%"
-                    onClick={() => {
-                        zoomByPath.delete(path)
-                        setZoom(1)
-                    }}
+                    onClick={() => changeZoom('0')}
                     className="absolute top-2 right-3 z-10 px-2 py-0.5 rounded-full bg-black/70 text-white text-[11px] tabular-nums shadow"
                 >
                     {Math.round(zoom * 100)}%

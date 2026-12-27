@@ -15,6 +15,10 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+- **맥 HTML 미리보기 크기 조절** (2026-12-27, T1791 준비 중) — 다음에 `src/renderer/src/components/FilePreviewResize.tsx`를 고칠 때 [오른쪽 테두리에서 본문으로 넘어가는 드래그](found-defects.md#html-resize-drag)를 실제 마우스와 Playwright에서 대조한다. 확대 단추를 넣기 전부터 격리 앱에서 재현돼 별도로 남긴다.
+
+- **맥 HTML 문서의 트랙패드 핀치** (2026-12-27, 2a0d05f0) — 다음에 문서 확대를 손볼 때 `src/renderer/src/components/HtmlDoc/HtmlDocView.tsx`에서 문서가 직접 처리하지 않은 핀치만 그 칸의 배율에 연결할 수 있는지 확인한다. 모의 핀치 1.4배에서는 창과 문서가 모두 100%였다. 지도가 자체 확대를 처리할 때 두 번 확대될 수 있어 실제 트랙패드로 지도와 일반 보고서를 대조하기 전까지 미뤘다.
+
 - **홈 경로 변경** (2026-12-27, 코드로 확인) — 다음에 홈 설정을 고칠 때 `src/renderer/src/App.tsx`에서 선택한 작업 영역의 파일 검색·소스 제어와 터미널 작업 폴더가 확인된 경로를 함께 따르게 한다.
 - **앱 안 HTML 문서가 창에 제 복사 처리기를 달면 닫을 때 묻지 않을 수 있음** (2026-12-26 코드로 읽음, 재현 안 함) — `src/main/docPreview.ts` 의 window `copy` 처리기는 문서가 나중에 단 것보다 먼저 불려, 고른 글을 복사한 것으로 센다. 문서가 그 뒤에 복사되는 글을 바꾸면 실제로 복사된 것과 다르다. 전부터 그랬다. 트리거: 닫을 때 안 물었다는 제보, 또는 그 처리기를 다시 고칠 때.
 - **에이전트의 물음 모양이 바뀌면 녹화해 둔 화면을 다시 대 봐야 함** (2026-12-26) — 물음 읽기(`src/main/promptScreen.ts`)는 `tests/terminal/fixtures/prompts/` 의 화면으로 지킨다. 트리거: Claude Code·Codex 의 새 판이 물음을 다르게 그릴 때. 방향: 그 판의 화면을 새로 녹화해 같은 시험에 더한다.
