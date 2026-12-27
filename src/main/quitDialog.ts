@@ -4,8 +4,8 @@ export interface QuitDialogInput {
     terminals: number
     /** Terminals with a program running in them. */
     running: number
-    /** What the terminal host would keep. `answers: false`: it is there and said nothing, so `sessions` is what this app last knew. */
-    host: { answers: boolean; sessions: number }
+    /** What the terminal host would keep. `answers: false`: it is there and said nothing, so `sessions` is what this app last knew. `updating`: it changes its code. */
+    host: { answers: boolean; sessions: number; updating?: boolean }
     /** Sessions whose shell is the app's own child: any quit ends them. */
     inApp: number
     /** Messages in Chat that wait for an agent's turn to end, or did not go. */
@@ -28,8 +28,9 @@ const PAUSED_LINE =
     'Until then, phone access, Autocron and the AI Control API stop — Keep Running in Background keeps them on.'
 
 export function quitDialogFor({ terminals, running, host, inApp, messagesHeld, installAsked }: QuitDialogInput): QuitDialog {
+    const silent = `The background process that runs your sessions is ${host.updating ? 'being updated' : 'not answering'}`
     const message = terminals === 0
-        ? 'The background process that runs your sessions is not answering.'
+        ? `${silent}.`
         : running > 0
         ? `${running} of ${terminals} terminal(s) have running processes.`
         : `There are ${terminals} active terminal(s).`
@@ -59,7 +60,7 @@ export function quitDialogFor({ terminals, running, host, inApp, messagesHeld, i
     }
     if (installAsked) detail.push(NOT_INSTALLED_LINE)
     if (!host.answers) {
-        detail.push('The background process that runs your sessions is not answering, so what runs in it now is not known, and Terminate All & Quit may not end it.')
+        detail.push(`${silent}, so what runs in it now is not known, and Terminate All & Quit may not end it.`)
     }
     return {
         message,
@@ -72,7 +73,7 @@ export function quitDialogFor({ terminals, running, host, inApp, messagesHeld, i
 }
 
 export interface NotInYet {
-    what: 'message' | 'typed' | 'start' | 'host' | 'behind'
+    what: 'message' | 'typed' | 'start' | 'host' | 'behind' | 'updating' | 'not-ended'
     /** For `behind`: the other Mac's name, '' for this one. */
     session: string
 }
@@ -82,6 +83,8 @@ const NOT_IN: Record<NotInYet['what'], (session: string) => string> = {
     typed: (session) => `«${session}»: what was typed has not all gone in.`,
     start: (session) => `«${session}»: its start command is not typed yet.`,
     behind: (mac) => `The background process that runs ${mac ? `the sessions on ${mac}` : 'your sessions'} has not taken in all that was typed.`,
+    updating: () => 'The background process that runs your sessions is still being updated.',
+    'not-ended': () => 'The background process that runs your sessions is still being updated, so Terminate All & Quit may not end it.',
     host: () => 'The connection to the background process that runs your sessions was lost, so whether the last words went in is not known.'
 }
 

@@ -1,3 +1,4 @@
+import type { HostBehind } from './ptyDaemon/hostChanging'
 import { CronInput, CronJob, CronOpenTerminal, CronRun, CronRunConversation, CronState, CronView, putsOverAChange } from '../shared/autocron'
 import type { LoopState } from '../shared/types'
 import { nextRun, parseCron, planTick } from '../shared/cron'
@@ -38,8 +39,10 @@ const API_OFF_NOTE = 'the Control API is off — this job was made over the API,
  * - ended:     the agent ended and a shell reads what is typed — nothing was typed
  * - behind:    the app's copy of the screen does not follow the terminal — nothing was typed
  * - unknown:   the prompt and Enter were typed, then the copy stopped following: whether it went in is not known
+ * - updating:  the terminal daemon was changing to the app's new version — nothing was typed
+ * - reconnecting: the connection to it had dropped and the screen was not back yet — nothing was typed
  */
-export type LoopTypeResult = 'submitted' | 'busy' | 'asking' | 'asked' | 'stuck' | 'gone' | 'lost' | 'released' | 'ended' | 'behind' | 'unknown'
+export type LoopTypeResult = 'submitted' | 'busy' | 'asking' | 'asked' | 'stuck' | 'gone' | 'lost' | 'released' | 'ended' | 'behind' | 'unknown' | HostBehind
 
 /** What became of a prompt that was not seen to go in: «lost» and «released» may have, so nobody is told to send it again unlooked. */
 export const LOOP_TYPE_NOTES: Record<Exclude<LoopTypeResult, 'submitted'>, string> = {
@@ -52,7 +55,9 @@ export const LOOP_TYPE_NOTES: Record<Exclude<LoopTypeResult, 'submitted'>, strin
     released: 'the loop was released, removed or restarted before submission was confirmed — check the terminal before sending again',
     ended: 'the agent in the loop has exited — only the shell is left, so the prompt was not typed',
     behind: 'the app\'s copy of the loop\'s screen has not caught up with the terminal, so the prompt was not typed — look at it in the Loop tab',
-    unknown: 'the prompt was typed, but the app\'s copy of the loop\'s screen stopped following the terminal — it may already have gone in, so check the loop before sending it again'
+    unknown: 'the prompt was typed, but the app\'s copy of the loop\'s screen stopped following the terminal — it may already have gone in, so check the loop before sending it again',
+    updating: 'the background process that keeps the loop\'s terminal was changing to the new version, so nothing was typed — run it again',
+    reconnecting: 'the connection to the loop\'s terminal was coming back, so nothing was typed — run it again'
 }
 
 /**

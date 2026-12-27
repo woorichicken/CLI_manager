@@ -2,6 +2,7 @@ import type { WebSocket } from 'ws'
 import type { PhoneRole, PhoneTerminalServerMessage } from '../../shared/phone'
 import { PHONE_ENTER_GAP_MS, PHONE_MAX_INPUT_LENGTH } from '../../shared/phone'
 import type { TerminalEventBus } from '../TerminalManager'
+import type { HostBehind } from '../ptyDaemon/hostChanging'
 
 /**
  * The phone's two sockets.
@@ -27,9 +28,10 @@ const PING_MS = 25_000
 export interface PhoneSocketDeps {
     terminals: {
         attachRemote(id: string, sink: (data: string) => void): Promise<{ snapshot: string | null; cols: number; rows: number; detach: () => void } | null>
-        writeInput(id: string, data: string): boolean
+        writeInput(id: string, data: string, source: 'keys'): boolean
         attachedPty?(id: string): unknown
         isAlive?(id: string): boolean
+        behind?(id: string): HostBehind | null
         hasTerminal?(id: string): boolean
         awaitsNewShell?(id: string): boolean
         events: TerminalEventBus
@@ -168,9 +170,10 @@ export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: Pho
             type: 'error', lineId, reason: 'input_refused', message: 'The terminal did not accept the input. Check the connection.'
         })
         const starting = lineId !== undefined && deps.terminals.hasTerminal?.(sessionId) === false
-        if (lineId !== undefined && (finishingLine || deps.terminals.awaitsNewShell?.(sessionId))) return refused(lineId)
+        const behind = (): boolean => !!deps.terminals.behind?.(sessionId)
+        if (lineId !== undefined && (finishingLine || behind() || deps.terminals.awaitsNewShell?.(sessionId))) return refused(lineId)
         const pty = deps.terminals.attachedPty?.(sessionId)
-        if (!deps.terminals.writeInput(sessionId, message.data)) return refused(lineId)
+        if (!deps.terminals.writeInput(sessionId, message.data, 'keys')) return refused(lineId)
         deps.recordPhoneInput(sessionId, 'typed in the terminal')
         if (lineId === undefined) return
 
@@ -181,7 +184,7 @@ export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: Pho
             const keys = finishingLine?.keys ?? []
             if (finishingLine) finishingLines.delete(finishingLine)
             finishingLine = null
-            if (!canWrite() || !deps.terminals.writeInput(sessionId, '\r')) {
+            if (!canWrite() || behind() || !deps.terminals.writeInput(sessionId, '\r', 'keys')) {
                 sendMessage({ type: 'error', lineId, reason: 'input_refused', message: 'Enter was not sent. Check the terminal before sending again.' })
                 return
             }
@@ -189,7 +192,7 @@ export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: Pho
             sendMessage({ type: 'accepted', lineId })
             for (const key of keys) {
                 if (!canWrite()) break
-                if (deps.terminals.writeInput(sessionId, key)) deps.recordPhoneInput(sessionId, 'typed in the terminal')
+                if (deps.terminals.writeInput(sessionId, key, 'keys')) deps.recordPhoneInput(sessionId, 'typed in the terminal')
                 else refused()
             }
         }

@@ -20,9 +20,11 @@
  * backlog, a stalled one is trimmed to a tail with a `gap` instead of the client being let go, and an exit is the last
  * thing in its queue, so it never overtakes the output before it.
  */
+import './surviveHangup'
 import net from 'net'
 import fs from 'fs'
 import path from 'path'
+import os from 'os'
 import { randomBytes } from 'crypto'
 // Bundled by file path, as TerminalMirror does: the packaged app ships only an allowlist of node_modules.
 import { Terminal } from '@xterm/headless/lib-headless/xterm-headless.js'
@@ -42,6 +44,7 @@ import {
     PTY_DAEMON_MAX_LINE_BYTES,
     PTY_DAEMON_MAX_HELLO_LINE_BYTES,
     PTY_DAEMON_FEATURES,
+    PTY_DAEMON_HANDOFF_FEATURE,
     PTY_DAEMON_PROTOCOL,
     PTY_DAEMON_SCROLLBACK,
     cleanSessionMeta,
@@ -50,8 +53,30 @@ import {
     privateSocketName,
     takeLines
 } from './protocol'
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const pty = require('node-pty')
+import { absentPty, adoptPty, descriptorOf, givePartialCharacter, handoffNative, partialCharacterOf, spawnPty as startPty, type HeldPty } from './heldPty'
+import {
+    HANDOFF_ENV,
+    HANDOFF_STATE_VERSION,
+    OpenEscape,
+    REHEARSAL_EXIT,
+    REHEARSE_ENV,
+    descriptorsIn,
+    environmentFor,
+    isHandoffTarget,
+    readClient,
+    rehearse,
+    removeLeftoverStates,
+    stateFile,
+    stateProblem,
+    removeState,
+    takeState,
+    targetPrint,
+    writeState,
+    type HandoffClient,
+    type HandoffPty,
+    type HandoffState,
+    type HandoffTarget
+} from './handoff'
 
 /**
  * A clock the tests shorten. Read only in test mode (the app's CLIMANGER_TEST_USERDATA, which the daemon inherits): a
@@ -96,7 +121,8 @@ const MIRROR_LOW_WATER_BYTES = 1024 * 1024
 const dir = process.env.CLIMANAGER_PTY_DAEMON_DIR ?? ''
 const socketPath = process.env.CLIMANAGER_PTY_DAEMON_SOCKET ?? ''
 const appVersion = process.env.CLIMANAGER_PTY_DAEMON_APP_VERSION ?? ''
-const generation = randomBytes(8).toString('hex')
+/** Kept across a handoff: a client that finds the same one attaches to its ptys again. */
+let generation = randomBytes(8).toString('hex')
 
 function log(message: string): void {
     // stdout goes to daemon.log (PtyDaemonClient opens it); a closed log must not take the daemon down.
@@ -109,9 +135,10 @@ interface Hosted {
     id: string
     /** This spawn's incarnation (protocol 2): on every message about it, so it is never mistaken for a later one. */
     gen: string
-    pty: any
+    pty: HeldPty
     mirror: Terminal
     copy: TerminalCopy
+    openEscape: OpenEscape
     serializer: SerializeAddon
     guard: ScreenWipeGuard
     guardTimer: NodeJS.Timeout | null
@@ -140,6 +167,8 @@ interface Hosted {
      * other Mac's size wins while it is there, and this one is applied when the last of them leaves.
      */
     heldSize: { cols: number; rows: number } | null
+    /** After a handoff the apps that were attached are on their way back: until then nothing is decided without them. */
+    expectedBack: { until: number; local: boolean; remote: boolean } | null
 }
 
 /** Every chunk: a marker can be cut across two reads (the scanner keeps the start). */
@@ -189,6 +218,7 @@ const remoteClients = new Set<net.Socket>()
 
 /** An app on another Mac watches this pty now. */
 function remoteAttached(h: Hosted): boolean {
+    if (h.expectedBack?.remote) return true
     for (const c of h.clients.keys()) if (remoteClients.has(c)) return true
     return false
 }
@@ -239,14 +269,17 @@ function unsubscribe(h: Hosted, client: net.Socket): void {
     if (d?.pausing) resumeFor(h, client)
     h.clients.delete(client)
     clients.get(client)?.delete(h)
-    // The other Mac left: the size this Mac asked for meanwhile applies now.
-    if (remoteClients.has(client) && h.heldSize && !h.exited && !h.gone && !remoteAttached(h)) {
-        const size = h.heldSize
-        h.heldSize = null
-        applyResize(h, size.cols, size.rows)
-        for (const c of h.clients.keys()) send(c, { t: 'size', id: h.id, gen: h.gen, cols: h.cols, rows: h.rows })
-    }
+    if (remoteClients.has(client)) applyHeldSize(h)
     settleExited(h)
+}
+
+/** The other Mac left: the size this Mac asked for meanwhile applies now. */
+function applyHeldSize(h: Hosted): void {
+    if (!h.heldSize || h.exited || h.gone || remoteAttached(h)) return
+    const size = h.heldSize
+    h.heldSize = null
+    applyResize(h, size.cols, size.rows)
+    for (const c of h.clients.keys()) send(c, { t: 'size', id: h.id, gen: h.gen, cols: h.cols, rows: h.rows })
 }
 
 /**
@@ -255,6 +288,7 @@ function unsubscribe(h: Hosted, client: net.Socket): void {
  */
 function settleExited(h: Hosted): void {
     if (!h.exited || h.gone || h.clients.size > 0) return
+    if (h.expectedBack?.local || h.expectedBack?.remote) return
     if (h.exitHeard) return reap(h)
     if (tombstones.includes(h)) return
     tombstones.push(h)
@@ -358,10 +392,17 @@ function takeOne(h: Hosted, client: net.Socket, d: Delivery): boolean {
     }
     if (d.exit) {
         const { exitCode, signal } = d.exit
+        d.exit = null
         send(client, { t: 'exit', id: h.id, gen: h.gen, exitCode, ...(signal ? { signal } : {}) })
-        // Another Mac hearing this Mac's own pty end does not drop it: this Mac's app has not heard it.
-        if (!remoteClients.has(client) || h.meta?.from) h.exitHeard = true
-        unsubscribe(h, client)
+        const heard = (): void => {
+            if (h.clients.get(client) !== d) return
+            // Another Mac hearing this Mac's own pty end does not drop it: this Mac's app has not heard it.
+            if (!remoteClients.has(client) || h.meta?.from) h.exitHeard = true
+            unsubscribe(h, client)
+        }
+        // Still in this process: a client that is not reading has not been told, and a handoff must carry the exit.
+        if (client.writableLength > 0) client.write('', (e) => e ?? heard())
+        else heard()
         return true
     }
     return false
@@ -392,6 +433,7 @@ function deliver(h: Hosted, data: string): void {
     h.mirrorPending += data.length
     h.mirror.write(data, () => {
         h.mirrorPending -= data.length
+        h.openEscape.parsed(h.mirror, data)
         if (h.mirrorPending < MIRROR_LOW_WATER_BYTES) resumeFor(h, 'mirror')
     })
     if (h.mirrorPending > MIRROR_HIGH_WATER_BYTES) pauseFor(h, 'mirror')
@@ -425,32 +467,82 @@ function applyResize(h: Hosted, cols: number, rows: number): boolean {
     return true
 }
 
-function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>): number {
-    const existing = hosted.get(m.id)
-    if (existing && !existing.exited) throw new Error(`terminal ${m.id} is already running`)
-    if (existing) dispose(existing)
-    const mirror = new Terminal({
-        cols: m.cols,
-        rows: m.rows,
+function newMirror(cols: number, rows: number): { terminal: Terminal; copy: TerminalCopy; serializer: SerializeAddon } {
+    const terminal = new Terminal({
+        cols,
+        rows,
         scrollback: PTY_DAEMON_SCROLLBACK,
         // As the app's mirror and the renderer: a full clear moves the screen into scrollback.
         scrollOnEraseInDisplay: true,
         allowProposedApi: true
     })
     const serializer = new SerializeAddon()
-    mirror.loadAddon(serializer as any)
-    const copy = keepDrawing(mirror)
+    terminal.loadAddon(serializer as any)
+    return { terminal, copy: keepDrawing(terminal), serializer }
+}
+
+function releaseHeld(h: Hosted): void {
+    h.guardTimer = null
+    const held = h.guard.release()
+    if (held && hosted.get(h.id) === h) deliver(h, held)
+}
+
+/** What the program prints and how it ends, from its pty to the mirror and the clients. */
+function wire(h: Hosted): void {
+    h.mirror.onTitleChange((title) => {
+        h.title = title
+    })
+    h.pty.onData((data) => {
+        // A killed pty's last words (it may answer the hangup) belong to nobody: a new pty may already carry this id
+        // and its clients, and the mirror is disposed (second review #2).
+        if (hosted.get(h.id) !== h) return
+        noteRemoteMarkers(h, data)
+        if (h.guardTimer) {
+            clearTimeout(h.guardTimer)
+            h.guardTimer = null
+        }
+        const saved = h.guard.decisions.saved
+        const output = h.guard.push(data)
+        if (output) deliver(h, output)
+        if (h.guard.decisions.saved > saved) {
+            for (const [c, d] of h.clients) enqueue(h, c, d, { saved: h.rows })
+        }
+        if (h.guard.holding) h.guardTimer = setTimeout(() => releaseHeld(h), SCREEN_WIPE_HOLD_MS)
+    })
+    h.pty.onExit(({ exitCode, signal }) => {
+        if (h.guardTimer) clearTimeout(h.guardTimer)
+        releaseHeld(h)
+        h.exited = { exitCode, ...(signal ? { signal } : {}), exitedAt: Date.now() }
+        ending.delete(h)
+        log(`exit ${h.id} pid ${h.pty.pid} code ${exitCode}${signal ? ` signal ${signal}` : ''}`)
+        // Every client on it learns it ended — also after a kill (dispose already forgot it; S1) — as the last thing in
+        // its queue, so after all the output before it, and for an attach not confirmed yet only once it is (second
+        // review #9). The exit names this incarnation: a client already on a new pty under the id drops it (#2).
+        for (const [c, d] of [...h.clients]) {
+            d.exit = h.exited
+            if (d.confirmed) flush(c)
+        }
+        settleExited(h)
+    })
+}
+
+function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>): number {
+    const existing = hosted.get(m.id)
+    if (existing && !existing.exited) throw new Error(`terminal ${m.id} is already running`)
+    if (existing) dispose(existing)
+    const mirror = newMirror(m.cols, m.rows)
     // History the app laid into its own mirror before this pty starts (a previous run's saved scrollback):
     // the daemon's copy starts the same, so a later attach gets it back.
-    if (m.history) mirror.write(m.history)
-    const p = pty.spawn(m.file, m.args, { name: 'xterm-256color', cols: m.cols, rows: m.rows, cwd: m.cwd, encoding: 'utf8', env: m.env })
+    if (m.history) mirror.terminal.write(m.history)
+    const p = startPty(m.file, m.args, { cols: m.cols, rows: m.rows, cwd: m.cwd, env: m.env })
     const h: Hosted = {
         id: m.id,
         gen: isGen(m.gen) ? m.gen : randomBytes(8).toString('hex'),
         pty: p,
-        mirror,
-        copy,
-        serializer,
+        mirror: mirror.terminal,
+        copy: mirror.copy,
+        serializer: mirror.serializer,
+        openEscape: new OpenEscape(),
         guard: new ScreenWipeGuard(m.rows),
         guardTimer: null,
         cols: m.cols,
@@ -466,48 +558,10 @@ function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>)
         exitHeard: false,
         gone: false,
         meta: cleanSessionMeta(m.meta),
-        heldSize: null
+        heldSize: null,
+        expectedBack: null
     }
-    mirror.onTitleChange((title) => {
-        h.title = title
-    })
-    const releaseHeld = (): void => {
-        h.guardTimer = null
-        const held = h.guard.release()
-        if (held && hosted.get(h.id) === h) deliver(h, held)
-    }
-    p.onData((data: string) => {
-        // A killed pty's last words (it may answer the hangup) belong to nobody: a new pty may already carry this id
-        // and its clients, and the mirror is disposed (second review #2).
-        if (hosted.get(h.id) !== h) return
-        noteRemoteMarkers(h, data)
-        if (h.guardTimer) {
-            clearTimeout(h.guardTimer)
-            h.guardTimer = null
-        }
-        const saved = h.guard.decisions.saved
-        const output = h.guard.push(data)
-        if (output) deliver(h, output)
-        if (h.guard.decisions.saved > saved) {
-            for (const [c, d] of h.clients) enqueue(h, c, d, { saved: h.rows })
-        }
-        if (h.guard.holding) h.guardTimer = setTimeout(releaseHeld, SCREEN_WIPE_HOLD_MS)
-    })
-    p.onExit(({ exitCode, signal }: { exitCode: number; signal?: number }) => {
-        if (h.guardTimer) clearTimeout(h.guardTimer)
-        releaseHeld()
-        h.exited = { exitCode, ...(signal ? { signal } : {}), exitedAt: Date.now() }
-        ending.delete(h)
-        log(`exit ${h.id} pid ${p.pid} code ${exitCode}${signal ? ` signal ${signal}` : ''}`)
-        // Every client on it learns it ended — also after a kill (dispose already forgot it; S1) — as the last thing in
-        // its queue, so after all the output before it, and for an attach not confirmed yet only once it is (second
-        // review #9). The exit names this incarnation: a client already on a new pty under the id drops it (#2).
-        for (const [c, d] of [...h.clients]) {
-            d.exit = h.exited
-            if (d.confirmed) flush(c)
-        }
-        settleExited(h)
-    })
+    wire(h)
     hosted.set(m.id, h)
     clients.get(client)?.add(h)
     log(`spawn ${m.id} pid ${p.pid} ${m.cols}x${m.rows}${h.meta?.from ? ` from ${h.meta.from}` : ''}`)
@@ -582,6 +636,10 @@ function allowedForRemote(client: net.Socket, m: ClientMessage): boolean {
         send(client, { t: 'reply', rid: m.rid, ok: false, error: 'not_allowed' })
         return false
     }
+    if (m.t === 'handoff-check' || m.t === 'handoff') {
+        send(client, { t: 'reply', rid: m.rid, ok: false, error: 'not_allowed' })
+        return false
+    }
     if (m.t === 'list' || m.t === 'hello') return true
     const h = hosted.get(m.id)
     if (!h || h.meta?.from) return true
@@ -652,6 +710,7 @@ function handle(client: net.Socket, m: ClientMessage): void {
             const d = newDelivery(false)
             d.exit = h.exited
             subscribe(h, client, d)
+            if (h.expectedBack) h.expectedBack[remoteClients.has(client) ? 'remote' : 'local'] = false
             // Parsed in order: the callback runs after everything written before it and before anything after.
             // A resize that came in while earlier output was still being parsed reaches the mirror in a write callback
             // of its own, queued behind this one: the snapshot would be at the old size while the pty is at the new
@@ -688,7 +747,7 @@ function handle(client: net.Socket, m: ClientMessage): void {
                         snapshot: serializeTerminal(h.serializer, h.mirror, {
                             scrollback: PTY_DAEMON_SCROLLBACK,
                             ...(h.exited ? { excludeAltBuffer: true, excludeModes: true } : {})
-                        }),
+                        }) + (h.exited ? '' : h.openEscape.text),
                         cols: h.mirror.cols,
                         rows: h.mirror.rows,
                         exited: h.exited,
@@ -766,12 +825,22 @@ function handle(client: net.Socket, m: ClientMessage): void {
             dispose(h)
             return
         }
+        case 'handoff-check':
+            void checkHandoff(client, m).then(
+                (problem) => send(client, problem === null ? { t: 'reply', rid: m.rid, ok: true } : { t: 'reply', rid: m.rid, ok: false, error: problem })
+            )
+            return
+        case 'handoff':
+            void handOff(client).then((problem) => send(client, { t: 'reply', rid: m.rid, ok: false, error: problem }))
+            return
         case 'shutdown': {
+            shuttingDown = true
             log(m.keepForeign ? 'shutdown requested, keeping other Macs\' ptys' : 'shutdown requested')
             const foreign = (h: Hosted): boolean => Boolean(h.meta?.from) && !h.exited
             if (m.keepForeign && [...hosted.values()].some(foreign)) {
                 // Another Mac still works in this daemon: end only the host app's own ptys and stay up for the rest.
                 void endAll(foreign).then((ended) => {
+                    shuttingDown = false
                     send(client, ended ? { t: 'reply', rid: m.rid, ok: true } : { t: 'reply', rid: m.rid, ok: false, error: `still running: ${ending.size}` })
                 })
                 return
@@ -802,11 +871,28 @@ function isMessage(value: unknown): value is ClientMessage {
     return typeof value === 'object' && value !== null && typeof (value as { t?: unknown }).t === 'string'
 }
 
-function serve(client: net.Socket): void {
-    let buffer = ''
+function greeting(): DaemonMessage {
+    return {
+        t: 'hello',
+        ok: true,
+        protocol: PTY_DAEMON_PROTOCOL,
+        pid: process.pid,
+        generation,
+        ...(appVersion ? { appVersion } : {}),
+        features: [...PTY_DAEMON_FEATURES, ...(handoffNative ? [PTY_DAEMON_HANDOFF_FEATURE] : [])]
+    }
+}
+
+/** What each connection received of a line that has not ended. */
+const partialLines = new WeakMap<net.Socket, () => string>()
+
+/** `goesOn`: a connection that was served before a handoff, from where it stood. */
+function serve(client: net.Socket, goesOn?: Pick<HandoffClient, 'partialLine' | 'partialCharacter'>): void {
+    let buffer = goesOn?.partialLine ?? ''
     // Bytes, as the limit says (S2): a string's length counts UTF-16 units, and 66 MB of Hangul is 22 M of them.
-    let bufferBytes = 0
-    let authed = false
+    let bufferBytes = Buffer.byteLength(buffer)
+    let authed = goesOn !== undefined
+    partialLines.set(client, () => buffer)
     const helloDeadline = setTimeout(() => {
         if (!authed) client.destroy()
     }, HELLO_DEADLINE_MS)
@@ -816,6 +902,7 @@ function serve(client: net.Socket): void {
         client.destroy()
     }
     client.setEncoding('utf8')
+    if (goesOn) givePartialCharacter(client, Buffer.from(goesOn.partialCharacter, 'base64'))
     client.on('data', (chunk: string) => {
         if (client.destroyed) return
         // No line ends in this chunk: only count it. Scanning and measuring the whole buffer on every chunk made a
@@ -857,13 +944,13 @@ function serve(client: net.Socket): void {
             if (!authed) {
                 const hello = m.t === 'hello' ? m : null
                 const ok = hello !== null && hello.token === ownToken && hello.protocol === PTY_DAEMON_PROTOCOL
-                send(client, {
+                send(client, ok ? greeting() : {
                     t: 'hello',
                     ok,
                     protocol: PTY_DAEMON_PROTOCOL,
                     pid: process.pid,
                     generation,
-                    ...(ok ? { features: [...PTY_DAEMON_FEATURES] } : { error: hello !== null && hello.protocol !== PTY_DAEMON_PROTOCOL ? 'protocol' : 'token' })
+                    error: hello !== null && hello.protocol !== PTY_DAEMON_PROTOCOL ? 'protocol' : 'token'
                 })
                 if (!ok) {
                     client.end()
@@ -903,7 +990,7 @@ function serve(client: net.Socket): void {
  * This daemon's token (Orca daemon-server.ts:108 — a new one per daemon, written once the socket is ours:
  * daemon-endpoint-lifecycle.ts:77). Clients only read it.
  */
-const ownToken = randomBytes(32).toString('hex')
+let ownToken = randomBytes(32).toString('hex')
 let tokenPublished = false
 
 function publishToken(): void {
@@ -1017,7 +1104,7 @@ function listenPrivately(privatePath: string, onFailure: 'exit' | 'reject'): Pro
     try {
         fs.unlinkSync(privatePath)
     } catch { /* not there */ }
-    const server = net.createServer(serve)
+    const server = net.createServer((client) => serve(client))
     const umask = process.umask(0o177)
     return new Promise<net.Server>((resolve, reject) => {
         server.once('error', (e) => {
@@ -1069,11 +1156,502 @@ async function publishFrom(privatePath: string): Promise<'published' | 'taken'> 
     return outcome
 }
 
-async function main(): Promise<void> {
-    if (!dir || !socketPath) {
-        log('CLIMANAGER_PTY_DAEMON_DIR / _SOCKET not set')
-        process.exit(2)
+/** Apps that were attached come back within this after a handoff; past it they count as gone. */
+const EXPECT_BACK_MS = 15_000
+/** How long a handoff may take to get everything read out of this process before it is given up. */
+const SETTLE_LIMIT_MS = 2_000
+/** Of that, how long it waits for clients to take what is already on their sockets. */
+const OUTGOING_WAIT_MS = 150
+/** Of that, how long it waits for a client that is attaching to a terminal to have it. */
+const ATTACHING_WAIT_MS = 300
+/** A passed check counts this long. */
+const CHECK_VALID_MS = 5 * 60_000
+
+let shuttingDown = false
+/** The daemon's listener, and the shared name's file it made: null while the name is not ours. */
+let server: net.Server | null = null
+let ownedInode: number | null = null
+let retiring = false
+let republishing = false
+let startedAtMs = Math.round(Date.now() - process.uptime() * 1000)
+
+let handoffBusy = false
+/** What each connection's last check passed for: another app's check must not decide what this one's handoff starts. */
+const checked = new WeakMap<net.Socket, { target: HandoffTarget; print: string; at: number }>()
+/** States this daemon could not remove yet: terminal text is in them. */
+const statesLeft = new Set<string>()
+
+function discardState(file: string): void {
+    const problem = removeState(file)
+    if (!problem) statesLeft.delete(file)
+    else if (!statesLeft.has(file)) {
+        statesLeft.add(file)
+        log(problem)
     }
+}
+
+/** Why this daemon cannot be handed over just now, whatever the new code is. */
+function handoffBlocked(): string | null {
+    if (!handoffNative) return 'this build cannot hand over'
+    if (shuttingDown) return 'shutting down'
+    if (!server || retiring || republishing || refusingNew || inode(socketPath) !== ownedInode) return 'the socket is not this daemon\'s now'
+    return null
+}
+
+/** What keeps a connection from crossing as it is: nothing of it may be only in this process's memory. */
+function unrestOf(client: net.Socket): 'closed' | 'sending' | 'attaching' | null {
+    if (descriptorOf(client) === null) return 'closed'
+    if (client.writableLength > 0 || client.readableLength > 0) return 'sending'
+    let unrest: 'sending' | null = null
+    for (const h of clients.get(client) ?? []) {
+        const d = h.clients.get(client)
+        if (!d) continue
+        if (!d.confirmed) return 'attaching'
+        if (h.exited || d.exit || d.items.length > 0 || d.dropped > 0 || d.pausing) unrest = 'sending'
+    }
+    return unrest
+}
+
+function saveClient(client: net.Socket, held: Hosted[]): HandoffClient {
+    return {
+        fd: descriptorOf(client)!,
+        remote: remoteClients.has(client),
+        partialLine: partialLines.get(client)!(),
+        partialCharacter: partialCharacterOf(client).toString('base64'),
+        ptys: held.flatMap((h, at) => (h.clients.has(client) ? [at] : []))
+    }
+}
+
+/** Before anything is read again: what a terminal prints from here on is this connection's too. */
+function restoreClient(value: unknown, held: Array<Hosted | null>, ptys: HandoffPty[]): boolean {
+    const from = readClient(value, ptys.length)
+    if (!from) {
+        const fd = (value as { fd?: unknown } | null)?.fd
+        log('a connection could not be taken over: it is closed')
+        if (Number.isInteger(fd) && (fd as number) > 2) fs.closeSync(fd as number)
+        return false
+    }
+    const client = new net.Socket({ fd: from.fd, readable: true, writable: true })
+    serve(client, from)
+    clients.set(client, new Set())
+    if (from.remote) remoteClients.add(client)
+    // What this code can do and which it is; a client from before this message passes over it.
+    send(client, greeting())
+    for (const at of from.ptys) {
+        const h = held[at]
+        if (h) subscribe(h, client, newDelivery(true))
+        else gone(client, ptys[at].id, ptys[at].gen)
+    }
+    return true
+}
+
+function saveHosted(h: Hosted, live: boolean, crossing: ReadonlySet<net.Socket> = new Set()): HandoffPty {
+    const where: Pick<HandoffPty, 'terminal' | 'fd'> =
+        !live || h.exited ? { terminal: 'absent', fd: null } : h.pty.terminalClosed ? { terminal: 'closed', fd: null } : { terminal: 'open', fd: h.pty.fd }
+    const away = [...h.clients.keys()].filter((c) => !crossing.has(c))
+    return {
+        id: h.id,
+        gen: h.gen,
+        pid: h.pty.pid,
+        ...where,
+        cols: h.cols,
+        rows: h.rows,
+        history: h.gone ? '' : serializeTerminal(h.serializer, h.mirror, { scrollback: PTY_DAEMON_SCROLLBACK }),
+        openEscape: h.openEscape.text,
+        damage: h.gone ? null : h.copy.damage(),
+        partialCharacter: h.pty.partialCharacter().toString('base64'),
+        pendingInput: h.exited ? '' : h.pty.pendingInput().toString('base64'),
+        title: h.title,
+        remote: h.remote,
+        remoteCarry: h.remoteScanner.pending,
+        guard: h.guard.state(),
+        ...(h.meta ? { meta: h.meta } : {}),
+        heldSize: h.heldSize,
+        localAway: Boolean(h.expectedBack?.local) || away.some((c) => !remoteClients.has(c)),
+        remoteAway: Boolean(h.expectedBack?.remote) || away.some((c) => remoteClients.has(c)),
+        exited: h.exited,
+        tombstone: tombstones.includes(h),
+        ending: ending.has(h)
+    }
+}
+
+function saveState(ptys: HandoffPty[], clients: HandoffClient[], listener: net.Server, stoppedAt: number): HandoffState {
+    return {
+        version: HANDOFF_STATE_VERSION,
+        protocol: PTY_DAEMON_PROTOCOL,
+        generation,
+        token: ownToken,
+        startedAtMs,
+        listenFd: (listener as unknown as { _handle: { fd: number } })._handle.fd,
+        stoppedAt,
+        ptys,
+        clients
+    }
+}
+
+/** Everything written to the mirror so far is parsed. */
+function parsed(mirror: Terminal): Promise<void> {
+    return new Promise((resolve) => mirror.write('', resolve))
+}
+
+function restoreHosted(from: HandoffPty): Hosted {
+    const { terminal, copy, serializer } = newMirror(from.cols, from.rows)
+    const pty = from.terminal === 'absent' ? absentPty(from.pid) : adoptPty(from.pid, from.fd, Buffer.from(from.partialCharacter, 'base64'))
+    const h: Hosted = {
+        id: from.id,
+        gen: from.gen,
+        pty,
+        mirror: terminal,
+        copy,
+        serializer,
+        openEscape: new OpenEscape(from.openEscape),
+        guard: new ScreenWipeGuard(from.rows, Date.now, from.guard),
+        guardTimer: null,
+        cols: from.cols,
+        rows: from.rows,
+        exited: from.exited,
+        clients: new Map(),
+        title: from.title,
+        remoteScanner: new RemoteStateScanner(from.remoteCarry),
+        remote: from.remote,
+        mirrorPending: 0,
+        pausedFor: new Set(),
+        exitHeard: false,
+        gone: from.ending,
+        meta: from.meta,
+        heldSize: from.heldSize,
+        expectedBack: from.tombstone || from.ending ? null : { until: Date.now() + EXPECT_BACK_MS, local: from.localAway, remote: from.remoteAway }
+    }
+    if (from.ending) {
+        terminal.dispose()
+        ending.add(h)
+    } else {
+        hosted.set(h.id, h)
+        if (from.tombstone) tombstones.push(h)
+        terminal.write(from.history + from.openEscape, () => copy.restored(from.damage))
+    }
+    wire(h)
+    const input = Buffer.from(from.pendingInput, 'base64')
+    if (input.length > 0) pty.write(input)
+    if (h.guard.holding) h.guardTimer = setTimeout(() => releaseHeld(h), SCREEN_WIPE_HOLD_MS)
+    return h
+}
+
+/** Only the ptys: one that cannot be restored must not take the others with it. */
+function restorePtys(state: HandoffState): Array<Hosted | null> {
+    handoffNative!.keepExitStatus()
+    return state.ptys.map((from) => {
+        try {
+            return restoreHosted(from)
+        } catch (e) {
+            log(`${from.id} pid ${from.pid} could not be taken over: ${(e as Error)?.stack ?? String(e)}`)
+            return null
+        }
+    })
+}
+
+/** The terminals first: input they had not taken yet goes in before what waits on a connection. Nothing may wait in here. */
+function restoreAll(state: HandoffState): { terminals: number; connections: number } {
+    handoffNative!.closeOnExec(descriptorsIn(state))
+    const held = restorePtys(state)
+    let connections = 0
+    for (const client of Array.isArray(state.clients) ? state.clients : []) {
+        try {
+            if (restoreClient(client, held, state.ptys)) connections++
+        } catch (e) {
+            log(`a connection could not be taken over: ${(e as Error)?.stack ?? String(e)}`)
+        }
+    }
+    return { terminals: held.filter((h) => h !== null).length, connections }
+}
+
+class NewBuildChanged extends Error {
+    constructor() {
+        super('the new build changed after its check')
+    }
+}
+
+/** Replaces this process with the new build. Returns only when that did not happen, with the errno. */
+function become(target: HandoffTarget, variable: string, file: string, state: HandoffState, print?: string): number {
+    writeState(file, state)
+    // Last thing before the exec: writing out many terminals takes long enough for another update to land.
+    if (print !== undefined && targetPrint(target) !== print) throw new NewBuildChanged()
+    return handoffNative!.replaceProcess(
+        target.execPath,
+        [target.execPath, target.entry],
+        environmentFor(target, variable, file),
+        descriptorsIn(state),
+        // Before the new code has its handlers either would end it, and every shell with it (surviveHangup.ts: Node
+        // leaves a gap in this).
+        [os.constants.signals.SIGHUP, os.constants.signals.SIGUSR1]
+    )
+}
+
+/** Runs the new code on a copy of what this daemon holds. Null when it could take over. Nothing here stops meanwhile. */
+async function checkHandoff(client: net.Socket, m: { execPath: string; entry: string; appVersion: string }): Promise<string | null> {
+    const blocked = handoffBlocked()
+    if (blocked) return blocked
+    if (!isHandoffTarget(m)) return 'not a build to hand over to'
+    if (handoffBusy) return 'busy'
+    handoffBusy = true
+    checked.delete(client)
+    const file = stateFile(dir, true)
+    try {
+        const target: HandoffTarget = { execPath: m.execPath, entry: m.entry, appVersion: m.appVersion }
+        const print = targetPrint(target)
+        const ptys: HandoffPty[] = []
+        for (const h of [...hosted.values()]) {
+            // One at a time, so the terminals go on between two of them.
+            await parsed(h.mirror)
+            if (hosted.get(h.id) === h) ptys.push(saveHosted(h, false))
+        }
+        writeState(file, saveState(ptys, [], server!, Date.now()))
+        const from = Date.now()
+        const problem = await rehearse(target, file)
+        log(`handoff to ${target.appVersion}: rehearsal ${problem ?? 'passed'} in ${Date.now() - from}ms with ${ptys.length} terminals`)
+        if (problem === null) checked.set(client, { target, print, at: Date.now() })
+        return problem
+    } catch (e) {
+        log(`handoff check failed: ${(e as Error)?.stack ?? String(e)}`)
+        return `check failed: ${(e as Error)?.message ?? String(e)}`
+    } finally {
+        handoffBusy = false
+        discardState(file)
+    }
+}
+
+/**
+ * Stops reading the ptys and waits until nothing about them is only on its way through this process. When it answers
+ * null the caller must exec in the same turn: anything awaited in between can bring new output.
+ */
+async function settle(limit: number, leaving?: net.Socket): Promise<string | null> {
+    const until = Date.now() + limit
+    const outgoingUntil = Date.now() + OUTGOING_WAIT_MS
+    const attachingUntil = Date.now() + ATTACHING_WAIT_MS
+    const waitsFor = (client: net.Socket): boolean => {
+        const unrest = client === leaving ? (client.writableLength > 0 ? 'sending' : null) : unrestOf(client)
+        return (unrest === 'sending' && Date.now() < outgoingUntil) || (unrest === 'attaching' && Date.now() < attachingUntil)
+    }
+    for (;;) {
+        let busy = false
+        for (const h of [...hosted.values(), ...ending]) {
+            // Also what an ended one printed last: its record crosses with its last screen.
+            if (!h.gone && h.mirrorPending > 0) busy = true
+            if (h.exited) continue
+            // Its last output is still to be read, and only node-pty knows how it ended.
+            if (h.pty.settling) {
+                h.pty.thaw()
+                busy = true
+            } else if (h.pty.freeze()) busy = true
+            if (!h.gone && (h.mirror.cols !== h.cols || h.mirror.rows !== h.rows)) busy = true
+        }
+        if ([...clients.keys()].some(waitsFor)) busy = true
+        if (!busy) return null
+        if (Date.now() > until) return 'the terminals did not come to rest'
+        await Promise.all([...hosted.values()].map((h) => parsed(h.mirror)))
+        await new Promise((resolve) => setTimeout(resolve, 1))
+    }
+}
+
+/** Answers only when the handoff did not happen: why, with everything running as before. */
+async function handOff(client: net.Socket): Promise<string> {
+    const passed = checked.get(client)
+    if (handoffBusy) return 'busy'
+    if (!passed || Date.now() - passed.at > CHECK_VALID_MS) return 'not checked'
+    handoffBusy = true
+    checked.delete(client)
+    const file = stateFile(dir, false)
+    const stoppedAt = Date.now()
+    try {
+        const restless = await settle(SETTLE_LIMIT_MS, client)
+        if (restless) return restless
+        // From here to the exec nothing is waited for, so no connection is read: what comes stays in the kernel for the new code.
+        const blocked = handoffBlocked()
+        if (blocked) return blocked
+        if (targetPrint(passed.target) !== passed.print) throw new NewBuildChanged()
+        const held = [...hosted.values(), ...ending]
+        // The one that asked learns from its connection's end that it happened.
+        const crossing = new Set([...clients.keys()].filter((c) => c !== client && unrestOf(c) === null))
+        const ptys = held.map((h) => saveHosted(h, true, crossing))
+        const connections = [...crossing].map((c) => saveClient(c, held))
+        log(`handoff to ${passed.target.appVersion}: ${ptys.length} terminals and ${connections.length} of ${clients.size - 1} connections, stopped for ${Date.now() - stoppedAt}ms so far`)
+        const errno = become(passed.target, HANDOFF_ENV, file, saveState(ptys, connections, server!, stoppedAt), passed.print)
+        return `the new build could not be started (errno ${errno})`
+    } catch (e) {
+        if (e instanceof NewBuildChanged) return e.message
+        log(`handoff failed: ${(e as Error)?.stack ?? String(e)}`)
+        return `handoff failed: ${(e as Error)?.message ?? String(e)}`
+    } finally {
+        for (const h of [...hosted.values(), ...ending]) h.pty.thaw()
+        handoffBusy = false
+        discardState(file)
+        log(`handoff did not happen; reading again after ${Date.now() - stoppedAt}ms`)
+    }
+}
+
+const REHEARSAL_ID = 'handoff-rehearsal'
+const REHEARSAL_EXIT_CODE = 42
+const REHEARSAL_STEP_MS = 10_000
+
+/**
+ * The new code, on trial beside the daemon that runs: it restores a copy of the daemon's state, opens a shell, a listener
+ * and a connection of its own, execs itself by the same steps as a handoff, and must find all three working on the other
+ * side.
+ */
+async function rehearseHere(file: string): Promise<void> {
+    process.on('uncaughtException', (e) => {
+        log(`rehearsal: ${e?.stack ?? String(e)}`)
+        process.exit(REHEARSAL_EXIT.failed)
+    })
+    const state = takeState(file, removeState)
+    const problem = stateProblem(state, PTY_DAEMON_PROTOCOL)
+    if (problem || !handoffNative) {
+        log(`rehearsal: ${problem ?? 'no native calls to hand over with'}`)
+        process.exit(REHEARSAL_EXIT.notUnderstood)
+    }
+    generation = state.generation
+    ownToken = state.token
+    startedAtMs = state.startedAtMs
+    const restored = restoreAll(state)
+    if (restored.terminals !== state.ptys.length) throw new Error('not every terminal could be restored')
+    if (restored.connections !== state.clients.length) throw new Error('not every connection could be restored')
+    await Promise.all([...hosted.values()].map((h) => parsed(h.mirror)))
+    for (const from of state.ptys) {
+        const h = hosted.get(from.id)
+        if (!h && !from.ending) throw new Error(`${from.id} is missing`)
+        if (h && from.history && !serializeTerminal(h.serializer, h.mirror, { scrollback: PTY_DAEMON_SCROLLBACK })) throw new Error(`${from.id} lost its history`)
+    }
+    if (state.rehearsal) return finishRehearsal(state, state.rehearsal)
+
+    const socket = path.join(path.dirname(socketPath), privateSocketName(process.pid, path.basename(socketPath)))
+    const listener = await listenPrivately(socket, 'reject')
+    const nobody = new net.Socket()
+    spawnPty(nobody, {
+        t: 'spawn',
+        rid: 0,
+        id: REHEARSAL_ID,
+        file: '/bin/sh',
+        args: ['-c', `while read x; do [ "$x" = end ] && exit ${REHEARSAL_EXIT_CODE}; echo "heard $x"; done`],
+        cwd: '/',
+        cols: 80,
+        rows: 24,
+        env: { PATH: '/usr/bin:/bin' }
+    })
+    hosted.get(REHEARSAL_ID)!.clients.clear()
+    const peer = net.connect(socket)
+    const problemThere = await talkToRehearsal(peer, 'before', { hello: true, end: false })
+    if (problemThere) throw new Error(problemThere)
+    const restless = await settle(SETTLE_LIMIT_MS)
+    if (restless) throw new Error(restless)
+    const held = [...hosted.values()]
+    const connections = [...clients.keys()].filter((c) => unrestOf(c) === null).map((c) => saveClient(c, held))
+    const peerFd = descriptorOf(peer)
+    if (connections.length !== 1 || peerFd === null) throw new Error('its own connection was not at rest')
+    const ptys = held.map((h) => saveHosted(h, h.id === REHEARSAL_ID))
+    const again = { ...saveState(ptys, connections, listener, Date.now()), rehearsal: { socket, peerFd } }
+    const target = { execPath: process.execPath, entry: process.argv[1], appVersion }
+    throw new Error(`exec: errno ${become(target, REHEARSE_ENV, file, again)}`)
+}
+
+/** Says `word` to the rehearsal's shell over `socket` and waits for its answer; what went wrong, or ''. */
+function talkToRehearsal(socket: net.Socket, word: string, { hello, end }: { hello: boolean; end: boolean }): Promise<string> {
+    return new Promise((resolve) => {
+        let text = ''
+        let buffer = ''
+        let ended = false
+        const say = (m: ClientMessage): void => {
+            socket.write(JSON.stringify(m) + '\n')
+        }
+        const done = (why: string): void => {
+            clearTimeout(timer)
+            socket.removeAllListeners('data')
+            resolve(why)
+        }
+        const timer = setTimeout(() => done(`no answer to «${word}»; saw ${JSON.stringify(text.slice(-200))}`), REHEARSAL_STEP_MS)
+        socket.on('error', (e) => done(String(e)))
+        socket.setEncoding('utf8')
+        socket.on('data', (chunk) => {
+            buffer = takeLines(buffer + chunk, (line) => {
+                const m = JSON.parse(line) as DaemonMessage
+                if (m.t === 'hello') {
+                    if (!m.ok) return done(`hello refused: ${m.error}`)
+                    // One that crossed is attached already, and must be without asking.
+                    if (hello) say({ t: 'attach', rid: 1, id: REHEARSAL_ID })
+                } else if (m.t === 'reply') {
+                    if (!m.ok) return done(m.error)
+                    say({ t: 'attached', id: REHEARSAL_ID })
+                    say({ t: 'input', id: REHEARSAL_ID, data: `${word}\r` })
+                } else if (m.t === 'output') {
+                    text += m.data
+                    if (!text.includes(`heard ${word}`) || ended) return
+                    if (!end) return done('')
+                    ended = true
+                    say({ t: 'input', id: REHEARSAL_ID, data: 'end\r' })
+                } else if (m.t === 'exit') done(m.exitCode === REHEARSAL_EXIT_CODE && ended ? '' : `ended with ${m.exitCode}`)
+            })
+        })
+        if (hello) say({ t: 'hello', token: ownToken, protocol: PTY_DAEMON_PROTOCOL })
+        else say({ t: 'input', id: REHEARSAL_ID, data: `${word}\r` })
+    })
+}
+
+async function finishRehearsal(state: HandoffState, { socket, peerFd }: NonNullable<HandoffState['rehearsal']>): Promise<void> {
+    await listenOn(state.listenFd)
+    const kept = await talkToRehearsal(new net.Socket({ fd: peerFd, readable: true, writable: true }), 'kept', { hello: false, end: false })
+    if (kept) throw new Error(`the connection did not come across: ${kept}`)
+    const seen = await talkToRehearsal(net.connect(socket), 'hello', { hello: true, end: true })
+    fs.rmSync(socket, { force: true })
+    if (seen) throw new Error(`the shell did not come across: ${seen}`)
+    process.exit(REHEARSAL_EXIT.passed)
+}
+
+/** The listener that was there before the exec: connections made meanwhile wait in it. */
+function listenOn(fd: number): Promise<net.Server> {
+    const taken = net.createServer((client) => serve(client))
+    return new Promise((resolve, reject) => {
+        taken.once('error', reject)
+        taken.listen({ fd }, () => {
+            taken.removeListener('error', reject)
+            taken.on('error', (e) => log(`listener: ${String(e)}`))
+            resolve(taken)
+        })
+    })
+}
+
+/** The daemon goes on in this code: same process, same ptys, same address. */
+async function takeOver(file: string): Promise<void> {
+    const state = takeState(file, discardState)
+    const problem = stateProblem(state, PTY_DAEMON_PROTOCOL)
+    if (problem) log(`taking over anyway: ${problem}`)
+    generation = state.generation
+    ownToken = state.token
+    startedAtMs = state.startedAtMs
+    tokenPublished = true
+    const restored = restoreAll(state)
+    try {
+        server = await listenOn(state.listenFd)
+        ownedInode = inode(socketPath)
+    } catch (e) {
+        // The name is there and nobody answers on it: gone, it is listened under again.
+        log(`the listener could not be taken over: ${String(e)}`)
+        const left = removeState(socketPath)
+        if (left) log(left)
+    }
+    log(`took over as ${appVersion || 'unknown version'}: ${restored.terminals} of ${state.ptys.length} terminals and ${restored.connections} connections, stopped for ${Date.now() - state.stoppedAt}ms`)
+}
+
+/** After EXPECT_BACK_MS the apps that did not come back count as gone. */
+function stopExpecting(): void {
+    for (const h of [...hosted.values()]) {
+        if (!h.expectedBack || Date.now() < h.expectedBack.until) continue
+        h.expectedBack = null
+        applyHeldSize(h)
+        settleExited(h)
+    }
+}
+
+/** Listen and take the shared name, as the daemon that starts here. */
+async function startListening(privatePath: string): Promise<void> {
     try {
         checkSocketFolder(socketPath)
         fs.mkdirSync(path.dirname(socketPath), { recursive: true, mode: 0o700 })
@@ -1085,6 +1663,36 @@ async function main(): Promise<void> {
     if ((await probe()) !== 'dead' && inode(socketPath) !== null) {
         log('another daemon serves this socket (or it cannot be told); exiting')
         process.exit(0)
+    }
+    removeLeftoverStates(dir)
+    try {
+        fs.unlinkSync(privatePath)
+    } catch { /* not there */ }
+    server = await listenPrivately(privatePath, 'exit')
+    const outcome = await publishFrom(privatePath)
+    if (outcome === 'taken') {
+        log('another daemon took this socket first; exiting')
+        server.close()
+        process.exit(0)
+    }
+    ownedInode = inode(socketPath)
+}
+
+async function main(): Promise<void> {
+    const handoffFile = process.env[HANDOFF_ENV]
+    const rehearsalFile = process.env[REHEARSE_ENV]
+    delete process.env[HANDOFF_ENV]
+    delete process.env[REHEARSE_ENV]
+    if (!dir || !socketPath) {
+        log('CLIMANAGER_PTY_DAEMON_DIR / _SOCKET not set')
+        process.exit(2)
+    }
+    if (rehearsalFile) {
+        await rehearseHere(rehearsalFile).catch((e) => {
+            log(`rehearsal failed: ${(e as Error)?.stack ?? String(e)}`)
+            process.exit(REHEARSAL_EXIT.failed)
+        })
+        return
     }
     // A terminal's session must not end because the app's session (or its login window) went away.
     process.on('SIGHUP', () => log('SIGHUP ignored'))
@@ -1101,19 +1709,16 @@ async function main(): Promise<void> {
     process.on('uncaughtException', (e) => log(`uncaught: ${e?.stack ?? String(e)}`))
     // Next to the shared name (link() stays on one file system) and no longer than it: macOS caps a socket path at 103 bytes.
     const privatePath = path.join(path.dirname(socketPath), privateSocketName(process.pid, path.basename(socketPath)))
-    try {
-        fs.unlinkSync(privatePath)
-    } catch { /* not there */ }
-    let server = await listenPrivately(privatePath, 'exit')
-    const outcome = await publishFrom(privatePath)
-    if (outcome === 'taken') {
-        log('another daemon took this socket first; exiting')
-        server.close()
-        process.exit(0)
+    if (handoffFile) {
+        await takeOver(handoffFile).catch((e) => {
+            // Without the state there is no telling whose descriptor is whose: the app starts a daemon that works.
+            log(`could not take over: ${(e as Error)?.stack ?? String(e)}`)
+            process.exit(1)
+        })
+    } else {
+        handoffNative?.keepExitStatus()
+        await startListening(privatePath)
     }
-    let ownedInode = inode(socketPath)
-    let retiring = false
-    let republishing = false
     /**
      * The name went away (a cleaner, a person tidying the folder, macOS emptying $TMPDIR): nothing else puts it back,
      * and the shells here would be out of every app's reach — so listen again under it. A name another daemon now
@@ -1142,7 +1747,7 @@ async function main(): Promise<void> {
             restoreFolders()
             const next = await listenPrivately(privatePath, 'reject')
             if ((await publishFrom(privatePath)) === 'published') {
-                server.close()
+                server?.close()
                 server = next
                 ownedInode = inode(socketPath)
                 republishFailedAt = 0
@@ -1165,13 +1770,20 @@ async function main(): Promise<void> {
     }
     // The identity first: a client that reads daemon.pid (Orca's pid and generation) checks it before taking a live
     // pid for this daemon (a recycled pid, another protocol's daemon).
-    const startedAtMs = Math.round(Date.now() - process.uptime() * 1000)
     const writeIdentity = (): void => {
         writePrivate(`${dir}/daemon.identity`, JSON.stringify({ pid: process.pid, protocol: PTY_DAEMON_PROTOCOL, startedAtMs, relisten: 'SIGUSR1', ...(appVersion ? { appVersion } : {}) }) + '\n')
         writePrivate(`${dir}/daemon.pid`, `${process.pid}\n${generation}\n`)
     }
-    writeIdentity()
-    publishToken()
+    // Whose code runs is all that changed in it, and the terminals must be served either way.
+    let identityStale = false
+    try {
+        writeIdentity()
+    } catch (e) {
+        if (!handoffFile) throw e
+        identityStale = true
+        log(`daemon.identity still names the version before: ${String(e)}`)
+    }
+    if (!handoffFile) publishToken()
     process.on('exit', unpublishOwned)
     log(`listening ${socketPath} pid ${process.pid} protocol ${PTY_DAEMON_PROTOCOL} generation ${generation}`)
     setInterval(() => {
@@ -1194,14 +1806,17 @@ async function main(): Promise<void> {
         // An exited pty does not keep the daemon up (G11): with no app to tell, its exit has no one to reach, and the
         // next app starts that session anew as it would without the daemon.
         // Deleted by hand while this daemon serves: put back, or no app could reach its terminals again.
-        if (!fs.existsSync(`${dir}/daemon.pid`) && !retiring) {
+        const pidGone = !fs.existsSync(`${dir}/daemon.pid`)
+        if ((pidGone || identityStale) && !retiring) {
             try {
                 restoreFolders()
                 writeIdentity()
+                identityStale = false
             } catch (e) {
-                log(`daemon.pid could not be written again: ${String(e)}`)
+                if (pidGone) log(`daemon.pid could not be written again: ${String(e)}`)
             }
         }
+        if (!handoffBusy) for (const file of [...statesLeft]) discardState(file)
         if (tokenFileHolds() === null) {
             try {
                 publishToken()
@@ -1210,6 +1825,7 @@ async function main(): Promise<void> {
             }
         }
         void watchSocket()
+        stopExpecting()
         if (retiring && ![...hosted.values()].some((h) => !h.exited)) {
             log('retired: the socket is another daemon\'s and no terminal runs here; exiting')
             process.exit(0)

@@ -111,6 +111,16 @@ export interface ScreenWipeDecisions {
     released: number
 }
 
+/** What a guard remembers between two reads, for the process that goes on with its pty (decision 0023, stage 2). */
+export interface ScreenWipeGuardState {
+    held: string
+    altScreen: boolean
+    altTail: string
+    /** Null: never. */
+    lastResizeAt: number | null
+    lastKeyAt: number | null
+}
+
 /**
  * One per pty, in front of every reader of its output (TerminalManager.onData), so the renderer and the mirror
  * get the same bytes. When a program wipes the whole screen row by row, `ESC[2J` goes in after its `ESC[H`:
@@ -129,9 +139,20 @@ export class ScreenWipeGuard {
     private readonly now: () => number
     readonly decisions: ScreenWipeDecisions = { saved: 0, skippedResize: 0, skippedKey: 0, skippedAltScreen: 0, released: 0 }
 
-    constructor(rows: number, now: () => number = Date.now) {
+    constructor(rows: number, now: () => number = Date.now, state?: ScreenWipeGuardState) {
         this.rows = rows
         this.now = now
+        if (!state) return
+        this.held = state.held
+        this.altScreen = state.altScreen
+        this.altTail = state.altTail
+        this.lastResizeAt = state.lastResizeAt ?? Number.NEGATIVE_INFINITY
+        this.lastKeyAt = state.lastKeyAt ?? Number.NEGATIVE_INFINITY
+    }
+
+    state(): ScreenWipeGuardState {
+        const at = (time: number): number | null => (Number.isFinite(time) ? time : null)
+        return { held: this.held, altScreen: this.altScreen, altTail: this.altTail, lastResizeAt: at(this.lastResizeAt), lastKeyAt: at(this.lastKeyAt) }
     }
 
     /** The pty was resized: the program's next wipe is its repaint for the new size. */

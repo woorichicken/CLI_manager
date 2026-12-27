@@ -43,6 +43,7 @@ import { stripBotPreamble } from './botPreamble'
 import { OUTCOME_UNKNOWN_CODE } from './RemoteBots'
 import { REMOTE_CHAT_HOME, tidyHostPath } from './RemoteFiles'
 import { AGENT_STARTING_CODE, REMOTE_AGENT_STARTING } from './remoteResume'
+import { HOST_BEHIND, isHostBehindCode } from './ptyDaemon/hostChanging'
 import { BOT_PREAMBLE_TOO_LONG_CODE, withBotPreamble } from '../shared/bots'
 
 /**
@@ -240,6 +241,8 @@ export interface ConversationMirror {
     lastScreenChangeAt?(id: string): number | null
     /** TerminalMirror.outputCount — what refreshScreen compares; lastOutputAt without it */
     outputCount?(id: string): number
+    /** TerminalMirror.timesLaidDown */
+    timesLaidDown?(id: string): number
     /** TerminalMirror.onParsed — without it an answered question is looked for every ANSWER_WATCH_MS */
     onParsed?(listener: (id: string) => void): () => void
     hasExited(id: string): boolean
@@ -1678,6 +1681,7 @@ export class ConversationService {
                 this.letAnswerGo(sessionId)
                 return { status: 'rejected', reason: 'not_answerable', message: sent ? ANSWER_CUT_SHORT : NOT_ANSWERED_BEHIND }
             }
+            let confirmedOn = 0
             for (const [index, step] of steps.entries()) {
                 if (index > 0) await sleep(KEY_GAP_MS)
                 // before every key, the arrows too: another dialog may have come up behind a screen that stands still
@@ -1699,7 +1703,13 @@ export class ConversationService {
                         return { status: 'rejected', reason: 'prompt_changed', message: 'The highlighted option changed while answering. Look at the question again.' }
                     }
                     confirmed = true
+                    confirmedOn = this.timesLaidDown(sessionId)
                     if (sender && !sender.allowed()) return REVOKED
+                }
+                if (confirmed && confirmedOn !== this.timesLaidDown(sessionId)) {
+                    this.letAnswerGo(sessionId)
+                    this.bump(sessionId, entry)
+                    return { status: 'rejected', reason: 'prompt_changed', message: 'The terminal was drawn again while answering, so the rest was not typed. Look at the question again.' }
                 }
                 // checked before every key: a drop between two keys must not send the rest to this Mac
                 const refusal = this.refusal(sessionId)
@@ -1871,7 +1881,10 @@ export class ConversationService {
     async deliverNotice(sessionId: string, text: string, quietMs: number, options: { appLine?: boolean } = {}): Promise<NoticeAttempt> {
         const noticeSince = options.appLine ? undefined : performance.now()
         const wait = (reason: NoticeWaitReason): NoticeAttempt => ({ status: 'waiting', reason })
-        const away = (): NoticeAttempt => wait(this.refusal(sessionId) === REMOTE_AGENT_STARTING ? 'starting' : 'remote_disconnected')
+        const away = (): NoticeAttempt => {
+            const refusal = this.refusal(sessionId)
+            return wait(refusal === REMOTE_AGENT_STARTING || refusal === HOST_BEHIND.updating.message ? 'starting' : 'remote_disconnected')
+        }
         if (!this.deps.session(sessionId)) return { status: 'gone' }
         if (!this.deps.hasTerminal(sessionId)) return wait('not_running')
         if (this.deps.mirror.hasExited(sessionId)) return wait('exited')
@@ -1901,7 +1914,8 @@ export class ConversationService {
                     if (code === SCREEN_BEHIND_CODE) return wait('screen_behind')
                     if (code === 'no_foreground') return wait('no_agent')
                     if (code === 'remote_disconnected') return wait('remote_disconnected')
-                    if (code === AGENT_STARTING_CODE) return wait('starting')
+                    if (code === AGENT_STARTING_CODE || code === HOST_BEHIND.updating.code) return wait('starting')
+                    if (code === HOST_BEHIND.reconnecting.code) return wait('remote_disconnected')
                     if (code === 'not_started') return wait('not_running')
                     console.warn('[notices] typing failed', sessionId, error)
                     return wait('failed')
@@ -2058,6 +2072,10 @@ export class ConversationService {
         const held = this.lastAnswer.get(sessionId)
         if (held?.watch) clearInterval(held.watch)
         this.lastAnswer.delete(sessionId)
+    }
+
+    private timesLaidDown(sessionId: string): number {
+        return this.deps.mirror.timesLaidDown?.(sessionId) ?? 0
     }
 
     private outputMark(sessionId: string): number {
@@ -2264,7 +2282,7 @@ export class ConversationService {
                 if (!this.isCurrent(sessionId, entry)) return
                 // A question or a draft appeared between the check and the typing, the agent is not up yet, or the terminal was replaced: put it back and wait.
                 const code = (error as { code?: string }).code
-                if (code === 'awaiting_input' || code === 'input_busy' || code === AGENT_STARTING_CODE || (code === SCREEN_BEHIND_CODE && !wasTyped(error)) || this.keptByReplaced(sessionId, error)) entry.queue.unshift(message)
+                if (code === 'awaiting_input' || code === 'input_busy' || code === AGENT_STARTING_CODE || ((code === SCREEN_BEHIND_CODE || isHostBehindCode(code)) && !wasTyped(error)) || this.keptByReplaced(sessionId, error)) entry.queue.unshift(message)
                 else if (code === 'revoked') console.warn('[conversation] dropped a queued message: its sender lost access', sessionId)
                 else if (wasTyped(error) && unsentAfterTyping(code)) this.markUnsent(sessionId, message, unsentAfterTyping(code)!)
                 else {
@@ -2392,13 +2410,14 @@ function wasTyped(error: unknown): boolean {
 
 /** What a queued message typed into a terminal the screen stopped following is: still in the input line, or — Enter pressed — not known. */
 function unsentAfterTyping(code: string | undefined): UnsentMessage['reason'] | null {
-    if (code === SCREEN_BEHIND_CODE) return 'not_submitted'
+    if (code === SCREEN_BEHIND_CODE || isHostBehindCode(code)) return 'not_submitted'
     return code === OUTCOME_UNKNOWN_CODE ? 'not_known' : null
 }
 
 function rejection(error: unknown): ChatSendResult {
     const code = (error as { code?: string }).code
     if (code === SCREEN_BEHIND_CODE) return wasTyped(error) ? NOT_SUBMITTED : SCREEN_BEHIND
+    if (isHostBehindCode(code) && wasTyped(error)) return NOT_SUBMITTED
     const message = error instanceof Error ? error.message : String(error)
     if (code === 'awaiting_input' || code === 'input_busy') return { status: 'rejected', reason: code, message }
     if (code === 'no_foreground') return { status: 'rejected', reason: 'no_agent', message }

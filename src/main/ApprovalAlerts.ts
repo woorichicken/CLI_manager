@@ -25,6 +25,8 @@ interface Deps {
         ids(): string[]
         hasExited(id: string): boolean
         lastOutputAt(id: string): number
+        /** TerminalMirror.screenGivenAt; lastOutputAt without it. */
+        screenGivenAt?(id: string): number
         timedApproval(id: string): TimedApproval | null
     }
     sessionName(id: string): string | null
@@ -196,8 +198,9 @@ export class ApprovalAlerts {
 
     private read(id: string): { found: TimedApproval | null; fresh: boolean } {
         const cached = this.reads.get(id)
-        if (cached && this.deps.mirror.lastOutputAt(id) < cached.at - PARSE_SETTLE_MS) return { found: cached.found, fresh: false }
-        const found = this.deps.mirror.timedApproval(id)
+        const { mirror } = this.deps
+        if (cached && (mirror.screenGivenAt?.(id) ?? mirror.lastOutputAt(id)) < cached.at - PARSE_SETTLE_MS) return { found: cached.found, fresh: false }
+        const found = mirror.timedApproval(id)
         this.reads.set(id, { at: this.now(), found })
         return { found, fresh: true }
     }

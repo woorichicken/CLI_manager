@@ -42,7 +42,7 @@ test('T1452 the program is answered at the bottom of its terminal, also while th
     term.scrollToTop()
 
     const keys: string[] = []
-    const stop = watchStartupPrompts(term, (key) => keys.push(key))
+    const stop = watchStartupPrompts(term, async (key) => keys.push(key) > 0)
     await write([' ❯ No, exit', '   Yes, I trust this folder', ' Enter to confirm · Esc to cancel'])
     expect(term.buffer.active.viewportY).toBe(0)
     await expect.poll(() => keys, { timeout: 5_000 }).toEqual(['\x1b[B', '\r'])

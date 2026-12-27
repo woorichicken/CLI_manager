@@ -12,6 +12,7 @@ import { basename, join } from 'path'
 import { SESSION_ID_ENV, type HostSize, TerminalAttachResult } from '../shared/types'
 import { SCREEN_WIPE_HOLD_MS, ScreenWipeGuard } from './screenWipeGuard'
 import type { DaemonPty, DaemonPtyExit, PtyDaemonClient } from './ptyDaemon/PtyDaemonClient'
+import type { HostBehind } from './ptyDaemon/hostChanging'
 import type { PtyDaemonRemoteState, PtyDaemonSessionMeta, PtyDaemonTerminalInfo } from './ptyDaemon/protocol'
 import { hostRefusalOf, remoteDaemonRefusal, remoteDaemonRefusalLine } from './ptyDaemon/remoteTransport'
 import type { HostRefusal } from '../shared/hostCatalog'
@@ -38,7 +39,8 @@ const ANSI_REGEX = /\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07|\x1b[PX^_].*?\x1b\
 // per-chunk IPC sends flood the renderer event loop. 4ms is imperceptible
 // for interactive echo but merges a whole TUI frame into one message.
 const OUTPUT_FLUSH_MS = 4
-type InputSource = 'direct' | 'startup' | 'control'
+/** `keys`: pressed by a person, here or on a phone. `direct`: typed for them by the app (Chat, a panel's line, a loop). */
+type InputSource = 'keys' | 'direct' | 'startup' | 'control'
 /** A shell that has just been given a line still looks as if it read one: its editor is on until it takes that line. */
 const LINE_TAKEN_MS = 250
 /** An Enter waits this long at most for what is in front to be known: `ps` that does not end would hold Ctrl+C too. Shorter than `SUBMIT_CONFIRM_MS`, after which the Control API presses Enter again. */
@@ -53,7 +55,11 @@ const PS_SECOND_MS = 1_000
 /** What is typed while a line that would start an agent waits to hear whether a shell reads it. Written in this order. */
 interface HeldInput {
     pty: { pid: number; write(data: string): void }
-    writes: Array<{ data: string; start?: EnteredStart }>
+    /** `kept`: goes in also while the terminal's screen is behind (`TerminalManager.behind`). */
+    writes: Array<{ data: string; kept: boolean; start?: EnteredStart }>
+    /** What the app typed here did not go in, and why. */
+    refused: HostBehind | null
+    done?: Promise<void>
 }
 /** xterm sends focus through onData like a key (Claude Code turns ?1004 on). Other reports share bytes with keys: a cursor position is also Shift+F3. */
 const FOCUS_REPORTS = new Set(['\x1b[I', '\x1b[O'])
@@ -959,16 +965,18 @@ export class TerminalManager {
             // A restored conversation is already identified. Observing the projected input as
             // a new manual resume would overwrite the original remembered options.
             if (mode !== true && mode !== 'startup') {
-                this.writeInput(id, data, 'direct')
+                this.writeInput(id, data, 'keys')
                 return
             }
             try {
                 if (mode === true && this.beforeRestoredInput?.(id) === false) return
-                if (mode === true) this.writeToTerminal(id, data)
-                else this.writeInput(id, data, 'startup')
-                this.events.emit('startCommandTyped', id)
+                const typed = mode === true ? this.writeToTerminal(id, data, true) : this.writeInput(id, data, 'startup')
+                if (typed) this.events.emit('startCommandTyped', id)
             } finally { this.events.emit('restoreInputFinished', id) }
         })
+
+        // The app's own answer to an agent's startup question, one key a call: false stops the keys after it.
+        ipcMain.handle('terminal-startup-answer', (_, id: string, key: string) => this.writeInput(id, key, 'direct'))
 
         ipcMain.handle('terminal-resize', (_, id: string, requestedCols: number, requestedRows: number) => {
             // Another Mac's own session keeps that Mac's size (its daemon refuses this one): the mirror stays at the pty's.
@@ -1074,7 +1082,7 @@ export class TerminalManager {
      * Keyboard input as if the user typed it. Goes through the CLI session
      * tracker exactly like renderer keystrokes, so input from the Control API
      * gets the same `--session-id` injection a human would.
-     * Returns false when the terminal does not exist (yet).
+     * Returns false when the terminal does not exist (yet), or did not take it (`behind`).
      */
     writeInput(id: string, data: string, source: InputSource = 'direct'): boolean {
         // Never kept for a terminal that is to come: the Control API waits, and looks which one it is before it writes.
@@ -1096,6 +1104,8 @@ export class TerminalManager {
             if (data && !TERMINAL_ANSWER.test(data) && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) this.wordsDroppedAt.set(id, performance.now())
             return false
         }
+        const kept = source === 'keys' || source === 'startup'
+        if (!kept && this.behind(id)) return false
         if (source !== 'control' && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) {
             const now = performance.now()
             this.personTypedAt.set(id, now)
@@ -1108,20 +1118,21 @@ export class TerminalManager {
             else this.lineOpen.add(id)
         }
 
+        const byHand = source === 'keys' || source === 'direct'
         let start: EnteredStart | undefined
         if (this.cliTracker) {
-            if (source === 'direct' && data === '\x1b') this.events.emit('directInput', id)
+            if (byHand && data === '\x1b') this.events.emit('directInput', id)
             this.cliTracker.processInput(
                 id,
                 data,
                 (entered) => { start = entered },
-                source === 'direct' && data !== '\x1b' ? () => this.events.emit('directInput', id) : undefined
+                byHand && data !== '\x1b' ? () => this.events.emit('directInput', id) : undefined
             )
-        } else if (source === 'direct' && data) {
+        } else if (byHand && data) {
             this.events.emit('directInput', id)
         }
 
-        if (this.hold(id, ptyProcess, data, start)) return true
+        if (this.hold(id, ptyProcess, data, kept, start)) return true
         this.writePty(id, ptyProcess, data)
         return true
     }
@@ -1142,32 +1153,47 @@ export class TerminalManager {
     }
 
     /** Whether `data` waits: for the answer about its own line, or behind one that does. */
-    private hold(id: string, ptyProcess: HeldInput['pty'], data: string, start?: EnteredStart): boolean {
+    private hold(id: string, ptyProcess: HeldInput['pty'], data: string, kept: boolean, start?: EnteredStart): boolean {
         const held = this.heldInput.get(id)
         if (held?.pty === ptyProcess) {
-            held.writes.push({ data, start })
+            held.writes.push({ data, kept, start })
             return true
         }
         // Which program reads a line on another Mac is not known here; its Claude is found in that Mac's registry.
         if (!start || this.remotePtys.has(id)) return false
-        const waiting: HeldInput = { pty: ptyProcess, writes: [{ data, start }] }
+        const waiting: HeldInput = { pty: ptyProcess, writes: [{ data, kept, start }], refused: null }
         this.heldInput.set(id, waiting)
-        void this.writeHeld(id, waiting)
+        waiting.done = this.writeHeld(id, waiting)
         return true
+    }
+
+    /** Once nothing typed before this waits any more: null when it went in, or why it did not. */
+    async heldRefused(id: string): Promise<HostBehind | null> {
+        const held = this.heldInput.get(id)
+        await held?.done
+        return held?.refused ?? null
     }
 
     private async writeHeld(id: string, held: HeldInput): Promise<void> {
         const { pty, writes } = held
         try {
             while (writes.length > 0) {
-                const { data, start } = writes[0]
+                const { data, kept, start } = writes[0]
                 const submit = start ? await this.submitterOf(id, pty, start) : null
                 if (this.heldInput.get(id) !== held || this.terminals.get(id) !== pty) break
                 if (this.refusesKeys(id, pty)) {
+                    held.refused = 'reconnecting'
                     this.wordsDroppedAt.set(id, performance.now())
                     break
                 }
                 writes.shift()
+                // The screen went behind while this waited: what the app typed stops here, what a person pressed goes on.
+                const behind = kept ? null : this.behind(id)
+                if (behind) {
+                    held.refused = behind
+                    writes.splice(0, writes.length, ...writes.filter((write) => write.kept))
+                    continue
+                }
                 try {
                     if (submit) submit(data)
                     else this.writePty(id, pty, data)
@@ -1251,6 +1277,11 @@ export class TerminalManager {
             }
         }
         if (current()) this.codexTypedAhead.delete(id)
+    }
+
+    /** The screen here may be behind the terminal's: only a person's keys are taken, everyone else tries again after it. */
+    behind(id: string): HostBehind | null {
+        return (this.terminals.get(id) as Partial<DaemonPty> | undefined)?.behind ?? null
     }
 
     /** Something was typed since the last Enter, ⌃C, ⌃D or ⌃U: the terminal's line may hold words not sent yet. */
@@ -1592,18 +1623,23 @@ export class TerminalManager {
     }
 
     /**
-     * Sessions with an Enter that waits to hear what reads it, and all that was typed behind it, or whose words were
-     * dropped since `watch`.
+     * Sessions with an Enter that waits to hear what reads it, and all that was typed behind it, with words that wait for
+     * the terminal host to have changed its code, or whose words were dropped since `watch`.
      */
     typedNotIn(watch: QuitWatch): string[] {
         const dropped = [...this.wordsDroppedAt].filter(([, at]) => at >= watch.since).map(([id]) => id)
-        return [...this.heldInput.keys(), ...dropped]
+        return [...this.heldInput.keys(), ...(this.daemon?.inputKeptFor ?? []), ...dropped]
     }
 
     /** Terminal hosts that have not taken all that was sent to them: '' for this Mac's, another Mac's by its target. */
     hostsBehind(): string[] {
-        const others = [...this.remoteDaemons].filter(([, client]) => client.behind).map(([target]) => target)
-        return this.daemon?.behind ? ['', ...others] : others
+        const others = [...this.remoteDaemons].filter(([, client]) => client.holdsUnsent).map(([target]) => target)
+        return this.daemon?.holdsUnsent ? ['', ...others] : others
+    }
+
+    /** This Mac's terminal host was told to change its code and is not back yet. */
+    hostChangesCode(): boolean {
+        return this.daemon?.keepsInput ?? false
     }
 
     /** The terminal host this app was connected to then is not there now: what it took last is not known. */
@@ -1827,7 +1863,7 @@ export class TerminalManager {
         const leftover = this.daemonStartInput.get(id)
         this.daemonStartInput.delete(id)
         if (!this.terminals.has(id)) return
-        for (const { data, source } of leftover ?? []) source === 'raw' ? this.writeToTerminal(id, data) : this.writeInput(id, data, source)
+        for (const { data, source } of leftover ?? []) source === 'raw' ? this.writeToTerminal(id, data, true) : this.writeInput(id, data, source)
     }
 
     private async createDaemonTerminal(id: string, cwd: string, cols: number, rows: number, requestedShell?: string): Promise<void> {
@@ -2122,17 +2158,20 @@ export class TerminalManager {
      *
      * @param id   - terminal id
      * @param data - raw data to write (use '\r' as line terminator, not '\n')
+     * @param byPerson - a person's own press, or what a session starts with: kept while the terminal daemon changes its code
+     * @returns false when nothing was typed: no terminal, or its screen here is behind (`behind`)
      */
-    public writeToTerminal(id: string, data: string): void {
+    public writeToTerminal(id: string, data: string, byPerson = false): boolean {
+        if (!byPerson && this.behind(id)) return false
         try {
             const ptyProcess = this.terminals.get(id)
-            if (!ptyProcess) this.queueDaemonStartInput(id, data, 'raw')
-            if (ptyProcess) {
-                this.wipeGuards.get(id)?.guard.input(data)
-                if (!this.hold(id, ptyProcess, data)) this.writePty(id, ptyProcess, data)
-            }
+            if (!ptyProcess) return this.queueDaemonStartInput(id, data, 'raw')
+            this.wipeGuards.get(id)?.guard.input(data)
+            if (!this.hold(id, ptyProcess, data, byPerson)) this.writePty(id, ptyProcess, data)
+            return true
         } catch (e) {
             console.warn(`[TerminalManager] writeToTerminal(${id}) failed:`, e)
+            return false
         }
     }
 

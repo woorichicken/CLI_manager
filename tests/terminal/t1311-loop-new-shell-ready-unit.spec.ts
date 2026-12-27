@@ -20,10 +20,10 @@ function bench({ startedElsewhere = false }: { startedElsewhere?: boolean } = {}
     let open = (): void => {}
     let gate: Promise<void> | null = new Promise((resolve) => { open = resolve })
     const typed: string[] = []
-    const write = (_id: string, data: string): void => { if (alive) typed.push(data) }
-    const loops = new LoopManager(store as never, { writeToTerminal: write } as never, { rewriteCommand: () => null } as never, () => undefined)
+    const take = (_id: string, data: string): boolean => alive && typed.push(data) > 0
+    const loops = new LoopManager(store as never, { writeToTerminal: take } as never, { rewriteCommand: () => null } as never, () => undefined)
     const launcher = new LoopLauncher({
-        loops, alive: () => alive, alone: (_id, work) => work(), foreground: async () => null, lastOutputAt: () => printed, write,
+        loops, alive: () => alive, alone: (_id, work) => work(), foreground: async () => null, lastOutputAt: () => printed, write: (id, data) => { take(id, data); return null },
         startTerminal: async () => {
             started += 1
             alive = true

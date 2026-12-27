@@ -24,7 +24,8 @@ import { appLog } from './appLog'
 import { startAppLog } from './appLogSetup'
 import { tidyAtStart } from './tidyAtStart'
 import { TerminalManager, processAgeSeconds, type QuitWatch } from './TerminalManager'
-import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
+import { PtyDaemonClient, handsOverFrom, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
+import { HOST_BEHIND, keysTooLate } from './ptyDaemon/hostChanging'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
 import { FOREIGN_SESSIONS_FOLDER, ForeignSessions, SESSIONS_FROM_OTHER_MACS_CHANNEL } from './ForeignSessions'
 import { HostSessions, hostSessionsHosts, type HostSessionsHost } from './HostSessions'
@@ -673,8 +674,11 @@ terminalManager.setHistoryProvider({
 const ptyDaemon = new PtyDaemonClient(ptyDaemonPaths(app.getPath('userData')), {
     execPath: process.execPath,
     entry: path.join(__dirname, 'ptyDaemon.js'),
-    appVersion: app.getVersion()
+    appVersion: app.getVersion(),
+    handsOver: handsOverFrom({ packaged: app.isPackaged, ownUserData: Boolean(process.env.CLIMANGER_TEST_USERDATA) }),
+    handoffAllowed: () => (store.get('settings') as UserSettings | undefined)?.updateTerminalHostInPlace !== false
 })
+ptyDaemon.onInputTooLate = (ids) => broadcast('session-restore-blocked', { sessionId: ids[0], message: keysTooLate(ids.map((id) => sessionNameOf(id) ?? 'Terminal')) })
 const keepSessionsAtStart =
     Boolean((store.get('settings') as UserSettings | undefined)?.keepSessionsAcrossRestarts) ||
     // Test mode only: run an existing spec with every pty in the daemon, to check the invariants hold there too.
@@ -745,15 +749,16 @@ const GO_IN_BEFORE_QUIT_MS = 15_000
  * else: no entrance has to know of a quit.
  */
 function notInYet(watch: QuitWatch): NotInYet[] {
+    const updating = terminalManager.hostChangesCode()
     const rows: Array<[NotInYet['what'], string[]]> = [
         ['message', [...conversationService.sendsUnderway(), ...controlApiService.inputUnderway()]],
         ['typed', [...terminalManager.typedNotIn(watch), ...phoneLinesUnderway()]],
         ['start', terminalManager.startsNotIn(awaitingStartCommand)],
-        ['host', terminalManager.lostHostSince(watch) ? [''] : []]
+        ['host', !updating && terminalManager.lostHostSince(watch) ? [''] : []]
     ]
     return [
         ...rows.flatMap(([what, ids]) => [...new Set(ids)].map((id) => ({ what, session: sessionNameOf(id) ?? 'a terminal' }))),
-        ...terminalManager.hostsBehind().map((target) => ({ what: 'behind' as const, session: target && remoteHostLabel(target) }))
+        ...terminalManager.hostsBehind().map((target) => ({ what: !target && updating ? 'updating' as const : 'behind' as const, session: target && remoteHostLabel(target) }))
     ]
 }
 
@@ -786,12 +791,28 @@ async function quitAndKeep(watch: QuitWatch, messagesTold: number): Promise<void
     app.quit()
 }
 
+/** False when the terminal host still changes its code then. Nothing to wait for otherwise. */
+async function hostChangedCode(until: number): Promise<boolean> {
+    while (terminalManager.hostChangesCode()) {
+        if (performance.now() >= until) return false
+        await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    return true
+}
+
 /** Runs once, however often a quit is asked meanwhile. */
 async function endAllAndQuit(): Promise<void> {
     if (quitPhase === 'ending') return
     quitPhase = 'ending'
+    const until = performance.now() + GO_IN_BEFORE_QUIT_MS
     try {
         await saveHistoryBeforeQuit()
+        if (!(await hostChangedCode(until))) {
+            quitPhase = 'open'
+            await dialog.showMessageBox({ type: 'info', title: 'Quit CLI Manager', ...quitCalledOff([{ what: 'not-ended', session: '' }], installAsked) })
+            installAsked = false
+            return
+        }
         terminalManager.startsNoMore = true
         await terminalManager.killAll()
     } catch (error) {
@@ -1249,6 +1270,13 @@ const remoteRefusal = (sessionId: string, remote = sessionById(sessionId)?.remot
     return hostCatalog.inputRefusal(remote) ?? remoteSessions.inputRefusal(sessionId, Boolean(remote))
         ?? (awaitsRemoteAgent(sessionId, remote) ? REMOTE_AGENT_STARTING : null)
 }
+/** Why nothing but a person's own keys may go into a session now. */
+const inputRefusal = (sessionId: string): string | null =>
+    remoteRefusal(sessionId) ?? behindRefusal(sessionId)?.message ?? null
+const behindRefusal = (sessionId: string): { code: string; message: string } | null => {
+    const behind = terminalManager.behind(sessionId)
+    return behind && HOST_BEHIND[behind]
+}
 const workspaceNameOf = (sessionId: string): string =>
     (store.get('workspaces') as Workspace[] | undefined)?.find((w) => (w.sessions ?? []).some((s) => s.id === sessionId))?.name ?? ''
 const closedMemos = new ClosedMemos({ store, changed: (memos) => broadcast('closed-memos-changed', memos) })
@@ -1289,7 +1317,11 @@ const loopLauncher = new LoopLauncher({
     startTerminal: (id, cwd) => terminalManager.startUnseen(id, cwd, (store.get('settings') as UserSettings | undefined)?.defaultShell),
     foreground: (id) => terminalManager.foregroundProgram(id),
     lastOutputAt: (id) => terminalMirror.lastOutputAt(id),
-    write: (id, data) => terminalManager.writeToTerminal(id, data),
+    write: async (id, data) => {
+        if (!terminalManager.writeToTerminal(id, data)) return behindRefusal(id)?.message ?? null
+        const refused = await terminalManager.heldRefused(id)
+        return refused && HOST_BEHIND[refused].message
+    },
     end: (id) => terminalManager.killTerminal(id),
     typePrompt: (id, prompt) => controlApiService.typeFirstLoopPrompt(id, prompt),
     changed: () => sharedWorkChanged('loop')
@@ -2299,7 +2331,7 @@ const conversationService: ConversationService = new ConversationService({
     // words for the agent wait for no shell that is still starting
     writeInput: (id, data) => terminalManager.hasTerminal(id) && terminalManager.writeInput(id, data),
     attachedPty: (id) => terminalManager.attachedPty(id),
-    inputRefusal: (id) => remoteRefusal(id),
+    inputRefusal,
     catchingUpWith: (id) => {
         const remote = remoteTranscripts.behind(id) ? sessionById(id)?.remote : undefined
         // a host out of reach has its own words over the Chat
@@ -2449,6 +2481,8 @@ const agentConversations = new AgentConversations({
         if (pending.text || pending.uncertain || continued) throw new AgentConversationError(409, 'input_busy', 'Terminal input is not empty or was edited. Finish or cancel it with Enter or Ctrl+C before connecting.')
     },
     beforeInput: (id) => {
+        const behind = behindRefusal(id)
+        if (behind) throw new AgentConversationError(409, behind.code, behind.message)
         const pending = cliSessionTracker.getPendingInput(id)
         if (pending.text || pending.uncertain) throw new AgentConversationError(409, 'input_busy', 'Terminal input is not empty or was edited. Finish or cancel it with Enter or Ctrl+C before connecting.')
     },
@@ -4864,7 +4898,7 @@ app.whenReady().then(async () => {
     const shellLineDeps: ShellLineDeps = {
         terminals: terminalManager,
         mirror: terminalMirror,
-        refusal: (id) => remoteRefusal(id),
+        refusal: inputRefusal,
         inLane: (id, work) => controlApiService.inTypingLane(id, work),
         mask: shellMask
     }
@@ -7229,7 +7263,7 @@ async function askThenQuit(): Promise<void> {
     // An ended session that still waits for Undo is not one to ask about (decision 0036)
     const asksAbout = (id: string): boolean => !endedSessions.holds(id)
     const kept = await terminalManager.sessionsHostKeeps()
-    const host = { answers: kept.answers, sessions: kept.ids.filter(asksAbout).length }
+    const host = { answers: kept.answers, sessions: kept.ids.filter(asksAbout).length, updating: terminalManager.hostChangesCode() }
     const terminals = new Set([...terminalManager.listTerminalIds(), ...kept.ids].filter(asksAbout)).size
     // An update that began meanwhile takes the app down by itself.
     if (quitPhase !== 'asking') return
@@ -7485,7 +7519,7 @@ ipcMain.handle('install-update', () => {
     // for seconds; tell the windows first so they show why instead of freezing.
     sendUpdateStatus('installing')
     setTimeout(() => {
-        void saveHistoryBeforeQuit().then(() => {
+        void saveHistoryBeforeQuit().then(() => hostChangedCode(performance.now() + GO_IN_BEFORE_QUIT_MS)).then(() => {
             // Clean up all terminals before installing update — except the terminal daemon's (decision 0023):
             // they keep running through the update and the new version takes them over.
             // With the switch off they end like at a quit: an update may be the way back to a release without the daemon (QA-05).

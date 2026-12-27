@@ -109,6 +109,10 @@ const FLUSH_TIMEOUT_MS = 1000
 const FLUSH_LATE_MS = 100
 const FLUSH_MAX_WAITS = 10
 const AWAITED_SCREEN_POLL_MS = 25
+/** The same while a screen is laid down again. Nothing is typed for anyone until that is over (TerminalManager.behind). */
+const LAY_DOWN_TIMEOUT_MS = 5000
+/** xterm takes no more while 50 MB wait to be parsed (@xterm/headless 6.0 WriteBuffer, DISCARD_WATERMARK). */
+const RENEW_ABOVE_CHARS = 40_000_000
 
 /**
  * Sequences that take the cursor back to rows already drawn (CUP, HVP, VPA, CUU, CPL, save/restore, reverse index): a
@@ -222,8 +226,13 @@ interface Mirror {
     title: string | null
     /** Per-second CSI move/erase counts over the last 60s (numbers only, no text). */
     eraseStats: EraseStatsWindow
+    /** Characters of output written to it and not parsed yet. */
+    waiting: number
     /** How many snapshots it took over: a size queued before one belongs to what that snapshot replaced. */
     adopted: number
+    /** While a snapshot is being laid down: the rows from before it. Half a screen reads as a turn that ended. */
+    rowsBefore: string[] | null
+    laidDownAt: number
     /** Suppresses erase-stats recording while replaying saved history + marker in seed(). */
     seeding: boolean
 }
@@ -302,7 +311,9 @@ export class TerminalMirror {
             if (!mirror) return
             mirror.lastOutputAt = this.now()
             mirror.outputCount++
+            mirror.waiting += data.length
             mirror.term.write(data, () => {
+                mirror.waiting -= data.length
                 if (this.mirrors.get(id) !== mirror) return
                 if (this.refreshScreen(id, mirror)) mirror.lastScreenChangeAt = this.now()
                 mirror.parsedCount++
@@ -335,7 +346,7 @@ export class TerminalMirror {
         const mirror: Mirror = {
             term, copy: keepDrawing(term, undefined, this.now), serializer, lastOutputAt: 0, outputCount: 0, parsedCount: 0, stalledAt: null, awaitingSince: null,
             lastScreenChangeAt: 0, screenText: '', rowsScrolled: false, lastRepaintAt: 0, exited: false,
-            partial: this.terminals.hasTerminal(id), title: null, eraseStats, seeding: false, adopted: 0
+            partial: this.terminals.hasTerminal(id), title: null, eraseStats, seeding: false, waiting: 0, adopted: 0, rowsBefore: null, laidDownAt: 0
         }
         term.onResize(() => this.refreshScreen(id, mirror))
         term.onScroll(() => { mirror.rowsScrolled = true })
@@ -422,31 +433,58 @@ export class TerminalMirror {
      * running and its screen is current. Resolves once parsed; the caller releases the held output after that.
      */
     adopt(id: string, size: { cols: number; rows: number }, history: string, title: string | null = null, damage: CopyDamage | null = null): Promise<void> {
-        const isRefilled = this.mirrors.has(id)
+        const before = this.mirrors.get(id)
+        if (before) {
+            before.rowsBefore ??= this.screen(id)
+            // All of it is older than this history.
+            if (before.waiting > RENEW_ABOVE_CHARS) this.renewTerminal(id, before, size)
+        }
         this.attach(id, size)
         const mirror = this.mirrors.get(id)
         if (!mirror) return Promise.resolve()
         // The serialized history has no title in it: OpencodeSessionSync reads OpenCode's session name there (R4).
         mirror.title = title
-        mirror.adopted++
+        const adopted = ++mirror.adopted
         mirror.stalledAt = null
         mirror.awaitingSince = null
         mirror.seeding = true
         return new Promise((resolve) => {
             // in the queue: output still waiting there belongs to the screen this one replaces
             mirror.term.write('', () => {
-                if (isRefilled) mirror.term.reset()
+                if (before) mirror.term.reset()
                 this.resize(mirror, size.cols, size.rows)
                 mirror.copy.restored(null)
             })
             mirror.term.write(history, () => {
                 if (damage) mirror.copy.restored(damage)
-                this.refreshScreen(id, mirror)
-                mirror.seeding = false
-                mirror.eraseStats.reset()
+                if (mirror.adopted === adopted) this.laidDown(id, mirror, before !== undefined)
                 resolve()
             })
         })
+    }
+
+    private renewTerminal(id: string, old: Mirror, size: { cols: number; rows: number }): void {
+        this.detach(id)
+        this.attach(id, size)
+        const { lastOutputAt, outputCount, lastScreenChangeAt, screenText, exited, partial, rowsBefore, adopted } = old
+        Object.assign(this.mirrors.get(id)!, { lastOutputAt, outputCount, parsedCount: outputCount, lastScreenChangeAt, screenText, exited, partial, rowsBefore, adopted })
+    }
+
+    private laidDown(id: string, mirror: Mirror, again: boolean): void {
+        mirror.rowsBefore = null
+        mirror.seeding = false
+        mirror.laidDownAt = this.now()
+        // Lines that scrolled by while the history was laid down are not new ones.
+        mirror.rowsScrolled = false
+        const changed = this.refreshScreen(id, mirror)
+        mirror.eraseStats.reset()
+        if (!again) return
+        // What was printed while the connection was down never came as output. Not `lastScreenChangeAt`: that would be work
+        // the program did just now.
+        if (changed) mirror.lastOutputAt = mirror.laidDownAt
+        mirror.outputCount++
+        mirror.parsedCount++
+        this.notifyParsed(id)
     }
 
     /**
@@ -581,6 +619,17 @@ export class TerminalMirror {
         return this.mirrors.get(id)?.lastOutputAt ?? 0
     }
 
+    /** Changes when the screen is laid down again: a question looked for before that may have become another one. */
+    timesLaidDown(id: string): number {
+        return this.mirrors.get(id)?.adopted ?? 0
+    }
+
+    /** When a copy of the screen read earlier was last out of date: output came, or the screen was laid down again. */
+    screenGivenAt(id: string): number {
+        const mirror = this.mirrors.get(id)
+        return mirror ? Math.max(mirror.lastOutputAt, mirror.laidDownAt) : 0
+    }
+
     /** Null for incomplete screens, including writes that xterm has yet to parse. */
     lastScreenChangeAt(id: string): number | null {
         const mirror = this.mirrors.get(id)
@@ -617,6 +666,7 @@ export class TerminalMirror {
     screen(id: string): string[] {
         const mirror = this.mirrors.get(id)
         if (!mirror) return []
+        if (mirror.rowsBefore) return mirror.rowsBefore
         const buffer = mirror.term.buffer.active
         const lines: string[] = []
         for (let row = 0; row < mirror.term.rows; row++) {
@@ -1194,13 +1244,15 @@ export class TerminalMirror {
         if (!mirror) return true
         if (isStalled(mirror)) return false
         if (!(await this.screenArrived(id, mirror))) return false
-        if (this.mirrors.get(id) !== mirror) return true
+        if (this.mirrors.get(id) !== mirror) return this.flush(id)
         const parsed = await new Promise<boolean>((resolve) => {
             let timer: ReturnType<typeof setTimeout>
             let waits = 0
             const wait = (): void => {
                 const parsed = mirror.parsedCount
-                const due = Date.now() + FLUSH_TIMEOUT_MS
+                // While a screen is laid down readers get the one before it: whoever waits here to see it must not act on that.
+                const limit = mirror.rowsBefore ? LAY_DOWN_TIMEOUT_MS : FLUSH_TIMEOUT_MS
+                const due = Date.now() + limit
                 timer = setTimeout(() => {
                     // Disposed mid-flush (the session was released during a wait): it never calls back.
                     if (this.mirrors.get(id) !== mirror) return resolve(true)
@@ -1208,7 +1260,7 @@ export class TerminalMirror {
                     if (moves && ++waits < FLUSH_MAX_WAITS) return wait()
                     mirror.stalledAt = mirror.parsedCount
                     resolve(false)
-                }, FLUSH_TIMEOUT_MS)
+                }, limit)
             }
             wait()
             mirror.term.write('', () => {
@@ -1218,6 +1270,7 @@ export class TerminalMirror {
             })
         })
         // the host may have begun to owe it meanwhile
+        if (this.mirrors.get(id) !== mirror) return this.flush(id)
         return parsed && (await this.screenArrived(id, mirror)) && mirror.copy.isCurrent()
     }
 
