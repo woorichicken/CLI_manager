@@ -22,6 +22,7 @@ import {
     type HostRefusal
 } from '../shared/hostCatalog'
 import type { RemoteTarget } from '../shared/remoteSession'
+import type { GroupOwnLogins } from '../shared/macGroup'
 import { readSharedKinds, SHARED_KINDS, type SharedItem, type SharedKind } from '../shared/sharedWork'
 import type { OwnerMac } from '../shared/sharedCrons'
 import { CatalogStore, MAX_CLAIMED_COUNT, readCatalogBatch, readCatalogStoreData, type MergeResult } from './hostCatalogStore'
@@ -487,6 +488,18 @@ export class HostCatalog {
         return [...new Set(this.deps.hosts().flatMap((host) => this.leadsTo(host) ?? []))].sort()
     }
 
+    /** `destinations`: of the entries the person made. One that is not looked at here (off, or no CLI Manager there) leads nowhere known. */
+    ownLogins(destinations: readonly string[]): GroupOwnLogins {
+        const hosts = new Map(this.deps.hosts().map((host) => [host.target, host]))
+        const looked = destinations.map((destination) => {
+            const host = hosts.get(destination)
+            const to = host ? this.leadsTo(host) : null
+            return { to, hasAnswered: to !== null && this.entries.get(host!.hostId)?.groupMark !== undefined }
+        })
+        const to = [...new Set(looked.flatMap((entry) => entry.to ?? []))].sort()
+        return { to, ...(looked.every((entry) => entry.hasAnswered) ? {} : { unsure: true as const }) }
+    }
+
     nameOf(macId: string): string | undefined {
         return this.displayName(macId, this.hostsOf(macId))
     }
@@ -512,7 +525,7 @@ export class HostCatalog {
      * (decision 0034); null before its first answer since this app started.
      */
     listedMacs(): Array<{
-        id: string | null; name: string; targets: string[]; host: HostSessionsHost; reachable: boolean; current: boolean | null; apiOff: boolean
+        id: string | null; name: string; targets: string[]; host: HostSessionsHost; reachable: boolean; isFresh: boolean; current: boolean | null; apiOff: boolean
         /** For the group (decision 0035). */
         groupMark: string | null | undefined; was: string | null; asOf: number | null
     }> {
@@ -525,6 +538,8 @@ export class HostCatalog {
             const entry = known?.macId && id === null ? undefined : known
             const answered = !!entry && entry.catalog !== 'unknown' && (entry.readAt !== null)
             const reachable = entry?.catalog === 'ok' && views.get(host.hostId)?.unreachable !== true
+            // it answered one of the last looks: after a sleep, or with no window, an answer can be hours old
+            const isFresh = reachable && this.now() - entry.catalogAt <= HOST_CATALOG_STALE_MS
             const key = id ?? `host:${host.target}`
             const apiAnswers = entry?.catalog === 'ok'
             const kept = macs.get(key)
@@ -533,13 +548,13 @@ export class HostCatalog {
             if (kept) {
                 kept.targets.push(host.target)
                 // what the entry that answers now says holds, over what another last said
-                if (!kept.reachable && reachable) Object.assign(kept, { host, reachable, current, apiOff: false, groupMark: entry.groupMark })
+                if ((!kept.reachable && reachable) || (!kept.isFresh && isFresh)) Object.assign(kept, { host, reachable, isFresh, current, apiOff: false, groupMark: entry.groupMark })
                 kept.current ??= current
                 kept.was ??= entry?.was ?? null
                 kept.apiOff &&= !apiAnswers
                 continue
             }
-            macs.set(key, { id, name: (id && this.store.mac(id)?.name) || host.name, targets: [host.target], host, reachable, current, apiOff,
+            macs.set(key, { id, name: (id && this.store.mac(id)?.name) || host.name, targets: [host.target], host, reachable, isFresh, current, apiOff,
                 groupMark: entry?.groupMark, was: entry?.was ?? null, asOf: entry ? views.get(host.hostId)?.asOf ?? entry.readAt : null
             })
         }

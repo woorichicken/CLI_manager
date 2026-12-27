@@ -100,6 +100,13 @@ export function readGroupShown(value: unknown): GroupShown | null {
     return { members: raw.members as string[], logins: raw.logins }
 }
 
+/** The Macs that entries of the person's own (not the ones the group makes) lead to, so a key of theirs opens them. */
+export interface GroupOwnLogins {
+    to: string[]
+    /** Such an entry has led to no Mac since that app started: a Mac missing from `to` may be there. */
+    unsure?: true
+}
+
 /** What one Mac says of itself and the group when it is asked directly (`GET /v1/group`). */
 export interface GroupInfo {
     /** `was`: the id the group knows it by, when its own has changed since. `userRefused`: its account name can be in no card. */
@@ -107,6 +114,8 @@ export interface GroupInfo {
     group: GroupData | null
     /** The Macs its own Remote hosts entries lead to. */
     reaches: string[]
+    /** Missing: its app is from before this was said. */
+    own?: GroupOwnLogins
     /** Groups it is out of, by id, with the version of its row that did it. */
     left?: Record<string, number>
 }
@@ -229,6 +238,13 @@ export function appLogin(group: GroupData, from: string, to: string): boolean {
     return !names(a.hasLogin?.to, to) && !names(b.hasLogin?.from, from)
 }
 
+/** The group's rows name a login of the person's own from `from` to `to`. */
+export function namesOwnLogin(group: GroupData, from: string, to: string): boolean {
+    const login = (id: string): GroupRow['hasLogin'] => group.rows.find((entry) => entry.id === id && !entry.removed)?.hasLogin
+    const names = (ids: string[] | undefined, mac: string): boolean => !!ids?.some((id) => idNow(group.rows, id) === mac)
+    return names(login(from)?.to, to) || names(login(to)?.from, from) || names(login(to)?.own, from)
+}
+
 /** The id a Mac has now: its own can change, and the row it had says to which. */
 export function idNow(rows: readonly GroupRow[], id: string): string {
     for (let steps = 0; steps < rows.length; steps++) {
@@ -257,6 +273,13 @@ function readReach(value: unknown): GroupReach | null {
     }
 }
 
+function readOwnLogins(value: unknown): GroupOwnLogins | null {
+    const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
+    if (!Array.isArray(raw.to)) return null
+    const to = raw.to.filter((id): id is string => typeof id === 'string' && GROUP_MAC_ID.test(id)).slice(0, 64)
+    return { to, ...(raw.unsure !== undefined || to.length < raw.to.length ? { unsure: true as const } : {}) }
+}
+
 export function readGroupInfo(value: unknown): GroupInfo | null {
     const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
     const mac = (raw.mac && typeof raw.mac === 'object' ? raw.mac : {}) as Record<string, unknown>
@@ -265,6 +288,7 @@ export function readGroupInfo(value: unknown): GroupInfo | null {
     if (raw.group && !group) return null
     const reaches = Array.isArray(raw.reaches) ? raw.reaches.filter((id): id is string => typeof id === 'string' && GROUP_MAC_ID.test(id)).slice(0, 64) : []
     const left = Object.fromEntries(Object.entries((raw.left && typeof raw.left === 'object' ? raw.left : {}) as Record<string, unknown>).filter((entry): entry is [string, number] => GROUP_ID.test(entry[0]) && isCount(entry[1], GROUP_VERSION_MAX)).slice(0, GROUP_ROWS_MAX))
+    const own = readOwnLogins(raw.own)
     const reach = readReach(mac.reach)
     const user = (mac.reach && typeof mac.reach === 'object' ? mac.reach : {}) as Record<string, unknown>
     const userRefused = mac.userRefused === true || (typeof user.user === 'string' && !isGroupUser(user.user))
@@ -275,7 +299,7 @@ export function readGroupInfo(value: unknown): GroupInfo | null {
             ...(problems.length ? { problems } : {}), ...(reach ? { reach } : {}), ...(userRefused ? { userRefused: true as const } : {}),
             ...(Array.isArray(mac.features) ? { features: mac.features.filter((name): name is string => typeof name === 'string' && /^[a-z0-9-]{1,40}$/.test(name)).slice(0, 20) } : {})
         },
-        group, reaches, ...(Object.keys(left).length ? { left } : {})
+        group, reaches, ...(own ? { own } : {}), ...(Object.keys(left).length ? { left } : {})
     }
 }
 
@@ -398,11 +422,27 @@ export interface GroupRemovePlan {
     /** Members it can still sign in on with a key the person set up, and members that can on it. */
     ownInto: string[]
     ownFrom: string[]
-    /** Members of which it is not known whether it can: it has not said. */
+    /** The same where it is not known. */
     unknownInto: string[]
+    unknownFrom: string[]
     off: boolean
     /** Members that are off: they take it off when they are on. */
     offMembers: string[]
+}
+
+/** The plan names a login, or a doubt about one, that `shown` did not. */
+export function saysMoreOfLogins(plan: GroupRemovePlan, shown: Partial<Record<keyof GroupRemovePlan, unknown>>): boolean {
+    const read = (key: keyof GroupRemovePlan): string[] => (Array.isArray(shown[key]) ? shown[key] : []).filter((name): name is string => typeof name === 'string')
+    const isMore = (names: string[], known: string[]): boolean => {
+        const left = [...known]
+        return names.some((name) => {
+            const at = left.indexOf(name)
+            if (at >= 0) left.splice(at, 1)
+            return at < 0
+        })
+    }
+    return isMore(plan.ownInto, read('ownInto')) || isMore(plan.ownFrom, read('ownFrom'))
+        || isMore(plan.unknownInto, [...read('ownInto'), ...read('unknownInto')]) || isMore(plan.unknownFrom, [...read('ownFrom'), ...read('unknownFrom')])
 }
 
 /** A Mac the person could take into the group: listed here, and its app told its id when asked directly. */

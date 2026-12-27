@@ -5,7 +5,7 @@ import { entry, withSshMacs } from './fixtures/group-macs'
 import { ownLogin, sshRun } from './fixtures/ssh-box'
 import { withTwoMacs, type Api, type Pair } from './fixtures/two-macs'
 import { closeApp } from './helpers'
-import { groupAlias } from '../../src/shared/macGroup'
+import { appLogin, groupAlias } from '../../src/shared/macGroup'
 
 /**
  * T1006 — decision 0035 slice 3 in real apps. Over real ssh: «Remove from group…» names what goes and the key that stays,
@@ -66,10 +66,15 @@ test('T1006 a Mac taken out has no way in, and what the person set up stays', as
         await page.getByTestId('remove-mac-confirm').click()
         await expect(row(page, 'Studio')).toHaveCount(0)
         await expect.poll(async () => (await Studio.call('GET', '/v1/group')).json.group, { timeout: 60_000 }).toBeNull()
-        await expect.poll(() => [MacBook, office, Studio].map((mac) => fs.readFileSync(mac.box.keysFile, 'utf8')), { timeout: 60_000 }).toEqual(before)
+        // Office mini stays in: where the group made it a login of its own to MacBook, that one line and entry stay with it
+        const isMade = appLogin((await MacBook.call('GET', '/v1/group')).json.group, ids['Office mini'], ids.MacBook)
+        const keys = (): string[] => [MacBook, office, Studio].map((mac) => fs.readFileSync(mac.box.keysFile, 'utf8'))
+        const made = (text: string): string[] => text.split('\n').filter((line) => line.includes(`gate' ${ids['Office mini']}"`))
+        await expect.poll(() => keys().map((text) => made(text).reduce((left, line) => left.replace(`${line}\n`, ''), text)), { timeout: 60_000 }).toEqual(before)
+        expect(keys().map((text) => made(text).length)).toEqual([isMade ? 1 : 0, 0, 0])
         expect(signIn(Studio, 'MacBook')).not.toBe('in')
         expect(signIn(office, 'Studio')).not.toBe('in')
-        await expect.poll(() => [MacBook, office, Studio].map((mac) => mac.config().remoteHosts.map((host: { name: string }) => host.name)), { timeout: 30_000 }).toEqual([['Office mini'], ['MacBook'], []])
+        await expect.poll(() => [MacBook, office, Studio].map((mac) => mac.config().remoteHosts.map((host: { name: string }) => host.name)), { timeout: 30_000 }).toEqual([['Office mini'], isMade ? ['MacBook', 'MacBook (2)'] : ['MacBook'], []])
         await expect(page.locator('[data-leaving-mac]')).toHaveCount(0, { timeout: 60_000 })
         await expect(row(page, 'Office mini').locator('[data-group-mac-chip]')).toHaveText('Registered both ways', { timeout: 30_000 })
     })

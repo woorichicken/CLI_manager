@@ -136,7 +136,8 @@ taken out, whoever answers there is first asked as a Mac never seen, and what wa
   a process whose start time still matches, so a number used again is never hit. A connection that never ran a command
   is not on that list and can do nothing. The removing Mac tells the person which Macs have done so.
 - **A key the person set up themselves stays.** The confirmation says it: «Office mini can still sign in here with a key
-  you added yourself», with the file's name.
+  you added yourself», with the file's name. Each Mac says itself where entries of the person's own lead; where that is
+  not known, the window says so, and it follows the answers that come while it is open.
 - Sessions that run on it go on there, and leave the other Macs' lists.
 
 ### When something fails on the way

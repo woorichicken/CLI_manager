@@ -19,6 +19,10 @@ export interface GroupSimMac {
     /** Its app is from before decision 0035. */
     build: typeof MacGroup
     before35: boolean
+    /** Its app is 1.66.0: it does not say which logins are the person's own. */
+    is166: boolean
+    /** Its entries that are not looked at: off, or no CLI Manager there. */
+    unlooked: string[]
     /** Its app is from before decision 0041: it neither sends nor reads bots. */
     before41: boolean
     /** Its bots folder. */
@@ -87,10 +91,10 @@ export class GroupNet {
     }
 
     /** `build`: another version's own code, to have Macs of two versions in one group. */
-    add(name: string, options: { items?: SharedItem[]; clockOffset?: number; before35?: boolean; before41?: boolean; build?: { MacGroup: typeof MacGroup; HostCatalog: typeof HostCatalog } } = {}): GroupSimMac {
+    add(name: string, options: { items?: SharedItem[]; clockOffset?: number; before35?: boolean; before41?: boolean; is166?: boolean; build?: { MacGroup: typeof MacGroup; HostCatalog: typeof HostCatalog } } = {}): GroupSimMac {
         const sim = this.net.add(name, { clockOffset: options.clockOffset, source: options.build?.HostCatalog, items: options.items ?? sharedItems(name, { crons: 1, items: 0 }) })
         const config = new Map<string, unknown>()
-        const mac: GroupSimMac = { sim, config, group: null as unknown as MacGroup, waiting: [], before35: options.before35 ?? false, before41: options.before41 ?? false, bots: this.botsOf(name), build: options.build?.MacGroup ?? MacGroup, names: [], machine: `machine-${name}` }
+        const mac: GroupSimMac = { sim, config, group: null as unknown as MacGroup, waiting: [], before35: options.before35 ?? false, before41: options.before41 ?? false, is166: options.is166 ?? false, unlooked: [], bots: this.botsOf(name), build: options.build?.MacGroup ?? MacGroup, names: [], machine: `machine-${name}` }
         this.macs.set(name, mac)
         this.startGroup(name)
         return mac
@@ -124,6 +128,7 @@ export class GroupNet {
             store: { get: (key) => structuredClone(mac.config.get(key)), set: (key, value) => void mac.config.set(key, structuredClone(value)) },
             me: () => this.catalog(name).me,
             reached: () => this.catalog(name).reached(),
+            ownLogins: () => this.catalog(name).ownLogins([...mac.sim.hosts.map((host) => host.target), ...mac.unlooked]),
             machine: () => mac.machine,
             macs: () => this.catalog(name).listedMacs().map((entry) => {
                 // as index.ts has it: every entry that leads there, with its own address
@@ -131,14 +136,15 @@ export class GroupNet {
                 const own = [...entries.filter(({ destination }) => destination === entry.host.target), ...entries.filter(({ destination }) => destination !== entry.host.target)]
                 return {
                     id: entry.id, name: own[0]?.name ?? entry.name, host: entry.host, hostIds: own.map((known) => known.hostId), entries: own.map(({ hostId, destination }) => ({ hostId, destination })), otherNames: own.slice(1).map((known) => known.name),
-                    reachable: entry.reachable, appClosed: entry.apiOff, asOf: entry.asOf, mark: entry.groupMark, was: entry.was
+                    reachable: entry.reachable, isFresh: entry.isFresh, appClosed: entry.apiOff, asOf: entry.asOf, mark: entry.groupMark, was: entry.was
                 }
             }),
             ask: async (host): Promise<unknown> => {
                 this.asks += 1
                 const there = up(host.target)
                 if (there.sim.appClosed || there.before35) throw new Error('HTTP 404')
-                return JSON.parse(JSON.stringify(there.group.info() satisfies GroupInfo))
+                const { own, ...said } = there.group.info() satisfies GroupInfo
+                return JSON.parse(JSON.stringify(there.is166 ? said : { ...said, own }))
             },
             tell: async (host, told: GroupTold) => {
                 const there = up(host.target)
