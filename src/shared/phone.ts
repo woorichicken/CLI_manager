@@ -467,6 +467,11 @@ export const PHONE_IMAGE_PREVIEW_BYTES = 10_000_000
 export const PHONE_MAX_DOWNLOAD_BYTES = 500 * 1024 * 1024
 
 export type PhoneFileRefusal =
+    | 'busy'
+    | 'no_python'
+    | 'unknown_cwd'
+    | 'session_changed'
+    | 'unreachable'
     | 'bad_path'
     /** the device was disconnected while this was being judged */
     | 'revoked'
@@ -598,6 +603,7 @@ export const PHONE_API = {
     /** GET: the characters besides `@` that open a plugin's Chat menu (decision 0016 amended 2026-12-23) */
     pluginTriggers: '/api/phone/plugin-triggers',
     /** a file's bytes */
+    remoteFile: '/api/phone/remote-file',
     fileRaw: '/api/phone/file/raw',
     /** POST: a token for one document (`phoneDoc.ts`) */
     docOpen: '/api/phone/doc/open',

@@ -76,3 +76,18 @@ the file.
   opaque-origin workarounds could go: cookies would simply not apply and `/api/` could not be reached across origins.
 - If kits grow a real way to hand comments to a host page, the bridge's stand-ins for browser objects can shrink to that.
 - If reports needing web fonts turn out common, add the font hosts to `style-src`/`font-src`, knowing each open then tells that host.
+
+## Amendment 2026-12-27 — a document from another Mac
+
+[0010](0010-phone-reads-only-what-the-chat-names.md) limits a remote document to a single snapshot.
+The phone authenticates when it opens the document. The server keeps that access with the random
+`/doc/r-<token>/<name>` address. Every frame request checks Host, Funnel, loopback, the exact address,
+the original access, session, destination and folder. Frame GETs at that address can reuse a
+successful conversation check for up to three seconds. Reloading does not extend that window.
+A sandbox reload can be cross-site and omit its cookie, including when the bridge restores saved
+values. Only a cookie for a different, still paired device conflicts. An unrecognized or revoked
+cookie gives no access and does not block the Tailscale owner. Frame errors appear as plain text.
+The address grants only that document while its original access remains valid. Raw downloads always
+go through the phone API's device and page checks. The server refuses every sibling, including pictures. The response keeps
+the same sandbox policy and bridge. File-open messages from this frame cannot start another transfer.
+The send sheet starts with the session that named the file.

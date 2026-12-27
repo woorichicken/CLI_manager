@@ -142,3 +142,22 @@
     font-size: 11px;
     opacity: 0.6;
 }
+
+.phone-file-header .phone-host-tag {
+    padding: 0 8px;
+    line-height: 19px;
+    border: 1px solid var(--ph-ln-255-255-255-014);
+    border-radius: 6px;
+    background: var(--ph-bg-255-255-255-008);
+    color: var(--text-secondary);
+}
+.phone-file-center .phone-spinner {
+    width: 22px;
+    height: 22px;
+}
+.phone-file-center > p {
+    overflow-wrap: anywhere;
+}
+.phone-file-center > .phone-file-note {
+    max-width: 26ch;
+}

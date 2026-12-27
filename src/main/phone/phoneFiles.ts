@@ -24,6 +24,11 @@ import { send } from './PhoneServer'
  */
 
 export const PHONE_FILE_REFUSAL_STATUS: Record<PhoneFileRefusal, number> = {
+    busy: 429,
+    no_python: 503,
+    unknown_cwd: 400,
+    session_changed: 409,
+    unreachable: 503,
     bad_path: 400,
     revoked: 401,
     view_only: 403,
@@ -39,6 +44,11 @@ export const PHONE_FILE_REFUSAL_STATUS: Record<PhoneFileRefusal, number> = {
 }
 
 export const PHONE_FILE_REFUSAL_MESSAGE: Record<PhoneFileRefusal, string> = {
+    busy: 'Another file is being transferred. Try again in a moment.',
+    no_python: 'The other Mac can’t run Python 3.',
+    unknown_cwd: 'This session’s folder is unknown. Open an absolute path or a path starting with ~/.',
+    session_changed: 'The session’s Mac or folder changed. Open the file again.',
+    unreachable: 'The other Mac is not answering.',
     bad_path: 'This is not a path on the Mac.',
     revoked: 'This device was disconnected from the Mac.',
     view_only: 'This device can only watch. Pair it again with "Can type" to open files.',
@@ -111,8 +121,11 @@ export interface PhoneFileAccess {
 }
 
 /** A file that passed. The caller reads through `handle` and closes it. */
-export interface GrantedFile {
+export interface GrantedFile extends FileDetails {
     handle: FileHandle
+}
+
+export interface FileDetails {
     name: string
     size: number
     modifiedAt: string
@@ -125,6 +138,14 @@ export interface GrantedFile {
 }
 
 export type GrantedFileResult = { ok: true; file: GrantedFile } | { ok: false; reason: PhoneFileRefusal }
+
+export async function fileFormat(extension: string, readHead: (limit: number) => Promise<Buffer>): Promise<Pick<FileDetails, 'kind' | 'mime' | 'why'>> {
+    if (IMAGE_EXTENSIONS.includes(extension)) return { kind: 'image', mime: MIME[extension] ?? 'application/octet-stream' }
+    if (SYSTEM_TYPES.has(extension)) return { kind: 'download', why: 'type', mime: MIME[extension] ?? 'application/octet-stream' }
+    if (HTML_EXTENSIONS.has(extension)) return { kind: 'html', mime: MIME[extension] ?? 'text/html' }
+    if ((await readHead(SNIFF_BYTES)).includes(0)) return { kind: 'download', why: 'binary', mime: 'application/octet-stream' }
+    return { kind: 'text', mime: 'text/plain; charset=utf-8' }
+}
 
 const refusal = (reason: PhoneFileRefusal): GrantedFileResult => ({ ok: false, reason })
 
@@ -197,12 +218,8 @@ export async function openGrantedFile(source: PhoneFileSource, access: PhoneFile
             modifiedAt: stat.mtime.toISOString(),
             language: extension || null
         }
-        if (IMAGE_EXTENSIONS.includes(extension)) return { ok: true, file: { ...common, kind: 'image', mime: MIME[extension] ?? 'application/octet-stream' } }
-        if (SYSTEM_TYPES.has(extension)) return { ok: true, file: { ...common, kind: 'download', why: 'type', mime: MIME[extension] ?? 'application/octet-stream' } }
-        if (HTML_EXTENSIONS.has(extension)) return { ok: true, file: { ...common, kind: 'html', mime: MIME[extension] ?? 'text/html' } }
-        const head = await bytesOf(handle, Math.min(SNIFF_BYTES, stat.size))
-        if (head.includes(0)) return { ok: true, file: { ...common, kind: 'download', why: 'binary', mime: 'application/octet-stream' } }
-        return { ok: true, file: { ...common, kind: 'text', mime: 'text/plain; charset=utf-8' } }
+        const format = await fileFormat(extension, (limit) => bytesOf(handle, Math.min(limit, stat.size)))
+        return { ok: true, file: { ...common, ...format } }
     } catch (error) {
         await handle.close().catch(() => undefined)
         return refusal(systemError(error))
@@ -364,7 +381,7 @@ export async function handlePhoneFile(req: http.IncomingMessage, res: http.Serve
     if (url.pathname === PHONE_API.fileRaw) return serveRaw(res, url, file, note, deps)
     try {
         if (file.size > PHONE_MAX_DOWNLOAD_BYTES) return refuse(res, 'too_large')
-        const info = await describe(file, url, deps.files)
+        const info = await describeFile(file, rawUrlOf(url), deps.files, () => bytesOf(file.handle, file.size))
         // reading took a while too: what was read does not go to a device disconnected meanwhile
         if (!deps.stillAllowed()) return refuse(res, 'revoked')
         note(`file opened (${info.kind}, ${formatSize(file.size)})`)
@@ -374,15 +391,15 @@ export async function handlePhoneFile(req: http.IncomingMessage, res: http.Serve
     }
 }
 
-async function describe(file: GrantedFile, url: URL, files: PhoneFilesDeps): Promise<PhoneFileInfo> {
-    const common = { status: 'ok' as const, name: file.name, size: file.size, modifiedAt: file.modifiedAt, mime: file.mime, rawUrl: rawUrlOf(url) }
+export async function describeFile(file: FileDetails, rawUrl: string, files: PhoneFilesDeps, read: () => Promise<Buffer>): Promise<PhoneFileInfo> {
+    const common = { status: 'ok' as const, name: file.name, size: file.size, modifiedAt: file.modifiedAt, mime: file.mime, rawUrl }
     if (file.kind === 'image') {
         return file.size > PHONE_IMAGE_PREVIEW_BYTES ? { ...common, kind: 'download', why: 'too_large_to_preview' } : { ...common, kind: 'image' }
     }
     if (file.kind === 'download') return { ...common, kind: 'download', why: file.why ?? 'type' }
     // HTML's limit is its own place: until the document view fills it (decision 0011) it reads as code, like the Mac's preview
     if (file.size > PHONE_TEXT_PREVIEW_BYTES) return { ...common, kind: 'download', why: 'too_large_to_preview' }
-    const text = (await bytesOf(file.handle, Math.min(file.size, PHONE_TEXT_PREVIEW_BYTES))).toString('utf8')
+    const text = (await read()).toString('utf8')
     const { lines, masked } = files.maskLines(text.split('\n'))
     return { ...common, kind: file.kind, content: lines.join('\n'), maskedValues: masked, language: file.language }
 }
@@ -393,15 +410,7 @@ function serveRaw(res: http.ServerResponse, url: URL, file: GrantedFile, note: (
         return refuse(res, 'too_large')
     }
     const wanted = url.searchParams.get('download') === '1'
-    const inline = file.kind === 'image' && !wanted
-    res.statusCode = 200
-    res.setHeader('Content-Security-Policy', RAW_CSP)
-    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
-    res.setHeader('Cache-Control', 'no-store')
-    // a page saved by a phone's browser stays a file: it is never rendered from this origin
-    res.setHeader('Content-Type', file.kind === 'html' ? 'application/octet-stream' : file.mime)
-    res.setHeader('Content-Disposition', inline ? 'inline' : attachmentName(file.name))
-    res.setHeader('Content-Length', String(file.size))
+    setRawHeaders(res, file, wanted)
     if (file.size === 0) {
         void file.handle.close().catch(() => undefined)
         res.end()
@@ -415,8 +424,19 @@ function serveRaw(res: http.ServerResponse, url: URL, file: GrantedFile, note: (
     })
     pipeline(stream, res, () => {
         untrack()
-        // a file cut while it was read: the length promised was not sent, and the phone must not wait for the rest
         if (stream.bytesRead < file.size) res.destroy()
         void file.handle.close().catch(() => undefined)
     })
+}
+
+export function setRawHeaders(res: http.ServerResponse, file: FileDetails, wanted: boolean): void {
+    const inline = file.kind === 'image' && !wanted
+    res.statusCode = 200
+    res.setHeader('Content-Security-Policy', RAW_CSP)
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
+    res.setHeader('Cache-Control', 'no-store')
+    // a page saved by a phone's browser stays a file: it is never rendered from this origin
+    res.setHeader('Content-Type', file.kind === 'html' ? 'application/octet-stream' : file.mime)
+    res.setHeader('Content-Disposition', inline ? 'inline' : attachmentName(file.name))
+    res.setHeader('Content-Length', String(file.size))
 }

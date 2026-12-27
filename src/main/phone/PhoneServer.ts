@@ -17,7 +17,9 @@ import type { TailscaleStatus } from './tailscaleStatus'
 import { handlePhoneApi, type PhoneApiDeps } from './phoneApi'
 import { handleChatSocket, handleTerminalSocket, type PhoneSocketDeps } from './phoneSockets'
 import { handlePhoneFeedback, isPhoneFeedbackPath, type PhoneFeedbackDeps } from './phoneFeedback'
-import { handlePhoneDocFile, handlePhoneDocOpen, isPhoneDocPath, PhoneDocTokens } from './phoneDoc'
+import type { RemoteFiles } from '../RemoteFiles'
+import { isRemoteFileRoute, isRemoteFrame, PhoneRemoteFiles } from './phoneRemoteFiles'
+import { allowDocumentRequest, handlePhoneDocFile, handlePhoneDocOpen, isPhoneDocPath, PhoneDocTokens } from './phoneDoc'
 
 /**
  * The phone connection: a second HTTP server in main, apart from the Control API.
@@ -79,6 +81,7 @@ function phoneCsp(host: string | undefined): string {
 }
 
 export interface PhoneServerDeps extends Omit<PhoneApiDeps, 'access' | 'owner' | 'devices' | 'push' | 'stillAllowed' | 'trackDownload'>, PhoneSocketDeps {
+    remoteFiles?: Pick<RemoteFiles, 'session' | 'phoneNamed' | 'fetchPhone'>
     devices: PhoneDevices
     push: PhonePush
     tailscale: TailscaleStatus
@@ -147,6 +150,11 @@ export class PhoneServer {
     private readonly downloads = new Set<{ deviceId?: string; stop: () => void }>()
     /** what opens a document's folder for its sandboxed frame (decision 0011) */
     private readonly docTokens = new PhoneDocTokens()
+    private readonly remoteReads = new PhoneRemoteFiles()
+
+    forgetSession(id: string): void {
+        this.remoteReads.forget(({ session }) => session === id, 'session')
+    }
 
     constructor(private readonly deps: PhoneServerDeps) {
         deps.devices.onRevoke((deviceId) => {
@@ -158,6 +166,7 @@ export class PhoneServer {
             for (const download of [...this.downloads]) {
                 if (deviceId === null ? download.deviceId !== undefined : download.deviceId === deviceId) download.stop()
             }
+            this.remoteReads.forget(({ owner }) => deviceId === null ? owner.startsWith('device:') : owner === `device:${deviceId}`)
             this.docTokens.forgetDevice(deviceId)
             deps.push.forgetOwner(deviceId === null ? null : `device:${deviceId}`)
             this.connections.forget((key) => (deviceId === null ? key.startsWith('device:') : key === `device:${deviceId}`))
@@ -214,6 +223,7 @@ export class PhoneServer {
         this.sockets.clear()
         for (const download of [...this.downloads]) download.stop()
         this.downloads.clear()
+        this.remoteReads.forget(() => true)
         this.docTokens.clear()
         this.connections.clear()
         this.wss?.close()
@@ -369,7 +379,8 @@ export class PhoneServer {
         const path = url.pathname
 
         // before `/api/`: a sandboxed page's requests cannot pass its gate. phoneDoc.ts asks what it would have asked first
-        if (isPhoneDocPath(path)) {
+        const remoteRead = isRemoteFileRoute(path)
+        if (!remoteRead && isPhoneDocPath(path)) {
             await handlePhoneDocFile(req, res, url, {
                 files: this.deps.files,
                 tokens: this.docTokens,
@@ -379,12 +390,19 @@ export class PhoneServer {
             return
         }
 
-        if (path.startsWith('/api/')) {
+        if (remoteRead || path.startsWith('/api/')) {
             if (req.method !== 'GET' && req.method !== 'HEAD' && !sameOrigin(header(req, 'origin'), req.headers.host)) {
                 send(res, 403, { error: 'bad_origin' })
                 return
             }
-            const who = await this.accessFor(req)
+            const frame = remoteRead && isPhoneDocPath(path)
+            if (frame && !allowDocumentRequest(req, res)) return
+            const who = frame ? this.remoteReads.frameGrant(path) : await this.accessFor(req)
+            if (!who) return send(res, 404, { error: 'not_found' })
+            if (frame) {
+                const device = this.deps.devices.match(readCookie(req.headers.cookie, COOKIE))
+                if (device && who.owner !== `device:${device.id}`) return send(res, 404, { error: 'not_found' })
+            }
             if (path === PHONE_API.me) {
                 send(res, 200, this.me(who.access))
                 return
@@ -398,6 +416,15 @@ export class PhoneServer {
                 return
             }
             const access = who.access
+            if (remoteRead && this.deps.remoteFiles && this.deps.files) {
+                if (access.role !== 'drive') return send(res, 403, { error: 'view_only' })
+                return this.remoteReads.handle(req, res, url, {
+                    owner: who.owner!, access, files: this.deps.files, remoteFiles: this.deps.remoteFiles,
+                    sessionExists: (id) => this.deps.sessionExists(id),
+                    listSessions: () => this.deps.listSessions(),
+                    stillAllowed: () => this.stillAllowed(access)
+                })
+            }
             if (isPhoneFeedbackPath(path)) {
                 await handlePhoneFeedback(req, res, url, this.deps.feedback, {
                     access,
@@ -642,8 +669,14 @@ const GZIP_LEVEL = 4
 
 export function send(res: http.ServerResponse, status: number, body: unknown): void {
     res.statusCode = status
-    res.setHeader('Content-Type', 'application/json; charset=utf-8')
     res.setHeader('Cache-Control', 'no-store')
+    if (status >= 400 && isRemoteFrame(res.req?.url ?? '')) {
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8')
+        res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'")
+        res.end(status === 429 ? 'Another file is being displayed. Try again in a moment.' : 'This document is unavailable.')
+        return
+    }
+    res.setHeader('Content-Type', 'application/json; charset=utf-8')
     const text = JSON.stringify(body)
     const accepts = res.req ? /\bgzip\b/i.test(header(res.req, 'accept-encoding') ?? '') : false
     if (accepts && Buffer.byteLength(text) >= GZIP_FROM_BYTES) {

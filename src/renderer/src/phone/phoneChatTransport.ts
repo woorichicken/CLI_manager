@@ -19,7 +19,7 @@ import { reconnectDelay } from './usePhoneTerminal'
 /** Away from the page this long, the chat socket is not trusted on return. */
 const STALE_AFTER_MS = 5_000
 
-export function createPhoneChatTransport(onViewOnly?: (message: string) => void, onOpenFile?: (sessionId: string, path: string, line?: number) => void): ChatTransport {
+export function createPhoneChatTransport(onViewOnly?: (message: string) => void, onOpenFile?: (sessionId: string, path: string, line?: number, remote?: boolean) => void): ChatTransport {
     const refuse = (error: unknown): ChatSendResult => {
         const message = error instanceof Error ? error.message : String(error)
         if (/view_only|only watch/i.test(message)) onViewOnly?.(message)
@@ -203,6 +203,7 @@ export function createPhoneChatTransport(onViewOnly?: (message: string) => void,
             return () => document.removeEventListener('visibilitychange', onVisible)
         },
         openFile: (sessionId, path, line) => onOpenFile?.(sessionId, path, line),
+        openRemoteFile: onOpenFile && ((sessionId, path, line) => onOpenFile(sessionId, path, line, true)),
         openLink(url) {
             if (/^(https?:|mailto:)/i.test(url)) window.open(url, '_blank', 'noopener,noreferrer')
         }

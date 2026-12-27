@@ -7004,6 +7004,7 @@ app.whenReady().then(async () => {
     noticeShare?.start()
 
     phone = setupPhone({
+        remoteFiles,
         store,
         remoteState: (id) => remoteSessions.state(id),
         plugins: {

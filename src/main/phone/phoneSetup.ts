@@ -40,7 +40,7 @@ import type { PhoneJobsDeps, PhoneJobsSource } from './phoneJobs'
 import { drawnWorkspaces, phoneListed, type DrawnFrom } from './phoneListed'
 import type { PhoneStarsDeps, PhoneStarsSource } from './phoneStars'
 import { PhonePush } from './PhonePush'
-import { PhoneServer } from './PhoneServer'
+import { PhoneServer, type PhoneServerDeps } from './PhoneServer'
 import { phoneTemplateLogo } from './templateLogos'
 import { TailscaleStatus } from './tailscaleStatus'
 import { currentMacDisplayName, macsForPhoneMe, resolvePhoneMacOrder, sanitizeSavedMacOrder } from './phoneMacOrder'
@@ -56,6 +56,7 @@ import type { PhoneFeedbackDeps } from './phoneFeedback'
 export const PHONE_STATE_CHANNEL = 'phone-state-changed'
 
 export interface PhoneSetupDeps {
+    remoteFiles?: PhoneServerDeps['remoteFiles']
     /** A remote session's connection (decision 0018): the phone's host tag shows it. */
     remoteState?: (sessionId: string) => RemoteConnectionState | undefined
     /** ApprovalAlerts tells the phone about this session's question itself */
@@ -515,6 +516,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
 
     const queueHooks = phoneQueueHooks(deps.conversation)
     server = new PhoneServer({
+        remoteFiles: deps.remoteFiles,
         devices,
         push,
         tailscale,
@@ -666,6 +668,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
             return test ?? tailscale.peek()?.selfMac?.url ?? ''
         },
         forgetSession(sessionId) {
+            server.forgetSession(sessionId)
             push.forgetSession(sessionId)
         }
     }

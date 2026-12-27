@@ -100,10 +100,13 @@ export function SessionScreen({
     const [file, setFile] = useState<PhoneFileTarget | null>(null)
     // the phone's Back closes the panel. The entry holds the same address: a file's path stays out of the
     // browser's history, and PhoneApp, which reads its route from the address, sees nothing change.
-    const openFile = useCallback((sessionId: string, path: string, line?: number) => {
+    const opening = useRef(false)
+    const openFile = useCallback((sessionId: string, path: string, line?: number, remote?: boolean) => {
+        if (opening.current) return
+        opening.current = true
         window.history.pushState(window.history.state, '', window.location.href)
-        setFile({ sessionId, path, ...(line !== undefined ? { line } : {}) })
-    }, [])
+        setFile({ sessionId, path, line, remoteHost: remote ? session.host || 'another Mac' : undefined })
+    }, [session.host])
     const closeFile = useCallback(() => window.history.back(), [])
     // a page in the frame can add history of its own, and Back would walk through that first: this closes at once
     const closeDocument = useCallback(() => {
@@ -112,7 +115,10 @@ export function SessionScreen({
     }, [])
     const fileOpen = file !== null
     useEffect(() => {
-        if (!fileOpen) return
+        if (!fileOpen) {
+            opening.current = false
+            return
+        }
         const pop = (): void => setFile(null)
         window.addEventListener('popstate', pop)
         return () => window.removeEventListener('popstate', pop)

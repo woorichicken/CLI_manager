@@ -79,8 +79,9 @@ The same day the person asked that a remote session's Chat open the files it nam
   transcripts' ControlPath): only a path the conversation names (written against the host folder, `~` kept), never one on 0010's
   protected list judged on the host's real path and home, a plain file up to 64 MB. The copy resolves the path again and copies only
   if it still lands on the checked file; a host with neither `realpath` nor `readlink -f` keeps its links' targets. The copy lands in
-  `userData/remote-files/<session>/` (0700 · 0600), is shown by the same preview, and goes when the session closes. The phone's
-  remote Chat keeps words: its transport has no `fetchRemoteFile`.
+  `userData/remote-files/<session>/` (0700 · 0600), is shown by the same preview, and goes when the session closes. The phone has its own
+  single-file route under [0010](0010-phone-reads-only-what-the-chat-names.md) (2026-12-27).
+  Both routes use the same protected list.
 
 ## Consequences
 
@@ -123,4 +124,3 @@ deletes the file. A page an agent opened counts too. The list stays on this Mac:
 - If agents should be kept to their own tabs again, the hold check (`BrowserService.claim`) is the one place.
 - If the loopback port proves a risk, keep the lease and drop the proxy: the REST verbs do not need it.
 - If tabs should outlive a restart, save the list (not the cookies: the partition already keeps them).
-- If the phone should open remote files, give its transport `fetchRemoteFile` behind 0010's view-only rule.

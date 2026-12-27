@@ -1,5 +1,6 @@
 import { realpath } from 'fs/promises'
 import path from 'path'
+import { REMOTE_CLAUDE_TOKEN_DIR } from '../../shared/remoteSession'
 
 /**
  * Which files a phone may read: the judgement of decision 0010. Plain strings in and answers out, so its table can be
@@ -14,7 +15,7 @@ import path from 'path'
 export const MAX_PATH_BYTES = 4096
 
 /** Folders and files under the home folder that hold keys, tokens or other people's data. */
-const PROTECTED_IN_HOME = [
+export const PROTECTED_IN_HOME = [
     // keys and cloud logins
     '.ssh',
     '.gnupg',
@@ -25,6 +26,7 @@ const PROTECTED_IN_HOME = [
     '.config/gh',
     '.config/gcloud',
     '.config/op',
+    REMOTE_CLAUDE_TOKEN_DIR,
     // agents and apps
     '.claude.json',
     '.claude/.credentials.json',
@@ -32,6 +34,7 @@ const PROTECTED_IN_HOME = [
     '.docker/config.json',
     '.climanager/control-api.json',
     '.climanager/orch-token',
+    '.climanager/group',
     // the Mac's stores and history
     'library/keychains',
     'library/cookies',
@@ -61,6 +64,7 @@ const CREDENTIALS_NAME = /^credentials(?:\..+)?$/
 const SERVICE_ACCOUNT = /^service-account.*\.json$/
 
 const form = (value: string): string => value.normalize('NFC').toLowerCase()
+const protectedForm = (value: string): string => form(value).toUpperCase().toLowerCase()
 
 /**
  * The absolute path a request names, normalized (`..` is gone after this), or null when it is not one: empty,
@@ -76,9 +80,9 @@ export function usablePath(raw: string): string | null {
 }
 
 /** Whether `candidate` is `root` or inside it. */
-function isInside(candidate: string, root: string): boolean {
-    const a = form(candidate)
-    const b = form(root).replace(/\/+$/, '')
+function isInside(candidate: string, root: string, normalize = form): boolean {
+    const a = normalize(candidate)
+    const b = normalize(root).replace(/\/+$/, '')
     return a === b || a.startsWith(`${b}/`)
 }
 
@@ -88,7 +92,7 @@ export function withinRoots(real: string, roots: readonly string[]): boolean {
 }
 
 function nameIsProtected(target: string): boolean {
-    const segments = form(target).split('/').filter(Boolean)
+    const segments = target.split('/').filter(Boolean)
     const name = segments[segments.length - 1] ?? ''
     if (ENV_FILE.test(name) || KEY_NAME.test(name) || KEY_EXTENSION.test(name) || CREDENTIALS_NAME.test(name) || SERVICE_ACCOUNT.test(name)) return true
     // a folder of secrets protects what is in it, wherever it is
@@ -101,9 +105,11 @@ function nameIsProtected(target: string): boolean {
  * home behind a symlink); `extra` adds places of this app (its own data folder holds the paired devices).
  */
 export function isProtectedPath(target: string, homes: readonly string[], extra: readonly string[] = []): boolean {
-    if (nameIsProtected(target)) return true
-    if (extra.some((place) => isInside(target, place))) return true
-    return homes.some((home) => PROTECTED_IN_HOME.some((place) => isInside(target, `${home.replace(/\/+$/, '')}/${place}`)))
+    const ordinary = form(target)
+    const folded = protectedForm(target)
+    if (nameIsProtected(ordinary) || (folded !== ordinary && nameIsProtected(folded))) return true
+    if (extra.some((place) => isInside(target, place, protectedForm))) return true
+    return homes.some((home) => PROTECTED_IN_HOME.some((place) => isInside(target, `${home.replace(/\/+$/, '')}/${place}`, protectedForm)))
 }
 
 /**

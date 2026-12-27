@@ -275,6 +275,7 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
 - **터치 화면**(3회차): `(pointer: coarse)` 면 `ChatView touch` — 열 때 입력칸 포커스 안 줌(키보드), Return = 줄바꿈·보내기는 버튼(ovis Composer). 데스크톱 그대로.
   키 바: Esc Tab ⇧Tab(CSI Z — Claude Code 모드 바꾸기) Ctrl ↑↓←→ ^C ⏎ 열 키가 폭을 똑같이 나눔, 화살표는 길게 누르면 400ms 뒤 50ms 마다 반복(ovis keyRepeat)
 - **재연결**(3회차): 터미널·Chat 소켓 모두 250ms → 5s 로 늘리는 간격(10s 버틴 연결 뒤 처음부터), 화면·네트워크로 돌아오면(`visibilitychange`·`online`·`pageshow`) 바로
+- **다른 맥의 파일**(0010·0011, 2026-12-27) `POST /api/phone/remote-file`은 세션의 SSH 대상에서 대화가 이름 댄 파일 하나만 가져온다(`RemoteFiles.fetchPhone`, 호스트 Python 3, 64 MiB). `phoneRemoteFiles.ts`는 기기와 세션에 묶인 임시 주소로 원문(`/api/phone/remote-file/raw`)과 격리 문서(`/doc/r-<token>/<name>`)를 제공한다. 원문은 요청 기기, 격리 문서는 열 때의 권한을 매번 확인한다. 대화에 나온 파일인지도 매번 검사하되 격리 문서 GET만 같은 주소에서 3초간 결과를 공유한다. 짝지은 기기는 기기 ID, Tailscale 주인은 로그인으로 묶는다. SSH는 전체 2개·주체당 1개, 미리보기와 내려받기는 각각 전체 4개·주체당 2개이며 10초간 전송이 멈추면 끊는다. 철회·종료·끄기 때 진행 중인 전송과 메모리 사본을 없앤다.
 - **파일**([`../decisions/0010-phone-reads-only-what-the-chat-names.md`](../decisions/0010-phone-reads-only-what-the-chat-names.md), `phoneFiles.ts`·`phoneFileAccess.ts`): 입력 가능 기기만. 그 세션 Chat 에
   링크로 보이는 경로(`ChatView/chatMentions.ts` `mentionedPaths` — 화면과 같은 함수, 요청마다 계산)만 부탁할 수 있고, Mac 이 8단계로 판정한다: 역할 → `Sec-Fetch-Site` → 경로 모양(`..` 사라짐) →
   허락 출처 → `realpath`(libuv native) → 홈·임시·세션 폴더 → 금지 목록(요청·진짜 경로 둘 다, 소문자·NFC) → `O_NONBLOCK` 열기 + 일반 파일. 전부 비동기. 다른 경로(문서·Dock)는 `openGrantedFile(source, access)` 를 그대로 쓰고 4단계의 `grants` 만 준다.
