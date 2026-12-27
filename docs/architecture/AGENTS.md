@@ -126,7 +126,7 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
 
 #### 15. Chat view (Terminal / Chat)
 - 세션 헤더의 「Terminal / Chat」(단일 화면 오른쪽 줄 맨 앞, 분할 칸 헤더 아이콘) — Claude Code·Codex 세션(`cliToolName` 이 claude·codex)에만.
-  세션마다 기억한다(localStorage `session-view-modes`, Chat 만 저장). 터미널은 밑에 그대로 살아 있다 — Chat 은 그 위에 덮는 층이라
+  세션마다 기억한다(localStorage `session-view-modes`, `chat`·`terminal`). 다른 맥 세션은 보기 기록이 없을 때만 대화 ID 또는 사본으로 처음 보기를 정한다(0018). 터미널은 밑에 그대로 살아 있다 — Chat 은 그 위에 덮는 층이라
   PTY 크기·리페인트가 없다(렌더링 불변식 2 그대로)
 - **읽기**: 에이전트의 대화 기록 파일 — Claude `<CLAUDE_CONFIG_DIR|~/.claude>/projects/<cwd 슬러그>/<cliSessionId>.jsonl`(없으면 projects 전체에서 찾음),
   Codex `<CODEX_HOME|~/.codex>/sessions/YYYY/MM/DD/rollout-…-<id>[_<segment>].jsonl`. `TranscriptReader` 가 늘어난 바이트만 읽고(첫 읽기는 끝 16MB —

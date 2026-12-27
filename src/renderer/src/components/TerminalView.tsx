@@ -28,7 +28,7 @@ import { fontToFitHostSize, type GridSize } from '../utils/hostSizedTerminal'
 import { isMenuPress } from '../utils/platform'
 import type { HostSize } from '../../../shared/types'
 import { useFitHere } from '../hooks/useFitHere'
-import { useSessionViewMode } from '../hooks/useSessionViewMode'
+import { noteRemoteTyping, useSessionViewMode } from '../hooks/useSessionViewMode'
 import { inputOf } from '../utils/sessionInputFocus'
 import { watchStartupPrompts } from '../utils/startupPrompts'
 
@@ -1293,6 +1293,7 @@ export function TerminalView({
         }
     }
 
+    const onRemoteInput = remote && !hasChat ? () => noteRemoteTyping(id) : undefined
     return (
         <div
             // clip, not hidden: a grid larger than the box (another Mac's size, a hidden terminal) must not make an
@@ -1303,7 +1304,13 @@ export function TerminalView({
             onClick={() => onFocus?.(id)}
             onFocus={() => onFocus?.(id)}
         >
-            <div className="w-full h-full" ref={terminalRef} />
+            <div
+                className="w-full h-full"
+                ref={terminalRef}
+                onKeyDownCapture={onRemoteInput}
+                onCompositionStartCapture={onRemoteInput}
+                onPasteCapture={onRemoteInput}
+            />
             <HostWaitingNotice id={id} />
             {hostSizeNote && !fitAsking && (
                 <HostSizeNote

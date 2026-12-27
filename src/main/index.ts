@@ -70,7 +70,7 @@ import { countSessionActivity, sessionActivityHere } from './systemMonitorInfo'
 import { CLISessionTracker } from './CLISessionTracker'
 import { codexResumeFromArgv, CodexSessionLocator, type CodexLink } from './CodexSessionLocator'
 import { AgentConversations, AgentConversationError } from './agentConversations'
-import { agentResumeInput, claudeCommandsOf, decideAgentCommand, inClaudeHome, newSessionOpensInChat, savedClaudeCommand } from '../shared/agentCommand'
+import { agentResumeInput, claudeCommandsOf, decideAgentCommand, inClaudeHome, newSessionOpensInChat, preferredSessionView, savedClaudeCommand } from '../shared/agentCommand'
 import { screenBackground } from './screenLines'
 import type { AgentConversationConnectInput } from '../shared/conversation'
 import { LoopManager } from './LoopManager'
@@ -173,9 +173,9 @@ import type { BrowserService } from './browser/BrowserService'
 import type { PluginManager } from './plugins/PluginManager'
 import { PLUGIN_SCHEME } from '../shared/plugins'
 import { RemoteSessions, STALE_AFTER_SLEEP_MS, listProcesses, type RemoteRetryReason } from './RemoteSessions'
-import { RemoteTranscripts } from './RemoteTranscripts'
+import { batchRemoteConversations, RemoteTranscripts } from './RemoteTranscripts'
 import { RemoteCommands } from './RemoteCommands'
-import type { RemoteConversation, RemoteTmuxRef } from '../shared/remoteSession'
+import type { RemoteTmuxRef } from '../shared/remoteSession'
 import { remoteTmuxSessionFor } from '../shared/remoteSession'
 import { normalizeRemoteTarget, type RemoteTarget } from '../shared/remoteSession'
 import { importableSshAliases, remoteHostDestination, resolveNewSessionHost, REMOTE_HOST_ERROR_TEXT, type RemoteHostClaudeAccount, type RemoteHostInput } from '../shared/remoteHosts'
@@ -1083,6 +1083,7 @@ terminalManager.events.on('adopted', (id: string, held: PtyDaemonRemoteState | n
     if (remote && remote.via !== 'daemon') remoteSessions.adopt(id, ptyPidOf(id), held)
 })
 
+const restoredRemoteSessions = new Set<string>()
 const remoteTranscripts = new RemoteTranscripts({
     sessions: () => {
         const states = remoteSessions.states()
@@ -1098,7 +1099,17 @@ const remoteTranscripts = new RemoteTranscripts({
                 return pid ? [{ ...row, pid }] : []
             })
     },
-    onConversation: (sessionId, conversation) => persistRemoteConversation(sessionId, conversation),
+    onConversation: batchRemoteConversations({
+        workspaces: storedWorkspaces,
+        save: rows => store.set('workspaces', rows),
+        remember: (id, conversation) => remoteTranscripts.remember(id, conversation),
+        defaults: remoteChatDefaults,
+        startingHere: ({ id, remote }) => !restoredRemoteSessions.has(id) && !!remote && !remote.hostOwned && !remote.tmux
+            && (remote.conversation?.agent === 'claude' || remote.conversation?.agent === 'codex'),
+        canSwitch: id => !terminalManager.hadDirectInput(id) && !terminalManager.mayHoldLine(id)
+            && !terminalMirror.showsAwaitingInput(id) && !terminalMirror.asksQuestion(id),
+        publish: updates => broadcast('remote-conversation', updates)
+    }),
     onAgent: (sessionId, front) => {
         if (!front || showsTyped(remoteStarts.get(sessionId)?.shell, front, (name) => cliSessionTracker.resolveAlias(name))) endAgentWait(sessionId)
     },
@@ -1109,6 +1120,7 @@ const remoteTranscripts = new RemoteTranscripts({
     ...(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? { sshBinary: process.env.CLIMANAGER_TEST_SSH } : {})
 })
 for (const session of ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? [])) {
+    if (session.remote) restoredRemoteSessions.add(session.id)
     if (session.remote?.conversation) remoteTranscripts.remember(session.id, session.remote.conversation)
 }
 remoteTranscripts.start()
@@ -1227,21 +1239,17 @@ function keepsRemoteConversation(sessionId: string): boolean {
     return start !== undefined && Date.now() - start.at < REMOTE_RESUME_GRACE_MS && Boolean(sessionById(sessionId)?.remote?.conversation)
 }
 
-/** The conversation found on the host is stored on the session's target (never `cliSessionId`, see RemoteTarget). */
-function persistRemoteConversation(sessionId: string, conversation: RemoteConversation | null): void {
-    const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
-    for (const ws of workspaces) {
-        const session = ws.sessions?.find((s) => s.id === sessionId)
-        if (!session?.remote) continue
-        if (session.remote.conversation?.id === conversation?.id && session.remote.conversation?.agent === conversation?.agent) return
-        if (conversation) session.remote.conversation = conversation
-        else delete session.remote.conversation
-        remoteTranscripts.remember(sessionId, conversation)
-        store.set('workspaces', workspaces)
-        broadcast('remote-conversation', { workspaceId: ws.id, sessionId, conversation })
-        return
+function remoteChatDefaults() {
+    const appView = (store.get('settings') as UserSettings | undefined)?.newSessionView
+    const templates = (store.get('customTemplates') as TerminalTemplate[] | undefined) ?? []
+    const templateViews = new Map(templates.map(t => [t.id, t.openIn]))
+    return (session: TerminalSession): 'terminal' | 'chat' | undefined => {
+        if (session.bot || (session.remote?.hostOwned && remoteBots.botOf(session.remote.host, session.id))) return undefined
+        const template = session.templateId ? templateViews.get(session.templateId) : undefined
+        return preferredSessionView(template, appView)
     }
 }
+
 const allSessionIds = (): Set<string> =>
     new Set(((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).map((s) => s.id))
 /** Why input meant for a remote session must not go now: its host does not answer (0030), its pipe is down, or its agent is still starting. */
@@ -4161,6 +4169,14 @@ app.whenReady().then(async () => {
         if (requested) {
             const row = rows.find(w => w.isHome)
             if (row) row.pendingHomePath = requested // response only
+        }
+        if (restoring) {
+            const defaultView = remoteChatDefaults()
+            for (const session of rows.flatMap(row => row.sessions ?? [])) {
+                if (session.remote?.conversation && remoteTranscripts.hasReadableCopy(session.id)) {
+                    session.remoteChatDefault = defaultView(session)
+                }
+            }
         }
         return workspacesInLoadOrder(rows)
     })

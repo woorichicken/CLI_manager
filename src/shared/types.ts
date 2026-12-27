@@ -97,6 +97,7 @@ export interface TerminalSession {
      * that the person's own Terminal / Chat choice rules, so the flag is only a hint.
      */
     openInChat?: boolean
+    remoteChatDefault?: NewSessionView
     /**
      * What the session is for — one of a fixed list (decision 0015). Unset: none. Drives the
      * sidebar row's icon and the All sessions filter; set from the session menu or the Control API.
@@ -261,7 +262,7 @@ export interface UserSettings {
     keepSessionsAcrossRestarts?: boolean
     /**
      * Settings › Chat «Open new sessions in» (2026-12-16): the view a new Claude Code or Codex session starts on.
-     * Unset: Chat. A template's own «Open in» wins over it; sessions that already exist keep the view they had.
+     * Unset: Chat. A template’s own «Open in» wins on this Mac and on other Macs.
      */
     newSessionView?: NewSessionView
     /** Settings › General «Memo paper»: the colour of a memo, in the Memos tab and in a session. Unset: yellow. */

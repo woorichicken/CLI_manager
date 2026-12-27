@@ -109,6 +109,26 @@ needs ssh access and, to survive a dropped connection, tmux.
   `cliSessionId` — that field switches on local-only paths (startup validation, resume, Reply in thread, Connect to agent
   conversation). In a remote Chat, Reply in thread, attachments, `@` files, this Mac's skills in `/` and the
   phone's file reads (0010) are off: each would act on this Mac or read a same-named file here.
+- **First view on this Mac (2026-12-27, T1768, T1769).** The launch command may be unknown and
+  the local foreground process may be ssh. Use the conversation found on the host. The template's
+  Open in setting takes precedence over the app setting, which defaults to Chat. The local 10 s and
+  20 s shell checks do not apply.
+  - For Claude Code or Codex started on the host from this app during this run, the conversation id
+    is enough to write the first message. Even a visible terminal can switch to Chat. Move the keyboard
+    only if that terminal held it. Wait until the person leaves if they typed or a question is showing.
+  - For other sessions, including an existing tmux session or one opened on the host, wait for a readable,
+    nonempty copy, including copies already here on upgrade. This works for Claude Code, Codex, agy and
+    OpenCode. Leave a visible terminal in place until the person leaves. Shells stay on Terminal.
+  - Keep the selected tab and split intact. When the conversation returns, show the chosen Chat again
+    with its draft. Restore focus to its message box only if it had focus and the person did not move it.
+    A key, paste or composition in the terminal during the gap keeps Terminal visible until the person leaves.
+    Automatic switches change only the view. A shared input line
+    may contain another person's words, so only a manual switch carries a draft. A Chat send with words
+    left in the terminal still stops and shows the warning.
+  - Keep both `chat` and `terminal` in this Mac's `session-view-modes`, keyed by session id even across
+    removal and rediscovery. Earlier builds rewrote that key with Chat entries only. Preserve Terminal
+    choices in `session-terminal-view-ids` too. A missing entry from before this change gets the default
+    once. Merge other windows' choices only on disk. Batch each host reply and retry an unsuccessful save.
 - **Host skills in `/` (2026-12-04, T300):** `/` lists the host's own skills and command files instead — this Mac's are not
   the host's (the macmini had 256 skills to the Mac's 260, a different set). `RemoteCommands` reads them there with the
   Mac's rules (`chatCommands.ts`: `<config>/skills/<name>/SKILL.md` one level, `<config>/commands` three levels,

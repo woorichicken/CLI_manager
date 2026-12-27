@@ -86,6 +86,13 @@ export interface RemoteTmuxRef {
     name: string
 }
 
+export interface RemoteConversationChange {
+    sessionId: string
+    conversation: RemoteConversation | null
+    defaultView?: 'chat' | 'terminal'
+    openNow?: boolean
+}
+
 export interface RemoteConversation {
     agent: ChatAgent
     id: string

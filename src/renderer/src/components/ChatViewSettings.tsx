@@ -67,7 +67,7 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
             <div className="space-y-3">
                 <div className="p-4 bg-black/20 border border-white/10 rounded-lg flex items-center justify-between gap-3" data-testid="chat-setting-new-session-view">
                     <div>
-                        {about('Open new sessions in', 'Where a new Claude Code or Codex session starts.', "A template's own «Open in» wins. A session whose agent does not start goes back to its terminal; shells, other programs, Antigravity, OpenCode and remote sessions always start on the terminal. Sessions that already exist keep their view.")}
+                        {about('Open new sessions in', 'Choose the first view for agent sessions.', "A template’s «Open in» takes priority. On another Mac, Chat waits for the agent’s conversation. Your own view choice is remembered.")}
                     </div>
                     <div className="flex shrink-0 rounded-md border border-white/15 overflow-hidden" role="radiogroup" aria-label="Open new sessions in">
                         {(['chat', 'terminal'] as const).map((value) => (
