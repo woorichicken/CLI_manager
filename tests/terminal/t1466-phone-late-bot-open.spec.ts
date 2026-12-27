@@ -42,7 +42,7 @@ function Page() {
         setList(false)
     }
     return <><output>{shown}</output><button onClick={() => go('other')}>Other session</button><button onClick={() => setList(false)}>Close the list</button><button onClick={openBoard}>Board</button>
-        {list && <PhoneBotsGroup bots={bots as never} activeId={shown} canDrive onOpened={go} onItems={() => setAsked(true)} />}
+        {list && <PhoneBotsGroup data={{ bots, sessions: [] } as never} activeId={shown} canDrive onOpened={go} onItems={() => setAsked(true)} />}
         {list && asked && <PhoneBotQuestionsSheet bot="scout" title="scout" openedAt="needs-you" canAnswer onClose={closeQuestions} onAnswered={() => {}} />}</>
 }
 createRoot(document.getElementById('root')!).render(<Page />)
