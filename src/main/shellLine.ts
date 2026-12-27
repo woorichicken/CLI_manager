@@ -8,7 +8,7 @@ const CLEAR_LINE = '\x15'
 const INTERRUPT = '\x03'
 
 export interface ShellLineDeps {
-    terminals: Pick<TerminalManager, 'hasTerminal' | 'frontProgram' | 'mayHoldLine' | 'sharesKeyboard' | 'startFailure' | 'awaitsNewShell' | 'writeInput'>
+    terminals: Pick<TerminalManager, 'hasTerminal' | 'frontProgram' | 'mayHoldLine' | 'sharesKeyboard' | 'startFailure' | 'awaitsNewShell' | 'writeInput' | 'heldRefused'>
     mirror: Pick<TerminalMirror, 'has' | 'hasExited' | 'usesWholeScreen' | 'rowsToCursor' | 'lineToCursor' | 'size'> & Flushes
     /** why nothing can be typed into a session on another machine, or null */
     refusal: (sessionId: string) => string | null
@@ -60,7 +60,8 @@ export async function sendShellLine(sessionId: string, request: ShellLineRequest
         }
         const write = (data: string): boolean => deps.terminals.writeInput(sessionId, data, 'direct')
         const failed: ShellLineResult = { status: 'rejected', reason: 'failed', message: 'The terminal did not take the line.' }
-        if (now.kind === 'secret') return write(request.text) && write('\r') ? { status: 'sent' } : failed
+        const enter = async (): Promise<ShellLineResult> => (write('\r') && !(await deps.terminals.heldRefused(sessionId)) ? { status: 'sent' } : failed)
+        if (now.kind === 'secret') return write(request.text) ? enter() : failed
         const line = deps.mirror.lineToCursor(sessionId)
         const byAnotherMac = now.kind !== 'program' && deps.terminals.sharesKeyboard(sessionId) && showsWordsAfterPrompt(line)
         if (deps.terminals.mayHoldLine(sessionId) || byAnotherMac) {
@@ -75,7 +76,7 @@ export async function sendShellLine(sessionId: string, request: ShellLineRequest
         }
         // key by key, as typed: the app reads a typed command to link its agent, a paste it lets through unread
         for (const letter of request.text) if (!write(letter)) return failed
-        return write('\r') ? { status: 'sent' } : failed
+        return enter()
     })
 }
 

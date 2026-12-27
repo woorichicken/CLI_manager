@@ -1292,6 +1292,19 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                         </div>
                                     </div>
 
+                                    <div className="mt-6 pt-6 border-t border-white/10" data-setting="update-terminal-host-in-place">
+                                        <Switch
+                                            label={PREVIEW_SETTINGS.has('updateTerminalHostInPlace')
+                                                ? <PreviewMark>Update the Background Process in Place</PreviewMark>
+                                                : 'Update the Background Process in Place'}
+                                            description="Update the process that keeps your terminals while they run."
+                                            more={'After an app update, the process that keeps your terminals changes to the new version while they run. Off: it stays on the version it has until every session in it has ended'}
+                                            checked={settings.updateTerminalHostInPlace ?? true}
+                                            data-testid="update-host-switch"
+                                            onClick={() => setSettings(prev => ({ ...prev, updateTerminalHostInPlace: !(prev.updateTerminalHostInPlace ?? true) }))}
+                                        />
+                                    </div>
+
                                     <div className="mt-6 pt-6 border-t border-white/10">
                                         <div className="p-3 bg-blue-500/10 border border-blue-500/20 rounded">
                                             <p className="text-xs text-blue-200">

@@ -82,4 +82,14 @@ test.describe('T1587 quit dialog', () => {
             .toBe('«agent»: its start command is not typed yet.\nLook at it, then quit again.\nThe update was not installed. Press Install again.')
         expect(quitCalledOff([{ what: 'host', session: '' }]).detail).toMatch(/^The connection to the background process that runs your sessions was lost/)
     })
+
+    test('a host that changes its code is being updated, not silent', () => {
+        const dialog = quitDialogFor({ terminals: 2, running: 0, host: { answers: false, sessions: 2, updating: true }, inApp: 0, messagesHeld: 0 })
+        expect(dialog.detail).toContain('is being updated, so what runs in it now is not known, and Terminate All & Quit may not end it.')
+        expect(dialog.detail).not.toContain('not answering')
+        expect(quitDialogFor({ terminals: 0, running: 0, host: { answers: false, sessions: 0, updating: true }, inApp: 0, messagesHeld: 0 }).message)
+            .toBe('The background process that runs your sessions is being updated.')
+        expect(quitCalledOff([{ what: 'updating', session: '' }]).detail)
+            .toBe('The background process that runs your sessions is still being updated.\nLook at it, then quit again.')
+    })
 })

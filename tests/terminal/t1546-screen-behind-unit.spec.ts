@@ -668,7 +668,7 @@ test.describe('T1546 the rest', () => {
     test('a line from the panel beside the Board or the Map', async () => {
         const typed: string[] = []
         const send = (caughtUp: boolean) => sendShellLine(ID, { text: 'ls', front: { kind: 'shell' } }, {
-            terminals: { hasTerminal: () => true, frontProgram: async () => ({ kind: 'shell' }), mayHoldLine: () => false, sharesKeyboard: () => false, startFailure: () => null, awaitsNewShell: () => false, writeInput: (_id: string, data: string) => { typed.push(data); return true } },
+            terminals: { hasTerminal: () => true, frontProgram: async () => ({ kind: 'shell' }), mayHoldLine: () => false, sharesKeyboard: () => false, startFailure: () => null, awaitsNewShell: () => false, writeInput: (_id: string, data: string) => { typed.push(data); return true }, heldRefused: async () => null },
             mirror: { has: () => true, flush: async () => caughtUp, hasExited: () => false, usesWholeScreen: () => false, rowsToCursor: () => [], lineToCursor: () => 'shop % ', size: () => ({ cols: COLS, rows: ROWS }) },
             refusal: () => null, inLane: (_id: string, work: () => Promise<unknown>) => work(), mask: {}
         } as unknown as ShellLineDeps)
@@ -686,7 +686,7 @@ test.describe('T1546 the rest', () => {
             const stop = watchStartupPrompts({
                 rows: rows.length, buffer: { active: { baseY: 0, getLine: (row) => ({ translateToString: () => rows[row] }) } },
                 onWriteParsed: (listener) => { parsed = listener; return { dispose: () => undefined } }
-            }, (key) => keys.push(key), () => caughtUp(keys))
+            }, async (key) => keys.push(key) > 0, () => caughtUp(keys))
             parsed()
             await new Promise((resolve) => setTimeout(resolve, 2_300))
             stop()

@@ -71,7 +71,11 @@ Any session may append to `## Open` without running a curation skill.
 - **맥 그룹 — 처음 받은 주소가 틀리면 「Sign in again…」으로도 안 풀림** (2026-12-25 june ↔ 회사 맥 격리 시험에서 두 번 재현 — 시험이 주소를 포트로 흉내 낸 경우이고, 실제로 겪은 사람은 없음) — 넣을 때 받은 카드의 주소로 저쪽에 못 닿으면 이 맥은 저쪽의 새 열쇠와 주소를 못 듣고, 저쪽은 이 맥에 못 들어온다. 멤버로는 보이지만 「Registering · 0 of 0」에 머문다. `src/main/group/MacGroup.ts` `signedInAgain` 은 들어간 길(`doors`)만 바꾸고, `AddMac.ts` 가 방금 다시 읽은 `reach` 로 카드를 고치지 않는다. 진짜 앱은 포트가 늘 22 라 사람의 ssh 가 방금 닿은 주소(`door.seen`)가 카드에 함께 들어가서 보통은 안 난다고 본다(코드로만). 프록시(`ProxyJump`)로만 닿는 맥은 확인하지 않았다. 빼는 것은 된다. 트리거: 넣은 맥이 「Registering」에 머문다는 제보, 또는 `AddMac`·`signedInAgain` 을 다시 만질 때. 방향: 다시 들어갔을 때 호스트 키가 같으면 읽은 주소로 그 맥의 카드를 고치고 로그인을 다시 만든다.
 - **맥 그룹 API — 빼기는 Remote hosts 항목의 id 를 모름** (2026-12-25 #545 리뷰에서 확인) — `src/main/ControlApiService.ts` `removeFromMacGroup`·`macRemoval` 은 `groupMac` 에 등록 목록을 넘기지 않아 항목 id 나 주소로 부르면 `404 unknown_mac` 이다. 넣기는 둘 다 받는다. 틀린 맥이 빠지지는 않는다. 트리거: 항목 id 로 뺐다가 404 를 받았다는 제보, 또는 이 두 부름을 다시 만질 때. 방향: 넣기처럼 등록 목록에서 그 맥을 찾되, 멤버가 아닌 항목이면 멤버가 아니라고 말한다.
 - **맥 그룹 — 맥 셋에서 하나를 뺀 뒤 이 맥의 그룹 번호가 바뀌고 그 맥을 다시 고르면, 말없이 한 방향이 안 열림** (2026-12-25 384d8034 리뷰에서 가짜 망으로 재현, 전부터 · 매우 드묾 — 실제로 겪은 사람은 없음) — 빠진 줄 모르는 맥이 말하는 옛 그룹에 이 맥의 새 번호가 없어서, `src/main/group/MacGroup.ts` `opens` 가 그 방향이 앱의 로그인이었는지 알지 못한다. 빼고 다시 넣으면 풀릴 것으로 본다(안 돌림). 트리거: 멤버인데 한쪽에서만 안 열린다는 제보, 또는 `opens` 를 다시 만질 때. 방향: 이 맥이 전에 쓰던 번호로도 옛 그룹의 줄을 찾는다.
-- **T409 「a shell in the daemon outlives a killed app」 은 임시 폴더 이름이 길면 실패** (2026-12-24 restore-input-1224 회귀 실행에서 확인, 옛 앱도 같음) — `tests/terminal/t409-pty-daemon.spec.ts:133` 은 `T409-WHILE-AWAY-5` 가 한 줄에 있기를 기다리는데, macOS 기본 `$TMPDIR` 과 긴 호스트 이름이 프롬프트에 붙으면 화면 폭에서 접힌다. `TMPDIR=/tmp` 로는 통과. 트리거: T409 를 고치거나 새 기계에서 전체 시험을 돌릴 때. 방향: 접힌 줄을 이어 읽는다.
+- **T409 「a shell in the daemon outlives a killed app」 은 임시 폴더 이름이 길면 실패** (2026-12-24 restore-input-1224 회귀 실행에서 확인, 옛 앱도 같음) — `tests/terminal/t409-pty-daemon.spec.ts:133` 은 `T409-WHILE-AWAY-5` 가 한 줄에 있기를 기다리는데, macOS 기본 `$TMPDIR` 과 긴 호스트 이름이 프롬프트에 붙으면 화면 폭에서 접힌다. `TMPDIR=/tmp` 로는 통과. T400 도 같은 까닭으로 떨어진다. 트리거: T409 를 고치거나 새 기계에서 전체 시험을 돌릴 때. 방향: 접힌 줄을 이어 읽는다.
+- **T405 「QA-04」가 가끔 실패한다 — 시험의 경합** (2026-12-24 데몬 제자리 교체 작업 중 1번, 다시 10번은 통과) — 시험은 데몬을 죽인 뒤 소켓 폴더를 0777 로 여는데, 앱이 그보다 먼저 데몬을 다시 띄우면 새 세션이 데몬에 들어가 안내가 안 나온다. 폴더를 여는 때를 2초 늦추면 이 작업이 없는 main 빌드에서도 실패한다. 트리거: 릴리즈 전 전체 시험에서 이 시험이 빨간불일 때. 방향: 폴더를 먼저 열고 데몬을 죽인다.
+- **T1530 은 기계가 바쁘면 가끔 떨어진다 — 시험의 전제가 안 지켜짐** (2026-12-26 큰 시험에서 1번, 다시 92개는 통과) — `tests/terminal/t1530-not-sent-to-another-mac-unit.spec.ts` `begin` 은 다른 맥의 봇 목록이 왔다고 보고 넘어가는데, `RemoteBots.list` 는 4초(`REMOTE_BOTS_LIST_WAIT_MS`)가 지나면 빈 목록에 `problem: null` 을 준다. 그러면 `Cannot read properties of null (reading 'host')` 로 떨어진다. 가짜 ssh 를 5초 늦추면 늘 같은 실패가 난다. 제품 문제는 아니다. 트리거: 전체 시험이 이 줄로 멈출 때. 방향: `begin` 이 봇이 목록에 있을 때까지 기다린다.
+- **터미널이 많고 기록이 가득하면 데몬이 갈아입는 동안 출력이 몇 초 멈춘다** (2026-12-26 측정) — 터미널 60개 × 200칸 2,000줄(색 많음, 하나에 1.2MB)에서 2.3~2.8초, 60개에 짧은 줄이면 0.5초, 3개면 0.1초. 대부분이 기록을 글로 쓰고 새 코드가 다시 읽는 시간이다(`ptyDaemonEntry.ts` `saveHosted`·`restoreHosted`). 트리거: 업데이트 직후 몇 초 멈췄다는 제보. 방향: 멈추기 전에 기록을 미리 써 두고, 멈춘 뒤에는 그 뒤로 바뀐 터미널만 다시 쓴다.
+- **뷰가 붙는 순간 이스케이프가 반으로 잘려 있으면 나머지가 글자로 찍힌다** (2026-12-24 데몬 제자리 교체 작업 중 코드로 확인, 화면에서 본 적 없음 · 전부터) — `src/main/TerminalMirror.ts` `snapshot` 은 xterm 이 받아 둔 앞 조각(`\x1b[3`)을 싣지 않아, 이어 온 `1m` 이 새 뷰에 글자로 보인다. 데몬 쪽(상태 파일·attach 답)은 `handoff.ts` `OpenEscape` 로 막았다(T996). 트리거: 창을 다시 열거나 업데이트한 직후 화면에 `1m`·`38;5;…m` 같은 조각이 보인다는 제보. 방향: `OpenEscape` 를 미러에도 달아 스냅샷 끝에 붙인다.
 - **T838 이 확인을 다 통과하고도 뒷정리에서 가끔 떨어짐** (2026-12-24 맥 그룹 머지 전 검사, june) — `tests/terminal/t838-host-restart.spec.ts` 의 `finally` 가 터미널 데몬을 SIGKILL 한 바로 뒤 임시 폴더를 `rmSync` 로 지운다. 그때 끝나던 zsh 가 `home/.zsh_history` 를 쓰면 `ENOTEMPTY … rmdir …/home` 이 난다(남은 폴더 넷에 모두 그 파일이 있었다). v1.61.1(39bc1dad)에서 20번 중 2번, 맥 그룹 e20eee03 에서 7번 중 2번. 제품 문제는 아니다. 트리거: 전체 시험이나 새벽 릴리즈가 이 줄로 또 멈추거나 T838 을 다시 만질 때. 방향: 셸이 끝난 것을 보고 지우거나, 시험용 HOME 에서 zsh 기록을 끈다.
 - **화면보다 긴 보통 승인은 잘려 안 보이는 윗부분만 다르면 Chat 카드가 구별하지 못함** (2026-12-23 approval-alert-1223 작업 중 확인, 고치지 않음) — `src/main/promptScreen.ts` `readApproval` 은 화면에 남은 글로 서명을 만들고, 삭제 명령일 때만 `whole` 이 아니면 `answerable: false` 로 막는다. 트리거: 긴 명령·편집 승인에 다른 창의 답이 들어갔다는 제보가 있거나 승인 카드를 다시 만질 때. 방향: 윗부분이 화면 밖이면 보통 승인도 터미널에서만 답하게 한다.
 - **Loop 화면이 막 띄우는 셸에 시작을 부르면 셸 설정이 다 안 읽힐 수 있음** (2026-12-25 PR 리뷰에서 함수와 zsh 로 확인, 전부터 — 앱으로는 안 봄) — 화면이 셸을 띄우는 중이면 `src/main/LoopLauncher.ts` `freeShell` 은 있던 셸로 보고 Ctrl-C 를 먼저 친다. zsh 는 `.zshrc` 를 읽던 자리에서 멈춘다. 트리거: Loop 를 막 연 뒤 다른 맥이나 API 로 시작했을 때 `claude` 를 못 찾는다는 제보, 또는 `LoopLauncher` 를 다시 만질 때. 방향: 부른 때 셸이 없었으면 첫 프롬프트를 본 뒤에 Ctrl-C 를 친다. 데몬이 살려 둔 셸은 프롬프트를 새로 안 찍으니 따로 갈라야 한다.
@@ -639,19 +643,19 @@ Any session may append to `## Open` without running a curation skill.
 ### 터미널 데몬 8차 후속에서 남긴 것 — 폰 터미널 다시 그리기 · 옛 프로토콜 데몬 세션 이어받기
 - Discovered: 2026-12-07 pty-daemon-followup8-1207(브리프 #5 · QA-01).
 - Evidence:
-  1. gap·끊김 뒤 main 미러를 데몬 사본으로 채우고 열린 **Mac** 뷰는 `terminal-redraw-<id>` 로 다시 그린다(T405 5). 폰 터미널 뷰(`phone/PhoneTerminal`·`phoneSockets.ts`)는 그 신호를 받지 않아, 그 사이 빠진 출력 구멍을 다시 연결할 때까지 그대로 보인다.
-  2. 옛 프로토콜 데몬(QA-01)은 세션이 0 이면 끝내고, 있으면 남겨 Settings 에서 끝내게만 한다(`PtyDaemonClient.retireLegacy`·`endLegacy`). Orca 처럼 그 세션을 **이어받지는** 못한다 — 0023 「Stage 2」(데몬 사이 핸드오버) 몫.
+  1. gap·끊김 뒤 main 미러를 데몬 사본으로 채우고 열린 **Mac** 뷰는 `terminal-redraw-<id>` 로 다시 그린다(T405 5). 폰 터미널 뷰(`phone/PhoneTerminal`·`phoneSockets.ts`)는 그 신호를 받지 않아, 그 사이 빠진 출력 구멍을 다시 연결할 때까지 그대로 보인다. 2026-12-24 부터 업데이트 뒤 첫 실행마다 데몬이 코드를 갈아입으며 연결이 한 번 끊기므로(0023 2단계), 그때 터미널을 열어 둔 폰은 0.1~0.3초 몫의 출력이 빠질 수 있다(코드로만 확인).
+  2. 옛 프로토콜 데몬(QA-01)은 세션이 0 이면 끝내고, 있으면 남겨 Settings 에서 끝내게만 한다(`PtyDaemonClient.retireLegacy`·`endLegacy`). Orca 처럼 그 세션을 **이어받지는** 못한다. 2단계(제자리 교체, 2026-12-24)도 프로토콜이 다르면 새 코드의 점검이 거절해 그대로다.
 - Why deferred: 브리프 범위는 Mac 뷰와 「옛 데몬이 안 보이게 남지 않음」까지. 폰 짝은 phone-parity 체크리스트상 백로그로 적는다.
-- Trigger: 폰 터미널을 만질 때 · 데몬 프로토콜을 다음에 올릴 때(그 전에 Stage 2 를 할지 정한다).
-- Fix direction: (1) `phoneSockets.ts` 가 `terminal-redraw` 와 같은 때(TerminalManager `onReattached`)에 연결된 폰 터미널 소켓으로 스냅샷을 다시 보낸다(스냅샷 → 이어 붙이기 순서 그대로). (2) Stage 2 — 마스터 fd 를 `SCM_RIGHTS` 로 넘기는 핸드오버(0023 Decision).
+- Trigger: 폰 터미널을 만질 때 · 데몬 프로토콜을 다음에 올릴 때 — **그 판에** (2)를 먼저 넣어야 세션이 안 끊긴다.
+- Fix direction: (1) `phoneSockets.ts` 가 `terminal-redraw` 와 같은 때(TerminalManager `onReattached`)에 연결된 폰 터미널 소켓으로 스냅샷을 다시 보낸다(스냅샷 → 이어 붙이기 순서 그대로). (2) `ptyDaemonEntry.ts` `takeOver` 가 앞 프로토콜의 상태를 읽고 새 이름(`v<n>.sock`)으로도 듣는다, 앱은 옛 소켓의 데몬에게 그 판의 hello 로 `handoff-check` 를 보낸다. 옛 번호로 붙은 다른 맥은 끊긴다.
 - Owner: 없음
 
 ### 스위치를 켜는 순간 이미 떠 있던 앱 셸을 데몬으로 넘기기(앱 → 데몬 핸드오버)
 - Discovered: 2026-12-07 pty-daemon 머지 준비.
 - Evidence: Settings › Terminal «Keep Sessions Across Restarts» 를 켜면 **새** pty 만 데몬에서 뜬다(T409 — 이미 열린 셸은 앱에 남음). 그 셸들은 켠 뒤 첫 재시작에 앱과 함께 끝난다.
-- Why deferred: 사람 결정 12-07 — 지금은 백로그. 0023 「Stage 2」(데몬 사이 핸드오버)와 같은 fd 넘기기가 필요하다.
+- Why deferred: 사람 결정 12-07 — 지금은 백로그. fd 를 다른 프로세스로 넘겨야 해서 0023 2단계의 제자리 교체로는 안 된다.
 - Trigger: 켠 뒤 첫 재시작에 셸이 끊긴다는 제보.
-- Fix direction: 켜는 순간 앱이 쥔 pty 의 마스터 fd 를 `SCM_RIGHTS` 로 데몬에 넘기고, 데몬이 같은 id·미러 사본으로 이어 쥔다(Stage 2 와 한 번에).
+- Fix direction: 켜는 순간 앱이 쥔 pty 의 마스터 fd 를 `SCM_RIGHTS` 로 데몬에 넘기고, 데몬이 같은 id·미러 사본으로 이어 쥔다. 상태 모양은 `src/main/ptyDaemon/handoff.ts` `HandoffPty` 를 쓸 수 있다. 셸은 데몬의 자식이 아니라 종료 코드를 `kqueue` 로 읽어야 한다.
 
 ### TUI 에이전트 화면 오류(줄 사라짐 등) — 여러 에이전트로 재현·원인·수정
 - Discovered: 2026-12-05 사람(대화 d51d99f0): 「일단, 관련 피드백이 안오는건 내가 TUI 를 사용 안하고 GUI를 계속 사용해서 그래 / 관련해서는 다양한 에이전트 사용해서 잡아줘봐」 · 「백로그로 TUI 에이전트 오류 관련하여 잡는건 백로그로 적어줘」.
@@ -1402,7 +1406,7 @@ Any session may append to `## Open` without running a curation skill.
 - Trigger: 앱을 끈 뒤에도 세션을 계속 돌려야 하는 요구가 실제로 나올 때. 다른 기계의 세션은 2026-12-02 결정 [`0018`](decisions/0018-remote-sessions-over-ssh-and-tmux.md)(ssh + tmux, 설치 없음)로 먼저 풀었다 — 원격 호스트에 훅·Chat·resume 이 모두 필요해지면 이 항목이 다시 트리거된다.
 - Fix direction: 폰 기능 작업과 분리해 따로 기획한다. 터미널 히스토리 원본(결정 [`0008`](decisions/0008-terminal-history-lives-in-main.md))과 폰 서버(결정 [`0009`](decisions/0009-phone-connection-second-server.md))가 main 에 있다는 전제가 함께 바뀐다.
 - 옮길 때 지킬 것(term-loss-1205, 2026-12-06): 화면 지우기 가드(`src/main/screenWipeGuard.ts`, 렌더링 불변식 8)는 pty 출력을 읽는 **모든 곳보다 앞** 한 곳에 있어야 한다 — 데몬으로 pty 를 옮기면 가드도 데몬의 출력 지점으로 같이 옮긴다(입력·resize 시각도 그쪽에서 받아야 1초 창이 맞다). 회귀는 T368·T369·T370. 옮긴 뒤 위 「TUI 에이전트 화면 오류」 항목의 남은 일을 다시 연다.
-- 2026-12-06 1단계 시제품(브랜치 `feat/pty-daemon-1206`, 결정 [`0023`](decisions/0023-terminals-live-in-a-pty-daemon.md), Settings › Terminal «Keep Sessions Across Restarts» PREVIEW · 기본 끔, T409): Node 데몬이 pty·미러·가드를 쥐고, 같은 프로토콜이면 업데이트 뒤 새 앱이 이어 받는다. 가드는 데몬으로 옮겼다(위 조건 충족). 남은 것 — ① 2단계: 프로토콜이 바뀌는 업데이트에서 살아 있는 pty 를 새 데몬으로 넘기기(SCM_RIGHTS) ② 실제 Squirrel 업데이트(서로 다른 서명 판) 확인 ③ TCC 책임 프로세스 ④ 고아 pty 정리(루프 터미널은 사이드바에 없어 단순 비교로는 지우면 안 됨) ⑤ 느린 클라이언트 backpressure ⑥ 종료 창 「세션 남기고 끄기」는 사람 결정 ⑦ 엔드포인트 경쟁(Orca link→rename) ⑧ 「TUI 에이전트 화면 오류」 측정을 데몬 경로에서 다시.
+- 2026-12-06 1단계 시제품(브랜치 `feat/pty-daemon-1206`, 결정 [`0023`](decisions/0023-terminals-live-in-a-pty-daemon.md), Settings › Terminal «Keep Sessions Across Restarts» PREVIEW · 기본 끔, T409): Node 데몬이 pty·미러·가드를 쥐고, 같은 프로토콜이면 업데이트 뒤 새 앱이 이어 받는다. 가드는 데몬으로 옮겼다(위 조건 충족). 남은 것 — ① 2단계는 2026-12-24 제자리 교체로 했다 — 프로토콜이 바뀌는 업데이트만 남음(위 「8차 후속」 항목) ② 실제 Squirrel 업데이트(서로 다른 서명 판) 확인 ③ TCC 책임 프로세스 ④ 고아 pty 정리(루프 터미널은 사이드바에 없어 단순 비교로는 지우면 안 됨) ⑤ 느린 클라이언트 backpressure ⑥ 종료 창 「세션 남기고 끄기」는 사람 결정 ⑦ 엔드포인트 경쟁(Orca link→rename) ⑧ 「TUI 에이전트 화면 오류」 측정을 데몬 경로에서 다시.
 - Owner: 없음
 
 ### 폰 연결 — N시간 안 쓰면 자동으로 끄기

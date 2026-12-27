@@ -8,7 +8,7 @@ import { test, expect } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import { spawn } from 'child_process'
-import { useHarness, SHELL_ENV, alive, sleep, notBuilt, spawnLine, electronBinary, daemonEntry, RawClient } from './harness'
+import { useHarness, SHELL_ENV, alive, sleep, spawnLine, electronBinary, daemonEntry, RawClient } from './harness'
 
 test.describe('orca native/orca-terminal-host/tests/daemon_integration.rs', () => {
     const h = useHarness()
@@ -158,8 +158,7 @@ test.describe('orca native/orca-terminal-host/tests/daemon_integration.rs', () =
     })
 
     test('live_pty_handover_across_three_daemons_preserves_pids_env_cwd_and_io', async () => {
-        test.fixme(true, 'needs stage 2 of decision 0023 (handing live ptys from one daemon to the next) — not built')
-        const handOver = notBuilt('live pty handover between daemons (0023 stage 2)')
+        // Orca's three daemons are one process here, changing its code twice (0023, stage 2): none of them exits.
         const d1 = await h.startOwnDaemon()
         const pids: number[] = []
         for (let i = 0; i < 10; i++) {
@@ -173,10 +172,7 @@ test.describe('orca native/orca-terminal-host/tests/daemon_integration.rs', () =
             await expect.poll(async () => (await probe.attach(`ho-${i}`))?.attach.snapshot.includes(`BEFORE_${i}`), { timeout: 5_000 }).toBe(true)
             probe.disconnect()
         }
-        const d2 = await handOver(d1)
-        expect(await d1.exited).toEqual({ code: 0, signal: null })
-        const d3 = await handOver(d2)
-        expect(await d2.exited).toEqual({ code: 0, signal: null })
+        const d3 = await h.handOver(await h.handOver(d1, '2.0.0'), '3.0.0')
         expect((await d3.client.list())?.length).toBe(10)
         for (let i = 0; i < 10; i++) {
             const taken = await d3.client.attach(`ho-${i}`)

@@ -112,7 +112,7 @@ test.describe('T980 &Mac', () => {
     })
 })
 
-interface Screen { front: 'shell' | 'unknown' | 'none' | { name: string }; rows: string[]; whole?: boolean; exited?: boolean; held?: boolean; refusal?: string; shared?: boolean; notStarted?: string; lost?: boolean }
+interface Screen { front: 'shell' | 'unknown' | 'none' | { name: string }; rows: string[]; whole?: boolean; exited?: boolean; held?: boolean; refusal?: string; shared?: boolean; notStarted?: string; lost?: boolean; leftOut?: boolean }
 
 function terminal(screen: Screen): { deps: ShellLineDeps; keys: () => string; screen: Screen } {
     let keys = ''
@@ -127,7 +127,8 @@ function terminal(screen: Screen): { deps: ShellLineDeps; keys: () => string; sc
                 sharesKeyboard: () => screen.shared === true,
                 startFailure: () => screen.notStarted ?? null,
                 awaitsNewShell: () => screen.lost === true,
-                writeInput: (_id, data) => { keys += data; return true }
+                writeInput: (_id, data) => { keys += data; return true },
+                heldRefused: async () => (screen.leftOut ? 'updating' : null)
             },
             mirror: {
                 has: () => true, flush: async () => undefined, hasExited: () => screen.exited === true,
@@ -159,6 +160,13 @@ test.describe('T980 a line for a shell', () => {
         expect(await sendShellLine('s', { text: 'a\nb', front: { kind: 'shell' } }, t.deps)).toMatchObject({ reason: 'bad_line' })
         expect(shellLineProblem('a\tb')).not.toBeNull()
         expect(t.keys()).toBe('echo 한글\r')
+
+        const updating = terminal({ front: 'shell', rows: ['me@mac ~ % '], leftOut: true })
+        expect(await sendShellLine('s', { text: 'ls', front: { kind: 'shell' } }, updating.deps), 'its Enter did not go in').toMatchObject({ status: 'rejected', reason: 'failed' })
+        const asked = terminal({ front: { name: 'sudo' }, rows: ['Password:'], leftOut: true })
+        const front = await readShellFront('s', asked.deps)
+        expect(front.kind).toBe('secret')
+        expect(await sendShellLine('s', { text: 'pw', front }, asked.deps), 'nor did the password').toMatchObject({ status: 'rejected', reason: 'failed' })
     })
 
     test('nothing is typed when something else reads the line by now', async () => {

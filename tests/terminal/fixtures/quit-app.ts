@@ -72,7 +72,7 @@ export class QuitApp {
         }
     }
 
-    async launch(sessions: SeedSession[] | SeedWorkspace[], keep: boolean, electronArgs: string[] = [], settings: Record<string, unknown> = {}): Promise<void> {
+    async launch(sessions: SeedSession[] | SeedWorkspace[], keep: boolean, electronArgs: string[] = [], settings: Record<string, unknown> = {}, more: { appRoot?: string; beforeLaunch?: (userData: string) => Promise<void> } = {}): Promise<void> {
         const workspaces = sessions.length > 0 && 'sessions' in sessions[0]
             ? sessions as SeedWorkspace[]
             : [{ id: 'ws', name: 'QUIT', path: this.dir, sessions: sessions as SeedSession[] }]
@@ -80,7 +80,8 @@ export class QuitApp {
             settings: { keepSessionsAcrossRestarts: keep, controlApi: { enabled: true, port: 0 }, ...settings },
             noTerminals: sessions.length === 0,
             env: this.env,
-            electronArgs
+            electronArgs,
+            ...more
         })
         this.app = this.launched.app
         this.page = this.launched.page

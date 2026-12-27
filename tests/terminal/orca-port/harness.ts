@@ -75,6 +75,8 @@ export interface Harness {
     /** A daemon this test process started (so its exit code can be read), with a connected client. */
     startOwnDaemon: (env?: Record<string, string>, userData?: string, socket?: string) => Promise<OwnDaemon>
     client: (paths: PtyDaemonPaths) => PtyDaemonClient
+    /** The daemon changes to new code (0023, stage 2). In place: the same process, so nothing exits; a fresh client. */
+    handOver: (from: OwnDaemon, appVersion: string) => Promise<OwnDaemon>
     /** A raw connection. With `hello` (default) it greets with the token first and waits for the answer. */
     rawClient: (paths: PtyDaemonPaths, options?: { hello?: boolean }) => Promise<RawClient>
 }
@@ -138,6 +140,17 @@ export function useHarness(): Harness {
         }
         pids.push(c.daemon!.pid)
         return { client: c, paths }
+    }
+
+    const handOver = async (from: OwnDaemon, appVersion: string): Promise<OwnDaemon> => {
+        const raw = await rawClient(from.paths)
+        raw.send(JSON.stringify({ t: 'handoff-check', rid: 1, execPath: electronBinary, entry: daemonEntry, appVersion }) + '\n')
+        await expect.poll(() => raw.replies(1), { timeout: 30_000 }).toEqual([expect.objectContaining({ ok: true })])
+        raw.send(JSON.stringify({ t: 'handoff', rid: 2 }) + '\n')
+        await expect.poll(() => from.log(), { timeout: 10_000 }).toContain(`took over as ${appVersion}`)
+        const next = client(from.paths)
+        await next.ensure()
+        return { ...from, client: next }
     }
 
     const startOwnDaemon = async (env: Record<string, string> = {}, root?: string, socket?: string): Promise<OwnDaemon> => {
@@ -219,7 +232,7 @@ export function useHarness(): Harness {
         return raw
     }
 
-    return { dirs, pids, servers, sockets, userData, startClient, startOwnDaemon, client, rawClient }
+    return { dirs, pids, servers, sockets, userData, startClient, startOwnDaemon, handOver, client, rawClient }
 }
 
 /** A spawn line for raw clients. */

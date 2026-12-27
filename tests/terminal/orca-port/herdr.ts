@@ -8,9 +8,7 @@ import os from 'os'
 import path from 'path'
 import { PTY_DAEMON_PROTOCOL, socketFileName } from '../../../src/main/ptyDaemon/protocol'
 import { PtyDaemonClient, PtyDaemonSpawnError, DaemonPty } from '../../../src/main/ptyDaemon/PtyDaemonClient'
-import { useHarness, SHELL_ENV, alive, sleep, notBuilt, electronBinary } from './harness'
-
-const STAGE_2 = 'needs stage 2 of decision 0023 (handing live ptys from one daemon to the next) — not built'
+import { useHarness, SHELL_ENV, alive, sleep, electronBinary } from './harness'
 
 /** `echo` the shell's own pid with a marker, return it. */
 async function shellPid(p: DaemonPty, read: () => string, marker: string): Promise<number> {
@@ -105,12 +103,10 @@ test.describe('herdr docs', () => {
     // H5 — session-state «Live handoff»: «Handoff … transfers live panes … in-flight requests, waits, subscription
     // streams, client sockets … may be interrupted; clients should reconnect».
     test('H5 a handoff moves live panes; a client whose socket was cut reconnects to them', async () => {
-        test.fixme(true, STAGE_2)
-        const handOver = notBuilt('live pty handover between daemons (0023 stage 2)')
         const d1 = await h.startOwnDaemon()
         const p = await d1.client.spawn({ id: 'pane', file: '/bin/sh', args: [], cwd: os.tmpdir(), cols: 80, rows: 24, env: SHELL_ENV })
         h.pids.push(p.pid)
-        const d2 = await handOver(d1)
+        const d2 = await h.handOver(d1, '2.0.0')
         const again = h.client(d2.paths)
         const taken = await again.attach('pane')
         expect(taken!.attach.pid).toBe(p.pid)
@@ -118,8 +114,6 @@ test.describe('herdr docs', () => {
 
     // H6 — persistence-remote: «Updated Unix servers can send more than 64 panes in one handoff by transferring them in batches».
     test('H6 a handoff carries more than 64 panes (fds passed in batches)', async () => {
-        test.fixme(true, STAGE_2)
-        const handOver = notBuilt('live pty handover between daemons (0023 stage 2)')
         const d1 = await h.startOwnDaemon()
         const pids: number[] = []
         for (let i = 0; i < 65; i++) {
@@ -127,7 +121,7 @@ test.describe('herdr docs', () => {
             pids.push(p.pid)
             h.pids.push(p.pid)
         }
-        const d2 = await handOver(d1)
+        const d2 = await h.handOver(d1, '2.0.0')
         expect((await d2.client.list())?.map((t: { pid: number }) => t.pid).sort()).toEqual([...pids].sort())
     })
 
