@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { removeTestPath } from '../runTemp'
 import { execFileSync, spawnSync } from 'child_process'
 import { EventEmitter } from 'events'
 import crypto from 'crypto'
@@ -303,11 +304,15 @@ test.describe('T79 F05 a SKILL.md that is not a plain file cannot stall main', (
         fs.symlinkSync('/dev/zero', zero.skill('zero'))
         // frontmatter at the top of a 40 MB file still counts; nothing past the head is needed
         const big = zero.skill('big')
-        fs.writeFileSync(big, '---\nname: big\ndescription: Large\n---\n')
-        fs.appendFileSync(big, Buffer.alloc(40 * 1024 * 1024, 'x'))
-        const second = list(zero.root, zero.home)
-        expect(second.status, 'the lister hung on /dev/zero').toBe(0)
-        expect([...second.names].sort()).toEqual(['big', 'fine'])
+        try {
+            fs.writeFileSync(big, '---\nname: big\ndescription: Large\n---\n')
+            fs.appendFileSync(big, Buffer.alloc(40 * 1024 * 1024, 'x'))
+            const second = list(zero.root, zero.home)
+            expect(second.status, 'the lister hung on /dev/zero').toBe(0)
+            expect([...second.names].sort()).toEqual(['big', 'fine'])
+        } finally {
+            removeTestPath(big)
+        }
     })
 })
 

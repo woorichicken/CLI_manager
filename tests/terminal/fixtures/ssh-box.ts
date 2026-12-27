@@ -1,4 +1,5 @@
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'child_process'
+import { removeTestPath } from '../../runTemp'
 import fs from 'fs'
 import net from 'net'
 import os from 'os'
@@ -63,6 +64,15 @@ async function answers(port: number): Promise<void> {
 export async function sshBox(name: string): Promise<SshBox> {
     // short: a ControlPath under it is a unix socket
     const root = fs.mkdtempSync('/tmp/clmac.')
+    try {
+        return await startBox(name, root)
+    } catch (error) {
+        removeTestPath(root)
+        throw error
+    }
+}
+
+async function startBox(name: string, root: string): Promise<SshBox> {
     const home = path.join(root, 'home')
     const sshDir = path.join(home, '.ssh')
     fs.mkdirSync(sshDir, { recursive: true, mode: 0o700 })

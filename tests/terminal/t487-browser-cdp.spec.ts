@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { removeTestPath } from '../runTemp'
 import { execFileSync, spawnSync } from 'child_process'
 import fs from 'fs'
 import http from 'http'
@@ -388,7 +389,6 @@ test.describe('T487 Browser tab CDP', () => {
         const name = `t487-${process.pid}-${Date.now()}`
         // agent-browser keeps its state under HOME; a socket path there must stay under 104 bytes
         const home = fs.mkdtempSync('/tmp/t487-')
-        temps.push(home)
         const run = (...args: string[]): { status: number | null; out: string } => {
             const result = spawnSync(binary!, ['--session', name, ...args], { encoding: 'utf-8', timeout: 60_000, env: { ...process.env, HOME: home, AGENT_BROWSER_CDP: endpoint } })
             return { status: result.status, out: `${result.stdout}\n${result.stderr}` }
@@ -406,6 +406,7 @@ test.describe('T487 Browser tab CDP', () => {
             expect(out.out, out.out).toContain('Hi Grace')
         } finally {
             spawnSync(binary!, ['--session', name, 'close'], { encoding: 'utf-8', timeout: 20_000, env: { ...process.env, HOME: home, AGENT_BROWSER_CDP: endpoint } })
+            removeTestPath(home)
         }
     })
 })
