@@ -2,8 +2,8 @@ import { resolve } from 'path'
 import { defineConfig } from 'electron-vite'
 
 /**
- * electron-vite reads only `electron.vite.config.*`. Main and preload keep its defaults
- * (entries under src/, `dependencies` left external). The renderer gets a second entry:
+ * electron-vite reads only `electron.vite.config.*`. The external packages available to the released
+ * main and preload entries are listed in `electron-builder.yml`. The renderer gets a second entry:
  * the phone page (Settings › Phone), which the phone server serves with only the chunks
  * Vite's manifest says phone.html loads — never the desktop app's own.
  */
@@ -25,7 +25,8 @@ export default defineConfig({
           index: resolve(__dirname, 'src/main/index.ts'),
           ptyDaemon: resolve(__dirname, 'src/main/ptyDaemon/ptyDaemonEntry.ts'),
           // Another Mac runs it here over ssh to reach this Mac's daemon (decision 0024).
-          ptyDaemonBridge: resolve(__dirname, 'src/main/ptyDaemon/ptyDaemonBridge.ts')
+          ptyDaemonBridge: resolve(__dirname, 'src/main/ptyDaemon/ptyDaemonBridge.ts'),
+          browserCookieHint: resolve(__dirname, 'src/main/browser/cookieHintWorker.ts')
         }
       }
     }

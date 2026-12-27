@@ -1,15 +1,16 @@
 // From ovis (https://github.com/devswha/ovis, 3e51902) — MIT, Copyright (c) 2026 devswha. Modified.
 // Source: src/components/Markdown.tsx — Inline, List, CodeBlock, Blocks and Markdown, cut down to what the chat
 // draws here. Not ported: KaTeX math and Mermaid/SVG figures (shown as their source / a code block), markdown
-// images (shown as their link), skill chips, the web panel, i18n. Links open in the system browser through
-// the app's own link handling (target=_blank → shell.openExternal in main). File paths open through the
+// images (shown as their link), skill chips, the web panel, i18n. Plain clicks open in the system browser
+// through the app's link handling (target=_blank → shell.openExternal in main). File paths open through the
 // chat's actions (ChatActionsContext → the app's file preview), as ovis FilePathLink does.
-import { memo, useMemo, useState, type ReactNode } from 'react'
+import { memo, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Check, Copy } from 'lucide-react'
 import { useChatActions } from '../chatContext'
 import { chatOpenMode, codeIsFilePath, codeIsSessionLink, FILE_LINK_COUNT, FILE_LINK_LIMIT, splitFilePaths, splitSessionLinks } from '../chatLib'
 import { parseSessionLink } from '../../../utils/sessionLink'
-import { isMac } from '../../../utils/platform'
+import { BROWSER_LINK_HINT_WIDTH, browserLinkHint, isBrowserLinkPress, isMac, movedSincePress } from '../../../utils/platform'
+import { webAddressOf } from '../../../utils/terminalLinks'
 import type { ChatOpenMode } from '../../../../../shared/conversation'
 import { foldCode, parseMarkdown, type InlineNode, type ListBlock, type MarkdownBlock } from './parseMarkdown'
 import { languageForFence } from './highlight'
@@ -68,6 +69,17 @@ export function SessionLinkButton({ uri, code, open }: { uri: string; code: bool
 
 /** A web link: a drag over it selects its words instead of dragging the address away (d05e93fc). */
 function WebLink({ href, className, children }: { href: string; className?: string; children: ReactNode }) {
+    const actions = useChatActions()
+    const openInApp = actions?.transport.openLinkInApp
+    const address = openInApp ? webAddressOf(href) : null
+    const press = useRef<{ x: number; y: number } | null>(null)
+    const positionHint = (link: HTMLAnchorElement): void => {
+        const column = link.closest('.chat-scroll')?.getBoundingClientRect()
+        const left = link.getBoundingClientRect().left
+        const right = Math.min(window.innerWidth, column?.right ?? window.innerWidth)
+        const offset = Math.max((column?.left ?? 0) - left, Math.min(0, right - left - BROWSER_LINK_HINT_WIDTH))
+        link.style.setProperty('--browser-link-hint-offset', `${offset}px`)
+    }
     return (
         <a
             className={className}
@@ -75,8 +87,19 @@ function WebLink({ href, className, children }: { href: string; className?: stri
             target="_blank"
             rel="noopener noreferrer"
             draggable={false}
+            data-browser-link-hint={address ? browserLinkHint : undefined}
+            aria-description={address ? browserLinkHint : undefined}
+            onMouseEnter={address ? (event) => positionHint(event.currentTarget) : undefined}
+            onFocus={address ? (event) => positionHint(event.currentTarget) : undefined}
+            onMouseDown={(event) => {
+                press.current = address && isBrowserLinkPress(event) ? { x: event.clientX, y: event.clientY } : null
+            }}
             onClick={(event) => {
-                if (endsADrag()) event.preventDefault()
+                if (actions && openInApp && address && isBrowserLinkPress(event)) {
+                    event.preventDefault()
+                    const byKeyboard = event.detail === 0
+                    if (byKeyboard || (event.detail === 1 && !endsADrag() && !movedSincePress(press.current, event))) openInApp(actions.sessionId, address)
+                } else if (endsADrag()) event.preventDefault()
             }}
         >
             {children}

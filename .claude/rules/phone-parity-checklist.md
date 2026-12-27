@@ -25,6 +25,8 @@ Mac 에 화면·동작을 더하는 PR 은 **폰(phone.html)이 그걸 받는지
 
 ## 일부러 안 하는 것 (결정이 막는다 — 바꾸려면 결정부터)
 
+- 웹 링크를 ⌘/Ctrl+클릭으로 앱 안에서 열기 — [0026](../../docs/decisions/0026-browser-tab-in-its-own-partition.md), 폰에는 Browser 탭이 없다
+- Chrome 로그인 추천과 가져오기 — [0026](../../docs/decisions/0026-browser-tab-in-its-own-partition.md), Chrome 프로필과 로그인 추천은 이 맥의 Browser 툴바에서만 본다
 - 폰이 세션을 만들기 · 터미널 크기 바꾸기 — [`docs/decisions/0009`](../../docs/decisions/0009-phone-connection-second-server.md)
 - Control API 토큰을 폰에 주기 — 0009
 - 대화에 안 나온 파일 읽기 — [`0010`](../../docs/decisions/0010-phone-reads-only-what-the-chat-names.md)

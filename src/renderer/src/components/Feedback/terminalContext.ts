@@ -8,6 +8,8 @@ const SESSION_ATTRIBUTE = 'data-session-id'
 const SIDEBAR_SESSION_ATTRIBUTE = 'data-session-item'
 /** The widget marks its own layers with this; the report is made while its dialog is still up. */
 const FEEDBACK_UI = '[data-feedback-kit]'
+const PRIVATE_FEEDBACK = '[data-feedback-private]'
+const BROWSER_LOGIN_TEXT = /chrome may be signed in to|you['’]re signed in to|import logins|imported \d+ cookies? for|copies cookies sent to this page/i
 
 /** A report must not wait on main; past this it goes out with what it has. */
 const CONTEXT_TIMEOUT_MS = 2000
@@ -44,6 +46,19 @@ export interface TerminalTarget {
     sessionId: string
     /** How the terminal was identified, so a reader knows how far to trust it. */
     source: TerminalTargetSource
+}
+
+export function feedbackSafeElement(element: ElementInfo | null, doc: Pick<Document, 'querySelector'> = document): ElementInfo | null {
+    if (!element || BROWSER_LOGIN_TEXT.test(element.text ?? '')) return null
+    if (element.selector) {
+        try {
+            const node = doc.querySelector(element.selector)
+            if (node?.closest(PRIVATE_FEEDBACK) || node?.querySelector(PRIVATE_FEEDBACK)) return null
+        } catch {
+            return null
+        }
+    }
+    return element
 }
 
 /**

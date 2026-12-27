@@ -65,9 +65,19 @@ const browser: BrowserWindowApi = {
         ipcRenderer.on('browser-zoom-key', wrapped)
         return () => ipcRenderer.removeListener('browser-zoom-key', wrapped)
     },
-    cookieSources: () => ipcRenderer.invoke('browser-cookie-sources'),
+    onEscape: (listener) => {
+        const wrapped = (_event: Electron.IpcRendererEvent, id: string): void => listener(id)
+        ipcRenderer.on('browser-escape', wrapped)
+        return () => ipcRenderer.removeListener('browser-escape', wrapped)
+    },
+    cookieSources: (hostname) => ipcRenderer.invoke('browser-cookie-sources', hostname),
     importCookies: (sourceId, domains) => ipcRenderer.invoke('browser-import-cookies', sourceId, domains),
     clearCookies: () => ipcRenderer.invoke('browser-clear-cookies'),
+    loginHint: (tabId) => ipcRenderer.invoke('browser-login-hint', tabId),
+    loginHintSettings: () => ipcRenderer.invoke('browser-login-hint-settings'),
+    setLoginHintEnabled: (enabled) => ipcRenderer.invoke('browser-login-hint-enabled', enabled),
+    dismissLoginHint: (tabId, hintId) => ipcRenderer.invoke('browser-login-hint-dismiss', tabId, hintId),
+    useLoginHint: (tabId, hintId, sourceId) => ipcRenderer.invoke('browser-login-hint-use', tabId, hintId, sourceId),
     suggest: (query) => ipcRenderer.invoke('browser-suggest', query),
     clearVisits: () => ipcRenderer.invoke('browser-clear-visits')
 }

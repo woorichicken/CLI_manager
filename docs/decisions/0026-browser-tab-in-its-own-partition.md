@@ -3,7 +3,7 @@ description: When changing the Browser tab (app:browser), its webview gate or pa
 authority: Rationale for a real browser tab beside the sessions, driven by agents and the person, kept apart from the app and from report frames (0013)
 status: active
 owner: maintainer
-last-reviewed: 2026-12-23
+last-reviewed: 2026-12-27
 ---
 
 # 0026. A Browser tab in its own partition, any session drives it one at a time (CDP as Orca), picks go to an input box
@@ -67,8 +67,9 @@ The same day the person asked that a remote session's Chat open the files it nam
   comment and a Chat session; «Put in input box» appends the text to that session's draft, switches it to Chat and shows it. The
   person presses Enter. (Orca's «add to chat»; Paradev's session picker.)
 - **Logins are copied once, by the person, for named sites.** «Logins» lists Chromium profiles on this Mac (Chrome, Edge, Brave,
-  Arc, Chromium); the person names sites; main reads the profile's `Cookies` from a copy, takes the key from the Keychain (`security
-  find-generic-password` — macOS asks the person), decrypts (PBKDF2 «saltysalt» 1003 · AES-128-CBC · the schema-24 host hash) and
+  Arc, Chromium); the person names sites; main takes the key from the Keychain (`security find-generic-password` — macOS asks
+  the person), reads the selected rows of a private snapshot of the profile's `Cookies`, decrypts
+  (PBKDF2 «saltysalt» 1003 · AES-128-CBC · the schema-24 host hash) and
   sets those cookies in the partition. google.com is never moved (its cookies are bound to the device and break the account).
   The panel says that every agent session can then use those sites as the person. **The cookie file is encrypted**: the shipped
   build flips Electron's `EnableCookieEncryption` fuse (`electron-builder.yml`), so the partition's `Cookies` holds values sealed
@@ -103,9 +104,51 @@ The same day the person asked that a remote session's Chat open the files it nam
 
 ### A link of a session opened here (2026-12-23, person — report 653bead0)
 
-A click on a web link in Chat or a terminal goes to the Mac's browser, as before. Its right-click menu has «Open in App»: a new
-tab of the person's, in front. Only http and https addresses, through the same `browser-open` as the address box. Not in a Grid
-window or on a phone, which have no Browser tab.
+A click on a web link in Chat or a terminal goes to the system browser. ⌘+click (Ctrl+click on other systems) and the right-click
+menu's «Open in App» both open a new Browser tab of the person's in front, through the address box's `browser-open`. The shortcut
+applies to HTTP and HTTPS links in desktop windows that have the Browser tab and is explained on hover. A drag selects text and a
+modified double-click opens one tab. File links retain their own modifiers. Grid and phone keep their existing link behavior.
+
+Esc sends the Browser tab to the back and restores the session's keyboard and view in place. It leaves the tab open. The
+address suggestions, Logins, a focused login card, and Pick handle their own Esc first. The main document's isolated world
+reports an eligible key after the page has handled it. Main checks for a recent Escape input on the same active, unclaimed
+guest and accepts the private marker only from its main frame. While an agent holds the tab, the host window also leaves Escape
+alone because CDP input can reach its keyboard handler. Page-cancelled keys, repeats, composition, dialogs, native
+pickers and fullscreen keep Esc. An editing field can lose focus on the first Esc. Keys inside frames, including cross-origin
+frames, stay there because their events do not reach the isolated listener on the main document.
+Visible ARIA modal or dialog layers, open popovers, menus and listboxes get the first Esc. If the same layers remain visible
+after the page handles that key, a second unhandled Esc can return to the session. Hidden and off-screen layers do not count.
+
+### Chrome sign-in suggestions (2026-12-27, report 22b356af)
+
+- The toolbar suggests a Chrome login on the active, unclaimed tab if its main document returns 401, has a sign-in route, or
+  shows a usable password input. At least one Chrome profile must have an eligible, unexpired HttpOnly cookie for that URL.
+  Common CSRF cookie names do not count as login evidence. For a session cookie, the browser session is its lifetime. The
+  most recently active Chrome profile is selected first.
+- Automatic lookup and import both open a private SQLite snapshot. They clone the DB and any WAL using copy-on-write where
+  available. The source files stay closed to SQLite so Chromium can save its cookies. A snapshot is used only when both
+  file revisions match before and after copying. After three changed snapshots, lookup skips the profile and import reports
+  that the browser is saving cookies. The lookup worker caches metadata by the DB and WAL revisions and reuses it without
+  copying unchanged files. It queries metadata without asking the Keychain and sends only the applicable profile and sharing
+  scope to the toolbar.
+- Copied files are 0600 in a 0700 directory. A read removes its copy in its cleanup path. Cancellation, a worker exit and app
+  quit discard the corresponding private directories. Startup removes matching directories of processes that are gone.
+- Use that login asks for the key, checks the same page and the selected profile, then copies the cookies applicable to the
+  current top-level URL. Rules cover the host, domain, path, scheme, cookie prefixes and lifetime. Public suffixes, including
+  private suffixes, partitioned cookies and known bot-challenge cookies are skipped. Cookie scope explains that a matching domain cookie can also go to
+  other subdomains. SameSite is preserved. A cookie's source port is not a scope boundary. Google sign-in remains excluded.
+- The Browser reloads after copying. A page that still asks for sign-in reports that result and suppresses future offers for
+  that hostname, as does «Not for this site». Turning suggestions off and back on in «Logins» clears the skipped sites.
+  These preferences stay in `userData/browser-login-hints.json` (0600). «Clear cookies» clears the Browser's stored site data
+  and keeps the suggestion preferences.
+- The controls are in the desktop toolbar, through main-frame IPC. The phone, Control API, MCP, guest CDP and feedback receive
+  no recommendation. Desktop feedback omits the login controls from captures and drops picked elements that include them.
+  Copied cookies are in the shared Browser partition and all agent sessions can use the copied login.
+- The suggestion and its result share a non-modal card in the upper-right of the page area. It overlays the page without
+  moving it or taking focus. The close button and an Esc on the focused card hide it until the tab visits another host.
+  Logins hides the card while its panel is open. A successful copy message closes after four seconds.
+- The signals are heuristics. An iframe, passkey, device-bound session, localStorage login or application-level auth check
+  can require the person to sign in here. The «Logins» switch can turn the suggestion off independently of manual import.
 
 ### Addresses opened before (2026-12-22, person — report c9df3270)
 
