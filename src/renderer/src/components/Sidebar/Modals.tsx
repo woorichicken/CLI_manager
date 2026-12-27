@@ -1,5 +1,6 @@
 import React from 'react'
 import { createPortal } from 'react-dom'
+import { Button, Dialog, DialogActions, Field, Input, TextArea } from '../ui'
 import { MENU_Z_INDEX } from '../../constants/styles'
 
 interface BranchPromptModalProps {
@@ -82,53 +83,22 @@ export function PRPromptModal({ onSubmit, onCancel }: PRPromptModalProps) {
     }
 
     return createPortal(
-        <div className={`fixed inset-0 z-[${MENU_Z_INDEX}] flex items-center justify-center bg-black/50 backdrop-blur-sm`}>
-            <div
-                className="bg-[#1e1e20] border border-white/10 rounded-lg p-4 w-96 shadow-2xl"
-                onClick={e => e.stopPropagation()}
-            >
-                <h3 className="text-sm font-medium text-white mb-3">Create Pull Request</h3>
-                <form onSubmit={handleSubmit}>
-                    <div className="mb-3">
-                        <label className="text-xs text-gray-400 mb-1 block">Title</label>
-                        <input
-                            type="text"
-                            autoFocus
-                            value={prTitle}
-                            onChange={e => setPRTitle(e.target.value)}
-                            placeholder="PR title"
-                            className="w-full bg-black/30 border border-white/10 rounded px-2 py-1.5 text-sm text-white focus:outline-none focus:border-blue-500"
-                        />
-                    </div>
-                    <div className="mb-3">
-                        <label className="text-xs text-gray-400 mb-1 block">Description (optional)</label>
-                        <textarea
-                            value={prBody}
-                            onChange={e => setPRBody(e.target.value)}
-                            placeholder="PR description"
-                            rows={4}
-                            className="w-full bg-black/30 border border-white/10 rounded px-2 py-1.5 text-sm text-white focus:outline-none focus:border-blue-500 resize-none"
-                        />
-                    </div>
-                    <div className="flex justify-end gap-2">
-                        <button
-                            type="button"
-                            onClick={onCancel}
-                            className="px-3 py-1 text-xs text-gray-400 hover:text-white"
-                        >
-                            Cancel
-                        </button>
-                        <button
-                            type="submit"
-                            className="px-3 py-1 text-xs bg-blue-600 text-white rounded hover:bg-blue-500"
-                            disabled={!prTitle}
-                        >
-                            Create PR
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>,
+        <Dialog title={<h3>Create Pull Request</h3>} layer={{ style: { zIndex: MENU_Z_INDEX } }} onClick={e => e.stopPropagation()}>
+            <form onSubmit={handleSubmit}>
+                <div className="space-y-3">
+                    <Field label="Title">
+                        <Input type="text" autoFocus value={prTitle} onChange={e => setPRTitle(e.target.value)} placeholder="PR title" />
+                    </Field>
+                    <Field label="Description (optional)">
+                        <TextArea value={prBody} onChange={e => setPRBody(e.target.value)} placeholder="PR description" rows={4} />
+                    </Field>
+                </div>
+                <DialogActions>
+                    <Button onClick={onCancel}>Cancel</Button>
+                    <Button type="submit" variant="primary" disabled={!prTitle}>Create PR</Button>
+                </DialogActions>
+            </form>
+        </Dialog>,
         document.body
     )
 }

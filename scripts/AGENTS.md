@@ -23,7 +23,7 @@ gains an outward-facing effect belongs there, documented, not here.
 | `build-dictation.cjs` | `build:mac` / `publish:mac` / `build:dictation` | Builds the Chat dictation helper (`native/dictation/main.swift`) into a universal `native/dictation/bin/climanager-dictation`; electron-builder copies it to `Resources/dictation/`. Not macOS: skips, exit 0 | Writes `native/dictation/bin/` (gitignored) |
 | `build-resources-helper.cjs` | `build:mac` / `publish:mac` / `build:resources` | Builds the System Monitor's recorder (`native/resources/main.swift`) into a universal `native/resources/bin/climanager-resources`; electron-builder copies it to `Resources/resources/`. Not macOS: skips, exit 0. T1101 builds it when it is missing | Writes `native/resources/bin/` (gitignored) |
 | `prepublish-check.cjs` | manual / CI | Repository hygiene gate: committed credentials, personal absolute paths, tracked-but-ignored files, oversized files, unpushed release commits | None (read-only) |
-| `design-check.cjs` | via `prepublish-check.cjs` | Compares desktop controls, font sizes and background colors with the counts in `design-baseline.json` for each file | None (read-only) |
+| `design-check.cjs` | via `prepublish-check.cjs` | Compares desktop dialogs, fields, other controls, font sizes and background colors with the counts in `design-baseline.json` for each file | None (read-only) |
 | `sync-node-pty-prebuilds.cjs` | automatic | Runs on `postinstall`. Repairs `node-pty` native binaries when an install leaves wrong-arch `pty.node` / non-executable `spawn-helper`. | Rewrites files under `node_modules/node-pty/build/Release` |
 | `after-pack.cjs` | electron-builder, once per chip (`afterPack` in `electron-builder.yml`) | Puts node-pty for the app's own chip into the app, before it is signed. `node_modules` holds this Mac's chip only; the other one is compiled from the same patched source in a temporary folder (about 2 s). Then stops the build when any program in the app is for another chip. Test T1410 | Writes in the packed app only; `node_modules` is read |
 | `app-chips.cjs` | manual / `after-pack.cjs` / `release.cjs` | `node scripts/app-chips.cjs <path to the .app> x64\|arm64`: names every Mach-O file of the app, in `app.asar` too, that does not hold that chip (exit 1) | None (read-only) |
@@ -148,6 +148,14 @@ or remove it if the count is zero. A class reference such as `style.action` foll
 of `action` in `const style = { action }`. The scanner skips tracked files it cannot read as text
 (including binary files, files over 2 MiB and files missing from the working tree) and warns once per file.
 If Git no longer tracks a file, any remaining positive count for it still fails the check. T1621 covers these cases.
+
+`dialog` counts native `<dialog>` elements, `role="alertdialog"` and elements marked `aria-modal` true.
+It also counts fixed layers with `inset-0` and `justify-center` or `place-items-center` when the layer has
+no role or has `role="dialog"`. A direct modal child takes the count instead of its layer.
+A popover with only `role="dialog"` does not count. Use `Dialog` for a modal window.
+`field` counts native inputs, selects and textareas. Search inputs count only under `find`.
+Button, checkbox, color, file, hidden, image, radio, range, reset and submit inputs are excluded.
+Use `Input`, `Select` or `TextArea` inside `Field` for a labeled control.
 
 The `ignored-but-tracked` check exists because `.gitignore` once listed
 `.claude/` while ten files under it were tracked: new rule files were dropped

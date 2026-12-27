@@ -9,6 +9,7 @@ import { builtinTemplatesFor, type AgentCli } from '../../../shared/gettingStart
 import { useAgentCliStatus } from '../hooks/useAgentCliStatus'
 import { useMainAgent } from '../hooks/useMainAgent'
 import { noteScreenChoice } from '../utils/screenChoice'
+import { Button, Dialog, DialogActions, Field, Input, Select } from './ui'
 import { ProjectPicker } from './ProjectPicker'
 
 /** What the sidebar's "New Terminal" menu calls a shell with nothing started in it. */
@@ -144,44 +145,41 @@ export function NewSessionDialog({ defaultWorkspaceId, workspaces, templates, on
         if (!created) setFailed(true)
     }
 
-    const selectClass = 'min-w-0 bg-white/5 border border-white/10 rounded px-2 py-1 text-xs text-white outline-none focus:border-blue-500/50'
-    const layerClass = overlay === 'window' ? 'fixed inset-0 z-50' : 'absolute inset-0 z-10'
-
     return (
-        <div className={`${layerClass} flex items-center justify-center px-4`} role="dialog" aria-modal="true" aria-label="New session" data-new-session-dialog={source}>
-            <div className="absolute inset-0 bg-black/40 backdrop-blur-[2px]" onClick={onCancel} />
-            <div className="relative w-full max-w-md glass-panel rounded-lg shadow-2xl border border-white/10 px-4 py-3 space-y-3" data-related-new-form>
-            <div className="text-sm text-white">New session</div>
-            <div className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2">
-                <label className="text-[11px] text-gray-500" htmlFor="related-new-workspace">Project</label>
-                <ProjectPicker
-                    id="related-new-workspace"
-                    workspaces={workspaces}
-                    value={workspaceId}
-                    onChange={setWorkspaceId}
-                    onSubmit={() => void create()}
-                    className={selectClass}
-                />
+        <Dialog
+            title="New session"
+            overlay={overlay}
+            layer={{ role: 'dialog', 'aria-modal': true, 'aria-label': 'New session', 'data-new-session-dialog': source }}
+            onBackdropClick={onCancel}
+            data-related-new-form
+        >
+            <div className="space-y-3">
+                <Field label="Project" htmlFor="related-new-workspace">
+                    <ProjectPicker
+                        id="related-new-workspace"
+                        workspaces={workspaces}
+                        value={workspaceId}
+                        onChange={setWorkspaceId}
+                        onSubmit={() => void create()}
+                    />
+                </Field>
                 {allowRemote && hosts.length > 0 && (
-                    <>
-                        <label className="text-[11px] text-gray-500" htmlFor="new-session-host">Where</label>
-                        <select
+                    <Field label="Where" htmlFor="new-session-host">
+                        <Select
                             id="new-session-host"
                             value={hostId}
                             onChange={e => pickHost(e.target.value)}
-                            className={selectClass}
                             data-new-session-host
                         >
                             <option value={THIS_MAC} className="bg-gray-900">This Mac</option>
                             {hosts.map(entry => (
                                 <option key={entry.id} value={entry.id} className="bg-gray-900">{entry.name} (ssh)</option>
                             ))}
-                        </select>
-                    </>
+                        </Select>
+                    </Field>
                 )}
                 {allowRemote && allHosts !== null && hosts.length === 0 && (
-                    <>
-                        <span className="text-[11px] text-gray-500">Where</span>
+                    <Field label="Where">
                         <span className="min-w-0 text-xs text-gray-400">
                             This Mac ·{' '}
                             <button
@@ -193,16 +191,14 @@ export function NewSessionDialog({ defaultWorkspaceId, workspaces, templates, on
                                 Add a remote host…
                             </button>
                         </span>
-                    </>
+                    </Field>
                 )}
                 {host !== THIS_MAC && (
-                    <>
-                        <label className="text-[11px] text-gray-500" htmlFor="new-session-attach">Session</label>
-                        <select
+                    <Field label="Session" htmlFor="new-session-attach">
+                        <Select
                             id="new-session-attach"
                             value={attachTo}
                             onChange={e => setAttachTo(e.target.value)}
-                            className={selectClass}
                             data-new-session-attach
                             data-state={hostSessions === null ? 'loading' : hostSessions.error ? 'error' : 'ready'}
                             title={hostSessions?.error ?? undefined}
@@ -215,72 +211,68 @@ export function NewSessionDialog({ defaultWorkspaceId, workspaces, templates, on
                                     {`Attach: ${entry.name}${entry.socket === 'default' ? ' (your tmux)' : ' (left by CLI Manager)'}${entry.attached > 0 ? ' · in use there' : ''}`}
                                 </option>
                             ))}
-                        </select>
-                    </>
+                        </Select>
+                    </Field>
                 )}
                 {host !== THIS_MAC && !attachRef && (
-                    <>
-                        <label className="text-[11px] text-gray-500" htmlFor="new-session-remote-cwd">Folder on host</label>
-                        <input
+                    <Field label="Folder on host" htmlFor="new-session-remote-cwd">
+                        <Input
                             id="new-session-remote-cwd"
                             value={remoteCwd}
                             onChange={e => setRemoteCwd(e.target.value)}
                             onKeyDown={e => { if (e.key === 'Enter') void create() }}
                             placeholder="~"
-                            className={`${selectClass} placeholder-gray-600`}
+                            className="placeholder-gray-600"
                             data-new-session-remote-cwd
                         />
-                    </>
+                    </Field>
                 )}
-                {!attachRef && <label className="text-[11px] text-gray-500" htmlFor="related-new-template">Run</label>}
-                {!attachRef && <select
-                    id="related-new-template"
-                    value={templateId}
-                    onChange={e => setTemplateId(e.target.value)}
-                    className={selectClass}
-                    data-related-new-template
-                >
-                    {choices.map(choice => (
-                        <option key={choice.id} value={choice.id} className="bg-gray-900" data-builtin-template={agentOf.get(choice.id)}>
-                            {choiceLabel(choice)}
-                        </option>
-                    ))}
-                </select>}
-                <label className="text-[11px] text-gray-500" htmlFor="related-new-name">Name</label>
-                <input
-                    id="related-new-name"
-                    value={name}
-                    onChange={e => setName(e.target.value)}
-                    onKeyDown={e => { if (e.key === 'Enter') void create() }}
-                    placeholder={attachRef ? attachRef.name : template.name}
-                    className={`${selectClass} placeholder-gray-600`}
-                    data-related-new-name
-                    autoFocus
-                />
+                {!attachRef && (
+                    <Field label="Run" htmlFor="related-new-template">
+                        <Select
+                            id="related-new-template"
+                            value={templateId}
+                            onChange={e => setTemplateId(e.target.value)}
+                            data-related-new-template
+                        >
+                            {choices.map(choice => (
+                                <option key={choice.id} value={choice.id} className="bg-gray-900" data-builtin-template={agentOf.get(choice.id)}>
+                                    {choiceLabel(choice)}
+                                </option>
+                            ))}
+                        </Select>
+                    </Field>
+                )}
+                <Field label="Name" htmlFor="related-new-name">
+                    <Input
+                        id="related-new-name"
+                        value={name}
+                        onChange={e => setName(e.target.value)}
+                        onKeyDown={e => { if (e.key === 'Enter') void create() }}
+                        placeholder={attachRef ? attachRef.name : template.name}
+                        className="placeholder-gray-600"
+                        data-related-new-name
+                        autoFocus
+                    />
+                </Field>
             </div>
-            <div className="flex items-center gap-2">
+            <DialogActions>
                 {failed
-                    ? <span className="text-[11px] text-red-400" role="alert" data-new-session-error>Could not start the session. Try again.</span>
-                    : <span className="text-[11px] text-gray-500">{host === THIS_MAC ? note : (attachRef
+                    ? <span className="min-w-0 flex-1 text-ds-meta text-ds-danger" role="alert" data-new-session-error>Could not start the session. Try again.</span>
+                    : <span className="min-w-0 flex-1 text-ds-meta text-gray-500">{host === THIS_MAC ? note : (attachRef
                         ? `Shows ${attachRef.name} on ${hostName}. Ending this session ${attachRef.socket === 'default' ? 'only detaches — your tmux session keeps running' : 'stops it there'}.`
                         : `Runs on ${hostName} over ssh, inside tmux when the host has it.`)}</span>}
-                <button
-                    onClick={onCancel}
-                    className="ml-auto px-2.5 py-1 rounded text-xs text-gray-400 hover:text-white hover:bg-white/10 transition-colors"
-                >
-                    Cancel
-                </button>
-                <button
+                <Button onClick={onCancel}>Cancel</Button>
+                <Button
+                    variant="primary"
                     onClick={() => void create()}
                     disabled={creating || !workspaceId || !remoteValid}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded text-xs text-white bg-blue-600 hover:bg-blue-500 disabled:bg-white/5 disabled:text-gray-500 transition-colors"
                     data-related-new-create
                 >
                     <Plus size={12} />
                     Create
-                </button>
-            </div>
-            </div>
-        </div>
+                </Button>
+            </DialogActions>
+        </Dialog>
     )
 }

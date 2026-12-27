@@ -67,6 +67,68 @@ test('T1621 the publish gate rejects a new switch even if one disappeared from a
     expect(good.stdout).toContain('PASS — 0 failure(s), 0 warning(s)')
 })
 
+test('T1621 a raw dialog and its fields fail the gate until replaced with shared parts', async ({}, info) => {
+    const cwd = info.outputPath('fixture')
+    const run = designFixture(cwd)
+    const screen = path.join(cwd, prefix, 'Edit.tsx')
+    fs.writeFileSync(path.join(cwd, 'scripts/design-baseline.json'), '{}')
+    fs.writeFileSync(screen, [
+        'const edit = <div className="fixed inset-0 flex items-center justify-center bg-black/50">',
+        '    <div role="dialog" aria-modal="true">',
+        '        <input placeholder="Name" />',
+        '        <select />',
+        '        <textarea />',
+        '    </div>',
+        '</div>'
+    ].join('\n'))
+    execFileSync('git', ['add', 'src'], { cwd })
+    const check = () => run('scripts/prepublish-check.cjs', '--only=design')
+    const bad = check()
+    expect(bad.status, bad.stderr).toBe(1)
+    expect(bad.stdout).toContain('FAIL  [design] dialog 0 → 1. Use Dialog')
+    expect(bad.stdout).toContain(prefix + 'Edit.tsx:2')
+    expect(bad.stdout).toContain('FAIL  [design] field 0 → 3. Use Input, Select or TextArea')
+    expect(bad.stdout).toContain(prefix + 'Edit.tsx:3,4,5')
+
+    fs.writeFileSync(screen, 'const edit = <Dialog><Field><Input /></Field><Select /><TextArea /></Dialog>')
+    const good = check()
+    expect(good.status, good.stdout + good.stderr).toBe(0)
+    expect(good.stdout).toContain('PASS — 0 failure(s), 0 warning(s)')
+})
+
+test('T1621 a dialog role alone leaves a popover out of the modal count', () => {
+    const file = prefix + 'Popover.tsx'
+    const dialogs = (source: string) => counts(measure([file], () => source))['Popover.tsx']?.dialog ?? 0
+    const popover = '<div role="dialog" aria-label="Usage" />'
+    expect(dialogs(popover)).toBe(0)
+    expect(dialogs('<div role="dialog" aria-label="Usage" aria-modal="true" />')).toBe(1)
+    expect(dialogs('<div role="dialog" aria-modal={false} />')).toBe(0)
+    expect(dialogs('<div role="alertdialog" />')).toBe(1)
+    expect(dialogs('<div className="fixed inset-0 flex justify-center">' + popover + '</div>')).toBe(1)
+    expect(dialogs('<div role="dialog" className="fixed inset-0 grid place-items-center" />')).toBe(1)
+})
+
+test('T1621 counts unmarked dialog layers and explicit dialogs, skipping non-text controls and counting search once', () => {
+    const source = [
+        "const overlay = 'fixed inset-0 flex items-center justify-center bg-black/50'",
+        'const screen = <>',
+        '    <div className={overlay}><form /></div>',
+        '    <dialog open />',
+        '    <section role="alertdialog" aria-modal={true} />',
+        '    <div aria-modal="true" />',
+        '    <div className={overlay} role="status" />',
+        '    <div aria-modal={false} />',
+        '    <input type="search" />',
+        '    <input type="checkbox" /><input type="radio" /><input type="hidden" />',
+        '    <input type="file" /><input type="range" /><input type="button" />',
+        '    <input type="text" />',
+        '</>'
+    ]
+    expect(measure([prefix + 'View.tsx'], () => source.join('\n'))).toEqual({
+        'View.tsx': { dialog: [3, 4, 5, 6], find: [9], field: [12] }
+    })
+})
+
 const buttonLines = (source: string) => measure([prefix + 'ScopeProbe.tsx'], () => source)['ScopeProbe.tsx']?.button ?? []
 
 test('T1621 a shorthand class property uses its value binding and respects shadowing', () => {
@@ -166,7 +228,7 @@ test('T1621 counts raw controls and literal sizes and backgrounds in TSX and CSS
     `
     const result = measure(files.map(file => prefix + file), (file: string) => file.endsWith('.css') ? css : view)
     expect(counts(result)).toEqual({
-        'Screen.tsx': { button: 1, copy: 1, switch: 1, find: 1, font: 2, background: 2 },
+        'Screen.tsx': { button: 1, copy: 1, switch: 1, find: 1, field: 1, font: 2, background: 2 },
         'screen.css': { font: 1, background: 1 }
     })
 })

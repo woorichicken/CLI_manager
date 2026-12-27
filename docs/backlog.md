@@ -25,6 +25,7 @@ Any session may append to `## Open` without running a curation skill.
 - **작업 폴더를 모르는 원격 세션의 상대 링크** (119a50bc, 2026-12-27) — hostOwned 등에서 절대 경로와 `~/`만 열린다. 원격 대화 기록의 cwd를 해당 세션의 기준으로 신뢰할 수 있는지 검토한다.
 - **원격 대화의 Show all 속 파일** (119a50bc, 2026-12-27) — 펼친 출력의 링크는 보이지만 `remoteMentionedPaths`가 `wholeOutputPaths`를 보지 않아 거절될 수 있다. 맥과 폰을 함께 확인한다.
 - **폰에서 임시 주소 만료 뒤 저장** (119a50bc, 2026-12-27) — 원격 파일의 30분 수명이나 보관 한도를 넘기면 저장 단추가 404를 연다. 다시 열기 안내를 붙일 때 세션과 대화 허용을 재확인한다.
+- **남은 창과 입력 칸** (2026-12-27) — 이번에는 네 창만 옮겼다. `scripts/design-baseline.json`의 `dialog`·`field`가 남은 화면은 다음에 그 화면을 고칠 때 기존 동작을 시험으로 확인하고 `src/renderer/src/components/ui/` 부품으로 옮긴다. 아주 낮은 창에서는 맥 빼기가 열릴 때 Cancel로 초점이 가면서 좁아진 본문이 더 많이 스크롤돼 제목이 전보다 더 가려진다.
 
 - **맥 HTML 미리보기 크기 조절** (2026-12-27, T1791 준비 중) — 다음에 `src/renderer/src/components/FilePreviewResize.tsx`를 고칠 때 [오른쪽 테두리에서 본문으로 넘어가는 드래그](found-defects.md#html-resize-drag)를 실제 마우스와 Playwright에서 대조한다. 확대 단추를 넣기 전부터 격리 앱에서 재현돼 별도로 남긴다.
 

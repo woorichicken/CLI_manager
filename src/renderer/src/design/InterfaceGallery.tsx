@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { ChevronRight, Trash2, X } from 'lucide-react'
-import { Button, CopyButton, FindField, ListRow, Switch } from '../components/ui'
+import { Button, CopyButton, Dialog, DialogActions, Field, FindField, Input, ListRow, Select, Switch, TextArea } from '../components/ui'
 import { CopyControl } from '../components/ui/CopyButton'
 import './gallery.css'
 
@@ -29,6 +29,35 @@ function FindExample({ initial, first }: { initial: string; first?: boolean }) {
     const [value, setValue] = useState(initial)
     return <FindField label="Find jobs" shortcut={first} value={value} onChange={setValue}
         matches={jobs.filter(job => job.includes(value)).length} total={jobs.length} />
+}
+
+function DialogExample() {
+    const [visible, show] = useState(true)
+    const [title, setTitle] = useState('')
+    function close() {
+        setTitle('')
+        show(false)
+    }
+    return (
+        <div className="relative flex h-80 items-center justify-center">
+            {visible ? (
+                <Dialog overlay="parent" title="Create Pull Request">
+                    <div className="space-y-3">
+                        <Field label="Title" htmlFor="sample-title">
+                            <Input id="sample-title" placeholder="PR title" value={title} onChange={event => setTitle(event.target.value)} />
+                        </Field>
+                        <Field label="Description (optional)" htmlFor="sample-body">
+                            <TextArea id="sample-body" placeholder="PR description" rows={4} />
+                        </Field>
+                    </div>
+                    <DialogActions>
+                        <Button onClick={close}>Cancel</Button>
+                        <Button variant="primary" disabled={!title} onClick={close}>Create PR</Button>
+                    </DialogActions>
+                </Dialog>
+            ) : <Button onClick={() => show(true)}>Show dialog</Button>}
+        </div>
+    )
 }
 
 const examples = [
@@ -107,6 +136,17 @@ export default function InterfaceGallery() {
                         <span className="flex items-center gap-1">Bookshop Mini<CopyControl label="Success example" result="Copied" /></span>
                         <span className="flex items-center gap-1">Bookshop Mini<CopyControl label="Failure example" result="Could not copy" /></span>
                     </div>
+                </Sample>
+                <Sample title="Select" note="Choose a host">
+                    <Field label="Where" htmlFor="sample-host">
+                        <Select id="sample-host">
+                            <option>This Mac</option>
+                            <option>Bookshop Mini (ssh)</option>
+                        </Select>
+                    </Field>
+                </Sample>
+                <Sample title="Dialog and fields" note="Type a title to enable Create PR. This example only closes the dialog.">
+                    <DialogExample />
                 </Sample>
             </dialog>}
         </>

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Button, Dialog, DialogActions } from './ui'
 import { Check } from 'lucide-react'
 import { CHAT_AGENT_NAMES } from '../../../shared/conversation'
 import { remoteHostLabel } from '../../../shared/remoteSession'
@@ -77,51 +78,49 @@ function StarDialog({ shown }: { shown: Shown }) {
         window.setTimeout(() => setCopied(false), COPIED_MS)
     }
 
-    const plain = 'px-3 py-[5px] rounded-[5px] text-xs text-gray-300 border border-white/[0.12] hover:bg-white/5 disabled:opacity-50'
-    const primary = 'px-3 py-[5px] rounded-[5px] text-xs text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-60'
     return (
-        <div ref={layer} className="fixed inset-0 z-50 flex items-center justify-center px-4">
-            <div className="absolute inset-0 bg-black/40" onClick={close} />
-            <div
-                ref={dialog}
-                role="dialog"
-                aria-modal="true"
-                aria-label={title}
-                tabIndex={-1}
-                data-testid="star-window"
-                data-kind={shown.kind}
-                data-why={shown.kind === 'kept' ? shown.why : undefined}
-                className="relative w-full max-w-md rounded-lg shadow-2xl border border-white/10 bg-[#1b1d24] p-4 outline-none"
-            >
-                <div className="text-sm font-semibold text-white">{title}</div>
-                <div className="mt-3 border-l-2 border-amber-400 pl-2.5 py-0.5">
-                    <div className="max-h-[40vh] overflow-y-auto whitespace-pre-wrap break-words text-[12.5px] leading-normal text-gray-200 select-text" data-testid="star-window-text">{text}</div>
-                    {star.note && <div className="mt-1.5 text-[12px] text-amber-200/90 break-words" data-testid="star-window-note">{star.note}</div>}
-                    <StarredWhere star={star} />
-                </div>
-                <p className="mt-2.5 text-[12.5px] leading-[1.55] text-gray-400 break-words">{body}</p>
-                {failure && <p role="alert" className="mt-2 text-xs text-red-400" data-testid="star-window-error">{failure}</p>}
-                {shown.kind === 'reopen' ? (
-                    <div className="flex justify-end gap-2 mt-4">
-                        <button type="button" className={plain} onClick={close} disabled={busy}>Cancel</button>
-                        <button ref={main} type="button" className={primary} data-testid="star-window-open" onClick={() => void openAgain()} disabled={busy}>{busy ? 'Opening…' : 'Open again'}</button>
-                    </div>
-                ) : (
-                    <div className="flex justify-end gap-2 mt-4">
-                        <button type="button" className={`${plain} mr-auto`} data-testid="star-window-remove" onClick={() => void removeStar()}>Remove star</button>
-                        <button type="button" className={plain} data-testid="star-window-copy" onClick={() => void copy()}>{copied ? <Check size={12} aria-label="Copied" className="inline" /> : 'Copy text'}</button>
-                        <button ref={main} type="button" className={primary} onClick={close}>Close</button>
-                    </div>
-                )}
+        <Dialog
+            title={title}
+            layer={{ ref: layer }}
+            onBackdropClick={close}
+            ref={dialog}
+            role="dialog"
+            aria-modal="true"
+            aria-label={title}
+            tabIndex={-1}
+            data-testid="star-window"
+            data-kind={shown.kind}
+            data-why={shown.kind === 'kept' ? shown.why : undefined}
+        >
+            <div className="border-l-2 border-amber-400 pl-2.5 py-0.5">
+                <div className="max-h-[40vh] overflow-y-auto whitespace-pre-wrap break-words select-text" data-testid="star-window-text">{text}</div>
+                {star.note && <div className="mt-1.5 text-amber-200/90 break-words" data-testid="star-window-note">{star.note}</div>}
+                <StarredWhere star={star} />
             </div>
-        </div>
+            <p className="mt-2.5 text-ds-ink-2 break-words">{body}</p>
+            {failure && <p role="alert" className="mt-2 text-ds-danger" data-testid="star-window-error">{failure}</p>}
+            <DialogActions>
+                {shown.kind === 'reopen' ? (
+                    <>
+                        <Button onClick={close} disabled={busy}>Cancel</Button>
+                        <Button ref={main} variant="primary" data-testid="star-window-open" onClick={() => void openAgain()} disabled={busy}>{busy ? 'Opening…' : 'Open again'}</Button>
+                    </>
+                ) : (
+                    <>
+                        <Button className="mr-auto" data-testid="star-window-remove" onClick={() => void removeStar()}>Remove star</Button>
+                        <Button data-testid="star-window-copy" onClick={() => void copy()}>{copied ? <Check size={12} aria-label="Copied" className="inline" /> : 'Copy text'}</Button>
+                        <Button ref={main} variant="primary" onClick={close}>Close</Button>
+                    </>
+                )}
+            </DialogActions>
+        </Dialog>
     )
 }
 
 function StarredWhere({ star }: { star: StarredMessage }) {
     const ago = star.saidAt ? shortActivityTime(Date.parse(star.saidAt), Date.now()) : null
     return (
-        <div className="mt-[3px] text-[11px] text-gray-500">
+        <div className="mt-[3px] text-ds-meta text-gray-500">
             {[starAuthor(star), star.sessionName, star.workspaceName].join(' · ')}{ago && ` · ${ago === 'now' ? ago : `${ago} ago`}`}
         </div>
     )

@@ -1,5 +1,5 @@
 ---
-description: When creating or changing a Mac screen, or drawing list rows, buttons, switches, find fields or copy buttons
+description: When creating or changing a Mac screen, or drawing list rows, buttons, switches, find fields, copy buttons, dialogs or form fields
 authority: Approved Mac screen rules, component sizes, states and design token values
 status: active
 owner: maintainer
@@ -10,7 +10,7 @@ last-reviewed: 2026-12-27
 
 **목록은 좁으면 두 줄, 넓으면 한 줄이다. 실행·편집 단추는 상세에 둔다. 입력을 마치는 단추 하나만 파랑으로 채운다.**
 
-2026-12-26에 화면 규칙 다섯 가지를, 2026-12-27에 부품 다섯 가지를 2차 비교 화면의 값 그대로 공용 모듈로 묶는 안을 승인했다.
+2026-12-26에 화면 규칙 다섯 가지를, 2026-12-27에 단추·스위치·찾기 칸·목록 줄·복사 단추와 창·입력 칸을 비교 화면에 맞춰 공용 부품으로 묶는 안을 승인했다.
 새 화면부터 적용하고, 기존 화면은 그 화면을 고칠 때 맞춘다. 맥 앱의 어두운 바탕을 유지한다. Studio의 밝은 모양은 가져오지 않는다.
 
 ## 화면 규칙 다섯 가지
@@ -34,6 +34,8 @@ Board와 Map에는 목록 배치를 적용하지 않는다. Settings 안의 목�
 
 | 부품 | 크기와 간격 | 상태와 동작 |
 |---|---|---|
+| 창 | 폭은 최대 420, 사방 여백은 최소 16, 안쪽 16, 모서리 반경 8. 제목은 14/20 굵기 600, 아래 12. 본문은 12/18 | 바탕은 `--ds-surface`, 선은 `--ds-line`. 뒤 화면은 검정 50%로 덮고 흐리게 하지 않는다. 높이가 모자라면 창 안에서 스크롤한다. 단추는 위로 16 띄우고 오른쪽에 8 간격으로 놓는다. |
+| 입력 칸 | 이름은 칸 위에 12/16, 아래 4. 한 줄 입력과 고르기는 높이 28, 긴 글은 줄 수에 맞춘다. 좌우 8, 글자 12/16, 모서리 반경 5, 칸 사이 12 | 이름은 `--ds-ink-2`, 바탕은 흰색 5%, 선은 `--ds-line`이다. 초점을 받으면 선을 `--ds-focus`로 바꾼다. |
 | 목록 줄 | 좁은 칸은 높이 52에 위아래 8씩, 제목 20과 보조 글 16. 넓은 칸은 한 줄 36 | 고른 줄만 파랗게 채우고 멈춤은 흐리게 쓴다. 맥 이름과 상태는 상자 없이 쓴다. 봇 작업마다 달력을 반복하지 않고 시각과 펼침 표시는 남긴다. |
 | 단추 | 높이 28, 좌우 10, 모서리 반경 5, 그림과 글 사이 6, 단추 사이 8. 그림만 있으면 28×28 안에 그림 14 | 보통은 투명 바탕에 선을 두른다. 주 단추는 파란 바탕에 흰 글자, 삭제는 빨간 글자나 그림이다. 그림만 있는 단추에도 동작 이름을 준다. |
 | 스위치 | 44×24, 흰 손잡이 16, 안쪽 4. 행 높이는 최소 46px, 글과 스위치 사이는 최소 16, 이름과 설명 사이는 4 | 끄면 흰색 20% 바탕에 손잡이는 왼쪽, 켜면 초록 바탕에 오른쪽이다. 한 줄 설명과 이름을 스위치에 연결하고 `role="switch"`와 `aria-checked`로 상태를 알린다. |
@@ -81,14 +83,19 @@ Board와 Map에는 목록 배치를 적용하지 않는다. Settings 안의 목�
 
 | 부품 | 쓰는 법과 본보기 |
 |---|---|
+| [Dialog · DialogActions](../../src/renderer/src/components/ui/Dialog.tsx) | 제목은 `title`, 본문은 자식으로 넣는다. 기본은 전체 창이고 [Related 안의 새 세션](../../src/renderer/src/components/NewSessionDialog.tsx)은 `overlay="parent"`로 부모만 덮는다. 바깥을 눌러 닫는 창만 `onBackdropClick`을 준다. `DialogActions` 안에 취소는 기본 Button, 완료는 primary, [맥 빼기](../../src/renderer/src/components/RemoteHosts/RemoveMacDialog.tsx)는 danger로 넣는다. |
+| [Field · Input · Select · TextArea](../../src/renderer/src/components/ui/Field.tsx) | `Field`의 `label`에 이름을 쓰고 `htmlFor`를 칸의 `id`와 맞춘다. 한 줄은 Input, 고르기는 Select, 긴 글은 TextArea에 `rows`를 준다. 칸들을 `space-y-3`으로 묶는다. [프로젝트 고르기](../../src/renderer/src/components/ProjectPicker.tsx)는 Input에 목록 조작을 더한다. |
 | [Button](../../src/renderer/src/components/ui/Button.tsx) | 기본은 보통 단추다. 폼을 마칠 때 `variant="primary"`, 삭제할 때 `variant="danger"`를 쓴다. `iconOnly`에는 `aria-label`이 필요하다. [공지 작성과 저장](../../src/renderer/src/components/Notices/NoticeForm.tsx) · [공지 상세의 Copy와 Edit](../../src/renderer/src/components/Notices/NoticeCard.tsx) |
 | [Switch](../../src/renderer/src/components/ui/Switch.tsx) | 이름 `label`, 한 줄 설명 `description`, 원문 `more`를 준다. 화면에서 `checked`와 `onClick`을 연결한다. [Settings › Sidebar](../../src/renderer/src/components/Settings.tsx)의 이름은 설정 검색에 쓰이므로 그대로 둔다. |
 | [FindField](../../src/renderer/src/components/ui/FindField.tsx) | 검색어 `value`와 `onChange`, 일치 수 `matches`와 거르기 전 전체 수 `total`을 준다. ⌘F를 연결했을 때만 `shortcut`을 켠다. [예약 작업](../../src/renderer/src/components/LoopDashboard/AutocronPanel.tsx)은 좁으면 목록을 먼저 열고, [메모](../../src/renderer/src/components/Memos/MemosPage.tsx)는 찾기 칸 옆에 Important를 둔다. 한글 조합 중에는 Esc로 검색어를 지우지 않는다. |
 | [ListRow](../../src/renderer/src/components/ui/ListRow.tsx) | `selected`로 선택을 표시한다. [다른 맥의 예약 작업](../../src/renderer/src/components/LoopDashboard/OwnerCrons.tsx)과 [공지 목록](../../src/renderer/src/components/Notices/NoticesPage.tsx)처럼 `secondary`를 주면 두 줄이다. [봇 작업](../../src/renderer/src/components/Bots/BotCronSection.tsx)처럼 한 줄을 펼칠 때는 `aria-expanded`를 준다. |
 | [CopyButton](../../src/renderer/src/components/ui/CopyButton.tsx) | 복사할 대상의 이름 `label`과 전체 값 `value`를 준다. [루프 상세](../../src/renderer/src/components/LoopDashboard/OwnerLoops.tsx)에서 맥 이름과 경로 옆에 `-my-1.5`를 쓴다. |
 
-개발 빌드에서 **Settings › Interface**를 열면 [다섯 부품의 상태](../../src/renderer/src/design/InterfaceGallery.tsx)를 한 화면에서 확인할 수 있다.
-첫 찾기 칸에 ⌘F로 가서 입력한 뒤 Esc를 누르면 검색어가 지워진다. 한 번 더 누르면 모음이 닫힌다.
+창을 여는 화면이 Esc·Enter·한글 조합 처리와 초점 이동, 초안 보관을 맡는다. `layer`는 덮는 영역에, 나머지 HTML 속성은 안쪽 패널에 전달된다.
+[별표 창](../../src/renderer/src/components/StarWindow.tsx)은 두 곳에 각각 ref를 연결해 초점을 돌려준다. [PR 창](../../src/renderer/src/components/Sidebar/Modals.tsx)은 폼의 제출 동작을 유지한다.
+
+개발 빌드에서 **Settings › Interface**를 열면 [공용 부품의 상태](../../src/renderer/src/design/InterfaceGallery.tsx)를 한 화면에서 확인할 수 있다.
+첫 찾기 칸에 ⌘F로 가서 입력한 뒤 Esc를 누르면 검색어가 지워진다. 한 번 더 누르면 모음이 닫힌다. 아래쪽에서 맥을 고르고 PR 제목을 써 볼 수 있다. 예시의 Create PR은 예시 창만 닫는다.
 
 ## 변경을 확인할 때
 
@@ -96,7 +103,10 @@ Board와 Map에는 목록 배치를 적용하지 않는다. Settings 안의 목�
 PR·push의 CI에서 `checks`는 설치 전에 `--only=secrets`와 `--exclude=design`을 차례로 실행한다.
 디자인 검사에는 TypeScript와 PostCSS가 필요하므로 설치 직후 `--only=design`을 실행한다.
 릴리즈 사전 검사는 `--exclude=design`으로 디자인 검사만 빼고 나머지를 모두 실행한다.
-Git이 추적하는 맥 화면에서 직접 만든 스위치·찾기 칸·복사 단추·작은 테두리 단추와 글자 크기·바탕색을 파일별, 종류별로 센다.
+Git이 추적하는 맥 화면에서 직접 만든 창·입력 칸·스위치·찾기 칸·복사 단추·작은 테두리 단추와 글자 크기·바탕색을 파일별, 종류별로 센다.
+창(`dialog`)은 HTML `<dialog>`, `role="alertdialog"`, `aria-modal`이 참인 요소와 화면을 덮고 가운데 정렬하는 고정 레이어를 센다.
+고정 레이어는 역할이 없거나 `role="dialog"`일 때 세고, 바로 안쪽에 모달이 있으면 한 번만 센다. 화면을 막지 않는 팝오버는 `role="dialog"`만으로 세지 않는다.
+입력 칸(`field`)은 input·select·textarea를 센다. 찾기 칸은 `find`에서만 센다. 단추·체크박스·라디오·색·파일·숨김·이미지·범위 선택용 input은 뺀다.
 터미널 출력, 문서 내용, 폰, `components/ui/`, `design/`은 제외한다.
 
 [기록](../../scripts/design-baseline.json)보다 늘거나 줄면 검사가 실패한다. 늘면 표시된 파일과 줄에서 제안한 공용 부품이나 값을 쓴다.

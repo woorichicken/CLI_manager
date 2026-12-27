@@ -1,6 +1,7 @@
-import React, { useEffect, useId, useRef, useState } from 'react'
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import type { Workspace } from '../../../shared/types'
+import { Input } from './ui'
 import { findProjects } from '../utils/findProjects'
 
 interface ProjectPickerProps {
@@ -10,11 +11,10 @@ interface ProjectPickerProps {
     onChange: (workspaceId: string) => void
     /** Enter while the list is shut: what Enter does in the form's other boxes. */
     onSubmit: () => void
-    className: string
 }
 
 /** The New session window's Project: shows the one chosen, and typing in it finds another by name or folder. */
-export function ProjectPicker({ id, workspaces, value, onChange, onSubmit, className }: ProjectPickerProps): React.ReactElement {
+export function ProjectPicker({ id, workspaces, value, onChange, onSubmit }: ProjectPickerProps): React.ReactElement {
     const [open, setOpen] = useState(false)
     /** null: nothing typed since the list opened */
     const [query, setQuery] = useState<string | null>(null)
@@ -25,6 +25,20 @@ export function ProjectPicker({ id, workspaces, value, onChange, onSubmit, class
     const chosen = workspaces.find((workspace) => workspace.id === value)
     const found = findProjects(workspaces, query ?? '')
     const current = Math.min(index, found.length - 1)
+
+    useLayoutEffect(() => {
+        const menu = list.current
+        const panel = menu?.closest<HTMLElement>('[data-related-new-form]')
+        if (!menu || !panel) return
+        const fit = (): void => {
+            const top = menu.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop
+            menu.style.maxHeight = `min(13rem, ${Math.max(48, panel.clientHeight - top)}px)`
+        }
+        fit()
+        const observer = new ResizeObserver(fit)
+        observer.observe(panel)
+        return () => observer.disconnect()
+    }, [open])
 
     useEffect(() => {
         if (open) list.current?.children[current]?.scrollIntoView({ block: 'nearest' })
@@ -66,7 +80,7 @@ export function ProjectPicker({ id, workspaces, value, onChange, onSubmit, class
 
     return (
         <div className="relative min-w-0">
-            <input
+            <Input
                 ref={input}
                 id={id}
                 role="combobox"
@@ -87,7 +101,7 @@ export function ProjectPicker({ id, workspaces, value, onChange, onSubmit, class
                 onFocus={(event) => event.target.select()}
                 onBlur={shut}
                 onKeyDown={onKeyDown}
-                className={`${className} w-full pr-6 truncate`}
+                className="pr-6 truncate"
                 data-related-new-workspace={value}
             />
             <ChevronDown size={12} className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-500 pointer-events-none" aria-hidden />
@@ -97,7 +111,7 @@ export function ProjectPicker({ id, workspaces, value, onChange, onSubmit, class
                     id={listId}
                     role="listbox"
                     aria-label="Projects"
-                    className="absolute left-0 right-0 top-full mt-1 z-20 max-h-52 overflow-y-auto rounded border border-white/15 bg-[#1b1b22] py-1 shadow-2xl"
+                    className="absolute left-0 right-0 top-full mt-1 z-20 overflow-y-auto rounded border border-white/15 bg-[#1b1b22] py-1 shadow-2xl"
                     data-project-list
                 >
                     {found.map((workspace, i) => (
