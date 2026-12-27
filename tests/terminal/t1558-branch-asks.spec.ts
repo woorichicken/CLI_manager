@@ -27,16 +27,16 @@ test.afterEach(async () => {
 })
 
 /** `/usr/local/bin` keeps the app from replacing PATH with the login shell's. */
-function countingGit(): { env: Record<string, string>; starts: () => number } {
+function countingGit(): { env: Record<string, string>; starts: () => string[] } {
     const bin = path.join(root, 'bin')
     const log = path.join(root, 'git-starts')
     const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf-8' }).trim()
     fs.mkdirSync(bin)
     fs.writeFileSync(log, '')
-    fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\necho start >> '${log}'\nexec '${real}' "$@"\n`, { mode: 0o755 })
+    fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\nfolder="$PWD"\nif [ "$1" = "-C" ]; then folder="$2"; fi\necho "$folder" >> '${log}'\nexec '${real}' "$@"\n`, { mode: 0o755 })
     return {
         env: { PATH: `${bin}:${process.env.PATH}:/usr/local/bin` },
-        starts: () => fs.readFileSync(log, 'utf-8').split('\n').filter(Boolean).length
+        starts: () => fs.readFileSync(log, 'utf-8').split('\n').filter(Boolean)
     }
 }
 
@@ -77,44 +77,78 @@ async function answerDialogs(app: LaunchResult['app']): Promise<() => Promise<st
 
 const branchUnder = (page: Page, workspaceId: string) => page.locator(`[data-workspace-item="${workspaceId}"] .lucide-git-branch + span`).first()
 
-test('twenty changes of the list start no git, and the names follow', async () => {
+async function checkBranchReads(showWorktrees: boolean): Promise<void> {
     const { env, starts } = countingGit()
+    const home = path.join(root, 'manager')
+    const bot = path.join(home, 'bots', 'keeper')
+    fs.mkdirSync(bot, { recursive: true })
+    fs.writeFileSync(path.join(bot, 'SOUL.md'), 'Keeper\n')
     const workspaces: SeedWorkspace[] = [
         ...Array.from({ length: REPOSITORIES }, (_, i) => ({ id: `repo-${i}`, name: `REPO ${i}`, path: newRepo(path.join(root, `repo-${i}`)), sessions: [] })),
         ...Array.from({ length: GONE_FOLDERS }, (_, i) => ({ id: `gone-${i}`, name: `GONE ${i}`, path: path.join(root, `gone-${i}`), sessions: [] }))
     ]
     const session = { id: 's-0', name: 'SHELL', cwd: workspaces[0].path! }
     workspaces[0].sessions = [session]
-    ctx = await launchAppWithWorkspaces(workspaces, { env })
+    ctx = await launchAppWithWorkspaces(workspaces, { env: { ...env, HOME: root, CLIMANAGER_HOME: home }, settings: { showWorktrees, showHomeWorkspace: false } })
     const { app, page } = ctx
+    expect(await app.evaluate(() => process.env.PATH?.split(':')[0])).toBe(path.join(root, 'bin'))
     let errorLines = 0
     app.process().stderr!.on('data', (chunk) => { errorLines += String(chunk).split(/Git (?:list|current) branch(?:es)? error/).length - 1 })
     await expect(branchUnder(page, `repo-${REPOSITORIES - 1}`)).toHaveText('main', { timeout: 30_000 })
+    const repos = workspaces.slice(0, REPOSITORIES).map(w => w.path!)
+    const gone = new Set(workspaces.slice(REPOSITORIES).map(w => w.path!))
+    const expected = showWorktrees ? repos.flatMap(folder => [folder, folder]) : []
+    const fromRepos = () => starts().filter(folder => !gone.has(folder))
+    if (showWorktrees) await expect.poll(() => fromRepos().length, { timeout: 30_000 }).toBeGreaterThanOrEqual(expected.length)
     await page.waitForTimeout(2000)
 
     const asks = await countAsks(app)
-    const [startsBefore, errorsBefore] = [starts(), errorLines]
-    git(workspaces[3].path!, 'checkout', '-q', '-b', 'switched')
-    for (let i = 0; i < LIST_CHANGES; i++) {
+    const [startup, errorsBefore] = [starts(), errorLines]
+    const missing = startup.filter(folder => gone.has(folder))
+    await app.evaluate(() => {
+        const now = Date.now
+        Date.now = () => now() + 61_000
+    })
+    git(repos[3], 'checkout', '-q', '-b', 'switched')
+    await changeList(app, 'repo-0', { ...session, name: 'SHELL 0' })
+    await expect(branchUnder(page, 'repo-3')).toHaveText('switched', { timeout: 30_000 })
+    const afterMinute = starts().length - startup.length
+    git(repos[3], 'checkout', '-q', '-b', 'latest')
+    for (let i = 1; i < LIST_CHANGES; i++) {
         await changeList(app, 'repo-0', { ...session, name: `SHELL ${i}` })
         await page.waitForTimeout(50)
     }
-    await expect(branchUnder(page, 'repo-3')).toHaveText('switched', { timeout: 30_000 })
+    await expect(branchUnder(page, 'repo-3')).toHaveText('latest', { timeout: 30_000 })
     let last = -1
     await expect.poll(() => {
-        const [now, before] = [starts(), last]
+        const [now, before] = [starts().length, last]
         last = now
         return now === before
     }, { intervals: [1500], timeout: 50_000 }).toBe(true)
 
-    const counted: Record<string, number> = { gitStarts: starts() - startsBefore, ...(await asks()), errorLines: errorLines - errorsBefore }
-    saveMetrics('t1558-branch-asks', counted)
+    const counted: Record<string, number> = {
+        startupGitStarts: startup.length, missingFolderStarts: missing.length, afterMinute,
+        gitStarts: starts().length - startup.length, ...(await asks()), errorLines: errorLines - errorsBefore
+    }
+    saveMetrics(showWorktrees ? 't1558-branch-asks' : 't1558-branch-asks-hidden', counted)
+    expect(startup.filter(folder => !gone.has(folder)).sort()).toEqual(expected.sort())
+    // A negative folder probe cannot stand in for the worktree list's own Git check.
+    for (const folder of gone) {
+        expect(missing.filter(path => path === folder).length).toBeLessThanOrEqual(showWorktrees ? 2 : 0)
+    }
+    expect(afterMinute).toBe(0)
     await expect(page.locator('[data-workspace-item="gone-0"] .lucide-git-branch')).toHaveCount(0)
     expect(counted.gitStarts).toBe(0)
     expect(counted['git-list-branches']).toBe(0)
+    expect(counted['git-current-branches']).toBeGreaterThan(0)
     expect(counted['git-current-branches']).toBeLessThanOrEqual(LIST_CHANGES)
     expect(counted.errorLines).toBe(0)
-})
+}
+
+for (const showWorktrees of [false, true]) {
+    test(`twenty changes of the list start no git, and the names follow after a minute (worktrees ${showWorktrees ? 'shown' : 'hidden'})`,
+        () => checkBranchReads(showWorktrees))
+}
 
 test('the branch menu lists what is there now, keeps a worktree branch from being picked, and a checkout shows', async () => {
     const repo = newRepo(path.join(root, 'repo'))

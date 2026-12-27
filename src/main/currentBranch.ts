@@ -1,13 +1,15 @@
 import { promises as fs, type Stats } from 'fs'
+import { WorkspaceReads } from './workspaceReads'
 import { dirname, join, resolve } from 'path'
 
 /** `null`: the folder is gone or in no work tree. `''`: a repository whose branch has no commit yet. */
 export type CurrentBranch = string | null
 
 export interface CurrentBranchDeps {
-    askGit: (folder: string) => Promise<CurrentBranch>
+    askGit: (folder: string, signal: AbortSignal) => Promise<CurrentBranch>
     onError: (error: unknown) => void
     now?: () => number
+    reads?: WorkspaceReads
 }
 
 /** `onlyGitKnows` is what git's answer rests on; without it (the files could not be read) the answer is not kept. */
@@ -177,23 +179,29 @@ async function readUpFrom(start: string): Promise<FromFiles> {
 export class CurrentBranches {
     private readonly gitAnswers = new Map<string, GitAnswer>()
 
-    constructor(private readonly deps: CurrentBranchDeps) {}
+    private readonly reads: WorkspaceReads
 
-    async read(folders: string[]): Promise<CurrentBranch[]> {
-        const branches: CurrentBranch[] = new Array(folders.length).fill(null)
+    constructor(private readonly deps: CurrentBranchDeps) {
+        this.reads = deps.reads ?? new WorkspaceReads(() => {})
+    }
+
+    async read(folders: string[], probeFirst = true): Promise<(CurrentBranch | undefined)[]> {
+        const branches: (CurrentBranch | undefined)[] = new Array(folders.length)
         let next = 0
         const readOn = async (): Promise<void> => {
             while (next < folders.length) {
                 const at = next++
-                branches[at] = await this.readOne(folders[at])
+                const folder = folders[at]
+                branches[at] = await this.reads.read(folder, 'branch', signal => this.readOne(folder, signal), probeFirst)
             }
         }
         await Promise.all(Array.from({ length: Math.min(FOLDERS_AT_ONCE, folders.length) }, readOn))
         return branches
     }
 
-    private async readOne(folder: string): Promise<CurrentBranch> {
+    private async readOne(folder: string, signal: AbortSignal): Promise<CurrentBranch> {
         const read = await readFromFiles(folder).catch((): FromFiles => ({ onlyGitKnows: null }))
+        signal.throwIfAborted()
         if ('branch' in read) return read.branch
         const now = this.deps.now ?? Date.now
         const known = this.gitAnswers.get(folder)
@@ -201,11 +209,13 @@ export class CurrentBranches {
         if (known?.state === read.onlyGitKnows && holds) return known.branch
         const answer: GitAnswer = { state: read.onlyGitKnows, branch: null }
         try {
-            answer.branch = await this.deps.askGit(folder)
+            answer.branch = await this.deps.askGit(folder, signal)
         } catch (error) {
+            signal.throwIfAborted()
             answer.failedAt = now()
             this.deps.onError(error)
         }
+        signal.throwIfAborted()
         this.gitAnswers.set(folder, answer)
         return answer.branch
     }

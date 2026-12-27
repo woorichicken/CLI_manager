@@ -409,10 +409,13 @@ User Action (Renderer)
 ## IPC Communication
 
 #### Workspace Management
-- `get-workspaces`: 모든 워크스페이스 조회
+- `get-workspaces(restoring?)` — 시작할 때는 `true` 로 저장된 목록부터 불러 세션을 이어받는다. 지정 홈의 행과 세션도 첫 목록에 있다. 경로를 확인하는 동안 응답에만 `pendingHomePath`를 붙인다. 탭과 분할 칸은 유지하고 그 홈에서 새 터미널을 띄우는 일만 미룬다. 지정 폴더가 없으면 기본 홈으로 연다. T1782
+- `sync-worktree-workspaces(onlyFolder?)` — 응답이 온 부모부터 저장한다. 응답 없는 부모는 저장된 자식을 유지하고 Reload에 실패를 돌려준다. 사라진 부모는 건너뛴다. Git 목록과 등록 경로가 다르면 비동기로 실제 경로를 비교한다. `worktreeEdits.ts` 가 부모별 추가·삭제 시작과 끝, 저장된 줄 변경을 세어 겹친 조회는 버리고 다시 묻는다. T1783
+- `worktrees-changed` (main → 창, `{ added, removed, updated }`) — 해당 부모에서 실제로 가져온 줄, 빠진 id, 바뀐 브랜치만 보낸다.
+- `workspace-read-delay` (main → 창, `{ folder, retry, treesDone }`) — `workspaceReads.ts` 는 폴더별 한 건씩 확인한다. 4초 뒤 처음 한 번만 알리고 늦은 답도 쓴다. 60초에도 응답이 없는 Git은 종료하고, 앞선 확인이 끝난 뒤 1분을 쉬고 다시 묻는다. `treesDone` 이면 그 부모의 늦은 답을 이미 처리했다. T1780 · T1781
 - `add-workspace`: 폴더 선택 다이얼로그로 워크스페이스 추가
 - `add-worktree-workspace`: Worktree workspace 생성 (NEW)
-- `remove-workspace`: 워크스페이스 삭제 (Worktree인 경우 git worktree remove 실행 — 그 경로가 줄 이름과 다른 브랜치면 폴더·브랜치를 남기고 `{ notice }` 를 돌려준다)
+- `remove-workspace`: 워크스페이스 삭제 (Worktree인 경우 git worktree remove 실행 — 실제 경로를 확인하지 못하거나 다른 줄도 같은 폴더를 쓰거나 그 경로가 줄 이름과 다른 브랜치면 폴더·브랜치를 남기고 `{ notice }` 를 돌려준다. 다른 줄의 폴더 확인은 총 4초까지 기다리고, 미확인 줄이 있으면 강제 옵션을 뺀다. Git이 삭제를 거절하면 줄과 브랜치도 남기고 `{ error }` 를 돌려준다)
 - `add-session`: 터미널 세션 추가
 - `remove-session`: 터미널 세션 삭제
 - `end-session-with-undo(workspaceId, sessionId)` → `true` 면 15초 기다림(0036), `false` 면 렌더러가 평소대로 끝냄 · `undo-session-end(sessionId)` · `get-ended-sessions` · `ended-sessions-changed`·`session-restored`(main → renderer). 저장 키 `endedSessions`
@@ -429,7 +432,7 @@ User Action (Renderer)
 
 #### Git Operations
 - `git-list-branches`: 브랜치 목록 조회 (브랜치 메뉴)
-- `git-current-branches`: 여러 폴더의 지금 브랜치 이름 — 저장소 파일에서 읽고, 파일로 알 수 없을 때만 git
+- `git-current-branches`: 여러 폴더의 지금 브랜치 이름 — 워크트리를 숨기면 브랜치와 봇 경로는 파일부터 읽는다. 표시하면 Git이 응답한 폴더는 앱을 끄거나 읽기가 4초를 넘길 때까지 파일을 바로 읽는다. 부모가 돌려준 워크트리 목록도 응답으로 친다(locked · prunable 제외). 저장소 안이라는 답은 1분 안에 한 번만 다음 워크트리 목록 조회에 쓴다. 파일로 알 수 없을 때만 Git에 브랜치를 묻는다. 시간 안에 답이 없으면 해당 자리에 `undefined` 를 보내 직전에 표시한 이름을 유지한다.
 - `git-ask-current-branch`: 폴더 하나의 지금 브랜치를 git 에 새로 묻기 (Pull from main)
 - `git-checkout`: 브랜치 전환
 - `git-status`: Git 상태 조회

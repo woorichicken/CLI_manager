@@ -6,7 +6,7 @@ import { TEXT_HOOKS_CHANNEL, type TextHookInput, type TextHookResult, type TextH
 import type { ChecklistEdit, ChecklistSaved, WholeChecklist } from '../shared/sharedChecklists'
 import type { InboxRow } from '../shared/sharedInbox'
 import type { NewLoop, OwnerLoopAction } from '../shared/sharedLoops'
-import type { FitHereReason, FitHereResult, HostSize } from '../shared/types'
+import type { WorktreeChanges, FitHereReason, FitHereResult, HostSize } from '../shared/types'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
@@ -74,9 +74,19 @@ const browser: BrowserWindowApi = {
 
 const api = {
     browser,
-    getWorkspaces: (): Promise<Workspace[]> => ipcRenderer.invoke('get-workspaces'),
-    syncWorktreeWorkspaces: (): Promise<IPCResult<{ imported: number; removed: number; updated: number }>> =>
-        ipcRenderer.invoke('sync-worktree-workspaces'),
+    getWorkspaces: (restoring?: boolean): Promise<Workspace[]> => ipcRenderer.invoke('get-workspaces', restoring),
+    onWorktreesChanged: (callback: (changes: WorktreeChanges) => void) => {
+        const listener = (_: unknown, changes: WorktreeChanges) => callback(changes)
+        ipcRenderer.on('worktrees-changed', listener)
+        return () => ipcRenderer.removeListener('worktrees-changed', listener)
+    },
+    onWorkspaceReadDelay: (callback: (data: { folder: string; retry: boolean; treesDone?: boolean }) => void) => {
+        const listener = (_: unknown, data: { folder: string; retry: boolean; treesDone?: boolean }) => callback(data)
+        ipcRenderer.on('workspace-read-delay', listener)
+        return () => ipcRenderer.removeListener('workspace-read-delay', listener)
+    },
+    syncWorktreeWorkspaces: (onlyFolder?: string): Promise<IPCResult<{ imported: number; removed: number; updated: number }>> =>
+        ipcRenderer.invoke('sync-worktree-workspaces', onlyFolder),
     addWorkspace: (): Promise<IPCResult<Workspace> | null> => ipcRenderer.invoke('add-workspace'),
     addSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host?: string; hostId?: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }): Promise<IPCResult<TerminalSession> | null> => ipcRenderer.invoke('add-session', workspaceId, type, branchName, initialCommand, sessionName, templateId, remote),
     // Remote sessions (decision 0018): the line that starts the terminal's ssh launcher, and the ssh config's hosts.
@@ -179,7 +189,7 @@ const api = {
         return () => ipcRenderer.removeListener('remote-session-state', handler)
     },
     addWorktreeWorkspace: (parentWorkspaceId: string, branchName: string): Promise<IPCResult<Workspace>> => ipcRenderer.invoke('add-worktree-workspace', parentWorkspaceId, branchName),
-    removeWorkspace: (id: string, deleteBranch?: boolean): Promise<boolean | { notice: string }> => ipcRenderer.invoke('remove-workspace', id, deleteBranch ?? true),
+    removeWorkspace: (id: string, deleteBranch?: boolean): Promise<boolean | { notice: string } | { error: string }> => ipcRenderer.invoke('remove-workspace', id, deleteBranch ?? true),
     removeSession: (workspaceId: string, sessionId: string): Promise<boolean> => ipcRenderer.invoke('remove-session', workspaceId, sessionId),
     endSessionWithUndo: (workspaceId: string, sessionId: string): Promise<boolean> => ipcRenderer.invoke('end-session-with-undo', workspaceId, sessionId),
     openAppLogFolder: (): Promise<boolean> => ipcRenderer.invoke('app-log-open-folder'),
@@ -329,7 +339,7 @@ const api = {
     gitPull: (workspacePath: string): Promise<boolean> => ipcRenderer.invoke('git-pull', workspacePath),
     gitLog: (workspacePath: string, limit?: number): Promise<any[]> => ipcRenderer.invoke('git-log', workspacePath, limit),
     gitReset: (workspacePath: string, commitHash: string, hard?: boolean): Promise<boolean> => ipcRenderer.invoke('git-reset', workspacePath, commitHash, hard),
-    gitCurrentBranches: (folders: string[]): Promise<(string | null)[]> => ipcRenderer.invoke('git-current-branches', folders),
+    gitCurrentBranches: (folders: string[]): Promise<(string | null | undefined)[]> => ipcRenderer.invoke('git-current-branches', folders),
     gitAskCurrentBranch: (folder: string): Promise<string | null> => ipcRenderer.invoke('git-ask-current-branch', folder),
     gitListBranches: (workspacePath: string): Promise<{ current: string; all: string[]; branches: any; worktreeBranches: string[] } | null> => ipcRenderer.invoke('git-list-branches', workspacePath),
     gitCheckout: (workspacePath: string, branchName: string): Promise<boolean> => ipcRenderer.invoke('git-checkout', workspacePath, branchName),

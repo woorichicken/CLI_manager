@@ -768,6 +768,7 @@ export interface ControlApiDeps {
     onSessionForgotten?: (sessionId: string) => void
     /** A session of the workspace was ended and still waits for Undo (decision 0036): its ephemeral workspace stays. */
     holdsWorkspace?: (workspaceId: string) => boolean
+    checkingHome?: () => boolean
     onWorkspaceRemoving?: (workspaceId: string) => void
     /** The memo kept from when a session of this id was closed: it opens with it. */
     closedMemos?: Pick<ClosedMemos, 'of' | 'remove'>
@@ -1601,6 +1602,10 @@ export class ControlApiService {
         }
 
         if (!terminalStarted) {
+            if (workspace.isHome && this.deps.checkingHome?.()) {
+                addNote('The session was added. CLI Manager is checking the Home folder before starting its terminal.')
+                return result
+            }
             const why = this.deps.terminals.startFailure?.(session.id)
             addNote(why ? `The session was added but its terminal did not start: ${why}.` : 'The session was added but CLI Manager did not start its terminal yet. Is the main window open?')
             return result

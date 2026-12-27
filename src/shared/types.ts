@@ -161,6 +161,12 @@ export interface TerminalTemplate {
     openIn?: NewSessionView
 }
 
+export interface WorktreeChanges {
+    added: Workspace[]
+    removed: string[]
+    updated: { id: string; branchName: string }[]
+}
+
 export interface Workspace {
     id: string
     name: string
@@ -169,6 +175,7 @@ export interface Workspace {
     createdAt: number
     isPlayground?: boolean
     isHome?: boolean  // Home directory workspace (cannot be deleted)
+    pendingHomePath?: string  // get-workspaces only: keep the row, defer starting its terminals
     isPinned?: boolean  // Pin workspace to top of sidebar
     folderId?: string  // Folder this workspace belongs to
     parentWorkspaceId?: string  // Worktree인 경우 부모 workspace ID

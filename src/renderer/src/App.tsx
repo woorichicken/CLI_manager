@@ -153,7 +153,23 @@ interface EndedPlace {
 }
 
 function App() {
-    const [workspaces, setWorkspaces] = useState<Workspace[]>([])
+    const [rows, setWorkspaces] = useState<Workspace[]>([])
+    const [confirmedHome, setConfirmedHome] = useState<{ requested: string; path: string } | null>(null)
+    const mountedHomeSessions = useRef(new Set<string>())
+    // Keep the same row, sessions and tab order. Only their launch directory was unknown.
+    const workspaces = useMemo(() => {
+        if (!confirmedHome) return rows
+        return rows.map(row => row.pendingHomePath === confirmedHome.requested
+            ? { ...row, pendingHomePath: undefined, path: confirmedHome.path,
+                sessions: row.sessions.map(session => ({ ...session, cwd: confirmedHome.path })) }
+            : row)
+    }, [rows, confirmedHome])
+    // A setting change can leave a new path pending. Existing terminals keep running
+    // while a session that has never mounted still needs a confirmed directory.
+    useEffect(() => {
+        const home = workspaces.find(w => w.isHome)
+        if (!home?.pendingHomePath) mountedHomeSessions.current = new Set(home?.sessions.map(s => s.id))
+    }, [workspaces])
     const [folders, setFolders] = useState<WorkspaceFolder[]>([])
     // Folders of the sidebar's All sessions view; a session's membership is on the session itself
     const { sessionFolders, actions: sessionFolderActions } = useSessionFolders(setWorkspaces)
@@ -726,29 +742,12 @@ function App() {
 
     // Load workspaces, settings, and license info on mount
     useEffect(() => {
-        // One read, two consumers: the startup scan below needs the setting
-        // before it runs, and the state update needs the whole object.
+        let cancelled = false
         const settingsPromise = window.api.getSettings()
-
         const loadInitialData = async () => {
-            const startupSettings = await settingsPromise.catch(() => null)
-
-            // Startup one-time sync: import/remove worktree workspaces based on git worktree list.
-            // Skipped when worktrees are hidden — the scan spawns one
-            // `git worktree list` per parent workspace for output nobody sees.
-            if (startupSettings?.showWorktrees ?? true) {
-                try {
-                    const syncResult = await window.api.syncWorktreeWorkspaces()
-                    if (!syncResult.success) {
-                        console.error('[startup-sync] Failed to sync worktrees:', syncResult.error)
-                    }
-                } catch (err) {
-                    console.error('[startup-sync] Failed to sync worktrees:', err)
-                }
-            }
-
-            const loadedWorkspaces = await window.api.getWorkspaces()
+            const loadedWorkspaces = await window.api.getWorkspaces(true)
             const loadedFolders = await window.api.getFolders()
+            if (cancelled) return
             setFolders(loadedFolders)
             if (skipSessionRestore) {
                 // Clear all sessions but keep workspaces
@@ -778,14 +777,56 @@ function App() {
             setSessionsRestored(true)
         }
 
-        loadInitialData().catch(err => {
+        const syncTrees = async (folder?: string) => {
+            const settings = folder ? settingsRef.current : await settingsPromise.catch(() => null)
+            if (cancelled || !isMainAppWindow || settings?.showWorktrees === false) return
+            await window.api.syncWorktreeWorkspaces(folder)
+        }
+        const unsubscribeTrees = window.api.onWorktreesChanged?.(({ added, removed, updated }) => {
+            setWorkspaces(previous => {
+                const next = previous.flatMap(workspace => {
+                    if (removed.includes(workspace.id) && !workspace.sessions?.length) return []
+                    const update = updated.find(row => row.id === workspace.id)
+                    return [update ? { ...workspace, branchName: update.branchName } : workspace]
+                })
+                for (const tree of added) {
+                    if (next.some(w => w.id === tree.parentWorkspaceId) && !next.some(w => w.id === tree.id || w.path === tree.path)) next.push(tree)
+                }
+                return next
+            })
+        })
+        const checkHome = async (folder?: string) => {
+            const settings = folder ? settingsRef.current : await settingsPromise.catch(() => null)
+            if (cancelled || !isMainAppWindow || settings?.showHomeWorkspace === false || !settings?.homeWorkspacePath?.trim()) return
+            if (folder && folder !== settings.homeWorkspacePath) return
+            const home = (await window.api.getWorkspaces()).find(w => w.isHome)
+            if (!home || home.pendingHomePath || cancelled || settings.homeWorkspacePath !== settingsRef.current.homeWorkspacePath) return
+            setConfirmedHome({ requested: settings.homeWorkspacePath, path: home.path })
+        }
+        const scan = (folder?: string, treesDone = false) => {
+            void checkHome(folder).catch(err => console.error('Failed to check the home folder:', err))
+            if (!treesDone) void syncTrees(folder).catch(err => console.error('[startup-sync] Failed to sync worktrees:', err))
+        }
+        const unsubscribe = window.api.onWorkspaceReadDelay?.(({ folder, retry, treesDone }) => {
+            if (!retry) {
+                const name = folder.split('/').pop() || folder
+                showHandoffNotice('', folder === settingsRef.current.homeWorkspacePath
+                    ? `Home sessions are waiting for “${name}”. Retrying automatically.`
+                    : `Waiting for “${name}” to respond. Retrying automatically.`)
+                return
+            }
+            scan(folder, treesDone)
+        })
+
+        loadInitialData().then(() => scan()).catch(err => {
+            if (cancelled) return
             console.error('Failed to load workspaces:', err)
             // Never leave the loading screen up over a failure.
             setSessionsRestored(true)
         })
 
         settingsPromise.then(loadedSettings => {
-            if (loadedSettings) {
+            if (!cancelled && loadedSettings) {
                 setSettings(loadedSettings)
                 if (!loadedSettings.hasCompletedOnboarding) {
                     setShowOnboarding(true)
@@ -794,6 +835,11 @@ function App() {
         }).catch(err => {
             console.error('Failed to load settings:', err)
         })
+        return () => {
+            cancelled = true
+            unsubscribe?.()
+            unsubscribeTrees?.()
+        }
     }, [])
 
     // Check for updates on start, then keep checking.
@@ -1576,7 +1622,14 @@ function App() {
             message: 'Are you sure you want to delete this workspace? This action cannot be undone.',
             onConfirm: async () => {
                 const removed = await window.api.removeWorkspace(id)
-                if (typeof removed === 'object') setSessionNotice(removed.notice)
+                if (!removed) return
+                if (typeof removed === 'object') {
+                    if ('error' in removed) {
+                        setSessionNotice(removed.error)
+                        return
+                    }
+                    setSessionNotice(removed.notice)
+                }
                 setWorkspaces(prev => prev.filter(w => w.id !== id))
                 // Remove from workspace order as well
                 setWorkspaceOrder(prev => prev.filter(wid => wid !== id))
@@ -2055,7 +2108,7 @@ function App() {
         const result: IPCResult<Workspace> = await window.api.addWorktreeWorkspace(parentWorkspaceId, branchName)
 
         if (result.success && result.data) {
-            setWorkspaces(prev => [...prev, result.data!])
+            setWorkspaces(prev => prev.some(w => w.id === result.data!.id) ? prev : [...prev, result.data!])
         } else {
             await window.api.showMessageBox({
                 type: 'error',
@@ -2401,6 +2454,7 @@ function App() {
         // Reload workspaces if home workspace settings changed
         if (homeSettingsChanged) {
             console.log('[Settings] Home workspace settings changed, reloading workspaces...')
+            setConfirmedHome(null)
             await refreshWorkspacesFromStore()
         }
     }
@@ -3259,7 +3313,7 @@ function App() {
                                                 <p className="text-gray-500 text-xs">Close Grid Window to view here</p>
                                             </div>
                                         )}
-                                        <TerminalView
+                                        {(!workspace.pendingHomePath || mountedHomeSessions.current.has(session.id)) && <TerminalView
                                             id={session.id}
                                             cwd={session.cwd}
                                             visible={isVisible && !isInGridView}
@@ -3292,7 +3346,7 @@ function App() {
                                             onSessionLink={handleSessionLink}
                                             linkSchemes={settings.terminalLinkSchemes}
                                             onOpenLinkInApp={isInGridView ? undefined : openInBrowserTab}
-                                        />
+                                        />}
                                         <SessionChatSlot
                                             sessionId={session.id}
                                             threadOrigin={threadOrigins.get(session.id)}

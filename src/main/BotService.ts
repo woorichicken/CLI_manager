@@ -128,10 +128,10 @@ export function botSessionsIn<S extends object>(workspaces: ReadonlyArray<BotWor
  * The folders of the top-level workspaces registered at a home, in stored order — each workspace's real place found
  * once for every home asked of the returned function.
  */
-export function botHomeWorkspaceFinder(workspaces: ReadonlyArray<BotWorkspaceInfo<unknown>>): (home: string) => string[] {
+export function botHomeWorkspaceFinder(workspaces: ReadonlyArray<BotWorkspaceInfo<unknown>>, workspacePlace = realPlace): (home: string) => string[] {
     let places: Array<{ path: string; place: string }> | null = null
     return (home) => {
-        places ??= workspaces.filter((w) => !w.parentWorkspaceId && !w.isPlayground).map((w) => ({ path: w.path, place: realPlace(w.path) }))
+        places ??= workspaces.filter((w) => !w.parentWorkspaceId && !w.isPlayground).map((w) => ({ path: w.path, place: workspacePlace(w.path) }))
         const place = realPlace(home)
         return places.filter((w) => w.place === place).map((w) => w.path)
     }
@@ -340,9 +340,9 @@ export class BotService {
     }
 
     /** `incomplete`: bot-named folders whose creation never finished and that the app will not clear (someone's file is in them). */
-    list(): { root: string; bots: BotView[]; incomplete: Array<{ name: string; path: string }> } {
+    list(snapshot?: BotListing): { root: string; bots: BotView[]; incomplete: Array<{ name: string; path: string }> } {
         const root = this.deps.root()
-        const listing = this.deps.listing?.() ?? {
+        const listing = snapshot ?? this.deps.listing?.() ?? {
             sessions: this.deps.sessions(),
             itemCounts: (name: string) => this.deps.itemCounts(name),
             homeWorkspacePaths: (home: string) => this.deps.homeWorkspacePaths?.(home) ?? []
@@ -614,7 +614,7 @@ export class BotService {
 
 /** Whether two folders are the same place, links followed (a folder that cannot be read compares as written). */
 export function samePlace(a: string, b: string): boolean {
-    return realPlace(a) === realPlace(b)
+    return a === b || realPlace(a) === realPlace(b)
 }
 
 export function realPlace(folder: string): string {
