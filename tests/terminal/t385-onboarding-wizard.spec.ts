@@ -143,7 +143,7 @@ test.describe('T385 first run', () => {
 
         // 3 — AI: the warning, the API for real, the skill file for real
         await expect(wizard.locator('[data-wizard-ai-warning]')).toContainText('127.0.0.1, token-protected')
-        await expect(wizard.locator('[data-wizard-install-command]')).toHaveText('npx skills add woorichicken/climanager-session@climanager-session -g -a codex -y')
+        await expect(wizard.locator('[data-wizard-install-command]')).toHaveText('npx skills add woorichicken/skills@climanager-session -g -a codex -y')
         await expect(wizard.locator('[data-wizard-next]')).toBeDisabled()
         await wizard.locator('[data-wizard-turn-on-api]').click()
         await expect(wizard.locator('[data-testid="wizard-api-on"]')).toBeVisible({ timeout: 15_000 })
@@ -294,7 +294,7 @@ test.describe('T385 first run', () => {
         await expect(wizard.locator('[data-wizard-install-failed="no-npx"]')).toContainText('npx was not found')
         const before = await app.evaluate(({ clipboard }) => clipboard.readText())
         await wizard.locator('[data-wizard-copy-install]').click()
-        await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe('npx skills add woorichicken/climanager-session@climanager-session -g -a claude-code -y')
+        await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe('npx skills add woorichicken/skills@climanager-session -g -a claude-code -y')
         await app.evaluate(({ clipboard }, text) => clipboard.writeText(text), before)
         await shot(page, 'install-failed')
         // «Do this later» moves on without the API or the skill

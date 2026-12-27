@@ -36,8 +36,8 @@ test.describe('main agent', () => {
 
     test('the install command names each agent the way the skills CLI does', () => {
         expect(SKILLS_CLI_AGENT).toEqual({ claude: 'claude-code', codex: 'codex', agy: 'antigravity', opencode: 'opencode' })
-        expect(skillInstallCommandFor('agy')).toBe('npx skills add woorichicken/climanager-session@climanager-session -g -a antigravity -y')
-        expect(skillInstallCommandFor('claude')).toBe('npx skills add woorichicken/climanager-session@climanager-session -g -a claude-code -y')
+        expect(skillInstallCommandFor('agy')).toBe('npx skills add woorichicken/skills@climanager-session -g -a antigravity -y')
+        expect(skillInstallCommandFor('claude')).toBe('npx skills add woorichicken/skills@climanager-session -g -a claude-code -y')
     })
 })
 
@@ -79,7 +79,7 @@ test.describe('skill installer', () => {
         }
         const result = await new SkillInstaller({ shell: '/bin/zsh', home: () => home, run }).install('agy')
         expect(result).toEqual({ status: 'installed', path: path.join(home, '.gemini/config/skills/climanager-session/SKILL.md') })
-        expect(scripts).toEqual(['/bin/zsh|npx skills add woorichicken/climanager-session@climanager-session -g -a antigravity -y|true'])
+        expect(scripts).toEqual(['/bin/zsh|npx skills add woorichicken/skills@climanager-session -g -a antigravity -y|true'])
     })
 
     test('exit 0 with no file is not installed; 127 is no npx; a failure carries its last line', async () => {

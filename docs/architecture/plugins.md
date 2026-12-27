@@ -13,7 +13,7 @@ The phone can read the app's [Usage list](#usage), and its Chat box has the menu
 2026-12-23). Panels are on the Mac only (backlog 「폰 ↔ Mac 격차 — 플러그인 패널」).
 
 For people writing a plugin: the public guide is [climanager.solhun.com/docs/plugins](https://climanager.solhun.com/docs/plugins), and the
-`climanager-plugin` skill (public: `npx skills add woorichicken/climanager-session@climanager-plugin -g`) scaffolds a folder and checks it
+`climanager-plugin` skill (public: `npx skills add woorichicken/skills@climanager-plugin -g`) scaffolds a folder and checks it
 with this file's manifest rules. Its `manifest.test.mjs` compares its copy with `src/main/plugins/pluginManifest.ts`.
 Track changes to that copy in [release todos](../release-todos.md).
 

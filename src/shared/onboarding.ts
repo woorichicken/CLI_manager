@@ -16,7 +16,7 @@ export const AGENT_NAMES: Record<AgentCli, string> = {
 }
 
 export function skillInstallCommandFor(agent: AgentCli): string {
-    return `npx skills add woorichicken/climanager-session@climanager-session -g -a ${SKILLS_CLI_AGENT[agent]} -y`
+    return `npx skills add woorichicken/skills@climanager-session -g -a ${SKILLS_CLI_AGENT[agent]} -y`
 }
 
 export function isAgentCli(value: unknown): value is AgentCli {

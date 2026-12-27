@@ -397,7 +397,7 @@ test.describe('T159 Getting started', () => {
         const skill = page.locator('[data-settings-agent-skill]')
         // no main agent saved: the first agent found (Codex) is picked, the command names it the skills CLI's way
         await expect(skill.locator('[data-agent-skill-agent="codex"]')).toHaveAttribute('aria-checked', 'true')
-        await expect(skill.locator('[data-agent-skill-command]')).toHaveText('npx skills add woorichicken/climanager-session@climanager-session -g -a codex -y')
+        await expect(skill.locator('[data-agent-skill-command]')).toHaveText('npx skills add woorichicken/skills@climanager-session -g -a codex -y')
         await expect(skill.locator('[data-agent-skill-api-off]')).toBeVisible()
         await shot(page, '9-settings-agents')
 
@@ -408,7 +408,7 @@ test.describe('T159 Getting started', () => {
             await skill.locator('[data-agent-skill-copy]').click()
             await expect(skill.locator('[data-agent-skill-copy]')).toHaveText('Copied')
             expect(await app.evaluate(({ clipboard }) => clipboard.readText()))
-                .toBe('npx skills add woorichicken/climanager-session@climanager-session -g -a antigravity -y')
+                .toBe('npx skills add woorichicken/skills@climanager-session -g -a antigravity -y')
         } finally {
             await app.evaluate(({ clipboard }, text) => clipboard.writeText(text), savedClipboard)
         }
