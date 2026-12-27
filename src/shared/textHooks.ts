@@ -99,6 +99,9 @@ export interface TextHooksState {
     problem?: string
 }
 
+/** Another Mac's hooks, as it answered just now. `unread`: how many of them this version cannot show. */
+export type OtherMacTextHooksAnswer = { ok: true; hooks: TextHookView[]; unread: number; problem?: string } | { ok: false; message: string }
+
 export interface TextHookSession {
     id: string
     name: string

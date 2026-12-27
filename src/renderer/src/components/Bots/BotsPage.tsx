@@ -310,7 +310,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                 {/* kept under the form: what was being written there is still there after it */}
                 {bot && actions && (
                     <div className={isFormOpen ? 'hidden' : 'contents'}>
-                        <BotDetail key={bot.key} bot={bot} actions={actions} section={section} cronMessage={notRun} />
+                        <BotDetail key={bot.key} bot={bot} active={active && !isFormOpen} actions={actions} section={section} cronMessage={notRun} />
                     </div>
                 )}
                 {editing && isFormOpen ? (

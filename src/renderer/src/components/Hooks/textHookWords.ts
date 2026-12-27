@@ -31,6 +31,16 @@ export function noRoomWords({ tooLong, leftOut, characters, enabled }: Pick<Text
     return `Left out of ${leftOut} open session${leftOut === 1 ? '' : 's'}: with the hooks above it there it is more than the ${count(TEXT_HOOK_SESSION_CHARACTERS)} characters that fit.`
 }
 
+/** Hooks a newer app wrote, which this one cannot show. */
+export function unreadWords(unread: number): string {
+    return `${unread} hook${unread === 1 ? '' : 's'} there cannot be shown by this version.`
+}
+
+/** On a bot's screen: hooks that may reach it by something else than its name. */
+export function otherTargetsWords(others: number): string {
+    return others === 1 ? '1 more hook goes by role, tag or session: see Settings › Hooks.' : `${others} more hooks go by role, tag or session: see Settings › Hooks.`
+}
+
 /** The words of a hook on one line, its files by name. */
 export function hookTextPieces(text: string): Array<{ text: string; file: boolean }> {
     return textHookParts(text).map((part) => ('file' in part ? { text: `@${part.file.split('/').pop()}`, file: true } : { text: part.text.replace(/\s+/g, ' '), file: false }))

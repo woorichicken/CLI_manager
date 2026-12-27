@@ -61,6 +61,7 @@ import type { PtyDaemonRemoteState } from './ptyDaemon/protocol'
 import { PortManager } from './PortManager'
 import { SystemMonitor } from './SystemMonitor'
 import { OtherMacResources } from './resources/otherMacs'
+import { OtherMacTextHooks } from './otherMacTextHooks'
 import { readAtRequest, readHistoryRequest } from './resources/requests'
 import { ResourceHistory } from './resources/ResourceHistory'
 import { SessionsByPid } from './resources/sessionsByPid'
@@ -112,7 +113,7 @@ import { conversationOf, isSameConversation, type StarTurnRef } from '../shared/
 import { TextHooks } from './TextHooks'
 import { protectedPlaces } from './phone/phoneFileAccess'
 import { installTextHooks } from './textHookInstall'
-import { TEXT_HOOKS_CHANNEL, type TextHookResult, type TextHookSession, type TextHooksState } from '../shared/textHooks'
+import { TEXT_HOOKS_CHANNEL, type OtherMacTextHooksAnswer, type TextHookResult, type TextHookSession, type TextHooksState } from '../shared/textHooks'
 import { NOTICES_CHANNEL, NoticeStore, viewNotice, type NoticeSessionInfo } from './NoticeStore'
 import { NoticeDelivery } from './NoticeDelivery'
 import { ApiInputLog } from './ApiInputLog'
@@ -1852,6 +1853,10 @@ const ownerCalls = new OwnerCalls({
     readAgain: (hostId) => hostCatalog.readNow(hostId)
 })
 const otherMacResources = new OtherMacResources({
+    read: (macId, path) => ownerCalls.read(macId, path),
+    nameOf: (macId) => hostCatalog.nameOf(macId) || 'That Mac'
+})
+const otherMacTextHooks = new OtherMacTextHooks({
     read: (macId, path) => ownerCalls.read(macId, path),
     nameOf: (macId) => hostCatalog.nameOf(macId) || 'That Mac'
 })
@@ -6399,6 +6404,7 @@ app.whenReady().then(async () => {
     ipcMain.handle('remove-notice', (_e, id: unknown) => changeNotice(String(id), 'remove'))
     // Text hooks (decision 0040): Settings › Hooks edits here, the Control API the same store
     ipcMain.handle('get-text-hooks', (): TextHooksState => textHooks.state())
+    ipcMain.handle('get-other-mac-text-hooks', (_e, macId: unknown): Promise<OtherMacTextHooksAnswer> => otherMacTextHooks.list(String(macId)))
     ipcMain.handle('save-text-hook', (_e, id: unknown, input: unknown): TextHookResult => {
         const given = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
         return typeof id === 'string' ? textHooks.update(id, given, { via: 'app' }) : textHooks.create(given, { via: 'app' })

@@ -18,7 +18,7 @@ import { BotCommandEditor } from './BotCommandEditor'
 import { BotCronSection, type BotCronAction } from './BotCronSection'
 import { BotProfileHeader } from './BotProfileHeader'
 import { BotTextEditor } from './BotTextEditor'
-import { BotHooksSection } from './BotHooksSection'
+import { BotHooksSection, OtherMacBotHooks } from './BotHooksSection'
 import { BotWebhookSection } from './BotWebhookSection'
 
 /** One bot as the screen shows it — this Mac's or another Mac's, read the same way. */
@@ -144,7 +144,7 @@ function ItemsList({ items, problem }: { items: BotItemView[] | null; problem: s
  * One bot on the bot screen (decision 0027, 2026-12-22): talk and Wake…, then what it holds — the command a wake
  * starts, its memory and soul (read and edited here), its items, the Autocron jobs that wake it, and its webhooks.
  */
-export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScreenBot; actions: BotScreenActions; section: { name: BotsPageSection; at: number } | null; cronMessage?: { cronId: string; message: string } | null }): React.ReactElement {
+export function BotDetail({ bot, active, actions, section, cronMessage }: { bot: BotScreenBot; /** In front: not behind another tab or a job form. */ active: boolean; actions: BotScreenActions; section: { name: BotsPageSection; at: number } | null; cronMessage?: { cronId: string; message: string } | null }): React.ReactElement {
     const root = useRef<HTMLDivElement>(null)
     const { text: prompt, status } = useWakeDraft(bot.key)
     const { message } = status
@@ -332,7 +332,7 @@ export function BotDetail({ bot, actions, section, cronMessage }: { bot: BotScre
                 <CopyTimes file={BOT_SOUL_FILE} text={copy?.soul} />
             </section>
 
-            {!bot.host && <BotHooksSection bot={bot.name} />}
+            {bot.host ? <OtherMacBotHooks bot={bot.name} hostId={bot.host.hostId} active={active} /> : <BotHooksSection bot={bot.name} active={active} />}
 
             <BotWebhookSection
                 bot={bot.name}

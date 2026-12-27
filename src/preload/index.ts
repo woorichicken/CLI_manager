@@ -2,7 +2,7 @@ import type { UsageList } from '../shared/usageList'
 import type { ResourceAnswer, ResourceHistoryView, ResourceRange, ResourcesAtView, ResourcesNow } from '../shared/resources'
 import type { OwnerAnswer, OwnerCronAction, OwnerCronChoices, OwnerCronDetail, OwnerMac, SharedWorkState } from '../shared/sharedCrons'
 import type { SharedKind } from '../shared/sharedWork'
-import { TEXT_HOOKS_CHANNEL, type TextHookInput, type TextHookResult, type TextHooksState } from '../shared/textHooks'
+import { TEXT_HOOKS_CHANNEL, type OtherMacTextHooksAnswer, type TextHookInput, type TextHookResult, type TextHooksState } from '../shared/textHooks'
 import type { ChecklistEdit, ChecklistSaved, WholeChecklist } from '../shared/sharedChecklists'
 import type { InboxRow } from '../shared/sharedInbox'
 import type { NewLoop, OwnerLoopAction } from '../shared/sharedLoops'
@@ -655,6 +655,7 @@ const api = {
     stopNoticeHere: (id: string): Promise<NoticeCallResult> => ipcRenderer.invoke('stop-notice-here', id),
     removeNotice: (id: string): Promise<NoticeCallResult> => ipcRenderer.invoke('remove-notice', id),
     getTextHooks: (): Promise<TextHooksState> => ipcRenderer.invoke('get-text-hooks'),
+    getOtherMacTextHooks: (macId: string): Promise<OtherMacTextHooksAnswer> => ipcRenderer.invoke('get-other-mac-text-hooks', macId),
     onTextHooksChanged: (callback: () => void) => {
         const listener = () => callback()
         ipcRenderer.on(TEXT_HOOKS_CHANNEL, listener)

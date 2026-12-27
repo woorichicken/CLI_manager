@@ -42,6 +42,12 @@ saying so in Settings › Hooks. A linked file stays a link. With no hook on, bo
 and when, one Undo takes it back, and a removed hook can be brought back for a week (the last 20). A call another Mac passes on counts as an agent and is named `client@Mac`:
 its caller can already type into this Mac's shells. The phone has no route to it.
 
+**Other Macs' hooks are looked at, not kept** (the person, 2026-12-27). A hook belongs to the Mac its sessions run on, so on a MacBook the hooks of a Mac mini
+could not be seen. Settings › Hooks lists each other Mac's under its own, and the screen of a bot on another Mac shows that bot's: when, for whom, the whole text and when it was last added.
+They are read from that Mac's `GET /v1/hooks` while they are on screen (`src/main/otherMacTextHooks.ts`) and nothing is saved here. The answer comes over ssh as written, as an agent that edits a hook needs it; every word of it is masked before the window gets it, and what a hook said before its last change is left out. A Mac that does not answer says so.
+A bot's screen names the hooks that name the bot or go to every session, and counts those that go by role, tag or session: the answer does not say which sessions these reach.
+Changing them stays on that Mac: `@~/file` and the sessions to pick from are that Mac's.
+
 ## Consequences
 
 - Claude Code only. Codex 0.178 has hooks of its own, which the person must approve once in Codex; not tried.
@@ -51,6 +57,7 @@ its caller can already type into this Mac's shells. The phone has no route to it
 - An older app leaves the entries and what they print as they were last written. An app that is deleted with `~/.climanager` leaves two lines that do nothing.
 - An agent can weaken a rule meant for it. That is seen (the name, Undo), not prevented.
 - The words take room in the conversation after every compaction.
+- Right after a Remote hosts entry is given another address, the screen of the bot behind it can show the first Mac's hooks until the new one has answered.
 
 ## Reversal
 
