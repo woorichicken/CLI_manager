@@ -35,6 +35,7 @@
       "@vscode/ripgrep"
     ],
     "patchedDependencies": {
+      "electron-chrome-extensions@4.10.0": "patches/electron-chrome-extensions@4.10.0.patch",
       "node-pty@1.0.0": "patches/node-pty@1.0.0.patch"
     }
   },
@@ -56,6 +57,7 @@
     "autoprefixer": "^10.4.17",
     "electron": "^39.8.10",
     "electron-builder": "^26.0.12",
+    "electron-chrome-extensions": "4.10.0",
     "electron-vite": "^4.0.1",
     "postcss": "^8.4.35",
     "qrcode-generator": "2.0.4",

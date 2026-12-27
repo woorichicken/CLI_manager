@@ -5,6 +5,9 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
+  electron-chrome-extensions@4.10.0:
+    hash: 11e274249e4259129056ea00f0928371f576882887e2250713a7072a0d869a75
+    path: patches/electron-chrome-extensions@4.10.0.patch
   node-pty@1.0.0:
     hash: e4c4b76d64da7ca7e82eb7fe8c05bc992635b7f8bbde60cc409f489e1d6cd8e7
     path: patches/node-pty@1.0.0.patch
@@ -110,6 +113,9 @@ importers:
       electron-builder:
         specifier: ^26.0.12
         version: 26.0.12(electron-builder-squirrel-windows@26.0.12)
+      electron-chrome-extensions:
+        specifier: 4.10.0
+        version: 4.10.0(patch_hash=11e274249e4259129056ea00f0928371f576882887e2250713a7072a0d869a75)
       electron-vite:
         specifier: ^4.0.1
         version: 4.0.1(vite@7.2.4(@types/node@24.10.1)(jiti@1.21.7)(yaml@2.8.1))
@@ -1224,6 +1230,9 @@ packages:
     resolution: {integrity: sha512-cD1kz5g2sgPTMFHjLxfMjUK5JABq3//J4jPswi93tOPFz6btzXYtK5NrDt717NRbukCUDOrrvmYVOWERlqoiXA==}
     engines: {node: '>=14.0.0'}
     hasBin: true
+
+  electron-chrome-extensions@4.10.0:
+    resolution: {integrity: sha512-yGOGqDN38Xn8hP1jGSWUNoQJSmgZvDltZn8ZVFo8GcQQD1DI4NtA/Fv/BzYzUhpevX8C+4aZI3LC/lqzN+/RFQ==}
 
   electron-publish@26.0.11:
     resolution: {integrity: sha512-a8QRH0rAPIWH9WyyS5LbNvW9Ark6qe63/LqDB7vu2JXYpi0Gma5Q60Dh4tmTqhOBQt0xsrzD8qE7C+D7j+B24A==}
@@ -3867,6 +3876,12 @@ snapshots:
     transitivePeerDependencies:
       - bluebird
       - electron-builder-squirrel-windows
+      - supports-color
+
+  electron-chrome-extensions@4.10.0(patch_hash=11e274249e4259129056ea00f0928371f576882887e2250713a7072a0d869a75):
+    dependencies:
+      debug: 4.4.3
+    transitivePeerDependencies:
       - supports-color
 
   electron-publish@26.0.11:

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
+import React, { useLayoutEffect, useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { flushSync } from 'react-dom'
 import { endPickingOutside } from './utils/starred'
 import { setRemoteHostNames } from '../../shared/remoteSession'
@@ -262,6 +262,10 @@ function App() {
         syncBrowserPages(browserState.tabs.map((tab) => ({ id: browserPageId(tab.id), title: browserTabLabel(tab) })))
     }, [browserState.tabs, syncBrowserPages])
     const shownBrowserTab = browserTabOfPage(pluginTabs.activeId)
+    const privateBrowserShown = browserState.tabs.some(tab => tab.id === shownBrowserTab && tab.isPrivate)
+    useLayoutEffect(() => {
+        void window.api.browser.shown(shownBrowserTab)
+    }, [shownBrowserTab])
     const openBrowserPage = pluginTabs.open
     // a page that opens a pop-up while the Browser is in front shows it, as main made it the active tab
     const lastBrowserActive = useRef<string | null>(null)
@@ -3592,7 +3596,7 @@ function App() {
             {isMainAppWindow && <EndedSessionsBand />}
 
             {/* Feedback widget — dev builds, or a machine unlocked in Settings > Feedback */}
-            <FeedbackGate />
+            <FeedbackGate blockCapture={privateBrowserShown} />
         </div>
     )
 }

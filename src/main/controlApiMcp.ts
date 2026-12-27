@@ -252,7 +252,7 @@ const TOOLS: ToolDefinition[] = [
     },
     {
         name: 'browser_tabs',
-        description: "List the in-app Browser's tabs: id, url, title, who opened it, the session it is for, tags, and who is using it now (inUse; yours = you). Any session may use any tab, one at a time: a tab another session is using answers 409 tab_in_use until it is released or idles 60 s.",
+        description: "List the in-app Browser's tabs: id, url, title, who opened it, the session it is for, tags, and who is using it now (inUse; yours = you). By default, a tab in use answers 409 tab_in_use until released or idle for 60 s. Only ordinary Browser tabs are available.",
         inputSchema: { type: 'object', properties: {} }
     },
     {

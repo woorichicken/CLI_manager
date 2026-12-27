@@ -17,3 +17,5 @@ export const PREVIEW_SETTINGS_CATEGORIES: ReadonlySet<string> = new Set(['remote
 
 /** Settings rows (Settings › Terminal «Keep Sessions Across Restarts» — the terminal daemon, 0023, 12-06). */
 export const PREVIEW_SETTINGS: ReadonlySet<string> = new Set(['keepSessionsAcrossRestarts', 'phoneMacOrder', 'tellParentWhenDone', 'showDocumentsInChat'])
+
+export const PREVIEW_BROWSER_EXTENSIONS = true

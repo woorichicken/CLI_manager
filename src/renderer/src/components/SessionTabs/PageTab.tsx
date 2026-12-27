@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Bot, Globe, ListChecks, ListTree, Megaphone, Monitor, Puzzle, Repeat, Share2, StickyNote, X, type LucideIcon } from 'lucide-react'
+import { Bot, Globe, ListChecks, ListTree, LockKeyhole, Megaphone, Monitor, Puzzle, Repeat, Share2, StickyNote, X, type LucideIcon } from 'lucide-react'
 import { BOARD_TAB_ID, BOTS_TAB_ID, CHECKLISTS_TAB_ID, isAppPageTab, LOOP_TAB_ID, MAP_TAB_ID, MEMOS_TAB_ID, MONITOR_TAB_ID, NOTICES_TAB_ID, PLUGINS_TAB_ID } from '../../hooks/usePluginTabs'
 import { openerLabel, type BrowserTab } from '../../../../shared/browser'
 import { TabNameInput } from './SessionTabBar'
@@ -95,19 +95,21 @@ function BrowserPageTab({ id, title, browser, active, onSelect, onClose, onDragS
         <div
             data-page-tab={id}
             data-browser-tab={browser.id}
+            data-feedback-kit={browser.isPrivate ? 'private' : undefined}
+            data-feedback-private={browser.isPrivate ? '' : undefined}
             data-opened-by={browser.openedBy.kind}
             data-session={browser.sessionId ?? undefined}
             data-in-use={inUse ? inUse.label : undefined}
             data-active={active ? 'true' : undefined}
             role="tab"
             aria-selected={active}
-            title={`${title}\n${browser.url}\n${meta}${inUse ? `\nIn use by ${inUse.label}${inUse.cdp ? ' (CDP)' : ''}` : ''}\nDouble-click to rename`}
+            title={browser.isPrivate ? 'Private tab' : `${title}\n${browser.url}\n${meta}${inUse ? `\nIn use by ${inUse.label}${inUse.cdp ? ' (CDP)' : ''}` : ''}\nDouble-click to rename`}
             draggable={Boolean(onDragStart) && !renaming}
             onDragStart={onDragStart}
             onDragOver={onDragOver}
             onDragEnd={onDragEnd}
             onClick={() => { if (!renaming) onSelect(id) }}
-            onDoubleClick={() => setRenaming(true)}
+            onDoubleClick={() => { if (!browser.isPrivate) setRenaming(true) }}
             onContextMenu={(event) => {
                 event.preventDefault()
                 setMenu({ x: event.clientX, y: event.clientY })
@@ -121,7 +123,8 @@ function BrowserPageTab({ id, title, browser, active, onSelect, onClose, onDragS
             {active && <span className="absolute left-0 right-0 top-0 h-0.5 bg-blue-400" aria-hidden />}
             {dropBefore && <span className="absolute left-0 top-1 bottom-1 w-0.5 bg-blue-400" aria-hidden />}
             {dropAfter && <span className="absolute right-0 top-1 bottom-1 w-0.5 bg-blue-400" aria-hidden />}
-            <Globe size={12} className={`shrink-0 ${browser.loading ? 'animate-pulse text-blue-300' : 'text-blue-300'}`} />
+            {browser.isPrivate ? <LockKeyhole data-private-tab-lock size={12} className="shrink-0 text-violet-300" /> :
+                <Globe size={12} className={`shrink-0 ${browser.loading ? 'animate-pulse text-blue-300' : 'text-blue-300'}`} />}
             {renaming ? (
                 <TabNameInput
                     name={browser.name ?? title}
@@ -164,7 +167,7 @@ function BrowserPageTab({ id, title, browser, active, onSelect, onClose, onDragS
                     at={menu}
                     onClose={() => setMenu(null)}
                     items={[
-                        { label: 'Rename…', run: () => setRenaming(true) },
+                        ...(browser.isPrivate ? [] : [{ label: 'Rename…', run: () => setRenaming(true) }]),
                         { label: 'Copy address', run: () => void navigator.clipboard.writeText(browser.url).catch(() => undefined) },
                         { label: 'Reload', run: () => void window.api.browser.history(browser.id, 'reload') },
                         ...(inUse ? [{ label: `Take it back from ${inUse.label}`, run: () => void window.api.browser.release(browser.id) }] : []),

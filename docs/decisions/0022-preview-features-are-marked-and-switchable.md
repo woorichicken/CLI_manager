@@ -3,7 +3,7 @@ description: When adding or removing a Preview mark, deciding whether a new feat
 authority: Rationale for marking little-used features «Preview» inside the one app with a small mark above their names — no switch, no separate group, no beta channel — and which features carry it
 status: active
 owner: maintainer
-last-reviewed: 2026-12-13
+last-reviewed: 2026-12-27
 ---
 
 # 0022. Little-used features carry a small Preview mark above their names — no switch, no separate group
@@ -38,6 +38,7 @@ A separate beta build was considered and set aside: it splits users across two b
 
   | Feature | Mark shows on |
   |---|---|
+  | Browser extensions (0026) | Browser toolbar and Extensions panel (`PREVIEW_BROWSER_EXTENSIONS`) |
   | Remote sessions (0018 · 0021) | Settings list › Remote hosts |
   | Plugins, Browse (0016 · 0019) | Settings list › Plugins; Settings › Plugins › the Browse heading |
   | Board and Map tabs (0017) | View ▾ › Board →, Map → |
