@@ -1,9 +1,10 @@
 import { groupSshArgs, sshControlPath } from './group/groupFiles'
 import { type AskedTerminal, type ForegroundReader, readerScript, readForeground } from './shellPrompt'
 import { spawn } from 'child_process'
-import { chmodSync, closeSync, existsSync, fstatSync, ftruncateSync, mkdirSync, openSync, readSync, rmSync, writeSync } from 'fs'
+import { accessSync, constants, statSync, chmodSync, closeSync, existsSync, fstatSync, ftruncateSync, mkdirSync, openSync, readSync, rmSync, writeSync } from 'fs'
 import { join } from 'path'
-import type { RemoteConversation, RemoteTarget, RemoteTmuxRef } from '../shared/remoteSession'
+import type { TerminalSession, Workspace, NewSessionView } from '../shared/types'
+import type { RemoteConversationChange, RemoteConversation, RemoteTarget, RemoteTmuxRef } from '../shared/remoteSession'
 import { isValidRemoteHost, isValidTmuxName, remoteTmuxSessionFor, REMOTE_TMUX_SOCKET, shQuote } from '../shared/remoteSession'
 import { FRONT_LINE_CHARS, FRONT_LINES, remoteTranscriptProbe } from './remoteTranscriptProbe'
 import { OPENCODE_SESSION_ID } from './transcript/opencodeTranscript'
@@ -190,7 +191,7 @@ export interface RemoteTranscriptsDeps {
     /** Remote sessions whose connection is up right now (a waiting one is left until it is back). Asked again when an answer comes. */
     sessions: () => RemoteTranscriptSession[]
     /** The agent conversation in that session changed (null: none runs there now). */
-    onConversation: (sessionId: string, conversation: RemoteConversation | null) => void
+    onConversation: (sessionId: string, conversation: RemoteConversation | null, copy: CopyState) => void
     /** What was seen in front: an agent with its conversation, or, without one, the command lines (`front`). */
     onAgent?: (sessionId: string, front?: string[]) => void
     /** The saved conversation is being opened again in this session: «none runs there», or its file missing, is not believed yet. */
@@ -202,6 +203,69 @@ export interface RemoteTranscriptsDeps {
     /** ssh's ControlPath folder: short (a unix socket path is at most 104 bytes) and private. */
     controlDir: string
     tickMs?: number
+}
+
+type CopyState = 'empty' | 'ready' | 'first-bytes'
+
+export function batchRemoteConversations(deps: {
+    workspaces: () => Workspace[]
+    save: (rows: Workspace[]) => void
+    remember: (id: string, conversation: RemoteConversation | null) => void
+    defaults: () => (session: TerminalSession) => NewSessionView | undefined
+    startingHere?: (session: TerminalSession) => boolean
+    canSwitch?: (id: string) => boolean
+    publish: (changes: RemoteConversationChange[]) => void
+}): RemoteTranscriptsDeps['onConversation'] {
+    let pending = new Map<string, { conversation: RemoteConversation | null; copy: CopyState }>()
+    let retry: ReturnType<typeof setTimeout> | undefined
+    function flush(): void {
+        const batch = pending
+        pending = new Map()
+        retry = undefined
+        try {
+            persist(batch)
+        } catch {
+            const scheduled = pending.size > 0
+            for (const [id, update] of batch) if (!pending.has(id)) pending.set(id, update)
+            if (!scheduled) retry = setTimeout(flush, REMOTE_SYNC_TICK_MS)
+        }
+    }
+    function persist(batch: typeof pending): void {
+        const rows = deps.workspaces()
+        const defaultView = deps.defaults()
+        const updates: RemoteConversationChange[] = []
+        let dirty = false
+        for (const workspace of rows) {
+            for (const session of workspace.sessions ?? []) {
+                const update = batch.get(session.id)
+                if (!session.remote || !update) continue
+                const { conversation, copy } = update
+                const previous = session.remote.conversation
+                if (previous?.id !== conversation?.id || previous?.agent !== conversation?.agent) {
+                    if (conversation) session.remote.conversation = conversation
+                    else delete session.remote.conversation
+                    dirty = true
+                } else if (copy !== 'first-bytes') continue
+                const starting = conversation && deps.startingHere?.(session)
+                const view = conversation && (starting || copy !== 'empty') ? defaultView(session) : undefined
+                updates.push({
+                    sessionId: session.id, conversation, defaultView: view,
+                    openNow: !!starting && view === 'chat' && deps.canSwitch?.(session.id)
+                })
+            }
+        }
+        if (dirty) deps.save(rows)
+        for (const update of updates) deps.remember(update.sessionId, update.conversation)
+        if (updates.length) deps.publish(updates)
+    }
+    return (id, conversation, copy) => {
+        if (retry || !pending.size) {
+            clearTimeout(retry)
+            retry = undefined
+            queueMicrotask(flush)
+        }
+        pending.set(id, { conversation, copy })
+    }
 }
 
 interface Copy {
@@ -509,7 +573,11 @@ export class RemoteTranscripts {
         const left = frame.size - offset - bytes.length
         this.copies.set(sessionId, { conversation, agent, version, offset: offset + bytes.length, left })
         this.noteLeft(sessionId, left)
-        if (changed) this.deps.onConversation(sessionId, conversation && agent ? { agent, id: conversation } : null)
+        const firstBytes = !previous?.offset && bytes.length > 0
+        if (changed || firstBytes) {
+            this.deps.onConversation(sessionId, conversation && agent ? { agent, id: conversation } : null,
+                firstBytes ? 'first-bytes' : offset + bytes.length ? 'ready' : 'empty')
+        }
     }
 
     /**
@@ -545,6 +613,18 @@ export class RemoteTranscripts {
             closeSync(fd)
         }
         chmodSync(path, 0o600)
+    }
+
+    hasReadableCopy(sessionId: string): boolean {
+        const path = this.copyPath(sessionId)
+        try {
+            const file = statSync(path)
+            if (!file.isFile() || !file.size) return false
+            accessSync(path, constants.R_OK)
+            return true
+        } catch {
+            return false
+        }
     }
 
     /** Where the copy of this session's remote conversation is kept (whether or not it is there yet). */

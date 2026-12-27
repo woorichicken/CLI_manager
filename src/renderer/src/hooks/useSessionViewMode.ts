@@ -9,58 +9,119 @@ import { useSyncExternalStore } from 'react'
 export type SessionViewMode = 'terminal' | 'chat'
 
 const STORAGE_KEY = 'session-view-modes'
+const TERMINAL_KEY = 'session-terminal-view-ids'
 
-function load(): Record<string, SessionViewMode> {
+function read(key: string): unknown {
     try {
-        const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as unknown
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
-        const modes: Record<string, SessionViewMode> = {}
-        for (const [id, mode] of Object.entries(parsed as Record<string, unknown>)) {
-            if (mode === 'chat') modes[id] = 'chat'
-        }
-        return modes
+        return JSON.parse(localStorage.getItem(key) ?? 'null')
     } catch {
-        return {}
+        return null
     }
 }
 
+function load(): Record<string, SessionViewMode> {
+    const modes: Record<string, SessionViewMode> = {}
+    const terminals = read(TERMINAL_KEY)
+    if (Array.isArray(terminals)) {
+        for (const id of terminals) if (typeof id === 'string') modes[id] = 'terminal'
+    }
+    const parsed = read(STORAGE_KEY)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const [id, mode] of Object.entries(parsed)) {
+            if (mode === 'chat' || mode === 'terminal') modes[id] = mode
+        }
+    }
+    return modes
+}
+
 let modes = load()
+const deferred = new Set<string>()
+const typed = new Set<string>()
+
 const listeners = new Set<() => void>()
 const choices = new Map<string, number>()
 
-function save(): void {
+export function noteRemoteTyping(id: string): void {
+    if (!modes[id]) typed.add(id)
+    else if (getSessionViewMode(id) === 'chat') {
+        deferred.add(id)
+        for (const listener of listeners) listener()
+    }
+}
+
+function save(changes: Record<string, SessionViewMode>, disk: Record<string, SessionViewMode>): void {
+    const next = { ...disk, ...changes }
     try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(modes))
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+        if (Object.keys(changes).some(id => changes[id] === 'terminal' || disk[id] === 'terminal')) {
+            localStorage.setItem(TERMINAL_KEY, JSON.stringify(Object.keys(next).filter(id => next[id] === 'terminal')))
+        }
     } catch {
         // storage full or blocked: the choice still holds for this run
     }
 }
 
 export function getSessionViewMode(sessionId: string): SessionViewMode {
-    return modes[sessionId] ?? 'terminal'
+    return deferred.has(sessionId) ? 'terminal' : modes[sessionId] ?? 'terminal'
 }
 
 export function setSessionViewMode(sessionId: string, mode: SessionViewMode): void {
     // going back to the chat (by any way) ends a peek
     if (mode === 'chat') setSessionPeek(sessionId, null)
     choices.set(sessionId, (choices.get(sessionId) ?? 0) + 1)
-    if (getSessionViewMode(sessionId) === mode) return
-    const next = { ...modes }
-    // Terminal is the default: only Chat is stored, so closed sessions leave little behind.
-    if (mode === 'chat') next[sessionId] = 'chat'
-    else delete next[sessionId]
-    modes = next
-    save()
-    for (const listener of listeners) listener()
+    const changed = getSessionViewMode(sessionId) !== mode
+    deferred.delete(sessionId)
+    typed.delete(sessionId)
+    modes = { ...modes, [sessionId]: mode }
+    const disk = load()
+    if (disk[sessionId] !== mode) save({ [sessionId]: mode }, disk)
+    if (changed) for (const listener of listeners) listener()
 }
 
-function subscribe(listener: () => void): () => void {
+export function applyRemoteChatDefaults(
+    updates: Array<{ sessionId: string; defaultView?: SessionViewMode; openNow?: boolean }>,
+    visible: ReadonlySet<string>
+): void {
+    const fresh = updates.filter(({ sessionId, defaultView }) => defaultView && !modes[sessionId])
+    if (!fresh.length) return
+    const disk = load()
+    const changes: Record<string, SessionViewMode> = {}
+    let changed = false
+    for (const { sessionId, defaultView, openNow } of fresh) {
+        if (!defaultView || disk[sessionId]) continue
+        const hadInput = typed.delete(sessionId)
+        changes[sessionId] = defaultView
+        if (defaultView === 'chat') {
+            if (visible.has(sessionId) && (!openNow || hadInput)) deferred.add(sessionId)
+            else changed = true
+        }
+    }
+    if (!Object.keys(changes).length) return
+    modes = { ...modes, ...changes }
+    save(changes, disk)
+    if (changed) for (const listener of listeners) listener()
+}
+
+export function syncVisibleRemoteViews(visible: ReadonlySet<string>): void {
+    let changed = false
+    let saved: Record<string, SessionViewMode> | undefined
+    for (const id of deferred) {
+        if (visible.has(id)) continue
+        saved ??= load()
+        deferred.delete(id)
+        if (saved[id] === 'terminal') modes[id] = 'terminal'
+        else changed = true
+    }
+    if (changed) for (const listener of listeners) listener()
+}
+
+export function subscribeSessionViewMode(listener: () => void): () => void {
     listeners.add(listener)
     return () => listeners.delete(listener)
 }
 
 export function useSessionViewMode(sessionId: string | undefined): SessionViewMode {
-    return useSyncExternalStore(subscribe, () => (sessionId ? getSessionViewMode(sessionId) : 'terminal'))
+    return useSyncExternalStore(subscribeSessionViewMode, () => (sessionId ? getSessionViewMode(sessionId) : 'terminal'))
 }
 
 /**
@@ -71,8 +132,8 @@ export function useSessionViewMode(sessionId: string | undefined): SessionViewMo
  */
 const openInHandled = new Set<string>()
 
-export function applyOpenInChat(sessions: Array<{ id: string; openInChat?: boolean }>): string[] {
-    const fresh = sessions.filter((session) => session.openInChat && !openInHandled.has(session.id)).map((session) => session.id)
+export function applyOpenInChat(sessions: Array<{ id: string; openInChat?: boolean; remote?: unknown }>): string[] {
+    const fresh = sessions.filter((session) => session.openInChat && !session.remote && !openInHandled.has(session.id)).map((session) => session.id)
     for (const id of fresh) {
         openInHandled.add(id)
         setSessionViewMode(id, 'chat')

@@ -70,7 +70,7 @@ declare global {
             checkRemoteHost: (id: string) => Promise<import('../shared/remoteHosts').RemoteHostCheckResult>
             onRemoteHostsChanged: (callback: (hosts: import('../shared/remoteHosts').RemoteHost[]) => void) => () => void
             listRemoteTmuxSessions: (host: string) => Promise<{ sessions: Array<{ socket: 'climanager' | 'default'; name: string; attached: number; created: number }>; error?: string }>
-            onRemoteConversation: (callback: (data: { workspaceId: string; sessionId: string; conversation: import('../shared/remoteSession').RemoteConversation | null }) => void) => () => void
+            onRemoteConversation: (callback: (data: import('../shared/remoteSession').RemoteConversationChange[]) => void) => () => void
             getRemoteSessionStates: () => Promise<Record<string, import('../shared/remoteSession').RemoteConnectionInfo>>
             remoteRetryNow: (sessionId: string) => Promise<boolean>
 /** Other Macs' jobs, checklists, loops or requests as last received, and how each Mac stands (decision 0034). */

@@ -320,6 +320,7 @@ export class TerminalManager {
     /** A remote daemon's connection changed — for the host mark and the 409 on input (index.ts). `newShell`: this app just started it. */
     onRemoteConnection?: (id: string, connected: boolean, newShell?: boolean) => void
     private readonly typed = new Map<string, number>()
+    private readonly directInput = new Set<string>()
     private readonly lineOpen = new Set<string>()
     /** Enter started a new shell on the other Mac in a session whose shell that Mac's terminal host took down. */
     onRemoteRestarted?: (id: string) => void
@@ -1070,6 +1071,10 @@ export class TerminalManager {
         if (target && ptyProcess && this.attachOnlyPtys.has(id)) await this.remoteClient(target).reattach(ptyProcess as DaemonPty)
     }
 
+    hadDirectInput(id: string): boolean {
+        return this.directInput.has(id)
+    }
+
     /**
      * Keyboard input as if the user typed it. Goes through the CLI session
      * tracker exactly like renderer keystrokes, so input from the Control API
@@ -1099,7 +1104,10 @@ export class TerminalManager {
         if (source !== 'control' && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) {
             const now = performance.now()
             this.personTypedAt.set(id, now)
-            if (data && !NOTICE_REPORTS.test(data)) this.noticeInputAt.set(id, now)
+            if (data && !NOTICE_REPORTS.test(data)) {
+                this.noticeInputAt.set(id, now)
+                if (source === 'direct') this.directInput.add(id)
+            }
         }
         this.wipeGuards.get(id)?.guard.input(data)
         if (!TERMINAL_ANSWER.test(data)) this.typed.set(id, (this.typed.get(id) ?? 0) + 1)
@@ -1325,6 +1333,7 @@ export class TerminalManager {
         this.openedIn.delete(id)
         this.keysRefusedTold.delete(id)
         this.personTypedAt.delete(id)
+        this.directInput.delete(id)
         this.noticeInputAt.delete(id)
         this.startedFresh.delete(id)
         this.remoteRechecked.delete(id)

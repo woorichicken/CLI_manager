@@ -10,7 +10,7 @@ import type { WorktreeChanges, FitHereReason, FitHereResult, HostSize } from '..
 import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
-import type { RemoteConnectionInfo, RemoteConversation } from '../shared/remoteSession'
+import type { RemoteConnectionInfo, RemoteConversationChange } from '../shared/remoteSession'
 import type { HostCatalogState } from '../shared/hostCatalog'
 import type { RemoteHost, RemoteHostCheckResult, RemoteHostInput, RemoteHostSaveResult } from '../shared/remoteHosts'
 import type { GroupAddStep, GroupRemovePlan, MacGroupView, GroupShown } from '../shared/macGroup'
@@ -178,8 +178,8 @@ const api = {
         return () => ipcRenderer.removeListener('host-catalog-changed', handler)
     },
     remoteNetworkOnline: (): void => ipcRenderer.send('remote-network-online'),
-    onRemoteConversation: (callback: (data: { workspaceId: string; sessionId: string; conversation: RemoteConversation | null }) => void): (() => void) => {
-        const handler = (_: unknown, data: { workspaceId: string; sessionId: string; conversation: RemoteConversation | null }): void => callback(data)
+    onRemoteConversation: (callback: (data: RemoteConversationChange[]) => void): (() => void) => {
+        const handler = (_: unknown, data: RemoteConversationChange[]): void => callback(data)
         ipcRenderer.on('remote-conversation', handler)
         return () => ipcRenderer.removeListener('remote-conversation', handler)
     },

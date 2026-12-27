@@ -19,6 +19,7 @@ import { showSessionTerminal, TERMINAL_FOCUS_TRIES } from '../utils/showSessionT
  */
 export function SessionChatSlot({
     sessionId,
+    remote,
     threadOrigin,
     visible,
     shouldFocusOnShow,
@@ -31,6 +32,7 @@ export function SessionChatSlot({
     isThread = false
 }: {
     sessionId: string
+    remote: boolean
     /** a reply thread's parent and fork: its chat starts there */
     threadOrigin?: ThreadOrigin
     visible: boolean
@@ -54,9 +56,10 @@ export function SessionChatSlot({
     const mode = useSessionViewMode(sessionId)
     const peek = useSessionPeek(sessionId)
     // a switch from its terminal while it is on screen is the person's, whoever put it there
-    const terminalSeen = useRef(false)
-    if (!visible) terminalSeen.current = false
-    else if (enabled && mode !== 'chat') terminalSeen.current = true
+    const focusAfterTerminal = useRef<boolean | undefined>(undefined)
+    if (!visible) focusAfterTerminal.current = undefined
+    else if (enabled && mode !== 'chat') focusAfterTerminal.current = true
+    else if (remote && !enabled && mode === 'chat') focusAfterTerminal.current = false
     if (!visible || !enabled) return null
     if (mode !== 'chat') {
         if (!peek) return null
@@ -85,7 +88,7 @@ export function SessionChatSlot({
             onRenameSession={onRenameSession}
             onEndSession={onEndSession}
             isThread={isThread}
-            focusOnShow={terminalSeen.current || (shouldFocusOnShow?.() ?? true)}
+            focusOnShow={focusAfterTerminal.current ?? shouldFocusOnShow?.() ?? true}
             onOpenSessionTerminal={(childId, command) => {
                 showSessionTerminal(childId, command, TERMINAL_FOCUS_TRIES)
                 onSessionLink?.(`climanager://session/${childId}`)

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
+import { flushSync } from 'react-dom'
 import { endPickingOutside } from './utils/starred'
 import { setRemoteHostNames } from '../../shared/remoteSession'
 import { SessionLabelsHost } from './components/Sidebar/SessionLabelsDialog'
@@ -36,7 +37,7 @@ import { ChatFilePreview } from './components/ChatFilePreview'
 import { isAgentSession, setAgentPending, useAgentPendingVersion } from './utils/agentSession'
 import { startRemoteSessionStates } from './hooks/useRemoteSessionStates'
 import { startHostCatalog } from './hooks/useHostCatalog'
-import { applyOpenInChat, watchOpenInChatStart, getSessionViewMode, setSessionViewMode } from './hooks/useSessionViewMode'
+import { applyOpenInChat, applyRemoteChatDefaults, syncVisibleRemoteViews, watchOpenInChatStart, getSessionViewMode, setSessionViewMode } from './hooks/useSessionViewMode'
 import { focusTerminalInput, showSessionTerminal, TERMINAL_FOCUS_TRIES } from './utils/showSessionTerminal'
 import { sendChatCommand } from './components/ChatView/chatContext'
 import { EndedSessionsBand } from './components/EndedSessionsBand'
@@ -48,7 +49,7 @@ import { RelatedSessionsButton } from './components/RelatedSessions/RelatedSessi
 import { HeaderChecklists } from './components/Checklists/HeaderChecklists'
 import { ParentSessionButton, SessionHistoryButtons } from './components/SessionNavButtons'
 import { useSessionHistory } from './hooks/useSessionHistory'
-import { focusSessionInput, noteApiShownSession, returnFocusToSession, setActiveSplitSession, trackSessionInputFocus } from './utils/sessionInputFocus'
+import { inputOf, focusSessionInput, noteApiShownSession, returnFocusToSession, setActiveSplitSession, trackSessionInputFocus } from './utils/sessionInputFocus'
 import { MapPage, type MapScope } from './components/Map/MapPage'
 import { FullscreenTerminalView } from './components/FullscreenTerminalView'
 import { SystemMonitorPage } from './components/SystemMonitorPage'
@@ -228,15 +229,16 @@ function App() {
     const sessionRelations = useSessionRelations()
     // the Chat composer's `@` menu names sessions: it reads this list from a module store, not through props
     useEffect(() => setSessionCatalog({ workspaces, relations: sessionRelations }), [workspaces, sessionRelations])
+    const isMainAppWindow = useMemo(() => new URLSearchParams(window.location.search).get('mode') !== 'fullscreen', [])
+    const onScreenKey = [activeSession?.id ?? '', ...(splitLayout?.sessionIds ?? [])].join('\n')
     // a new agent session starts on Chat (once) — and goes back to its terminal if the agent never started
     useEffect(() => {
         if (workspaces.length === 0) return
-        const mainWindow = new URLSearchParams(window.location.search).get('mode') !== 'fullscreen'
         for (const id of applyOpenInChat(workspaces.flatMap(workspace => workspace.sessions ?? []))) {
             void window.api.clearOpenInChat(id)
-            if (mainWindow) watchOpenInChatStart(id, () => window.api.sessionShellInFront(id))
+            if (isMainAppWindow) watchOpenInChatStart(id, () => window.api.sessionShellInFront(id))
         }
-    }, [workspaces])
+    }, [workspaces, isMainAppWindow])
 
     // The session the user is looking at: the focused split pane, else the active tab. One place reports it
     // for the recently viewed order (sidebar All sessions, Related sort); main skips a repeat of the id already in front.
@@ -362,16 +364,39 @@ function App() {
     }, [])
 
     // A remote session's conversation, found on its host (0018 ②): its Chat reads a copy of the transcript
-    useEffect(() => window.api.onRemoteConversation(({ workspaceId, sessionId, conversation }) => {
-        setWorkspaces(prev => prev.map(ws => ws.id !== workspaceId ? ws : {
-            ...ws,
-            sessions: ws.sessions.map(s => {
-                if (s.id !== sessionId || !s.remote) return s
-                const { conversation: _old, ...rest } = s.remote
-                return { ...s, remote: conversation ? { ...rest, conversation } : rest }
-            })
-        }))
-    }), [])
+    const lostComposer = useRef<string | null>(null)
+    useEffect(() => window.api.onRemoteConversation(updates => {
+        const visible = new Set(onScreenKey.split('\n'))
+        const byId = new Map(updates.map(update => [update.sessionId, update]))
+        const apply = () => {
+            if (isMainAppWindow) applyRemoteChatDefaults(updates, visible)
+            setWorkspaces(previous => previous.map(ws => {
+                if (!ws.sessions.some(session => byId.has(session.id))) return ws
+                return { ...ws, sessions: ws.sessions.map(session => {
+                    const update = byId.get(session.id)
+                    if (!session.remote || !update) return session
+                    const { conversation: _old, ...rest } = session.remote
+                    const remote = update.conversation ? { ...rest, conversation: update.conversation } : rest
+                    return { ...session, remote }
+                }) }
+            }))
+        }
+        const active = document.activeElement
+        const sessionId = active?.closest<HTMLElement>('[data-session-id]')?.dataset.sessionId
+        const previous = lostComposer.current
+        const restored = previous && byId.get(previous)?.conversation ? previous : null
+        if (restored) lostComposer.current = null
+        if (isMainAppWindow && sessionId && byId.get(sessionId)?.conversation === null &&
+            active?.matches('.chat-view textarea[data-app-shortcuts="true"]') && inputOf(sessionId) === active) {
+            lostComposer.current = sessionId
+        }
+        const keyboard = active === document.body ? restored
+            : sessionId && active?.matches('.xterm-helper-textarea') && byId.get(sessionId)?.openNow ? sessionId : null
+        if (isMainAppWindow && keyboard && visible.has(keyboard)) {
+            flushSync(apply)
+            if (document.activeElement === active && getSessionViewMode(keyboard) === 'chat') inputOf(keyboard)?.focus()
+        } else apply()
+    }), [isMainAppWindow, onScreenKey])
 
     // A Codex waiting for its first message has a Chat too (its conversation file comes with that message)
     useAgentPendingVersion()
@@ -483,7 +508,6 @@ function App() {
 
     // The tab row at the top of the main area (Settings › Sidebar 「Show Session Tabs」, default on).
     // Only the main window keeps tabs: grid/fullscreen windows render this App too.
-    const isMainAppWindow = useMemo(() => new URLSearchParams(window.location.search).get('mode') !== 'fullscreen', [])
     const sessionTabsEnabled = settings.showSessionTabs ?? true
     const previewTabsEnabled = settings.previewSessionTabs ?? true
     const sessionOwnerById = useMemo(() => {
@@ -757,6 +781,11 @@ function App() {
                 }))
                 setWorkspaces(workspacesWithoutSessions)
             } else {
+                if (isMainAppWindow) {
+                    const defaults = loadedWorkspaces.flatMap(w => w.sessions ?? []).flatMap(session =>
+                        session.remoteChatDefault ? [{ sessionId: session.id, defaultView: session.remoteChatDefault }] : [])
+                    applyRemoteChatDefaults(defaults, new Set())
+                }
                 setWorkspaces(loadedWorkspaces)
             }
             // Initialize workspace order from loaded workspaces (regular workspaces only)
@@ -1958,7 +1987,12 @@ function App() {
     // reply threads only (not Autocron's hidden sessions): their chat starts no threads of its own (12bf830d)
     const replyThreadIds = useMemo(() => threadSessionIds(sessionRelations), [sessionRelations])
     const threadOrigins = useMemo(() => threadOriginsOf(sessionRelations, workspaces), [sessionRelations, workspaces])
-    const onScreenKey = [activeSession?.id ?? '', ...(splitLayout?.sessionIds ?? [])].join('\n')
+    useEffect(() => {
+        if (!isMainAppWindow) return
+        const visible = new Set(onScreenKey.split('\n'))
+        if (lostComposer.current && !visible.has(lostComposer.current)) lostComposer.current = null
+        syncVisibleRemoteViews(visible)
+    }, [isMainAppWindow, onScreenKey])
     const navigationWorkspaces = useMemo(
         () => withBotHomesAsRows(withoutThreadSessions(workspacesInSidebarOrder, sidebarThreadIds, onScreenKey.split('\n')), shownBots, sortedWorkspaces),
         [workspacesInSidebarOrder, sidebarThreadIds, onScreenKey, shownBots, sortedWorkspaces]
@@ -2507,7 +2541,7 @@ function App() {
     }
 
     return (
-        <div className="flex h-screen w-screen bg-transparent">
+        <div className="flex h-screen w-screen bg-transparent" onFocusCapture={() => { lostComposer.current = null }}>
             {showOnboarding && (
                 <FirstRun
                     workspaces={workspaces}
@@ -3349,6 +3383,7 @@ function App() {
                                         />}
                                         <SessionChatSlot
                                             sessionId={session.id}
+                                            remote={!!session.remote}
                                             threadOrigin={threadOrigins.get(session.id)}
                                             visible={isVisible && !isInGridView}
                                             shouldFocusOnShow={() => apiShowing.current !== session.id}

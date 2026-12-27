@@ -1,6 +1,6 @@
 import type { ConversationAgent } from './conversation'
 import { shQuote } from './remoteSession'
-import { DEFAULT_NEW_SESSION_VIEW } from './types'
+import { DEFAULT_NEW_SESSION_VIEW, type NewSessionView } from './types'
 
 export type AliasResolver = (name: string) => string | undefined
 export interface AgentCommandDecision {
@@ -174,6 +174,11 @@ export function commandWords(command: string): string[] {
     return (end < 0 ? words : words.slice(0, end)).map((token) => token.text)
 }
 
+export function preferredSessionView(templateOpenIn?: string, appView?: string): NewSessionView {
+    if (templateOpenIn === 'chat' || templateOpenIn === 'terminal') return templateOpenIn
+    return appView === 'terminal' ? 'terminal' : DEFAULT_NEW_SESSION_VIEW
+}
+
 /**
  * Whether a new session starts on Chat: the template's «Open in», else Settings › Chat «Open new sessions in». Only a
  * local Claude Code or Codex command can — the agents whose Chat takes a first message before the conversation exists.
@@ -186,7 +191,7 @@ export function newSessionOpensInChat(input: {
     resolveAlias?: AliasResolver
 }): boolean {
     if (input.remote) return false
-    const view = input.templateOpenIn === 'chat' || input.templateOpenIn === 'terminal' ? input.templateOpenIn : input.appView === 'terminal' ? 'terminal' : DEFAULT_NEW_SESSION_VIEW
+    const view = preferredSessionView(input.templateOpenIn, input.appView)
     return view === 'chat' && commandAgent(input.command, input.resolveAlias) !== null
 }
 
