@@ -1,0 +1,130 @@
+{
+  "version": "opencode v2.5.1",
+  "cases": [
+    {
+      "name": "partial-stop",
+      "input": "partial-stop",
+      "expected": "Stop during stream preserves partial answer in Chat without reporting failure"
+    }
+  ],
+  "screens": {
+    "home": [
+      "                                                                 ▄",
+      "                                █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█",
+      "                                █  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀",
+      "                                ▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀",
+      "              ┃",
+      "              ┃  Ask anything… \"Fix broken tests\"",
+      "              ┃",
+      "              ┃  Build · Alpha Gold",
+      "              ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "              <project>                                 shift+tab agents  ctrl+p commands",
+      "                                                                                                2.5.1"
+    ],
+    "streaming": [
+      " ⠹ Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 22ms",
+      "  ┃",
+      "  ┃  partial-stop",
+      "  ┃",
+      "     response-d395c7",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "   ■■■■■■⬝⬝ esc interrupt                                           shift+tab agents  ctrl+p commands"
+    ],
+    "stopped": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 22ms",
+      "  ┃",
+      "  ┃  partial-stop",
+      "  ┃",
+      "     response-d395c7",
+      "     Build · Alpha · 426ms · interrupted",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "last": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 22ms",
+      "  ┃",
+      "  ┃  partial-stop",
+      "  ┃",
+      "     response-d395c7",
+      "     Build · Alpha · 426ms · interrupted",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ]
+  },
+  "rows": [
+    {
+      "seq": 4,
+      "type": "user",
+      "text": "first-message",
+      "parts": []
+    },
+    {
+      "seq": 5,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-d8bde2f04a3c"
+        }
+      ]
+    },
+    {
+      "seq": 11,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 17,
+      "type": "user",
+      "text": "partial-stop",
+      "parts": []
+    },
+    {
+      "seq": 18,
+      "type": "assistant",
+      "model": "alpha",
+      "error": "aborted",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-d395c7"
+        }
+      ]
+    },
+    {
+      "seq": 24,
+      "type": "idle",
+      "outcome": "interrupted",
+      "parts": []
+    }
+  ]
+}

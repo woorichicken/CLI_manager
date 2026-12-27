@@ -71,7 +71,7 @@ import { countSessionActivity, sessionActivityHere } from './systemMonitorInfo'
 import { CLISessionTracker } from './CLISessionTracker'
 import { codexResumeFromArgv, CodexSessionLocator, type CodexLink } from './CodexSessionLocator'
 import { AgentConversations, AgentConversationError } from './agentConversations'
-import { agentResumeInput, claudeCommandsOf, decideAgentCommand, inClaudeHome, newSessionOpensInChat, preferredSessionView, savedClaudeCommand } from '../shared/agentCommand'
+import { agentResumeInput, claudeCommandsOf, decideAgentCommand, inClaudeHome, newSessionOpensInChat, opencodeInitialAfterNew, preferredSessionView, savedClaudeCommand } from '../shared/agentCommand'
 import { screenBackground } from './screenLines'
 import type { AgentConversationConnectInput } from '../shared/conversation'
 import { LoopManager } from './LoopManager'
@@ -92,7 +92,7 @@ import { interruptShellProgram, readShellFront, sendShellLine, type ShellLineDep
 import type { ShellLineRequest } from '../shared/shellLine'
 import { ClaudeSessionSync, linkedClaudeHome } from './ClaudeSessionSync'
 import { AgySessionSync, agyStartCommand } from './AgySessionSync'
-import { OpencodeSessionSync, opencodeStartCommand } from './OpencodeSessionSync'
+import { isOpencodeHome, OpencodeSessionSync, opencodeStartCommand } from './OpencodeSessionSync'
 import { opencodeDatabasePath, OPENCODE_SESSION_ID } from './transcript/opencodeTranscript'
 import { CONTROL_API_SESSION_CHANNEL, ControlApiError, ControlApiService } from './ControlApiService'
 import { ControlApiServer, testRunWithoutIsolatedHome } from './ControlApiServer'
@@ -1094,7 +1094,9 @@ const remoteTranscripts = new RemoteTranscripts({
             .flatMap((w) => w.sessions ?? [])
             .filter((s) => s.remote && states[s.id] === 'connected')
             .flatMap((s) => {
-                const row = { sessionId: s.id, target: s.remote!, title: terminalMirror.title(s.id), pty: terminalManager.attachedPty(s.id), watched: conversationService.isWatched(s.id) }
+                const title = terminalMirror.title(s.id)
+                const opencodeHome = title === 'OpenCode' && isOpencodeHome(terminalMirror.screen(s.id))
+                const row = { sessionId: s.id, target: s.remote!, title, opencodeHome, pty: terminalManager.attachedPty(s.id), watched: conversationService.isWatched(s.id) }
                 if (s.remote!.via !== 'daemon') return [row]
                 // in the host's daemon: the pty's pid is the shell there (decision 0024)
                 const pid = terminalManager.remotePtyPid(s.id)
@@ -2304,16 +2306,20 @@ const conversationService: ConversationService = new ConversationService({
         return null
     },
     reader: new TranscriptReader({ claudeConfigDir: claudeConfigDirFor, codexHome, agyHome, opencodeStore, pinnedFile: (id, key) => remoteTranscripts.fileFor(id, key) }),
-    listCommands: createChatCommandLister({ home: os.homedir(), claudeConfigDir, codexHome, agyHome }),
+    listCommands: createChatCommandLister({ home: os.homedir(), xdgConfigHome: process.env.XDG_CONFIG_HOME, claudeConfigDir, codexHome, agyHome }),
     remoteCommands: {
         read: (id) => {
-            const host = sessionById(id)?.remote?.host
+            const remote = sessionById(id)?.remote
+            const host = remote?.host
+            const openCode = remote?.conversation?.agent === 'opencode' ? { cwd: remote.cwd } : undefined
             if (!host) return Promise.resolve({ commands: [] })
-            return remoteSessions.states()[id] === 'connected' ? remoteCommands.forHost(host) : Promise.resolve(RemoteCommands.notConnected(host))
+            return remoteSessions.states()[id] === 'connected' ? remoteCommands.forHost(host, openCode) : Promise.resolve(RemoteCommands.notConnected(host))
         },
         cached: (id) => {
-            const host = sessionById(id)?.remote?.host
-            return host ? remoteCommands.peek(host) : []
+            const remote = sessionById(id)?.remote
+            const host = remote?.host
+            const openCode = remote?.conversation?.agent === 'opencode' ? { cwd: remote.cwd } : undefined
+            return host ? remoteCommands.peek(host, openCode) : []
         }
     },
     home: os.homedir(),
@@ -4083,6 +4089,21 @@ app.whenReady().then(async () => {
         ptyPids: () => terminalManager.listPtyPids(),
         title: (terminalId) => terminalMirror.title(terminalId),
         intervalMs: Number(process.env.CLIMANAGER_OPENCODE_SYNC_MS) || undefined,
+        screen: (id) => terminalMirror.screen(id),
+        onUnbound: (terminalId, previousId) => {
+            const workspaces = storedWorkspaces()
+            for (const workspace of workspaces) {
+                const session = workspace.sessions.find(s => s.id === terminalId)
+                if (!session || session.remote || session.cliToolName !== 'opencode' || session.cliSessionId !== previousId) continue
+                delete session.cliSessionId
+                session.initialCommand = opencodeInitialAfterNew(session.initialCommand, session.cliCommand)
+                store.set('workspaces', workspaces)
+                broadcast('cli-session-detected', {
+                    workspaceId: workspace.id, sessionId: terminalId, cliToolName: session.cliToolName, cliCommand: session.cliCommand
+                })
+                break
+            }
+        },
         onSession: (terminalId, cliSessionId, command) => {
             const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
             const session = workspaces.flatMap((w) => w.sessions ?? []).find((s) => s.id === terminalId)
@@ -4101,6 +4122,8 @@ app.whenReady().then(async () => {
     knownClaudeHomes = () => claudeSessionSync.knownHomes()
     claudeSessionSync.start()
     agySessionSync.start()
+    terminalManager.events.on('created', id => opencodeSessionSync.forget(id))
+    terminalMirror.onParsed(id => opencodeSessionSync.noteScreen(id))
     opencodeSessionSync.start()
     setInterval(() => {
         const linked = (): CodexLink[] => {

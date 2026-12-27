@@ -1,0 +1,595 @@
+{
+  "version": "opencode v2.5.1",
+  "cases": [
+    {
+      "name": "two-questions",
+      "input": "two-questions → Blue → Square → Submit",
+      "expected": "Both answers reviewed and submitted from Chat"
+    },
+    {
+      "name": "many-options",
+      "input": "many-options → Blue + Red → Submit",
+      "expected": "Both selected options reach the same answer after review"
+    },
+    {
+      "name": "custom-answer",
+      "input": "custom-answer → Triangle",
+      "expected": "Chat sends a custom answer to the tool"
+    }
+  ],
+  "screens": {
+    "home": [
+      "                                                                 ▄",
+      "                                █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█",
+      "                                █  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀",
+      "                                ▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀",
+      "              ┃",
+      "              ┃  Ask anything… \"What is the tech stack of this project?\"",
+      "              ┃",
+      "              ┃  Build · Alpha Gold",
+      "              ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "              <project>                                 shift+tab agents  ctrl+p commands",
+      "                                                                                                2.5.1"
+    ],
+    "colour": [
+      " ? Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 19ms",
+      "  ┃",
+      "  ┃  two-questions",
+      "  ┃",
+      "     → Asked 2 questions",
+      "  ┃",
+      "  ┃  Questions",
+      "  ┃",
+      "  ┃  Colour  Shape  Submit",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃",
+      "  ┃  1. Blue",
+      "  ┃     Ocean",
+      "  ┃  2. Red",
+      "  ┃     Fire",
+      "  ┃  3. Type your own answer",
+      "  ┃",
+      "  ┃  ⇆ tab  ↑↓ select  enter confirm  esc dismiss",
+      "  ┃"
+    ],
+    "shape": [
+      " ? Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 19ms",
+      "  ┃",
+      "  ┃  two-questions",
+      "  ┃",
+      "     → Asked 2 questions",
+      "  ┃",
+      "  ┃  Questions",
+      "  ┃",
+      "  ┃  Colour  Shape  Submit",
+      "  ┃",
+      "  ┃  Which sample shape?",
+      "  ┃",
+      "  ┃  1. Circle",
+      "  ┃     Round",
+      "  ┃  2. Square",
+      "  ┃     Four sides",
+      "  ┃  3. Type your own answer",
+      "  ┃",
+      "  ┃  ⇆ tab  ↑↓ select  enter confirm  esc dismiss",
+      "  ┃"
+    ],
+    "review": [
+      " ? Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 19ms",
+      "  ┃",
+      "  ┃  two-questions",
+      "  ┃",
+      "     → Asked 2 questions",
+      "  ┃",
+      "  ┃  Questions",
+      "  ┃",
+      "  ┃  Colour  Shape  Submit",
+      "  ┃",
+      "  ┃  Colour: Blue",
+      "  ┃  Shape: Square",
+      "  ┃",
+      "  ┃  ⇆ tab  enter submit  esc dismiss",
+      "  ┃"
+    ],
+    "two-questions-answered": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 19ms",
+      "  ┃",
+      "  ┃  two-questions",
+      "  ┃",
+      "  ┃",
+      "  ┃  # Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃  Blue",
+      "  ┃",
+      "  ┃  Which sample shape?",
+      "  ┃  Square",
+      "  ┃",
+      "     response-5400c94e664c",
+      "     Build · Alpha · 6.9s",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "checkboxes": [
+      " ? Gold conversation             +",
+      "  ┃",
+      "  ┃  two-questions",
+      "  ┃",
+      "  ┃",
+      "  ┃  # Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃  Blue",
+      "  ┃",
+      "  ┃  Which sample shape?",
+      "  ┃  Square",
+      "  ┃",
+      "     response-5400c94e664c",
+      "     Build · Alpha · 6.9s",
+      "  ┃",
+      "  ┃  many-options",
+      "  ┃",
+      "     → Asked 1 question",
+      "  ┃",
+      "  ┃  Questions",
+      "  ┃",
+      "  ┃  Colour  Submit",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃",
+      "  ┃  1. [ ] Blue",
+      "  ┃         Ocean",
+      "  ┃  2. [ ] Red",
+      "  ┃         Fire",
+      "  ┃  3. [ ] Type your own answer",
+      "  ┃",
+      "  ┃  ⇆ tab  ↑↓ select  enter toggle  esc dismiss",
+      "  ┃"
+    ],
+    "checked": [
+      " ? Gold conversation             +",
+      "  ┃",
+      "  ┃  two-questions",
+      "  ┃",
+      "  ┃",
+      "  ┃  # Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃  Blue",
+      "  ┃",
+      "  ┃  Which sample shape?",
+      "  ┃  Square",
+      "  ┃",
+      "     response-5400c94e664c",
+      "     Build · Alpha · 6.9s",
+      "  ┃",
+      "  ┃  many-options",
+      "  ┃",
+      "     → Asked 1 question",
+      "  ┃",
+      "  ┃  Questions",
+      "  ┃",
+      "  ┃  Colour  Submit",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃",
+      "  ┃  1. [✓] Blue",
+      "  ┃         Ocean",
+      "  ┃  2. [✓] Red",
+      "  ┃         Fire",
+      "  ┃  3. [ ] Type your own answer",
+      "  ┃",
+      "  ┃  ⇆ tab  ↑↓ select  enter toggle  esc dismiss",
+      "  ┃"
+    ],
+    "selection": [
+      " ? Gold conversation             +",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 19ms",
+      "  ┃",
+      "  ┃  two-questions",
+      "  ┃",
+      "  ┃",
+      "  ┃  # Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃  Blue",
+      "  ┃",
+      "  ┃  Which sample shape?",
+      "  ┃  Square",
+      "  ┃",
+      "     response-5400c94e664c",
+      "     Build · Alpha · 6.9s",
+      "  ┃",
+      "  ┃  many-options",
+      "  ┃",
+      "     → Asked 1 question",
+      "  ┃",
+      "  ┃  Questions",
+      "  ┃",
+      "  ┃  Colour  Submit",
+      "  ┃",
+      "  ┃  Colour: Blue, Red",
+      "  ┃",
+      "  ┃  ⇆ tab  enter submit  esc dismiss",
+      "  ┃"
+    ],
+    "many-options-answered": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  two-questions",
+      "  ┃",
+      "  ┃",
+      "  ┃  # Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃  Blue",
+      "  ┃",
+      "  ┃  Which sample shape?",
+      "  ┃  Square",
+      "  ┃",
+      "     response-5400c94e664c",
+      "     Build · Alpha · 6.9s",
+      "  ┃",
+      "  ┃  many-options",
+      "  ┃",
+      "  ┃",
+      "  ┃  # Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃  Blue, Red",
+      "  ┃",
+      "     response-c577fa97e937",
+      "     Build · Alpha · 5.5s",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "custom": [
+      " ? Gold conversation             +",
+      "     response-5400c94e664c",
+      "     Build · Alpha · 6.9s",
+      "  ┃",
+      "  ┃  many-options",
+      "  ┃",
+      "  ┃",
+      "  ┃  # Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃  Blue, Red",
+      "  ┃",
+      "     response-c577fa97e937",
+      "     Build · Alpha · 5.5s",
+      "  ┃",
+      "  ┃  custom-answer",
+      "  ┃",
+      "     → Asked 1 question",
+      "  ┃",
+      "  ┃  Questions",
+      "  ┃",
+      "  ┃  Which sample shape?",
+      "  ┃",
+      "  ┃  1. Circle",
+      "  ┃     Round",
+      "  ┃  2. Square",
+      "  ┃     Four sides",
+      "  ┃  3. Type your own answer",
+      "  ┃",
+      "  ┃  ↑↓ select  enter submit  esc dismiss",
+      "  ┃"
+    ],
+    "editing": [
+      " ? Gold conversation             +",
+      "     response-5400c94e664c",
+      "     Build · Alpha · 6.9s",
+      "  ┃",
+      "  ┃  many-options",
+      "  ┃",
+      "  ┃",
+      "  ┃  # Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃  Blue, Red",
+      "  ┃",
+      "     response-c577fa97e937",
+      "     Build · Alpha · 5.5s",
+      "  ┃",
+      "  ┃  custom-answer",
+      "  ┃",
+      "     → Asked 1 question",
+      "  ┃",
+      "  ┃  Questions",
+      "  ┃",
+      "  ┃  Which sample shape?",
+      "  ┃",
+      "  ┃  1. Circle",
+      "  ┃     Round",
+      "  ┃  2. Square",
+      "  ┃     Four sides",
+      "  ┃  3. Type your own answer",
+      "  ┃",
+      "  ┃  enter submit  esc close",
+      "  ┃"
+    ],
+    "typed": [
+      " ? Gold conversation             +",
+      "     response-5400c94e664c",
+      "     Build · Alpha · 6.9s",
+      "  ┃",
+      "  ┃  many-options",
+      "  ┃",
+      "  ┃",
+      "  ┃  # Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃  Blue, Red",
+      "  ┃",
+      "     response-c577fa97e937",
+      "     Build · Alpha · 5.5s",
+      "  ┃",
+      "  ┃  custom-answer",
+      "  ┃",
+      "     → Asked 1 question",
+      "  ┃",
+      "  ┃  Questions",
+      "  ┃",
+      "  ┃  Which sample shape?",
+      "  ┃",
+      "  ┃  1. Circle",
+      "  ┃     Round",
+      "  ┃  2. Square",
+      "  ┃     Four sides",
+      "  ┃  3. Triangle",
+      "  ┃",
+      "  ┃  enter submit  esc close",
+      "  ┃"
+    ],
+    "custom-answer-answered": [
+      "   Gold conversation             +",
+      "     Build · Alpha · 6.9s",
+      "  ┃",
+      "  ┃  many-options",
+      "  ┃",
+      "  ┃",
+      "  ┃  # Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃  Blue, Red",
+      "  ┃",
+      "     response-c577fa97e937",
+      "     Build · Alpha · 5.5s",
+      "  ┃",
+      "  ┃  custom-answer",
+      "  ┃",
+      "  ┃",
+      "  ┃  # Questions",
+      "  ┃",
+      "  ┃  Which sample shape?",
+      "  ┃  Triangle",
+      "  ┃",
+      "     response-8651df5bf566",
+      "     Build · Alpha · 4.0s",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "last": [
+      "   Gold conversation             +",
+      "     Build · Alpha · 6.9s",
+      "  ┃",
+      "  ┃  many-options",
+      "  ┃",
+      "  ┃",
+      "  ┃  # Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃  Blue, Red",
+      "  ┃",
+      "     response-c577fa97e937",
+      "     Build · Alpha · 5.5s",
+      "  ┃",
+      "  ┃  custom-answer",
+      "  ┃",
+      "  ┃",
+      "  ┃  # Questions",
+      "  ┃",
+      "  ┃  Which sample shape?",
+      "  ┃  Triangle",
+      "  ┃",
+      "     response-8651df5bf566",
+      "     Build · Alpha · 4.0s",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ]
+  },
+  "rows": [
+    {
+      "seq": 4,
+      "type": "user",
+      "text": "first-message",
+      "parts": []
+    },
+    {
+      "seq": 5,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-d8bde2f04a3c"
+        }
+      ]
+    },
+    {
+      "seq": 11,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 17,
+      "type": "user",
+      "text": "two-questions",
+      "parts": []
+    },
+    {
+      "seq": 18,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "tool",
+          "name": "question",
+          "state": {
+            "status": "completed",
+            "content": [
+              {
+                "type": "text",
+                "text": "User has answered your questions: \"Which sample colour?\"=\"Blue\", \"Which sample shape?\"=\"Square\". You can now continue with the user's answers in mind."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "seq": 26,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-5400c94e664c"
+        }
+      ]
+    },
+    {
+      "seq": 32,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 36,
+      "type": "user",
+      "text": "many-options",
+      "parts": []
+    },
+    {
+      "seq": 37,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "tool",
+          "name": "question",
+          "state": {
+            "status": "completed",
+            "content": [
+              {
+                "type": "text",
+                "text": "User has answered your questions: \"Which sample colour?\"=\"Blue, Red\". You can now continue with the user's answers in mind."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "seq": 45,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-c577fa97e937"
+        }
+      ]
+    },
+    {
+      "seq": 51,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 55,
+      "type": "user",
+      "text": "custom-answer",
+      "parts": []
+    },
+    {
+      "seq": 56,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "tool",
+          "name": "question",
+          "state": {
+            "status": "completed",
+            "content": [
+              {
+                "type": "text",
+                "text": "User has answered your questions: \"Which sample shape?\"=\"Triangle\". You can now continue with the user's answers in mind."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "seq": 64,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-8651df5bf566"
+        }
+      ]
+    },
+    {
+      "seq": 70,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    }
+  ]
+}

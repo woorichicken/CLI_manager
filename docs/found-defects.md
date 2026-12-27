@@ -3,7 +3,7 @@ description: When touching an area that misbehaves, or when triaging a report ag
 authority: Defects observed in this repository and deliberately not fixed yet
 status: active
 owner: maintainer
-last-reviewed: 2026-12-25
+last-reviewed: 2026-12-28
 ---
 
 # Found Defects
@@ -26,6 +26,22 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 ### ❓ 새 세션 창에서 한글 조합 중 Enter가 제출로 이어진다
 - 2026-12-27 T1801에서 Electron의 `Input.imeSetComposition`으로 한글을 넣고 `isComposing`이 참인 Enter를 확인했다. `NewSessionDialog.tsx`의 Name과 Folder on host는 세션 만들기를 호출한다. Project는 선택하거나 제출하지 않는다.
 - 공용 부품 적용 전후 동작을 유지했다. 실제 입력기에서 한글 확정 키를 누를 때도 제출되는지 확인한 뒤 제출 조건을 정한다.
+
+### ❓ 맥 터미널에 직접 붙여넣을 때 평문이 없으면 빈 표식이 나갈 수 있다
+
+xterm 6.0.0의 `Clipboard.ts`는 붙여넣기 이벤트에 평문이 없어도 터미널이 요청한 붙여넣기 표식을 만든다. `TerminalView.tsx`는 이를 그대로 보낸다. T1864에서 막은 Chat·제어 API와 달리 사람이 직접 붙여넣는 동작에는 앱이 Enter를 덧붙이지 않는다. 그림 붙여넣기 등 CLI 고유 동작을 유지할지 정하기 전까지 이 경로는 그대로 둔다. 소스만 확인했고 시스템 클립보드는 사용하지 않았다.
+
+### 🐛 일부 OpenCode 화면 명령은 실행 뒤에도 Chat에 확인하지 못했다고 표시된다
+
+T1867에서 OpenCode 2.5.1의 `/q`와 `/quit`는 종료하고, `/und`는 첫 글을 되돌렸다. 한 턴짜리 대화에서 `/find`는 `/btw` 후보를 남겼다. 네 경우 모두 Chat은 실행을 확인하지 못했다고 알린다. Enter는 한 번만 보낸다. 화면이 바뀌었거나 닫힌 경우 추가 Enter가 다른 동작을 할 수 있어 터미널에서 결과를 확인한다.
+
+### 🐛 OpenCode가 여러 줄을 접어 붙여넣으면 맨 끝에 공백이 남는다
+
+OpenCode 2.5.1에서 T1830의 세 줄을 직접 치면 28자, 한 번에 붙여넣으면 29자다(제보 84). 줄마다 따로 보내는 방법은 입력칸이 스크롤될 때 일부 줄을 잃었다(T1857). 작은 창에서도 전체 글이 들어가도록 한 번에 붙여넣고, 골드셋 08번의 원문 일치 검사는 통과로 세지 않는다.
+
+### 🐛 Codex가 빈 입력칸에 장식을 그리면 Chat이 초안으로 읽는다
+
+2026-12-27에 T1854를 준비하면서 Codex 0.178.0을 빈 홈에서 띄웠다. 기본 화면의 `›` 옆과 힌트 뒤에 점 문자가 그려지는 동안 `TerminalMirror.codexInput`이 입력을 읽어 Chat 전송이 `input_busy`로 거절됐다. `[tui]`의 `animations = false`로 같은 시험에서 명령 메뉴가 열렸다. 장식과 실제 점 문자 입력을 구분할 근거가 필요하다. 피드백 93.
 
 <a id="html-resize-drag"></a>
 ### 🐛 맥 HTML 미리보기에서 본문 위로 끌면 폭이 그대로일 때가 있다

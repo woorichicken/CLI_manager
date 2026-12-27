@@ -1,0 +1,88 @@
+{
+  "version": "opencode v2.5.1",
+  "cases": [
+    {
+      "name": "unmatched",
+      "input": "/gold-probe",
+      "expected": "Unmatched literal slash command stays in Terminal and returns to Chat without submission",
+      "main": {
+        "pass": true,
+        "actual": "draft=true, retained=true, rows=0"
+      },
+      "before": {
+        "pass": false,
+        "actual": "draft=false, retained=true, rows=0"
+      }
+    }
+  ],
+  "screens": {
+    "home": [
+      "                                                                 ▄",
+      "                                █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█",
+      "                                █  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀",
+      "                                ▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀",
+      "              ┃",
+      "              ┃  Ask anything… \"What is the tech stack of this project?\"",
+      "              ┃",
+      "              ┃  Build · Alpha Gold",
+      "              ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "              <project>                                 shift+tab agents  ctrl+p commands",
+      "                                                                                                2.5.1"
+    ],
+    "unmatched": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 21ms",
+      "  ┃ No matching commands                                                                            ┃",
+      "  ┃",
+      "  ┃  /gold-probe",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "last": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 21ms",
+      "  ┃ No matching commands                                                                            ┃",
+      "  ┃",
+      "  ┃  /gold-probe",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ]
+  },
+  "rows": [
+    {
+      "seq": 4,
+      "type": "user",
+      "text": "first-message",
+      "parts": []
+    },
+    {
+      "seq": 5,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-d8bde2f04a3c"
+        }
+      ]
+    },
+    {
+      "seq": 11,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    }
+  ]
+}

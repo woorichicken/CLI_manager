@@ -1,0 +1,371 @@
+{
+  "version": "opencode v2.5.1",
+  "cases": [
+    {
+      "name": "Chat-full",
+      "input": "elsewhere · Chat /goldreview",
+      "expected": "Exactly one user row equal to the native expansion",
+      "main": {
+        "pass": true,
+        "actual": "rows=1, native=true, sender=sent"
+      },
+      "before": {
+        "pass": false,
+        "actual": "rows=0, native=false, sender=unconfirmed"
+      }
+    },
+    {
+      "name": "Chat-prefix",
+      "input": "elsewhere · Chat /goldrev",
+      "expected": "Exactly one user row equal to the native expansion",
+      "main": {
+        "pass": true,
+        "actual": "rows=1, native=true, sender=sent"
+      },
+      "before": {
+        "pass": false,
+        "actual": "rows=0, native=false, sender=unconfirmed"
+      }
+    },
+    {
+      "name": "clim-full",
+      "input": "elsewhere · clim /goldreview",
+      "expected": "Exactly one user row equal to the native expansion",
+      "main": {
+        "pass": true,
+        "actual": "rows=1, native=true, sender=exit-6"
+      },
+      "before": {
+        "pass": false,
+        "actual": "rows=0, native=false, sender=exit-1"
+      }
+    },
+    {
+      "name": "clim-prefix",
+      "input": "elsewhere · clim /goldrev",
+      "expected": "Exactly one user row equal to the native expansion",
+      "main": {
+        "pass": true,
+        "actual": "rows=1, native=true, sender=exit-6"
+      },
+      "before": {
+        "pass": false,
+        "actual": "rows=0, native=false, sender=exit-1"
+      }
+    }
+  ],
+  "screens": {
+    "home": [
+      "                                                                 ▄",
+      "                                █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█",
+      "                                █  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀",
+      "                                ▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀",
+      "              ┃",
+      "              ┃  Ask anything… \"What is the tech stack of this project?\"",
+      "              ┃",
+      "              ┃  Build · Alpha Gold",
+      "              ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "              <project>/nested                          shift+tab agents  ctrl+p commands",
+      "                                                                                                2.5.1"
+    ],
+    "native": [
+      " • Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 27ms",
+      "  ┃",
+      "  ┃  Expanded elsewhere",
+      "  ┃",
+      "     response-1edaeb109701",
+      "     Build · Alpha · 15ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>/nested                                                  shift+tab agents  ctrl+p commands"
+    ],
+    "Chat-full": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 27ms",
+      "  ┃",
+      "  ┃  Expanded elsewhere",
+      "  ┃",
+      "     response-1edaeb109701",
+      "     Build · Alpha · 15ms",
+      "  ┃",
+      "  ┃  Expanded elsewhere",
+      "  ┃",
+      "     response-1edaeb109701",
+      "     Build · Alpha · 13ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>/nested                                                  shift+tab agents  ctrl+p commands"
+    ],
+    "Chat-prefix": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 27ms",
+      "  ┃",
+      "  ┃  Expanded elsewhere",
+      "  ┃",
+      "     response-1edaeb109701",
+      "     Build · Alpha · 15ms",
+      "  ┃",
+      "  ┃  Expanded elsewhere",
+      "  ┃",
+      "     response-1edaeb109701",
+      "     Build · Alpha · 13ms",
+      "  ┃",
+      "  ┃  Expanded elsewhere",
+      "  ┃",
+      "     response-1edaeb109701",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>/nested                                                  shift+tab agents  ctrl+p commands"
+    ],
+    "clim-full": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  Expanded elsewhere",
+      "  ┃",
+      "     response-1edaeb109701",
+      "     Build · Alpha · 15ms",
+      "  ┃",
+      "  ┃  Expanded elsewhere",
+      "  ┃",
+      "     response-1edaeb109701",
+      "     Build · Alpha · 13ms",
+      "  ┃",
+      "  ┃  Expanded elsewhere",
+      "  ┃",
+      "     response-1edaeb109701",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃  Expanded elsewhere",
+      "  ┃",
+      "     response-1edaeb109701",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>/nested                                                  shift+tab agents  ctrl+p commands"
+    ],
+    "clim-prefix": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  Expanded elsewhere",
+      "  ┃",
+      "     response-1edaeb109701",
+      "     Build · Alpha · 13ms",
+      "  ┃",
+      "  ┃  Expanded elsewhere",
+      "  ┃",
+      "     response-1edaeb109701",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃  Expanded elsewhere",
+      "  ┃",
+      "     response-1edaeb109701",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃  Expanded elsewhere",
+      "  ┃",
+      "     response-1edaeb109701",
+      "     Build · Alpha · 17ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>/nested                                                  shift+tab agents  ctrl+p commands"
+    ],
+    "last": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  Expanded elsewhere",
+      "  ┃",
+      "     response-1edaeb109701",
+      "     Build · Alpha · 13ms",
+      "  ┃",
+      "  ┃  Expanded elsewhere",
+      "  ┃",
+      "     response-1edaeb109701",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃  Expanded elsewhere",
+      "  ┃",
+      "     response-1edaeb109701",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃  Expanded elsewhere",
+      "  ┃",
+      "     response-1edaeb109701",
+      "     Build · Alpha · 17ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>/nested                                                  shift+tab agents  ctrl+p commands"
+    ]
+  },
+  "rows": [
+    {
+      "seq": 4,
+      "type": "user",
+      "text": "first-message",
+      "parts": []
+    },
+    {
+      "seq": 5,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-d8bde2f04a3c"
+        }
+      ]
+    },
+    {
+      "seq": 11,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 17,
+      "type": "user",
+      "text": "Expanded elsewhere",
+      "parts": []
+    },
+    {
+      "seq": 18,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-1edaeb109701"
+        }
+      ]
+    },
+    {
+      "seq": 24,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 28,
+      "type": "user",
+      "text": "Expanded elsewhere",
+      "parts": []
+    },
+    {
+      "seq": 29,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-1edaeb109701"
+        }
+      ]
+    },
+    {
+      "seq": 35,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 39,
+      "type": "user",
+      "text": "Expanded elsewhere",
+      "parts": []
+    },
+    {
+      "seq": 40,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-1edaeb109701"
+        }
+      ]
+    },
+    {
+      "seq": 46,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 50,
+      "type": "user",
+      "text": "Expanded elsewhere",
+      "parts": []
+    },
+    {
+      "seq": 51,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-1edaeb109701"
+        }
+      ]
+    },
+    {
+      "seq": 57,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 61,
+      "type": "user",
+      "text": "Expanded elsewhere",
+      "parts": []
+    },
+    {
+      "seq": 62,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-1edaeb109701"
+        }
+      ]
+    },
+    {
+      "seq": 68,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    }
+  ]
+}

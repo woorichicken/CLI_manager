@@ -1,3 +1,4 @@
+import { EMPTY_SHELL_MESSAGE, emptyOpenCodeShell } from './opencodeCommands'
 import { FOREGROUND_READ_MS, type ForegroundReader } from './shellPrompt'
 import type { ResourceHistory } from './resources/ResourceHistory'
 import { readAtRequest, readHistoryRequest } from './resources/requests'
@@ -257,8 +258,30 @@ const LOOKS_BEFORE_WRITE = 5
 const screenBehind = (written: boolean): ControlApiError =>
     inputStopped(SCREEN_BEHIND_CODE, `This app's copy of the screen has not caught up with the terminal, so ${written ? 'nothing more' : 'nothing'} was typed. Look at the terminal itself and go on there.`, written)
 
-const submissionUnknown = (): ControlApiError =>
-    inputStopped(OUTCOME_UNKNOWN_CODE, "The text was typed and Enter pressed, but this app's copy of the screen stopped following the terminal, so whether it went in is not known. Look at the terminal itself.", true)
+const submissionUnknown = (message = "The text was typed and Enter pressed, but this app's copy of the screen stopped following the terminal, so whether it went in is not known. Look at the terminal itself."): ControlApiError =>
+    inputStopped(OUTCOME_UNKNOWN_CODE, message, true)
+
+function requireOpenCodeBody(text: string): void {
+    if (emptyOpenCodeShell(text)) throw new ControlApiError(400, 'bad_request', EMPTY_SHELL_MESSAGE, { written: false })
+}
+
+function pasteText(text: string, agent?: string): string {
+    // An empty paste can ask the receiving CLI to read the system clipboard.
+    if (!text) return ''
+    // Claude and Codex receive nonempty whitespace inside paste markers as before.
+    if (agent === 'opencode' && !text.trim()) {
+        if (/^ *$/.test(text)) return text
+        throw inputBusy('Cannot paste blank input containing control characters.')
+    }
+    return `\x1b[200~${text}\x1b[201~`
+}
+
+function checkOpencodeRetry(box: ReturnType<TerminalMirror['opencodeInput']>, text: string): void {
+    // Enter can pick a slash command or finish a mention, even when the draft still starts with the same words.
+    if (!box || !holdsOnly(box, text) || text.trimStart().startsWith('/') || /@\S*$/.test(text.trimEnd())) {
+        throw submissionUnknown('Could not confirm submission after Enter. Check the input box.')
+    }
+}
 
 function stoppedByRelease(written: boolean): ControlApiError {
     return inputStopped('disconnected', 'The session was released or closed after this input was received, or its terminal was replaced by a new one, so the input stopped.', written)
@@ -1926,18 +1949,23 @@ export class ControlApiService {
         const plainLoop = initialScreen?.at(-1)?.trim() === '>' ? initialScreen : undefined
         const readsKeys = box || this.deps.mirror.bracketedPaste(terminalId) ? 0 : null
         const line = text.replace(/[\r\n]+/g, ' ')
+        if (agent === 'opencode') requireOpenCodeBody(line)
         await this.settleAfterEscape(terminalId)
         const looked = await this.lookBeforeWrite(terminalId, async () => !(await shellLeft()))
         if (looked !== 'ready') return looked === 'behind' ? 'behind' : 'ended'
         if (this.deps.mirror.showsAwaitingInput(terminalId)) return 'asking'
         const typedAt = Date.now()
+        const typedSince = performance.now()
+        let enterSince = typedSince
         if (!write(this.encodeText(terminalId, line, false, agent))) return stopped() ?? 'gone'
         await sleep(submitDelay(line.length))
         let asked = false
-        const enter = async (): Promise<boolean> => {
+        const enter = async (retry = false, completed?: string): Promise<boolean> => {
             const seen = await this.lookBeforeWrite(terminalId, async () => !(await shellLeft()))
             if (seen === 'behind') throw screenBehind(true)
             asked = seen === 'ready' && this.deps.mirror.showsAwaitingInput(terminalId, 'guard', line, { agent })
+            if (retry && seen === 'ready' && !asked && agent === 'opencode') this.checkOpenCodeEnter(terminalId, line, typedSince, enterSince, completed)
+            if (!retry) enterSince = performance.now()
             return seen === 'ready' && !asked && write('\r')
         }
         const entered = await enter().catch((error: unknown) => {
@@ -1946,7 +1974,7 @@ export class ControlApiService {
         })
         if (entered === null) return 'stuck'
         if (!entered) return stopped() === 'released' ? 'released' : asked ? 'asked' : 'lost'
-        const submitted = await this.confirmSubmitted(terminalId, line, enter, readsKeys, agent, plainLoop).catch((error: unknown) => {
+        const submitted = await this.confirmSubmitted(terminalId, line, enter, readsKeys, agent, { plainLoop }).catch((error: unknown) => {
             if (error instanceof ControlApiError && error.code === OUTCOME_UNKNOWN_CODE) return null
             throw error
         })
@@ -2156,16 +2184,17 @@ export class ControlApiService {
         if (input.text !== undefined) {
             const submit = input.submit !== false
             let text = submit ? input.text.replace(/[\r\n]+$/, '') : input.text
+            const kind = agent ?? this.agentOf(sessionId)
             const bot = input.botPreamble && submit ? this.botOwingPreamble(sessionId, text) : null
+            if (!bot && input.botPreamble && submit && input.otherwise !== undefined) text = input.otherwise
+            if (kind === 'opencode') requireOpenCodeBody(text)
             if (bot) {
                 text = withBotPreamble(bot, text)
                 if (text.length > MAX_TEXT_LENGTH) throw new ControlApiError(413, BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong(text.length - MAX_TEXT_LENGTH))
                 this.preambleClaims.add(sessionId)
-            } else if (input.botPreamble && submit && input.otherwise !== undefined) {
-                text = input.otherwise
             }
             try {
-                const kind = agent ?? this.agentOf(sessionId)
+                let recordedText = text
                 const notice = input.noticeSince !== undefined && (kind === 'codex' || kind === 'claude')
                 const interrupted = () => input.noticeSince !== undefined && this.deps.terminals.noticeInterruptedSince(sessionId, input.noticeSince)
                 const placeholdersBefore = !notice && text.length > 0 && submit ? await this.pastePlaceholders(sessionId, kind) : 0
@@ -2177,11 +2206,25 @@ export class ControlApiService {
                     this.refuseUnwanted(sessionId, finalCheck, agent)
                     if (interrupted()) throw inputBusy(DRAFT_WOULD_MIX)
                     if (notice && noticeBox(this.promptBox(sessionId, kind), text, kind) !== 'empty') throw screenBehind(false)
-                    write(this.encodeText(sessionId, text, !!input.checkCronTarget, kind))
+                    const shell = kind === 'opencode' && !/[\r\n]/.test(text) && text.startsWith('!')
+                    if (shell) {
+                        // Even forced input must not turn a question or a person's draft into a shell command.
+                        if (!knowsScreen) throw screenBehind(false)
+                        if (hadQuestion || this.deps.mirror.showsAwaitingInput(sessionId)) throw newQuestion()
+                        if (this.deps.mirror.opencodeInput(sessionId)?.typed !== '') throw inputBusy(DRAFT_WOULD_MIX)
+                    }
+                    // End a mention before Enter can select it. Keep unsent drafts editable.
+                    const mention = kind === 'opencode' && submit && !shell && /(?:^|\s)@\S*$/.test(text)
+                    if (mention && this.deps.mirror.bracketedPaste(sessionId)) recordedText += ' '
+                    write(this.encodeText(sessionId, recordedText, !!input.checkCronTarget, kind, shell))
                     typed = true
                     if (!submit) unsent = text
                 }
-                const pressEnter = async (retry = false): Promise<boolean> => {
+                let idleDraft = false
+                let enterAt = 0
+                const inputSince = performance.now()
+                let enterSince = inputSince
+                const pressEnter = async (retry = false, completed?: string): Promise<boolean> => {
                     if (notice) {
                         const front = await this.lookBeforeWrite(sessionId, () => this.noticeCanProceed(sessionId))
                         if (front !== 'ready' || this.deps.mirror.hasExited(sessionId)) return false
@@ -2192,6 +2235,19 @@ export class ControlApiService {
                     if (text.length === 0) this.refuseUnwanted(sessionId, finalCheck, agent)
                     if (interrupted()) return false
                     if (notice && retry && noticeBox(this.promptBox(sessionId, kind), text, kind) !== 'exact') return false
+                    if (!retry && (kind === 'claude' || kind === 'codex') && !text.trimStart().startsWith('/')) {
+                        const box = this.promptBox(sessionId, kind)
+                        idleDraft = !!box && !box.clipped && !box.hiddenAbove && holdsOnly(box, text) &&
+                            this.deps.mirror.screenStatus?.(sessionId).busy === false
+                    }
+                    if (retry && kind === 'opencode') {
+                        if (!knowsScreen) throw submissionUnknown()
+                        this.checkOpenCodeEnter(sessionId, text, inputSince, enterSince, completed)
+                    }
+                    if (!retry) {
+                        enterAt = Date.now()
+                        enterSince = performance.now()
+                    }
                     write('\r')
                     return true
                 }
@@ -2203,8 +2259,17 @@ export class ControlApiService {
                         if (result === 'unknown' || this.deps.mirror.hasExited(sessionId)) throw submissionUnknown()
                         submitted = result === 'sent'
                     } else {
+                        const conversation = !own.remote && !keys.length && !input.force && !input.checkCronTarget ? own.cliSessionId : undefined
                         submitted = await pressEnter()
-                        if (submitted && text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, pressEnter, placeholdersBefore, kind)
+                        if (submitted && text.length > 0) {
+                            try {
+                                submitted = await this.confirmSubmitted(sessionId, text, pressEnter, placeholdersBefore, kind, { idleDraft })
+                            } catch (error) {
+                                if (!(error instanceof ControlApiError) || error.code !== OUTCOME_UNKNOWN_CODE || !conversation ||
+                                    !await this.recordedAfterEnter(sessionId, conversation, kind, recordedText, enterAt)) throw error
+                                submitted = true
+                            }
+                        }
                     }
                     // a shell in front now: the box is empty because the agent ended, which does not say it took the text
                     if (input.requireForeground === 'not-shell' && await this.shellLeft(sessionId, command)) throw agentEnded()
@@ -2381,38 +2446,84 @@ export class ControlApiService {
         return state === 'exact' || state === 'fold' ? 'left' : 'unknown'
     }
 
+    /** A fast question can cover the composer before the first empty frame. Only a new, matching
+     * user turn on this Mac can confirm it. A remote clock cannot be compared with our Enter. */
+    private async recordedAfterEnter(sessionId: string, conversation: string, agent: string | undefined, text: string, enterAt: number): Promise<boolean> {
+        if (!this.deps.conversationSnapshot || !enterAt || !agent || text.trimStart().startsWith('/')) return false
+        try {
+            const snapshot = await this.deps.conversationSnapshot(sessionId, 4)
+            const current = this.findSession(sessionId)?.session
+            if (snapshot.unavailable || snapshot.remoteHost || snapshot.agent !== agent || snapshot.conversationId !== conversation ||
+                current?.cliSessionId !== conversation || current.remote) return false
+            const user = snapshot.turns.findLast(turn => turn.role === 'user')
+            const part = user?.parts[0]
+            const recordedAt = user?.ts ? Date.parse(user.ts) : 0
+            return recordedAt > enterAt && recordedAt <= Date.now() && user?.parts.length === 1 && part?.kind === 'text' && part.text === text
+        } catch {
+            return false
+        }
+    }
+
+    /** Called after the last flush, without yielding before the write. */
+    private checkOpenCodeEnter(id: string, text: string, since: number, enterSince: number, completed?: string): void {
+        // A press or a release can open a dialog over the input, and a late screen does not show it yet.
+        if (this.deps.terminals.mouseButtonSince?.(id, enterSince)) {
+            throw submissionUnknown('The mouse was used in the terminal after Enter. Check the input box.')
+        }
+        const box = this.promptBox(id, 'opencode')
+        if (!completed) return checkOpencodeRetry(box, text)
+        if (box?.completedCommand !== completed || this.deps.mirror.showsAwaitingInput(id) ||
+            this.deps.terminals.noticeInterruptedSince?.(id, since)) {
+            throw submissionUnknown('The command or screen changed after completion. Check the input box.')
+        }
+    }
+
     /** The prompt left the input after Enter; if it never did, Enter is pressed again (a lost Enter, T19 · T305). */
     private async confirmSubmitted(
-        sessionId: string, text: string, pressEnter: () => Promise<boolean | void>,
-        placeholdersBefore: number | null = 0, agent?: string, plainLoop?: string[]
+        sessionId: string, text: string, pressEnter: (retry: boolean, completed?: string) => Promise<boolean | void>,
+        placeholdersBefore: number | null = 0, agent?: string,
+        { plainLoop, idleDraft = false }: { plainLoop?: string[]; idleDraft?: boolean } = {}
     ): Promise<boolean> {
         const head = text.replace(/\s+/g, ' ').trim().slice(0, SUBMIT_HEAD_CHARS)
         if (!head) return true
+        const covered = () => submissionUnknown('A question or menu appeared after Enter. Could not confirm submission. Check the input box after answering it.')
         // the first Enter is out: a later one that is withheld leaves it open whether that one took
-        const pressAgain = (): Promise<boolean | void> => pressEnter().catch((error: unknown) => {
+        const pressAgain = (completed?: string): Promise<boolean | void> => pressEnter(true, completed).catch((error: unknown) => {
+            if (error instanceof ControlApiError && error.code === 'awaiting_input') throw covered()
             throw error instanceof ControlApiError && error.code === SCREEN_BEHIND_CODE ? submissionUnknown() : error
         })
         const kind = agent ?? this.findSession(sessionId)?.session.cliToolName ?? this.deps.pendingAgent?.(sessionId)
+        // the stored tool name outlives the agent: with only the shell left in front, a command is a shell command
+        const boxRead = (kind === 'claude' || kind === 'codex') && (await this.frontIsShell(sessionId)) !== true
+        let started = placeholdersBefore !== null
+        const slashMenu = () => boxRead && started && head.startsWith('/')
         const input = async (): Promise<ReturnType<TerminalMirror['inputBox']>> => {
             if ((await this.deps.mirror.flush(sessionId)) === false) throw submissionUnknown()
-            return this.promptBox(sessionId, kind)
+            // A question can hide a draft. Codex even marks the selected option with its input glyph.
+            // A slash command in a running Claude or Codex can itself open the panel.
+            const box = this.promptBox(sessionId, kind)
+            if ((boxRead || kind === 'opencode') && !slashMenu() && this.deps.mirror.showsAwaitingInput(sessionId, 'guard', text, { agent: kind })) {
+                if (boxRead && box && holdsOnly(box, text)) {
+                    throw inputStopped('awaiting_input', 'A question appeared and the text is still in the input box. Enter was not pressed again.', true)
+                }
+                throw covered()
+            }
+            return box
         }
         const holds = (box: ReturnType<TerminalMirror['inputBox']>): boolean =>
             box !== null && (holdsWords(box, head) || countPastePlaceholders(box.typed) > (placeholdersBefore ?? 0))
         if (kind === 'opencode') {
-            return this.confirmOpencodeSubmitted(sessionId, input, holds, pressAgain)
+            return this.confirmOpencodeSubmitted(sessionId, text, input, holds, pressAgain)
         }
-        // the stored tool name outlives the agent: with only the shell left in front, a command is a shell command
-        const boxRead = (kind === 'claude' || kind === 'codex') && (await this.frontIsShell(sessionId)) !== true
         let retryUnsafe = false
-        let started = placeholdersBefore !== null
+        let workStarted = false
         const readBox = async (): Promise<'in' | 'gone' | 'unread'> => {
             const box = await input()
             // An agent whose box this app reads and that shows none now: gone only when the screen moved on — a turn
-            // working, a question, or a `/` command's panel (not from an agent still starting).
+            // working or a `/` command's panel (not from an agent still starting).
             // A blank or unread screen proves nothing, and Enter is not pressed into it again.
             if (box === null) {
-                if (!boxRead || (started && head.startsWith('/')) || this.screenMovedOn(sessionId)) return 'gone'
+                if (!boxRead || slashMenu() || this.deps.mirror.screenStatus(sessionId).busy) return 'gone'
                 if (plainLoop) {
                     const rows = this.deps.mirror.screen(sessionId)
                     const echo = `> ${head}`
@@ -2421,6 +2532,9 @@ export class ControlApiService {
                 return 'unread'
             }
             started = true
+            // A newly busy agent and the visible, emptied draft are independent evidence of submission.
+            workStarted = idleDraft && boxRead && !box.clipped && !box.hiddenAbove && !box.typed.trim() &&
+                this.deps.mirror.screenStatus(sessionId).busy
             const tail = showsTailOf(box, text)
             // A collapsed paste (including one with a trailing newline swallowed by Codex)
             // still occupies the box. Its character count cannot prove whose text is there.
@@ -2429,6 +2543,7 @@ export class ControlApiService {
         }
         const goneTwice = async (): Promise<boolean> => {
             if ((await readBox()) !== 'gone') return false
+            if (workStarted) return true
             await sleep(SUBMIT_CONFIRM_POLL_MS)
             return (await readBox()) === 'gone'
         }
@@ -2450,45 +2565,85 @@ export class ControlApiService {
     /**
      * OpenCode 2.5.1 empties its input on Enter and, when the turn ends before an answer, puts the prompt back about
      * 300ms later (QA 12-17 e901c83a): an input seen drawn and empty twice in a row took the Enter, and the prompt
-     * coming back is not a lost Enter — pressing again sent it once more. No input drawn (null, a redraw) is not
-     * «empty»; a window with no input drawn at all ends as the general rule does, with the prompt gone.
+     * coming back is not a lost Enter — pressing again sent it once more. Other words in the input are the next draft,
+     * unless ours can change there (a command, a shell line, a mention). No input drawn (null, a redraw) is not
+     * «empty». A missing input at the retry deadline also cannot justify another Enter.
      */
     private async confirmOpencodeSubmitted(
-        sessionId: string,
+        sessionId: string, text: string,
         input: () => Promise<ReturnType<TerminalMirror['inputBox']>>,
         holds: (box: ReturnType<TerminalMirror['inputBox']>) => boolean,
-        pressEnter: () => Promise<boolean | void>
+        pressEnter: (completed?: string) => Promise<boolean | void>
     ): Promise<boolean> {
-        let emptyLooks = 0
-        let taken = false
-        for (let attempt = 0; attempt <= SUBMIT_RETRIES; attempt++) {
+        const command = /^\/\S+$/.test(text)
+        const ours = text.replace(/\s/g, '')
+        const plain = !/^[/!]/.test(ours) && !/@\S*$/.test(text.trimEnd())
+        const isNextDraft = (box: NonNullable<ReturnType<TerminalMirror['inputBox']>>): boolean => {
+            const shown = box.typed.replace(/\s/g, '')
+            return plain && !holds(box) && !ours.includes(shown) && !shown.includes(ours.slice(-SUBMIT_HEAD_CHARS))
+        }
+        const started = Date.now()
+        const typedSince = performance.now()
+        const undoShown = () => this.deps.mirror.screen(sessionId).some((line, index, rows) =>
+            /^\s*┃\s+\d+ messages? reverted\s*$/.test(line) && /^\s*┃\s+ctrl\+x r or \/redo to restore\s*$/.test(rows[index + 1] ?? ''))
+        const undo = text === '/undo' && !undoShown()
+        const read = async () => {
+            const box = await input()
+            if (command && this.deps.terminals.noticeInterruptedSince?.(sessionId, typedSince)) throw submissionUnknown()
+            return box
+        }
+        attempts: for (let attempt = 0; attempt <= SUBMIT_RETRIES; attempt++) {
             const deadline = Date.now() + SUBMIT_CONFIRM_MS
-            let emptySince: number | null = null
-            let drawn = false
+            let emptyLooks = 0
+            let sawDraft = false
+            let completion: string | undefined
             while (Date.now() < deadline) {
-                const box = await input()
-                if (box === null) {
-                    emptySince = null
-                } else if (holds(box)) {
-                    drawn = true
-                    if (taken) return true
-                    emptyLooks = 0
-                    emptySince = null
-                } else {
-                    drawn = true
-                    emptyLooks++
-                    if (emptyLooks >= 2) taken = true
-                    emptySince ??= Date.now()
-                    if (Date.now() - emptySince >= SUBMIT_CONFIRM_POLL_MS) return true
+                const box = await read()
+                if (box !== null) {
+                    if (box.typed === '') {
+                        // With slow output we may still see the empty prompt from before typing.
+                        // Once we see the draft, two empty reads suffice even for a bare path.
+                        const settled = !command || sawDraft || Date.now() - started >= 2 * SUBMIT_CONFIRM_POLL_MS
+                        if (++emptyLooks >= 2 && settled) return true
+                    } else if (isNextDraft(box)) {
+                        if (++emptyLooks >= 2 && Date.now() - started >= 2 * SUBMIT_CONFIRM_POLL_MS) return true
+                    } else {
+                        // A different draft alone could be another completion. Require
+                        // OpenCode's new revert notice and never resubmit a restored command.
+                        if (undo && undoShown()) {
+                            if (box.typed.startsWith('/')) throw submissionUnknown()
+                            return true
+                        }
+                        const word = box.completedCommand
+                        if (completion) {
+                            if (emptyLooks || word !== completion) throw submissionUnknown()
+                            if ((await pressEnter(completion)) === false) return false
+                            continue attempts
+                        }
+                        sawDraft = true
+                        emptyLooks = 0
+                        // /rot can become /ops/rotate. Re-read after the screen settles:
+                        // /etc/hosts also looks like a completion until the first Enter clears it.
+                        if (command && attempt === 0 && word &&
+                            (word.startsWith(text) || word.slice(word.lastIndexOf('/')).startsWith(text))) {
+                            completion = word
+                            await sleep(SUBMIT_CONFIRM_POLL_MS)
+                            continue
+                        }
+                    }
                 }
                 await sleep(SUBMIT_GONE_POLL_MS)
             }
-            if (taken || !drawn) return true
+            const last = await read()
+            // A native rejection with the exact original draft is proof of non-submission.
+            // Return the words to Chat without pressing Enter on an autocomplete menu.
+            if (sawDraft && last?.unmatchedCommand === text) return false
+            checkOpencodeRetry(sawDraft ? last : null, text)
             if (attempt === SUBMIT_RETRIES) break
             console.warn(`[control-api] prompt still in the input box of ${sessionId}; pressing Enter again`)
             if ((await pressEnter()) === false) return false
         }
-        return !holds(await input())
+        return false
     }
 
     private async frontIsShell(sessionId: string): Promise<boolean | null> {
@@ -2533,11 +2688,6 @@ export class ControlApiService {
         const { terminals } = this.deps
         return terminals.hasTerminal(sessionId) && !(await terminals.hasChildProcess(sessionId, true))
             && (await this.frontIsShell(sessionId)) === true
-    }
-
-    private screenMovedOn(sessionId: string): boolean {
-        const status = this.deps.mirror.screenStatus(sessionId)
-        return status.busy || status.question !== null
     }
 
     async waitForIdle(sessionId: string, input: WaitInput = {}, afterInput?: { generation: number }): Promise<ApiWaitResult> {
@@ -4725,15 +4875,27 @@ export class ControlApiService {
         return folder ? { id: folder.id, name: folder.name } : null
     }
 
-    private encodeText(sessionId: string, text: string, requireBracketedPaste: boolean, agent?: string): string {
+    private encodeText(sessionId: string, text: string, requireBracketedPaste: boolean, agent?: string, shell = false): string {
         // Codex may absorb Enter into a rapid burst of ordinary characters, even on one line.
         const multiline = /[\r\n]/.test(text)
-        if (!multiline && (text.length < CODEX_PASTE_MIN || agent !== 'codex')) return text
+        if (!multiline && agent !== 'opencode' && (text.length < CODEX_PASTE_MIN || agent !== 'codex')) return text
         // Multi-line text: a program that asked for bracketed paste receives it
         // as one paste (Claude Code keeps it as a single prompt). A carriage
         // return would instead press Enter per line.
         if (this.deps.mirror.bracketedPaste(sessionId)) {
-            return `\x1b[200~${text.replace(/\r\n?/g, '\n')}\x1b[201~`
+            const lines = text.replace(/\r\n?/g, '\n')
+            // Only the explicit mode switch is typed. In particular, keep numeric choices inside a paste.
+            if (shell) return '!' + pasteText(lines.slice(1), agent)
+            // At 160 characters even a single line folds into a placeholder and gains a space.
+            // Keep the pieces together in one write, splitting only at Unicode code point boundaries.
+            if (agent === 'opencode' && !multiline && text.length > 60) {
+                return (text.match(/.{1,60}/gsu) ?? []).map(chunk => pasteText(chunk, agent)).join('')
+            }
+            return pasteText(lines, agent)
+        }
+        // Legacy terminals may not negotiate paste. Never type the shell switch or a numeric choice.
+        if (agent === 'opencode' && (multiline || /^\s*[!0-9]/.test(text))) {
+            throw inputBusy('OpenCode has not enabled bracketed paste. Nothing was typed.')
         }
         if (!multiline) return text
         if (requireBracketedPaste) throw new CronChangedError()

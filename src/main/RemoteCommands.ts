@@ -78,7 +78,7 @@ const FRAME_AWK = [
  * the host's home (`H <home>`), then a frame per file — `@@ S|C <bytes> <name>` and exactly that many bytes.
  * The shell only finds the files (tests, no reads); FRAME_AWK reads them.
  */
-export function remoteCommandsScript(sentinel: string): string {
+export function remoteCommandsScript(sentinel: string, openCode?: OpenCodeCommands): string {
     return [
         `printf '%s\\n' ${shQuote(sentinel)}`,
         'printf \'H %s\\n\' "$HOME"',
@@ -100,7 +100,7 @@ export function remoteCommandsScript(sentinel: string): string {
         '    [ "$(printf \'%s\' "$b" | tr \'A-Z\' \'a-z\')" = synced ] && continue',
         '    [ -f "$s/SKILL.md" ] && list S "$b" "$s/SKILL.md"',
         '  done',
-        '  [ -d "$d/commands" ] && cmds "$d/commands" "" 0',
+        ...(openCode ? [] : ['  [ -d "$d/commands" ] && cmds "$d/commands" "" 0']),
         '  return 0',
         '}',
         // command files: `a/b.md` is `a:b`, three folder levels at most; a subshell per folder keeps its variables
@@ -110,11 +110,38 @@ export function remoteCommandsScript(sentinel: string): string {
         '    case "$b" in',
         '      *.md) if [ ! -d "$e" ]; then [ -f "$e" ] && list C "$2${b%.md}" "$e"; continue; fi ;;',
         '    esac',
-        '    [ "$3" -lt 3 ] && [ -d "$e" ] && ( cmds "$e" "$2$b:" $(($3 + 1)) )',
+        `    [ "$3" -lt 3 ] && [ -d "$e" ] && ( cmds "$e" "$2$b${openCode ? '/' : ':'}" $(($3 + 1)) )`,
         '  done',
         '  return 0',
         '}',
-        `files | LC_ALL=C awk ${shQuote(FRAME_AWK)}`,
+        ...(openCode ? [
+            'commands() {',
+            '  for folder in "$1/command" "$1/commands"; do [ ! -d "$folder" ] || cmds "$folder" "" 0; done',
+            '}',
+            'roots() {',
+            `  project=${shQuote(openCode.cwd ?? '')}`,
+            '  case "$project" in "~/"*) project="$HOME/${project#??}" ;; esac',
+            // As in ancestorsToRepoRoot, stop at the closest repository. Outside one use only the current folder.
+            '  case "$project" in /*)',
+            '    base="$project"; depth=0',
+            '    while [ ! -e "$base/.git" ] && [ "$base" != "$HOME" ] && [ "$base" != "/" ] && [ "$depth" -lt 19 ]; do',
+            '      base=${base%/*}; base=${base:-/}; depth=$((depth + 1))',
+            '    done',
+            '    [ -e "$base/.git" ] || base="$project"',
+            '    while :; do',
+            '      commands "$project/.opencode"',
+            '      for d in "$project/.opencode" "$project/.agents" "$project/.claude"; do files; done',
+            '      [ "$project" != "$base" ] || break',
+            '      project=${project%/*}; project=${project:-/}',
+            '    done ;;',
+            '  esac',
+            '  config="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"',
+            '  commands "$config"',
+            '  [ "$project" = "$HOME" ] || commands "$HOME/.opencode"',
+            '  for d in "$config" "$HOME/.opencode" "$HOME/.agents" "$HOME/.claude"; do files; done',
+            '}'
+        ] : []),
+        `${openCode ? 'roots' : 'files'} | LC_ALL=C awk ${shQuote(FRAME_AWK)}`,
         'exit 0'
     ].join('\n')
 }
@@ -138,7 +165,7 @@ function cleanDescription(text: string, homes: string[]): string {
  * Reads the host's answer. What precedes the sentinel is the login profile's; a frame cut short ends
  * the list there. `macHome` is masked too: a host skill's text may name this Mac's folder.
  */
-export function parseRemoteCommands(output: Buffer, sentinel: string, macHome?: string): ChatCommand[] | null {
+export function parseRemoteCommands(output: Buffer, sentinel: string, macHome?: string, openCode = false): ChatCommand[] | null {
     const marker = Buffer.from(`${sentinel}\n`)
     const start = output.indexOf(marker)
     if (start < 0) return null
@@ -167,9 +194,11 @@ export function parseRemoteCommands(output: Buffer, sentinel: string, macHome?: 
         if (!isUserInvocable(fields)) continue
         // a skill is called by its frontmatter name when it has one (as on this Mac); a command by its path
         const name = (header[1] === 'S' ? fields.name || header[3] : header[3]).trim()
-        if (!NAME.test(name) || name.length > MAX_NAME || seen.has(name)) continue
-        seen.add(name)
+        const key = openCode ? header[1] + name : name
+        if (!NAME.test(name) || name.length > MAX_NAME || seen.has(key)) continue
+        seen.add(key)
         const entry: ChatCommand = { name, description: cleanDescription(descriptionOf(fields), homes), source: header[1] === 'S' ? 'skill' : 'command' }
+        if (openCode && header[1] === 'S') entry.trigger = '@'
         ;(header[1] === 'S' ? skills : commands).push(entry)
     }
     return [...skills, ...commands]
@@ -186,6 +215,14 @@ export interface RemoteCommandsDeps {
     now?: () => number
 }
 
+interface OpenCodeCommands {
+    cwd?: string
+}
+
+function cacheKey(host: string, openCode?: OpenCodeCommands): string {
+    return openCode ? JSON.stringify([host, 'opencode', openCode.cwd]) : host
+}
+
 interface Entry {
     at: number
     result: RemoteCommandsResult
@@ -199,23 +236,24 @@ export class RemoteCommands {
     constructor(private readonly deps: RemoteCommandsDeps) {}
 
     /** The list already read for this host (fresh or not), without asking it. */
-    peek(host: string): ChatCommand[] {
-        return this.cache.get(host)?.result.commands ?? []
+    peek(host: string, openCode?: OpenCodeCommands): ChatCommand[] {
+        return this.cache.get(cacheKey(host, openCode))?.result.commands ?? []
     }
 
     /** The host's list: from the cache while it is fresh, else one ssh (shared by callers that ask at once). */
-    forHost(host: string): Promise<RemoteCommandsResult> {
+    forHost(host: string, openCode?: OpenCodeCommands): Promise<RemoteCommandsResult> {
+        const key = cacheKey(host, openCode)
         const now = (this.deps.now ?? Date.now)()
-        const hit = this.cache.get(host)
+        const hit = this.cache.get(key)
         if (hit && now - hit.at < (hit.result.unavailable ? REMOTE_COMMANDS_RETRY_MS : REMOTE_COMMANDS_CACHE_MS)) return Promise.resolve(hit.result)
-        const running = this.pending.get(host)
+        const running = this.pending.get(key)
         if (running) return running
-        const asked = this.read(host).then((result) => {
-            this.cache.set(host, { at: (this.deps.now ?? Date.now)(), result })
-            this.pending.delete(host)
+        const asked = this.read(host, openCode).then((result) => {
+            this.cache.set(key, { at: (this.deps.now ?? Date.now)(), result })
+            this.pending.delete(key)
             return result
         })
-        this.pending.set(host, asked)
+        this.pending.set(key, asked)
         return asked
     }
 
@@ -224,12 +262,12 @@ export class RemoteCommands {
         return { commands: [], unavailable: `Host skills unavailable: not connected to ${remoteHostLabel(host)}.` }
     }
 
-    private async read(host: string): Promise<RemoteCommandsResult> {
+    private async read(host: string, openCode?: OpenCodeCommands): Promise<RemoteCommandsResult> {
         if (!isValidRemoteHost(host)) return { commands: [], unavailable: 'Host skills unavailable.' }
         const sentinel = `__CLIM_CMDS_${Math.random().toString(36).slice(2)}__`
-        const output = await this.run(host, remoteCommandsScript(sentinel))
+        const output = await this.run(host, remoteCommandsScript(sentinel, openCode))
         if (output === 'timeout') return { commands: [], unavailable: `Host skills unavailable: ${remoteHostLabel(host)} did not answer.` }
-        const commands = output ? parseRemoteCommands(output, sentinel, this.deps.macHome) : null
+        const commands = output ? parseRemoteCommands(output, sentinel, this.deps.macHome, !!openCode) : null
         if (!commands) return { commands: [], unavailable: `Host skills unavailable: could not read them on ${remoteHostLabel(host)}.` }
         return { commands }
     }

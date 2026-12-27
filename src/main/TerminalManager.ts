@@ -62,6 +62,10 @@ const POINTER_MOVE_REPORT = /^\x1b\[<(?:35|39|43|47|51|55|59|63);\d+;\d+M$/
 /** Any report of the mouse, in the encodings xterm sends: SGR, its default, and urxvt's. No key sends these bytes. */
 const MOUSE = /\x1b\[(?:<\d+;\d+;\d+[Mm]|M[^]{3}|\d+;\d+;\d+M)/
 const MOUSE_REPORT = new RegExp('^' + MOUSE.source + '$')
+const MOUSE_CODES = /\x1b\[(?:<(\d+);\d+;\d+[Mm]|M([^])[^]{2}|(\d+);\d+;\d+M)/g
+/** A press or a release. The button code has 32 set for motion and 64 for the wheel; the two older encodings add 32 to it. */
+const hasMouseButton = (data: string): boolean => [...data.matchAll(MOUSE_CODES)].some(([, sgr, byte, urxvt]) =>
+    !((sgr ? Number(sgr) : (byte ? byte.charCodeAt(0) : Number(urxvt)) - 32) & 96))
 /** How long a daemon that is there but silent is waited for at startup before the sessions start without it. */
 /** A host this slow to answer is said to the person waiting on its session, with a way out (followup8 #2). */
 const HOST_WAIT_NOTICE_MS = 1_500
@@ -344,6 +348,7 @@ export class TerminalManager {
     /** performance.now() of the last input to each session that the Control API did not write. */
     private personTypedAt = new Map<string, number>()
     private noticeInputAt = new Map<string, number>()
+    private mouseButtonAt = new Map<string, number>()
     /** Sessions told that their keys were refused during this disconnection — told once, until it is back. */
     private keysRefusedTold = new Set<string>()
     /** The host's terminals were ended on purpose (Settings, switch off — QA-05): each exit reads as a host loss. */
@@ -1104,6 +1109,7 @@ export class TerminalManager {
         if (source !== 'control' && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) {
             const now = performance.now()
             this.personTypedAt.set(id, now)
+            if (hasMouseButton(data)) this.mouseButtonAt.set(id, now)
             if (data && !NOTICE_REPORTS.test(data)) {
                 this.noticeInputAt.set(id, now)
                 if (source === 'direct') this.directInput.add(id)
@@ -1297,6 +1303,10 @@ export class TerminalManager {
         return (this.noticeInputAt.get(id) ?? -Infinity) >= at
     }
 
+    mouseButtonSince(id: string, at: number): boolean {
+        return (this.mouseButtonAt.get(id) ?? -Infinity) >= at
+    }
+
     killTerminal(id: string): void {
         const ptyProcess = this.terminals.get(id)
         if (!ptyProcess) {
@@ -1335,6 +1345,7 @@ export class TerminalManager {
         this.personTypedAt.delete(id)
         this.directInput.delete(id)
         this.noticeInputAt.delete(id)
+        this.mouseButtonAt.delete(id)
         this.startedFresh.delete(id)
         this.remoteRechecked.delete(id)
         this.clearBuffer(id)

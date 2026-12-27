@@ -1,0 +1,268 @@
+{
+  "version": "opencode v2.5.1",
+  "cases": [
+    {
+      "name": "narrow-question",
+      "input": "60 columns → question",
+      "expected": "Detect the request and answer through Chat in 60 columns"
+    },
+    {
+      "name": "narrow-permission",
+      "input": "60 columns → permission",
+      "expected": "Detect the request and answer through Chat in 60 columns"
+    }
+  ],
+  "screens": {
+    "home": [
+      "                                                                 ▄",
+      "                                █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█",
+      "                                █  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀",
+      "                                ▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀",
+      "              ┃",
+      "              ┃  Ask anything… \"What is the tech stack of this project?\"",
+      "              ┃",
+      "              ┃  Build · Alpha Gold",
+      "              ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "              <project>                                 shift+tab agents  ctrl+p commands",
+      "                                                                                                2.5.1"
+    ],
+    "question": [
+      " ? Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 17ms",
+      "  ┃",
+      "  ┃  question",
+      "  ┃",
+      "     → Asked 1 question",
+      "  ┃",
+      "  ┃  Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃",
+      "  ┃  1. Blue",
+      "  ┃     Ocean",
+      "  ┃  2. Red",
+      "  ┃     Fire",
+      "  ┃  3. Type your own answer",
+      "  ┃",
+      "  ┃  ↑↓ select  enter submit  esc dismiss",
+      "  ┃"
+    ],
+    "question-answered": [
+      " • Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 17ms",
+      "  ┃",
+      "  ┃  question",
+      "  ┃",
+      "  ┃",
+      "  ┃  # Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃  Blue",
+      "  ┃",
+      "     response-1f5087db919c",
+      "     Build · Alpha · 1.9s",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>              shift+tab agents  ctrl+p commands"
+    ],
+    "permission": [
+      " ! Gold conversation             +",
+      "  ┃",
+      "  ┃  # Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃  Blue",
+      "  ┃",
+      "     response-1f5087db919c",
+      "     Build · Alpha · 1.9s",
+      "  ┃",
+      "  ┃  permission",
+      "  ┃",
+      "  ┃",
+      "  ┃  ⠼ printf sample-output",
+      "  ┃",
+      "  ┃",
+      "  ┃  △ Permission required",
+      "  ┃",
+      "  ┃  $ printf sample-output",
+      "  ┃",
+      "  ┃",
+      "  ┃   Allow once   Always allow   Reject",
+      "  ┃",
+      "  ┃  ctrl+f fullscreen  ⇆ select  enter confirm",
+      "  ┃"
+    ],
+    "permission-answered": [
+      " • Gold conversation             +",
+      "  ┃  question",
+      "  ┃",
+      "  ┃",
+      "  ┃  # Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃  Blue",
+      "  ┃",
+      "     response-1f5087db919c",
+      "     Build · Alpha · 1.9s",
+      "  ┃",
+      "  ┃  permission",
+      "  ┃",
+      "     + 1 command",
+      "     response-fdeb33892d18",
+      "     Build · Alpha · 2.1s",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>              shift+tab agents  ctrl+p commands"
+    ],
+    "last": [
+      " • Gold conversation             +",
+      "  ┃  question",
+      "  ┃",
+      "  ┃",
+      "  ┃  # Questions",
+      "  ┃",
+      "  ┃  Which sample colour?",
+      "  ┃  Blue",
+      "  ┃",
+      "     response-1f5087db919c",
+      "     Build · Alpha · 1.9s",
+      "  ┃",
+      "  ┃  permission",
+      "  ┃",
+      "     + 1 command",
+      "     response-fdeb33892d18",
+      "     Build · Alpha · 2.1s",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>              shift+tab agents  ctrl+p commands"
+    ]
+  },
+  "rows": [
+    {
+      "seq": 4,
+      "type": "user",
+      "text": "first-message",
+      "parts": []
+    },
+    {
+      "seq": 5,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-d8bde2f04a3c"
+        }
+      ]
+    },
+    {
+      "seq": 11,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 17,
+      "type": "user",
+      "text": "question",
+      "parts": []
+    },
+    {
+      "seq": 18,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "tool",
+          "name": "question",
+          "state": {
+            "status": "completed",
+            "content": [
+              {
+                "type": "text",
+                "text": "User has answered your questions: \"Which sample colour?\"=\"Blue\". You can now continue with the user's answers in mind."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "seq": 26,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-1f5087db919c"
+        }
+      ]
+    },
+    {
+      "seq": 32,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 36,
+      "type": "user",
+      "text": "permission",
+      "parts": []
+    },
+    {
+      "seq": 37,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "tool",
+          "name": "shell",
+          "state": {
+            "status": "completed",
+            "content": [
+              {
+                "type": "text",
+                "text": "sample-output"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "seq": 45,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-fdeb33892d18"
+        }
+      ]
+    },
+    {
+      "seq": 51,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    }
+  ]
+}

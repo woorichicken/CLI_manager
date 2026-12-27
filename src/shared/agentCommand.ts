@@ -509,7 +509,7 @@ const OPENCODE_VALUE_FLAGS = new Set(['-m', '--model', '--agent', '--port', '--h
 const OPENCODE_SESSION_FLAGS = new Set(['-s', '--session'])
 const OPENCODE_SESSION_SWITCHES = new Set(['-c', '--continue', '--fork'])
 /** What follows is the first prompt. */
-const OPENCODE_PROMPT_FLAG = /^--prompt(?:=|$)/
+const OPENCODE_PROMPT_FLAG = /^(?:--prompt|-p)(?:=|$)/
 
 const fileName = (file: string): string => nameOf(file.replace(/\/+$/, ''))
 
@@ -559,12 +559,12 @@ export function resumableOpencodeCommand(args: string, keepFolder = false): stri
     let i = 0
     for (; i < rest.length; i++) {
         const word = rest[i]
-        if (OPENCODE_SESSION_SWITCHES.has(word)) continue
+        if (OPENCODE_SESSION_SWITCHES.has(word.split('=')[0])) continue
         if (OPENCODE_SESSION_FLAGS.has(word)) {
             i++
             continue
         }
-        if (/^--session=/.test(word)) continue
+        if (/^(?:--session|-s)=/.test(word)) continue
         if (OPENCODE_PROMPT_FLAG.test(word)) break
         if (!word.startsWith('-') && !keepFolder) continue
         kept.push(word)
@@ -596,4 +596,47 @@ export function opencodeStartCommand(stored: string | undefined): string {
     }
     const ownScreen = OPENCODE_OWN_SCREEN.has(firstPlainOpencodeWord(beforeOpencodePrompt(opencodeArguments(command) ?? [])) ?? '')
     return ownScreen || isInteractiveOpencode(command) ? resumableOpencodeCommand(command, true) : 'opencode'
+}
+
+/** After /new there is no resume id. The renderer will execute this line again, including any first prompt. */
+export function opencodeInitialAfterNew(initial: string | undefined, running: string | undefined): string {
+    const fallback = () => opencodeStartCommand(running)
+    if (!initial) return fallback()
+    const { tokens, complete } = lex(initial)
+    const start = commandStart(tokens)
+    if (!complete || !tokens[start] || tokens[start].dynamic || tokens.some(t => t.kind === 'control')) return fallback()
+    // Do not replay an earlier OpenCode invocation as part of a setup prefix.
+    if (tokens.slice(0, start).some((t, i) => OPENCODE_PROMPT_FLAG.test(t.text) ||
+        OPENCODE_SESSION_SWITCHES.has(t.text.split('=')[0]) ||
+        ((i === 0 || tokens[i - 1].kind === 'separator') && nameOf(t.text) === 'opencode'))) return fallback()
+
+    // Use the saved shell spans, not ps words, so a quoted prompt is one argument and later options survive.
+    let kept = ''
+    let cursor = 0
+    let sawPrompt = false
+    for (let i = start + 1; i < tokens.length; i++) {
+        const token = tokens[i]
+        if (token.raw.startsWith('#') || token.text === '--') break
+        if (token.dynamic) return fallback()
+        if (OPENCODE_VALUE_FLAGS.has(token.text)) {
+            i++
+            continue
+        }
+        const flag = token.text.split('=')[0]
+        const prompt = OPENCODE_PROMPT_FLAG.test(token.text)
+        const takesValue = prompt || OPENCODE_SESSION_FLAGS.has(flag)
+        if (!takesValue && !OPENCODE_SESSION_SWITCHES.has(flag)) {
+            // An unquoted multi-word prompt has no reliable end. Never replay the remaining words.
+            if (sawPrompt && !token.text.startsWith('-')) return fallback()
+            continue
+        }
+        sawPrompt ||= prompt
+        kept += initial.slice(cursor, tokens[i - 1].end)
+        if (takesValue && token.text === flag) {
+            const value = tokens[++i]
+            if (!value || value.dynamic || value.raw.startsWith('#')) return fallback()
+        }
+        cursor = tokens[i].end
+    }
+    return kept + initial.slice(cursor)
 }

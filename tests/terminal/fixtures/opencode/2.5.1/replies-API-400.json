@@ -1,0 +1,545 @@
+{
+  "version": "opencode v2.5.1",
+  "cases": [
+    {
+      "name": "hosts",
+      "input": "API 400ms /etc/hosts",
+      "expected": "Record the literal path once and report sent",
+      "main": {
+        "pass": true,
+        "actual": "runs=1, users=1, Enter=1, reply=sent"
+      },
+      "before": {
+        "pass": true,
+        "actual": "runs=1, users=1, Enter=1, reply=sent"
+      }
+    },
+    {
+      "name": "log",
+      "input": "API 400ms /tmp/build.log",
+      "expected": "Record the literal path once and report sent",
+      "main": {
+        "pass": true,
+        "actual": "runs=1, users=1, Enter=1, reply=sent"
+      },
+      "before": {
+        "pass": true,
+        "actual": "runs=1, users=1, Enter=1, reply=sent"
+      }
+    },
+    {
+      "name": "api",
+      "input": "API 400ms /api/users",
+      "expected": "Record the literal path once and report sent",
+      "main": {
+        "pass": true,
+        "actual": "runs=1, users=1, Enter=1, reply=sent"
+      },
+      "before": {
+        "pass": true,
+        "actual": "runs=1, users=1, Enter=1, reply=sent"
+      }
+    },
+    {
+      "name": "nested",
+      "input": "API 400ms /ops/rotate",
+      "expected": "Record the native nested expansion once and report sent",
+      "main": {
+        "pass": true,
+        "actual": "runs=1, users=1, Enter=1, reply=sent"
+      },
+      "before": {
+        "pass": true,
+        "actual": "runs=1, users=1, Enter=1, reply=sent"
+      }
+    },
+    {
+      "name": "suffix",
+      "input": "API 400ms /rotate",
+      "expected": "Record the native nested expansion once and report sent",
+      "main": {
+        "pass": false,
+        "actual": "runs=0, users=0, Enter=1, reply=sent"
+      },
+      "before": {
+        "pass": false,
+        "actual": "runs=0, users=0, Enter=1, reply=sent"
+      }
+    },
+    {
+      "name": "upper",
+      "input": "API 400ms /GOLDREVIEW",
+      "expected": "Do not execute a different spelling or report it sent",
+      "main": {
+        "pass": false,
+        "actual": "runs=0, users=0, Enter=1, reply=sent"
+      },
+      "before": {
+        "pass": false,
+        "actual": "runs=0, users=0, Enter=1, reply=sent"
+      }
+    },
+    {
+      "name": "undo",
+      "input": "API 400ms /undo",
+      "expected": "Undo once without resending the restored text and report sent",
+      "main": {
+        "pass": true,
+        "actual": "runs=1, users=0, Enter=1, reply=sent"
+      },
+      "before": {
+        "pass": true,
+        "actual": "runs=1, users=0, Enter=1, reply=sent"
+      }
+    }
+  ],
+  "screens": {
+    "home": [
+      "                                                                 ▄",
+      "                                █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█",
+      "                                █  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀",
+      "                                ▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀",
+      "              ┃",
+      "              ┃  Ask anything… \"What is the tech stack of this project?\"",
+      "              ┃",
+      "              ┃  Build · Alpha Gold",
+      "              ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "              <project>                                 shift+tab agents  ctrl+p commands",
+      "                                                                                                2.5.1"
+    ],
+    "native": [
+      " • Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 21ms",
+      "  ┃",
+      "  ┃  Rotate sample",
+      "  ┃",
+      "     response-2f85f667d53f",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "hosts": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 21ms",
+      "  ┃",
+      "  ┃  Rotate sample",
+      "  ┃",
+      "     response-2f85f667d53f",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃  /etc/hosts",
+      "  ┃",
+      "     response-4a666ea3a3b0",
+      "     Build · Alpha · 12ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "log": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 21ms",
+      "  ┃",
+      "  ┃  Rotate sample",
+      "  ┃",
+      "     response-2f85f667d53f",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃  /etc/hosts",
+      "  ┃",
+      "     response-4a666ea3a3b0",
+      "     Build · Alpha · 12ms",
+      "  ┃",
+      "  ┃  /tmp/build.log",
+      "  ┃",
+      "     response-8449b847c4d0",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "api": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  Rotate sample",
+      "  ┃",
+      "     response-2f85f667d53f",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃  /etc/hosts",
+      "  ┃",
+      "     response-4a666ea3a3b0",
+      "     Build · Alpha · 12ms",
+      "  ┃",
+      "  ┃  /tmp/build.log",
+      "  ┃",
+      "     response-8449b847c4d0",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃  /api/users",
+      "  ┃",
+      "     response-c93de48dc431",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "nested": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  /etc/hosts",
+      "  ┃",
+      "     response-4a666ea3a3b0",
+      "     Build · Alpha · 12ms",
+      "  ┃",
+      "  ┃  /tmp/build.log",
+      "  ┃",
+      "     response-8449b847c4d0",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃  /api/users",
+      "  ┃",
+      "     response-c93de48dc431",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃  Rotate sample",
+      "  ┃",
+      "     response-2f85f667d53f",
+      "     Build · Alpha · 17ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "suffix": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  /tmp/build.log",
+      "  ┃",
+      "     response-8449b847c4d0",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃  /api/users",
+      "  ┃",
+      "     response-c93de48dc431",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃  Rotate sample",
+      "  ┃",
+      "     response-2f85f667d53f",
+      "     Build · Alpha · 17ms",
+      "  ┃",
+      "  ┃  Rotate sample",
+      "  ┃",
+      "     response-2f85f667d53f",
+      "     Build · Alpha · 13ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "upper": [
+      "   Gold conversation             +",
+      "  ┃",
+      "  ┃  /tmp/build.log",
+      "  ┃",
+      "     response-8449b847c4d0",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃  /api/users",
+      "  ┃",
+      "     response-c93de48dc431",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃  Rotate sample",
+      "  ┃",
+      "     response-2f85f667d53f",
+      "     Build · Alpha · 17ms",
+      "  ┃",
+      "  ┃  Rotate sample",
+      "  ┃",
+      "     response-2f85f667d53f",
+      "     Build · Alpha · 13ms",
+      "  ┃",
+      "  ┃  /goldreview",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "undo": [
+      "   Gold conversation             +",
+      "     response-8449b847c4d0",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃  /api/users",
+      "  ┃",
+      "     response-c93de48dc431",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃  Rotate sample",
+      "  ┃",
+      "     response-2f85f667d53f",
+      "     Build · Alpha · 17ms",
+      "  ┃",
+      "  ┃  Rotate sample",
+      "  ┃",
+      "     response-2f85f667d53f",
+      "     Build · Alpha · 13ms",
+      "  ┃",
+      "  ┃  1 message reverted",
+      "  ┃  ctrl+x r or /redo to restore",
+      "  ┃",
+      "  ┃",
+      "  ┃  undo-sample",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "last": [
+      "   Gold conversation             +",
+      "     response-8449b847c4d0",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃  /api/users",
+      "  ┃",
+      "     response-c93de48dc431",
+      "     Build · Alpha · 14ms",
+      "  ┃",
+      "  ┃  Rotate sample",
+      "  ┃",
+      "     response-2f85f667d53f",
+      "     Build · Alpha · 17ms",
+      "  ┃",
+      "  ┃  Rotate sample",
+      "  ┃",
+      "     response-2f85f667d53f",
+      "     Build · Alpha · 13ms",
+      "  ┃",
+      "  ┃  1 message reverted",
+      "  ┃  ctrl+x r or /redo to restore",
+      "  ┃",
+      "  ┃",
+      "  ┃  undo-sample",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ]
+  },
+  "rows": [
+    {
+      "seq": 4,
+      "type": "user",
+      "text": "first-message",
+      "parts": []
+    },
+    {
+      "seq": 5,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-d8bde2f04a3c"
+        }
+      ]
+    },
+    {
+      "seq": 11,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 17,
+      "type": "user",
+      "text": "Rotate sample",
+      "parts": []
+    },
+    {
+      "seq": 18,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-2f85f667d53f"
+        }
+      ]
+    },
+    {
+      "seq": 24,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 28,
+      "type": "user",
+      "text": "/etc/hosts",
+      "parts": []
+    },
+    {
+      "seq": 29,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-4a666ea3a3b0"
+        }
+      ]
+    },
+    {
+      "seq": 35,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 39,
+      "type": "user",
+      "text": "/tmp/build.log",
+      "parts": []
+    },
+    {
+      "seq": 40,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-8449b847c4d0"
+        }
+      ]
+    },
+    {
+      "seq": 46,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 50,
+      "type": "user",
+      "text": "/api/users",
+      "parts": []
+    },
+    {
+      "seq": 51,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-c93de48dc431"
+        }
+      ]
+    },
+    {
+      "seq": 57,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 61,
+      "type": "user",
+      "text": "Rotate sample",
+      "parts": []
+    },
+    {
+      "seq": 62,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-2f85f667d53f"
+        }
+      ]
+    },
+    {
+      "seq": 68,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 72,
+      "type": "user",
+      "text": "Rotate sample",
+      "parts": []
+    },
+    {
+      "seq": 73,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-2f85f667d53f"
+        }
+      ]
+    },
+    {
+      "seq": 79,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 83,
+      "type": "user",
+      "text": "undo-sample",
+      "parts": []
+    },
+    {
+      "seq": 84,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-9f9e2c5896ee"
+        }
+      ]
+    },
+    {
+      "seq": 90,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    }
+  ]
+}

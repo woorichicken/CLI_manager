@@ -6,6 +6,7 @@
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'fs'
 import { basename, dirname, join } from 'path'
 import type { ChatCommand, CommandAgent } from '../shared/conversation'
+import { openCodeBuiltins } from './opencodeCommands'
 
 const CLAUDE_REFERENCE: readonly string[] = [
     'add-dir', 'advisor', 'agents', 'artifacts', 'auto-mode-setup', 'autocompact', 'autofix-pr', 'background', 'batch', 'branch',
@@ -345,8 +346,8 @@ function agyCommands(dirs: ChatCommandDirs, ancestors: string[]): ChatCommand[] 
     return all
 }
 
-/** Command files: `<root>/a/b.md` is `/a:b`. */
-function commandsIn(root: string, budget: Budget): { name: string; description: string }[] {
+/** Command files: `<root>/a/b.md` is `/a:b` in Claude and `/a/b` in OpenCode. */
+function commandsIn(root: string, budget: Budget, separator = ':'): { name: string; description: string }[] {
     const found: { name: string; description: string }[] = []
     const visit = (directory: string, prefix: string[]): void => {
         if (budget.folders <= 0 || !isDirectory(directory)) return
@@ -362,7 +363,7 @@ function commandsIn(root: string, budget: Budget): { name: string; description: 
             const path = join(directory, entry)
             if (entry.endsWith('.md') && !isDirectory(path)) {
                 const fields = frontmatter(path)
-                if (fields && !isOff(fields['user-invocable'])) found.push({ name: [...prefix, entry.slice(0, -3)].join(':'), description: fields.description || fields[BODY_LINE] || '' })
+                if (fields && !isOff(fields['user-invocable'])) found.push({ name: [...prefix, entry.slice(0, -3)].join(separator), description: fields.description || fields[BODY_LINE] || '' })
             } else if (prefix.length < 3) {
                 visit(path, [...prefix, entry])
             }
@@ -417,6 +418,7 @@ export interface ChatCommandDirs {
     codexHome: () => string
     /** Antigravity CLI's data folder (`~/.gemini/antigravity-cli`) — its bundled skills; none listed without it */
     agyHome?: () => string
+    xdgConfigHome?: string
 }
 
 /**
@@ -434,7 +436,31 @@ export function createChatCommandLister(dirs: ChatCommandDirs): (agent: CommandA
         const budget: Budget = { folders: MAX_FOLDERS }
         const ancestors = cwd ? ancestorsToRepoRoot(cwd, dirs.home) : []
         const all: ChatCommand[] = []
-        if (agent === 'agy') {
+        if (agent === 'opencode') {
+            const configRoot = join(dirs.xdgConfigHome || join(dirs.home, '.config'), 'opencode')
+            // A command file can replace a built-in. Skills keep a separate @ name even when both match.
+            const personal = [configRoot, join(dirs.home, '.opencode')]
+            for (const root of new Set([...ancestors.map(path => join(path, '.opencode')), ...personal])) {
+                for (const dir of ['command', 'commands']) {
+                    for (const command of commandsIn(join(root, dir), budget, '/')) {
+                        if (/^[^\s\x00-\x1f\x7f]{1,100}$/.test(command.name)) all.push({ ...command, source: personal.includes(root) ? 'command' : 'project' })
+                    }
+                }
+            }
+            all.push(...openCodeBuiltins())
+            // /skills in 2.5.1 lists both native and compatibility folders. A skill
+            // is mentioned with @ even though the composer's picker opens on /.
+            const add = (root: string, source: 'project' | 'skill') => {
+                for (const skill of skillsIn(join(root, 'skills'), budget)) {
+                    if (/^[^\s\x00-\x1f\x7f]{1,100}$/.test(skill.name)) all.push({ ...skill, source, trigger: '@' })
+                }
+            }
+            for (const directory of ancestors) {
+                for (const folder of ['.opencode', '.agents', '.claude']) add(join(directory, folder), 'project')
+            }
+            add(configRoot, 'skill')
+            for (const folder of ['.opencode', '.agents', '.claude']) add(join(dirs.home, folder), 'skill')
+        } else if (agent === 'agy') {
             all.push(...agyCommands(dirs, ancestors))
         } else if (agent === 'claude') {
             for (const skill of skillsIn(join(config, 'skills'), budget)) all.push({ name: skill.name, description: skill.description, source: 'skill' })

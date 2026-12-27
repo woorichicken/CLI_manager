@@ -221,7 +221,7 @@ declare global {
             onTerminalHostSize: (id: string, callback: (size: HostSize | null) => void) => () => void
 
             // CLI Session Tracking
-            onCliSessionDetected: (callback: (data: { workspaceId: string; sessionId: string; cliSessionId: string; cliToolName: string; cliCommand?: string }) => void) => () => void
+            onCliSessionDetected: (callback: (data: { workspaceId: string; sessionId: string; cliSessionId?: string; cliToolName: string; cliCommand?: string }) => void) => () => void
             onAgentPending: (callback: (data: { sessionId: string; agent: 'codex' | null }) => void) => () => void
             updateSessionCliInfo: (workspaceId: string, sessionId: string, cliSessionId: string, cliToolName: string, cliCommand?: string) => Promise<boolean>
             clearSessionCliInfo: (workspaceId: string, sessionId: string) => Promise<boolean>

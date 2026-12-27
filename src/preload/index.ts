@@ -414,7 +414,7 @@ const api = {
     },
 
     // CLI Session Tracking
-    onCliSessionDetected: (callback: (data: { workspaceId: string; sessionId: string; cliSessionId: string; cliToolName: string; cliCommand?: string }) => void): () => void => {
+    onCliSessionDetected: (callback: (data: { workspaceId: string; sessionId: string; cliSessionId?: string; cliToolName: string; cliCommand?: string }) => void): () => void => {
         const handler = (_event: Electron.IpcRendererEvent, data: any) => callback(data)
         ipcRenderer.on('cli-session-detected', handler)
         return () => ipcRenderer.removeListener('cli-session-detected', handler)

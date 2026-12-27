@@ -878,7 +878,10 @@ function uses(command: ChatCommand, usage: Record<string, number>): number {
 }
 
 /** The `/` menu: best match first, then the most used, user's own before built-ins, then by name. */
-export function rankCommands(commands: ChatCommand[], trigger: Extract<Trigger, { kind: 'slash' }>, usage: Record<string, number>): ChatCommand[] {
+export function rankCommands(
+    commands: ChatCommand[], trigger: Extract<Trigger, { kind: 'slash' }>, usage: Record<string, number>,
+    openCode = commands.some(command => command.trigger === '@')
+): ChatCommand[] {
     const query = trigger.query.toLowerCase()
     const wanted = commands.filter(
         (command) =>
@@ -889,6 +892,8 @@ export function rankCommands(commands: ChatCommand[], trigger: Extract<Trigger, 
     const scored = wanted
         .map((command) => {
             const name = command.name.toLowerCase()
+            // OpenCode lists @skills alongside /commands. Enter on /new must keep /new, even with @new and @new-worktree.
+            if (openCode && query && name === query) return { command, score: command.trigger === '@' ? 4 : 5 }
             const score = query === '' ? 1 : name.startsWith(query) ? 3 : name.split(/[:-]/).some((word) => word.startsWith(query)) ? 2 : name.includes(query) ? 1 : 0
             return { command, score }
         })

@@ -53,6 +53,7 @@ export interface RemoteSyncRow {
     agent?: Agent
     version?: string
     title?: string
+    opencodeHome?: boolean
     fetchSnapshot?: boolean
     /** A session in the host's terminal daemon (decision 0024): its shell's pid on the host, read instead of a tmux pane. */
     pid?: number
@@ -179,6 +180,7 @@ export interface RemoteTranscriptSession {
     sessionId: string
     target: RemoteTarget
     title?: string | null
+    opencodeHome?: boolean
     /** In the host's terminal daemon: the shell's pid there (decision 0024). */
     pid?: number
     /** The terminal it is attached to (TerminalManager.attachedPty): an answer asked under another one is dropped. */
@@ -281,6 +283,8 @@ interface Copy {
 
 /** How far a session's copy is known to follow the host, since its connection came up. */
 interface Standing {
+    /** Typing on the /new screen hides its hint before the new conversation gets a title. */
+    opencodeHome?: boolean
     /** The host last answered about it; before the first answer, when it was first asked. */
     heardAt: number
     /** Since when the host's file is known to hold more than the copy. */
@@ -528,11 +532,14 @@ export class RemoteTranscripts {
             if (this.pendingSnapshots.get(host)?.has(session.sessionId)) continue
             const tmux = remoteTmuxSessionFor(session.target, session.sessionId)
             if (!isValidTmuxName(tmux.name) || !SESSION_ID.test(session.sessionId)) continue
-            if (!this.standings.has(session.sessionId)) this.standings.set(session.sessionId, { heardAt: Date.now() })
+            const standing: Standing = this.standings.get(session.sessionId) ?? { heardAt: Date.now() }
+            standing.opencodeHome = session.title === 'OpenCode' && (session.opencodeHome || standing.opencodeHome)
+            this.standings.set(session.sessionId, standing)
             const copy = this.copies.get(session.sessionId) ?? this.leftCopy(session.sessionId)
             rows.push({
                 sessionId: session.sessionId, tmux, pid: session.pid, pty: session.pty,
                 title: session.title?.startsWith('OC | ') ? session.title.slice(0, 128) : undefined,
+                opencodeHome: standing.opencodeHome || undefined,
                 agent: copy?.agent ?? undefined, version: copy?.version,
                 known: copy?.conversation ?? '-', offset: copy?.offset ?? 0
             })

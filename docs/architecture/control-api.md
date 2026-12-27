@@ -1172,12 +1172,23 @@ replaced after the input was received and before it was sent — see [Input and 
   checks that Enter emptied it and presses Enter again, up to twice, 3s apart. Under heavy load a
   long prompt once stayed typed-but-unsent. An extra Enter on an empty box does nothing. If it is
   still there, `open` answers `promptSent: false` with a note.
+- A question that covers the draft after Enter can make the result ambiguous. The API returns
+  `409 outcome_unknown` with `written: true` and withholds another Enter. Claude and Codex slash
+  commands can open their own selection panels. For ordinary text, seeing the exact draft at
+  idle before Enter and then an empty composer with a new working indicator confirms submission.
+  The app can also verify the exact text of a fresh user turn in the same local conversation after
+  Enter. It cannot use a remote clock for this check.
 - Anything sent within 600ms of an `escape` key waits out the rest: a terminal reads ESC plus a
   quick character as Alt+character, and the text vanished. Two `escape`s in a row stay fast.
 - Multi-line text becomes one bracketed paste when the program enabled bracketed paste (Claude
   Code does), otherwise each newline is sent as Enter. With bracketed paste enabled, Codex also
   receives a single line of 200 or more UTF-16 code units as one paste. A folded paste in the
   composer still counts as input.
+- OpenCode gets bracketed paste even for a single line when enabled.
+  A one-line shell command starting with `!` requires an empty composer and no pending question.
+  The app types only that first character and pastes the command. Multiple lines go in one paste.
+  A folded paste can gain a trailing space in OpenCode 2.5.1. Without bracketed paste the API withholds
+  multiline input and text that starts with a digit or `!` after whitespace.
 - `keys` run after `text`: a single character, or `enter escape tab shift-tab backspace space up
   down left right ctrl-c ctrl-d ctrl-l ctrl-u`.
 - Input goes through `CLISessionTracker` like typing, so a typed `claude` still gets `--session-id`.

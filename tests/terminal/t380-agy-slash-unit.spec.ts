@@ -116,7 +116,7 @@ test.describe('T380 agy `/` list', () => {
         expect(codex.find((command) => command.name === 'agents-only')?.trigger).toBe('$')
     })
 
-    test('ConversationService: an agy session has the list, OpenCode and a remote agy none', async () => {
+    test('ConversationService keeps agy commands separate from OpenCode commands and remote agy', async () => {
         const { home, agyHome, cwd } = world()
         const list = lister(home, agyHome)
         const sessions: Record<string, object> = {
@@ -129,7 +129,10 @@ test.describe('T380 agy `/` list', () => {
         const names = (await service.commandsFor('agy')).map((command: ChatCommand) => command.name)
         expect(names).toContain('help')
         expect(names).toContain('pitch-deck')
-        expect(await service.commandsFor('opencode')).toEqual([])
+        const openCode = await service.commandsFor('opencode')
+        expect(openCode.find(item => item.name === 'agents-only')?.trigger).toBe('@')
+        expect(openCode.some(item => item.source === 'builtin' && item.name === 'models')).toBe(true)
+        expect(openCode.some(item => item.name === 'pitch-deck' || item.name === 'credits')).toBe(false)
         expect(await service.commandsFor('remote')).toEqual([])
         expect(await service.commandsFor('shell')).toEqual([])
     })

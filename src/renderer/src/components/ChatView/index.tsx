@@ -1204,6 +1204,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                     <div className="chat-column">
                         {prompt && (
                             <PromptCard
+                                key={prompt.agent === 'opencode' ? prompt.dialog : undefined}
                                 sessionId={sessionId}
                                 prompt={prompt}
                                 transport={transport}
@@ -1244,6 +1245,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                             transport={transport}
                             agentName={agentName}
                             codex={agent === 'codex'}
+                            openCode={agent === 'opencode'}
                             builtinsAtStartOnly={agent === 'agy'}
                             shortSkills={agent === 'claude'}
                             working={working}

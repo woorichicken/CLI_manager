@@ -1,0 +1,174 @@
+{
+  "version": "opencode v2.5.1",
+  "cases": [
+    {
+      "name": "retry",
+      "input": "retry / 429",
+      "expected": "Chat identifies retry while waiting"
+    },
+    {
+      "name": "recover",
+      "input": "429 then success",
+      "expected": "One user row and successful answer after retry"
+    },
+    {
+      "name": "error",
+      "input": "error / 400",
+      "expected": "One submission, failure shown and work ends"
+    }
+  ],
+  "screens": {
+    "home": [
+      "                                                                 ▄",
+      "                                █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█",
+      "                                █  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀",
+      "                                ▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀",
+      "              ┃",
+      "              ┃  Ask anything… \"Fix a TODO in the codebase\"",
+      "              ┃",
+      "              ┃  Build · Alpha Gold",
+      "              ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "              <project>                                 shift+tab agents  ctrl+p commands",
+      "                                                                                                2.5.1"
+    ],
+    "retry": [
+      " ⠹ Gold conversation             +",
+      "  ┃",
+      "  ┃  first-message",
+      "  ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 16ms",
+      "  ┃",
+      "  ┃  retry",
+      "  ┃",
+      "     ⚠ Retrying in 3s · attempt 2 · Gold rate limit",
+      "     Build · Alpha",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "   ■■■⬝⬝⬝⬝⬝ esc interrupt                                           shift+tab agents  ctrl+p commands"
+    ],
+    "error": [
+      "   Gold conversation             +",
+      "                                                                              ┃                     ┃",
+      "  ┃                                                                           ┃  Session failed  x  ┃",
+      "  ┃  first-message                                                            ┃                     ┃",
+      "  ┃                                                                           ┃  Gold bad request   ┃",
+      "                                                                              ┃                     ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 16ms",
+      "  ┃",
+      "  ┃  retry",
+      "  ┃",
+      "     response-06b29bb31881",
+      "     Build · Alpha · 3.0s",
+      "  ┃",
+      "  ┃  error",
+      "  ┃",
+      "     Error: Gold bad request",
+      "     Build · Alpha · 11ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ],
+    "last": [
+      "   Gold conversation             +",
+      "                                                                              ┃                     ┃",
+      "  ┃                                                                           ┃  Session failed  x  ┃",
+      "  ┃  first-message                                                            ┃                     ┃",
+      "  ┃                                                                           ┃  Gold bad request   ┃",
+      "                                                                              ┃                     ┃",
+      "     response-d8bde2f04a3c",
+      "     Build · Alpha · 16ms",
+      "  ┃",
+      "  ┃  retry",
+      "  ┃",
+      "     response-06b29bb31881",
+      "     Build · Alpha · 3.0s",
+      "  ┃",
+      "  ┃  error",
+      "  ┃",
+      "     Error: Gold bad request",
+      "     Build · Alpha · 11ms",
+      "  ┃",
+      "  ┃",
+      "  ┃",
+      "  ┃  Build · Alpha Gold",
+      "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+      "  <project>                                                         shift+tab agents  ctrl+p commands"
+    ]
+  },
+  "rows": [
+    {
+      "seq": 4,
+      "type": "user",
+      "text": "first-message",
+      "parts": []
+    },
+    {
+      "seq": 5,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-d8bde2f04a3c"
+        }
+      ]
+    },
+    {
+      "seq": 11,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 17,
+      "type": "user",
+      "text": "retry",
+      "parts": []
+    },
+    {
+      "seq": 18,
+      "type": "assistant",
+      "model": "alpha",
+      "parts": [
+        {
+          "type": "text",
+          "text": "response-06b29bb31881"
+        }
+      ]
+    },
+    {
+      "seq": 26,
+      "type": "idle",
+      "outcome": "succeeded",
+      "parts": []
+    },
+    {
+      "seq": 30,
+      "type": "user",
+      "text": "error",
+      "parts": []
+    },
+    {
+      "seq": 31,
+      "type": "assistant",
+      "model": "alpha",
+      "error": "provider.invalid-request",
+      "parts": []
+    },
+    {
+      "seq": 33,
+      "type": "idle",
+      "outcome": "failed",
+      "error": "provider.invalid-request",
+      "parts": []
+    }
+  ]
+}

@@ -61,7 +61,7 @@ export function PromptCard({
         setTicked(screenTicks())
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [ticksKey])
-    const custom = prompt.options.find((option) => option.custom)
+    const custom = prompt.agent === 'opencode' && prompt.multi ? undefined : prompt.options.find((option) => option.custom)
     const Icon = prompt.kind === 'plan' ? ClipboardList : prompt.kind === 'permission' || prompt.kind === 'trust' ? ShieldQuestion : HelpCircle
     const multi = prompt.multi && prompt.answerable && prompt.submitRow !== undefined
 
@@ -154,7 +154,11 @@ export function PromptCard({
                                         data-index={option.index}
                                         {...(box ? { role: 'checkbox', 'aria-checked': on, 'data-checked': on ? 'true' : 'false' } : {})}
                                         disabled={busy || !prompt.answerable}
-                                        onClick={() => (box ? toggle(option) : void answer({ signature: prompt.signature, optionIndex: option.index }))}
+                                        onClick={(event) => {
+                                            if (prompt.agent === 'opencode' && event.detail > 1) return
+                                            if (box) toggle(option)
+                                            else void answer({ signature: prompt.signature, optionIndex: option.index })
+                                        }}
                                     >
                                         <span className="chat-prompt-number">
                                             {box ? <span className="chat-prompt-box">{on && <Check size={10} aria-hidden="true" />}</span> : option.number ?? '•'}
