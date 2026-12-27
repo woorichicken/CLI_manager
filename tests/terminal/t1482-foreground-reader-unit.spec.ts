@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { removeTestPath } from '../runTemp'
 import { spawn, spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
@@ -75,15 +76,15 @@ test('T1482 a real tmux on the host is asked about the pane in front', async () 
     const saved = { TMUX_TMPDIR: process.env.TMUX_TMPDIR, PATH: process.env.PATH }
     // the fake host runs here: its tmux keeps its sockets in a folder of its own
     Object.assign(process.env, { TMUX_TMPDIR: sockets, PATH: `${path.dirname(TMUX)}:${process.env.PATH}` })
-    fs.symlinkSync(TMUX, path.join(box.bin, 'tmux'))
     const tmux = (...args: string[]): string => spawnSync(TMUX, ['-L', REMOTE_TMUX_SOCKET, '-f', '/dev/null', ...args], { encoding: 'utf8' }).stdout.trim()
-    const agent = path.join(box.root, 'claude')
-    fs.writeFileSync(agent, "#!/usr/bin/env node\nprocess.stdin.once('data', () => process.exit(0))\n", { mode: 0o755 })
-    const wrapper = path.join(box.root, 'wrapper.sh')
-    fs.writeFileSync(wrapper, `#!/bin/sh\n${agent}\n/bin/bash --norc -i\n`, { mode: 0o755 })
-    const remote = new RemoteTranscripts({ sessions: () => [], onConversation: () => {}, dir: path.join(box.root, 'copies'), sshBinary: path.join(box.bin, 'ssh'), controlDir: path.join(box.root, 'c') })
-    const reads = (name: string): Promise<ForegroundReader | null> => remote.foregroundReader('fakehost', { tmux: { socket: REMOTE_TMUX_SOCKET, name } }, FOREGROUND_READ_MS)
     try {
+        fs.symlinkSync(TMUX, path.join(box.bin, 'tmux'))
+        const agent = path.join(box.root, 'claude')
+        fs.writeFileSync(agent, "#!/usr/bin/env node\nprocess.stdin.once('data', () => process.exit(0))\n", { mode: 0o755 })
+        const wrapper = path.join(box.root, 'wrapper.sh')
+        fs.writeFileSync(wrapper, `#!/bin/sh\n${agent}\n/bin/bash --norc -i\n`, { mode: 0o755 })
+        const remote = new RemoteTranscripts({ sessions: () => [], onConversation: () => {}, dir: path.join(box.root, 'copies'), sshBinary: path.join(box.bin, 'ssh'), controlDir: path.join(box.root, 'c') })
+        const reads = (name: string): Promise<ForegroundReader | null> => remote.foregroundReader('fakehost', { tmux: { socket: REMOTE_TMUX_SOCKET, name } }, FOREGROUND_READ_MS)
         tmux('new-session', '-d', '-s', 'clim-direct', `${agent}; exec /bin/sh -l`)
         tmux('new-session', '-d', '-s', 'clim-wrapped', `${wrapper}; exec /bin/sh -l`)
         for (const name of ['clim-direct', 'clim-wrapped']) {
@@ -106,7 +107,7 @@ test('T1482 a real tmux on the host is asked about the pane in front', async () 
         tmux('kill-server')
         for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]
         else process.env[name] = value
-        fs.rmSync(sockets, { recursive: true, force: true })
+        removeTestPath(sockets)
         fs.rmSync(box.root, { recursive: true, force: true })
     }
 })
