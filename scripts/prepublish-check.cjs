@@ -258,7 +258,7 @@ const CHECKS = {
     design(files) {
         if (!files.some(file => file.startsWith('src/renderer/src/'))) return
         const { measure, compare } = require('./design-check.cjs')
-        compare(measure(files, readTextFile), require('./design-baseline.json'), fail, warn)
+        compare(measure(files, readTextFile), require('./design-baseline.json'), fail)
     }
 }
 

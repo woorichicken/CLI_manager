@@ -93,10 +93,12 @@ Board와 Map에는 목록 배치를 적용하지 않는다. Settings 안의 목�
 ## 변경을 확인할 때
 
 `pnpm check:publish`에 [디자인 검사](../../scripts/design-check.cjs)가 포함된다. 이것만 보려면 `node scripts/prepublish-check.cjs --only=design`을 실행한다.
-PR·push의 CI는 디자인 위반으로 실패한다. 릴리즈 사전 검사는 `--exclude=design`으로 디자인 검사만 빼고 나머지를 모두 실행한다.
+PR·push의 CI에서 `checks`는 설치 전에 `--only=secrets`와 `--exclude=design`을 차례로 실행한다.
+디자인 검사에는 TypeScript와 PostCSS가 필요하므로 설치 직후 `--only=design`을 실행한다.
+릴리즈 사전 검사는 `--exclude=design`으로 디자인 검사만 빼고 나머지를 모두 실행한다.
 Git이 추적하는 맥 화면에서 직접 만든 스위치·찾기 칸·복사 단추·작은 테두리 단추와 글자 크기·바탕색을 파일별, 종류별로 센다.
 터미널 출력, 문서 내용, 폰, `components/ui/`, `design/`은 제외한다.
 
-[기록](../../scripts/design-baseline.json)보다 늘면 실패한다. 표시된 파일과 줄에서 제안한 공용 부품이나 값을 쓴다.
-줄면 경고에 나온 항목만 새 개수로 낮춘다. 0이 된 항목은 지운다. 파일 경로는 `src/renderer/src/`부터의 상대 경로다.
+[기록](../../scripts/design-baseline.json)보다 늘거나 줄면 검사가 실패한다. 늘면 표시된 파일과 줄에서 제안한 공용 부품이나 값을 쓴다.
+줄면 해당 항목을 검사 결과에 나온 실제 개수로 낮춘다. 0이 된 항목은 지운다. 파일 경로는 `src/renderer/src/`부터의 상대 경로다.
 검사는 소스에 적힌 이름·속성·클래스와 값을 살핀다. 실행 중 조합되는 모양과 줄 정렬은 화면에서도 확인한다.

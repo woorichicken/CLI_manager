@@ -137,10 +137,14 @@ node scripts/prepublish-check.cjs --only=secrets
 node scripts/prepublish-check.cjs --only=design
 ```
 
-Release preflight passes `--exclude=design` so every other check, including future checks, still runs. PR and push CI run the full set.
-The `design` check follows the [Mac screen rules](../docs/design/README.md). A new occurrence above
-the recorded count fails with a file, line numbers and a suggested replacement. Lower the corresponding
-entry when the count drops. Remove zero entries. T1621 exercises both paths in an isolated repository.
+On PRs and pushes, the CI `checks` job runs `--only=secrets` and `--exclude=design` before installation.
+It runs `--only=design` immediately after installation because the scanner needs TypeScript and PostCSS.
+Release preflight keeps `--exclude=design` so every other check, including future checks, still runs.
+
+The `design` check follows the [Mac screen rules](../docs/design/README.md). Both increases and decreases
+from the recorded count for a file and kind fail the check. For an increase, use the suggested replacement
+at the reported lines. For a decrease, lower that entry in `design-baseline.json` to the reported count
+or remove it if the count is zero. T1621 exercises both paths in an isolated repository.
 
 The `ignored-but-tracked` check exists because `.gitignore` once listed
 `.claude/` while ten files under it were tracked: new rule files were dropped

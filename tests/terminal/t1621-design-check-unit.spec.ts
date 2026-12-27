@@ -51,9 +51,46 @@ test('T1621 the publish gate rejects a new switch even if one disappeared from a
     expect(check('--exclude=design').stdout).toContain('FAIL  [secrets]')
 
     fs.writeFileSync(screen, 'export const example = <Switch checked />')
+    const baseline = path.join(cwd, 'scripts/design-baseline.json')
+    fs.writeFileSync(baseline, JSON.stringify({ 'New.tsx': { button: 1 } }))
+    const stale = check('--only=design')
+    expect(stale.status, stale.stdout).toBe(1)
+    expect(stale.stdout).toContain('FAIL  [design] Lower button in scripts/design-baseline.json from 1 to 0')
+    expect(stale.stdout).toContain(prefix + 'New.tsx')
+    fs.writeFileSync(baseline, '{}')
     const good = check('--only=design')
     expect(good.status, good.stderr).toBe(0)
-    expect(good.stdout).toContain('PASS — 0 failure(s), 2 warning(s)')
+    expect(good.stdout).toContain('PASS — 0 failure(s), 0 warning(s)')
+})
+
+const buttonLines = (source: string) => measure([prefix + 'ScopeProbe.tsx'], () => source)['ScopeProbe.tsx']?.button ?? []
+
+test('T1621 a sibling component can neither hide a button nor turn a plain one into a violation', () => {
+    const existing = "function Existing() { const action = 'border text-xs'; return <button className={action}>Edit</button> }"
+    const added = "function Added() { const action = 'text-sm'; return <button className={action}>Edit</button> }"
+    expect.soft(buttonLines(existing + '\n' + added)).toEqual([1])
+    expect.soft(buttonLines(added + '\n' + existing)).toEqual([2])
+})
+
+test('T1621 blocks, nested components and arrow functions use the nearest binding, including non-literals and parameters', () => {
+    const source = [
+        "const action = 'border text-xs'",
+        'const FileButton = () => <button className={action} />',
+        'function Outer() {',
+        "    const action = 'text-sm'",
+        '    const Inner = () => <button className={action} />',
+        '    if (enabled) {',
+        "        const action = 'border h-7'",
+        '        return <button className={`inline ${action}`} />',
+        '    }',
+        '    return <button className={action} />',
+        '}',
+        'function Dynamic() { const action = getStyle(); return <button className={action} /> }',
+        'function Parameter(action: string) { return <button className={action} /> }',
+        'const Arrow = (action: string) => <button className={action} />',
+        'const Nested = ({ action }) => () => <button className={action} />'
+    ]
+    expect(buttonLines(source.join('\n'))).toEqual([2, 8])
 })
 
 test('T1621 counts raw controls and literal sizes and backgrounds in TSX and CSS, outside content and shared parts', () => {

@@ -9,9 +9,15 @@ const replacements = {
     background: 'bg-ds-page, bg-ds-surface or bg-ds-fill'
 }
 
-// Match literal sizes and colors, leaving inherited values and CSS variables alone.
 const size = /^[\d.]+(?:px|rem|em)$/
 const color = /^(?:#[\da-f]+\b|(?:rgba?|hsla?|oklch)\(|black\b|white\b)/i
+
+function fileChecker(tree) {
+    const options = { noLib: true, noResolve: true, types: [], target: ts.ScriptTarget.Latest }
+    const host = ts.createCompilerHost(options)
+    host.getSourceFile = file => file === tree.fileName ? tree : undefined
+    return ts.createProgram([tree.fileName], options, host).getTypeChecker()
+}
 
 function scan(file, source) {
     const hits = {}
@@ -27,13 +33,8 @@ function scan(file, source) {
 
     const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
     const line = pos => tree.getLineAndCharacterOfPosition(pos).line + 1
-    const definitions = new Map()
     const literal = node => ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)
     function collect(node) {
-        if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
-            const value = node.initializer
-            if (ts.isStringLiteralLike(value) || ts.isTemplateExpression(value)) definitions.set(node.name.text, value.getText())
-        }
         if (literal(node)) {
             const text = node.getText()
             for (const match of text.matchAll(/\b(text|bg)-\[([^\]]+)\]/g)) {
@@ -52,10 +53,16 @@ function scan(file, source) {
     }
     collect(tree)
 
-    // Include shared class constants in both className={btn} and template expressions.
+    let checker
     function classes(node) {
         if (!node) return ''
-        if (ts.isIdentifier(node)) return definitions.get(node.text) ?? ''
+        if (ts.isIdentifier(node)) {
+            checker ??= fileChecker(tree)
+            const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration
+            if (!declaration || !ts.isVariableDeclaration(declaration)) return ''
+            const value = declaration.initializer
+            return value && (ts.isStringLiteralLike(value) || ts.isTemplateExpression(value)) ? value.getText() : ''
+        }
         if (literal(node)) return node.getText()
         return node.getChildren(tree).map(classes).join(' ')
     }
@@ -109,7 +116,7 @@ function counts(measurements) {
     ]))
 }
 
-function compare(actual, recorded, fail, warn) {
+function compare(actual, recorded, fail) {
     for (const file of new Set([...Object.keys(actual), ...Object.keys(recorded)])) {
         for (const [kind, replacement] of Object.entries(replacements)) {
             const lines = actual[file]?.[kind] ?? []
@@ -117,7 +124,7 @@ function compare(actual, recorded, fail, warn) {
             if (lines.length > limit) {
                 fail('design', `${kind} ${limit} → ${lines.length}. Use ${replacement}`, prefix + file + ':' + lines.join(','))
             } else if (lines.length < limit) {
-                warn('design', `Lower ${kind} in scripts/design-baseline.json from ${limit} to ${lines.length}`, prefix + file)
+                fail('design', `Lower ${kind} in scripts/design-baseline.json from ${limit} to ${lines.length}`, prefix + file)
             }
         }
     }
