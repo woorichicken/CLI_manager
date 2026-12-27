@@ -161,6 +161,7 @@ const KEY_GAP_MS = 60
 
 const SUBMIT_CONFIRM_MS = 3_000
 const SUBMIT_CONFIRM_POLL_MS = 250
+const NOTICE_MAX_POLL_DELAY_MS = 3_050
 const SUBMIT_RETRIES = 2
 /**
  * How often the input is looked at right after an Enter. OpenCode 2.5.1 empties its input on Enter and, when the
@@ -2198,7 +2199,8 @@ export class ControlApiService {
                     await sleep(submitDelay(text.length))
                     if (notice) {
                         const result = await this.submitNotice(sessionId, text, kind, interrupted, pressEnter)
-                        if (result === 'unknown') throw submissionUnknown()
+                        stillAllowed()
+                        if (result === 'unknown' || this.deps.mirror.hasExited(sessionId)) throw submissionUnknown()
                         submitted = result === 'sent'
                     } else {
                         submitted = await pressEnter()
@@ -2349,19 +2351,31 @@ export class ControlApiService {
             if (!(await enter(attempt > 0))) return 'unknown'
             const deadline = Date.now() + SUBMIT_CONFIRM_MS
             let empty = false
-            do {
+            let expired = false
+            for (;;) {
                 state = await read()
                 // Background work can start while the notice is still in the box.
                 const busy = this.deps.mirror.screenStatus(sessionId).busy
                 const draftRemains = state === 'exact' || state === 'fold'
-                if ((busy && !draftRemains) || (sawDraft && state === 'empty' && empty)) {
+                if ((!expired && busy && !draftRemains) || (sawDraft && state === 'empty' && empty)) {
                     return await this.noticeCanProceed(sessionId) ? 'sent' : 'unknown'
                 }
                 if (interrupted()) return 'unknown'
                 empty = state === 'empty'
                 if (busy || state !== 'exact') retryable = false
+                if (expired && (!sawDraft || !empty)) break
+                const due = Date.now() + SUBMIT_CONFIRM_POLL_MS
                 await sleep(SUBMIT_CONFIRM_POLL_MS)
-            } while (Date.now() < deadline)
+                const lateMs = Date.now() - due
+                const late = lateMs >= SUBMIT_CONFIRM_POLL_MS
+                if (late) appLog.event('notice-poll-late', { lateMs })
+                if (lateMs > NOTICE_MAX_POLL_DELAY_MS) break
+                if (!expired && Date.now() >= deadline) {
+                    const missedPoll = late && due < deadline
+                    if (!missedPoll) break
+                    expired = true
+                }
+            }
             if (!retryable) break
         }
         return state === 'exact' || state === 'fold' ? 'left' : 'unknown'

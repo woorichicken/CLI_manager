@@ -44,7 +44,8 @@ recognise a conversation. The person chose on 2026-12-24: a log on this Mac, on 
   for unknown or absent text). The label describes a diagnostic and cannot establish the underlying cause.
 - **Other changes** include `remote-chat-behind` after a minute behind and `remote-chat-caught-up` once, `input-refused`, `input-not-submitted` and
   `input-into-shell` — input that went in is not logged. `not-tidied-at-start` names what could
-  not be saved before the first window (`step`), once a start.
+  not be saved before the first window (`step`), once a start. `notice-poll-late` carries only `lateMs`, how late a look
+  at a notice's input box ran, from 250 ms.
   `dictation-recognition-error` records a Speech error that triggers a retry or ends recognition. It carries `domain`
   (`kAFAssistantErrorDomain`, `kLSRErrorDomain`, or `other`), the numeric `code`, and `restarts` already started in the run.
   Repeats are grouped by domain and number. Silence and an ordinary stop produce no event. The error message,
