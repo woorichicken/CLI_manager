@@ -65,6 +65,7 @@ export function ChatFilePreview({ openInApp = true, onSideBySide, sideBySideBloc
             isOpen
             filePath={target.path}
             line={target.line}
+            focusDocument
             renderMarkdown
             onClose={close}
             onOpenInEditor={() => {

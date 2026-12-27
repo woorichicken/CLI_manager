@@ -29,6 +29,7 @@ interface FilePreviewProps {
      * file panel (fb d89cfc4a). Asked for by the Chat's preview; ⌘P file search keeps its source view.
      */
     renderMarkdown?: boolean
+    focusDocument?: boolean
     /** An HTML page drawn here can move into the split view as a pane (backlog 「앱 안 브라우저」 B). */
     onSideBySide?: (source: boolean) => void
     /** Why Side by side is off (the split is full), shown as its tooltip. */
@@ -106,7 +107,7 @@ const getLanguageFromPath = (filePath: string): string => {
     return langMap[ext] || 'text'
 }
 
-export function FilePreview({ isOpen, onClose, filePath, relativePath, line, onOpenInEditor, renderMarkdown = false, onSideBySide, sideBySideBlocked, onOpenInBrowser, onNavigate, onComment }: FilePreviewProps) {
+export function FilePreview({ focusDocument, isOpen, onClose, filePath, relativePath, line, onOpenInEditor, renderMarkdown = false, onSideBySide, sideBySideBlocked, onOpenInBrowser, onNavigate, onComment }: FilePreviewProps) {
     const [content, setContent] = useState<string>('')
     const markdown = renderMarkdown && MARKDOWN_NAME.test(filePath)
     // a page is drawn in a sandboxed frame (decision 0013); its source is one press away
@@ -119,6 +120,11 @@ export function FilePreview({ isOpen, onClose, filePath, relativePath, line, onO
     const leaveGuard: DocLeaveGuard = useRef(null)
     // the window can be dragged to another size (fb-1129 5c8154fd)
     const windowRef = useRef<HTMLDivElement>(null)
+    const [zoomSlot, setZoomSlot] = useState<HTMLDivElement | null>(null)
+    const focusPreview = focusDocument && isOpen && webPage && !source
+    React.useLayoutEffect(() => {
+        if (focusPreview) windowRef.current?.focus({ preventScroll: true })
+    }, [focusPreview, filePath])
     const contentRef = useRef<HTMLDivElement>(null)
     const pressedOutside = useRef(false)
     const resizable = useResizablePreview(windowRef)
@@ -194,7 +200,9 @@ export function FilePreview({ isOpen, onClose, filePath, relativePath, line, onO
     useEffect(() => {
         if (!isOpen) return
 
+        let ready = false
         const handleKeyDown = (e: KeyboardEvent) => {
+            if (!ready && !(focusPreview && e.key === 'Escape')) return
             if (e.key === 'Escape' || e.key === ' ') {
                 e.preventDefault()
                 guardedClose()
@@ -209,15 +217,14 @@ export function FilePreview({ isOpen, onClose, filePath, relativePath, line, onO
         }
 
         // Small delay to prevent catching the same keypress that opened the preview
-        const timer = setTimeout(() => {
-            window.addEventListener('keydown', handleKeyDown)
-        }, 100)
+        window.addEventListener('keydown', handleKeyDown)
+        const timer = setTimeout(() => { ready = true }, 100)
 
         return () => {
             clearTimeout(timer)
             window.removeEventListener('keydown', handleKeyDown)
         }
-    }, [isOpen, guardedClose, onOpenInEditor, webPage, openInBrowser])
+    }, [isOpen, guardedClose, onOpenInEditor, webPage, openInBrowser, focusPreview])
 
     if (!isOpen) return null
 
@@ -244,11 +251,13 @@ export function FilePreview({ isOpen, onClose, filePath, relativePath, line, onO
                 data-resized={resizable.size ? 'true' : undefined}
                 data-dragging={resizable.dragging ? 'true' : undefined}
                 data-doc-zoom-scope
+                tabIndex={focusPreview ? -1 : undefined}
+                data-doc-preview={webPage || undefined}
                 onClick={e => e.stopPropagation()}
             >
                 <PreviewResizeHandles onStart={resizable.startDrag} onReset={resizable.reset} />
                 {/* Header */}
-                <div className="flex items-center justify-between px-3 py-2 border-b border-white/10 bg-[#252526]">
+                <div className="file-preview-header flex items-center justify-between px-3 py-2 border-b border-white/10 bg-[#252526]">
                     <div className="flex items-center gap-2 min-w-0">
                         {isImage ? (
                             <Image size={14} className="text-green-400 flex-shrink-0" />
@@ -260,7 +269,8 @@ export function FilePreview({ isOpen, onClose, filePath, relativePath, line, onO
                             {line && !isImage && <span className="text-gray-400">:{line}</span>}
                         </span>
                     </div>
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1 shrink-0">
+                        {webPage && <div ref={setZoomSlot} className="mr-1 empty:hidden" />}
                         {drawable && (
                             <div className="flex items-center mr-1 rounded border border-white/10 overflow-hidden text-[11px]" role="group" aria-label="Preview or source">
                                 <button
@@ -286,24 +296,26 @@ export function FilePreview({ isOpen, onClose, filePath, relativePath, line, onO
                         {webPage && onSideBySide && (
                             <button
                                 type="button"
+                                aria-label="Side by side"
                                 data-testid="file-preview-side-by-side"
                                 disabled={Boolean(sideBySideBlocked)}
                                 onClick={() => (leaveGuard.current ? leaveGuard.current(() => onSideBySide(source)) : onSideBySide(source))}
                                 className="flex items-center gap-1 px-2 py-1 text-xs text-gray-400 hover:text-white hover:bg-white/10 rounded transition-colors disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-gray-400 disabled:cursor-not-allowed"
                                 title={sideBySideBlocked || 'Side by side — open it as a pane next to this session'}
                             >
-                                <Columns2 size={12} /> Side by side
+                                <Columns2 size={12} /> <span>Side by side</span>
                             </button>
                         )}
                         {webPage && (
                             <button
                                 type="button"
+                                aria-label="Browser"
                                 data-testid="file-preview-browser"
                                 onClick={openInBrowser}
                                 className="flex items-center gap-1 px-2 py-1 text-xs text-gray-400 hover:text-white hover:bg-white/10 rounded transition-colors"
                                 title="Open in browser — see it as a page"
                             >
-                                <Globe size={12} /> Browser
+                                <Globe size={12} /> <span>Browser</span>
                             </button>
                         )}
                         {onOpenInEditor && (
@@ -328,7 +340,7 @@ export function FilePreview({ isOpen, onClose, filePath, relativePath, line, onO
                 {/* Content */}
                 {webPage ? (
                     <div className="flex-1 min-h-0" data-testid="file-preview-page">
-                        <HtmlDocView path={filePath} line={line} source={source} onNavigate={onNavigate} leaveGuard={leaveGuard} />
+                        <HtmlDocView zoomSlot={zoomSlot} path={filePath} line={line} source={source} onNavigate={onNavigate} leaveGuard={leaveGuard} />
                     </div>
                 ) : (
                 <div ref={contentRef} className="flex-1 overflow-auto">
