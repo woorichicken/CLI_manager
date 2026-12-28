@@ -16,7 +16,7 @@ import {
     matchesBoardFilter, mostUrgentFirst, nodeIndex, parseBoardDisplay, parseBoardGroup, treeFromRows,
     type BoardDisplay, type BoardFilter, type BoardGroup
 } from '../../utils/board'
-import { byBotThenOldest, idsUnderBots, waitingOutsideBots, WORK_SCOPE_KEY, workScopeOf, workTurns, type WorkScope } from '../../utils/work'
+import { botTrees, byBotThenOldest, idsUnderBots, matchesWorkName, waitingOutsideBots, WORK_SCOPE_KEY, workScopeOf, workTurns, type WorkScope } from '../../utils/work'
 import { requestPageSessionMenu } from '../PageSessionMenu'
 import { SessionPeekPanel } from '../SessionPeekPanel'
 import { BoardToolbar } from './BoardToolbar'
@@ -97,6 +97,11 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
     const [group, setGroupState] = useState<BoardGroup>(() => parseBoardGroup(readStorage(GROUP_KEY)))
     const [display, setDisplay] = useState<BoardDisplay>(savedDisplay)
     const [filter, setFilter] = useState<BoardFilter>(EMPTY_BOARD_FILTER)
+    const find = useRef<HTMLInputElement>(null)
+    const [query, setQuery] = useState('')
+    const clearFind = useCallback(() => setQuery(''), [])
+    const words = useMemo(() => query.trim() ? query.normalize('NFC').toLowerCase().trim().split(/\s+/) : [], [query])
+    const searching = words.length > 0
     const [openedId, setOpenedId] = useState<string | null>(null)
     const root = useRef<HTMLDivElement>(null)
     usePageTabFocus(root, active)
@@ -140,7 +145,7 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
         setOpenedId(null)
         return openedId !== null
     }
-    const { peekId, show, close, goTo, panelNow } = useBoardPeek({ active, root, isListed, onShowSession, onPeekChange, onStepBack: stepBack })
+    const { peekId, show, close, goTo, panelNow } = useBoardPeek({ active, root, find, clearFind, isListed, onShowSession, onPeekChange, onStepBack: stepBack })
     const openTree = useCallback((id: string, go: boolean) => {
         if (!go && nodes.get(id)?.children.length) setOpenedId(id)
         show(id, go)
@@ -161,8 +166,8 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
 
     const scoped = useMemo(() => {
         if (opened) return [opened.id, ...descendantIds(opened)]
-        return scope === 'bots' ? ids.filter(isBot) : ids
-    }, [opened, scope, ids, isBot])
+        return scope === 'bots' ? ids.filter(id => isBot(id) || (searching && underBots.has(id))) : ids
+    }, [opened, scope, ids, isBot, searching, underBots])
     const since = useCallback((id: string) => cards.get(id)?.quietSince, [cards])
     const questions = useMemo((): WorkQuestion[] => {
         const openedBot = openedCard?.bot
@@ -179,12 +184,15 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
     const counts = useMemo(() => countStates(scoped, stateOf), [scoped, stateOf])
     const passes = useCallback((id: string): boolean => {
         const card = cards.get(id)
-        return card !== undefined && matchesBoardFilter({ state: card.state, agent: card.agent, role: sessionById.get(id)?.role ?? null }, filter)
-    }, [cards, sessionById, filter])
+        return card !== undefined && matchesWorkName(words, card.name, sessionById.get(id)?.name, card.bot?.name, card.bot?.displayName)
+            && matchesBoardFilter({ state: card.state, agent: card.agent, role: sessionById.get(id)?.role ?? null }, filter)
+    }, [cards, sessionById, filter, words])
     const trees = useMemo(() => [...roots, ...unlinked.filter(id => isBot(id) || isLead(id)).map(id => ({ id, children: [] }))], [roots, unlinked, isBot, isLead])
+    const listedTrees = useMemo(() => scope === 'bots' && searching ? botTrees(trees, isBot) : trees, [scope, searching, trees, isBot])
+    const asleep = searching && !filtered ? bots.filter(bot => !bot.sessionId && matchesWorkName(words, bot.face.name, bot.face.displayName)) : []
     const agentCounts = useMemo(() => countBoardAgents(scoped.map(id => cards.get(id)?.agent ?? null)), [scoped, cards])
     const outside = useMemo(() => waitingOutsideBots(ids, stateOf, isBot, underBots), [ids, stateOf, isBot, underBots])
-    const context = useMemo(() => ({ display, live: active, peekId, onShow: show }), [display, active, peekId, show])
+    const context = useMemo(() => ({ display, live: active, peekId, onShow: show, onOpen: openTree }), [display, active, peekId, show, openTree])
     const openable = useMemo(() => [...bots.map(bot => bot.sessionId), ...leads.map(lead => lead.id)].flatMap(id => {
         const card = id && nodes.get(id)?.children.length ? cards.get(id) : undefined
         return card ? [card] : []
@@ -199,13 +207,26 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
     }
 
     const looseTitle = bots.length + leads.length > 0 ? 'Other sessions' : 'Sessions'
-    const byStatus = scope === 'all' ? group === 'status' : filtered
-    const list = byStatus ? <StatusSections ids={scoped.filter(passes)} cards={cards} stateOf={stateOf} filtered={filtered} />
-        : filtered ? <FilteredByLead trees={trees} loose={loose} looseTitle={looseTitle} cards={cards} stateOf={stateOf} isBot={isBot} isLead={isLead} passes={passes} /> : (
+    const byStatus = scope === 'all' ? group === 'status' : filtered && !searching
+    const botSection = (list: typeof bots) => <BotSection bots={list} cards={cards} nodes={nodes} stateOf={stateOf} onOpen={openTree} onWake={wake} waking={waking} problem={problem} />
+    const list = searching || filtered || byStatus ? (
+        <>
+            {searching && !byStatus && !filtered && (
+                <>
+                    <Questions questions={questions.filter(q => q.kind === 'screen' ? passes(q.card.id) : matchesWorkName(words, q.face.name, q.face.displayName))} compact={scope === 'all'} now={now} />
+                    <YourTurn turns={turns.filter(turn => passes(turn.id))} cards={cards} now={now} linkSchemes={linkSchemes} />
+                </>
+            )}
+            {(asleep.length === 0 || scoped.some(passes)) && (byStatus
+                ? <StatusSections ids={scoped.filter(passes)} cards={cards} stateOf={stateOf} filtered={filtered || searching} />
+                : <FilteredByLead trees={listedTrees} loose={scope === 'bots' ? [] : loose} looseTitle={looseTitle} cards={cards} stateOf={stateOf} isBot={isBot} isLead={isLead} passes={passes} />)}
+            {botSection(asleep)}
+        </>
+    ) : (
         <div data-board-group-body="lead">
             <Questions questions={questions} compact={scope === 'all'} now={now} />
             <YourTurn turns={turns} cards={cards} now={now} linkSchemes={linkSchemes} />
-            <BotSection bots={bots} cards={cards} nodes={nodes} stateOf={stateOf} onOpen={openTree} onWake={wake} waking={waking} problem={problem} />
+            {botSection(bots)}
             {scope === 'all' && <LeadSection leads={leads} cards={cards} stateOf={stateOf} onOpen={openTree} />}
             {scope === 'all' && <LooseSection ids={loose} cards={cards} title={looseTitle} />}
             {ids.length === 0 && bots.length === 0 && <p className="py-6 text-ds-control text-gray-500" data-board-empty>No sessions yet.</p>}
@@ -228,7 +249,7 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
         >
             {opened && openedCard
                 ? <WorkTreeBar card={openedCard} openable={openable} onOpen={id => openTree(id, false)} onBack={() => setOpenedId(null)} onOpenMap={onOpenMap} />
-                : <BoardToolbar scope={scope} onScope={setScope} bots={bots.length} total={ids.length} outside={outside} counts={counts} filter={filter} onFilter={setFilter} group={group} onGroup={setGroup}
+                : <BoardToolbar find={find} query={query} onQuery={setQuery} scope={scope} onScope={setScope} bots={bots.length} total={ids.length} outside={outside} counts={counts} filter={filter} onFilter={setFilter} group={group} onGroup={setGroup}
                     display={display} onToggleDisplay={key => saveDisplay({ ...display, [key]: !display[key] })} onResetDisplay={() => saveDisplay({ ...DEFAULT_BOARD_DISPLAY })} agentCounts={agentCounts} />}
             <div className="flex-1 min-h-0 session-peek-row">
                 <div className="flex-1 min-w-0 min-h-0 flex flex-col">

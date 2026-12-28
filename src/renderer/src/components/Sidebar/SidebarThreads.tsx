@@ -25,9 +25,7 @@ export function shortActivityTime(at: number, now: number): string {
 
 interface SidebarThreadsProps {
     threads: ChatThreadEntry[]
-    /** the row last opened from here; drawn selected while it, or its parent, is the session on screen */
     selectedChildId: string | null
-    activeSessionId?: string
     /** the row: the thread as its own session */
     onOpen: (thread: ChatThreadEntry) => void
     /** the row's split icon: the parent's Chat with the thread beside it */
@@ -86,7 +84,7 @@ function RowNameInput({ name, onFinish }: { name: string; onFinish: (name: strin
  * All sessions › Threads: every reply's thread in the app, newest activity first (the order main
  * gives — opening a row adds no output, so the rows stay put). Unread marks are not part of v1.
  */
-export function SidebarThreads({ threads, selectedChildId, activeSessionId, onOpen, onOpenBeside, renamingChildId, onStartRename, onFinishRename, onCloseThread, onThreadContextMenu }: SidebarThreadsProps) {
+export function SidebarThreads({ threads, selectedChildId, onOpen, onOpenBeside, renamingChildId, onStartRename, onFinishRename, onCloseThread, onThreadContextMenu }: SidebarThreadsProps) {
     const [now, setNow] = useState(Date.now)
     useEffect(() => {
         const tick = window.setInterval(() => setNow(Date.now()), TIME_REFRESH_MS)
@@ -98,7 +96,7 @@ export function SidebarThreads({ threads, selectedChildId, activeSessionId, onOp
     return (
         <div className="space-y-0.5" data-testid="sidebar-threads" role="list" aria-label="Threads">
             {threads.map((thread) => {
-                const selected = thread.childId === selectedChildId && (thread.childId === activeSessionId || thread.parentId === activeSessionId)
+                const selected = thread.childId === selectedChildId
                 const statusWord = STATUS_WORDS[thread.status]
                 const where = thread.workspaceName ? `${thread.parentName} · ${thread.workspaceName}` : thread.parentName
                 if (thread.childId === renamingChildId && onFinishRename) {

@@ -201,16 +201,20 @@ test('T1121 Mac: words picked in an answer → Reply beside them', async () => {
     const part = await drag(page, rules, '취소 규칙은')
     await expect(beside).toBeVisible()
     expect((await beside.boundingBox())!.y).toBeGreaterThanOrEqual(part.y + part.height - 1)
-    // a pick over two turns, in the person's own words, or in the foot is no reply
-    for (const [from, to] of [[turnAt(chat, 1), rules], [turnAt(chat, 2), turnAt(chat, 2)]] as const) {
-        await from.evaluate((start, index) => {
-            const end = start.closest('.chat-scroll')!.querySelector(`[data-turn-index="${index}"]`)!
-            const texts = (host: Element): Text[] => { const all: Text[] = []; const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT); for (let node = walker.nextNode(); node; node = walker.nextNode()) all.push(node as Text); return all }
-            window.getSelection()!.setBaseAndExtent(texts(start)[0], 0, texts(end)[0], 3)
-        }, Number(await to.getAttribute('data-turn-index')))
-        await page.waitForTimeout(500)
-        await expect(beside).toHaveCount(0)
-    }
+    await turnAt(chat, 1).evaluate((start, index) => {
+        const end = start.closest('.chat-scroll')!.querySelector(`[data-turn-index="${index}"]`)!
+        const firstText = (host: Element): Node => document.createTreeWalker(host, NodeFilter.SHOW_TEXT).nextNode()!
+        window.getSelection()!.setBaseAndExtent(firstText(start), 0, firstText(end), 3)
+    }, Number(await rules.getAttribute('data-turn-index')))
+    await page.waitForTimeout(500)
+    await expect(beside).toHaveCount(0)
+
+    await rules.getByTestId('chat-turn-agent').evaluate((agent) => {
+        const name = agent.firstChild!
+        window.getSelection()!.setBaseAndExtent(name, 0, name, 3)
+    })
+    await page.waitForTimeout(500)
+    await expect(beside).toHaveCount(0)
 
     await drag(page, rules, ' 절반만 돌려줍니다.')
     await beside.click()

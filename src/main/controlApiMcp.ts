@@ -1,4 +1,5 @@
 import { BOT_TIDY_MAX_NEW, BOT_TIDY_READD_DAYS, BOT_TIDY_REMOVE_SHARE, BOT_TIDY_TARGET_LINES } from '../shared/botMemoryTidy'
+import { messageKinds } from '../shared/chatVisibility'
 import { TEXT_HOOK_MAX_CHARACTERS } from '../shared/textHooks'
 import { ApiChecklist, ApiOutput, ApiWaitResult, ControlApiError, ControlApiService, NAMED_KEYS } from './ControlApiService'
 import { BOT_GIF_MAX_BYTES, BOT_GIF_MAX_FRAMES, BOT_GIF_MAX_SIDE } from '../shared/bots'
@@ -65,6 +66,18 @@ const HOOK_ID = {
 const HOOK_EDIT = {
     ...HOOK_ID,
     rev: { type: 'string', description: 'Revision from list_hooks. Required to edit a shared hook. Read again on conflict.' }
+}
+
+const MESSAGE_KIND = { type: 'string', enum: messageKinds }
+const RULE_ID = { type: 'string', description: 'A stable id, up to 80 letters, digits, underscores or hyphens.' }
+const RULE_REV = { type: 'string', description: 'The rev from the last read. If it changed, read again before editing.' }
+const RULE_FIELDS = {
+    name: { type: 'string', description: 'A one-line name, up to 80 characters.' },
+    text: { type: 'string', description: 'Literal text, one line, up to 256 characters. Case and spaces matter.' },
+    enabled: { type: 'boolean', description: 'Default true.' },
+    match: { type: 'string', enum: ['startsWith', 'contains'], description: 'Default startsWith.' },
+    action: { type: 'string', enum: ['hide', 'dim'], description: 'Default hide.' },
+    index: { type: 'integer', minimum: 0, description: 'Position from 0. Earlier rules win ties of equal length.' }
 }
 
 const HOOK_PROPERTIES = {
@@ -644,6 +657,46 @@ const TOOLS: ToolDefinition[] = [
             properties: { settings: { type: 'object', description: 'Keys to change, e.g. { "portMonitorEnabled": false, "keepSessionsAcrossRestarts": true }.' } },
             required: ['settings']
         }
+    },
+    {
+        name: 'get_chat_visibility',
+        description: 'Read the display setting for one kind of chat message or all six on this Mac.',
+        inputSchema: { type: 'object', properties: { kind: MESSAGE_KIND } }
+    },
+    {
+        name: 'set_chat_visibility',
+        description: 'Show, dim or hide one kind of message in Chat on this Mac and its phones. Text rules take priority.',
+        inputSchema: { type: 'object', properties: { kind: MESSAGE_KIND, action: { type: 'string', enum: ['show', 'dim', 'hide'] } }, required: ['kind', 'action'] }
+    },
+    {
+        name: 'preview_chat_visibility',
+        description: 'Try a message against the current settings without saving or sending it. Returns the action and the rule or kind that determined it.',
+        inputSchema: { type: 'object', properties: { text: { type: 'string' }, kind: MESSAGE_KIND }, required: ['text'] }
+    },
+    {
+        name: 'list_hide_rules',
+        description: 'List Chat text rules in order with ids and revisions. The longest enabled match wins.',
+        inputSchema: { type: 'object', properties: {} }
+    },
+    {
+        name: 'get_hide_rule',
+        description: 'Read one Chat text rule and its revision.',
+        inputSchema: { type: 'object', properties: { id: RULE_ID }, required: ['id'] }
+    },
+    {
+        name: 'add_hide_rule',
+        description: 'Add a Chat rule on this Mac and its phones. Repeating the same rule keeps one copy. The settings API and phones can read its text.',
+        inputSchema: { type: 'object', properties: { id: RULE_ID, ...RULE_FIELDS }, required: ['name', 'text'] }
+    },
+    {
+        name: 'update_hide_rule',
+        description: 'Edit, enable, disable or move one Chat text rule. Pass only the changes along with its id and rev.',
+        inputSchema: { type: 'object', properties: { id: RULE_ID, rev: RULE_REV, ...RULE_FIELDS }, required: ['id', 'rev'] }
+    },
+    {
+        name: 'remove_hide_rule',
+        description: 'Remove one Chat text rule if its revision still matches.',
+        inputSchema: { type: 'object', properties: { id: RULE_ID, rev: RULE_REV }, required: ['id', 'rev'] }
     },
     {
         name: 'list_quick_replies',
@@ -1671,6 +1724,32 @@ async function callTool(
             if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new InvalidParams('settings must be an object of settings to change')
             return JSON.stringify(service.updateSettings(settings, forwarded), null, 1)
         }
+        case 'get_chat_visibility':
+            refuseUnknown(name, args, ['kind'])
+            return JSON.stringify(service.chatVisibility(str(args, 'kind')), null, 1)
+        case 'set_chat_visibility':
+            refuseUnknown(name, args, ['kind', 'action'])
+            return JSON.stringify(service.setChatVisibility(str(args, 'kind', true)!, { action: args.action }), null, 1)
+        case 'preview_chat_visibility':
+            refuseUnknown(name, args, ['kind', 'text'])
+            return JSON.stringify(service.previewChatVisibility({ kind: args.kind, text: args.text }), null, 1)
+        case 'list_hide_rules':
+            refuseUnknown(name, args, [])
+            return JSON.stringify(service.hideRules(), null, 1)
+        case 'get_hide_rule':
+            refuseUnknown(name, args, ['id'])
+            return JSON.stringify(service.hideRules(str(args, 'id', true)!), null, 1)
+        case 'add_hide_rule':
+        case 'update_hide_rule': {
+            const adding = name === 'add_hide_rule'
+            const keys = [...Object.keys(RULE_FIELDS), adding ? 'id' : 'rev']
+            refuseUnknown(name, args, [...keys, 'id'])
+            const body = Object.fromEntries(keys.filter(key => key in args).map(key => [key, args[key]]))
+            return JSON.stringify(service.changeHideRule(adding ? 'add' : 'update', adding ? undefined : str(args, 'id', true), body), null, 1)
+        }
+        case 'remove_hide_rule':
+            refuseUnknown(name, args, ['id', 'rev'])
+            return JSON.stringify(service.changeHideRule('remove', str(args, 'id', true), { rev: args.rev }), null, 1)
         case 'list_quick_replies':
             return JSON.stringify(service.quickReplies(), null, 1)
         case 'add_quick_reply':

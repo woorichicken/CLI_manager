@@ -96,9 +96,11 @@ function UserText({ text: message }: { text: string }) {
         <div className="chat-user-bubble" data-testid="chat-user-text">
             {reply && <ReplyQuote reply={reply} />}
             {comment && <CommentQuote comment={comment} />}
-            {parts.map((part, index) =>
-                typeof part === 'string' ? <LinkedText key={index} text={part} /> : <Attachment key={index} attachment={part} gallery={gallery} />
-            )}
+            <div data-chat-message-words>
+                {parts.map((part, index) =>
+                    typeof part === 'string' ? <LinkedText key={index} text={part} /> : <Attachment key={index} attachment={part} gallery={gallery} />
+                )}
+            </div>
             {fold && (
                 <button type="button" className="chat-user-fold" data-testid="chat-user-fold" aria-expanded={open} onClick={() => setOpen(!open)}>
                     {open ? 'Show less' : fold.hiddenLines > 0 ? `… +${fold.hiddenLines} lines` : 'Show full message'}

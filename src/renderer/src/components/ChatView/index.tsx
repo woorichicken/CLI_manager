@@ -3,6 +3,9 @@ import { AlertTriangle, ArrowDown, Bot, Clock, CornerRightUp, Loader2, Search, T
 import type { ChatCommand, ChatForkRequest, ChatOpenMode, ChatPreferences, ChatSendOptions, ChatSendResult, ChatThread, ChatAgent, ChatTransport, ConversationSnapshot, ConversationTurn } from '../../../../shared/conversation'
 import { CHAT_TURN_LIMIT, CHAT_TURN_MAX, retryWords } from '../../../../shared/conversation'
 import { isMac } from '../../utils/platform'
+import { RuleDialog } from './RuleDialog'
+import { HiddenMessages } from './HiddenMessages'
+import { groupRows, messageRows, type MessageRow } from './messageRows'
 import { ChatTurn } from './ChatTurn'
 import { endedOnAnswer } from './workBlocks'
 import { appendDraft, Composer, type ComposerHandle } from './Composer'
@@ -29,7 +32,7 @@ import { clearThreadReveal, onOpenThreadChange, onThreadRevealRequest, openThrea
 import { ChatFind } from './ChatFind'
 import { useStarPick, useStars, useWantedStar, type StarPlace } from './useStars'
 import { draftBackAfterStop } from './draftHandoff'
-import { apiReplyTurns, artifactLinks, answerRepliedTo, chatOpenTitle, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, onlyLeftOutTurns, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, threadPaneWaiting, turnShown, turnsFilteredOut, userTurnWords, type ChatFilter, type FilteredOut, type ReturnedDraft, type TurnFilters } from './chatLib'
+import { apiReplyTurns, artifactLinks, chatOpenTitle, copyableUserWords, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, onlyLeftOutTurns, replyTurnIndex, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, threadPaneWaiting, turnShown, turnsFilteredOut, userTurnWords, type ChatFilter, type FilteredOut, type ReturnedDraft, type TurnFilters } from './chatLib'
 import { moveFocusOutFromUnderCard } from '../../utils/sessionInputFocus'
 import { useShortcutHint } from '../../utils/shortcutHints'
 import './chat.css'
@@ -82,7 +85,7 @@ export interface ChatViewProps {
     embedded?: boolean
     /**
      * Drawn in a page's side panel — the Board's or the Map's session panel (fb-1203 cd60f1da · b943c54c): like a
-     * thread's (no command-bus listener, no panel of its own, no Reply in thread, no autofocus) but a whole
+     * thread's (no panel of its own, no Reply in thread, no autofocus) but a whole
      * conversation, so the thread-only empty states and «Show earlier replies» stay off.
      */
     inPanel?: boolean
@@ -271,6 +274,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
      */
     const hideAgents = useHidesAgents()
     /** the right-click menu over the conversation (62653864) */
+    const [ruleMessage, setRuleMessage] = useState<string | null>(null)
     const [chatMenu, setChatMenu] = useState<ChatMenuTarget | null>(null)
     const closeChatMenu = useCallback(() => setChatMenu(null), [])
     const replyInBox = useCallback((reply: ReplyTo) => composer.current?.replyTo(reply), [])
@@ -281,6 +285,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const [returnedPrompt, setReturnedPrompt] = useState<ReturnedDraft | null>(() => returnedPrompts.get(sessionId) ?? null)
     useEffect(() => {
         setOnlyMine(false)
+        setRuleMessage(null)
+        setChatMenu(null)
         setFind({ open: false, focus: 0 })
     }, [sessionId])
     const refreshThreads = useRef<(() => void) | null>(null)
@@ -289,7 +295,6 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const threadsAsSessions = onOpenThreadSession !== undefined
     // The pane beside the chat, its selection and the sidebar's Threads list are the Mac's. The phone (one screen)
     // passes onOpenThreadSession instead; a touch screen without it has no way to show a thread, so no chips either.
-    // a thread's pane and a page's panel both: no second command-bus listener, no panel inside the panel
     const panelLike = embedded || inPanel
     const hint = useShortcutHint()
     /** a chip's tooltip with its key (653d44b2) — not on a phone, which has no such key */
@@ -531,8 +536,10 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     // The app's shortcuts reach this session's chat through the bus (App → sendChatCommand).
     useEffect(
         () => {
-            if (panelLike) return
-            return onChatCommand(sessionId, (command) => {
+            if (embedded) return
+            const target = inPanel ? chatMain.current?.closest<HTMLElement>('[data-session-peek]') : sessionId
+            if (!target) return
+            return onChatCommand(target, (command) => {
                 if (command === 'focus') { composer.current?.focus(); moveFocusOutFromUnderCard() }
                 else if (command === 'dictation') composer.current?.toggleDictation()
                 else if (command === 'find') setFind((current) => ({ open: true, focus: current.focus + 1 }))
@@ -542,7 +549,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 else page(command === 'pageUp' ? -1 : 1)
             })
         },
-        [sessionId, page, panelLike]
+        [sessionId, page, embedded, inPanel]
     )
 
     // The rail needs room beside the column.
@@ -604,8 +611,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const home = snapshot?.home
     const drawsDocuments = preferences.inlineDocuments === true && canOpenFiles && Boolean(transport.openDocument)
     const snapshotAgent = snapshot?.agent ?? null
-    /** the answer a reply's quote was pressed for, until it is on screen or known to be out of reach */
-    const [wantedAnswer, setWantedAnswer] = useState<ReplyTo | null>(null)
+    const [wantedReply, setWantedReply] = useState<ReplyTo | null>(null)
     const actions = useMemo<ChatActions>(
         () => ({
             sessionId,
@@ -642,7 +648,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                   }
                 : null,
             openGallery: (images, index) => setGallery({ images, index }),
-            answers: { agentName: snapshotAgent ? NAMES[snapshotAgent] : 'The agent', show: setWantedAnswer }
+            replies: { agentName: snapshotAgent ? NAMES[snapshotAgent] : 'The agent', show: setWantedReply }
         }),
         [sessionId, transport, cwd, home, canOpenFiles, remoteHost, onSessionLink, touch, drawsDocuments, snapshotAgent]
     )
@@ -835,15 +841,19 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     }, [agent, turns, returnedPrompt])
     // what the agent said back to another session's message: dim with it, or hidden with it (efa3932b r2)
     const apiReplies = useMemo(() => apiReplyTurns(turns), [turns])
-    const hideOtherSessions = preferences.otherSessionMessages === 'hide'
-    // the toggle is offered only where it changes something: another session wrote here, and Settings shows it
-    const hasOtherSessions = useMemo(() => turns.some((turn) => turn.via), [turns])
-    agentsChipShown.current = hasOtherSessions && !hideOtherSessions
+    const rows = useMemo(() => messageRows(turns, preferences), [turns, preferences.otherSessionMessages, preferences.messageVisibility, preferences.hideRules])
+    const hiddenByRule = (index: number) => rows[index]?.every(row => row.decision.action === 'hide')
+    const hasOtherSessions = useMemo(() => rows.some(group => group.some(row => row.turn.via && row.decision.action !== 'hide')), [rows])
+    agentsChipShown.current = hasOtherSessions
     const turnFilters = useMemo<TurnFilters>(
-        () => ({ onlyMine, hideAgents, hideBySettings: hideOtherSessions, hiddenTurns, apiReplies }),
-        [onlyMine, hideAgents, hideOtherSessions, hiddenTurns, apiReplies]
+        () => ({ onlyMine, hideAgents, hideBySettings: false, hiddenTurns, apiReplies }),
+        [onlyMine, hideAgents, hiddenTurns, apiReplies]
     )
-    const filteredOut = useMemo(() => turnsFilteredOut(turns, turnFilters), [turns, turnFilters])
+    const filteredOut = useMemo(() => {
+        if (!onlyMine && !hideAgents) return null
+        const otherHidden = rows.some(group => group.some(row => row.decision.kind === 'other' && row.decision.action === 'hide'))
+        return turnsFilteredOut(turns, { ...turnFilters, hideBySettings: otherHidden && !hasOtherSessions })
+    }, [turns, turnFilters, hasOtherSessions, rows, onlyMine, hideAgents])
     const showFilteredTurns = (chips: readonly ChatFilter[]): void => {
         if (chips.includes('mine')) setOnlyMine(false)
         if (chips.includes('agents')) setHidesAgents(false)
@@ -852,42 +862,36 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         () =>
             turns.flatMap((turn, index) => {
                 // the person's own messages: not a stopped prompt, not words the Control API typed (efa3932b)
-                if (turn.role !== 'user' || turn.via || hiddenTurns.has(index)) return []
+                if (turn.role !== 'user' || turn.via || hiddenTurns.has(index) || hiddenByRule(index)) return []
                 const words = splitReply(userTurnWords(turn)).words.replace(/\n\n/g, ' ')
                 return words ? [{ index, words }] : []
             }),
-        [turns, hiddenTurns]
+        [turns, hiddenTurns, rows]
     )
     const lastSaid = preferences.pinLastMessage === true ? rail.at(-1) ?? null : null
     lastSaidIndex.current = lastSaid?.index ?? null
     // runs after the scroll position above is settled (useLayoutEffect, in order)
     useLayoutEffect(measureLastSaid, [measureLastSaid, snapshot, sessionId, lastSaid?.index])
-    const jumpTo = (index: number): boolean => {
-        const target = scroller.current?.querySelector(`[data-turn-index="${index}"]`)
-        if (!target) return false
+    const jumpTo = (index: number) => {
+        const selector = `[data-turn-index="${index}"]`
+        const target = scroller.current?.querySelector<HTMLElement>(`${selector}:has([data-chat-message-words], [data-testid="chat-answer"])`)
+            ?? scroller.current?.querySelector<HTMLElement>(selector)
+        if (!target) return
         pinned.current = false
         target.scrollIntoView({ block: 'start' })
-        return true
+        return target
     }
-    /** a turn shown and lit a moment — after the next render, when it is one the view has to draw first */
-    const revealAt = useRef<number | null>(null)
-    const revealAs = useRef<'turn' | 'star' | 'answer'>('turn')
-    const revealTurn = (index: number, as: 'turn' | 'star' | 'answer' = 'turn'): void => {
-        revealAt.current = index
-        revealAs.current = as
-        setRevealTick((tick) => tick + 1)
-    }
-    const [revealTick, setRevealTick] = useState(0)
+    const [reveal, setReveal] = useState<{ index: number; as: 'turn' | 'star' | 'answer' | 'message' } | null>(null)
+    const revealTurn = (index: number, as: 'turn' | 'star' | 'answer' | 'message' = 'turn'): void => setReveal({ index, as })
     useLayoutEffect(() => {
-        const index = revealAt.current
-        if (index === null) return
-        revealAt.current = null
-        if (!jumpTo(index)) return
-        const turn = scroller.current?.querySelector<HTMLElement>(`[data-turn-index="${index}"]`)
+        if (!reveal) return
+        setReveal(null)
+        const turn = jumpTo(reveal.index)
         if (!turn) return
-        turn.toggleAttribute('data-star-found', revealAs.current === 'star')
-        turn.toggleAttribute('data-answer-found', revealAs.current === 'answer')
-        if (revealAs.current !== 'turn' && scroller.current) {
+        turn.toggleAttribute('data-star-found', reveal.as === 'star')
+        turn.toggleAttribute('data-answer-found', reveal.as === 'answer')
+        turn.toggleAttribute('data-message-found', reveal.as === 'message')
+        if (reveal.as !== 'turn' && scroller.current) {
             const box = scroller.current
             const room = Math.max(STAR_ROOM_ABOVE_PX, (box.clientHeight - turn.offsetHeight) / 2)
             // near either end the turn cannot reach that height: measured from where it is, it still stays in view
@@ -899,7 +903,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         window.setTimeout(() => turn.classList.remove('chat-turn-found'), FOUND_LIGHT_MS)
         onScroll()
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [revealTick, onlyMine])
+    }, [reveal])
     /**
      * «Mine» (fb-1201 23e5f21f): a press on one of the person's messages shows it in the whole conversation. Not a
      * press that ends a text selection, nor one on its copy button or a link inside it.
@@ -958,10 +962,10 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
             return true
         }
     })
-    useEffect(() => setWantedAnswer(null), [sessionId])
+    useEffect(() => setWantedReply(null), [sessionId])
     useEffect(() => {
-        if (!wantedAnswer || !sourceSnapshot) return
-        const found = answerRepliedTo(sourceSnapshot.turns, wantedAnswer, sourceSnapshot.turns.length >= sourceSnapshot.totalTurns && !sourceSnapshot.truncated)
+        if (!wantedReply || !sourceSnapshot) return
+        const found = replyTurnIndex(sourceSnapshot.turns, wantedReply, sourceSnapshot.turns.length >= sourceSnapshot.totalTurns && !sourceSnapshot.truncated)
         const readable = Math.min(sourceSnapshot.totalTurns, CHAT_TURN_MAX)
         if (found < 0 && sourceSnapshot.turns.length < readable) {
             setLimit((current) => Math.max(current, readable))
@@ -972,17 +976,19 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
             onShowCopied()
             return
         }
-        setWantedAnswer(null)
+        setWantedReply(null)
+        const mine = wantedReply.target === 'user'
+        const kind = mine ? 'message' : 'answer'
         if (index < 0) {
-            setChatNotice('That answer is not in the part of this conversation that can be shown here.')
+            setChatNotice(`That ${kind} is not in the part of this conversation that can be shown here.`)
         } else if (!turnShown(turns[index], index, { ...turnFilters, onlyMine: false })) {
-            setChatNotice('That answer is hidden here, with what other sessions sent.')
+            setChatNotice(`That ${kind} is hidden here.`)
         } else {
             setOnlyMine(false)
-            revealTurn(index, 'answer')
+            revealTurn(index, kind)
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [wantedAnswer, sourceSnapshot, forkedAt])
+    }, [wantedReply, sourceSnapshot, forkedAt])
     const quotedReply = useMemo(() => {
         if (!selectedThread || !sourceSnapshot) return ''
         const reply = replyForThread(sourceSnapshot, selectedThread)
@@ -993,23 +999,30 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const canReply = !readOnly && !snapshot?.exited
     const replyToTurn = useCallback((index: number): void => {
         const turn = snapshotRef.current?.turns[index]
-        if (turn) replyInBox({ at: turn.end_ts ?? turn.ts, quote: answerOpening(answerText(turn), REPLY_HEAD_MAX) })
+        if (!turn) return
+        const reply = wholeReply(turn)
+        if (reply) replyInBox(reply)
     }, [replyInBox])
-    /** The words picked in one of the answers here: both ends of the pick, whichever way it was dragged, in that answer's words. */
     const readPick = (): { reply: ReplyTo; range: Range; text: string } | null => {
         const selection = window.getSelection()
         const text = selection?.toString().trim() ?? ''
         if (!canReply || !snapshot || !text || !selection || selection.rangeCount === 0) return null
         const range = selection.getRangeAt(0)
-        const turnOf = (node: Node): HTMLElement | null => {
+        const bodyOf = (node: Node): Element | null => {
             const element = node instanceof Element ? node : node.parentElement
-            if (!element?.closest('[data-testid="chat-answer"]')) return null
-            return element.closest<HTMLElement>('[data-role="assistant"][data-turn-index]')
+            return element?.closest('[data-testid="chat-answer"], [data-chat-message-words]') ?? null
         }
-        const answer = turnOf(range.startContainer)
-        if (!answer || turnOf(range.endContainer) !== answer || !scroller.current?.contains(answer)) return null
-        const turn = snapshot.turns[Number(answer.dataset.turnIndex)]
-        return turn ? { reply: { at: turn.end_ts ?? turn.ts, quote: cutQuote(text, REPLY_PICK_MAX) }, range, text } : null
+        const start = bodyOf(range.startContainer)
+        const end = bodyOf(range.endContainer)
+        const row = start?.closest<HTMLElement>('[data-turn-index]')
+        if (!row || end?.closest('[data-turn-index]') !== row || !scroller.current?.contains(row)) return null
+        const turn = snapshot.turns[Number(row.dataset.turnIndex)]
+        if (!turn || (turn.role === 'user' && (turn.via || start !== end))) return null
+        const quote = cutQuote(text, REPLY_PICK_MAX)
+        const reply: ReplyTo = turn.role === 'user'
+            ? { target: 'user', at: turn.ts, quote }
+            : { at: turn.end_ts ?? turn.ts, quote }
+        return { reply, range, text }
     }
 
     return (
@@ -1071,9 +1084,6 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 )}
                 {/* a thread, or a chat with its thread open, does without it (66e5ad19) */}
                 {!embedded && !selectedThread && lastSaid && lastAbove && !starPick && <PinnedLastMessage key={lastSaid.index} words={lastSaid.words} onGo={() => jumpTo(lastSaid.index)} />}
-                {/* beside the session memo's toggle (chat-find-btn-1204) — the way ⌘F goes. Only where ⌘F reaches: not in a
-                    thread card or a peek panel (no command bus there), not on the phone (its header has its own 🔍, T239 —
-                    `sidePanel` is false there even with a mouse: the phone opens threads as sessions) */}
                 {sidePanel && (
                     <button
                         type="button"
@@ -1117,11 +1127,16 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                     } : undefined}
                     data-testid="chat-scroll" data-only-mine={onlyMine ? 'true' : undefined}
                     onContextMenu={touch || starPick ? undefined : (event) => {
-                        const text = chatMenuText(event.target, event.currentTarget)
+                        const selected = chatMenuText(event.target, event.currentTarget)
+                        const bubble = (event.target as Element).closest('.chat-user-bubble')?.closest<HTMLElement>('[data-turn-index]')
+                        const turn = bubble && turns[Number(bubble.dataset.turnIndex)]
+                        const message = turn && transport.addHideRule && !readOnly ? splitReply(userTurnWords(turn)).words : undefined
+                        const text = selected || message
                         if (!text) return
                         event.preventDefault()
                         const pick = readPick()
-                        setChatMenu({ x: event.clientX, y: event.clientY, text, ...(pick?.text === text ? { reply: pick.reply } : {}) })
+                        const reply = pick?.text === text ? pick.reply : !selected && turn && canReply ? wholeReply(turn) : undefined
+                        setChatMenu({ x: event.clientX, y: event.clientY, text, message, bubbleOnly: !selected, reply })
                     }}>
                     <div className="chat-column" ref={column}>
                         {typeof lead === 'function' ? lead(keepPlace) : lead}
@@ -1142,7 +1157,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         ) : snapshot.unavailable ? (
                             <Unavailable snapshot={snapshot} onOpenTerminal={() => onOpenTerminal()} />
                         ) : (
-                            <Turns snapshot={snapshot} places={turnPlaces} answerNumbers={answerNumbers} foldWork={preferences.foldWork !== false} onFork={openFork} starMarks={starMarks} onStar={transport.stars && !readOnly ? pressStar : undefined} starNoting={starPick ? null : starNoting} onStarNote={noteStar} starPlaces={starPick?.places} onReply={canReply ? replyToTurn : undefined} progressReports={preferences.progressReports === true} onShowEarlier={showEarlier} threads={threads} onOpenThread={isThread ? undefined : sidePanel ? openThread : threadsAsSessions && !embedded ? openThreadAsSession : undefined} threadView={threadTurnsOnly} hasEarlierThreadReplies={earlierThreadReplies} filters={turnFilters}
+                            <Turns revealIndex={reveal?.index} rows={rows} snapshot={snapshot} places={turnPlaces} answerNumbers={answerNumbers} foldWork={preferences.foldWork !== false} onFork={openFork} starMarks={starMarks} onStar={transport.stars && !readOnly ? pressStar : undefined} starNoting={starPick ? null : starNoting} onStarNote={noteStar} starPlaces={starPick?.places} onReply={canReply ? replyToTurn : undefined} progressReports={preferences.progressReports === true} onShowEarlier={showEarlier} threads={threads} onOpenThread={isThread ? undefined : sidePanel ? openThread : threadsAsSessions && !embedded ? openThreadAsSession : undefined} threadView={threadTurnsOnly} hasEarlierThreadReplies={earlierThreadReplies} filters={turnFilters}
                                 notice={filteredOut && <FilteredOutNotice result={filteredOut} onShow={showFilteredTurns} onOpenSettings={transport.openChatSettings} />} />
                         )}
                         {sent.length > 0 && (
@@ -1283,7 +1298,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                                         title={chipTitle(onlyMine ? 'Show the whole conversation' : 'Show only your messages — not answers, nor messages other sessions sent', 'chatOnlyMine')} onClick={() => setOnlyMine((on) => !on)}>
                                         <UserRound size={12} aria-hidden="true" /> {onlyMine ? 'Only mine' : 'Mine'}
                                     </button>
-                                    {hasOtherSessions && !hideOtherSessions && (
+                                    {hasOtherSessions && (
                                         <button type="button" className="chat-chip chat-mine-toggle" data-testid="chat-hide-agents" aria-pressed={hideAgents}
                                             aria-label={hideAgents ? 'Agents hidden' : 'Agents'}
                                             title={chipTitle(hideAgents ? 'Show what other sessions sent — in every chat' : 'Hide what other sessions sent, and the answers to it — in every chat', 'chatHideAgents')} onClick={() => setHidesAgents(!hideAgents)}>
@@ -1300,7 +1315,9 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         )}
                     </div>
                 </div>
-                {chatMenu && <ChatContextMenu target={chatMenu} sessionId={sessionId} transport={transport} onClose={closeChatMenu} onReply={replyInBox} />}
+                {chatMenu && <ChatContextMenu target={chatMenu} sessionId={sessionId} transport={transport} onClose={closeChatMenu} onReply={replyInBox} onHide={setRuleMessage} />}
+                {ruleMessage && transport.addHideRule && <RuleDialog message={ruleMessage} rules={preferences.hideRules ?? []}
+                    onClose={() => setRuleMessage(null)} onSave={transport.addHideRule} />}
                 {gallery && <ImageLightbox images={gallery.images} start={gallery.index} onClose={() => setGallery(null)} />}
                 {chatNotice && (
                     <div data-remote-file-notice role="status" className="absolute left-1/2 -translate-x-1/2 bottom-24 z-30 max-w-[80%] flex items-start gap-2 pl-3 pr-1.5 py-1.5 rounded-md bg-[#1b1d24] border border-white/15 shadow-xl text-xs text-gray-200">
@@ -1436,7 +1453,14 @@ function PinnedLastMessage({ words, onGo }: { words: string; onGo: () => void })
     )
 }
 
-function Turns({ snapshot, places, answerNumbers = null, foldWork, onFork, starMarks, onStar, starNoting, onStarNote, starPlaces, onReply, progressReports, onShowEarlier, threads, onOpenThread, threadView, hasEarlierThreadReplies, filters, notice }: { snapshot: ConversationSnapshot; places: Map<ConversationTurn, number>; answerNumbers?: Map<ConversationTurn, number> | null; foldWork: boolean; onFork?: (index: number, options: boolean) => void; starMarks: ReadonlyMap<ConversationTurn, string>; onStar?: (index: number) => void; starNoting: ConversationTurn | null; onStarNote: (text: string | null) => void; starPlaces?: ReadonlyMap<ConversationTurn, StarPlace>; onReply?: (index: number) => void; progressReports: boolean; onShowEarlier: () => void; threads: ChatThread[]; onOpenThread?: (childId: string) => void; threadView?: boolean; hasEarlierThreadReplies?: boolean; filters: TurnFilters; notice?: ReactNode }) {
+function wholeReply(turn: ConversationTurn): ReplyTo | undefined {
+    if (turn.role === 'assistant') return { at: turn.end_ts ?? turn.ts, quote: answerOpening(answerText(turn), REPLY_HEAD_MAX) }
+    if (turn.via) return
+    const quote = cutQuote(copyableUserWords(turn), REPLY_HEAD_MAX)
+    if (quote) return { target: 'user', at: turn.ts, quote }
+}
+
+function Turns({ revealIndex, rows, snapshot, places, answerNumbers = null, foldWork, onFork, starMarks, onStar, starNoting, onStarNote, starPlaces, onReply, progressReports, onShowEarlier, threads, onOpenThread, threadView, hasEarlierThreadReplies, filters, notice }: { revealIndex?: number; rows: MessageRow[][]; snapshot: ConversationSnapshot; places: Map<ConversationTurn, number>; answerNumbers?: Map<ConversationTurn, number> | null; foldWork: boolean; onFork?: (index: number, options: boolean) => void; starMarks: ReadonlyMap<ConversationTurn, string>; onStar?: (index: number) => void; starNoting: ConversationTurn | null; onStarNote: (text: string | null) => void; starPlaces?: ReadonlyMap<ConversationTurn, StarPlace>; onReply?: (index: number) => void; progressReports: boolean; onShowEarlier: () => void; threads: ChatThread[]; onOpenThread?: (childId: string) => void; threadView?: boolean; hasEarlierThreadReplies?: boolean; filters: TurnFilters; notice?: ReactNode }) {
     const agent = snapshot.agent ?? 'claude'
     const hidden = snapshot.totalTurns - snapshot.turns.length
     const previousGroups = useRef<ThreadGroups>(new Map())
@@ -1446,6 +1470,45 @@ function Turns({ snapshot, places, answerNumbers = null, foldWork, onFork, starM
         previousGroups.current = groups
         return groups
     }, [threads, completeClaude])
+    const groups = useMemo(() => groupRows(rows, filters), [rows, filters])
+    const targetRows = revealIndex === undefined ? undefined : rows[revealIndex]
+    const target = targetRows?.find(row => row.turn.parts.some(part => part.kind === 'text')) ?? targetRows?.[0]
+    const rowKey = (row: MessageRow) => {
+        const original = snapshot.turns[row.index]
+        return [snapshot.sessionId, snapshot.conversationId, places.get(original), original.ts, rows[row.index].indexOf(row)].join('-')
+    }
+    const render = (row: MessageRow) => {
+        const { index } = row
+        const turn = snapshot.turns[index]
+        return (
+            <ChatTurn
+                key={rowKey(row)}
+                turn={row.turn}
+                noticeReply={turn.role === 'assistant' && snapshot.turns[index - 1]?.via?.client === 'notice'}
+                index={index}
+                last={index === snapshot.turns.length - 1}
+                working={snapshot.working}
+                waiting={snapshot.prompt !== null}
+                agent={agent}
+                foldWork={foldWork}
+                onFork={agent === 'agy' || agent === 'opencode' ? undefined : onFork}
+                threads={threadsForTurn(threadGroups, turn.ts, hidden + index)}
+                onOpenThread={onOpenThread}
+                sessionId={snapshot.sessionId}
+                sessionName={snapshot.sessionName}
+                answerNumber={answerNumbers?.get(turn)}
+                answerTotal={answerNumbers?.size}
+                fromOtherSession={Boolean(turn.via || filters.apiReplies?.has(index))}
+                dim={row.decision.action === 'dim'}
+                starred={starMarks.has(turn)}
+                onStar={onStar}
+                onStarNote={turn === starNoting ? onStarNote : undefined}
+                starPlace={starPlaces?.get(turn)}
+                onReply={onReply}
+                progressReports={progressReports}
+            />
+        )
+    }
     return (
         <>
             {(threadView ? hasEarlierThreadReplies : snapshot.truncated || hidden > 0) && (
@@ -1463,38 +1526,10 @@ function Turns({ snapshot, places, answerNumbers = null, foldWork, onFork, starM
                 </div>
             )}
             {(snapshot.turns.length === 0 || onlyLeftOutTurns(snapshot.turns, filters)) && <NoTurnsYet />}
-            {snapshot.turns.map((turn, index) => {
-                if (!turnShown(turn, index, filters)) return null
-                const fromOtherSession = Boolean(turn.via) || Boolean(filters.apiReplies?.has(index))
-                return (
-                <ChatTurn
-                    key={`${places.get(turn)}-${turn.ts ?? ''}`}
-                    turn={turn}
-                    noticeReply={turn.role === 'assistant' && snapshot.turns[index - 1]?.via?.client === 'notice'}
-                    index={index}
-                    last={index === snapshot.turns.length - 1}
-                    working={snapshot.working}
-                    waiting={snapshot.prompt !== null}
-                    agent={agent}
-                    foldWork={foldWork}
-                    onFork={agent === 'agy' || agent === 'opencode' ? undefined : onFork}
-                    threads={threadsForTurn(threadGroups, turn.ts, hidden + index)}
-                    onOpenThread={onOpenThread}
-                    sessionId={snapshot.sessionId}
-                    sessionName={snapshot.sessionName}
-                    answerNumber={answerNumbers?.get(turn)}
-                    answerTotal={answerNumbers?.size}
-                    fromOtherSession={fromOtherSession}
-                    starred={starMarks.has(turn)}
-                    onStar={onStar}
-                    onStarNote={turn === starNoting ? onStarNote : undefined}
-                    starPlace={starPlaces?.get(turn)}
-                    onReply={onReply}
-                    progressReports={progressReports}
-                />
-                )
-            })}
-            {notice}
+            {groups.map(group => group[0].decision.action === 'hide'
+                ? <HiddenMessages reveal={!!target && group.includes(target)} key={'hidden-' + rowKey(group[0])} rows={group} render={render} />
+                : render(group[0]))}
+            {groups.length === 0 && notice}
         </>
     )
 }
@@ -1520,7 +1555,7 @@ function FilteredOutNotice({ result, onShow, onOpenSettings }: { result: Filtere
             <p>{summary}</p>
             {settings && (
                 <p className="chat-empty-note" data-testid="chat-filtered-out-settings">
-                    Settings › Chat › Messages from other sessions is set to Hide{onOpenSettings ? '.' : ' on the Mac.'}
+                    Settings › Chat › Other sessions &amp; API is set to Hide{onOpenSettings ? '.' : ' on the Mac.'}
                 </p>
             )}
             {(showChips || openSettings) && (

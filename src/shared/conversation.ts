@@ -14,6 +14,7 @@
  * that file is here.
  */
 
+import type { HideRule, MessageVisibility } from './chatVisibility'
 import type { PluginMentionGroup } from './plugins'
 import type { ChatMac, MacMentionSetting, OpenOnMacResult } from './macMention'
 
@@ -625,6 +626,8 @@ export interface ChatPreferences {
      * leaves them out either way. Default dim.
      */
     otherSessionMessages?: 'dim' | 'hide'
+    messageVisibility?: Partial<MessageVisibility>
+    hideRules?: HideRule[]
 }
 
 /** What the Chat follows of the app's settings; a setting of its own beside `chat` joins it here. */
@@ -835,6 +838,7 @@ export interface ChatTransport {
      * the chat names the setting and offers no button.
      */
     openChatSettings?(): void
+    addHideRule?(rule: HideRule): Promise<boolean>
     openPathInEditor?(sessionId: string, path: string): Promise<boolean>
     /** «Fork into a new session» from one reply (ChatForkRequest). Absent: no Fork button. */
     fork?(sessionId: string, request: ChatForkRequest): Promise<ChatForkResult>

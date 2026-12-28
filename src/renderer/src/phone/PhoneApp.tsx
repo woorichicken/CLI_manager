@@ -726,6 +726,8 @@ export function PhoneApp() {
         foldWork: me.foldWork !== false,
         progressReports: me.progressReports === true,
         // Settings › Chat «Messages from other sessions» on the Mac (efa3932b r2) — no switch on the phone
+        messageVisibility: me.messageVisibility,
+        hideRules: me.hideRules,
         otherSessionMessages: me.otherSessionMessages === 'hide' ? 'hide' : 'dim'
     }
 

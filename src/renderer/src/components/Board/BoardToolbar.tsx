@@ -6,6 +6,7 @@ import { SESSION_WORK_ROLES, SESSION_WORK_ROLE_LABELS } from '../../../../shared
 import { BOARD_AGENT_CHOICES, BOARD_DISPLAY_KEYS, type BoardAgentChoice, type BoardDisplay, type BoardFilter, type BoardGroup, type BoardStateFilter } from '../../utils/board'
 import type { WorkScope } from '../../utils/work'
 import { BoardStatusIcon } from './BoardCard'
+import { FindField } from '../ui'
 import { BoardMenuButton } from './BoardMenu'
 
 const DISPLAY_LABELS: Record<keyof BoardDisplay, { label: string; hint?: string }> = {
@@ -57,6 +58,9 @@ function ScopeSwitch({ scope, onScope, bots, total, outside }: ScopeSwitchProps)
 }
 
 interface BoardToolbarProps extends ScopeSwitchProps {
+    find: React.RefObject<HTMLInputElement | null>
+    query: string
+    onQuery: (value: string) => void
     counts: Record<SessionScreenState, number>
     filter: BoardFilter
     onFilter: React.Dispatch<React.SetStateAction<BoardFilter>>
@@ -73,7 +77,7 @@ const ROLE = 'role:'
 const AGENT = 'agent:'
 
 /** The page's top row: Bots | Everything · how many are in each state (they filter) · Group ▾ · Filter ▾ · what rows show. */
-export function BoardToolbar({ scope, onScope, bots, total, outside, counts, filter, onFilter, group, onGroup, display, onToggleDisplay, onResetDisplay, agentCounts }: BoardToolbarProps): React.ReactElement {
+export function BoardToolbar({ find, query, onQuery, scope, onScope, bots, total, outside, counts, filter, onFilter, group, onGroup, display, onToggleDisplay, onResetDisplay, agentCounts }: BoardToolbarProps): React.ReactElement {
     const picked = filter.agents.length + filter.roles.length
     const toggleFilter = (key: string): void => onFilter(current => key.startsWith(ROLE)
         ? { ...current, roles: toggleIn(current.roles, key.slice(ROLE.length)) }
@@ -83,6 +87,9 @@ export function BoardToolbar({ scope, onScope, bots, total, outside, counts, fil
             {bots > 0
                 ? <ScopeSwitch scope={scope} onScope={onScope} bots={bots} total={total} outside={outside} />
                 : <span className="shrink-0 text-ds-control text-ds-ink-2"><span data-board-total>{total}</span> {total === 1 ? 'session' : 'sessions'}</span>}
+            <div className="min-w-44 flex-1">
+                <FindField ref={find} label="Find bots or sessions" value={query} onChange={onQuery} shortcut />
+            </div>
             <div className="ml-1.5 flex min-w-0 flex-wrap items-center gap-0.5" data-board-pills>
                 {PILLS.map(({ state, label, only }) => {
                     const on = filter.states.includes(state)

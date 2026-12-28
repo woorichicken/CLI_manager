@@ -1,8 +1,9 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useState, useSyncExternalStore } from 'react'
 import type { ChatThreadEntry } from '../../../../shared/conversation'
 import type { TerminalSession, Workspace } from '../../../../shared/types'
 import { useAllChatThreads } from '../../hooks/useAllChatThreads'
-import { requestThreadReveal, setOpenThread } from '../ChatView/threadSelection'
+import { useSessionViewMode } from '../../hooks/useSessionViewMode'
+import { onOpenThreadChange, openThreadOf, requestThreadReveal, setOpenThread } from '../ChatView/threadSelection'
 import { switchSessionView } from '../../utils/sessionViewSwitch'
 
 // A per-machine view choice, like the List / Tree layout beside it.
@@ -20,14 +21,21 @@ function readSavedThreadsOpen(): boolean {
  * The All sessions Threads list: whether it is on, its rows, and what opening one does — the
  * parent session in Chat with that thread's panel beside it. The sidebar stays on Threads.
  */
-export function useThreadsView({ inAllSessions, workspaces, onSelect }: {
+export function useThreadsView({ inAllSessions, workspaces, viewedSessionId, onSelect }: {
     inAllSessions: boolean
     workspaces: Workspace[]
+    viewedSessionId: string | null
     onSelect: (workspace: Workspace, session: TerminalSession) => void
 }) {
     const [threadsOpen, setThreadsOpenState] = useState(readSavedThreadsOpen)
-    const [selectedChildId, setSelectedChildId] = useState<string | null>(null)
     const threads = useAllChatThreads(!inAllSessions ? 'off' : threadsOpen ? 'open' : 'closed')
+    const viewMode = useSessionViewMode(viewedSessionId ?? undefined)
+    const parentId = inAllSessions && threadsOpen && viewMode === 'chat' ? viewedSessionId : null
+    const panelChildId = useSyncExternalStore(
+        (changed) => parentId ? onOpenThreadChange(parentId, changed) : () => {},
+        () => parentId ? openThreadOf(parentId) : null
+    )
+    const selectedChildId = threads.some((thread) => thread.childId === viewedSessionId) ? viewedSessionId : panelChildId
     const waitingThreads = threads.filter((thread) => thread.status === 'waiting').length
 
     const setThreadsOpen = useCallback((next: boolean) => {
@@ -48,7 +56,6 @@ export function useThreadsView({ inAllSessions, workspaces, onSelect }: {
         const child = find(thread.childId)
         if (!child) return
         switchSessionView(thread.childId, 'chat')
-        setSelectedChildId(thread.childId)
         onSelect(child.workspace, child.session)
     }, [find, onSelect])
 
@@ -63,7 +70,6 @@ export function useThreadsView({ inAllSessions, workspaces, onSelect }: {
         // The panel choice first: a parent Chat view mounting now reads it, one on screen follows it.
         setOpenThread(thread.parentId, thread.childId)
         switchSessionView(thread.parentId, 'chat')
-        setSelectedChildId(thread.childId)
         onSelect(parent.workspace, parent.session)
     }, [find, onSelect])
 

@@ -169,6 +169,7 @@ interface SidebarProps {
     onRemoveSession: (workspaceId: string, sessionId: string, skipConfirm?: boolean, landing?: SessionLanding) => Promise<void>
     onCreatePlayground: () => void
     activeSessionId?: string
+    viewedSessionId: string | null
     sessionStatuses?: Map<string, { status: SessionStatus, isClaudeCode: boolean, source?: AgentStatusSource, awaitingInput?: boolean }>
     hooksSettings?: HooksSettings
     terminalPreview?: { enabled: boolean; lineCount: number }
@@ -247,6 +248,7 @@ export function Sidebar({
     onRemoveSession,
     onCreatePlayground,
     activeSessionId,
+    viewedSessionId,
     sessionStatuses,
     hooksSettings,
     terminalPreview,
@@ -970,8 +972,8 @@ export function Sidebar({
     }
 
     // All sessions › Threads (its own icon beside List / Tree): every thread in the app.
-    const threadsView = useThreadsView({ inAllSessions: isAllSessionsView, workspaces, onSelect })
-    const starredView = useStarredView({ workspaces, onSelect })
+    const threadsView = useThreadsView({ inAllSessions: isAllSessionsView, workspaces, viewedSessionId, onSelect })
+    const starredView = useStarredView({ workspaces, viewedSessionId, onSelect })
     const statusSummaryShown = isAllSessionsView && !threadsView.threadsOpen && !starredView.open && !isSearching && dotsOn && statusOptions.statusSummary
     // ...and when nothing is left in its state (the last waiting session got its answer, the done one was opened):
     // an empty list with only «Clear filter» would hide every session for no reason (②).
@@ -1671,7 +1673,6 @@ export function Sidebar({
                             <SidebarThreads
                                 threads={threadsView.threads}
                                 selectedChildId={threadsView.selectedChildId}
-                                activeSessionId={activeSessionId}
                                 onOpen={threadsView.openThreadRow}
                                 onOpenBeside={threadsView.openThreadBeside}
                                 renamingChildId={renamingSessionId}

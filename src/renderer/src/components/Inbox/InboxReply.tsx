@@ -78,7 +78,7 @@ export function InboxKeptReply({ requestId, onOpen }: { requestId: string; onOpe
  * working agent gets it when its turn ends, and the session gets no AI mark. Replying does not read
  * the request: only the check or Mark all read does (b165acc4).
  */
-export function InboxReplyBox({ requestId, sessionId, onClose }: { requestId: string; sessionId: string; onClose: () => void }) {
+export function InboxReplyBox({ requestId, sessionId, onClose, onAccepted }: { requestId: string; sessionId: string; onClose: () => void; onAccepted?: () => void }) {
     const { text, status } = replyDrafts.use(requestId)
     // what became of a send was read here; words that did not go stay, with why
     useEffect(() => () => {
@@ -89,7 +89,7 @@ export function InboxReplyBox({ requestId, sessionId, onClose }: { requestId: st
 
     const send = async (): Promise<void> => {
         if (sending || !text.trim()) return
-        await replyDrafts.send<ChatSendResult>(
+        const result = await replyDrafts.send<ChatSendResult>(
             requestId,
             { state: 'sending' },
             (words) => window.api.sendChatMessage(sessionId, words).catch(() => ({ status: 'rejected', reason: 'not_running', message: 'Could not reach the session.' })),
@@ -100,6 +100,7 @@ export function InboxReplyBox({ requestId, sessionId, onClose }: { requestId: st
                 return { status: result.notice ? { state: 'check', message: result.notice } : { state: 'sent', message: SENT_MESSAGE }, back: false }
             }
         )
+        if (result.status === 'queued' || (result.status === 'sent' && !result.notice)) onAccepted?.()
     }
 
     const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
@@ -124,6 +125,7 @@ export function InboxReplyBox({ requestId, sessionId, onClose }: { requestId: st
                 <textarea
                     data-testid="inbox-reply-input"
                     autoFocus
+                    readOnly={!!onAccepted && sending}
                     rows={2}
                     value={text}
                     onChange={(e) => {

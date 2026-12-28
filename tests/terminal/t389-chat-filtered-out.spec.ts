@@ -14,7 +14,6 @@ import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainW
  *  - Mine and Agents on (neither alone brings a turn back) → Show all turns both off;
  *  - Settings › Chat «Messages from other sessions: Hide», with Agents left on from before → named, no Show (Agents off
  *    would show nothing), Open Settings opens Settings on Chat; Dim there → Agents' notice and Show;
- *  - the phone (390, touch): the same notice and Show; with the Settings choice, words only («on the Mac»), no button.
  * On origin/main the pane is blank (no `chat-filtered-out`): the soft checks fail and the run goes on, the chips taking
  * the notice's place, so `T389_LABEL=before` keeps the before shots. T389_SHOTS=<folder> keeps `r2-<label>-<case>.png`.
  */
@@ -153,7 +152,7 @@ test('T389 7eb79e75: a chat whose filters hide every turn says so, and turns the
     await expect(agents).toHaveCount(0)
     const notice = chat.getByTestId('chat-filtered-out')
     await expect.soft(notice).toHaveAttribute('data-on', 'agents settings', { timeout: 5000 })
-    await expect.soft(notice.getByTestId('chat-filtered-out-settings')).toHaveText('Settings › Chat › Messages from other sessions is set to Hide.')
+    await expect.soft(notice.getByTestId('chat-filtered-out-settings')).toHaveText('Settings › Chat › Other sessions & API is set to Hide.')
     // Agents off would show nothing while the Settings choice hides the same turns: no Show, only Open Settings
     await expect(notice.getByTestId('chat-filtered-out-show')).toHaveCount(0)
     await shot(page, 'settings-agents')
@@ -198,7 +197,7 @@ async function openPhone(app: ElectronApplication, url: string): Promise<Page> {
     return phone
 }
 
-test('T389 7eb79e75 on the phone (390): the notice and Show; the Settings choice in words only', async () => {
+test('T389 7eb79e75 on the phone (390): the notice and Show, with a local reveal for Settings', async () => {
     test.setTimeout(240_000)
     const { app, page } = await setUp(true)
     const state = await page.evaluate(() => window.api.getPhoneState())
@@ -221,7 +220,6 @@ test('T389 7eb79e75 on the phone (390): the notice and Show; the Settings choice
     await expect(icon).toHaveAttribute('aria-pressed', 'false')
     await expect(leadBubble(chat)).toHaveCount(1)
 
-    // the Mac's Settings choice: the phone names it, and has no Settings to open
     await page.keyboard.press('Meta+Comma')
     await page.getByTestId('settings-category-chat').click()
     await page.getByTestId('chat-setting-other-sessions').scrollIntoViewIfNeeded()
@@ -230,9 +228,46 @@ test('T389 7eb79e75 on the phone (390): the notice and Show; the Settings choice
     await phone.reload()
     await expect(chat.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 })
     await expect(leadBubble(chat)).toHaveCount(0, { timeout: 10_000 })
-    await expect.soft(notice).toHaveAttribute('data-on', 'settings', { timeout: 10_000 })
-    await expect.soft(notice.getByTestId('chat-filtered-out-settings')).toHaveText('Settings › Chat › Messages from other sessions is set to Hide on the Mac.')
-    await expect(notice.getByTestId('chat-filtered-out-settings-open')).toHaveCount(0)
-    await expect(notice.getByTestId('chat-filtered-out-show')).toHaveCount(0)
+    const line = chat.getByTestId('chat-hidden')
+    await expect(line).toContainText('2 hidden', { timeout: 10_000 })
+    await expect(notice).toHaveCount(0)
+    await line.getByRole('button', { name: 'Show' }).click()
+    await expect(leadBubble(chat)).toHaveCount(1)
+    await line.getByRole('button', { name: 'Collapse' }).click()
+    await expect(leadBubble(chat)).toHaveCount(0)
     await shot(phone, 'phone-settings')
+})
+
+test('T1899 a scripted rule updates an open Settings window, Chat and phone without reloading', async () => {
+    test.setTimeout(55_000)
+    const { page, app, home } = await setUp(true)
+    const state = await page.evaluate(() => window.api.getPhoneState())
+    const phone = await openPhone(app, `http://127.0.0.1:${state.port}/?session=${A}&view=chat`)
+    await page.getByText('T389 A', { exact: true }).first().click()
+    if ((await page.getByTestId('view-toggle').getAttribute('data-mode')) !== 'chat') await page.getByTestId('view-toggle-chat').click()
+    const desktop = chatOf(page)
+    const mobile = chatOf(phone)
+    for (const chat of [desktop, mobile]) await expect(leadBubble(chat)).toBeVisible({ timeout: 15_000 })
+    const { url, token } = JSON.parse(fs.readFileSync(path.join(home, 'clim', 'control-api.json'), 'utf8'))
+    await page.keyboard.press('Meta+Comma')
+    await page.getByTestId('settings-category-chat').click()
+    await page.getByTestId('chat-setting-hook-hide').click()
+    const add = await fetch(url + '/v1/hide-rules', {
+        method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Status checks', match: 'contains', text: 'status please' })
+    })
+    expect(add.status).toBe(201)
+    await expect(page.getByText('Status checks', { exact: true })).toBeVisible()
+    await expect(page.getByTestId('chat-setting-hook-hide')).toHaveAttribute('aria-checked', 'true')
+    for (const chat of [mobile, desktop]) {
+        await expect(chat.getByTestId('chat-hidden')).toContainText('2 hidden', { timeout: 10_000 })
+        await expect(leadBubble(chat)).toHaveCount(0)
+    }
+    await mobile.getByTestId('chat-hidden').getByRole('button', { name: 'Show' }).click()
+    await expect(leadBubble(mobile)).toBeVisible()
+    await expect(leadBubble(desktop)).toHaveCount(0)
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    const saved = await page.evaluate(() => window.api.getSettings())
+    expect(saved.chat?.hideRules?.[0]).toMatchObject({ name: 'Status checks', match: 'contains', action: 'hide' })
+    expect(saved.chat?.messageVisibility?.hook).toBe('hide')
 })

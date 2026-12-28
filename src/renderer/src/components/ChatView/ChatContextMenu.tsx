@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Code, Copy, CornerUpLeft, ExternalLink, FolderOpen, Globe } from 'lucide-react'
+import { Code, Copy, CornerUpLeft, ExternalLink, EyeOff, FolderOpen, Globe } from 'lucide-react'
 import type { ReplyTo } from '../../../../shared/replyTo'
 import type { ChatTransport } from '../../../../shared/conversation'
 import { webAddressOf } from '../../utils/terminalLinks'
@@ -14,8 +14,9 @@ export interface ChatMenuTarget {
     x: number
     y: number
     text: string
-    /** The words are picked in one of the agent's answers: they can be replied to. */
     reply?: ReplyTo
+    message?: string
+    bubbleOnly?: boolean
 }
 
 /** The words a right-click in the chat acts on, or null when there are none (no menu then). */
@@ -41,11 +42,11 @@ function oneLine(text: string): boolean {
     return !/\n/.test(text) && text.length <= 1024
 }
 
-export function ChatContextMenu({ target, sessionId, transport, onClose, onReply }: { target: ChatMenuTarget; sessionId: string; transport: ChatTransport; onClose: () => void; onReply?: (reply: ReplyTo) => void }) {
+export function ChatContextMenu({ target, sessionId, transport, onClose, onReply, onHide }: { onHide?: (message: string) => void; target: ChatMenuTarget; sessionId: string; transport: ChatTransport; onClose: () => void; onReply?: (reply: ReplyTo) => void }) {
     const menu = useRef<HTMLDivElement>(null)
     const [place, setPlace] = useState({ left: target.x, top: target.y })
     const [copied, setCopied] = useState(false)
-    const single = oneLine(target.text)
+    const single = !target.bubbleOnly && oneLine(target.text)
     const link = single ? webAddressOf(target.text) : null
     const reveal = single && !link ? transport.revealPath : undefined
     const editor = single && !link ? transport.openPathInEditor : undefined
@@ -128,6 +129,12 @@ export function ChatContextMenu({ target, sessionId, transport, onClose, onReply
                 <button type="button" role="menuitem" className={item} data-testid="chat-menu-link-in-app" title="In the Browser tab, inside CLI Manager"
                     onClick={() => run(() => inApp(sessionId, link))}>
                     <Globe size={14} /> Open in App
+                </button>
+            )}
+            {target.message && onHide && (
+                <button type="button" role="menuitem" className={item + ' mt-1 whitespace-nowrap border-t border-ds-line'} data-testid="chat-menu-hide"
+                    onClick={() => run(() => onHide(target.message!))}>
+                    <EyeOff size={14} /> Hide messages like this…
                 </button>
             )}
         </div>,

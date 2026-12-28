@@ -5,8 +5,8 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import type { ChatCommand, ChatTransport, ConversationTurn } from '../../src/shared/conversation'
-import { cutQuote, joinMessages, SKILL_CHARS_MAX, splitReply, withReply, withSkillQuotes, type ReplyTo } from '../../src/shared/replyTo'
-import { answerRepliedTo, replyMessage, replyPlace } from '../../src/renderer/src/components/ChatView/chatLib'
+import { cutQuote, joinMessages, SKILL_CHARS_MAX, splitReply, withQuotes, withReply, withSkillQuotes, type ReplyTo } from '../../src/shared/replyTo'
+import { replyTurnIndex, replyMessage, replyPlace } from '../../src/renderer/src/components/ChatView/chatLib'
 import { answerOpening } from '../../src/renderer/src/components/ChatView/threadTurns'
 import { appendDraft, readDraft, replaceDraft, returnToDraft } from '../../src/renderer/src/components/ChatView/draftStore'
 import { claudeCommandEcho } from '../../src/main/transcript/skillActivity'
@@ -154,19 +154,19 @@ const said = (text: string): ConversationTurn => ({ role: 'user', ts: '2026-12-2
 
 test('T1120 the way back finds that answer, or says it cannot', () => {
     const turns = [said('q'), answer('첫 답: **절반**만', '2026-12-24T03:00:01.000Z', AT.replace('.000', '.420')), said('절반만'), answer('같은 말', '2026-12-24T03:06:00.000Z'), answer('같은 말', '2026-12-24T03:07:00.000Z')]
-    expect(answerRepliedTo(turns, { at: AT, quote: 'whatever' }, false)).toBe(-1)
-    expect(answerRepliedTo(turns, { at: '2026-12-24T03:07:00.000Z', quote: '같은 말' }, false)).toBe(4)
+    expect(replyTurnIndex(turns, { at: AT, quote: 'whatever' }, false)).toBe(-1)
+    expect(replyTurnIndex(turns, { at: '2026-12-24T03:07:00.000Z', quote: '같은 말' }, false)).toBe(4)
     for (const whole of [true, false]) {
-        expect(answerRepliedTo(turns, { at: '2026-12-24T03:02:00.000Z', quote: '첫 답' }, whole), 'picked while it was still being given').toBe(1)
-        expect(answerRepliedTo(turns, { at: '2026-12-24T09:00:00.000Z', quote: '절반만' }, whole), 'an answer gone since (rewound): not another with its words').toBe(-1)
+        expect(replyTurnIndex(turns, { at: '2026-12-24T03:02:00.000Z', quote: '첫 답' }, whole), 'picked while it was still being given').toBe(1)
+        expect(replyTurnIndex(turns, { at: '2026-12-24T09:00:00.000Z', quote: '절반만' }, whole), 'an answer gone since (rewound): not another with its words').toBe(-1)
     }
     const sameSecond = [answer('네.', '2026-12-24T04:00:00.100Z'), answer('아니요.', '2026-12-24T04:00:00.700Z')]
-    expect(answerRepliedTo(sameSecond, { at: '2026-12-24T04:00:00.000Z', quote: '아니요.' }, false)).toBe(1)
-    expect(answerRepliedTo(turns, { at: null, quote: '절반만' }, true)).toBe(1)
-    expect(answerRepliedTo(turns, { at: null, quote: '절반만' }, false), 'another may have them further back').toBe(-1)
-    expect(answerRepliedTo(turns, { at: null, quote: '같은 말' }, true), 'two have them').toBe(-1)
-    expect(answerRepliedTo(turns, { at: null, quote: '없는 말' }, true)).toBe(-1)
-    expect(answerRepliedTo(turns, { at: null, quote: '…' }, true)).toBe(-1)
+    expect(replyTurnIndex(sameSecond, { at: '2026-12-24T04:00:00.000Z', quote: '아니요.' }, false)).toBe(1)
+    expect(replyTurnIndex(turns, { at: null, quote: '절반만' }, true)).toBe(1)
+    expect(replyTurnIndex(turns, { at: null, quote: '절반만' }, false), 'another may have them further back').toBe(-1)
+    expect(replyTurnIndex(turns, { at: null, quote: '같은 말' }, true), 'two have them').toBe(-1)
+    expect(replyTurnIndex(turns, { at: null, quote: '없는 말' }, true)).toBe(-1)
+    expect(replyTurnIndex(turns, { at: null, quote: '…' }, true)).toBe(-1)
 })
 
 test('T1120 a draft keeps its quote, and does not leave for the terminal', async () => {
@@ -183,4 +183,55 @@ test('T1120 a draft keeps its quote, and does not leave for the terminal', async
     replaceDraft('s', 'plain')
     await draftToTerminal(transport, 's')
     expect([placed, readDraft('s')]).toEqual([1, ''])
+})
+
+test('T1895 my message keeps its own header through drafts, file quotes and skills', () => {
+    const mine: ReplyTo = { target: 'user', at: AT, quote: 'Check the date picker' }
+    const comment = { path: 'notes.md', section: null, quote: 'Only future dates' }
+    const message = withQuotes({ reply: mine, comment }, 'Include tomorrow')
+    expect(message).toMatch(/^\[Reply\] To my message of .*:\n> Check the date picker\n/)
+    expect(splitReply(message)).toEqual({ reply: mine, comment, words: 'Include tomorrow' })
+    expect(splitReply(withQuotes({ reply: mine }, '/eli5 dates', 'after'))).toEqual({ reply: mine, words: '/eli5 dates' })
+    const skill = withSkillQuotes({ reply: mine, comment }, '/eli5 dates')!
+    expect(skill.split('\n')).toHaveLength(3)
+    expect(splitReply(skill)).toEqual({ reply: mine, comment, words: '/eli5 dates' })
+    const flattened = withSkillQuotes({ reply: mine }, '/eli5')!.replace('\n', ' ')
+    expect(splitReply(flattened)).toEqual({ reply: mine, words: '/eli5' })
+    expect(splitReply(withReply({ ...mine, at: null }, 'Follow up'))).toEqual({ reply: { ...mine, at: null }, words: 'Follow up' })
+    expect(splitReply('/eli5\n[Reply] To my message: > these words\nmore text')).toEqual({
+        reply: null, words: '/eli5\n[Reply] To my message: > these words\nmore text'
+    })
+    replaceDraft('my-reply', 'Current draft')
+    returnToDraft('my-reply', message)
+    expect(splitReply(readDraft('my-reply'))).toEqual({ reply: mine, comment, words: 'Include tomorrow\nCurrent draft' })
+})
+
+test('T1895 a quote of my words jumps only to a unique matching personal message', () => {
+    const text = 'Check the date picker'
+    const mine: ReplyTo = { target: 'user', at: AT, quote: text }
+    const turn: ConversationTurn = { role: 'user', ts: AT, parts: [{ kind: 'text', text }] }
+    const from: ConversationTurn = { ...turn, via: { kind: 'api', from: 'Other session' } }
+    const notice: ConversationTurn = { ...turn, via: { kind: 'api', client: 'notice' } }
+    const answer: ConversationTurn = { ...turn, role: 'assistant' }
+    const withQuote: ConversationTurn = {
+        ...turn, parts: [{ kind: 'text', text: `[Reply] To your answer:\n> Prior answer\n\n${text}` }]
+    }
+    const turns = [from, notice, answer, withQuote]
+    expect(replyTurnIndex(turns, mine, false)).toBe(3)
+    expect(replyTurnIndex(turns, reply, true)).toBe(-1)
+    expect(replyTurnIndex(turns, { ...mine, target: undefined }, true)).toBe(2)
+    const rendered = { ...mine, quote: 'Review Attached file PDF' }
+    expect(replyTurnIndex(turns, rendered, false)).toBe(3)
+    expect(replyTurnIndex(turns, { ...rendered, at: null }, true)).toBe(-1)
+    const sameSecond: ConversationTurn = {
+        ...turn, ts: new Date(Date.parse(AT) + 400).toISOString(), parts: [{ kind: 'text', text: 'Check the receipt' }]
+    }
+    expect(replyTurnIndex([...turns, sameSecond], mine, true)).toBe(3)
+    expect(replyTurnIndex([...turns, sameSecond], rendered, true)).toBe(-1)
+    const stopped: ConversationTurn = { ...turn, parts: [{ kind: 'text', text: '[Request interrupted by user]' }] }
+    expect(replyTurnIndex([...turns, stopped], rendered, true)).toBe(3)
+    expect(replyTurnIndex(turns, { ...mine, at: '2026-12-24T03:06:00.000Z' }, true)).toBe(-1)
+    expect(replyTurnIndex(turns, { ...mine, at: null }, false)).toBe(-1)
+    expect(replyTurnIndex(turns, { ...mine, at: null }, true)).toBe(3)
+    expect(replyTurnIndex([...turns, turn], mine, true)).toBe(-1)
 })

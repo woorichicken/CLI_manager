@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import type { TerminalSession, Workspace } from '../../../../shared/types'
 import { conversationOf, isSameConversation, type StarredMessage } from '../../../../shared/stars'
-import { goToStar, showStarWindow, startPicking, useStarredMessages } from '../../utils/starred'
+import { goToStar, showStarWindow, startPicking, useStarredMessages, useStarWindow } from '../../utils/starred'
 import { switchSessionView } from '../../utils/sessionViewSwitch'
 
 /** Kept while the sidebar is closed; a restart opens on the sessions. */
@@ -14,13 +14,15 @@ export interface StarredRow {
     workspace?: Workspace
 }
 
-export function useStarredView({ workspaces, onSelect }: {
+export function useStarredView({ workspaces, viewedSessionId, onSelect }: {
     workspaces: Workspace[]
+    viewedSessionId: string | null
     onSelect: (workspace: Workspace, session: TerminalSession) => void
 }) {
     const [open, setOpenState] = useState(openThisRun)
-    const [selectedId, setSelectedId] = useState<string | null>(null)
+    const [openedId, setOpenedId] = useState<string | null>(null)
     const stars = useStarredMessages()
+    const shown = useStarWindow()
 
     const setOpen = useCallback((next: boolean) => {
         openThisRun = next
@@ -28,15 +30,18 @@ export function useStarredView({ workspaces, onSelect }: {
     }, [])
 
     const rows: StarredRow[] = open ? withOpenSessions(stars, workspaces) : []
+    const shownInSession = rows.find((row) => row.star.id === openedId && row.session?.id === viewedSessionId)
+    const selectedId = shown?.star.id ?? shownInSession?.star.id ?? null
 
     const openRow = useCallback(async ({ star, session, workspace }: StarredRow): Promise<void> => {
-        setSelectedId(star.id)
         if (session && workspace) {
+            setOpenedId(star.id)
             goToStar(session.id, star)
             switchSessionView(session.id, 'chat')
             onSelect(workspace, session)
             return
         }
+        setOpenedId(null)
         const reach = await window.api.getStarReach(star.id)
         if (reach === null) return
         if (reach !== 'closed') return showStarWindow({ kind: 'kept', star, why: reach })

@@ -22,6 +22,7 @@ export interface WorkRowsContext {
     peekId: string | null
     /** a press on a session: the panel, or the session itself (`go`) */
     onShow: (id: string, go: boolean) => void
+    onOpen: (id: string, go: boolean) => void
 }
 
 export const WorkContext = createContext<WorkRowsContext | null>(null)
@@ -49,14 +50,14 @@ interface CardWords {
 }
 
 /** What a session's row says: its question or error, else the agent's last words, else the last line on screen. */
-export function useCardWords(card: BoardCardModel): CardWords {
+export function useCardWords(card: BoardCardModel, finished = false): CardWords {
     const { display, live } = useWork()
     const quiet = card.state === 'idle' || card.state === 'done'
     const hasTurn = card.turnEndedAt !== undefined || card.quietSince !== undefined
-    const turn = `${card.turnEndedAt ?? card.state}`
+    const turn = `${card.conversationId ?? ''}:${card.turnEndedAt ?? card.state}`
     const version = live && display.lastLine && quiet && card.chat && hasTurn ? `${turn}:${card.quietSince ?? ''}` : null
-    const last = useLastWords(card.id, turn, version)
-    const isSaid = quiet && card.lineKind === 'line' && last.words !== ''
+    const last = useLastWords(card.id, turn, version, finished, !!card.remoteHost)
+    const isSaid = quiet && last.turn === turn && card.lineKind === 'line' && last.words !== ''
     return { text: isSaid ? last.words : card.line, isSaid, reading: version !== null && last.turn !== turn }
 }
 

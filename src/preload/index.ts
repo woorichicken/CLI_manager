@@ -245,6 +245,7 @@ const api = {
 
     // Settings
     getSettings: (): Promise<UserSettings> => ipcRenderer.invoke('get-settings'),
+    addHideRule: (rule: import('../shared/chatVisibility').HideRule): Promise<boolean> => ipcRenderer.invoke('add-hide-rule', rule),
     saveSettings: (settings: UserSettings): Promise<boolean> => ipcRenderer.invoke('save-settings', settings),
     onSettingsChanged: (callback: (event: SettingsChangedEvent) => void): (() => void) => {
         const handler = (_: unknown, event: SettingsChangedEvent): void => callback(event)

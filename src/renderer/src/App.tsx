@@ -2012,6 +2012,13 @@ function App() {
         [currentActiveWorkspace, navigationWorkspaces]
     )
 
+    const memoForShortcut = (peekId?: string): SessionMemoHandle | undefined => {
+        const focused = focusedThreadMemoSessionId()
+        if (pluginTabs.activeId && (!peekId || focused !== peekId)) return
+        const target = focused ?? activeSession?.id
+        return target ? memoRefsMap.current.get(target) : undefined
+    }
+
     // Centralized keyboard shortcuts (session/workspace navigation, search, sidebar, settings, etc.)
     useKeyboardShortcuts({
         settings,
@@ -2068,23 +2075,8 @@ function App() {
             setIsSidebarOpen(true)
             setSidebarRenameRequest({ sessionId, reveal: !fromSidebarRow })
         },
-        // In a thread card (the keyboard inside it), the thread's own memo there (fb-1204 7d23416f)
-        onToggleMemo: () => {
-            // over the Memos tab the pad would open out of sight, under it
-            if (pluginTabs.activeId === MEMOS_TAB_ID) return
-            const target = focusedThreadMemoSessionId() ?? activeSession?.id
-            if (target) {
-                memoRefsMap.current.get(target)?.toggle()
-            }
-        },
-        // Same target as Toggle Memo: the memo ⌘J would open.
-        onMemoAction: (action) => {
-            if (pluginTabs.activeId === MEMOS_TAB_ID) return
-            const target = focusedThreadMemoSessionId() ?? activeSession?.id
-            if (target) {
-                memoRefsMap.current.get(target)?.run(action)
-            }
-        },
+        onToggleMemo: (peekId) => memoForShortcut(peekId)?.toggle(),
+        onMemoAction: (action, peekId) => memoForShortcut(peekId)?.run(action),
         onOpenSessionPath: requestOpenTerminalPath,
         // Chat view (Settings › Keyboard › Chat View). The session in view; only agent sessions have a chat.
         onToggleChatView: (sessionId) => {
@@ -2613,6 +2605,7 @@ function App() {
                     onRemoveSession={handleRemoveSession}
                     onCreatePlayground={handleCreatePlayground}
                     activeSessionId={activeSession?.id}
+                    viewedSessionId={pluginTabs.activeId ? null : viewedSessionId}
                     sessionStatuses={sessionStatuses}
                     hooksSettings={settings.hooks}
                     terminalPreview={settings.terminalPreview}

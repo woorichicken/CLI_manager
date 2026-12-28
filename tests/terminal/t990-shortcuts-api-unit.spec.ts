@@ -155,7 +155,7 @@ test.describe('T990 PATCH /v1/settings chat', () => {
         const fields = [...body.matchAll(/^ {4}([A-Za-z]+)\??:/gm)].map((match) => match[1])
         expect(fields).toContain('dictationLogAudio')
         const { service, commits } = make({ chat: { dictationLog: false } })
-        const open = ['showQuickReplies', 'quickReplies', 'quickReplyColors']
+        const open = ['showQuickReplies', 'quickReplies', 'quickReplyColors', 'messageVisibility', 'hideRules']
         for (const field of fields.filter((name) => !open.includes(name))) {
             for (const value of [true, null, 'dim']) {
                 const said = refusal(() => service.updateSettings({ portMonitorEnabled: false, chat: { quickReplies: ['x'], [field]: value } }))

@@ -83,6 +83,12 @@ exists). What is not plainly covered is not given; the list only says how many t
 - **Left on the Mac:** starring and taking a star off, its note, moving it, going to the message inside the Chat, and opening a
   closed conversation again (0009: a phone makes no session).
 
+## Amendment 2026-12-28 — show a folded message in place
+
+When a star or reply quote has an exact match inside a group folded by Chat settings, Chat opens that group and
+highlights the message. The group can be collapsed again. This leaves display rules and the Agents filter unchanged.
+If that filter still excludes the match, Chat keeps the existing hidden-message notice or the star's saved words.
+
 ## Consequences
 
 - A copy of the message outlives the agent's own record until the star is taken off. That is the point, and why it is masked.

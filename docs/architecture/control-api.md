@@ -302,7 +302,7 @@ error until it has a row, and T488 counts the rows against the interface.
   are not echoed back.
 - Locked: `agentHooks` and `hooks` (edit the person's agent config files — decision 0002; kept for later), `phone`
   (a server that listens beyond this Mac — 0009), `controlApi.enabled` and `controlApi.port` (the API would switch or
-  move itself; `aiFolderName` is open), and every field of `chat` but the quick replies (`lockedFields` lists them;
+  move itself; `aiFolderName` is open), and every field of `chat` except quick replies, message visibility and text rules (`lockedFields` lists them;
   the dictation log's two switches are the person's — 0012). `keyboard` is open. Both have routes of their own, below.
   `newSessionView` (`"chat"` · `"terminal"`, Settings › Chat «Open new sessions in»; null: Chat) is open, and
   `showProgressReports` (Settings › Chat «Show progress reports»; null: off) too. `showDocumentsInChat` (Settings › Chat
@@ -315,6 +315,49 @@ error until it has a row, and T488 counts the rows against the interface.
   Read-only: `github` (filled from git config by «Check Git Config»), `theme` (only Dark exists), `fontFamily`,
   `notifications`, `portActionLogs`, `hasCompletedOnboarding`. The live list is `GET /v1/settings` `keys`.
 - MCP `get_settings` and `update_settings` (`settings`: the keys to change).
+
+### Chat message visibility and text rules
+
+The setting controls how this Mac and its phones display the conversation. Messages still reach the
+agent, and the original text remains in the transcript. A hidden group can be opened in place.
+Questions, approvals and the working indicator stay visible. The API and connected phones can read
+the words saved in a rule. Use a short non-sensitive phrase.
+
+- `GET /v1/chat-visibility` gives the six effective values under `messageVisibility`.
+  `GET /v1/chat-visibility/notice` gives one, e.g. `{"kind":"notice","action":"dim"}`.
+  `PATCH /v1/chat-visibility/notice` with `{"action":"hide"}` changes that one.
+  Actions are `show`, `dim`, `hide`. MCP uses `get_chat_visibility(kind?)` and `set_chat_visibility(kind, action)`.
+- `notice`, `autocron`, `finished` and `other` (remaining Control API inputs) inherit the old
+  `chat.otherSessionMessages`, default `dim`. `hook` and `taskResult` (subagent results) default to `show`.
+  Changing one saves all six current values. Older apps read `otherSessionMessages` as `hide` when
+  `other` is hidden and `dim` otherwise. They cannot distinguish the six kinds.
+- `POST /v1/chat-visibility/preview` with `{"text":"[Build] ready","kind":"notice"}` returns
+  `{action, rule?, kind?}` for that text, without sending it or saving anything. Supply the kind
+  if known. With no kind or matching rule, the action is `show`. MCP uses `preview_chat_visibility(text, kind?)`.
+- `GET /v1/hide-rules` gives `{rules}` in order. `GET /v1/hide-rules/:id` gives `{rule}`.
+  Every row has `id`, `name`, `text`, `match`, `action`, `enabled`, zero-based `index` and `rev`.
+  The longest matching text among enabled rules wins, ties go to the earlier row. Its action
+  takes precedence over the kind. The input and its reply share that action.
+- `POST /v1/hide-rules` with `{"id":"build","name":"Build reports","text":"[Build]"}` adds
+  one at the end. Supply `index` to insert it elsewhere. `id` is optional and stays stable across edits.
+  A repeat gives the same rule and `created: false`. A different rule with that id or the same
+  match and text returns `409 hide_rule_changed`.
+- `PATCH /v1/hide-rules/build?rev=<rev>` with `{"index":0,"enabled":false}` moves and disables it.
+  PATCH also takes `rev` in the body. `DELETE /v1/hide-rules/build?rev=<rev>` removes it.
+  Both require the revision just read. A change to the rule or its position gives
+  `409 hide_rule_changed`. Read it again and check the change before retrying.
+  A missing rule gives `404 hide_rule_not_found`.
+- MCP uses `list_hide_rules`, `get_hide_rule(id)`, `add_hide_rule`, `update_hide_rule(id, rev, …)`,
+  `remove_hide_rule(id, rev)`. The fields are the same as REST.
+- Keep up to 100 rules. Use 1–80 ASCII letters, digits, underscores or hyphens for an id.
+  A name is one trimmed line of up to 80 characters and the text is one nonblank line of up to 256.
+  The text is literal and case-sensitive, spaces included. Match with `startsWith` (default) or `contains`.
+  Choose `hide` (default) or `dim` as the action. New rules default to enabled.
+- To copy settings, `PATCH /v1/settings` takes `chat.messageVisibility` (merges by kind) and
+  `chat.hideRules` (replaces the whole array with full rows including ids, **omit** `index` and `rev`).
+  Send `[]` to remove every rule. To preserve concurrent edits use the per-rule calls above.
+  For another Mac use `/v1/hosts/<host>/api/v1/hide-rules` and the other paths in the same way
+  or MCP `host_api`. Check that its app answers the list call first.
 
 ### Quick replies and keyboard shortcuts
 
@@ -1126,6 +1169,15 @@ in place, and no links are copied to an heir.
 | POST | `/v1/sessions-from-other-macs` | `{ enabled: true \| false }` | `{ enabled }` — on keeps this Mac's terminal host up for other Macs' sessions and lists them in «From other Macs»; off ends nothing. An open Settings page follows. `400 bad_request` |
 | GET | `/v1/settings` | | `{ settings, keys, elsewhere }` — every Settings value and whether the API may change it ([section](#settings)) |
 | PATCH | `/v1/settings` | `{ <key>: value, … }` (`POST` too) | the same plus `changed` — all or nothing, applied like Settings › Save. `400 unknown_setting` · `400 other_route` · `400 bad_setting` · `403 setting_locked` |
+| GET | `/v1/chat-visibility` | | Six effective values under `messageVisibility` ([section](#chat-message-visibility-and-text-rules)) |
+| GET | `/v1/chat-visibility/:kind` | | `{ kind, action }` |
+| PATCH | `/v1/chat-visibility/:kind` | `{ action }` | `{ kind, action }` |
+| POST | `/v1/chat-visibility/preview` | `{ text, kind? }` | `{ action, rule?, kind? }`, read only |
+| GET | `/v1/hide-rules` | | `{ rules }` in order |
+| GET | `/v1/hide-rules/:id` | | `{ rule }` |
+| POST | `/v1/hide-rules` | `{ name, text, id?, match?, action?, enabled?, index? }` | `{ rule, rules, created }`, 201 if added, 200 on a repeat |
+| PATCH | `/v1/hide-rules/:id?rev=…` | `{ name?, text?, match?, action?, enabled?, index? }` | `{ rule, rules }`, 409 if changed |
+| DELETE | `/v1/hide-rules/:id?rev=…` | | `{ rules }`, 409 if changed |
 | GET | `/v1/quick-replies` | | `{ quickReplies: [{ id, text, color }], shownInChat, shownOnPhones, max }` ([section](#quick-replies-and-keyboard-shortcuts)) |
 | POST | `/v1/quick-replies` | `{ text, color?, index? }` | `201` the list plus `quickReply`. `409 quick_reply_exists` · `409 quick_replies_full` |
 | PATCH | `/v1/quick-replies/:reply` | `{ text?, color?, index? }` (`POST` too) | the list plus `quickReply` — `:reply` = id or text. `404 quick_reply_not_found` · `409 quick_reply_exists` |
@@ -1337,7 +1389,7 @@ its Enter already went in and could not be confirmed: read the screen before sen
 ## MCP
 
 `POST /mcp`, JSON-RPC 2.0, stateless, `application/json` responses; `GET` → 405. Protocol versions
-2024-11-05 … 2025-11-25 are echoed. Tools: `list_workspaces`, `list_templates`, `list_sessions`,
+2024-11-05 … 2025-11-25 are echoed. Tools: `get_chat_visibility`, `set_chat_visibility`, `preview_chat_visibility`, `list_hide_rules`, `get_hide_rule`, `add_hide_rule`, `update_hide_rule`, `remove_hide_rule`, `list_workspaces`, `list_templates`, `list_sessions`,
 `open_session` (with `folder`, `session_folder`, `ephemeral`), `send_input` (with optional `wait_seconds`), `wait_for_idle`, `read_output`, `read_turns` (`session_id`, `limit`), `list_loops`, `create_loop` (`project`, `prompt`), `start_loop` (`loop`, `prompt`, `restart`), `remove_loop` (`loop`), `get_usage`, `list_plugins`, `plugin_log` (`plugin_id`, `lines`), `plugin_feedback_list` (`plugin_id`, `open_only`), `plugin_feedback_working` (`plugin_id`, `feedback_id`), `plugin_feedback_done` (`plugin_id`, `feedback_id`, `note`), `plugin_install` (`folder` or `repo`), `plugin_restart` (`plugin_id`), `plugin_set_enabled` (`plugin_id`, `enabled`),
 `focus_session`, `rename_session`, `set_session_labels` (`session_id`, `role`: string or null, `tags`), `release_session`, `close_session` (optional `hand_to`, returns `result.isError: true` and `input_busy` for a draft unless `force: true`. Older versions and REST `DELETE` close by default), `list_session_folders`, `create_session_folder`, `rename_session_folder`, `delete_session_folder`, `move_session_to_folder` (`session_id`, `folder`: string or null), `list_session_relations`, `add_session_relation` (`session_id`, `child_id`), `remove_session_relation` (`session_id`, `other_id`), `fork_session` (`session_id`, `scope`, `message`, `quote`, `turn_index`), `unregister_workspace`, `list_hosts`, `check_host` (`host`), `add_host` (`name`, `target`, `default_cwd`, `enabled`, `claude_account`: `none` · `aswap` · a name, `runs_cli_manager`), `update_host` (`host` + the same, and `runs_cli_manager`), `remove_host` (`host`), `host_api` (`host`, `method`, `path`, `body` — another Mac's API), `sessions_from_other_macs` (`enabled` to set, none to read), `claude_account_on_this_mac` (`account`: `none` or a name; none to read), `get_settings`, `update_settings` (`settings`), `list_quick_replies`, `add_quick_reply` (`text`, `color`, `index`), `update_quick_reply` (`reply` + the same), `remove_quick_reply` (`reply`), `list_keyboard_shortcuts`, `set_keyboard_shortcut` (`action`, `modifiers`, `code`), `reset_keyboard_shortcut` (`action`), `bot_webhooks`, `inbox_notify`
 (`kind`, `text`, `url`, `session_id` — or the caller header), `inbox_list` (`unread_only`), `checklist_list` (`status`, `project`, `tag`),

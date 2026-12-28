@@ -1,3 +1,4 @@
+import { MessageVisibilitySettings } from './MessageVisibilitySettings'
 import { Info } from 'lucide-react'
 import { DEFAULT_NEW_SESSION_VIEW, type UserSettings } from '../../../shared/types'
 import { DEFAULT_QUICK_REPLIES } from '../../../shared/conversation'
@@ -28,7 +29,6 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
     const macSymbol = macMentionTrigger({ ...macMention, enabled: true }) ?? DEFAULT_MAC_MENTION_TRIGGER
     const updateMac = (patch: MacMentionSetting): void => setSettings((prev) => ({ ...prev, macMention: { ...prev.macMention, ...patch } }))
     const documentsInChat = settings.showDocumentsInChat === true
-    const otherSessions = chat.otherSessionMessages === 'hide' ? 'hide' : 'dim'
     const replies = chat.quickReplies ?? DEFAULT_QUICK_REPLIES
     const newSessionView = settings.newSessionView ?? DEFAULT_NEW_SESSION_VIEW
 
@@ -148,26 +148,7 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
                         onClick={() => setSettings((prev) => ({ ...prev, showDocumentsInChat: !documentsInChat }))}
                     />
                 </div>
-                <div className="p-4 bg-black/20 border border-ds-line rounded-lg flex items-center justify-between gap-3" data-testid="chat-setting-other-sessions">
-                    <div>
-                        {about('Messages from other sessions', 'Dim: faded under «From <session>». Hide: left out.', "What another session, Autocron or an outside AI typed through the Control API, and the agent's answers to it. «Mine» leaves them out either way.")}
-                    </div>
-                    <div className="flex shrink-0 rounded-md border border-white/15 overflow-hidden" role="radiogroup" aria-label="Messages from other sessions">
-                        {(['dim', 'hide'] as const).map((value) => (
-                            <button
-                                key={value}
-                                type="button"
-                                role="radio"
-                                aria-checked={otherSessions === value}
-                                data-testid={`chat-setting-other-sessions-${value}`}
-                                onClick={() => update({ otherSessionMessages: value })}
-                                className={`px-3 py-1 text-ds-control ${otherSessions === value ? 'bg-ds-primary text-white' : 'text-ds-ink hover:bg-white/10'}`}
-                            >
-                                {value === 'dim' ? 'Dim' : 'Hide'}
-                            </button>
-                        ))}
-                    </div>
-                </div>
+                <MessageVisibilitySettings chat={chat} update={update} about={about} />
                 <div className="p-4 bg-black/20 border border-ds-line rounded-lg">
                     <Switch
                         label="Keep my last message on top"

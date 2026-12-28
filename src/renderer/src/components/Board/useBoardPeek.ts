@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { hasPrimaryModifier } from '../../utils/platform'
 import { otherLayerOpen } from '../../utils/pageEscapeLayers'
 
 interface BoardPeekInput {
     active: boolean
     root: RefObject<HTMLDivElement | null>
+    find: RefObject<HTMLInputElement | null>
+    clearFind: () => void
     isListed: (id: string) => boolean
     onShowSession: (id: string) => void
     onPeekChange?: (sessionId: string | null) => void
@@ -27,7 +30,7 @@ export interface BoardPeek {
 }
 
 /** The session shown in the panel beside the page: opened by a press, closed by Esc, gone when the page goes behind. */
-export function useBoardPeek({ active, root, isListed, onShowSession, onPeekChange, onStepBack }: BoardPeekInput): BoardPeek {
+export function useBoardPeek({ active, root, find, clearFind, isListed, onShowSession, onPeekChange, onStepBack }: BoardPeekInput): BoardPeek {
     const [peekId, setPeekId] = useState<string | null>(null)
     const onShowSessionRef = useRef(onShowSession)
     onShowSessionRef.current = onShowSession
@@ -87,10 +90,26 @@ export function useBoardPeek({ active, root, isListed, onShowSession, onPeekChan
         if (!active) return
         let layerOpenAtKeyDown = false
         const onKeyDown = (event: KeyboardEvent): void => {
-            if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
-            const target = event.target as Node | null
-            if (target && target !== document.body && !root.current?.contains(target)) return
+            if (event.defaultPrevented || event.isComposing) return
+            const target = event.target as HTMLElement | null
+            const page = root.current
+            if (!page || (target && target !== document.body && !page.contains(target))) return
+            if (event.code === 'KeyF' && hasPrimaryModifier(event) && !event.altKey && !event.shiftKey) {
+                if (target?.closest?.('[data-session-peek]') || otherLayerOpen(page)) return
+                event.preventDefault()
+                const focus = (): void => { find.current?.focus(); find.current?.select() }
+                if (find.current) focus()
+                else if (onStepBackRef.current()) window.requestAnimationFrame(focus)
+                return
+            }
+            if (event.key !== 'Escape') return
             if ((!target || target === document.body) && layerOpenAtKeyDown) return
+            if (find.current?.value && !target?.closest?.('[data-session-peek], textarea, [contenteditable="true"]')) {
+                event.preventDefault()
+                clearFind()
+                find.current.focus()
+                return
+            }
             if (peekId) {
                 event.preventDefault()
                 close()
@@ -105,7 +124,7 @@ export function useBoardPeek({ active, root, isListed, onShowSession, onPeekChan
             window.removeEventListener('keydown', beforeAnyone, true)
             window.removeEventListener('keydown', onKeyDown)
         }
-    }, [active, peekId, close, root])
+    }, [active, peekId, close, root, find, clearFind])
 
     return { peekId, show, close, goTo, panelNow }
 }

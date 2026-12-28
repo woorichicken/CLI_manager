@@ -112,6 +112,7 @@ export interface PhoneServerDeps extends Omit<PhoneApiDeps, 'access' | 'owner' |
     progressReports?(): boolean
     /** Settings › Chat «Messages from other sessions» is Hide (efa3932b r2): the phone's chat leaves them out too */
     hideOtherSessions?(): boolean
+    chatVisibility?(): Pick<import('../../shared/conversation').ChatPreferences, 'messageVisibility' | 'hideRules'>
     /** `enabled` null = not known yet (Tailscale unread, nothing saved): /me leaves `macs` out */
     macOrder?(): { macName: string; items: PhoneMacItem[]; enabled: PhoneMac[] | null }
 }
@@ -498,6 +499,7 @@ export class PhoneServer {
             // only Hide travels, the same way: a missing key is the default (dim)
             ...(this.deps.progressReports?.() ? { progressReports: true as const } : {}),
             ...(this.deps.hideOtherSessions?.() ? { otherSessionMessages: 'hide' as const } : {}),
+            ...this.deps.chatVisibility?.(),
             chatSettingsRev: this.chatSettingsRev(),
             // no Dock on this Mac: the page has no line for it at all
             ...(this.deps.dock?.installed() ? { dock: true as const } : {})
@@ -507,7 +509,7 @@ export class PhoneServer {
     /** Changes when what a phone takes from Settings › Chat does. */
     private chatSettingsRev(): string {
         const { quickReplies, quickRepliesSet, pinLastMessage, foldWorkOff, progressReports, hideOtherSessions } = this.deps
-        const followed = [quickReplies?.(), this.quickReplyColors(), quickRepliesSet?.(), pinLastMessage?.(), foldWorkOff?.(), progressReports?.(), hideOtherSessions?.()]
+        const followed = [quickReplies?.(), this.quickReplyColors(), quickRepliesSet?.(), pinLastMessage?.(), foldWorkOff?.(), progressReports?.(), hideOtherSessions?.(), this.deps.chatVisibility?.()]
         return createHash('sha256').update(JSON.stringify(followed)).digest('hex').slice(0, 12)
     }
 

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { answerRepliedTo } from '../../src/renderer/src/components/ChatView/chatLib'
+import { replyTurnIndex } from '../../src/renderer/src/components/ChatView/chatLib'
 import { answerOpening } from '../../src/renderer/src/components/ChatView/threadTurns'
 import { cutQuote, REPLY_HEAD_MAX, REPLY_PICK_MAX } from '../../src/shared/replyTo'
 import type { ConversationTurn } from '../../src/shared/conversation'
@@ -11,10 +11,10 @@ test('T1773 a quote identifies one answer by its time and words', () => {
     const other = answer('another answer')
     const exact = answer('Here is **the right answer**.')
     for (const whole of [true, false]) {
-        expect(answerRepliedTo([other], reply, whole)).toBe(-1)
-        expect(answerRepliedTo([exact], reply, whole)).toBe(0)
-        expect(answerRepliedTo([other, exact], reply, whole)).toBe(1)
-        expect(answerRepliedTo([exact, exact], reply, whole)).toBe(-1)
+        expect(replyTurnIndex([other], reply, whole)).toBe(-1)
+        expect(replyTurnIndex([exact], reply, whole)).toBe(0)
+        expect(replyTurnIndex([other, exact], reply, whole)).toBe(1)
+        expect(replyTurnIndex([exact, exact], reply, whole)).toBe(-1)
     }
 })
 
@@ -32,6 +32,6 @@ for (const [name, text, selected] of cases) {
         const at = '2026-12-25T12:00:00.000Z'
         const turn: ConversationTurn = { role: 'assistant', ts: at, parts: [{ kind: 'text', text }] }
         const quote = selected ? cutQuote(selected, REPLY_PICK_MAX) : answerOpening(text, REPLY_HEAD_MAX)
-        expect(answerRepliedTo([turn], { at, quote }, true)).toBe(0)
+        expect(replyTurnIndex([turn], { at, quote }, true)).toBe(0)
     })
 }
