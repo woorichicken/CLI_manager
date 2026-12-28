@@ -514,6 +514,7 @@ export const TURNS_DEFAULT_LIMIT = 20
 export const TURNS_MAX_LIMIT = 200
 
 export interface ApiTurns {
+    start?: number
     session: ApiSession
     agent: 'claude' | 'codex' | 'agy' | 'opencode'
     /** the agent's own conversation id (the session's stored `cliSessionId`) */
@@ -886,7 +887,7 @@ export interface ControlApiDeps {
     loopLauncher?: () => LoopLauncher
     loops?: () => LoopState
     usage?: () => UsageSnapshot
-    conversationSnapshot?: (sessionId: string, limit: number) => Promise<ConversationSnapshot>
+    conversationSnapshot?: (sessionId: string, limit: number, before?: number) => Promise<ConversationSnapshot>
     plugins?: () => ControlApiPlugins | null
     botWebhooks?: () => BotWebhooks
     /** Bots (decision 0027): their homes, the bot mark on sessions and the one way to wake one. */
@@ -1124,15 +1125,19 @@ export class ControlApiService {
         }
     }
 
-    async readTurns(sessionId: string, options: { limit?: number; client?: string; caller?: string; controlledOnly?: boolean } = {}): Promise<ApiTurns> {
+    async readTurns(sessionId: string, options: { limit?: number; before?: number; client?: string; caller?: string; controlledOnly?: boolean } = {}): Promise<ApiTurns> {
         const read = this.deps.conversationSnapshot
         if (!read) throw new ControlApiError(503, 'unavailable', 'Conversation reading is unavailable.')
+        const { before } = options
+        if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) {
+            throw new ControlApiError(400, 'bad_request', 'before must be a positive turn index.')
+        }
         const requested = options.limit === undefined ? TURNS_DEFAULT_LIMIT : options.limit
         if (!Number.isInteger(requested) || requested < 1) throw new ControlApiError(400, 'bad_request', 'limit must be a whole number of at least 1.')
         const initial = options.controlledOnly ? this.controlled(sessionId) : this.markAiControlled(sessionId, options.client)
         const generation = this.controlGeneration(sessionId)
         const limit = Math.min(requested, TURNS_MAX_LIMIT)
-        const snapshot = await read(sessionId, limit)
+        const snapshot = await read(sessionId, limit, before)
         const { workspace, session } = options.controlledOnly ? this.controlledSince(sessionId, generation) : initial
         if (snapshot.agent === null || snapshot.unavailable === 'no-conversation') {
             throw new ControlApiError(404, 'no_conversation', 'This session has no agent conversation to read (not a Claude/Codex/agy/opencode session, or none linked yet).')
@@ -1143,10 +1148,14 @@ export class ControlApiService {
         if (snapshot.unavailable === 'read-failed') {
             throw new ControlApiError(500, 'read_failed', 'The conversation file could not be read.')
         }
+        if (before !== undefined && before > snapshot.totalTurns) {
+            throw new ControlApiError(400, 'bad_request', 'before exceeds the current conversation length.')
+        }
         return {
+            ...(before !== undefined ? { start: before - snapshot.turns.length } : {}),
             session: this.describe(workspace, session),
             agent: snapshot.agent,
-            conversationId: session.remote?.conversation?.id ?? session.cliSessionId ?? '',
+            conversationId: snapshot.conversationId ?? session.remote?.conversation?.id ?? session.cliSessionId ?? '',
             total: snapshot.totalTurns,
             truncated: snapshot.truncated,
             working: snapshot.working,
@@ -3574,7 +3583,7 @@ export class ControlApiService {
         return { ok: true }
     }
 
-    async closeSessionUnlessDraft(sessionId: string, handTo?: string): Promise<{ handedOver: number }> {
+    async closeSessionUnlessDraft(sessionId: string, handTo?: string): Promise<{ handedOver: number; detached?: true }> {
         this.requireSession(sessionId)
         const closeSince = performance.now()
         const caughtUp = (await this.deps.mirror.flush(sessionId)) !== false
@@ -3586,8 +3595,9 @@ export class ControlApiService {
         return this.closeSession(sessionId, handTo)
     }
 
-    closeSession(sessionId: string, handTo?: string): { handedOver: number } {
-        const { workspace } = this.requireSession(sessionId)
+    closeSession(sessionId: string, handTo?: string): { handedOver: number; detached?: true } {
+        const { workspace, session } = this.requireSession(sessionId)
+        const detached = session.fromOtherMac || session.remote?.hostOwned
         if (handTo !== undefined) {
             if (handTo === sessionId) throw new ControlApiError(400, 'bad_request', 'handTo must be a different session.')
             this.requireSession(handTo)
@@ -3611,7 +3621,7 @@ export class ControlApiService {
 
         this.emit({ type: 'closed', workspaceId: workspace.id, sessionId })
         if (target) this.afterSessionClosed(target)
-        return { handedOver }
+        return detached ? { handedOver, detached: true } : { handedOver }
     }
 
     listSessionFolders(): ApiSessionFolder[] {

@@ -488,3 +488,15 @@ test('T757 force overrides draft protection for the first prompt', async ({ api 
     expect(await api.request('', { ...open, force: true })).toMatchObject({ status: 200, body: { promptSent: true } })
     expect(api.writes).toEqual([open.prompt, '\r'])
 })
+
+for (const force of [false, true]) {
+    test(`T1945 MCP reports a detached view and preserves handover details (force=${force})`, async ({ api }) => {
+        Object.assign(api.sessions.find(s => s.id === 'codex')!, force
+            ? { remote: { host: 'away', hostOwned: true } } : { fromOtherMac: { from: 'away' } })
+        api.relations.recordOpened('codex', 'child')
+        api.show('codex', fixture('prompts/codex-0.166-table-idle.ans'))
+        expect(await api.mcp({ session_id: 'codex', hand_to: 'heir', force })).toMatchObject({
+            result: { content: [{ text: expect.stringMatching(/^Detached.*still running.*Mac that opened it.*1 Related pair/) }] }
+        })
+    })
+}

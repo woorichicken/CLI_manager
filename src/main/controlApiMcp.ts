@@ -1180,7 +1180,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'close_session',
         description:
-            'Stop a session and remove it from CLI Manager. Whatever runs in it is killed. Works on any session, so only close one you did not open when the user asked for it. Pass hand_to when another session takes this one\'s place: its Related pairs are copied to that session first. Refuses to close over an unsent draft. Use force only if the user explicitly agreed to discard that draft.',
+            'Remove a session from CLI Manager. Stops the job unless another Mac opened or owns the session. In that case only this view is detached and the job keeps running. Works on any session, so only close one you did not open when the user asked for it. Pass hand_to when another session takes this one\'s place: its Related pairs are copied to that session first. Refuses to close over an unsent draft. Use force only if the user explicitly agreed to discard that draft.',
         inputSchema: {
             type: 'object',
             properties: {
@@ -1606,10 +1606,11 @@ async function callTool(
         case 'close_session': {
             const id = str(args, 'session_id', true)!
             const handTo = str(args, 'hand_to')
-            const { handedOver } = bool(args, 'force') === true
+            const { handedOver, detached } = bool(args, 'force') === true
                 ? service.closeSession(id, handTo)
                 : await service.closeSessionUnlessDraft(id, handTo)
-            return handedOver > 0 ? `Closed. ${handedOver} Related pair(s) went to the other session.` : 'Closed.'
+            const result = detached ? 'Detached from this Mac. The job is still running. Close it on the Mac that opened it.' : 'Closed.'
+            return handedOver > 0 ? `${result} ${handedOver} Related pair(s) went to the other session.` : result
         }
         case 'list_session_folders':
             return JSON.stringify({ folders: service.listSessionFolders() }, null, 1)

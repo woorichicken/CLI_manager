@@ -558,7 +558,10 @@ export class ControlApiServer {
                 return service.readOutput(params.id, { mode, controlledOnly: controlledOnly(query), lines: optionalNumber(query.get('lines'), 'lines'), client, caller })
             }),
             route('GET', '/v1/sessions/:id/turns', ({ params, query, client, caller }) =>
-                service.readTurns(params.id, { controlledOnly: controlledOnly(query), limit: optionalNumber(query.get('limit'), 'limit'), client, caller })
+                service.readTurns(params.id, {
+                    controlledOnly: controlledOnly(query), limit: optionalNumber(query.get('limit'), 'limit'),
+                    before: optionalNumber(query.get('before'), 'before'), client, caller
+                })
             ),
             route('GET', '/v1/loops', () => service.listLoops()),
             route('POST', '/v1/loops', async ({ body }) => created({ loop: await service.createLoop({ project: body.project, prompt: body.prompt }) })),

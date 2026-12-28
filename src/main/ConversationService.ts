@@ -583,7 +583,7 @@ export class ConversationService {
         }
     }
 
-    async getConversation(sessionId: string, limit = CHAT_TURN_LIMIT): Promise<ConversationSnapshot> {
+    async getConversation(sessionId: string, limit = CHAT_TURN_LIMIT, before?: number): Promise<ConversationSnapshot> {
         const entry = this.entry(sessionId)
         await this.refreshScreen(sessionId, entry)
         const info = this.deps.session(sessionId)
@@ -624,7 +624,8 @@ export class ConversationService {
                 ? await this.deps.markApiTurnsForSnapshot(sessionId, read.turns, agent)
                 : this.deps.markApiTurns?.(sessionId, read.turns, agent) ?? read.turns
             const all = this.turnsAsShown(sessionId, info, marked)
-            const turns = all.slice(-Math.max(1, Math.min(limit, CHAT_TURN_MAX)))
+            const end = before ?? all.length
+            const turns = all.slice(Math.max(0, end - Math.max(1, Math.min(limit, CHAT_TURN_MAX))), end)
             // the screen follows shift+tab at once; the record only names the mode of the last prompt
             const screenMeta = agent === 'claude' ? { ...(entry.screenMode ? { mode: entry.screenMode } : {}), ...(entry.background ? { background: entry.background } : {}) } : {}
             const meta = Object.keys(screenMeta).length > 0 ? { ...(read.meta ?? { model: null, effort: null }), ...screenMeta } : read.meta

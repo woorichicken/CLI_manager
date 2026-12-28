@@ -7,21 +7,19 @@ import { ControlApiServer } from '../../src/main/ControlApiServer'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { DEFAULT_CONTROL_API, type TerminalSession, type Workspace } from '../../src/shared/types'
 
-test('T756 close-owned-work checks live state after GET and only closes once', async () => {
-    const home = mkdtempSync(join(tmpdir(), 'climanger-t756-'))
-    const previousHome = process.env.CLIMANAGER_HOME
+function fixture(home: string) {
     const data: Record<string, unknown> = {
         workspaces: [{ id: 'ws', name: 'test', path: home, sessions: [{ id: 'lead' }, { id: 'other' }] }]
     }
     const store = { get: (key: string) => data[key], set: (key: string, value: unknown) => { data[key] = value } }
     const sessions = () => (data.workspaces as Workspace[])[0].sessions
     const killed: string[] = []
-    const live = { absent: '', exited: '', behind: '', refused: '', busy: false, question: false, guardOnly: false, hookQuestion: false, otherInput: false }
+    const live = { turns: 0, absent: '', exited: '', behind: '', refused: '', busy: false, question: false, guardOnly: false, hookQuestion: false, otherInput: false }
     let onFlush = () => {}
-    const service = new ControlApiService({
+    const start = (events = new EventEmitter()) => new ControlApiService({
         store,
         terminals: {
-            events: new EventEmitter(),
+            events,
             hasTerminal: (id: string) => id !== live.absent, awaitsNewShell: () => false,
             showsLiveScreen: (id: string) => id !== live.behind,
             writeInput: () => true,
@@ -41,10 +39,24 @@ test('T756 close-owned-work checks live state after GET and only closes once', a
         },
         hookStatus: () => live.hookQuestion ? { awaitingInput: true } : null,
         hasOtherApiInput: () => live.otherInput,
+        conversationSnapshot: async (id: string, limit: number, before?: number) => {
+            const end = before ?? live.turns
+            const turns = Array.from({ length: live.turns }, (_, i) => ({ role: 'assistant', ts: null, parts: [{ kind: 'text', text: String(i) }] }))
+            return { sessionId: id, agent: 'claude', working: false, turns: turns.slice(Math.max(0, end - limit), end), totalTurns: live.turns,
+                truncated: false, conversationId: 'thread' }
+        },
         remoteInputRefusal: (id: string) => id === live.refused ? 'The connection to the host dropped.' : null,
         relations: { recordOpened() {}, forget() {} },
         broadcast() {}
     } as unknown as ControlApiDeps)
+    return { start, store, sessions, killed, live, setFlush: (fn: () => void) => { onFlush = fn } }
+}
+
+test('T756 close-owned-work checks live state after GET and only closes once', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'climanger-t756-'))
+    const previousHome = process.env.CLIMANAGER_HOME
+    const { start, store, sessions, killed, live, setFlush } = fixture(home)
+    const service = start()
     const server = new ControlApiServer({ service, store, appVersion: 't756', homeDir: home })
     try {
         process.env.CLIMANAGER_HOME = home
@@ -121,9 +133,9 @@ test('T756 close-owned-work checks live state after GET and only closes once', a
 
         const watch = () => request(id + '/output?controlledOnly=1', 'lead', 'GET')
         expect((await watch()).status).toBe(200)
-        onFlush = () => { sessions()[targetIndex] = { ...target, aiControl: undefined } }
+        setFlush(() => { sessions()[targetIndex] = { ...target, aiControl: undefined } })
         expect((await watch()).status).toBe(409)
-        onFlush = () => {}
+        setFlush(() => {})
         expect((await watch()).status).toBe(409)
         expect(sessions()[targetIndex].aiControl).toBeUndefined()
         sessions()[targetIndex] = target
@@ -165,11 +177,11 @@ test('T756 close-owned-work checks live state after GET and only closes once', a
 
         const read = await open()
         const output = () => request(read + '/output?controlledOnly=1', 'lead', 'GET')
-        onFlush = () => {
-            onFlush = () => {}
+        setFlush(() => {
+            setFlush(() => {})
             service.releaseSession(read)
             void service.readOutput(read, { client: 'another reader' })
-        }
+        })
         const overtaken = await output()
         expect(overtaken.status).toBe(409)
         expect(await overtaken.json()).toMatchObject({ error: { code: 'disconnected' } })
@@ -185,5 +197,27 @@ test('T756 close-owned-work checks live state after GET and only closes once', a
         if (previousHome === undefined) delete process.env.CLIMANAGER_HOME
         else process.env.CLIMANAGER_HOME = previousHome
         rmSync(home, { recursive: true, force: true })
+    }
+})
+
+test('T1944 earlier pages stop before the requested turn', async ({}, info) => {
+    const { start, live } = fixture(info.outputPath('home'))
+    const service = start()
+    live.turns = 403
+    const page = await service.readTurns('lead', { before: 203, limit: 200 })
+    expect(page).toMatchObject({ total: 403, start: 3 })
+    expect(page.turns[0].parts[0]).toEqual({ kind: 'text', text: '3' })
+    expect(page.turns.at(-1)?.parts[0]).toEqual({ kind: 'text', text: '202' })
+    for (const before of [0, -1, 2.5, 404]) await expect(service.readTurns('lead', { before })).rejects.toMatchObject({ code: 'bad_request' })
+})
+
+test('T1945 closing a view reports a detach only when another Mac owns the work', async ({}, info) => {
+    const { start, sessions } = fixture(info.outputPath('home'))
+    const service = start()
+    for (const patch of [{ fromOtherMac: { from: 'away' } }, { remote: { host: 'away', hostOwned: true } }, { remote: { host: 'away' } }]) {
+        const { session } = await service.openSession({ workspaceId: 'ws', client: 'test' })
+        Object.assign(sessions().find(s => s.id === session.id)!, patch)
+        expect(service.closeSession(session.id)).toEqual(patch.fromOtherMac || patch.remote?.hostOwned
+            ? { handedOver: 0, detached: true } : { handedOver: 0 })
     }
 })

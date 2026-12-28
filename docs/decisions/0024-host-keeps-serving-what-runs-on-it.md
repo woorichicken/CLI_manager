@@ -63,9 +63,9 @@ With CLI Manager on both Macs — the person's baseline — there is another way
 2. **The host's app shows them as its own.** It lists its daemon; a pty with another Mac's `meta.from` and no session in its
    store is adopted into «From other Macs» (the adopter from the first slice, reading the daemon instead of `tmux ls`). Because
    the pty's pid is the real shell on the host, Chat, status dots and the Control API work there with no ssh.
-3. **The opener reconnects; nothing is killed by a dropped ssh.** Ending the session from either app kills the pty (one pty,
-   two views). Ending it only closes this app's view of it is not offered — that is tmux's «detach», which the daemon does by
-   disconnecting.
+3. **The opener reconnects; nothing is killed by a dropped ssh.** Under slices 3a and 3b below, closing a view on a Mac that did not open
+   the session only removes that view. The API reports `detached: true` so the caller knows the job continues.
+   End the session on the Mac that opened it.
 4. **Hosts without CLI Manager keep 0018** (ssh + tmux). Attaching to a person's own tmux session (0018 ④) stays tmux.
 5. **The phone tries Macs in an order set in Settings › Phone** — default: this Mac, then the others found in Tailscale (peer
    DNS names from `tailscale status --json`). The phone page keeps the list from `/me`; when its Mac does not answer, it
