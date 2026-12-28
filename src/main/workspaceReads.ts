@@ -1,5 +1,6 @@
 import { execFile } from 'child_process'
-import { resolve } from 'path'
+import { realpath } from 'fs/promises'
+import { basename, dirname, isAbsolute, resolve } from 'path'
 import { promisify } from 'util'
 
 const runGit = promisify(execFile)
@@ -158,6 +159,23 @@ async function git(folder: string, signal: AbortSignal, ...args: string[]): Prom
         return (await output).stdout
     } finally {
         signal.removeEventListener('abort', stop)
+    }
+}
+
+export async function startupRepository(folder: string, home: string): Promise<string[] | null> {
+    try {
+        if (!isAbsolute(folder) || !isAbsolute(home)) return null
+        const signal = AbortSignal.timeout(FOLDER_TIMEOUT_MS)
+        const paths = (await git(folder, signal, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir', '--absolute-git-dir'))
+            .replace(/\n$/, '').split('\n')
+        if (paths.length !== 3 || !paths.every(path => isAbsolute(path) && !path.includes('\r'))) return null
+        const [top, common, local, cwd, user] = await Promise.all([...paths, folder, home].map(dir => realpath(dir)))
+        if (signal.aborted || cwd === user || top === user) return null
+        if (common === local) return [top]
+        if (basename(common) !== '.git' || dirname(common) === user) return null
+        return [top, dirname(common)]
+    } catch {
+        return null
     }
 }
 

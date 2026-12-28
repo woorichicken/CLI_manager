@@ -230,6 +230,7 @@ declare global {
             connectAgentConversation: (sessionId: string, body: AgentConversationConnectInput) => Promise<AgentConversationConnectResult | AgentConversationFailure>
             writeRestoredTerminal: (sessionId: string, data: string) => void
             onSessionRestoreBlocked: (callback: (data: { sessionId: string; message: string }) => void) => () => void
+            startupRepository: (sessionId: string) => Promise<string[] | null>
             getSessionResumeCommand: (sessionId: string) => Promise<string | undefined>
             watchCodexSession: (sessionId: string, command: string) => Promise<boolean>
             /** What to add to a new session's start command so its first prompt goes in with it; '' for none. Given once. */

@@ -518,6 +518,7 @@ User Action (Renderer)
 #### Chat view
 - `writeRestoredTerminal(sessionId, data)` — 새 PTY의 재시작 입력 직전에 남은 글을 확인하고, 성공/거절 뒤 복원 대기를 해제한다. CLI 재연결 관찰을 우회한다. 일반 입력·Control API·폰 경로에는 적용하지 않는다
 - `session-restore-blocked` (main→renderer, `{sessionId,message}`) — 사람 글 때문에 재시작 명령을 입력하지 않았다는 알림
+- `startup-repository(sessionId)` returns the canonical worktree and main checkout paths for a local Claude session. Home as the working directory or either root, an unknown location, and remote sessions return null. Only the restore watcher asks. A repository prompt must display one of these paths. Folder-only prompts keep their session-only answer at home.
 - `get-session-resume-command(sessionId)` → 별칭 준비 뒤 저장된 명령을 읽기 전용으로 판정한 재시작 입력 문자열. 저장값 수정 없음. TerminalView가 새 PTY의 실제 입력 직전에만 요청하며 재부착 때는 입력하지 않는다
 - `agent-conversations-list(sessionId)` → `AgentConversationList` · `agent-conversation-connect(sessionId, {agent,id,resume?,force?})` → 연결 결과 또는 `{error:{code,message,...}}`. 대화 파일 경로와 프로세스 argv는 응답에 싣지 않는다. 상세 계약은 [`control-api.md`](control-api.md) 「Agent conversations」
 - `conversation-get(sessionId, limit?)` → `ConversationSnapshot`(마지막 `limit` 턴 · working · prompt · queued · revision) · `conversation-subscribe` /

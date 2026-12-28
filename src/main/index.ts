@@ -12,7 +12,7 @@ import { v4 as uuidv4 } from 'uuid'
 import { simpleGit } from 'simple-git'
 import { CurrentBranches } from './currentBranch'
 import { WorktreeEdits } from './worktreeEdits'
-import { WorkspaceReads, currentGitBranch, listWorktrees, probeFolder, type WorktreeFile } from './workspaceReads'
+import { WorkspaceReads, currentGitBranch, listWorktrees, probeFolder, startupRepository, type WorktreeFile } from './workspaceReads'
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, readFileSync } from 'fs'
 import { access, lstat, open, realpath } from 'fs/promises'
 import { exec, execFile, execFileSync } from 'child_process'
@@ -4077,6 +4077,12 @@ app.whenReady().then(async () => {
     })
     ipcMain.handle('list-remote-tmux-sessions', (_e, host: unknown) =>
         typeof host === 'string' ? remoteSessions.listTmuxSessions(host, remoteTmuxHeld(host)) : { sessions: [], error: 'Not a valid ssh host' })
+
+    ipcMain.handle('startup-repository', (_event, terminalId: string) => {
+        const session = ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap(w => w.sessions).find(s => s.id === terminalId)
+        if (!session || session.remote || session.fromOtherMac || chatAgentOf(session.cliToolName) !== 'claude') return null
+        return startupRepository(session.cwd, os.homedir())
+    })
 
     ipcMain.handle('get-session-resume-command', async (_event, terminalId: string): Promise<string | undefined> => {
         await ensureShellAliases()

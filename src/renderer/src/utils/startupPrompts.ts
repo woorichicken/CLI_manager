@@ -27,7 +27,9 @@ const ARROW_DOWN = '\x1b[B'
 const ARROW_UP = '\x1b[A'
 const ENTER = '\r'
 
-const CLAUDE_TRUST = /Yes, I trust this folder/
+const CLAUDE_TRUST = /Yes, I trust this (?:folder|repository)/
+const REPOSITORY_TITLE = /^\s*Trust this repository\?\s*$/
+const REPOSITORY_YES = /^\s*(?:[❯›>]\s*)?Yes, I trust this repository\s*$/
 const CLAUDE_TRUST_YES = /^\s*(?:[❯›>]\s*)?Yes, I trust this folder(?: and its repository)?\s*$/
 const CLAUDE_TRUST_NO = /^\s*(?:[❯›>]\s*)?No, exit\s*$/
 /** All that Claude Code 2.1.345–2.1.358 draws under the options, down to 30 columns (where the hint's last word wraps). */
@@ -74,10 +76,23 @@ function moveToAndConfirm(lines: string[], target: number): string[] | null {
  * Keys, one per press, that get past the question on screen — or null when
  * none of the known startup questions is showing.
  */
-export function startupPromptAnswer(screenLines: string[]): string[] | null {
+export function startupPromptAnswer(screenLines: string[], roots?: readonly string[] | null): string[] | null {
     // Only the last dialog can be live, and only while nothing but its own rows is under it.
     const trustYes = screenLines.findLastIndex((line) => CLAUDE_TRUST.test(line))
     if (trustYes >= 0) {
+        const choice = screenLines[trustYes]
+        if (choice.includes('repository') && /\bhome\s+folder\b/i.test(screenLines.join(' '))) return null
+        const title = screenLines.findLastIndex(line => REPOSITORY_TITLE.test(line))
+        if (title >= 0 || REPOSITORY_YES.test(choice)) {
+            if (!roots || title < 0 || !REPOSITORY_YES.test(choice)) return null
+            const above = screenLines.slice(title + 1, trustYes - 1).map(row => row.trim()).filter(Boolean)
+            const options = screenLines.slice(trustYes - 1, trustYes + 1)
+            const footer = screenLines.slice(trustYes + 1).join(' ').trim().replace(/\s+/g, ' ')
+            if (!roots.includes(above[0]) || above.some(row => INPUT_ROW.test(row) || CLAUDE_TRUST.test(row)) ||
+                !CLAUDE_TRUST_NO.test(options[0]) || options.filter(row => OPTION_CURSOR.test(row)).length !== 1 ||
+                !/^enter to confirm · esc to cancel$/i.test(footer)) return null
+            return moveToAndConfirm(options, 1)
+        }
         const isNo = (row: number): boolean => CLAUDE_TRUST_NO.test(screenLines[row] ?? '')
         if (!CLAUDE_TRUST_YES.test(screenLines[trustYes]) || !(isNo(trustYes - 1) || isNo(trustYes + 1))) return null
         const options = screenLines.slice(Math.max(0, trustYes - 1), trustYes + 2)
@@ -134,7 +149,10 @@ function screenLines(term: PromptWatchTerminal): string[] {
  * answers. Returns a stop function. `isCaughtUp`: false while output was handed
  * to the terminal and is not on it yet — what it shows then answers nothing.
  */
-export function watchStartupPrompts(term: PromptWatchTerminal, send: (key: string) => void, isCaughtUp: () => boolean = () => true): () => void {
+export function watchStartupPrompts(
+    term: PromptWatchTerminal, send: (key: string) => void, isCaughtUp: () => boolean = () => true,
+    repository?: () => Promise<string[] | null>
+): () => void {
     let done = false
     let answers = 0
     let settleTimer: ReturnType<typeof setTimeout> | undefined
@@ -145,9 +163,16 @@ export function watchStartupPrompts(term: PromptWatchTerminal, send: (key: strin
         clearTimeout(settleTimer)
         subscription.dispose()
     }
-    const answerIfAsked = (): void => {
+    let revision = 0
+    const answerIfAsked = async (): Promise<void> => {
         if (done || !isCaughtUp()) return
-        const keys = startupPromptAnswer(screenLines(term))
+        const current = revision
+        const rows = screenLines(term)
+        const checksRoot = rows.findLast(row => CLAUDE_TRUST.test(row))?.includes('repository')
+        const roots = checksRoot ? await repository?.().catch(() => null) : null
+        if (checksRoot && !roots) return
+        if (done || current !== revision || !isCaughtUp()) return
+        const keys = startupPromptAnswer(rows, roots)
         if (!keys) return
         if (answers >= MAX_ANSWERS) {
             stop()
@@ -156,7 +181,11 @@ export function watchStartupPrompts(term: PromptWatchTerminal, send: (key: strin
         answers++
         let unread = false
         keys.forEach((key, index) => setTimeout(() => {
-            unread ||= index > 0 && !isCaughtUp()
+            unread ||= done || !isCaughtUp()
+            if (roots && !unread) {
+                const live = startupPromptAnswer(screenLines(term), roots)
+                unread = !live || (index === 0 && current !== revision) || live[0] !== key
+            }
             if (!unread) send(key)
         }, index * KEY_GAP_MS))
         // Look again after the keys went out, even if the program prints nothing.
@@ -165,6 +194,7 @@ export function watchStartupPrompts(term: PromptWatchTerminal, send: (key: strin
     }
     // Every write restarts the quiet window; an answer goes out once it has been quiet.
     const subscription = term.onWriteParsed(() => {
+        revision++
         clearTimeout(settleTimer)
         settleTimer = setTimeout(answerIfAsked, SETTLE_MS)
     })

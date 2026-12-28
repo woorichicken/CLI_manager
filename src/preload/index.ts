@@ -440,6 +440,7 @@ const api = {
         ipcRenderer.on('session-restore-blocked', listener)
         return () => ipcRenderer.removeListener('session-restore-blocked', listener)
     },
+    startupRepository: (sessionId: string): Promise<string[] | null> => ipcRenderer.invoke('startup-repository', sessionId),
     getSessionResumeCommand: (sessionId: string): Promise<string | undefined> => ipcRenderer.invoke('get-session-resume-command', sessionId),
     watchCodexSession: (sessionId: string, command: string): Promise<boolean> =>
         ipcRenderer.invoke('watch-codex-session', sessionId, command),

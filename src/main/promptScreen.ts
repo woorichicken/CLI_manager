@@ -350,7 +350,7 @@ function menuIsLast(rows: string[], lastOptionRow: number, unnumbered: boolean):
     return words.split('·').map((part) => part.trim()).filter(Boolean).every((part) => HINT_PART.test(part) || PLAN_FILE_PART.test(part))
 }
 
-const TRUST_WORDS = /trust this folder|Do you trust the contents of this directory/i
+const TRUST_WORDS = /trust this (?:folder|repository)|Do you trust the contents of this directory/i
 const PERMISSION_WORDS = /Do you want to|Would you like to|Tab to amend/i
 
 /**
