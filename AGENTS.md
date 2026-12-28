@@ -507,12 +507,13 @@ AI가 셸에 명령을 입력할 수 있는 유일한 경로. 변경 시 반드�
 
 ### CI
 
-`.github/workflows/ci.yml`이 모든 push/PR에서 두 작업을 나란히 돌린다. **둘 다 초록이어야 초록이다.**
+`.github/workflows/ci.yml`이 모든 PR 과 main push 에서 두 작업을 나란히 돌린다(PR 없는 브랜치는 `gh workflow run ci.yml --ref <브랜치>`). **둘 다 초록이어야 초록이다.**
 
 - `checks`(Ubuntu) — 시크릿 스캔 → 위생 검사 → 설치(`--ignore-scripts`, 네이티브 없음) → `loop-counter` → typecheck
 - `verify`(macOS) — 설치 → node-pty 다시 빌드 → build → audit → 터미널 시험 → `pnpm test:perf`. 네이티브 빌드와 실제 Electron 구동이 필요해 맥이다
 
 GitHub 이 맥을 못 내주면 `verify` 만 15분 뒤 단계 0개로 끝난다. 그때 `checks` 초록은 타입·시크릿·위생까지만 증명한다 — 앱이 빌드되고 뜨는지는 모른다.
+그런 실행은 시험이 실패한 것이 아니니 다시 건다.
 설치 뒤 `electron-builder install-app-deps` 단계를 빼지 않는다 — 없으면 node-pty 가 Node ABI(127)로 남아
 main 이 로드 중 죽고 앱 구동 시험마다 `electron.launch` 가 180초를 기다려 job 이 25분에 취소된다(08-16 부터 11-11 PR #117 까지 한 번도 끝까지 못 갔다).
 
