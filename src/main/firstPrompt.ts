@@ -240,8 +240,9 @@ export class AgentStarts {
     }
 
     /** A first prompt was given and the agent has not taken it yet. */
-    awaitsFirstPrompt(sessionId: string): boolean {
-        return this.handovers.has(sessionId)
+    awaitsFirstPrompt(sessionId: string, maxWaitMs = Infinity): boolean {
+        const offered = this.handovers.get(sessionId)
+        return !!offered && (offered.state !== 'handed' || Date.now() - offered.handedAt < maxWaitMs)
     }
 
     forget(sessionId: string): void {

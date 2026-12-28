@@ -43,7 +43,7 @@ import { maskSecretLines } from './maskSecrets'
 import type { HostCatalogRow } from '../shared/hostCatalog'
 import { PLUGIN_LOG_LINES, type PluginActionResult, type PluginFeedbackItem, type PluginInstallRequestResult, type PluginFeedbackList, type PluginFeedbackStatus, type PluginSource, type PluginState, type PluginsOverview, type PluginStatus } from '../shared/plugins'
 import { PluginFeedbackError } from './plugins/PluginFeedbackStore'
-import type { ForkOpenInput, ForkOpenResult } from './ConversationService'
+import type { ForkOpenInput, ForkOpenResult, NoticeDraft, NoticeRetry } from './ConversationService'
 import { existsSync, realpathSync, statSync } from 'fs'
 import path from 'path'
 import { v4 as uuidv4 } from 'uuid'
@@ -126,6 +126,7 @@ const DEFAULT_QUIET_MS = 1500
 
 const PTY_START_TIMEOUT_MS = 15_000
 
+const NOTICE_STARTUP_WAIT_MS = 5 * 60_000
 const STARTUP_MIN_MS = 1_500
 const STARTUP_QUIET_MS = 2_000
 const STARTUP_TIMEOUT_MS = 60_000
@@ -546,6 +547,7 @@ export interface OpenSessionInput {
     name?: string
     focus?: boolean
     prompt?: string
+    deferNotices?: boolean
     refuseDraft?: boolean
     folder?: string
     sessionFolder?: string
@@ -639,6 +641,7 @@ export interface SendInputInput {
     appLine?: boolean
     /** Internal: a notice must yield to any keystroke since delivery began, even one not drawn yet. */
     noticeSince?: number
+    noticeDraft?: NoticeDraft
     /** Internal: the longest this input waits for an agent the app is opening again after a restart. */
     reopenWaitMs?: number
     /** Internal (`/input`, `send_input`): someone asked for these very keys, so Enter alone may start a new shell where the terminal host took the old one down. */
@@ -957,6 +960,7 @@ export class ControlApiService {
     private readonly commandAt = new Map<string, number>()
     private readonly typingLanes = new Map<string, Promise<void>>()
     private readonly firstPrompts = new Set<string>()
+    private readonly separatePrompts = new Map<string, { client: string; caller?: string; until: number }>()
     /** Read with controlGeneration, raised with endControlGeneration; never lowered or dropped, since an id can come back. */
     private readonly controlGenerations = new Map<string, number>()
     /** Bot sessions whose preamble is being typed: the stored mark stays until the message is seen submitted. */
@@ -973,6 +977,7 @@ export class ControlApiService {
 
     /** A release, a close, a removal and another terminal in the session's place: input received before it is not typed any more. */
     endControlGeneration(sessionId: string): void {
+        this.separatePrompts.delete(sessionId)
         this.controlGenerations.set(sessionId, this.controlGeneration(sessionId) + 1)
     }
 
@@ -1043,6 +1048,7 @@ export class ControlApiService {
         })
         deps.terminals.events.on('exited', (id: string) => {
             this.reopening.delete(id)
+            this.separatePrompts.delete(id)
             if (!deps.terminals.awaitsNewShell(id)) this.withoutTheirAgent.delete(id)
         })
     }
@@ -1602,6 +1608,9 @@ export class ControlApiService {
         const generation = this.controlGeneration(session.id)
         const hasPrompt = Boolean(input.prompt?.trim())
         if (hasPrompt) began(session.id)
+        else if (input.deferNotices) {
+            this.separatePrompts.set(session.id, { client: input.client, caller: input.caller, until: Date.now() + NOTICE_STARTUP_WAIT_MS })
+        }
         if (hasPrompt && !remote && !input.bot) this.offerFirstPrompt(session.id, command, input.prompt!, () => this.controlGeneration(session.id) === generation)
 
         this.deps.mirror.attach(session.id)
@@ -1672,6 +1681,7 @@ export class ControlApiService {
         }
 
         if (!terminalStarted) {
+            this.separatePrompts.delete(session.id)
             if (workspace.isHome && this.deps.checkingHome?.()) {
                 addNote('The session was added. CLI Manager is checking the Home folder before starting its terminal.')
                 return result
@@ -1881,7 +1891,14 @@ export class ControlApiService {
         }
         const typedAt = Date.now()
         let unconfirmed = false
-        const submitted = await this.typeAndSubmit(sessionId, { ...input, reopenWaitMs: REOPEN_REQUEST_MS, askedBy: typedAt + ASKED_BY_MS, onUnaskable: () => (unconfirmed = true) })
+        const pending = this.separatePrompts.get(sessionId)
+        let submitted: boolean
+        try {
+            submitted = await this.typeAndSubmit(sessionId, { ...input, reopenWaitMs: REOPEN_REQUEST_MS, askedBy: typedAt + ASKED_BY_MS, onUnaskable: () => (unconfirmed = true) })
+        } finally {
+            if (pending && input.text?.trim() && input.submit !== false && input.client === pending.client && input.caller === pending.caller &&
+                this.separatePrompts.get(sessionId) === pending) this.separatePrompts.delete(sessionId)
+        }
         if (isApiMessage(input, submitted) && input.text && !input.personWords) this.deps.noteApiInput?.(sessionId, input.text, { caller: input.caller, client: input.client }, typedAt)
         const { workspace, session } = this.requireSession(sessionId)
         return { ...this.describe(workspace, session), ...(submitted ? {} : { submitted: false as const }), ...(unconfirmed ? { agentConfirmed: false as const, note: AGENT_UNASKABLE } : {}) }
@@ -1954,12 +1971,21 @@ export class ControlApiService {
         return { output, submitted, ...(restarted ? { restarted, note } : {}) }
     }
 
-    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean; noticeSince?: number; received?: Received } = {}): Promise<boolean> {
+    private firstPromptUnderway(sessionId: string): boolean {
+        const pending = this.separatePrompts.get(sessionId)
+        if (pending && Date.now() >= pending.until) this.separatePrompts.delete(sessionId)
+        return this.firstPrompts.has(sessionId) || this.separatePrompts.has(sessionId) || !!this.deps.starts?.awaitsFirstPrompt(sessionId, NOTICE_STARTUP_WAIT_MS)
+    }
+
+    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean; noticeSince?: number; noticeDraft?: NoticeDraft; received?: Received } = {}): Promise<boolean> {
+        if (options.noticeSince !== undefined && this.firstPromptUnderway(sessionId)) {
+            throw inputStopped(AGENT_STARTING_CODE, 'Waiting for the first prompt.', false)
+        }
         return this.typeAndSubmit(
             sessionId,
             {
                 text, submit: true, pty: options.pty, received: options.received, holdFromShell: 'sure',
-                ...(options.noticeSince !== undefined ? { noticeSince: options.noticeSince, refuseDraft: true } : {}),
+                ...(options.noticeSince !== undefined ? { noticeSince: options.noticeSince, noticeDraft: options.noticeDraft, refuseDraft: true } : {}),
                 ...(options.appLine ? { appLine: true, requireForeground: 'not-shell' as const } : { reopenWaitMs: REOPEN_REQUEST_MS }),
                 ...(options.botPreamble ? { botPreamble: true, ...(options.otherwise !== undefined ? { otherwise: options.otherwise } : {}) } : {})
             },
@@ -2288,9 +2314,11 @@ export class ControlApiService {
                 }
                 let idleDraft = false
                 let enterAt = 0
-                const pressEnter = async (retry = false, completed?: string): Promise<boolean> => {
+                const pressEnter = async (retry = false, completed?: string, guard?: () => boolean): Promise<boolean> => {
                     if (notice) {
-                        const front = await this.lookBeforeWrite(sessionId, () => this.noticeCanProceed(sessionId))
+                        const front = await this.lookBeforeWrite(sessionId, async () => guard
+                            ? await this.deps.terminals.foregroundProgram(sessionId) === input.noticeDraft?.program
+                            : this.noticeCanProceed(sessionId))
                         if (front !== 'ready' || this.deps.mirror.hasExited(sessionId)) return false
                     } else await beforeWrite()
                     // No await between the last screen, question and human-input checks and the write.
@@ -2299,6 +2327,7 @@ export class ControlApiService {
                     if (text.length === 0) this.refuseUnwanted(sessionId, finalCheck, agent)
                     if (interrupted()) return false
                     if (notice && retry && noticeBox(this.promptBox(sessionId, kind), text, kind) !== 'exact') return false
+                    if (guard && !guard()) return false
                     if (!retry && (kind === 'claude' || kind === 'codex') && !text.trimStart().startsWith('/')) {
                         const box = this.promptBox(sessionId, kind)
                         idleDraft = !!box && !box.clipped && !box.hiddenAbove && holdsOnly(box, text) &&
@@ -2316,7 +2345,16 @@ export class ControlApiService {
                 if (submit) {
                     await sleep(submitDelay(text.length))
                     if (notice) {
-                        const result = await this.submitNotice(sessionId, text, kind, interrupted, pressEnter)
+                        const recorded = () => own.cliSessionId && !own.remote
+                            ? this.recordedAfterEnter(sessionId, own.cliSessionId, kind, text, enterAt) : Promise.resolve(false)
+                        const result = await this.submitNotice(sessionId, text, kind, interrupted, pressEnter, recorded)
+                        if (result === 'stranded' && input.noticeDraft && !own.remote) {
+                            const mark = this.deps.terminals.inputMark?.(sessionId)
+                            if (mark) input.noticeDraft.retry = this.noticeRetry(sessionId, text, kind, input.noticeDraft, {
+                                mark, conversation: own.cliSessionId, interrupted, released, recorded,
+                                enter: guard => pressEnter(true, undefined, guard)
+                            })
+                        }
                         stillAllowed()
                         if (result === 'unknown' || this.deps.mirror.hasExited(sessionId)) throw submissionUnknown()
                         submitted = result === 'sent'
@@ -2454,12 +2492,57 @@ export class ControlApiService {
         return (await this.frontIsShell(sessionId)) !== true
     }
 
+    private noticeRetry(sessionId: string, text: string, agent: string, draft: NoticeDraft, attempt: {
+        mark: string
+        conversation?: string
+        interrupted(): boolean
+        released(): boolean
+        recorded(): Promise<boolean>
+        enter(guard: () => boolean): Promise<boolean>
+    }): NoticeRetry {
+        const { terminals, mirror } = this.deps
+        return active => this.inTypingLane(sessionId, async () => {
+            const unchanged = () => active() && !attempt.released() && !attempt.interrupted() && terminals.inputMark(sessionId) === attempt.mark &&
+                !mirror.hasExited(sessionId) && this.agentOf(sessionId) === agent && !this.firstPromptUnderway(sessionId) &&
+                this.findSession(sessionId)?.session.cliSessionId === attempt.conversation
+            const intact = () => {
+                if (!unchanged() || mirror.asksQuestion(sessionId) || mirror.showsAwaitingInput(sessionId)) return false
+                const box = this.promptBox(sessionId, agent)
+                return !!box && noticeBox(box, text, agent) === 'exact' &&
+                    (box.typedWithCuts !== undefined || box.typed === text.replace(/\s+/g, ' ').trim())
+            }
+            const idle = () => {
+                const hook = this.deps.hookStatus(sessionId)
+                return draft.chatIdle() && !mirror.screenStatus(sessionId).busy && !hook?.awaitingInput &&
+                    !hookSaysRunning(hook, { idleBox: false }, Date.now()) &&
+                    Date.now() - (mirror.lastScreenChangeAt(sessionId) ?? mirror.lastOutputAt(sessionId)) >= draft.quietMs
+            }
+            if (!unchanged()) return 'stop'
+            if (await attempt.recorded()) return 'sent'
+            if (await mirror.flush(sessionId) === false || !intact()) return 'stop'
+            if (!idle()) return 'wait'
+            let entered = false
+            const enter = async () => {
+                entered = await attempt.enter(() => intact() && idle())
+                return entered
+            }
+            try {
+                const outcome = await this.submitNotice(sessionId, text, agent, attempt.interrupted, enter, attempt.recorded, true)
+                if (!entered) return 'stop'
+                if (outcome === 'unknown' || attempt.released() || mirror.hasExited(sessionId)) return 'unknown'
+                return outcome === 'sent' ? 'sent' : 'stop'
+            } catch {
+                return entered ? 'unknown' : 'stop'
+            }
+        })
+    }
+
     /** A paste can wrap, fold or scroll out of view. That can delay the first Enter, never veto it.
      * A second Enter needs continuous proof of the exact draft. Never type the body again. */
     private async submitNotice(
         sessionId: string, text: string, agent: string, interrupted: () => boolean,
-        enter: (retry: boolean) => Promise<boolean>
-    ): Promise<'sent' | 'left' | 'unknown'> {
+        enter: (retry: boolean) => Promise<boolean>, recorded: () => Promise<boolean>, lastTry = false
+    ): Promise<'sent' | 'left' | 'stranded' | 'unknown'> {
         let sawDraft = false
         const read = async () => {
             await this.requireCaughtUp(sessionId, true)
@@ -2469,13 +2552,15 @@ export class ControlApiService {
         }
         const until = Date.now() + SUBMIT_CONFIRM_MS
         let state = await read()
+        if (lastTry && state !== 'exact') return 'unknown'
         while (agent === 'codex' && state !== 'exact' && state !== 'fold' && Date.now() < until) {
             if (interrupted()) return 'unknown'
             await sleep(SUBMIT_GONE_POLL_MS)
             state = await read()
         }
-        let retryable = state === 'exact'
-        for (let attempt = 0; attempt <= SUBMIT_RETRIES; attempt++) {
+        let continuous = state === 'exact'
+        let retryable = continuous
+        for (let attempt = 0; attempt <= (lastTry ? 0 : SUBMIT_RETRIES); attempt++) {
             if (!(await enter(attempt > 0))) return 'unknown'
             const deadline = Date.now() + SUBMIT_CONFIRM_MS
             let empty = false
@@ -2490,7 +2575,8 @@ export class ControlApiService {
                 }
                 if (interrupted()) return 'unknown'
                 empty = state === 'empty'
-                if (busy || state !== 'exact') retryable = false
+                if (state !== 'exact') continuous = false
+                if (busy || !continuous) retryable = false
                 if (expired && (!sawDraft || !empty)) break
                 const due = Date.now() + SUBMIT_CONFIRM_POLL_MS
                 await sleep(SUBMIT_CONFIRM_POLL_MS)
@@ -2504,8 +2590,10 @@ export class ControlApiService {
                     expired = true
                 }
             }
+            if ((state === 'exact' || state === 'fold') && await recorded()) return 'sent'
             if (!retryable) break
         }
+        if (continuous && state === 'exact') return 'stranded'
         return state === 'exact' || state === 'fold' ? 'left' : 'unknown'
     }
 

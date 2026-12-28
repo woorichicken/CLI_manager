@@ -528,6 +528,7 @@ export class ControlApiServer {
                     command: optionalString(body, 'command'),
                     name: optionalString(body, 'name'),
                     prompt: optionalString(body, 'prompt'),
+                    deferNotices: optionalBoolean(body, 'deferNotices'),
                     refuseDraft: optionalBoolean(body, 'refuseDraft') && !optionalBoolean(body, 'force'),
                     focus: optionalBoolean(body, 'focus'),
                     folder: optionalString(body, 'folder'),

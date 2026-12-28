@@ -127,8 +127,14 @@ const CONVERSATION_CHANGED: ChatSendResult = {
     reason: 'conversation_changed',
     message: 'The agent moved to another conversation (/resume or /clear), so the waiting message was dropped.'
 }
-/** One try at typing a notice into a session (deliverNotice). */
-export type NoticeAttempt = { status: 'sent' } | { status: 'left' } | { status: 'unknown' } | { status: 'gone' } | { status: 'waiting'; reason: NoticeWaitReason }
+export type NoticeRetry = (active: () => boolean) => Promise<'sent' | 'unknown' | 'wait' | 'stop'>
+export interface NoticeDraft {
+    program: string
+    quietMs: number
+    chatIdle(): boolean
+    retry?: NoticeRetry
+}
+export type NoticeAttempt = { status: 'sent' } | { status: 'left'; retry?: NoticeRetry } | { status: 'unknown' } | { status: 'gone' } | { status: 'waiting'; reason: NoticeWaitReason }
 
 /** The shell, started moments ago, is in front of a session with a conversation to resume: the app is restoring it. */
 const NO_AGENT_YET: ChatSendResult = {
@@ -291,7 +297,7 @@ export interface ConversationServiceDeps {
      * `pty`: the terminal it is for, refused `disconnected` in any other.
      * `received`: when it was sent, before the checks made here, and the conversation open then.
      */
-    type(id: string, text: string, allowed?: () => boolean, agent?: ChatAgent, options?: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean; noticeSince?: number; received?: Received }): Promise<boolean>
+    type(id: string, text: string, allowed?: () => boolean, agent?: ChatAgent, options?: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean; noticeSince?: number; noticeDraft?: NoticeDraft; received?: Received }): Promise<boolean>
     /**
      * Which program the terminal's shell runs now (its child processes), null when only the shell is
      * there. A queued message goes only to the program it was queued for: once the agent exits, its
@@ -1992,12 +1998,19 @@ export class ConversationService {
             if (entry.working || entry.queue.length > 0 || entry.sending || this.lanes.has(sessionId)) return wait('working')
             if (Date.now() - (this.deps.mirror.lastScreenChangeAt?.(sessionId) ?? this.deps.mirror.lastOutputAt(sessionId)) < quietMs) return wait('working')
             if (!this.agentInputShown(sessionId)) return wait('starting')
-            if ((await this.agentInFront(sessionId)) === null) return wait('no_agent')
+            const program = await this.agentInFront(sessionId)
+            if (program === null) return wait('no_agent')
             if (this.refusal(sessionId)) return away()
             entry.sending = true
             return await this.inLane(sessionId, async () => {
                 try {
-                    return (await this.deps.type(sessionId, text, undefined, agentOf(this.deps.session(sessionId)) ?? undefined, { pty, noticeSince, received, ...options })) ? ({ status: 'sent' } as const) : ({ status: 'left' } as const)
+                    const agent = agentOf(this.deps.session(sessionId)) ?? undefined
+                    const draft: NoticeDraft | undefined = noticeSince !== undefined && typeof program === 'string' && /^\d+$/.test(program)
+                        ? { program, quietMs, chatIdle: () => !this.hasQueuedWork(sessionId) && !this.lanes.has(sessionId) }
+                        : undefined
+                    const sent = await this.deps.type(sessionId, text, undefined, agent, { pty, noticeSince, noticeDraft: draft, received, ...options })
+                    if (sent) return { status: 'sent' } as const
+                    return { status: 'left', ...(draft?.retry ? { retry: draft.retry } : {}) } as const
                 } catch (error) {
                     const code = (error as { code?: string }).code
                     if (code === OUTCOME_UNKNOWN_CODE) return { status: 'unknown' } as const

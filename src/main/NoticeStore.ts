@@ -659,6 +659,19 @@ export class NoticeStore {
         this.notePush(id, sessionId, 'notice', { leftAt: now })
     }
 
+    resolveLeft(id: string, sessionId: string, leftAt: number, outcome: 'sent' | 'unknown', now: number): void {
+        this.change(id, notice => {
+            const record = notice.sessions[sessionId]
+            if (record?.leftAt !== leftAt || record.unconfirmed || record.sentAt !== undefined) return false
+            if (outcome === 'unknown') record.unconfirmed = true
+            else {
+                delete record.leftAt
+                record.sentAt = now
+            }
+            return true
+        })
+    }
+
     noteUnknown(id: string, sessionId: string, which: 'notice' | 'release', now = Date.now()): void {
         this.notePush(id, sessionId, which, { leftAt: now, unconfirmed: true })
     }
