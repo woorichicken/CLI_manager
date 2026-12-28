@@ -177,6 +177,11 @@ export class Gold {
     }
 
     count(text: string) { return this.rows().filter(row => row.type === 'user' && row.text === text).length }
+    /** The conversations `text` was sent in, one entry a turn. */
+    turns(text: string): string[] {
+        return this.query(db => db.prepare("SELECT session_id, data FROM session_message WHERE type='user'").all()
+            .filter(row => JSON.parse(String(row.data)).text === text).map(row => String(row.session_id)))
+    }
     async visibleAnswer(text: string, ms = 4000) {
         return until(async () => {
             const answer = this.rows().flatMap(row => row.parts).find(part => part.type === 'text' && part.text === reply(text))?.text

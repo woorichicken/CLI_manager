@@ -29,6 +29,7 @@ const API_OFF_NOTE = 'the Control API is off — this job was made over the API,
  * What typing a prompt into a loop came to (ControlApiService.typeIntoLoop):
  * - submitted: the prompt left the input box (or the program draws none)
  * - busy:      the input box already held text — a person's draft — so nothing was typed
+ * - used:      someone used the terminal as the prompt was about to be typed — nothing was typed
  * - asking:    a question or menu is on screen — nothing was typed
  * - asked:     the prompt was typed, then a question came up: Enter was not pressed
  * - stuck:     the prompt was still in the box after Enter and the retries
@@ -37,13 +38,14 @@ const API_OFF_NOTE = 'the Control API is off — this job was made over the API,
  * - released:  the loop was released, removed or restarted on the same terminal
  * - ended:     the agent ended and a shell reads what is typed — nothing was typed
  * - behind:    the app's copy of the screen does not follow the terminal — nothing was typed
- * - unknown:   the prompt and Enter were typed, then the copy stopped following: whether it went in is not known
+ * - unknown:   the prompt was typed, then its Enter was withheld or the copy stopped following: whether it went in is not known
  */
-export type LoopTypeResult = 'submitted' | 'busy' | 'asking' | 'asked' | 'stuck' | 'gone' | 'lost' | 'released' | 'ended' | 'behind' | 'unknown'
+export type LoopTypeResult = 'submitted' | 'busy' | 'used' | 'asking' | 'asked' | 'stuck' | 'gone' | 'lost' | 'released' | 'ended' | 'behind' | 'unknown'
 
 /** What became of a prompt that was not seen to go in: «lost» and «released» may have, so nobody is told to send it again unlooked. */
 export const LOOP_TYPE_NOTES: Record<Exclude<LoopTypeResult, 'submitted'>, string> = {
     busy: 'the loop\'s input line already has text someone was typing — nothing was typed, so the two do not mix',
+    used: 'someone used the loop\'s terminal as the prompt was about to be typed, so nothing was typed',
     asking: 'the loop is showing a question or menu, so the prompt was not typed — answer it in the Loop tab',
     asked: 'a question came up in the loop while the prompt was typed, so it was not sent — answer it in the Loop tab, then look at the input line there',
     stuck: 'the prompt is still in the input box of the loop — send it in the Loop tab',
@@ -52,7 +54,7 @@ export const LOOP_TYPE_NOTES: Record<Exclude<LoopTypeResult, 'submitted'>, strin
     released: 'the loop was released, removed or restarted before submission was confirmed — check the terminal before sending again',
     ended: 'the agent in the loop has exited — only the shell is left, so the prompt was not typed',
     behind: 'the app\'s copy of the loop\'s screen has not caught up with the terminal, so the prompt was not typed — look at it in the Loop tab',
-    unknown: 'the prompt was typed, but the app\'s copy of the loop\'s screen stopped following the terminal — it may already have gone in, so check the loop before sending it again'
+    unknown: 'the prompt was typed, but whether it went in could not be confirmed — look at the loop before sending it again'
 }
 
 /**

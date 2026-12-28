@@ -50,6 +50,7 @@ export async function send(g: Gold, route: string, text: string) {
     const body = await response.json()
     if (response.ok) return body.submitted === false ? 'rejected' : 'sent'
     if (JSON.stringify(body).includes('outcome_unknown')) return 'unconfirmed'
+    if (/awaiting_input|input_busy/.test(JSON.stringify(body))) return 'rejected'
     throw new Error('Unexpected input response ' + response.status)
 }
 
@@ -58,4 +59,21 @@ export function sinceEnter(g: Gold) {
         const { enterAt } = (globalThis as typeof globalThis & { goldStats: { enterAt: number } }).goldStats
         return enterAt ? performance.now() - enterAt : -1
     })
+}
+
+/** Runs `keys` through the terminal's own input path right after `text` is written, before its Enter. */
+export function duringInput(g: Gold, text: string, keys: { data: string; at: number }[]) {
+    return g.app!.app.evaluate(({ app, ipcMain }, { text, keys }) => {
+        const load = process.getBuiltinModule('node:module')!.createRequire(app.getAppPath() + '/package.json')
+        const terminal = load('node-pty/lib/terminal').Terminal.prototype
+        const write = terminal.write
+        terminal.write = function (data: string) {
+            const result = write.call(this, data)
+            if (String(data).includes(text)) {
+                terminal.write = write
+                for (const key of keys) setTimeout(() => ipcMain.emit('terminal-input', {}, 't1830', key.data), key.at)
+            }
+            return result
+        }
+    }, { text, keys })
 }

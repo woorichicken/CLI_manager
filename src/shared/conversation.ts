@@ -298,7 +298,7 @@ export interface UnsentMessage extends QueuedMessage {
     /**
      * `left_input`: it was `not_submitted`, and then left the terminal's input line — sent from the terminal, or
      * cleared there. Retry is refused (it could go twice); Edit or Copy brings it back if it was cleared.
-     * `not_known`: Enter was pressed, and the app could not read the screen after it. Retry is refused too.
+     * `not_known`: it was typed, and whether it went in could not be confirmed. Retry is refused too.
      */
     reason: 'not_submitted' | 'not_known' | 'left_input' | 'no_agent' | 'conversation_changed' | 'exited' | 'failed'
     message: string
