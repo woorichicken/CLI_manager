@@ -518,6 +518,8 @@ GitHub 이 맥을 못 내주면 `verify` 만 15분 뒤 단계 0개로 끝난다.
 설치 뒤 `electron-builder install-app-deps` 단계를 빼지 않는다 — 없으면 node-pty 가 Node ABI(127)로 남아
 main 이 로드 중 죽고 앱 구동 시험마다 `electron.launch` 가 180초를 기다려 job 이 25분에 취소된다(08-16 부터 11-11 PR #117 까지 한 번도 끝까지 못 갔다).
 
+`units`(Ubuntu 넷)는 시범이라 아직 머지를 막지 않는다. 하나가 빨가면 `gh pr checks` 도 실패로 끝날 수 있으니 `checks` · `verify` 줄을 읽는다. `*-unit.spec.ts` 를 모두 돌리고, 우분투에서 못 도는 것은 `tests/ci-units.json` 의 `skip` 에 까닭과 함께 적는다. 새 유닛은 저절로 들어간다.
+
 `t2`·`t3`는 gitignore된 녹화 fixture에 의존해 CI에서 제외돼 있다 —
 [`docs/found-defects.md`](docs/found-defects.md) 참고. 스위트가 green인 척하지 않으려고
 명시적으로 뺐다.

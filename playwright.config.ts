@@ -17,6 +17,7 @@ export default defineConfig({
     timeout: 240_000,
     workers: 1,
     retries: 0,
+    forbidOnly: !!process.env.CI,
     reporter: [['list']],
     use: {
         actionTimeout: 30_000

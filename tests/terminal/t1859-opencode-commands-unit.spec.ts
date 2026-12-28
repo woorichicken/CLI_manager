@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createChatCommandLister } from '../../src/main/chatCommands'
 import { ConversationService } from '../../src/main/ConversationService'
-import { RemoteCommands } from '../../src/main/RemoteCommands'
+import { REMOTE_COMMANDS_TIMEOUT_MS, RemoteCommands } from '../../src/main/RemoteCommands'
 import { activeTrigger, rankCommands } from '../../src/renderer/src/components/ChatView/chatLib'
 import { terminalCommand, type ChatCommand } from '../../src/shared/conversation'
 import { sandbox } from './fixtures/fake-ssh-host'
@@ -65,7 +65,7 @@ for (const remote of [false, true]) {
             const service = new ConversationService({
                 session: () => ({ cliToolName: 'opencode', cliSessionId: 'ses_test', ...(remote ? { remoteHost: 'fakehost' } : { cwd }) }),
                 listCommands: list(remote ? join(box.root, 'other') : box.home),
-                remoteCommands: { read: () => host.forHost('fakehost', { cwd }), cached: () => host.peek('fakehost', { cwd }) },
+                remoteCommands: { waitMs: REMOTE_COMMANDS_TIMEOUT_MS, read: () => host.forHost('fakehost', { cwd }), cached: () => host.peek('fakehost', { cwd }) },
                 mirror: {}
             } as never)
             if (remote) expect(service.listCommands('s').map(item => item.name).sort()).toEqual(builtins)
