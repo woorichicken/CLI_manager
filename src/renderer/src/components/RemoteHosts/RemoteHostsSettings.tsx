@@ -6,6 +6,7 @@ import { MyMacs, useMacGroup } from './MyMacs'
 import { RemoteHostForm } from './RemoteHostForm'
 import { RemoteHostRow } from './RemoteHostRow'
 import { SessionsFromOtherMacsSetting } from './SessionsFromOtherMacsSetting'
+import { Button } from '../ui'
 
 /** The list as main has it, kept current by `remote-hosts-changed` (any window, the Control API's checks do not change it). */
 export function useRemoteHosts(): RemoteHost[] | null {
@@ -43,30 +44,29 @@ export function RemoteHostsSettings() {
 
     return (
         <div data-testid="remote-hosts-settings">
-            <div className="mb-6 pb-6 border-b border-white/10">
-                <h3 className="text-sm font-semibold text-white mb-1">Remote hosts</h3>
-                <p className="text-xs text-gray-400">
+            <div className="mb-6 pb-6 border-b border-ds-line">
+                <h3 className="text-ds-label font-semibold text-ds-ink mb-1">Remote hosts</h3>
+                <p className="text-ds-control text-ds-ink-2">
                     Machines a new session can run on over ssh (New session › Where). Changes here are saved at once.
                 </p>
             </div>
 
             {group && hosts && <MyMacs view={group} hosts={hosts} />}
 
-            <div className="mb-6 pb-6 border-b border-white/10 space-y-2">
+            <div className="mb-6 pb-6 border-b border-ds-line space-y-2">
                 <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-semibold text-white">Other servers</h3>
+                    <h3 className="text-ds-label font-semibold text-ds-ink">Other servers</h3>
                     {!adding && (
-                        <button
+                        <Button
                             type="button"
                             onClick={() => setAdding({})}
-                            className="px-2.5 py-1 text-xs rounded bg-white/10 hover:bg-white/15 text-gray-200 flex items-center gap-1"
                             data-testid="remote-host-add"
                         >
-                            <Plus size={12} /> Add server
-                        </button>
+                            <Plus size={14} /> Add server
+                        </Button>
                     )}
                 </div>
-                <p className="text-xs text-gray-400">
+                <p className="text-ds-control text-ds-ink-2">
                     Machines you registered one by one. New sessions can run there{group?.macs ? '; nothing else is shared with them' : ''}. A session runs
                     inside tmux there — or in CLI Manager, when its entry says so — so it survives a dropped connection. Turning one off or
                     deleting it only stops new sessions.
@@ -80,7 +80,7 @@ export function RemoteHostsSettings() {
                     />
                 )}
                 {hosts !== null && others.length === 0 && !adding && (
-                    <p className="text-xs text-gray-500" data-testid="remote-hosts-empty">
+                    <p className="text-ds-control text-ds-ink-2" data-testid="remote-hosts-empty">
                         None yet. Add one, or import an alias from your ssh config below.
                     </p>
                 )}
@@ -91,12 +91,12 @@ export function RemoteHostsSettings() {
 
             <SessionsFromOtherMacsSetting />
 
-            <div className="mb-6 pb-6 border-b border-white/10 space-y-2" data-testid="remote-hosts-account-help">
-                <h3 className="text-sm font-semibold text-white">Claude account</h3>
-                <p className="text-xs text-gray-400">
+            <div className="mb-6 pb-6 border-b border-ds-line space-y-2" data-testid="remote-hosts-account-help">
+                <h3 className="text-ds-label font-semibold text-ds-ink">Claude account</h3>
+                <p className="text-ds-control text-ds-ink-2">
                     Over ssh a Mac's keychain is locked, so Claude there logs in with a setup token. Make one with{' '}
-                    <code className="font-mono text-gray-300">claude setup-token</code> and save it on the host as{' '}
-                    <code className="font-mono text-gray-300">~/.config/climanager-tokens/token-&lt;name&gt;</code> (mode 600). With «Follow aswap» the
+                    <code className="font-mono text-ds-ink">claude setup-token</code> and save it on the host as{' '}
+                    <code className="font-mono text-ds-ink">~/.config/climanager-tokens/token-&lt;name&gt;</code> (mode 600). With «Follow aswap» the
                     name is the account agent-swap on this Mac has active — the host needs no aswap. The token stays on the host — the app keeps only the name. An account applies to sessions
                     started after it is set; open sessions keep theirs.
                 </p>
@@ -104,20 +104,20 @@ export function RemoteHostsSettings() {
 
             {aliases.length > 0 && (
                 <div className="space-y-2" data-testid="remote-hosts-import">
-                    <h3 className="text-sm font-semibold text-white">Import from ssh config</h3>
-                    <p className="text-xs text-gray-400">Aliases in ~/.ssh/config that are not in the list. The file is only read.</p>
-                    <ul className="flex flex-wrap gap-1.5">
+                    <h3 className="text-ds-label font-semibold text-ds-ink">Import from ssh config</h3>
+                    <p className="text-ds-control text-ds-ink-2">Aliases in ~/.ssh/config that are not in the list. The file is only read.</p>
+                    <ul className="flex flex-wrap gap-2">
                         {aliases.map((alias) => (
-                            <li key={alias}>
-                                <button
+                            <li key={alias} className="max-w-full">
+                                <Button
                                     type="button"
                                     onClick={() => setAdding({ target: alias })}
-                                    className="px-2 py-1 text-[11px] rounded bg-white/5 hover:bg-white/10 text-gray-300 font-mono flex items-center gap-1"
+                                    className="max-w-full font-mono"
                                     data-testid="remote-host-import"
                                     data-alias={alias}
                                 >
-                                    <Plus size={11} /> {alias}
-                                </button>
+                                    <Plus size={14} className="shrink-0" /> <span className="truncate">{alias}</span>
+                                </Button>
                             </li>
                         ))}
                     </ul>

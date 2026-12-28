@@ -218,10 +218,21 @@ test('T208 app: dictation → Chat, scrolled and lit; tree → Sidebar; no match
     await search.fill('')
 
     // the index stays true: every title is drawn in its tab
+    const expectFits = async (label: string) => {
+        const { scrollWidth, clientWidth } = await content.evaluate(el => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }))
+        expect.soft(scrollWidth, label).toBeLessThanOrEqual(clientWidth)
+    }
     const missing: string[] = []
     for (const category of new Set(SETTINGS_INDEX.map((entry) => entry.category))) {
         await modal.getByTestId(`settings-category-${category}`).click()
         await page.waitForTimeout(300)
+        await expectFits(category)
+        if (category === 'agents') {
+            await content.getByTestId('local-claude-account-mode').selectOption('fixed')
+            const name = content.getByTestId('local-claude-account-name')
+            await expect(name).toBeVisible()
+            await expectFits('agents, One account')
+        }
         for (const entry of SETTINGS_INDEX.filter((item) => item.category === category)) {
             const drawn = await content.evaluate(
                 (el, title) => Array.from(el.querySelectorAll('h3, h4, p, label, span')).some((node) => node.textContent?.trim() === title),

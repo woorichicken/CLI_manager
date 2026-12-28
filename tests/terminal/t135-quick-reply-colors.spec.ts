@@ -614,7 +614,7 @@ test('T135 the editor\'s colour dots read on the Settings dialog, which stays da
     await editor.getByTestId('quick-reply-color-1').click()
     const popover = page.getByTestId('quick-reply-color-popover')
     await expect(popover).toBeVisible()
-    const dialogBg = await page.locator('div.bg-\\[\\#1e1e20\\]').first().evaluate((el) => getComputedStyle(el).backgroundColor)
+    const dialogBg = await page.locator('[data-settings-dialog]').evaluate((el) => getComputedStyle(el).backgroundColor)
     expect(await popover.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(dialogBg)
     await page.keyboard.press('Escape')
     await page.getByRole('button', { name: 'Cancel', exact: true }).click()

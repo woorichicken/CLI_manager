@@ -3,33 +3,17 @@ import { useEffect, useRef, useState } from 'react'
 import { Loader2, Server } from 'lucide-react'
 import { remoteHostDestination, type CliManagerSessions, type RemoteHost, type RemoteHostCheckResult } from '../../../../shared/remoteHosts'
 import { RemoteHostForm } from './RemoteHostForm'
+import { Button, SwitchControl } from '../ui'
 
 /** How long «Delete» waits for the second press. */
 const CONFIRM_MS = 4000
 
-function Toggle({ on, onClick, label }: { on: boolean; onClick: () => void; label: string }) {
-    return (
-        <button
-            type="button"
-            role="switch"
-            aria-checked={on}
-            aria-label={label}
-            title={on ? 'On — offered for new sessions' : 'Off — not offered for new sessions; open ones keep running'}
-            onClick={onClick}
-            data-testid="remote-host-enabled"
-            className={`relative w-9 h-5 rounded-full transition-colors shrink-0 ${on ? 'bg-emerald-600' : 'bg-white/20'}`}
-        >
-            <div className={`absolute top-0.5 w-4 h-4 bg-white rounded-full transition-transform ${on ? 'translate-x-[18px]' : 'translate-x-0.5'}`} />
-        </button>
-    )
-}
-
 /** One Check line: what was asked about and what the host said. */
 function CheckLine({ line, label, value, tone }: { line: string; label: string; value: string; tone: 'ok' | 'warn' | 'bad' }) {
-    const color = tone === 'ok' ? 'text-emerald-300' : tone === 'warn' ? 'text-amber-300' : 'text-red-300'
+    const color = tone === 'ok' ? 'text-ds-success' : tone === 'warn' ? 'text-ds-warning' : 'text-ds-danger'
     return (
-        <div className="flex gap-2 text-[11px]" data-testid="remote-host-check-line" data-line={line} data-tone={tone}>
-            <span className="w-24 shrink-0 text-gray-500">{label}</span>
+        <div className="flex gap-2 text-ds-meta" data-testid="remote-host-check-line" data-line={line} data-tone={tone}>
+            <span className="w-24 shrink-0 text-ds-ink-2">{label}</span>
             <span className={`min-w-0 break-words font-mono ${color}`}>{value}</span>
         </div>
     )
@@ -140,18 +124,17 @@ export function RemoteHostRow({ host }: { host: RemoteHost }) {
         )
     }
 
-    const buttonClass = 'px-2 py-1 text-[11px] rounded bg-white/10 hover:bg-white/15 text-gray-200 disabled:opacity-50'
     return (
-        <li className="rounded border border-white/10 bg-black/20 p-3" data-remote-host={host.id} data-enabled={host.enabled ? 'true' : 'false'}>
+        <li className="rounded border border-ds-line bg-black/20 p-3" data-remote-host={host.id} data-enabled={host.enabled ? 'true' : 'false'}>
             <div className="flex items-start gap-3">
                 <Server size={15} className={`mt-0.5 shrink-0 ${host.enabled ? 'text-teal-300' : 'text-gray-600'}`} />
                 <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 min-w-0">
-                        <span className={`text-sm truncate ${host.enabled ? 'text-white' : 'text-gray-400'}`} data-testid="remote-host-row-name">{host.name}</span>
-                        {!host.enabled && <span className="text-[11px] px-1.5 py-0.5 rounded shrink-0 text-gray-400 bg-white/5">Off</span>}
+                        <span className={`text-ds-label truncate ${host.enabled ? 'text-ds-ink' : 'text-ds-ink-2'}`} data-testid="remote-host-row-name">{host.name}</span>
+                        {!host.enabled && <span className="text-ds-meta px-1.5 py-0.5 rounded shrink-0 text-ds-ink-2 bg-white/5">Off</span>}
                         {host.addedBy === 'api' && (
                             <span
-                                className="text-[11px] px-1.5 py-0.5 rounded shrink-0 text-violet-300 bg-violet-500/10"
+                                className="text-ds-meta px-1.5 py-0.5 rounded shrink-0 text-violet-300 bg-violet-500/10"
                                 title="Added through the AI Control API — an agent may edit or remove it; you can too"
                                 data-testid="remote-host-added-by-api"
                             >
@@ -159,17 +142,17 @@ export function RemoteHostRow({ host }: { host: RemoteHost }) {
                             </span>
                         )}
                     </div>
-                    <p className="text-[11px] text-gray-500 truncate font-mono" title={remoteHostDestination(host.target) ?? host.target} data-testid="remote-host-row-target">
+                    <p className="text-ds-meta text-ds-ink-2 truncate font-mono" title={remoteHostDestination(host.target) ?? host.target} data-testid="remote-host-row-target">
                         {host.target}{host.defaultCwd ? ` · ${host.defaultCwd}` : ''}
                     </p>
                     {host.runsCliManager && (
-                        <p className="text-[11px] text-gray-500 truncate" data-testid="remote-host-row-runs-cli-manager">
+                        <p className="text-ds-meta text-ds-ink-2 truncate" data-testid="remote-host-row-runs-cli-manager">
                             Sessions run in CLI Manager there
                         </p>
                     )}
                     {host.runsCliManager && host.enabled && (
                         <p
-                            className="text-[11px] text-gray-500 truncate"
+                            className="text-ds-meta text-ds-ink-2 truncate"
                             data-testid="remote-host-row-host-sessions"
                             title="Sessions that Mac opens itself are listed here, in a folder with its name — only while «Keep Sessions Across Restarts» (Settings › Terminal) is on there. Closing one here lets go of it; it is ended on that Mac."
                         >
@@ -177,32 +160,40 @@ export function RemoteHostRow({ host }: { host: RemoteHost }) {
                         </p>
                     )}
                     {host.claudeAccount && (
-                        <p className="text-[11px] text-gray-500 truncate" data-testid="remote-host-row-account">
+                        <p className="text-ds-meta text-ds-ink-2 truncate" data-testid="remote-host-row-account">
                             Claude: {host.claudeAccount.mode === 'aswap' ? 'follows aswap on this Mac' : host.claudeAccount.name}
                         </p>
                     )}
                 </div>
-                <Toggle on={host.enabled} label={`${host.enabled ? 'Turn off' : 'Turn on'} ${host.name}`} onClick={() => void window.api.updateRemoteHost(host.id, { enabled: !host.enabled })} />
+                <SwitchControl
+                    checked={host.enabled}
+                    aria-label={`${host.enabled ? 'Turn off' : 'Turn on'} ${host.name}`}
+                    title={host.enabled ? 'On — offered for new sessions' : 'Off — not offered for new sessions; open ones keep running'}
+                    onClick={() => void window.api.updateRemoteHost(host.id, { enabled: !host.enabled })}
+                    data-testid="remote-host-enabled"
+                />
             </div>
             <div className="mt-2 flex items-center gap-2">
-                <button type="button" onClick={runCheck} disabled={checking} className={`${buttonClass} flex items-center gap-1`} data-testid="remote-host-check">
+                <Button type="button" onClick={runCheck} disabled={checking} data-testid="remote-host-check">
                     {checking && <Loader2 size={11} className="animate-spin" />}
                     {checking ? 'Checking…' : 'Check'}
-                </button>
-                <button type="button" onClick={() => setEditing(true)} className={buttonClass} data-testid="remote-host-edit">Edit</button>
-                <button
+                </Button>
+                <Button type="button" onClick={() => setEditing(true)} data-testid="remote-host-edit">Edit</Button>
+                <Button
                     type="button"
                     onClick={() => {
                         if (confirmDelete) void window.api.removeRemoteHost(host.id)
                         else setConfirmDelete(true)
                     }}
-                    className={`${buttonClass} ml-auto ${confirmDelete ? '!bg-red-600/80 hover:!bg-red-600 text-white' : ''}`}
+                    variant="danger"
+                    confirming={confirmDelete}
+                    className="ml-auto"
                     title="Open sessions on this host keep running"
                     data-testid="remote-host-delete"
                     data-state={confirmDelete ? 'confirm' : 'idle'}
                 >
                     {confirmDelete ? 'Delete — sure?' : 'Delete'}
-                </button>
+                </Button>
             </div>
             {check && <CheckResult result={check} hostName={host.name} />}
         </li>

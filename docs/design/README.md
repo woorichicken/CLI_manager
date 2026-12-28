@@ -26,7 +26,7 @@ last-reviewed: 2026-12-27
 ### 예외
 
 별표·인박스·메모 카드·스레드는 글 자체가 내용이므로 두세 줄까지 보여 준다.
-Board와 Map에는 목록 배치를 적용하지 않는다. Settings 안의 목록도 당분간 그대로 둔다. 폰에는 규칙 1과 3만 적용한다.
+Board와 Map에는 목록 배치를 적용하지 않는다. Settings에서는 템플릿·서버·훅·플러그인·Guide 목록, General의 Memo paper, Keyboard의 단축키 묶음에 카드를 유지한다. Chat의 각 줄도 카드를 쓴다. 폰에는 규칙 1과 3만 적용한다.
 
 ## 부품을 고를 때
 
@@ -37,14 +37,21 @@ Board와 Map에는 목록 배치를 적용하지 않는다. Settings 안의 목�
 | 창 | 폭은 최대 420, 사방 여백은 최소 16, 안쪽 16, 모서리 반경 8. 제목은 14/20 굵기 600, 아래 12. 본문은 12/18 | 바탕은 `--ds-surface`, 선은 `--ds-line`. 뒤 화면은 검정 50%로 덮고 흐리게 하지 않는다. 높이가 모자라면 창 안에서 스크롤한다. 단추는 위로 16 띄우고 오른쪽에 8 간격으로 놓는다. |
 | 입력 칸 | 이름은 칸 위에 12/16, 아래 4. 한 줄 입력과 고르기는 높이 28, 긴 글은 줄 수에 맞춘다. 좌우 8, 글자 12/16, 모서리 반경 5, 칸 사이 12 | 이름은 `--ds-ink-2`, 바탕은 흰색 5%, 선은 `--ds-line`이다. 초점을 받으면 선을 `--ds-focus`로 바꾼다. |
 | 목록 줄 | 좁은 칸은 높이 52에 위아래 8씩, 제목 20과 보조 글 16. 넓은 칸은 한 줄 36 | 고른 줄만 파랗게 채우고 멈춤은 흐리게 쓴다. 맥 이름과 상태는 상자 없이 쓴다. 봇 작업마다 달력을 반복하지 않고 시각과 펼침 표시는 남긴다. |
-| 단추 | 높이 28, 좌우 10, 모서리 반경 5, 그림과 글 사이 6, 단추 사이 8. 그림만 있으면 28×28 안에 그림 14 | 보통은 투명 바탕에 선을 두른다. 주 단추는 파란 바탕에 흰 글자, 삭제는 빨간 글자나 그림이다. 그림만 있는 단추에도 동작 이름을 준다. |
+| 단추 | 높이 28, 좌우 10, 모서리 반경 5, 그림과 글 사이 6, 단추 사이 8. 그림만 있으면 28×28 안에 그림 14 | 보통은 투명 바탕에 선을 두른다. 주 단추는 파란 바탕에 흰 글자, 삭제는 빨간 글자나 그림이다. 같은 단추를 한 번 더 눌러야 삭제될 때는 두 번째 누름을 기다리는 동안만 빨간 바탕에 흰 글자를 쓴다. 그림만 있는 단추에도 동작 이름을 준다. |
 | 스위치 | 44×24, 흰 손잡이 16, 안쪽 4. 행 높이는 최소 46px, 글과 스위치 사이는 최소 16, 이름과 설명 사이는 4 | 끄면 흰색 20% 바탕에 손잡이는 왼쪽, 켜면 초록 바탕에 오른쪽이다. 한 줄 설명과 이름을 스위치에 연결하고 `role="switch"`와 `aria-checked`로 상태를 알린다. |
-| 찾기 칸 | 높이 28, 좌우 8, 안쪽 간격 6, 모서리 반경 5, 흰색 5% 바탕. 예약 작업은 맥 선택과 나란히 놓일 때만 폭 152, 그 외에는 전체 폭을 쓴다. 메모는 폭 248이다. | 빈칸에는 돋보기와 안내, 오른쪽에는 연결된 경우에만 ⌘F를 보인다. 입력하면 `3 / 14`와 ×, 결과가 없으면 `No match`와 ×를 보인다. 초점을 받으면 선을 밝은 파랑으로 바꾼다. |
+| 찾기 칸 | 높이 28, 좌우 8, 안쪽 간격 6(결과 수 생략 시 4), 모서리 반경 5, 흰색 5% 바탕. 예약 작업은 맥 선택과 나란히 놓일 때만 폭 152, 그 외에는 전체 폭을 쓴다. 메모는 폭 248이다. | 빈칸에는 돋보기와 안내, 오른쪽에는 연결된 경우에만 ⌘F를 보인다. 입력하면 ×를 보인다. 결과 수를 받으면 `3 / 14` 또는 `No match`도 보인다. 초점을 받으면 선을 밝은 파랑으로 바꾼다. |
 | 복사 단추 | 값에서 최소 4 띄우고 28×28 안에 흐린 그림 14. 상세에서는 단추의 위아래 여백을 각각 −6으로 두어 글줄 높이 16과 줄 사이 6을 유지한다. | 성공하면 체크와 `Copied`, 실패하면 경고 그림과 `Could not copy`를 누른 자리에서 오른쪽으로 펼친다. 높이는 28을 유지하고 `role="status"`로 결과를 알린 뒤 1.5초 후 원래 그림으로 돌아간다. |
 
 - **주 단추**는 편집을 마치는 Save, 새로 만드는 폼의 Create 또는 Save & run now 중 하나다. 상세의 Run now와 Start는 누르면 곧장 일이 시작되므로 보통 단추로 둔다. 공지의 Copy와 Edit도 같은 보통 단추다.
 - **단추와 스위치**는 쓸 수 없으면 불투명도 40%로 둔다. 키보드 초점선은 바깥으로 2 띄워 두께 2로 그린다.
 - **설정 설명**은 한 줄로 요약하고 이름에서 6 띄운 ⓘ(12)에 원문을 둔다. [Settings › Sidebar의 Show Bots](../../src/renderer/src/components/SidebarBotsSetting.tsx)처럼 `title`과 `aria-label`에 같은 원문을 넣는다.
+
+### Settings에 적용할 때
+
+- 묶음 제목은 `h3`와 소개 문단을 유지한다. 스위치 이름 자체가 묶음 제목이면 `Switch`에 `heading`을 준다. 제목 바로 아래 칸은 같은 이름을 `aria-label`로 준다. 별도 이름이 있는 칸에는 `Field`를 쓴다. 설정 검색이 화면의 이름으로 해당 줄을 찾는다.
+- 경고, 연결 상태, 오류는 계속 화면에 표시한다. 설명이 없는 목록 줄에는 `SwitchControl`을 쓴다. Chat과 Phone에서 기존 토글 단추의 역할을 유지할 때는 `role="button"`과 `aria-pressed`를 함께 준다.
+- Settings 아래의 Save가 주 단추다. 별도로 제출하는 훅·웹훅·서버 양식에는 제출 단추 하나만 파랗게 둔다. Plugins의 Browse는 제출할 때 GitHub에 묻기 때문에 검색어 칸에 `Input`을 쓴다.
+- 템플릿 편집과 업데이트 도움말에는 `Dialog`를 쓴다. Settings 자체, 터미널을 담은 Add a Mac, 변경 내역을 보여 주는 플러그인 설치, 긴 라이선스 본문은 기존 창 크기를 유지한다.
 
 ## 글자와 색
 
@@ -85,9 +92,10 @@ Board와 Map에는 목록 배치를 적용하지 않는다. Settings 안의 목�
 |---|---|
 | [Dialog · DialogActions](../../src/renderer/src/components/ui/Dialog.tsx) | 제목은 `title`, 본문은 자식으로 넣는다. 기본은 전체 창이고 [Related 안의 새 세션](../../src/renderer/src/components/NewSessionDialog.tsx)은 `overlay="parent"`로 부모만 덮는다. 바깥을 눌러 닫는 창만 `onBackdropClick`을 준다. `DialogActions` 안에 취소는 기본 Button, 완료는 primary, [맥 빼기](../../src/renderer/src/components/RemoteHosts/RemoveMacDialog.tsx)는 danger로 넣는다. |
 | [Field · Input · Select · TextArea](../../src/renderer/src/components/ui/Field.tsx) | `Field`의 `label`에 이름을 쓰고 `htmlFor`를 칸의 `id`와 맞춘다. 한 줄은 Input, 고르기는 Select, 긴 글은 TextArea에 `rows`를 준다. 칸들을 `space-y-3`으로 묶는다. [프로젝트 고르기](../../src/renderer/src/components/ProjectPicker.tsx)는 Input에 목록 조작을 더한다. |
-| [Button](../../src/renderer/src/components/ui/Button.tsx) | 기본은 보통 단추다. 폼을 마칠 때 `variant="primary"`, 삭제할 때 `variant="danger"`를 쓴다. `iconOnly`에는 `aria-label`이 필요하다. [공지 작성과 저장](../../src/renderer/src/components/Notices/NoticeForm.tsx) · [공지 상세의 Copy와 Edit](../../src/renderer/src/components/Notices/NoticeCard.tsx) |
+| [Button](../../src/renderer/src/components/ui/Button.tsx) | 기본은 보통 단추다. 폼을 마칠 때 `variant="primary"`, 삭제할 때 `variant="danger"`를 쓴다. 같은 단추로 삭제를 확인할 때만 `confirming`을 켠다. `iconOnly`에는 `aria-label`이 필요하다. [공지 작성과 저장](../../src/renderer/src/components/Notices/NoticeForm.tsx) · [공지 상세의 Copy와 Edit](../../src/renderer/src/components/Notices/NoticeCard.tsx) |
 | [Switch](../../src/renderer/src/components/ui/Switch.tsx) | 이름 `label`, 한 줄 설명 `description`, 원문 `more`를 준다. 화면에서 `checked`와 `onClick`을 연결한다. [Settings › Sidebar](../../src/renderer/src/components/Settings.tsx)의 이름은 설정 검색에 쓰이므로 그대로 둔다. |
-| [FindField](../../src/renderer/src/components/ui/FindField.tsx) | 검색어 `value`와 `onChange`, 일치 수 `matches`와 거르기 전 전체 수 `total`을 준다. ⌘F를 연결했을 때만 `shortcut`을 켠다. [예약 작업](../../src/renderer/src/components/LoopDashboard/AutocronPanel.tsx)은 좁으면 목록을 먼저 열고, [메모](../../src/renderer/src/components/Memos/MemosPage.tsx)는 찾기 칸 옆에 Important를 둔다. 한글 조합 중에는 Esc로 검색어를 지우지 않는다. |
+| [SwitchControl](../../src/renderer/src/components/ui/Switch.tsx) | 줄에 이름이 이미 있고 설명이 필요 없으면 끝에 스위치만 둔다. 무엇을 켜고 끄는지 `aria-label`로 알리고 `checked`와 `onClick`을 연결한다. [Interface의 Running](../../src/renderer/src/design/InterfaceGallery.tsx)처럼 쓴다. |
+| [FindField](../../src/renderer/src/components/ui/FindField.tsx) | 검색어 `value`와 `onChange`를 준다. 일치 수 `matches`와 거르기 전 전체 수 `total`은 함께 준다. [Settings 찾기](../../src/renderer/src/components/SettingsCategoryList.tsx)처럼 아래에 결과가 보이면 둘 다 생략해 입력할 폭을 남긴다. ×는 기본으로 검색어가 있을 때 보인다. `clearable`로 표시 여부를 정하면 검색어가 비어 있어도 누른 단축키를 지울 수 있다. `clearTestId`는 ×의 `data-testid`다. ⌘F를 연결했을 때만 `shortcut`을 켠다. [예약 작업](../../src/renderer/src/components/LoopDashboard/AutocronPanel.tsx)은 좁으면 목록을 먼저 열고, [메모](../../src/renderer/src/components/Memos/MemosPage.tsx)는 찾기 칸 옆에 Important를 둔다. 한글 조합 중에는 Esc로 검색어를 지우지 않는다. |
 | [ListRow](../../src/renderer/src/components/ui/ListRow.tsx) | `selected`로 선택을 표시한다. [다른 맥의 예약 작업](../../src/renderer/src/components/LoopDashboard/OwnerCrons.tsx)과 [공지 목록](../../src/renderer/src/components/Notices/NoticesPage.tsx)처럼 `secondary`를 주면 두 줄이다. [봇 작업](../../src/renderer/src/components/Bots/BotCronSection.tsx)처럼 한 줄을 펼칠 때는 `aria-expanded`를 준다. |
 | [CopyButton](../../src/renderer/src/components/ui/CopyButton.tsx) | 복사할 대상의 이름 `label`과 전체 값 `value`를 준다. [루프 상세](../../src/renderer/src/components/LoopDashboard/OwnerLoops.tsx)에서 맥 이름과 경로 옆에 `-my-1.5`를 쓴다. |
 

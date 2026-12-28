@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { FolderOpen, Github, PanelTop, Puzzle, RotateCw, Trash2 } from 'lucide-react'
 import { installedGithubRepos, type PluginInstallPreview, type PluginPreviewResult, type PluginStatus } from '../../../../shared/plugins'
+import { Button, Input, SwitchControl } from '../ui'
 import { usePlugins } from '../../hooks/usePlugins'
 import { GithubSpecPreview } from './GithubSpecPreview'
 import { PluginBrowse } from './PluginBrowse'
@@ -12,30 +13,13 @@ import { PluginInstallDialog } from './PluginInstallDialog'
  * person approves. Changes apply at once, like Settings › Phone — there is nothing to Save.
  */
 
-function Toggle({ on, onClick, disabled, testId, label }: { on: boolean; onClick: () => void; disabled?: boolean; testId: string; label: string }) {
-    return (
-        <button
-            type="button"
-            role="switch"
-            aria-checked={on}
-            aria-label={label}
-            onClick={onClick}
-            disabled={disabled}
-            data-testid={testId}
-            className={`relative w-11 h-6 rounded-full transition-colors shrink-0 disabled:opacity-40 ${on ? 'bg-emerald-600' : 'bg-white/20'}`}
-        >
-            <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${on ? 'translate-x-6' : 'translate-x-1'}`} />
-        </button>
-    )
-}
-
 const STATE_LABEL: Record<PluginStatus['state'], { text: string; tone: string }> = {
-    off: { text: 'Off', tone: 'text-gray-400 bg-white/5' },
-    running: { text: 'Running', tone: 'text-emerald-300 bg-emerald-500/10' },
-    ready: { text: 'On', tone: 'text-emerald-300 bg-emerald-500/10' },
-    crashed: { text: 'Stopped', tone: 'text-red-300 bg-red-500/10' },
-    incompatible: { text: 'Needs another version', tone: 'text-amber-300 bg-amber-500/10' },
-    broken: { text: 'Cannot load', tone: 'text-red-300 bg-red-500/10' }
+    off: { text: 'Off', tone: 'text-ds-ink-2 bg-white/5' },
+    running: { text: 'Running', tone: 'text-ds-success bg-emerald-500/10' },
+    ready: { text: 'On', tone: 'text-ds-success bg-emerald-500/10' },
+    crashed: { text: 'Stopped', tone: 'text-ds-danger bg-red-500/10' },
+    incompatible: { text: 'Needs another version', tone: 'text-ds-warning bg-ds-warning-fill' },
+    broken: { text: 'Cannot load', tone: 'text-ds-danger bg-red-500/10' }
 }
 
 const sourceText = (plugin: PluginStatus): string =>
@@ -46,41 +30,40 @@ function PluginRow({ plugin, globalOn, onPreview }: { plugin: PluginStatus; glob
     const [note, setNote] = useState<string | null>(null)
     const state = STATE_LABEL[plugin.state]
     return (
-        <li className="rounded border border-white/10 bg-black/20 p-3" data-plugin-row={plugin.id} data-state={plugin.state}>
+        <li className="rounded border border-ds-line bg-black/20 p-3" data-plugin-row={plugin.id} data-state={plugin.state}>
             <div className="flex items-start gap-3">
                 <Puzzle size={16} className="mt-0.5 shrink-0 text-violet-300" />
                 <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-sm text-white truncate">{plugin.name}</span>
-                        {plugin.version && <span className="text-xs text-gray-500 shrink-0">{plugin.version}</span>}
-                        <span className={`text-[11px] px-1.5 py-0.5 rounded shrink-0 ${state.tone}`} data-testid="plugin-state">{state.text}</span>
+                        <span className="text-ds-label text-white truncate">{plugin.name}</span>
+                        {plugin.version && <span className="text-ds-control text-ds-ink-2 shrink-0">{plugin.version}</span>}
+                        <span className={`text-ds-meta px-1.5 py-0.5 rounded shrink-0 ${state.tone}`} data-testid="plugin-state">{state.text}</span>
                     </div>
-                    <p className="text-[11px] text-gray-500 truncate font-mono" title={sourceText(plugin)}>{sourceText(plugin)}</p>
-                    {plugin.description && <p className="mt-1 text-xs text-gray-400">{plugin.description}</p>}
-                    {plugin.network.length > 0 && <p className="mt-1 text-[11px] text-amber-200/80">Data goes to: {plugin.network.join(', ')}</p>}
-                    {plugin.reason && <p className="mt-1 text-xs text-red-300" data-testid="plugin-reason">{plugin.reason}</p>}
-                    {note && <p className="mt-1 text-xs text-gray-300">{note}</p>}
+                    <p className="text-ds-meta text-ds-ink-2 truncate font-mono" title={sourceText(plugin)}>{sourceText(plugin)}</p>
+                    {plugin.description && <p className="mt-1 text-ds-control text-ds-ink-2">{plugin.description}</p>}
+                    {plugin.network.length > 0 && <p className="mt-1 text-ds-meta text-ds-warning">Data goes to: {plugin.network.join(', ')}</p>}
+                    {plugin.reason && <p className="mt-1 text-ds-control text-ds-danger" data-testid="plugin-reason">{plugin.reason}</p>}
+                    {note && <p className="mt-1 text-ds-control text-ds-ink">{note}</p>}
                     {plugin.log.length > 0 && (
                         <details className="mt-1" open={plugin.state === 'crashed'}>
-                            <summary className="text-[11px] text-gray-500 cursor-pointer select-none">Log</summary>
-                            <pre className="mt-1 text-[10px] leading-4 font-mono text-gray-400 bg-black/40 rounded p-2 max-h-[140px] overflow-auto whitespace-pre-wrap" data-testid="plugin-log">
+                            <summary className="text-ds-meta text-ds-ink-2 cursor-pointer select-none">Log</summary>
+                            <pre className="mt-1 text-ds-meta leading-4 font-mono text-ds-ink-2 bg-black/40 rounded p-2 max-h-[140px] overflow-auto whitespace-pre-wrap" data-testid="plugin-log">
                                 {plugin.log.slice(-40).join('\n')}
                             </pre>
                         </details>
                     )}
                     <div className="mt-2 flex flex-wrap gap-2">
-                        <button
+                        <Button
                             type="button"
                             disabled={!globalOn || !plugin.enabled}
                             onClick={() => void window.api.restartPlugin(plugin.id)}
-                            className="text-[11px] px-2 py-1 rounded bg-white/10 hover:bg-white/15 text-gray-200 disabled:opacity-40 flex items-center gap-1"
                             data-testid="plugin-restart"
                             title={plugin.source.kind === 'folder' ? 'Stop and start it again — picks up changes to its folder' : 'Stop and start it again'}
                         >
                             <RotateCw size={11} /> Restart
-                        </button>
+                        </Button>
                         {plugin.source.kind === 'github' && (
-                            <button
+                            <Button
                                 type="button"
                                 onClick={() => {
                                     setNote('Checking…')
@@ -88,13 +71,12 @@ function PluginRow({ plugin, globalOn, onPreview }: { plugin: PluginStatus; glob
                                     void result.then((answer) => setNote(answer.status === 'up_to_date' ? 'Up to date' : answer.status === 'refused' ? answer.message : null))
                                     onPreview(result)
                                 }}
-                                className="text-[11px] px-2 py-1 rounded bg-white/10 hover:bg-white/15 text-gray-200"
                                 data-testid="plugin-check-update"
                             >
                                 Check for update
-                            </button>
+                            </Button>
                         )}
-                        <button
+                        <Button
                             type="button"
                             onClick={() => {
                                 if (!confirmRemove) {
@@ -104,16 +86,17 @@ function PluginRow({ plugin, globalOn, onPreview }: { plugin: PluginStatus; glob
                                 void window.api.removePlugin(plugin.id)
                             }}
                             onBlur={() => setConfirmRemove(false)}
-                            className={`text-[11px] px-2 py-1 rounded flex items-center gap-1 ${confirmRemove ? 'bg-red-600 text-white' : 'bg-white/10 hover:bg-red-500/20 text-gray-300'}`}
+                            variant="danger"
+                            confirming={confirmRemove}
                             data-testid="plugin-remove"
                             data-state={confirmRemove ? 'confirm' : undefined}
                             title={plugin.source.kind === 'folder' ? 'Remove from the list — the folder stays' : 'Remove it and its copy'}
                         >
                             <Trash2 size={11} /> {confirmRemove ? 'Remove?' : 'Remove'}
-                        </button>
+                        </Button>
                     </div>
                 </div>
-                <Toggle on={plugin.enabled} onClick={() => void window.api.setPluginEnabled(plugin.id, !plugin.enabled)} testId="plugin-toggle" label={`${plugin.name} on`} />
+                <SwitchControl checked={plugin.enabled} onClick={() => void window.api.setPluginEnabled(plugin.id, !plugin.enabled)} data-testid="plugin-toggle" aria-label={`${plugin.name} on`} />
             </div>
         </li>
     )
@@ -174,37 +157,36 @@ export function PluginSettings({ onOpenAsTab }: { onOpenAsTab?: () => string | v
 
     return (
         <div data-testid="plugin-settings">
-            <div className="mb-6 pb-6 border-b border-white/10">
+            <div className="mb-6 pb-6 border-b border-ds-line">
                 <div className="flex items-start justify-between gap-4">
                     <div>
-                        <h3 className="text-sm font-semibold text-white mb-1">Plugins</h3>
-                        {tabNote && <p className="text-xs text-blue-300 mb-1" data-testid="plugins-open-tab-note">{tabNote}</p>}
-                        <p className="text-xs text-gray-400">
+                        <h3 className="text-ds-label font-semibold text-white mb-1">Plugins</h3>
+                        {tabNote && <p className="text-ds-control text-blue-300 mb-1" data-testid="plugins-open-tab-note">{tabNote}</p>}
+                        <p className="text-ds-control text-ds-ink-2">
                             Code someone wrote, run on this Mac with your account's rights — like a script you run in a terminal. Install only what you
                             would run yourself. Off: no plugin runs.
                         </p>
                     </div>
                     <div className="flex items-center gap-3 shrink-0">
                         {onOpenAsTab && (
-                            <button
+                            <Button
                                 type="button"
                                 onClick={() => setTabNote(onOpenAsTab() || null)}
                                 data-testid="plugins-open-tab"
-                                className="px-2.5 py-1 text-xs rounded bg-white/10 hover:bg-white/15 text-gray-200 flex items-center gap-1.5 whitespace-nowrap"
                                 title="Open plugins in a tab beside your sessions"
                             >
                                 <PanelTop size={13} /> Open in a tab
-                            </button>
+                            </Button>
                         )}
-                        <Toggle on={overview.enabled} onClick={() => void window.api.setPluginsEnabled(!overview.enabled)} testId="plugins-global" label="Turn on plugins" />
+                        <SwitchControl checked={overview.enabled} onClick={() => void window.api.setPluginsEnabled(!overview.enabled)} data-testid="plugins-global" aria-label="Turn on plugins" />
                     </div>
                 </div>
             </div>
 
-            <div className="mb-6 pb-6 border-b border-white/10 space-y-3">
-                <h3 className="text-sm font-semibold text-white">Install</h3>
+            <div className="mb-6 pb-6 border-b border-ds-line space-y-3">
+                <h3 className="text-ds-label font-semibold text-white">Install</h3>
                 <div className="flex gap-2">
-                    <button
+                    <Button
                         type="button"
                         disabled={loading}
                         onClick={() => {
@@ -212,11 +194,10 @@ export function PluginSettings({ onOpenAsTab }: { onOpenAsTab?: () => string | v
                                 if (folder) take(window.api.previewPluginFolder(folder))
                             })
                         }}
-                        className="px-3 py-1.5 text-xs rounded bg-white/10 hover:bg-white/15 text-gray-200 flex items-center gap-1.5 disabled:opacity-50"
                         data-testid="plugin-install-folder"
                     >
                         <FolderOpen size={13} /> From a folder…
-                    </button>
+                    </Button>
                 </div>
                 <form
                     className="flex gap-2"
@@ -225,7 +206,7 @@ export function PluginSettings({ onOpenAsTab }: { onOpenAsTab?: () => string | v
                         if (spec.trim()) take(window.api.previewPluginGithub(spec.trim()))
                     }}
                 >
-                    <input
+                    <Input
                         value={spec}
                         onChange={(event) => setSpec(event.target.value)}
                         // Esc clears the words first; the next Esc leaves the Plugins tab (#261 review N3)
@@ -234,23 +215,23 @@ export function PluginSettings({ onOpenAsTab }: { onOpenAsTab?: () => string | v
                             event.preventDefault()
                             setSpec('')
                         }}
+                        aria-label="GitHub link, owner/repo or owner/repo@commit"
                         placeholder="GitHub link, owner/repo or owner/repo@commit"
                         spellCheck={false}
-                        className="flex-1 min-w-0 px-2 py-1.5 text-xs font-mono rounded bg-black/30 border border-white/10 text-gray-200 placeholder:text-gray-600 focus:outline-none focus:border-violet-500/60"
+                        className="flex-1 font-mono"
                         data-testid="plugin-github-spec"
                     />
-                    <button
+                    <Button
                         type="submit"
                         disabled={loading || !spec.trim()}
-                        className="px-3 py-1.5 text-xs rounded bg-white/10 hover:bg-white/15 text-gray-200 flex items-center gap-1.5 disabled:opacity-50"
                         data-testid="plugin-install-github"
                     >
                         <Github size={13} /> {loading ? 'Reading…' : 'From GitHub'}
-                    </button>
+                    </Button>
                 </form>
                 <GithubSpecPreview spec={spec} />
-                {message && <p className="text-xs text-gray-300" data-testid="plugin-install-message">{message}</p>}
-                <p className="text-[11px] text-gray-500">
+                {message && <p className="text-ds-control text-ds-ink" data-testid="plugin-install-message">{message}</p>}
+                <p className="text-ds-meta text-ds-ink-2">
                     A GitHub plugin is cloned with your own git and pinned to one commit; it never updates by itself. Nothing is installed or built for it —
                     it runs the files it ships.
                 </p>
@@ -267,9 +248,9 @@ export function PluginSettings({ onOpenAsTab }: { onOpenAsTab?: () => string | v
             />
 
             <div>
-                <h3 className="text-sm font-semibold text-white mb-2">Installed</h3>
+                <h3 className="text-ds-label font-semibold text-white mb-2">Installed</h3>
                 {overview.plugins.length === 0 ? (
-                    <p className="text-xs text-gray-500" data-testid="plugins-empty">No plugins yet.</p>
+                    <p className="text-ds-control text-ds-ink-2" data-testid="plugins-empty">No plugins yet.</p>
                 ) : (
                     <ul className="space-y-2">
                         {overview.plugins.map((plugin) => (

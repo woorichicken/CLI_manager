@@ -1,3 +1,4 @@
+import { Button } from '../ui'
 import { useEffect, useState } from 'react'
 import {
     FEEDBACK_CHANGED_EVENT, FEEDBACK_TOGGLE_EVENT, isDevFeedbackHost, isFeedbackConfigured, readUnlocked
@@ -25,19 +26,18 @@ export function FeedbackModeSetting() {
                 : 'Off — requires a password'
 
     return (
-        <div className="flex items-center justify-between mt-4">
+        <div className="flex items-center justify-between gap-4 min-h-[46px] mt-4">
             <div>
-                <p className="text-sm text-gray-300">Feedback Mode</p>
-                <p className="text-xs text-gray-500 mt-1" data-testid="feedback-mode-status">{status}</p>
+                <p className="text-ds-label font-medium text-ds-ink">Feedback Mode</p>
+                <p className="text-ds-control text-ds-ink-2 mt-1" data-testid="feedback-mode-status">{status}</p>
             </div>
             {configured && !devHost && (
-                <button
+                <Button
                     data-testid="feedback-mode-toggle"
                     onClick={() => document.dispatchEvent(new CustomEvent(FEEDBACK_TOGGLE_EVENT))}
-                    className="px-3 py-1.5 text-xs text-gray-300 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 rounded transition-colors"
                 >
                     {unlocked ? 'Turn Off' : 'Turn On…'}
-                </button>
+                </Button>
             )}
         </div>
     )

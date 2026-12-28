@@ -15,6 +15,7 @@ import { hasPrimaryModifier, hasTerminalOnlyModifier } from '../utils/platform'
 import { keyFromCode, matchShortcut } from '../hooks/useKeyboardShortcuts'
 import { actionUsing, sameChord } from '../../../shared/shortcutKeys'
 import { formatBinding } from '../utils/shortcutHints'
+import { Button, Switch } from './ui'
 
 interface KeyboardSettingsProps {
     settings: UserSettings
@@ -47,21 +48,21 @@ function ShortcutRow({
     return (
         <div className="flex items-center justify-between py-2">
             <div className="flex-1 min-w-0 mr-3">
-                <p className="text-sm text-white">{info.label}</p>
-                <p className="text-xs text-gray-500">{info.description}</p>
+                <p className="text-ds-label text-ds-ink">{info.label}</p>
+                <p className="text-ds-control text-ds-ink-2">{info.description}</p>
             </div>
             <button
                 onClick={isRecording ? onCancelRecording : onStartRecording}
-                className={`px-3 py-1.5 rounded text-xs font-mono min-w-[100px] text-center transition-colors ${
+                className={`px-3 py-1.5 rounded text-ds-control font-mono min-w-[100px] text-center transition-colors ${
                     isRecording
-                        ? 'bg-blue-600 text-white animate-pulse'
-                        : 'bg-white/10 text-gray-300 hover:bg-white/15'
+                        ? 'bg-ds-primary text-white animate-pulse'
+                        : 'bg-ds-line text-gray-300 hover:bg-white/15'
                 }`}
             >
                 {isRecording ? 'Press keys...' : binding.code ? formatBinding(binding) : 'Not set'}
             </button>
             {conflict && (
-                <p className="text-xs text-red-400 ml-2">{conflict}</p>
+                <p className="text-ds-control text-ds-danger ml-2">{conflict}</p>
             )}
         </div>
     )
@@ -167,99 +168,64 @@ export function KeyboardSettings({ settings, setSettings }: KeyboardSettingsProp
 
     return (
         <div>
-            <h3 className="text-sm font-semibold text-white mb-1">Keyboard Shortcuts</h3>
-            <p className="text-xs text-gray-400 mb-4">
+            <h3 className="text-ds-label font-semibold text-ds-ink mb-1">Keyboard Shortcuts</h3>
+            <p className="text-ds-control text-ds-ink-2 mb-4">
                 Configure keyboard shortcuts for terminal control
             </p>
 
             <div className="space-y-4">
-                {/* Scroll Shortcuts Toggle */}
-                <div className="p-4 bg-black/20 border border-white/10 rounded-lg">
-                    <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-3">
-                            <div className="flex-1">
-                                <div className="flex items-center gap-2">
-                                    <p className="text-sm text-white">Scroll Shortcuts</p>
-                                    <kbd className="px-1.5 py-0.5 bg-white/10 rounded text-[10px] text-gray-400">⌘↑</kbd>
-                                    <kbd className="px-1.5 py-0.5 bg-white/10 rounded text-[10px] text-gray-400">⌘↓</kbd>
-                                </div>
-                                <p className="text-xs text-gray-500">Top or bottom of the terminal. In Chat they always go to the first or the latest message</p>
-                            </div>
-                        </div>
-                        <button
-                            onClick={() => setSettings(prev => ({
-                                ...prev,
-                                keyboard: {
-                                    scrollShortcuts: !(prev.keyboard?.scrollShortcuts ?? true),
-                                    showScrollButtons: prev.keyboard?.showScrollButtons ?? true,
-                                    shortcuts: prev.keyboard?.shortcuts,
-                                }
-                            }))}
-                            className={`relative w-11 h-6 rounded-full transition-colors ${
-                                (settings.keyboard?.scrollShortcuts ?? true)
-                                    ? 'bg-blue-600'
-                                    : 'bg-white/20'
-                            }`}
-                        >
-                            <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${
-                                (settings.keyboard?.scrollShortcuts ?? true)
-                                    ? 'translate-x-6'
-                                    : 'translate-x-1'
-                            }`} />
-                        </button>
-                    </div>
-                </div>
+                <Switch
+                    label={<span className="inline-flex items-center gap-2">
+                        <span>Scroll Shortcuts</span>
+                        <kbd className="px-1.5 py-0.5 bg-ds-line rounded text-ds-meta text-ds-ink-2">⌘↑</kbd>
+                        <kbd className="px-1.5 py-0.5 bg-ds-line rounded text-ds-meta text-ds-ink-2">⌘↓</kbd>
+                    </span>}
+                    aria-label="Scroll Shortcuts"
+                    description="Jump to the top or bottom of the terminal."
+                    more="Top or bottom of the terminal. In Chat they always go to the first or the latest message"
+                    checked={settings.keyboard?.scrollShortcuts ?? true}
+                    onClick={() => setSettings(prev => ({
+                        ...prev,
+                        keyboard: {
+                            scrollShortcuts: !(prev.keyboard?.scrollShortcuts ?? true),
+                            showScrollButtons: prev.keyboard?.showScrollButtons ?? true,
+                            shortcuts: prev.keyboard?.shortcuts,
+                        }
+                    }))}
+                />
 
-                {/* Floating Scroll Buttons Toggle */}
-                <div className="p-4 bg-black/20 border border-white/10 rounded-lg">
-                    <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                            <p className="text-sm text-white">Floating Scroll Buttons</p>
-                        </div>
-                        <button
-                            onClick={() => setSettings(prev => ({
-                                ...prev,
-                                keyboard: {
-                                    scrollShortcuts: prev.keyboard?.scrollShortcuts ?? true,
-                                    showScrollButtons: !(prev.keyboard?.showScrollButtons ?? true),
-                                    shortcuts: prev.keyboard?.shortcuts,
-                                }
-                            }))}
-                            className={`relative w-11 h-6 rounded-full transition-colors ${
-                                (settings.keyboard?.showScrollButtons ?? true)
-                                    ? 'bg-blue-600'
-                                    : 'bg-white/20'
-                            }`}
-                        >
-                            <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${
-                                (settings.keyboard?.showScrollButtons ?? true)
-                                    ? 'translate-x-6'
-                                    : 'translate-x-1'
-                            }`} />
-                        </button>
-                    </div>
-                </div>
+                <Switch
+                    label="Floating Scroll Buttons"
+                    description="Show scroll arrows in the lower right of the terminal."
+                    more="The arrows jump to the top or bottom even when Scroll Shortcuts is off."
+                    checked={settings.keyboard?.showScrollButtons ?? true}
+                    onClick={() => setSettings(prev => ({
+                        ...prev,
+                        keyboard: {
+                            scrollShortcuts: prev.keyboard?.scrollShortcuts ?? true,
+                            showScrollButtons: !(prev.keyboard?.showScrollButtons ?? true),
+                            shortcuts: prev.keyboard?.shortcuts,
+                        }
+                    }))}
+                />
 
                 {/* Configurable Shortcuts */}
-                <div className="mt-6 pt-4 border-t border-white/10">
+                <div className="mt-6 pt-4 border-t border-ds-line">
                     <div className="flex items-center justify-between mb-1">
-                        <h4 className="text-sm font-medium text-white">Shortcut Bindings</h4>
-                        <button
-                            onClick={handleResetAll}
-                            className="flex items-center gap-1.5 px-2 py-1 text-xs text-gray-400 hover:text-white hover:bg-white/10 rounded transition-colors"
-                        >
-                            <RotateCcw size={12} />
+                        <h4 className="text-ds-label font-medium text-ds-ink">Shortcut Bindings</h4>
+                        <Button onClick={handleResetAll}>
+                            <RotateCcw size={14} />
                             Reset all
-                        </button>
+                        </Button>
                     </div>
-                    <p className="text-xs text-gray-500 mb-3">
+                    <p className="text-ds-control text-ds-ink-2 mb-3">
                         Click a shortcut to re-assign it. All shortcuts require at least one modifier key (⌘, ⇧, ⌥).
                     </p>
 
                     <div className="space-y-4">
                         {groupedActions.map(({ group, label, actions }) => (
-                            <div key={group} className="p-4 bg-black/20 border border-white/10 rounded-lg">
-                                <p className="text-xs font-medium text-gray-400 uppercase tracking-wider mb-2">{label}</p>
+                            <div key={group} className="p-4 bg-black/20 border border-ds-line rounded-lg">
+                                <p className="text-ds-control font-medium text-ds-ink-2 uppercase tracking-wider mb-2">{label}</p>
                                 <div className="divide-y divide-white/5">
                                     {actions.map(action => (
                                         <ShortcutRow
@@ -285,15 +251,15 @@ export function KeyboardSettings({ settings, setSettings }: KeyboardSettingsProp
                 </div>
 
                 {/* Footer */}
-                <div className="mt-4 pt-4 border-t border-white/10">
-                    <p className="text-xs text-gray-500">
-                        <kbd className="px-1 py-0.5 bg-white/10 rounded text-[10px]">⌘+/-/0</kbd> Font size · <kbd className="px-1 py-0.5 bg-white/10 rounded text-[10px]">⌘↑/↓</kbd> Scroll
+                <div className="mt-4 pt-4 border-t border-ds-line">
+                    <p className="text-ds-control text-ds-ink-2">
+                        <kbd className="px-1 py-0.5 bg-ds-line rounded text-ds-meta">⌘+/-/0</kbd> Font size · <kbd className="px-1 py-0.5 bg-ds-line rounded text-ds-meta">⌘↑/↓</kbd> Scroll
                     </p>
                 </div>
 
                 {/* Tip box */}
-                <div className="p-3 bg-blue-500/10 border border-blue-500/20 rounded">
-                    <p className="text-xs text-blue-200">
+                <div className="p-3 bg-ds-selected border border-blue-500/20 rounded">
+                    <p className="text-ds-control text-blue-200">
                         <strong>Tip:</strong> Click any shortcut to re-assign it. Press Escape to cancel.
                     </p>
                 </div>

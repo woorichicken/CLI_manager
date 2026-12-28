@@ -1,8 +1,7 @@
+import { Button, Input, Select } from './ui'
 import { useEffect, useRef } from 'react'
 import { KeyRound } from 'lucide-react'
 import { ACCOUNT_NAME_RULE, type LocalClaudeAccountDraft } from '../hooks/useLocalClaudeAccountDraft'
-
-const fieldClass = 'bg-black/30 border border-white/10 rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-emerald-500/60'
 
 export function LocalClaudeAccountSetting({ draft }: { draft: LocalClaudeAccountDraft }) {
     const { saved, mode, setMode, name, setName, trimmed, nameOk, changed, error } = draft
@@ -31,46 +30,46 @@ export function LocalClaudeAccountSetting({ draft }: { draft: LocalClaudeAccount
                 reads the file; the app keeps only the name. Open sessions keep what they started with; remote sessions use their host&apos;s account.
             </p>
             <div className="flex items-center gap-2 min-w-0">
-                <select
-                    value={mode}
-                    onChange={(e) => setMode(e.target.value as 'none' | 'fixed')}
-                    disabled={saved === null}
-                    aria-label="Claude account on this Mac"
-                    className={`${fieldClass} shrink-0`}
-                    data-testid="local-claude-account-mode"
-                >
-                    <option value="none">None — this Mac&apos;s own login</option>
-                    <option value="fixed">One account</option>
-                </select>
+                <div className="w-fit shrink-0">
+                    <Select
+                        value={mode}
+                        onChange={(e) => setMode(e.target.value as 'none' | 'fixed')}
+                        disabled={saved === null}
+                        aria-label="Claude account on this Mac"
+                        data-testid="local-claude-account-mode"
+                    >
+                        <option value="none">None — this Mac&apos;s own login</option>
+                        <option value="fixed">One account</option>
+                    </Select>
+                </div>
                 {mode === 'fixed' && (
-                    <input
+                    <Input
                         ref={nameRef}
                         value={name}
                         onChange={(e) => setName(e.target.value)}
                         onKeyDown={(e) => { if (e.key === 'Enter') save() }}
                         placeholder="work"
                         aria-label="Account name"
-                        className={`${fieldClass} flex-1 font-mono`}
+                        className="flex-1 font-mono"
                         data-testid="local-claude-account-name"
                         spellCheck={false}
                     />
                 )}
-                <button
+                <Button
                     type="button"
                     onClick={save}
                     disabled={!changed || !nameOk}
-                    className="px-3 py-1 rounded-md text-xs border border-emerald-500/50 text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-40 disabled:hover:bg-transparent shrink-0"
                     data-testid="local-claude-account-save"
                 >
                     Save
-                </button>
+                </Button>
             </div>
-            {error && <p className="text-[11px] text-red-400 mt-2" data-testid="local-claude-account-error">{error}</p>}
+            {error && <p className="text-ds-meta text-red-400 mt-2" data-testid="local-claude-account-error">{error}</p>}
             {!error && mode === 'fixed' && !nameOk && trimmed !== '' && (
-                <p className="text-[11px] text-amber-400 mt-2">{ACCOUNT_NAME_RULE}</p>
+                <p className="text-ds-meta text-amber-400 mt-2">{ACCOUNT_NAME_RULE}</p>
             )}
             {saved?.mode === 'fixed' && !changed && (
-                <p className={`text-[11px] mt-2 ${saved.tokenFileFound ? 'text-gray-500' : 'text-amber-400'}`} data-testid="local-claude-account-status" data-found={saved.tokenFileFound ? 'true' : 'false'}>
+                <p className={`text-ds-meta mt-2 ${saved.tokenFileFound ? 'text-gray-500' : 'text-amber-400'}`} data-testid="local-claude-account-status" data-found={saved.tokenFileFound ? 'true' : 'false'}>
                     {saved.tokenFileFound
                         ? `New sessions read ${saved.tokenFile}.`
                         : `No ${saved.tokenFile} on this Mac yet — new sessions start without an account and say so.`}

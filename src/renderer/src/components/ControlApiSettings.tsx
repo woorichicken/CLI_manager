@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Bot, CheckCircle2, AlertTriangle, Loader2, Copy, Check, RefreshCw, Eye, EyeOff } from 'lucide-react'
+import { Bot, CheckCircle2, AlertTriangle, Loader2, RefreshCw, Eye, EyeOff } from 'lucide-react'
 import { ControlApiSettings as ControlApiConfig, ControlApiState, DEFAULT_CONTROL_API } from '../../../shared/types'
+import { Button, CopyButton, Input, Switch } from './ui'
 
 interface ControlApiSettingsProps {
     config?: ControlApiConfig
@@ -10,37 +11,7 @@ interface ControlApiSettingsProps {
 /** Ports below this need root on macOS; 0 (random) is only for tests. */
 const MIN_PORT = 1024
 const MAX_PORT = 65535
-const COPIED_FEEDBACK_MS = 1500
-
-function Toggle({ on, onClick, disabled }: { on: boolean; onClick: () => void; disabled?: boolean }) {
-    return (
-        <button
-            onClick={onClick}
-            disabled={disabled}
-            className={`relative w-11 h-6 rounded-full transition-colors shrink-0 disabled:opacity-40 ${on ? 'bg-emerald-600' : 'bg-white/20'}`}
-        >
-            <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${on ? 'translate-x-6' : 'translate-x-1'}`} />
-        </button>
-    )
-}
-
-function CopyButton({ text, label }: { text: string; label: string }) {
-    const [copied, setCopied] = useState(false)
-    return (
-        <button
-            onClick={async () => {
-                await navigator.clipboard.writeText(text)
-                setCopied(true)
-                setTimeout(() => setCopied(false), COPIED_FEEDBACK_MS)
-            }}
-            className="flex items-center gap-1 px-2 py-1 text-xs text-gray-300 bg-white/5 hover:bg-white/10 rounded transition-colors shrink-0"
-            title={label}
-        >
-            {copied ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
-            {copied ? 'Copied' : 'Copy'}
-        </button>
-    )
-}
+const ACCESS_WARNING = 'While enabled, the AI can read, type into and close every session in this app, including the ones you opened.'
 
 /**
  * Settings for the local API an AI uses to open and drive sessions.
@@ -114,39 +85,40 @@ export function ControlApiSettings({ config, onChange }: ControlApiSettingsProps
     const claudeCommand = `claude mcp add --scope user --transport http cli-manager ${mcpUrl} --header "Authorization: Bearer ${token}"`
 
     return (
-        <div className="mb-8 pb-6 border-b border-white/10">
-            <h3 className="text-sm font-semibold text-white mb-1 flex items-center gap-2">
-                <Bot size={14} className="text-emerald-400" />
+        <div className="mb-8 pb-6 border-b border-ds-line">
+            <h3 className="text-ds-label font-semibold text-ds-ink mb-1 flex items-center gap-2">
+                <Bot size={14} className="text-ds-success" />
                 AI Control API
             </h3>
-            <p className="text-xs text-gray-400 mb-4">
+            <p className="text-ds-control text-ds-ink-2 mb-4">
                 Let an AI (Claude Code, Codex, scripts) open sessions here, run your templates, type prompts and read the
                 results — in terminals you can watch and step into. Sessions it works in are shown in green.
             </p>
 
-            <div className="flex items-center justify-between">
-                <div>
-                    <p className="text-sm text-gray-300">Enable AI Control API</p>
-                    <p className="text-xs text-gray-500 mt-1">
-                        Local only (127.0.0.1) and token-protected. While enabled, the AI can read, type into and close every
-                        session in this app, including the ones you opened.
-                    </p>
-                </div>
-                <div className="flex items-center gap-2">
-                    {busy && <Loader2 size={14} className="text-gray-400 animate-spin" />}
-                    <Toggle on={current.enabled} disabled={busy} onClick={() => void apply({ ...current, enabled: !current.enabled })} />
-                </div>
-            </div>
+            <Switch
+                label={<>
+                    Enable AI Control API
+                    {busy && <Loader2 size={14} className="inline ml-2 text-ds-ink-2 animate-spin" />}
+                </>}
+                description="Listen on 127.0.0.1 and require a token."
+                more={`Local only (127.0.0.1) and token-protected. ${ACCESS_WARNING}`}
+                checked={current.enabled}
+                disabled={busy}
+                aria-describedby="control-api-access-warning"
+                onClick={() => void apply({ ...current, enabled: !current.enabled })}
+            >
+                <p id="control-api-access-warning" className="mt-1 text-ds-control text-ds-ink-2">{ACCESS_WARNING}</p>
+            </Switch>
 
             {current.enabled && (
                 <div className="mt-5 space-y-4">
                     {state?.error ? (
-                        <p className="text-[11px] text-amber-400 flex items-start gap-1">
+                        <p className="text-ds-meta text-ds-warning flex items-start gap-1">
                             <AlertTriangle size={11} className="mt-0.5 shrink-0" />
                             <span>{state.error}</span>
                         </p>
                     ) : state?.running ? (
-                        <p className="text-[11px] text-emerald-400 flex items-start gap-1">
+                        <p className="text-ds-meta text-ds-success flex items-start gap-1">
                             <CheckCircle2 size={11} className="mt-0.5 shrink-0" />
                             <span>Listening on <code>{state.url}</code></span>
                         </p>
@@ -154,10 +126,11 @@ export function ControlApiSettings({ config, onChange }: ControlApiSettingsProps
 
                     <div className="flex items-center justify-between gap-4">
                         <div className="min-w-0">
-                            <p className="text-sm text-gray-300">Port</p>
-                            <p className="text-xs text-gray-500 mt-0.5">Changing it means re-running the connect command below.</p>
+                            <label htmlFor="control-api-port" className="block text-ds-label text-ds-ink">Port</label>
+                            <p className="text-ds-control text-ds-ink-2 mt-0.5">Changing it means re-running the connect command below.</p>
                         </div>
-                        <input
+                        <Input
+                            id="control-api-port"
                             type="number"
                             min={MIN_PORT}
                             max={MAX_PORT}
@@ -168,19 +141,20 @@ export function ControlApiSettings({ config, onChange }: ControlApiSettingsProps
                             onKeyDown={(e) => {
                                 if (e.key === 'Enter') commitPort()
                             }}
-                            className="w-24 bg-black/30 border border-white/10 rounded px-2 py-1 text-xs text-white font-mono focus:outline-none focus:border-emerald-500/50"
+                            className="max-w-24 shrink-0 font-mono"
                         />
                     </div>
 
                     <div className="flex items-center justify-between gap-4">
                         <div className="min-w-0">
-                            <p className="text-sm text-gray-300">Sidebar folder for AI workspaces</p>
-                            <p className="text-xs text-gray-500 mt-0.5">
+                            <label htmlFor="control-api-folder-name" className="block text-ds-label text-ds-ink">Sidebar folder for AI workspaces</label>
+                            <p className="text-ds-control text-ds-ink-2 mt-0.5">
                                 Folders the AI opens that are not registered yet go here (created on first use). Leave empty
                                 for the top level. Folders you already registered stay where they are.
                             </p>
                         </div>
-                        <input
+                        <Input
+                            id="control-api-folder-name"
                             type="text"
                             value={folderDraft}
                             placeholder="Top level"
@@ -191,60 +165,60 @@ export function ControlApiSettings({ config, onChange }: ControlApiSettingsProps
                             onKeyDown={(e) => {
                                 if (e.key === 'Enter') commitFolder()
                             }}
-                            className="w-32 bg-black/30 border border-white/10 rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-emerald-500/50"
+                            className="max-w-32 shrink-0"
                         />
                     </div>
 
                     <div>
                         <div className="flex items-center justify-between gap-2">
-                            <p className="text-sm text-gray-300">Token</p>
-                            <div className="flex items-center gap-1">
-                                <button
+                            <p className="text-ds-label text-ds-ink">Token</p>
+                            <div className="flex items-center gap-2">
+                                <Button
                                     onClick={() => setShowToken((v) => !v)}
-                                    className="p-1 text-gray-400 hover:text-gray-200 rounded hover:bg-white/10"
+                                    iconOnly
+                                    aria-label={showToken ? 'Hide token' : 'Show token'}
                                     title={showToken ? 'Hide token' : 'Show token'}
                                 >
                                     {showToken ? <EyeOff size={12} /> : <Eye size={12} />}
-                                </button>
-                                <CopyButton text={token} label="Copy token" />
-                                <button
+                                </Button>
+                                <CopyButton value={token} label="token" />
+                                <Button
                                     onClick={() => void regenerate()}
                                     disabled={busy}
-                                    className="flex items-center gap-1 px-2 py-1 text-xs text-gray-300 bg-white/5 hover:bg-white/10 rounded transition-colors disabled:opacity-40"
                                     title="Issue a new token. Clients using the old one stop working."
                                 >
                                     <RefreshCw size={12} />
                                     Regenerate
-                                </button>
+                                </Button>
                             </div>
                         </div>
-                        <code className="block mt-1 text-[11px] text-gray-400 font-mono break-all">
+                        <code className="block mt-1 text-ds-meta text-ds-ink-2 font-mono break-all">
                             {showToken ? token : '•'.repeat(Math.min(token.length, 32))}
                         </code>
                     </div>
 
                     <div>
                         <div className="flex items-center justify-between gap-2">
-                            <p className="text-sm text-gray-300">Connect Claude Code (MCP)</p>
-                            <CopyButton text={claudeCommand} label="Copy command" />
+                            <p className="text-ds-label text-ds-ink">Connect Claude Code (MCP)</p>
+                            <CopyButton value={claudeCommand} label="command" />
                         </div>
-                        <p className="text-xs text-gray-500 mt-0.5 mb-1">
+                        <p className="text-ds-control text-ds-ink-2 mt-0.5 mb-1">
                             Run once in a terminal. Claude Code then gets tools like open_session, send_input and wait_for_idle.
                         </p>
-                        <code className="block text-[11px] text-gray-400 font-mono break-all bg-black/30 rounded p-2">
+                        <code className="block text-ds-meta text-ds-ink-2 font-mono break-all bg-ds-page rounded p-2">
                             {showToken ? claudeCommand : claudeCommand.replace(token, '<token>')}
                         </code>
                     </div>
 
                     {state?.discoveryPath && (
-                        <p className="text-[11px] text-gray-500">
-                            Scripts can read the URL and token from <code className="text-gray-400">{state.discoveryPath}</code>{' '}
+                        <p className="text-ds-meta text-ds-ink-2">
+                            Scripts can read the URL and token from <code className="text-ds-ink-2">{state.discoveryPath}</code>{' '}
                             (owner-only, removed when the app quits).
                         </p>
                     )}
 
                     <div className="p-3 bg-blue-500/10 border border-blue-500/20 rounded">
-                        <p className="text-xs text-blue-200">
+                        <p className="text-ds-control text-blue-200">
                             <strong>Tip:</strong> Ask your AI something like "open a claude-code session in ~/project and have it
                             fix the failing test". A green session is one the AI has used; turn this switch off to end its
                             access.
