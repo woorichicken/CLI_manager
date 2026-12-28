@@ -18,8 +18,8 @@
     },
     {
       "name": "always",
-      "input": "always-command → Always allow → Confirm always allow → followup-command",
-      "expected": "Show the project pattern before explicit confirmation, then allow a matching command without another prompt"
+      "input": "always-command → Terminal → followup-command",
+      "expected": "Always allow is answered in Terminal"
     }
   ],
   "screens": {

@@ -26,11 +26,11 @@ export function readOpencodePrompt(rows: string[], style: ReadStyle, session: st
         if (!line) return null
         const text = line[1]?.trim() ?? ''
         if (!text) continue
-        if (unreadable.test(text)) return null
         if (text === permissionTitle || text === 'Questions') {
             if (rows[row - 1]?.trim() !== '┃') return null
             const prior = rows.slice(0, row - 1).findLast(value => !/^\s*┃?\s*$/.test(value) && value.trim() !== 'Press ctrl+b to move running work to the background')?.trim() ?? ''
             if (text === permissionTitle) return permission(panel, style, session, prior)
+            if (panel.some(line => unreadable.test(line.text))) return null
             if (!/^→ Asked \d+ questions?$/.test(prior)) return null
             return question(panel, style, session)
         }
@@ -40,26 +40,24 @@ export function readOpencodePrompt(rows: string[], style: ReadStyle, session: st
 }
 
 function permission(panel: PanelRow[], style: ReadStyle, session: string, prior: string): OpenCodeFrame | null {
+    const terminal = (): OpenCodeFrame => {
+        const dialog = digest([session, 'permission', 'terminal', panel.map(line => line.text)])
+        return { menu: { agent: 'opencode', kind: 'permission', question: OPENCODE_TERMINAL_ANSWER, context: [],
+            options: [], multi: false, answerable: false, dialog, signature: dialog } }
+    }
+    if (panel.map(line => line.text).join(' ').startsWith(alwaysText)) return terminal()
     const action = panel.findIndex(line => line.text.startsWith('Allow once '))
-    if (action < 1 || !/^Allow once\s+Always allow\s+Reject\s+ctrl\+f fullscreen\s+⇆ select\s+enter confirm$/.test(panel.slice(action).map(line => line.text).join(' '))) return null
+    if (action < 0 || !/^Allow once\s+Always allow\s+Reject\s+ctrl\+f fullscreen\s+⇆ select\s+enter confirm$/.test(panel.slice(action).map(line => line.text).join(' '))) return null
     const { raw, row } = panel[action]
     const backgrounds = choices.map(label => style(row, raw.indexOf(label))?.bg)
     if (backgrounds.includes(undefined) || new Set(backgrounds).size !== 2) return null
     const selected = backgrounds.findIndex(value => backgrounds.indexOf(value) === backgrounds.lastIndexOf(value))
+    if (selected === 1) return terminal()
     const command = /^┃\s+[\u2800-\u28ff] (.+)$/.exec(prior)?.[1]
-    if (!command || command.includes('…')) return null
-    const context = panel.slice(0, action).map(line => line.text)
-    const preview = selected === 1
-    if (preview) {
-        const pattern = context.findIndex(line => line.startsWith('- '))
-        if (pattern < 1 || context.slice(0, pattern).join(' ') !== alwaysText || !context.slice(pattern).every(line => /^- \S/.test(line))) return null
-        context.unshift('$ ' + command)
-    } else if (context.length !== 1 || context[0] !== '$ ' + command) return null
+    if (!command || unreadable.test(command) || action !== 1 || panel[0].text !== '$ ' + command) return null
+    const context = [panel[0].text]
     const dialog = digest([session, 'permission', context])
-    const options = choices.map((label, index) => ({
-        index, label: preview ? ['Back to Allow once', 'Confirm always allow', 'Back to Reject'][index] : label, number: null, selected: selected === index,
-        ...(index !== 1 ? {} : { description: preview ? 'Allow these patterns for this project without asking again.' : 'Review the patterns for this project before allowing future commands without asking.' })
-    }))
+    const options = [0, 2].map(index => ({ index, label: choices[index], number: null, selected: selected === index }))
     return { menu: { agent: 'opencode', kind: 'permission', question: 'Permission required', context, options, multi: false,
         answerable: true, dialog, signature: digest([dialog, selected]) } }
 }
@@ -126,10 +124,23 @@ export interface OpenCodeKey {
 }
 
 // OpenCode 2.5.1 accepts an option number directly. A permission uses horizontal arrows and Enter.
-// A move onto Always allow shows the project patterns. Only another click on that screen can confirm.
 export function openCodeKeys(menu: PromptMenu, answer: PromptAnswer): OpenCodeKey[] {
     const invalid = (): never => { throw new PromptAnswerError('Choose an answer shown on this card.') }
     const same = (frame: OpenCodeFrame) => frame.menu.signature === menu.signature
+    if (!menu.answerable) throw new PromptAnswerError(OPENCODE_TERMINAL_ANSWER)
+    if (menu.kind === 'permission') {
+        if (!('optionIndex' in answer) || answer.signature !== menu.signature) return invalid()
+        const target = answer.optionIndex
+        if (target !== 0 && target !== 2) return invalid()
+        const at = menu.options.find(option => option.selected)?.index
+        if (at !== 0 && at !== 2) return invalid()
+        if (at === target) return [{ data: KEYS.enter, ready: same }]
+        return [
+            { data: at === 0 ? left : right, ready: same },
+            { data: KEYS.enter, ready: frame => frame.menu.answerable && frame.menu.dialog === menu.dialog &&
+                frame.menu.options.some(option => option.index === target && option.selected) }
+        ]
+    }
     if (menu.multi) {
         if (!('optionIndices' in answer) || !Array.isArray(answer.optionIndices) || answer.customText) return invalid()
         const wanted = new Set(answer.optionIndices)
@@ -166,9 +177,6 @@ export function openCodeKeys(menu: PromptMenu, answer: PromptAnswer): OpenCodeKe
     const choice = menu.options[answer.optionIndex]
     if (!choice || choice.custom) return invalid()
     if (menu.kind === 'question') return [{ data: String(choice.number), ready: same }]
-    const at = menu.options.findIndex(o => o.selected)
-    if (at === choice.index) return [{ data: KEYS.enter, ready: same }]
-    const move = { data: (at + 1) % 3 === choice.index ? right : left, ready: same }
-    if (choice.index === 1 || at === 1) return [move]
-    return [move, { data: KEYS.enter, ready: frame => frame.menu.dialog === menu.dialog && frame.menu.options[choice.index]?.selected }]
+    if (menu.kind === 'review' && choice.selected) return [{ data: KEYS.enter, ready: same }]
+    return invalid()
 }

@@ -63,6 +63,8 @@ export function PromptCard({
     }, [ticksKey])
     const custom = prompt.agent === 'opencode' && prompt.multi ? undefined : prompt.options.find((option) => option.custom)
     const Icon = prompt.kind === 'plan' ? ClipboardList : prompt.kind === 'permission' || prompt.kind === 'trust' ? ShieldQuestion : HelpCircle
+    const openCodePermission = prompt.agent === 'opencode' && prompt.kind === 'permission'
+    const terminalOnly = openCodePermission && !prompt.answerable
     const multi = prompt.multi && prompt.answerable && prompt.submitRow !== undefined
 
     const answer = async (value: PromptAnswer): Promise<void> => {
@@ -99,16 +101,18 @@ export function PromptCard({
                 <span className="chat-prompt-question" data-testid="chat-prompt-question">
                     {prompt.question || 'The agent is waiting for an answer'}
                 </span>
-                <button
-                    type="button"
-                    className="chat-prompt-fold"
-                    data-testid="chat-prompt-collapse"
-                    aria-expanded={!collapsed}
-                    title={collapsed ? 'Show the question' : 'Fold the question'}
-                    onClick={() => setCollapsed((now) => !now)}
-                >
-                    {collapsed ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronUp size={14} aria-hidden="true" />}
-                </button>
+                {!terminalOnly && (
+                    <button
+                        type="button"
+                        className="chat-prompt-fold"
+                        data-testid="chat-prompt-collapse"
+                        aria-expanded={!collapsed}
+                        title={collapsed ? 'Show the question' : 'Fold the question'}
+                        onClick={() => setCollapsed((now) => !now)}
+                    >
+                        {collapsed ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronUp size={14} aria-hidden="true" />}
+                    </button>
+                )}
             </div>
             {prompt.steps && prompt.steps.length > 0 && (
                 <div className="chat-prompt-steps" data-testid="chat-prompt-steps">
@@ -130,7 +134,7 @@ export function PromptCard({
                     ))}
                 </div>
             )}
-            {!collapsed && (
+            {!terminalOnly && !collapsed && (
                 <div className="chat-prompt-body" data-testid="chat-prompt-body">
                     {prompt.context.length > 0 && (
                         <div className={`chat-prompt-context${prompt.kind === 'plan' ? ' is-plan' : ''}`} data-testid="chat-prompt-context">
@@ -236,7 +240,10 @@ export function PromptCard({
                 </p>
             )}
             <div className="chat-prompt-foot">
-                {!prompt.answerable && (
+                {openCodePermission && prompt.answerable && (
+                    <span className="chat-prompt-why">“Always allow” is available in Terminal.</span>
+                )}
+                {!prompt.answerable && !terminalOnly && (
                     <span className="chat-prompt-why">
                         {prompt.multi ? 'Multiple choice — pick in the terminal.' : 'This menu is answered in the terminal.'}
                     </span>
