@@ -143,6 +143,14 @@ needs ssh access and, to survive a dropped connection, tmux.
   2 s — main answers a disconnected host without an ssh — so it fills in on reconnect. The phone's `/` is the
   same list (`ConversationService.commandsFor`). Project skills (`.claude/skills` in the host folder) and plugins are not
   read yet.
+- **Codex skills in `$` (2026-12-29, T1980–T1986):** a remote Codex session lists the host's Codex skills, project folders
+  included. The host only finds the files and sends their heads, with Python; this Mac's rules read them. A second look
+  written in sh gave other answers for long descriptions and odd paths, so there is none: without Python on the host its
+  Codex conversations are not found either ([0028](0028-remote-chat-transcripts.md)). The look ends at 5,000 entries, 2,000 skills,
+  4 MB or 6 seconds. A list cut there, or by a file that may not be read, says so and is asked for again after 30 s.
+  The folder comes from the copied log on every ask, and `CODEX_HOME` from where the open log is. The snapshot's
+  `commandsKey` changes with either, and the open menu asks again. macOS answers `python3` with an install dialog when
+  Apple's developer tools are missing, so neither this nor the Chat's sync calls it there.
 - **Phone (2nd stage ③):** `GET /api/phone/sessions` carries `host` (the alias without `user@`) and `hostState`; the
   phone's row and session header show the same tag in the same colours. The phone's Chat is the same ChatView over the
   same ConversationService, so it reads and sends a remote conversation with the same things off (T238).

@@ -139,6 +139,8 @@ export interface ComposerProps {
     promptDialog?: string | null
     readingConversation?: boolean
     draftTarget?: string
+    /** ConversationSnapshot.commandsKey: another value, another list */
+    commandsKey?: string
     /** a number was typed for the card and waits for Enter (confirm) or Esc */
     pendingPick: boolean
     /** on a phone, words typed while a question is up go to the card's own «type your answer» (mobile-ux-1217 M3): the reason it refused, or null */
@@ -185,7 +187,7 @@ export interface ComposerProps {
  * Stop (and Esc) while the agent works, one-tap replies, the length limit, and the card's numbers.
  */
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-    { sessionId, transport, agentName, codex, openCode = false, openCodeSnapshot, builtinsAtStartOnly = false, shortSkills = false, working, promptOptions, promptDialog, readingConversation, draftTarget, pendingPick, onTypedAnswer, onPick, onConfirmPick, onCancelPick, preferences, touch = false, autoFocus = true, escapeStops = true, placeholder: messagePlaceholder, onSend, onInterrupt, onOpenTerminal, onShowSession, status, suggestion = null, queuedCount = 0, onSendQueuedNow, onEmptyChange },
+    { sessionId, transport, agentName, codex, openCode = false, openCodeSnapshot, builtinsAtStartOnly = false, shortSkills = false, working, promptOptions, promptDialog, readingConversation, draftTarget, commandsKey, pendingPick, onTypedAnswer, onPick, onConfirmPick, onCancelPick, preferences, touch = false, autoFocus = true, escapeStops = true, placeholder: messagePlaceholder, onSend, onInterrupt, onOpenTerminal, onShowSession, status, suggestion = null, queuedCount = 0, onSendQueuedNow, onEmptyChange },
     ref
 ) {
     const [text, setText] = useState(() => splitReply(readDraft(sessionId)).words)
@@ -509,6 +511,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const quickNamesSkill = preferences.showQuickReplies === true && quickReplies.some(mayNameCommand)
     const wantsCommands = trigger?.kind === 'slash' || mayNameCommand(text) || quickNamesSkill
     useEffect(() => {
+        setCommands(null)
+        setCommandNotice(null)
+    }, [commandsKey])
+    useEffect(() => {
         if (!wantsCommands || (commands !== null && commandsAskedRef.current === commandsAsk)) return
         commandsAskedRef.current = commandsAsk
         let live = true
@@ -523,7 +529,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         return () => {
             live = false
         }
-    }, [wantsCommands, commands, commandsAsk, sessionId, transport])
+    }, [wantsCommands, commands, commandsAsk, commandsKey, sessionId, transport])
     // A notice row (a remote host not connected, not answering, or still being read) is not the last word: while the
     // `/` menu is open, ask again now and then — main answers it without an ssh, or from the read it started.
     const slashMenuOpen = trigger?.kind === 'slash'
@@ -610,6 +616,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         if (backdrop.current && box.current) backdrop.current.scrollTop = box.current.scrollTop
     })
     const menuOpen = trigger !== null && choices.length > 0
+    // `$` lists the host's skills only: while they are read, or cannot be, there is no row to say it above
+    const noticeAlone = !menuOpen && trigger?.kind === 'slash' && trigger.prefix === '$' && commandNotice !== null
     const menuScope = trigger ? `${trigger.kind}:${trigger.query}` : ''
     const pickedAt = menuPick && menuPick.scope === menuScope ? choices.findIndex((choice) => menuChoiceKey(choice) === menuPick.key) : -1
     const selected = Math.max(0, pickedAt)
@@ -845,13 +853,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 if (choice !== undefined) choose(choice)
                 return
             }
-            if (event.key === 'Escape') {
-                event.preventDefault()
-                event.stopPropagation()
-                setMenuDismissed(true)
-                setMenuPick(null)
-                return
-            }
+        }
+        if ((menuOpen || noticeAlone) && event.key === 'Escape') {
+            event.preventDefault()
+            event.stopPropagation()
+            setMenuDismissed(true)
+            setMenuPick(null)
+            return
         }
         const modifier = event.metaKey || event.ctrlKey
         // Tab takes the suggestion; without one it moves focus as it always did
@@ -1107,7 +1115,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             {macMention && macSymbol && !menuOpen && (macMention.kind !== 'unknown' || /\s/.test(text.trimStart())) && (
                 <MacMentionNote mention={macMention} trigger={macSymbol} attached={attachments.length > 0} here={sendHere} onHere={(here) => { setSendHere(here); box.current?.focus() }} />
             )}
-            {menuOpen && trigger && (
+            {(menuOpen || noticeAlone) && trigger && (
                 <div className="chat-complete" role="listbox" aria-label={trigger.kind === 'slash' ? 'Commands' : trigger.kind === 'plugin' ? (shownMacs.length > 0 ? 'Macs and plugins' : 'Plugins') : 'Sessions, plugins and files'} data-testid="chat-complete">
                     {trigger.kind === 'slash' && commandNotice && (
                         <div className="chat-complete-group" role="note" data-testid="chat-complete-notice">

@@ -6,6 +6,7 @@ import { join } from 'path'
 import type { TerminalSession, Workspace, NewSessionView } from '../shared/types'
 import type { RemoteConversationChange, RemoteConversation, RemoteTarget, RemoteTmuxRef } from '../shared/remoteSession'
 import { isValidRemoteHost, isValidTmuxName, remoteTmuxSessionFor, REMOTE_TMUX_SOCKET, shQuote } from '../shared/remoteSession'
+import { FIND_PYTHON } from './remoteCodexSkillsProbe'
 import { FRONT_LINE_CHARS, FRONT_LINES, remoteTranscriptProbe } from './remoteTranscriptProbe'
 import { OPENCODE_SESSION_ID } from './transcript/opencodeTranscript'
 import { MAX_SESSION_BYTES } from './transcript/opencodeStore'
@@ -71,6 +72,8 @@ export interface RemoteSyncFrame {
     size: number
     offset: number
     bytes: Buffer
+    /** The CODEX_HOME its log is in: the process may have one of its own. */
+    codexHome?: string
     /** No conversation was found: the command lines in front there. Not to be kept or logged. */
     front?: string[]
 }
@@ -79,7 +82,8 @@ export function remoteSyncScript(rows: RemoteSyncRow[], sentinel: string, chunk 
     const request = shQuote(JSON.stringify([rows, chunk, budget]))
     const lines = [
         `printf '%s\\n' ${shQuote(sentinel)}`,
-        `if command -v python3 >/dev/null 2>&1; then python3 -I -c ${shQuote(remoteTranscriptProbe)} ${request} && exit 0; fi`,
+        FIND_PYTHON,
+        `if [ -n "$py" ]; then "$py" -I -c ${shQuote(remoteTranscriptProbe)} ${request} && exit 0; fi`,
         `left=${budget}`,
         'procs=$(ps -A -o pid= -o ppid= 2>/dev/null) || exit 1',
         'conv_of() {',
@@ -151,9 +155,9 @@ export function parseRemoteSync(output: Buffer, sentinel: string, wanted?: Reado
     while (at < output.length) {
         const newline = output.indexOf(0x0a, at)
         if (newline < 0) break
-        const header = /^@@ (\S+) (?:(claude|codex|agy|opencode|-) )?(\S+) (\d+) (\d+) (\d+)(?: ([a-f0-9]{1,64}|-))?$/.exec(output.subarray(at, newline).toString('utf8'))
+        const header = /^@@ (\S+) (?:(claude|codex|agy|opencode|-) )?(\S+) (\d+) (\d+) (\d+)(?: ([a-f0-9]{1,64}|-))?(?: ((?:[a-f0-9]{2})+))?$/.exec(output.subarray(at, newline).toString('utf8'))
         if (!header) break
-        const [, sessionId, kind, id, total, startAt, length, version] = header
+        const [, sessionId, kind, id, total, startAt, length, version, home] = header
         const size = Number(total)
         const offset = Number(startAt)
         const count = Number(length)
@@ -169,7 +173,7 @@ export function parseRemoteSync(output: Buffer, sentinel: string, wanted?: Reado
         // a session answers once — a flood of frames cannot grow this list (review)
         if (wanted && (!wanted.has(sessionId) || frames.some((frame) => frame.sessionId === sessionId))) continue
         const bytes = output.subarray(newline + 1, end)
-        if (conversation) frames.push({ sessionId, agent, conversation, version, size, offset, bytes })
+        if (conversation) frames.push({ sessionId, agent, conversation, version, size, offset, bytes, ...(home ? { codexHome: Buffer.from(home, 'hex').toString('utf8') } : {}) })
         else frames.push({ sessionId, agent, conversation, version, size: 0, offset, bytes: Buffer.alloc(0), front: bytes.toString('utf8').split('\n') })
         if (wanted && frames.length === wanted.size) break
     }
@@ -325,6 +329,7 @@ interface HostCuts {
 export class RemoteTranscripts {
     private readonly copies = new Map<string, Copy>()
     private readonly held = new Map<string, RemoteConversation>()
+    private readonly codexHomes = new Map<string, string>()
     private readonly budgets = new Map<string, number>()
     private readonly pendingProbes = new Map<string, Set<string>>()
     private readonly pendingSnapshots = new Map<string, Set<string>>()
@@ -386,6 +391,10 @@ export class RemoteTranscripts {
         return undefined
     }
 
+    codexHomeOf(sessionId: string): string | undefined {
+        return this.codexHomes.get(sessionId)
+    }
+
     remember(sessionId: string, conversation: RemoteConversation | null): void {
         if (conversation) this.held.set(sessionId, conversation)
         else this.held.delete(sessionId)
@@ -397,6 +406,7 @@ export class RemoteTranscripts {
         for (const pending of this.pendingSnapshots.values()) pending.delete(sessionId)
         this.copies.delete(sessionId)
         this.standings.delete(sessionId)
+        this.codexHomes.delete(sessionId)
         this.remember(sessionId, null)
         rmSync(this.copyPath(sessionId), { force: true })
     }
@@ -547,6 +557,7 @@ export class RemoteTranscripts {
         const changed = new Set<string>()
         for (const frame of await this.request(host, rows, this.pendingProbes)) {
             this.deps.onAgent?.(frame.sessionId, frame.front)
+            if (frame.codexHome) this.codexHomes.set(frame.sessionId, frame.codexHome)
             if (frame.agent === 'opencode' && frame.size === 0) {
                 changed.add(frame.sessionId)
                 this.noteLeft(frame.sessionId, 1)
