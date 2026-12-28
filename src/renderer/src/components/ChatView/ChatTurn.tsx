@@ -50,6 +50,7 @@ export const ChatTurn = memo(function ChatTurn({
     answerNumber,
     answerTotal,
     fromOtherSession = false,
+    dim = fromOtherSession,
     noticeReply = false,
     starred = false,
     onStar,
@@ -80,6 +81,7 @@ export const ChatTurn = memo(function ChatTurn({
     answerTotal?: number
     /** a message the Control API typed, or the agent's answer to one: shown faded (efa3932b r2) */
     fromOtherSession?: boolean
+    dim?: boolean
     noticeReply?: boolean
     starred?: boolean
     /** Absent: no star button. */
@@ -98,7 +100,7 @@ export const ChatTurn = memo(function ChatTurn({
     if (turn.role === 'user') {
         const said = copyableUserWords(turn)
         return (
-            <div className={`chat-turn chat-turn-user${turn.via ? ' is-api' : ''}${fromOtherSession ? ' is-other-session' : ''}`} data-testid="chat-turn" data-role="user" data-via={turn.via?.kind} data-other-session={fromOtherSession || undefined} data-turn-index={index} data-star-place={starPlace} title={turnTime(turn.ts)}>
+            <div className={`chat-turn chat-turn-user${turn.via ? ' is-api' : ''}${dim ? ' is-other-session' : ''}`} data-testid="chat-turn" data-role="user" data-via={turn.via?.kind} data-other-session={fromOtherSession || undefined} data-turn-index={index} data-star-place={starPlace} title={turnTime(turn.ts)}>
                 {starPlace && <StarPlaceChip place={starPlace} />}
                 {turn.via && <ApiMark via={turn.via} />}
                 {turn.threadBrief && <ThreadBriefMark note={turn.threadBrief} />}
@@ -123,7 +125,7 @@ export const ChatTurn = memo(function ChatTurn({
         .join('\n\n')
     const settled = !(live && last)
     return (
-        <div className={`chat-turn chat-turn-assistant${fromOtherSession ? ' is-other-session' : ''}`} data-testid="chat-turn" data-role="assistant" data-other-session={fromOtherSession || undefined} data-turn-index={index} data-star-place={starPlace}>
+        <div className={`chat-turn chat-turn-assistant${dim ? ' is-other-session' : ''}`} data-testid="chat-turn" data-role="assistant" data-other-session={fromOtherSession || undefined} data-turn-index={index} data-star-place={starPlace}>
             {starPlace && <StarPlaceChip place={starPlace} />}
             {segments.map((segment, segmentIndex) => {
                 const lastSegment = segmentIndex === segments.length - 1

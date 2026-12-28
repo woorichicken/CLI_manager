@@ -5,6 +5,7 @@ import { autoUpdater } from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
 import logoIcon from '../../resources/logo-final.png?asset'
 import Store from 'electron-store'
+import { validRule, validRules } from '../shared/chatVisibility'
 import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, DEFAULT_PHONE, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL, effectiveShortcuts, DEFAULT_LOOP_DETECTION, SETTINGS_CHANGED_CHANNEL, sessionStatusShown, withLiveSettingsKept } from '../shared/types'
 import { CHORD_TIMEOUT_MS, chordDigit, frameShortcutFor, type KeyPress } from '../shared/shortcutKeys'
 import { v4 as uuidv4 } from 'uuid'
@@ -4864,6 +4865,17 @@ app.whenReady().then(async () => {
     // Settings handlers
     ipcMain.handle('get-settings', () => {
         return store.get('settings')
+    })
+
+    ipcMain.handle('add-hide-rule', (_, rule: unknown) => {
+        if (!validRule(rule)) return false
+        const previous = store.get('settings') as UserSettings
+        const hideRules = [...(previous.chat?.hideRules ?? []), rule]
+        if (!validRules(hideRules)) return false
+        const settings = { ...previous, chat: { ...previous.chat, hideRules } }
+        commitSettings(settings)
+        broadcast(SETTINGS_CHANGED_CHANNEL, { changed: ['chat'], settings, previous })
+        return true
     })
 
     ipcMain.handle('save-settings', (_, settings: UserSettings) => {

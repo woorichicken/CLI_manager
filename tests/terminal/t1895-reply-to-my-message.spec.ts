@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { inputHash } from '../../src/main/ApiInputLog'
+import type { HideRule } from '../../src/shared/chatVisibility'
 import { splitReply } from '../../src/shared/replyTo'
 import { unwrapPastes } from '../../src/main/transcript/claudeTranscript'
 import { closeApp, launchAppWithWorkspaces, waitForBufferText, type LaunchResult } from './helpers'
@@ -25,7 +26,7 @@ test.afterEach(async () => {
     if (home) fs.rmSync(home, { recursive: true, force: true })
 })
 
-async function launch(mockFlags = '', mine = MINE): Promise<{ app: LaunchResult['app']; page: Page; transcript: string }> {
+async function launch(mockFlags = '', mine = MINE, hideRules: HideRule[] = []): Promise<{ app: LaunchResult['app']; page: Page; transcript: string }> {
     home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t1895-')))
     const project = path.join(home, 'release')
     const claude = path.join(home, 'claude')
@@ -45,7 +46,7 @@ async function launch(mockFlags = '', mine = MINE): Promise<{ app: LaunchResult[
     ctx = await launchAppWithWorkspaces([{ id: 'w-t1895', name: 'Release', path: project, sessions: [
         { id: AGENT, name: 'Date picker', cliSessionId: id, cliToolName: 'claude', cliCommand: mockAgent(path.join(home, 'bin'), transcript, 'claude', `--work-ms 4600 --restore-on-esc ${mockFlags}`) }
     ] }], {
-        settings: { phone: { enabled: true, port: 0 }, showHomeWorkspace: false, showSessionStatus: false, portMonitorEnabled: false },
+        settings: { chat: { hideRules }, phone: { enabled: true, port: 0 }, showHomeWorkspace: false, showSessionStatus: false, portMonitorEnabled: false },
         env: { CLAUDE_CONFIG_DIR: claude, CODEX_HOME: path.join(home, 'codex'), CLIMANAGER_HOME: path.join(home, 'clim'), CLIMANAGER_PHONE_TAILSCALE_STATUS: statusFile },
         userDataFiles: {
             'api-inputs.json': JSON.stringify({ version: 1, sessions: { [AGENT]: [
@@ -279,3 +280,37 @@ for (const theme of ['light', 'dark'] as const) {
         }
     })
 }
+
+test('T1898 a hidden message keeps its menu, reply and star, and both links open its group', async () => {
+    const { page } = await launch('', MINE, [
+        { id: 'dates', name: 'Dates', enabled: true, match: 'startsWith', text: 'Check the date', action: 'hide' },
+        { id: 'other', name: 'Release', enabled: true, match: 'startsWith', text: OTHER, action: 'hide' }
+    ])
+    await showChat(page, AGENT)
+    const chat = page.getByTestId('chat-view').locator('visible=true')
+    const group = chat.getByTestId('chat-hidden').filter({ hasText: 'Dates' })
+    const mine = chat.locator('[data-turn-index="4"]')
+    await group.getByRole('button', { name: 'Show' }).click()
+    await mine.locator('[data-chat-message-words]').click({ button: 'right' })
+    await expect(page.getByTestId('chat-menu-hide')).toBeVisible()
+    await page.getByTestId('chat-menu-reply').click({ timeout: 3000 })
+    await expect(replyCard(chat)).toContainText(MINE)
+    await mine.getByTestId('chat-star').click()
+    await expect(mine.getByTestId('chat-star')).toHaveAttribute('aria-pressed', 'true')
+    await composer(chat).fill(FOLLOWUP)
+    await composer(chat).press('Enter')
+    const quote = chat.getByTestId('chat-reply-quote')
+    await expect(quote).toBeVisible()
+    await group.getByRole('button', { name: 'Collapse' }).click()
+    await expect(mine).toHaveCount(0)
+    await quote.click()
+    await expect(mine).toHaveAttribute('data-message-found', '')
+    await expect(mine).toBeInViewport()
+    await group.getByRole('button', { name: 'Collapse' }).click()
+    await expect(mine).toHaveCount(0)
+    await page.getByTestId('sidebar-starred-toggle').click()
+    await page.getByTestId('sidebar-starred-words').click()
+    await expect(mine).toHaveAttribute('data-star-found', '')
+    await expect(mine).toBeInViewport()
+    await expect(chat.getByTestId('chat-hidden').first()).toContainText('2 hidden')
+})

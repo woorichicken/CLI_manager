@@ -11,7 +11,7 @@ import type { RemoteConnectionState } from './remoteSession'
  */
 
 import type { ItemState } from './bots'
-import type { ChatAgent } from './conversation'
+import type { ChatAgent, ChatPreferences } from './conversation'
 import type { PhoneSentAnswer } from './phoneInbox'
 import type { SessionWorkRole } from './sessionLabels'
 
@@ -41,7 +41,7 @@ export interface PhoneMac {
 
 /** GET /api/phone/me — who this request is. */
 export type PhoneMe =
-    | { access: 'full'; role: PhoneRole; via: PhoneVia; login?: string; deviceLabel?: string; macName?: string; macs?: PhoneMac[]; push?: PhonePushInfo; feedback?: PhoneFeedbackInfo; quickReplies?: string[]; quickReplyColors?: Record<string, string>; quickRepliesSet?: boolean; pinLastMessage?: boolean; foldWork?: false; progressReports?: true; otherSessionMessages?: 'hide'; dock?: true; chatSettingsRev?: string }
+    | { access: 'full'; role: PhoneRole; via: PhoneVia; login?: string; deviceLabel?: string; macName?: string; macs?: PhoneMac[]; push?: PhonePushInfo; feedback?: PhoneFeedbackInfo; quickReplies?: string[]; quickReplyColors?: Record<string, string>; quickRepliesSet?: boolean; pinLastMessage?: boolean; foldWork?: false; progressReports?: true; otherSessionMessages?: 'hide'; messageVisibility?: ChatPreferences['messageVisibility']; hideRules?: ChatPreferences['hideRules']; dock?: true; chatSettingsRev?: string }
     | { access: 'none'; reason: PhoneRefusal }
 
 /** `push` is absent when the Mac's alert key file is malformed: the page shows no bell. */

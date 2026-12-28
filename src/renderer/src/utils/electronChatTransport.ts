@@ -173,6 +173,7 @@ export const electronChatTransport: ChatTransport = {
     async revealPath(sessionId, path) {
         return window.api.revealInFinder(path.replace(/:\d+(:\d+)?$/, ''), cwdBySession.get(sessionId))
     },
+    addHideRule: rule => window.api.addHideRule(rule),
     openChatSettings: () => requestSettingsTab('chat'),
     async openPathInEditor(sessionId, path) {
         const match = /^(.+?)(?::(\d+))?(?::(\d+))?$/.exec(path)

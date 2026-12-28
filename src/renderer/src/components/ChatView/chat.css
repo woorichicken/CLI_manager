@@ -879,3 +879,22 @@ button.chat-attachment-chip:hover { background: rgba(255, 255, 255, 0.16); }
 .chat-turn[data-star-place="now"] > .chat-star-chip { color: #fbbf24; }
 .chat-scroll[data-star-picking] .chat-turn[data-turn-index]:not([data-star-place="now"]):hover::after { content: 'Move the star here'; color: #93c5fd; }
 .chat-scroll[data-star-picking] .chat-turn[data-star-place="was"]:hover > .chat-star-chip { display: none; }
+
+.chat-hidden {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 28px;
+    margin: 8px 0 3px;
+    font-size: var(--ds-control, 12px);
+    color: var(--chat-dim);
+}
+.chat-hidden::before, .chat-hidden::after {
+    content: '';
+    height: 1px;
+    flex: 1 0 8px;
+    background: currentColor;
+    opacity: .24;
+}
+.chat-hidden > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-hidden > :is(svg, button) { flex-shrink: 0; }

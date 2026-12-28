@@ -3,7 +3,7 @@ description: When a merged change needs work outside this repository that must w
 authority: The list of work that waits for an app release, and what to do once it ships
 status: active
 owner: maintainer
-last-reviewed: 2026-12-18
+last-reviewed: 2026-12-28
 ---
 
 # Release todos — work that waits for the release
@@ -43,6 +43,11 @@ whose version has shipped, then deletes them in a commit that says what was done
   - **Waits for**: the Mac mini's CLI Manager updated to 1.53.0 (`clim --on "Mac mini" doctor` answered 1.52.0 on 2026-12-18).
   - **Do**: on the Mac mini update the app; `other-macs` is already on there and the MacBook's `Mac mini` host already has `--cli-manager` (`clim hosts check "Mac mini"` → «ready to take this Mac's sessions»). Then open a real session for that host from the MacBook and turn the MacBook off — the session must keep running on the Mac mini.
   - **Not before**: the person is at both Macs; turning the MacBook off is theirs.
+
+- **Add `clim hide` for Chat visibility and rules** (5a5280ef, 2026-12-28)
+  - **Waits for** the installed app to answer `GET /v1/chat-visibility` with six `messageVisibility` entries and `GET /v1/hide-rules` with a `rules` array. Check the destination app too for `--on`.
+  - **Do** update `~/.claude/skills/climanager-session/scripts/clim.mjs`, its tests and help with the first supported version. Map `clim hide notice hide` to `PATCH /v1/chat-visibility/notice` with `{"action":"hide"}` and use GET to read it. List and inspect with `GET /v1/hide-rules` and `GET /v1/hide-rules/build`. Add with `POST /v1/hide-rules` and `{"id":"build","name":"Build reports","text":"[Build]","match":"contains","action":"dim"}`. Edit, disable or move with `PATCH /v1/hide-rules/build?rev=<rev>` and `{"name":"Build","enabled":false,"index":0}`. Remove with `DELETE /v1/hide-rules/build?rev=<rev>`. Read the current revision before changing a rule and report a 409 without retrying. Preview with `POST /v1/chat-visibility/preview` and `{"kind":"notice","text":"[Build] ready"}`.
+  - **Not before** the installed app supports the routes. Older apps return 404 for these paths. Do not fall back to replacing the list or changing the old shared switch.
 
 - **Check ⌘+ / ⌘- / ⌘0 inside an HTML document with the real keyboard** (fb-1128 5c6ddf8f, branch `fix/fb-1128-composer`)
   - **Waits for**: the release that carries the document zoom.

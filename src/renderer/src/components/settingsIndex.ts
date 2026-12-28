@@ -77,7 +77,7 @@ const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'chat', title: 'Show documents in the chat', keywords: 'html report page inline embed draw preview document' },
     { category: 'chat', title: 'Show progress reports', keywords: 'progress interim report commentary codex between steps work narration' },
     { category: 'chat', title: 'Send to a Mac', keywords: 'mac host remote ampersand & symbol trigger session open' },
-    { category: 'chat', title: 'Messages from other sessions', keywords: 'other session api control autocron dim hide from mine' },
+    { category: 'chat', title: 'Message visibility', keywords: 'messages from other sessions api control autocron dim hide from mine rules contains text hooks notices finished subagent' },
     { category: 'chat', title: 'Keep my last message on top', keywords: 'pin last message top' },
     { category: 'chat', title: 'Open files in the app', keywords: 'file files preview open' },
     { category: 'chat', title: 'Quick replies', keywords: 'quick reply replies chip chips phrase colour color' },

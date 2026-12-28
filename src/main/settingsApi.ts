@@ -11,6 +11,8 @@ import { MAC_MENTION_TRIGGERS } from '../shared/macMention'
 import { normalizeLinkScheme } from '../renderer/src/utils/terminalLinks'
 import { cleanQuickReplies, DEFAULT_QUICK_REPLIES, keepQuickReplyColors, type ChatPreferences, type QuickReplyColor } from '../shared/conversation'
 import { BOTS_FOLDER_MAX, HIDDEN_BOTS_MAX, isBotsFolder, isHiddenBotEntry } from '../shared/bots'
+import { validRules, visibilityPatch } from '../shared/chatVisibility'
+import { isMessageKind } from './chatVisibilityApi'
 import { checkQuickReplyColor, checkQuickReplyText, tooManyQuickReplies } from './quickReplyApi'
 import { changeShortcuts, type SavedShortcuts } from './shortcutApi'
 
@@ -188,9 +190,9 @@ const email: Check = (value) => {
     return /^[^\s@]+@[^\s@]+$/.test(checked.value as string) ? checked : bad('must be an email address')
 }
 
-const CHAT_LOCKED = 'Only the quick replies of Settings › Chat are open to the API.'
+const CHAT_LOCKED = 'Only quick replies, message visibility and text rules in Settings › Chat are open to the API.'
 const DICTATION_LOCKED = 'The dictation log keeps microphone text and sound (decision 0012) — only the person turns it on or off.'
-const CHAT_LOCKED_FIELDS: Record<Exclude<keyof ChatPreferences, 'quickReplies' | 'quickReplyColors' | 'showQuickReplies'>, string> = {
+const CHAT_LOCKED_FIELDS: Record<Exclude<keyof ChatPreferences, 'quickReplies' | 'quickReplyColors' | 'showQuickReplies' | 'messageVisibility' | 'hideRules'>, string> = {
     enterSends: CHAT_LOCKED,
     returnSendsOnTouch: CHAT_LOCKED,
     pinLastMessage: CHAT_LOCKED,
@@ -199,7 +201,7 @@ const CHAT_LOCKED_FIELDS: Record<Exclude<keyof ChatPreferences, 'quickReplies' |
     progressReports: 'Not kept here — the setting is showProgressReports.',
     macMention: 'Not kept here — the setting is macMention.',
     inlineDocuments: 'Not kept here — the setting is showDocumentsInChat.',
-    otherSessionMessages: CHAT_LOCKED,
+    otherSessionMessages: 'Use chat.messageVisibility to set the display of each kind of message.',
     dictationLocale: CHAT_LOCKED,
     dictationLog: DICTATION_LOCKED,
     dictationLogAudio: DICTATION_LOCKED
@@ -227,6 +229,14 @@ const chatFields = object({
     quickReplies,
     quickReplyColors,
     showQuickReplies: boolean,
+    messageVisibility: (value) => {
+        if (!isRecord(value)) return bad('must be an object')
+        for (const [kind, action] of Object.entries(value)) {
+            if (!isMessageKind(kind) || (action !== 'dim' && action !== 'show' && action !== 'hide')) return bad('must pair each known kind with show, dim or hide')
+        }
+        return good(value)
+    },
+    hideRules: (value) => validRules(value) ? good(value) : bad('must be a list of up to 100 valid rules with unique ids and match texts'),
     ...Object.fromEntries(Object.keys(CHAT_LOCKED_FIELDS).map((field) => [field, good]))
 })
 
@@ -235,6 +245,9 @@ const chat: Check = (value, current) => {
     const checked = chatFields(value, current)
     if (!checked.ok) return checked
     const { quickReplyColors: colors, ...rest } = checked.value as ChatPreferences
+    if (isRecord(value) && isRecord(value.messageVisibility) && rest.messageVisibility) {
+        Object.assign(rest, visibilityPatch(isRecord(current) ? current : {}, rest.messageVisibility))
+    }
     const replies = cleanQuickReplies(rest.quickReplies ?? DEFAULT_QUICK_REPLIES)
     const sent = isRecord(value) && isRecord(value.quickReplyColors) ? Object.keys(value.quickReplyColors).map((reply) => reply.trim()) : []
     const stray = sent.find((reply) => !replies.includes(reply))

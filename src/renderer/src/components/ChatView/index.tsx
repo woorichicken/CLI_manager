@@ -3,6 +3,9 @@ import { AlertTriangle, ArrowDown, Bot, Clock, CornerRightUp, Loader2, Search, T
 import type { ChatCommand, ChatForkRequest, ChatOpenMode, ChatPreferences, ChatSendOptions, ChatSendResult, ChatThread, ChatAgent, ChatTransport, ConversationSnapshot, ConversationTurn } from '../../../../shared/conversation'
 import { CHAT_TURN_LIMIT, CHAT_TURN_MAX, retryWords } from '../../../../shared/conversation'
 import { isMac } from '../../utils/platform'
+import { RuleDialog } from './RuleDialog'
+import { HiddenMessages } from './HiddenMessages'
+import { groupRows, messageRows, type MessageRow } from './messageRows'
 import { ChatTurn } from './ChatTurn'
 import { endedOnAnswer } from './workBlocks'
 import { appendDraft, Composer, type ComposerHandle } from './Composer'
@@ -271,6 +274,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
      */
     const hideAgents = useHidesAgents()
     /** the right-click menu over the conversation (62653864) */
+    const [ruleMessage, setRuleMessage] = useState<string | null>(null)
     const [chatMenu, setChatMenu] = useState<ChatMenuTarget | null>(null)
     const closeChatMenu = useCallback(() => setChatMenu(null), [])
     const replyInBox = useCallback((reply: ReplyTo) => composer.current?.replyTo(reply), [])
@@ -281,6 +285,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const [returnedPrompt, setReturnedPrompt] = useState<ReturnedDraft | null>(() => returnedPrompts.get(sessionId) ?? null)
     useEffect(() => {
         setOnlyMine(false)
+        setRuleMessage(null)
+        setChatMenu(null)
         setFind({ open: false, focus: 0 })
     }, [sessionId])
     const refreshThreads = useRef<(() => void) | null>(null)
@@ -835,15 +841,19 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     }, [agent, turns, returnedPrompt])
     // what the agent said back to another session's message: dim with it, or hidden with it (efa3932b r2)
     const apiReplies = useMemo(() => apiReplyTurns(turns), [turns])
-    const hideOtherSessions = preferences.otherSessionMessages === 'hide'
-    // the toggle is offered only where it changes something: another session wrote here, and Settings shows it
-    const hasOtherSessions = useMemo(() => turns.some((turn) => turn.via), [turns])
-    agentsChipShown.current = hasOtherSessions && !hideOtherSessions
+    const rows = useMemo(() => messageRows(turns, preferences), [turns, preferences.otherSessionMessages, preferences.messageVisibility, preferences.hideRules])
+    const hiddenByRule = (index: number) => rows[index]?.every(row => row.decision.action === 'hide')
+    const hasOtherSessions = useMemo(() => rows.some(group => group.some(row => row.turn.via && row.decision.action !== 'hide')), [rows])
+    agentsChipShown.current = hasOtherSessions
     const turnFilters = useMemo<TurnFilters>(
-        () => ({ onlyMine, hideAgents, hideBySettings: hideOtherSessions, hiddenTurns, apiReplies }),
-        [onlyMine, hideAgents, hideOtherSessions, hiddenTurns, apiReplies]
+        () => ({ onlyMine, hideAgents, hideBySettings: false, hiddenTurns, apiReplies }),
+        [onlyMine, hideAgents, hiddenTurns, apiReplies]
     )
-    const filteredOut = useMemo(() => turnsFilteredOut(turns, turnFilters), [turns, turnFilters])
+    const filteredOut = useMemo(() => {
+        if (!onlyMine && !hideAgents) return null
+        const otherHidden = rows.some(group => group.some(row => row.decision.kind === 'other' && row.decision.action === 'hide'))
+        return turnsFilteredOut(turns, { ...turnFilters, hideBySettings: otherHidden && !hasOtherSessions })
+    }, [turns, turnFilters, hasOtherSessions, rows, onlyMine, hideAgents])
     const showFilteredTurns = (chips: readonly ChatFilter[]): void => {
         if (chips.includes('mine')) setOnlyMine(false)
         if (chips.includes('agents')) setHidesAgents(false)
@@ -852,43 +862,36 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         () =>
             turns.flatMap((turn, index) => {
                 // the person's own messages: not a stopped prompt, not words the Control API typed (efa3932b)
-                if (turn.role !== 'user' || turn.via || hiddenTurns.has(index)) return []
+                if (turn.role !== 'user' || turn.via || hiddenTurns.has(index) || hiddenByRule(index)) return []
                 const words = splitReply(userTurnWords(turn)).words.replace(/\n\n/g, ' ')
                 return words ? [{ index, words }] : []
             }),
-        [turns, hiddenTurns]
+        [turns, hiddenTurns, rows]
     )
     const lastSaid = preferences.pinLastMessage === true ? rail.at(-1) ?? null : null
     lastSaidIndex.current = lastSaid?.index ?? null
     // runs after the scroll position above is settled (useLayoutEffect, in order)
     useLayoutEffect(measureLastSaid, [measureLastSaid, snapshot, sessionId, lastSaid?.index])
-    const jumpTo = (index: number): boolean => {
-        const target = scroller.current?.querySelector(`[data-turn-index="${index}"]`)
-        if (!target) return false
+    const jumpTo = (index: number) => {
+        const selector = `[data-turn-index="${index}"]`
+        const target = scroller.current?.querySelector<HTMLElement>(`${selector}:has([data-chat-message-words], [data-testid="chat-answer"])`)
+            ?? scroller.current?.querySelector<HTMLElement>(selector)
+        if (!target) return
         pinned.current = false
         target.scrollIntoView({ block: 'start' })
-        return true
+        return target
     }
-    /** a turn shown and lit a moment — after the next render, when it is one the view has to draw first */
-    const revealAt = useRef<number | null>(null)
-    const revealAs = useRef<'turn' | 'star' | 'answer' | 'message'>('turn')
-    const revealTurn = (index: number, as: 'turn' | 'star' | 'answer' | 'message' = 'turn'): void => {
-        revealAt.current = index
-        revealAs.current = as
-        setRevealTick((tick) => tick + 1)
-    }
-    const [revealTick, setRevealTick] = useState(0)
+    const [reveal, setReveal] = useState<{ index: number; as: 'turn' | 'star' | 'answer' | 'message' } | null>(null)
+    const revealTurn = (index: number, as: 'turn' | 'star' | 'answer' | 'message' = 'turn'): void => setReveal({ index, as })
     useLayoutEffect(() => {
-        const index = revealAt.current
-        if (index === null) return
-        revealAt.current = null
-        if (!jumpTo(index)) return
-        const turn = scroller.current?.querySelector<HTMLElement>(`[data-turn-index="${index}"]`)
+        if (!reveal) return
+        setReveal(null)
+        const turn = jumpTo(reveal.index)
         if (!turn) return
-        turn.toggleAttribute('data-star-found', revealAs.current === 'star')
-        turn.toggleAttribute('data-answer-found', revealAs.current === 'answer')
-        turn.toggleAttribute('data-message-found', revealAs.current === 'message')
-        if (revealAs.current !== 'turn' && scroller.current) {
+        turn.toggleAttribute('data-star-found', reveal.as === 'star')
+        turn.toggleAttribute('data-answer-found', reveal.as === 'answer')
+        turn.toggleAttribute('data-message-found', reveal.as === 'message')
+        if (reveal.as !== 'turn' && scroller.current) {
             const box = scroller.current
             const room = Math.max(STAR_ROOM_ABOVE_PX, (box.clientHeight - turn.offsetHeight) / 2)
             // near either end the turn cannot reach that height: measured from where it is, it still stays in view
@@ -900,7 +903,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         window.setTimeout(() => turn.classList.remove('chat-turn-found'), FOUND_LIGHT_MS)
         onScroll()
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [revealTick, onlyMine])
+    }, [reveal])
     /**
      * «Mine» (fb-1201 23e5f21f): a press on one of the person's messages shows it in the whole conversation. Not a
      * press that ends a text selection, nor one on its copy button or a link inside it.
@@ -997,12 +1000,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const replyToTurn = useCallback((index: number): void => {
         const turn = snapshotRef.current?.turns[index]
         if (!turn) return
-        if (turn.role === 'assistant') {
-            replyInBox({ at: turn.end_ts ?? turn.ts, quote: answerOpening(answerText(turn), REPLY_HEAD_MAX) })
-        } else if (!turn.via) {
-            const quote = cutQuote(copyableUserWords(turn), REPLY_HEAD_MAX)
-            if (quote) replyInBox({ target: 'user', at: turn.ts, quote })
-        }
+        const reply = wholeReply(turn)
+        if (reply) replyInBox(reply)
     }, [replyInBox])
     const readPick = (): { reply: ReplyTo; range: Range; text: string } | null => {
         const selection = window.getSelection()
@@ -1128,11 +1127,16 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                     } : undefined}
                     data-testid="chat-scroll" data-only-mine={onlyMine ? 'true' : undefined}
                     onContextMenu={touch || starPick ? undefined : (event) => {
-                        const text = chatMenuText(event.target, event.currentTarget)
+                        const selected = chatMenuText(event.target, event.currentTarget)
+                        const bubble = (event.target as Element).closest('.chat-user-bubble')?.closest<HTMLElement>('[data-turn-index]')
+                        const turn = bubble && turns[Number(bubble.dataset.turnIndex)]
+                        const message = turn && transport.addHideRule && !readOnly ? splitReply(userTurnWords(turn)).words : undefined
+                        const text = selected || message
                         if (!text) return
                         event.preventDefault()
                         const pick = readPick()
-                        setChatMenu({ x: event.clientX, y: event.clientY, text, ...(pick?.text === text ? { reply: pick.reply } : {}) })
+                        const reply = pick?.text === text ? pick.reply : !selected && turn && canReply ? wholeReply(turn) : undefined
+                        setChatMenu({ x: event.clientX, y: event.clientY, text, message, bubbleOnly: !selected, reply })
                     }}>
                     <div className="chat-column" ref={column}>
                         {typeof lead === 'function' ? lead(keepPlace) : lead}
@@ -1153,7 +1157,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         ) : snapshot.unavailable ? (
                             <Unavailable snapshot={snapshot} onOpenTerminal={() => onOpenTerminal()} />
                         ) : (
-                            <Turns snapshot={snapshot} places={turnPlaces} answerNumbers={answerNumbers} foldWork={preferences.foldWork !== false} onFork={openFork} starMarks={starMarks} onStar={transport.stars && !readOnly ? pressStar : undefined} starNoting={starPick ? null : starNoting} onStarNote={noteStar} starPlaces={starPick?.places} onReply={canReply ? replyToTurn : undefined} progressReports={preferences.progressReports === true} onShowEarlier={showEarlier} threads={threads} onOpenThread={isThread ? undefined : sidePanel ? openThread : threadsAsSessions && !embedded ? openThreadAsSession : undefined} threadView={threadTurnsOnly} hasEarlierThreadReplies={earlierThreadReplies} filters={turnFilters}
+                            <Turns revealIndex={reveal?.index} rows={rows} snapshot={snapshot} places={turnPlaces} answerNumbers={answerNumbers} foldWork={preferences.foldWork !== false} onFork={openFork} starMarks={starMarks} onStar={transport.stars && !readOnly ? pressStar : undefined} starNoting={starPick ? null : starNoting} onStarNote={noteStar} starPlaces={starPick?.places} onReply={canReply ? replyToTurn : undefined} progressReports={preferences.progressReports === true} onShowEarlier={showEarlier} threads={threads} onOpenThread={isThread ? undefined : sidePanel ? openThread : threadsAsSessions && !embedded ? openThreadAsSession : undefined} threadView={threadTurnsOnly} hasEarlierThreadReplies={earlierThreadReplies} filters={turnFilters}
                                 notice={filteredOut && <FilteredOutNotice result={filteredOut} onShow={showFilteredTurns} onOpenSettings={transport.openChatSettings} />} />
                         )}
                         {sent.length > 0 && (
@@ -1294,7 +1298,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                                         title={chipTitle(onlyMine ? 'Show the whole conversation' : 'Show only your messages — not answers, nor messages other sessions sent', 'chatOnlyMine')} onClick={() => setOnlyMine((on) => !on)}>
                                         <UserRound size={12} aria-hidden="true" /> {onlyMine ? 'Only mine' : 'Mine'}
                                     </button>
-                                    {hasOtherSessions && !hideOtherSessions && (
+                                    {hasOtherSessions && (
                                         <button type="button" className="chat-chip chat-mine-toggle" data-testid="chat-hide-agents" aria-pressed={hideAgents}
                                             aria-label={hideAgents ? 'Agents hidden' : 'Agents'}
                                             title={chipTitle(hideAgents ? 'Show what other sessions sent — in every chat' : 'Hide what other sessions sent, and the answers to it — in every chat', 'chatHideAgents')} onClick={() => setHidesAgents(!hideAgents)}>
@@ -1311,7 +1315,9 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         )}
                     </div>
                 </div>
-                {chatMenu && <ChatContextMenu target={chatMenu} sessionId={sessionId} transport={transport} onClose={closeChatMenu} onReply={replyInBox} />}
+                {chatMenu && <ChatContextMenu target={chatMenu} sessionId={sessionId} transport={transport} onClose={closeChatMenu} onReply={replyInBox} onHide={setRuleMessage} />}
+                {ruleMessage && transport.addHideRule && <RuleDialog message={ruleMessage} rules={preferences.hideRules ?? []}
+                    onClose={() => setRuleMessage(null)} onSave={transport.addHideRule} />}
                 {gallery && <ImageLightbox images={gallery.images} start={gallery.index} onClose={() => setGallery(null)} />}
                 {chatNotice && (
                     <div data-remote-file-notice role="status" className="absolute left-1/2 -translate-x-1/2 bottom-24 z-30 max-w-[80%] flex items-start gap-2 pl-3 pr-1.5 py-1.5 rounded-md bg-[#1b1d24] border border-white/15 shadow-xl text-xs text-gray-200">
@@ -1447,7 +1453,14 @@ function PinnedLastMessage({ words, onGo }: { words: string; onGo: () => void })
     )
 }
 
-function Turns({ snapshot, places, answerNumbers = null, foldWork, onFork, starMarks, onStar, starNoting, onStarNote, starPlaces, onReply, progressReports, onShowEarlier, threads, onOpenThread, threadView, hasEarlierThreadReplies, filters, notice }: { snapshot: ConversationSnapshot; places: Map<ConversationTurn, number>; answerNumbers?: Map<ConversationTurn, number> | null; foldWork: boolean; onFork?: (index: number, options: boolean) => void; starMarks: ReadonlyMap<ConversationTurn, string>; onStar?: (index: number) => void; starNoting: ConversationTurn | null; onStarNote: (text: string | null) => void; starPlaces?: ReadonlyMap<ConversationTurn, StarPlace>; onReply?: (index: number) => void; progressReports: boolean; onShowEarlier: () => void; threads: ChatThread[]; onOpenThread?: (childId: string) => void; threadView?: boolean; hasEarlierThreadReplies?: boolean; filters: TurnFilters; notice?: ReactNode }) {
+function wholeReply(turn: ConversationTurn): ReplyTo | undefined {
+    if (turn.role === 'assistant') return { at: turn.end_ts ?? turn.ts, quote: answerOpening(answerText(turn), REPLY_HEAD_MAX) }
+    if (turn.via) return
+    const quote = cutQuote(copyableUserWords(turn), REPLY_HEAD_MAX)
+    if (quote) return { target: 'user', at: turn.ts, quote }
+}
+
+function Turns({ revealIndex, rows, snapshot, places, answerNumbers = null, foldWork, onFork, starMarks, onStar, starNoting, onStarNote, starPlaces, onReply, progressReports, onShowEarlier, threads, onOpenThread, threadView, hasEarlierThreadReplies, filters, notice }: { revealIndex?: number; rows: MessageRow[][]; snapshot: ConversationSnapshot; places: Map<ConversationTurn, number>; answerNumbers?: Map<ConversationTurn, number> | null; foldWork: boolean; onFork?: (index: number, options: boolean) => void; starMarks: ReadonlyMap<ConversationTurn, string>; onStar?: (index: number) => void; starNoting: ConversationTurn | null; onStarNote: (text: string | null) => void; starPlaces?: ReadonlyMap<ConversationTurn, StarPlace>; onReply?: (index: number) => void; progressReports: boolean; onShowEarlier: () => void; threads: ChatThread[]; onOpenThread?: (childId: string) => void; threadView?: boolean; hasEarlierThreadReplies?: boolean; filters: TurnFilters; notice?: ReactNode }) {
     const agent = snapshot.agent ?? 'claude'
     const hidden = snapshot.totalTurns - snapshot.turns.length
     const previousGroups = useRef<ThreadGroups>(new Map())
@@ -1457,6 +1470,45 @@ function Turns({ snapshot, places, answerNumbers = null, foldWork, onFork, starM
         previousGroups.current = groups
         return groups
     }, [threads, completeClaude])
+    const groups = useMemo(() => groupRows(rows, filters), [rows, filters])
+    const targetRows = revealIndex === undefined ? undefined : rows[revealIndex]
+    const target = targetRows?.find(row => row.turn.parts.some(part => part.kind === 'text')) ?? targetRows?.[0]
+    const rowKey = (row: MessageRow) => {
+        const original = snapshot.turns[row.index]
+        return [snapshot.sessionId, snapshot.conversationId, places.get(original), original.ts, rows[row.index].indexOf(row)].join('-')
+    }
+    const render = (row: MessageRow) => {
+        const { index } = row
+        const turn = snapshot.turns[index]
+        return (
+            <ChatTurn
+                key={rowKey(row)}
+                turn={row.turn}
+                noticeReply={turn.role === 'assistant' && snapshot.turns[index - 1]?.via?.client === 'notice'}
+                index={index}
+                last={index === snapshot.turns.length - 1}
+                working={snapshot.working}
+                waiting={snapshot.prompt !== null}
+                agent={agent}
+                foldWork={foldWork}
+                onFork={agent === 'agy' || agent === 'opencode' ? undefined : onFork}
+                threads={threadsForTurn(threadGroups, turn.ts, hidden + index)}
+                onOpenThread={onOpenThread}
+                sessionId={snapshot.sessionId}
+                sessionName={snapshot.sessionName}
+                answerNumber={answerNumbers?.get(turn)}
+                answerTotal={answerNumbers?.size}
+                fromOtherSession={Boolean(turn.via || filters.apiReplies?.has(index))}
+                dim={row.decision.action === 'dim'}
+                starred={starMarks.has(turn)}
+                onStar={onStar}
+                onStarNote={turn === starNoting ? onStarNote : undefined}
+                starPlace={starPlaces?.get(turn)}
+                onReply={onReply}
+                progressReports={progressReports}
+            />
+        )
+    }
     return (
         <>
             {(threadView ? hasEarlierThreadReplies : snapshot.truncated || hidden > 0) && (
@@ -1474,38 +1526,10 @@ function Turns({ snapshot, places, answerNumbers = null, foldWork, onFork, starM
                 </div>
             )}
             {(snapshot.turns.length === 0 || onlyLeftOutTurns(snapshot.turns, filters)) && <NoTurnsYet />}
-            {snapshot.turns.map((turn, index) => {
-                if (!turnShown(turn, index, filters)) return null
-                const fromOtherSession = Boolean(turn.via) || Boolean(filters.apiReplies?.has(index))
-                return (
-                <ChatTurn
-                    key={`${places.get(turn)}-${turn.ts ?? ''}`}
-                    turn={turn}
-                    noticeReply={turn.role === 'assistant' && snapshot.turns[index - 1]?.via?.client === 'notice'}
-                    index={index}
-                    last={index === snapshot.turns.length - 1}
-                    working={snapshot.working}
-                    waiting={snapshot.prompt !== null}
-                    agent={agent}
-                    foldWork={foldWork}
-                    onFork={agent === 'agy' || agent === 'opencode' ? undefined : onFork}
-                    threads={threadsForTurn(threadGroups, turn.ts, hidden + index)}
-                    onOpenThread={onOpenThread}
-                    sessionId={snapshot.sessionId}
-                    sessionName={snapshot.sessionName}
-                    answerNumber={answerNumbers?.get(turn)}
-                    answerTotal={answerNumbers?.size}
-                    fromOtherSession={fromOtherSession}
-                    starred={starMarks.has(turn)}
-                    onStar={onStar}
-                    onStarNote={turn === starNoting ? onStarNote : undefined}
-                    starPlace={starPlaces?.get(turn)}
-                    onReply={onReply}
-                    progressReports={progressReports}
-                />
-                )
-            })}
-            {notice}
+            {groups.map(group => group[0].decision.action === 'hide'
+                ? <HiddenMessages reveal={!!target && group.includes(target)} key={'hidden-' + rowKey(group[0])} rows={group} render={render} />
+                : render(group[0]))}
+            {groups.length === 0 && notice}
         </>
     )
 }
@@ -1531,7 +1555,7 @@ function FilteredOutNotice({ result, onShow, onOpenSettings }: { result: Filtere
             <p>{summary}</p>
             {settings && (
                 <p className="chat-empty-note" data-testid="chat-filtered-out-settings">
-                    Settings › Chat › Messages from other sessions is set to Hide{onOpenSettings ? '.' : ' on the Mac.'}
+                    Settings › Chat › Other sessions &amp; API is set to Hide{onOpenSettings ? '.' : ' on the Mac.'}
                 </p>
             )}
             {(showChips || openSettings) && (

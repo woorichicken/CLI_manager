@@ -1,4 +1,5 @@
 import { cleanQuickReplies, DEFAULT_QUICK_REPLIES, keepQuickReplyColors, mergeEditedList, type ChatPreferences } from './conversation'
+import { mergeVisibility, preserveVisibility } from './chatVisibility'
 import type { HostMemo } from './hostMemo'
 import type { MemoStars } from './memoStars'
 import { sameChord } from './shortcutKeys'
@@ -443,7 +444,10 @@ export const LIVE_SETTINGS = ['phone', 'controlApi', 'agentHooks', 'usageAlerts'
 
 /** What a window's save of the whole settings writes over `saved`. */
 export function withLiveSettingsKept(settings: UserSettings, saved: UserSettings | undefined): UserSettings {
-    return saved ? withChangedSettings(settings, saved, LIVE_SETTINGS.filter((key) => saved[key] !== undefined)) : settings
+    if (!saved) return settings
+    const next = withChangedSettings(settings, saved, LIVE_SETTINGS.filter((key) => saved[key] !== undefined))
+    if (saved.chat?.messageVisibility || saved.chat?.hideRules) next.chat = preserveVisibility(next.chat, saved.chat)
+    return next
 }
 
 /**
@@ -467,7 +471,7 @@ export function withChangedSettings(copy: UserSettings, saved: UserSettings, cha
 function mergeObjectSetting(key: keyof UserSettings, edited: Record<string, unknown>, saved: Record<string, unknown>, loaded: unknown): Record<string, unknown> {
     const merged = mergeChangedFields(edited, saved, loaded)
     const before = isPlainObject(loaded) ? loaded : {}
-    if (key === 'chat') return { ...merged, ...mergeQuickReplies(edited, saved, before) }
+    if (key === 'chat') return { ...merged, ...mergeQuickReplies(edited, saved, before), ...mergeVisibility(edited, saved, before) }
     if (key === 'keyboard' && isPlainObject(edited.shortcuts)) return { ...merged, shortcuts: mergeShortcuts(edited.shortcuts, saved.shortcuts, before.shortcuts) }
     return merged
 }

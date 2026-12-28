@@ -1,4 +1,7 @@
 import { test, expect } from '@playwright/test'
+import type { ConversationSnapshot } from '../../src/shared/conversation'
+import { messageRows } from '../../src/renderer/src/components/ChatView/messageRows'
+import { reuseUnchangedTurns } from '../../src/renderer/src/components/ChatView/useConversation'
 import { openComponentPage, type ComponentPage } from './fixtures/component-page'
 
 /**
@@ -106,7 +109,27 @@ const OPS: Record<string, () => boolean | void> = {
     thread: () => { const r = record[shown]; const at = below(r.turns.length); const turn = r.turns[at]; const one = pick(threads) as Any; if (one && chance(0.6)) { const next = { ...one, status: pick(['working', 'waiting', 'idle']), replies: below(5) }; if (chance(0.5)) next.lastActivityAt = now - below(9) * 60_000; threads = threads.map((item) => (item === one ? next : item)) } else if (turn?.role === 'assistant') threads = [...threads.slice(-3), { childId: 't' + ++made, name: pick(WORDS), turnTs: turn.ts, turnIndex: r.unread + at, forkedAt: 1, status: 'idle', lastActivityAt: now, replies: 0 }]; tell(threaded) },
     pick: () => { const star = pick(stars) as Any; picked = picked || !star ? null : { sessionId: shown, starId: star.id, first: star }; tell(picking) },
     silent: () => { const turn = someTurn(); if (turn?.role === 'user') setOrDrop(turn, 'done', { at: minutesAgo(below(3000)), ms: below(90_000), noReply: true }); return true },
-    settings: () => { preferences = { foldWork: chance(0.5), progressReports: chance(0.5), otherSessionMessages: pick(['show', 'hide']) }; tell(drawn) },
+    settings: () => { preferences = { ...preferences, foldWork: chance(0.5), progressReports: chance(0.5), otherSessionMessages: pick(['dim', 'hide']) }; tell(drawn) },
+    hook: () => {
+        const turn = person()
+        turn.parts.splice(0, chance(0.5) ? 1 : 0, { kind: 'hook', text: '[Build] ' + sentence() })
+        record[shown].turns.push(turn)
+        return true
+    },
+    taskResult: () => {
+        const turn = person()
+        const task = { id: 'task-' + ++made, title: pick(WORDS), agent: 'worker', model: null, status: 'completed', duration_ms: 2100, turns: 2, tool_calls: 1, tokens: 50, result: sentence() }
+        turn.parts.push({ kind: 'task_result', tasks: [task] })
+        if (chance(0.5)) turn.parts.unshift({ kind: 'hook', text: '[Build] ' + sentence() })
+        record[shown].turns.push(turn)
+        return true
+    },
+    visibility: () => {
+        const action = () => pick(['show', 'dim', 'hide'])
+        preferences = { ...preferences, messageVisibility: { hook: action(), taskResult: action(), other: action() },
+            hideRules: [{ id: 'rule', name: 'Build', text: pick(['[Build]', 'alpha']), match: pick(['startsWith', 'contains']), enabled: chance(0.8), action: pick(['dim', 'hide']) }] }
+        tell(drawn)
+    },
     nextDay: () => { now += (1 + below(30)) * 3_600_000; return true },
     otherSession: () => { shown = shown === 'a' ? 'b' : 'a'; tell(drawn) }
 }
@@ -129,7 +152,7 @@ const written = (node: Node): string => {
 }
 /** Clocks that count on their own ("5m ago", "Working… 3s") started at different times in the two. */
 /** Nothing until the page is drawn for this step. */
-const turnsOf = (name: string): string => [...document.querySelectorAll('[data-chat="' + name + '"][data-step="' + step + '"] .chat-column > :is([data-testid="chat-turn"], [data-testid="chat-older-note"], [data-testid="chat-no-turns-yet"], [data-testid="chat-filtered-out"])')]
+const turnsOf = (name: string): string => [...document.querySelectorAll('[data-chat="' + name + '"][data-step="' + step + '"] .chat-column > :is([data-testid="chat-turn"], [data-testid="chat-older-note"], [data-testid="chat-no-turns-yet"], [data-testid="chat-filtered-out"], [data-testid="chat-hidden"])')]
     .map(written).join('\\n').replace(/just now|\\d+[mhd] ago/g, 'AGO').replace(/Working…[^<]*/g, 'Working…')
 
 Object.assign(window, {
@@ -193,6 +216,40 @@ let view: ComponentPage
 test.beforeAll(async () => { view = await openComponentPage(ENTRY) })
 test.afterAll(async () => view.close())
 
+test('T1604 unchanged mixed turns reuse every piece as rules and neighbouring answers change', () => {
+    const before: ConversationSnapshot = {
+        sessionId: 's', agent: 'claude', totalTurns: 2, truncated: false, working: false, prompt: null, queued: [], meta: null, revision: 1,
+        turns: [
+            { role: 'user', ts: null, parts: [
+                { kind: 'hook', text: '[Build] started' },
+                { kind: 'text', text: 'Run tests' },
+                { kind: 'task_result', tasks: [{ id: 'task', title: 'Tests', agent: 'worker', model: null, status: 'completed', duration_ms: 1000, turns: 1, tool_calls: 1, tokens: 50, result: 'OK' }] },
+                { kind: 'text', text: 'Report back' }
+            ] },
+            { role: 'assistant', ts: null, parts: [{ kind: 'text', text: 'Running' }] }
+        ]
+    }
+    const first = messageRows(before.turns, {})
+    const update = structuredClone(before)
+    update.turns[1].parts = [{ kind: 'text', text: 'Done' }]
+    const next = reuseUnchangedTurns(before, update)
+    const rows = messageRows(next.turns, {
+        messageVisibility: { taskResult: 'hide' },
+        hideRules: [{ id: 'rule', name: 'Build', text: '[Build]', enabled: true, match: 'startsWith', action: 'dim' }]
+    })
+    expect(first[0].map(row => row.decision.action)).toEqual(['show', 'show', 'show', 'show'])
+    expect(rows[0].map(row => row.decision.action)).toEqual(['dim', 'show', 'hide', 'show'])
+    rows[0].forEach((row, i) => expect(row.turn).toBe(first[0][i].turn))
+    expect(rows[1][0].turn).toBe(update.turns[1])
+    const changed = structuredClone(next)
+    const result = changed.turns[0].parts[2]
+    if (result.kind !== 'task_result') throw new Error('Expected a task result')
+    result.tasks[0].title = 'Build'
+    const fresh = messageRows(reuseUnchangedTurns(next, changed).turns, {})
+    expect(fresh[0][2].turn).not.toBe(rows[0][2].turn)
+    expect(fresh[0][2].turn.parts).toEqual([result])
+})
+
 for (const seed of [FIRST_SEED, FIRST_SEED + 1, FIRST_SEED + 2]) {
     test(`T1604 the chat left open shows what one opened now shows, walk ${seed}`, async () => {
         const walk = await view.page.evaluate(([from, steps]) => (window as unknown as Walker).walk(from, steps), [seed, STEPS] as const)
@@ -200,6 +257,7 @@ for (const seed of [FIRST_SEED, FIRST_SEED + 1, FIRST_SEED + 2]) {
         expect({ after: walk.recent, kept: walk.kept?.slice(Math.max(0, at - 120), at + 120) }, 'the two chats differ').toEqual({ after: undefined, kept: undefined })
         expect(walk.compared).toBe(STEPS)
         expect(Object.keys(walk.ran).length).toBeGreaterThan(25)
+        expect(Object.keys(walk.ran)).toEqual(expect.arrayContaining(['hook', 'taskResult', 'visibility']))
         console.log(`walk ${seed}: ${walk.compared} comparisons`)
     })
 }

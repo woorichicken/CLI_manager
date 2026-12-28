@@ -3,7 +3,7 @@ description: When changing how an external AI drives sessions (Control API), or 
 authority: Rationale for the AI Control API's transport, access rule, and busy/idle detection
 status: active
 owner: maintainer
-last-reviewed: 2026-12-17
+last-reviewed: 2026-12-28
 ---
 
 # 0005. An AI drives sessions through an opt-in local HTTP API
@@ -56,7 +56,12 @@ JSON-only responses) at `/mcp` so Claude Code can use it as a tool server with o
   key's access and reason — [`../architecture/control-api.md`](../architecture/control-api.md#settings).
   *(2026-12-23, person's request)* Quick replies and keyboard shortcuts opened too, with a route per item beside the
   whole patch: a list that can only be sent whole loses one of two edits made at the same time. The rest of Settings ›
-  Chat stays closed, the dictation log's switches (0012) among it.
+  Chat stayed closed, including the dictation log's switches (0012).
+  *(2026-12-28, person's request)* Chat visibility and text rules have the same two ways to edit them.
+  A rule keeps its id through edits. A script must send the revision it saw before editing or removing
+  a rule so that it cannot silently overwrite someone's change. A preview compares literal text locally.
+  Scripts call the API from outside the app. The app never runs a script to match a message.
+  The remaining Chat fields stay closed.
 - **MCP is hand-rolled** (four methods). The official SDK would add an Express stack to the main
   bundle for them. Claude Code 2.1.278's HTTP MCP client was verified against it end to end.
 

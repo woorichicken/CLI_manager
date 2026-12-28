@@ -3,7 +3,7 @@ description: When changing IPC, storage, or a subsystem and you need the current
 authority: Feature inventory, data flow, session lifecycle, storage schema, and the IPC channel list
 status: active
 owner: maintainer
-last-reviewed: 2026-08-18
+last-reviewed: 2026-12-28
 ---
 
 # Architecture Reference
@@ -195,8 +195,10 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
   `src/main/ApiInputLog.ts` 가 API 가 치고 Enter 하는 곳(`sendInput` 의 text+submit · `openSession` 의 prompt — Autocron 포함 · AI 의 `fork_session` 첫 말)에서
   **글의 해시**(공백 접기·NFC·끝 역슬래시 하나 처리 뒤 SHA-256 앞 32자)·시각·보낸 세션 id/이름·client만 `userData/api-inputs.json`(v1, 0600)에 둔다. 끝 역슬래시를 유지한 글(`literalHash`), `pasted_content`·`pasted-content` 태그를 이스케이프한 글(`claudeHash`), 탭이 있는 한 줄에서 탭을 지우고 정규화한 뒤 태그를 이스케이프한 글(`claudeNoTabsHash`)은 달라질 때만 해시를 더한다. 두 Claude 변형은 Claude 세션에서만 대조한다. 끝 역슬래시 하나를 뗀 글은 Claude 세션에서만 대조하고, 다른 에이전트는 보낸 그대로(`literalHash`)만 대조한다. 글은 남기지 않는다. 세션당 200개, 세션이 닫히면 지우고 시작 때 없는 세션을 뺀다.
   `ConversationService.getConversation` 이 전체 턴에 맞춰(보낸 순서대로, 같은 글로 그 뒤 6시간 안에 기록된 첫 사람 턴 — 일하는 중 보낸 말은 늦게 기록된다) 맞은 턴에 `via: { kind: 'api', from?, client? }` 를 붙인다.
-  Chat 은 그 말풍선 위에 「From <세션>」을 달고, 그 말과 에이전트의 답(다음 사람 프롬프트 전까지 — `chatLib.apiReplyTurns`)을 흐리게 그린다(r2, 사람 11-29).
-  Settings › Chat 「Messages from other sessions」(`chat.otherSessionMessages`, 기본 dim · hide)가 Hide 면 둘 다 그리지 않는다 — 폰은 `/me` `otherSessionMessages: 'hide'` 로 따른다. 「Mine」에서는 늘 숨긴다(레일·고정 마지막 말에서도 뺀다). Chat 보내기·폰·인박스 Reply(`typeForChat`)는 사람 몫이라 기록하지 않는다.
+  Settings › Chat(2026-12-28, 5a5280ef)에서 공지·완료 알림·예약·나머지 API 입력을 발신 표식으로 나누고 훅·하위 에이전트 결과는 각 부분의 종류로 나눈다.
+  `shared/chatVisibility.ts`가 `chat.messageVisibility`와 `chat.hideRules`를 읽는다. 기존 API 입력 네 종류는 `chat.otherSessionMessages`(기본 dim), 나머지 둘은 show로 시작한다.
+  `ChatView/messageRows.ts`는 입력과 다음 입력 직전까지의 답에 같은 설정을 적용한다. 켠 규칙 중 일치하는 문구가 가장 긴 것, 길이가 같으면 앞선 것이 우선한다.
+  연속으로 숨긴 자리는 Show로 펼친다. 질문·승인 카드와 작업 상태는 그대로 보인다. 폰은 `/me`와 `chatSettingsRev`로 따른다. 「Mine」에서는 늘 숨긴다(레일·고정 마지막 말에서도 뺀다). Chat 보내기·폰·인박스 Reply(`typeForChat`)는 사람 몫이라 기록하지 않는다.
   다른 맥에서 도는 세션은 그 맥의 기록을 `HostApiInputs.ts` 가 그 Chat 을 읽을 때 물어 와 합친다([`0029`](../decisions/0029-host-session-metadata.md), T860·T861).
   새 턴의 스냅샷은 첫 조회를 최대 2초 기다린다(T1577). 그 안에 받은 보낸 이 표지는 첫 화면의 숨김 판정에 쓰인다.
   「Mine」은 압축·알림·작업 결과만 든 턴도 뺀다.
@@ -524,7 +526,7 @@ User Action (Renderer)
 - 2회차: `chat-discard-queued(sessionId, id)` · `chat-send-queued-now(sessionId, id)` → `ChatSendResult` · `chat-interrupt(sessionId)` → `InterruptResult` ·
   `chat-image(sessionId, ref)` → data: URL | null · `chat-tool-output(sessionId, ref)` → string | null · `chat-commands(sessionId)` → `ChatCommand[]` ·
   `chat-save-attachment(name, bytes)` → `AttachResult`(32MB) · `chat-open-path(path)` → `shell.openPath`. `@` 파일 찾기는 기존 `search-files` 를 쓴다
-- 설정(`settings.chat`, Settings › Chat): `enterSends` · `showQuickReplies`·`quickReplies`·`quickReplyColors`(문구 → 정해진 색 7개 중 하나, 목록 옆에 따로 — `quickReplies` 는 그대로 문자열 목록이라 옛 앱·폰이 그대로 읽는다, `/me` 도 같이 보낸다, 모르는 색 값은 무색 칩) · `pinLastMessage`(기본 끔 — 내 마지막 말이 화면 밖으로 나가면 위에 고정) · `openFilesInApp`(기본 켬, 끄면 `chat-open-path`). 입력칸의 명령 글자는 textarea 를 투명하게 두고 그 아래 같은 글을 그려 칠한다(`commandPieces`). 모드 칩(`ConversationMeta.mode`)은 화면의 입력 상자 아래 줄 → 없으면 마지막 프롬프트의 `permissionMode`(Codex: `turn_context` 의 collaboration·sandbox) 순이고, 기본 모드는 칩이 없다
+- 설정(`settings.chat`, Settings › Chat): `messageVisibility`·`hideRules`([종류와 규칙](control-api.md#chat-message-visibility-and-text-rules)) · `enterSends` · `showQuickReplies`·`quickReplies`·`quickReplyColors`(문구 → 정해진 색 7개 중 하나, 목록 옆에 따로 — `quickReplies` 는 그대로 문자열 목록이라 옛 앱·폰이 그대로 읽는다, `/me` 도 같이 보낸다, 모르는 색 값은 무색 칩) · `pinLastMessage`(기본 끔 — 내 마지막 말이 화면 밖으로 나가면 위에 고정) · `openFilesInApp`(기본 켬, 끄면 `chat-open-path`). 입력칸의 명령 글자는 textarea 를 투명하게 두고 그 아래 같은 글을 그려 칠한다(`commandPieces`). 모드 칩(`ConversationMeta.mode`)은 화면의 입력 상자 아래 줄 → 없으면 마지막 프롬프트의 `permissionMode`(Codex: `turn_context` 의 collaboration·sandbox) 순이고, 기본 모드는 칩이 없다
 - 폰(☰ ⚙, 브라우저 저장 `phone-chat-settings`): Return 으로 보내기 · 빠른 답(Mac 에 직접 넣은 문구가 있으면 기본 켬 — `/me` 의 `quickRepliesSet`, 폰에서 끈 것은 유지) · 내 마지막 말(Mac 설정을 따르다 폰에서 고르면 그대로 — `/me` 의 `pinLastMessage`) · 다른 세션 알림(띠와 ☰ 숫자, 끄면 상태 점만) · 떠 있는 폰도 Mac 쪽 변경을 따라온다: 3초마다 읽는 세션 목록의 `chatSettingsRev` 가 `/me` 것과 다르면 `/me` 를 다시 읽는다(2026-12-23)
 - 받아쓰기: `dictation-status` · `dictation-start(context: { agent })` · `dictation-stop(id)` · `dictation-cancel(id, 'cancelled'|'discarded')` · 이벤트 `dictation-event`.
   기록: `dictation-report(id, { type: 'sent', text } | { type: 'edited-away' })`(기록이 꺼져 있으면 main 이 버린다) · `dictation-log-open-folder` → `'opened'|'missing'|오류` ·

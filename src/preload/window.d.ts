@@ -127,6 +127,7 @@ declare global {
 
             // Settings
             getSettings: () => Promise<UserSettings>
+            addHideRule: (rule: import('../shared/chatVisibility').HideRule) => Promise<boolean>
             saveSettings: (settings: UserSettings) => Promise<boolean>
             onSettingsChanged: (callback: (event: import('../shared/types').SettingsChangedEvent) => void) => () => void
             ptyDaemonRunning: () => Promise<import('../shared/types').PtyDaemonRunning | null>

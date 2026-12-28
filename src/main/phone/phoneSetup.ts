@@ -569,6 +569,10 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         pinLastMessage: () => (deps.store.get('settings') as UserSettings | undefined)?.chat?.pinLastMessage === true,
         foldWorkOff: () => (deps.store.get('settings') as UserSettings | undefined)?.chat?.foldWork === false,
         progressReports: () => (deps.store.get('settings') as UserSettings | undefined)?.showProgressReports === true,
+        chatVisibility: () => {
+            const chat = (deps.store.get('settings') as UserSettings | undefined)?.chat
+            return { messageVisibility: chat?.messageVisibility, hideRules: chat?.hideRules }
+        },
         hideOtherSessions: () => (deps.store.get('settings') as UserSettings | undefined)?.chat?.otherSessionMessages === 'hide',
         macOrder: () => {
             const ts = tailscale.peek()

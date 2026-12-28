@@ -757,6 +757,22 @@ export class ControlApiServer {
             route('GET', '/v1/settings', ({ forwarded }) => service.getSettings(forwarded)),
             route('PATCH', '/v1/settings', ({ body, forwarded }) => service.updateSettings(body, forwarded)),
             route('POST', '/v1/settings', ({ body, forwarded }) => service.updateSettings(body, forwarded)),
+            route('GET', '/v1/chat-visibility', () => service.chatVisibility()),
+            route('GET', '/v1/chat-visibility/:kind', ({ params }) => service.chatVisibility(params.kind)),
+            route('PATCH', '/v1/chat-visibility/:kind', ({ params, body }) => service.setChatVisibility(params.kind, body)),
+            route('POST', '/v1/chat-visibility/preview', ({ body }) => service.previewChatVisibility(body)),
+            route('GET', '/v1/hide-rules', () => service.hideRules()),
+            route('GET', '/v1/hide-rules/:id', ({ params }) => service.hideRules(params.id)),
+            route('POST', '/v1/hide-rules', ({ body }) => {
+                const result = service.changeHideRule('add', undefined, body)
+                return result.created ? created(result) : result
+            }),
+            route('PATCH', '/v1/hide-rules/:id', ({ params, query, body }) => {
+                const rev = query.get('rev')
+                if (rev !== null && 'rev' in body && rev !== body.rev) throw new ControlApiError(400, 'bad_request', 'Send just one revision.')
+                return service.changeHideRule('update', params.id, { ...body, rev: rev ?? body.rev })
+            }),
+            route('DELETE', '/v1/hide-rules/:id', ({ params, query }) => service.changeHideRule('remove', params.id, { rev: query.get('rev') })),
             route('GET', '/v1/quick-replies', () => service.quickReplies()),
             route('POST', '/v1/quick-replies', ({ body }) => created(service.addQuickReply(body))),
             route('PATCH', '/v1/quick-replies/:reply', ({ params, body }) => service.updateQuickReply(params.reply, body)),

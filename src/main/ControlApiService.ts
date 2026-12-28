@@ -115,6 +115,8 @@ import { hookSaysRunning } from './hookRunning'
 import { briefSkips } from './threadBrief'
 import { BrowserError, type BrowserService } from './browser/BrowserService'
 import { openerLabel, type BrowserHolder, type BrowserOpener, type BrowserTab } from '../shared/browser'
+import { effectiveVisibility, previewMessage } from '../shared/chatVisibility'
+import { changeHideRule, isMessageKind, ruleRow } from './chatVisibilityApi'
 import { addQuickReply, quickRepliesView, removeQuickReply, updateQuickReply, type ApiQuickReplies, type ApiQuickReply, type QuickReplyChange } from './quickReplyApi'
 import { changeShortcuts, isShortcutAction, shortcutsView, shortcutView, type ApiShortcut, type ApiShortcuts } from './shortcutApi'
 import { appLog, errorKind } from './appLog'
@@ -3703,6 +3705,44 @@ export class ControlApiService {
         if (!result.ok) throw new ControlApiError(result.status, result.code, result.message, result.details)
         if (result.changed.length > 0) store.commit(result.next, result.changed, result.previous)
         return { ...this.getSettings(forwarded), changed: result.changed }
+    }
+
+    chatVisibility(kind?: string) {
+        const messageVisibility = effectiveVisibility(this.settingsStore().get()?.chat)
+        if (kind === undefined) return { messageVisibility }
+        if (!isMessageKind(kind)) throw new ControlApiError(404, 'unknown_message_kind', 'Read /v1/chat-visibility for the available kinds.')
+        return { kind, action: messageVisibility[kind] }
+    }
+
+    setChatVisibility(kind: string, body: Record<string, unknown>) {
+        if (!isMessageKind(kind)) throw new ControlApiError(404, 'unknown_message_kind', 'Read /v1/chat-visibility for the available kinds.')
+        if (Object.keys(body).length !== 1 || !['show', 'dim', 'hide'].some(action => action === body.action))
+            throw new ControlApiError(400, 'bad_request', 'Send action: show, dim or hide.')
+        this.updateSettings({ chat: { messageVisibility: { [kind]: body.action } } })
+        return this.chatVisibility(kind)
+    }
+
+    previewChatVisibility(body: Record<string, unknown>) {
+        const { text, kind } = body
+        if (typeof text !== 'string' || (kind !== undefined && !isMessageKind(kind)) || Object.keys(body).some(key => key !== 'text' && key !== 'kind'))
+            throw new ControlApiError(400, 'bad_request', 'Send text and optionally a message kind.')
+        return previewMessage(this.settingsStore().get()?.chat ?? {}, text, kind)
+    }
+
+    hideRules(id?: string) {
+        const rows = (this.settingsStore().get()?.chat?.hideRules ?? []).map(ruleRow)
+        if (id === undefined) return { rules: rows }
+        const rule = rows.find(row => row.id === id)
+        if (!rule) throw new ControlApiError(404, 'hide_rule_not_found', 'No such rule. Read the list again.')
+        return { rule }
+    }
+
+    changeHideRule(operation: 'add' | 'update' | 'remove', id: string | undefined, body: Record<string, unknown>) {
+        const result = changeHideRule(this.settingsStore().get()?.chat?.hideRules ?? [], operation, id, body)
+        if (!result.ok) throw new ControlApiError(result.status, result.code, result.message)
+        if (result.created !== false) this.updateSettings({ chat: { hideRules: result.rules } })
+        const rules = result.rules.map(ruleRow)
+        return { rules, ...(result.created !== undefined ? { created: result.created } : {}), ...(result.id ? { rule: rules.find(row => row.id === result.id) } : {}) }
     }
 
     /** `GET /v1/quick-replies`: Settings › Chat «Quick replies», with whether this Mac's Chat and its phones show them. */
