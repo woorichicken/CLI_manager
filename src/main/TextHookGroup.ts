@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto'
 import { digest, HISTORY_LIMIT, TextHookOriginals } from './TextHookOriginals'
 import { isDeepStrictEqual } from 'util'
 import { hookScope, readTextHooks, textHookFiles, TEXT_HOOKS_MAX, type TextHook, type TextHookChange, type TextHookContent, type TextHookMacs, type TextHookView } from '../shared/textHooks'
+import { MAC_GROUP_KEY } from './group/MacGroup'
 import type { RelationStore } from './SessionRelations'
 
 export interface HookGroup {
@@ -12,7 +13,7 @@ export interface HookGroup {
 
 export interface HookPeers {
     me(): string
-    group(): HookGroup | null
+    group(savedGroup?: unknown): HookGroup | null
     name?(id: string): string
     status?(id: string): NonNullable<TextHookView['delivery']>[number]['status']
     checkedAt?(id: string): number | undefined
@@ -65,7 +66,7 @@ interface SavedCopies {
     lists: (HookSnapshot & { receivedAt?: number })[]
 }
 
-const COPIES_KEY = 'textHookCopies'
+export const COPIES_KEY = 'textHookCopies'
 const hookKey = (owner: string, id: string): string => digest([owner, id])
 const validVersion = (row: HookReceipt): boolean => !!row && typeof row.generation === 'string' && !!row.generation && Number.isSafeInteger(row.version) && row.version >= 0
 
@@ -100,9 +101,9 @@ export class TextHookGroup {
     readonly originals: TextHookOriginals
     private copies: SavedCopies
 
-    constructor(private store: RelationStore, private peers?: HookPeers, commit?: (entries: Record<string, unknown>) => void) {
-        this.originals = new TextHookOriginals(store, commit)
-        const saved = store.get(COPIES_KEY) as Partial<SavedCopies> | undefined
+    constructor(private store: RelationStore, private peers?: HookPeers, commit?: (entries: Record<string, unknown>) => void, private from: Pick<RelationStore, 'get'> = store, openedWith?: string) {
+        this.originals = new TextHookOriginals(store, commit, from, openedWith)
+        const saved = from.get(COPIES_KEY) as Partial<SavedCopies> | undefined
         this.copies = {
             receiving: saved?.receiving !== false,
             muted: Array.isArray(saved?.muted) ? saved.muted.filter(key => typeof key === 'string') : [],
@@ -112,7 +113,7 @@ export class TextHookGroup {
 
     get me(): string { return this.peers?.me() ?? '' }
     get group(): HookGroup | null {
-        const group = this.peers?.group()
+        const group = this.peers?.group(this.from.get(MAC_GROUP_KEY) ?? null)
         return group?.id && group.members.includes(this.me) ? group : null
     }
 

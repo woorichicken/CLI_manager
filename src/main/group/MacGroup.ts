@@ -211,7 +211,9 @@ export const CHANGED_SINCE_SHOWN = 'Your Macs are not the ones listed above any 
  * harm: what is left goes on when a Mac answers, also after this app was closed.
  */
 export class MacGroup {
-    private kept: Kept
+    private kept!: Kept
+    private readonly machine: string | null
+    private readIn: { saved: unknown; group: GroupData | null } | null = null
     private looking: Promise<void> | null = null
     private again = false
     private problems: GroupProblem[] = []
@@ -225,11 +227,27 @@ export class MacGroup {
     private readonly told = new Map<string, { mark: string; group: string; at: number }>()
 
     constructor(private readonly deps: MacGroupDeps) {
-        this.kept = readKept(deps.store.get(MAC_GROUP_KEY))
-        const machine = deps.machine?.() || null
+        this.machine = deps.machine?.() || null
+        this.load()
+    }
+
+    load(): void {
+        this.kept = this.keptIn(this.deps.store.get(MAC_GROUP_KEY))
+    }
+
+    groupIn(saved: unknown): GroupData | null {
+        if (this.readIn && this.readIn.saved === saved) return this.readIn.group
+        const { group } = this.keptIn(saved)
+        this.readIn = { saved, group }
+        return group
+    }
+
+    private keptIn(saved: unknown): Kept {
+        const { machine } = this
+        const kept = readKept(saved)
         // a disk copied to another Mac (Migration Assistant) brings the group along: that one is new, and nobody confirmed it
-        if (this.kept.group && machine && this.kept.machine && machine !== this.kept.machine) this.kept = { ...readKept(null), machine }
-        else this.kept.machine = machine ?? this.kept.machine
+        if (kept.group && machine && kept.machine && machine !== kept.machine) return { ...readKept(null), machine }
+        return { ...kept, machine: machine ?? kept.machine }
     }
 
     private now(): number {

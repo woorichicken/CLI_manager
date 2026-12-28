@@ -43,7 +43,7 @@ import { groupDir, ownDestinations, signInControlPath, signInHostKeys, writePriv
 import { GroupLogins } from './group/GroupLogins'
 import { MacGroup, type GroupDirectMac } from './group/MacGroup'
 import { readSelfReach, type SelfReach } from './group/selfReach'
-import { aliasMac, idNow, readGroupShown, type GroupTold } from '../shared/macGroup'
+import { aliasMac, idNow, liveRows, readGroupShown, type GroupTold } from '../shared/macGroup'
 import { askOverSsh, openOverSsh, tellOverSsh } from './group/groupOverSsh'
 import { ToldFolder } from './group/toldFolder'
 import { NoticeShare } from './NoticeShare'
@@ -931,10 +931,10 @@ function textHookSessions(): TextHookSession[] {
 }
 let textHookPlaces = [app.getPath('userData')]
 void protectedPlaces(os.homedir(), textHookPlaces).then(({ places }) => { textHookPlaces = [...textHookPlaces, ...places] })
-function currentHookGroup(): HookGroup | null {
-    const group = macGroup.group
+function currentHookGroup(savedGroup?: unknown): HookGroup | null {
+    const group = savedGroup === undefined ? macGroup.group : macGroup.groupIn(savedGroup)
     if (!group) return null
-    const members = macGroup.members()
+    const members = liveRows(group).map(row => row.id)
     const moves = Object.fromEntries(group.rows.filter(row => row.removed && row.now)
         .map(row => [row.id, idNow(group.rows, row.id)]).filter(([, id]) => members.includes(id)))
     return { id: group.id, members, moves }
@@ -942,6 +942,14 @@ function currentHookGroup(): HookGroup | null {
 let hookRuntimeProblem: string | undefined
 const textHooks: TextHooks = new TextHooks({
     store,
+    readAll: () => {
+        const all = store.store as unknown as Record<string, unknown>
+        return all.workspaces ? all : null
+    },
+    fileMark: () => {
+        const file = statSync(store.path, { throwIfNoEntry: false })
+        return file ? `${file.ino}:${file.size}:${file.mtimeMs}` : null
+    },
     commit: entries => store.set(entries),
     runtimeProblem: () => hookRuntimeProblem,
     group: {
@@ -3518,6 +3526,9 @@ registerDocPreviewScheme()
 app.whenReady().then(async () => {
     // Fix PATH for packaged app (must be first!)
     await fixPath()
+    hostCatalog.loadId()
+    macGroup.load()
+    textHooks.load()
     setupDocPreview()
     browserService = setupBrowser({
         mainContents: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null),

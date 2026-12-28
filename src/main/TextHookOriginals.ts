@@ -8,6 +8,7 @@ const GROUP_KEY = 'textGroupHooks'
 const UNDO_KEY = 'textHookGroupUndo'
 export const HISTORY_LIMIT = 128
 const OWNER_KEY = 'textHookOwner'
+export const ORIGINAL_KEYS = [TEXT_HOOKS_KEY, GROUP_KEY, UNDO_KEY, OWNER_KEY] as const
 
 export const digest = (value: unknown): string => createHash('sha256').update(JSON.stringify(value) ?? 'absent').digest('hex')
 
@@ -38,13 +39,13 @@ export class TextHookOriginals {
     private damaged = false
     private hasUndo: boolean
 
-    constructor(private store: RelationStore, private commit?: (entries: Record<string, unknown>) => void) {
-        const local = store.get(TEXT_HOOKS_KEY)
-        const rows = store.get(GROUP_KEY)
-        const saved = store.get(OWNER_KEY) as Original | undefined
-        this.local = digest(local)
+    constructor(private store: RelationStore, private commit?: (entries: Record<string, unknown>) => void, from: Pick<RelationStore, 'get'> = store, openedWith?: string) {
+        const local = from.get(TEXT_HOOKS_KEY)
+        const rows = from.get(GROUP_KEY)
+        const saved = from.get(OWNER_KEY) as Original | undefined
+        this.local = openedWith ?? digest(local)
         this.loaded = digest(rows)
-        const undo = store.get(UNDO_KEY)
+        const undo = from.get(UNDO_KEY)
         this.hasUndo = Array.isArray(undo) && undo.length > 0
         this.initial = readTextHooks(local).filter(row => !row.groupId).map(row => {
             if (!row.rev || !Array.isArray(undo)) return row
@@ -69,6 +70,8 @@ export class TextHookOriginals {
     }
 
     get lost(): boolean { return this.damaged }
+
+    get openedWith(): string { return this.local }
 
     get receipt(): HookReceipt | null {
         if (!this.original) return null
@@ -155,7 +158,7 @@ export class TextHookOriginals {
     }
 
     private savePending(groupId: string, pending: Record<string, HookReceipt | null>): void {
-        if (!this.original) return
+        if (!this.original || digest(this.store.get(OWNER_KEY)) !== digest(this.original)) return
         const next = { ...this.original, reset: { groupId, pending } }
         this.store.set(OWNER_KEY, next)
         this.original = next

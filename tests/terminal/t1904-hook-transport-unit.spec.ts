@@ -30,8 +30,10 @@ function fixture(members = ['studio', 'book'], text = 'Read this draft', empty =
     const add = (id: string, kept = new Map<string, unknown>()) => {
         const group: HookGroup = { id: members[0] === 'studio' ? 'family' : 'g'.repeat(36), members }
         const home = join(dir, id)
+        let saves = 0
         const hooks = new TextHooks({
-            store: { get: (key) => { gets++; return kept.get(key) }, set: (key, value) => { sets++; kept.set(key, structuredClone(value)) } },
+            fileMark: () => String(saves),
+            store: { get: (key) => { gets++; return kept.get(key) }, set: (key, value) => { sets++; saves++; kept.set(key, structuredClone(value)) } },
             group: { me: () => id, group: () => group, receipts: () => peers.get(id)?.receipts() ?? {}, problem: () => peers.get(id)?.problem() },
             home, root: join(home, '.climanager'),
             sessions: () => [], ownFolders: () => [], install: () => broken.has(id) ? { problem: 'disableAllHooks' } : {}, onChange: () => undefined
