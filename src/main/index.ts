@@ -1453,7 +1453,9 @@ const controlApiService: ControlApiService = new ControlApiService({
     },
     starts: agentStarts,
     apiInputs: (sessionId) => apiInputs.entries(sessionId),
-    hasOtherApiInput: (sessionId, caller) => apiInputs.entries(sessionId).some(entry => entry.from !== caller && entry.client !== FINISHED_CLIENT),
+    hasOtherApiInput: (sessionId, caller) => apiInputs.entries(sessionId).some(entry =>
+        entry.from !== caller && entry.client !== FINISHED_CLIENT &&
+        !(caller && entry.client === 'notice' && entry.windowNotice === true && entry.from === undefined)),
     noteSessionRead: (sessionId, caller) => finishedSessions?.noteRead(sessionId, caller),
     noteApiInput: (sessionId, text, origin, at) => {
         finishedSessions?.noteInput(sessionId, origin.caller, at)
@@ -2429,8 +2431,11 @@ noticeDelivery = new NoticeDelivery({
     macs: () => noticeShare?.macs() ?? [],
     attempt: (sessionId, text, quietMs) => conversationService.deliverNotice(sessionId, text, quietMs),
     // the Chat shows the line as a notice, not as something the person typed there
-    onTyped: (sessionId, text, at) => {
-        apiInputs.note(sessionId, text, { client: 'notice' }, at)
+    onTyped: (sessionId, text, at, notice) => {
+        const windowNotice = !notice.origin && !notice.createdBy && notice.windowVersion === notice.updatedAt
+        const callerId = !notice.origin && notice.createdAt === notice.updatedAt ? notice.createdBy : undefined
+        if (!windowNotice) controlApiService.noteWorkInput(sessionId, callerId)
+        apiInputs.note(sessionId, text, { client: 'notice', callerId, ...(windowNotice ? { windowNotice: true } : {}) }, at)
         conversationService.marksChanged(sessionId)
     },
     ...(process.env.CLIMANGER_TEST_USERDATA && Number(process.env.CLIMANAGER_TEST_NOTICE_TICK_MS) > 0
@@ -6522,9 +6527,9 @@ app.whenReady().then(async () => {
         const d = (draft && typeof draft === 'object' ? draft : {}) as Partial<NoticeDraft>
         return { text: d.text, to: d.target, ...(d.macs !== undefined ? { macs: d.macs } : {}), ...(d.until === null ? { untilReleased: true } : { until: d.until }) }
     }
-    ipcMain.handle('create-notice', (_e, draft: unknown) => noticeCall(() => controlApiService.createNotice(noticeBody(draft), 'app')))
+    ipcMain.handle('create-notice', (_e, draft: unknown) => noticeCall(() => controlApiService.createNotice(noticeBody(draft), 'app', undefined, true)))
     const changeNotice = async (...change: Parameters<ControlApiService['changeNotice']>): Promise<{ ok: true } | { ok: false; message: string }> =>
-        controlApiService.changeNotice(...change).then(() => ({ ok: true as const }), (error) => ({ ok: false as const, message: error instanceof Error ? error.message : String(error) }))
+        controlApiService.changeNotice(change[0], change[1], change[2], true).then(() => ({ ok: true as const }), (error) => ({ ok: false as const, message: error instanceof Error ? error.message : String(error) }))
     ipcMain.handle('update-notice', (_e, id: unknown, draft: unknown) => changeNotice(String(id), 'update', noticeBody(draft)))
     ipcMain.handle('release-notice', (_e, id: unknown, sessions: unknown, text: unknown) =>
         changeNotice(String(id), 'release', { sessions, text }))

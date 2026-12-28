@@ -467,6 +467,7 @@ function dropRecord(notice: Notice, sessionId: string): void {
 }
 
 export interface NoticePatch {
+    fromWindow?: boolean
     text?: string
     target?: NoticeTarget
     until?: string | null
@@ -498,7 +499,7 @@ export class NoticeStore {
     }
 
     /** Null when the list is full (NOTICES_MAX). */
-    create(input: { text: string; target: NoticeTarget; until: string | null; client: string; createdBy?: string; macs?: NoticeMacs; macsChosen?: boolean }, now = Date.now()): Notice | null {
+    create(input: { text: string; target: NoticeTarget; until: string | null; client: string; createdBy?: string; fromWindow?: boolean; macs?: NoticeMacs; macsChosen?: boolean }, now = Date.now()): Notice | null {
         const all = this.all()
         if (this.list().length >= NOTICES_MAX) return null
         const notice: Notice = {
@@ -509,6 +510,7 @@ export class NoticeStore {
             createdAt: now,
             updatedAt: now,
             client: input.client,
+            ...(input.fromWindow ? { windowVersion: now } : {}),
             ...(input.createdBy ? { createdBy: input.createdBy } : {}),
             ...(input.macs ? { macs: input.macs } : {}),
             ...(input.macsChosen ? { macsChosen: true as const } : {}),
@@ -529,7 +531,9 @@ export class NoticeStore {
             if (patch.until !== undefined) notice.until = patch.until
             if (patch.macs !== undefined) notice.macs = patch.macs
             if (patch.macsChosen) notice.macsChosen = true
-            notice.updatedAt = Math.max(now, notice.updatedAt + 1)
+            const next = Math.max(now, notice.updatedAt + 1)
+            if (patch.fromWindow && notice.windowVersion === notice.updatedAt) notice.windowVersion = next
+            notice.updatedAt = next
             return true
         })
     }
@@ -538,13 +542,15 @@ export class NoticeStore {
      * Ends it now. `to`: sessions that get the release line; `here`: those of them this Mac types it into (default all);
      * `text`: what that line says. Released once.
      */
-    release(id: string, input: { to: string[]; here?: string[]; text?: string }, now = Date.now()): Notice | null | 'already' {
+    release(id: string, input: { to: string[]; here?: string[]; text?: string; fromWindow?: boolean }, now = Date.now()): Notice | null | 'already' {
         const notice = this.get(id)
         if (!notice) return null
         if (notice.releasedAt !== undefined) return 'already'
         return this.change(id, (n) => {
             n.releasedAt = now
-            n.updatedAt = Math.max(now, n.updatedAt + 1)
+            const next = Math.max(now, n.updatedAt + 1)
+            if (input.fromWindow && n.windowVersion === n.updatedAt) n.windowVersion = next
+            n.updatedAt = next
             if (input.text?.trim()) n.releaseText = input.text.trim()
             if (input.to.length) n.releaseTo = input.to
             for (const sessionId of input.here ?? input.to) n.sessions[sessionId] = { ...(n.sessions[sessionId] ?? {}), release: {} }

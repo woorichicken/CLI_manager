@@ -1,6 +1,7 @@
 // From ovis (https://github.com/devswha/ovis, 3e51902) — MIT, Copyright (c) 2026 devswha. Modified.
 // Source: server/claude-transcript.ts — near verbatim (kept in ovis formatting so its fixes can be re-applied file by file).
 // Changes: imports point at this folder and src/shared/conversation; OmoTaskResult is TaskResult.
+import { claudeSplitHash } from "../ApiInputLog";
 import { isTextHookCommand } from "../../shared/textHooks";
 import { cutText } from "../../shared/cutText";
 import type { ConversationPart, ConversationTurn, TaskResult as OmoTaskResult } from "../../shared/conversation";
@@ -165,6 +166,12 @@ function stripTerminalControls(input: string): string {
     }
   }
   return out;
+}
+
+function promptText(raw: string): ConversationPart {
+  const text = unwrapPastes(raw);
+  const hash = claudeSplitHash(raw, text);
+  return { kind: "text", text, ...(hash ? { claudeSplitHash: hash } : {}) };
 }
 
 /**
@@ -643,7 +650,7 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
     if (queued?.type === "queued_command") state.dequeued = Math.max(0, state.dequeued - 1);
     if (queued?.type === "queued_command" && queued.commandMode === "prompt" && queued.origin?.kind === "human") {
       if (typeof queued.prompt === "string" && queued.prompt.trim() && !isCommandEntry(queued.prompt.trim(), queued)) {
-        turns.push({ role: "user", ts: entry.timestamp ?? null, queued: true, parts: [{ kind: "text", text: unwrapPastes(queued.prompt) }] });
+        turns.push({ role: "user", ts: entry.timestamp ?? null, queued: true, parts: [promptText(queued.prompt)] });
       }
       return;
     }
@@ -727,7 +734,7 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
       }
       if (printed !== null) return;
       if (isCommandEntry(content, entry)) return;
-      pushPrompt({ role: "user", ts: entry.timestamp ?? null, parts: [{ kind: "text", text: unwrapPastes(content) }] }, entry);
+      pushPrompt({ role: "user", ts: entry.timestamp ?? null, parts: [promptText(content)] }, entry);
       return;
     }
 
@@ -798,7 +805,7 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
         if (pictures.length > 0) tool.images = pictures;
       }
       const images = claudeImages(entry.uuid, blocks).map((image) => ({ kind: "image" as const, ...image }));
-      if (prompt.trim() || images.length > 0) pushPrompt({ role: "user", ts: entry.timestamp ?? null, parts: [...images, ...(prompt.trim() ? [{ kind: "text" as const, text: unwrapPastes(prompt) }] : []), ...invocations] }, entry);
+      if (prompt.trim() || images.length > 0) pushPrompt({ role: "user", ts: entry.timestamp ?? null, parts: [...images, ...(prompt.trim() ? [promptText(prompt)] : []), ...invocations] }, entry);
       return;
     }
 

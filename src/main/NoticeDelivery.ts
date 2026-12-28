@@ -18,7 +18,7 @@ export interface NoticeDeliveryDeps {
     /** ConversationService.deliverNotice */
     attempt(sessionId: string, text: string, quietMs: number): Promise<NoticeAttempt>
     /** A line went into a session (the Chat marks it as a notice). */
-    onTyped?(sessionId: string, text: string, at: number): void
+    onTyped?(sessionId: string, text: string, at: number, notice: Notice): void
     tickMs?: number
     quietMs?: number
     now?: () => Date
@@ -168,6 +168,7 @@ export class NoticeDelivery {
             this.wait(job, result.reason, at)
             return false
         }
+        this.deps.onTyped?.(job.sessionId, line, typedAt, fresh)
         if (result.status === 'sent') {
             if (job.kind === 'notice') store.noteSent(job.notice.id, job.sessionId, at)
             else store.noteReleaseSent(job.notice.id, job.sessionId, at)
@@ -179,7 +180,6 @@ export class NoticeDelivery {
         } else {
             store.noteReleaseLeft(job.notice.id, job.sessionId, at)
         }
-        this.deps.onTyped?.(job.sessionId, line, typedAt)
         return true
     }
 

@@ -34,7 +34,7 @@ if (args.includes('snow')) {
 }
 `
 
-test('T978 work given with the start command, under snow; the worker told of it can still be closed by its opener', async () => {
+async function openWorker() {
     test.setTimeout(150_000)
     home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t978-')))
     const project = path.join(home, 'project')
@@ -56,9 +56,9 @@ test('T978 work given with the start command, under snow; the worker told of it 
     const { page } = result
     await waitForBufferText(page, 'lead', 'Claude Code (mock)', 20_000)
     const discovery = JSON.parse(fs.readFileSync(path.join(home, 'clim', 'control-api.json'), 'utf8')) as { url: string; token: string }
-    const call = async (route: string, body: unknown, caller: string): Promise<any> => (await fetch(`${discovery.url}${route}`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't978', 'X-Caller-Session': caller },
+    const call = async (route: string, body: unknown, caller: string, client = 't978'): Promise<any> => (await fetch(`${discovery.url}${route}`, {
+        method: body === undefined ? 'GET' : 'POST',
+        headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': client, 'X-Caller-Session': caller },
         body: JSON.stringify(body)
     })).json()
     const told = async (id: string, name: string): Promise<number> => (await termText(page, id)).split(`[Session finished · ${name}`).length - 1
@@ -68,6 +68,12 @@ test('T978 work given with the start command, under snow; the worker told of it 
     const middle = worker.session.id as string
     await expect.poll(() => told('lead', 'Middle'), { timeout: 20_000 }).toBeGreaterThan(0)
 
+    return { page, call, middle, told, project, userDataDir: result.userDataDir }
+}
+
+test('T978 work given with the start command, under snow; the worker told of it can still be closed by its opener', async () => {
+    test.setTimeout(150_000)
+    const { page, call, middle, told, project } = await openWorker()
     const under = await call('/v1/sessions', { path: project, command: 'claude snow', name: 'Digger', role: 'work', prompt: 'dig here' }, middle)
     expect(under).toMatchObject({ terminalStarted: true, promptSent: true })
     await waitForBufferText(page, under.session.id, 'ANSWER: dig here', 20_000)
@@ -76,3 +82,31 @@ test('T978 work given with the start command, under snow; the worker told of it 
     await page.waitForTimeout(5000)
     expect(await call(`/v1/sessions/${middle}/close-owned-work`, {}, 'lead')).toEqual({ ok: true })
 })
+
+for (const sender of ['window', 'lead', 'another', 'unknown']) {
+    test('T1930 protected close after a notice from ' + sender, async () => {
+        const { page, call, middle, userDataDir, project } = await openWorker()
+        const text = 'Check the queue'
+        const caller = sender === 'another'
+            ? (await call('/v1/sessions', { path: project, name: 'Peer' }, 'lead')).session.id
+            : sender === 'lead' ? 'lead' : ''
+        if (sender === 'window') {
+            expect(await page.evaluate(({ middle, text }) =>
+                window.api.createNotice({ text, target: { sessionIds: [middle] }, until: null }), { middle, text })).toEqual({ ok: true })
+        } else {
+            const posted = await call('/v1/notices', { text, to: { sessions: [middle] }, days: 1 }, caller, 'app')
+            expect(posted.notice.createdBy).toBe(caller || null)
+        }
+        await expect.poll(() => termText(page, middle), { timeout: 20_000 }).toMatch(/ANSWER\[\d+\]: \[Notice · until/)
+        const route = `/v1/sessions/${middle}`
+        const notices = async () => (await call(route + '/api-inputs', undefined, 'lead')).entries.filter((e: { client: string }) => e.client === 'notice')
+        await expect.poll(notices).toHaveLength(1)
+        await expect.poll(() => call(route, undefined, 'lead'), { timeout: 10_000 }).toMatchObject({ state: 'idle', awaitingInput: false })
+        const allowed = sender === 'window' || sender === 'lead'
+        const answer = await call(route + '/close-owned-work', {}, 'lead')
+        expect(answer).toMatchObject(allowed ? { ok: true } : { error: { code: 'unsafe_close', reason: 'other_input' } })
+        const saved = JSON.parse(fs.readFileSync(path.join(userDataDir, 'config.json'), 'utf8'))
+        const ids = saved.workspaces.flatMap((w: { sessions: { id: string }[] }) => w.sessions.map(s => s.id))
+        expect(ids.includes(middle)).toBe(!allowed)
+    })
+}

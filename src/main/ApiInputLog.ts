@@ -16,6 +16,7 @@ import type { ChatAgent, ConversationTurn } from '../shared/conversation'
  */
 
 export interface ApiInputEntry {
+    windowNotice?: true
     /** the words' hash (inputHash) */
     h: string
     literalHash?: string
@@ -31,6 +32,7 @@ export interface ApiInputEntry {
 }
 
 export interface ApiInputOrigin {
+    windowNotice?: true
     callerId?: string
     callerName?: string
     client?: string
@@ -86,6 +88,19 @@ function hashWords(words: string): string {
 
 export function inputHash(text: string): string {
     return hashWords(normaliseWords(text))
+}
+
+const MIN_CLAUDE_CHUNK_BYTES = 1000
+
+export function claudeSplitHash(raw: string, visible: string): string | undefined {
+    if (!raw.startsWith('\n\n<pasted_content ') || raw === visible) return
+    const firstEnd = raw.indexOf('\n</pasted_content ')
+    if (firstEnd < 0 || Buffer.byteLength(raw.slice(raw.indexOf('>\n') + 2, firstEnd)) < MIN_CLAUDE_CHUNK_BYTES) return
+    const joined = raw.replace(/\n\n<pasted_content id="([\w-]{1,64})">\n([\s\S]*?)\n<\/pasted_content id="\1">\n(?:\n(?!\n))?/g, '$2')
+    if (joined === raw || joined === visible || joined.includes('<pasted_content ')) return
+    const { literal } = wordForms(joined)
+    if (literal === wordForms(visible).literal) return
+    return hashWords(literal)
 }
 
 const TURN_HASH_CACHE_MAX = 20_000
@@ -170,10 +185,17 @@ export function markApiTurns(
         const hashes = hashesForTurn(turn)
         if (!hashes) continue
         let match: number | undefined
+        const candidateFor = (hash: string) => byHash.get(hash)?.find((at) =>
+            !used.has(at) && pending[at].at <= ts + CLOCK_SKEW_MS && ts - pending[at].at <= MATCH_WINDOW_MS)
         for (const hash of hashes) {
-            const candidate = byHash.get(hash)?.find((at) =>
-                !used.has(at) && pending[at].at <= ts + CLOCK_SKEW_MS && ts - pending[at].at <= MATCH_WINDOW_MS)
+            const candidate = candidateFor(hash)
             if (candidate !== undefined && (match === undefined || candidate < match)) match = candidate
+        }
+        if (match === undefined && agent === 'claude' && turn.parts.length === 1) {
+            const part = turn.parts[0]
+            if (part.kind === 'text' && part.claudeSplitHash) {
+                match = candidateFor(part.claudeSplitHash)
+            }
         }
         if (match === undefined) continue
         used.add(match)
@@ -224,6 +246,7 @@ export class ApiInputLog {
             ? escapeClaudeTags(normaliseWords(text.replace(/\t/g, '')))
             : claudeWords
         const entry: ApiInputEntry = {
+            ...(origin.windowNotice ? { windowNotice: true } : {}),
             h: hashWords(words),
             ...(words !== literal ? { literalHash: hashWords(literal) } : {}),
             ...(claudeWords !== words ? { claudeHash: hashWords(claudeWords) } : {}),

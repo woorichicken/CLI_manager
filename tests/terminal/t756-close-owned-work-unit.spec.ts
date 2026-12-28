@@ -65,10 +65,26 @@ test('T756 close-owned-work checks live state after GET and only closes once', a
         const refused = async (caller = 'lead', session = id) => {
             const response = await request(session, caller)
             expect(response.status).toBe(409)
-            expect(await response.json()).toMatchObject({ error: { code: 'unsafe_close' } })
+            const { error } = await response.json()
+            expect(error.code).toBe('unsafe_close')
             expect(killed).toEqual([])
             expect(sessions().some(s => s.id === id)).toBe(true)
+            return error
         }
+        await test.step('T1932 refusal identifies the failed guard without exposing session contents', async () => {
+            expect(await refused('other')).toMatchObject({ reason: 'not_opener', message: expect.stringMatching(/opener/i) })
+            live.otherInput = true
+            expect(await refused()).toMatchObject({ reason: 'other_input', message: expect.stringMatching(/input/i) })
+            live.otherInput = false
+            live.guardOnly = true
+            expect(await refused()).toMatchObject({ reason: 'awaiting_input' })
+            live.guardOnly = false
+            sessions()[targetIndex] = { ...target, memo: 'private memo text' }
+            const memo = await refused()
+            expect(memo.reason).toBe('memo')
+            expect(JSON.stringify(memo)).not.toContain('private memo text')
+            sessions()[targetIndex] = target
+        })
         for (const caller of ['', id, 'other', 'missing']) await refused(caller)
         await refused('lead', 'missing')
         for (const patch of [

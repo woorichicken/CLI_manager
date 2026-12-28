@@ -1053,7 +1053,7 @@ export class ControlApiService {
         })
     }
 
-    private noteWorkInput(sessionId: string, caller?: string): void {
+    noteWorkInput(sessionId: string, caller?: string): void {
         const opened = this.openedBy.get(sessionId)
         if (opened && opened.caller !== caller) opened.intervened = true
     }
@@ -2191,7 +2191,7 @@ export class ControlApiService {
                 throw inputStopped('not_started', 'The terminal for this session is not running.', written)
             }
             written = true
-            if (!input.appLine) this.noteWorkInput(sessionId, input.caller)
+            if (!input.appLine && input.noticeSince === undefined) this.noteWorkInput(sessionId, input.caller)
         }
         // only a bot's own command may be a shell; a sender that needs an agent never wants one
         const own = this.requireSession(sessionId).session
@@ -2376,6 +2376,7 @@ export class ControlApiService {
                 }
             } catch (error) {
                 if (typed && input.noticeSince !== undefined) {
+                    this.noteWorkInput(sessionId)
                     throw inputStopped(OUTCOME_UNKNOWN_CODE, 'Could not confirm submission of the notice. Check the input box.', true)
                 }
                 if (typed && input.checkCronTarget &&
@@ -2386,6 +2387,7 @@ export class ControlApiService {
             } finally {
                 if (bot) this.preambleClaims.delete(sessionId)
             }
+            if (typed && input.noticeSince !== undefined && !submitted) this.noteWorkInput(sessionId)
             if (bot && submitted) this.settleBotPreamble(sessionId)
         }
 
@@ -3514,20 +3516,34 @@ export class ControlApiService {
     }
 
     closeOwnedWork(sessionId: string, caller?: string): { ok: true } {
-        const target = this.findSession(sessionId)
-        const current = target && this.describe(target.workspace, target.session)
-        if (
-            !caller || caller === sessionId || !this.findSession(caller) ||
-            !this.deps.terminals.hasTerminal(caller) || this.deps.mirror.hasExited(caller) ||
-            !current || current.openedBy !== caller || !target?.session.aiControl ||
-            current.role !== 'work' || current.bot !== null || current.state !== 'idle' ||
-            current.awaitingInput !== false || this.deps.mirror.isBehind?.(sessionId) || this.deps.mirror.showsAwaitingInput(sessionId) || current.memoPages.some(page => page.trim()) ||
-            this.typingLanes.has(sessionId) || this.openedBy.get(sessionId)?.intervened ||
-            this.deps.hasOtherApiInput?.(sessionId, caller) ||
-            this.deps.remoteInputRefusal?.(sessionId) || !this.deps.terminals.showsLiveScreen(sessionId)
-        ) {
-            throw new ControlApiError(409, 'unsafe_close', 'Only idle work on a host that answers, opened by the live caller with no other input, release, pending typing, bot, question or memo can be closed here.')
+        function refuse(reason: string, message: string): never {
+            throw new ControlApiError(409, 'unsafe_close', message, { reason })
         }
+        if (!caller) refuse('missing_caller', 'The caller session is missing.')
+        if (caller === sessionId) refuse('self', 'A session cannot close itself here.')
+        if (!this.findSession(caller) || !this.deps.terminals.hasTerminal(caller) || this.deps.mirror.hasExited(caller)) {
+            refuse('caller_inactive', 'The caller session is no longer running.')
+        }
+        const target = this.findSession(sessionId)
+        if (!target) refuse('missing_session', 'The work session was not found.')
+        const current = this.describe(target.workspace, target.session)
+        if (!current.openedBy) refuse('unknown_opener', 'The original opener is unknown.')
+        if (current.openedBy !== caller) refuse('not_opener', 'The caller is not the original opener.')
+        if (!target.session.aiControl) refuse('released', 'The session has no local AI control mark.')
+        if (current.role !== 'work') refuse('not_work', 'The session does not have the work role.')
+        if (current.bot !== null) refuse('bot', 'The session belongs to a bot.')
+        if (this.deps.remoteInputRefusal?.(sessionId)) refuse('host_unavailable', 'The host is not ready for input.')
+        if (current.state !== 'idle') refuse('not_idle', `The session is ${current.state}.`)
+        if (this.deps.mirror.isBehind?.(sessionId) || !this.deps.terminals.showsLiveScreen(sessionId)) {
+            refuse('screen_behind', 'The terminal screen is not current.')
+        }
+        if (current.awaitingInput !== false || this.deps.mirror.showsAwaitingInput(sessionId)) {
+            refuse('awaiting_input', 'The session may be waiting for an answer.')
+        }
+        if (current.memoPages.some(page => page.trim())) refuse('memo', 'The session has a memo.')
+        if (this.typingLanes.has(sessionId)) refuse('typing', 'Only idle work can be closed. Input is still pending.')
+        if (this.deps.hasOtherApiInput?.(sessionId, caller)) refuse('other_input', 'Input came from another or unknown caller.')
+        if (this.openedBy.get(sessionId)?.intervened) refuse('intervened', 'The session received outside input or was released.')
         this.closeSession(sessionId)
         return { ok: true }
     }
@@ -4167,7 +4183,7 @@ export class ControlApiService {
         return this.describeNotice(this.requireNotice(id))!
     }
 
-    createNotice(body: Record<string, unknown>, client: string, caller?: string): { notice: ApiNotice } {
+    createNotice(body: Record<string, unknown>, client: string, caller?: string, fromWindow = false): { notice: ApiNotice } {
         const store = this.noticeStore()
         const text = checkNoticeText(body.text)
         if (!text.ok) throw new ControlApiError(400, 'bad_request', text.message)
@@ -4181,13 +4197,14 @@ export class ControlApiService {
             macsChosen: body.macs !== undefined,
             until: until.until ?? null,
             client,
+            fromWindow,
             ...(caller && this.hasSession(caller) ? { createdBy: caller } : {})
         })
         if (!notice) throw new ControlApiError(409, 'too_many', 'Too many notices. Remove ended ones first.')
         return { notice: this.describeNotice(notice.id)! }
     }
 
-    updateNotice(id: string, body: Record<string, unknown>): { notice: ApiNotice } {
+    updateNotice(id: string, body: Record<string, unknown>, fromWindow = false): { notice: ApiNotice } {
         const store = this.noticeStore()
         const notice = store.get(this.requireNotice(id))!
         if (notice.releasedAt !== undefined) throw new ControlApiError(409, 'released', 'This notice was released; make a new one.')
@@ -4211,11 +4228,11 @@ export class ControlApiService {
             patch.macsChosen = body.macs !== undefined
         }
         if (Object.keys(patch).length === 0) throw new ControlApiError(400, 'bad_request', 'Give text, to, until, days or untilReleased to change.')
-        store.update(notice.id, patch)
+        store.update(notice.id, { ...patch, fromWindow })
         return { notice: this.describeNotice(notice.id)! }
     }
 
-    releaseNotice(id: string, body: Record<string, unknown>): { notice: ApiNotice } {
+    releaseNotice(id: string, body: Record<string, unknown>, fromWindow = false): { notice: ApiNotice } {
         const store = this.noticeStore()
         const noticeId = this.requireNotice(id)
         const refs = body.sessions === undefined || body.sessions === null ? [] : body.sessions
@@ -4232,7 +4249,7 @@ export class ControlApiService {
         const macs = this.deps.noticeMacs?.() ?? []
         const notice = store.get(noticeId)!
         const here = this.noticeSessionList().filter((session) => to.includes(session.id) && releasedFromHere(notice, session, macs)).map((session) => session.id)
-        const result = store.release(noticeId, { to, ...(notice.macs === undefined ? {} : { here }), ...(releaseText?.ok ? { text: releaseText.text } : {}) })
+        const result = store.release(noticeId, { to, fromWindow, ...(notice.macs === undefined ? {} : { here }), ...(releaseText?.ok ? { text: releaseText.text } : {}) })
         if (result === 'already') throw new ControlApiError(409, 'released', 'This notice was already released.')
         return { notice: this.describeNotice(noticeId)! }
     }
@@ -4246,14 +4263,14 @@ export class ControlApiService {
      * A change of a notice from a window or a caller: here when it was made here, else asked of the Mac it was made on
      * (decision 0034) — that Mac brings it back to this one.
      */
-    async changeNotice(id: string, change: 'update' | 'release' | 'remove', body: Record<string, unknown> = {}): Promise<{ notice: ApiNotice } | { removed: true }> {
+    async changeNotice(id: string, change: 'update' | 'release' | 'remove', body: Record<string, unknown> = {}, fromWindow = false): Promise<{ notice: ApiNotice } | { removed: true }> {
         id = this.requireNotice(id)
         const { origin } = this.noticeStore().get(id)!
         if (origin && change === 'release' && body.here === true) {
             this.noticeStore().stopHere(id)
             return { notice: this.describeNotice(id)! }
         }
-        if (!origin) return change === 'update' ? this.updateNotice(id, body) : change === 'release' ? this.releaseNotice(id, body) : this.removeNotice(id)
+        if (!origin) return change === 'update' ? this.updateNotice(id, body, fromWindow) : change === 'release' ? this.releaseNotice(id, body, fromWindow) : this.removeNotice(id)
         if (!this.deps.askOwner) throw new ControlApiError(409, 'made_elsewhere', `This notice was made on ${origin.name}; change it there.`)
         const path = `/v1/notices/${encodeURIComponent(id)}`
         const result = await this.deps.askOwner(origin.id, change === 'remove'

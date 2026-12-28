@@ -1630,6 +1630,7 @@ export interface Notice {
     client: string
     /** The API caller's session (X-Caller-Session), when one called. */
     createdBy?: string
+    windowVersion?: number
     releasedAt?: number
     /** What the release line says after its prefix; absent: the notice's own text. */
     releaseText?: string
