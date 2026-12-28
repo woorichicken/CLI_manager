@@ -99,8 +99,8 @@ import { isApiMessage, readApiInputEntries, type ApiInputEntry } from './ApiInpu
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, sameAnswer, type AnswerRef, type ItemFilter } from './ChecklistStore'
 import { checklistHeadRev, checklistItemRev, checklistRev, loopRev } from './sharedWorkRows'
 import type { OwnerCallResult, OwnerRequest } from './OwnerCalls'
-import type { ChecklistElsewhere } from './SharedChecklists'
-import type { ChecklistRevs } from '../shared/sharedChecklists'
+import { CHECKLIST_TAGS_UNSUPPORTED, readOwnerChecklist, type ChecklistElsewhere } from './SharedChecklists'
+import { CHECKLIST_TAGS_FEATURE, type ChecklistRevs } from '../shared/sharedChecklists'
 import { LoopLaunchError, type LoopLauncher } from './LoopLauncher'
 import type { ReadRequest } from '../shared/sharedInbox'
 import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
@@ -228,6 +228,17 @@ function isMemoRoute(path: string): boolean {
         return /^\/v1\/sessions\/[^/]+\/memo\/?$/i.test(decodeURIComponent(path.split('?')[0]))
     } catch {
         return true
+    }
+}
+
+function needsChecklistTags(method: string, path: string, body?: Buffer): boolean {
+    const [route, query] = path.split('?')
+    if (method === 'GET') return /^\/v1\/checklists\/?$/.test(route) && new URLSearchParams(query).has('tag')
+    if (method !== 'POST' || !body || !/^\/v1\/checklists(?:\/[^/]+)?\/?$/.test(route)) return false
+    try {
+        return JSON.parse(body.toString('utf8'))?.tags !== undefined
+    } catch {
+        return false
     }
 }
 
@@ -684,6 +695,7 @@ export interface ApiChecklistItemRef extends ApiChecklistItem {
 }
 
 export interface ApiChecklist {
+    tags: string[]
     id: string
     title: string
     workspaceId: string | null
@@ -714,6 +726,7 @@ export interface ItemEditInput {
 }
 
 export interface CreateChecklistInput {
+    tags?: unknown
     title?: unknown
     due?: unknown
     project?: unknown
@@ -3815,6 +3828,18 @@ export class ControlApiService {
         }
         if (!input.ownMemo && method !== 'GET' && isMemoRoute(path)) throw memoNotWritable()
         if (!this.deps.remoteApi) throw new ControlApiError(503, 'unavailable', 'Calling another Mac\'s API is not available in this build.')
+        if (needsChecklistTags(method, path, input.body)) {
+            const health = await this.forwardToHost(ref, { method: 'GET', path: '/v1/health', client: input.client, signal: input.signal })
+            let features: unknown
+            try {
+                features = JSON.parse(health.body.toString('utf8'))?.features
+            } catch {
+                features = undefined
+            }
+            if (health.status !== 200 || !Array.isArray(features) || !features.includes(CHECKLIST_TAGS_FEATURE)) {
+                throw new ControlApiError(409, 'needs_update', CHECKLIST_TAGS_UNSUPPORTED)
+            }
+        }
         try {
             return await this.deps.remoteApi(destination, entry.name, { method, path, body: input.body, contentType: input.contentType, client: input.client, signal: input.signal })
         } catch (error) {
@@ -4166,12 +4191,12 @@ export class ControlApiService {
         }
     }
 
-    listChecklists(options: { status?: ChecklistStatus; project?: string } = {}): { checklists: ApiChecklist[] } {
+    listChecklists(options: { status?: ChecklistStatus; project?: string; tag?: string } = {}): { checklists: ApiChecklist[] } {
         const workspaceId = options.project ? this.requireProject(options.project).id : undefined
         const names = this.nameIndex()
         return {
             checklists: this.deps.checklists
-                .list({ status: options.status ?? 'open', workspaceId })
+                .list({ status: options.status ?? 'open', workspaceId, tag: options.tag })
                 .map((c) => this.describeChecklist(c, names))
         }
     }
@@ -4189,6 +4214,7 @@ export class ControlApiService {
         const workspaceId = this.projectOf(input.project)
         const result = this.deps.checklists.create({
             title: check.title!,
+            tags: check.tags,
             ...(check.due ? { due: check.due } : {}),
             ...(workspaceId ? { workspaceId } : {}),
             items: items.items,
@@ -4199,13 +4225,13 @@ export class ControlApiService {
         return { checklist: this.describeChecklist(result.checklist), created: result.created }
     }
 
-    updateChecklist(ref: string, input: { title?: unknown; due?: unknown; project?: unknown }): ApiChecklist {
+    updateChecklist(ref: string, input: { tags?: unknown; title?: unknown; due?: unknown; project?: unknown }): ApiChecklist {
         const check = checkChecklistInput(input, { requireTitle: false })
         if (!check.ok) throw new ControlApiError(400, 'bad_request', check.message)
         const { ok: _ok, ...patch } = check
         const project = input.project === undefined ? undefined : input.project === null || input.project === '' ? null : this.projectOf(input.project)
         if (Object.keys(patch).length === 0 && project === undefined) {
-            throw new ControlApiError(400, 'bad_request', 'Send at least one of title, due, project.')
+            throw new ControlApiError(400, 'bad_request', 'Send at least one of title, due, project or tags.')
         }
         const target = this.requireChecklist(ref)
         const updated = this.deps.checklists.update(target.id, { ...patch, ...(project !== undefined ? { workspaceId: project } : {}) })
@@ -4387,6 +4413,15 @@ export class ControlApiService {
         if (request.method === 'DELETE' && there.ref !== there.id && request.path.split('/').length === 4) {
             throw new ControlApiError(409, 'checklist_elsewhere', `No checklist "${ref}" on this Mac; ${there.macName} has one. To delete that one, name it by its id: ${there.id}`)
         }
+        if (request.method === 'POST' && request.path.split('/').length === 4 && (request.body as { tags?: unknown } | undefined)?.tags !== undefined) {
+            const read = await this.deps.readOwner(there.macId, request.path)
+            if (!read.ok) throw new ControlApiError(read.status ?? 502, read.code ?? `owner_${read.why}`, read.message)
+            const body = read.body as { checklist?: unknown; headRev?: unknown } | null
+            if (!readOwnerChecklist(body?.checklist)?.tags || typeof body?.headRev !== 'string' || !body.headRev) {
+                throw new ControlApiError(409, 'needs_update', CHECKLIST_TAGS_UNSUPPORTED)
+            }
+            request.rev ??= body.headRev
+        }
         const result = request.method === 'GET' ? await this.deps.readOwner(there.macId, request.path) : await this.deps.askOwner(there.macId, request as OwnerRequest)
         if (!result.ok) throw new ControlApiError(result.status ?? (result.why === 'unreachable' || result.why === 'unknown' ? 502 : 409), result.code ?? `owner_${result.why}`, result.message)
         return { body: result.body }
@@ -4462,6 +4497,7 @@ export class ControlApiService {
         return {
             id: checklist.id,
             title: checklist.title,
+            tags: checklist.tags ?? [],
             workspaceId: workspaceName !== null ? checklist.workspaceId! : null,
             workspaceName,
             due: checklist.due ?? null,

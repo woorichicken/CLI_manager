@@ -394,7 +394,7 @@ User Action (Renderer)
       at: number, createdAt: number, readAt?: number, client: string }
   ],                                // ≤200 · read ones dropped after 7 days (startup) · a closed session takes its own
   checklists?: [                    // Header checklists — belong to no session (ChecklistStore), header order
-    { id: string, title: string, workspaceId?: string, due?: 'YYYY-MM-DD',
+    { id: string, title: string, tags?: string[], workspaceId?: string, due?: 'YYYY-MM-DD',
       items: [{ id: string, text: string, doneAt?: number, createdAt: number }],
       createdAt: number, updatedAt: number, client: string, createdBy?: string }
   ]                                 // ≤100 checklists × ≤100 items, refused beyond · removed only by hand · a removed workspace drops only workspaceId
@@ -504,7 +504,7 @@ User Action (Renderer)
 
 #### Checklists
 - `get-checklists` → `Checklist[]`(헤더 순서: 열린 것 마감 가까운 순 → 다 끝난 것 최근 순) · `checklists` (main → renderer): 바뀔 때마다 전체 목록
-- `create-checklist(title, workspaceId?)` → 새 id 또는 `null` · `update-checklist(id, { title?, due?: string|null, workspaceId?: string|null })` · `remove-checklist(id)` · `add-checklist-item(id, text)` · `update-checklist-item(id, itemId, { text?, done? })` · `remove-checklist-item(id, itemId)` → `boolean`. 검사는 API 와 같은 `checkChecklistInput`·`checkItemTexts`
+- `create-checklist(title, workspaceId?)` → 새 id 또는 `null` · `update-checklist(id, { title?, tags?: string[], due?: string|null, workspaceId?: string|null })` · `remove-checklist(id)` · `add-checklist-item(id, text)` · `update-checklist-item(id, itemId, { text?, done? })` · `remove-checklist-item(id, itemId)` → `boolean`. 검사는 API 와 같은 `checkChecklistInput`·`checkItemTexts`
 - 헤더가 보여 줄 체크리스트(마지막에 본 것)는 렌더러 localStorage `checklists-last-viewed` — 세션을 바꿔도 그대로
 - 코드: `src/main/ChecklistStore.ts` · `ControlApiService.*Checklist*` · `hooks/useChecklists.ts` · `components/Checklists/`(칩·탭의 목록과 상세·항목 줄·마감 편집) · `utils/dueDate.ts`(마감 표시). 계약은 [`control-api.md`](control-api.md) 「Checklists」
 

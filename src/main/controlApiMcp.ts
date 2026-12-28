@@ -67,6 +67,8 @@ const HOOK_PROPERTIES = {
     enabled: { type: 'boolean' }
 }
 
+const checklistTags = { type: 'array', items: { type: 'string' }, description: 'Replace up to 8 tags, each up to 32 characters. Omit to keep, [] to clear.' }
+
 const TOOLS: ToolDefinition[] = [
     {
         name: 'list_workspaces',
@@ -815,6 +817,7 @@ const TOOLS: ToolDefinition[] = [
             type: 'object',
             properties: {
                 status: { type: 'string', enum: ['open', 'done', 'all'], description: 'Default "open" (not every item checked).' },
+                tag: { type: 'string', description: 'Only checklists with this tag (case and leading # ignored).' },
                 project: { type: 'string', description: 'Only checklists of this workspace (id, name or path).' }
             }
         }
@@ -828,6 +831,7 @@ const TOOLS: ToolDefinition[] = [
             properties: {
                 title: { type: 'string', description: 'One line (cut at 200 characters).' },
                 items: { type: 'array', items: { type: 'string' }, description: 'One line each, in order. Optional.' },
+                tags: checklistTags,
                 due: { type: 'string', description: 'Deadline of the whole checklist, YYYY-MM-DD (local date). Optional.' },
                 project: { type: 'string', description: 'Workspace it is for: id, name or absolute path. Optional.' }
             },
@@ -836,11 +840,12 @@ const TOOLS: ToolDefinition[] = [
     },
     {
         name: 'checklist_update',
-        description: 'Rename a checklist, set or clear its deadline, or set or clear its project.',
+        description: 'Rename a checklist, or set or clear its tags, deadline or project.',
         inputSchema: {
             type: 'object',
             properties: {
                 checklist: { type: 'string', description: 'Checklist id or exact title.' },
+                tags: checklistTags,
                 title: { type: 'string', description: 'New title.' },
                 due: { type: ['string', 'null'], description: 'YYYY-MM-DD, or null to clear.' },
                 project: { type: ['string', 'null'], description: 'Workspace id, name or path, or null to clear.' }
@@ -1240,7 +1245,7 @@ async function onChecklistOwner(service: ControlApiService, name: string, args: 
     const itemPath = `/items/${item}`
     const call = ((): { method: 'POST' | 'DELETE'; rest?: string; body?: unknown } | null => {
         switch (name) {
-            case 'checklist_update': return { method: 'POST', body: { title: args.title, due: args.due, project: args.project } }
+            case 'checklist_update': return { method: 'POST', body: { tags: args.tags, title: args.title, due: args.due, project: args.project } }
             case 'checklist_add_items': return { method: 'POST', rest: '/items', body: { items: checklistItemsArg(args.items) } }
             case 'checklist_set_item': return { method: 'POST', rest: itemPath, body: { assignee: args.assignee, status: args.status, doneMeans: args.done_means, wait: args.wait } }
             case 'checklist_ask': return { method: 'POST', rest: itemPath, body: { ask: { text: str(args, 'text', true), replies: args.replies }, ...service.askerHere(caller) } }
@@ -1685,12 +1690,13 @@ async function callTool(
             if (status !== undefined && status !== 'open' && status !== 'done' && status !== 'all') {
                 throw new InvalidParams('status must be "open", "done" or "all"')
             }
-            return JSON.stringify(service.listChecklists({ status, project: str(args, 'project') }), null, 1)
+            return JSON.stringify(service.listChecklists({ status, project: str(args, 'project'), tag: str(args, 'tag') }), null, 1)
         }
         case 'checklist_create':
             return JSON.stringify(
                 service.createChecklist({
                     title: str(args, 'title', true),
+                    tags: args.tags,
                     items: args.items,
                     due: args.due,
                     project: args.project,
@@ -1702,7 +1708,7 @@ async function callTool(
             )
         case 'checklist_update':
             return JSON.stringify(
-                service.updateChecklist(str(args, 'checklist', true)!, { title: args.title, due: args.due, project: args.project }),
+                service.updateChecklist(str(args, 'checklist', true)!, { tags: args.tags, title: args.title, due: args.due, project: args.project }),
                 null,
                 1
             )

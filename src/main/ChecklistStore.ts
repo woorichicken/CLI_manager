@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto'
 import { Checklist, ChecklistAnswerWake, ChecklistAssignee, ChecklistItem } from '../shared/types'
 import { isItemClosed, itemState, OPEN_ITEM_STATES, sameAssignee, type ItemState } from '../shared/bots'
+import { applySessionLabels, matchesSessionLabels, normalizeTags } from '../shared/sessionLabels'
 import { cutText } from '../shared/cutText'
 import type { RelationStore } from './SessionRelations'
 import { applyAnswer, applyItemWork, checkItemWork, setItemState, type ItemWorkPatch, type WorkCheck } from './checklistItemWork'
@@ -22,6 +23,7 @@ export type ChecklistStatus = 'open' | 'done' | 'all'
 
 /** A checked edit of a checklist. `null` clears due or the project; an absent field stays as it is. */
 export interface ChecklistPatch {
+    tags?: string[]
     title?: string
     due?: string | null
     workspaceId?: string | null
@@ -49,10 +51,15 @@ export function cleanText(value: string): string {
  * due is YYYY-MM-DD, or null / "" to clear it.
  */
 export function checkChecklistInput(
-    input: { title?: unknown; due?: unknown },
+    input: { title?: unknown; due?: unknown; tags?: unknown },
     options: { requireTitle: boolean }
-): Checked<{ title?: string; due?: string | null }> {
-    const patch: { title?: string; due?: string | null } = {}
+): Checked<ChecklistPatch> {
+    const patch: ChecklistPatch = {}
+    if (input.tags !== undefined) {
+        if (!Array.isArray(input.tags) || input.tags.some((tag) => typeof tag !== 'string')) return { ok: false, message: 'tags must be an array of strings.' }
+        patch.tags = normalizeTags(input.tags)
+        if (input.tags.length && !patch.tags.length) return { ok: false, message: 'Send at least one non-empty tag, or [] to clear tags.' }
+    }
 
     if (input.title !== undefined || options.requireTitle) {
         if (typeof input.title !== 'string' || !cleanText(input.title)) return { ok: false, message: 'title is required' }
@@ -180,11 +187,12 @@ export class ChecklistStore {
         private readonly onChange: (checklists: Checklist[]) => void = () => {}
     ) {}
 
-    list(options: { status?: ChecklistStatus; workspaceId?: string } = {}): Checklist[] {
+    list(options: { status?: ChecklistStatus; workspaceId?: string; tag?: string } = {}): Checklist[] {
         const status = options.status ?? 'all'
         return this.all().filter(
             (c) =>
                 (!options.workspaceId || c.workspaceId === options.workspaceId) &&
+                matchesSessionLabels(c, options) &&
                 (status === 'all' || (status === 'done') === isComplete(c))
         )
     }
@@ -211,7 +219,7 @@ export class ChecklistStore {
      * full or the items do not fit.
      */
     create(
-        input: { title: string; due?: string; workspaceId?: string; items?: Array<string | NewChecklistItem>; client: string; createdBy?: string },
+        input: { title: string; tags?: string[]; due?: string; workspaceId?: string; items?: Array<string | NewChecklistItem>; client: string; createdBy?: string },
         now = Date.now()
     ): { checklist: Checklist; created: boolean } | null {
         const all = this.all()
@@ -225,6 +233,7 @@ export class ChecklistStore {
                 ...(input.due ? { due: input.due } : {}),
                 ...(input.workspaceId ? { workspaceId: input.workspaceId } : {})
             }
+            applySessionLabels(updated, { tags: input.tags })
             if (JSON.stringify(updated) === JSON.stringify(repeat)) return { checklist: repeat, created: false }
             updated.updatedAt = now
             this.save(all.map((c) => (c.id === repeat.id ? updated : c)))
@@ -245,6 +254,7 @@ export class ChecklistStore {
             client: input.client,
             ...(input.createdBy ? { createdBy: input.createdBy } : {})
         }
+        applySessionLabels(checklist, { tags: input.tags })
         this.save([...all, checklist])
         return { checklist, created: true }
     }
@@ -252,6 +262,7 @@ export class ChecklistStore {
     /** Null when no checklist has this id. A patch that changes nothing writes nothing. */
     update(id: string, patch: ChecklistPatch, now = Date.now()): Checklist | null {
         return this.change(id, now, (c) => {
+            applySessionLabels(c, { tags: patch.tags })
             if (patch.title !== undefined) c.title = patch.title
             if (patch.due === null) delete c.due
             else if (patch.due !== undefined) c.due = patch.due

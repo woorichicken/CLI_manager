@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
+import { matchesSessionLabels } from '../../../shared/sessionLabels'
 import { checklistProgress } from '../../../shared/bots'
 import { Checklist, ChecklistItem } from '../../../shared/types'
 import type { OwnerMac } from '../../../shared/sharedCrons'
@@ -69,11 +70,12 @@ function writeLastViewed(id: string): void {
 interface LookedAt {
     key: string | null
     onMac: string | null
+    tag: string | null
 }
 
 let lookedAt: LookedAt | null = null
 const lookedAtListeners = new Set<() => void>()
-const readLookedAt = (): LookedAt => (lookedAt ??= { key: readLastViewed(), onMac: null })
+const readLookedAt = (): LookedAt => (lookedAt ??= { key: readLastViewed(), onMac: null, tag: null })
 
 function changeLookedAt(change: Partial<LookedAt>): void {
     lookedAt = { ...readLookedAt(), ...change }
@@ -87,6 +89,7 @@ function subscribeLookedAt(listener: () => void): () => void {
 }
 
 const selectChecklist = (key: string): void => changeLookedAt({ key })
+const showTag = (tag: string | null): void => changeLookedAt({ tag })
 const showMac = (onMac: string | null): void => changeLookedAt({ onMac })
 
 export function openChecklistsTab(): void {
@@ -94,7 +97,7 @@ export function openChecklistsTab(): void {
 }
 
 export function requestShowChecklist(id: string): void {
-    changeLookedAt({ key: id, onMac: null })
+    changeLookedAt({ key: id, onMac: null, tag: null })
     openChecklistsTab()
 }
 
@@ -139,7 +142,7 @@ async function readOthers(): Promise<void> {
         if (!mac) return []
         const rows = (byList.get(`${owner}/${list.id}`) ?? []).sort((a, b) => a.n - b.n)
         return [{
-            id: list.id, title: list.title, items: rows.map(itemOfCopy), createdAt: list.createdAt, updatedAt: 0, client: list.createdBy, ...(list.due ? { due: list.due } : {}),
+            id: list.id, title: list.title, tags: list.tags, items: rows.map(itemOfCopy), createdAt: list.createdAt, updatedAt: 0, client: list.createdBy, ...(list.due ? { due: list.due } : {}),
             other: { mac, rev: list.rev, itemRevs: Object.fromEntries(rows.map((row) => [row.id, row.rev])), project: list.project, assigneeNames: Object.fromEntries(rows.map((row) => [row.id, row.assignee?.name ?? null])), sessionNames: Object.fromEntries(rows.flatMap((row) => (row.assignee?.kind === 'session' && row.assignee.name ? [[row.assignee.id, row.assignee.name]] : []))) }
         }]
     })
@@ -181,6 +184,8 @@ export interface CurrentChecklist {
     macs: OwnerMac[]
     /** null: every Mac · 'this': this one · a Mac's id. */
     onMac: string | null
+    tag: string | null
+    setTag: (tag: string | null) => void
     setOnMac: (macId: string | null) => void
     /** Position of `current` from 0, -1 when there is none. */
     index: number
@@ -198,11 +203,11 @@ export interface CurrentChecklist {
 export function useCurrentChecklist(viewedWorkspaceId?: string): CurrentChecklist {
     const own = useChecklists()
     const elsewhere = useSyncExternalStore(subscribeOthers, () => others)
-    const { key: lastViewed, onMac: pickedMac } = useSyncExternalStore(subscribeLookedAt, readLookedAt)
+    const { key: lastViewed, onMac: pickedMac, tag } = useSyncExternalStore(subscribeLookedAt, readLookedAt)
     // a Mac that left the list takes its filter along
     const onMac = pickedMac === 'this' && elsewhere.macs.length > 0 ? 'this' : elsewhere.macs.some((mac) => mac.id === pickedMac) ? pickedMac : null
     const all = useMemo<HeaderChecklist[]>(() => inListOrder([...own, ...elsewhere.checklists]), [own, elsewhere])
-    const checklists = useMemo(() => all.filter((list) => onMac === null || (list.other?.mac.id ?? 'this') === onMac), [all, onMac])
+    const checklists = useMemo(() => all.filter((list) => (onMac === null || (list.other?.mac.id ?? 'this') === onMac) && matchesSessionLabels(list, { tag })), [all, onMac, tag])
     const byKey = checklists.findIndex((c) => checklistKey(c) === lastViewed)
     const found = byKey >= 0 ? byKey : checklists.findIndex((c) => c.id === lastViewed)
     const index = found >= 0 ? found : Math.max(checklists.findIndex((c) => !c.other), checklists.length > 0 ? 0 : -1)
@@ -236,5 +241,5 @@ export function useCurrentChecklist(viewedWorkspaceId?: string): CurrentChecklis
         [checklists, index]
     )
 
-    return { checklists, all, current: index >= 0 ? checklists[index] : null, index, page, select: selectChecklist, macs: elsewhere.macs, onMac, setOnMac: showMac }
+    return { checklists, all, current: index >= 0 ? checklists[index] : null, index, page, select: selectChecklist, macs: elsewhere.macs, onMac, setOnMac: showMac, tag, setTag: showTag }
 }
