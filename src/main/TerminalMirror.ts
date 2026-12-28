@@ -1,4 +1,5 @@
-import { readOpencodePrompt, type OpenCodeFrame } from './opencodePrompt'
+import { readOpencodePanel } from './opencodePanel'
+import type { OpenCodeFrame } from './opencodePrompt'
 import type { IBuffer, IBufferCell, IBufferLine, Terminal as HeadlessTerminal } from '@xterm/headless'
 // Imported by file, not by package name: @xterm/headless 6.0.0 points its
 // "module" field at lib/xterm.mjs, which the package does not ship, and
@@ -632,33 +633,11 @@ export class TerminalMirror {
         return trimTrailingBlank(lines)
     }
 
-    // OpenCode indicates the active tab with bold and a permission choice by its background.
-    // Text offsets count UTF-16 units. The mirror's cells count columns, including wide glyphs.
     opencodePrompt(id: string, session: string): OpenCodeFrame | null {
         const buffer = this.mirrors.get(id)?.term.buffer.active
-        if (!buffer || buffer.type !== 'alternate') return null
-        return readOpencodePrompt(this.screen(id), (row, offset) => {
-            const line = buffer.getLine(buffer.viewportY + row)
-            if (!line || offset < 0) return
-            let index = 0
-            for (let col = 0; col < line.length; col++) {
-                const cell = line.getCell(col)
-                if (!cell || !cell.getWidth()) continue
-                if (index === offset) {
-                    const mode = cell.getBgColorMode()
-                    const color = cell.getBgColor()
-                    // The panel can stop before a sidebar. Measure the background in cells, not string offsets.
-                    let end = col + 1
-                    while (end < line.length) {
-                        const next = line.getCell(end)
-                        if (!next || next.getBgColorMode() !== mode || next.getBgColor() !== color) break
-                        end++
-                    }
-                    return { bg: mode + '/' + color, bold: !!cell.isBold(), backgroundColumns: end - col }
-                }
-                index += cell.getChars().length || 1
-            }
-        }, session)
+        if (!buffer) return null
+        const frame = readOpencodePanel(buffer, session)
+        return frame && !this.opencodeWindow(id) ? frame : null
     }
 
     /** Only known continuation prompts are read from the screen; ordinary prompt themes are arbitrary. */
@@ -1113,7 +1092,7 @@ export class TerminalMirror {
 
     /** The screen currently shows an agent turn in progress. */
     showsBusy(id: string): boolean {
-        return screenShowsBusy(this.screen(id))
+        return screenShowsBusy(this.screen(id)) && !this.opencodePrompt(id, id)
     }
 
     /** The screen ends in Claude's empty input box, no turn in progress. */
@@ -1136,6 +1115,7 @@ export class TerminalMirror {
      * under the input can ask: what the agent said above it, and what `typed` itself says, is no menu.
      */
     showsAwaitingInput(id: string, purpose: 'guard' | 'status' = 'guard', typed?: string, into?: { agent?: string }): boolean {
+        if (this.opencodePrompt(id, id)) return true
         let lines = this.screen(id)
         const own = typed === undefined ? undefined : withoutSpaces(typed)
         if (into && own !== undefined) {
@@ -1214,6 +1194,8 @@ export class TerminalMirror {
      * the lines under it count.
      */
     screenStatus(id: string): { busy: boolean; question: string | null; retry?: AgentRetry } {
+        const panel = this.opencodePrompt(id, id)
+        if (panel) return { busy: false, question: shortQuestion(panel.menu.question) }
         const lines = this.screen(id)
         const under = linesUnderInputBox(lines)
         const region = questionRegion(under)
@@ -1568,7 +1550,11 @@ function questionLine(region: string[]): string {
     const matched = cleaned.find((line) => !isAgyCancelFooter(line) && AWAITING_INPUT_PATTERNS.some((pattern) => pattern.test(line)))
     // a menu that asks nothing in words (Codex's effort picker): its heading above the options, not the key footer
     const heading = firstOption > 0 ? [...above].reverse().find((line) => line.trim() !== '') : undefined
-    const chars = Array.from(asked ?? matched ?? heading ?? cleaned.at(-1) ?? '')
+    return shortQuestion(asked ?? matched ?? heading ?? cleaned.at(-1) ?? '')
+}
+
+function shortQuestion(text: string): string {
+    const chars = Array.from(text)
     return chars.length > QUESTION_LINE_MAX ? `${chars.slice(0, QUESTION_LINE_MAX - 1).join('')}…` : chars.join('')
 }
 

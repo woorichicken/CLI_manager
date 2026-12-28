@@ -1774,7 +1774,7 @@ export class ConversationService {
 
     private openCodeFrame(id: string): OpenCodeFrame | null {
         const info = this.deps.session(id)
-        const frame = agentOf(info) === 'opencode' ? this.deps.mirror.opencodePrompt?.(id, JSON.stringify([id, info?.cliSessionId])) : null
+        const frame = agentOf(info) === 'opencode' ? this.deps.mirror.opencodePrompt?.(id, JSON.stringify([id, info?.remoteHost, info?.cliSessionId])) : null
         if (!frame) {
             this.openCodeDialogs.delete(id)
             return null
@@ -2256,8 +2256,8 @@ export class ConversationService {
         // readPrompt reads a turn in progress only from the dialog's own rows: a dialog drawn last is what the
         // agent waits on, whatever its words above it say (f7bff999 — «(esc to interrupt)» in them hid the card).
         entry.prompt = exited || readsOnly(reading) ? null : this.promptOn(sessionId, screen, agent ?? 'claude')
-        const asked = mirror.asksQuestion?.(sessionId)
-        entry.working = !exited && entry.prompt === null && asked !== true && screenShowsBusy(screen)
+        const asked = entry.prompt !== null || mirror.asksQuestion?.(sessionId)
+        entry.working = !exited && asked !== true && screenShowsBusy(screen)
         entry.inputShown = !exited && reading !== null && this.agentInputShown(sessionId)
         entry.retry = entry.working ? screenRetry(screen) : null
         entry.screenMode = screenAgentMode(screen)
@@ -2266,7 +2266,7 @@ export class ConversationService {
             agent,
             working: entry.working,
             // a question without a card (one the Chat cannot read) still has no box to fill
-            asking: entry.prompt !== null || (asked ?? mirror.showsAwaitingInput(sessionId))
+            asking: asked ?? mirror.showsAwaitingInput(sessionId)
         })
         // any read can be the one a view gets (getConversation reads too): a change it sees is announced
         // here, or the next poll compares two equal states and the view keeps a card already answered

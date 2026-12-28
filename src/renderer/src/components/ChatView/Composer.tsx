@@ -1,6 +1,7 @@
 import { Fragment, forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { AlertTriangle, ArrowUp, Bot, FileText, Loader2, Plus, Puzzle, Server, Square, SquareTerminal, X } from 'lucide-react'
-import type { ChatCommand, ChatPreferences, ChatSendOptions, ChatSendResult, ChatTransport, SessionMention } from '../../../../shared/conversation'
+import type { ChatCommand, ChatPreferences, ChatSendOptions, ChatSendResult, ChatTransport, ConversationSnapshot, SessionMention } from '../../../../shared/conversation'
+import { coveredSubmission, recordedQuestion, type CoveredSubmission } from './openCodeSubmission'
 import { InputBusyNote } from './InputBusyNote'
 import { ComposerSuggestion } from './ComposerSuggestion'
 import { DRAFT_TARGET_CHANGED, DEFAULT_QUICK_REPLIES, MAX_CHAT_TEXT_LENGTH, quickReplyColorOf } from '../../../../shared/conversation'
@@ -127,6 +128,7 @@ export interface ComposerProps {
     agentName: string
     codex: boolean
     openCode?: boolean
+    openCodeSnapshot?: ConversationSnapshot
     /** built-in `/` commands only opening the message (Antigravity CLI) — after a space or on a later line, skills only */
     builtinsAtStartOnly?: boolean
     /** a skill runs only from a short message (Claude Code, `SKILL_LINES_MAX`) */
@@ -183,7 +185,7 @@ export interface ComposerProps {
  * Stop (and Esc) while the agent works, one-tap replies, the length limit, and the card's numbers.
  */
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-    { sessionId, transport, agentName, codex, openCode = false, builtinsAtStartOnly = false, shortSkills = false, working, promptOptions, promptDialog, readingConversation, draftTarget, pendingPick, onTypedAnswer, onPick, onConfirmPick, onCancelPick, preferences, touch = false, autoFocus = true, escapeStops = true, placeholder: messagePlaceholder, onSend, onInterrupt, onOpenTerminal, onShowSession, status, suggestion = null, queuedCount = 0, onSendQueuedNow, onEmptyChange },
+    { sessionId, transport, agentName, codex, openCode = false, openCodeSnapshot, builtinsAtStartOnly = false, shortSkills = false, working, promptOptions, promptDialog, readingConversation, draftTarget, pendingPick, onTypedAnswer, onPick, onConfirmPick, onCancelPick, preferences, touch = false, autoFocus = true, escapeStops = true, placeholder: messagePlaceholder, onSend, onInterrupt, onOpenTerminal, onShowSession, status, suggestion = null, queuedCount = 0, onSendQueuedNow, onEmptyChange },
     ref
 ) {
     const [text, setText] = useState(() => splitReply(readDraft(sessionId)).words)
@@ -207,7 +209,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     /** when the box last sent, and when an IME composition last ended: the send key right after is not «send now» */
     const lastBoxSendAt = useRef(0)
     const compositionEndAt = useRef(0)
-    const [notice, setNotice] = useState<{ tone: 'info' | 'error'; text: string; queued?: true; openTerminal?: true; showSession?: string } | null>(null)
+    const [notice, setNotice] = useState<{ tone: 'info' | 'error'; text: string; queued?: true; openTerminal?: true; showSession?: string; covered?: CoveredSubmission } | null>(null)
+    useEffect(() => {
+        if (notice?.covered && openCodeSnapshot && recordedQuestion(notice.covered, openCodeSnapshot)) {
+            setNotice(current => current === notice ? null : current)
+        }
+    }, [notice, openCodeSnapshot])
     const queueSeen = useRef(false)
     useEffect(() => {
         if (!notice?.queued) return
@@ -732,7 +739,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             return
         }
         dictation.sent(dictated, taken?.text ?? outgoing)
-        if (result.status === 'sent' && result.notice) setNotice({ tone: 'error', text: result.notice })
+        if (result.status === 'sent' && result.notice && shownSession.current === sessionId) {
+            const covered = coveredSubmission(result.notice, outgoing, openCodeSnapshot)
+            const warning = { tone: 'error' as const, text: result.notice, covered }
+            setNotice(current => covered && current ? current : warning)
+        }
         if (result.status === 'queued') {
             queueSeen.current = false
             setNotice({ tone: 'info', text: result.notice ?? `${agentName} is working — it gets this when the turn ends.`, queued: true })

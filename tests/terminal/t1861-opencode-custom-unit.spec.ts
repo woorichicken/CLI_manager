@@ -11,7 +11,7 @@ async function question(cols: number, right = cols - 2) {
     const mirror = new TerminalMirror({ events, getSize: () => null, hasTerminal: () => true } as never)
     events.emit('created', 's', cols, 36)
     const paint = (rows: string[], edge: number) => {
-        const body = rows.map(row => '\x1b[48;5;232m  \x1b[48;5;233m' + row.slice(2) + '\x1b[K\x1b[' + (edge + 1) + 'G\x1b[48;5;232m  \x1b[0m')
+        const body = rows.map(row => '\x1b[48;5;232m  \x1b[48;5;233m' + row.slice(2).replace('┃  3.', '┃  \x1b[38;5;12m3.\x1b[39m') + '\x1b[K\x1b[' + (edge + 1) + 'G\x1b[48;5;232m  \x1b[0m')
         events.emit('output', 's', '\x1b[?1049h\x1b[H' + body.join('\r\n'))
     }
     paint(screens.custom, right)

@@ -288,6 +288,7 @@ export interface QueuedMessage {
 
 /** The app's copy of the screen is behind the terminal, so nothing is typed by it: the API's code, and why a queued message waits (`queueHeld`). */
 export const SCREEN_BEHIND_CODE = 'screen_behind'
+export const SUBMISSION_COVERED = 'A question or menu appeared after Enter. Could not confirm submission. Check the input box after answering it.'
 
 /**
  * A queued message that did not go when its turn came (019248e1): typed but left in the agent's input box,

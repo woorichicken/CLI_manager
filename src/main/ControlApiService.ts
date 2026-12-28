@@ -35,7 +35,7 @@ import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION
 import { AgentConversations, AgentConversationError } from './agentConversations'
 import { CronChangedError, LOOP_TYPE_NOTES, type CronRunExpectation, type LoopTypeResult } from './CronService'
 import type { AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationList, ChatForkRequest, ChatForkResult, ConversationAgent, ConversationSnapshot, ConversationTurn } from '../shared/conversation'
-import { SCREEN_BEHIND_CODE } from '../shared/conversation'
+import { SCREEN_BEHIND_CODE, SUBMISSION_COVERED } from '../shared/conversation'
 import { appUsageForPhone } from './phone/phoneUsage'
 import { firstPromptAgent, type AgentStarts, type FirstPromptOutcome } from './firstPrompt'
 import { AGENT_STARTING_CODE, REMOTE_AGENT_STARTING } from './remoteResume'
@@ -2712,7 +2712,7 @@ export class ControlApiService {
     ): Promise<boolean> {
         const head = text.replace(/\s+/g, ' ').trim().slice(0, SUBMIT_HEAD_CHARS)
         if (!head) return true
-        const covered = () => submissionUnknown('A question or menu appeared after Enter. Could not confirm submission. Check the input box after answering it.')
+        const covered = () => submissionUnknown(SUBMISSION_COVERED)
         // the first Enter is out: a later one that is withheld leaves it open whether that one took
         const pressAgain = (completed?: string): Promise<boolean | void> => pressEnter(true, completed).catch((error: unknown) => {
             if (error instanceof ControlApiError && error.code === 'awaiting_input') throw covered()

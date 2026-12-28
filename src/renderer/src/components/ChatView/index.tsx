@@ -1286,6 +1286,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                             agentName={agentName}
                             codex={agent === 'codex'}
                             openCode={agent === 'opencode'}
+                            openCodeSnapshot={snapshot?.sessionId === sessionId && snapshot.agent === 'opencode' ? snapshot : undefined}
                             builtinsAtStartOnly={agent === 'agy'}
                             shortSkills={agent === 'claude'}
                             working={working}

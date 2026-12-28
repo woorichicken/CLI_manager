@@ -921,12 +921,12 @@ Any session may append to `## Open` without running a curation skill.
 - Why deferred: 이번 범위(4번째 칸)가 아니고, 이 폭이 실제로 쓰이는지 사람이 정해야 한다.
 - Trigger: 좁은 창 제보가 오거나 앱 최소 창 폭을 정할 때.
 
-### OpenCode — 남은 것: 질문·권한 카드 · fork · `@skill` · 2.x 저장소 · 기본 밖 저장소
+### OpenCode — 남은 것: fork · `@skill` · 2.x 저장소 · 기본 밖 저장소
 - Discovered: 2026-11-27 `feat/opencode-1127` 1차(세션 찾기·재시작 resume·Chat 읽기/보내기/Stop·화면 상태 — T193–T196). 조사 브리프 `~/Downloads/_batches/agents-port-1127/port-opencode.md`.
-- Evidence: 질문 패널(`↑↓ select  enter submit  esc dismiss`, 실제 화면 `tests/terminal/fixtures/opencode/opencode-1.18.15-question.*`)은 카드 없이 터미널에서 답한다 — 카드 파서(`promptScreen.ts`)는 Claude·Codex 형식뿐. 권한 화면(`△ Permission required`)은 herdr 규칙만 있고 녹화 못 함(기본 권한이 bash 를 허락). `opencode --session <id> --fork` 가 1.18.15 에 있어 Reply in thread 가 가능. `@skill` 보내기는 ovis `opencode-skill-attach.ts`(Tab 으로 자동완성 받기, 픽스처 필요). 2.x(`session_v2` · 백그라운드 서비스 `service.json`)는 ovis 가 읽지만 이 Mac 은 1.18.15. 리더는 앱 환경의 기본 저장소만 읽는다 — 프로세스가 `OPENCODE_DB` 로 다른 저장소를 쓰면 동기화는 찾아도(lsof) Chat 은 「not found」.
+- Evidence: `opencode --session <id> --fork` 가 1.18.15 에 있어 Reply in thread 가 가능. `@skill` 보내기는 ovis `opencode-skill-attach.ts`(Tab 으로 자동완성 받기, 픽스처 필요). 2.x(`session_v2` · 백그라운드 서비스 `service.json`)는 ovis 가 읽지만 이 Mac 은 1.18.15. 리더는 앱 환경의 기본 저장소만 읽는다 — 프로세스가 `OPENCODE_DB` 로 다른 저장소를 쓰면 동기화는 찾아도(lsof) Chat 은 「not found」.
 - Why deferred: 1차 범위는 agy 와 같은 「정상 사용」(사람 11-27 「opencode 까지」).
-- Trigger: opencode 질문을 Chat 에서 답하고 싶다는 제보 → 녹화한 화면으로 카드 · 권한 화면이 보이면 그때 녹화 · opencode 2.x 로 올리면 `session_v2` 읽기(ovis 2.x 시험 fixme 를 풀면서) · `OPENCODE_DB` 를 쓰는 사람이 나오면 세션에 저장소 경로를 같이 저장.
-- 폰: OpenCode 세션도 폰에서는 Terminal 만이다 — `phoneSetup.ts` 의 에이전트 판정 두 줄이 claude·codex 만 본다. agy 와 같은 결함으로 `found-defects.md` 「폰 — agy(Antigravity) 세션에 Chat 이 없다」에 적혀 있고, 그 고침(「Chat 이 읽는 에이전트」 목록 한 곳)이 OpenCode 도 함께 연다.
+- Trigger: opencode 2.x 로 올리면 `session_v2` 읽기(ovis 2.x 시험 fixme 를 풀면서) · `OPENCODE_DB` 를 쓰는 사람이 나오면 세션에 저장소 경로를 같이 저장.
+- 2026-12-28에 확인한 질문·권한 카드와 폰 Chat은 이 목록에서 뺐다. OpenCode 2.5.1 화면은 `tests/terminal/fixtures/opencode/2.5.1/panels/`, 로컬·원격의 답변 검증은 T1836–T1838·T1853·T1896–T1897에 있다. 읽을 수 없는 화면은 터미널에서 답한다.
 - Owner: 없음
 
 ### OpenCode — 지운 세션의 묶음이 남아 재시작마다 `--session <지운 id>` 로 연다 (#210 리뷰 ④)
