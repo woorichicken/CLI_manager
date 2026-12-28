@@ -116,6 +116,7 @@ interface ProtocolInput {
 
 /** The wheel and pointer, as xterm reports them (SGR): they edit no line. */
 const MOUSE_REPORT = /^\x1b\[<\d+;\d+;\d+[Mm]$/
+const POINTER_MOVES_ONLY = /^(?:\x1b\[<(?:35|39|43|47|51|55|59|63);\d+;\d+M)+$/
 
 /** An agent shows itself this soon after the line that starts it, a slow shell profile included. */
 export const AGENT_STARTS_WITHIN_MS = 15_000
@@ -334,7 +335,7 @@ export class CLISessionTracker {
         onTyped?: () => void
     ): boolean {
         data = this.filterProtocolInput(terminalId, data)
-        if (!data) return false
+        if (!data || POINTER_MOVES_ONLY.test(data)) return false
         onTyped?.()
         // Enter can leave shell-owned text that our line buffer cannot observe.
         this.terminalsWithInput.add(terminalId)
