@@ -5,13 +5,6 @@ import os from 'os'
 import path from 'path'
 import { launchAppWithWorkspaces, closeApp, LaunchResult } from './helpers'
 
-/**
- * T755 — a worktree the app finds by itself (startup sync, Reload worktrees) is listed
- * without a shell. Before, each import opened a «Main» shell nobody asked for; on a remote
- * host those piled up under «Not in a tree» (june 2026-12-20: six at one app start).
- * A worktree the person makes in the app still gets its session.
- */
-
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Api = Record<string, (...args: any[]) => Promise<any>>
 
@@ -27,7 +20,7 @@ test.describe('T755 worktree import opens no shell', () => {
         fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
     })
 
-    test('a worktree made outside the app is imported with no sessions', async () => {
+    test('Reload imports an external worktree without starting a shell', async () => {
         root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t755-')))
         const repo = path.join(root, 'repo')
         fs.mkdirSync(repo)

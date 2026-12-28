@@ -14,7 +14,7 @@ export interface WorktreeFile {
 }
 
 interface Answers {
-    worktrees: boolean | { applied: Promise<boolean> }
+    worktrees: boolean | { applied: Promise<boolean>; reload: boolean }
     branch: string | null
     home: boolean
     place: string

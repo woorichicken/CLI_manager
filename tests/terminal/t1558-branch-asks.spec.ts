@@ -97,7 +97,7 @@ async function checkBranchReads(showWorktrees: boolean): Promise<void> {
     await expect(branchUnder(page, `repo-${REPOSITORIES - 1}`)).toHaveText('main', { timeout: 30_000 })
     const repos = workspaces.slice(0, REPOSITORIES).map(w => w.path!)
     const gone = new Set(workspaces.slice(REPOSITORIES).map(w => w.path!))
-    const expected = showWorktrees ? repos.flatMap(folder => [folder, folder]) : []
+    const expected = showWorktrees ? repos : []
     const fromRepos = () => starts().filter(folder => !gone.has(folder))
     if (showWorktrees) await expect.poll(() => fromRepos().length, { timeout: 30_000 }).toBeGreaterThanOrEqual(expected.length)
     await page.waitForTimeout(2000)
@@ -132,9 +132,8 @@ async function checkBranchReads(showWorktrees: boolean): Promise<void> {
     }
     saveMetrics(showWorktrees ? 't1558-branch-asks' : 't1558-branch-asks-hidden', counted)
     expect(startup.filter(folder => !gone.has(folder)).sort()).toEqual(expected.sort())
-    // A negative folder probe cannot stand in for the worktree list's own Git check.
     for (const folder of gone) {
-        expect(missing.filter(path => path === folder).length).toBeLessThanOrEqual(showWorktrees ? 2 : 0)
+        expect(missing.filter(path => path === folder).length).toBeLessThanOrEqual(showWorktrees ? 1 : 0)
     }
     expect(afterMinute).toBe(0)
     await expect(page.locator('[data-workspace-item="gone-0"] .lucide-git-branch')).toHaveCount(0)

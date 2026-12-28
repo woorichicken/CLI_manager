@@ -3479,7 +3479,7 @@ export class ControlApiService {
         this.deps.store.set('workspaces', workspaces)
 
         this.emit({ type: 'closed', workspaceId: workspace.id, sessionId })
-        this.removeIfSpentEphemeral(workspace.id)
+        if (target) this.afterSessionClosed(target)
         return { handedOver }
     }
 
@@ -4776,7 +4776,19 @@ export class ControlApiService {
         this.openedBy.set(openedId, { caller: callerId, intervened: false })
     }
 
-    removeIfSpentEphemeral(workspaceId: string): boolean {
+    afterSessionClosed(workspace: Workspace): void {
+        if (workspace.sessions.length) return
+        if (!workspace.isHome) {
+            this.removeIfSpentEphemeral(workspace.id)
+            return
+        }
+        const settings = this.deps.store.get('settings') as UserSettings | undefined
+        if (settings?.showHomeWorkspace !== false || this.deps.holdsWorkspace?.(workspace.id)) return
+        this.deps.store.set('workspaces', this.workspaces().filter(w => w.id !== workspace.id))
+        this.emit({ type: 'workspaceRemoved', workspaceId: workspace.id })
+    }
+
+    private removeIfSpentEphemeral(workspaceId: string): boolean {
         const workspace = this.workspaces().find((w) => w.id === workspaceId)
         if (!workspace?.aiRegistration?.ephemeral || workspace.sessions.length > 0 || this.deps.holdsWorkspace?.(workspaceId)) return false
         if (this.workspaces().some((w) => w.parentWorkspaceId === workspaceId)) return false

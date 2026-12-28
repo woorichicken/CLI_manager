@@ -32,7 +32,7 @@ declare global {
             getWorkspaces: (restoring?: boolean) => Promise<Workspace[]>
             onWorktreesChanged: (callback: (changes: WorktreeChanges) => void) => () => void
             onWorkspaceReadDelay: (callback: (data: { folder: string; retry: boolean; treesDone?: boolean }) => void) => () => void
-            syncWorktreeWorkspaces: (onlyFolder?: string) => Promise<IPCResult<{ imported: number; removed: number; updated: number }>>
+            syncWorktreeWorkspaces: (onlyFolder?: string, mode?: 'saved' | 'reload') => Promise<IPCResult<{ imported: number; removed: number; updated: number }>>
             addWorkspace: () => Promise<IPCResult<Workspace> | null>
             addSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host?: string; hostId?: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }) => Promise<IPCResult<TerminalSession> | null>
             getRemoteLaunchCommand: (sessionId: string) => Promise<string | undefined>

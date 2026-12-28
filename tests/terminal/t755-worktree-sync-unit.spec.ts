@@ -168,7 +168,7 @@ test('a workspace removed during a scan cannot return with its children', async 
         state.workspaces = []
         return 'worktree /tree\nbranch refs/heads/topic\n\n'
     })
-    expect((await sync()).imported).toBe(0)
+    expect((await sync(undefined, 'reload')).imported).toBe(0)
     expect(state.workspaces).toEqual([])
 })
 
@@ -177,7 +177,7 @@ test('a failed scan keeps the tree, a new branch imports without a shell', async
     expect((await failed.sync()).removed).toBe(0)
     expect(failed.state.workspaces).toEqual([parent, child])
     const fresh = fixture([parent], async () => 'worktree /tree\nbranch refs/heads/topic\n\n')
-    expect((await fresh.sync()).imported).toBe(1)
+    expect((await fresh.sync(undefined, 'reload')).imported).toBe(1)
     expect(fresh.state.workspaces[1]).toMatchObject({ path: child.path, branchName: 'topic', sessions: [] })
 })
 
@@ -325,7 +325,7 @@ async function realTree(root: string, change: (at: { git: (cwd: string, ...args:
         console: { log: () => undefined, error: () => undefined }
     })
     return {
-        state, tree, forgotten, killed, sync: sync as () => Promise<unknown>,
+        state, tree, forgotten, killed, sync: sync as (folder?: string, mode?: 'saved' | 'reload') => Promise<unknown>,
         remove: () => calls['remove-workspace']({}, child.id),
         branches: () => git(repo, 'branch', '--format=%(refname:short)').split('\n').sort()
     }
@@ -361,8 +361,7 @@ test.describe('deleting a worktree row, on real Git', () => {
             expect(at.forgotten).toEqual([session.id])
             expect(result).toEqual({ notice: notice(at.tree) })
 
-            // the next sync lists it under its own branch, and that row deletes it
-            await at.sync()
+            await at.sync(undefined, 'reload')
             expect(at.state.workspaces[1]).toMatchObject({ name: 'unrelated', branchName: 'unrelated', path: at.tree })
         })
     }

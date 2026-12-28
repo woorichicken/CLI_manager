@@ -6,7 +6,7 @@ import { PreviewMark } from './PreviewMark'
 import { PREVIEW_SETTINGS } from '../../../shared/preview'
 import React, { useState, useEffect, useRef } from 'react'
 import { SAVED_PARTS, saveHeldBecause, SettingsSaveNote, type ReadParts, type SavedPart } from './SettingsSaveNote'
-import { UserSettings, EditorType, TerminalTemplate, HooksSettings, LoopDetectionConfig, LoopCountMode, DEFAULT_LOOP_DETECTION, DEFAULT_PHONE, effectiveShortcuts, mergeChangedFields, withChangedSettings, playgroundShown, sessionStatusShown } from '../../../shared/types'
+import { UserSettings, EditorType, TerminalTemplate, HooksSettings, LoopDetectionConfig, LoopCountMode, DEFAULT_LOOP_DETECTION, DEFAULT_PHONE, effectiveShortcuts, mergeChangedFields, withChangedSettings, homeWorkspaceShown, type Workspace, playgroundShown, sessionStatusShown } from '../../../shared/types'
 import { BotMessageSquare, CornerDownRight, Smartphone, PanelLeft, MessageSquare, Puzzle, Server, BookOpen } from 'lucide-react'
 import { X, Check, AlertCircle, CircleAlert, Plus, Trash2, Code2, Play, Package, GitBranch, Terminal, Settings as SettingsIcon, Monitor, Github, FolderOpen, Folder, Download, RefreshCw, Loader2, Home, Keyboard, Bug, HelpCircle, ExternalLink, GripVertical, Bot } from 'lucide-react'
 import { Reorder } from 'framer-motion'
@@ -57,6 +57,7 @@ interface UpdateState {
 const InterfaceGallery = import.meta.env.DEV ? React.lazy(() => import('../design/InterfaceGallery')) : null
 
 interface SettingsProps {
+    homeWorkspace?: Workspace
     isOpen: boolean
     onClose: () => void
     onSave?: (settings: UserSettings) => void
@@ -75,7 +76,7 @@ function comparableSettings(value: UserSettings): string {
     return JSON.stringify({ ...value, github: undefined })
 }
 
-export function Settings({ isOpen, onClose, onSave, initialCategory = 'general', onResetOnboarding, onOpenPluginsTab }: SettingsProps) {
+export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCategory = 'general', onResetOnboarding, onOpenPluginsTab }: SettingsProps) {
     /** What was loaded on open, to tell whether «Open in a tab» may close the window without dropping an edit. */
     const loadedRef = useRef<{ settings?: string; templates?: string; loop?: string }>({})
     const [settings, setSettings] = useState<UserSettings>({
@@ -744,8 +745,8 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                             {/* Show / hide worktrees */}
                                             <Switch
                                                 label="Show Worktrees"
-                                                description="Show worktrees and scan for them on startup."
-                                                more={"Off hides worktree workspaces and their menu entries, and skips the worktree scan on startup. Running sessions are left alone."}
+                                                description="Right-click a folder and choose Reload Worktrees to add worktrees from that repository."
+                                                more={"Startup checks saved worktrees only. Turning this off hides worktrees and their menus and skips the check. Sessions keep running."}
                                                 checked={settings.showWorktrees ?? true}
                                                 onClick={() => setSettings(prev => ({ ...prev, showWorktrees: !(prev.showWorktrees ?? true) }))}
                                             />
@@ -766,7 +767,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                             {/* Toggle */}
                                             <Switch
                                                 label="Show Home Workspace"
-                                                description="Show the home folder as a workspace."
+                                                description="When off, Home stays visible until you close its last session."
                                                 more={"Display home directory as a workspace in the sidebar"}
                                                 checked={settings.showHomeWorkspace ?? true}
                                                 onClick={() => setSettings(prev => ({ ...prev, showHomeWorkspace: !(prev.showHomeWorkspace ?? true) }))}
@@ -846,7 +847,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                             <SessionStatusOptions settings={settings} onChange={setSettings} ready={settingsLoaded} />
 
                                             {/* Custom Path */}
-                                            {(settings.showHomeWorkspace ?? true) && (
+                                            {homeWorkspaceShown(settings, homeWorkspace) && (
                                                 <Field label="Custom Home Path (Optional)" htmlFor={`${fieldId}-home`}>
                                                     <div className="flex gap-2">
                                                         <Input id={`${fieldId}-home`}

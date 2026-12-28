@@ -17,7 +17,7 @@ import { GitPanel } from './components/GitPanel'
 import { DiffModal } from './components/DiffModal'
 import { FileSearch } from './components/FileSearch'
 import { ConfirmationModal } from './components/Sidebar/Modals'
-import { aiControlTitle, visibleAiControl, DEFAULT_CONTROL_API, DEFAULT_MEMO_PAPER, DEFAULT_PHONE, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction, APP_PAGE_TABS_WITH_STATUS, withChangedSettings, LIVE_SETTINGS, playgroundShown, botsShown, hiddenBotNames } from '../../shared/types'
+import { aiControlTitle, visibleAiControl, DEFAULT_CONTROL_API, DEFAULT_MEMO_PAPER, DEFAULT_PHONE, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction, APP_PAGE_TABS_WITH_STATUS, withChangedSettings, LIVE_SETTINGS, homeWorkspaceShown, playgroundShown, botsShown, hiddenBotNames } from '../../shared/types'
 import { getErrorMessage } from './utils/errorMessages'
 import { requestSidebarSearch } from './utils/sidebarSearchRequest'
 import { SidebarRail } from './components/Sidebar/SidebarRail'
@@ -813,7 +813,7 @@ function App() {
         const syncTrees = async (folder?: string) => {
             const settings = folder ? settingsRef.current : await settingsPromise.catch(() => null)
             if (cancelled || !isMainAppWindow || settings?.showWorktrees === false) return
-            await window.api.syncWorktreeWorkspaces(folder)
+            await window.api.syncWorktreeWorkspaces(folder, 'saved')
         }
         const unsubscribeTrees = window.api.onWorktreesChanged?.(({ added, removed, updated }) => {
             setWorkspaces(previous => {
@@ -830,10 +830,11 @@ function App() {
         })
         const checkHome = async (folder?: string) => {
             const settings = folder ? settingsRef.current : await settingsPromise.catch(() => null)
-            if (cancelled || !isMainAppWindow || settings?.showHomeWorkspace === false || !settings?.homeWorkspacePath?.trim()) return
+            if (cancelled || !isMainAppWindow || !settings?.homeWorkspacePath?.trim()) return
             if (folder && folder !== settings.homeWorkspacePath) return
             const home = (await window.api.getWorkspaces()).find(w => w.isHome)
-            if (!home || home.pendingHomePath || cancelled || settings.homeWorkspacePath !== settingsRef.current.homeWorkspacePath) return
+            if (cancelled || !home || !homeWorkspaceShown(settings, home) || home.pendingHomePath) return
+            if (settings.homeWorkspacePath !== settingsRef.current.homeWorkspacePath) return
             setConfirmedHome({ requested: settings.homeWorkspacePath, path: home.path })
         }
         const scan = (folder?: string, treesDone = false) => {
@@ -1585,8 +1586,8 @@ function App() {
         })
     }
 
-    const handleReloadWorktrees = async () => {
-        const syncResult = await window.api.syncWorktreeWorkspaces()
+    const handleReloadWorktrees = async (folder: string) => {
+        const syncResult = await window.api.syncWorktreeWorkspaces(folder, 'reload')
         if (!syncResult.success) {
             throw new Error(syncResult.error || 'Failed to sync worktrees')
         }
@@ -1740,7 +1741,7 @@ function App() {
             return { ...workspace, sessions: [...sortedSessions, ...newSessions] }
         }
 
-        const homeWorkspace = workspaces.find(w => w.isHome)
+        const homeWorkspace = workspaces.find(w => w.isHome && homeWorkspaceShown(settings, w))
         const playgroundWorkspaces = workspaces.filter(w => w.isPlayground)
         const worktreeWorkspaces = workspaces.filter(w => w.parentWorkspaceId)
 
@@ -1761,7 +1762,7 @@ function App() {
             ...worktreeWorkspaces.map(sortSessions),
             ...playgroundWorkspaces.map(sortSessions)
         ]
-    }, [workspaces, workspaceOrder, sessionOrders])
+    }, [workspaces, workspaceOrder, sessionOrders, settings.showHomeWorkspace])
 
     // a pick from the Browser goes to an agent session's Chat input box (decision 0026)
     const browserSessions = useMemo<BrowserSessionChoice[]>(
@@ -3502,6 +3503,7 @@ function App() {
             {/* Settings Modal */}
             <Settings
                 isOpen={settingsOpen}
+                homeWorkspace={workspaces.find(w => w.isHome)}
                 onClose={() => {
                     setSettingsOpen(false)
                     void syncLiveSettingsFromMain()

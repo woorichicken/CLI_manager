@@ -331,7 +331,7 @@ export interface UserSettings {
     botsFolder?: string
     /**
      * Show worktree workspaces in the sidebar (default: true). Off also skips the
-     * startup worktree scan — one `git worktree list` per parent workspace — and
+     * startup check of saved worktrees and
      * hides the worktree context menu entries. Existing worktree sessions keep
      * running; they just have no entry point until this is turned back on.
      */
@@ -1918,6 +1918,10 @@ export interface PhoneState {
 export const SHOW_PLAYGROUND_DEFAULT = false
 /** The Bots section when nothing was saved. */
 export const SHOW_BOTS_DEFAULT = true
+
+export function homeWorkspaceShown(settings: Pick<UserSettings, 'showHomeWorkspace'> | null | undefined, home?: Workspace): boolean {
+    return settings?.showHomeWorkspace !== false || !!home?.sessions?.length
+}
 
 export function playgroundShown(settings: Pick<UserSettings, 'showPlayground'> | null | undefined): boolean {
     return settings?.showPlayground ?? SHOW_PLAYGROUND_DEFAULT

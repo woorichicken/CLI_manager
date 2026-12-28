@@ -174,7 +174,7 @@ interface SidebarProps {
     hooksSettings?: HooksSettings
     terminalPreview?: { enabled: boolean; lineCount: number }
     onOpenInEditor: (workspacePath: string) => void
-    onReloadWorktrees: () => Promise<void>
+    onReloadWorktrees: (folder: string) => Promise<void>
     onOpenSettings: () => void
     settingsOpen?: boolean
     onRenameSession: (workspaceId: string, sessionId: string, newName: string) => void
@@ -673,6 +673,16 @@ export function Sidebar({
         e.stopPropagation()
 
         branchMenu.openAt(e.clientX, e.clientY, workspace)
+    }
+
+    const reloadWorktrees = async (parentId: string | undefined) => {
+        const parent = workspaces.find(w => w.id === parentId)
+        if (!parent) return showAlert('Reload Failed', 'Parent workspace not found.', 'error')
+        try {
+            await onReloadWorktrees(parent.path)
+        } catch (err) {
+            await showAlert('Reload Failed', err instanceof Error ? err.message : 'Failed to reload worktrees.', 'error')
+        }
     }
 
     // Local Git handlers
@@ -1248,14 +1258,7 @@ export function Sidebar({
                             }
                         }}
                         onOpenSettings={onOpenSettings}
-                        onReloadWorktrees={async () => {
-                            try {
-                                await onReloadWorktrees()
-                            } catch (err: any) {
-                                console.error('Failed to reload worktrees:', err)
-                                await showAlert('Reload Failed', err?.message || 'Failed to reload worktrees.', 'error')
-                            }
-                        }}
+                        onReloadWorktrees={workspace?.isHome || workspace?.isPlayground ? undefined : () => reloadWorktrees(menuOpen.workspaceId)}
                         folders={folders.map(f => ({ id: f.id, name: f.name }))}
                         currentFolderId={workspace?.folderId}
                         onMoveToFolder={(folderId) => {
@@ -1276,14 +1279,7 @@ export function Sidebar({
                     templates={customTemplates}
                     onMergeToMain={handleMergeToMain}
                     onPullFromMain={handlePullFromMain}
-                    onReloadWorktrees={async () => {
-                        try {
-                            await onReloadWorktrees()
-                        } catch (err: any) {
-                            console.error('Failed to reload worktrees:', err)
-                            await showAlert('Reload Failed', err?.message || 'Failed to reload worktrees.', 'error')
-                        }
-                    }}
+                    onReloadWorktrees={() => reloadWorktrees(worktreeMenuOpen.workspace.parentWorkspaceId)}
                     onAddSession={(workspaceId, template) => {
                         onAddSession(workspaceId, 'regular', undefined, template?.command, template?.name, template?.id)
                     }}

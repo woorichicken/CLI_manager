@@ -24,8 +24,6 @@ test.describe('T13 hide worktrees', () => {
     })
 
     test('turning the setting off removes worktree rows from the sidebar', async () => {
-        // Plain directories: the startup worktree scan skips non-repos, so the
-        // seeded worktree row survives until the setting hides it.
         const parentDir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t13-'))
         tempDirs.push(parentDir)
 
@@ -57,9 +55,7 @@ test.describe('T13 hide worktrees', () => {
         // Settings > Sidebar > Show Worktrees
         await page.locator('button[title^="Settings"]').click()
         await page.getByTestId('settings-category-sidebar').click()
-        const toggleRow = page.locator('div.flex.items-center.justify-between')
-            .filter({ hasText: 'Show Worktrees' })
-        await toggleRow.locator('button').first().click()
+        await page.getByRole('switch', { name: 'Show Worktrees' }).click()
 
         // Settings only apply on Save — Escape would discard the toggle.
         await page.getByRole('button', { name: 'Save', exact: true }).click()

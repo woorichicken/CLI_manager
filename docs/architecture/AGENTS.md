@@ -22,6 +22,7 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
 #### 1. Workspace Management
 - 폴더를 워크스페이스로 추가하고 여러 터미널 세션 관리
 - 각 워크스페이스는 독립적인 세션 목록 보유
+- Turning off Show Home Workspace keeps Home until its last session closes, including the initial Main shell. While Home has sessions, Settings keeps the custom path editable and startup still checks it. Undo restores the session in the same workspace. T1782 · T1952
 - 워크스페이스별 Git 브랜치 정보 표시
 - 사이드바 헤더: 프로젝트 검색(이름·경로·사이드바 폴더명·워크트리 브랜치, Enter = 첫 결과의 첫 세션 열기, Esc = 닫기),
   전체 접기/복원(폴더 + 세션 목록. 세션은 종료하지 않는다)
@@ -414,7 +415,7 @@ User Action (Renderer)
 
 #### Workspace Management
 - `get-workspaces(restoring?)` — 시작할 때는 `true` 로 저장된 목록부터 불러 세션을 이어받는다. 지정 홈의 행과 세션도 첫 목록에 있다. 경로를 확인하는 동안 응답에만 `pendingHomePath`를 붙인다. 탭과 분할 칸은 유지하고 그 홈에서 새 터미널을 띄우는 일만 미룬다. 지정 폴더가 없으면 기본 홈으로 연다. T1782
-- `sync-worktree-workspaces(onlyFolder?)` — 응답이 온 부모부터 저장한다. 응답 없는 부모는 저장된 자식을 유지하고 Reload에 실패를 돌려준다. 사라진 부모는 건너뛴다. Git 목록과 등록 경로가 다르면 비동기로 실제 경로를 비교한다. `worktreeEdits.ts` 가 부모별 추가·삭제 시작과 끝, 저장된 줄 변경을 세어 겹친 조회는 버리고 다시 묻는다. T1783
+- `sync-worktree-workspaces(onlyFolder?, mode?)` — Startup and retries (`saved`) check only parents with saved worktrees. Reload Worktrees (`reload`) passes the selected repository’s path as `onlyFolder`, using the parent repository for a worktree row. It adds unlisted worktrees on branches without opening shells. If the list changes during the scan, the app asks the user to run Reload Worktrees again. T1953–T1955. 응답이 온 부모부터 저장한다. 응답 없는 부모는 저장된 자식을 유지하고 Reload에 실패를 돌려준다. 사라진 부모는 건너뛴다. Git 목록과 등록 경로가 다르면 비동기로 실제 경로를 비교한다. `worktreeEdits.ts` 가 부모별 추가·삭제 시작과 끝, 저장된 줄 변경을 세어 겹친 조회는 버리고 다시 묻는다. T1783
 - `worktrees-changed` (main → 창, `{ added, removed, updated }`) — 해당 부모에서 실제로 가져온 줄, 빠진 id, 바뀐 브랜치만 보낸다.
 - `workspace-read-delay` (main → 창, `{ folder, retry, treesDone }`) — `workspaceReads.ts` 는 폴더별 한 건씩 확인한다. 4초 뒤 처음 한 번만 알리고 늦은 답도 쓴다. 60초에도 응답이 없는 Git은 종료하고, 앞선 확인이 끝난 뒤 1분을 쉬고 다시 묻는다. `treesDone` 이면 그 부모의 늦은 답을 이미 처리했다. T1780 · T1781
 - `add-workspace`: 폴더 선택 다이얼로그로 워크스페이스 추가

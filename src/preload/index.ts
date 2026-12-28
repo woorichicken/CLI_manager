@@ -97,8 +97,8 @@ const api = {
         ipcRenderer.on('workspace-read-delay', listener)
         return () => ipcRenderer.removeListener('workspace-read-delay', listener)
     },
-    syncWorktreeWorkspaces: (onlyFolder?: string): Promise<IPCResult<{ imported: number; removed: number; updated: number }>> =>
-        ipcRenderer.invoke('sync-worktree-workspaces', onlyFolder),
+    syncWorktreeWorkspaces: (onlyFolder?: string, mode: 'saved' | 'reload' = 'reload'): Promise<IPCResult<{ imported: number; removed: number; updated: number }>> =>
+        ipcRenderer.invoke('sync-worktree-workspaces', onlyFolder, mode),
     addWorkspace: (): Promise<IPCResult<Workspace> | null> => ipcRenderer.invoke('add-workspace'),
     addSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host?: string; hostId?: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }): Promise<IPCResult<TerminalSession> | null> => ipcRenderer.invoke('add-session', workspaceId, type, branchName, initialCommand, sessionName, templateId, remote),
     // Remote sessions (decision 0018): the line that starts the terminal's ssh launcher, and the ssh config's hosts.

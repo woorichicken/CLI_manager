@@ -7,8 +7,12 @@ import { newRoot } from './fixtures/git-shapes'
 
 const conversation = '11111111-2222-4333-8444-555555551782'
 
-for (const state of ['available', 'missing', 'back', 'slow', 'switch', 'ordinary tab', 'changed in split view', 'interrupted'] as const) {
-    test(`the Home shell and its saved conversation start in the checked folder when the custom home is ${state}`, async () => {
+const cases = ['available', 'missing', 'back', 'slow', 'switch', 'ordinary tab', 'changed in split view', 'interrupted'] as const
+for (const { state, showHomeWorkspace } of [
+    ...cases.map(state => ({ state, showHomeWorkspace: true })),
+    ...cases.filter(state => state === 'missing' || state === 'slow').map(state => ({ state, showHomeWorkspace: false }))
+]) {
+    test(`the Home shell and its saved conversation start in the checked folder when the custom home is ${state}${showHomeWorkspace ? '' : ' with Home off'}`, async () => {
         const root = newRoot()
         const custom = path.join(root, 'custom-home')
         const ordinary = path.join(root, 'ordinary')
@@ -68,7 +72,7 @@ exec "${git}" "$@"
         ], {
             config: { sessionTabs: tabs },
             noTerminals: true, // The helper must not wait for the Home terminal.
-            settings: { showWorktrees: false, showHomeWorkspace: true, homeWorkspacePath: live ? undefined : initial, controlApi: { enabled: live, port: 0 } },
+            settings: { showWorktrees: false, showHomeWorkspace, homeWorkspacePath: live ? undefined : initial, controlApi: { enabled: live, port: 0 } },
             env: {
                 ...env, PATH: `${env.PATH}:/usr/local/bin`, HOME: root, SHELL: '/bin/zsh',
                 CLIMANAGER_HOME: file('manager'), CODEX_HOME: file('codex'), CLAUDE_CONFIG_DIR: file('claude'),

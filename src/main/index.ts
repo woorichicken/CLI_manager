@@ -6,7 +6,7 @@ import icon from '../../resources/icon.png?asset'
 import logoIcon from '../../resources/logo-final.png?asset'
 import Store from 'electron-store'
 import { validRule, validRules } from '../shared/chatVisibility'
-import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, DEFAULT_PHONE, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL, effectiveShortcuts, DEFAULT_LOOP_DETECTION, SETTINGS_CHANGED_CHANNEL, sessionStatusShown, withLiveSettingsKept } from '../shared/types'
+import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, DEFAULT_PHONE, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL, effectiveShortcuts, DEFAULT_LOOP_DETECTION, SETTINGS_CHANGED_CHANNEL, homeWorkspaceShown, sessionStatusShown, withLiveSettingsKept } from '../shared/types'
 import { CHORD_TIMEOUT_MS, chordDigit, frameShortcutFor, type KeyPress } from '../shared/shortcutKeys'
 import { v4 as uuidv4 } from 'uuid'
 import { simpleGit } from 'simple-git'
@@ -2921,7 +2921,7 @@ let checkedHome: { folder: string; exists: boolean } | undefined
 function pendingHomePath(): string | undefined {
     const settings = store.get('settings') as UserSettings | undefined
     const requested = settings?.homeWorkspacePath
-    if (settings?.showHomeWorkspace !== false && requested?.trim() && checkedHome?.folder !== requested) return requested
+    if (requested?.trim() && checkedHome?.folder !== requested && homeWorkspaceShown(settings, storedWorkspaces().find(w => w.isHome))) return requested
 }
 
 function ensureHomeWorkspace(checked?: { folder: string; exists: boolean }): Workspace | null {
@@ -2930,18 +2930,10 @@ function ensureHomeWorkspace(checked?: { folder: string; exists: boolean }): Wor
         const workspaces = store.get('workspaces') as Workspace[]
         const existingHome = workspaces.find((w: Workspace) => w.isHome)
 
-        // Check if home workspace is disabled in settings (default: true)
-        const showHomeWorkspace = settings?.showHomeWorkspace ?? true
-        console.log('[Home Workspace] showHomeWorkspace setting:', showHomeWorkspace, 'existingHome:', !!existingHome)
-
-        if (!showHomeWorkspace) {
-            // Remove existing home workspace if disabled
-            if (existingHome) {
-                for (const session of existingHome.sessions ?? []) closedMemos.keep(session, existingHome.name)
-                const filtered = workspaces.filter(w => !w.isHome)
-                store.set('workspaces', filtered)
-                console.log('[Home Workspace] Removed (disabled in settings)')
-            }
+        if (!homeWorkspaceShown(settings, existingHome)) {
+            if (!existingHome) return null
+            if (endedSessions.holdsWorkspace(existingHome.id)) return existingHome
+            store.set('workspaces', workspaces.filter(w => w.id !== existingHome.id))
             return null
         }
 
@@ -3116,23 +3108,28 @@ function worktreeMatch(row: Workspace, branch: string | undefined, file: Worktre
 
 // Share the reconciliation too, but release the Git read before waiting for other
 // folders' identities. Two parents can each have an alias in the other's list.
-const readWorktrees = async (folder: string, apply: (output: string) => Promise<boolean>) => {
+const readWorktrees = async (folder: string, apply: (output: string) => Promise<boolean>, reload: boolean) => {
     const answer = await workspaceReads.read(folder, 'worktrees', async (signal, inside) => {
         const output = await worktreeEdits.watch(() => listWorktrees(folder, signal, inside))
         signal.throwIfAborted()
         if (output === null) return true
         const applied = worktreeEdits.watch(() => apply(output)).catch(() => false)
-        return { applied }
+        return { applied, reload }
     })
-    return typeof answer === 'object' ? answer.applied : answer
+    if (typeof answer !== 'object') return answer
+    const applied = await answer.applied
+    if (applied && reload && !answer.reload) return 'reload'
+    return applied
 }
 
-async function syncWorktreeWorkspaces(onlyFolder?: string): Promise<WorktreeSyncSummary> {
+async function syncWorktreeWorkspaces(onlyFolder?: string, mode: 'saved' | 'reload' = 'saved'): Promise<WorktreeSyncSummary> {
+    const reload = mode === 'reload'
     const summary: WorktreeSyncSummary = { imported: 0, removed: 0, updated: 0 }
     const saved = storedWorkspaces()
     // Check parents with saved children first so the sidebar can reuse the listing.
     const withChildren = new Set(saved.map(w => w.parentWorkspaceId))
     const parents = saved.filter(w => !w.parentWorkspaceId && !w.isPlayground && !w.isHome
+        && (reload || withChildren.has(w.id))
         && (onlyFolder === undefined || w.path === onlyFolder))
         .sort((a, b) => Number(withChildren.has(b.id)) - Number(withChildren.has(a.id)))
 
@@ -3156,7 +3153,7 @@ async function syncWorktreeWorkspaces(onlyFolder?: string): Promise<WorktreeSync
                 const paths = new Set(before.map(w => path.resolve(w.path).normalize()))
                 const places = new Map<string, string | null | undefined>()
                 const listed = new Set(items.map(item => item.path.normalize()))
-                const importing = items.some(item => item.branchName && !paths.has(item.path.normalize()))
+                const importing = reload && items.some(item => item.branchName && !paths.has(item.path.normalize()))
                 const candidates = before.filter(w => (importing || w.parentWorkspaceId === parent.id)
                     && !listed.has(path.resolve(w.path).normalize())
                     && (w.id === parent.id || !workspaceReads.listing(w.path)))
@@ -3167,7 +3164,7 @@ async function syncWorktreeWorkspaces(onlyFolder?: string): Promise<WorktreeSync
                 const legacyPaths = new Set(before.filter(w => w.parentWorkspaceId === parent.id && w.worktreeFileId === undefined).map(place))
                 const files = new Map<string, WorktreeFile>()
                 const toCheck = items.filter(item => item.branchName && (legacyPaths.has(item.path.normalize())
-                    || (item.available && !paths.has(item.path.normalize()))))
+                    || (importing && item.available && !paths.has(item.path.normalize()))))
                 await eachWorkspace(toCheck, async item => {
                     const file = await worktreeFile(item.path)
                     if (file) files.set(item.path.normalize(), file)
@@ -3210,13 +3207,15 @@ async function syncWorktreeWorkspaces(onlyFolder?: string): Promise<WorktreeSync
                     }
                     next.push(updated)
                 }
-                const registered = new Set(rows.map(place))
-                for (const { path: folder, branchName } of items) {
-                    if (!branchName || registered.has(folder.normalize())) continue
-                    changes.added.push({
-                        id: uuidv4(), name: branchName, path: folder, sessions: [],
-                        createdAt: Date.now(), parentWorkspaceId: parent.id, branchName, worktreeFileId: files.get(folder.normalize())?.id ?? null
-                    })
+                if (importing) {
+                    const registered = new Set(rows.map(place))
+                    for (const { path: folder, branchName } of items) {
+                        if (!branchName || registered.has(folder.normalize())) continue
+                        changes.added.push({
+                            id: uuidv4(), name: branchName, path: folder, sessions: [],
+                            createdAt: Date.now(), parentWorkspaceId: parent.id, branchName, worktreeFileId: files.get(folder.normalize())?.id ?? null
+                        })
+                    }
                 }
                 if (!changes.added.length && !changes.removed.length && !changes.updated.length) {
                     if (backfilled) store.set('workspaces', next)
@@ -3228,7 +3227,8 @@ async function syncWorktreeWorkspaces(onlyFolder?: string): Promise<WorktreeSync
                 summary.updated += changes.updated.length
                 broadcast('worktrees-changed', changes)
                 return true
-            })
+            }, reload)
+            if (answer === 'reload') return scan(parent)
             if (!answer) summary.pending = true
         } catch (error) {
             summary.pending = true
@@ -4273,7 +4273,7 @@ app.whenReady().then(async () => {
     ipcMain.handle('get-workspaces', async (_, restoring?: boolean) => {
         const settings = store.get('settings') as UserSettings | undefined
         const custom = settings?.homeWorkspacePath
-        if (!restoring && settings?.showHomeWorkspace !== false && custom?.trim()) {
+        if (!restoring && custom?.trim() && homeWorkspaceShown(settings, storedWorkspaces().find(w => w.isHome))) {
             const exists = await workspaceReads.read(custom, 'home', () => access(custom).then(() => true, () => false))
             if (exists !== undefined && custom === (store.get('settings') as UserSettings)?.homeWorkspacePath) {
                 checkedHome = { folder: custom, exists }
@@ -4297,10 +4297,10 @@ app.whenReady().then(async () => {
         return workspacesInLoadOrder(rows)
     })
 
-    ipcMain.handle('sync-worktree-workspaces', async (_, onlyFolder?: string): Promise<IPCResult<WorktreeSyncSummary>> => {
+    ipcMain.handle('sync-worktree-workspaces', async (_, onlyFolder?: string, mode?: 'saved' | 'reload'): Promise<IPCResult<WorktreeSyncSummary>> => {
         try {
-            const result = await syncWorktreeWorkspaces(onlyFolder)
-            if (result.pending) return { success: false, error: 'Some worktrees could not be checked. Their saved rows were kept.' }
+            const result = await syncWorktreeWorkspaces(onlyFolder, mode)
+            if (result.pending) return { success: false, error: 'Some worktrees could not be checked. Their saved rows were kept. Try Reload Worktrees again.' }
             return { success: true, data: result }
         } catch (e: any) {
             console.error('[sync-worktree-workspaces] ERROR:', e)
@@ -4646,9 +4646,7 @@ app.whenReady().then(async () => {
         store.set('workspaces', workspaces.map(w =>
             w.id === workspaceId ? workspace : w
         ))
-        // A workspace the API registered as ephemeral goes with its last session,
-        // whoever closed it. The renderer hears about it on the Control API channel.
-        controlApiService.removeIfSpentEphemeral(workspaceId)
+        controlApiService.afterSessionClosed(workspace)
 
         return true
     })
