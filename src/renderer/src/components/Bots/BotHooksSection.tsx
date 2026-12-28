@@ -1,4 +1,5 @@
 import React from 'react'
+import { Button } from '../ui'
 import { CornerDownRight, Settings } from 'lucide-react'
 import { textHookTargetLabels, type TextHooksState, type TextHookView } from '../../../../shared/textHooks'
 import { useOtherMacTextHooks } from '../../hooks/useOtherMacTextHooks'
@@ -23,24 +24,24 @@ export function BotHooksSection({ bot, active }: { bot: string; active: boolean 
     const { named: hooks, others } = hooksOfBot(bot, applies ?? [])
     return (
         <section data-bot-section="hooks" className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-                <h3 className="text-[11px] uppercase tracking-wide text-gray-500">Hooks</h3>
-                <button type="button" className="inline-flex items-center gap-1.5 px-2 py-1 rounded border border-white/10 text-[11px] text-gray-300 hover:text-white hover:border-white/25 whitespace-nowrap" onClick={() => requestSettingsTab('hooks')} title="Hooks are made and changed in Settings › Hooks" data-bot-hooks-settings>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-ds-meta uppercase tracking-wide text-gray-500">Hooks</h3>
+                <Button onClick={() => requestSettingsTab('hooks')} title="Hooks are made and changed in Settings › Hooks" data-bot-hooks-settings>
                     <Settings size={11} /> Manage…
-                </button>
+                </Button>
             </div>
-            {failed && <p className="text-xs text-amber-300">The hooks could not be read.</p>}
-            {state?.problem && <p className="text-xs text-amber-300 break-words">{state.problem}</p>}
-            {state && hooks.length === 0 && <p className="text-xs text-gray-500" data-bot-hooks-empty>No hook names {bot} or goes to every session.</p>}
+            {failed && <p className="text-ds-control text-amber-300">The hooks could not be read.</p>}
+            {state?.problem && <p className="text-ds-control text-amber-300 break-words">{state.problem}</p>}
+            {state && hooks.length === 0 && <p className="text-ds-control text-gray-500" data-bot-hooks-empty>No hook names {bot} or goes to every session.</p>}
             {hooks.map((hook) => (
-                <div key={`${hook.ownerId}:${hook.id}`} className="rounded border border-white/10 p-3 space-y-1.5 text-xs" data-bot-hook={hook.id}>
+                <div key={`${hook.ownerId}:${hook.id}`} className="rounded border border-white/10 p-3 space-y-1.5 text-ds-control" data-bot-hook={hook.id}>
                     <p className="flex items-center gap-2 text-gray-200 min-w-0"><CornerDownRight size={12} className="text-gray-500 shrink-0" /><span className="truncate">{hook.name}</span>{(!hook.enabled || hook.muted) && <span className="text-gray-500 shrink-0">off</span>}</p>
                     <p className="text-gray-500 break-words">{whenWords(hook.when)} · {addedWords(hook)}
                         {hook.ownerId && hook.ownerId !== state?.group?.me && ` · From ${state?.group?.macs.find((mac) => mac.id === hook.ownerId)?.name ?? hook.ownerId}`}</p>
                     {noRoomWords(hook) && <p className="text-amber-300 break-words">{noRoomWords(hook)}</p>}
                 </div>
             ))}
-            {others > 0 && <p className="text-xs text-gray-500" data-bot-hooks-others>{otherTargetsWords(others)}</p>}
+            {others > 0 && <p className="text-ds-control text-gray-500" data-bot-hooks-others>{otherTargetsWords(others)}</p>}
         </section>
     )
 }
@@ -76,7 +77,7 @@ export function OtherMacBotHooks({ bot, hostId, active }: { bot: string; hostId:
     const { named: hooks, others } = hooksOfBot(bot, local)
     const { named: rules, others: indirect } = hooksOfBot(bot, shared)
     return (
-        <section data-bot-section="hooks" className="space-y-2 text-xs">
+        <section data-bot-section="hooks" className="space-y-2 text-ds-control">
             <h3 className="text-ds-meta uppercase tracking-wide text-gray-500">Hooks</h3>
             {!answer && <p className="text-gray-500">Reading…</p>}
             {answer && !answer.ok && <p className="text-amber-300 break-words">{answer.message}</p>}

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { Button, CopyButton, Input } from '../ui'
 import { FolderOpen, MessageSquare, RefreshCw, Sunrise, Undo2 } from 'lucide-react'
 import { BOT_CONFIG_FILE, BOT_MEMORY_FILE, BOT_SOUL_FILE, BOT_TEXT_SHOWN_MAX, type BotDetails, type BotProfileChange, type BotSaveResult, type BotTextFile, type BotTextName } from '../../../../shared/bots'
 import type { BotWebhookList } from '../../../../shared/botWebhooks'
@@ -72,10 +73,9 @@ export interface BotScreenActions {
     onRefresh: () => Promise<void>
 }
 
-const BUTTON = 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-white/10 text-xs text-gray-300 hover:text-white hover:border-white/25 disabled:opacity-40 disabled:hover:text-gray-300 disabled:hover:border-white/10 whitespace-nowrap'
 /** This Mac's own bots: the hook is called either way, its answer unused. */
 const NO_PROBLEM = { problem: null }
-const HEADING = 'text-[11px] uppercase tracking-wide text-gray-500'
+const HEADING = 'text-ds-meta uppercase tracking-wide text-gray-500'
 
 const CONNECTION_COLOUR: Record<RemoteConnectionState, string> = {
     connected: 'text-teal-300',
@@ -87,7 +87,7 @@ const CONNECTION_COLOUR: Record<RemoteConnectionState, string> = {
 /** Which Mac the bot lives on, said on its own line with how that Mac is reached. */
 function BotHostLine({ host, connection }: { host: RemoteBotHost; connection: RemoteMarkConnection }): React.ReactElement {
     return (
-        <p className="text-xs text-gray-400 mt-1 break-words" data-bot-detail-host data-connection={connection.state}>
+        <p className="text-ds-control text-gray-400 mt-2 break-words" data-bot-detail-host data-connection={connection.state}>
             On {host.hostName} — <span className={CONNECTION_COLOUR[connection.state]}>{connection.words}</span>
         </p>
     )
@@ -100,7 +100,7 @@ const GOES_SOON_MS = 7 * 24 * 60 * 60 * 1000
 function CopyLine({ copy, hostName }: { copy: RemoteBotCopy; hostName: string }): React.ReactElement {
     const goesSoon = copy.goesAt - Date.now() < GOES_SOON_MS
     return (
-        <p className="text-xs text-amber-300" role="status" data-bot-copy>
+        <p className="text-ds-control text-amber-300" role="status" data-bot-copy>
             {hostName} can&apos;t be read now: this is a copy, read only.{copy.asOf !== null ? ` As of ${asOfWords(copy.asOf)}.` : ''}
             {goesSoon ? ` The copy goes on ${asOfWords(copy.goesAt)} unless ${hostName} answers.` : ''}
         </p>
@@ -122,13 +122,13 @@ function CopyTimes({ file, text }: { file: string; text: BotCopyText | null | un
 }
 
 function ItemsList({ items, problem }: { items: BotItemView[] | null; problem: string | null }): React.ReactElement {
-    if (problem && !items?.length) return <p className="text-xs text-amber-300">{problem}</p>
-    if (!items) return <p className="text-xs text-gray-600">Reading…</p>
+    if (problem && !items?.length) return <p className="text-ds-control text-amber-300">{problem}</p>
+    if (!items) return <p className="text-ds-control text-gray-600">Reading…</p>
     const sections = botItemSections(items)
     const open = [...sections.needsYou, ...sections.upNext]
-    if (open.length === 0) return <p className="text-xs text-gray-500">Nothing open. Give it work with Wake…, or assign it a checklist item.</p>
+    if (open.length === 0) return <p className="text-ds-control text-gray-500">Nothing open. Give it work with Wake…, or assign it a checklist item.</p>
     return (
-        <ul className="space-y-1 text-xs" data-bot-detail-items>
+        <ul className="space-y-1 text-ds-control" data-bot-detail-items>
             {open.slice(0, 12).map((item) => (
                 <li key={`${item.checklistId}/${item.itemId}`} className="flex gap-2 min-w-0" data-bot-detail-item={item.state}>
                     <span className={`shrink-0 w-[70px] ${item.state === 'needs_you' ? 'text-amber-300' : 'text-gray-500'}`}>{item.state === 'needs_you' ? 'needs you' : item.state}</span>
@@ -208,23 +208,23 @@ export function BotDetail({ bot, active, actions, section, cronMessage }: { bot:
                             onSave={actions.onSaveProfile}
                         />
                         {bot.host && <BotHostLine host={bot.host} connection={connection} />}
-                        {bot.alsoOn && <p className="text-xs text-gray-400" data-bot-also-on>{bot.alsoOn}: another bot of this name, with notes of its own.</p>}
-                        <p className="text-xs text-gray-500 mt-0.5" data-bot-detail-state>
+                        {bot.alsoOn && <p className="mt-2 text-ds-control text-gray-400 break-words" data-bot-also-on>{bot.alsoOn}: another bot of this name, with notes of its own.</p>}
+                        <p className="text-ds-control text-gray-500 mt-2" data-bot-detail-state>
                             {bot.isStateUnknown ? 'Whether it is awake is not known.' : `${bot.awake ? 'Awake' : 'Asleep'}${where} · ${bot.openItems} open · ${bot.needsYou} needs you`}
                         </p>
                     </div>
                     <div className="flex flex-wrap gap-2">
-                        <button type="button" className={BUTTON} disabled={busy !== null} onClick={() => void talk()} data-bot-talk>
+                        <Button disabled={busy !== null} onClick={() => void talk()} data-bot-talk>
                             <MessageSquare size={12} /> {busy === 'talk' ? 'Opening…' : 'Talk'}
-                        </button>
+                        </Button>
                         {actions.onRevealHome && (
-                            <button type="button" className={BUTTON} onClick={actions.onRevealHome} title={bot.details?.home}>
+                            <Button onClick={actions.onRevealHome} title={bot.details?.home}>
                                 <FolderOpen size={12} /> Home folder
-                            </button>
+                            </Button>
                         )}
-                        <button type="button" className={BUTTON} onClick={() => void actions.onRefresh()} title="Read it again" data-bot-refresh>
+                        <Button iconOnly aria-label="Read it again" onClick={() => void actions.onRefresh()} title="Read it again" data-bot-refresh>
                             <RefreshCw size={12} />
-                        </button>
+                        </Button>
                     </div>
                 </div>
                 <form
@@ -235,20 +235,20 @@ export function BotDetail({ bot, active, actions, section, cronMessage }: { bot:
                         void sendWake(bot.key, actions.onWake)
                     }}
                 >
-                    <input
+                    <Input
                         value={prompt}
                         onChange={(event) => typeWake(bot.key, event.target.value)}
                         placeholder={`One line of work for ${bot.name}${where}`}
                         aria-label={`Wake ${bot.name}`}
                         data-bot-wake-input
-                        className="flex-1 min-w-0 bg-white/5 border border-white/10 rounded px-2 py-1.5 text-sm text-gray-200 focus:outline-none focus:border-purple-400/60"
+                        className="flex-1"
                     />
-                    <button type="submit" className={BUTTON} disabled={busy !== null || wakePromptProblem(prompt) !== null} data-bot-wake-send>
+                    <Button type="submit" disabled={busy !== null || wakePromptProblem(prompt) !== null} data-bot-wake-send>
                         <Sunrise size={12} /> {busy === 'wake' ? 'Waking…' : 'Wake'}
-                    </button>
+                    </Button>
                 </form>
-                {message && <p className={`text-xs ${message.bad ? 'text-amber-300' : 'text-gray-400'}`} role="status" data-bot-detail-message>{message.text}</p>}
-                <dl className="grid grid-cols-[minmax(80px,auto)_1fr] gap-x-4 gap-y-1.5 text-xs">
+                {message && <p className={`text-ds-control ${message.bad ? 'text-amber-300' : 'text-gray-400'}`} role="status" data-bot-detail-message>{message.text}</p>}
+                <dl className="grid grid-cols-[80px_minmax(0,1fr)] gap-x-4 gap-y-3 text-ds-control">
                     <dt className="text-gray-500">Wake starts</dt>
                     <dd className="min-w-0">
                         <BotCommandEditor
@@ -261,9 +261,14 @@ export function BotDetail({ bot, active, actions, section, cronMessage }: { bot:
                         />
                     </dd>
                     <dt className="text-gray-500">Home</dt>
-                    <dd className="text-gray-300 font-mono min-w-0 break-all">{bot.details?.home || '—'}</dd>
+                    <dd className="min-w-0">
+                        <span className="relative inline-block max-w-full pr-8 align-top">
+                            <span className="text-gray-300 font-mono break-all">{bot.details?.home || '—'}</span>
+                            {bot.details?.home && <CopyButton label="home folder" value={bot.details.home} className="absolute right-0 -top-1.5 !bg-ds-page" />}
+                        </span>
+                    </dd>
                 </dl>
-                {bot.detailsProblem && <p className="text-xs text-amber-300" data-bot-details-problem>{bot.detailsProblem}</p>}
+                {bot.detailsProblem && <p className="text-ds-control text-amber-300" data-bot-details-problem>{bot.detailsProblem}</p>}
             </section>
 
             <section data-bot-section="items" className="space-y-2">
@@ -285,14 +290,14 @@ export function BotDetail({ bot, active, actions, section, cronMessage }: { bot:
 
             <section data-bot-section="memory" className="space-y-2">
                 <h3 className={HEADING}>Memory</h3>
-                {copyLine ?? <p className="text-xs text-gray-400" data-bot-memory-line>
+                {copyLine ?? <p className="text-ds-control text-gray-400" data-bot-memory-line>
                     {memory ? `${memory.lines} line${memory.lines === 1 ? '' : 's'} · ${tidiedWords(memory.tidiedAt, Date.now())}` : bot.memoryProblem ?? 'Not readable (a link in the home?)'}
                 </p>}
                 {memory?.lastRefusal && (
-                    <p className="text-xs text-amber-300/90" data-bot-detail-refused={memory.lastRefusal.code}>Last tidy-up draft refused: {memory.lastRefusal.message}</p>
+                    <p className="text-ds-control text-amber-300/90" data-bot-detail-refused={memory.lastRefusal.code}>Last tidy-up draft refused: {memory.lastRefusal.message}</p>
                 )}
                 {memory?.changedSinceTidy && (
-                    <p className="text-xs text-gray-500" data-bot-undo-off>Undo last tidy-up is off: MEMORY.md was edited after it.</p>
+                    <p className="text-ds-control text-gray-500" data-bot-undo-off>Undo last tidy-up is off: MEMORY.md was edited after it.</p>
                 )}
                 <BotTextEditor
                     botKey={bot.key}
@@ -307,9 +312,9 @@ export function BotDetail({ bot, active, actions, section, cronMessage }: { bot:
                     saveNote={memory?.canUndo ? 'Saving turns off Undo last tidy-up.' : undefined}
                 >
                     <span title={undoWhy}>
-                        <button type="button" className={BUTTON} disabled={busy !== null || Boolean(copy) || !memory?.canUndo} onClick={() => void undo()} data-bot-detail-undo>
+                        <Button disabled={busy !== null || Boolean(copy) || !memory?.canUndo} onClick={() => void undo()} data-bot-detail-undo>
                             <Undo2 size={12} /> Undo last tidy-up
-                        </button>
+                        </Button>
                     </span>
                 </BotTextEditor>
                 <CopyTimes file={BOT_MEMORY_FILE} text={copy?.memory} />

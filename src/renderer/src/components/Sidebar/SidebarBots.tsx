@@ -288,7 +288,7 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
             <div ref={contentRef} data-sidebar-bots-scroll className="flex-1 min-h-0 overflow-y-auto">
             <div className="px-4 pt-3 pb-3 flex flex-col">
                 <div className="flex items-end justify-between mb-2 pr-1">
-                    <div className="text-xs font-semibold text-gray-500" data-sidebar-bots-heading>
+                    <div className="text-ds-control font-semibold text-gray-500" data-sidebar-bots-heading>
                         {PREVIEW_SIDEBAR_SECTIONS.has('bots') ? <PreviewMark>BOTS</PreviewMark> : 'BOTS'}
                     </div>
                     <button
@@ -362,17 +362,17 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
                         )
                     }))}
                     {remoteHosts.some((host) => host.apiOff) && (
-                        <p className="px-2 text-[10.5px] text-gray-500" data-sidebar-remote-bots-api-off>
+                        <p className="px-2 text-ds-meta text-gray-500" data-sidebar-remote-bots-api-off>
                             Bots on other Macs are not read while this Mac&apos;s Control API is off.
                         </p>
                     )}
                     {remoteHosts.filter((host) => !host.apiOff && host.problem && host.bots.length > 0).map((host) => (
-                        <p key={`problem-${host.hostId}`} className="px-2 text-[10.5px] text-gray-500 truncate" title={host.problem ?? undefined} data-sidebar-remote-bots-problem={host.hostId}>
+                        <p key={`problem-${host.hostId}`} className="px-2 text-ds-meta text-gray-500 truncate" title={host.problem ?? undefined} data-sidebar-remote-bots-problem={host.hostId}>
                             {host.hostName}: {host.bots.some((bot) => bot.copy) ? 'known from copies here' : 'last list shown'} — {host.problem}
                         </p>
                     ))}
                     {hiddenHere > 0 && (
-                        <div className="flex items-center gap-1.5 px-2 py-1 text-[11px] text-gray-500" data-sidebar-bots-hidden={hiddenHere}>
+                        <div className="flex items-center gap-1.5 px-2 py-1 text-ds-meta text-gray-500" data-sidebar-bots-hidden={hiddenHere}>
                             <span>{hiddenHere} hidden —</span>
                             <button type="button" data-sidebar-bots-show className="text-gray-300 hover:text-white underline-offset-2 hover:underline" onClick={() => void onHideBots([...hiddenBots], false)}>
                                 Show
@@ -400,7 +400,7 @@ export function SidebarBots({ bots, root, remoteHosts, workspaces, allWorkspaces
                         type="button"
                         data-sidebar-bots-new
                         onClick={() => setCreating(true)}
-                        className="w-full flex items-center gap-2 p-2 rounded hover:bg-white/5 text-sm transition-colors flex-shrink-0"
+                        className="w-full flex items-center gap-2 p-2 rounded hover:bg-white/5 text-ds-label transition-colors flex-shrink-0"
                     >
                         <Plus size={16} />
                         <span>New bot</span>

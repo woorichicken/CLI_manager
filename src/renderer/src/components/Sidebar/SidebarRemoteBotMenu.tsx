@@ -8,8 +8,8 @@ import { tidiedWords } from '../../utils/bots'
 import { requestBotsPage } from '../../utils/botsPageRequest'
 import { useCloseOnOutside } from './ContextMenus'
 
-const ROW = 'w-full text-left px-2.5 py-1.5 text-xs text-gray-300 hover:bg-white/10 hover:text-white transition-colors flex items-center gap-2 disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-gray-300'
-const INFO = 'px-2.5 py-1 text-[11px] text-gray-500 truncate'
+const ROW = 'w-full text-left px-2.5 py-1.5 text-ds-control text-gray-300 hover:bg-white/10 hover:text-white transition-colors flex items-center gap-2 disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-gray-300'
+const INFO = 'px-2.5 py-1 text-ds-meta text-gray-500 truncate'
 const MENU_WIDTH_PX = 232
 const VIEWPORT_MARGIN_PX = 8
 
@@ -93,7 +93,7 @@ export function SidebarRemoteBotMenu({ x, y, host, bot, sessionId, onClose, onSh
             ref={menuRef}
             data-sidebar-menu="remote-bot"
             data-sidebar-remote-bot-menu={`${host.hostId}/${bot.name}`}
-            className="fixed bg-[#1e1e20] border border-white/10 rounded shadow-xl py-0.5 backdrop-blur-md"
+            className="fixed bg-ds-surface border border-white/10 rounded shadow-xl py-0.5 backdrop-blur-md"
             style={{ top, left, width: MENU_WIDTH_PX, zIndex: MENU_Z_INDEX }}
             onClick={(event) => event.stopPropagation()}
         >
@@ -140,7 +140,7 @@ export function SidebarRemoteBotMenu({ x, y, host, bot, sessionId, onClose, onSh
             >
                 <EyeOff size={12} className="text-gray-400 shrink-0" /> Remove from Sidebar
             </button>
-            {message && <p className="px-2.5 py-1 text-[11px] text-gray-400" data-bot-memory-message>{message}</p>}
+            {message && <p className="px-2.5 py-1 text-ds-meta text-gray-400" data-bot-memory-message>{message}</p>}
         </div>,
         document.body
     )

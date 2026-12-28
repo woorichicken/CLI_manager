@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { ListRow } from '../ui'
 import { Bot } from 'lucide-react'
 import type { Workspace } from '../../../../shared/types'
 import { remoteBotKey, type BotCronView, type RemoteBotHost, type RemoteBotView } from '../../../../shared/remoteBots'
@@ -37,8 +38,6 @@ export function wakeJobPrompt(name: string): string {
     return `Look at your open items (clim items --bot ${name}) and work on the next one.`
 }
 
-const ROW = 'w-full text-left px-3 py-1.5 flex items-center gap-2 text-sm rounded transition-colors'
-
 function RemoteBotListRow({ host, bot, alsoOn, selected, onPick }: { host: RemoteBotHost; bot: RemoteBotView; alsoOn?: string; selected: boolean; onPick: () => void }): React.ReactElement {
     const connection = useRemoteBotConnection(host, bot.sessionId)
     return (
@@ -57,16 +56,24 @@ function RemoteBotListRow({ host, bot, alsoOn, selected, onPick }: { host: Remot
 
 function BotListRow({ bot, sub, alsoOn, mark, awake, needsYou, selected, onPick, testKey }: { bot: BotFaceInfo; sub?: string; alsoOn?: string; mark?: React.ReactNode; awake: boolean; needsYou: number; selected: boolean; onPick: () => void; testKey: string }): React.ReactElement {
     return (
-        <button type="button" className={`${ROW} ${selected ? 'bg-blue-500/20 text-white' : 'text-gray-300 hover:bg-white/5'}`} onClick={onPick} title={botFaceTitle(bot)} data-bots-page-row={testKey} aria-current={selected ? 'true' : undefined}>
-            <BotFace bot={bot} size={18} awake={awake} />
+        <ListRow
+            selected={selected}
+            leading={<BotFace bot={bot} size={18} awake={awake} />}
+            className={`px-3 rounded transition-colors ${alsoOn ? '!h-[52px]' : ''}`}
+            onClick={onPick}
+            title={botFaceTitle(bot)}
+            data-bots-page-row={testKey}
+            aria-current={selected ? 'true' : undefined}
+            aria-pressed={undefined}
+        >
             <span className="flex-1 min-w-0">
-                <span className="block truncate">{botTitle(bot)}</span>
+                <span className={`block truncate ${alsoOn ? 'leading-5' : ''}`}>{botTitle(bot)}</span>
                 {alsoOn && <span className="block truncate text-ds-meta text-gray-500" title={alsoOn} data-bots-page-also-on>{alsoOn}</span>}
             </span>
             {mark}
-            {sub && <span className="shrink-0 text-[10.5px] text-gray-500 truncate max-w-[90px]">{sub}</span>}
-            {needsYou > 0 && <span className="shrink-0 text-[10.5px] text-amber-300 tabular-nums" title={`${needsYou} waiting for you`}>{needsYou}</span>}
-        </button>
+            {sub && <span className="shrink-0 text-ds-meta text-gray-500 truncate max-w-[90px]">{sub}</span>}
+            {needsYou > 0 && <span className="shrink-0 text-ds-meta text-amber-300 tabular-nums" title={`${needsYou} waiting for you`}>{needsYou}</span>}
+        </ListRow>
     )
 }
 
@@ -86,7 +93,7 @@ export function BotsPage({ active, workspaces, onShowSession, onBack }: BotsPage
             data-bots-page
             data-active={active ? 'true' : undefined}
             aria-hidden={!active}
-            className={`absolute inset-0 z-[60] flex overflow-hidden bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
+            className={`absolute inset-0 z-[60] flex overflow-hidden bg-ds-page outline-none ${active ? '' : 'invisible pointer-events-none'}`}
         >
             <BotsBody active={active} workspaces={workspaces} onShowSession={onShowSession} />
         </div>
@@ -265,9 +272,9 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
             <div className="w-44 lg:w-56 shrink-0 border-r border-white/10 bg-black/30 flex flex-col overflow-hidden" data-bots-page-list>
                 <div className="flex-1 overflow-y-auto p-2 space-y-3">
                     <div>
-                        <p className="px-3 pb-1 text-[10.5px] uppercase tracking-wide text-gray-500">This Mac</p>
-                        {bots === null && <p className="px-3 text-xs text-gray-600">Reading…</p>}
-                        {bots?.length === 0 && <p className="px-3 text-xs text-gray-500" title={root || undefined}>None yet — «+ New bot» in the sidebar makes one.</p>}
+                        <p className="px-3 pb-1 text-ds-meta uppercase tracking-wide text-gray-500">This Mac</p>
+                        {bots === null && <p className="px-3 text-ds-control text-gray-600">Reading…</p>}
+                        {bots?.length === 0 && <p className="px-3 text-ds-control text-gray-500" title={root || undefined}>None yet — «+ New bot» in the sidebar makes one.</p>}
                         {(bots ?? []).map((entry) => (
                             <BotListRow
                                 key={entry.name}
@@ -287,8 +294,8 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                     </div>
                     {remoteHosts.map((host) => (
                         <div key={host.hostId} data-bots-page-host={host.hostId}>
-                            <p className="px-3 pb-1 text-[10.5px] uppercase tracking-wide text-gray-500 truncate" title={host.problem ?? undefined}>{host.hostName}</p>
-                            {host.problem && <p className="px-3 pb-1 text-[10.5px] text-gray-500 truncate" title={host.problem}>{host.problem}</p>}
+                            <p className="px-3 pb-1 text-ds-meta uppercase tracking-wide text-gray-500 truncate" title={host.problem ?? undefined}>{host.hostName}</p>
+                            {host.problem && <p className="px-3 pb-1 text-ds-meta text-gray-500 truncate" title={host.problem}>{host.problem}</p>}
                             {host.bots.map((entry) => {
                                 const rowKey = remoteBotKey(host.hostId, entry.name)
                                 return (
@@ -336,8 +343,8 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                 ) : !(bot && actions) && (
                     <div className="flex-1 flex flex-col items-center justify-center gap-2 text-center px-6" data-bots-page-empty>
                         <Bot size={32} className="text-gray-600" />
-                        <p className="text-sm text-gray-400">No bot picked</p>
-                        <p className="text-xs text-gray-600 max-w-xs">A bot is a folder with a SOUL.md and a MEMORY.md. Make one with «+ New bot» in the sidebar.</p>
+                        <p className="text-ds-label text-gray-400">No bot picked</p>
+                        <p className="text-ds-control text-gray-600 max-w-xs">A bot is a folder with a SOUL.md and a MEMORY.md. Make one with «+ New bot» in the sidebar.</p>
                     </div>
                 )}
             </div>
