@@ -174,7 +174,7 @@ release step.
 This is a public repository shipping a signed desktop app, so the question that matters is what
 reaches users — not what is installed on a developer's machine.
 
-- CI runs `pnpm audit --prod --audit-level critical` on every push.
+- CI runs `pnpm audit --prod --audit-level critical` on every pull request and on main.
 - Dependabot (`.github/dependabot.yml`) opens weekly PRs and separate, immediate ones for
   security fixes.
 

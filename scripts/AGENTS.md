@@ -128,7 +128,7 @@ otherwise, which fails as a syntax error.
 
 ## Pre-publish gate
 
-`prepublish-check.cjs` runs in CI on every push and can be run by hand:
+`prepublish-check.cjs` runs in CI on every pull request and on main, and can be run by hand:
 
 ```bash
 pnpm check:publish                       # every check
@@ -137,7 +137,7 @@ node scripts/prepublish-check.cjs --only=secrets
 node scripts/prepublish-check.cjs --only=design
 ```
 
-On PRs and pushes, the CI `checks` job runs `--only=secrets` and `--exclude=design` before installation.
+On pull requests and on main, the CI `checks` job runs `--only=secrets` and `--exclude=design` before installation.
 It runs `--only=design` immediately after installation because the scanner needs TypeScript and PostCSS.
 Release preflight keeps `--exclude=design` so every other check, including future checks, still runs.
 

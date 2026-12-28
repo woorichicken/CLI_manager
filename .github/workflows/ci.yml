@@ -2,10 +2,13 @@ name: CI
 
 # Why this exists: release.yml only runs on a v* tag, so until now nothing
 # verified a change before it reached the public repository. This gate runs on
-# every push and pull request instead.
+# every pull request and on main instead.
+# Not on every branch push: a branch with an open pull request then asked for two
+# Macs per push, and GitHub gives up on a Mac job after 15 minutes without one.
+# To check a branch before its pull request, start this workflow by hand.
 on:
   push:
-    branches: ['**']
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
