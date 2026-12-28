@@ -115,7 +115,7 @@ test('enabling and disabling the integration through the UI leaves config as fou
     // (the AI Control API sits above it), so "the first toggle" is not this one.
     const toggles = page
         .locator('div:has(> h3:text-is("Official Agent Hooks"))')
-        .locator('button.relative.w-11.h-6')
+        .getByRole('switch', { name: 'Enable Official Integration', exact: true })
     await toggles.first().click()
     await page.waitForTimeout(2500)
     await page.screenshot({ path: '/tmp/ho-2-enabled.png' })

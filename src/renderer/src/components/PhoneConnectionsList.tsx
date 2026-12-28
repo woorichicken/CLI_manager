@@ -32,15 +32,15 @@ export function PhoneConnectionsList({ state, onState }: { state: PhoneState; on
     const connections = state.connections
     return (
         <div data-testid="phone-connections">
-            <p className="text-sm text-gray-300">Connected now ({connections.length})</p>
+            <p className="text-ds-label text-ds-ink">Connected now ({connections.length})</p>
             {connections.length === 0 ? (
-                <p className="text-xs text-gray-500 mt-1">No phone has the page open.</p>
+                <p className="text-ds-control text-ds-ink-2 mt-1">No phone has the page open.</p>
             ) : (
                 <ul className="mt-2 space-y-1">
                     {connections.map((connection) => (
                         <li
                             key={connection.key}
-                            className="flex items-center gap-2 text-xs text-gray-300 bg-white/5 rounded px-2 py-1.5"
+                            className="flex items-center gap-2 text-ds-control text-ds-ink bg-white/5 rounded px-2 py-1.5"
                             data-testid="phone-connection"
                             data-route={connection.route}
                             data-kind={connection.kind}
@@ -49,17 +49,17 @@ export function PhoneConnectionsList({ state, onState }: { state: PhoneState; on
                                 className={`w-1.5 h-1.5 rounded-full shrink-0 ${connection.live ? 'bg-emerald-400' : 'bg-gray-500'}`}
                                 title={connection.live ? 'A chat or terminal is open' : 'Opened the page in the last minute'}
                             />
-                            <Smartphone size={12} className="text-gray-500 shrink-0" />
+                            <Smartphone size={12} className="text-ds-ink-2 shrink-0" />
                             <span className="min-w-0 truncate" data-testid="phone-connection-label">
                                 {connection.label}
-                                {connection.kind === 'owner' && <span className="text-gray-500" title="This Mac’s Tailscale account"> (you)</span>}
+                                {connection.kind === 'owner' && <span className="text-ds-ink-2" title="This Mac’s Tailscale account"> (you)</span>}
                             </span>
-                            <span className="ml-auto shrink-0 px-1.5 py-0.5 rounded bg-white/5 text-gray-400" data-testid="phone-connection-route">
+                            <span className="ml-auto shrink-0 px-1.5 py-0.5 rounded bg-white/5 text-ds-ink-2" data-testid="phone-connection-route">
                                 {ROUTE_LABEL[connection.route]}
                             </span>
-                            {connection.browser && <span className="shrink-0 text-gray-500 hidden sm:inline">{connection.browser}</span>}
-                            {connection.role === 'watch' && <span className="shrink-0 text-gray-500">view only</span>}
-                            <span className="shrink-0 text-gray-600" title={`Connected ${new Date(connection.since).toLocaleString()}`}>
+                            {connection.browser && <span className="shrink-0 text-ds-ink-2 hidden sm:inline">{connection.browser}</span>}
+                            {connection.role === 'watch' && <span className="shrink-0 text-ds-ink-2">view only</span>}
+                            <span className="shrink-0 text-ds-ink-2" title={`Connected ${new Date(connection.since).toLocaleString()}`}>
                                 since {sinceText(connection.since)}
                             </span>
                         </li>

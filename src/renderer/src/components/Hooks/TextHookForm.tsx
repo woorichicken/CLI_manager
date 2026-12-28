@@ -11,11 +11,9 @@ import {
     type TextHookWhen
 } from '../../../../shared/textHooks'
 import { SESSION_WORK_ROLES, SESSION_WORK_ROLE_LABELS, type SessionWorkRole } from '../../../../shared/sessionLabels'
+import { Button, Field, Input, ListRow, Select, TextArea } from '../ui'
 import { fileMentionAt, offeredFiles, withFileMention, type FileMention } from './fileMention'
 import { WHEN_LABELS } from './textHookWords'
-
-const FIELD = 'w-full rounded bg-black/30 border border-white/10 px-2 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500/60'
-const BUTTON = 'inline-flex items-center gap-1 rounded bg-white/10 px-2 py-1 text-xs hover:bg-white/20 disabled:opacity-40'
 
 type ListKey = 'bots' | 'roles' | 'tags' | 'sessionIds'
 interface Chip {
@@ -167,6 +165,7 @@ export function TextHookForm({ hook, onDone, open }: TextHookFormProps): React.R
     })
 
     const left = choices.filter((choice) => !chips.some((one) => sameChip(one, choice)))
+    const canAddTarget = left.length > 0 && !chips.includes(ALL)
     const group = (label: string, key: Chip['key']): React.ReactElement | null => {
         const options = left.filter((choice) => choice.key === key)
         return options.length > 0 ? <optgroup label={label}>{options.map((choice) => <option key={choice.value} value={`${key}:${choice.value}`}>{choice.label}</option>)}</optgroup> : null
@@ -189,16 +188,15 @@ export function TextHookForm({ hook, onDone, open }: TextHookFormProps): React.R
                 else onDone()
             }}
         >
-            <button type="button" onClick={onDone} className="inline-flex items-center gap-1 text-gray-400 hover:text-white" data-testid="text-hook-back">
-                <ChevronLeft size={12} /> Hooks
-            </button>
-            <label className="block">
-                Name
-                <input autoFocus value={name} maxLength={TEXT_HOOK_NAME_MAX} onChange={(event) => setName(event.target.value)} placeholder="Before asking" className={`${FIELD} mt-1`} data-testid="text-hook-name" />
-            </label>
+            <Button onClick={onDone} data-testid="text-hook-back">
+                <ChevronLeft /> Hooks
+            </Button>
+            <Field label="Name" htmlFor="text-hook-name">
+                <Input id="text-hook-name" autoFocus value={name} maxLength={TEXT_HOOK_NAME_MAX} onChange={(event) => setName(event.target.value)} placeholder="Before asking" data-testid="text-hook-name" />
+            </Field>
             <div className="grid grid-cols-2 gap-3">
                 <fieldset>
-                    <legend>When</legend>
+                    <legend className="text-ds-ink-2">When</legend>
                     <div className="mt-2 space-y-2">
                         {TEXT_HOOK_WHENS.map((one) => (
                             <label key={one} className="flex items-center gap-2">
@@ -208,21 +206,21 @@ export function TextHookForm({ hook, onDone, open }: TextHookFormProps): React.R
                         ))}
                     </div>
                 </fieldset>
-                <div>
-                    For
-                    <div className="mt-2 flex flex-wrap gap-1.5" data-testid="text-hook-for">
+                <Field label="For" htmlFor={canAddTarget ? 'text-hook-add-for' : undefined}>
+                    <div className="flex flex-wrap items-center gap-1.5" data-testid="text-hook-for">
                         {chips.map((one) => (
-                            <span key={`${one.key}:${one.value}`} data-text-hook-for={`${one.key}:${one.value}`} className="inline-flex items-center gap-1 rounded border border-white/10 bg-white/10 px-2 py-0.5 text-gray-200 max-w-full">
+                            <span key={`${one.key}:${one.value}`} data-text-hook-for={`${one.key}:${one.value}`} className="inline-flex items-center gap-1 rounded border border-ds-line bg-white/10 px-2 py-0.5 text-ds-ink max-w-full">
                                 <span className="truncate">{one.label}</span>
-                                <button type="button" aria-label={`Remove ${one.label}`} title={`Remove ${one.label}`} className="text-gray-500 hover:text-white" onClick={() => setChips(chips.filter((other) => other !== one))}><X size={11} /></button>
+                                <button type="button" aria-label={`Remove ${one.label}`} title={`Remove ${one.label}`} className="ds-focus text-ds-ink-2 hover:text-white" onClick={() => setChips(chips.filter((other) => other !== one))}><X size={11} /></button>
                             </span>
                         ))}
-                        {left.length > 0 && !chips.includes(ALL) && (
-                            <select
+                        {canAddTarget && (
+                            <Select
+                                id="text-hook-add-for"
                                 value=""
                                 aria-label="Add who it is for"
                                 data-testid="text-hook-add-for"
-                                className="rounded bg-white/10 px-1.5 py-0.5 text-xs text-gray-200"
+                                className="!w-auto max-w-full"
                                 onChange={(event) => {
                                     const choice = left.find((one) => `${one.key}:${one.value}` === event.target.value)
                                     if (choice) setChips(choice.key === 'all' ? [choice] : [...chips.filter((one) => one.key !== 'all'), choice])
@@ -233,23 +231,23 @@ export function TextHookForm({ hook, onDone, open }: TextHookFormProps): React.R
                                 {group('Bots', 'bots')}
                                 {group('Roles', 'roles')}
                                 {group('Tags', 'tags')}
-                            </select>
+                            </Select>
                         )}
                     </div>
-                </div>
+                </Field>
             </div>
             <div>
                 <div className="flex items-center justify-between gap-2">
-                    <label htmlFor="text-hook-text">Text to add <span className="text-gray-500">— type @ to add a file</span></label>
-                    <button type="button" className={BUTTON} onClick={() => void chooseFile()} data-testid="text-hook-choose-file"><FilePlus2 size={11} /> Choose file…</button>
+                    <label htmlFor="text-hook-text" className="text-ds-control text-ds-ink-2">Text to add — type @ to add a file</label>
+                    <Button onClick={() => void chooseFile()} data-testid="text-hook-choose-file"><FilePlus2 /> Choose file…</Button>
                 </div>
-                <textarea
+                <TextArea
                     id="text-hook-text"
                     ref={area}
                     value={text}
                     rows={5}
                     data-testid="text-hook-text"
-                    className={`${FIELD} mt-1 resize-y leading-relaxed`}
+                    className="mt-1 !resize-y"
                     onChange={(event) => {
                         setText(event.target.value)
                         setMention(fileMentionAt(event.target.value, event.target.selectionStart))
@@ -267,10 +265,13 @@ export function TextHookForm({ hook, onDone, open }: TextHookFormProps): React.R
                     }}
                 />
                 {mention && found.length > 0 && (
-                    <ul className="mt-1 rounded border border-white/10 bg-[#26262a] overflow-hidden" role="listbox" aria-label="Files" data-testid="text-hook-files-menu">
+                    <ul className="mt-1 rounded border border-ds-line bg-ds-fill overflow-hidden" role="listbox" aria-label="Files" data-testid="text-hook-files-menu">
                         {found.map((path, index) => (
                             <li key={path} role="option" aria-selected={index === picked}>
-                                <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => take(path)} className={`block w-full text-left truncate px-2.5 py-1 font-mono text-gray-200 ${index === picked ? 'bg-blue-500/20' : 'hover:bg-white/5'}`}>{path}</button>
+                                <ListRow selected={index === picked} aria-pressed={undefined} className="px-2.5 font-mono"
+                                    onMouseDown={(event) => event.preventDefault()} onClick={() => take(path)}>
+                                    <span className="truncate">{path}</span>
+                                </ListRow>
                             </li>
                         ))}
                     </ul>
@@ -278,24 +279,24 @@ export function TextHookForm({ hook, onDone, open }: TextHookFormProps): React.R
             </div>
             {files.length > 0 && (
                 <div className="space-y-1" data-testid="text-hook-files">
-                    <p className="text-gray-400">Files <span className="text-gray-500">— read again each time the text is added</span></p>
+                    <p className="text-ds-ink-2">Files — read again each time the text is added</p>
                     {files.map((path) => {
                         const saved = hook?.files.find((file) => file.path === path)
                         return (
-                            <p key={path} className="flex items-center justify-between gap-3 rounded border border-white/10 px-3 py-1.5">
+                            <p key={path} className="flex items-center justify-between gap-3 rounded border border-ds-line px-3 py-1.5">
                                 <span className="truncate text-blue-300" title={path}>{path}</span>
-                                {saved && <span className={`shrink-0 ${saved.problem ? 'text-amber-400' : 'text-gray-500'}`}>{saved.problem ?? `${saved.characters!.toLocaleString('en-US')} characters`}</span>}
+                                {saved && <span className={`shrink-0 ${saved.problem ? 'text-ds-warning' : 'text-ds-ink-2'}`}>{saved.problem ?? `${saved.characters!.toLocaleString('en-US')} characters`}</span>}
                             </p>
                         )
                     })}
                 </div>
             )}
-            {problem && <p role="alert" className="text-red-400 break-words" data-testid="text-hook-problem">{problem}</p>}
+            {problem && <p role="alert" className="text-ds-danger break-words" data-testid="text-hook-problem">{problem}</p>}
             <div className="flex items-center justify-between gap-2">
-                <span className="text-gray-500">{TEXT_HOOK_MAX_CHARACTERS.toLocaleString('en-US')} characters at most, files included</span>
+                <span className="text-ds-ink-2">{TEXT_HOOK_MAX_CHARACTERS.toLocaleString('en-US')} characters at most, files included</span>
                 <span className="flex gap-2">
-                    <button type="button" className={BUTTON} onClick={onDone}>Cancel</button>
-                    <button type="submit" disabled={busy || !name.trim() || !text.trim() || when.length === 0 || chips.length === 0} className="rounded bg-emerald-600 px-3 py-1 text-xs text-white hover:bg-emerald-500 disabled:opacity-40" data-testid="text-hook-save">{hook ? 'Save hook' : 'Add hook'}</button>
+                    <Button onClick={onDone}>Cancel</Button>
+                    <Button type="submit" variant="primary" disabled={busy || !name.trim() || !text.trim() || when.length === 0 || chips.length === 0} data-testid="text-hook-save">{hook ? 'Save hook' : 'Add hook'}</Button>
                 </span>
             </div>
         </form>

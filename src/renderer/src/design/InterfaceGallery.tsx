@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { ChevronRight, Trash2, X } from 'lucide-react'
-import { Button, CopyButton, Dialog, DialogActions, Field, FindField, Input, ListRow, Select, Switch, TextArea } from '../components/ui'
+import { Button, CopyButton, Dialog, DialogActions, Field, FindField, Input, ListRow, Select, Switch, SwitchControl, TextArea } from '../components/ui'
 import { CopyControl } from '../components/ui/CopyButton'
 import './gallery.css'
 
@@ -75,6 +75,7 @@ function showGallery(node: HTMLDialogElement | null) {
 export default function InterfaceGallery() {
     const [open, setOpen] = useState(false)
     const [selected, setSelected] = useState(0)
+    const [running, setRunning] = useState(true)
     return (
         <>
             <Button className="w-full" onClick={() => setOpen(true)}>Interface</Button>
@@ -107,6 +108,10 @@ export default function InterfaceGallery() {
                         <Toggle name="Session count" initial />
                         <Toggle name="Home workspace" initial disabled />
                         <div className="gallery-focus"><Toggle name="Playground" initial={false} /></div>
+                        <div className="flex items-center justify-between gap-4">
+                            Running
+                            <SwitchControl aria-label="Running" checked={running} onClick={() => setRunning(!running)} />
+                        </div>
                     </div>
                 </Sample>
                 <Sample title="Find" note="Filter the list">

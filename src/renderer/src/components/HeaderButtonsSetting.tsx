@@ -1,3 +1,4 @@
+import { SwitchControl } from './ui'
 import { HEADER_BUTTONS, headerButtonShown, pluginHeaderButtonShown, withHeaderButton, withPluginHeaderButton, type UserSettings } from '../../../shared/types'
 import { usePlugins } from '../hooks/usePlugins'
 
@@ -12,38 +13,33 @@ export function HeaderButtonsSetting({ settings, onChange }: { settings: UserSet
     const pluginButtons = overview.enabled ? overview.plugins.filter((plugin) => plugin.panel) : []
     return (
         <div data-testid="settings-header-buttons">
-            <p className="text-sm text-gray-300">Header buttons</p>
-            <p className="text-xs text-gray-500 mt-1 mb-3">
+            <p className="text-ds-label text-ds-ink">Header buttons</p>
+            <p className="text-ds-control text-ds-ink-2 mt-1 mb-3">
                 The buttons on the right of the header. Off only hides a button: one with a shortcut (Checklists ⌘⇧J, Related ⌘⇧L, Search Files, Terminal / Chat ⌘⇧M) still opens with it. Settings always stays.
             </p>
             <div className="space-y-2">
                 {HEADER_BUTTONS.map((button) => {
                     const shown = headerButtonShown(settings, button.id)
                     return (
-                        <div key={button.id} className="flex items-center justify-between">
-                            <span className="text-sm text-gray-300">
+                        <div key={button.id} className="flex items-center justify-between gap-4">
+                            <span className="text-ds-label text-ds-ink">
                                 {button.label}
-                                {button.id === 'sourceControl' && <span className="text-xs text-gray-500"> — also the split panes' Git button</span>}
-                                {button.id === 'aiBadge' && <span className="text-xs text-gray-500"> — off by default; the sidebar row keeps its mark</span>}
+                                {button.id === 'sourceControl' && <span className="text-ds-control text-ds-ink-2"> — also the split panes' Git button</span>}
+                                {button.id === 'aiBadge' && <span className="text-ds-control text-ds-ink-2"> — off by default; the sidebar row keeps its mark</span>}
                             </span>
-                            <button
-                                type="button"
-                                role="switch"
-                                aria-checked={shown}
+                            <SwitchControl
+                                checked={shown}
                                 aria-pressed={shown}
                                 aria-label={`Show ${button.label}`}
                                 data-testid={button.id === 'sourceControl' ? 'settings-show-source-control' : 'settings-header-button'}
                                 data-header-button={button.id}
                                 onClick={() => onChange((prev) => withHeaderButton(prev, button.id, !headerButtonShown(prev, button.id)))}
-                                className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ml-4 ${shown ? 'bg-emerald-600' : 'bg-white/20'}`}
-                            >
-                                <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${shown ? 'translate-x-6' : 'translate-x-1'}`} />
-                            </button>
+                            />
                         </div>
                     )
                 })}
                 {pluginButtons.length > 0 && (
-                    <p className="text-xs text-gray-500 pt-2" data-testid="settings-plugin-buttons-heading">
+                    <p className="text-ds-control text-ds-ink-2 pt-2" data-testid="settings-plugin-buttons-heading">
                         Plugins — a button that opens the plugin's page as a tab
                     </p>
                 )}
@@ -51,24 +47,19 @@ export function HeaderButtonsSetting({ settings, onChange }: { settings: UserSet
                     const shown = pluginHeaderButtonShown(settings, plugin.id)
                     const title = plugin.panel!.title
                     return (
-                        <div key={plugin.id} className="flex items-center justify-between">
-                            <span className="text-sm text-gray-300">
+                        <div key={plugin.id} className="flex items-center justify-between gap-4">
+                            <span className="text-ds-label text-ds-ink">
                                 {title}
-                                <span className="text-xs text-gray-500"> — {plugin.name}{plugin.state === 'running' || plugin.state === 'ready' ? '' : ' (not running)'}</span>
+                                <span className="text-ds-control text-ds-ink-2"> — {plugin.name}{plugin.state === 'running' || plugin.state === 'ready' ? '' : ' (not running)'}</span>
                             </span>
-                            <button
-                                type="button"
-                                role="switch"
-                                aria-checked={shown}
+                            <SwitchControl
+                                checked={shown}
                                 aria-pressed={shown}
                                 aria-label={`Show ${title}`}
                                 data-testid="settings-plugin-header-button"
                                 data-plugin-header-switch={plugin.id}
                                 onClick={() => onChange((prev) => withPluginHeaderButton(prev, plugin.id, !pluginHeaderButtonShown(prev, plugin.id)))}
-                                className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ml-4 ${shown ? 'bg-emerald-600' : 'bg-white/20'}`}
-                            >
-                                <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${shown ? 'translate-x-6' : 'translate-x-1'}`} />
-                            </button>
+                            />
                         </div>
                     )
                 })}

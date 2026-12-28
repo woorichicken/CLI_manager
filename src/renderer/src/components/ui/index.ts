@@ -1,7 +1,7 @@
 import './focus.css'
 
 export { Button } from './Button'
-export { Switch } from './Switch'
+export { Switch, SwitchControl } from './Switch'
 export { FindField } from './FindField'
 export { ListRow } from './ListRow'
 export { CopyButton } from './CopyButton'

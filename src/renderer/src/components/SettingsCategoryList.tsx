@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Search, X } from 'lucide-react'
+import { FindField } from './ui'
 import { SETTINGS_INDEX, searchSettings, searchShortcuts, type SettingsCategory, type SettingsEntry } from './settingsIndex'
 import { hasPrimaryModifier, hasTerminalOnlyModifier } from '../utils/platform'
 import { keyFromCode, matchShortcut } from '../hooks/useKeyboardShortcuts'
@@ -160,7 +160,7 @@ export function SettingsCategoryList({
                             data-testid="settings-search-match"
                             data-category={category.id}
                             onClick={() => onOpen(category.id, entry)}
-                            className="block w-full text-left truncate text-[11px] leading-4 text-gray-500 hover:text-gray-300"
+                            className="block w-full text-left truncate text-ds-meta leading-4 text-gray-500 hover:text-gray-300"
                             title={entry.title}
                         >
                             {entry.title}
@@ -172,7 +172,7 @@ export function SettingsCategoryList({
                             data-testid="settings-search-more"
                             data-category={category.id}
                             onClick={() => setExpanded((current) => new Set(current).add(category.id))}
-                            className="block text-[10px] text-gray-600 hover:text-gray-300"
+                            className="block text-ds-meta text-gray-600 hover:text-gray-300"
                         >
                             +{matches.length - MATCHES_SHOWN} more
                         </button>
@@ -185,7 +185,7 @@ export function SettingsCategoryList({
     const shortcutsOpen = expanded.has(SHORTCUTS_GROUP)
     const shortcutGroup = (
         <div data-testid="settings-search-shortcuts" className={results && results.length > 0 ? 'mt-2' : ''}>
-            <div data-testid="settings-search-shortcuts-title" className="px-3 pt-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-gray-500 select-none">
+            <div data-testid="settings-search-shortcuts-title" className="px-3 pt-1 pb-1 text-ds-meta font-semibold uppercase tracking-wider text-gray-500 select-none">
                 Shortcuts
             </div>
             {(shortcutsOpen ? shortcutMatches : shortcutMatches.slice(0, SHORTCUTS_SHOWN)).map((entry) => {
@@ -198,11 +198,11 @@ export function SettingsCategoryList({
                         data-testid="settings-search-shortcut"
                         data-action={entry.action}
                         onClick={() => onOpen('keyboard', entry)}
-                        className="w-full flex items-center gap-2 pl-3 pr-2 py-1 rounded text-left text-[11px] leading-4 text-gray-400 hover:bg-white/5 hover:text-white"
+                        className="w-full flex items-center gap-2 pl-3 pr-2 py-1 rounded text-left text-ds-meta leading-4 text-gray-400 hover:bg-white/5 hover:text-white"
                         title={`${entry.title} (${keys})${entry.action ? `\n${SHORTCUT_LABELS[entry.action].description}` : ''}`}
                     >
                         <span data-shortcut-title className="flex-1 min-w-0 truncate">{entry.title}</span>
-                        <span data-shortcut-keys className={`shrink-0 text-[10px] ${binding?.code ? 'text-gray-400' : 'text-gray-600 italic'}`}>{keys}</span>
+                        <span data-shortcut-keys className={`shrink-0 text-ds-meta ${binding?.code ? 'text-gray-400' : 'text-gray-600 italic'}`}>{keys}</span>
                     </button>
                 )
             })}
@@ -212,7 +212,7 @@ export function SettingsCategoryList({
                     data-testid="settings-search-more"
                     data-category={SHORTCUTS_GROUP}
                     onClick={() => setExpanded((current) => new Set(current).add(SHORTCUTS_GROUP))}
-                    className="block pl-3 text-[10px] text-gray-600 hover:text-gray-300"
+                    className="block pl-3 text-ds-meta text-gray-600 hover:text-gray-300"
                 >
                     +{shortcutMatches.length - SHORTCUTS_SHOWN} more
                 </button>
@@ -223,56 +223,48 @@ export function SettingsCategoryList({
     return (
         <>
             <div className="p-2 pb-0">
-                <div className="relative">
-                    <Search size={12} className="absolute left-2 top-1/2 -translate-y-1/2 text-gray-500 pointer-events-none" aria-hidden="true" />
-                    <input
-                        ref={input}
-                        type="text"
-                        value={query}
-                        data-testid="settings-search"
-                        placeholder={`Search (${formatBinding(SETTINGS_SEARCH_KEY)})`}
-                        title={`Search settings (${formatBinding(SETTINGS_SEARCH_KEY)})`}
-                        aria-label="Search settings"
-                        spellCheck={false}
-                        onChange={(event) => {
+                <FindField
+                    ref={input}
+                    label="Search settings"
+                    clearable={!!query || !!pressed}
+                    clearTestId="settings-search-clear"
+                    value={query}
+                    data-testid="settings-search"
+                    placeholder={`Search (${formatBinding(SETTINGS_SEARCH_KEY)})`}
+                    title={`Search settings (${formatBinding(SETTINGS_SEARCH_KEY)})`}
+                    spellCheck={false}
+                    onChange={value => {
+                        setPressed(null)
+                        setQuery(value)
+                    }}
+                    onKeyDown={(event) => {
+                        if (event.key === 'Escape' && (query || pressed)) {
+                            event.preventDefault()
+                            event.stopPropagation()
+                            setQuery('')
                             setPressed(null)
-                            setQuery(event.target.value)
-                        }}
-                        onKeyDown={(event) => {
-                            if (event.key === 'Escape' && (query || pressed)) {
-                                event.preventDefault()
-                                event.stopPropagation()
-                                setQuery('')
-                                setPressed(null)
-                            } else if (event.key === 'Enter' && results && results.length > 0) {
-                                event.preventDefault()
-                                onOpen(results[0].category, results[0].matches[0])
-                            } else if (event.key === 'Enter' && shortcutMatches.length > 0) {
-                                // no setting matched: the first shortcut, at its row in Keyboard
-                                event.preventDefault()
-                                onOpen('keyboard', shortcutMatches[0])
-                            }
-                        }}
-                        className="w-full bg-black/30 border border-white/10 rounded pl-6 pr-6 py-1.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-blue-500"
-                    />
-                    {(query || pressed) && (
-                        <button type="button" aria-label="Clear search" data-testid="settings-search-clear" onClick={() => (setQuery(''), setPressed(null), input.current?.focus())} className="absolute right-1.5 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300">
-                            <X size={12} />
-                        </button>
-                    )}
-                </div>
+                        } else if (event.key === 'Enter' && results && results.length > 0) {
+                            event.preventDefault()
+                            onOpen(results[0].category, results[0].matches[0])
+                        } else if (event.key === 'Enter' && shortcutMatches.length > 0) {
+                            // no setting matched: the first shortcut, at its row in Keyboard
+                            event.preventDefault()
+                            onOpen('keyboard', shortcutMatches[0])
+                        }
+                    }}
+                />
             </div>
             <div className="flex-1 overflow-y-auto p-2">
                 {pressed && (
-                    <div data-testid="settings-search-pressed" className="px-3 pt-1 pb-1 text-[11px] text-gray-400">
-                        <kbd className="rounded bg-white/10 px-1.5 font-mono text-[11px] text-gray-200">{pressed.keys}</kbd>
+                    <div data-testid="settings-search-pressed" className="px-3 pt-1 pb-1 text-ds-meta text-gray-400">
+                        <kbd className="rounded bg-white/10 px-1.5 font-mono text-ds-meta text-gray-200">{pressed.keys}</kbd>
                         {pressed.actions.length === 0 && <span data-testid="settings-search-pressed-none" className="ml-2 text-gray-500">No shortcut uses this key</span>}
                     </div>
                 )}
                 {results === null ? (
                     groups.map((group) => (
                         <div key={group.label} data-settings-group={group.label} className="mb-2 last:mb-0">
-                            <div className="px-3 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-gray-500 select-none">{group.label}</div>
+                            <div className="px-3 pt-2 pb-1 text-ds-meta font-semibold uppercase tracking-wider text-gray-500 select-none">{group.label}</div>
                             {group.items.map((category) => button(category))}
                         </div>
                     ))

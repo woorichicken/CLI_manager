@@ -1,4 +1,4 @@
-import { Switch } from './ui'
+import { Button, Switch } from './ui'
 import React from 'react'
 import { botsShown, hiddenBotNames, type UserSettings } from '../../../shared/types'
 import { PREVIEW_SIDEBAR_SECTIONS } from '../../../shared/preview'
@@ -29,19 +29,19 @@ export function SidebarBotsSetting({ settings, setSettings }: SidebarBotsSetting
                 onClick={() => setSettings((prev) => ({ ...prev, showBots: !botsShown(prev) }))}
             />
             {hidden.length > 0 && (
-                <div className="pl-3 border-l border-white/10 space-y-1" data-testid="settings-hidden-bots">
-                    <p className="text-xs text-gray-500">Removed from the sidebar:</p>
+                <div className="pl-3 border-l border-ds-line space-y-1" data-testid="settings-hidden-bots">
+                    <p className="text-ds-control text-ds-ink-2">Removed from the sidebar:</p>
                     {hidden.map((name) => (
-                        <div key={name} className="flex items-center justify-between text-xs text-gray-300" data-hidden-bot={name}>
+                        <div key={name} className="flex items-center justify-between text-ds-control text-ds-ink" data-hidden-bot={name}>
                             <span className="truncate" title={name}>{name.includes('/') ? `${name.slice(name.indexOf('/') + 1)} (on another Mac)` : name}</span>
-                            <button
+                            <Button
                                 type="button"
                                 data-hidden-bot-show={name}
                                 onClick={() => setSettings((prev) => ({ ...prev, hiddenBots: withHiddenBot(hiddenBotNames(prev), name, false) }))}
-                                className="ml-2 px-2 h-6 rounded border border-white/10 text-[11px] text-gray-300 hover:bg-white/10"
+                                className="ml-2"
                             >
                                 Show
-                            </button>
+                            </Button>
                         </div>
                     ))}
                 </div>

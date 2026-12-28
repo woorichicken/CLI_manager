@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Reorder, useDragControls } from 'framer-motion'
 import { GripVertical, Plus, X } from 'lucide-react'
 import { MAX_QUICK_REPLIES, QUICK_REPLY_COLORS, cleanQuickReplies, keepQuickReplyColors, quickReplyColorOf, type QuickReplyColor } from '../../../shared/conversation'
+import { Button, Input } from './ui'
 // the colour dot is the chat's own chip (.chat-quick-reply), so it shows exactly what the chat will
 import './ChatView/chat.css'
 
@@ -142,8 +143,7 @@ export function QuickReplyEditor({ replies, colors, onChange }: QuickReplyEditor
         setFocusId(String(row.id))
     }
 
-    const ring = 'outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#1e1e20]'
-    const iconButton = `w-6 h-6 flex items-center justify-center rounded text-gray-400 hover:text-white hover:bg-white/10 disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-gray-400 ${ring}`
+    const ring = 'outline-none focus-visible:ring-2 focus-visible:ring-ds-focus focus-visible:ring-offset-2 focus-visible:ring-offset-ds-surface'
     const full = rows.length >= MAX_QUICK_REPLIES
     const seen = new Set<string>()
 
@@ -175,7 +175,7 @@ export function QuickReplyEditor({ replies, colors, onChange }: QuickReplyEditor
                             onPick={(color) => edit(row.id, { color })}
                             ring={ring}
                         />
-                        <input
+                        <Input
                             type="text"
                             value={row.text}
                             placeholder="Reply"
@@ -184,29 +184,35 @@ export function QuickReplyEditor({ replies, colors, onChange }: QuickReplyEditor
                             data-focus-id={row.id}
                             title={repeat ? 'Same as a reply above: saved once' : undefined}
                             onChange={(event) => edit(row.id, { text: event.target.value })}
-                            className={`flex-1 min-w-0 bg-black/30 border border-white/10 rounded px-2.5 py-1.5 text-sm focus:outline-none focus:border-blue-500 ${repeat ? 'text-gray-500' : 'text-white'}`}
+                            className={repeat ? 'flex-1 !text-ds-ink-2' : 'flex-1'}
                         />
-                        {repeat && <span className="text-[11px] text-gray-500 shrink-0">Repeat</span>}
-                        <button type="button" aria-label="Delete reply" title="Delete reply" data-testid={`quick-reply-delete-${index}`} data-focus-id={`${row.id}-delete`} onClick={() => remove(index)} className={`${iconButton} shrink-0`}>
+                        {repeat && <span className="text-ds-meta text-ds-ink-2 shrink-0">Repeat</span>}
+                        <Button
+                            variant="danger"
+                            iconOnly
+                            aria-label="Delete reply"
+                            title="Delete reply"
+                            data-testid={`quick-reply-delete-${index}`}
+                            data-focus-id={`${row.id}-delete`}
+                            onClick={() => remove(index)}
+                        >
                             <X size={14} />
-                        </button>
+                        </Button>
                     </DraggableRow>
                 )
             })}
             </Reorder.Group>
             <div className="flex items-center justify-between gap-3 pt-1">
-                <button
-                    type="button"
+                <Button
                     data-testid="quick-reply-add"
                     data-focus-id="add"
                     disabled={full}
                     title={full ? `Up to ${MAX_QUICK_REPLIES} replies` : undefined}
                     onClick={add}
-                    className={`flex items-center gap-1 px-2 py-1 rounded text-xs text-blue-300 hover:bg-white/10 disabled:text-gray-500 disabled:hover:bg-transparent ${ring}`}
                 >
                     <Plus size={12} /> Add reply
-                </button>
-                <p className="text-[11px] text-gray-500">Up to {MAX_QUICK_REPLIES}. Empty rows and repeats are not saved.</p>
+                </Button>
+                <p className="text-ds-meta text-ds-ink-2">Up to {MAX_QUICK_REPLIES}. Empty rows and repeats are not saved.</p>
             </div>
         </div>
     )
@@ -257,7 +263,7 @@ function DraggableRow({ row, index, count, repeat, ring, onMove, children }: Dra
                     event.preventDefault()
                     onMove(step)
                 }}
-                className={`w-4 h-6 shrink-0 flex items-center justify-center rounded text-gray-500 hover:text-gray-200 cursor-grab active:cursor-grabbing touch-none ${ring}`}
+                className={`w-4 h-6 shrink-0 flex items-center justify-center rounded text-ds-ink-2 hover:text-ds-ink cursor-grab active:cursor-grabbing touch-none ${ring}`}
             >
                 <GripVertical size={14} aria-hidden="true" />
             </button>
@@ -341,7 +347,7 @@ function ColorDot({ index, reply, color, repeat, open, onOpen, onPick, ring }: C
                 // the plain chip reads the chat's line and text tints, which live on the chat view; a coloured one its dark tints
                 style={{
                     padding: '2px 9px',
-                    fontSize: 12,
+                    fontSize: 'var(--ds-control)',
                     lineHeight: '18px',
                     ['--chat-line' as string]: 'rgba(255, 255, 255, 0.18)',
                     ['--chat-dim' as string]: '#a0a0a0',
@@ -362,7 +368,7 @@ function ColorDot({ index, reply, color, repeat, open, onOpen, onPick, ring }: C
                         // Tab out of the group closes it
                         if (!popoverRef.current?.contains(event.relatedTarget as Node | null) && event.relatedTarget !== triggerRef.current) onOpen(false)
                     }}
-                    className="absolute left-0 top-full mt-1 z-20 p-2 rounded-lg border border-white/10 bg-[#1e1e20] shadow-xl"
+                    className="absolute left-0 top-full mt-1 z-20 p-2 rounded-lg border border-ds-line bg-ds-surface shadow-xl"
                 >
                     <div className="flex items-center gap-1.5" role="radiogroup" aria-label={`Colour for “${label}”`}>
                         {OPTIONS.map((option) => {
@@ -386,7 +392,7 @@ function ColorDot({ index, reply, color, repeat, open, onOpen, onPick, ring }: C
                                     className={
                                         option
                                             ? `w-5 h-5 rounded-full border ${ring} ${checked ? 'border-white ring-1 ring-white/60' : 'border-transparent hover:border-white/50'}`
-                                            : `w-5 h-5 rounded-full border flex items-center justify-center text-[10px] text-gray-400 ${ring} ${checked ? 'border-white ring-1 ring-white/60' : 'border-white/20 hover:border-white/50'}`
+                                            : `w-5 h-5 rounded-full border flex items-center justify-center text-ds-meta text-ds-ink-2 ${ring} ${checked ? 'border-white ring-1 ring-white/60' : 'border-white/20 hover:border-white/50'}`
                                     }
                                     style={option ? { backgroundColor: SWATCH[option] } : undefined}
                                 >

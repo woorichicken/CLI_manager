@@ -12,7 +12,7 @@ export function DaemonVersion({ daemon, appVersion }: { daemon: PtyDaemonRunning
         <div
             data-testid="settings-daemon-version"
             data-older={older ? 'true' : undefined}
-            className={`text-[10px] ${older ? 'text-amber-300/80' : 'text-gray-500'}`}
+            className={`text-ds-meta ${older ? 'text-amber-300/80' : 'text-gray-500'}`}
             title={older ? `${since} It keeps your sessions through app updates, so it stays on the version that started it until every session in it has ended.` : since}
         >
             {daemon.version ? `daemon v${daemon.version}` : `daemon since ${started.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`}

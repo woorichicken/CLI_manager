@@ -8,23 +8,12 @@ import {
     HookTargetState,
     UsageAlertSettings
 } from '../../../shared/types'
+import { Switch, SwitchControl } from './ui'
 
 interface AgentIntegrationSettingsProps {
     hooks?: HookIntegrationSettings
     usageAlerts?: UsageAlertSettings
     onChange: (next: { agentHooks: HookIntegrationSettings; usageAlerts: UsageAlertSettings }) => void
-}
-
-function Toggle({ on, onClick, disabled }: { on: boolean; onClick: () => void; disabled?: boolean }) {
-    return (
-        <button
-            onClick={onClick}
-            disabled={disabled}
-            className={`relative w-11 h-6 rounded-full transition-colors shrink-0 disabled:opacity-40 ${on ? 'bg-blue-600' : 'bg-white/20'}`}
-        >
-            <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${on ? 'translate-x-6' : 'translate-x-1'}`} />
-        </button>
-    )
 }
 
 /** Renders what is actually on disk, including the command we are chaining to. */
@@ -35,7 +24,7 @@ function TargetStatus({ state }: { state?: HookTargetState }) {
     // description of the machine, not a fault, and must not look like one.
     if (state.skipped) {
         return (
-            <p className="text-[11px] text-gray-500 mt-1 flex items-start gap-1">
+            <p className="text-ds-meta text-ds-ink-2 mt-1 flex items-start gap-1">
                 <MinusCircle size={11} className="mt-0.5 shrink-0" />
                 <span>{state.skipReason ?? 'Not applicable on this machine'}</span>
             </p>
@@ -44,7 +33,7 @@ function TargetStatus({ state }: { state?: HookTargetState }) {
 
     if (state.error) {
         return (
-            <p className="text-[11px] text-amber-400 mt-1 flex items-start gap-1">
+            <p className="text-ds-meta text-ds-warning mt-1 flex items-start gap-1">
                 <AlertTriangle size={11} className="mt-0.5 shrink-0" />
                 <span>{state.error}</span>
             </p>
@@ -54,12 +43,12 @@ function TargetStatus({ state }: { state?: HookTargetState }) {
     if (!state.installed) return null
 
     return (
-        <p className="text-[11px] text-green-400 mt-1 flex items-start gap-1">
+        <p className="text-ds-meta text-ds-success mt-1 flex items-start gap-1">
             <CheckCircle2 size={11} className="mt-0.5 shrink-0" />
             <span>
                 Connected
                 {state.wrapped && (
-                    <span className="text-gray-500"> · chaining to your existing command ({state.wrapped.slice(0, 60)})</span>
+                    <span className="text-ds-ink-2"> · chaining to your existing command ({state.wrapped.slice(0, 60)})</span>
                 )}
             </span>
         </p>
@@ -83,7 +72,7 @@ function LeftInPlace({ result, hooks }: { result: HookInstallState; hooks: HookI
         <div className="mt-4 space-y-2" role="alert" data-testid="agent-hooks-left">
             {failed.map(({ label, state }) => (
                 <div key={label}>
-                    <p className="text-sm text-gray-300">{label} — not taken out</p>
+                    <p className="text-ds-label text-ds-ink">{label} — not taken out</p>
                     <TargetStatus state={state} />
                 </div>
             ))}
@@ -110,10 +99,10 @@ function ThresholdRow({
     return (
         <div className="flex items-center justify-between gap-4 py-2">
             <div className="min-w-0">
-                <p className="text-sm text-gray-300">{label}</p>
-                <p className="text-xs text-gray-500 mt-0.5">{hint}</p>
+                <p className="text-ds-label text-ds-ink">{label}</p>
+                <p className="text-ds-control text-ds-ink-2 mt-0.5">{hint}</p>
                 {warning && (
-                    <p className="text-xs text-amber-400 mt-1 flex items-start gap-1">
+                    <p className="text-ds-control text-ds-warning mt-1 flex items-start gap-1">
                         <AlertTriangle size={11} className="mt-0.5 shrink-0" />
                         <span>{warning}</span>
                     </p>
@@ -129,7 +118,7 @@ function ThresholdRow({
                     onChange={(e) => onChange(Number(e.target.value))}
                     className="w-32 accent-blue-500"
                 />
-                <span className={`text-xs font-mono w-10 text-right ${value === 0 ? 'text-gray-600' : 'text-gray-300'}`}>
+                <span className={`text-ds-control font-mono w-10 text-right ${value === 0 ? 'text-ds-ink-2' : 'text-ds-ink'}`}>
                     {value === 0 ? 'off' : `${value}%`}
                 </span>
             </div>
@@ -194,89 +183,67 @@ export function AgentIntegrationSettings({ hooks, usageAlerts, onChange }: Agent
     return (
         <>
             <div>
-                <h3 className="text-sm font-semibold text-white mb-1">Official Agent Hooks</h3>
-                <p className="text-xs text-gray-400 mb-4">
+                <h3 className="text-ds-label font-semibold text-ds-ink mb-1">Official Agent Hooks</h3>
+                <p className="text-ds-control text-ds-ink-2 mb-4">
                     Read session status and usage straight from Claude Code and Codex instead of guessing from
                     terminal output. Your existing hooks and status line keep running — CLI Manager chains to them.
                 </p>
 
-                <div className="flex items-center justify-between">
-                    <div>
-                        <p className="text-sm text-gray-300">Enable Official Integration</p>
-                        <p className="text-xs text-gray-500 mt-1">
-                            Edits <code className="text-gray-400">~/.claude/settings.json</code> and{' '}
-                            <code className="text-gray-400">~/.codex/config.toml</code>. Turning this off restores them.
-                        </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                        {busy && <Loader2 size={14} className="text-gray-400 animate-spin" />}
-                        <Toggle on={current.enabled} disabled={busy} onClick={() => void apply({ ...current, enabled: !current.enabled })} />
-                    </div>
-                </div>
+                <Switch
+                    label={<span className="flex items-center gap-2">
+                        Enable Official Integration
+                        {busy && <Loader2 size={14} className="text-ds-ink-2 animate-spin" aria-hidden />}
+                    </span>}
+                    description="Edits Claude and Codex settings. Turn off to restore them."
+                    more="Edits ~/.claude/settings.json and ~/.codex/config.toml. Turning this off restores them."
+                    checked={current.enabled}
+                    disabled={busy}
+                    onClick={() => void apply({ ...current, enabled: !current.enabled })}
+                />
 
                 {offResult && <LeftInPlace result={offResult} hooks={current} />}
 
                 {current.enabled && (
-                    <div className="mt-6 pt-4 border-t border-white/10 space-y-4">
-                        <h4 className="text-sm font-medium text-white flex items-center gap-2">
+                    <div className="mt-6 pt-4 border-t border-ds-line space-y-4">
+                        <h4 className="text-ds-label font-medium text-ds-ink flex items-center gap-2">
                             <Terminal size={14} className="text-blue-400" />
                             Connections
                         </h4>
 
-                        <div>
-                            <div className="flex items-center justify-between">
-                                <div className="min-w-0 pr-4">
-                                    <p className="text-sm text-gray-300">Claude Code — session events</p>
-                                    <p className="text-xs text-gray-500 mt-0.5">
-                                        Exact running / finished / waiting-for-approval status, including for the tab you are viewing.
-                                    </p>
-                                </div>
-                                <Toggle
-                                    on={current.claudeHooks}
-                                    disabled={busy}
-                                    onClick={() => void apply({ ...current, claudeHooks: !current.claudeHooks })}
-                                />
-                            </div>
+                        <Switch
+                            label="Claude Code — session events"
+                            description="Show when Claude runs, finishes or needs approval."
+                            more="Exact running / finished / waiting-for-approval status, including for the tab you are viewing."
+                            checked={current.claudeHooks}
+                            disabled={busy}
+                            onClick={() => void apply({ ...current, claudeHooks: !current.claudeHooks })}
+                        >
                             {current.claudeHooks && <TargetStatus state={installState?.claudeHooks} />}
-                        </div>
+                        </Switch>
 
-                        <div>
-                            <div className="flex items-center justify-between">
-                                <div className="min-w-0 pr-4">
-                                    <p className="text-sm text-gray-300">Claude Code — usage</p>
-                                    <p className="text-xs text-gray-500 mt-0.5">
-                                        Official 5-hour and weekly limits. Claude Code exposes these only through the status
-                                        line, so enabling this sets one — subscription plans only.
-                                    </p>
-                                </div>
-                                <Toggle
-                                    on={current.claudeStatusLine}
-                                    disabled={busy}
-                                    onClick={() => void apply({ ...current, claudeStatusLine: !current.claudeStatusLine })}
-                                />
-                            </div>
+                        <Switch
+                            label="Claude Code — usage"
+                            description="Set a status line for 5-hour and weekly subscription limits."
+                            more="Official 5-hour and weekly limits. Claude Code exposes these only through the status line, so enabling this sets one — subscription plans only."
+                            checked={current.claudeStatusLine}
+                            disabled={busy}
+                            onClick={() => void apply({ ...current, claudeStatusLine: !current.claudeStatusLine })}
+                        >
                             {current.claudeStatusLine && <TargetStatus state={installState?.claudeStatusLine} />}
-                        </div>
+                        </Switch>
 
-                        <div>
-                            <div className="flex items-center justify-between">
-                                <div className="min-w-0 pr-4">
-                                    <p className="text-sm text-gray-300">Codex — turn completion</p>
-                                    <p className="text-xs text-gray-500 mt-0.5">
-                                        Codex only reports when a turn finishes; the start of a turn is still detected from your
-                                        typing. Codex usage is read from its session files and needs no hook.
-                                    </p>
-                                </div>
-                                <Toggle
-                                    on={current.codexNotify}
-                                    disabled={busy}
-                                    onClick={() => void apply({ ...current, codexNotify: !current.codexNotify })}
-                                />
-                            </div>
+                        <Switch
+                            label="Codex — turn completion"
+                            description="Use Codex to detect when a turn ends. Typing marks the start."
+                            more="Codex only reports when a turn finishes; the start of a turn is still detected from your typing. Codex usage is read from its session files and needs no hook."
+                            checked={current.codexNotify}
+                            disabled={busy}
+                            onClick={() => void apply({ ...current, codexNotify: !current.codexNotify })}
+                        >
                             {current.codexNotify && <TargetStatus state={installState?.codexNotify} />}
-                        </div>
+                        </Switch>
 
-                        <p className="text-[11px] text-gray-500 pt-2">
+                        <p className="text-ds-meta text-ds-ink-2 pt-2">
                             Sessions without hooks keep using the existing output-based detection, so nothing stops working
                             if a connection fails.
                         </p>
@@ -284,23 +251,27 @@ export function AgentIntegrationSettings({ hooks, usageAlerts, onChange }: Agent
                 )}
             </div>
 
-            <div className="mt-8 pt-6 border-t border-white/10">
-                <h3 className="text-sm font-semibold text-white mb-1 flex items-center gap-2">
-                    <Bell size={14} className="text-amber-400" />
+            <div className="mt-8 pt-6 border-t border-ds-line">
+                <h3 className="text-ds-label font-semibold text-ds-ink mb-1 flex items-center gap-2">
+                    <Bell size={14} className="text-ds-warning" />
                     Usage Alerts
                 </h3>
-                <p className="text-xs text-gray-400 mb-3">
+                <p className="text-ds-control text-ds-ink-2 mb-3">
                     Get a desktop notification before a limit cuts your agents off. Fires once per window and re-arms
                     when the window resets. Set to 0 to disable a tool.
                 </p>
 
-                <div className="flex items-center justify-between py-2 border-b border-white/5">
-                    <p className="text-sm text-gray-300">Enable usage alerts</p>
-                    <Toggle on={alerts.enabled} onClick={() => void updateAlerts({ ...alerts, enabled: !alerts.enabled })} />
+                <div className="flex items-center justify-between py-2 border-b border-ds-line">
+                    <p className="text-ds-label text-ds-ink">Enable usage alerts</p>
+                    <SwitchControl
+                        aria-label="Enable usage alerts"
+                        checked={alerts.enabled}
+                        onClick={() => void updateAlerts({ ...alerts, enabled: !alerts.enabled })}
+                    />
                 </div>
 
                 {alerts.enabled && (
-                    <div className="divide-y divide-white/5">
+                    <div className="divide-y divide-ds-line">
                         <ThresholdRow
                             label="Claude Code"
                             hint="Alerts on whichever of the 5-hour or weekly windows crosses first"
@@ -324,7 +295,7 @@ export function AgentIntegrationSettings({ hooks, usageAlerts, onChange }: Agent
                 )}
 
                 <div className="p-3 bg-blue-500/10 border border-blue-500/20 rounded mt-4">
-                    <p className="text-xs text-blue-200">
+                    <p className="text-ds-control text-blue-200">
                         <strong>Tip:</strong> Claude Code reports usage only after a session's first response, and only on
                         subscription plans. Codex usage appears as soon as a session file exists.
                     </p>

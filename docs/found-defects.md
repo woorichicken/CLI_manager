@@ -445,3 +445,6 @@ OpenCode 2.5.1에서 T1830의 세 줄을 직접 치면 28자, 한 번에 붙여�
 
 
 ---
+
+### 🐛 Settings 뒤에 가려지는 라이선스 창
+- 2026-12-27 기준 커밋 `e806b777e`에서 Settings의 licenses를 누르면 `ThirdPartyNotices.tsx`가 본문에 여는 창(z-index 120)이 Settings(z-index 300) 뒤에 남는다. 창 중앙에서 `document.elementFromPoint`로 확인했다. 창을 닫는 Esc는 동작한다.

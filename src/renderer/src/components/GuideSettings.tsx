@@ -3,6 +3,7 @@ import { Keyboard } from 'lucide-react'
 import type { KeyboardShortcutMap } from '../../../shared/types'
 import { formatBinding } from '../utils/shortcutHints'
 import { PreviewMark } from './PreviewMark'
+import { Button } from './ui'
 import { WHATS_NEW_ITEMS, type WhatsNewItem } from './WhatsNew/whatsNewItems'
 
 /**
@@ -22,52 +23,42 @@ export function GuideSettings({ shortcuts, onShow, onOpenKeyboard }: {
     return (
         <div className="space-y-6" data-guide-settings>
             <div>
-                <h3 className="text-sm font-semibold text-white mb-1">Guide</h3>
-                <p className="text-xs text-gray-500">What each part of CLI Manager does and where it lives. Show me takes you there.</p>
-                {note && <p className="mt-2 text-xs text-amber-300" data-guide-note>{note}</p>}
+                <h3 className="text-ds-label font-semibold text-ds-ink mb-1">Guide</h3>
+                <p className="text-ds-control text-ds-ink-2">What each part of CLI Manager does and where it lives. Show me takes you there.</p>
+                {note && <p className="mt-2 text-ds-control text-ds-warning" data-guide-note>{note}</p>}
             </div>
             <div>
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-gray-500 mb-2">Features</h4>
+                <h4 className="text-ds-control font-semibold uppercase tracking-wider text-ds-ink-2 mb-2">Features</h4>
                 <div className="flex flex-col gap-2">
                     {WHATS_NEW_ITEMS.map((item) => {
                         const keys = keysFor(item)
                         return (
-                            <div key={item.id} data-guide-item={item.id} className="flex items-start gap-3 rounded-md border border-white/10 bg-black/20 p-3">
+                            <div key={item.id} data-guide-item={item.id} className="flex items-start gap-3 rounded-md border border-ds-line bg-black/20 p-3">
                                 <div className="min-w-0 flex-1">
-                                    <p className="text-sm font-medium text-gray-100" data-guide-title>
+                                    <p className="text-ds-label font-medium text-ds-ink" data-guide-title>
                                         {item.preview ? <PreviewMark>{item.title}</PreviewMark> : item.title}
                                     </p>
-                                    <p className="mt-0.5 text-xs text-gray-400">{item.tip}</p>
-                                    <p className="mt-1 text-[11px] text-gray-500" data-guide-path>
-                                        {keys && <kbd className="mr-1.5 rounded bg-white/10 px-1.5 font-mono text-[10px] text-gray-300">{keys}</kbd>}
+                                    <p className="mt-0.5 text-ds-control text-ds-ink-2">{item.tip}</p>
+                                    <p className="mt-1 text-ds-meta text-ds-ink-2" data-guide-path>
+                                        {keys && <kbd className="mr-1.5 rounded bg-ds-line px-1.5 font-mono text-ds-meta text-ds-ink">{keys}</kbd>}
                                         {item.path}
                                     </p>
                                 </div>
-                                <button
-                                    type="button"
-                                    data-guide-show={item.id}
-                                    onClick={() => setNote(onShow(item) || null)}
-                                    className="shrink-0 rounded-md bg-blue-500/20 px-3 py-1.5 text-xs font-semibold text-blue-100 hover:bg-blue-500/30"
-                                >
+                                <Button data-guide-show={item.id} onClick={() => setNote(onShow(item) || null)}>
                                     Show me
-                                </button>
+                                </Button>
                             </div>
                         )
                     })}
                 </div>
             </div>
             <div>
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-gray-500 mb-2">Keyboard shortcuts</h4>
-                <div className="flex items-center gap-3 rounded-md border border-white/10 bg-black/20 p-3">
-                    <p className="flex-1 text-xs text-gray-400">Every shortcut, with the keys it has now — change any of them there.</p>
-                    <button
-                        type="button"
-                        data-guide-keyboard
-                        onClick={onOpenKeyboard}
-                        className="flex shrink-0 items-center gap-1.5 rounded-md bg-white/10 px-3 py-1.5 text-xs font-semibold text-gray-100 hover:bg-white/15"
-                    >
-                        <Keyboard size={13} /> Open Keyboard
-                    </button>
+                <h4 className="text-ds-control font-semibold uppercase tracking-wider text-ds-ink-2 mb-2">Keyboard shortcuts</h4>
+                <div className="flex items-center gap-3 rounded-md border border-ds-line bg-black/20 p-3">
+                    <p className="flex-1 text-ds-control text-ds-ink-2">Every shortcut, with the keys it has now — change any of them there.</p>
+                    <Button data-guide-keyboard onClick={onOpenKeyboard}>
+                        <Keyboard size={14} /> Open Keyboard
+                    </Button>
                 </div>
             </div>
         </div>

@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { ImagePlus, X } from 'lucide-react'
+import { Button, Field } from './ui'
 import { readTemplateLogo } from '../utils/templateLogo'
 
 interface TemplateLogoFieldProps {
@@ -31,39 +32,36 @@ export function TemplateLogoField({ logo, onChange }: TemplateLogoFieldProps) {
     }
 
     return (
-        <div>
-            <label className="block text-xs text-gray-400 mb-1">Logo (optional)</label>
+        <Field label="Logo (optional)">
             <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded border border-white/10 bg-black/30 flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded border border-ds-line bg-black/30 flex items-center justify-center shrink-0">
                     {logo ? (
                         <img src={logo} alt="Template logo" data-testid="template-logo-preview" className="w-4 h-4 object-contain" />
                     ) : (
-                        <span className="text-[10px] text-gray-600">None</span>
+                        <span className="text-ds-meta text-gray-600">None</span>
                     )}
                 </div>
-                <button
+                <Button
                     type="button"
                     onClick={() => inputRef.current?.click()}
                     disabled={busy}
                     data-testid="template-logo-choose"
-                    className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-gray-300 bg-white/5 hover:bg-white/10 border border-white/10 rounded transition-colors disabled:opacity-50"
                 >
                     <ImagePlus size={14} />
                     {logo ? 'Change image…' : 'Choose image…'}
-                </button>
+                </Button>
                 {logo && (
-                    <button
-                        type="button"
+                    <Button
+                        variant="danger"
                         onClick={() => {
                             setError(null)
                             onChange(undefined)
                         }}
                         data-testid="template-logo-remove"
-                        className="flex items-center gap-1 px-2 py-1.5 text-xs text-gray-400 hover:text-red-300 transition-colors"
                     >
                         <X size={12} />
                         Remove
-                    </button>
+                    </Button>
                 )}
                 <input
                     ref={inputRef}
@@ -79,12 +77,12 @@ export function TemplateLogoField({ logo, onChange }: TemplateLogoFieldProps) {
                 />
             </div>
             {error ? (
-                <p className="text-xs text-red-400 mt-1" data-testid="template-logo-error" role="alert">{error}</p>
+                <p className="text-ds-control text-red-400 mt-1" data-testid="template-logo-error" role="alert">{error}</p>
             ) : (
-                <p className="text-xs text-gray-500 mt-1">
+                <p className="text-ds-control text-ds-ink-2 mt-1">
                     PNG or SVG. Shown in the sidebar for sessions opened from this template from now on.
                 </p>
             )}
-        </div>
+        </Field>
     )
 }

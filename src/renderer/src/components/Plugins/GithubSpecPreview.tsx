@@ -30,20 +30,20 @@ export function GithubSpecPreview({ spec }: { spec: string }) {
     if (reading.kind === 'empty') return null
     if (reading.kind === 'refused') {
         return (
-            <p className="text-[11px] text-amber-300/90" data-testid="plugin-github-preview" data-state="refused">
+            <p className="text-ds-meta text-ds-warning" data-testid="plugin-github-preview" data-state="refused">
                 {PLUGIN_GITHUB_SPEC_HINT}
             </p>
         )
     }
     return (
-        <p className="text-[11px] text-gray-300 flex items-center gap-1.5 min-w-0" data-testid="plugin-github-preview" data-state="repo">
-            <Github size={11} className="shrink-0 text-emerald-300" />
-            <span className="text-gray-500 shrink-0">Installs</span>
+        <p className="text-ds-meta text-ds-ink flex items-center gap-1.5 min-w-0" data-testid="plugin-github-preview" data-state="repo">
+            <Github size={11} className="shrink-0 text-ds-success" />
+            <span className="text-ds-ink-2 shrink-0">Installs</span>
             <span className="font-mono text-emerald-200 truncate" data-testid="plugin-github-preview-repo">
                 github.com/{reading.repo}
             </span>
-            <span className="text-gray-500 shrink-0">·</span>
-            <span className="font-mono text-gray-300 truncate" data-testid="plugin-github-preview-ref">
+            <span className="text-ds-ink-2 shrink-0">·</span>
+            <span className="font-mono text-ds-ink truncate" data-testid="plugin-github-preview-ref">
                 {reading.ref ?? 'default branch'}
             </span>
         </p>

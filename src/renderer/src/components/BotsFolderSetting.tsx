@@ -1,8 +1,7 @@
+import { Button, Input } from './ui'
 import { useEffect, useRef, useState } from 'react'
 import { BotMessageSquare, FolderOpen } from 'lucide-react'
 import { isBotsFolder } from '../../../shared/bots'
-
-const fieldClass = 'bg-black/30 border border-white/10 rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-emerald-500/60'
 
 interface BotsFolderSettingProps {
     value: string | undefined
@@ -42,7 +41,7 @@ export function BotsFolderSetting({ value, onChange }: BotsFolderSettingProps) {
                 <code className="font-mono text-gray-300">~/.climanager/bots</code>. Bots already open keep their sessions.
             </p>
             <div className="flex items-center gap-2 min-w-0">
-                <input
+                <Input
                     value={draft}
                     onChange={(e) => take(e.target.value)}
                     onFocus={() => {
@@ -56,22 +55,21 @@ export function BotsFolderSetting({ value, onChange }: BotsFolderSettingProps) {
                     placeholder="~/.climanager/bots"
                     aria-label="Bots folder"
                     aria-invalid={!valid}
-                    className={`${fieldClass} flex-1 font-mono`}
+                    className="flex-1 font-mono"
                     data-testid="bots-folder-input"
                     spellCheck={false}
                 />
-                <button
+                <Button iconOnly
                     type="button"
                     onClick={async () => {
                         const chosen = await window.api.selectDirectory?.()
                         if (chosen) take(chosen)
                     }}
-                    className="px-2 py-1 bg-white/10 hover:bg-white/20 text-white text-xs rounded transition-colors flex items-center gap-1"
                     title="Choose a folder"
                     aria-label="Choose a folder"
                 >
                     <FolderOpen size={12} />
-                </button>
+                </Button>
             </div>
             {!valid && (
                 <p className="text-xs text-red-400 mt-2" data-testid="bots-folder-error">

@@ -1,4 +1,4 @@
-import { Switch } from './ui'
+import { Button, Dialog, DialogActions, Field, Input, Select, Switch, SwitchControl } from './ui'
 import { ChatViewSettings } from './ChatViewSettings'
 import { MemoPaperSetting } from './MemoPaperSetting'
 import { KeptSessionsNote } from './KeptSessionsNote'
@@ -119,6 +119,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
     /** the whole of it (the template editor is a window beside the main one) and the main window */
     const layerRef = useRef<HTMLDivElement>(null)
     const dialogRef = useRef<HTMLDivElement>(null)
+    const fieldId = React.useId()
     useEffect(() => {
         if (!revealTitle) return
         let tries = 0
@@ -462,19 +463,18 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
         <div ref={layerRef} className="contents" data-settings-layer>
             <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/60 backdrop-blur-sm">
                 <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1} data-settings-dialog
-                    className="bg-[#1e1e20] border border-white/10 rounded-lg w-[800px] h-[600px] overflow-hidden shadow-2xl flex flex-col outline-none">
+                    className="bg-ds-surface border border-white/10 rounded-lg w-[800px] h-[600px] overflow-hidden shadow-2xl flex flex-col outline-none">
                     {/* Header */}
                     <div className="flex items-center justify-between p-4 border-b border-white/10">
                         <h2 className="text-lg font-semibold text-white">Settings</h2>
-                        <button
+                        <Button iconOnly
                             onClick={onClose}
                             title="Close Settings"
                             aria-label="Close Settings"
                             data-testid="settings-close"
-                            className="p-1 hover:bg-white/10 rounded transition-colors"
                         >
                             <X size={18} className="text-gray-400" />
-                        </button>
+                        </Button>
                     </div>
 
                     {/* Content - Split Layout */}
@@ -496,51 +496,50 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                 {import.meta.env.DEV && InterfaceGallery && <React.Suspense fallback={null}><InterfaceGallery /></React.Suspense>}
                                 {appVersion && (
                                     <div className="text-center leading-tight relative">
-                                        <div className="text-[10px] text-gray-500 flex items-center justify-center gap-1">
+                                        <div className="text-ds-meta text-gray-500 flex items-center justify-center gap-1">
                                             v{appVersion}
-                                            <button
+                                            <Button iconOnly aria-label="Update help"
                                                 onClick={() => setShowUpdateHelp(!showUpdateHelp)}
-                                                className="text-gray-500 hover:text-gray-300 transition-colors"
                                                 title="Update help"
                                             >
                                                 <HelpCircle size={10} />
-                                            </button>
+                                            </Button>
                                         </div>
                                         {daemon && <DaemonVersion daemon={daemon} appVersion={appVersion} />}
                                         <a
                                             href={CHANGELOG_URL}
                                             target="_blank"
                                             rel="noopener noreferrer"
-                                            className="text-[9px] text-blue-500 hover:text-blue-400"
+                                            className="text-ds-meta text-blue-500 hover:text-blue-400"
                                         >
                                             view changelog
                                         </a>
-                                        <span className="text-[9px] text-gray-600"> · </span>
+                                        <span className="text-ds-meta text-gray-600"> · </span>
                                         <ThirdPartyNotices />
                                     </div>
                                 )}
 
                                 {/* Update Status */}
                                 {updateState.status === 'checking' && (
-                                    <div className="flex items-center justify-center gap-1 text-[10px] text-blue-400">
+                                    <div className="flex items-center justify-center gap-1 text-ds-meta text-blue-400">
                                         <Loader2 size={10} className="animate-spin" />
                                         <span>Checking...</span>
                                     </div>
                                 )}
 
                                 {updateState.status === 'available' && (
-                                    <button
+                                    <Button
                                         onClick={handleDownloadUpdate}
-                                        className="w-full px-2 py-1 text-[10px] bg-blue-600 hover:bg-blue-500 text-white rounded transition-colors flex items-center justify-center gap-1"
+                                        className="w-full"
                                     >
                                         <Download size={10} />
                                         Download v{updateState.version}
-                                    </button>
+                                    </Button>
                                 )}
 
                                 {updateState.status === 'downloading' && (
                                     <div className="space-y-1">
-                                        <div className="text-[10px] text-blue-400 text-center">
+                                        <div className="text-ds-meta text-blue-400 text-center">
                                             Downloading... {updateState.percent}%
                                         </div>
                                         <div className="h-1 bg-white/10 rounded-full overflow-hidden">
@@ -553,101 +552,86 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                 )}
 
                                 {updateState.status === 'ready' && (
-                                    <button
+                                    <Button
                                         onClick={handleInstallUpdate}
-                                        className="w-full px-2 py-1 text-[10px] bg-green-600 hover:bg-green-500 text-white rounded transition-colors flex items-center justify-center gap-1"
+                                        className="w-full"
                                     >
                                         <Download size={10} />
                                         Install v{updateState.version}
-                                    </button>
+                                    </Button>
                                 )}
 
                                 {updateState.status === 'not-available' && (
-                                    <div className="text-[10px] text-gray-500 text-center">
+                                    <div className="text-ds-meta text-gray-500 text-center">
                                         Up to date
                                     </div>
                                 )}
 
                                 {updateState.status === 'error' && (
-                                    <div className="text-[10px] text-red-400 text-center truncate" title={updateState.message}>
+                                    <div className="text-ds-meta text-red-400 text-center truncate" title={updateState.message}>
                                         Update error
                                     </div>
                                 )}
 
                                 {(updateState.status === 'idle' || updateState.status === 'not-available' || updateState.status === 'error') && (
-                                    <button
+                                    <Button
                                         onClick={handleCheckForUpdate}
-                                        className="w-full px-2 py-1 text-[10px] bg-white/10 hover:bg-white/20 text-gray-300 rounded transition-colors flex items-center justify-center gap-1"
+                                        className="w-full"
                                     >
                                         <RefreshCw size={10} />
                                         Check Updates
-                                    </button>
+                                    </Button>
                                 )}
 
                                 {/* Update Help Modal */}
                                 {showUpdateHelp && (
-                                    <div className="fixed inset-0 z-[100] flex items-center justify-center">
-                                        {/* Backdrop */}
-                                        <div
-                                            className="absolute inset-0 bg-black/50"
-                                            onClick={() => setShowUpdateHelp(false)}
-                                        />
-                                        {/* Modal */}
-                                        <div className="relative w-72 p-4 bg-[#1e1e1e] border border-white/10 rounded-lg shadow-2xl text-left">
-                                            <div className="flex items-center justify-between mb-3">
-                                                <span className="text-sm font-medium text-white">Update Troubleshooting</span>
-                                                <button
-                                                    onClick={() => setShowUpdateHelp(false)}
-                                                    className="text-gray-400 hover:text-white"
-                                                >
-                                                    <X size={14} />
-                                                </button>
+                                    <Dialog title="Update Troubleshooting" layer={{ style: { zIndex: 100 } }} onBackdropClick={() => setShowUpdateHelp(false)}>
+                                        {updateState.status === 'error' && updateState.message && (
+                                            <div className="mb-3 p-2 bg-red-500/10 border border-red-500/20 rounded text-xs text-red-300">
+                                                <strong>Error:</strong> {updateState.message}
+                                            </div>
+                                        )}
+
+                                        <div className="mb-4 space-y-3">
+                                            <p className="text-xs text-gray-300">If update fails, check:</p>
+
+                                            <div>
+                                                <p className="text-xs text-white mb-1">1. App Location</p>
+                                                <p className="text-ds-meta text-gray-400">
+                                                    App must be in /Applications folder. If you run directly from DMG, updates won't work. Drag the app to Applications first.
+                                                </p>
                                             </div>
 
-                                            {updateState.status === 'error' && updateState.message && (
-                                                <div className="mb-3 p-2 bg-red-500/10 border border-red-500/20 rounded text-xs text-red-300">
-                                                    <strong>Error:</strong> {updateState.message}
-                                                </div>
-                                            )}
-
-                                            <div className="mb-4 space-y-3">
-                                                <p className="text-xs text-gray-300">If update fails, check:</p>
-
-                                                <div>
-                                                    <p className="text-xs text-white mb-1">1. App Location</p>
-                                                    <p className="text-[11px] text-gray-400">
-                                                        App must be in /Applications folder. If you run directly from DMG, updates won't work. Drag the app to Applications first.
-                                                    </p>
-                                                </div>
-
-                                                <div>
-                                                    <p className="text-xs text-white mb-1">2. Firewall Settings</p>
-                                                    <p className="text-[11px] text-gray-400">
-                                                        System Settings → Network → Firewall. Make sure CLI Manager is not blocked.
-                                                    </p>
-                                                </div>
-
-                                                <div>
-                                                    <p className="text-xs text-white mb-1">3. Network</p>
-                                                    <p className="text-[11px] text-gray-400">
-                                                        Check internet connection. VPN or proxy may interfere with updates.
-                                                    </p>
-                                                </div>
+                                            <div>
+                                                <p className="text-xs text-white mb-1">2. Firewall Settings</p>
+                                                <p className="text-ds-meta text-gray-400">
+                                                    System Settings → Network → Firewall. Make sure CLI Manager is not blocked.
+                                                </p>
                                             </div>
 
-                                            <div className="pt-3 border-t border-white/10">
-                                                <p className="text-xs text-gray-400 mb-2">Still having issues? Open an issue:</p>
-                                                <a
-                                                    href="https://github.com/woorichicken/CLI_manager/issues"
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
-                                                    className="text-xs text-blue-400 hover:text-blue-300"
-                                                >
-                                                    github.com/woorichicken/CLI_manager/issues
-                                                </a>
+                                            <div>
+                                                <p className="text-xs text-white mb-1">3. Network</p>
+                                                <p className="text-ds-meta text-gray-400">
+                                                    Check internet connection. VPN or proxy may interfere with updates.
+                                                </p>
                                             </div>
                                         </div>
-                                    </div>
+
+                                        <div className="pt-3 border-t border-white/10">
+                                            <p className="text-xs text-gray-400 mb-2">Still having issues? Open an issue:</p>
+                                            <a
+                                                href="https://github.com/woorichicken/CLI_manager/issues"
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="text-xs text-blue-400 hover:text-blue-300"
+                                            >
+                                                github.com/woorichicken/CLI_manager/issues
+                                            </a>
+                                        </div>
+                                        <DialogActions>
+                                            <Button onClick={() => setShowUpdateHelp(false)}>Close</Button>
+                                        </DialogActions>
+                                    </Dialog>
                                 )}
                             </div>
                         </div>
@@ -660,43 +644,39 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                     <div>
                                         <h3 className="text-sm font-semibold text-white mb-3">Appearance</h3>
                                         <div className="space-y-4">
-                                            <div>
-                                                <label className="block text-xs text-gray-400 mb-1">Theme</label>
+                                            <Field label="Theme" htmlFor={`${fieldId}-theme`}>
                                                 {/* Only the dark theme is drawn: the light one's rules were never checked, so picking it did
                                                     nothing (c684259e). It cannot be picked until it is ready; a stored «light» shows as Dark
                                                     and is left as stored. */}
-                                                <select
+                                                <Select id={`${fieldId}-theme`}
                                                     value="dark"
                                                     data-testid="settings-theme"
                                                     aria-label="Theme"
                                                     aria-describedby="settings-theme-note"
                                                     onChange={e => setSettings(prev => ({ ...prev, theme: e.target.value as 'dark' | 'light' }))}
-                                                    className="w-full bg-black/30 border border-white/10 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
                                                 >
                                                     <option value="dark">Dark</option>
                                                     <option value="light" disabled>Light (not ready yet)</option>
-                                                </select>
+                                                </Select>
                                                 <p id="settings-theme-note" className="text-xs text-gray-500 mt-1">Only the dark theme is ready.</p>
-                                            </div>
+                                            </Field>
                                             <MemoPaperSetting settings={settings} setSettings={setSettings} />
                                         </div>
                                     </div>
                                     
                                     <div className="mt-6 pt-6 border-t border-white/10">
                                         <h3 className="text-sm font-semibold text-white mb-3">Feedback</h3>
-                                        <div>
-                                            <label className="block text-xs text-gray-400 mb-1">Feedback Email</label>
-                                            <p className="text-xs text-gray-500 mb-2">
-                                                Email address to receive issue reports from users
-                                            </p>
-                                            <input
+                                        <Field label="Feedback Email" htmlFor={`${fieldId}-email`}>
+                                            <Input id={`${fieldId}-email`}
                                                 type="email"
                                                 placeholder="e.g. support@example.com"
                                                 value={settings.feedbackEmail ?? ''}
                                                 onChange={e => setSettings(prev => ({ ...prev, feedbackEmail: e.target.value }))}
-                                                className="w-full bg-black/30 border border-white/10 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500 placeholder-gray-600"
                                             />
-                                        </div>
+                                            <p className="text-xs text-gray-500 mt-1">
+                                                Email address to receive issue reports from users
+                                            </p>
+                                        </Field>
                                         <FeedbackModeSetting />
                                         <AppLogSetting on={settings.appLog !== false} onChange={appLog => setSettings(prev => ({ ...prev, appLog }))} />
                                     </div>
@@ -710,13 +690,12 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                     Play the intro film, then the setup wizard
                                                 </p>
                                             </div>
-                                            <button
+                                            <Button
                                                 onClick={() => void handleSave({ hasCompletedOnboarding: false }, onResetOnboarding)}
                                                 disabled={!!saveHeld}
-                                                className="px-3 py-1.5 text-xs bg-white/10 hover:bg-white/20 text-white rounded transition-colors disabled:opacity-50"
                                             >
                                                 Show Again
-                                            </button>
+                                            </Button>
                                         </div>
                                     </div>
 
@@ -740,20 +719,18 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                             What the sidebar and header show
                                         </p>
                                         <div className="space-y-4">
-                                            <div>
-                                                <label className="block text-xs text-gray-400 mb-1">Sidebar Font Size</label>
-                                                <p className="text-xs text-gray-500 mb-2">
-                                                    Adjust the font size for workspace and session names in the sidebar
-                                                </p>
-                                                <input
+                                            <Field label="Sidebar Font Size" htmlFor={`${fieldId}-size`}>
+                                                <Input id={`${fieldId}-size`}
                                                     type="number"
                                                     min={10}
                                                     max={18}
                                                     value={settings.fontSize}
                                                     onChange={e => setSettings(prev => ({ ...prev, fontSize: parseInt(e.target.value) || 14 }))}
-                                                    className="w-full bg-black/30 border border-white/10 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
                                                 />
-                                            </div>
+                                                <p className="text-xs text-gray-500 mt-1">
+                                                    Adjust the font size for workspace and session names in the sidebar
+                                                </p>
+                                            </Field>
 
                                             {/* Session Count Badge */}
                                             <Switch
@@ -870,10 +847,9 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
 
                                             {/* Custom Path */}
                                             {(settings.showHomeWorkspace ?? true) && (
-                                                <div>
-                                                    <label className="block text-xs text-gray-400 mb-1">Custom Home Path (Optional)</label>
+                                                <Field label="Custom Home Path (Optional)" htmlFor={`${fieldId}-home`}>
                                                     <div className="flex gap-2">
-                                                        <input
+                                                        <Input id={`${fieldId}-home`}
                                                             type="text"
                                                             value={settings.homeWorkspacePath || ''}
                                                             onChange={e => setSettings(prev => ({
@@ -881,33 +857,32 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                                 homeWorkspacePath: e.target.value || undefined
                                                             }))}
                                                             placeholder="Leave empty for system home directory"
-                                                            className="flex-1 bg-black/30 border border-white/10 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
+                                                            className="flex-1"
                                                         />
-                                                        <button
+                                                        <Button iconOnly aria-label="Browse folder"
                                                             onClick={async () => {
                                                                 const result = await window.api.selectDirectory?.()
                                                                 if (result) {
                                                                     setSettings(prev => ({ ...prev, homeWorkspacePath: result }))
                                                                 }
                                                             }}
-                                                            className="px-3 py-2 bg-white/10 hover:bg-white/20 text-white text-sm rounded transition-colors flex items-center gap-1"
                                                             title="Browse folder"
                                                         >
                                                             <FolderOpen size={14} />
-                                                        </button>
+                                                        </Button>
                                                     </div>
                                                     <p className="text-xs text-gray-500 mt-2">
                                                         Set a custom directory to use as your home workspace instead of the system home
                                                     </p>
                                                     {settings.homeWorkspacePath && (
-                                                        <button
+                                                        <Button
                                                             onClick={() => setSettings(prev => ({ ...prev, homeWorkspacePath: undefined }))}
-                                                            className="mt-2 text-xs text-red-400 hover:text-red-300 transition-colors"
+                                                            className="mt-2"
                                                         >
                                                             Reset to system home
-                                                        </button>
+                                                        </Button>
                                                     )}
-                                                </div>
+                                                </Field>
                                             )}
                                         </div>
                                     </div>
@@ -918,13 +893,14 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                             {activeCategory === 'editor' && (
                                 <>
                                     <div>
-                                        <h3 className="text-sm font-semibold text-white mb-1">Default Editor</h3>
-                                        <p className="text-xs text-gray-400 mb-3">
+                                        <h3 className="text-ds-label font-semibold text-ds-ink mb-1">Default Editor</h3>
+                                        <p className="text-ds-control text-ds-ink-2 mb-3">
                                             Choose which editor to open workspace folders with
                                         </p>
                                         <div className="space-y-3">
                                             {!isCustomEditor ? (
-                                                <select
+                                                <Select
+                                                aria-label="Default Editor"
                                                     value={settings.defaultEditor}
                                                     onChange={e => {
                                                         if (e.target.value === 'custom') {
@@ -936,17 +912,17 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                             setEditorValidation({ status: 'idle' })
                                                         }
                                                     }}
-                                                    className="w-full bg-black/30 border border-white/10 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
                                                 >
                                                     <option value="vscode">VS Code</option>
                                                     <option value="cursor">Cursor</option>
                                                     <option value="antigravity">Antigravity</option>
                                                     <option value="custom">Custom command...</option>
-                                                </select>
+                                                </Select>
                                             ) : (
                                                 <div className="space-y-2">
                                                     <div className="flex gap-2">
-                                                        <input
+                                                        <Input
+                                                        aria-label="Default Editor"
                                                             type="text"
                                                             value={customEditorPath}
                                                             onChange={e => {
@@ -956,9 +932,8 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                                 setEditorValidation({ status: 'idle' })
                                                             }}
                                                             placeholder="e.g., /usr/local/bin/subl or sublime"
-                                                            className="flex-1 bg-black/30 border border-white/10 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
                                                         />
-                                                        <button
+                                                        <Button
                                                             onClick={async () => {
                                                                 setEditorValidation({ status: 'checking' })
                                                                 try {
@@ -973,33 +948,31 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                                 }
                                                             }}
                                                             disabled={editorValidation.status === 'checking' || !customEditorPath}
-                                                            className="px-3 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-600 disabled:cursor-not-allowed text-white text-sm rounded transition-colors"
                                                         >
                                                             {editorValidation.status === 'checking' ? 'Opening...' : 'Test'}
-                                                        </button>
-                                                        <button
+                                                        </Button>
+                                                        <Button
                                                             onClick={() => {
                                                                 setIsCustomEditor(false)
                                                                 setSettings(prev => ({ ...prev, defaultEditor: 'vscode', customEditorPath: undefined }))
                                                                 setCustomEditorPath('')
                                                                 setEditorValidation({ status: 'idle' })
                                                             }}
-                                                            className="px-3 py-2 bg-gray-600 hover:bg-gray-700 text-white text-sm rounded transition-colors"
                                                         >
                                                             Cancel
-                                                        </button>
+                                                        </Button>
                                                     </div>
                                                     {editorValidation.status === 'valid' && (
-                                                        <p className="text-xs text-green-400 flex items-center gap-1">
+                                                        <p className="text-ds-control text-green-400 flex items-center gap-1">
                                                             <Check size={12} /> {editorValidation.message}
                                                         </p>
                                                     )}
                                                     {editorValidation.status === 'invalid' && (
-                                                        <p className="text-xs text-red-400 flex items-center gap-1">
+                                                        <p className="text-ds-control text-red-400 flex items-center gap-1">
                                                             <CircleAlert size={12} /> {editorValidation.message}
                                                         </p>
                                                     )}
-                                                    <p className="text-xs text-gray-500">
+                                                    <p className="text-ds-control text-ds-ink-2">
                                                         Enter a command (e.g., open -a "Antigravity") and click Test to verify it opens.
                                                     </p>
                                                 </div>
@@ -1015,10 +988,9 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                     <div>
                                         <h3 className="text-sm font-semibold text-white mb-3">Terminal Configuration</h3>
                                         <div className="space-y-4">
-                                            <div>
-                                                <label className="block text-xs text-gray-400 mb-1">Default Shell</label>
+                                            <Field label="Default Shell" htmlFor={`${fieldId}-shell`}>
                                                 {!isCustomShell ? (
-                                                    <select
+                                                    <Select id={`${fieldId}-shell`}
                                                         value={settings.defaultShell}
                                                         onChange={e => {
                                                             if (e.target.value === 'custom') {
@@ -1029,7 +1001,6 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                                 setShellValidation({ status: 'idle' })
                                                             }
                                                         }}
-                                                        className="w-full bg-black/30 border border-white/10 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
                                                     >
                                                         <option value="zsh">zsh</option>
                                                         <option value="bash">bash</option>
@@ -1038,11 +1009,11 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                         <option value="/bin/zsh">/bin/zsh</option>
                                                         <option value="/bin/bash">/bin/bash</option>
                                                         <option value="custom">Custom path...</option>
-                                                    </select>
+                                                    </Select>
                                                 ) : (
                                                     <div className="space-y-2">
                                                         <div className="flex gap-2">
-                                                            <input
+                                                            <Input id={`${fieldId}-shell`}
                                                                 type="text"
                                                                 value={settings.defaultShell}
                                                                 onChange={e => {
@@ -1050,9 +1021,9 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                                     setShellValidation({ status: 'idle' })
                                                                 }}
                                                                 placeholder="/usr/local/bin/fish"
-                                                                className="flex-1 bg-black/30 border border-white/10 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
+                                                                className="flex-1"
                                                             />
-                                                            <button
+                                                            <Button
                                                                 onClick={async () => {
                                                                     setShellValidation({ status: 'checking' })
                                                                     try {
@@ -1067,21 +1038,19 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                                     }
                                                                 }}
                                                                 disabled={shellValidation.status === 'checking'}
-                                                                className="px-3 py-2 bg-blue-600 hover:bg-blue-500 disabled:bg-gray-600 rounded text-sm text-white transition-colors"
                                                             >
                                                                 {shellValidation.status === 'checking' ? 'Checking...' : 'Verify'}
-                                                            </button>
+                                                            </Button>
                                                         </div>
-                                                        <button
+                                                        <Button
                                                             onClick={() => {
                                                                 setIsCustomShell(false)
                                                                 setSettings(prev => ({ ...prev, defaultShell: 'zsh' }))
                                                                 setShellValidation({ status: 'idle' })
                                                             }}
-                                                            className="text-xs text-blue-400 hover:text-blue-300"
                                                         >
                                                             ← Back to preset options
-                                                        </button>
+                                                        </Button>
                                                         {shellValidation.status === 'valid' && (
                                                             <p className="text-xs text-green-400 flex items-center gap-1">
                                                                 <Check size={12} /> {shellValidation.message}
@@ -1097,15 +1066,11 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                 <p className="text-xs text-gray-500 mt-1">
                                                     Shell used for new terminal sessions. Changes apply to new terminals only.
                                                 </p>
-                                            </div>
+                                            </Field>
 
                                             {/* Terminal Font Family */}
-                                            <div>
-                                                <label className="block text-xs text-gray-400 mb-1">Terminal Font</label>
-                                                <p className="text-xs text-gray-500 mb-2">
-                                                    Select a Nerd Font for Powerlevel10k or Oh My Zsh themes with icons
-                                                </p>
-                                                <select
+                                            <Field label="Terminal Font" htmlFor={`${fieldId}-font`}>
+                                                <Select id={`${fieldId}-font`}
                                                     value={settings.terminalFontFamily || ''}
                                                     onChange={e => {
                                                         const value = e.target.value
@@ -1116,7 +1081,6 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                             setSettings(prev => ({ ...prev, terminalFontFamily: value || undefined }))
                                                         }
                                                     }}
-                                                    className="w-full bg-black/30 border border-white/10 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
                                                 >
                                                     <option value="">Default (Menlo, Monaco)</option>
                                                     <option value="MesloLGS NF">MesloLGS NF (Powerlevel10k)</option>
@@ -1128,14 +1092,16 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                     <option value="UbuntuMono Nerd Font">UbuntuMono Nerd Font</option>
                                                     <option value="D2Coding">D2Coding</option>
                                                     <option value="custom">Custom font...</option>
-                                                </select>
+                                                </Select>
+                                                <p className="text-xs text-gray-500 mt-1">
+                                                    Select a Nerd Font for Powerlevel10k or Oh My Zsh themes with icons
+                                                </p>
                                                 {settings.terminalFontFamily === '' && (
                                                     <div className="mt-2">
-                                                        <input
+                                                        <Input
                                                             type="text"
                                                             placeholder="Enter font name (e.g., 'Cascadia Code NF')"
                                                             onChange={e => setSettings(prev => ({ ...prev, terminalFontFamily: e.target.value || undefined }))}
-                                                            className="w-full bg-black/30 border border-white/10 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
                                                         />
                                                     </div>
                                                 )}
@@ -1144,7 +1110,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                         <strong>Tip:</strong> Install a Nerd Font first. For Powerlevel10k, download MesloLGS NF from <span className="text-blue-300">github.com/romkatv/powerlevel10k#fonts</span>
                                                     </p>
                                                 </div>
-                                            </div>
+                                            </Field>
                                         </div>
                                     </div>
 
@@ -1153,44 +1119,24 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                         <h3 className="text-sm font-semibold text-white mb-3">Terminal Preview</h3>
                                         <div className="space-y-4">
                                             {/* Enable/Disable Toggle */}
-                                            <div className="p-4 bg-black/20 border border-white/10 rounded-lg">
-                                                <div className="flex items-center justify-between">
-                                                    <div className="flex items-center gap-3">
-                                                        <div className="flex-1">
-                                                            <p className="text-sm text-white">Show Preview on Hover</p>
-                                                            <p className="text-xs text-gray-400 mt-0.5">
-                                                                Show last few lines when hovering over sessions
-                                                            </p>
-                                                        </div>
-                                                    </div>
-                                                    <button
-                                                        onClick={() => setSettings(prev => ({
-                                                            ...prev,
-                                                            terminalPreview: {
-                                                                enabled: !(prev.terminalPreview?.enabled ?? false),
-                                                                lineCount: prev.terminalPreview?.lineCount ?? 5
-                                                            }
-                                                        }))}
-                                                        className={`relative w-11 h-6 rounded-full transition-colors ${
-                                                            (settings.terminalPreview?.enabled ?? false)
-                                                                ? 'bg-blue-600'
-                                                                : 'bg-gray-600'
-                                                        }`}
-                                                    >
-                                                        <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${
-                                                            (settings.terminalPreview?.enabled ?? false)
-                                                                ? 'translate-x-6'
-                                                                : 'translate-x-1'
-                                                        }`} />
-                                                    </button>
-                                                </div>
-                                            </div>
+                                            <Switch
+                                                label="Show Preview on Hover"
+                                                description="Hover over a session to see its last few lines."
+                                                more="Show last few lines when hovering over sessions"
+                                                checked={settings.terminalPreview?.enabled ?? false}
+                                                onClick={() => setSettings(prev => ({
+                                                    ...prev,
+                                                    terminalPreview: {
+                                                        enabled: !(prev.terminalPreview?.enabled ?? false),
+                                                        lineCount: prev.terminalPreview?.lineCount ?? 5
+                                                    }
+                                                }))}
+                                            />
 
                                             {/* Line Count Selector */}
                                             {(settings.terminalPreview?.enabled ?? false) && (
-                                                <div>
-                                                    <label className="block text-xs text-gray-400 mb-1">Preview Lines</label>
-                                                    <select
+                                                <Field label="Preview Lines" htmlFor={`${fieldId}-lines`}>
+                                                    <Select id={`${fieldId}-lines`}
                                                         value={settings.terminalPreview?.lineCount ?? 5}
                                                         onChange={e => setSettings(prev => ({
                                                             ...prev,
@@ -1199,14 +1145,13 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                                 lineCount: parseInt(e.target.value)
                                                             }
                                                         }))}
-                                                        className="w-full bg-black/30 border border-white/10 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
                                                     >
                                                         <option value={3}>3 lines</option>
                                                         <option value={5}>5 lines</option>
                                                         <option value={7}>7 lines</option>
                                                         <option value={10}>10 lines</option>
-                                                    </select>
-                                                </div>
+                                                    </Select>
+                                                </Field>
                                             )}
                                         </div>
                                     </div>
@@ -1218,32 +1163,16 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                             Underline file paths in terminal output so they can be opened in your editor
                                         </p>
 
-                                        <div className="flex items-center justify-between">
-                                            <div>
-                                                <p className="text-sm text-gray-300">Open File Paths on ⌘-Click</p>
-                                                <p className="text-xs text-gray-500 mt-1">
-                                                    Off means terminal output is never scanned for file paths, and no
-                                                    click can pull the editor in front of this window
-                                                </p>
-                                            </div>
-                                            <button
-                                                onClick={() => setSettings(prev => ({
-                                                    ...prev,
-                                                    terminalFileLinks: !(prev.terminalFileLinks ?? true)
-                                                }))}
-                                                className={`relative w-11 h-6 rounded-full transition-colors ${
-                                                    (settings.terminalFileLinks ?? true)
-                                                        ? 'bg-emerald-600'
-                                                        : 'bg-white/20'
-                                                }`}
-                                            >
-                                                <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${
-                                                    (settings.terminalFileLinks ?? true)
-                                                        ? 'translate-x-6'
-                                                        : 'translate-x-1'
-                                                }`} />
-                                            </button>
-                                        </div>
+                                        <Switch
+                                            label="Open File Paths on ⌘-Click"
+                                            description="⌘-click a path in terminal output to open it in your editor."
+                                            more="Off means terminal output is never scanned for file paths, and no click can pull the editor in front of this window"
+                                            checked={settings.terminalFileLinks ?? true}
+                                            onClick={() => setSettings(prev => ({
+                                                ...prev,
+                                                terminalFileLinks: !(prev.terminalFileLinks ?? true)
+                                            }))}
+                                        />
                                     </div>
 
                                     <TerminalLinkSchemesSetting
@@ -1253,49 +1182,28 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
 
                                     {/* Terminal daemon (decision 0023, Preview) */}
                                     <div className="mt-6 pt-6 border-t border-white/10" data-setting="keep-sessions-across-restarts">
-                                        <div className="flex items-center justify-between">
-                                            <div>
-                                                <h3 className="text-sm font-semibold text-white mb-1">
-                                                    {PREVIEW_SETTINGS.has('keepSessionsAcrossRestarts')
-                                                        ? <PreviewMark>Keep Sessions Across Restarts</PreviewMark>
-                                                        : 'Keep Sessions Across Restarts'}
-                                                </h3>
-                                                <p className="text-xs text-gray-400">
-                                                    New terminals run in a separate background process, so updating the
-                                                    app, or quitting with Quit, Keep Sessions Running, does not end them —
-                                                    the next start picks them up where they were. Applies to terminals
-                                                    opened after you save; Terminate All &amp; Quit still ends everything
-                                                </p>
-                                                <KeptSessionsNote on={settings.keepSessionsAcrossRestarts ?? false} />
-                                            </div>
-                                            <button
-                                                role="switch"
-                                                aria-checked={settings.keepSessionsAcrossRestarts ?? false}
-                                                aria-label="Keep Sessions Across Restarts"
-                                                data-testid="keep-sessions-switch"
-                                                onClick={() => setSettings(prev => ({
-                                                    ...prev,
-                                                    keepSessionsAcrossRestarts: !(prev.keepSessionsAcrossRestarts ?? false)
-                                                }))}
-                                                className={`relative w-11 h-6 shrink-0 ml-4 rounded-full transition-colors ${
-                                                    (settings.keepSessionsAcrossRestarts ?? false)
-                                                        ? 'bg-emerald-600'
-                                                        : 'bg-white/20'
-                                                }`}
-                                            >
-                                                <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${
-                                                    (settings.keepSessionsAcrossRestarts ?? false)
-                                                        ? 'translate-x-6'
-                                                        : 'translate-x-1'
-                                                }`} />
-                                            </button>
-                                        </div>
+                                        <Switch heading
+                                            label={PREVIEW_SETTINGS.has('keepSessionsAcrossRestarts')
+                                                ? <PreviewMark>Keep Sessions Across Restarts</PreviewMark>
+                                                : 'Keep Sessions Across Restarts'}
+                                            description="Keep new terminals running through app updates and restarts."
+                                            more="New terminals run in a separate background process, so updating the app, or quitting with Quit, Keep Sessions Running, does not end them — the next start picks them up where they were. Applies to terminals opened after you save; Terminate All &amp; Quit still ends everything"
+                                            checked={settings.keepSessionsAcrossRestarts ?? false}
+                                            aria-label="Keep Sessions Across Restarts"
+                                            data-testid="keep-sessions-switch"
+                                            onClick={() => setSettings(prev => ({
+                                                ...prev,
+                                                keepSessionsAcrossRestarts: !(prev.keepSessionsAcrossRestarts ?? false)
+                                            }))}
+                                        >
+                                            <KeptSessionsNote on={settings.keepSessionsAcrossRestarts ?? false} />
+                                        </Switch>
                                     </div>
 
                                     <div className="mt-6 pt-6 border-t border-white/10">
                                         <div className="p-3 bg-blue-500/10 border border-blue-500/20 rounded">
                                             <p className="text-xs text-blue-200">
-                                                <strong>Tip:</strong> Use <kbd className="px-1 py-0.5 bg-white/10 rounded text-[10px]">⌘+</kbd> / <kbd className="px-1 py-0.5 bg-white/10 rounded text-[10px]">⌘-</kbd> to adjust terminal font size, <kbd className="px-1 py-0.5 bg-white/10 rounded text-[10px]">⌘0</kbd> to reset
+                                                <strong>Tip:</strong> Use <kbd className="px-1 py-0.5 bg-white/10 rounded text-ds-meta">⌘+</kbd> / <kbd className="px-1 py-0.5 bg-white/10 rounded text-ds-meta">⌘-</kbd> to adjust terminal font size, <kbd className="px-1 py-0.5 bg-white/10 rounded text-ds-meta">⌘0</kbd> to reset
                                             </p>
                                         </div>
                                     </div>
@@ -1357,44 +1265,29 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                             </p>
 
                                             {/* Master Toggle */}
-                                            <div className="flex items-center justify-between">
-                                                <div>
-                                                    <p className="text-sm text-gray-300">Enable Session Monitoring</p>
-                                                    <p className="text-xs text-gray-500 mt-1">
-                                                        Monitor AI tool session status
-                                                    </p>
-                                                </div>
-                                                <button
-                                                    onClick={() => {
-                                                        const newEnabled = !(settings.hooks?.enabled ?? false)
-                                                        setSettings(prev => ({
-                                                            ...prev,
-                                                            hooks: {
-                                                                enabled: newEnabled,
-                                                                claudeCode: prev.hooks?.claudeCode ?? {
-                                                                    enabled: true,
-                                                                    detectRunning: true,
-                                                                    detectReady: true,
-                                                                    detectError: false,
-                                                                    showInSidebar: true,
-                                                                    autoDismissSeconds: 5
-                                                                }
+                                            <Switch
+                                                label="Enable Session Monitoring"
+                                                description="Show the current status of each AI tool session."
+                                                more="Monitor AI tool session status"
+                                                checked={settings.hooks?.enabled ?? false}
+                                                onClick={() => {
+                                                    const newEnabled = !(settings.hooks?.enabled ?? false)
+                                                    setSettings(prev => ({
+                                                        ...prev,
+                                                        hooks: {
+                                                            enabled: newEnabled,
+                                                            claudeCode: prev.hooks?.claudeCode ?? {
+                                                                enabled: true,
+                                                                detectRunning: true,
+                                                                detectReady: true,
+                                                                detectError: false,
+                                                                showInSidebar: true,
+                                                                autoDismissSeconds: 5
                                                             }
-                                                        }))
-                                                    }}
-                                                    className={`relative w-11 h-6 rounded-full transition-colors ${
-                                                        (settings.hooks?.enabled ?? false)
-                                                            ? 'bg-blue-600'
-                                                            : 'bg-white/20'
-                                                    }`}
-                                                >
-                                                    <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${
-                                                        (settings.hooks?.enabled ?? false)
-                                                            ? 'translate-x-6'
-                                                            : 'translate-x-1'
-                                                    }`} />
-                                                </button>
-                                            </div>
+                                                        }
+                                                    }))
+                                                }}
+                                            />
 
                                             {/* Claude Code Section - only show when enabled */}
                                             {(settings.hooks?.enabled ?? false) && (
@@ -1412,7 +1305,9 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                                 <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse"></span>
                                                                 <span className="text-sm text-gray-300">Running</span>
                                                             </div>
-                                                            <button
+                                                            <SwitchControl
+                                                                aria-label="Running"
+                                                                checked={settings.hooks?.claudeCode?.detectRunning ?? true}
                                                                 onClick={() => setSettings(prev => ({
                                                                     ...prev,
                                                                     hooks: {
@@ -1423,18 +1318,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                                         }
                                                                     }
                                                                 }))}
-                                                                className={`relative w-9 h-5 rounded-full transition-colors ${
-                                                                    (settings.hooks?.claudeCode?.detectRunning ?? true)
-                                                                        ? 'bg-blue-600'
-                                                                        : 'bg-white/20'
-                                                                }`}
-                                                            >
-                                                                <div className={`absolute top-0.5 w-4 h-4 bg-white rounded-full transition-transform ${
-                                                                    (settings.hooks?.claudeCode?.detectRunning ?? true)
-                                                                        ? 'translate-x-4'
-                                                                        : 'translate-x-0.5'
-                                                                }`} />
-                                                            </button>
+                                                            />
                                                         </div>
 
                                                         {/* Ready */}
@@ -1443,7 +1327,9 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                                 <span className="w-2 h-2 rounded-full bg-amber-500"></span>
                                                                 <span className="text-sm text-gray-300">Ready (Waiting)</span>
                                                             </div>
-                                                            <button
+                                                            <SwitchControl
+                                                                aria-label="Ready (Waiting)"
+                                                                checked={settings.hooks?.claudeCode?.detectReady ?? true}
                                                                 onClick={() => setSettings(prev => ({
                                                                     ...prev,
                                                                     hooks: {
@@ -1454,18 +1340,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                                         }
                                                                     }
                                                                 }))}
-                                                                className={`relative w-9 h-5 rounded-full transition-colors ${
-                                                                    (settings.hooks?.claudeCode?.detectReady ?? true)
-                                                                        ? 'bg-blue-600'
-                                                                        : 'bg-white/20'
-                                                                }`}
-                                                            >
-                                                                <div className={`absolute top-0.5 w-4 h-4 bg-white rounded-full transition-transform ${
-                                                                    (settings.hooks?.claudeCode?.detectReady ?? true)
-                                                                        ? 'translate-x-4'
-                                                                        : 'translate-x-0.5'
-                                                                }`} />
-                                                            </button>
+                                                            />
                                                         </div>
 
                                                         {/* Error */}
@@ -1474,7 +1349,9 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                                 <span className="w-2 h-2 rounded-full bg-red-500"></span>
                                                                 <span className="text-sm text-gray-300">Error</span>
                                                             </div>
-                                                            <button
+                                                            <SwitchControl
+                                                                aria-label="Error"
+                                                                checked={settings.hooks?.claudeCode?.detectError ?? true}
                                                                 onClick={() => setSettings(prev => ({
                                                                     ...prev,
                                                                     hooks: {
@@ -1485,18 +1362,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                                         }
                                                                     }
                                                                 }))}
-                                                                className={`relative w-9 h-5 rounded-full transition-colors ${
-                                                                    (settings.hooks?.claudeCode?.detectError ?? true)
-                                                                        ? 'bg-blue-600'
-                                                                        : 'bg-white/20'
-                                                                }`}
-                                                            >
-                                                                <div className={`absolute top-0.5 w-4 h-4 bg-white rounded-full transition-transform ${
-                                                                    (settings.hooks?.claudeCode?.detectError ?? true)
-                                                                        ? 'translate-x-4'
-                                                                        : 'translate-x-0.5'
-                                                                }`} />
-                                                            </button>
+                                                            />
                                                         </div>
                                                     </div>
 
@@ -1557,40 +1423,31 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                             {/* Port Monitoring Settings */}
                             {activeCategory === 'port-monitoring' && (
                                 <>
-                                    <div className="mb-6 pb-6 border-b border-white/10">
-                                        <h3 className="text-sm font-semibold text-white mb-1">Port Monitoring</h3>
-                                        <p className="text-xs text-gray-400 mb-3">
+                                    <div className="mb-6 pb-6 border-b border-ds-line">
+                                        <h3 className="text-ds-label font-semibold text-ds-ink mb-1">Port Monitoring</h3>
+                                        <p className="text-ds-control text-ds-ink-2 mb-3">
                                             Detect local dev servers by polling every 5 seconds.
                                         </p>
-                                        <div className="flex items-center justify-between">
-                                            <div className="pr-4">
-                                                <p className="text-sm text-gray-300">Enable background polling</p>
-                                                <p className="text-xs text-gray-500 mt-1">
-                                                    This is the app's most expensive recurring task — it runs one{' '}
-                                                    <code className="text-gray-400">lsof</code> for the port list plus one
-                                                    per listening process. Turning it off stops all of it; the refresh
-                                                    button in the status bar still works on demand.
-                                                </p>
-                                            </div>
-                                            <button
-                                                onClick={() => setSettings(prev => ({
-                                                    ...prev,
-                                                    portMonitorEnabled: !(prev.portMonitorEnabled !== false)
-                                                }))}
-                                                className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${
-                                                    settings.portMonitorEnabled !== false ? 'bg-blue-600' : 'bg-white/20'
-                                                }`}
-                                            >
-                                                <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${
-                                                    settings.portMonitorEnabled !== false ? 'translate-x-6' : 'translate-x-1'
-                                                }`} />
-                                            </button>
-                                        </div>
+                                        <Switch
+                                            label="Enable background polling"
+                                            description="Poll every 5 seconds. You can still refresh when this is off."
+                                            more="This is the app's most expensive recurring task — it runs one lsof for the port list plus one per listening process. Turning it off stops all of it; the refresh button in the status bar still works on demand."
+                                            checked={settings.portMonitorEnabled !== false}
+                                            onClick={() => setSettings(prev => ({
+                                                ...prev,
+                                                portMonitorEnabled: !(prev.portMonitorEnabled !== false)
+                                            }))}
+                                        >
+                                            <p className="mt-1 text-ds-control text-ds-ink-2">
+                                                This is the app's most expensive recurring task — it runs one{' '}
+                                                <code>lsof</code> for the port list plus one per listening process.
+                                            </p>
+                                        </Switch>
                                     </div>
 
                                     <div>
-                                        <h3 className="text-sm font-semibold text-white mb-1">Port Filter</h3>
-                                        <p className="text-xs text-gray-400 mb-3">
+                                        <h3 className="text-ds-label font-semibold text-ds-ink mb-1">Port Filter</h3>
+                                        <p className="text-ds-control text-ds-ink-2 mb-3">
                                             Enable filter to show only development server ports
                                         </p>
 
@@ -1607,16 +1464,16 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                             maxPort: prev.portFilter?.maxPort ?? 9000
                                                         }
                                                     }))}
-                                                    className="w-4 h-4 rounded border-white/10 bg-black/30 text-blue-600 focus:ring-blue-500"
+                                                    className="w-4 h-4 rounded border-ds-line bg-black/30 text-blue-600 focus:ring-blue-500"
                                                 />
-                                                <label className="text-sm text-gray-300">Enable port filter</label>
+                                                <label className="text-ds-label text-ds-ink">Enable port filter</label>
                                             </div>
 
                                             {settings.portFilter?.enabled && (
                                                 <div className="grid grid-cols-2 gap-3">
-                                                    <div>
-                                                        <label className="block text-xs text-gray-400 mb-1">Min Port</label>
-                                                        <input
+                                                    <Field label="Min Port" htmlFor="settings-min-port">
+                                                        <Input
+                                                        id="settings-min-port"
                                                             type="number"
                                                             min={1}
                                                             max={65535}
@@ -1629,12 +1486,11 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                                     maxPort: prev.portFilter?.maxPort ?? 9000
                                                                 }
                                                             }))}
-                                                            className="w-full bg-black/30 border border-white/10 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
                                                         />
-                                                    </div>
-                                                    <div>
-                                                        <label className="block text-xs text-gray-400 mb-1">Max Port</label>
-                                                        <input
+                                                    </Field>
+                                                    <Field label="Max Port" htmlFor="settings-max-port">
+                                                        <Input
+                                                        id="settings-max-port"
                                                             type="number"
                                                             min={1}
                                                             max={65535}
@@ -1647,34 +1503,33 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                                     maxPort: parseInt(e.target.value) || 9000
                                                                 }
                                                             }))}
-                                                            className="w-full bg-black/30 border border-white/10 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
                                                         />
-                                                    </div>
+                                                    </Field>
                                                 </div>
                                             )}
 
-                                            <p className="text-xs text-gray-500">
+                                            <p className="text-ds-control text-ds-ink-2">
                                                 Common dev ports: 3000 (React), 5173 (Vite), 8080 (Server)
                                             </p>
                                         </div>
                                     </div>
 
                                     {/* Ignored Items Section */}
-                                    <div className="mt-8 pt-8 border-t border-white/10">
-                                        <h3 className="text-sm font-semibold text-white mb-3">Ignored Items</h3>
-                                        <p className="text-xs text-gray-400 mb-4">
+                                    <div className="mt-8 pt-8 border-t border-ds-line">
+                                        <h3 className="text-ds-label font-semibold text-ds-ink mb-3">Ignored Items</h3>
+                                        <p className="text-ds-control text-ds-ink-2 mb-4">
                                             Ports and processes that are hidden from monitoring
                                         </p>
 
                                         {/* Ignored Ports */}
                                         <div className="mb-4">
-                                            <label className="block text-xs text-gray-400 mb-2">Ignored Ports</label>
+                                            <label className="block text-ds-control text-ds-ink-2 mb-2">Ignored Ports</label>
                                             <div className="flex flex-wrap gap-2">
                                                 {settings.ignoredPorts && settings.ignoredPorts.length > 0 ? (
                                                     settings.ignoredPorts.map(port => (
                                                         <div
                                                             key={port}
-                                                            className="flex items-center gap-1.5 px-2 py-1 bg-yellow-500/10 border border-yellow-500/20 rounded text-xs"
+                                                            className="flex items-center gap-1.5 px-2 py-1 bg-ds-warning-fill border border-yellow-500/20 rounded text-ds-control"
                                                         >
                                                             <span className="text-yellow-300 font-mono">{port}</span>
                                                             <button
@@ -1690,20 +1545,20 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                         </div>
                                                     ))
                                                 ) : (
-                                                    <span className="text-xs text-gray-600 italic">No ignored ports</span>
+                                                    <span className="text-ds-control text-gray-600 italic">No ignored ports</span>
                                                 )}
                                             </div>
                                         </div>
 
                                         {/* Ignored Processes */}
                                         <div>
-                                            <label className="block text-xs text-gray-400 mb-2">Ignored Processes (Folders)</label>
+                                            <label className="block text-ds-control text-ds-ink-2 mb-2">Ignored Processes (Folders)</label>
                                             <div className="flex flex-wrap gap-2">
                                                 {settings.ignoredProcesses && settings.ignoredProcesses.length > 0 ? (
                                                     settings.ignoredProcesses.map(process => (
                                                         <div
                                                             key={process}
-                                                            className="flex items-center gap-1.5 px-2 py-1 bg-blue-500/10 border border-blue-500/20 rounded text-xs"
+                                                            className="flex items-center gap-1.5 px-2 py-1 bg-blue-500/10 border border-blue-500/20 rounded text-ds-control"
                                                         >
                                                             <Folder size={12} className="text-blue-400" />
                                                             <span className="text-blue-300">{process}</span>
@@ -1720,21 +1575,21 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                         </div>
                                                     ))
                                                 ) : (
-                                                    <span className="text-xs text-gray-600 italic">No ignored processes</span>
+                                                    <span className="text-ds-control text-gray-600 italic">No ignored processes</span>
                                                 )}
                                             </div>
                                         </div>
                                     </div>
 
-                                    <div className="mt-8 pt-8 border-t border-white/10">
-                                        <h3 className="text-sm font-semibold text-white mb-3">Action Logs</h3>
-                                        <p className="text-xs text-gray-400 mb-3">
+                                    <div className="mt-8 pt-8 border-t border-ds-line">
+                                        <h3 className="text-ds-label font-semibold text-ds-ink mb-3">Action Logs</h3>
+                                        <p className="text-ds-control text-ds-ink-2 mb-3">
                                             History of port and process actions
                                         </p>
 
-                                        <div className="border border-white/10 rounded overflow-hidden">
-                                            <table className="w-full text-left text-xs">
-                                                <thead className="bg-white/5 text-gray-400">
+                                        <div className="border border-ds-line rounded overflow-hidden">
+                                            <table className="w-full text-left text-ds-control">
+                                                <thead className="bg-white/5 text-ds-ink-2">
                                                     <tr>
                                                         <th className="px-3 py-2 font-medium">Time</th>
                                                         <th className="px-3 py-2 font-medium">Action</th>
@@ -1746,11 +1601,11 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                 <tbody className="divide-y divide-white/5">
                                                     {settings.portActionLogs?.slice().reverse().map((log, i) => (
                                                         <tr key={i} className="hover:bg-white/5">
-                                                            <td className="px-3 py-2 text-gray-400 whitespace-nowrap">
+                                                            <td className="px-3 py-2 text-ds-ink-2 whitespace-nowrap">
                                                                 {new Date(log.timestamp).toLocaleString()}
                                                             </td>
                                                             <td className="px-3 py-2">
-                                                                <span className={`px-1.5 py-0.5 rounded text-[10px] uppercase font-medium ${
+                                                                <span className={`px-1.5 py-0.5 rounded text-ds-meta uppercase font-medium ${
                                                                     log.action === 'kill' ? 'bg-red-500/20 text-red-300' :
                                                                     log.action === 'ignore-port' ? 'bg-yellow-500/20 text-yellow-300' :
                                                                     'bg-blue-500/20 text-blue-300'
@@ -1761,17 +1616,17 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                             <td className="px-3 py-2 text-blue-300 font-mono">
                                                                 {log.port || '-'}
                                                             </td>
-                                                            <td className="px-3 py-2 text-white font-mono">
+                                                            <td className="px-3 py-2 text-ds-ink font-mono">
                                                                 {log.target}
                                                             </td>
-                                                            <td className="px-3 py-2 text-gray-500">
+                                                            <td className="px-3 py-2 text-ds-ink-2">
                                                                 {log.details || '-'}
                                                             </td>
                                                         </tr>
                                                     ))}
                                                     {(!settings.portActionLogs || settings.portActionLogs.length === 0) && (
                                                         <tr>
-                                                            <td colSpan={5} className="px-3 py-8 text-center text-gray-500">
+                                                            <td colSpan={5} className="px-3 py-8 text-center text-ds-ink-2">
                                                                 No actions recorded yet
                                                             </td>
                                                         </tr>
@@ -1789,18 +1644,15 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                     <div>
                                         <div className="flex items-center justify-between mb-3">
                                             <div>
-                                                <h3 className="text-sm font-semibold text-white">Terminal Templates</h3>
-                                                <p className="text-xs text-gray-400 mt-1">
+                                                <h3 className="text-ds-label font-semibold text-ds-ink">Terminal Templates</h3>
+                                                <p className="text-ds-control text-ds-ink-2 mt-1">
                                                     Create custom terminal templates with preset commands
                                                 </p>
                                             </div>
-                                            <button
-                                                onClick={handleAddTemplate}
-                                                className="px-3 py-1.5 text-xs bg-blue-600 hover:bg-blue-500 text-white rounded transition-colors flex items-center gap-1"
-                                            >
+                                            <Button onClick={handleAddTemplate}>
                                                 <Plus size={14} />
                                                 Add Template
-                                            </button>
+                                            </Button>
                                         </div>
 
                                         <Reorder.Group
@@ -1813,46 +1665,46 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                 <Reorder.Item
                                                     key={template.id}
                                                     value={template}
-                                                    className="p-3 bg-black/20 border border-white/10 rounded hover:border-white/20 transition-colors cursor-grab active:cursor-grabbing"
+                                                    className="p-3 bg-black/20 border border-ds-line rounded hover:border-white/20 transition-colors cursor-grab active:cursor-grabbing"
                                                 >
                                                     <div className="flex items-start justify-between gap-3">
-                                                        <div className="flex items-start gap-2 flex-1">
-                                                            <div className="flex items-center gap-1.5 text-gray-400 mt-0.5">
+                                                        <div className="flex min-w-0 items-start gap-2 flex-1">
+                                                            <div className="flex items-center gap-1.5 text-ds-ink-2 mt-0.5">
                                                                 <GripVertical size={12} className="text-gray-600" />
                                                                 {template.logo
                                                                     ? <img src={template.logo} alt="" className="w-4 h-4 object-contain" />
                                                                     : getTemplateIcon(template.icon)}
-                                                                <span className="text-[10px] text-gray-500 font-mono bg-white/5 px-1 rounded">
+                                                                <span className="text-ds-meta text-ds-ink-2 font-mono bg-white/5 px-1 rounded">
                                                                     ⌘T+{index + 1}
                                                                 </span>
                                                             </div>
-                                                            <div className="flex-1 min-w-0">
-                                                                <div className="text-sm font-medium text-white">{template.name}</div>
+                                                            <div className="flex-1 min-w-0 break-words">
+                                                                <div className="text-ds-label font-medium text-ds-ink">{template.name}</div>
                                                                 {template.description && (
-                                                                    <div className="text-xs text-gray-500 mt-0.5">{template.description}</div>
+                                                                    <div className="text-ds-control text-ds-ink-2 mt-0.5">{template.description}</div>
                                                                 )}
                                                                 {template.command && (
-                                                                    <code className="block text-xs text-blue-300 mt-1 bg-black/30 px-2 py-1 rounded">
+                                                                    <code className="block break-all text-ds-control text-blue-300 mt-1 bg-black/30 px-2 py-1 rounded">
                                                                         {template.command}
                                                                     </code>
                                                                 )}
                                                             </div>
                                                         </div>
                                                         <div className="flex items-center gap-1">
-                                                            <button
+                                                            <Button
                                                                 onClick={() => setEditingTemplate(template)}
-                                                                className="p-1 hover:bg-white/10 rounded transition-colors"
+                                                                iconOnly aria-label="Edit"
                                                                 title="Edit"
                                                             >
-                                                                <SettingsIcon size={12} className="text-gray-400" />
-                                                            </button>
-                                                            <button
+                                                                <SettingsIcon size={12} className="text-ds-ink-2" />
+                                                            </Button>
+                                                            <Button
                                                                 onClick={() => handleDeleteTemplate(template.id)}
-                                                                className="p-1 hover:bg-red-500/20 rounded transition-colors"
+                                                                iconOnly aria-label="Delete" variant="danger"
                                                                 title="Delete"
                                                             >
-                                                                <Trash2 size={12} className="text-gray-400 hover:text-red-400" />
-                                                            </button>
+                                                                <Trash2 size={14} />
+                                                            </Button>
                                                         </div>
                                                     </div>
                                                 </Reorder.Item>
@@ -1860,7 +1712,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                         </Reorder.Group>
 
                                         {templates.length === 0 && (
-                                            <div className="text-center py-12 text-gray-500 text-sm">
+                                            <div className="text-center py-12 text-ds-ink-2 text-ds-label">
                                                 No templates yet. Click "Add Template" to create one.
                                             </div>
                                         )}
@@ -1872,23 +1724,22 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                             {activeCategory === 'git' && (
                                 <>
                                     <div>
-                                        <h3 className="text-sm font-semibold text-white mb-1">Git Worktree Settings</h3>
-                                        <p className="text-xs text-gray-400 mb-4">
+                                        <h3 className="text-ds-label font-semibold text-ds-ink mb-1">Git Worktree Settings</h3>
+                                        <p className="text-ds-control text-ds-ink-2 mb-4">
                                             Configure local Git worktree storage location
                                         </p>
 
                                         <div className="space-y-4">
-                                            <div>
-                                                <label className="block text-xs text-gray-400 mb-1">Worktree Storage Path</label>
+                                            <Field label="Worktree Storage Path" htmlFor="settings-worktree-path">
                                                 <div className="flex gap-2">
-                                                    <input
+                                                    <Input
+                                                    id="settings-worktree-path"
                                                         type="text"
                                                         value={settings.worktreePath || ''}
                                                         onChange={e => setSettings(prev => ({ ...prev, worktreePath: e.target.value || undefined }))}
                                                         placeholder="Leave empty for default (next to workspace)"
-                                                        className="flex-1 bg-black/30 border border-white/10 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
                                                     />
-                                                    <button
+                                                    <Button
                                                         onClick={async () => {
                                                             // Open folder selection dialog
                                                             const result = await window.api.selectDirectory?.()
@@ -1896,39 +1747,37 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                                 setSettings(prev => ({ ...prev, worktreePath: result }))
                                                             }
                                                         }}
-                                                        className="px-3 py-2 bg-white/10 hover:bg-white/20 text-white text-sm rounded transition-colors flex items-center gap-1"
-                                                        title="Browse folder"
+                                                        iconOnly aria-label="Browse folder" title="Browse folder"
                                                     >
                                                         <FolderOpen size={14} />
-                                                    </button>
+                                                    </Button>
                                                 </div>
-                                                <p className="text-xs text-gray-500 mt-2">
+                                                <p className="text-ds-control text-ds-ink-2 mt-2">
                                                     Default: <code className="bg-black/30 px-1 rounded">{'<workspace>/../<name>-worktrees/<branch>'}</code>
                                                 </p>
-                                                <p className="text-xs text-gray-500 mt-1">
+                                                <p className="text-ds-control text-ds-ink-2 mt-1">
                                                     Custom: <code className="bg-black/30 px-1 rounded">{'<custom-path>/<workspace-name>/<branch>'}</code>
                                                 </p>
-                                            </div>
+                                            </Field>
 
                                             {settings.worktreePath && (
-                                                <button
+                                                <Button
                                                     onClick={() => setSettings(prev => ({ ...prev, worktreePath: undefined }))}
-                                                    className="text-xs text-red-400 hover:text-red-300 transition-colors"
                                                 >
                                                     Reset to default path
-                                                </button>
+                                                </Button>
                                             )}
                                         </div>
                                     </div>
 
-                                    <div className="mt-8 pt-8 border-t border-white/10">
-                                        <h3 className="text-sm font-semibold text-white mb-1">Worktree Deletion Options</h3>
-                                        <p className="text-xs text-gray-400 mb-4">
+                                    <div className="mt-8 pt-8 border-t border-ds-line">
+                                        <h3 className="text-ds-label font-semibold text-ds-ink mb-1">Worktree Deletion Options</h3>
+                                        <p className="text-ds-control text-ds-ink-2 mb-4">
                                             Configure what happens when deleting a worktree
                                         </p>
 
-                                        <div className="p-3 bg-yellow-500/10 border border-yellow-500/20 rounded">
-                                            <p className="text-xs text-yellow-200">
+                                        <div className="p-3 bg-ds-warning-fill border border-yellow-500/20 rounded">
+                                            <p className="text-ds-control text-ds-warning">
                                                 <strong>Note:</strong> Deleting a worktree removes the local directory and git worktree metadata.
                                                 The local branch is also deleted by default. If another branch is checked out there, both are kept. Remote branches on GitHub are not affected.
                                             </p>
@@ -1941,30 +1790,29 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                             {activeCategory === 'github' && (
                                 <>
                                     <div>
-                                        <h3 className="text-sm font-semibold text-white mb-1">GitHub Configuration</h3>
-                                        <p className="text-xs text-gray-400 mb-3">
+                                        <h3 className="text-ds-label font-semibold text-ds-ink mb-1">GitHub Configuration</h3>
+                                        <p className="text-ds-control text-ds-ink-2 mb-3">
                                             Check your local Git configuration for GitHub authentication
                                         </p>
 
-                                        <button
+                                        <Button
                                             onClick={checkGitConfig}
                                             disabled={githubCheckStatus === 'checking'}
-                                            className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-sm rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                                         >
                                             {githubCheckStatus === 'checking' ? 'Checking...' : 'Check Git Config'}
-                                        </button>
+                                        </Button>
 
                                         {settings.github && githubCheckStatus === 'success' && (
                                             <div className="mt-3 p-3 bg-green-500/10 border border-green-500/20 rounded">
                                                 <div className="flex items-start gap-2">
                                                     <Check size={16} className="text-green-400 mt-0.5" />
                                                     <div className="flex-1">
-                                                        <p className="text-sm text-green-300 font-medium">Git configured</p>
-                                                        <p className="text-xs text-gray-400 mt-1">
-                                                            Username: <span className="text-white">{settings.github.username}</span>
+                                                        <p className="text-ds-label text-green-300 font-medium">Git configured</p>
+                                                        <p className="text-ds-control text-ds-ink-2 mt-1">
+                                                            Username: <span className="text-ds-ink">{settings.github.username}</span>
                                                         </p>
-                                                        <p className="text-xs text-gray-400">
-                                                            Email: <span className="text-white">{settings.github.email}</span>
+                                                        <p className="text-ds-control text-ds-ink-2">
+                                                            Email: <span className="text-ds-ink">{settings.github.email}</span>
                                                         </p>
                                                     </div>
                                                 </div>
@@ -1976,15 +1824,15 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                 <div className="flex items-start gap-2">
                                                     <AlertCircle size={16} className="text-red-400 mt-0.5" />
                                                     <div className="flex-1">
-                                                        <p className="text-sm text-red-300 font-medium">Git not configured</p>
-                                                        <p className="text-xs text-gray-400 mt-1">
+                                                        <p className="text-ds-label text-red-300 font-medium">Git not configured</p>
+                                                        <p className="text-ds-control text-ds-ink-2 mt-1">
                                                             Git is not installed or configured. Set it up with these commands:
                                                         </p>
                                                         <div className="mt-2 space-y-1">
-                                                            <code className="block text-xs text-white bg-black/30 px-2 py-1 rounded">
+                                                            <code className="block text-ds-control text-ds-ink bg-black/30 px-2 py-1 rounded">
                                                                 git config --global user.name "Your Name"
                                                             </code>
-                                                            <code className="block text-xs text-white bg-black/30 px-2 py-1 rounded">
+                                                            <code className="block text-ds-control text-ds-ink bg-black/30 px-2 py-1 rounded">
                                                                 git config --global user.email "your@email.com"
                                                             </code>
                                                         </div>
@@ -2000,65 +1848,62 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                             {activeCategory === 'loop' && (
                                 <>
                                     <div>
-                                        <h3 className="text-sm font-semibold text-white mb-1">Loop Detection</h3>
-                                        <p className="text-xs text-gray-400 mb-4">
+                                        <h3 className="text-ds-label font-semibold text-ds-ink mb-1">Loop Detection</h3>
+                                        <p className="text-ds-control text-ds-ink-2 mb-4">
                                             Configure how the Loop Dashboard counts iterations for running sessions
                                         </p>
 
-                                        <div className="space-y-6">
+                                        <div className="space-y-3">
                                             {/* Count Mode */}
-                                            <div>
-                                                <label className="block text-xs text-gray-400 mb-1">Count Mode</label>
-                                                <select
+                                            <Field label="Count Mode" htmlFor="settings-loop-mode">
+                                                <Select
+                                                id="settings-loop-mode"
                                                     value={loopConfig.countMode}
                                                     onChange={e => setLoopConfig(prev => ({ ...prev, countMode: e.target.value as LoopCountMode }))}
-                                                    className="w-full bg-black/30 border border-white/10 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
                                                 >
                                                     <option value="settle">On completion (running → ready)</option>
                                                     <option value="start">On start (ready → running)</option>
-                                                </select>
-                                                <p className="text-xs text-gray-500 mt-1">
+                                                </Select>
+                                                <p className="text-ds-control text-ds-ink-2 mt-1">
                                                     Determines which state transition increments the iteration counter.
                                                 </p>
-                                            </div>
+                                            </Field>
 
                                             {/* Debounce Ms */}
-                                            <div>
-                                                <label className="block text-xs text-gray-400 mb-1">Debounce (ms)</label>
-                                                <input
+                                            <Field label="Debounce (ms)" htmlFor="settings-loop-debounce">
+                                                <Input
+                                                id="settings-loop-debounce"
                                                     type="number"
                                                     min={0}
                                                     step={250}
                                                     value={loopConfig.debounceMs}
                                                     onChange={e => setLoopConfig(prev => ({ ...prev, debounceMs: Math.max(0, parseInt(e.target.value) || 0) }))}
-                                                    className="w-full bg-black/30 border border-white/10 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
                                                 />
-                                                <p className="text-xs text-gray-500 mt-1">
+                                                <p className="text-ds-control text-ds-ink-2 mt-1">
                                                     Window (in milliseconds) to absorb brief mid-iteration pauses such as context compaction or tool waits.
                                                     Transitions that reverse within this window are not counted.
                                                 </p>
-                                            </div>
+                                            </Field>
 
                                             {/* Stopped-after idle (seconds) */}
-                                            <div>
-                                                <label className="block text-xs text-gray-400 mb-1">Mark as stopped after (seconds idle)</label>
-                                                <input
+                                            <Field label="Mark as stopped after (seconds idle)" htmlFor="settings-loop-idle">
+                                                <Input
+                                                id="settings-loop-idle"
                                                     type="number"
                                                     min={10}
                                                     step={10}
                                                     value={Math.round((loopConfig.stoppedIdleMs ?? DEFAULT_LOOP_DETECTION.stoppedIdleMs ?? 120000) / 1000)}
                                                     onChange={e => setLoopConfig(prev => ({ ...prev, stoppedIdleMs: Math.max(10, parseInt(e.target.value) || 10) * 1000 }))}
-                                                    className="w-full bg-black/30 border border-white/10 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
                                                 />
-                                                <p className="text-xs text-gray-500 mt-1">
+                                                <p className="text-ds-control text-ds-ink-2 mt-1">
                                                     Total silence before a loop is shown as &quot;stopped&quot;. Raise this if a slow or paused loop is wrongly marked stopped.
                                                 </p>
-                                            </div>
+                                            </Field>
 
                                             {/* Custom Pattern */}
-                                            <div>
-                                                <label className="block text-xs text-gray-400 mb-1">Custom Pattern (regex, optional)</label>
-                                                <input
+                                            <Field label="Custom Pattern (regex, optional)" htmlFor="settings-loop-pattern">
+                                                <Input
+                                                id="settings-loop-pattern"
                                                     type="text"
                                                     value={loopConfig.customPattern ?? ''}
                                                     onChange={e => setLoopConfig(prev => ({
@@ -2066,17 +1911,17 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                         customPattern: e.target.value || undefined
                                                     }))}
                                                     placeholder="Leave empty to use status transitions"
-                                                    className="w-full bg-black/30 border border-white/10 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500 font-mono"
+                                                    className="font-mono"
                                                 />
-                                                <p className="text-xs text-gray-500 mt-1">
+                                                <p className="text-ds-control text-ds-ink-2 mt-1">
                                                     If set, each terminal output line matching this regex increments the counter instead of tracking status transitions.
                                                 </p>
-                                            </div>
+                                            </Field>
                                         </div>
 
                                         {/* Tip Box */}
                                         <div className="mt-6 p-3 bg-blue-500/10 border border-blue-500/20 rounded">
-                                            <p className="text-xs text-blue-200">
+                                            <p className="text-ds-control text-blue-200">
                                                 <strong>Tip:</strong> These settings tune how loop iterations are counted in the Loop Dashboard.
                                                 Increase the debounce value if brief pauses (e.g., tool calls, compaction) cause false iteration increments.
                                             </p>
@@ -2089,13 +1934,13 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                             {activeCategory === 'developer' && (
                                 <>
                                     <div>
-                                        <h3 className="text-sm font-semibold text-white mb-1">Developer Tools</h3>
-                                        <p className="text-xs text-gray-400 mb-4">
+                                        <h3 className="text-ds-label font-semibold text-ds-ink mb-1">Developer Tools</h3>
+                                        <p className="text-ds-control text-ds-ink-2 mb-4">
                                             Test feature limit messages and dialogs
                                         </p>
 
-                                        <div className="p-3 bg-yellow-500/10 border border-yellow-500/20 rounded mb-4">
-                                            <p className="text-xs text-yellow-200">
+                                        <div className="p-3 bg-ds-warning-fill border border-yellow-500/20 rounded mb-4">
+                                            <p className="text-ds-control text-ds-warning">
                                                 <strong>Warning:</strong> This section is for development and testing only. These buttons will show actual upgrade dialogs.
                                             </p>
                                         </div>
@@ -2103,12 +1948,12 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                         {/* Test Buttons Grid */}
                                         <div className="space-y-3">
                                             {/* Test Workspace Limit */}
-                                            <div className="p-4 bg-white/5 border border-white/10 rounded-lg">
-                                                <h4 className="text-sm font-medium text-white mb-2">Test Workspace Limit</h4>
-                                                <p className="text-xs text-gray-400 mb-3">
+                                            <div className="p-4 bg-white/5 border border-ds-line rounded-lg">
+                                                <h4 className="text-ds-label font-medium text-ds-ink mb-2">Test Workspace Limit</h4>
+                                                <p className="text-ds-control text-ds-ink-2 mb-3">
                                                     Triggers the upgrade dialog shown when workspace limit is reached
                                                 </p>
-                                                <button
+                                                <Button
                                                     onClick={async () => {
                                                         const { response } = await window.api.showMessageBox({
                                                             type: 'info',
@@ -2121,19 +1966,18 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                             window.api.openExternal('https://github.com/woorichicken/CLI_manager')
                                                         }
                                                     }}
-                                                    className="px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white text-sm rounded transition-colors"
                                                 >
                                                     Show Dialog
-                                                </button>
+                                                </Button>
                                             </div>
 
                                             {/* Test Session Limit */}
-                                            <div className="p-4 bg-white/5 border border-white/10 rounded-lg">
-                                                <h4 className="text-sm font-medium text-white mb-2">Test Session Limit</h4>
-                                                <p className="text-xs text-gray-400 mb-3">
+                                            <div className="p-4 bg-white/5 border border-ds-line rounded-lg">
+                                                <h4 className="text-ds-label font-medium text-ds-ink mb-2">Test Session Limit</h4>
+                                                <p className="text-ds-control text-ds-ink-2 mb-3">
                                                     Triggers the upgrade dialog shown when session limit is reached
                                                 </p>
-                                                <button
+                                                <Button
                                                     onClick={async () => {
                                                         const { response } = await window.api.showMessageBox({
                                                             type: 'info',
@@ -2146,19 +1990,18 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                             window.api.openExternal('https://github.com/woorichicken/CLI_manager')
                                                         }
                                                     }}
-                                                    className="px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white text-sm rounded transition-colors"
                                                 >
                                                     Show Dialog
-                                                </button>
+                                                </Button>
                                             </div>
 
                                             {/* Test Template Limit */}
-                                            <div className="p-4 bg-white/5 border border-white/10 rounded-lg">
-                                                <h4 className="text-sm font-medium text-white mb-2">Test Template Limit</h4>
-                                                <p className="text-xs text-gray-400 mb-3">
+                                            <div className="p-4 bg-white/5 border border-ds-line rounded-lg">
+                                                <h4 className="text-ds-label font-medium text-ds-ink mb-2">Test Template Limit</h4>
+                                                <p className="text-ds-control text-ds-ink-2 mb-3">
                                                     Triggers the upgrade dialog shown when template limit is reached
                                                 </p>
-                                                <button
+                                                <Button
                                                     onClick={async () => {
                                                         const { response } = await window.api.showMessageBox({
                                                             type: 'info',
@@ -2171,19 +2014,18 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                             window.api.openExternal('https://github.com/woorichicken/CLI_manager')
                                                         }
                                                     }}
-                                                    className="px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white text-sm rounded transition-colors"
                                                 >
                                                     Show Dialog
-                                                </button>
+                                                </Button>
                                             </div>
 
                                             {/* Test Worktree Feature */}
-                                            <div className="p-4 bg-white/5 border border-white/10 rounded-lg">
-                                                <h4 className="text-sm font-medium text-white mb-2">Test Worktree Feature</h4>
-                                                <p className="text-xs text-gray-400 mb-3">
+                                            <div className="p-4 bg-white/5 border border-ds-line rounded-lg">
+                                                <h4 className="text-ds-label font-medium text-ds-ink mb-2">Test Worktree Feature</h4>
+                                                <p className="text-ds-control text-ds-ink-2 mb-3">
                                                     Triggers the upgrade dialog shown when trying to use Git Worktree (Pro feature)
                                                 </p>
-                                                <button
+                                                <Button
                                                     onClick={async () => {
                                                         const { response } = await window.api.showMessageBox({
                                                             type: 'info',
@@ -2196,16 +2038,15 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                             window.api.openExternal('https://github.com/woorichicken/CLI_manager')
                                                         }
                                                     }}
-                                                    className="px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white text-sm rounded transition-colors"
                                                 >
                                                     Show Dialog
-                                                </button>
+                                                </Button>
                                             </div>
                                         </div>
 
                                         {/* Info Box */}
                                         <div className="mt-6 p-3 bg-blue-500/10 border border-blue-500/20 rounded">
-                                            <p className="text-xs text-blue-200">
+                                            <p className="text-ds-control text-blue-200">
                                                 <strong>Tip:</strong> Click "Upgrade" button in any dialog to test the external link opening to pricing page.
                                             </p>
                                         </div>
@@ -2220,156 +2061,131 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                     {/* Footer */}
                     <div className="flex items-center justify-end gap-2 p-4 border-t border-white/10">
                         {saveHeld && <SettingsSaveNote key={saveHeld} held={saveHeld} onRetry={() => readSaved(SAVED_PARTS.filter(part => readParts[part] === 'failed'))} />}
-                        <button
+                        <Button
                             onClick={onClose}
-                            className="px-4 py-2 text-sm text-gray-400 hover:text-white transition-colors"
                         >
                             Cancel
-                        </button>
-                        <button
+                        </Button>
+                        <Button variant="primary"
                             onClick={() => void handleSave()}
                             disabled={saveHeld !== null}
                             aria-describedby={saveHeld ? 'settings-save-note' : undefined}
-                            className="px-4 py-2 text-sm bg-blue-600 hover:bg-blue-500 text-white rounded transition-colors disabled:opacity-50 disabled:hover:bg-blue-600"
                         >
                             Save
-                        </button>
+                        </Button>
                     </div>
                 </div>
             </div>
 
             {/* Template Edit Modal */}
             {editingTemplate && (
-                <div className="fixed inset-0 z-[400] flex items-center justify-center bg-black/60 backdrop-blur-sm">
-                    <div className="bg-[#1e1e20] border border-white/10 rounded-lg w-[500px] shadow-2xl" onClick={e => e.stopPropagation()} data-testid="template-edit-dialog">
-                        {/* Header */}
-                        <div className="flex items-center justify-between p-4 border-b border-white/10">
-                            <h3 className="text-lg font-semibold text-white">
-                                {templates.find(t => t.id === editingTemplate.id) ? 'Edit Template' : 'New Template'}
-                            </h3>
-                            <button
-                                onClick={() => setEditingTemplate(null)}
-                                className="p-1 hover:bg-white/10 rounded transition-colors"
-                            >
-                                <X size={18} className="text-gray-400" />
-                            </button>
+                <Dialog
+                    title={<h3>{templates.find(t => t.id === editingTemplate.id) ? 'Edit Template' : 'New Template'}</h3>}
+                    layer={{ style: { zIndex: 400 } }}
+                    onClick={e => e.stopPropagation()}
+                    data-testid="template-edit-dialog"
+                >
+                    <div className="space-y-3">
+                        <Field label="Template Name" htmlFor="template-name">
+                            <Input
+                                id="template-name"
+                                type="text"
+                                value={editingTemplate.name}
+                                onChange={e => setEditingTemplate({ ...editingTemplate, name: e.target.value })}
+                                placeholder="e.g., Claude Code, npm dev"
+                            />
+                        </Field>
+
+                        <Field label="Description (optional)" htmlFor="template-description">
+                            <Input
+                                id="template-description"
+                                type="text"
+                                value={editingTemplate.description}
+                                onChange={e => setEditingTemplate({ ...editingTemplate, description: e.target.value })}
+                                placeholder="Brief description"
+                            />
+                        </Field>
+
+                        <Field label="Command" htmlFor="template-command">
+                            <Input
+                                id="template-command"
+                                type="text"
+                                value={editingTemplate.command}
+                                onChange={e => setEditingTemplate({ ...editingTemplate, command: e.target.value })}
+                                placeholder="e.g., cld, npm run dev, pnpm dev"
+                                className="font-mono"
+                            />
+                            <p className="text-ds-control text-ds-ink-2 mt-1">
+                                Command will be executed when terminal is created
+                            </p>
+                        </Field>
+
+                        <div>
+                            <label className="block text-ds-control text-ds-ink-2 mb-1">Icon</label>
+                            <div className="grid grid-cols-5 gap-2">
+                                {['terminal', 'code', 'play', 'package', 'git'].map(iconName => (
+                                    <button
+                                        key={iconName}
+                                        onClick={() => setEditingTemplate({ ...editingTemplate, icon: iconName })}
+                                        className={`p-3 rounded border transition-colors flex items-center justify-center ${editingTemplate.icon === iconName
+                                                ? 'border-blue-500 bg-blue-500/20 text-blue-300'
+                                                : 'border-ds-line bg-black/30 text-ds-ink-2 hover:border-white/20'
+                                            }`}
+                                    >
+                                        {getTemplateIcon(iconName)}
+                                    </button>
+                                ))}
+                            </div>
                         </div>
 
-                        {/* Content */}
-                        <div className="p-4 space-y-4">
-                            <div>
-                                <label className="block text-xs text-gray-400 mb-1">Template Name</label>
-                                <input
-                                    type="text"
-                                    value={editingTemplate.name}
-                                    onChange={e => setEditingTemplate({ ...editingTemplate, name: e.target.value })}
-                                    placeholder="e.g., Claude Code, npm dev"
-                                    className="w-full bg-black/30 border border-white/10 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
-                                />
-                            </div>
-
-                            <div>
-                                <label className="block text-xs text-gray-400 mb-1">Description (optional)</label>
-                                <input
-                                    type="text"
-                                    value={editingTemplate.description}
-                                    onChange={e => setEditingTemplate({ ...editingTemplate, description: e.target.value })}
-                                    placeholder="Brief description"
-                                    className="w-full bg-black/30 border border-white/10 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
-                                />
-                            </div>
-
-                            <div>
-                                <label className="block text-xs text-gray-400 mb-1">Command</label>
-                                <input
-                                    type="text"
-                                    value={editingTemplate.command}
-                                    onChange={e => setEditingTemplate({ ...editingTemplate, command: e.target.value })}
-                                    placeholder="e.g., cld, npm run dev, pnpm dev"
-                                    className="w-full bg-black/30 border border-white/10 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500 font-mono"
-                                />
-                                <p className="text-xs text-gray-500 mt-1">
-                                    Command will be executed when terminal is created
-                                </p>
-                            </div>
-
-                            <div>
-                                <label className="block text-xs text-gray-400 mb-1">Icon</label>
-                                <div className="grid grid-cols-5 gap-2">
-                                    {['terminal', 'code', 'play', 'package', 'git'].map(iconName => (
+                        <div>
+                            <label className="block text-ds-control text-ds-ink-2 mb-1">Open in</label>
+                            <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Open in" data-testid="template-open-in">
+                                {(['default', 'chat', 'terminal'] as const).map(view => {
+                                    const checked = (editingTemplate.openIn ?? 'default') === view
+                                    return (
                                         <button
-                                            key={iconName}
-                                            onClick={() => setEditingTemplate({ ...editingTemplate, icon: iconName })}
-                                            className={`p-3 rounded border transition-colors flex items-center justify-center ${editingTemplate.icon === iconName
+                                            key={view}
+                                            type="button"
+                                            role="radio"
+                                            aria-checked={checked}
+                                            data-testid={`template-open-in-${view}`}
+                                            onClick={() => {
+                                                const { openIn: _dropped, ...rest } = editingTemplate
+                                                setEditingTemplate(view === 'default' ? rest : { ...rest, openIn: view })
+                                            }}
+                                            className={`px-3 py-2 rounded border text-ds-label transition-colors ${checked
                                                     ? 'border-blue-500 bg-blue-500/20 text-blue-300'
-                                                    : 'border-white/10 bg-black/30 text-gray-400 hover:border-white/20'
+                                                    : 'border-ds-line bg-black/30 text-ds-ink-2 hover:border-white/20'
                                                 }`}
                                         >
-                                            {getTemplateIcon(iconName)}
+                                            {view === 'default' ? 'Default' : view === 'chat' ? 'Chat' : 'Terminal'}
                                         </button>
-                                    ))}
-                                </div>
+                                    )
+                                })}
                             </div>
-
-                            <div>
-                                <label className="block text-xs text-gray-400 mb-1">Open in</label>
-                                <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Open in" data-testid="template-open-in">
-                                    {(['default', 'chat', 'terminal'] as const).map(view => {
-                                        const checked = (editingTemplate.openIn ?? 'default') === view
-                                        return (
-                                            <button
-                                                key={view}
-                                                type="button"
-                                                role="radio"
-                                                aria-checked={checked}
-                                                data-testid={`template-open-in-${view}`}
-                                                onClick={() => {
-                                                    const { openIn: _dropped, ...rest } = editingTemplate
-                                                    setEditingTemplate(view === 'default' ? rest : { ...rest, openIn: view })
-                                                }}
-                                                className={`px-3 py-2 rounded border text-sm transition-colors ${checked
-                                                        ? 'border-blue-500 bg-blue-500/20 text-blue-300'
-                                                        : 'border-white/10 bg-black/30 text-gray-400 hover:border-white/20'
-                                                    }`}
-                                            >
-                                                {view === 'default' ? 'Default' : view === 'chat' ? 'Chat' : 'Terminal'}
-                                            </button>
-                                        )
-                                    })}
-                                </div>
-                                <p className="text-xs text-gray-500 mt-1">
-                                    How a new session from this template first shows. Default follows Settings › Chat «Open new sessions in». Sessions that already exist keep their view. Applies to templates that start Claude Code or Codex.
-                                </p>
-                            </div>
-
-                            <TemplateLogoField
-                                logo={editingTemplate.logo}
-                                onChange={logo => {
-                                    // Removing deletes the key, so a template without a logo stores as before.
-                                    const { logo: _dropped, ...rest } = editingTemplate
-                                    setEditingTemplate(logo ? { ...rest, logo } : rest)
-                                }}
-                            />
+                            <p className="text-ds-control text-ds-ink-2 mt-1">
+                                How a new session from this template first shows. Default follows Settings › Chat «Open new sessions in». Sessions that already exist keep their view. Applies to templates that start Claude Code or Codex.
+                            </p>
                         </div>
 
-                        {/* Footer */}
-                        <div className="flex items-center justify-end gap-2 p-4 border-t border-white/10">
-                            <button
-                                onClick={() => setEditingTemplate(null)}
-                                className="px-4 py-2 text-sm text-gray-400 hover:text-white transition-colors"
-                            >
-                                Cancel
-                            </button>
-                            <button
-                                onClick={handleSaveTemplate}
-                                disabled={!editingTemplate.name.trim()}
-                                className="px-4 py-2 text-sm bg-blue-600 hover:bg-blue-500 text-white rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                            >
-                                Save Template
-                            </button>
-                        </div>
+                        <TemplateLogoField
+                            logo={editingTemplate.logo}
+                            onChange={logo => {
+                                // Removing deletes the key, so a template without a logo stores as before.
+                                const { logo: _dropped, ...rest } = editingTemplate
+                                setEditingTemplate(logo ? { ...rest, logo } : rest)
+                            }}
+                        />
                     </div>
-                </div>
+
+                    <DialogActions>
+                        <Button onClick={() => setEditingTemplate(null)}>Cancel</Button>
+                        <Button variant="primary" onClick={handleSaveTemplate} disabled={!editingTemplate.name.trim()}>
+                            Save Template
+                        </Button>
+                    </DialogActions>
+                </Dialog>
             )}
         </div>
     )

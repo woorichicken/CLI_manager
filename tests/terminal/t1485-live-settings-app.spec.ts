@@ -53,7 +53,7 @@ test('T1485 hooks turned off in Settings stay off after a later save of the wind
     const before = await page.evaluate(() => window.api.getSettings())
     await page.locator('button[title^="Settings"]').first().click()
     await page.getByRole('button', { name: 'Agents', exact: true }).click()
-    await page.locator('div:has(> h3:text-is("Official Agent Hooks"))').locator('button.relative.w-11.h-6').first().click()
+    await page.locator('div:has(> h3:text-is("Official Agent Hooks"))').getByRole('switch', { name: 'Enable Official Integration', exact: true }).first().click()
     await expect.poll(() => saved().agentHooks.enabled).toBe(false)
     await expect.poll(installed).toBe(false)
     await page.evaluate(() => window.api.setUsageAlerts({ enabled: true, claudeThresholdPercent: 95, codexThresholdPercent: 80 }))
