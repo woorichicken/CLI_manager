@@ -1,4 +1,6 @@
-import { test, type Locator } from '@playwright/test'
+import { expect, test, type Locator } from '@playwright/test'
+import { DatabaseSync } from 'node:sqlite'
+import { openCodeKeys, OPENCODE_TERMINAL_ANSWER } from '../../src/main/opencodePrompt'
 import { setTimeout as delay } from 'node:timers/promises'
 import { live, until, type Gold } from './opencode-gold/live'
 
@@ -98,13 +100,25 @@ test('T1836 OpenCode question tabs, checkboxes and free text', () => live('quest
     g.score('custom-answer', 'custom-answer → Triangle', 'Chat sends a custom answer to the tool', custom && typed, 'field=' + custom + ', recorded=' + typed)
 }))
 
-test('T1837 OpenCode permissions, changed question and project pattern', () => live('permissions', async g => {
+function permissions(g: Gold) {
+    const db = new DatabaseSync(g.database, { readOnly: true })
+    try {
+        return Number(db.prepare('SELECT count(*) AS count FROM permission').get()!.count)
+    } finally {
+        db.close()
+    }
+}
+
+test('T1837 OpenCode permissions, changed question and Always allow in Terminal', () => live('permissions', async g => {
+    expect(permissions(g)).toBe(0)
     await g.send('reject-command')
     await snapshot(g, 'reject', shellMenu('rejected-sample'))
     const reject = await choose(g, /Reject/i, [right, right, enter])
     const interrupted = await until(() => g.session().idle_outcome === 'interrupted')
     const denied = toolsAfter(g, 'reject-command')
     await g.capture('rejected')
+    expect(reject && interrupted).toBe(true)
+    expect(permissions(g)).toBe(0)
     g.score('reject', 'reject-command → Reject', 'Chat rejects the shell tool without executing it',
         reject && interrupted && denied.length === 1 && denied[0].state?.status === 'error' && !denied[0].state.content?.length,
         'card=' + reject + ', interrupted=' + interrupted)
@@ -133,24 +147,47 @@ test('T1837 OpenCode permissions, changed question and project pattern', () => l
     g.score('successive', 'successive-permissions → Allow once twice', 'Separate approvals run the two commands in order',
         once && twice && completed && toolsAfter(g, 'successive-permissions').length === 2, 'cards=' + [once, twice] + ', recorded=' + completed)
 
+    expect(once && twice && completed).toBe(true)
+    expect(permissions(g)).toBe(0)
     await g.send('always-command')
     await snapshot(g, 'always', shellMenu('allowed-sample'))
-    const inspect = await choose(g, /Always allow/i, [right])
-    const preview = await until(async () => (await g.screen()).includes('printf *'), 2200)
-    await g.capture('pattern')
-    const scope = preview && await until(async () => {
-        if (!await card(g).isVisible()) return false
-        const text = await card(g).innerText()
-        return text.includes('printf *') && /project/i.test(text)
-    }, 1500)
-    const pending = toolsAfter(g, 'always-command').some(p => p.state?.status === 'running')
-    const confirm = preview && await choose(g, /Confirm always allow/i, [enter])
+    const buttons = card(g).getByTestId('chat-prompt-option')
+    await expect(buttons).toHaveText([/Allow once/, /Reject/])
+    await expect(card(g)).toContainText(/Always allow.*Terminal/)
+    const initial = (await prompt(g))!
+    const answer = (signature: string, optionIndex: number) => g.page.evaluate(({ id, answer }) =>
+        window.api.answerPrompt(id, answer), { id: terminal, answer: { signature, optionIndex } })
+    expect(await answer(initial.signature, 1)).toMatchObject({ status: 'rejected', reason: 'bad_answer' })
+    await g.key(right)
+    const pending = await snapshot(g, 'pattern', /This will always allow/)
+    expect(pending.waiting).toBe(true)
+    await expect(card(g)).toHaveAttribute('data-answerable', 'false')
+    await expect(card(g).getByTestId('chat-prompt-question')).toHaveText(OPENCODE_TERMINAL_ANSWER)
+    await expect(buttons).toHaveCount(0)
+    await expect(card(g).getByTestId('chat-prompt-context')).toHaveCount(0)
+    await expect(card(g).getByTestId('chat-prompt-terminal')).toBeVisible()
+    const current = (await prompt(g))!
+    expect(current.signature).not.toBe(initial.signature)
+    for (const optionIndex of [0, 1, 2]) {
+        expect(await answer(initial.signature, optionIndex)).toMatchObject({ status: 'rejected', reason: 'prompt_changed' })
+        expect(await answer(current.signature, optionIndex)).toMatchObject({ status: 'rejected', reason: 'not_answerable' })
+        expect(() => openCodeKeys(current, { signature: current.signature, optionIndex })).toThrow()
+        expect(permissions(g)).toBe(0)
+    }
+    expect(await g.page.evaluate(id => window.api.sendChatMessage(id, 'still-waiting'), terminal))
+        .toMatchObject({ status: 'rejected', reason: 'awaiting_input' })
+    expect((await g.output()).session.awaitingInput).toBe(true)
+    expect(permissions(g)).toBe(0)
+    expect(g.count('still-waiting')).toBe(0)
+    await g.key(enter)
+    await expect(card(g)).toHaveCount(0)
     const allowed = await answered(g, 'always-command', 'allowed-sample')
+    expect(permissions(g)).toBeGreaterThan(0)
     await g.send('followup-command')
     const repeated = await answered(g, 'followup-command', 'followup-sample')
-    g.score('always', 'always-command → Always allow → Confirm always allow → followup-command',
-        'Show the project pattern before explicit confirmation, then allow a matching command without another prompt',
-        inspect && scope && pending && confirm && allowed && repeated, 'preview=' + scope + ', pending=' + pending + ', confirm=' + confirm + ', followup=' + repeated)
+    g.score('always', 'always-command → Terminal → followup-command',
+        'Always allow is answered in Terminal', allowed && repeated, 'allowed=' + allowed + ', followup=' + repeated)
+    expect(allowed && repeated).toBe(true)
 }))
 
 test('T1838 OpenCode prompts in sixty columns', () => live('narrow', async g => {
