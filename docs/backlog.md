@@ -3,7 +3,7 @@ description: When picking up deferred work, or when parking something found mid-
 authority: Work observed in this repository and consciously not done yet
 status: active
 owner: maintainer
-last-reviewed: 2026-09-30
+last-reviewed: 2026-12-29
 ---
 
 # Backlog
@@ -14,6 +14,18 @@ roadmap and not a wishlist: every entry names a path and a trigger that makes it
 Any session may append to `## Open` without running a curation skill.
 
 ## Open
+
+- **작업 공간을 지울 때 저장 안 한 변경과 안 합친 커밋을 따로 묻기** (2026-12-28 코드로 확인, 사람 결정: 지금은 백로그) — 워크트리 줄을 지우면 `src/main/index.ts` `remove-workspace` 가 그 줄의 폴더로 확인된 워크트리를 `git worktree remove --force` 로, 브랜치를 `git branch -D` 로 지운다. 확인 창(`src/renderer/src/App.tsx` `handleRemoveWorkspace`)은 「This action cannot be undone.」만 말하고, 커밋하지 않은 파일이나 어디에도 합치지 않은 커밋이 있는지는 보지 않는다. 트리거: 지운 뒤 작업을 잃었다는 제보, 또는 이 확인 창을 다음에 고칠 때. 방향: 지우기 전에 `git status --porcelain` 과 다른 브랜치·원격에 없는 커밋 수를 읽어, 있으면 수를 보이고 「Keep the folder and branch」를 기본으로 한 번 더 묻는다. 못 읽었으면 없다고 보지 않고 남긴다. 만들다 멈춘 것이 릴리즈하는 Mac 의 로컬 `refs/keep/ws-ask`(39086eaef — 화면·REST·MCP, T1975~T1979, 검수 중 멈춤)에 있으니 거기서 잇는다. 남은 지적은 폴더를 확인하지 못하면 영영 못 지우는 것 등이다.
+- **다른 맥 대화의 사본에 크기 상한이 없음** (2026-12-28 크기 실측, 코드로 확인) — `src/main/RemoteTranscripts.ts` 는 다른 맥 세션의 대화 기록을 처음부터 끝까지 `userData/remote-transcripts` 에 받아 두고, 세션을 끝낼 때만(`forget`) 지운다. 오래 쓰는 세션이 많으면 계속 는다: 한 맥에서 36개 2.11GB, 가장 큰 것 하나가 567MB, 큰 것 다섯이 71%. Chat 이 처음 읽는 것은 끝 16MB 뿐이다(`src/main/TranscriptReader.ts` `MAX_FIRST_READ_BYTES`). 끝 16MB 씩만 두면 같은 맥에서 0.41GB, 32MB 면 0.64GB 다(계산값). 트리거: 사본이 5GB 를 넘은 맥이 있을 때, 또는 `RemoteTranscripts.ts` 를 다음에 고칠 때. 방향: 새로 받을 때 끝부분부터 받고 사본이 원본의 몇 바이트째에서 시작하는지 함께 적는다. 이미 큰 사본은 앱을 켤 때 한 번 줄인다. 먼저 볼 것: 이어받기(`leftCopy` 는 사본 크기를 원본 위치로 쓴다), 줄 중간에서 잘린 첫 줄, 앞 대화까지 잇는 읽기, OpenCode(통째로 받는 스냅샷이라 대상 아님).
+- **인박스 답장 직후 질문이 뜨면 「확인하지 못함」으로 남음, T161 이 가끔 실패** (2026-12-28, `8b49e44dd` 에서 12번 중 5번) — `tests/terminal/t161-fb1123-sidebar.spec.ts:163`(5f9002d5) 이 `ASK` 를 보낸 뒤 `sent`·`queued` 를 기대하는데 `check` 가 온다. `src/main/ControlApiService.ts` 의 `confirmSubmitted` 가 Enter 직후 뜬 질문에 입력칸이 가려지면 전송을 확인하지 못한 것으로 답하기 때문이다. 방향: 가려졌을 때 대화 기록에 그 글이 생겼는지 잠깐 더 보거나, 시험이 두 결과를 갈라 받는다. 트리거: 인박스 답장이 갔는데 확인하라는 말이 떴다는 제보, 또는 T161 을 다시 고칠 때.
+- **맥 이름이 길면 T400 이 실패함** — `tests/terminal/t400-pty-daemon-review5-app.spec.ts`: 프롬프트가 폭을 채워 기다리던 `T400-WHILE-AWAY-5` 가 줄 끝에서 갈린다(2026-12-28 한 Mac 에서 1번, 다른 Mac 은 통과, 출력은 나왔음). 방향: 시험의 셸 프롬프트를 짧게 고정하거나 줄바꿈을 이어 붙여 찾는다. T409 의 `T409-WHILE-AWAY-5` 실패도 같은 까닭인지 함께 본다(확인 안 함). 트리거: 전체 시험에서 다시 나오거나 데몬 시험을 고칠 때.
+- **넣자마자 질문이 뜬 자동 실행이 실패로 남음** (2026-12-29, `1074f5572`, T130 으로 확인) — Enter 직후 질문이 입력칸을 가리면 글이 들어갔어도 `CronService` 기록이 `failed` 이고 「Autocron failed」 알림이 간다. 같은 길에서 `noteApiInput` 을 거치지 않아 그 말이 Chat 에 보낸 이 없이 보이고 Work 의 「24시간 안에 사람이 씀」에 셀 수 있다(뒤쪽은 코드로 읽음, 재현 안 함). 위 T161 과 같은 뿌리다. 방향: 가려졌을 때 대화 기록에서 그 글을 찾아 확인하고, 확인 못 함이어도 보낸 이는 적는다. 트리거: 갔는데 실패했다는 자동 실행 제보.
+- **Tree 보기의 봇 이름 줄이 창 폭 640 에서 8px 넘침** (2026-12-29, `1074f5572`, 다른 맥 표시가 있는 줄 12개를 재어 760 이상은 0) — `src/renderer/src/components/Board/WorkViewRows.tsx` 의 `ViewLine`. 방향: 좁을 때 마지막 말을 먼저 숨긴다. 트리거: 좁은 창의 Work 를 다룰 때.
+- **새 봇 대화를 열자마자 쓴 첫 말이 「The conversation changed. Send again to send here.」 로 멈춤** (2026-12-29, T615:238 이 1.66.0 에서 13번 중 3번 · 새 판도 8번 중 2번) — 글을 쓰는 사이 첫 대화 id 가 잡히면 `Composer.tsx` 의 `draftTarget`(없음 → 첫 id)이 「바뀜」으로 읽힌다. 글은 입력칸에 남고 다시 보내면 간다. 방향: 없음 → 그 세션의 첫 대화는 바뀐 것으로 치지 않는다. 트리거: 새 봇에 말을 걸었는데 안 갔다는 제보.
+- **T1797 이 시험 순서에 따라 실패** (2026-12-29, `77fae1365`, 재현됨) — `phoneFiles.ts` 를 먼저 불러온 worker 에서는 `phoneFiles` → `PhoneServer` → `phoneDoc` 으로 도는 import 때문에 `phoneDoc.ts` 의 `REFUSAL_STATUS` 가 빈 표를 펼쳐 500(`Invalid status code: undefined`)이 난다(`t97`·`t295` 가 앞에 오면). 앱 번들은 표가 먼저 만들어져 해당 없음. 방향: `send`·`readJson` 을 따로 떼어 도는 import 를 없앤다. 트리거: 폰 서버 파일을 고칠 때 또는 전체 시험에서 다시 나올 때.
+- **T161 · T618 의 질문이 Enter 뒤 0.3초에 떠 여유가 0.03초쯤** (2026-12-29, `77fae1365`, 코드로 셈한 값 · 되풀이 10번과 6번은 통과) — `scripts/mock-cli/chat-mock.cjs` 의 `askAfterWork` 가 `--work-ms 300` 을 그대로 쓴다. 방향: `Math.max(WORK_MS, 1000)`. 트리거: 다음 묶음에 같이 넣는다.
+- **앱 시험이 그 맥의 진짜 `~/.zsh_history` 에 씀** (2026-12-28 두 Mac 에서 확인) — 시험 터미널의 셸이 끝나면서 기록을 남긴다. `HISTFILE=/dev/null` 은 `/etc/zshrc` 가 덮어 소용없다. 방향: `tests/runTemp.ts` 에서 임시 `ZDOTDIR` 을 만들어 `.zshenv`·`.zprofile`·`.zlogin` 은 이어 읽고 `.zshrc` 끝에 `unset HISTFILE` 을 둔다. 먼저 볼 것: 앱이 스스로 `ZDOTDIR` 을 쓰는 곳과 부딪치는지. 트리거: 시험 도구를 다음에 고칠 때.
+- **`store.json` 을 잃으면 다른 맥에서 받은 훅이 잠깐 빔** (2026-12-28, #723 을 만들며 코드로 확인) — 파일이 없거나 깨지면 이 맥의 id 가 새로 생겨 받아 둔 훅 사본이 비고, 보낸 맥이 답할 때 다시 받는다. 그 맥이 꺼져 있으면 켜질 때까지 비어 있다. 트리거: 다시 켠 뒤 다른 맥의 훅이 사라졌다는 제보.
 
 - **원격 대화에서 폰이나 다른 Mac의 파일 열기** (2026-12-28) — `src/main/RemoteFiles.ts`는 호스트에 없는 절대 경로를 보고 있는 Mac에서만 확인한다. 폰에서 같은 안내가 필요하거나 그룹의 세 번째 Mac에서 파일을 찾아야 한다는 제보가 다시 오면 0010·0026의 기기별 접근 범위와 열기 동의를 먼저 정한다.
 
