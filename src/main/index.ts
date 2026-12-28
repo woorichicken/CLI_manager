@@ -2318,10 +2318,7 @@ const remoteFiles = new RemoteFiles({
     dir: path.join(app.getPath('userData'), 'remote-files'),
     controlDir: remoteSshControlDir,
     ...(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? { sshBinary: process.env.CLIMANAGER_TEST_SSH } : {}),
-    session: (sessionId) => {
-        const remote = sessionById(sessionId)?.remote
-        return remote ? { host: remote.host, ...(remote.cwd ? { cwd: remote.cwd } : {}) } : null
-    },
+    session: (sessionId) => controlApiService.remoteFileSession(sessionId),
     mentioned: (sessionId, cwd) => conversationService.remoteMentionedPaths(sessionId, cwd)
 })
 
@@ -6987,9 +6984,10 @@ app.whenReady().then(async () => {
     })
     // the view switch carries what was being written (4b9cb0c2)
     // a remote session's chat opens a file it names: copied from the host first (decision 0026)
-    ipcMain.handle('chat-fetch-remote-file', (_e, sessionId: unknown, filePath: unknown, maxBytes: unknown) =>
+    ipcMain.handle('chat-fetch-remote-file', (_e, sessionId: unknown, filePath: unknown, maxBytes: unknown, local: unknown) =>
         typeof sessionId === 'string' && typeof filePath === 'string'
-            ? remoteFiles.fetch(sessionId, filePath, typeof maxBytes === 'number' && maxBytes > 0 ? maxBytes : undefined)
+            ? remoteFiles.fetch(sessionId, filePath, typeof maxBytes === 'number' && maxBytes > 0 ? maxBytes : undefined,
+                local === 'preview' || local === 'source' ? local : undefined)
             : { status: 'refused', reason: 'bad_path', message: 'No path.' }
     )
     // a file attached in a remote session's chat is written on the host, where its agent reads it

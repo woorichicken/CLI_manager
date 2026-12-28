@@ -3,7 +3,7 @@ description: When renaming a host-owned session from another Mac, changing its r
 authority: Ownership and synchronization of session metadata for the host's own terminals shown on another Mac
 status: active
 owner: maintainer
-last-reviewed: 2026-12-23
+last-reviewed: 2026-12-28
 ---
 
 # 0029. The host app owns the name, role and tags of its own sessions
@@ -60,6 +60,25 @@ ssh + tmux, and terminals opened here on another Mac (slice 3a) on their existin
   or removed, and on the first poll after 30 seconds without confirmation, even if the daemon
   cannot answer. Only a fresh host record restores the mark.
 
+### Relative file links (2026-12-28)
+
+A host-owned session opens on the viewer under a local workspace. Only the owner knows
+which project a relative link names. Its metadata poll supplies `fileCwd` for its own sessions.
+The viewer accepts a normalized absolute path up to 4096 bytes without control characters.
+It keeps the folder in main memory for the matching host and session, solely to resolve Chat
+file links. The session shown in windows, feedback and the catalog in [0030](0030-every-mac-shows-every-macs-sessions.md)
+stay free of that path. The viewer keeps the last confirmed folder through a failed poll or a
+poll that skips the session during an edit. An accepted list replaces the folder or clears it
+when the row or a valid folder is absent. Closing the session, removing the host entry or
+changing its destination discards the folder. A replacement entry at the same address can
+supply a fresh folder on its next poll. The conversation, protected names, real path and
+phone roots still decide access under [0010](0010-phone-reads-only-what-the-chat-names.md) and
+[0026](0026-browser-tab-in-its-own-partition.md).
+
+No extra requests or SSH calls. With every Mac polling every other Mac and one local session
+per Mac, a 40-byte folder without escapes adds 53 bytes per response. At 2, 5 and 10 Macs that
+adds 106, 1,060 and 4,770 bytes per round respectively.
+
 ## What stays local
 
 | Observed on the pair | Reason |
@@ -76,7 +95,7 @@ read and edit through SSH, but it reads the host credentials afresh for each req
 
 Each host with live sessions costs one `ssh -W` request every ten seconds even when the window
 is in the background or the Bots section is hidden. Each edit costs two requests over SSH,
-a memo's save one. The compact list has the memos since 2026-12-23, and still no path.
+a memo's save one. The compact list has memos since 2026-12-23 and file folders since 2026-12-28.
 Older hosts ignore the view parameter and return full session records. The viewer uses only the
 listed fields. No daemon restart or protocol change is needed.
 

@@ -32,7 +32,7 @@ export function ChatFilePreview({ openInApp = true, onSideBySide, sideBySideBloc
     useEffect(() => {
         setChatFileOpener((path, line, sessionId, mode, hostPath) => {
             const extension = path.split('/').pop()?.split('.').pop()?.toLowerCase() ?? ''
-            if (!openInApp || SYSTEM_TYPES.has(extension) || mode === 'outside') {
+            if (mode !== 'local-preview' && (!openInApp || SYSTEM_TYPES.has(extension) || mode === 'outside')) {
                 void window.api.openChatPath(path, sessionId)
                 return
             }
@@ -41,7 +41,8 @@ export function ChatFilePreview({ openInApp = true, onSideBySide, sideBySideBloc
                 return
             }
             returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-            setTarget({ path, line, sessionId, agentPath: hostPath ?? path, messageBox: messageBoxBeside(returnFocus.current) })
+            const messageBox = mode === 'local-preview' ? null : messageBoxBeside(returnFocus.current)
+            setTarget({ path, line, sessionId, agentPath: hostPath ?? path, messageBox })
         })
         return () => setChatFileOpener(null)
     }, [openInApp, onSideBySide])

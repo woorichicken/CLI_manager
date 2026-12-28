@@ -21,7 +21,7 @@ import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRun, CronSaveResult, Cr
 import type { StarMoveResult, StarReach, StarredMessage, StarReopenResult, StarResult, StarTurnRef } from '../shared/stars'
 import type { ClosedMemo } from '../shared/closedMemos'
 import type { MemoStars } from '../shared/memoStars'
-import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, RemoteFileResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
+import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, LocalPreview, RemoteFileResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
 import type { PhoneMacOrderEntry, PhoneState, PtyDaemonRunning } from '../shared/types'
 import { ENDED_SESSIONS_CHANNEL, SESSION_RESTORED_CHANNEL, type EndedSessionRow, type RestoredSession } from '../shared/endedSessions'
 import { PHONE_ENDED_SESSION_CHANNEL, type PhoneEndedSession, type PhoneTestPushResult } from '../shared/phone'
@@ -760,7 +760,7 @@ const api = {
     sendChatMessage: (sessionId: string, text: string, options?: ChatSendOptions): Promise<ChatSendResult> => ipcRenderer.invoke('chat-send', sessionId, text, options),
     cancelQueuedChat: (sessionId: string): Promise<void> => ipcRenderer.invoke('chat-cancel-queued', sessionId),
     placeChatDraftInTerminal: (sessionId: string, text: string): Promise<DraftToTerminalResult> => ipcRenderer.invoke('chat-draft-to-terminal', sessionId, text),
-    fetchRemoteChatFile: (sessionId: string, path: string, maxBytes?: number): Promise<RemoteFileResult> => ipcRenderer.invoke('chat-fetch-remote-file', sessionId, path, maxBytes),
+    fetchRemoteChatFile: (sessionId: string, path: string, maxBytes?: number, local?: LocalPreview): Promise<RemoteFileResult> => ipcRenderer.invoke('chat-fetch-remote-file', sessionId, path, maxBytes, local),
     uploadRemoteChatAttachment: (sessionId: string, name: string, bytes: Uint8Array): Promise<AttachResult> =>
         ipcRenderer.invoke('chat-upload-remote-attachment', sessionId, name, bytes),
     takeTerminalDraft: (sessionId: string, returned?: string): Promise<DraftFromTerminalResult> => ipcRenderer.invoke('chat-draft-from-terminal', sessionId, returned),

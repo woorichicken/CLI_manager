@@ -715,7 +715,8 @@ export type PromptAnswerResult =
  * outside (a web page in the browser through Artifact Dock, anything else in the Mac's own app), ⌥-click puts a
  * web page beside the session in split view (VS Code's 「open to the side」).
  */
-export type ChatOpenMode = 'preview' | 'outside' | 'beside'
+export type ChatOpenMode = 'preview' | 'outside' | 'beside' | 'local-preview'
+export type LocalPreview = 'preview' | 'source'
 
 /** A document opened for the chat: `path` is this Mac's file, `url` its address in the sandboxed frame. */
 export type ChatDocumentResult =
@@ -819,7 +820,7 @@ export interface ChatTransport {
      * A remote session's chat (decision 0026 · 0018): copies a file the conversation names from the host to this Mac, to
      * be shown with openFile.
      */
-    fetchRemoteFile?(sessionId: string, path: string): Promise<RemoteFileResult>
+    fetchRemoteFile?(sessionId: string, path: string, line?: number): Promise<RemoteFileResult>
     openRemoteFile?(sessionId: string, path: string, line?: number): void
     /** A remote session's chat: writes an attached file on the host and answers the host's path. Absent: attaching is refused there. */
     uploadRemoteAttachment?(sessionId: string, file: File): Promise<AttachResult>
@@ -935,4 +936,4 @@ export interface AgentConversationFailure {
 
 export type RemoteFileResult =
     | { status: 'ok'; path: string; hostPath: string; host: string }
-    | { status: 'refused'; reason: 'not_remote' | 'bad_path' | 'not_mentioned' | 'protected' | 'missing' | 'not_file' | 'too_large' | 'unreachable'; message: string }
+    | { status: 'refused'; reason: 'not_remote' | 'bad_path' | 'not_mentioned' | 'protected' | 'missing' | 'not_file' | 'too_large' | 'unreadable' | 'unreachable'; message: string; localAvailable?: true }

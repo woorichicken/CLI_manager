@@ -84,6 +84,13 @@ The same day the person asked that a remote session's Chat open the files it nam
   single-file route under [0010](0010-phone-reads-only-what-the-chat-names.md) (2026-12-27).
   Both routes use the same protected list.
 
+**A file on this Mac (2026-12-28).** When the person clicks an absolute path written in the conversation and
+the host confirms it is missing, the desktop offers **Open** if this Mac can preview the same path. The files
+may differ. Only a press opens the local preview, after checking the host, the conversation and this Mac's file
+again. Both the requested and real paths must pass the protected list, and the file must be regular and within
+the preview's type and size limits. A refusal, a timeout or a failed connection gives no offer. Neither relative
+paths nor `~/` identify a file here. Inline documents and phones skip the lookup. No other Mac is asked.
+
 ## Consequences
 
 - A page in the Browser is a real site with network and cookies — unlike a report frame (0013), which stays as it is.

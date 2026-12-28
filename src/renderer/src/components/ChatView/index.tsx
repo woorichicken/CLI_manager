@@ -3,6 +3,7 @@ import { AlertTriangle, ArrowDown, Bot, Clock, CornerRightUp, Loader2, Search, T
 import type { ChatCommand, ChatForkRequest, ChatOpenMode, ChatPreferences, ChatSendOptions, ChatSendResult, ChatThread, ChatAgent, ChatTransport, ConversationSnapshot, ConversationTurn } from '../../../../shared/conversation'
 import { CHAT_TURN_LIMIT, CHAT_TURN_MAX, retryWords } from '../../../../shared/conversation'
 import { isMac } from '../../utils/platform'
+import { Button } from '../ui'
 import { RuleDialog } from './RuleDialog'
 import { HiddenMessages } from './HiddenMessages'
 import { groupRows, messageRows, type MessageRow } from './messageRows'
@@ -254,9 +255,14 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const [picked, setPicked] = useState<number | null>(null)
     const [pickProblem, setPickProblem] = useState<{ signature: string; text: string } | null>(null)
     const [gallery, setGallery] = useState<{ images: GalleryImage[]; index: number } | null>(null)
-    const [chatNotice, setChatNotice] = useState<string | null>(null)
+    const [chatNotice, setChatNotice] = useState<string | { message: string; open: () => void } | null>(null)
+    const fileRequest = useRef(0)
     useEffect(() => {
-        if (!chatNotice) return
+        setChatNotice(null)
+        return () => { fileRequest.current++ }
+    }, [sessionId, remoteHost])
+    useEffect(() => {
+        if (typeof chatNotice !== 'string') return
         const timer = setTimeout(() => setChatNotice(null), 8000)
         return () => clearTimeout(timer)
     }, [chatNotice])
@@ -620,17 +626,36 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 if (!canOpenFiles) return
                 const { path, line } = fileLineTarget(target)
                 if (remoteHost && transport.openRemoteFile) return transport.openRemoteFile(sessionId, path, line ?? undefined)
-                if (remoteHost && transport.fetchRemoteFile) {
-                    // the host's path: copied here first (decision 0026), then shown like a file of this Mac
-                    setChatNotice(`Copying ${path} from ${remoteHost}…`)
-                    void transport.fetchRemoteFile(sessionId, path).then((result) => {
-                        if (result.status === 'ok') {
-                            setChatNotice(null)
-                            transport.openFile(sessionId, result.path, line ?? undefined, mode, path)
-                        } else {
-                            setChatNotice(result.message)
+                const fetchFile = transport.fetchRemoteFile
+                if (remoteHost && fetchFile) {
+                    const request = ++fileRequest.current
+                    const origin = document.activeElement instanceof HTMLElement ? document.activeElement : null
+                    const read = async (local: boolean): Promise<void> => {
+                        setChatNotice(local ? 'Checking the file…' : `Copying ${path} from ${remoteHost}…`)
+                        try {
+                            const result = await fetchFile(sessionId, path, line ?? undefined)
+                            if (request !== fileRequest.current) return
+                            if (result.status === 'ok') {
+                                if (local) return setChatNotice(`The file is now on ${remoteHost}. Open the link again.`)
+                                setChatNotice(null)
+                                transport.openFile(sessionId, result.path, line ?? undefined, mode, path)
+                            } else if (!result.localAvailable) {
+                                setChatNotice(result.message)
+                            } else if (local) {
+                                setChatNotice(null)
+                                if (!document.activeElement || document.activeElement === document.body) {
+                                    const back = origin?.isConnected && origin.closest('.chat-view') ? origin : composer.current
+                                    back?.focus({ preventScroll: true })
+                                }
+                                transport.openFile(sessionId, path, line ?? undefined, 'local-preview')
+                            } else {
+                                setChatNotice({ message: result.message, open: () => void read(true) })
+                            }
+                        } catch {
+                            if (request === fileRequest.current) setChatNotice(`Could not copy ${path} from ${remoteHost}.`)
                         }
-                    }).catch(() => setChatNotice(`Could not copy ${path} from ${remoteHost}.`))
+                    }
+                    void read(false)
                     return
                 }
                 if (!remoteHost) transport.openFile(sessionId, resolveChatPath(path, cwd, home), line ?? undefined, mode)
@@ -1320,9 +1345,10 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                     onClose={() => setRuleMessage(null)} onSave={transport.addHideRule} />}
                 {gallery && <ImageLightbox images={gallery.images} start={gallery.index} onClose={() => setGallery(null)} />}
                 {chatNotice && (
-                    <div data-remote-file-notice role="status" className="absolute left-1/2 -translate-x-1/2 bottom-24 z-30 max-w-[80%] flex items-start gap-2 pl-3 pr-1.5 py-1.5 rounded-md bg-[#1b1d24] border border-white/15 shadow-xl text-xs text-gray-200">
-                        <span className="pt-0.5">{chatNotice}</span>
-                        <button type="button" aria-label="Dismiss" title="Dismiss" className="shrink-0 px-1.5 rounded text-gray-400 hover:text-white hover:bg-white/10" onClick={() => setChatNotice(null)}>×</button>
+                    <div data-remote-file-notice role="status" className="absolute left-1/2 -translate-x-1/2 bottom-24 z-30 w-max max-w-[80%] flex items-center gap-2 pl-3 pr-1.5 py-1.5 rounded-md bg-[#1b1d24] border border-white/15 shadow-xl text-xs text-gray-200">
+                        <span className="min-w-0 [overflow-wrap:anywhere]">{typeof chatNotice === 'string' ? chatNotice : chatNotice.message}</span>
+                        {typeof chatNotice !== 'string' && <Button onClick={chatNotice.open}>Open</Button>}
+                        <Button iconOnly aria-label="Dismiss" title="Dismiss" onClick={() => { fileRequest.current++; setChatNotice(null) }}>×</Button>
                     </div>
                 )}
                 {forkTarget && snapshot && (

@@ -77,7 +77,7 @@ export const electronChatTransport: ChatTransport = {
     discardQueued: (sessionId, id) => window.api.discardQueuedChat(sessionId, id),
     sendQueuedNow: (sessionId, id) => window.api.sendQueuedChatNow(sessionId, id),
     placeDraftInTerminal: (sessionId, text) => window.api.placeChatDraftInTerminal(sessionId, text),
-    fetchRemoteFile: (sessionId, path) => window.api.fetchRemoteChatFile(sessionId, path),
+    fetchRemoteFile: (sessionId, path, line) => window.api.fetchRemoteChatFile(sessionId, path, undefined, line === undefined ? 'preview' : 'source'),
     async openDocument(sessionId, path, { answeredAt, maxBytes }, remote) {
         if (!remote) return drawable(path, maxBytes)
         const key = `${sessionId}\n${path}\n${answeredAt}`
@@ -163,7 +163,7 @@ export const electronChatTransport: ChatTransport = {
     onPluginTriggersChanged: (callback) => window.api.onPluginsChanged(callback),
     openFile(sessionId, path, line, mode, hostPath) {
         if (fileOpener) fileOpener(path, line, sessionId, mode, hostPath)
-        else void window.api.openChatPath(path, sessionId)
+        else if (mode !== 'local-preview') void window.api.openChatPath(path, sessionId)
     },
     openLink(url) {
         if (/^(https?:|mailto:)/i.test(url)) void window.api.openExternal(url)

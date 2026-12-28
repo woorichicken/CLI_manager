@@ -24,7 +24,8 @@ import type { ClosedMemos } from './ClosedMemos'
 import { HostMemos, MEMO_PAGES_MAX, MEMO_SEND_MAX_BYTES } from './HostMemos'
 import { isMemoPages, memoPagesIn, putMemoPages, putStarredPages, sameMemo } from '../shared/hostMemo'
 import type { MemoEdit, MemoStars } from '../shared/memoStars'
-import { applyHostHidden, applyHostMetadata, HOST_AI_MAX_AGE_MS, hostSessionsHosts, isHostMetadata, type HostMetadata, type IncomingHostMetadata, type HostSessionsHost } from './HostSessions'
+import type { RemoteFileSession } from './RemoteFiles'
+import { applyHostHidden, applyHostMetadata, HOST_AI_MAX_AGE_MS, hostFileFolder, hostSessionsHosts, isHostMetadata, type HostMetadata, type IncomingHostMetadata, type HostSessionsHost } from './HostSessions'
 import type { RemoteHostResult } from './RemoteHostStore'
 import { REMOTE_API_METHODS, RemoteApiError, remoteApiPath, type RemoteApiRequest, type RemoteApiResponse } from './RemoteControlApi'
 import { parentsInForest, sessionForestFor, unlistedSessionIds, wouldMakeLoop } from '../renderer/src/utils/relatedSessions'
@@ -2977,6 +2978,7 @@ export class ControlApiService {
         return true
     }
 
+    private readonly hostFileFolders = new Map<string, { hostId: string; target: string; cwd: string }>()
     private readonly metadataReads = new Map<string, Set<string>>()
     private readonly metadataWrites = new Map<string, Promise<ApiSession>>()
     private readonly hostAiSeen = new Map<string, number>()
@@ -3003,6 +3005,16 @@ export class ControlApiService {
         return hostSessionsHosts(this.deps.remoteHosts?.() ?? []).find(host => host.target === target)
     }
 
+    remoteFileSession(sessionId: string): RemoteFileSession | null {
+        const remote = this.findSession(sessionId)?.session.remote
+        if (!remote) return null
+        const { host } = remote
+        if (!remote.hostOwned) return { host, cwd: remote.cwd }
+        const saved = this.hostFileFolders.get(sessionId)
+        const current = saved?.target === host && saved.hostId === this.metadataHost(host)?.hostId
+        return { host, hostOwned: true, cwd: current ? saved.cwd : undefined }
+    }
+
     async refreshHostMetadata(target: string): Promise<void> {
         const host = this.metadataHost(target)
         if (!host || this.metadataReads.has(target)) return
@@ -3016,7 +3028,7 @@ export class ControlApiService {
             const rows: unknown = JSON.parse(response.body.toString())
             if (!Array.isArray(rows)) return
             const fresh = rows.filter(isHostMetadata).filter(row => !skip.has(row.id))
-            this.mergeHostMetadata(target, fresh)
+            this.mergeHostMetadata(target, fresh, { hostId: host.hostId, skip })
             this.memos.take(target, new Map(fresh.map(row => [row.id, isMemoPages(row.sharedMemo) ? row.sharedMemo : undefined])))
         } catch {
             return
@@ -3051,12 +3063,17 @@ export class ControlApiService {
         return { sessionId, entries }
     }
 
-    private mergeHostMetadata(target: string, rows: IncomingHostMetadata[]): void {
+    private mergeHostMetadata(target: string, rows: IncomingHostMetadata[], poll?: { hostId: string; skip: ReadonlySet<string> }): void {
         const byId = new Map(rows.map(row => [row.id, row]))
         const now = Date.now()
         this.updateHostRows(session => {
             if (session.remote?.host !== target) return false
             const row = byId.get(session.id)
+            if (poll && !poll.skip.has(session.id)) {
+                const cwd = hostFileFolder(row?.fileCwd)
+                if (cwd) this.hostFileFolders.set(session.id, { hostId: poll.hostId, target, cwd })
+                else this.hostFileFolders.delete(session.id)
+            }
             if (!row) return false
             if (row.aiControlled) this.hostAiSeen.set(session.id, now)
             else this.hostAiSeen.delete(session.id)
@@ -3066,9 +3083,18 @@ export class ControlApiService {
     }
 
     expireHostAiMarks(now = Date.now()): void {
-        if (this.checkedStoredHostMarks && !this.hostAiSeen.size) return
+        const checkMarks = !this.checkedStoredHostMarks || this.hostAiSeen.size > 0
+        if (!checkMarks && !this.hostFileFolders.size) return
+        const entries = this.deps.remoteHosts?.() ?? []
+        if (this.hostFileFolders.size) {
+            const targets = new Map(entries.map(entry => [entry.id, remoteHostDestination(entry.target)]))
+            for (const [id, folder] of this.hostFileFolders) {
+                if (targets.get(folder.hostId) !== folder.target) this.hostFileFolders.delete(id)
+            }
+        }
+        if (!checkMarks) return
         this.checkedStoredHostMarks = true
-        const enabled = new Set(hostSessionsHosts(this.deps.remoteHosts?.() ?? []).map(host => host.target))
+        const enabled = new Set(hostSessionsHosts(entries).map(host => host.target))
         for (const [id, seen] of this.hostAiSeen) {
             if (now - seen >= HOST_AI_MAX_AGE_MS) this.hostAiSeen.delete(id)
         }
@@ -3570,6 +3596,7 @@ export class ControlApiService {
         this.endControlGeneration(sessionId)
         this.deps.terminals.killTerminal(sessionId)
         this.deps.mirror.detach(sessionId)
+        this.hostFileFolders.delete(sessionId)
         this.deps.onSessionForgotten?.(sessionId)
         this.deps.terminals.forgetSession(sessionId)
         this.lastEscapeAt.delete(sessionId)
@@ -4844,6 +4871,7 @@ export class ControlApiService {
     forgetSession(sessionId: string): void {
         this.endControlGeneration(sessionId)
         this.deps.mirror.detach(sessionId)
+        this.hostFileFolders.delete(sessionId)
         this.deps.onSessionForgotten?.(sessionId)
         this.deps.terminals.forgetSession(sessionId)
         this.lastEscapeAt.delete(sessionId)
@@ -5158,7 +5186,10 @@ export class ControlApiService {
     }
 
     listHostMetadata(): HostMetadata[] {
-        return this.workspaces().flatMap(w => w.sessions.filter(s => !s.remote).map(s => ({ ...this.metadata(s), remote: null, hidden: s.hidden === true, sharedMemo: memoPagesIn(s) })))
+        return this.workspaces().flatMap(w => w.sessions.filter(s => !s.remote).map(s => ({
+            ...this.metadata(s), remote: null, hidden: s.hidden === true, sharedMemo: memoPagesIn(s),
+            fileCwd: s.fromOtherMac ? undefined : hostFileFolder(s.cwd || w.path)
+        })))
     }
 
     private metadata(session: TerminalSession): Omit<HostMetadata, 'remote'> {

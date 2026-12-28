@@ -967,6 +967,8 @@ host itself opened locally. Each row contains `id`, `name`, `role`, `tags`, `rem
 there: the viewer leaves it out of its lists too, until its own Mac shows it; absent from an older host).
 `sharedMemo` is the session's memo, every page (absent from an older host). Since 2026-12-23 the view also lists
 sessions another Mac opened here, for their memo.
+`fileCwd` is the host's absolute project folder for resolving relative Chat links on its own sessions.
+It can be absent on older hosts. The viewer keeps it in memory and omits it from session and catalog rows.
 It has no search or label filters.
 
 `POST /v1/sessions/:id/memo` `{ pages, base }` saves that memo, for the app on another Mac only: anything else gets

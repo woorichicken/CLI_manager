@@ -3,6 +3,7 @@ import type { ApiSession } from './ControlApiService'
 import type { PtyDaemonTerminalInfo } from './ptyDaemon/protocol'
 import { remoteHostDestination, type RemoteHost } from '../shared/remoteHosts'
 import type { TerminalSession, Workspace } from '../shared/types'
+import { usablePath } from './phone/phoneFileAccess'
 import { openersToRelate } from './SessionRelations'
 
 export const HOST_SESSIONS_POLL_MS = 10_000
@@ -98,9 +99,15 @@ export function planHostSessions(input: {
     }
 }
 
-export type HostMetadata = Pick<ApiSession, 'id' | 'name' | 'role' | 'tags' | 'aiControlled' | 'controlledBy' | 'connectedAt' | 'remote'> & { hidden?: boolean; sharedMemo?: unknown }
+export type HostMetadata = Pick<ApiSession, 'id' | 'name' | 'role' | 'tags' | 'aiControlled' | 'controlledBy' | 'connectedAt' | 'remote'> & { hidden?: boolean; sharedMemo?: unknown; fileCwd?: string }
 
-export type IncomingHostMetadata = Omit<HostMetadata, 'role'> & { role: string | null }
+export type IncomingHostMetadata = Omit<HostMetadata, 'role' | 'fileCwd'> & { role: string | null; fileCwd?: unknown }
+
+export function hostFileFolder(value: unknown): string | undefined {
+    if (typeof value !== 'string' || usablePath(value) !== value || /\p{Cc}/u.test(value)) return undefined
+    if (value === '/~' || value.startsWith('/~/')) return undefined
+    return value
+}
 
 export function isHostMetadata(value: unknown): value is IncomingHostMetadata {
     if (!value || typeof value !== 'object') return false
