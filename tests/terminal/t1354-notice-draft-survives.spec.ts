@@ -76,7 +76,7 @@ test('a new notice half written is kept while another tab is in front', async ()
     await expect(view.page.locator('[data-notice-text]')).toHaveValue('The build Mac is off until Friday')
     await expect(view.page.locator('[data-notice-length="released"]')).toHaveAttribute('aria-checked', 'true')
     await view.page.locator('[data-notice-post]').click()
-    await expect.poll(() => view.page.evaluate(() => (window as unknown as Probe).posted)).toEqual([{ text: 'The build Mac is off until Friday', target: { all: true }, until: null }])
+    await expect.poll(() => view.page.evaluate(() => (window as unknown as Probe).posted)).toEqual([{ text: 'The build Mac is off until Friday', target: { all: true }, until: null, requestReply: false }])
     await expect(view.page.locator('[data-notice-form]')).toHaveCount(0)
 })
 
@@ -197,7 +197,7 @@ test('a new notice always says how long it lasts', async () => {
 test('the Macs chosen for a new notice are what is posted when no other Mac is listed any more; a change of one never names them', async () => {
     const listMacs = (now: { id: string; name: string }[]): Promise<void> => view.page.evaluate((given) => (window as unknown as Probe).listMacs(given), now)
     const mac = (id: string) => view.page.locator(`[data-notice-mac="${id}"]`)
-    const new_ = { text: 'Lunch', target: { all: true }, until: '2026-12-25' }
+    const new_ = { text: 'Lunch', target: { all: true }, until: '2026-12-25', requestReply: false }
     for (const { chosen, posted } of [{ chosen: ['this'], posted: { ...new_, macs: 'this' } }, { chosen: ['mini', 'studio'], posted: { ...new_, macs: ['mini', 'studio'] } }, { chosen: [], posted: new_ }]) {
         await view.page.reload()
         await listMacs([{ id: 'mini', name: 'Mini' }, { id: 'studio', name: 'Studio' }])

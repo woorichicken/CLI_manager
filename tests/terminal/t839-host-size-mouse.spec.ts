@@ -115,11 +115,12 @@ test('T839 mouse and reconnect in another Mac\'s session', async () => {
             await mac.page.waitForTimeout(350)
             if (await mac.page.locator('[data-host-size-note]:visible').count() === 0) continue
             const note = await boxOf('[data-host-size-note]')
+            const fitButton = await boxOf('[data-fit-here]')
             for (let line = host.rows; line > host.rows - 4 && !covered; line--) {
                 for (let col = host.cols; col > 0 && !covered; col--) {
                     const at = await cell(col, line)
                     if (at.y < note.top + 1 || at.y > note.bottom - 1 || at.x < note.left) break
-                    if (at.x < note.right - 1) covered = { ...at, col, line }
+                    if (at.x < fitButton.left - 1) covered = { ...at, col, line }
                 }
             }
             if (covered) break

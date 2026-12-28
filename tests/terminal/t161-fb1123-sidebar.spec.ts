@@ -200,7 +200,7 @@ test('T161 5f9002d5: reply to an inbox request from the popover — it reaches t
     expect(await sessionRole(page, CLAUDE)).toBe(roleBefore)
 
     // A question on the agent's screen: the reply is refused inline and its text is kept.
-    await page.keyboard.type('ASK')
+    await page.keyboard.type('ASKLATER')
     await page.keyboard.press('Enter')
     // The mock may still be finishing the first answer's turn: then it waits in the queue (also right).
     await expect(claudeItem.getByTestId('inbox-reply-status')).toHaveAttribute('data-state', /^(sent|queued)$/, { timeout: 10_000 })

@@ -181,7 +181,7 @@ test.describe('T615 a bot is one row you talk to', () => {
         await expect(row('awake').locator('[data-session-status="done"]')).toBeVisible({ timeout: 20_000 })
         await shot(page, 'rows')
         // a question on screen: waiting
-        expect((await api('POST', '/v1/bots/awake/wake', { prompt: 'ASK' })).status).toBe(200)
+        expect((await api('POST', '/v1/bots/awake/wake', { prompt: 'ASKLATER' })).status).toBe(200)
         await expect(row('awake').locator('[data-session-status="waiting"]')).toBeVisible({ timeout: 20_000 })
         await shot(page, 'waiting')
         expect((await api('POST', `/v1/sessions/${awakeSession}/input`, { keys: ['enter'] })).status).toBe(200)

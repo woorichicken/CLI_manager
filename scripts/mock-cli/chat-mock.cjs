@@ -59,6 +59,8 @@
  *             (fb-1029b evidence/permission-prompt-claude-2.1.312.txt): one rule on top, the command
  *             between dashed rules, "Do you want to proceed?", four options, "Esc to cancel · Tab to amend".
  *             Codex: its folder-trust dialog (the words CLI Manager already reads, TerminalMirror).
+ *   ASKLATER  the same question after the turn has worked for --work-ms, as a real agent asks: the box is
+ *             seen empty first. (ASK draws it with the Enter, so whether the text went in cannot be seen.)
  *   QUESTION  an AskUserQuestion menu, copied from the real 2.1.312 screen (askuserquestion evidence):
  *             tab title, question, options with descriptions, "Type something.", a rule, "Chat about this".
  *   FORM      (Claude) two questions under tabs, copied from real 2.1.319 screens (fixtures/prompts/claude-2.1.319-*):
@@ -482,6 +484,21 @@ function answerTurn(text, answer = null) {
     }, WORK_MS)
 }
 
+function askAfterWork(kind) {
+    busy = true
+    workStartedAt = Date.now()
+    draw()
+    workSpin = setInterval(() => {
+        spinner++
+        draw()
+    }, 100)
+    workTimer = setTimeout(() => {
+        endWork()
+        openMenu(kind)
+        draw()
+    }, WORK_MS)
+}
+
 let lastPrompt = ''
 function interrupt() {
     endWork()
@@ -808,6 +825,7 @@ function submit(typed) {
     }
     recordUser(recorded)
     if (text === 'ASK') openMenu(AGENT === 'codex' ? 'codex-trust' : 'permission')
+    else if (text === 'ASKLATER') askAfterWork(AGENT === 'codex' ? 'codex-trust' : 'permission')
     else if (text === 'QUESTION') openMenu('question')
     else if (text === 'FORM' && AGENT !== 'codex') openMenu('form')
     else if (text === 'FORM4' && AGENT !== 'codex') openMenu('form4')
