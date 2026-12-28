@@ -15,6 +15,7 @@ import {
     effectiveShortcuts,
     TerminalTemplate,
 } from '../../../shared/types'
+import { sendChatCommand, type ChatCommandName } from '../components/ChatView/chatContext'
 import { isMac } from '../utils/platform'
 import { CHORD_TIMEOUT_MS, keyFromCode, shortcutMatches } from '../../../shared/shortcutKeys'
 import { holdOrderFor, openThreadRow, selectedThreadRow, stepInOrder, visibleAllSessionsOrder } from '../utils/allSessionsNav'
@@ -58,9 +59,9 @@ interface UseKeyboardShortcutsConfig {
     onCloseSession: (workspaceId: string, sessionId: string) => void
     onClearSession: (sessionId: string) => void
     onRenameSession: (sessionId: string, fromSidebarRow: boolean) => void
-    onToggleMemo: () => void
+    onToggleMemo: (peekId?: string) => void
     /** A memo header button by keyboard, on the active session's memo. */
-    onMemoAction: (action: MemoShortcutAction) => void
+    onMemoAction: (action: MemoShortcutAction, peekId?: string) => void
     /** The selected path in that session's terminal, or its folder, in Finder or the editor. */
     onOpenSessionPath: (sessionId: string, target: 'finder' | 'editor') => void
     /** Chat view: Terminal ⇄ Chat on the session in view (agent sessions only). */
@@ -355,13 +356,14 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
 
         // The session the user is looking at: the active pane in split view.
         const activeSessionId = (): string | null => {
+            if (pageTabInFront) return null
             if (splitLayout && splitLayout.sessionIds.length > 0) {
                 return splitLayout.sessionIds[activeSplitIndex] ?? null
             }
             return activeSession?.id ?? null
         }
         /** Asked by the keys that end a session or a tab, or clear a terminal; the others work behind a window. */
-        const behindWindow = (): boolean => sessionCovered(pageTabInFront ? null : activeSessionId())
+        const behindWindow = (): boolean => sessionCovered(activeSessionId())
 
         const handleKeyDown = (e: KeyboardEvent) => {
             // Handle chord mode: waiting for number key after Cmd+T
@@ -412,6 +414,9 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                 return
             }
 
+            const panel = pageTabInFront ? document.activeElement?.closest<HTMLElement>('[data-session-peek]') : null
+            const peek = panel?.dataset.sessionPeek && onScreen(panel) && !fileSearchOpen && !behindWindow() ? panel : null
+
             // Allow toggleMemo even when typing in textarea (memo itself) — not behind Settings: the memo would open out of
             // sight and take the keyboard from it (101a2274)
             if (matchShortcut(e, shortcuts.toggleMemo)) {
@@ -419,7 +424,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                 e.stopPropagation()
                 if (settingsOpen) return
                 console.log('[Shortcuts] matched: toggleMemo')
-                onToggleMemo()
+                if (!pageTabInFront || peek) onToggleMemo(peek?.dataset.sessionPeek)
                 return
             }
 
@@ -436,32 +441,33 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
             // Chat view, also from its message box (a textarea): ⌘⇧ never types a character there. Not while a page
             // tab (Map, Board, a plugin) covers the session: its Chat is out of sight, and a find bar opening behind
             // the tab would take the person's typing.
-            if (!settingsOpen && !fileSearchOpen && !pageTabInFront) {
-                const chatActions: [ShortcutAction, (sessionId: string) => void][] = [
+            if (!settingsOpen && !fileSearchOpen && (!pageTabInFront || peek)) {
+                const chatActions: [ShortcutAction, (sessionId: string) => void, ChatCommandName?][] = [
                     ['toggleChatView', onToggleChatView],
-                    ['focusChatInput', onFocusChatInput],
-                    ['scrollPaneUp', (sessionId) => onScrollPane(sessionId, -1)],
-                    ['scrollPaneDown', (sessionId) => onScrollPane(sessionId, 1)],
-                    ['toggleDictation', onToggleDictation],
-                    ['findInChat', onFindInChat],
-                    ['chatOnlyMine', (sessionId) => onChatChip(sessionId, 'onlyMine')],
-                    ['chatHideAgents', (sessionId) => onChatChip(sessionId, 'hideAgents')],
+                    ['focusChatInput', onFocusChatInput, 'focus'],
+                    ['scrollPaneUp', (sessionId) => onScrollPane(sessionId, -1), 'pageUp'],
+                    ['scrollPaneDown', (sessionId) => onScrollPane(sessionId, 1), 'pageDown'],
+                    ['toggleDictation', onToggleDictation, 'dictation'],
+                    ['findInChat', onFindInChat, 'find'],
+                    ['chatOnlyMine', (sessionId) => onChatChip(sessionId, 'onlyMine'), 'onlyMine'],
+                    ['chatHideAgents', (sessionId) => onChatChip(sessionId, 'hideAgents'), 'hideAgents'],
                 ]
-                for (const [action, run] of chatActions) {
+                for (const [action, run, command] of chatActions) {
                     if (!matchShortcut(e, shortcuts[action])) continue
                     if (ALT_GRAPH_LEFT_ALONE.has(action) && e.getModifierState?.('AltGraph')) continue
                     // as ⌘F: from the chat or the terminal only — in the memo, a checklist or a search box the key is
                     // that field's (rebound to a plain key it would type there and flip the Chat behind)
                     if ((action === 'findInChat' || action === 'chatOnlyMine' || action === 'chatHideAgents') && findInChatBlocked()) return
                     const sessionId = activeSessionId()
-                    if (!sessionId) return
+                    if (!sessionId && !(peek && command)) return
                     e.preventDefault()
                     e.stopPropagation()
                     // a held chip key's repeats are not presses: they would flicker the chat between filtered and not;
                     // behind a dialog (New session, a confirm) the chat would change out of sight (as the view keys, #294)
                     if ((action === 'chatOnlyMine' || action === 'chatHideAgents') && (e.repeat || dialogInFront())) return
                     console.log(`[Shortcuts] matched: ${action}`)
-                    run(sessionId)
+                    if (peek && command) sendChatCommand(peek, command)
+                    else if (sessionId) run(sessionId)
                     return
                 }
             }
@@ -476,7 +482,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                     e.stopPropagation()
                     if (e.repeat) return
                     console.log(`[Shortcuts] matched: ${action}`)
-                    onMemoAction(action)
+                    if (!pageTabInFront || peek) onMemoAction(action, peek?.dataset.sessionPeek)
                     return
                 }
             }
@@ -576,17 +582,8 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                     }
                 },
                 clearSession: () => {
-                    if (behindWindow()) return
-                    // Clear the currently active session
-                    if (splitLayout && splitLayout.sessionIds.length > 0) {
-                        // In split view, clear the active pane's session
-                        const sessionId = splitLayout.sessionIds[activeSplitIndex]
-                        if (sessionId) {
-                            onClearSession(sessionId)
-                        }
-                    } else if (activeSession) {
-                        onClearSession(activeSession.id)
-                    }
+                    const sessionId = activeSessionId()
+                    if (sessionId && !behindWindow()) onClearSession(sessionId)
                 },
                 renameSession: () => {
                     if (e.repeat || e.isComposing || pageTabInFront) return

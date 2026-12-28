@@ -52,26 +52,27 @@ export function useChatActions(): ChatActions | null {
 export type ChatCommandName = 'focus' | 'pageUp' | 'pageDown' | 'dictation' | 'find' | 'onlyMine' | 'hideAgents'
 
 type Listener = (command: ChatCommandName) => void
-const listeners = new Map<string, Set<Listener>>()
+type ChatTarget = string | HTMLElement
+const listeners = new Map<ChatTarget, Set<Listener>>()
 
 /** True when a Chat view of that session was there to take it. */
-export function sendChatCommand(sessionId: string, command: ChatCommandName): boolean {
-    const set = listeners.get(sessionId)
+export function sendChatCommand(target: ChatTarget, command: ChatCommandName): boolean {
+    const set = listeners.get(target)
     if (!set || set.size === 0) return false
     for (const listener of set) listener(command)
     return true
 }
 
-export function onChatCommand(sessionId: string, listener: Listener): () => void {
-    let set = listeners.get(sessionId)
+export function onChatCommand(target: ChatTarget, listener: Listener): () => void {
+    let set = listeners.get(target)
     if (!set) {
         set = new Set()
-        listeners.set(sessionId, set)
+        listeners.set(target, set)
     }
     set.add(listener)
     return () => {
         set!.delete(listener)
-        if (set!.size === 0) listeners.delete(sessionId)
+        if (set!.size === 0) listeners.delete(target)
     }
 }
 

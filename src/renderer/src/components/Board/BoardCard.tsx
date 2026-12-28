@@ -85,6 +85,7 @@ export interface BoardCardModel {
     bot?: BotFaceInfo
     /** its conversation can be read, so its last words can stand for the last line on screen */
     chat: boolean
+    conversationId?: string
     /** when it last printed (ms); absent while it works, where it moves on every read */
     quietSince?: number
     /** when its last turn nobody was watching ended (ms) */

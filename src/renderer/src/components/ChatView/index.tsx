@@ -82,7 +82,7 @@ export interface ChatViewProps {
     embedded?: boolean
     /**
      * Drawn in a page's side panel — the Board's or the Map's session panel (fb-1203 cd60f1da · b943c54c): like a
-     * thread's (no command-bus listener, no panel of its own, no Reply in thread, no autofocus) but a whole
+     * thread's (no panel of its own, no Reply in thread, no autofocus) but a whole
      * conversation, so the thread-only empty states and «Show earlier replies» stay off.
      */
     inPanel?: boolean
@@ -289,7 +289,6 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const threadsAsSessions = onOpenThreadSession !== undefined
     // The pane beside the chat, its selection and the sidebar's Threads list are the Mac's. The phone (one screen)
     // passes onOpenThreadSession instead; a touch screen without it has no way to show a thread, so no chips either.
-    // a thread's pane and a page's panel both: no second command-bus listener, no panel inside the panel
     const panelLike = embedded || inPanel
     const hint = useShortcutHint()
     /** a chip's tooltip with its key (653d44b2) — not on a phone, which has no such key */
@@ -531,8 +530,10 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     // The app's shortcuts reach this session's chat through the bus (App → sendChatCommand).
     useEffect(
         () => {
-            if (panelLike) return
-            return onChatCommand(sessionId, (command) => {
+            if (embedded) return
+            const target = inPanel ? chatMain.current?.closest<HTMLElement>('[data-session-peek]') : sessionId
+            if (!target) return
+            return onChatCommand(target, (command) => {
                 if (command === 'focus') { composer.current?.focus(); moveFocusOutFromUnderCard() }
                 else if (command === 'dictation') composer.current?.toggleDictation()
                 else if (command === 'find') setFind((current) => ({ open: true, focus: current.focus + 1 }))
@@ -542,7 +543,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 else page(command === 'pageUp' ? -1 : 1)
             })
         },
-        [sessionId, page, panelLike]
+        [sessionId, page, embedded, inPanel]
     )
 
     // The rail needs room beside the column.
@@ -1071,9 +1072,6 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 )}
                 {/* a thread, or a chat with its thread open, does without it (66e5ad19) */}
                 {!embedded && !selectedThread && lastSaid && lastAbove && !starPick && <PinnedLastMessage key={lastSaid.index} words={lastSaid.words} onGo={() => jumpTo(lastSaid.index)} />}
-                {/* beside the session memo's toggle (chat-find-btn-1204) — the way ⌘F goes. Only where ⌘F reaches: not in a
-                    thread card or a peek panel (no command bus there), not on the phone (its header has its own 🔍, T239 —
-                    `sidePanel` is false there even with a mouse: the phone opens threads as sessions) */}
                 {sidePanel && (
                     <button
                         type="button"

@@ -449,6 +449,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
                 if (goBackRef.current()) event.preventDefault()
                 return
             }
+            if (target?.closest?.('[data-session-peek]')) return
             const input = findRef.current
             if (!input) return
             event.preventDefault()

@@ -8,6 +8,12 @@ import { yourTurnAt, type YourTurnMarks } from './yourTurn'
 /** Work (the `app:board` tab): the bots alone, or every session. */
 export type WorkScope = 'bots' | 'all'
 
+export function matchesWorkName(words: readonly string[], ...names: Array<string | undefined>): boolean {
+    if (words.length === 0) return true
+    const all = names.join(' ').normalize('NFC').toLowerCase()
+    return words.every(word => all.includes(word))
+}
+
 export const WORK_SCOPE_KEY = 'work-scope'
 export const WORK_ROWS_SHOWN = 10
 export const YOUR_TURN_ROWS_SHOWN = 6
@@ -22,6 +28,10 @@ type StateOf = (id: string) => SessionScreenState
 /** Bots first until the person picks; without a bot there is only everything. */
 export function workScopeOf(saved: string | null, hasBots: boolean): WorkScope {
     return hasBots && saved !== 'all' ? 'bots' : 'all'
+}
+
+export function botTrees(nodes: readonly BoardNode[], isBot: (id: string) => boolean): BoardNode[] {
+    return nodes.flatMap(node => isBot(node.id) ? [node] : botTrees(node.children, isBot))
 }
 
 /** Every session that is a bot's or sits anywhere under one. */
