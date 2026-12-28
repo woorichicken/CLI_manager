@@ -88,6 +88,28 @@ const askAgain = async (): Promise<void> => {
     await expect.poll(asked).toBe(before + 1)
 }
 
+test('T1572 the bot row marks the current page and only a known home can be copied', async () => {
+    await openAndAsk()
+    const { page } = view
+    const row = page.locator('[data-bots-page-row="h/courier"]')
+    await expect(row).toHaveAttribute('aria-current', 'true')
+    expect(await row.getAttribute('aria-pressed')).toBeNull()
+    const copy = page.getByRole('button', { name: 'Copy home folder', exact: true })
+    await expect(copy).toHaveCount(0)
+    await answerOne(0, 'the original', true)
+    await page.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', {
+            value: { writeText: async (text: string) => { document.body.dataset.copied = text } }
+        })
+    })
+    await copy.click()
+    await expect(page.locator('body')).toHaveAttribute('data-copied', '/bots/courier')
+    await askAgain()
+    await answerOne(0, 'notes only', false)
+    await expect(page.locator('[data-bot-section="memory"]')).toContainText('notes only')
+    await expect(copy).toHaveCount(0)
+})
+
 test('T1572 a copy that is kept no longer leaves the screen it is open on', async () => {
     await openAndAsk()
     await answerOne(0, 'notes of Desk', false)
@@ -207,6 +229,15 @@ Object.assign(window, {
 })
 createRoot(document.getElementById('root')!).render(<BotsPage active workspaces={[]} onShowSession={() => {}} onBack={() => {}} />)
 `
+
+test('T1572 a bot listed on both Macs has room for its second line', async () => {
+    view = await openComponentPage(UNDO_ENTRY, { appStyles: true })
+    const { page } = view
+    const row = page.locator('[data-bots-page-row="h-desk/courier"]')
+    await expect(row.locator('[data-bots-page-also-on]')).toHaveText('Also on Office')
+    await expect(row).toHaveCSS('height', '52px')
+    await expect(page.locator('[data-bots-page-row="alpha"]')).toHaveCSS('height', '36px')
+})
 
 interface UndoProbe { undoWaits(): boolean; endUndo(): void; timesRead(what: string): number; removeDesk(): void }
 

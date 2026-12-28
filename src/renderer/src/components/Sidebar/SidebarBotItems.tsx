@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Button } from '../ui'
 import { createPortal } from 'react-dom'
 import { Bot, ChevronDown, ChevronRight, ListChecks, X } from 'lucide-react'
 import clsx from 'clsx'
@@ -59,12 +60,12 @@ function ItemLine({ item, onOpenChecklist, now }: { item: BotItemView; onOpenChe
     const ago = closed ? formatAgo(item.closedAt ?? undefined, now) : ''
     const body = (
         <>
-            <span className={clsx('shrink-0 rounded px-1 h-4 text-[10px] leading-4', STATE_PILL[item.state])} data-bot-item-state={item.state}>{STATE_LABEL[item.state]}</span>
+            <span className={clsx('shrink-0 rounded px-1 h-4 text-ds-meta leading-4', STATE_PILL[item.state])} data-bot-item-state={item.state}>{STATE_LABEL[item.state]}</span>
             <span className="min-w-0 flex-1">
-                <span className={clsx('block truncate text-[12px]', closed ? 'text-gray-500 line-through decoration-gray-600' : 'text-gray-200')} title={item.text}>
+                <span className={clsx('block truncate text-ds-control', closed ? 'text-gray-500 line-through decoration-gray-600' : 'text-gray-200')} title={item.text}>
                     <span className="text-gray-500 tabular-nums">#{item.n}</span> {item.text}
                 </span>
-                <span className="block truncate text-[10.5px] text-gray-500" title={item.checklistTitle}>
+                <span className="block truncate text-ds-meta text-gray-500" title={item.checklistTitle}>
                     {item.checklistTitle}
                     {item.state === 'waiting' && item.wait ? ` · waiting on ${item.wait}` : ''}
                     {ago ? ` · ${ago === 'now' ? 'just now' : `${ago} ago`}` : ''}
@@ -92,7 +93,7 @@ function Part({ name, count, folded, onToggle, children }: { name: BotItemsPart;
                 data-bot-items-heading={name}
                 aria-expanded={!folded}
                 onClick={() => onToggle(name)}
-                className="mt-1.5 mb-0.5 w-full flex items-center gap-1 px-1 py-0.5 rounded text-left text-[10.5px] font-semibold uppercase tracking-wide text-gray-500 hover:bg-white/5 hover:text-gray-300"
+                className="mt-1.5 mb-0.5 w-full flex items-center gap-1 px-1 py-0.5 rounded text-left text-ds-meta font-semibold uppercase tracking-wide text-gray-500 hover:bg-white/5 hover:text-gray-300"
             >
                 <Chevron size={11} className="shrink-0" aria-hidden="true" />
                 <span>{PART_LABEL[name]} <span className={clsx('tabular-nums font-normal', name === 'needs-you' && 'text-amber-300')}>({count})</span></span>
@@ -166,20 +167,20 @@ export function SidebarBotItems({ anchor, bot, host, openedAt, items, problem, o
             role="dialog"
             aria-label={`${bot}'s items`}
             data-bot-items={host ? `${host.hostName}/${bot}` : bot}
-            className="fixed no-drag rounded-lg border border-white/10 bg-[#1b1b22] shadow-2xl overflow-y-auto p-2 text-gray-200"
+            className="fixed no-drag rounded-lg border border-white/10 bg-ds-surface shadow-2xl overflow-y-auto p-2 text-gray-200"
             style={{ left, top, width, maxHeight: window.innerHeight - VIEWPORT_MARGIN_PX * 2, zIndex: MENU_Z_INDEX }}
         >
             <div className="flex items-center gap-1.5 px-1">
                 <Bot size={14} className="text-sky-300 shrink-0" />
-                <span className="font-medium text-[13px] truncate">{bot}</span>
+                <span className="font-medium text-ds-control truncate">{bot}</span>
                 {host && <RemoteHostMark host={host.host} />}
                 <span className="flex-1" />
                 <button type="button" data-bot-items-close onClick={onClose} title="Close (Esc)" aria-label="Close" className="p-0.5 rounded text-gray-400 hover:text-white hover:bg-white/10">
                     <X size={13} />
                 </button>
             </div>
-            {problem && <p className="mt-1 px-1 text-[10.5px] text-amber-300" role="alert" data-bot-items-problem>{items && items.length > 0 ? `Last list shown — ${problem}` : problem}</p>}
-            {items === null && !problem && <p className="mt-2 px-1 text-[11px] text-gray-500" data-bot-items-loading>Reading {host ? `${host.hostName}'s` : 'the'} checklists…</p>}
+            {problem && <p className="mt-1 px-1 text-ds-meta text-amber-300" role="alert" data-bot-items-problem>{items && items.length > 0 ? `Last list shown — ${problem}` : problem}</p>}
+            {items === null && !problem && <p className="mt-2 px-1 text-ds-meta text-gray-500" data-bot-items-loading>Reading {host ? `${host.hostName}'s` : 'the'} checklists…</p>}
             {sections.needsYou.length > 0 && (
                 <Part name="needs-you" count={sections.needsYou.length} folded={isFolded('needs-you')} onToggle={toggle}>
                     {questions.map((item) => (
@@ -197,16 +198,16 @@ export function SidebarBotItems({ anchor, bot, host, openedAt, items, problem, o
                         </div>
                     ))}
                     {questions.length < sections.needsYou.length && (
-                        <button type="button" data-bot-items-all-questions onClick={() => setAllQuestions(true)} className="px-1 py-0.5 rounded text-[11px] text-gray-300 hover:text-white hover:underline underline-offset-2">
+                        <Button data-bot-items-all-questions onClick={() => setAllQuestions(true)} className="my-1">
                             Show all {sections.needsYou.length} questions
-                        </button>
+                        </Button>
                     )}
                 </Part>
             )}
             {items !== null && !(problem && empty) && (
                 <Part name="up-next" count={sections.upNext.length} folded={isFolded('up-next')} onToggle={toggle}>
                     {sections.upNext.length === 0 && (
-                        <p className="px-1 text-[11px] text-gray-500" data-bot-items-empty>
+                        <p className="px-1 text-ds-meta text-gray-500" data-bot-items-empty>
                             Nothing to do yet. Give {bot} work as a checklist item assigned to <span className="font-mono">bot:{bot}</span>.
                         </p>
                     )}
@@ -216,11 +217,11 @@ export function SidebarBotItems({ anchor, bot, host, openedAt, items, problem, o
             {sections.done.length > 0 && (
                 <Part name="done" count={sections.done.length + sections.doneMore} folded={isFolded('done')} onToggle={toggle}>
                     {sections.done.map((item) => itemLine(item))}
-                    {sections.doneMore > 0 && <p className="px-1 text-[10.5px] text-gray-500" data-bot-items-done-more={sections.doneMore}>and {sections.doneMore} more</p>}
+                    {sections.doneMore > 0 && <p className="px-1 text-ds-meta text-gray-500" data-bot-items-done-more={sections.doneMore}>and {sections.doneMore} more</p>}
                 </Part>
             )}
             {onOpenChecklist && items && items.length > 0 && (
-                <p className="mt-2 px-1 flex items-center gap-1 text-[10.5px] text-gray-500">
+                <p className="mt-2 px-1 flex items-center gap-1 text-ds-meta text-gray-500">
                     <ListChecks size={11} /> A row opens its checklist.
                 </p>
             )}

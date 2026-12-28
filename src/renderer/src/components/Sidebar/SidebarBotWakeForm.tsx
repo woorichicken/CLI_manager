@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react'
+import { Button, Input } from '../ui'
 import { wakePromptProblem } from '../../utils/bots'
 import { sendWake, typeWake, useWakeDraft, wakeText } from '../../utils/wakeDrafts'
 
@@ -36,7 +37,7 @@ export function SidebarBotWakeForm({ botKey, name, where, send, onClose }: Sideb
     return (
         <>
             <div
-                className="ml-6 mr-1 my-0.5 flex items-center gap-1"
+                className="ml-6 mr-1 my-0.5 flex items-center gap-2"
                 data-sidebar-bot-wake-form
                 onKeyDown={(event) => {
                     if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
@@ -45,7 +46,7 @@ export function SidebarBotWakeForm({ botKey, name, where, send, onClose }: Sideb
                     onClose()
                 }}
             >
-                <input
+                <Input
                     autoFocus
                     data-sidebar-bot-wake-input
                     value={prompt}
@@ -58,19 +59,17 @@ export function SidebarBotWakeForm({ botKey, name, where, send, onClose }: Sideb
                     }}
                     placeholder={question}
                     aria-label={question}
-                    className="flex-1 min-w-0 h-6 rounded bg-black/30 px-1.5 text-[11px] text-gray-200 placeholder:text-gray-500 outline-none focus:ring-1 focus:ring-blue-400/50"
+                    className="flex-1 placeholder:text-gray-500"
                 />
-                <button
-                    type="button"
+                <Button
                     data-sidebar-bot-wake-send
                     disabled={busy || wakePromptProblem(prompt) !== null}
                     onClick={() => void wake()}
-                    className="shrink-0 h-6 px-2 rounded border border-white/10 text-[11px] text-gray-300 hover:bg-white/10 disabled:opacity-40"
                 >
                     {busy ? 'Waking…' : 'Wake'}
-                </button>
+                </Button>
             </div>
-            {message && <p className="ml-6 text-[10.5px] text-gray-400" data-sidebar-bot-message>{message.text}</p>}
+            {message && <p className="ml-6 text-ds-meta text-gray-400" data-sidebar-bot-message>{message.text}</p>}
         </>
     )
 }

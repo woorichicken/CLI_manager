@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Locator, type Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -72,6 +72,147 @@ test.describe('T791 bot screen', () => {
         if (ctx) await closeApp(ctx)
         ctx = undefined
         for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+    })
+
+    test('T791 bot controls and focus fit a 256 px sidebar and 900 and 760 px Bots tabs', async () => {
+        const home = tempDir('t791-width-')
+        const name = 'release-notes-for-mobile-clients'
+        const displayName = 'Mobile release notes and translations'
+        const folder = path.join(home, 'bots', name)
+        fs.mkdirSync(folder, { recursive: true })
+        fs.writeFileSync(path.join(folder, 'bot.json'), JSON.stringify({ displayName, command: 'claude --model haiku' }))
+        fs.writeFileSync(path.join(folder, 'SOUL.md'), 'Review the release notes.')
+        fs.writeFileSync(path.join(folder, 'MEMORY.md'), 'New versions ship on Tuesdays.')
+        ctx = await launchAppWithWorkspaces([{ id: 'ws', name: 'Mobile', path: home, sessions: [{ id: 'person', name: 'Person' }] }], {
+            settings: { showHomeWorkspace: false },
+            env: { HOME: home, CLIMANAGER_HOME: home, ...fakeAgentShell(home).env }
+        })
+        const { app, page } = ctx
+        await resizeMainWindow(app, 1200, 800)
+
+        const fits = async (area: Locator, state: string) => {
+            const outside = await area.evaluate(root => {
+                const limits = root.getBoundingClientRect()
+                const panel = root.closest('[data-sidebar-bots-scroll], [data-bot-detail], [data-bots-page]')!.getBoundingClientRect()
+                const failures: string[] = []
+                if (limits.left < panel.left - 1 || limits.right > panel.right + 1) failures.push('outside panel')
+                if (root.scrollWidth > root.clientWidth + 1) failures.push(`content ${root.scrollWidth} > ${root.clientWidth}`)
+                for (const el of Array.from(root.querySelectorAll('button, input, textarea'))) {
+                    const box = el.getBoundingClientRect()
+                    if (!box.width || !box.height) continue
+                    const clipped = el.tagName === 'BUTTON' && el.scrollWidth > el.clientWidth + 1
+                    if (clipped || box.left < limits.left - 1 || box.right > limits.right + 1) {
+                        failures.push(`${el.outerHTML.split('>')[0]} (${box.left}–${box.right})`)
+                    }
+                }
+                return failures
+            })
+            expect.soft(outside, state).toEqual([])
+        }
+
+        const sidebar = page.locator('[data-sidebar-bots]')
+        const row = sidebar.locator(`[data-sidebar-bot="${name}"] [data-sidebar-bot-row]`)
+        await expect(row).toContainText(displayName, { timeout: 15_000 })
+        await expect.poll(() => sidebar.evaluate(el => el.closest('.glass-panel')!.getBoundingClientRect().width)).toBe(256)
+        const add = sidebar.locator('[data-sidebar-bots-new]')
+        await add.click()
+        const newName = sidebar.locator('[data-bots-new-name]')
+        await expect(newName).toBeFocused()
+        await expect(newName).toBeInViewport({ ratio: 1 })
+        await expect(sidebar.locator('[data-bots-new-create]')).toBeInViewport({ ratio: 1 })
+        await fits(sidebar.locator('[data-sidebar-bots-scroll]'), 'New bot')
+        await newName.fill('release-notes-for-desktop')
+        const soul = sidebar.locator('[data-bots-new-soul]')
+        await expect(soul).toHaveAttribute('rows', '3')
+        await expect(soul).toHaveCSS('height', '56px')
+        await expect(soul).toHaveCSS('resize', 'vertical')
+        await expect(soul).toHaveCSS('font-family', await newName.evaluate(el => getComputedStyle(el).fontFamily))
+        await soul.fill('Summarize the changes for desktop users.')
+        await expect(sidebar.locator('[data-bots-new-create]')).toBeEnabled()
+        await fits(sidebar.locator('[data-bots-new-form]'), 'New bot ready to create')
+        await soul.press('Escape')
+        await expect(add).toBeFocused()
+
+        await row.click({ button: 'right' })
+        await page.locator('[data-sidebar-bot-wake]').click()
+        const wake = sidebar.locator('[data-sidebar-bot-wake-input]')
+        await expect(wake).toBeFocused()
+        await wake.fill('Check the newest translations for the mobile release notes.')
+        await fits(sidebar.locator('[data-sidebar-bot-wake-form]'), 'Sidebar Wake')
+        await wake.press('Escape')
+        await expect(row).toBeFocused()
+
+        await sidebar.locator('[data-sidebar-bots-settings]').click()
+        const tab = page.locator('[data-bots-page]')
+        const detail = tab.locator(`[data-bot-detail="${name}"]`)
+        await tab.locator(`[data-bots-page-row="${name}"]`).click()
+        await expect(detail.locator('[data-bot-command]')).toHaveText('claude --model haiku')
+        const copy = detail.getByRole('button', { name: 'Copy home folder', exact: true })
+        const homeHeight = () => copy.evaluate(el => el.closest('dd')!.getBoundingClientRect().height)
+        const frame = await tab.evaluate(el => window.innerWidth - el.getBoundingClientRect().width)
+        for (const width of [900, 760, 900 - frame, 760 - frame]) {
+            await resizeMainWindow(app, width + frame, 800)
+            await expect.poll(() => tab.evaluate(el => el.getBoundingClientRect().width)).toBe(width)
+            await fits(tab.locator('[data-bots-page-list]'), `list at ${width}`)
+            if (width + frame === 900 || width + frame === 760) {
+                await expect(copy).toHaveText('')
+                const height = await homeHeight()
+                for (const result of ['Copied', 'Could not copy']) {
+                    await page.evaluate(fail => {
+                        Object.defineProperty(navigator, 'clipboard', {
+                            configurable: true,
+                            value: { writeText: async () => { if (fail) throw new Error('Clipboard unavailable') } }
+                        })
+                    }, result === 'Could not copy')
+                    await copy.click()
+                    await expect(copy).toHaveText(result)
+                    expect.soft(await homeHeight(), result + ' at ' + (width + frame)).toBe(height)
+                }
+                await expect(copy).toHaveText('')
+                expect(await homeHeight()).toBe(height)
+            }
+            if (width + frame === 760) {
+                const edit = await detail.locator('[data-bot-edit="command"]').boundingBox()
+                const open = await detail.locator('[data-bot-open-editor="command"]').boundingBox()
+                expect.soft(open!.y - edit!.y - edit!.height).toBe(8)
+            }
+            const prompt = detail.locator('[data-bot-wake-input]')
+            await prompt.click()
+            await expect(prompt).toBeFocused()
+            await fits(detail, `detail at ${width}`)
+            await detail.locator('[data-bot-edit="profile"]').click()
+            const title = detail.locator('[data-bot-display-name-input]')
+            await expect(title).toBeFocused()
+            await title.fill(displayName + ' v2')
+            await expect(detail.locator('[data-bot-profile-save]')).toBeEnabled()
+            await fits(detail.locator('[data-bot-profile-form]'), `profile at ${width}`)
+            await title.press('Escape')
+            await detail.locator('[data-bot-edit="command"]').click()
+            const command = detail.locator('[data-bot-edit-text="command"]')
+            await expect(command).toBeFocused()
+            await command.fill('claude --model sonnet')
+            await expect(detail.locator('[data-bot-command-save]')).toBeEnabled()
+            await fits(detail.locator('[data-bot-command-editing]'), `command at ${width}`)
+            const cancel = detail.locator('[data-bot-command-cancel]')
+            if (width + frame === 900) {
+                const save = await detail.locator('[data-bot-command-save]').boundingBox()
+                expect.soft((await cancel.boundingBox())!.y).toBe(save!.y)
+            }
+            await cancel.click()
+            for (const file of ['memory', 'soul']) {
+                const editor = detail.locator(`[data-bot-file="${file}"]`)
+                await editor.locator('[data-bot-edit]').click()
+                const text = editor.locator('[data-bot-edit-text]')
+                await expect(text).toBeFocused()
+                await expect(text).toHaveCSS('height', '288px')
+                await expect(text).toHaveCSS('resize', 'vertical')
+                await expect(text).toHaveCSS('font-family', /mono/i)
+                await text.fill('Keep the original wording for product names.')
+                await expect(editor.locator('[data-bot-edit-save]')).toBeEnabled()
+                await fits(editor, `${file} at ${width}`)
+                await editor.locator('[data-bot-edit-cancel]').click()
+            }
+        }
     })
 
     test('Bot settings… opens the Bots tab: notes, items, Autocron jobs with Run now · Pause · New, Wake…, View ▾', async () => {

@@ -112,8 +112,8 @@ export function SidebarRemoteBotRow({ host, bot, sessionId, active, opening, rev
                     }}
                 />
             )}
-            {message && (!message.bad || (stillBad && !waking)) && <p className="ml-6 text-[10.5px] text-gray-400" data-sidebar-bot-message>{message.text}</p>}
-            {problem && <p className="ml-6 text-[10.5px] text-amber-300" role="alert" data-sidebar-bot-problem>{problem}</p>}
+            {message && (!message.bad || (stillBad && !waking)) && <p className="ml-6 text-ds-meta text-gray-400" data-sidebar-bot-message>{message.text}</p>}
+            {problem && <p className="ml-6 text-ds-meta text-amber-300" role="alert" data-sidebar-bot-problem>{problem}</p>}
         </div>
     )
 }

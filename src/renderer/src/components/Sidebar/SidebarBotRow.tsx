@@ -118,7 +118,7 @@ export function BotItemsCount({ rowRef, needsYou, openItems, pressed, onPress, w
             onKeyDown={(event) => event.stopPropagation()}
             title={label}
             aria-label={label}
-            className={`inline-flex items-center justify-center gap-[3px] min-w-[18px] h-[16px] px-[5px] rounded-full text-[10px] leading-[16px] tabular-nums ${look} ${pressed === part ? 'ring-1 ring-white/40' : ''}`}
+            className={`inline-flex items-center justify-center gap-[3px] min-w-[18px] h-[16px] px-[5px] rounded-full text-ds-meta leading-[16px] tabular-nums ${look} ${pressed === part ? 'ring-1 ring-white/40' : ''}`}
         >
             {icon}
             {n}
@@ -203,8 +203,8 @@ export function SidebarBotRow({ bot, sessionId, active, opening, revealed, onOpe
                     onClose={closeWake}
                 />
             )}
-            {message && (!message.bad || (stillBad && !waking)) && <p className="ml-6 text-[10.5px] text-gray-400" data-sidebar-bot-message>{message.text}</p>}
-            {problem && <p className="ml-6 text-[10.5px] text-amber-300" role="alert" data-sidebar-bot-problem>{problem}</p>}
+            {message && (!message.bad || (stillBad && !waking)) && <p className="ml-6 text-ds-meta text-gray-400" data-sidebar-bot-message>{message.text}</p>}
+            {problem && <p className="ml-6 text-ds-meta text-amber-300" role="alert" data-sidebar-bot-problem>{problem}</p>}
         </div>
     )
 }

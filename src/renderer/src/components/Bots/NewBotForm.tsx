@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { Button, Input, TextArea } from '../ui'
 import { Check, Copy } from 'lucide-react'
 import { BOT_SOUL_MAX } from '../../../../shared/bots'
 import { botNameProblem } from '../../utils/bots'
@@ -58,34 +59,32 @@ export function NewBotForm({ root, taken, onDone }: NewBotFormProps): React.Reac
             }}
             className="rounded-[7px] border border-blue-400/30 bg-blue-500/[0.04] p-2 space-y-2"
         >
-            <div className="flex items-center justify-between gap-2">
-                <span className="text-xs text-gray-200">New bot</span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-ds-control text-gray-200">New bot</span>
                 <span title={wrongName ?? 'What to tell an agent so it makes the bot, to paste to it — a name and words typed here go with it'}>
-                    <button
-                        type="button"
+                    <Button
                         data-bots-new-copy
                         disabled={wrongName !== null}
                         onClick={() => void copyForAgent()}
-                        className="inline-flex items-center gap-1 h-6 px-1.5 rounded border border-white/10 text-[11px] text-gray-300 hover:text-white hover:border-white/25 disabled:opacity-40 whitespace-nowrap"
                     >
                         {copied === 'yes' ? <Check size={11} /> : <Copy size={11} />}
                         {copied === 'yes' ? 'Copied' : copied === 'failed' ? 'Could not copy' : 'Copy for agent'}
-                    </button>
+                    </Button>
                 </span>
             </div>
-            <input
+            <Input
                 autoFocus
                 data-bots-new-name
                 value={name}
                 onChange={(event) => { setName(event.target.value.trim().toLowerCase()); setError(null) }}
                 placeholder="name, e.g. release-notes"
                 aria-label="Bot name"
-                className="w-full h-7 rounded bg-black/30 px-2 text-xs text-gray-200 placeholder:text-gray-500 outline-none focus:ring-1 focus:ring-blue-400/50"
+                className="placeholder:text-gray-500"
             />
-            <p className="text-[10.5px] text-gray-500 break-words" data-bots-new-hint>
+            <p className="text-ds-meta text-gray-500 break-words" data-bots-new-hint>
                 {name && problem ? problem : `Lowercase letters, digits and dashes. Its home: ${root ? `${root}/` : ''}${name || '<name>'}/`}
             </p>
-            <textarea
+            <TextArea
                 data-bots-new-soul
                 value={soul}
                 onChange={(event) => setSoul(event.target.value)}
@@ -93,14 +92,14 @@ export function NewBotForm({ root, taken, onDone }: NewBotFormProps): React.Reac
                 rows={3}
                 placeholder="Who it is and what it does (SOUL.md) — optional, a starter is written without it"
                 aria-label="SOUL.md"
-                className="w-full resize-y rounded bg-black/30 px-2 py-1 text-xs text-gray-200 placeholder:text-gray-500 outline-none focus:ring-1 focus:ring-blue-400/50"
+                className="!resize-y !py-[3px] placeholder:text-gray-500"
             />
-            {error && <p className="text-[10.5px] text-red-300" data-bots-new-error>{error}</p>}
-            <div className="flex justify-end gap-1.5">
-                <button type="button" onClick={() => onDone(null)} className="h-6 px-2 rounded text-[11px] text-gray-400 hover:bg-white/10">Cancel</button>
-                <button type="submit" data-bots-new-create disabled={problem !== null || busy} className="h-6 px-2.5 rounded bg-blue-600 text-[11px] text-white hover:bg-blue-500 disabled:opacity-40">
+            {error && <p className="text-ds-meta text-red-300" data-bots-new-error>{error}</p>}
+            <div className="flex flex-wrap justify-end gap-2">
+                <Button onClick={() => onDone(null)}>Cancel</Button>
+                <Button type="submit" data-bots-new-create disabled={problem !== null || busy} variant="primary">
                     {busy ? 'Creating…' : 'Create'}
-                </button>
+                </Button>
             </div>
         </form>
     )
