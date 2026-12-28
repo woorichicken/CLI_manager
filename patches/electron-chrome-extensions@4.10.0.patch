@@ -96,38 +96,41 @@ diff --git a/dist/esm/index.mjs b/dist/esm/index.mjs
 +const debug4 = () => () => {};
  var d4 = debug4("electron-chrome-extensions:tabs");
  var _TabsAPI = class _TabsAPI {
-@@ -812,14 +821,9 @@
-     const handle = this.ctx.router.apiHandler();
-     handle("tabs.get", this.get.bind(this));
--    handle("tabs.getAllInWindow", this.getAllInWindow.bind(this));
+@@ -815,5 +824,4 @@
      handle("tabs.getCurrent", this.getCurrent.bind(this));
      handle("tabs.create", this.create.bind(this));
 -    handle("tabs.insertCSS", this.insertCSS.bind(this));
--    handle("tabs.query", this.query.bind(this));
--    handle("tabs.reload", this.reload.bind(this));
-     handle("tabs.update", this.update.bind(this));
-     handle("tabs.remove", this.remove.bind(this));
--    handle("tabs.goForward", this.goForward.bind(this));
--    handle("tabs.goBack", this.goBack.bind(this));
-+    handle("tabs.query", this.query.bind(this));
-     this.ctx.store.on("tab-added", this.observeTab.bind(this));
-   }
-@@ -860,4 +864,5 @@
+     handle("tabs.query", this.query.bind(this));
+     handle("tabs.reload", this.reload.bind(this));
+@@ -860,4 +868,5 @@
        this.onUpdated(tabId);
      };
 +    tab.on("did-navigate", () => { tab.favicon = void 0; });
      tab.on("page-favicon-updated", faviconHandler);
      tab.once("destroyed", () => {
-@@ -945,14 +950,9 @@
-     return tabDetails;
+@@ -870,5 +879,4 @@
+     });
+     this.onCreated(tabId);
+-    this.onActivated(tabId);
+     d4(`Observing tab[${tabId}][${tab.getType()}] ${tab.getURL()}`);
    }
+@@ -939,20 +947,11 @@
+     const url = details.url ? validateExtensionUrl(details.url, event.extension) : void 0;
+     const tab = await this.ctx.store.createTab({ ...details, url });
+-    const tabDetails = this.getTabDetails(tab);
+-    if (details.active) {
+-      queueMicrotask(() => this.onActivated(tab.id));
+-    }
+-    return tabDetails;
+-  }
 -  insertCSS(event, tabId, details) {
 -    const tab = this.ctx.store.getTabById(tabId);
 -    if (!tab) return;
 -    if (details.code) {
 -      tab.insertCSS(details.code);
 -    }
--  }
++    return this.getTabDetails(tab);
+   }
    query(event, info = {}) {
      const isSet = (value) => typeof value !== "undefined";
 -    const filteredTabs = Array.from(this.ctx.store.tabs).map(this.getTabDetails.bind(this)).filter((tab) => {
@@ -136,13 +139,27 @@ diff --git a/dist/esm/index.mjs b/dist/esm/index.mjs
 +    ).filter((tab) => {
        if (!tab) return false;
        if (isSet(info.active) && info.active !== tab.active) return false;
-@@ -967,4 +967,5 @@
+@@ -967,4 +966,5 @@
        if (isSet(info.groupId) && info.groupId !== tab.groupId) return false;
        if (isSet(info.status) && info.status !== tab.status) return false;
 +      if ((isSet(info.title) || isSet(info.url)) && !tab.url) return false;
        if (isSet(info.title) && typeof info.title === "string" && typeof tab.title === "string") {
          if (!matchesTitlePattern(info.title, tab.title)) return false;
-@@ -1004,25 +1005,29 @@
+@@ -994,9 +994,8 @@
+   }
+   reload(event, arg1, arg2) {
+-    const tabId = typeof arg1 === "number" ? arg1 : void 0;
+-    const reloadProperties = typeof arg1 === "object" ? arg1 : typeof arg2 === "object" ? arg2 : {};
+-    const tab = tabId ? this.ctx.store.getTabById(tabId) : this.ctx.store.getActiveTabOfCurrentWindow();
+-    if (!tab) return;
+-    if (reloadProperties?.bypassCache) {
++    const propertiesOnly = arg1 && typeof arg1 === "object" && !Array.isArray(arg1) && arg2 === void 0;
++    const tab = this.navigationTab(event, propertiesOnly ? void 0 : arg1);
++    const reloadProperties = propertiesOnly ? arg1 : arg2;
++    if (reloadProperties?.bypassCache === true) {
+       tab.reloadIgnoringCache();
+     } else {
+@@ -1004,37 +1003,48 @@
      }
    }
 +  writableTab(event, tab) {
@@ -157,22 +174,25 @@ diff --git a/dist/esm/index.mjs b/dist/esm/index.mjs
 -    tabId = tab.id;
 -    const props = updateProperties;
 -    const url = props.url ? validateExtensionUrl(props.url, event.extension) : void 0;
--    if (url) await tab.loadURL(url);
 +    const implicit = arg1 && typeof arg1 === "object" && !Array.isArray(arg1) && arg2 === void 0;
 +    const props = implicit ? arg1 : arg2;
 +    const tab = this.writableTab(event, implicit ? this.ctx.store.getActiveTabOfCurrentWindow() : this.ctx.store.getTabById(arg1));
++    let url;
 +    if (props.url !== void 0) {
 +      if (typeof props.url !== "string") throw new Error("Invalid URL");
-+      const url = validateExtensionUrl(props.url, event.extension);
++      url = validateExtensionUrl(props.url, event.extension);
 +      if (url.startsWith("chrome-extension:") !== tab.getURL().startsWith("chrome-extension:")) {
 +        return this.create(event, { url, active: props.active !== false });
 +      }
-+      await tab.loadURL(url);
 +    }
++    if (props.active) {
++      this.ctx.store.impl.selectTab?.(tab, this.ctx.store.tabToWindow.get(tab));
++      this.onActivated(tab.id);
++    }
+     if (url) await tab.loadURL(url);
      if (typeof props.muted === "boolean") tab.setAudioMuted(props.muted);
 -    if (props.active) this.onActivated(tabId);
 -    this.onUpdated(tabId);
-+    if (props.active) this.onActivated(tab.id);
 +    this.onUpdated(tab.id);
      return this.createTabDetails(tab);
    }
@@ -186,15 +206,48 @@ diff --git a/dist/esm/index.mjs b/dist/esm/index.mjs
 +    const tabs = ids.map(tabId => this.writableTab(event, this.ctx.store.getTabById(tabId)));
 +    for (const tab of new Set(tabs)) this.ctx.store.removeTab(tab);
    }
-   goForward(event, arg1) {
-@@ -1115,5 +1120,5 @@
+-  goForward(event, arg1) {
+-    const tabId = typeof arg1 === "number" ? arg1 : void 0;
+-    const tab = tabId ? this.ctx.store.getTabById(tabId) : this.ctx.store.getActiveTabOfCurrentWindow();
+-    if (!tab) return;
+-    tab.navigationHistory.goForward();
++  navigationTab(event, tabId) {
++    const store = this.ctx.store;
++    const tab = tabId == null ? store.getActiveTabOfCurrentWindow() : store.getTabById(tabId);
++    return this.writableTab(event, tab);
+   }
+-  goBack(event, arg1) {
+-    const tabId = typeof arg1 === "number" ? arg1 : void 0;
+-    const tab = tabId ? this.ctx.store.getTabById(tabId) : this.ctx.store.getActiveTabOfCurrentWindow();
+-    if (!tab) return;
+-    tab.navigationHistory.goBack();
++  goForward(event, tabId) {
++    const { navigationHistory } = this.navigationTab(event, tabId);
++    if (!navigationHistory.canGoForward()) throw new Error("No page in history");
++    navigationHistory.goForward();
++  }
++  goBack(event, tabId) {
++    const { navigationHistory } = this.navigationTab(event, tabId);
++    if (!navigationHistory.canGoBack()) throw new Error("No page in history");
++    navigationHistory.goBack();
+   }
+   onCreated(tabId) {
+@@ -1115,5 +1125,5 @@
  // src/browser/api/web-navigation.ts
  import * as electron from "electron";
 -import debug5 from "debug";
 +const debug5 = () => () => {};
  var d5 = debug5("electron-chrome-extensions:webNavigation");
  var getFrame = (frameProcessId, frameRoutingId) => electron.webFrameMain.fromId(frameProcessId, frameRoutingId);
-@@ -1701,9 +1706,9 @@
+@@ -1424,7 +1434,4 @@
+     if (tab.id !== prevActiveTab?.id) {
+       this.emit("active-tab-changed", tab, win);
+-      if (typeof this.impl.selectTab === "function") {
+-        this.impl.selectTab(tab, win);
+-      }
+     }
+   }
+@@ -1701,9 +1708,9 @@
  import * as path2 from "node:path";
  import { app as app2 } from "electron";
 -import debug7 from "debug";
@@ -207,7 +260,7 @@ diff --git a/dist/esm/index.mjs b/dist/esm/index.mjs
 +const debug6 = () => () => {};
  var d6 = debug6("electron-chrome-extensions:winreg");
  function readRegistryKey(hive, path4, key) {
-@@ -1917,30 +1922,4 @@
+@@ -1917,30 +1924,4 @@
      super();
      this.ctx = ctx;
 -    this.hostMap = {};
@@ -238,7 +291,7 @@ diff --git a/dist/esm/index.mjs b/dist/esm/index.mjs
 -    };
      this.openOptionsPage = async ({ extension }) => {
        const manifest = getExtensionManifest(extension);
-@@ -1954,81 +1933,16 @@
+@@ -1954,81 +1935,22 @@
      };
      const handle = this.ctx.router.apiHandler();
 -    handle("runtime.connectNative", this.connectNative, { permission: "nativeMessaging" });
@@ -289,7 +342,16 @@ diff --git a/dist/esm/index.mjs b/dist/esm/index.mjs
 -    const cookies = await this.cookies.get({
 -      url: details.url,
 -      name: details.name
--    });
++    const handle = ctx.router.apiHandler();
++    for (const name of ["cookies.get", "cookies.getAll", "cookies.set", "cookies.remove"]) {
++      handle(name, () => { throw new Error("Cookie policy required"); });
++    }
++    handle("cookies.getAllCookieStores", () => {
++      const tabIds = Array.from(ctx.store.tabs)
++        .filter(tab => !tab.isDestroyed() && tab.session === ctx.session)
++        .map(tab => tab.id);
++      return [{ id: "0", tabIds }];
+     });
 -    return cookies.length > 0 ? createCookieDetails(cookies[0]) : null;
 -  }
 -  async getAll(event, details) {
@@ -319,14 +381,10 @@ diff --git a/dist/esm/index.mjs b/dist/esm/index.mjs
 -  async getAllCookieStores(event) {
 -    const tabIds = Array.from(this.ctx.store.tabs).map((tab) => tab.isDestroyed() ? void 0 : tab.id).filter(Boolean);
 -    return [{ id: "0" /* Default */, tabIds }];
-+    const handle = ctx.router.apiHandler();
-+    for (const name of ["cookies.get", "cookies.getAll", "cookies.set", "cookies.remove"]) {
-+      handle(name, () => { throw new Error("Cookie policy required"); });
-+    }
 +    ctx.router.policy.watch(change => ctx.router.broadcastEvent("cookies.onChanged", change));
    }
  };
-@@ -2203,5 +2117,5 @@
+@@ -2203,5 +2125,5 @@
  // src/browser/router.ts
  import { app as app4, ipcMain } from "electron";
 -import debug8 from "debug";
@@ -334,7 +392,7 @@ diff --git a/dist/esm/index.mjs b/dist/esm/index.mjs
 -
 +
  // src/browser/partition.ts
-@@ -2216,8 +2130,4 @@
+@@ -2216,8 +2138,4 @@
 -
 +
  // src/browser/router.ts
@@ -344,42 +402,42 @@ diff --git a/dist/esm/index.mjs b/dist/esm/index.mjs
 -};
  var getSessionFromEvent = (event) => {
    if (event.type === "service-worker") {
-@@ -2226,4 +2136,8 @@
-     return event.sender.session;
+@@ -2227,4 +2145,8 @@
    }
-+};
+ };
 +var fromExtension = (event, id) => {
 +  const source = event.type === "frame" ? event.senderFrame?.url : event.serviceWorker?.scope;
 +  return typeof id === "string" && /^[a-p]{32}$/.test(id) && source?.startsWith("chrome-extension://" + id + "/");
- };
++};
  var d8 = debug8("electron-chrome-extensions:router");
-@@ -2246,4 +2160,5 @@
+ var DEFAULT_SESSION = "_self";
+@@ -2246,4 +2168,5 @@
      };
      this.onAddListener = (event, extensionId, eventName) => {
 +      if (!fromExtension(event, extensionId)) return;
        const observer = this.sessionMap.get(getSessionFromEvent(event));
        const listener = event.type === "frame" ? {
-@@ -2258,4 +2173,5 @@
+@@ -2258,4 +2181,5 @@
      };
      this.onRemoveListener = (event, extensionId, eventName) => {
 +      if (!fromExtension(event, extensionId)) return;
        const observer = this.sessionMap.get(getSessionFromEvent(event));
        const listener = event.type === "frame" ? {
-@@ -2270,5 +2186,5 @@
+@@ -2270,5 +2194,5 @@
      };
      ipcMain.handle("crx-msg", this.onRouterMessage);
 -    ipcMain.handle("crx-msg-remote", this.onRemoteMessage);
 +
      ipcMain.on("crx-add-listener", this.onAddListener);
      ipcMain.on("crx-remove-listener", this.onRemoveListener);
-@@ -2291,5 +2207,5 @@
+@@ -2291,5 +2215,5 @@
          this.workers.add(serviceWorker);
          serviceWorker.ipc.handle("crx-msg", this.onRouterMessage);
 -        serviceWorker.ipc.handle("crx-msg-remote", this.onRemoteMessage);
 +
          serviceWorker.ipc.on("crx-add-listener", this.onAddListener);
          serviceWorker.ipc.on("crx-remove-listener", this.onRemoveListener);
-@@ -2311,5 +2227,6 @@
+@@ -2311,5 +2235,6 @@
  };
  var ExtensionRouter = class {
 -  constructor(session2, delegate = RoutingDelegate.get()) {
@@ -387,7 +445,7 @@ diff --git a/dist/esm/index.mjs b/dist/esm/index.mjs
 +    this.policy = policy;
      this.session = session2;
      this.delegate = delegate;
-@@ -2326,4 +2243,7 @@
+@@ -2326,4 +2251,7 @@
      this.extensionWorkers = /* @__PURE__ */ new Set();
      this.delegate.addObserver(this);
 +    session2.extensions.on("extension-unloaded", (_, extension) => {
@@ -395,7 +453,7 @@ diff --git a/dist/esm/index.mjs b/dist/esm/index.mjs
 +    });
      const sessionExtensions = session2.extensions || session2;
      sessionExtensions.on("extension-unloaded", (event, extension) => {
-@@ -2379,7 +2299,5 @@
+@@ -2379,7 +2307,5 @@
      const sessionExtensions = session2.extensions || session2;
      const extension = sessionExtensions.getExtension(extensionId);
 -    if (!extension) {
@@ -404,13 +462,13 @@ diff --git a/dist/esm/index.mjs b/dist/esm/index.mjs
 +    if (!extension || !this.policy.accepts(extension, eventName)) return;
      if (!listeners.has(eventName)) {
        listeners.set(eventName, []);
-@@ -2422,4 +2340,5 @@
+@@ -2422,4 +2348,5 @@
    async onExtensionMessage(event, extensionId, handlerName, ...args) {
      const { session: session2 } = this;
 +    if (!fromExtension(event, extensionId)) throw new Error("Extension context required");
      const eventSession = getSessionFromEvent(event);
      const eventSessionExtensions = eventSession.extensions || eventSession;
-@@ -2441,9 +2360,10 @@
+@@ -2441,9 +2368,10 @@
      }
      const extEvent = event.type === "frame" ? { type: event.type, sender: event.sender, extension } : { type: event.type, sender: event.serviceWorker, extension };
 -    const result = await handler.callback(extEvent, ...args);
@@ -422,7 +480,7 @@ diff --git a/dist/esm/index.mjs b/dist/esm/index.mjs
 +    if (!this.policy.supports(name)) return;
      this.handlers.set(name, {
        callback,
-@@ -2476,8 +2396,16 @@
+@@ -2476,8 +2404,16 @@
          continue;
        }
 +      const extension = this.session.extensions.getExtension(extensionId);
@@ -440,21 +498,21 @@ diff --git a/dist/esm/index.mjs b/dist/esm/index.mjs
 +          deliver(serviceWorker, serviceWorker.scope);
          }).catch((error) => {
            d8("failed to send %s to %s", eventName, extensionId);
-@@ -2489,5 +2417,5 @@
+@@ -2489,5 +2425,5 @@
            return;
          }
 -        listener.host.send(ipcName, ...args);
 +        deliver(listener.host, listener.host.getURL());
        }
        sentCount++;
-@@ -2580,6 +2508,4 @@
+@@ -2580,6 +2516,4 @@
      handle("permissions.contains", this.contains);
      handle("permissions.getAll", this.getAll);
 -    handle("permissions.remove", this.remove);
 -    handle("permissions.request", this.request);
      const sessionExtensions = ctx.session.extensions || ctx.session;
      sessionExtensions.getAllExtensions().forEach((ext) => this.processExtension(ext));
-@@ -2607,21 +2533,6 @@
+@@ -2607,21 +2541,6 @@
    }
  }
 -function resolvePreloadPath(modulePath) {
@@ -478,14 +536,14 @@ diff --git a/dist/esm/index.mjs b/dist/esm/index.mjs
 +  return path3.join(__dirname, "chrome-extension-api.preload.js");
  }
  var sessionMap = /* @__PURE__ */ new WeakMap();
-@@ -2666,5 +2577,5 @@
+@@ -2666,5 +2585,5 @@
      }
      sessionMap.set(session2, this);
 -    const router = new ExtensionRouter(session2);
 +    const router = new ExtensionRouter(session2, impl.policy);
      const store = new ExtensionStore(impl);
      this.ctx = {
-@@ -2675,9 +2586,7 @@
+@@ -2675,9 +2594,7 @@
      };
      this.api = {
 -      browserAction: new BrowserActionAPI(this.ctx),
@@ -496,14 +554,18 @@ diff --git a/dist/esm/index.mjs b/dist/esm/index.mjs
 +
        permissions: new PermissionsAPI(this.ctx),
        runtime: new RuntimeAPI(this.ctx),
-@@ -2687,5 +2596,5 @@
+@@ -2686,6 +2603,9 @@
+       windows: new WindowsAPI(this.ctx)
      };
++    router.apiHandler()("browserAction.getUserSettings", ({ extension }) => ({
++      isOnToolbar: impl.isOnToolbar(extension.id)
++    }));
      this.listenForExtensions();
 -    this.prependPreload(opts.modulePath);
 +    this.prependPreload();
    }
    listenForExtensions() {
-@@ -2695,7 +2604,8 @@
+@@ -2695,7 +2615,8 @@
      });
    }
 -  async prependPreload(modulePath) {
@@ -513,7 +575,7 @@ diff --git a/dist/esm/index.mjs b/dist/esm/index.mjs
 +    if (!existsSync(preloadPath)) throw new Error("Missing extension preload");
      if ("registerPreloadScript" in session2) {
        session2.registerPreloadScript({
-@@ -2763,5 +2673,5 @@
+@@ -2763,5 +2684,5 @@
    getContextMenuItems(webContents2, params) {
      this.checkWebContentsArgument(webContents2);
 -    return this.api.contextMenus.buildMenuItemsForParams(webContents2, params);
@@ -697,8 +759,7 @@ diff --git a/dist/chrome-extension-api.preload.js b/dist/chrome-extension-api.pr
 +          const tabId = typeof args[0] === "number" ? args[0] : args[0]?.tabId;
 +          const current = values.get(tabId)?.[key] ?? values.get(void 0)?.[key] ?? fallback;
 +          return answer(args, Array.isArray(current) ? current.slice() : current);
-         };
--        return api;
++        };
 +        const write = key => (...args) => {
 +          const details = args[0] || {};
 +          const value = details[key];
@@ -708,14 +769,15 @@ diff --git a/dist/chrome-extension-api.preload.js b/dist/chrome-extension-api.pr
 +            values.set(details.tabId, target);
 +          }
 +          return answer(args);
-+        };
+         };
+-        return api;
 +        return {
 +          setTitle: write("title"), getTitle: read("title", defaults.default_title || manifest.name || ""),
 +          setIcon: acknowledge, setPopup: write("popup"), getPopup: read("popup", defaults.default_popup || ""),
 +          setBadgeText: write("text"), getBadgeText: read("text", ""),
 +          setBadgeBackgroundColor: write("color"), getBadgeBackgroundColor: read("color", [0, 0, 0, 0]),
 +          enable: writeEnabled(true), disable: writeEnabled(false), isEnabled: read("enabled", true),
-+          getUserSettings: unavailable, openPopup: unavailable, onClicked: new Event()
++          getUserSettings: invokeExtension2("browserAction.getUserSettings"), openPopup: unavailable, onClicked: new Event()
 +        };
 +        function writeEnabled(enabled) {
 +          return (...args) => {
@@ -774,13 +836,6 @@ diff --git a/dist/chrome-extension-api.preload.js b/dist/chrome-extension-api.pr
 +          })
          },
          cookies: {
-@@ -315,5 +265,5 @@
-               set: invokeExtension2("cookies.set"),
-               remove: invokeExtension2("cookies.remove"),
--              getAllCookieStores: invokeExtension2("cookies.getAllCookieStores"),
-+              getAllCookieStores: unavailable,
-               onChanged: new ExtensionEvent("cookies.onChanged")
-             };
 @@ -325,17 +275,17 @@
              return {
                ...base,
@@ -832,8 +887,8 @@ diff --git a/dist/chrome-extension-api.preload.js b/dist/chrome-extension-api.pr
                getAll: invokeExtension2("permissions.getAll"),
 -              remove: invokeExtension2("permissions.remove"),
 -              request: invokeExtension2("permissions.request"),
-+              remove: unavailable,
-+              request: unavailable,
++              remove: (...args) => answer(args, false),
++              request: (...args) => answer(args, false),
                onAdded: new ExtensionEvent("permissions.onAdded"),
                onRemoved: new ExtensionEvent("permissions.onRemoved")
 @@ -433,16 +383,12 @@
@@ -871,7 +926,7 @@ diff --git a/dist/chrome-extension-api.preload.js b/dist/chrome-extension-api.pr
 +            return { ...base, managed: unsupported, sync: unsupported };
            }
          },
-@@ -464,29 +405,13 @@
+@@ -464,23 +405,7 @@
                ...base,
                create: invokeExtension2("tabs.create"),
 -              executeScript: async function(arg1, arg2, arg3) {
@@ -891,20 +946,10 @@ diff --git a/dist/chrome-extension-api.preload.js b/dist/chrome-extension-api.pr
 -              },
                get: invokeExtension2("tabs.get"),
                getCurrent: invokeExtension2("tabs.getCurrent"),
--              getAllInWindow: invokeExtension2("tabs.getAllInWindow"),
+               getAllInWindow: invokeExtension2("tabs.getAllInWindow"),
 -              insertCSS: invokeExtension2("tabs.insertCSS"),
-+              getAllInWindow: unavailable,
                query: invokeExtension2("tabs.query"),
--              reload: invokeExtension2("tabs.reload"),
-+              reload: unavailable,
-               update: invokeExtension2("tabs.update"),
-               remove: invokeExtension2("tabs.remove"),
--              goBack: invokeExtension2("tabs.goBack"),
--              goForward: invokeExtension2("tabs.goForward"),
-+              goBack: unavailable,
-+              goForward: unavailable,
-               onCreated: new ExtensionEvent("tabs.onCreated"),
-               onRemoved: new ExtensionEvent("tabs.onRemoved"),
+               reload: invokeExtension2("tabs.reload"),
 @@ -495,4 +420,6 @@
                onReplaced: new ExtensionEvent("tabs.onReplaced")
              };
@@ -933,11 +978,12 @@ diff --git a/dist/chrome-extension-api.preload.js b/dist/chrome-extension-api.pr
 diff --git a/dist/types/browser/index.d.ts b/dist/types/browser/index.d.ts
 --- a/dist/types/browser/index.d.ts
 +++ b/dist/types/browser/index.d.ts
-@@ -8,4 +8,14 @@
+@@ -8,4 +8,15 @@
       */
      session?: Electron.Session;
 +    canChangeTab(tab: Electron.WebContents, extensionId: string): boolean;
 +    canChangeWindow(window: Electron.BrowserWindow, extensionId: string): boolean;
++    isOnToolbar(extensionId: string): boolean;
 +    policy: {
 +        supports(name: string): boolean;
 +        accepts(extension: Electron.Extension, name: string): boolean;

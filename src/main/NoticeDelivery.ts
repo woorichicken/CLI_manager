@@ -1,5 +1,5 @@
 import type { Notice, NoticeWaitReason } from '../shared/types'
-import type { NoticeAttempt } from './ConversationService'
+import type { NoticeAttempt, NoticeRetry } from './ConversationService'
 import { noticeActive, noticeLine, releaseLine, targetMatches, typedFromHere, wasReached, type NoticeMac, type NoticeSessionInfo, type NoticeStore } from './NoticeStore'
 
 /** How often the delivery looks again while something is still to type. */
@@ -18,7 +18,7 @@ export interface NoticeDeliveryDeps {
     /** ConversationService.deliverNotice */
     attempt(sessionId: string, text: string, quietMs: number): Promise<NoticeAttempt>
     /** A line went into a session (the Chat marks it as a notice). */
-    onTyped?(sessionId: string, text: string, at: number): void
+    onTyped?(sessionId: string, text: string, at: number, notice: Notice): void
     tickMs?: number
     quietMs?: number
     now?: () => Date
@@ -39,6 +39,7 @@ export class NoticeDelivery {
     private timer: NodeJS.Timeout | null = null
     private running = false
     private stopped = false
+    private readonly drafts = new Map<string, { id: string; line: string; leftAt: number; retry: NoticeRetry }>()
 
     constructor(private readonly deps: NoticeDeliveryDeps) {}
 
@@ -50,6 +51,7 @@ export class NoticeDelivery {
     poke(): void {
         if (this.stopped) return
         if (!this.live()) {
+            this.drafts.clear()
             this.clearTimer()
             return
         }
@@ -59,6 +61,7 @@ export class NoticeDelivery {
 
     stop(): void {
         this.stopped = true
+        this.drafts.clear()
         this.clearTimer()
     }
 
@@ -88,8 +91,12 @@ export class NoticeDelivery {
             this.noteSeen(sessions, notices, now)
             const bySession = new Map<string, Job>()
             for (const job of this.jobsIn(sessions, notices, now)) if (!bySession.has(job.sessionId)) bySession.set(job.sessionId, job)
-            if (bySession.size === 0) live = liveIn(notices, now)
-            const results = await Promise.all([...bySession.values()].map((job) => this.run(job)))
+            const retries = [...this.drafts.keys()].map(id => {
+                bySession.delete(id)
+                return this.finishDraft(id, sessions)
+            })
+            if (!retries.length && !bySession.size) live = liveIn(notices, now)
+            const results = await Promise.all([...retries, ...[...bySession.values()].map((job) => this.run(job))])
             typed = results.filter(Boolean).length
         } finally {
             this.running = false
@@ -161,6 +168,7 @@ export class NoticeDelivery {
             this.wait(job, result.reason, at)
             return false
         }
+        this.deps.onTyped?.(job.sessionId, line, typedAt, fresh)
         if (result.status === 'sent') {
             if (job.kind === 'notice') store.noteSent(job.notice.id, job.sessionId, at)
             else store.noteReleaseSent(job.notice.id, job.sessionId, at)
@@ -168,11 +176,31 @@ export class NoticeDelivery {
             store.noteUnknown(job.notice.id, job.sessionId, job.kind, at)
         } else if (job.kind === 'notice') {
             store.noteLeft(job.notice.id, job.sessionId, at)
+            if (!this.stopped && result.retry) this.drafts.set(job.sessionId, { id: job.notice.id, line, leftAt: at, retry: result.retry })
         } else {
             store.noteReleaseLeft(job.notice.id, job.sessionId, at)
         }
-        this.deps.onTyped?.(job.sessionId, line, typedAt)
         return true
+    }
+
+    private async finishDraft(sessionId: string, sessions: NoticeSessionInfo[]): Promise<boolean> {
+        const { store } = this.deps
+        const draft = this.drafts.get(sessionId)!
+        this.drafts.delete(sessionId)
+        const session = sessions.find(s => s.id === sessionId)
+        if (!session?.agent) return false
+        const active = () => {
+            const notice = store.get(draft.id)
+            return !this.stopped && !!notice && noticeActive(notice, this.now()) && noticeLine(notice) === draft.line &&
+                notice.sessions[sessionId]?.leftAt === draft.leftAt && targetMatches(notice.target, session) &&
+                typedFromHere(notice, session, this.deps.macs?.() ?? [])
+        }
+        if (!active()) return false
+        const result = await draft.retry(active).catch(() => 'stop')
+        if (result === 'wait' && active()) this.drafts.set(sessionId, draft)
+        if (result !== 'sent' && result !== 'unknown') return false
+        store.resolveLeft(draft.id, sessionId, draft.leftAt, result, this.now().getTime())
+        return result === 'sent'
     }
 
     private wait(job: Job, reason: NoticeWaitReason, at: number): void {

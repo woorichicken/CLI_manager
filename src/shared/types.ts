@@ -180,6 +180,7 @@ export interface Workspace {
     pendingHomePath?: string  // get-workspaces only: keep the row, defer starting its terminals
     isPinned?: boolean  // Pin workspace to top of sidebar
     folderId?: string  // Folder this workspace belongs to
+    worktreeFileId?: string | null
     parentWorkspaceId?: string  // Worktree인 경우 부모 workspace ID
     branchName?: string  // Worktree의 브랜치명
     baseBranch?: string  // Worktree 생성 시 분기한 브랜치 (merge 대상)
@@ -330,7 +331,7 @@ export interface UserSettings {
     botsFolder?: string
     /**
      * Show worktree workspaces in the sidebar (default: true). Off also skips the
-     * startup worktree scan — one `git worktree list` per parent workspace — and
+     * startup check of saved worktrees and
      * hides the worktree context menu entries. Existing worktree sessions keep
      * running; they just have no entry point until this is turned back on.
      */
@@ -1620,6 +1621,7 @@ export interface Notice {
     id: string
     /** What the person wrote, as written (one or more lines). */
     text: string
+    requestReply?: boolean
     target: NoticeTarget
     /** Last day it is pushed, YYYY-MM-DD in this Mac's time zone (inclusive); null: until released. */
     until: string | null
@@ -1629,6 +1631,7 @@ export interface Notice {
     client: string
     /** The API caller's session (X-Caller-Session), when one called. */
     createdBy?: string
+    windowVersion?: number
     releasedAt?: number
     /** What the release line says after its prefix; absent: the notice's own text. */
     releaseText?: string
@@ -1668,7 +1671,7 @@ export interface NoticeMacView {
      * sent: it has the notice · waiting: it gets it when it answers · older: its app
      * cannot take one, this Mac types there · api_off_*: nothing goes there while that Control API is off.
      */
-    state: 'sent' | 'waiting' | 'older' | 'api_off_here' | 'api_off_there'
+    state: 'sent' | 'waiting' | 'older' | 'needs_update' | 'api_off_here' | 'api_off_there'
 }
 
 /** What a notice's list shows for one session. */
@@ -1701,6 +1704,7 @@ export interface PtyDaemonRunning {
 export interface NoticeView {
     id: string
     text: string
+    requestReply?: boolean
     target: NoticeTarget
     /** One line naming the target: "All sessions", "2 sessions · tag batch-1". */
     targetLabel: string
@@ -1727,6 +1731,7 @@ export type NoticeCallResult = { ok: true } | { ok: false; message: string }
 /** What the Notices tab sends to create or edit a notice. `until`: a date, or null for until released. */
 export interface NoticeDraft {
     text: string
+    requestReply?: boolean
     target: NoticeTarget
     macs?: NoticeMacs
     until: string | null
@@ -1917,6 +1922,10 @@ export interface PhoneState {
 export const SHOW_PLAYGROUND_DEFAULT = false
 /** The Bots section when nothing was saved. */
 export const SHOW_BOTS_DEFAULT = true
+
+export function homeWorkspaceShown(settings: Pick<UserSettings, 'showHomeWorkspace'> | null | undefined, home?: Workspace): boolean {
+    return settings?.showHomeWorkspace !== false || !!home?.sessions?.length
+}
 
 export function playgroundShown(settings: Pick<UserSettings, 'showPlayground'> | null | undefined): boolean {
     return settings?.showPlayground ?? SHOW_PLAYGROUND_DEFAULT

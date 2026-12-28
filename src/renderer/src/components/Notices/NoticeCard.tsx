@@ -160,6 +160,7 @@ export function NoticeCard({ selected, notice, editForm, onForm, onShowSession, 
                 <dt className="text-gray-500">{active ? 'Until' : 'Status'}</dt>
                 <dd data-notice-status-label>{active && !notice.until ? 'Released by hand' : noticeStatusLabel(notice)}</dd>
                 <dt className="text-gray-500">For</dt><dd>{notice.targetLabel}</dd>
+                {notice.requestReply && <><dt className="text-gray-500">Reply</dt><dd>Requested after the current task</dd></>}
                 <dt className="text-gray-500">Posted</dt>
                 <dd>{formatNoticeTime(notice.createdAt)} {notice.from ? `on ${notice.from}` : notice.createdByName ? `by ${notice.createdByName}` : notice.client === 'app' ? 'here' : `through ${notice.client}`}</dd>
             </dl>

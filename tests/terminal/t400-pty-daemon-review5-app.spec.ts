@@ -119,7 +119,7 @@ test.describe('T400 pty daemon fifth review (app)', () => {
 
         // 5 — the other one is taken over; what it printed while away reaches the disk copy with no new output.
         await activateSession(next, 'lives')
-        await expect.poll(() => termText(next, 's-lives'), { timeout: 20_000 }).toContain('T400-WHILE-AWAY-5')
+        await expect.poll(async () => (await termText(next, 's-lives')).replace(/\n/g, ''), { timeout: 20_000 }).toContain('T400-WHILE-AWAY-5')
         await expect
             .poll(() => (fs.existsSync(scrollbackFile) ? fs.readFileSync(scrollbackFile, 'utf8') : ''), {
                 timeout: SAVE_INTERVAL_MS + 15_000,

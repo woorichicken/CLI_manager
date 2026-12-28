@@ -5,13 +5,6 @@ import os from 'os'
 import path from 'path'
 import { launchAppWithWorkspaces, closeApp, LaunchResult } from './helpers'
 
-/**
- * T755 — a worktree the app finds by itself (startup sync, Reload worktrees) is listed
- * without a shell. Before, each import opened a «Main» shell nobody asked for; on a remote
- * host those piled up under «Not in a tree» (june 2026-12-20: six at one app start).
- * A worktree the person makes in the app still gets its session.
- */
-
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Api = Record<string, (...args: any[]) => Promise<any>>
 
@@ -27,7 +20,7 @@ test.describe('T755 worktree import opens no shell', () => {
         fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
     })
 
-    test('a worktree made outside the app is imported with no sessions', async () => {
+    test('Reload imports an external worktree without starting a shell', async () => {
         root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t755-')))
         const repo = path.join(root, 'repo')
         fs.mkdirSync(repo)
@@ -40,7 +33,12 @@ test.describe('T755 worktree import opens no shell', () => {
 
         ctx = await launchAppWithWorkspaces([
             { id: 'ws-repo', name: 'T755REPO', path: repo, sessions: [{ id: 's-repo', name: 'T755TERM' }] }
-        ])
+        ], {
+            env: {
+                HOME: root, ZDOTDIR: root, CLIMANAGER_HOME: path.join(root, 'manager'),
+                CLAUDE_CONFIG_DIR: path.join(root, 'claude'), CODEX_HOME: path.join(root, 'codex')
+            }
+        })
         const { page } = ctx
         await page.locator('[data-session-item="s-repo"]').waitFor({ timeout: 10_000 })
         const call = (name: string, ...args: unknown[]): Promise<any> => // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -58,6 +56,8 @@ test.describe('T755 worktree import opens no shell', () => {
         expect(imported?.parentWorkspaceId).toBe('ws-repo')
         expect(imported?.branchName).toBe('t755-outside')
         expect(imported?.sessions).toEqual([])
+        const file = fs.lstatSync(path.join(outside, '.git'), { bigint: true })
+        expect(imported?.worktreeFileId).toBe(`${file.ino}:${file.birthtimeNs}`)
 
         const again = await call('syncWorktreeWorkspaces')
         expect(again.data.imported).toBe(0)

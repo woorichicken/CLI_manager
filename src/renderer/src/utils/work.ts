@@ -1,7 +1,7 @@
 import { remoteBotKey } from '../../../shared/remoteBots'
 import type { InboxRow } from '../../../shared/sharedInbox'
 import type { SessionScreenState } from '../../../shared/types'
-import type { PromptMenu } from '../../../shared/conversation'
+import type { PromptMenu, WorkTurnInfo } from '../../../shared/conversation'
 import { countStates, descendantIds, type BoardNode } from './board'
 import { yourTurnAt, type YourTurnMarks } from './yourTurn'
 
@@ -129,9 +129,10 @@ export type WorkTurn =
     | { kind: 'error'; key: string; id: string; at: number }
 
 /** What waits on the person without a question menu on screen. Bots first, then the newest. */
-export function workTurns({ ids, requests, marks, stateOf, isBot, since }: {
+export function workTurns({ ids, requests, marks, stateOf, isBot, since, now = Date.now() }: {
     ids: readonly string[]
     requests: readonly InboxRow[]
+    now?: number
     marks: YourTurnMarks
     stateOf: StateOf
     isBot: (id: string) => boolean
@@ -145,7 +146,9 @@ export function workTurns({ ids, requests, marks, stateOf, isBot, since }: {
         const state = stateOf(id)
         if (state === 'error') turns.push({ kind: 'error', key: `error:${id}`, id, at: since(id) ?? 0 })
         if ((state !== 'done' && state !== 'idle') || asking.has(id)) continue
-        const at = yourTurnAt(marks, id)
+        const mark = marks[id]
+        if (mark?.seenFollowUp && now - mark.at >= DAY) continue
+        const at = mark?.seenFollowUp && !mark.working ? mark.at : yourTurnAt(marks, id)
         if (at !== null) turns.push({ kind: 'finished', key: `finished:${id}`, id, at })
     }
     return turns.sort((a, b) => Number(isBot(b.id)) - Number(isBot(a.id)) || b.at - a.at)
@@ -159,4 +162,17 @@ export function answersOnCard(prompt: PromptMenu): boolean {
     const questions = prompt.steps?.filter(step => !step.submit).length ?? 0
     return prompt.kind === 'question' && prompt.answerable && !prompt.multi && questions <= 1 && !prompt.preview?.length
         && prompt.context.length <= CARD_CONTEXT_LINES
+}
+
+const DAY = 86_400_000
+
+export function keepsTurn(info: WorkTurnInfo | undefined, acceptsQuestions: boolean, at: number, now: number, checkedThrough = 0, seenFollowUp = false): boolean {
+    if (at && now - at >= DAY) return false
+    if (!info || info.unknown || !at) return !seenFollowUp
+    if (!seenFollowUp) {
+        if (info.lastHumanAt !== undefined && info.lastHumanAt > at - DAY) return true
+        if (acceptsQuestions && info.asks) return true
+    }
+    const previous = Math.max(info.previousHumanTurnAt ?? 0, acceptsQuestions ? info.previousAskAt ?? 0 : 0)
+    return previous > checkedThrough && now - previous < DAY
 }

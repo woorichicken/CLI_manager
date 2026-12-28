@@ -57,6 +57,7 @@ export interface SeedSession {
 }
 
 export interface SeedWorkspace {
+    createdAt?: number
     id: string
     name: string
     /** Defaults to the repo root. */
@@ -102,6 +103,7 @@ export async function launchAppWithSessions(sessions: SeedSession[]): Promise<La
 }
 
 export interface LaunchOptions {
+    workView?: 'list' | 'tree' | 'teams'
     /** Runs once the app's data folder is made, before the app starts. */
     beforeLaunch?: (userDataDir: string) => Promise<void>
     /** Merged over the default seeded settings. */
@@ -185,7 +187,7 @@ export async function launchAppWithWorkspaces(workspaces: SeedWorkspace[], optio
                 ...(s.remote ? { remote: s.remote } : {})
             })),
             // get-workspaces sorts by createdAt, so seeded order has to be encoded here
-            createdAt: 1700000000000 + index,
+            createdAt: workspace.createdAt ?? 1700000000000 + index,
             ...(workspace.parentWorkspaceId ? { parentWorkspaceId: workspace.parentWorkspaceId } : {}),
             ...(workspace.branchName ? { branchName: workspace.branchName } : {}),
             ...(workspace.aiRegistration ? { aiRegistration: workspace.aiRegistration } : {}),
@@ -267,6 +269,7 @@ export async function launchAppWithWorkspaces(workspaces: SeedWorkspace[], optio
         { timeout: 30_000 }
     )
 
+    if (options.workView) await page.evaluate(view => localStorage.setItem('work-view', view), options.workView)
     return { app, page, userDataDir, pageErrors, consoleErrors }
 }
 

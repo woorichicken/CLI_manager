@@ -24,7 +24,8 @@ import type { ClosedMemos } from './ClosedMemos'
 import { HostMemos, MEMO_PAGES_MAX, MEMO_SEND_MAX_BYTES } from './HostMemos'
 import { isMemoPages, memoPagesIn, putMemoPages, putStarredPages, sameMemo } from '../shared/hostMemo'
 import type { MemoEdit, MemoStars } from '../shared/memoStars'
-import { applyHostHidden, applyHostMetadata, HOST_AI_MAX_AGE_MS, hostSessionsHosts, isHostMetadata, type HostMetadata, type IncomingHostMetadata, type HostSessionsHost } from './HostSessions'
+import type { RemoteFileSession } from './RemoteFiles'
+import { applyHostHidden, applyHostMetadata, HOST_AI_MAX_AGE_MS, hostFileFolder, hostSessionsHosts, isHostMetadata, type HostMetadata, type IncomingHostMetadata, type HostSessionsHost } from './HostSessions'
 import type { RemoteHostResult } from './RemoteHostStore'
 import { REMOTE_API_METHODS, RemoteApiError, remoteApiPath, type RemoteApiRequest, type RemoteApiResponse } from './RemoteControlApi'
 import { parentsInForest, sessionForestFor, unlistedSessionIds, wouldMakeLoop } from '../renderer/src/utils/relatedSessions'
@@ -34,7 +35,7 @@ import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION
 import { AgentConversations, AgentConversationError } from './agentConversations'
 import { CronChangedError, LOOP_TYPE_NOTES, type CronRunExpectation, type LoopTypeResult } from './CronService'
 import type { AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationList, ChatForkRequest, ChatForkResult, ConversationAgent, ConversationSnapshot, ConversationTurn } from '../shared/conversation'
-import { SCREEN_BEHIND_CODE } from '../shared/conversation'
+import { SCREEN_BEHIND_CODE, SUBMISSION_COVERED } from '../shared/conversation'
 import { appUsageForPhone } from './phone/phoneUsage'
 import { firstPromptAgent, type AgentStarts, type FirstPromptOutcome } from './firstPrompt'
 import { AGENT_STARTING_CODE, REMOTE_AGENT_STARTING } from './remoteResume'
@@ -43,7 +44,7 @@ import { maskSecretLines } from './maskSecrets'
 import type { HostCatalogRow } from '../shared/hostCatalog'
 import { PLUGIN_LOG_LINES, type PluginActionResult, type PluginFeedbackItem, type PluginInstallRequestResult, type PluginFeedbackList, type PluginFeedbackStatus, type PluginSource, type PluginState, type PluginsOverview, type PluginStatus } from '../shared/plugins'
 import { PluginFeedbackError } from './plugins/PluginFeedbackStore'
-import type { ForkOpenInput, ForkOpenResult } from './ConversationService'
+import type { ForkOpenInput, ForkOpenResult, NoticeDraft, NoticeRetry } from './ConversationService'
 import { existsSync, realpathSync, statSync } from 'fs'
 import path from 'path'
 import { v4 as uuidv4 } from 'uuid'
@@ -74,6 +75,8 @@ import { SessionRelations } from './SessionRelations'
 import { SessionFolders, SESSION_FOLDERS_CHANNEL } from './SessionFolders'
 import { checkInboxInput, InboxStore } from './InboxStore'
 import { REACHED_MAX,
+    NOTICE_REPLY_FEATURE,
+    supportsNoticeReply,
     checkNoticeTarget,
     checkNoticeText,
     checkNoticeUntil,
@@ -95,7 +98,7 @@ import { REACHED_MAX,
 import type { TextHooks, TextHookWho } from './TextHooks'
 import type { HookRequest, TextHookResult, TextHooksState, TextHookView } from '../shared/textHooks'
 import type { NoticeSessionView, Notice, NoticeMacs, NoticeTarget, NoticeView } from '../shared/types'
-import { isApiMessage, readApiInputEntries, type ApiInputEntry } from './ApiInputLog'
+import { isApiMessage, readApiInputEntries, readSharedApiInput, type ApiInputEntry } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, sameAnswer, type AnswerRef, type ItemFilter } from './ChecklistStore'
 import { checklistHeadRev, checklistItemRev, checklistRev, loopRev } from './sharedWorkRows'
 import { ITEM_CHANGED_CODE, type OwnerCallResult, type OwnerRequest } from './OwnerCalls'
@@ -126,6 +129,7 @@ const DEFAULT_QUIET_MS = 1500
 
 const PTY_START_TIMEOUT_MS = 15_000
 
+const NOTICE_STARTUP_WAIT_MS = 5 * 60_000
 const STARTUP_MIN_MS = 1_500
 const STARTUP_QUIET_MS = 2_000
 const STARTUP_TIMEOUT_MS = 60_000
@@ -249,6 +253,15 @@ function isMemoRoute(path: string): boolean {
     }
 }
 
+function needsNoticeReply(method: string, path: string, body?: Buffer): boolean {
+    if (!body || (method !== 'POST' && method !== 'PATCH') || !/^\/v1\/notices(?:\/[^/]+)?\/?$/.test(path.split('?')[0])) return false
+    try {
+        return JSON.parse(body.toString('utf8'))?.requestReply !== undefined
+    } catch {
+        return false
+    }
+}
+
 function needsChecklistTags(method: string, path: string, body?: Buffer): boolean {
     const [route, query] = path.split('?')
     if (method === 'GET') return /^\/v1\/checklists\/?$/.test(route) && new URLSearchParams(query).has('tag')
@@ -349,6 +362,7 @@ export interface ApiTemplate {
 
 export interface ApiSession {
     id: string
+    pinned: boolean
     name: string
     workspaceId: string
     workspaceName: string
@@ -512,6 +526,7 @@ export const TURNS_DEFAULT_LIMIT = 20
 export const TURNS_MAX_LIMIT = 200
 
 export interface ApiTurns {
+    start?: number
     session: ApiSession
     agent: 'claude' | 'codex' | 'agy' | 'opencode'
     /** the agent's own conversation id (the session's stored `cliSessionId`) */
@@ -546,6 +561,7 @@ export interface OpenSessionInput {
     name?: string
     focus?: boolean
     prompt?: string
+    deferNotices?: boolean
     refuseDraft?: boolean
     folder?: string
     sessionFolder?: string
@@ -559,6 +575,7 @@ export interface OpenSessionInput {
     caller?: string
     /** Internal (never from the API): the session takes this id — another Mac's pty in this Mac's daemon (decision 0024). */
     fixedId?: string
+    pinned?: boolean
     /** Internal: false leaves off the AI mark (the app itself opened it, not an AI). */
     aiMark?: boolean
     /** Internal: the person opens it: a folder registered for it is theirs, at the top level, not the API's to clean up. */
@@ -639,6 +656,7 @@ export interface SendInputInput {
     appLine?: boolean
     /** Internal: a notice must yield to any keystroke since delivery began, even one not drawn yet. */
     noticeSince?: number
+    noticeDraft?: NoticeDraft
     /** Internal: the longest this input waits for an agent the app is opening again after a restart. */
     reopenWaitMs?: number
     /** Internal (`/input`, `send_input`): someone asked for these very keys, so Enter alone may start a new shell where the terminal host took the old one down. */
@@ -846,6 +864,7 @@ export interface ControlApiDeps {
     noteApiInput?: (sessionId: string, text: string, origin: { caller?: string; client?: string }, at: number) => void
     hasOtherApiInput?: (sessionId: string, caller: string) => boolean
     apiInputs?: (sessionId: string) => readonly ApiInputEntry[]
+    receiveApiInput?: (sessionId: string, entry: ApiInputEntry) => void
     remoteInputRefusal?: (sessionId: string, remote?: RemoteTarget) => string | null
     /** Asks a remote session's Mac whether its shell is alone in front; null: it cannot tell. */
     remoteForegroundReader?: (sessionId: string, withinMs: number) => Promise<ForegroundReader | null>
@@ -882,7 +901,7 @@ export interface ControlApiDeps {
     loopLauncher?: () => LoopLauncher
     loops?: () => LoopState
     usage?: () => UsageSnapshot
-    conversationSnapshot?: (sessionId: string, limit: number) => Promise<ConversationSnapshot>
+    conversationSnapshot?: (sessionId: string, limit: number, before?: number) => Promise<ConversationSnapshot>
     plugins?: () => ControlApiPlugins | null
     botWebhooks?: () => BotWebhooks
     /** Bots (decision 0027): their homes, the bot mark on sessions and the one way to wake one. */
@@ -942,6 +961,13 @@ const NOTICE_NAME_MAX = 64
 const NOTICE_LIST_MAX = REACHED_MAX
 const badNotice = (what: string): ControlApiError => new ControlApiError(400, 'bad_request', what)
 
+const NOTICE_REPLY_UNSUPPORTED = 'Update CLI Manager on the other Mac to change whether a notice asks for a reply.'
+
+function noticeReply(value: unknown): boolean {
+    if (value !== undefined && typeof value !== 'boolean') throw badNotice('requestReply must be a boolean')
+    return value === true
+}
+
 function noticeOrigin(value: unknown): NoticeOrigin {
     const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
     const former = raw.former ?? []
@@ -957,6 +983,7 @@ export class ControlApiService {
     private readonly commandAt = new Map<string, number>()
     private readonly typingLanes = new Map<string, Promise<void>>()
     private readonly firstPrompts = new Set<string>()
+    private readonly separatePrompts = new Map<string, { client: string; caller?: string; until: number }>()
     /** Read with controlGeneration, raised with endControlGeneration; never lowered or dropped, since an id can come back. */
     private readonly controlGenerations = new Map<string, number>()
     /** Bot sessions whose preamble is being typed: the stored mark stays until the message is seen submitted. */
@@ -973,6 +1000,7 @@ export class ControlApiService {
 
     /** A release, a close, a removal and another terminal in the session's place: input received before it is not typed any more. */
     endControlGeneration(sessionId: string): void {
+        this.separatePrompts.delete(sessionId)
         this.controlGenerations.set(sessionId, this.controlGeneration(sessionId) + 1)
     }
 
@@ -1043,11 +1071,12 @@ export class ControlApiService {
         })
         deps.terminals.events.on('exited', (id: string) => {
             this.reopening.delete(id)
+            this.separatePrompts.delete(id)
             if (!deps.terminals.awaitsNewShell(id)) this.withoutTheirAgent.delete(id)
         })
     }
 
-    private noteWorkInput(sessionId: string, caller?: string): void {
+    noteWorkInput(sessionId: string, caller?: string): void {
         const opened = this.openedBy.get(sessionId)
         if (opened && opened.caller !== caller) opened.intervened = true
     }
@@ -1117,15 +1146,19 @@ export class ControlApiService {
         }
     }
 
-    async readTurns(sessionId: string, options: { limit?: number; client?: string; caller?: string; controlledOnly?: boolean } = {}): Promise<ApiTurns> {
+    async readTurns(sessionId: string, options: { limit?: number; before?: number; client?: string; caller?: string; controlledOnly?: boolean } = {}): Promise<ApiTurns> {
         const read = this.deps.conversationSnapshot
         if (!read) throw new ControlApiError(503, 'unavailable', 'Conversation reading is unavailable.')
+        const { before } = options
+        if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) {
+            throw new ControlApiError(400, 'bad_request', 'before must be a positive turn index.')
+        }
         const requested = options.limit === undefined ? TURNS_DEFAULT_LIMIT : options.limit
         if (!Number.isInteger(requested) || requested < 1) throw new ControlApiError(400, 'bad_request', 'limit must be a whole number of at least 1.')
         const initial = options.controlledOnly ? this.controlled(sessionId) : this.markAiControlled(sessionId, options.client)
         const generation = this.controlGeneration(sessionId)
         const limit = Math.min(requested, TURNS_MAX_LIMIT)
-        const snapshot = await read(sessionId, limit)
+        const snapshot = await read(sessionId, limit, before)
         const { workspace, session } = options.controlledOnly ? this.controlledSince(sessionId, generation) : initial
         if (snapshot.agent === null || snapshot.unavailable === 'no-conversation') {
             throw new ControlApiError(404, 'no_conversation', 'This session has no agent conversation to read (not a Claude/Codex/agy/opencode session, or none linked yet).')
@@ -1136,10 +1169,14 @@ export class ControlApiService {
         if (snapshot.unavailable === 'read-failed') {
             throw new ControlApiError(500, 'read_failed', 'The conversation file could not be read.')
         }
+        if (before !== undefined && before > snapshot.totalTurns) {
+            throw new ControlApiError(400, 'bad_request', 'before exceeds the current conversation length.')
+        }
         return {
+            ...(before !== undefined ? { start: before - snapshot.turns.length } : {}),
             session: this.describe(workspace, session),
             agent: snapshot.agent,
-            conversationId: session.remote?.conversation?.id ?? session.cliSessionId ?? '',
+            conversationId: snapshot.conversationId ?? session.remote?.conversation?.id ?? session.cliSessionId ?? '',
             total: snapshot.totalTurns,
             truncated: snapshot.truncated,
             working: snapshot.working,
@@ -1577,6 +1614,7 @@ export class ControlApiService {
         }
         const session: TerminalSession = {
             id: input.fixedId ?? uuidv4(),
+            ...(input.fixedId && input.pinned ? { isPinned: true } : {}),
             name: (input.name?.trim() || template?.name || 'AI Terminal').slice(0, MAX_NAME_LENGTH),
             cwd: workspace.path,
             type: 'regular',
@@ -1602,6 +1640,9 @@ export class ControlApiService {
         const generation = this.controlGeneration(session.id)
         const hasPrompt = Boolean(input.prompt?.trim())
         if (hasPrompt) began(session.id)
+        else if (input.deferNotices) {
+            this.separatePrompts.set(session.id, { client: input.client, caller: input.caller, until: Date.now() + NOTICE_STARTUP_WAIT_MS })
+        }
         if (hasPrompt && !remote && !input.bot) this.offerFirstPrompt(session.id, command, input.prompt!, () => this.controlGeneration(session.id) === generation)
 
         this.deps.mirror.attach(session.id)
@@ -1672,6 +1713,7 @@ export class ControlApiService {
         }
 
         if (!terminalStarted) {
+            this.separatePrompts.delete(session.id)
             if (workspace.isHome && this.deps.checkingHome?.()) {
                 addNote('The session was added. CLI Manager is checking the Home folder before starting its terminal.')
                 return result
@@ -1881,7 +1923,14 @@ export class ControlApiService {
         }
         const typedAt = Date.now()
         let unconfirmed = false
-        const submitted = await this.typeAndSubmit(sessionId, { ...input, reopenWaitMs: REOPEN_REQUEST_MS, askedBy: typedAt + ASKED_BY_MS, onUnaskable: () => (unconfirmed = true) })
+        const pending = this.separatePrompts.get(sessionId)
+        let submitted: boolean
+        try {
+            submitted = await this.typeAndSubmit(sessionId, { ...input, reopenWaitMs: REOPEN_REQUEST_MS, askedBy: typedAt + ASKED_BY_MS, onUnaskable: () => (unconfirmed = true) })
+        } finally {
+            if (pending && input.text?.trim() && input.submit !== false && input.client === pending.client && input.caller === pending.caller &&
+                this.separatePrompts.get(sessionId) === pending) this.separatePrompts.delete(sessionId)
+        }
         if (isApiMessage(input, submitted) && input.text && !input.personWords) this.deps.noteApiInput?.(sessionId, input.text, { caller: input.caller, client: input.client }, typedAt)
         const { workspace, session } = this.requireSession(sessionId)
         return { ...this.describe(workspace, session), ...(submitted ? {} : { submitted: false as const }), ...(unconfirmed ? { agentConfirmed: false as const, note: AGENT_UNASKABLE } : {}) }
@@ -1954,12 +2003,21 @@ export class ControlApiService {
         return { output, submitted, ...(restarted ? { restarted, note } : {}) }
     }
 
-    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean; noticeSince?: number; received?: Received } = {}): Promise<boolean> {
+    private firstPromptUnderway(sessionId: string): boolean {
+        const pending = this.separatePrompts.get(sessionId)
+        if (pending && Date.now() >= pending.until) this.separatePrompts.delete(sessionId)
+        return this.firstPrompts.has(sessionId) || this.separatePrompts.has(sessionId) || !!this.deps.starts?.awaitsFirstPrompt(sessionId, NOTICE_STARTUP_WAIT_MS)
+    }
+
+    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean; noticeSince?: number; noticeDraft?: NoticeDraft; received?: Received } = {}): Promise<boolean> {
+        if (options.noticeSince !== undefined && this.firstPromptUnderway(sessionId)) {
+            throw inputStopped(AGENT_STARTING_CODE, 'Waiting for the first prompt.', false)
+        }
         return this.typeAndSubmit(
             sessionId,
             {
                 text, submit: true, pty: options.pty, received: options.received, holdFromShell: 'sure',
-                ...(options.noticeSince !== undefined ? { noticeSince: options.noticeSince, refuseDraft: true } : {}),
+                ...(options.noticeSince !== undefined ? { noticeSince: options.noticeSince, noticeDraft: options.noticeDraft, refuseDraft: true } : {}),
                 ...(options.appLine ? { appLine: true, requireForeground: 'not-shell' as const } : { reopenWaitMs: REOPEN_REQUEST_MS }),
                 ...(options.botPreamble ? { botPreamble: true, ...(options.otherwise !== undefined ? { otherwise: options.otherwise } : {}) } : {})
             },
@@ -2165,7 +2223,7 @@ export class ControlApiService {
                 throw inputStopped('not_started', 'The terminal for this session is not running.', written)
             }
             written = true
-            if (!input.appLine) this.noteWorkInput(sessionId, input.caller)
+            if (!input.appLine && input.noticeSince === undefined) this.noteWorkInput(sessionId, input.caller)
         }
         // only a bot's own command may be a shell; a sender that needs an agent never wants one
         const own = this.requireSession(sessionId).session
@@ -2288,9 +2346,11 @@ export class ControlApiService {
                 }
                 let idleDraft = false
                 let enterAt = 0
-                const pressEnter = async (retry = false, completed?: string): Promise<boolean> => {
+                const pressEnter = async (retry = false, completed?: string, guard?: () => boolean): Promise<boolean> => {
                     if (notice) {
-                        const front = await this.lookBeforeWrite(sessionId, () => this.noticeCanProceed(sessionId))
+                        const front = await this.lookBeforeWrite(sessionId, async () => guard
+                            ? await this.deps.terminals.foregroundProgram(sessionId) === input.noticeDraft?.program
+                            : this.noticeCanProceed(sessionId))
                         if (front !== 'ready' || this.deps.mirror.hasExited(sessionId)) return false
                     } else await beforeWrite()
                     // No await between the last screen, question and human-input checks and the write.
@@ -2299,6 +2359,7 @@ export class ControlApiService {
                     if (text.length === 0) this.refuseUnwanted(sessionId, finalCheck, agent)
                     if (interrupted()) return false
                     if (notice && retry && noticeBox(this.promptBox(sessionId, kind), text, kind) !== 'exact') return false
+                    if (guard && !guard()) return false
                     if (!retry && (kind === 'claude' || kind === 'codex') && !text.trimStart().startsWith('/')) {
                         const box = this.promptBox(sessionId, kind)
                         idleDraft = !!box && !box.clipped && !box.hiddenAbove && holdsOnly(box, text) &&
@@ -2316,7 +2377,16 @@ export class ControlApiService {
                 if (submit) {
                     await sleep(submitDelay(text.length))
                     if (notice) {
-                        const result = await this.submitNotice(sessionId, text, kind, interrupted, pressEnter)
+                        const recorded = () => own.cliSessionId && !own.remote
+                            ? this.recordedAfterEnter(sessionId, own.cliSessionId, kind, text, enterAt) : Promise.resolve(false)
+                        const result = await this.submitNotice(sessionId, text, kind, interrupted, pressEnter, recorded)
+                        if (result === 'stranded' && input.noticeDraft && !own.remote) {
+                            const mark = this.deps.terminals.inputMark?.(sessionId)
+                            if (mark) input.noticeDraft.retry = this.noticeRetry(sessionId, text, kind, input.noticeDraft, {
+                                mark, conversation: own.cliSessionId, interrupted, released, recorded,
+                                enter: guard => pressEnter(true, undefined, guard)
+                            })
+                        }
                         stillAllowed()
                         if (result === 'unknown' || this.deps.mirror.hasExited(sessionId)) throw submissionUnknown()
                         submitted = result === 'sent'
@@ -2338,6 +2408,7 @@ export class ControlApiService {
                 }
             } catch (error) {
                 if (typed && input.noticeSince !== undefined) {
+                    this.noteWorkInput(sessionId)
                     throw inputStopped(OUTCOME_UNKNOWN_CODE, 'Could not confirm submission of the notice. Check the input box.', true)
                 }
                 if (typed && input.checkCronTarget &&
@@ -2348,6 +2419,7 @@ export class ControlApiService {
             } finally {
                 if (bot) this.preambleClaims.delete(sessionId)
             }
+            if (typed && input.noticeSince !== undefined && !submitted) this.noteWorkInput(sessionId)
             if (bot && submitted) this.settleBotPreamble(sessionId)
         }
 
@@ -2454,12 +2526,57 @@ export class ControlApiService {
         return (await this.frontIsShell(sessionId)) !== true
     }
 
+    private noticeRetry(sessionId: string, text: string, agent: string, draft: NoticeDraft, attempt: {
+        mark: string
+        conversation?: string
+        interrupted(): boolean
+        released(): boolean
+        recorded(): Promise<boolean>
+        enter(guard: () => boolean): Promise<boolean>
+    }): NoticeRetry {
+        const { terminals, mirror } = this.deps
+        return active => this.inTypingLane(sessionId, async () => {
+            const unchanged = () => active() && !attempt.released() && !attempt.interrupted() && terminals.inputMark(sessionId) === attempt.mark &&
+                !mirror.hasExited(sessionId) && this.agentOf(sessionId) === agent && !this.firstPromptUnderway(sessionId) &&
+                this.findSession(sessionId)?.session.cliSessionId === attempt.conversation
+            const intact = () => {
+                if (!unchanged() || mirror.asksQuestion(sessionId) || mirror.showsAwaitingInput(sessionId)) return false
+                const box = this.promptBox(sessionId, agent)
+                return !!box && noticeBox(box, text, agent) === 'exact' &&
+                    (box.typedWithCuts !== undefined || box.typed === text.replace(/\s+/g, ' ').trim())
+            }
+            const idle = () => {
+                const hook = this.deps.hookStatus(sessionId)
+                return draft.chatIdle() && !mirror.screenStatus(sessionId).busy && !hook?.awaitingInput &&
+                    !hookSaysRunning(hook, { idleBox: false }, Date.now()) &&
+                    Date.now() - (mirror.lastScreenChangeAt(sessionId) ?? mirror.lastOutputAt(sessionId)) >= draft.quietMs
+            }
+            if (!unchanged()) return 'stop'
+            if (await attempt.recorded()) return 'sent'
+            if (await mirror.flush(sessionId) === false || !intact()) return 'stop'
+            if (!idle()) return 'wait'
+            let entered = false
+            const enter = async () => {
+                entered = await attempt.enter(() => intact() && idle())
+                return entered
+            }
+            try {
+                const outcome = await this.submitNotice(sessionId, text, agent, attempt.interrupted, enter, attempt.recorded, true)
+                if (!entered) return 'stop'
+                if (outcome === 'unknown' || attempt.released() || mirror.hasExited(sessionId)) return 'unknown'
+                return outcome === 'sent' ? 'sent' : 'stop'
+            } catch {
+                return entered ? 'unknown' : 'stop'
+            }
+        })
+    }
+
     /** A paste can wrap, fold or scroll out of view. That can delay the first Enter, never veto it.
      * A second Enter needs continuous proof of the exact draft. Never type the body again. */
     private async submitNotice(
         sessionId: string, text: string, agent: string, interrupted: () => boolean,
-        enter: (retry: boolean) => Promise<boolean>
-    ): Promise<'sent' | 'left' | 'unknown'> {
+        enter: (retry: boolean) => Promise<boolean>, recorded: () => Promise<boolean>, lastTry = false
+    ): Promise<'sent' | 'left' | 'stranded' | 'unknown'> {
         let sawDraft = false
         const read = async () => {
             await this.requireCaughtUp(sessionId, true)
@@ -2469,13 +2586,15 @@ export class ControlApiService {
         }
         const until = Date.now() + SUBMIT_CONFIRM_MS
         let state = await read()
+        if (lastTry && state !== 'exact') return 'unknown'
         while (agent === 'codex' && state !== 'exact' && state !== 'fold' && Date.now() < until) {
             if (interrupted()) return 'unknown'
             await sleep(SUBMIT_GONE_POLL_MS)
             state = await read()
         }
-        let retryable = state === 'exact'
-        for (let attempt = 0; attempt <= SUBMIT_RETRIES; attempt++) {
+        let continuous = state === 'exact'
+        let retryable = continuous
+        for (let attempt = 0; attempt <= (lastTry ? 0 : SUBMIT_RETRIES); attempt++) {
             if (!(await enter(attempt > 0))) return 'unknown'
             const deadline = Date.now() + SUBMIT_CONFIRM_MS
             let empty = false
@@ -2490,7 +2609,8 @@ export class ControlApiService {
                 }
                 if (interrupted()) return 'unknown'
                 empty = state === 'empty'
-                if (busy || state !== 'exact') retryable = false
+                if (state !== 'exact') continuous = false
+                if (busy || !continuous) retryable = false
                 if (expired && (!sawDraft || !empty)) break
                 const due = Date.now() + SUBMIT_CONFIRM_POLL_MS
                 await sleep(SUBMIT_CONFIRM_POLL_MS)
@@ -2504,8 +2624,10 @@ export class ControlApiService {
                     expired = true
                 }
             }
+            if ((state === 'exact' || state === 'fold') && await recorded()) return 'sent'
             if (!retryable) break
         }
+        if (continuous && state === 'exact') return 'stranded'
         return state === 'exact' || state === 'fold' ? 'left' : 'unknown'
     }
 
@@ -2590,7 +2712,7 @@ export class ControlApiService {
     ): Promise<boolean> {
         const head = text.replace(/\s+/g, ' ').trim().slice(0, SUBMIT_HEAD_CHARS)
         if (!head) return true
-        const covered = () => submissionUnknown('A question or menu appeared after Enter. Could not confirm submission. Check the input box after answering it.')
+        const covered = () => submissionUnknown(SUBMISSION_COVERED)
         // the first Enter is out: a later one that is withheld leaves it open whether that one took
         const pressAgain = (completed?: string): Promise<boolean | void> => pressEnter(true, completed).catch((error: unknown) => {
             if (error instanceof ControlApiError && error.code === 'awaiting_input') throw covered()
@@ -2887,6 +3009,7 @@ export class ControlApiService {
         return true
     }
 
+    private readonly hostFileFolders = new Map<string, { hostId: string; target: string; cwd: string }>()
     private readonly metadataReads = new Map<string, Set<string>>()
     private readonly metadataWrites = new Map<string, Promise<ApiSession>>()
     private readonly hostAiSeen = new Map<string, number>()
@@ -2913,6 +3036,16 @@ export class ControlApiService {
         return hostSessionsHosts(this.deps.remoteHosts?.() ?? []).find(host => host.target === target)
     }
 
+    remoteFileSession(sessionId: string): RemoteFileSession | null {
+        const remote = this.findSession(sessionId)?.session.remote
+        if (!remote) return null
+        const { host } = remote
+        if (!remote.hostOwned) return { host, cwd: remote.cwd }
+        const saved = this.hostFileFolders.get(sessionId)
+        const current = saved?.target === host && saved.hostId === this.metadataHost(host)?.hostId
+        return { host, hostOwned: true, cwd: current ? saved.cwd : undefined }
+    }
+
     async refreshHostMetadata(target: string): Promise<void> {
         const host = this.metadataHost(target)
         if (!host || this.metadataReads.has(target)) return
@@ -2926,13 +3059,40 @@ export class ControlApiService {
             const rows: unknown = JSON.parse(response.body.toString())
             if (!Array.isArray(rows)) return
             const fresh = rows.filter(isHostMetadata).filter(row => !skip.has(row.id))
-            this.mergeHostMetadata(target, fresh)
+            this.mergeHostMetadata(target, fresh, { hostId: host.hostId, skip })
             this.memos.take(target, new Map(fresh.map(row => [row.id, isMemoPages(row.sharedMemo) ? row.sharedMemo : undefined])))
         } catch {
             return
         } finally {
             this.metadataReads.delete(target)
         }
+    }
+
+    async shareApiInput(sessionId: string, entry: ApiInputEntry): Promise<void> {
+        const remote = this.findSession(sessionId)?.session.remote
+        if (remote?.via !== 'daemon') return
+        const host = this.metadataHost(remote.host)
+        const macId = this.deps.macRunning?.()
+        if (!host || !macId) return
+        await this.forwardToHost(host.hostId, {
+            method: 'POST', path: '/v1/sessions/' + encodeURIComponent(sessionId) + '/api-inputs',
+            body: Buffer.from(JSON.stringify({ macId, entry })), contentType: 'application/json',
+            client: 'host-sessions', ownApiInput: true
+        }).catch(() => undefined)
+    }
+
+    receiveApiInput(sessionId: string, body: Record<string, unknown>, client: string, forwarded: boolean): { ok: true } {
+        const { macId } = body
+        if (!forwarded || !client.startsWith('host-sessions@') || typeof macId !== 'string' || !macId ||
+            !hostSessionsHosts(this.deps.remoteHosts?.() ?? []).some(host => this.deps.macRunning?.({ host: host.target }) === macId)) {
+            throw new ControlApiError(403, 'forbidden', 'Only a listed Mac can report what it typed.')
+        }
+        if (this.requireSession(sessionId).session.remote) throw new ControlApiError(409, 'not_local', 'This session runs on another Mac.')
+        const entry = readSharedApiInput(body.entry)
+        if (!entry) throw new ControlApiError(400, 'bad_input', 'Expected the message hashes, time and sender.')
+        if (!this.deps.receiveApiInput) throw new ControlApiError(503, 'unavailable', 'This Mac cannot record the sender.')
+        this.deps.receiveApiInput(sessionId, entry)
+        return { ok: true }
     }
 
     /** Who typed into a session that runs on `target`, as that Mac noted it; null when it did not answer (or is older). */
@@ -2944,7 +3104,8 @@ export class ControlApiService {
                 method: 'GET', path: '/v1/sessions/' + encodeURIComponent(sessionId) + '/api-inputs', client: 'host-sessions'
             })
             if (response.status !== 200) return null
-            return readApiInputEntries((JSON.parse(response.body.toString()) as { entries?: unknown } | null)?.entries)
+            const entries = (JSON.parse(response.body.toString()) as { entries?: unknown } | null)?.entries
+            return Array.isArray(entries) ? readApiInputEntries(entries) : null
         } catch {
             return null
         }
@@ -2961,12 +3122,17 @@ export class ControlApiService {
         return { sessionId, entries }
     }
 
-    private mergeHostMetadata(target: string, rows: IncomingHostMetadata[]): void {
+    private mergeHostMetadata(target: string, rows: IncomingHostMetadata[], poll?: { hostId: string; skip: ReadonlySet<string> }): void {
         const byId = new Map(rows.map(row => [row.id, row]))
         const now = Date.now()
         this.updateHostRows(session => {
             if (session.remote?.host !== target) return false
             const row = byId.get(session.id)
+            if (poll && !poll.skip.has(session.id)) {
+                const cwd = hostFileFolder(row?.fileCwd)
+                if (cwd) this.hostFileFolders.set(session.id, { hostId: poll.hostId, target, cwd })
+                else this.hostFileFolders.delete(session.id)
+            }
             if (!row) return false
             if (row.aiControlled) this.hostAiSeen.set(session.id, now)
             else this.hostAiSeen.delete(session.id)
@@ -2976,9 +3142,18 @@ export class ControlApiService {
     }
 
     expireHostAiMarks(now = Date.now()): void {
-        if (this.checkedStoredHostMarks && !this.hostAiSeen.size) return
+        const checkMarks = !this.checkedStoredHostMarks || this.hostAiSeen.size > 0
+        if (!checkMarks && !this.hostFileFolders.size) return
+        const entries = this.deps.remoteHosts?.() ?? []
+        if (this.hostFileFolders.size) {
+            const targets = new Map(entries.map(entry => [entry.id, remoteHostDestination(entry.target)]))
+            for (const [id, folder] of this.hostFileFolders) {
+                if (targets.get(folder.hostId) !== folder.target) this.hostFileFolders.delete(id)
+            }
+        }
+        if (!checkMarks) return
         this.checkedStoredHostMarks = true
-        const enabled = new Set(hostSessionsHosts(this.deps.remoteHosts?.() ?? []).map(host => host.target))
+        const enabled = new Set(hostSessionsHosts(entries).map(host => host.target))
         for (const [id, seen] of this.hostAiSeen) {
             if (now - seen >= HOST_AI_MAX_AGE_MS) this.hostAiSeen.delete(id)
         }
@@ -3111,11 +3286,18 @@ export class ControlApiService {
         return { ok: true }
     }
 
+    pinSession(sessionId: string, pinned: unknown): ApiSession {
+        if (typeof pinned !== 'boolean') throw new ControlApiError(400, 'bad_request', 'pinned must be a boolean.')
+        this.setSessionPinned(sessionId, pinned)
+        return this.getSession(sessionId)
+    }
+
     setSessionPinned(sessionId: string, pinned: boolean): boolean {
         const workspaces = this.workspaces()
         for (const workspace of workspaces) {
             const session = workspace.sessions.find((s) => s.id === sessionId)
             if (!session) continue
+            if ((session.isPinned === true) === pinned) return true
             if (pinned) session.isPinned = true
             else delete session.isPinned
             this.deps.store.set('workspaces', workspaces)
@@ -3426,25 +3608,39 @@ export class ControlApiService {
     }
 
     closeOwnedWork(sessionId: string, caller?: string): { ok: true } {
-        const target = this.findSession(sessionId)
-        const current = target && this.describe(target.workspace, target.session)
-        if (
-            !caller || caller === sessionId || !this.findSession(caller) ||
-            !this.deps.terminals.hasTerminal(caller) || this.deps.mirror.hasExited(caller) ||
-            !current || current.openedBy !== caller || !target?.session.aiControl ||
-            current.role !== 'work' || current.bot !== null || current.state !== 'idle' ||
-            current.awaitingInput !== false || this.deps.mirror.isBehind?.(sessionId) || this.deps.mirror.showsAwaitingInput(sessionId) || current.memoPages.some(page => page.trim()) ||
-            this.typingLanes.has(sessionId) || this.openedBy.get(sessionId)?.intervened ||
-            this.deps.hasOtherApiInput?.(sessionId, caller) ||
-            this.deps.remoteInputRefusal?.(sessionId) || !this.deps.terminals.showsLiveScreen(sessionId)
-        ) {
-            throw new ControlApiError(409, 'unsafe_close', 'Only idle work on a host that answers, opened by the live caller with no other input, release, pending typing, bot, question or memo can be closed here.')
+        function refuse(reason: string, message: string): never {
+            throw new ControlApiError(409, 'unsafe_close', message, { reason })
         }
+        if (!caller) refuse('missing_caller', 'The caller session is missing.')
+        if (caller === sessionId) refuse('self', 'A session cannot close itself here.')
+        if (!this.findSession(caller) || !this.deps.terminals.hasTerminal(caller) || this.deps.mirror.hasExited(caller)) {
+            refuse('caller_inactive', 'The caller session is no longer running.')
+        }
+        const target = this.findSession(sessionId)
+        if (!target) refuse('missing_session', 'The work session was not found.')
+        const current = this.describe(target.workspace, target.session)
+        if (!current.openedBy) refuse('unknown_opener', 'The original opener is unknown.')
+        if (current.openedBy !== caller) refuse('not_opener', 'The caller is not the original opener.')
+        if (!target.session.aiControl) refuse('released', 'The session has no local AI control mark.')
+        if (current.role !== 'work') refuse('not_work', 'The session does not have the work role.')
+        if (current.bot !== null) refuse('bot', 'The session belongs to a bot.')
+        if (this.deps.remoteInputRefusal?.(sessionId)) refuse('host_unavailable', 'The host is not ready for input.')
+        if (current.state !== 'idle') refuse('not_idle', `The session is ${current.state}.`)
+        if (this.deps.mirror.isBehind?.(sessionId) || !this.deps.terminals.showsLiveScreen(sessionId)) {
+            refuse('screen_behind', 'The terminal screen is not current.')
+        }
+        if (current.awaitingInput !== false || this.deps.mirror.showsAwaitingInput(sessionId)) {
+            refuse('awaiting_input', 'The session may be waiting for an answer.')
+        }
+        if (current.memoPages.some(page => page.trim())) refuse('memo', 'The session has a memo.')
+        if (this.typingLanes.has(sessionId)) refuse('typing', 'Only idle work can be closed. Input is still pending.')
+        if (this.deps.hasOtherApiInput?.(sessionId, caller)) refuse('other_input', 'Input came from another or unknown caller.')
+        if (this.openedBy.get(sessionId)?.intervened) refuse('intervened', 'The session received outside input or was released.')
         this.closeSession(sessionId)
         return { ok: true }
     }
 
-    async closeSessionUnlessDraft(sessionId: string, handTo?: string): Promise<{ handedOver: number }> {
+    async closeSessionUnlessDraft(sessionId: string, handTo?: string): Promise<{ handedOver: number; detached?: true }> {
         this.requireSession(sessionId)
         const closeSince = performance.now()
         const caughtUp = (await this.deps.mirror.flush(sessionId)) !== false
@@ -3456,8 +3652,9 @@ export class ControlApiService {
         return this.closeSession(sessionId, handTo)
     }
 
-    closeSession(sessionId: string, handTo?: string): { handedOver: number } {
-        const { workspace } = this.requireSession(sessionId)
+    closeSession(sessionId: string, handTo?: string): { handedOver: number; detached?: true } {
+        const { workspace, session } = this.requireSession(sessionId)
+        const detached = session.fromOtherMac || session.remote?.hostOwned
         if (handTo !== undefined) {
             if (handTo === sessionId) throw new ControlApiError(400, 'bad_request', 'handTo must be a different session.')
             this.requireSession(handTo)
@@ -3466,6 +3663,7 @@ export class ControlApiService {
         this.endControlGeneration(sessionId)
         this.deps.terminals.killTerminal(sessionId)
         this.deps.mirror.detach(sessionId)
+        this.hostFileFolders.delete(sessionId)
         this.deps.onSessionForgotten?.(sessionId)
         this.deps.terminals.forgetSession(sessionId)
         this.lastEscapeAt.delete(sessionId)
@@ -3479,8 +3677,8 @@ export class ControlApiService {
         this.deps.store.set('workspaces', workspaces)
 
         this.emit({ type: 'closed', workspaceId: workspace.id, sessionId })
-        this.removeIfSpentEphemeral(workspace.id)
-        return { handedOver }
+        if (target) this.afterSessionClosed(target)
+        return detached ? { handedOver, detached: true } : { handedOver }
     }
 
     listSessionFolders(): ApiSessionFolder[] {
@@ -3941,7 +4139,7 @@ export class ControlApiService {
      * Settings › Remote hosts. Only an entry that is on; a destination in no entry is refused (unlike open_session's
      * `host`). Refusals here run no ssh.
      */
-    async forwardToHost(ref: string, input: { method: string; path: unknown; body?: Buffer; contentType?: string; client: string; signal?: AbortSignal; forwarded?: boolean; ownMemo?: true }): Promise<RemoteApiResponse> {
+    async forwardToHost(ref: string, input: { method: string; path: unknown; body?: Buffer; contentType?: string; client: string; signal?: AbortSignal; forwarded?: boolean; ownMemo?: true; ownApiInput?: true }): Promise<RemoteApiResponse> {
         if (input.forwarded) {
             throw new ControlApiError(403, 'forwarded_call', 'This call was passed on from another Mac; it is not passed on again. Call that host from the Mac that has it in its list.')
         }
@@ -3958,8 +4156,13 @@ export class ControlApiService {
         }
         if (/^\/v1\/hook-copies\/?(?:\?|$)/i.test(path)) throw new ControlApiError(403, 'forbidden', 'Only group members can exchange hooks directly.')
         if (!input.ownMemo && method !== 'GET' && isMemoRoute(path)) throw memoNotWritable()
+        if (!input.ownApiInput && method === 'POST' && /^\/v1\/sessions\/[^/]+\/api-inputs\/?$/i.test(path.split('?')[0])) {
+            throw new ControlApiError(403, 'forbidden', 'Only the app can pass on a sender.')
+        }
         if (!this.deps.remoteApi) throw new ControlApiError(503, 'unavailable', 'Calling another Mac\'s API is not available in this build.')
-        if (needsChecklistTags(method, path, input.body)) {
+        const requiresReply = needsNoticeReply(method, path, input.body)
+        if (requiresReply || needsChecklistTags(method, path, input.body)) {
+            const feature = requiresReply ? NOTICE_REPLY_FEATURE : CHECKLIST_TAGS_FEATURE
             const health = await this.forwardToHost(ref, { method: 'GET', path: '/v1/health', client: input.client, signal: input.signal })
             let features: unknown
             try {
@@ -3967,8 +4170,8 @@ export class ControlApiService {
             } catch {
                 features = undefined
             }
-            if (health.status !== 200 || !Array.isArray(features) || !features.includes(CHECKLIST_TAGS_FEATURE)) {
-                throw new ControlApiError(409, 'needs_update', CHECKLIST_TAGS_UNSUPPORTED)
+            if (health.status !== 200 || !Array.isArray(features) || !features.includes(feature)) {
+                throw new ControlApiError(409, 'needs_update', requiresReply ? NOTICE_REPLY_UNSUPPORTED : CHECKLIST_TAGS_UNSUPPORTED)
             }
         }
         try {
@@ -4079,7 +4282,7 @@ export class ControlApiService {
         return this.describeNotice(this.requireNotice(id))!
     }
 
-    createNotice(body: Record<string, unknown>, client: string, caller?: string): { notice: ApiNotice } {
+    createNotice(body: Record<string, unknown>, client: string, caller?: string, fromWindow = false): { notice: ApiNotice } {
         const store = this.noticeStore()
         const text = checkNoticeText(body.text)
         if (!text.ok) throw new ControlApiError(400, 'bad_request', text.message)
@@ -4088,22 +4291,25 @@ export class ControlApiService {
         const target = this.checkTarget(body.to ?? body.target)
         const notice = store.create({
             text: text.text,
+            requestReply: noticeReply(body.requestReply),
             target,
             macs: this.checkMacs(body.macs, target),
             macsChosen: body.macs !== undefined,
             until: until.until ?? null,
             client,
+            fromWindow,
             ...(caller && this.hasSession(caller) ? { createdBy: caller } : {})
         })
         if (!notice) throw new ControlApiError(409, 'too_many', 'Too many notices. Remove ended ones first.')
         return { notice: this.describeNotice(notice.id)! }
     }
 
-    updateNotice(id: string, body: Record<string, unknown>): { notice: ApiNotice } {
+    updateNotice(id: string, body: Record<string, unknown>, fromWindow = false): { notice: ApiNotice } {
         const store = this.noticeStore()
         const notice = store.get(this.requireNotice(id))!
         if (notice.releasedAt !== undefined) throw new ControlApiError(409, 'released', 'This notice was released; make a new one.')
         const patch: NoticePatch = {}
+        if (body.requestReply !== undefined) patch.requestReply = noticeReply(body.requestReply)
         if (body.text !== undefined) {
             const text = checkNoticeText(body.text)
             if (!text.ok) throw new ControlApiError(400, 'bad_request', text.message)
@@ -4122,12 +4328,12 @@ export class ControlApiService {
             patch.macs = this.checkMacs(chosen, target)
             patch.macsChosen = body.macs !== undefined
         }
-        if (Object.keys(patch).length === 0) throw new ControlApiError(400, 'bad_request', 'Give text, to, until, days or untilReleased to change.')
-        store.update(notice.id, patch)
+        if (Object.keys(patch).length === 0) throw new ControlApiError(400, 'bad_request', 'Give text, requestReply, to, until, days or untilReleased to change.')
+        store.update(notice.id, { ...patch, fromWindow })
         return { notice: this.describeNotice(notice.id)! }
     }
 
-    releaseNotice(id: string, body: Record<string, unknown>): { notice: ApiNotice } {
+    releaseNotice(id: string, body: Record<string, unknown>, fromWindow = false): { notice: ApiNotice } {
         const store = this.noticeStore()
         const noticeId = this.requireNotice(id)
         const refs = body.sessions === undefined || body.sessions === null ? [] : body.sessions
@@ -4144,7 +4350,7 @@ export class ControlApiService {
         const macs = this.deps.noticeMacs?.() ?? []
         const notice = store.get(noticeId)!
         const here = this.noticeSessionList().filter((session) => to.includes(session.id) && releasedFromHere(notice, session, macs)).map((session) => session.id)
-        const result = store.release(noticeId, { to, ...(notice.macs === undefined ? {} : { here }), ...(releaseText?.ok ? { text: releaseText.text } : {}) })
+        const result = store.release(noticeId, { to, fromWindow, ...(notice.macs === undefined ? {} : { here }), ...(releaseText?.ok ? { text: releaseText.text } : {}) })
         if (result === 'already') throw new ControlApiError(409, 'released', 'This notice was already released.')
         return { notice: this.describeNotice(noticeId)! }
     }
@@ -4158,15 +4364,21 @@ export class ControlApiService {
      * A change of a notice from a window or a caller: here when it was made here, else asked of the Mac it was made on
      * (decision 0034) — that Mac brings it back to this one.
      */
-    async changeNotice(id: string, change: 'update' | 'release' | 'remove', body: Record<string, unknown> = {}): Promise<{ notice: ApiNotice } | { removed: true }> {
+    async changeNotice(id: string, change: 'update' | 'release' | 'remove', body: Record<string, unknown> = {}, fromWindow = false): Promise<{ notice: ApiNotice } | { removed: true }> {
         id = this.requireNotice(id)
         const { origin } = this.noticeStore().get(id)!
         if (origin && change === 'release' && body.here === true) {
             this.noticeStore().stopHere(id)
             return { notice: this.describeNotice(id)! }
         }
-        if (!origin) return change === 'update' ? this.updateNotice(id, body) : change === 'release' ? this.releaseNotice(id, body) : this.removeNotice(id)
+        if (!origin) return change === 'update' ? this.updateNotice(id, body, fromWindow) : change === 'release' ? this.releaseNotice(id, body, fromWindow) : this.removeNotice(id)
         if (!this.deps.askOwner) throw new ControlApiError(409, 'made_elsewhere', `This notice was made on ${origin.name}; change it there.`)
+        if (change === 'update' && body.requestReply !== undefined) {
+            noticeReply(body.requestReply)
+            const health = await this.deps.readOwner?.(origin.id, '/v1/health')
+            if (health && !health.ok) throw new ControlApiError(health.status ?? 502, health.code ?? `owner_${health.why}`, health.message)
+            if (!supportsNoticeReply(health?.body)) throw new ControlApiError(409, 'needs_update', NOTICE_REPLY_UNSUPPORTED)
+        }
         const path = `/v1/notices/${encodeURIComponent(id)}`
         const result = await this.deps.askOwner(origin.id, change === 'remove'
             ? { method: 'DELETE', path }
@@ -4215,7 +4427,7 @@ export class ControlApiService {
         if (releaseText && !releaseText.ok) throw badNotice(releaseText.message)
         const sessions = this.noticeSessionList()
         const taken = store.receive({
-            id, text: text.text, target: target.target, until: sent.until as string | null, createdAt, updatedAt, reached: ids('reached'),
+            id, text: text.text, requestReply: noticeReply(sent.requestReply), target: target.target, until: sent.until as string | null, createdAt, updatedAt, reached: ids('reached'),
             ...(releasedAt ? { releasedAt, releaseTo: ids('releaseTo') } : {}), ...(releaseText?.ok ? { releaseText: releaseText.text } : {})
         }, origin, new Set(sessions.filter((session) => !session.runsOn).map((session) => session.id)))
         if (taken === 'full') throw new ControlApiError(409, 'too_many', 'Too many notices here. Remove ended ones first.')
@@ -4739,6 +4951,7 @@ export class ControlApiService {
     forgetSession(sessionId: string): void {
         this.endControlGeneration(sessionId)
         this.deps.mirror.detach(sessionId)
+        this.hostFileFolders.delete(sessionId)
         this.deps.onSessionForgotten?.(sessionId)
         this.deps.terminals.forgetSession(sessionId)
         this.lastEscapeAt.delete(sessionId)
@@ -4776,7 +4989,19 @@ export class ControlApiService {
         this.openedBy.set(openedId, { caller: callerId, intervened: false })
     }
 
-    removeIfSpentEphemeral(workspaceId: string): boolean {
+    afterSessionClosed(workspace: Workspace): void {
+        if (workspace.sessions.length) return
+        if (!workspace.isHome) {
+            this.removeIfSpentEphemeral(workspace.id)
+            return
+        }
+        const settings = this.deps.store.get('settings') as UserSettings | undefined
+        if (settings?.showHomeWorkspace !== false || this.deps.holdsWorkspace?.(workspace.id)) return
+        this.deps.store.set('workspaces', this.workspaces().filter(w => w.id !== workspace.id))
+        this.emit({ type: 'workspaceRemoved', workspaceId: workspace.id })
+    }
+
+    private removeIfSpentEphemeral(workspaceId: string): boolean {
         const workspace = this.workspaces().find((w) => w.id === workspaceId)
         if (!workspace?.aiRegistration?.ephemeral || workspace.sessions.length > 0 || this.deps.holdsWorkspace?.(workspaceId)) return false
         if (this.workspaces().some((w) => w.parentWorkspaceId === workspaceId)) return false
@@ -5041,7 +5266,10 @@ export class ControlApiService {
     }
 
     listHostMetadata(): HostMetadata[] {
-        return this.workspaces().flatMap(w => w.sessions.filter(s => !s.remote).map(s => ({ ...this.metadata(s), remote: null, hidden: s.hidden === true, sharedMemo: memoPagesIn(s) })))
+        return this.workspaces().flatMap(w => w.sessions.filter(s => !s.remote).map(s => ({
+            ...this.metadata(s), remote: null, hidden: s.hidden === true, sharedMemo: memoPagesIn(s),
+            fileCwd: s.fromOtherMac ? undefined : hostFileFolder(s.cwd || w.path)
+        })))
     }
 
     private metadata(session: TerminalSession): Omit<HostMetadata, 'remote'> {
@@ -5061,6 +5289,7 @@ export class ControlApiService {
         const hook = this.deps.hookStatus(session.id)
         return {
             ...this.metadata(session),
+            pinned: session.isPinned === true,
             workspaceId: workspace.id,
             workspaceName: workspace.name,
             cwd: session.cwd,

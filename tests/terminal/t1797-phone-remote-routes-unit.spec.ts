@@ -28,7 +28,7 @@ async function harness(reader?: RemoteFiles) {
     }
     const logged: string[] = []
     const calls: { id: string; raw: string; signal: AbortSignal }[] = []
-    const state = { live: true, named: true, reads: 0, host, pause: Promise.resolve() }
+    const state = { cwd: '~/proj' as string | undefined, hostOwned: false, live: true, named: true, reads: 0, host, pause: Promise.resolve() }
     const server = new PhoneServer({
         devices,
         push: { forgetOwner() {}, publicKey: () => 'test', keysProblem: () => null, count: () => 0, onStatus() {} } as never,
@@ -44,10 +44,10 @@ async function harness(reader?: RemoteFiles) {
             record: (_id, detail) => logged.push(detail)
         },
         remoteFiles: reader ?? {
-            session: (id) => id === 's1' ? { host: state.host, cwd: '~/proj' } : null,
+            session: (id) => id === 's1' ? { host: state.host, cwd: state.cwd, hostOwned: state.hostOwned } : null,
             phoneNamed: async (id, requested) => {
                 state.reads++
-                return state.named && id === 's1' && requested.startsWith('~/proj/')
+                return state.named && id === 's1' && (requested.startsWith('~/proj/') || requested === '/project/report.html')
             },
             async fetchPhone(id, raw, signal) {
                 calls.push({ id, raw, signal })
@@ -58,7 +58,7 @@ async function harness(reader?: RemoteFiles) {
                 const bytes = raw === 'large.bin' ? Buffer.alloc(24 * 1024 * 1024) : raw === 'large.html'
                     ? Buffer.concat([Buffer.from(html), Buffer.alloc(12 * 1024 * 1024, 32)])
                     : Buffer.from(extension === 'html' ? html : words)
-                return { ok: true, bytes, name: raw, requested: '~/proj/' + raw, extension, modifiedAt: new Date().toISOString() }
+                return { ok: true, bytes, name: raw, requested: raw.startsWith('/') || raw.startsWith('~/') ? raw : '~/proj/' + raw, extension, modifiedAt: new Date().toISOString() }
             }
         }
     })
@@ -98,6 +98,25 @@ test.describe('Phone server', () => {
         expect((await h.ask(route, {}, { session: 's2', path: 'guide.txt', document: false })).status).toBe(404)
         expect(h.calls).toHaveLength(0)
         expect((await h.open()).status).toBe(200)
+    })
+
+    test('T1949 a phone comment retains the relative directory without disclosing a host-owned folder', async () => {
+        h.state.hostOwned = true
+        const result = await (await h.open('docs/report.html')).json()
+        expect(result.displayRoot).toBe('docs')
+        expect(JSON.stringify([result, h.logged])).not.toContain('~/proj')
+    })
+
+    test('T1949 a phone keeps open documents only while the same links still reach the same files', async () => {
+        h.state.hostOwned = true
+        for (const [raw, expected] of [['/project/report.html', 200], ['~/proj/home.html', 200], ['relative.html', 404]] as const) {
+            h.state.cwd = '~/proj'
+            const doc = await (await h.open(raw)).json()
+            expect(doc.status).toBe('ok')
+            h.state.cwd = undefined
+            expect.soft((await h.ask(doc.url)).status, raw).toBe(expected)
+            expect.soft((await h.ask(doc.rawUrl)).status, raw).toBe(expected)
+        }
     })
 
     test('T1797 raw and frame reads require a live grant and one exact file', async () => {

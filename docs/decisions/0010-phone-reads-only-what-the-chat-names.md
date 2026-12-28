@@ -133,7 +133,8 @@ preview's copy or permission to read its folder.
 - `PhoneRemoteFiles` holds the bytes in memory for at most 30 minutes, eight files or 128 MiB across
   the server. Each random address grants one file for the paired device ID or the Tailscale owner's
   login. The owner's address can change between IPv4 and IPv6. Owner API calls still require a valid
-  tailnet address. Every request checks the session, destination and folder. Opens and raw reads
+  tailnet address. Every request checks the session and host and resolves the link again. The link
+  must still point to the path recorded at open, even after a folder update. Opens and raw reads
   check the conversation each time. Frame GETs for one address can share one conversation check
   for three seconds from its start. A negative answer removes the address.
   Disconnect, session removal and switching the phone server off cancel transfers and discard grants.

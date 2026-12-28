@@ -63,9 +63,10 @@ test.describe('T130 autocron attach', () => {
         await expect.poll(async () => (await run(job.id)).status, { timeout: 30_000 }).toBe('started')
         await expect.poll(() => termText(loop, TERM), { timeout: 15_000 }).toContain('ANSWER[1]: hello loop')
 
-        // 3. a question on screen: the run fails and does not press Enter on «1. Yes»
-        expect((await run(ask.id)).status).toBe('started')
+        // 3. a question that opens at once covers the box: typed once, but not confirmed. The next run does not press Enter on «1. Yes»
+        expect(await run(ask.id)).toMatchObject({ status: 'failed', note: expect.stringContaining('could not be confirmed') })
         await expect.poll(() => termText(loop, TERM), { timeout: 15_000 }).toContain('Do you want to proceed?')
+        expect((await termText(loop, TERM)).match(/> ASK$/gm)).toHaveLength(1)
         const refused = await run(job.id)
         expect(refused).toMatchObject({ status: 'failed', note: expect.stringContaining('question or menu') })
         await loop.waitForTimeout(1000)

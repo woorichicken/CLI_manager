@@ -6,6 +6,7 @@ import { homedir } from 'os'
 import { join } from 'path'
 import type { HookRequest } from '../shared/textHooks'
 import { CALLER_SESSION_HEADER, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API } from '../shared/types'
+import { NOTICE_REPLY_FEATURE } from './NoticeStore'
 import { FIRST_PROMPT_FEATURES } from './firstPrompt'
 import { ControlApiError, ControlApiService, ControlApiStore } from './ControlApiService'
 import { AGENT_STARTING_CODE } from './remoteResume'
@@ -496,7 +497,7 @@ export class ControlApiServer {
         const itemNow = ({ checklist, item }: Record<string, string>): string => service.checklistItemRev(checklist, item)
         return [
             route('GET', '/v1/health', () => ({
-                ok: true, app: 'CLI Manager', version: this.options.appVersion, features: ['cron-run-expect', CHECKLIST_TAGS_FEATURE, CRON_OWNER_BOT_FEATURE, 'input-require-agent', ...FIRST_PROMPT_FEATURES]
+                ok: true, app: 'CLI Manager', version: this.options.appVersion, features: ['cron-run-expect', CHECKLIST_TAGS_FEATURE, CRON_OWNER_BOT_FEATURE, 'input-require-agent', NOTICE_REPLY_FEATURE, ...FIRST_PROMPT_FEATURES]
             })),
             route('POST', HOST_CATALOG_ROUTE, ({ body }) => service.exchangeHostCatalog(body)),
             route('GET', '/v1/workspaces', ({ query }) => service.listWorkspaces(query.get('query') ?? undefined)),
@@ -528,6 +529,7 @@ export class ControlApiServer {
                     command: optionalString(body, 'command'),
                     name: optionalString(body, 'name'),
                     prompt: optionalString(body, 'prompt'),
+                    deferNotices: optionalBoolean(body, 'deferNotices'),
                     refuseDraft: optionalBoolean(body, 'refuseDraft') && !optionalBoolean(body, 'force'),
                     focus: optionalBoolean(body, 'focus'),
                     folder: optionalString(body, 'folder'),
@@ -557,7 +559,10 @@ export class ControlApiServer {
                 return service.readOutput(params.id, { mode, controlledOnly: controlledOnly(query), lines: optionalNumber(query.get('lines'), 'lines'), client, caller })
             }),
             route('GET', '/v1/sessions/:id/turns', ({ params, query, client, caller }) =>
-                service.readTurns(params.id, { controlledOnly: controlledOnly(query), limit: optionalNumber(query.get('limit'), 'limit'), client, caller })
+                service.readTurns(params.id, {
+                    controlledOnly: controlledOnly(query), limit: optionalNumber(query.get('limit'), 'limit'),
+                    before: optionalNumber(query.get('before'), 'before'), client, caller
+                })
             ),
             route('GET', '/v1/loops', () => service.listLoops()),
             route('POST', '/v1/loops', async ({ body }) => created({ loop: await service.createLoop({ project: body.project, prompt: body.prompt }) })),
@@ -641,6 +646,7 @@ export class ControlApiServer {
                 if (name === undefined) throw new ControlApiError(400, 'bad_request', 'name is required')
                 return service.renameSession(params.id, name, { forwarded })
             }),
+            route('POST', '/v1/sessions/:id/pin', ({ params, body }) => service.pinSession(params.id, body.pinned)),
             route('POST', '/v1/sessions/:id/labels', ({ params, body, forwarded }) => {
                 if (body.role === undefined && body.tags === undefined) {
                     throw new ControlApiError(400, 'bad_request', 'Give role, tags or both.')
@@ -690,6 +696,10 @@ export class ControlApiServer {
                 return { ok: true, ...result }
             }),
             route('GET', '/v1/sessions/:id/api-inputs', ({ params }) => service.listApiInputs(params.id)),
+            route('POST', '/v1/sessions/:id/api-inputs', ({ params, body, client, forwarded }) => {
+                rejectUnknownFields(body, ['macId', 'entry'], '/v1/sessions/:id/api-inputs')
+                return service.receiveApiInput(params.id, body, client, forwarded)
+            }),
             route('GET', '/v1/sessions/:id/relations', ({ params }) => service.sessionRelations(params.id)),
             route('POST', '/v1/sessions/:id/relations', ({ params, body }) => {
                 const result = service.addRelation(params.id, body.child)

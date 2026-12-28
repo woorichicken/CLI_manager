@@ -1,5 +1,6 @@
 import { execFile } from 'child_process'
-import { resolve } from 'path'
+import { realpath } from 'fs/promises'
+import { basename, dirname, isAbsolute, join, resolve } from 'path'
 import { promisify } from 'util'
 
 const runGit = promisify(execFile)
@@ -8,13 +9,19 @@ const RETRY_MS = 60_000
 const INSIDE_TTL_MS = 60_000
 const MAX_GIT_OUTPUT = 16 * 1024 * 1024
 
+export interface WorktreeFile {
+    id: string
+    changedAt: number
+}
+
 interface Answers {
-    worktrees: boolean | { applied: Promise<boolean> }
+    worktrees: boolean | { applied: Promise<boolean>; reload: boolean }
     branch: string | null
     home: boolean
     place: string
     identity: string | null
     owner: string
+    worktreeFile: WorktreeFile | null
 }
 type Check = keyof Answers
 type Pending = { check: Check; controller: AbortController; answer: Promise<unknown> }
@@ -104,7 +111,7 @@ export class WorkspaceReads {
                 signal.throwIfAborted()
                 if (check === 'worktrees' && !this.delayed.has(key)) this.reachable.add(key)
                 if (this.warned.get(key) === check) this.warned.delete(key)
-                if (this.delayed.has(key) && check !== 'worktrees' && check !== 'identity' && check !== 'owner') this.late.set(key, { check, value })
+                if (this.delayed.has(key) && check !== 'worktrees' && check !== 'identity' && check !== 'owner' && check !== 'worktreeFile') this.late.set(key, { check, value })
                 return value
             })
             const finish = (answered: boolean) => {
@@ -152,6 +159,24 @@ async function git(folder: string, signal: AbortSignal, ...args: string[]): Prom
         return (await output).stdout
     } finally {
         signal.removeEventListener('abort', stop)
+    }
+}
+
+export async function startupRepository(folder: string, home: string): Promise<string[] | null> {
+    try {
+        if (!isAbsolute(folder) || !isAbsolute(home)) return null
+        const signal = AbortSignal.timeout(FOLDER_TIMEOUT_MS)
+        const paths = (await git(folder, signal, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir', '--absolute-git-dir'))
+            .replace(/\n$/, '').split('\n')
+        if (paths.length !== 3 || !paths.every(path => isAbsolute(path) && !path.includes('\r'))) return null
+        const [top, common, local, cwd, user] = await Promise.all([...paths, folder, home].map(dir => realpath(dir)))
+        const includesHome = (root: string) => user === root || user.startsWith(join(root, '/'))
+        if (signal.aborted || cwd === user || includesHome(top)) return null
+        if (common === local) return [top]
+        if (basename(common) !== '.git' || includesHome(dirname(common))) return null
+        return [top, dirname(common)]
+    } catch {
+        return null
     }
 }
 

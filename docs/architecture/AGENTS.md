@@ -22,6 +22,7 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
 #### 1. Workspace Management
 - 폴더를 워크스페이스로 추가하고 여러 터미널 세션 관리
 - 각 워크스페이스는 독립적인 세션 목록 보유
+- Turning off Show Home Workspace keeps Home until its last session closes, including the initial Main shell. While Home has sessions, Settings keeps the custom path editable and startup still checks it. Undo restores the session in the same workspace. T1782 · T1952
 - 워크스페이스별 Git 브랜치 정보 표시
 - 사이드바 헤더: 프로젝트 검색(이름·경로·사이드바 폴더명·워크트리 브랜치, Enter = 첫 결과의 첫 세션 열기, Esc = 닫기),
   전체 접기/복원(폴더 + 세션 목록. 세션은 종료하지 않는다)
@@ -38,7 +39,7 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
   - 각 worktree workspace는 여러 터미널 세션 보유 가능
   - 독립적인 작업 환경 제공
 - **자동 생성**: 브랜치명 입력 시 자동으로 worktree 생성 및 workspace 추가
-- **자동 삭제**: Worktree workspace 삭제 시 `git worktree remove` 실행 및 디렉토리 제거
+- **자동 삭제**: 줄을 등록할 때의 작업 트리로 확인되면 `git worktree remove` 실행
 
 #### 4. GitHub Integration (NEW)
 - **Push to GitHub**: Worktree 브랜치를 GitHub로 직접 푸시
@@ -375,6 +376,7 @@ User Action (Renderer)
       createdAt: number,
       isPlayground?: boolean,
       parentWorkspaceId?: string,  // Worktree인 경우 부모 workspace ID
+      worktreeFileId?: string | null,
       branchName?: string          // Worktree의 브랜치명
     }
   ],
@@ -413,12 +415,15 @@ User Action (Renderer)
 
 #### Workspace Management
 - `get-workspaces(restoring?)` — 시작할 때는 `true` 로 저장된 목록부터 불러 세션을 이어받는다. 지정 홈의 행과 세션도 첫 목록에 있다. 경로를 확인하는 동안 응답에만 `pendingHomePath`를 붙인다. 탭과 분할 칸은 유지하고 그 홈에서 새 터미널을 띄우는 일만 미룬다. 지정 폴더가 없으면 기본 홈으로 연다. T1782
-- `sync-worktree-workspaces(onlyFolder?)` — 응답이 온 부모부터 저장한다. 응답 없는 부모는 저장된 자식을 유지하고 Reload에 실패를 돌려준다. 사라진 부모는 건너뛴다. Git 목록과 등록 경로가 다르면 비동기로 실제 경로를 비교한다. `worktreeEdits.ts` 가 부모별 추가·삭제 시작과 끝, 저장된 줄 변경을 세어 겹친 조회는 버리고 다시 묻는다. T1783
+- `sync-worktree-workspaces(onlyFolder?, mode?)` — Startup and retries (`saved`) check only parents with saved worktrees. Reload Worktrees (`reload`) passes the selected repository’s path as `onlyFolder`, using the parent repository for a worktree row. It adds unlisted worktrees on branches without opening shells. If the list changes during the scan, the app asks the user to run Reload Worktrees again. T1953–T1955. 응답이 온 부모부터 저장한다. 응답 없는 부모는 저장된 자식을 유지하고 Reload에 실패를 돌려준다. 사라진 부모는 건너뛴다. Git 목록과 등록 경로가 다르면 비동기로 실제 경로를 비교한다. `worktreeEdits.ts` 가 부모별 추가·삭제 시작과 끝, 저장된 줄 변경을 세어 겹친 조회는 버리고 다시 묻는다. T1783
 - `worktrees-changed` (main → 창, `{ added, removed, updated }`) — 해당 부모에서 실제로 가져온 줄, 빠진 id, 바뀐 브랜치만 보낸다.
 - `workspace-read-delay` (main → 창, `{ folder, retry, treesDone }`) — `workspaceReads.ts` 는 폴더별 한 건씩 확인한다. 4초 뒤 처음 한 번만 알리고 늦은 답도 쓴다. 60초에도 응답이 없는 Git은 종료하고, 앞선 확인이 끝난 뒤 1분을 쉬고 다시 묻는다. `treesDone` 이면 그 부모의 늦은 답을 이미 처리했다. T1780 · T1781
 - `add-workspace`: 폴더 선택 다이얼로그로 워크스페이스 추가
 - `add-worktree-workspace`: Worktree workspace 생성 (NEW)
-- `remove-workspace`: 워크스페이스 삭제 (Worktree인 경우 git worktree remove 실행 — 실제 경로를 확인하지 못하거나 다른 줄도 같은 폴더를 쓰거나 그 경로가 줄 이름과 다른 브랜치면 폴더·브랜치를 남기고 `{ notice }` 를 돌려준다. 다른 줄의 폴더 확인은 총 4초까지 기다리고, 미확인 줄이 있으면 강제 옵션을 뺀다. Git이 삭제를 거절하면 줄과 브랜치도 남기고 `{ error }` 를 돌려준다)
+- `remove-workspace` — 줄을 지울 때 그 줄의 로컬 터미널도 종료한다. 숨은 예약 세션도 포함한다. T1939 · T1940
+  - 작업 트리를 만들거나 처음 가져올 때 `.git` 파일의 inode와 생성 시각을 `worktreeFileId`에 저장한다. 읽지 못하면 `null`이다. 동기화는 아래 조건으로 확인한 구버전 줄에만 식별자를 채운다. 이미 저장한 값은 `null`도 바꾸지 않는다.
+  - 실제 경로, Git 목록, 식별자를 대조한다. 브랜치가 있으면 저장된 브랜치와 줄 이름도 일치해야 한다. 식별자 필드가 없는 구버전 줄은 브랜치가 맞고 `.git` 변경 시각이 등록보다 앞서야 한다. 확인하지 못하거나 다른 줄도 쓰는 폴더는 줄만 지우고 `{ notice }`로 알린다.
+  - 다른 줄의 경로는 총 4초까지 확인한다. 모두 확인한 뒤에만 강제 삭제를 허용한다. 위 조건을 만족한 구버전 줄이거나 식별자와 브랜치가 일치하고 Git이 사용 가능하다고 한 트리여야 한다. Git이 삭제를 거절하면 줄·브랜치·세션을 유지하고 `{ error }`를 돌려준다.
 - `add-session`: 터미널 세션 추가
 - `remove-session`: 터미널 세션 삭제
 - `end-session-with-undo(workspaceId, sessionId)` → `true` 면 15초 기다림(0036), `false` 면 렌더러가 평소대로 끝냄 · `undo-session-end(sessionId)` · `get-ended-sessions` · `ended-sessions-changed`·`session-restored`(main → renderer). 저장 키 `endedSessions`
@@ -513,6 +518,7 @@ User Action (Renderer)
 #### Chat view
 - `writeRestoredTerminal(sessionId, data)` — 새 PTY의 재시작 입력 직전에 남은 글을 확인하고, 성공/거절 뒤 복원 대기를 해제한다. CLI 재연결 관찰을 우회한다. 일반 입력·Control API·폰 경로에는 적용하지 않는다
 - `session-restore-blocked` (main→renderer, `{sessionId,message}`) — 사람 글 때문에 재시작 명령을 입력하지 않았다는 알림
+- `startup-repository(sessionId)` returns the canonical worktree and main checkout paths for a local Claude session. Home as the working directory or either root, an unknown location, and remote sessions return null. Only the restore watcher asks. A repository prompt must display one of these paths. Folder-only prompts keep their session-only answer at home.
 - `get-session-resume-command(sessionId)` → 별칭 준비 뒤 저장된 명령을 읽기 전용으로 판정한 재시작 입력 문자열. 저장값 수정 없음. TerminalView가 새 PTY의 실제 입력 직전에만 요청하며 재부착 때는 입력하지 않는다
 - `agent-conversations-list(sessionId)` → `AgentConversationList` · `agent-conversation-connect(sessionId, {agent,id,resume?,force?})` → 연결 결과 또는 `{error:{code,message,...}}`. 대화 파일 경로와 프로세스 argv는 응답에 싣지 않는다. 상세 계약은 [`control-api.md`](control-api.md) 「Agent conversations」
 - `conversation-get(sessionId, limit?)` → `ConversationSnapshot`(마지막 `limit` 턴 · working · prompt · queued · revision) · `conversation-subscribe` /

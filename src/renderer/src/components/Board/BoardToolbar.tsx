@@ -1,3 +1,5 @@
+import { WorkViewSwitch } from './WorkViewSwitch'
+import type { WorkView } from '../../utils/workViews'
 import React from 'react'
 import { Bot, ChevronDown, Eye } from 'lucide-react'
 import clsx from 'clsx'
@@ -64,6 +66,8 @@ interface BoardToolbarProps extends ScopeSwitchProps {
     counts: Record<SessionScreenState, number>
     filter: BoardFilter
     onFilter: React.Dispatch<React.SetStateAction<BoardFilter>>
+    view: WorkView
+    onView: (view: WorkView) => void
     group: BoardGroup
     onGroup: (group: BoardGroup) => void
     display: BoardDisplay
@@ -77,7 +81,7 @@ const ROLE = 'role:'
 const AGENT = 'agent:'
 
 /** The page's top row: Bots | Everything · how many are in each state (they filter) · Group ▾ · Filter ▾ · what rows show. */
-export function BoardToolbar({ find, query, onQuery, scope, onScope, bots, total, outside, counts, filter, onFilter, group, onGroup, display, onToggleDisplay, onResetDisplay, agentCounts }: BoardToolbarProps): React.ReactElement {
+export function BoardToolbar({ find, query, onQuery, scope, onScope, bots, total, outside, counts, filter, onFilter, view, onView, group, onGroup, display, onToggleDisplay, onResetDisplay, agentCounts }: BoardToolbarProps): React.ReactElement {
     const picked = filter.agents.length + filter.roles.length
     const toggleFilter = (key: string): void => onFilter(current => key.startsWith(ROLE)
         ? { ...current, roles: toggleIn(current.roles, key.slice(ROLE.length)) }
@@ -110,7 +114,7 @@ export function BoardToolbar({ find, query, onQuery, scope, onScope, bots, total
                 })}
             </div>
             <div className="ml-auto flex items-center gap-1.5 shrink-0" data-board-controls>
-                {scope === 'all' && (
+                {view === 'list' && scope === 'all' && (
                     <BoardMenuButton
                         id="group"
                         ariaLabel={`Group: ${group === 'lead' ? 'Lead' : 'Status'}`}
@@ -124,6 +128,7 @@ export function BoardToolbar({ find, query, onQuery, scope, onScope, bots, total
                         onToggle={key => onGroup(key === 'status' ? 'status' : 'lead')}
                     />
                 )}
+                <WorkViewSwitch view={view} onView={onView} />
                 <BoardMenuButton
                     id="filter"
                     ariaLabel="Filter by agent and role"

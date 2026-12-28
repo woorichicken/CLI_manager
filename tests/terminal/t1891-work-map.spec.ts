@@ -18,6 +18,7 @@ test('T1891 a reply from Work reaches the agent once and opens only its memo on 
     ]
     const ctx = await launchAppWithWorkspaces([{ id: 'art', name: 'Gallery', path: home, sessions }], {
         env: { CLIMANAGER_HOME: home, CLAUDE_CONFIG_DIR: claude },
+        workView: 'list',
         settings: { showHomeWorkspace: false, showSessionStatus: true, showBots: false },
         config: { sessionRelations: [{ from: 'lead', to: 'artist', kind: 'opened', at: 1 }] }
     })

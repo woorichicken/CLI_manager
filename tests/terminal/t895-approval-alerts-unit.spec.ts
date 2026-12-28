@@ -25,7 +25,7 @@ const rows = (screen: string): string[] => screen.split('\n')
 
 interface Shown extends ApprovalAlert { id: string; closed: boolean }
 
-function setup(options: { seen?: () => boolean; silent?: boolean } = {}) {
+function setup(options: { seen?: () => boolean; silent?: boolean; mirror?: TerminalMirror } = {}) {
     let now = 1_000_000
     let hookWaits = false
     let enabled = true
@@ -38,8 +38,10 @@ function setup(options: { seen?: () => boolean; silent?: boolean } = {}) {
             ids: () => [...screens.keys()],
             hasExited: (id) => screens.get(id)?.exited === true,
             lastOutputAt: (id) => screens.get(id)?.at ?? 0,
+            opencodePrompt: (id, session) => options.mirror?.opencodePrompt(id, session) ?? null,
             timedApproval: (id) => {
                 reads++
+                if (options.mirror) return options.mirror.timedApproval(id)
                 return readTimedApproval(rows(screens.get(id)!.text))
             }
         },
@@ -210,6 +212,58 @@ test.describe('T895 one alert for each dialog', () => {
     })
 })
 
+test('T895 OpenCode asks once on the Mac without exposing the question or duplicating the phone push', async () => {
+    const events = new EventEmitter()
+    const mirror = new TerminalMirror({ events, getSize: () => null, hasTerminal: () => true } as never)
+    let seen = true
+    const t = setup({ mirror, seen: () => seen, silent: true })
+    events.emit('created', 's1', 110, 36)
+    const draw = async (name: string) => {
+        const ansi = fs.readFileSync(path.join(__dirname, 'fixtures/opencode/2.5.1/panels', name + '.ansi'), 'utf8')
+        events.emit('output', 's1', '\x1b[?1049l' + ansi)
+        await mirror.flush('s1')
+        t.step(name)
+    }
+    try {
+        await draw('single')
+        expect(t.shown).toHaveLength(0)
+        seen = false
+        t.step()
+        await draw('second')
+        await draw('editor')
+        await draw('typed')
+        expect(t.shown).toEqual([{
+            id: 's1', title: '이벤트 팀장 needs you', body: 'OpenCode is waiting for your answer.', silent: true, closed: false
+        }])
+        expect(t.alerts.tells('s1')).toBe(false)
+        await draw('answered')
+        t.step()
+        expect(t.open()).toHaveLength(0)
+        await draw('tabs')
+        await draw('shape')
+        await draw('review')
+        expect(t.shown).toHaveLength(2)
+        seen = true
+        t.step()
+        expect(t.open()).toHaveLength(0)
+        seen = false
+        await draw('permission')
+        await draw('reject')
+        expect(t.shown).toHaveLength(3)
+        expect(t.open()).toEqual([{
+            id: 's1', title: '이벤트 팀장 needs your approval', body: 'OpenCode is waiting for permission.', silent: true, closed: false
+        }])
+        expect(t.alerts.tells('s1')).toBe(false)
+        expect(t.phoned).toEqual([])
+        t.setEnabled(false)
+        t.step()
+        expect(t.open()).toHaveLength(0)
+    } finally {
+        t.alerts.stop()
+        mirror.disposeAll()
+    }
+})
+
 test.describe('T895 hook and screen together', () => {
     test('hook first, then its dialog on screen: one alert, with the time left', () => {
         const t = setup()
@@ -355,7 +409,7 @@ test('T895 what a second of watching costs with 46 terminals, 10 of them printin
     let now = Date.now() + 10_000
     const printing = new Set(ids.slice(0, 10))
     const alerts = new ApprovalAlerts({
-        mirror: { ids: () => ids, hasExited: () => false, lastOutputAt: (id) => (printing.has(id) ? now : 0), timedApproval: (id) => mirror.timedApproval(id) },
+        mirror: { ids: () => ids, hasExited: () => false, lastOutputAt: (id) => (printing.has(id) ? now : 0), timedApproval: (id) => mirror.timedApproval(id), opencodePrompt: (id, session) => mirror.opencodePrompt(id, session) },
         sessionName: () => null, hookWaits: () => false, isSeen: () => false, isSilentHere: () => false, enabled: () => true,
         show: () => ({ close: () => undefined }), phone: () => undefined, now: () => now
     })

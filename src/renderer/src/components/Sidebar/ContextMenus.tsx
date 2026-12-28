@@ -62,7 +62,7 @@ interface WorkspaceContextMenuProps {
     onTogglePin: () => void
     onAddSession: (type: 'regular' | 'worktree', template?: TerminalTemplate) => void
     onTerminateAll: () => void
-    onReloadWorktrees: () => void | Promise<void>
+    onReloadWorktrees?: () => void | Promise<void>
     onOpenSettings: () => void
     onClose: () => void
     /** Writes to the clipboard and shows the sidebar's "Copied" notice. */
@@ -112,7 +112,7 @@ export function WorkspaceContextMenu({
 
     const handleReloadWorktrees = async () => {
         try {
-            await onReloadWorktrees()
+            await onReloadWorktrees?.()
         } catch (err) {
             console.error('Failed to reload worktrees:', err)
         }
@@ -226,7 +226,7 @@ export function WorkspaceContextMenu({
             </button>
 
             {/* Reload Worktrees */}
-            {showWorktrees && (
+            {showWorktrees && onReloadWorktrees && (
                 <button
                     className="w-full text-left px-2.5 py-1.5 text-xs text-gray-300 hover:bg-white/10 hover:text-white transition-colors flex items-center gap-2"
                     onClick={handleReloadWorktrees}

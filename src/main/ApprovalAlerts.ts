@@ -1,3 +1,4 @@
+import type { OpenCodeFrame } from './opencodePrompt'
 import type { TimedApproval } from './promptScreen'
 
 export const APPROVAL_TICK_MS = 1000
@@ -26,6 +27,7 @@ interface Deps {
         hasExited(id: string): boolean
         lastOutputAt(id: string): number
         timedApproval(id: string): TimedApproval | null
+        opencodePrompt?(id: string, session: string): OpenCodeFrame | null
     }
     sessionName(id: string): string | null
     /** The hook still says the session waits on the person (index.ts shownHookStatus). */
@@ -39,9 +41,10 @@ interface Deps {
     now?: () => number
 }
 
+type ScreenAsk = TimedApproval | { key: 'opencode-question' | 'opencode-permission'; secondsLeft: null }
+
 interface OpenWindow {
-    key: string
-    secondsLeft: number
+    found: ScreenAsk
     firstSeenAt: number
     missed: boolean
     announced: boolean
@@ -61,7 +64,7 @@ interface HookAsk {
 export class ApprovalAlerts {
     private timer: ReturnType<typeof setInterval> | null = null
     private readonly windows = new Map<string, OpenWindow>()
-    private readonly reads = new Map<string, { at: number; found: TimedApproval | null }>()
+    private readonly reads = new Map<string, { at: number; found: ScreenAsk | null }>()
     private readonly pendingHooks = new Map<string, HookAsk>()
     private readonly hookAlerts = new Map<string, { at: number; alert: ShownAlert }>()
 
@@ -129,10 +132,11 @@ export class ApprovalAlerts {
             this.reads.delete(id)
             return
         }
-        const same = open !== undefined && open.key === found.key && found.secondsLeft <= open.secondsLeft + COUNTDOWN_ROSE_SECONDS
+        const same = open !== undefined && open.found.key === found.key && (found.secondsLeft === null ||
+            (open.found.secondsLeft !== null && found.secondsLeft <= open.found.secondsLeft + COUNTDOWN_ROSE_SECONDS))
         const window = same ? open : this.openWindow(id, found)
         window.missed = false
-        if (fresh) window.secondsLeft = found.secondsLeft
+        if (fresh) window.found = found
         if (this.deps.isSeen(id)) {
             window.alert?.close()
             window.alert = null
@@ -140,11 +144,11 @@ export class ApprovalAlerts {
         }
         if (window.announced) return
         window.announced = true
-        const alert = this.windowAlert(id, window.secondsLeft)
+        const alert = found.secondsLeft === null ? this.openCodeAlert(id, found.key) : this.windowAlert(id, found.secondsLeft)
         window.alert = this.deps.show(id, { ...alert, silent: this.deps.isSilentHere(id) })
     }
 
-    private openWindow(id: string, found: TimedApproval): OpenWindow {
+    private openWindow(id: string, found: ScreenAsk): OpenWindow {
         const now = this.now()
         this.windows.get(id)?.alert?.close()
         const hookAlert = this.hookAlerts.get(id)
@@ -152,15 +156,14 @@ export class ApprovalAlerts {
         if (hookAlert && !told) hookAlert.alert.close()
         this.hookAlerts.delete(id)
         const window: OpenWindow = {
-            key: found.key,
-            secondsLeft: found.secondsLeft,
+            found,
             firstSeenAt: now,
             missed: false,
             announced: told,
             alert: told ? hookAlert.alert : null
         }
         this.windows.set(id, window)
-        this.deps.phone(id, this.windowAlert(id, found.secondsLeft))
+        if (found.secondsLeft !== null) this.deps.phone(id, this.windowAlert(id, found.secondsLeft))
         return window
     }
 
@@ -194,10 +197,23 @@ export class ApprovalAlerts {
         }
     }
 
-    private read(id: string): { found: TimedApproval | null; fresh: boolean } {
+    private openCodeAlert(id: string, key: string): { title: string; body: string } {
+        const name = this.deps.sessionName(id) ?? 'OpenCode'
+        return key === 'opencode-permission'
+            ? { title: name + ' needs your approval', body: 'OpenCode is waiting for permission.' }
+            : { title: name + ' needs you', body: 'OpenCode is waiting for your answer.' }
+    }
+
+    private openCodeAsk(id: string): ScreenAsk | null {
+        const panel = this.deps.mirror.opencodePrompt?.(id, id)
+        if (!panel) return null
+        return { key: panel.menu.kind === 'permission' ? 'opencode-permission' : 'opencode-question', secondsLeft: null }
+    }
+
+    private read(id: string): { found: ScreenAsk | null; fresh: boolean } {
         const cached = this.reads.get(id)
         if (cached && this.deps.mirror.lastOutputAt(id) < cached.at - PARSE_SETTLE_MS) return { found: cached.found, fresh: false }
-        const found = this.deps.mirror.timedApproval(id)
+        const found = this.deps.mirror.timedApproval(id) ?? this.openCodeAsk(id)
         this.reads.set(id, { at: this.now(), found })
         return { found, fresh: true }
     }

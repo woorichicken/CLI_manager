@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
-import { realpath } from 'node:fs/promises'
+import { lstat, realpath } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { runInNewContext } from 'node:vm'
@@ -12,7 +12,7 @@ import type { Workspace } from '../../src/shared/types'
 
 // Run the main-process functions without starting Electron. Each store read returns a snapshot.
 const source = ts.createSourceFile('index.ts', readFileSync(require.resolve('../../src/main/index.ts'), 'utf8'), ts.ScriptTarget.Latest)
-const functions = ['storedWorkspaces', 'eachWorkspace', 'folderIdentity', 'parseWorktreeListPorcelain', 'syncWorktreeWorkspaces']
+const functions = ['storedWorkspaces', 'eachWorkspace', 'worktreeFile', 'worktreeMatch', 'folderIdentity', 'parseWorktreeListPorcelain', 'syncWorktreeWorkspaces']
 const body = source.statements
     .filter(node => ts.isFunctionDeclaration(node) && functions.includes(node.name?.text ?? ''))
     .map(node => node.getText(source)).join('\n')
@@ -31,8 +31,9 @@ const reads = {
     read: (_folder: string, _kind: string, run: () => Promise<unknown>) => run()
 }
 
+const savedFile = async () => ({ isFile: () => true, dev: 1n, ino: 1n, birthtimeNs: 1n, ctimeMs: 1n })
 const parent: Workspace = { id: 'repo', path: '/repo', name: 'repo', createdAt: 1, sessions: [] }
-const child: Workspace = { ...parent, id: 'tree', parentWorkspaceId: parent.id, path: '/tree', name: 'topic', branchName: 'topic', sessions: [] }
+const child: Workspace = { ...parent, createdAt: 2, id: 'tree', parentWorkspaceId: parent.id, path: '/tree', name: 'topic', branchName: 'topic', sessions: [] }
 const session = { id: 'task', name: 'task', cwd: child.path, type: 'regular' as const }
 
 function fixture(initial: Workspace[], scan: () => Promise<string> = async () => '') {
@@ -44,7 +45,7 @@ function fixture(initial: Workspace[], scan: () => Promise<string> = async () =>
     const listed: string[] = []
     const { syncWorktreeWorkspaces: sync } = runInNewContext(
         script + '\n;({syncWorktreeWorkspaces})',
-        { store, realpath: async (folder: string) => folder, workspaceReads: { ...reads, listedWorktree: (folder: string) => listed.push(folder) }, worktreeEdits: new WorktreeEdits(() => {}), broadcast: () => {},
+        { store, lstat: savedFile, realpath: async (folder: string) => folder, workspaceReads: { ...reads, listedWorktree: (folder: string) => listed.push(folder) }, worktreeEdits: new WorktreeEdits(() => {}), broadcast: () => {},
             readWorktrees: async (_dir: string, apply: (list: string) => boolean) => {
                 const list = await scan()
                 return apply(list)
@@ -59,6 +60,7 @@ function editFixture(initial: Workspace[], during: (state: { workspaces: Workspa
     const calls: Record<string, (event: unknown, ...args: unknown[]) => Promise<unknown>> = {}
     const deletedBranches: string[] = []
     const forgotten: string[] = []
+    const killed: string[] = []
     let ids = 0
     runInNewContext(script, {
         worktreeEdits: new WorktreeEdits(() => {}),
@@ -66,7 +68,9 @@ function editFixture(initial: Workspace[], during: (state: { workspaces: Workspa
             get: (key: keyof typeof state) => structuredClone(state[key]),
             set: (key: 'workspaces', value: Workspace[]) => { state[key] = structuredClone(value) }
         },
+        process, lstat: savedFile,
         simpleGit: () => ({
+            env: () => {},
             checkIsRepo: async () => true,
             raw: async (args: string[]) => {
                 if (args[1] === 'list') return trees
@@ -86,6 +90,7 @@ function editFixture(initial: Workspace[], during: (state: { workspaces: Workspa
         },
         endedSessions: { finishWhere: () => {} },
         ipcMain: { handle: (channel: string, handler: (typeof calls)[string]) => { calls[channel] = handler } },
+        terminalManager: { killTerminal: (id: string) => killed.push(id) },
         controlApiService: { forgetSession: (id: string) => forgotten.push(id) },
         checklists: { forgetWorkspace: () => undefined },
         existsSync: (file: string) => file === '/link/tree',
@@ -99,7 +104,7 @@ function editFixture(initial: Workspace[], during: (state: { workspaces: Workspa
         path,
         uuidv4: () => `new-${++ids}`
     })
-    return { state, deletedBranches, forgotten, call: (channel: string, ...args: unknown[]) => calls[channel]({}, ...args) }
+    return { state, deletedBranches, forgotten, killed, call: (channel: string, ...args: unknown[]) => calls[channel]({}, ...args) }
 }
 
 test('a missing worktree stays until its last session, even a hidden one, closes', async () => {
@@ -116,6 +121,14 @@ test('detached HEAD keeps a known tree and its branch, but never imports an unkn
         'worktree /tree\nHEAD abc\ndetached\n\nworktree /other\nHEAD def\ndetached\n\n')
     expect(await sync()).toEqual({ removed: 0, updated: 0, imported: 0 })
     expect(state.workspaces).toEqual([parent, child])
+})
+
+test('a legacy row can be identified while Git normalizes the same branch name', async () => {
+    const name = '기능'
+    const saved = { ...child, name, branchName: name.normalize('NFD') }
+    const { sync, state } = fixture([parent, saved], async () => `worktree /tree\nbranch refs/heads/${name}\n\n`)
+    expect(await sync()).toEqual({ removed: 0, updated: 1, imported: 0 })
+    expect(state.workspaces[1]).toEqual({ ...saved, branchName: name, worktreeFileId: '1:1' })
 })
 
 test('a session created while Git is listing worktrees survives a branch update', async () => {
@@ -155,7 +168,7 @@ test('a workspace removed during a scan cannot return with its children', async 
         state.workspaces = []
         return 'worktree /tree\nbranch refs/heads/topic\n\n'
     })
-    expect((await sync()).imported).toBe(0)
+    expect((await sync(undefined, 'reload')).imported).toBe(0)
     expect(state.workspaces).toEqual([])
 })
 
@@ -164,7 +177,7 @@ test('a failed scan keeps the tree, a new branch imports without a shell', async
     expect((await failed.sync()).removed).toBe(0)
     expect(failed.state.workspaces).toEqual([parent, child])
     const fresh = fixture([parent], async () => 'worktree /tree\nbranch refs/heads/topic\n\n')
-    expect((await fresh.sync()).imported).toBe(1)
+    expect((await fresh.sync(undefined, 'reload')).imported).toBe(1)
     expect(fresh.state.workspaces[1]).toMatchObject({ path: child.path, branchName: 'topic', sessions: [] })
 })
 
@@ -209,13 +222,14 @@ test('a parent removed while Git creates its worktree does not come back', async
 })
 
 test('removing a worktree keeps a session opened elsewhere and ends one opened in it meanwhile', async () => {
-    const { state, call, forgotten } = editFixture([parent, child], now => {
+    const { state, call, forgotten, killed } = editFixture([parent, child], now => {
         openSession(now)
         now.workspaces[1].sessions.push({ ...session, id: 'late' })
     })
     expect(await call('remove-workspace', child.id)).toBe(true)
     expect(state.workspaces).toEqual([{ ...parent, sessions: [session] }])
     expect(forgotten).toEqual(['late'])
+    expect(killed).toEqual(['late'])
 })
 
 test('a worktree already removed meanwhile stays removed, and a new row at its path stays', async () => {
@@ -235,9 +249,9 @@ test('the branch is deleted only while Git has its worktree on it', async () => 
     expect(gone.deletedBranches).toEqual([])
 })
 
-test('a worktree now detached is removed without deleting the branch saved for it', async () => {
+test('a legacy row on detached HEAD leaves the unconfirmed tree and saved branch alone', async () => {
     const { state, call, deletedBranches } = editFixture([parent, child], () => undefined, false, 'worktree /tree\nHEAD abc\ndetached\n\n')
-    expect(await call('remove-workspace', child.id)).toBe(true)
+    expect(await call('remove-workspace', child.id)).toEqual({ notice: notice(child.path) })
     expect(state.workspaces).toEqual([parent])
     expect(deletedBranches).toEqual([])
 })
@@ -273,12 +287,14 @@ async function realTree(root: string, change: (at: { git: (cwd: string, ...args:
     git(repo, 'init', '-q', '-b', 'main')
     git(repo, 'commit', '-q', '--allow-empty', '-m', 'first')
     git(repo, 'worktree', 'add', '-q', '-b', 'topic', tree)
+    const createdAt = Date.now()
     change({ git, repo, tree })
     const state: { workspaces: Workspace[]; settings: object } = {
-        workspaces: [{ ...parent, path: repo }, { ...child, path: tree, sessions }], settings: {}
+        workspaces: [{ ...parent, path: repo }, { ...child, path: tree, sessions, createdAt }], settings: {}
     }
     const calls: Record<string, (event: unknown, ...args: unknown[]) => Promise<unknown>> = {}
     const forgotten: string[] = []
+    const killed: string[] = []
     const { sync } = runInNewContext(script + '\n;({ sync: syncWorktreeWorkspaces })', {
         store: {
             get: (key: 'workspaces') => structuredClone(state[key]),
@@ -286,7 +302,7 @@ async function realTree(root: string, change: (at: { git: (cwd: string, ...args:
         },
         worktreeEdits: new WorktreeEdits(() => {}),
         broadcast: () => {},
-        workspaceReads: { ...reads, listedWorktree: () => {} }, realpath,
+        workspaceReads: { ...reads, listedWorktree: () => {} }, process, lstat, realpath,
         readWorktrees: async (dir: string, apply: (list: string) => boolean) => {
             const list = await simpleGit(dir).raw(['worktree', 'list', '--porcelain'])
             return apply(list)
@@ -294,6 +310,7 @@ async function realTree(root: string, change: (at: { git: (cwd: string, ...args:
         simpleGit: (dir: string) => {
             const real = simpleGit(dir)
             return {
+                env: (env: object) => real.env(env),
                 checkIsRepo: () => real.checkIsRepo(),
                 branch: (args?: string[]) => args ? real.branch(args) : real.branch(),
                 raw: (args: string[]) => raw(args, () => real.raw(args))
@@ -302,12 +319,13 @@ async function realTree(root: string, change: (at: { git: (cwd: string, ...args:
         existsSync, realpathSync, mkdirSync, path, uuidv4: () => 'imported',
         endedSessions: { finishWhere: () => {} },
         ipcMain: { handle: (channel: string, handler: (typeof calls)[string]) => { calls[channel] = handler } },
+        terminalManager: { killTerminal: (id: string) => killed.push(id) },
         controlApiService: { forgetSession: (id: string) => forgotten.push(id) },
         checklists: { forgetWorkspace: () => undefined },
         console: { log: () => undefined, error: () => undefined }
     })
     return {
-        state, tree, forgotten, sync: sync as () => Promise<unknown>,
+        state, tree, forgotten, killed, sync: sync as (folder?: string, mode?: 'saved' | 'reload') => Promise<unknown>,
         remove: () => calls['remove-workspace']({}, child.id),
         branches: () => git(repo, 'branch', '--format=%(refname:short)').split('\n').sort()
     }
@@ -343,8 +361,7 @@ test.describe('deleting a worktree row, on real Git', () => {
             expect(at.forgotten).toEqual([session.id])
             expect(result).toEqual({ notice: notice(at.tree) })
 
-            // the next sync lists it under its own branch, and that row deletes it
-            await at.sync()
+            await at.sync(undefined, 'reload')
             expect(at.state.workspaces[1]).toMatchObject({ name: 'unrelated', branchName: 'unrelated', path: at.tree })
         })
     }
@@ -384,6 +401,7 @@ test.describe('deleting a worktree row, on real Git', () => {
             if (args[1] === 'list') { unlinkSync(link); symlinkSync(other, link) }
             return run()
         })
+        at.state.workspaces[1].createdAt = Date.now()
         expect(await at.remove()).toBe(true)
         expect(draft(other)).toBe('not committed')
         expect(existsSync(`${link}-own`)).toBe(false)
@@ -410,21 +428,35 @@ test.describe('deleting a worktree row, on real Git', () => {
         expect(existsSync(at.tree)).toBe(true)
     })
 
+    for (const synced of [false, true]) {
+        test(`detaching a legacy tree keeps its branch and only removes a previously confirmed tree (synced: ${synced})`, async () => {
+            const at = await realTree(root, () => {})
+            if (synced) await at.sync()
+            execFileSync('git', ['switch', '-q', '--detach'], { cwd: at.tree })
+            await at.sync()
+            expect(await at.remove()).toEqual(synced ? true : { notice: notice(at.tree) })
+            expect(existsSync(at.tree)).toBe(!synced)
+            expect(at.branches()).toEqual(['main', 'topic'])
+            expect(at.state.workspaces.map(w => w.id)).toEqual([parent.id])
+        })
+    }
+
     for (const [what, change, folder, left] of [
         ['on its own branch', () => undefined, 'work', ['main']],
         ['under a Korean folder saved decomposed', () => undefined, '한글'.normalize('NFD'), ['main']],
-        ['on no branch', ({ git, tree }) => { git(tree, 'switch', '-q', '--detach') }, 'work', ['main', 'topic']],
         ['whose folder is gone', ({ tree }) => { renameSync(tree, tree + '-moved') }, 'work', ['main']],
         ['Git no longer lists', ({ git, repo, tree }) => { git(repo, 'worktree', 'remove', tree) }, 'work', ['main', 'topic']]
     ] as [string, Parameters<typeof realTree>[1], string, string[]][]) {
         test(`a worktree ${what} is deleted as before`, async () => {
             const remote = { ...session, remote: { host: 'mini', tmux: 'clim-task' } } as unknown as Workspace['sessions'][number]
-            const at = await realTree(root, change, folder, [remote])
+            const foreign = { ...session, id: 'foreign', fromOtherMac: { from: 'other' } }
+            const at = await realTree(root, change, folder, [remote, foreign])
             expect(await at.remove()).toBe(true)
             expect(existsSync(at.tree)).toBe(false)
             expect(at.branches()).toEqual(left)
             expect(at.state.workspaces.map((row) => row.id)).toEqual([parent.id])
-            expect(at.forgotten).toEqual([session.id])
+            expect(at.forgotten).toEqual([session.id, foreign.id])
+            expect(at.killed).toEqual([])
         })
     }
 })

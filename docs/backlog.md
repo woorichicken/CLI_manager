@@ -15,16 +15,18 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+- **원격 대화에서 폰이나 다른 Mac의 파일 열기** (2026-12-28) — `src/main/RemoteFiles.ts`는 호스트에 없는 절대 경로를 보고 있는 Mac에서만 확인한다. 폰에서 같은 안내가 필요하거나 그룹의 세 번째 Mac에서 파일을 찾아야 한다는 제보가 다시 오면 0010·0026의 기기별 접근 범위와 열기 동의를 먼저 정한다.
+
 - **Stop 뒤 인용을 다시 보낸 다음 대기열에 넣기** (2026-12-28 모의 Claude로 확인) — 인용을 보낸 직후 Stop → 돌아온 인용을 다시 보냄 → 일하는 중 다음 답장 전송 순서에서 `src/main/ConversationService.ts`의 `blockedReason`이 `input_busy`를 반환했다. 기준판 `513928f1f`의 기존 답 인용에서도 같은 동작을 봤다. 다음 Chat 전송 검증이나 같은 실사용 제보에서 `scripts/mock-cli/chat-mock.cjs --restore-on-esc --wrap-box`의 입력칸을 실제 Claude 화면과 비교한다.
 
-- **폰 ↔ Mac 격차 — 폰은 아직 옛 Board 다** (2026-12-27 Mac 의 Board 를 Work 화면이 대신함) — 폰(`src/renderer/src/phone/PhoneBoardPanel.tsx`)은 상태 묶음 넷만 그린다. Bots 먼저 보기, 질문에 바로 답하기, 「Your turn」, 봇 밑 나무가 없고 이름도 Board 그대로다. 「Your turn」 기록은 그 맥의 렌더러 localStorage(`work-your-turn`)에 있어 폰이 읽을 수 없다. 트리거: 폰에서 봇을 자주 챙기게 되거나 이름이 달라 헷갈린다는 말이 나올 때. 방향: 기록을 main 으로 옮기고 `/api/phone/sessions` 옆에 봇과 턴을 준다.
+- **폰 ↔ Mac 격차 — 폰은 아직 옛 Board 다** (2026-12-27 Mac 의 Board 를 Work 화면이 대신함) — 폰(`src/renderer/src/phone/PhoneBoardPanel.tsx`)은 상태별 목록 하나로 묶음 넷을 그린다. Mac Work의 List · Tree · Teams 전환(2026-12-28), Bots 먼저 보기, 질문에 바로 답하기, 「Your turn」과 접힌 Finished(24시간·발신자·질문 기준과 Clear), Everything의 Pinned, 봇 밑 나무와 상위 이름·태그·세션 링크 검색이 없고 이름도 Board 그대로다. 「Your turn」 기록은 그 맥의 렌더러 localStorage(`work-your-turn`)에 있어 폰이 읽을 수 없다. 트리거: 폰에서 봇을 자주 챙기게 되거나 이름이 달라 헷갈린다는 말이 나올 때. 방향: 기록을 main 으로 옮기고 `/api/phone/sessions` 옆에 봇과 턴을 준다.
 - **Work 화면의 사용량(목업 W-3)** (2026-12-27 목업까지만) — 봇을 연 화면 오른쪽 위에 그 나무가 쓴 토큰과 모델, 동시에 일할 수 있는 수를 보이기로 했으나 목업의 숫자는 예시다. 세션마다 쓴 토큰을 모아 주는 자리가 아직 없다. 트리거: 이 화면의 다음 조각. 방향: 대화 기록의 `usage` 를 세션별로 더하는 비용부터 잰다.
 - **Work 화면의 「Your turn」에 다른 맥이 보낸 받은편지함 요청이 없음** (2026-12-27 코드로 확인) — `src/renderer/src/utils/work.ts` `workTurns` 는 이 맥 목록에 있는 세션의 요청만 넣는다. 나머지는 종 모양 받은편지함에 그대로 있다. 자고 있는 다른 맥의 봇도 Bots 목록에 없다. 트리거: 다른 맥 봇을 이 화면에서 챙기려 할 때.
 - **Work 가 화면을 읽지 않는 동안 끝난 차례는 「Your turn」에 안 뜬다** (2026-12-27 시험으로 확인) — 앱이 꺼졌거나, 사이드바 상태 표시를 끈 채 Work 탭을 닫아 둔 동안이다. 봇 줄과 사이드바에는 보인다. 그 전에 저장된 `working` 표시가 남아 다음 차례가 끝날 때까지 숨는다(`src/renderer/src/utils/yourTurn.ts`). 화면이 조용한지 보고 되살리는 방법은 옛 글을 보고 Done 이 되거나 계속 숨는 길이 생겨 뺐다. 트리거: 놓친 차례가 있었다는 제보. 방향: 차례가 끝난 시각을 main 이 대화 기록에서 읽어 준다.
 - **Work 화면이 들고 있는 것을 덜 치움** (2026-12-27 코드로 확인, 불편은 아직 없음) — ① `useYourTurn.ts` 저장을 읽을 때는 200건 상한이 없고, 저장 공간이 꽉 차면 Done 이 다시 켠 뒤 되살아난다 ② `useLastWords.ts` 는 닫은 세션의 마지막 말을 안 지우고, 줄에 선 읽기는 화면을 뒤로 보내도 끝까지 돈다 ③ 원격 세션은 기록이 화면보다 늦게 와 앞 턴의 말이 잠깐 보일 수 있다. 트리거: 이 두 파일을 다음에 고칠 때, 또는 원격 봇의 말이 틀리다는 제보.
 - **Work 화면만 열어 두면 다른 맥의 봇 표시가 늦을 수 있음** (2026-12-27 코드로 확인) — 다른 맥의 봇 목록은 사이드바가 새로 읽고 Work 는 그 값을 받아 쓴다(`useBotFaces.ts`). 사이드바와 레일이 다 없는 좁은 창이면 늦다. 트리거: 다른 맥 봇을 이 화면에서 챙기려 할 때 위 항목과 함께.
 - **Work 시험의 빈 곳** (2026-12-27 대조) — 두 창을 같이 띄운 시험, 앱을 정말 껐다 켠 뒤의 「Your turn」, 끊긴 원격 세션에 답하기가 없다. T232 는 질문 카드가 읽는 대화 수를 안 세고, T267 의 `BEFORE_ONLY` 사진 갈래는 옛 빌드에 없는 버튼을 찾고, T986 의 그림 선택자는 Work 줄만 고르지 않는다. 트리거: 각 시험을 다음에 고칠 때.
-- **작업 폴더를 모르는 원격 세션의 상대 링크** (119a50bc, 2026-12-27) — hostOwned 등에서 절대 경로와 `~/`만 열린다. 원격 대화 기록의 cwd를 해당 세션의 기준으로 신뢰할 수 있는지 검토한다.
+- **작업 폴더를 모르는 원격 세션의 상대 링크** (119a50bc, 2026-12-27) — 다른 맥이 직접 연 세션은 [0029](decisions/0029-host-session-metadata.md)의 `fileCwd`를 받으면 상대 링크도 열린다. 옛 앱 등에서 작업 폴더를 못 받으면 절대 경로와 `~/`만 열린다. 이 경우에도 상대 링크가 필요해지면 대화 기록의 cwd를 신뢰할 수 있는지 검토한다.
 - **원격 대화의 Show all 속 파일** (119a50bc, 2026-12-27) — 펼친 출력의 링크는 보이지만 `remoteMentionedPaths`가 `wholeOutputPaths`를 보지 않아 거절될 수 있다. 맥과 폰을 함께 확인한다.
 - **폰에서 임시 주소 만료 뒤 저장** (119a50bc, 2026-12-27) — 원격 파일의 30분 수명이나 보관 한도를 넘기면 저장 단추가 404를 연다. 다시 열기 안내를 붙일 때 세션과 대화 허용을 재확인한다.
 
@@ -604,14 +606,6 @@ Any session may append to `## Open` without running a curation skill.
 - Fix direction: `src/main/index.ts` `pluginFrameFocused` 의 스킴 판정에 문서 스킴을 더해 `sendPluginFrameShortcut` 을 태우고, ⌘W 경로(`plugin-frame-close-key` → 렌더러 `pluginFrameCloseRef` 는 플러그인 탭·칸만 닫음 · 메뉴 Close)를 문서 칸·미리보기 창에서 어떻게 할지 검토. T468 측정 단언을 뒤집어 회귀로.
 - Trigger: 문서 칸에서 단축키가 안 된다는 제보, 또는 다음 키 작업.
 
-### 세션이 `forget` 을 안 거치고 사라지는 자동 정리 둘 — 관계를 잇지도, 탭·인박스를 지우지도 않는다
-- Discovered: 2026-12-12 fb-1212 39d95d19(닫힌 세션의 아래를 위로 잇기) 리뷰 중 — 닫는 길을 거꾸로(세션을 저장소에서 빼는 곳) 훑었다.
-- Evidence:
-  1. `src/main/index.ts` `syncWorktreeWorkspaces` — git 에서 사라진 워크트리의 워크스페이스를 `nextWorkspaces` 에서 빼고 `store.set` 만 한다(그 안 세션에 `controlApiService.forgetSession` 없음).
-  2. 같은 파일 Home 워크스페이스 처리 — Settings 「Home Workspace」를 끄면 `workspaces.filter(w => !w.isHome)` 로 Home 과 그 세션을 빼고 `store.set` 만 한다.
-  3. 두 길 모두 관계는 다음 시작의 `SessionRelations.prune` 이 지우고(잇지 않음), 탭·인박스·스크롤백·최근 본 목록도 그때까지 남는다. 사용자가 「닫는」 길(Delete·⌘W·API·폰·End All·워크스페이스 삭제)은 전부 `forget` 을 탄다.
-- Trigger: 워크트리를 앱 밖에서 지운 뒤 Tree 가 끊겼다는 제보, 또는 Home 끄기 뒤 남은 탭·인박스 제보.
-
 ### 백그라운드 에이전트가 도는 동안 Control API 상태가 계속 busy — `clim wait` 가 안 돌아옴
 - Discovered: 2026-12-12 fb-1212 973275a9 조사(실제 claude 2.1.345 녹화 `tests/terminal/fixtures/claude-345/background-wait.jsonl.gz`).
 - Evidence: 메인 턴이 끝난 `✻ Waiting for 1 background agent to finish` 동안 입력 상자 아래 에이전트 패널 타이머·OSC 제목이 매초 출력된다(녹화 12–21.5초 최대 간격 890ms). `ControlApiService.stateOf` 는 `recentOutput`(1.5초) 이면 busy 라 그동안 계속 busy, idle 을 기다리는 `wait` 가 백그라운드 에이전트가 끝날 때까지 안 돌아온다. Claude 는 그때 입력을 바로 받는다(같은 녹화 21.8초에 친 말 → 25초 답).
@@ -927,12 +921,12 @@ Any session may append to `## Open` without running a curation skill.
 - Why deferred: 이번 범위(4번째 칸)가 아니고, 이 폭이 실제로 쓰이는지 사람이 정해야 한다.
 - Trigger: 좁은 창 제보가 오거나 앱 최소 창 폭을 정할 때.
 
-### OpenCode — 남은 것: 질문·권한 카드 · fork · `@skill` · 2.x 저장소 · 기본 밖 저장소
+### OpenCode — 남은 것: fork · `@skill` · 2.x 저장소 · 기본 밖 저장소
 - Discovered: 2026-11-27 `feat/opencode-1127` 1차(세션 찾기·재시작 resume·Chat 읽기/보내기/Stop·화면 상태 — T193–T196). 조사 브리프 `~/Downloads/_batches/agents-port-1127/port-opencode.md`.
-- Evidence: 질문 패널(`↑↓ select  enter submit  esc dismiss`, 실제 화면 `tests/terminal/fixtures/opencode/opencode-1.18.15-question.*`)은 카드 없이 터미널에서 답한다 — 카드 파서(`promptScreen.ts`)는 Claude·Codex 형식뿐. 권한 화면(`△ Permission required`)은 herdr 규칙만 있고 녹화 못 함(기본 권한이 bash 를 허락). `opencode --session <id> --fork` 가 1.18.15 에 있어 Reply in thread 가 가능. `@skill` 보내기는 ovis `opencode-skill-attach.ts`(Tab 으로 자동완성 받기, 픽스처 필요). 2.x(`session_v2` · 백그라운드 서비스 `service.json`)는 ovis 가 읽지만 이 Mac 은 1.18.15. 리더는 앱 환경의 기본 저장소만 읽는다 — 프로세스가 `OPENCODE_DB` 로 다른 저장소를 쓰면 동기화는 찾아도(lsof) Chat 은 「not found」.
+- Evidence: `opencode --session <id> --fork` 가 1.18.15 에 있어 Reply in thread 가 가능. `@skill` 보내기는 ovis `opencode-skill-attach.ts`(Tab 으로 자동완성 받기, 픽스처 필요). 2.x(`session_v2` · 백그라운드 서비스 `service.json`)는 ovis 가 읽지만 이 Mac 은 1.18.15. 리더는 앱 환경의 기본 저장소만 읽는다 — 프로세스가 `OPENCODE_DB` 로 다른 저장소를 쓰면 동기화는 찾아도(lsof) Chat 은 「not found」.
 - Why deferred: 1차 범위는 agy 와 같은 「정상 사용」(사람 11-27 「opencode 까지」).
-- Trigger: opencode 질문을 Chat 에서 답하고 싶다는 제보 → 녹화한 화면으로 카드 · 권한 화면이 보이면 그때 녹화 · opencode 2.x 로 올리면 `session_v2` 읽기(ovis 2.x 시험 fixme 를 풀면서) · `OPENCODE_DB` 를 쓰는 사람이 나오면 세션에 저장소 경로를 같이 저장.
-- 폰: OpenCode 세션도 폰에서는 Terminal 만이다 — `phoneSetup.ts` 의 에이전트 판정 두 줄이 claude·codex 만 본다. agy 와 같은 결함으로 `found-defects.md` 「폰 — agy(Antigravity) 세션에 Chat 이 없다」에 적혀 있고, 그 고침(「Chat 이 읽는 에이전트」 목록 한 곳)이 OpenCode 도 함께 연다.
+- Trigger: opencode 2.x 로 올리면 `session_v2` 읽기(ovis 2.x 시험 fixme 를 풀면서) · `OPENCODE_DB` 를 쓰는 사람이 나오면 세션에 저장소 경로를 같이 저장.
+- 2026-12-28에 확인한 질문·권한 카드와 폰 Chat은 이 목록에서 뺐다. OpenCode 2.5.1 화면은 `tests/terminal/fixtures/opencode/2.5.1/panels/`, 로컬·원격의 답변 검증은 T1836–T1838·T1853·T1896–T1897에 있다. 읽을 수 없는 화면은 터미널에서 답한다.
 - Owner: 없음
 
 ### OpenCode — 지운 세션의 묶음이 남아 재시작마다 `--session <지운 id>` 로 연다 (#210 리뷰 ④)

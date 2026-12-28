@@ -146,6 +146,7 @@ test.describe('T232 board cost', () => {
 
     test('forty sessions, sidebar status off, Board open', async () => {
         const ctx = await launchAppWithWorkspaces(seed(), {
+            workView: 'list',
             settings: {
                 hooks: { enabled: false, claudeCode: { enabled: true, detectRunning: true, detectReady: true, detectError: false, showInSidebar: true, autoDismissSeconds: 5 } },
                 showSessionStatus: false,

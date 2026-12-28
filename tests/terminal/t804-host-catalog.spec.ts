@@ -179,7 +179,7 @@ test.describe('T804 every Mac shows every Mac\'s sessions', () => {
         // the same mark on the Board card (Board and Map draw the host mark of the sidebar row)
         await mac.page.getByTestId('sidebar-view-menu').click()
         await mac.page.getByTestId('sidebar-view-menu-list').locator('[data-view-tab="board"]').click()
-        await expect(mac.page.locator(`[data-board-card="${daemonId}"] [data-host-unreachable="true"]`)).toContainText('as of', { timeout: 10_000 })
+        await expect(mac.page.locator(`[data-board-card="${daemonId}"] [data-host-unreachable="true"]`)).toHaveAttribute('title', /as of/, { timeout: 10_000 })
         await shot(mac.page, 'board')
         await mac.page.locator('[data-page-tab-close="app:board"]').click()
         await daemonRow.click()

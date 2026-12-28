@@ -213,3 +213,54 @@ export function escapeReturnScript(tag: string): string {
   });
 })()`
 }
+
+export function popupSizeScript(tag: string): string {
+    return `(() => {
+  const { body, documentElement: root } = document;
+  if (!body) return;
+  let pending = false;
+  let lastSize = '';
+  function measure() {
+    pending = false;
+    const style = getComputedStyle(body);
+    const bounds = body.getBoundingClientRect();
+    let right = bounds.left;
+    let bottom = bounds.top;
+    for (const child of body.children) {
+      const box = child.getBoundingClientRect();
+      if (box.width || box.height) {
+        right = Math.max(right, box.right);
+        bottom = Math.max(bottom, box.bottom);
+      }
+    }
+    const layout = body.computedStyleMap();
+    const naturalRight = layout.get('width')?.toString() === 'auto' ? right + parseFloat(style.paddingRight) : bounds.right;
+    const naturalBottom = layout.get('height')?.toString() === 'auto'
+      ? Math.max(bounds.bottom, bottom + parseFloat(style.paddingBottom))
+      : bounds.bottom;
+    const width = scrollX + naturalRight + parseFloat(style.marginRight);
+    const height = scrollY + naturalBottom + parseFloat(style.marginBottom);
+    const size = Math.ceil(width) + ':' + Math.ceil(height);
+    if (size !== lastSize) {
+      lastSize = size;
+      console.debug(${JSON.stringify(tag)} + size);
+    }
+  }
+  function schedule() {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(measure);
+  }
+  const observer = new ResizeObserver(schedule);
+  observer.observe(body);
+  function watchChildren() {
+    for (const child of body.children) observer.observe(child);
+    schedule();
+  }
+  new MutationObserver(watchChildren).observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
+  addEventListener('resize', schedule);
+  addEventListener('load', schedule, true);
+  watchChildren();
+  measure();
+})()`
+}

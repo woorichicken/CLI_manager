@@ -66,7 +66,7 @@ export type ToolPart = {
 
 export type ConversationPart =
     /** `error`: what the agent printed when its turn ended on an API error (Claude `isApiErrorMessage`), not an answer */
-    | { kind: 'text'; text: string; phase?: 'commentary' | 'final_answer'; error?: true }
+    | { kind: 'text'; text: string; claudeSplitHash?: string; phase?: 'commentary' | 'final_answer'; error?: true }
     /** the agent's reasoning; folded, shown on request */
     | { kind: 'thinking'; text: string }
     | { kind: 'skill'; skill: SkillActivity }
@@ -288,6 +288,7 @@ export interface QueuedMessage {
 
 /** The app's copy of the screen is behind the terminal, so nothing is typed by it: the API's code, and why a queued message waits (`queueHeld`). */
 export const SCREEN_BEHIND_CODE = 'screen_behind'
+export const SUBMISSION_COVERED = 'A question or menu appeared after Enter. Could not confirm submission. Check the input box after answering it.'
 
 /**
  * A queued message that did not go when its turn came (019248e1): typed but left in the agent's input box,
@@ -317,7 +318,21 @@ export function retryWords(retry: AgentRetry): string {
     return `Retrying${attempt} — ${retry.reason}`
 }
 
+export interface ConversationReadOptions {
+    work?: boolean
+}
+
+export interface WorkTurnInfo {
+    lastHumanAt?: number
+    previousHumanTurnAt?: number
+    previousAskAt?: number
+    unknown: boolean
+    asks: boolean
+    via?: ConversationTurn['via']
+}
+
 export interface ConversationSnapshot {
+    work?: WorkTurnInfo
     sessionId: string
     /** the session's sidebar name (an answer's «Copy for agent» names it — fb-1123 45127b82) */
     sessionName?: string
@@ -715,7 +730,8 @@ export type PromptAnswerResult =
  * outside (a web page in the browser through Artifact Dock, anything else in the Mac's own app), ⌥-click puts a
  * web page beside the session in split view (VS Code's 「open to the side」).
  */
-export type ChatOpenMode = 'preview' | 'outside' | 'beside'
+export type ChatOpenMode = 'preview' | 'outside' | 'beside' | 'local-preview'
+export type LocalPreview = 'preview' | 'source'
 
 /** A document opened for the chat: `path` is this Mac's file, `url` its address in the sandboxed frame. */
 export type ChatDocumentResult =
@@ -819,7 +835,7 @@ export interface ChatTransport {
      * A remote session's chat (decision 0026 · 0018): copies a file the conversation names from the host to this Mac, to
      * be shown with openFile.
      */
-    fetchRemoteFile?(sessionId: string, path: string): Promise<RemoteFileResult>
+    fetchRemoteFile?(sessionId: string, path: string, line?: number): Promise<RemoteFileResult>
     openRemoteFile?(sessionId: string, path: string, line?: number): void
     /** A remote session's chat: writes an attached file on the host and answers the host's path. Absent: attaching is refused there. */
     uploadRemoteAttachment?(sessionId: string, file: File): Promise<AttachResult>
@@ -935,4 +951,4 @@ export interface AgentConversationFailure {
 
 export type RemoteFileResult =
     | { status: 'ok'; path: string; hostPath: string; host: string }
-    | { status: 'refused'; reason: 'not_remote' | 'bad_path' | 'not_mentioned' | 'protected' | 'missing' | 'not_file' | 'too_large' | 'unreachable'; message: string }
+    | { status: 'refused'; reason: 'not_remote' | 'bad_path' | 'not_mentioned' | 'protected' | 'missing' | 'not_file' | 'too_large' | 'unreadable' | 'unreachable'; message: string; localAvailable?: true }

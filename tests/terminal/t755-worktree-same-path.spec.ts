@@ -29,13 +29,23 @@ test.describe('T755 deleting the old row of a reused worktree path', () => {
         git(repo, 'commit', '-q', '--allow-empty', '-m', 'initial')
         ctx = await launchAppWithWorkspaces([
             { id: 'ws-repo', name: 'T755REPO', path: repo, sessions: [{ id: 's-repo', name: 'T755TERM' }] }
-        ], { settings: { showWorktrees: true } })
+        ], {
+            settings: { showWorktrees: true, showHomeWorkspace: false },
+            env: {
+                HOME: root, ZDOTDIR: root, CLIMANAGER_HOME: path.join(root, 'manager'),
+                CLAUDE_CONFIG_DIR: path.join(root, 'claude'), CODEX_HOME: path.join(root, 'codex')
+            }
+        })
         const { page } = ctx
         await page.locator('[data-session-item="s-repo"]').waitFor({ timeout: 10_000 })
         const sync = () => page.evaluate(() => window.api.syncWorktreeWorkspaces())
         const reload = async () => { await sync(); await page.reload(); await page.locator('[data-session-item="s-repo"]').waitFor({ timeout: 10_000 }) }
         const made = await page.evaluate(() => window.api.addWorktreeWorkspace('ws-repo', 'topic'))
         const tree = made.data!.path
+        const savedId = made.data!.worktreeFileId
+        expect(savedId).toBeTruthy()
+        const fileId = () => page.evaluate(async folder =>
+            (await window.api.getWorkspaces()).find(w => w.path === folder)?.worktreeFileId, tree)
         git(repo, 'worktree', 'remove', '--force', tree)
         git(repo, 'worktree', 'add', '-q', '-b', 'unrelated', tree)
         fs.writeFileSync(path.join(tree, 'draft.txt'), 'not committed')
@@ -47,6 +57,7 @@ test.describe('T755 deleting the old row of a reused worktree path', () => {
             await row.getByRole('button', { name: 'Delete worktree' }).click()
             await page.getByRole('button', { name: 'Delete', exact: true }).click()
         }
+        expect(await fileId()).toBe(savedId)
         await press('topic')
         await expect(page.getByTestId('session-link-notice')).toContainText(`Only the row was removed: the worktree at ${tree} could not be confirmed as this row's.`)
         await expect(page.getByRole('button', { name: 'Delete worktree' })).toHaveCount(0)
@@ -54,6 +65,7 @@ test.describe('T755 deleting the old row of a reused worktree path', () => {
         expect(git(repo, 'branch', '--list', 'unrelated')).toContain('unrelated')
 
         await reload()
+        expect(await fileId()).not.toBe(savedId)
         await press('unrelated')
         await expect.poll(() => fs.existsSync(tree)).toBe(false)
         await expect.poll(() => git(repo, 'branch', '--list', 'unrelated')).toBe('')

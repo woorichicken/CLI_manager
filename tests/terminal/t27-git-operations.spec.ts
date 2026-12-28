@@ -110,7 +110,6 @@ test.describe('T27 git operations', () => {
         expect(await call('gitReset', repo, before, true)).toBe(true)
         expect(git(repo, 'status', '--porcelain')).toBe('')
 
-        // worktrees: add through the app, then the startup sync sees it
         const added = await call('addWorktreeWorkspace', 'ws-git', 't27-wt')
         expect(added.success).toBe(true)
         expect(git(repo, 'worktree', 'list', '--porcelain')).toContain('branch refs/heads/t27-wt')

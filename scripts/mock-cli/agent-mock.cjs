@@ -117,12 +117,13 @@ function submit() {
     }, WORK_MS)
 }
 
-const CLAUDE_TRUST_LINES = 4
+const REPOSITORY = process.argv.includes('--repository')
+const CLAUDE_TRUST_LINES = REPOSITORY ? 5 : 4
 function drawClaudeTrust(redraw) {
     if (redraw) out(`\x1b[${CLAUDE_TRUST_LINES}A\r\x1b[J`)
-    out(' Quick safety check: Is this a project you created or one you trust?\r\n')
+    out(REPOSITORY ? ` Trust this repository?\r\n ${require('node:path').dirname(process.cwd())}\r\n` : ' Quick safety check: Is this a project you created or one you trust?\r\n')
     out(`${claudeTrustChoice === 0 ? ' ❯' : '  '} No, exit\r\n`)
-    out(`${claudeTrustChoice === 1 ? ' ❯' : '  '} Yes, I trust this folder\r\n`)
+    out(`${claudeTrustChoice === 1 ? ' ❯' : '  '} Yes, I trust this ${REPOSITORY ? 'repository' : 'folder'}\r\n`)
     out(' Enter to confirm · Esc to cancel\r\n')
 }
 

@@ -15,12 +15,13 @@ export const workTest = base.extend<{ work: LaunchResult }>({
             { id: 'studio', name: 'studio' },
             { id: 'review', name: 'review' },
             { id: 'child', name: '출시 일정 정리' },
-            { id: 'other', name: '화면 검토' }
+            { id: '9bad8765', name: '화면 검토' }
         ]
         const ctx = await launchAppWithWorkspaces([{ id: 'demo', name: 'Design', path: home, sessions }], {
             env: { CLIMANAGER_HOME: home },
+            workView: 'list',
             settings: { portFilter: { enabled: true, minPort: 65535, maxPort: 65535 }, showHomeWorkspace: false, showBots: true, botsFolder: bots },
-            config: { sessionRelations: ['child', 'other'].map((to, at) => ({ from: 'studio', to, kind: 'opened', at: at + 1 })) }
+            config: { sessionRelations: ['child', '9bad8765'].map((to, at) => ({ from: 'studio', to, kind: 'opened', at: at + 1 })) }
         })
         try {
             const { app, page } = ctx

@@ -53,6 +53,7 @@ async function launch(settings: Record<string, unknown> = {}): Promise<LaunchRes
             ]
         }],
         {
+            workView: 'list',
             settings: { showBots: false, showHomeWorkspace: false, showSessionStatus: false, ...settings },
             config: {
                 sessionRelations: [

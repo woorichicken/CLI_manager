@@ -15,13 +15,13 @@ import type { HostCatalogState } from '../shared/hostCatalog'
 import type { RemoteHost, RemoteHostCheckResult, RemoteHostInput, RemoteHostSaveResult } from '../shared/remoteHosts'
 import type { GroupAddStep, GroupRemovePlan, MacGroupView, GroupShown } from '../shared/macGroup'
 import { electronAPI } from '@electron-toolkit/preload'
-import type { BrowserState, BrowserWindowApi, BrowserZoomKey } from '../shared/browser'
+import type { BrowserWindowState, BrowserWindowApi, BrowserZoomKey } from '../shared/browser'
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, LOOP_CHANNELS, LoopState, LoopSession, LoopDetectionConfig, LoopUpdatePayload, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, NoticeView, NoticeDraft, NoticeCallResult, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, SESSION_SCREEN_STATUS_CHANNEL, AppPageTabWithStatus, APP_PAGE_TAB_OPEN_CHANNEL, SETTINGS_CHANGED_CHANNEL, type SettingsChangedEvent } from '../shared/types'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRun, CronSaveResult, CronState, CronView } from '../shared/autocron'
 import type { StarMoveResult, StarReach, StarredMessage, StarReopenResult, StarResult, StarTurnRef } from '../shared/stars'
 import type { ClosedMemo } from '../shared/closedMemos'
 import type { MemoStars } from '../shared/memoStars'
-import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, RemoteFileResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
+import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, LocalPreview, RemoteFileResult, ConversationReadOptions, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
 import type { PhoneMacOrderEntry, PhoneState, PtyDaemonRunning } from '../shared/types'
 import { ENDED_SESSIONS_CHANNEL, SESSION_RESTORED_CHANNEL, type EndedSessionRow, type RestoredSession } from '../shared/endedSessions'
 import { PHONE_ENDED_SESSION_CHANNEL, type PhoneEndedSession, type PhoneTestPushResult } from '../shared/phone'
@@ -42,10 +42,15 @@ import type { DictationCancelReason, DictationEvent, DictationLocalesResult, Dic
 // Custom APIs for renderer
 const browser: BrowserWindowApi = {
     shown: (id) => ipcRenderer.invoke('browser-shown', id),
-    extensions: (action, id) => ipcRenderer.invoke('browser-extensions', action, id),
+    extensions: (action, id, anchor) => ipcRenderer.invoke('browser-extensions', action, id, anchor),
+    onExtensionToolbarChanged: (listener) => {
+        const wrapped = () => listener()
+        ipcRenderer.on('browser-extension-toolbar-changed', wrapped)
+        return () => ipcRenderer.removeListener('browser-extension-toolbar-changed', wrapped)
+    },
     state: () => ipcRenderer.invoke('browser-state'),
     onState: (listener) => {
-        const wrapped = (_event: Electron.IpcRendererEvent, state: BrowserState): void => listener(state)
+        const wrapped = (_event: Electron.IpcRendererEvent, state: BrowserWindowState): void => listener(state)
         ipcRenderer.on('browser-state', wrapped)
         return () => ipcRenderer.removeListener('browser-state', wrapped)
     },
@@ -97,8 +102,8 @@ const api = {
         ipcRenderer.on('workspace-read-delay', listener)
         return () => ipcRenderer.removeListener('workspace-read-delay', listener)
     },
-    syncWorktreeWorkspaces: (onlyFolder?: string): Promise<IPCResult<{ imported: number; removed: number; updated: number }>> =>
-        ipcRenderer.invoke('sync-worktree-workspaces', onlyFolder),
+    syncWorktreeWorkspaces: (onlyFolder?: string, mode: 'saved' | 'reload' = 'reload'): Promise<IPCResult<{ imported: number; removed: number; updated: number }>> =>
+        ipcRenderer.invoke('sync-worktree-workspaces', onlyFolder, mode),
     addWorkspace: (): Promise<IPCResult<Workspace> | null> => ipcRenderer.invoke('add-workspace'),
     addSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host?: string; hostId?: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }): Promise<IPCResult<TerminalSession> | null> => ipcRenderer.invoke('add-session', workspaceId, type, branchName, initialCommand, sessionName, templateId, remote),
     // Remote sessions (decision 0018): the line that starts the terminal's ssh launcher, and the ssh config's hosts.
@@ -440,6 +445,7 @@ const api = {
         ipcRenderer.on('session-restore-blocked', listener)
         return () => ipcRenderer.removeListener('session-restore-blocked', listener)
     },
+    startupRepository: (sessionId: string): Promise<string[] | null> => ipcRenderer.invoke('startup-repository', sessionId),
     getSessionResumeCommand: (sessionId: string): Promise<string | undefined> => ipcRenderer.invoke('get-session-resume-command', sessionId),
     watchCodexSession: (sessionId: string, command: string): Promise<boolean> =>
         ipcRenderer.invoke('watch-codex-session', sessionId, command),
@@ -748,8 +754,8 @@ const api = {
         ipcRenderer.on('phone-state-changed', listener)
         return () => ipcRenderer.removeListener('phone-state-changed', listener)
     },
-    getConversation: (sessionId: string, limit?: number): Promise<ConversationSnapshot | null> =>
-        ipcRenderer.invoke('conversation-get', sessionId, limit),
+    getConversation: (sessionId: string, limit?: number, options?: ConversationReadOptions): Promise<ConversationSnapshot | null> =>
+        ipcRenderer.invoke('conversation-get', sessionId, limit, options),
     subscribeConversation: (sessionId: string): Promise<void> => ipcRenderer.invoke('conversation-subscribe', sessionId),
     unsubscribeConversation: (sessionId: string): Promise<void> => ipcRenderer.invoke('conversation-unsubscribe', sessionId),
     onConversationChanged: (callback: (change: { sessionId: string; revision: number }) => void) => {
@@ -760,7 +766,7 @@ const api = {
     sendChatMessage: (sessionId: string, text: string, options?: ChatSendOptions): Promise<ChatSendResult> => ipcRenderer.invoke('chat-send', sessionId, text, options),
     cancelQueuedChat: (sessionId: string): Promise<void> => ipcRenderer.invoke('chat-cancel-queued', sessionId),
     placeChatDraftInTerminal: (sessionId: string, text: string): Promise<DraftToTerminalResult> => ipcRenderer.invoke('chat-draft-to-terminal', sessionId, text),
-    fetchRemoteChatFile: (sessionId: string, path: string, maxBytes?: number): Promise<RemoteFileResult> => ipcRenderer.invoke('chat-fetch-remote-file', sessionId, path, maxBytes),
+    fetchRemoteChatFile: (sessionId: string, path: string, maxBytes?: number, local?: LocalPreview): Promise<RemoteFileResult> => ipcRenderer.invoke('chat-fetch-remote-file', sessionId, path, maxBytes, local),
     uploadRemoteChatAttachment: (sessionId: string, name: string, bytes: Uint8Array): Promise<AttachResult> =>
         ipcRenderer.invoke('chat-upload-remote-attachment', sessionId, name, bytes),
     takeTerminalDraft: (sessionId: string, returned?: string): Promise<DraftFromTerminalResult> => ipcRenderer.invoke('chat-draft-from-terminal', sessionId, returned),

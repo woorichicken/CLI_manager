@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'crypto'
 import type http from 'http'
 import path from 'path'
-import type { RemoteFiles, RemoteFileSession } from '../RemoteFiles'
+import { remoteChatPath, sameRemoteFile, type RemoteFiles } from '../RemoteFiles'
 import { PHONE_API, PHONE_DOC_PREFIX, PHONE_MAX_DOC_BYTES, type PhoneDocOpened, type PhoneSessionsResponse } from '../../shared/phone'
 import type { PhoneAccess } from './phoneAccess'
 import { askedByThePage } from './phoneApi'
@@ -37,7 +37,9 @@ interface Grant {
 
 interface Source extends Grant {
     session: string
-    remote: RemoteFileSession
+    host: string
+    raw: string
+    resolved: string
 }
 
 interface Snapshot extends Source {
@@ -155,7 +157,7 @@ export class PhoneRemoteFiles {
         if (!ctx.stillAllowed()) return 'revoked'
         const remote = ctx.remoteFiles.session(source.session)
         if (!remote || !ctx.sessionExists(source.session)) return 'unknown_session'
-        if (remote.host !== source.remote.host || remote.cwd !== source.remote.cwd) return 'session_changed'
+        if (!sameRemoteFile(remote, source.host, source.raw, source.resolved)) return 'session_changed'
         return null
     }
 
@@ -182,7 +184,7 @@ export class PhoneRemoteFiles {
         const { session, path: raw, document } = body
         const remote = ctx.remoteFiles.session(session)
         if (!remote || !ctx.sessionExists(session)) return refuseDocument(res, 'unknown_session')
-        const source = { owner: ctx.owner, access: ctx.access, session, remote }
+        const source = { owner: ctx.owner, access: ctx.access, session, host: remote.host, raw, resolved: remoteChatPath(raw, remote.cwd) }
         const signal = this.track('fetch', source, res)
         if (!signal) return refuseDocument(res, 'busy')
         const result = await ctx.remoteFiles.fetchPhone(session, raw, signal)
@@ -207,7 +209,7 @@ export class PhoneRemoteFiles {
             if (!row?.agent) return refuseDocument(res, 'unknown_session')
             opened = {
                 status: 'ok', url: frame, title: documentTitle(head) ?? name, rel: name,
-                displayRoot: path.dirname(requested), size, modifiedAt, rawUrl,
+                displayRoot: path.dirname(remote.hostOwned ? raw : requested), size, modifiedAt, rawUrl,
                 storeKey: createHash('sha256').update(JSON.stringify([ctx.owner, session, remote.host, requested])).digest('hex').slice(0, 32),
                 target: { id: session, name: row.name, agent: row.agent }
             }

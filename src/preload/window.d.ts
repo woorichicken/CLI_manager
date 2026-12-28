@@ -3,7 +3,7 @@ import { ElectronAPI } from '@electron-toolkit/preload'
 import type { ResourceAnswer, ResourceHistoryView, ResourceRange, ResourcesAtView, ResourcesNow } from '../shared/resources'
 import type { WorktreeChanges, FitHereReason, FitHereResult, HostSize } from '../shared/types'
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, WorkspaceFolder, LoopState, LoopUpdatePayload, LoopSession, LoopDetectionConfig, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, NoticeView, NoticeDraft, NoticeCallResult, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, AppPageTabWithStatus } from '../shared/types'
-import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
+import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, ConversationReadOptions, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
 import type { StarMoveResult, StarReach, StarredMessage, StarReopenResult, StarResult, StarTurnRef } from '../shared/stars'
 import type { OtherMacTextHooksAnswer, TextHookInput, TextHookResult, TextHooksState } from '../shared/textHooks'
 import type { ClosedMemo } from '../shared/closedMemos'
@@ -32,7 +32,7 @@ declare global {
             getWorkspaces: (restoring?: boolean) => Promise<Workspace[]>
             onWorktreesChanged: (callback: (changes: WorktreeChanges) => void) => () => void
             onWorkspaceReadDelay: (callback: (data: { folder: string; retry: boolean; treesDone?: boolean }) => void) => () => void
-            syncWorktreeWorkspaces: (onlyFolder?: string) => Promise<IPCResult<{ imported: number; removed: number; updated: number }>>
+            syncWorktreeWorkspaces: (onlyFolder?: string, mode?: 'saved' | 'reload') => Promise<IPCResult<{ imported: number; removed: number; updated: number }>>
             addWorkspace: () => Promise<IPCResult<Workspace> | null>
             addSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host?: string; hostId?: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }) => Promise<IPCResult<TerminalSession> | null>
             getRemoteLaunchCommand: (sessionId: string) => Promise<string | undefined>
@@ -230,6 +230,7 @@ declare global {
             connectAgentConversation: (sessionId: string, body: AgentConversationConnectInput) => Promise<AgentConversationConnectResult | AgentConversationFailure>
             writeRestoredTerminal: (sessionId: string, data: string) => void
             onSessionRestoreBlocked: (callback: (data: { sessionId: string; message: string }) => void) => () => void
+            startupRepository: (sessionId: string) => Promise<string[] | null>
             getSessionResumeCommand: (sessionId: string) => Promise<string | undefined>
             watchCodexSession: (sessionId: string, command: string) => Promise<boolean>
             /** What to add to a new session's start command so its first prompt goes in with it; '' for none. Given once. */
@@ -480,14 +481,14 @@ declare global {
             onPhoneStateChanged: (callback: (state: PhoneState) => void) => () => void
             /** a phone ended a session (f683eafe r2): the sidebar's notice */
             onPhoneEndedSession: (callback: (ended: PhoneEndedSession) => void) => () => void
-            getConversation: (sessionId: string, limit?: number) => Promise<ConversationSnapshot | null>
+            getConversation: (sessionId: string, limit?: number, options?: ConversationReadOptions) => Promise<ConversationSnapshot | null>
             subscribeConversation: (sessionId: string) => Promise<void>
             unsubscribeConversation: (sessionId: string) => Promise<void>
             onConversationChanged: (callback: (change: { sessionId: string; revision: number }) => void) => () => void
             sendChatMessage: (sessionId: string, text: string, options?: ChatSendOptions) => Promise<ChatSendResult>
             cancelQueuedChat: (sessionId: string) => Promise<void>
             placeChatDraftInTerminal: (sessionId: string, text: string) => Promise<DraftToTerminalResult>
-            fetchRemoteChatFile: (sessionId: string, path: string, maxBytes?: number) => Promise<import('../shared/conversation').RemoteFileResult>
+            fetchRemoteChatFile: (sessionId: string, path: string, maxBytes?: number, local?: import('../shared/conversation').LocalPreview) => Promise<import('../shared/conversation').RemoteFileResult>
             uploadRemoteChatAttachment: (sessionId: string, name: string, bytes: Uint8Array) => Promise<AttachResult>
             takeTerminalDraft: (sessionId: string, returned?: string) => Promise<DraftFromTerminalResult>
             discardQueuedChat: (sessionId: string, id: string) => Promise<boolean>

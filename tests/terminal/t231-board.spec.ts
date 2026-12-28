@@ -91,6 +91,7 @@ async function launch(): Promise<LaunchResult> {
             ]
         }],
         {
+            workView: 'list',
             settings: {
 showBots: false,
                 hooks: { enabled: false, claudeCode: { enabled: true, detectRunning: true, detectReady: true, detectError: false, showInSidebar: true, autoDismissSeconds: 5 } },

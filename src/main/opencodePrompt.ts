@@ -73,8 +73,9 @@ function question(panel: PanelRow[], style: ReadStyle, session: string): OpenCod
     const tabs = bar?.text.endsWith('  Submit') ? bar.text.split(/\s{2,}/) : []
     if (tabbed !== (tabs.length > 0) && !editing) return null
     if (tabs.length) panel.shift()
-    const current = tabs.findIndex(label => style(bar.row, bar.raw.indexOf(label))?.bold)
-    if (tabs.length && (new Set(tabs).size !== tabs.length || current < 0 || review !== (current === tabs.length - 1))) return null
+    const active = tabs.filter(label => style(bar.row, bar.raw.indexOf(label))?.bold)
+    const current = tabs.indexOf(active[0])
+    if (tabs.length && (new Set(tabs).size !== tabs.length || active.length !== 1 || review !== (current === tabs.length - 1))) return null
     if (review) {
         const context = panel.map(line => line.text)
         if (context.length !== tabs.length - 1 || !context.every((value, i) => value.startsWith(tabs[i] + ': '))) return null
@@ -149,7 +150,7 @@ export function openCodeKeys(menu: PromptMenu, answer: PromptAnswer): OpenCodeKe
         const ticks = menu.options.map(option => option.checked)
         const next = (data: string) => {
             const expected = ticks.slice()
-            keys.push({ data, ready: frame => frame.menu.dialog === menu.dialog && frame.menu.multi && frame.menu.options.every((o, i) => o.checked === expected[i]) })
+            keys.push({ data, ready: keys.length === 0 ? same : frame => frame.menu.dialog === menu.dialog && frame.menu.multi && frame.menu.options.every((o, i) => o.checked === expected[i]) })
         }
         for (const option of menu.options) {
             if (ticks[option.index] === wanted.has(option.index)) continue

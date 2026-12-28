@@ -6,15 +6,15 @@ import icon from '../../resources/icon.png?asset'
 import logoIcon from '../../resources/logo-final.png?asset'
 import Store from 'electron-store'
 import { validRule, validRules } from '../shared/chatVisibility'
-import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, DEFAULT_PHONE, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL, effectiveShortcuts, DEFAULT_LOOP_DETECTION, SETTINGS_CHANGED_CHANNEL, sessionStatusShown, withLiveSettingsKept } from '../shared/types'
+import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, DEFAULT_PHONE, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL, effectiveShortcuts, DEFAULT_LOOP_DETECTION, SETTINGS_CHANGED_CHANNEL, homeWorkspaceShown, sessionStatusShown, withLiveSettingsKept } from '../shared/types'
 import { CHORD_TIMEOUT_MS, chordDigit, frameShortcutFor, type KeyPress } from '../shared/shortcutKeys'
 import { v4 as uuidv4 } from 'uuid'
 import { simpleGit } from 'simple-git'
 import { CurrentBranches } from './currentBranch'
 import { WorktreeEdits } from './worktreeEdits'
-import { WorkspaceReads, currentGitBranch, listWorktrees, probeFolder } from './workspaceReads'
+import { WorkspaceReads, currentGitBranch, listWorktrees, probeFolder, startupRepository, type WorktreeFile } from './workspaceReads'
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, readFileSync } from 'fs'
-import { access, open, realpath } from 'fs/promises'
+import { access, lstat, open, realpath } from 'fs/promises'
 import { exec, execFile, execFileSync } from 'child_process'
 import { createHash } from 'crypto'
 import { promisify } from 'util'
@@ -120,7 +120,7 @@ import { installTextHooks } from './textHookInstall'
 import { TEXT_HOOKS_CHANNEL, type OtherMacTextHooksAnswer, type TextHookResult, type TextHookSession, type TextHooksState } from '../shared/textHooks'
 import { NOTICES_CHANNEL, NoticeStore, viewNotice, type NoticeSessionInfo } from './NoticeStore'
 import { NoticeDelivery } from './NoticeDelivery'
-import { ApiInputLog } from './ApiInputLog'
+import { ApiInputLog, type ApiInputOrigin } from './ApiInputLog'
 import { HostApiInputs } from './HostApiInputs'
 import { hookSaysRunning } from './hookRunning'
 import { FINISHED_CLIENT, FinishedSessions, finishedAnswer, firstAnswerLine, type FinishedActivity } from './FinishedSessions'
@@ -145,7 +145,7 @@ import { TranscriptReader } from './TranscriptReader'
 import { ConversationService } from './ConversationService'
 import { createChatCommandLister } from './chatCommands'
 import { saveChatAttachment } from './chatAttachments'
-import type { ChatAgent, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ConversationSnapshot, PromptAnswer } from '../shared/conversation'
+import type { ChatAgent, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ConversationReadOptions, ConversationSnapshot, PromptAnswer } from '../shared/conversation'
 import { chatAgentOf, chatSendOptions, MAX_CHAT_TEXT_LENGTH, SCREEN_BEHIND_CODE } from '../shared/conversation'
 import { relayFeedbackRequest } from './FeedbackRelay'
 import { FeedbackModeState } from './feedbackMode'
@@ -1004,6 +1004,13 @@ function noticeViews(): NoticeView[] {
 /** What the Control API typed into each session — Chat's «Mine» hides it, and marks it (fb-1128 efa3932b). */
 let finishedSessions: FinishedSessions | null = null
 const apiInputs = new ApiInputLog(path.join(app.getPath('userData'), 'api-inputs.json'))
+function noteApiInput(sessionId: string, text: string, origin: ApiInputOrigin, at: number): void {
+    const entry = apiInputs.note(sessionId, text, origin, at)
+    if (!entry) return
+    conversationService.marksChanged(sessionId)
+    void controlApiService.shareApiInput(sessionId, entry)
+}
+
 const sessionNameOf = (id: string): string | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === id)?.name
 // a session that runs on another Mac: its messages were typed by that Mac's API, noted in that Mac's log
@@ -1415,7 +1422,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     bots: () => botService,
     botWebhooks: () => botWebhooks,
     botConversationStarted: (sessionId): boolean => conversationService.holdsPersonWords(sessionId),
-    conversationSnapshot: (sessionId, limit): Promise<ConversationSnapshot> => conversationService.getConversation(sessionId, limit),
+    conversationSnapshot: (sessionId, limit, before): Promise<ConversationSnapshot> => conversationService.getConversation(sessionId, limit, before),
     watchCodexStart: (sessionId, baseCommand) => watchCodexStart(sessionId, baseCommand),
     remoteInputRefusal: (sessionId, remote) => remoteRefusal(sessionId, remote),
     remoteForegroundReader: async (sessionId, withinMs) => {
@@ -1453,13 +1460,16 @@ const controlApiService: ControlApiService = new ControlApiService({
     },
     starts: agentStarts,
     apiInputs: (sessionId) => apiInputs.entries(sessionId),
-    hasOtherApiInput: (sessionId, caller) => apiInputs.entries(sessionId).some(entry => entry.from !== caller && entry.client !== FINISHED_CLIENT),
+    receiveApiInput: (sessionId, entry) => {
+        if (apiInputs.receive(sessionId, entry)) conversationService.marksChanged(sessionId)
+    },
+    hasOtherApiInput: (sessionId, caller) => apiInputs.entries(sessionId).some(entry =>
+        entry.from !== caller && entry.client !== FINISHED_CLIENT &&
+        !(caller && entry.client === 'notice' && entry.windowNotice === true && entry.from === undefined)),
     noteSessionRead: (sessionId, caller) => finishedSessions?.noteRead(sessionId, caller),
     noteApiInput: (sessionId, text, origin, at) => {
         finishedSessions?.noteInput(sessionId, origin.caller, at)
-        apiInputs.note(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at)
-        // the Chat may have read the turn before this note: it reads again, now marked
-        conversationService.marksChanged(sessionId)
+        noteApiInput(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at)
     },
     forkConversation: async (sessionId, request, aiClient): Promise<ChatForkResult> => {
         await ensureShellAliases()
@@ -1550,7 +1560,7 @@ const foreignSessions = new ForeignSessions({
     store,
     list: () => ptyDaemon.list(),
     pollMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined,
-    open: async (info) => {
+    open: async (info, pinned) => {
         if (endedSessions.holds(info.id)) return
         await controlApiService.openSession({
             path: os.homedir(),
@@ -1559,6 +1569,7 @@ const foreignSessions = new ForeignSessions({
             focus: false,
             aiMark: false,
             fixedId: info.id,
+            pinned,
             fromOtherMac: { from: info.meta?.from ?? 'another Mac', ...(info.meta?.openedBy ? { openedBy: info.meta.openedBy } : {}) },
             client: 'other-macs'
         })
@@ -1591,7 +1602,7 @@ const hostSessions = new HostSessions({
     expireHostAiMarks: () => controlApiService.expireHostAiMarks(),
     noteLook: (host, look) => hostCatalog.noteDaemon(host.hostId, look, look === 'unsupported' ? terminalManager.remoteDaemonRefusal(host.target) : null),
     pollMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined,
-    open: async (info, host) => {
+    open: async (info, host, pinned) => {
         if (endedSessions.holds(info.id)) return
         const input = {
             path: os.homedir(),
@@ -1599,6 +1610,7 @@ const hostSessions = new HostSessions({
             focus: false,
             aiMark: false,
             fixedId: info.id,
+            pinned,
             hostSession: { host: host.target, hostId: host.hostId, via: 'daemon' as const, hostOwned: true as const },
             client: 'other-macs'
         }
@@ -1959,6 +1971,7 @@ const hookShare: TextHookShareService = new TextHookShareService({
 })
 noticeShare = new NoticeShare({
     store: notices,
+    readOwner: (macId, path) => ownerCalls.read(macId, path),
     me: () => hostCatalog.me,
     macs: () => hostCatalog.listedMacs().map((mac) => ({ ...mac, outside: !hostCatalog.inRange(mac.id ?? '') })),
     apiOn: () => controlApiServer.state().running,
@@ -2316,10 +2329,7 @@ const remoteFiles = new RemoteFiles({
     dir: path.join(app.getPath('userData'), 'remote-files'),
     controlDir: remoteSshControlDir,
     ...(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? { sshBinary: process.env.CLIMANAGER_TEST_SSH } : {}),
-    session: (sessionId) => {
-        const remote = sessionById(sessionId)?.remote
-        return remote ? { host: remote.host, ...(remote.cwd ? { cwd: remote.cwd } : {}) } : null
-    },
+    session: (sessionId) => controlApiService.remoteFileSession(sessionId),
     mentioned: (sessionId, cwd) => conversationService.remoteMentionedPaths(sessionId, cwd)
 })
 
@@ -2414,6 +2424,7 @@ const conversationService: ConversationService = new ConversationService({
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
     openFork: (input) => controlApiService.openFork(input),
     markApiTurns: (sessionId, turns, agent) => apiInputs.mark(sessionId, turns, sessionNameOf, agent, hostApiInputs.entriesFor(sessionId, turns)),
+    hostApiInputsKnown: (sessionId) => hostApiInputs.known(sessionId),
     markApiTurnsForSnapshot: async (sessionId, turns, agent) =>
         apiInputs.mark(sessionId, turns, sessionNameOf, agent, await hostApiInputs.entriesBeforeShowing(sessionId, turns)),
     // a reply thread (threadSessionIds' rule): its first Chat message gets the work-session brief (fb-1204 a71d6af7)
@@ -2429,9 +2440,11 @@ noticeDelivery = new NoticeDelivery({
     macs: () => noticeShare?.macs() ?? [],
     attempt: (sessionId, text, quietMs) => conversationService.deliverNotice(sessionId, text, quietMs),
     // the Chat shows the line as a notice, not as something the person typed there
-    onTyped: (sessionId, text, at) => {
-        apiInputs.note(sessionId, text, { client: 'notice' }, at)
-        conversationService.marksChanged(sessionId)
+    onTyped: (sessionId, text, at, notice) => {
+        const windowNotice = !notice.origin && !notice.createdBy && notice.windowVersion === notice.updatedAt
+        const callerId = !notice.origin && notice.createdAt === notice.updatedAt ? notice.createdBy : undefined
+        if (!windowNotice) controlApiService.noteWorkInput(sessionId, callerId)
+        noteApiInput(sessionId, text, { client: 'notice', callerId, ...(windowNotice ? { windowNotice: true } : {}) }, at)
     },
     ...(process.env.CLIMANGER_TEST_USERDATA && Number(process.env.CLIMANAGER_TEST_NOTICE_TICK_MS) > 0
         ? { tickMs: Number(process.env.CLIMANAGER_TEST_NOTICE_TICK_MS) }
@@ -2475,8 +2488,7 @@ finishedSessions = new FinishedSessions({
     attempt: (sessionId, text, quietMs) => conversationService.deliverNotice(sessionId, text, quietMs, { appLine: true }),
     onTyped: (parent, text, children, at) => {
         const only = children.length === 1 ? children[0] : undefined
-        apiInputs.note(parent, text, { ...(only ? { callerId: only, callerName: sessionNameOf(only) } : {}), client: FINISHED_CLIENT }, at)
-        conversationService.marksChanged(parent)
+        noteApiInput(parent, text, { ...(only ? { callerId: only, callerName: sessionNameOf(only) } : {}), client: FINISHED_CLIENT }, at)
     },
     tickMs: testFinishedMs('CLIMANAGER_TEST_FINISHED_TICK_MS'),
     quietMs: testFinishedMs('CLIMANAGER_TEST_FINISHED_QUIET_MS'),
@@ -2921,7 +2933,7 @@ let checkedHome: { folder: string; exists: boolean } | undefined
 function pendingHomePath(): string | undefined {
     const settings = store.get('settings') as UserSettings | undefined
     const requested = settings?.homeWorkspacePath
-    if (settings?.showHomeWorkspace !== false && requested?.trim() && checkedHome?.folder !== requested) return requested
+    if (requested?.trim() && checkedHome?.folder !== requested && homeWorkspaceShown(settings, storedWorkspaces().find(w => w.isHome))) return requested
 }
 
 function ensureHomeWorkspace(checked?: { folder: string; exists: boolean }): Workspace | null {
@@ -2930,18 +2942,10 @@ function ensureHomeWorkspace(checked?: { folder: string; exists: boolean }): Wor
         const workspaces = store.get('workspaces') as Workspace[]
         const existingHome = workspaces.find((w: Workspace) => w.isHome)
 
-        // Check if home workspace is disabled in settings (default: true)
-        const showHomeWorkspace = settings?.showHomeWorkspace ?? true
-        console.log('[Home Workspace] showHomeWorkspace setting:', showHomeWorkspace, 'existingHome:', !!existingHome)
-
-        if (!showHomeWorkspace) {
-            // Remove existing home workspace if disabled
-            if (existingHome) {
-                for (const session of existingHome.sessions ?? []) closedMemos.keep(session, existingHome.name)
-                const filtered = workspaces.filter(w => !w.isHome)
-                store.set('workspaces', filtered)
-                console.log('[Home Workspace] Removed (disabled in settings)')
-            }
+        if (!homeWorkspaceShown(settings, existingHome)) {
+            if (!existingHome) return null
+            if (endedSessions.holdsWorkspace(existingHome.id)) return existingHome
+            store.set('workspaces', workspaces.filter(w => w.id !== existingHome.id))
             return null
         }
 
@@ -3061,7 +3065,7 @@ function parseWorktreeListPorcelain(output: string): ParsedWorktree[] {
 }
 
 // Keep a large sidebar from launching a process for every path at once.
-async function eachWorkspace(rows: Workspace[], visit: (row: Workspace) => Promise<void>, timeoutMs?: number): Promise<void> {
+async function eachWorkspace<T>(rows: T[], visit: (row: T) => Promise<void>, timeoutMs?: number): Promise<void> {
     let next = 0
     const workers = Promise.all(Array.from({ length: Math.min(8, rows.length) }, async () => {
         while (next < rows.length) await visit(rows[next++])
@@ -3097,25 +3101,47 @@ async function folderIdentity(folder: string): Promise<string | null | undefined
     }).catch(() => undefined)
 }
 
+async function worktreeFile(folder: string): Promise<WorktreeFile | null | undefined> {
+    return workspaceReads.read(folder, 'worktreeFile', async () => {
+        const file = await lstat(path.join(folder, '.git'), { bigint: true })
+        if (!file.isFile()) return null
+        return { id: `${file.ino}:${file.birthtimeNs}`, changedAt: Number(file.ctimeMs) }
+    }, false).catch(() => undefined)
+}
+
+function worktreeMatch(row: Workspace, branch: string | undefined, file: WorktreeFile | null | undefined) {
+    const name = branch?.normalize()
+    const onSavedBranch = !!name && row.branchName?.normalize() === name && row.name.normalize() === name
+    const sameTree = !!file && row.worktreeFileId === file.id
+    const legacyMatch = row.worktreeFileId === undefined && onSavedBranch
+        && !!file && file.changedAt > 0 && file.changedAt < row.createdAt
+    return { onSavedBranch, sameTree, legacyMatch }
+}
+
 // Share the reconciliation too, but release the Git read before waiting for other
 // folders' identities. Two parents can each have an alias in the other's list.
-const readWorktrees = async (folder: string, apply: (output: string) => Promise<boolean>) => {
+const readWorktrees = async (folder: string, apply: (output: string) => Promise<boolean>, reload: boolean) => {
     const answer = await workspaceReads.read(folder, 'worktrees', async (signal, inside) => {
         const output = await worktreeEdits.watch(() => listWorktrees(folder, signal, inside))
         signal.throwIfAborted()
         if (output === null) return true
         const applied = worktreeEdits.watch(() => apply(output)).catch(() => false)
-        return { applied }
+        return { applied, reload }
     })
-    return typeof answer === 'object' ? answer.applied : answer
+    if (typeof answer !== 'object') return answer
+    const applied = await answer.applied
+    if (applied && reload && !answer.reload) return 'reload'
+    return applied
 }
 
-async function syncWorktreeWorkspaces(onlyFolder?: string): Promise<WorktreeSyncSummary> {
+async function syncWorktreeWorkspaces(onlyFolder?: string, mode: 'saved' | 'reload' = 'saved'): Promise<WorktreeSyncSummary> {
+    const reload = mode === 'reload'
     const summary: WorktreeSyncSummary = { imported: 0, removed: 0, updated: 0 }
     const saved = storedWorkspaces()
     // Check parents with saved children first so the sidebar can reuse the listing.
     const withChildren = new Set(saved.map(w => w.parentWorkspaceId))
     const parents = saved.filter(w => !w.parentWorkspaceId && !w.isPlayground && !w.isHome
+        && (reload || withChildren.has(w.id))
         && (onlyFolder === undefined || w.path === onlyFolder))
         .sort((a, b) => Number(withChildren.has(b.id)) - Number(withChildren.has(a.id)))
 
@@ -3139,12 +3165,21 @@ async function syncWorktreeWorkspaces(onlyFolder?: string): Promise<WorktreeSync
                 const paths = new Set(before.map(w => path.resolve(w.path).normalize()))
                 const places = new Map<string, string | null | undefined>()
                 const listed = new Set(items.map(item => item.path.normalize()))
-                const importing = items.some(item => item.branchName && !paths.has(item.path.normalize()))
+                const importing = reload && items.some(item => item.branchName && !paths.has(item.path.normalize()))
                 const candidates = before.filter(w => (importing || w.parentWorkspaceId === parent.id)
                     && !listed.has(path.resolve(w.path).normalize())
                     && (w.id === parent.id || !workspaceReads.listing(w.path)))
                 await eachWorkspace(candidates, async w => {
                     places.set(w.path, await identify(w.path))
+                })
+                const place = (w: Workspace) => places.get(w.path) ?? path.resolve(w.path).normalize()
+                const legacyPaths = new Set(before.filter(w => w.parentWorkspaceId === parent.id && w.worktreeFileId === undefined).map(place))
+                const files = new Map<string, WorktreeFile>()
+                const toCheck = items.filter(item => item.branchName && (legacyPaths.has(item.path.normalize())
+                    || (importing && item.available && !paths.has(item.path.normalize()))))
+                await eachWorkspace(toCheck, async item => {
+                    const file = await worktreeFile(item.path)
+                    if (file) files.set(item.path.normalize(), file)
                 })
                 const rows = storedWorkspaces()
                 const current = rows.find(w => w.id === parent.id)
@@ -3154,7 +3189,6 @@ async function syncWorktreeWorkspaces(onlyFolder?: string): Promise<WorktreeSync
                     return false
                 }
                 const found = new Map<string, string | undefined>()
-                const place = (w: Workspace) => places.get(w.path) ?? path.resolve(w.path).normalize()
                 for (const item of items) {
                     if (item.path.normalize() === place(parent)) continue
                     if (item.available) workspaceReads.listedWorktree(item.path)
@@ -3162,7 +3196,9 @@ async function syncWorktreeWorkspaces(onlyFolder?: string): Promise<WorktreeSync
                 }
                 const changes: WorktreeChanges = { added: [], removed: [], updated: [] }
                 const next: Workspace[] = []
+                let backfilled = false
                 for (const row of rows) {
+                    let updated = row
                     if (row.parentWorkspaceId === parent.id) {
                         const folder = place(row)
                         const unknown = places.has(row.path) && places.get(row.path) === undefined
@@ -3173,28 +3209,38 @@ async function syncWorktreeWorkspaces(onlyFolder?: string): Promise<WorktreeSync
                         const branchName = found.get(folder)
                         if (branchName && row.branchName !== branchName) {
                             changes.updated.push({ id: row.id, branchName })
-                            next.push({ ...row, branchName })
-                            continue
+                            updated = { ...row, branchName }
+                        }
+                        const file = files.get(folder)
+                        if (file && worktreeMatch(row, branchName, file).legacyMatch) {
+                            updated = { ...updated, worktreeFileId: file.id }
+                            backfilled = true
                         }
                     }
-                    next.push(row)
+                    next.push(updated)
                 }
-                const registered = new Set(rows.map(place))
-                for (const { path: folder, branchName } of items) {
-                    if (!branchName || registered.has(folder.normalize())) continue
-                    changes.added.push({
-                        id: uuidv4(), name: branchName, path: folder, sessions: [],
-                        createdAt: Date.now(), parentWorkspaceId: parent.id, branchName
-                    })
+                if (importing) {
+                    const registered = new Set(rows.map(place))
+                    for (const { path: folder, branchName } of items) {
+                        if (!branchName || registered.has(folder.normalize())) continue
+                        changes.added.push({
+                            id: uuidv4(), name: branchName, path: folder, sessions: [],
+                            createdAt: Date.now(), parentWorkspaceId: parent.id, branchName, worktreeFileId: files.get(folder.normalize())?.id ?? null
+                        })
+                    }
                 }
-                if (!changes.added.length && !changes.removed.length && !changes.updated.length) return true
+                if (!changes.added.length && !changes.removed.length && !changes.updated.length) {
+                    if (backfilled) store.set('workspaces', next)
+                    return true
+                }
                 store.set('workspaces', [...next, ...changes.added])
                 summary.imported += changes.added.length
                 summary.removed += changes.removed.length
                 summary.updated += changes.updated.length
                 broadcast('worktrees-changed', changes)
                 return true
-            })
+            }, reload)
+            if (answer === 'reload') return scan(parent)
             if (!answer) summary.pending = true
         } catch (error) {
             summary.pending = true
@@ -4042,6 +4088,12 @@ app.whenReady().then(async () => {
     ipcMain.handle('list-remote-tmux-sessions', (_e, host: unknown) =>
         typeof host === 'string' ? remoteSessions.listTmuxSessions(host, remoteTmuxHeld(host)) : { sessions: [], error: 'Not a valid ssh host' })
 
+    ipcMain.handle('startup-repository', (_event, terminalId: string) => {
+        const session = ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap(w => w.sessions).find(s => s.id === terminalId)
+        if (!session || session.remote || session.fromOtherMac || chatAgentOf(session.cliToolName) !== 'claude') return null
+        return startupRepository(session.cwd, os.homedir())
+    })
+
     ipcMain.handle('get-session-resume-command', async (_event, terminalId: string): Promise<string | undefined> => {
         await ensureShellAliases()
         const session = ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions).find((s) => s.id === terminalId)
@@ -4239,7 +4291,7 @@ app.whenReady().then(async () => {
     ipcMain.handle('get-workspaces', async (_, restoring?: boolean) => {
         const settings = store.get('settings') as UserSettings | undefined
         const custom = settings?.homeWorkspacePath
-        if (!restoring && settings?.showHomeWorkspace !== false && custom?.trim()) {
+        if (!restoring && custom?.trim() && homeWorkspaceShown(settings, storedWorkspaces().find(w => w.isHome))) {
             const exists = await workspaceReads.read(custom, 'home', () => access(custom).then(() => true, () => false))
             if (exists !== undefined && custom === (store.get('settings') as UserSettings)?.homeWorkspacePath) {
                 checkedHome = { folder: custom, exists }
@@ -4263,10 +4315,10 @@ app.whenReady().then(async () => {
         return workspacesInLoadOrder(rows)
     })
 
-    ipcMain.handle('sync-worktree-workspaces', async (_, onlyFolder?: string): Promise<IPCResult<WorktreeSyncSummary>> => {
+    ipcMain.handle('sync-worktree-workspaces', async (_, onlyFolder?: string, mode?: 'saved' | 'reload'): Promise<IPCResult<WorktreeSyncSummary>> => {
         try {
-            const result = await syncWorktreeWorkspaces(onlyFolder)
-            if (result.pending) return { success: false, error: 'Some worktrees could not be checked. Their saved rows were kept.' }
+            const result = await syncWorktreeWorkspaces(onlyFolder, mode)
+            if (result.pending) return { success: false, error: 'Some worktrees could not be checked. Their saved rows were kept. Try Reload Worktrees again.' }
             return { success: true, data: result }
         } catch (e: any) {
             console.error('[sync-worktree-workspaces] ERROR:', e)
@@ -4460,6 +4512,7 @@ app.whenReady().then(async () => {
                 id: uuidv4(),
                 name: branchName,
                 path: worktreePath,
+                worktreeFileId: (await worktreeFile(worktreePath))?.id ?? null,
                 sessions: [
                     {
                         id: uuidv4(),
@@ -4508,7 +4561,8 @@ app.whenReady().then(async () => {
             if (workspace.parentWorkspaceId && workspace.branchName) {
                 const parentWorkspace = workspaces.find((w: Workspace) => w.id === workspace.parentWorkspaceId)
 
-                if (parentWorkspace) {
+                if (!parentWorkspace) kept = unconfirmed
+                else {
                     const git = simpleGit(parentWorkspace.path)
 
                     const identity = await folderIdentity(workspace.path)
@@ -4525,7 +4579,9 @@ app.whenReady().then(async () => {
                             : await folderIdentity(w.path)
                         places.set(w.path, place)
                     }, workspaceReads.timeoutMs)
-                    // Re-read after the checks. New or unanswered rows rule out a forced removal.
+                    const listed = trees.find(tree => tree.path.normalize() === treePath)
+                    if (identity === null && listed && await folderIdentity(listed.path) !== null) kept = unconfirmed
+                    const file = identity && listed ? await worktreeFile(listed.path) : null
                     const latest = storedWorkspaces()
                     const uncertain = latest.some(w => w.id !== id && places.get(w.path) === undefined)
                     const sharedPath = latest.some(w => {
@@ -4535,21 +4591,22 @@ app.whenReady().then(async () => {
                     })
                     if (sharedPath) kept = sharedNotice
                     else if (identity === undefined || !latest.some(w => w.id === id && w.path === workspace.path)) kept = unconfirmed
-                    const listed = trees.find(tree => tree.path.normalize() === treePath)
                     const branch = listed?.branchName
-                    // The sidebar shows the name; a sync moves only branchName to the branch now at this path.
-                    const onSavedBranch = !!branch && [workspace.branchName, workspace.name].every((name) => name.normalize() === branch.normalize())
-                    if (listed ? !!branch && !onSavedBranch : identity !== null) kept = unconfirmed
+                    const { onSavedBranch, sameTree, legacyMatch } = worktreeMatch(workspace, branch, file)
+                    if (branch && !onSavedBranch) kept = unconfirmed
+                    if (identity !== null && !sameTree && !legacyMatch) kept = unconfirmed
                     if (identity === null && listed?.available) kept = unconfirmed
                     if (!kept && listed) {
                         try {
-                            // Match Git's refusal without depending on the user's language.
-                            if (uncertain) git.env({ PATH: process.env.PATH, HOME: process.env.HOME, LC_ALL: 'C' })
-                            await git.raw(['worktree', 'remove', listed.path, ...(identity && !uncertain ? ['--force'] : [])])
+                            const force = !uncertain && (legacyMatch || (sameTree && onSavedBranch && listed.available))
+                            if (!force) git.env({ PATH: process.env.PATH, HOME: process.env.HOME, LC_ALL: 'C' })
+                            await git.raw(['worktree', 'remove', listed.path, ...(force ? ['--force'] : [])])
                             console.log(`Removed worktree: ${workspace.path}`)
                         } catch (error) {
-                            if (uncertain && /modified or untracked files/i.test(String(error))) {
-                                return { error: 'Kept uncommitted changes. Couldn’t check another workspace folder.' }
+                            if (/modified or untracked files/i.test(String(error))) {
+                                return { error: uncertain
+                                    ? 'Kept uncommitted changes. Couldn’t check another workspace folder.'
+                                    : 'Kept uncommitted changes. Move or discard them, then delete this workspace.' }
                             }
                             return { error: 'Git could not remove the worktree. Its workspace and branch were kept.' }
                         }
@@ -4572,7 +4629,10 @@ app.whenReady().then(async () => {
             endedSessions.finishWhere((_session, workspaceId) => workspaceId === id)
             // Forget the sessions while they are still stored: a remote session's end (decision 0018) reads its
             // target from the store, and after the filter below it is gone — its tmux session would keep running.
-            for (const session of storedWorkspaces().find((w) => w.id === id)?.sessions ?? []) controlApiService.forgetSession(session.id)
+            for (const session of storedWorkspaces().find(w => w.id === id)?.sessions ?? []) {
+                if (!session.remote && !session.fromOtherMac) terminalManager.killTerminal(session.id)
+                controlApiService.forgetSession(session.id)
+            }
             store.set('workspaces', storedWorkspaces().filter((w) => w.id !== id))
             checklists.forgetWorkspace(id)
             return kept ?? true
@@ -4604,9 +4664,7 @@ app.whenReady().then(async () => {
         store.set('workspaces', workspaces.map(w =>
             w.id === workspaceId ? workspace : w
         ))
-        // A workspace the API registered as ephemeral goes with its last session,
-        // whoever closed it. The renderer hears about it on the Control API channel.
-        controlApiService.removeIfSpentEphemeral(workspaceId)
+        controlApiService.afterSessionClosed(workspace)
 
         return true
     })
@@ -6480,11 +6538,11 @@ app.whenReady().then(async () => {
     }
     const noticeBody = (draft: unknown): Record<string, unknown> => {
         const d = (draft && typeof draft === 'object' ? draft : {}) as Partial<NoticeDraft>
-        return { text: d.text, to: d.target, ...(d.macs !== undefined ? { macs: d.macs } : {}), ...(d.until === null ? { untilReleased: true } : { until: d.until }) }
+        return { text: d.text, requestReply: d.requestReply, to: d.target, ...(d.macs !== undefined ? { macs: d.macs } : {}), ...(d.until === null ? { untilReleased: true } : { until: d.until }) }
     }
-    ipcMain.handle('create-notice', (_e, draft: unknown) => noticeCall(() => controlApiService.createNotice(noticeBody(draft), 'app')))
+    ipcMain.handle('create-notice', (_e, draft: unknown) => noticeCall(() => controlApiService.createNotice(noticeBody(draft), 'app', undefined, true)))
     const changeNotice = async (...change: Parameters<ControlApiService['changeNotice']>): Promise<{ ok: true } | { ok: false; message: string }> =>
-        controlApiService.changeNotice(...change).then(() => ({ ok: true as const }), (error) => ({ ok: false as const, message: error instanceof Error ? error.message : String(error) }))
+        controlApiService.changeNotice(change[0], change[1], change[2], true).then(() => ({ ok: true as const }), (error) => ({ ok: false as const, message: error instanceof Error ? error.message : String(error) }))
     ipcMain.handle('update-notice', (_e, id: unknown, draft: unknown) => changeNotice(String(id), 'update', noticeBody(draft)))
     ipcMain.handle('release-notice', (_e, id: unknown, sessions: unknown, text: unknown) =>
         changeNotice(String(id), 'release', { sessions, text }))
@@ -6912,8 +6970,8 @@ app.whenReady().then(async () => {
     ipcMain.handle('agent-conversation-connect', (_e, id: string, body: AgentConversationConnectInput) =>
         agentConversationReply(() => agentConversations.connect(id, body)))
 
-    ipcMain.handle('conversation-get', (_e, sessionId: string, limit?: number) =>
-        typeof sessionId === 'string' ? conversationService.getConversation(sessionId, typeof limit === 'number' ? limit : undefined) : null
+    ipcMain.handle('conversation-get', (_e, sessionId: string, limit?: number, options?: ConversationReadOptions) =>
+        typeof sessionId === 'string' ? conversationService.getConversation(sessionId, typeof limit === 'number' ? limit : undefined, options) : null
     )
     ipcMain.handle('conversation-subscribe', (event, sessionId: string): void => {
         if (typeof sessionId !== 'string') return
@@ -6942,9 +7000,10 @@ app.whenReady().then(async () => {
     })
     // the view switch carries what was being written (4b9cb0c2)
     // a remote session's chat opens a file it names: copied from the host first (decision 0026)
-    ipcMain.handle('chat-fetch-remote-file', (_e, sessionId: unknown, filePath: unknown, maxBytes: unknown) =>
+    ipcMain.handle('chat-fetch-remote-file', (_e, sessionId: unknown, filePath: unknown, maxBytes: unknown, local: unknown) =>
         typeof sessionId === 'string' && typeof filePath === 'string'
-            ? remoteFiles.fetch(sessionId, filePath, typeof maxBytes === 'number' && maxBytes > 0 ? maxBytes : undefined)
+            ? remoteFiles.fetch(sessionId, filePath, typeof maxBytes === 'number' && maxBytes > 0 ? maxBytes : undefined,
+                local === 'preview' || local === 'source' ? local : undefined)
             : { status: 'refused', reason: 'bad_path', message: 'No path.' }
     )
     // a file attached in a remote session's chat is written on the host, where its agent reads it

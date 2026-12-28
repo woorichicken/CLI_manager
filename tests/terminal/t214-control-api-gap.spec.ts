@@ -127,6 +127,9 @@ test('T214 turns, loops and usage over the live Control API', async () => {
     // reading marks the session like a screen read does (decision 0006) — and the API typed nothing into it
     expect((await api(`/v1/sessions/${AGENT}`)).json.aiControlled).toBe(true)
 
+    const early = await api(`/v1/sessions/${AGENT}/turns?limit=3&before=2`)
+    expect(early.json).toMatchObject({ start: 0, total: PROMPTS * 2 })
+    expect(early.json.turns.map(text)).toEqual([question(0), answer(0)])
     const three = await api(`/v1/sessions/${AGENT}/turns?limit=3`)
     expect(three.json.turns.map(text)).toEqual([answer(PROMPTS - 2), question(PROMPTS - 1), answer(PROMPTS - 1)])
     expect((await api(`/v1/sessions/${AGENT}/turns?limit=9999`)).json.turns).toHaveLength(PROMPTS * 2)

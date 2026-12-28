@@ -17,6 +17,7 @@ import {
     type BrowserPick,
     type BrowserState,
     type BrowserTab,
+    type BrowserWindowState,
     wheelBrowserZoom
 } from '../../shared/browser'
 import { CdpProxy, HIDDEN_CAPTURE } from './cdp/cdpProxy'
@@ -81,6 +82,9 @@ export class BrowserService {
     private tabs: BrowserTab[] = []
     private activeId: string | null = null
     private shownId: string | null = null
+    private revision = 0
+    private activationSequence = 0
+    private activeOrder = 0
     private readonly guests = new Map<string, WebContents>()
     private readonly waiting = new Map<string, Array<(contents: WebContents | null) => void>>()
     private readonly now: () => number
@@ -98,6 +102,7 @@ export class BrowserService {
 
     shown(id: string | null): void {
         this.shownId = id
+        if (id && id === this.activeId) this.applyZoom(id)
     }
 
     get privateVisible(): boolean {
@@ -119,8 +124,16 @@ export class BrowserService {
         return tab
     }
 
-    state(): BrowserState {
-        return { tabs: this.tabs.map((tab) => ({ ...tab, tags: [...tab.tags], inUse: tab.inUse ? { ...tab.inUse } : null })), activeId: this.activeId }
+    state(): BrowserWindowState {
+        return {
+            tabs: this.tabs.map(tab => ({ ...tab, tags: [...tab.tags], inUse: tab.inUse ? { ...tab.inUse } : null })),
+            activeId: this.activeId,
+            revision: this.revision
+        }
+    }
+
+    reserveActivation(): number {
+        return ++this.activationSequence
     }
 
     tab(id: string): BrowserTab {
@@ -129,7 +142,7 @@ export class BrowserService {
         return tab
     }
 
-    open(input: OpenTabInput): BrowserTab {
+    open(input: OpenTabInput, order = this.reserveActivation()): BrowserTab {
         const url = normalizeBrowserUrl(input.url)
         if (!url) throw new BrowserError(400, 'bad_url', 'Only http and https addresses open in the Browser tab.')
         const isPrivate = input.isPrivate === true
@@ -154,7 +167,10 @@ export class BrowserService {
         }
         this.tabs.push(tab)
         const canActivate = input.opener.kind === 'person' || !this.privateSelected
-        if (!this.activeId || (input.activate !== false && canActivate)) this.activeId = tab.id
+        if (!this.activeId || (input.activate !== false && canActivate && order >= this.activeOrder)) {
+            this.activeId = tab.id
+            this.activeOrder = Math.max(order, this.activeOrder)
+        }
         this.changed()
         return tab
     }
@@ -171,12 +187,16 @@ export class BrowserService {
         const guest = this.guests.get(id)
         this.guests.delete(id)
         if (guest && !guest.isDestroyed()) guest.close()
-        if (this.activeId === id) this.activeId = this.tabs.at(-1)?.id ?? null
+        if (this.activeId === id) {
+            this.activeId = this.tabs.at(-1)?.id ?? null
+            this.activeOrder = this.reserveActivation()
+        }
         this.changed()
     }
 
     select(id: string): void {
         this.tab(id)
+        this.activeOrder = this.reserveActivation()
         this.activeId = id
         this.applyZoom(id)
         this.changed()
@@ -592,6 +612,7 @@ export class BrowserService {
     }
 
     private changed(): void {
+        this.revision++
         this.deps.send('browser-state', this.state())
     }
 }

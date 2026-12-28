@@ -699,8 +699,12 @@ test.describe('T218 panel scheme', () => {
         expect(html.indexOf('<!doctype html>')).toBe(0)
         expect(html).toContain(PLUGIN_PANEL_BRIDGE)
         expect(html.indexOf(PLUGIN_PANEL_BRIDGE)).toBeLessThan(html.indexOf('<title>'))
-        expect((await servePluginPanel(`${base}panel/panel.js`, 'GET', tokens)).headers.get('Content-Type')).toContain('text/javascript')
-        expect((await servePluginPanel(`${base}climanager-plugin.json`, 'GET', tokens)).status).toBe(200)
+        const script = await servePluginPanel(`${base}panel/panel.js`, 'GET', tokens)
+        await script.body?.cancel()
+        expect(script.headers.get('Content-Type')).toContain('text/javascript')
+        const manifest = await servePluginPanel(`${base}climanager-plugin.json`, 'GET', tokens)
+        await manifest.body?.cancel()
+        expect(manifest.status).toBe(200)
         for (const bad of ['.secret.js', 'hosts.txt', '..%2F..%2Fetc%2Fhosts', 'panel/%2E%2E/server.sh', '%E0%A4%A']) {
             expect((await servePluginPanel(`${base}${bad}`, 'GET', tokens)).status).toBe(404)
         }

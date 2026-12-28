@@ -67,6 +67,7 @@ async function launch(): Promise<LaunchResult> {
             }
         ],
         {
+            workView: 'list',
             settings: { showBots: false, showHomeWorkspace: false, showSessionStatus: false },
             config: {
                 sessionRelations: [

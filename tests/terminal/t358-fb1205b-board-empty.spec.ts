@@ -42,7 +42,7 @@ test.describe('T358 Board empty wording without filters', () => {
         test.setTimeout(90_000)
         ctx = await launchAppWithWorkspaces(
             [{ id: 'ws-358', name: 'T358 Empty', path: dir, sessions: [] }],
-            { noTerminals: true, settings: { showBots: false, showSessionStatus: false, showHomeWorkspace: false } }
+            { noTerminals: true, workView: 'list', settings: { showBots: false, showSessionStatus: false, showHomeWorkspace: false } }
         )
         const { page, app } = ctx
         await resizeMainWindow(app, 1200, 800)

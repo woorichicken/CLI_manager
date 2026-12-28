@@ -58,6 +58,10 @@ export function markYourTurnDone(sessionId: string, at: number): void {
     update(marks => checkYourTurn(marks, sessionId, at))
 }
 
+export function clearFinished(turns: readonly { id: string; at: number }[]): void {
+    update(marks => turns.reduce((next, turn) => checkYourTurn(next, turn.id, turn.at), marks))
+}
+
 function onOtherWindow(event: StorageEvent): void {
     if (event.key !== YOUR_TURN_KEY) return
     // not the event's value: it is older than what this window wrote since

@@ -102,3 +102,15 @@ test('T859 neither the lead nor a later terminal reply can undo Escape', () =>
             expect(await close(session)).toBe('unsafe_close')
         }
     }))
+
+test('T1943 split motion keeps work closable while dragging protects it', () =>
+    withOwnedSessions(async ({ ctx, openAnswered, expectInput, close }) => {
+        for (const [name, code, expected] of [['motion', 35, 200], ['drag', 32, 'unsafe_close']] as const) {
+            const session = await openAnswered(name)
+            const chunks = ['\x1b[<', code + ';10;4M']
+            await expectInput(session, chunks.join(''), () => ctx.page.evaluate(({ id, chunks }) => {
+                for (const chunk of chunks) window.api.writeTerminal(id, chunk)
+            }, { id: session.id, chunks }))
+            expect(await close(session)).toBe(expected)
+        }
+    }))

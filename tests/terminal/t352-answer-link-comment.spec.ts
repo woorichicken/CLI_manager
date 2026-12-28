@@ -176,10 +176,10 @@ test('T352: Copy link copies the answer\'s metadata; Reply quotes picked words o
     await expect(card).toHaveCount(1)
     await expect(card).toContainText('return early')
 
-    // the person's own bubble: Copy only
+    // the person's own bubble has Reply too (T1895)
     await pickAndRightClick(page, `[data-session-id="${AGENT}"] [data-role="user"][data-turn-index="2"]`, 'the tests')
     await expect(menu).toBeVisible()
-    await expect(menu.getByTestId('chat-menu-reply')).toHaveCount(0)
+    await expect(menu.getByTestId('chat-menu-reply')).toHaveCount(1)
     await page.keyboard.press('Escape')
 
     // #302 review: the pick's both ends decide, not where the drag began

@@ -2,15 +2,17 @@ import { groupSshArgs, sshControlPath } from './group/groupFiles'
 import { spawn, type ChildProcessByStdio } from 'child_process'
 import type { Readable, Writable } from 'stream'
 import { createHash, randomBytes } from 'crypto'
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'fs'
-import { basename, join } from 'path'
+import { constants, chmodSync, mkdirSync, rmSync, writeFileSync } from 'fs'
+import { open, realpath } from 'fs/promises'
+import { homedir } from 'os'
+import { basename, dirname, join } from 'path'
 import { isValidRemoteHost, shQuote } from '../shared/remoteSession'
-import type { AttachResult, RemoteFileResult } from '../shared/conversation'
+import type { AttachResult, LocalPreview, RemoteFileResult } from '../shared/conversation'
 import { MAX_ATTACH_BYTES } from '../shared/conversation'
-import { fileExtension } from '../shared/fileKinds'
-import { PHONE_MAX_DOWNLOAD_BYTES, PHONE_MAX_DOC_BYTES, type PhoneFileRefusal } from '../shared/phone'
+import { BROWSER_PAGE_EXTENSIONS, fileExtension, IMAGE_EXTENSIONS, isFinderAlias, SYSTEM_TYPES } from '../shared/fileKinds'
+import { PHONE_IMAGE_PREVIEW_BYTES, PHONE_TEXT_PREVIEW_BYTES, PHONE_MAX_DOWNLOAD_BYTES, PHONE_MAX_DOC_BYTES, type PhoneFileRefusal } from '../shared/phone'
 import { phoneHostBytes, phoneHostCheck, phoneReadScript } from './phone/phoneHostRead'
-import { isProtectedPath, MAX_PATH_BYTES, usablePath } from './phone/phoneFileAccess'
+import { isProtectedPath, MAX_PATH_BYTES, protectedPlaces, usablePath } from './phone/phoneFileAccess'
 import { remoteSyncCommand } from './RemoteTranscripts'
 import { resolveChatPath } from '../renderer/src/components/ChatView/chatLib'
 
@@ -19,10 +21,12 @@ export const REMOTE_FILE_MAX_BYTES = 64 * 1024 * 1024
 const PROBE_TIMEOUT_MS = 15_000
 const COPY_TIMEOUT_MS = 120_000
 const MAX_PATH = 4096
+const PREVIEW_HEADER_BYTES = 8 * 1024
 
 export interface RemoteFileSession {
     host: string
     cwd?: string
+    hostOwned?: boolean
 }
 
 export interface RemoteFilesDeps {
@@ -47,6 +51,10 @@ export const REMOTE_CHAT_HOME = '/~'
  */
 export function remoteChatPath(raw: string, cwd: string | undefined): string {
     return tidyHostPath(resolveChatPath(raw, cwd, REMOTE_CHAT_HOME))
+}
+
+export function sameRemoteFile(current: RemoteFileSession | null, host: string, raw: string, requested: string): boolean {
+    return current?.host === host && remoteChatPath(raw, current.cwd) === requested
 }
 
 export function tidyHostPath(path: string): string {
@@ -83,7 +91,7 @@ export class RemoteFiles {
             if (signal.aborted) return 'revoked'
             const latest = this.session(sessionId)
             if (!latest) return 'unknown_session'
-            return latest.host === session.host && latest.cwd === session.cwd ? null : 'session_changed'
+            return sameRemoteFile(latest, session.host, raw, requested) ? null : 'session_changed'
         }
         if (!(await this.phoneNamed(sessionId, requested))) return { ok: false, reason: 'not_mentioned' }
         const beforeProbe = refused()
@@ -92,7 +100,7 @@ export class RemoteFiles {
         const limit = Math.min(REMOTE_FILE_MAX_BYTES, PHONE_MAX_DOWNLOAD_BYTES, PHONE_MAX_DOC_BYTES)
         const ask = async (size: number, timeout: number, fingerprint?: string) => {
             const marker = `CLIM-PHONE-${randomBytes(16).toString('hex')}`
-            const script = phoneReadScript(requested, session.cwd, limit, marker, fingerprint)
+            const script = phoneReadScript(requested, session.hostOwned ? undefined : session.cwd, limit, marker, fingerprint)
             const output = await this.ssh(session.host, script, size + 64 * 1024, timeout, undefined, signal)
             return output && afterSentinel(output, marker)
         }
@@ -111,20 +119,31 @@ export class RemoteFiles {
     }
 
     /** `maxBytes`: a smaller limit than the app's own — the host says the size before anything is copied. */
-    async fetch(sessionId: string, raw: string, maxBytes = REMOTE_FILE_MAX_BYTES): Promise<RemoteFileResult> {
+    async fetch(sessionId: string, raw: string, maxBytes = REMOTE_FILE_MAX_BYTES, preview?: LocalPreview): Promise<RemoteFileResult> {
         const limit = Math.min(maxBytes, REMOTE_FILE_MAX_BYTES)
         const session = this.deps.session(sessionId)
         if (!session) return refuse('not_remote', 'This is not a session on another machine.')
         if (!raw || raw.length > MAX_PATH || /[\u0000-\u001f\u007f]/.test(raw)) return refuse('bad_path', 'That is not a path the app can ask for.')
         const path = remoteChatPath(raw, session.cwd)
+        const stillCurrent = () => sameRemoteFile(this.session(sessionId), session.host, raw, path)
+        const changed = () => refuse('not_remote', 'The session or its folder changed. Open the link again.')
         const named = new Set([...(await this.deps.mentioned(sessionId, session.cwd))].map(tidyHostPath))
+        if (!stillCurrent()) return changed()
         if (!named.has(path)) return refuse('not_mentioned', 'Only files this conversation names can be opened from the host.')
 
         const sentinel = `CLIM-RF-${randomBytes(6).toString('hex')}`
         const probe = await this.ssh(session.host, probeScript(path, sentinel), 64 * 1024, PROBE_TIMEOUT_MS)
+        if (!stillCurrent()) return changed()
         if (!probe) return refuse('unreachable', `Could not reach ${session.host}.`)
         const lines = afterSentinel(probe, sentinel)?.toString('utf-8').split('\n') ?? []
-        if (lines[0] === 'missing') return refuse('missing', `${raw} is not on ${session.host}.`)
+        if (lines.length === 2 && lines[0] === 'missing' && lines[1] === '') {
+            if (preview && raw === path && usablePath(raw) === raw && await this.canPreviewHere(sessionId, raw, preview)) {
+                if (!stillCurrent()) return changed()
+                return { status: 'refused', reason: 'missing', localAvailable: true, message: `${basename(raw)} is not on ${session.host}. It is on this Mac.` }
+            }
+            return refuse('missing', `${raw} is not on ${session.host}.`)
+        }
+        if (lines[0] === 'unreadable') return refuse('unreadable', `${session.host} could not open ${raw}.`)
         if (lines[0] === 'notfile') return refuse('not_file', `${raw} is not a file.`)
         if (lines[0] === 'noresolve') return refuse('unreachable', `${session.host} cannot tell where ${raw} really points (no realpath or readlink -f), so it stays there.`)
         if (lines[0] !== 'ok' || lines.length !== 6 || lines[5] !== '' || !lines[3].startsWith('/')) return refuse('unreachable', `${session.host} gave no answer about ${raw}.`)
@@ -140,15 +159,42 @@ export class RemoteFiles {
         const bytes = copy && afterSentinel(copy, sentinel)
         if (!bytes) return refuse('unreachable', `The copy from ${session.host} did not finish.`)
         if (bytes.length > REMOTE_FILE_MAX_BYTES) return refuse('too_large', `${raw} is larger than 64 MB.`)
-        // closed while the host was answering: `forget` has been and gone, and nothing would take this copy away again
-        if (!this.deps.session(sessionId)) return refuse('not_remote', 'The session was closed.')
+        if (!stillCurrent()) return changed()
 
         const folder = join(this.deps.dir, sessionId, createHash('sha256').update(real).digest('hex').slice(0, 12))
         mkdirSync(folder, { recursive: true, mode: 0o700 })
         const local = join(folder, basename(real) || 'file')
         writeFileSync(local, bytes, { mode: 0o600 })
         chmodSync(local, 0o600)
-        return { status: 'ok', path: local, hostPath: real, host: session.host }
+        return { status: 'ok', path: local, hostPath: session.hostOwned ? raw : real, host: session.host }
+    }
+
+    private async canPreviewHere(sessionId: string, path: string, mode: LocalPreview): Promise<boolean> {
+        try {
+            if (!(await this.deps.mentioned(sessionId, undefined)).has(path)) return false
+            const extension = fileExtension(path)
+            if (SYSTEM_TYPES.has(extension)) return false
+            const { homes, places } = await protectedPlaces(homedir(), [dirname(this.deps.dir)])
+            if (isProtectedPath(path, homes, places)) return false
+            const real = await realpath(path)
+            if (isProtectedPath(real, homes, places) || fileExtension(real) !== extension) return false
+            const image = IMAGE_EXTENSIONS.includes(extension)
+            const page = mode === 'preview' && BROWSER_PAGE_EXTENSIONS.has(extension)
+            const limit = image ? PHONE_IMAGE_PREVIEW_BYTES : page ? PHONE_MAX_DOC_BYTES : PHONE_TEXT_PREVIEW_BYTES
+            const file = await open(real, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW | constants.O_NOCTTY)
+            try {
+                const stat = await file.stat()
+                if (!stat.isFile() || stat.size > limit) return false
+                const head = Buffer.alloc(Math.min(stat.size, PREVIEW_HEADER_BYTES))
+                const { bytesRead } = await file.read(head, 0, head.length, 0)
+                const bytes = head.subarray(0, bytesRead)
+                return !isFinderAlias(bytes) && (image || !bytes.includes(0))
+            } finally {
+                await file.close()
+            }
+        } catch {
+            return false
+        }
     }
 
     /**
@@ -265,10 +311,22 @@ function probeScript(path: string, sentinel: string): string {
         `printf '%s\\n' ${shQuote(sentinel)}`,
         `p=${shQuote(path)}`,
         'case "$p" in "~/"*) p="$HOME/${p#??}" ;; esac',
-        'if [ ! -e "$p" ]; then echo missing; exit 0; fi',
+        'if [ ! -e "$p" ]; then',
+        `  perl -e 'exit(!stat($ARGV[0]) && ($!{ENOENT} || $!{ENOTDIR}) ? 0 : 1)' -- "$p" >/dev/null 2>&1`,
+        '  case $? in',
+        '    0) echo missing; exit 0 ;;',
+        '    1) echo unreadable; exit 0 ;;',
+        '  esac',
+        '  error=$(LC_ALL=C ls -d "$p/." 2>&1 >/dev/null)',
+        '  case "$error" in',
+        '    *": No such file or directory"|*": Not a directory") [ ! -e "$p" ] && echo missing || echo unreadable ;;',
+        '    *) echo unreadable ;;',
+        '  esac',
+        '  exit 0',
+        'fi',
         'r=$(realpath -- "$p" 2>/dev/null || readlink -f -- "$p" 2>/dev/null) || { echo noresolve; exit 0; }',
         'if [ ! -f "$r" ]; then echo notfile; exit 0; fi',
-        's=$(wc -c < "$r" | tr -d " ")',
+        's=$(wc -c < "$r") || { echo unreadable; exit 0; }',
         'h=$(realpath -- "$HOME" 2>/dev/null || printf %s "$HOME")',
         `printf 'ok\\n%s\\n%s\\n%s\\n%s\\n' "$HOME" "$h" "$r" "$s"`
     ].join('\n')

@@ -23,6 +23,10 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### 🐛 부모 없이 등록한 작업 트리 행을 지우면 형제 작업 트리와 그 세션도 화면에서 사라진다
+- 2026-12-28 재검수에서 Control API로 부모 없이 등록한 작업 트리 행에서 Reload Worktrees를 누르자 같은 저장소의 다른 작업 트리들이 그 행 아래에 들어왔다. 그 행을 지운 뒤 원래 저장소에서 다시 Reload Worktrees를 눌러도 형제 작업 트리와 세션이 화면에 돌아오지 않았다.
+- `src/main/index.ts`의 `syncWorktreeWorkspaces`는 새로 들이는 행의 `parentWorkspaceId`에 조회를 시작한 행의 ID를 쓴다. 원래 저장소가 이미 등록돼 있으면 그 저장소를 부모로 삼는 방안을 검토한다.
+
 ### ❓ 새 세션 창에서 한글 조합 중 Enter가 제출로 이어진다
 - 2026-12-27 T1801에서 Electron의 `Input.imeSetComposition`으로 한글을 넣고 `isComposing`이 참인 Enter를 확인했다. `NewSessionDialog.tsx`의 Name과 Folder on host는 세션 만들기를 호출한다. Project는 선택하거나 제출하지 않는다.
 - 공용 부품 적용 전후 동작을 유지했다. 실제 입력기에서 한글 확정 키를 누를 때도 제출되는지 확인한 뒤 제출 조건을 정한다.

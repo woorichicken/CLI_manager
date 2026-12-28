@@ -15,6 +15,7 @@ import type {
     ChatAgent,
     CommandAgent,
     ConversationAgent,
+    ConversationReadOptions,
     ConversationSnapshot,
     ConversationTurn,
     InterruptResult,
@@ -42,6 +43,7 @@ import { CLAUDE_DEFAULT_MODE, claudePermissionMode, forkBaseCommand, forkCommand
 import { replyForThread, replyQuote, turnsAfterFork } from '../renderer/src/components/ChatView/threadTurns'
 import { shownThreadTurnCount } from '../renderer/src/components/ChatView/chatLib'
 import { briefSkips, holdsOwnWords, stripThreadBrief, withThreadBrief } from './threadBrief'
+import { workTurnInfo } from './workTurn'
 import { stripBotPreamble } from './botPreamble'
 import { OUTCOME_UNKNOWN_CODE } from './RemoteBots'
 import { REMOTE_CHAT_HOME, tidyHostPath } from './RemoteFiles'
@@ -127,8 +129,14 @@ const CONVERSATION_CHANGED: ChatSendResult = {
     reason: 'conversation_changed',
     message: 'The agent moved to another conversation (/resume or /clear), so the waiting message was dropped.'
 }
-/** One try at typing a notice into a session (deliverNotice). */
-export type NoticeAttempt = { status: 'sent' } | { status: 'left' } | { status: 'unknown' } | { status: 'gone' } | { status: 'waiting'; reason: NoticeWaitReason }
+export type NoticeRetry = (active: () => boolean) => Promise<'sent' | 'unknown' | 'wait' | 'stop'>
+export interface NoticeDraft {
+    program: string
+    quietMs: number
+    chatIdle(): boolean
+    retry?: NoticeRetry
+}
+export type NoticeAttempt = { status: 'sent' } | { status: 'left'; retry?: NoticeRetry } | { status: 'unknown' } | { status: 'gone' } | { status: 'waiting'; reason: NoticeWaitReason }
 
 /** The shell, started moments ago, is in front of a session with a conversation to resume: the app is restoring it. */
 const NO_AGENT_YET: ChatSendResult = {
@@ -291,7 +299,7 @@ export interface ConversationServiceDeps {
      * `pty`: the terminal it is for, refused `disconnected` in any other.
      * `received`: when it was sent, before the checks made here, and the conversation open then.
      */
-    type(id: string, text: string, allowed?: () => boolean, agent?: ChatAgent, options?: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean; noticeSince?: number; received?: Received }): Promise<boolean>
+    type(id: string, text: string, allowed?: () => boolean, agent?: ChatAgent, options?: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean; noticeSince?: number; noticeDraft?: NoticeDraft; received?: Received }): Promise<boolean>
     /**
      * Which program the terminal's shell runs now (its child processes), null when only the shell is
      * there. A queued message goes only to the program it was queued for: once the agent exits, its
@@ -331,6 +339,7 @@ export interface ConversationServiceDeps {
     answerHoldMs?: number
     /** The user turns the Control API typed, marked `via` (ApiInputLog.mark). Absent: none are marked. */
     markApiTurns?(sessionId: string, turns: ConversationTurn[], agent: ChatAgent): ConversationTurn[]
+    hostApiInputsKnown?(sessionId: string): boolean
     markApiTurnsForSnapshot?(sessionId: string, turns: ConversationTurn[], agent: ChatAgent): Promise<ConversationTurn[]>
     /**
      * When a session is a reply thread (an anchored fork — its relation's time), else null: its first message gets
@@ -577,11 +586,15 @@ export class ConversationService {
         }
     }
 
-    async getConversation(sessionId: string, limit = CHAT_TURN_LIMIT): Promise<ConversationSnapshot> {
+    async getConversation(sessionId: string, limit = CHAT_TURN_LIMIT, readOptions?: ConversationReadOptions | number): Promise<ConversationSnapshot> {
+        const before = typeof readOptions === 'number' ? readOptions : undefined
+        const options = typeof readOptions === 'object' ? readOptions : undefined
         const entry = this.entry(sessionId)
         await this.refreshScreen(sessionId, entry)
         const info = this.deps.session(sessionId)
+        const forWork = options?.work === true
         const base = {
+            ...(forWork ? { work: { unknown: true, asks: false } } : {}),
             sessionId,
             draftTarget: draftTarget(sessionId, info),
             ...(info?.name ? { sessionName: info.name } : {}),
@@ -618,7 +631,12 @@ export class ConversationService {
                 ? await this.deps.markApiTurnsForSnapshot(sessionId, read.turns, agent)
                 : this.deps.markApiTurns?.(sessionId, read.turns, agent) ?? read.turns
             const all = this.turnsAsShown(sessionId, info, marked)
-            const turns = all.slice(-Math.max(1, Math.min(limit, CHAT_TURN_MAX)))
+            if (forWork) {
+                const incomplete = !!entry.catchingUpWith || (!!info.remoteHost && !this.deps.hostApiInputsKnown?.(sessionId))
+                base.work = workTurnInfo(all, incomplete, read.truncated)
+            }
+            const end = before ?? all.length
+            const turns = all.slice(Math.max(0, end - Math.max(1, Math.min(limit, CHAT_TURN_MAX))), end)
             // the screen follows shift+tab at once; the record only names the mode of the last prompt
             const screenMeta = agent === 'claude' ? { ...(entry.screenMode ? { mode: entry.screenMode } : {}), ...(entry.background ? { background: entry.background } : {}) } : {}
             const meta = Object.keys(screenMeta).length > 0 ? { ...(read.meta ?? { model: null, effort: null }), ...screenMeta } : read.meta
@@ -1756,7 +1774,7 @@ export class ConversationService {
 
     private openCodeFrame(id: string): OpenCodeFrame | null {
         const info = this.deps.session(id)
-        const frame = agentOf(info) === 'opencode' ? this.deps.mirror.opencodePrompt?.(id, JSON.stringify([id, info?.cliSessionId])) : null
+        const frame = agentOf(info) === 'opencode' ? this.deps.mirror.opencodePrompt?.(id, JSON.stringify([id, info?.remoteHost, info?.cliSessionId])) : null
         if (!frame) {
             this.openCodeDialogs.delete(id)
             return null
@@ -1992,12 +2010,19 @@ export class ConversationService {
             if (entry.working || entry.queue.length > 0 || entry.sending || this.lanes.has(sessionId)) return wait('working')
             if (Date.now() - (this.deps.mirror.lastScreenChangeAt?.(sessionId) ?? this.deps.mirror.lastOutputAt(sessionId)) < quietMs) return wait('working')
             if (!this.agentInputShown(sessionId)) return wait('starting')
-            if ((await this.agentInFront(sessionId)) === null) return wait('no_agent')
+            const program = await this.agentInFront(sessionId)
+            if (program === null) return wait('no_agent')
             if (this.refusal(sessionId)) return away()
             entry.sending = true
             return await this.inLane(sessionId, async () => {
                 try {
-                    return (await this.deps.type(sessionId, text, undefined, agentOf(this.deps.session(sessionId)) ?? undefined, { pty, noticeSince, received, ...options })) ? ({ status: 'sent' } as const) : ({ status: 'left' } as const)
+                    const agent = agentOf(this.deps.session(sessionId)) ?? undefined
+                    const draft: NoticeDraft | undefined = noticeSince !== undefined && typeof program === 'string' && /^\d+$/.test(program)
+                        ? { program, quietMs, chatIdle: () => !this.hasQueuedWork(sessionId) && !this.lanes.has(sessionId) }
+                        : undefined
+                    const sent = await this.deps.type(sessionId, text, undefined, agent, { pty, noticeSince, noticeDraft: draft, received, ...options })
+                    if (sent) return { status: 'sent' } as const
+                    return { status: 'left', ...(draft?.retry ? { retry: draft.retry } : {}) } as const
                 } catch (error) {
                     const code = (error as { code?: string }).code
                     if (code === OUTCOME_UNKNOWN_CODE) return { status: 'unknown' } as const
@@ -2231,8 +2256,8 @@ export class ConversationService {
         // readPrompt reads a turn in progress only from the dialog's own rows: a dialog drawn last is what the
         // agent waits on, whatever its words above it say (f7bff999 — «(esc to interrupt)» in them hid the card).
         entry.prompt = exited || readsOnly(reading) ? null : this.promptOn(sessionId, screen, agent ?? 'claude')
-        const asked = mirror.asksQuestion?.(sessionId)
-        entry.working = !exited && entry.prompt === null && asked !== true && screenShowsBusy(screen)
+        const asked = entry.prompt !== null || mirror.asksQuestion?.(sessionId)
+        entry.working = !exited && asked !== true && screenShowsBusy(screen)
         entry.inputShown = !exited && reading !== null && this.agentInputShown(sessionId)
         entry.retry = entry.working ? screenRetry(screen) : null
         entry.screenMode = screenAgentMode(screen)
@@ -2241,7 +2266,7 @@ export class ConversationService {
             agent,
             working: entry.working,
             // a question without a card (one the Chat cannot read) still has no box to fill
-            asking: entry.prompt !== null || (asked ?? mirror.showsAwaitingInput(sessionId))
+            asking: asked ?? mirror.showsAwaitingInput(sessionId)
         })
         // any read can be the one a view gets (getConversation reads too): a change it sees is announced
         // here, or the next poll compares two equal states and the view keeps a card already answered

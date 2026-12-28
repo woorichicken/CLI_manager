@@ -232,6 +232,46 @@ test.describe('T1821 work — waiting for the last words', () => {
         expect(store.lastWordsNow('stuck')).toEqual({ words: '', turn: '2' })
     })
 
+    test('T1919 four sessions can read together but two versions of one session never race', async () => {
+        const releases: Array<() => void> = []
+        scope.window = { api: { getConversation: (id: string) => {
+            asked.push(id)
+            return new Promise(resolve => releases.push(() => resolve({ turns: [] })))
+        } } }
+        for (const id of ['a', 'b', 'c', 'd', 'e']) store.wantLastWords({ id, turn: '1', version: '1:a' })
+        await settled()
+        expect(asked).toEqual(['a', 'b', 'c', 'd'])
+        store.wantLastWords({ id: 'a', turn: '2', version: '2:a' })
+        releases[1]()
+        await settled()
+        expect(asked).toEqual(['a', 'b', 'c', 'd', 'e'])
+        releases[2]()
+        await settled()
+        expect(asked).toHaveLength(5)
+        releases[0]()
+        await settled()
+        expect(asked.at(-1)).toBe('a')
+        expect(store.lastWordsNow('a').turn).toBeNull()
+        releases.slice(3).forEach(release => release())
+        await settled()
+        expect(store.lastWordsNow('a').turn).toBe('2')
+    })
+
+    test('T1919 a silent Mac cannot take all four reads ahead of the next Mac', async () => {
+        scope.window = { api: { getConversation: (id: string) => {
+            asked.push(id)
+            return id.startsWith('offline') ? new Promise(() => undefined) : Promise.resolve({ turns: [] })
+        } } }
+        for (let i = 0; i < 30; i++) store.wantLastWords({ id: 'offline' + i, host: 'silent', turn: '1', version: '1' })
+        for (let i = 0; i < 30; i++) store.wantLastWords({ id: 'ok' + i, host: 'ready', turn: '1', version: '1' })
+        await settled()
+        expect(store.lastWordsNow('ok29').turn).toBe('1')
+        expect(store.lastWordsNow('offline0').turn).toBeNull()
+        await goTo(10_000)
+        expect(store.lastWordsNow('offline29').turn).toBe('1')
+        expect(asked.filter(id => id.startsWith('offline'))).toHaveLength(4)
+    })
+
     test('sessions that keep printing do not push each other back: each gets its turn', async () => {
         for (let at = 0; at <= 12_000; at += 3000) {
             await goTo(at)

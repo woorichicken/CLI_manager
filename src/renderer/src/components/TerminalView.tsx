@@ -997,7 +997,8 @@ export function TerminalView({
                             window.api.writeRestoredTerminal(id, command + '\n')
                             // A restored agent can stop on a startup question: Claude's folder
                             // trust (cursor on "No, exit") or Codex's update offer (cursor on "Update now").
-                            watchStartupPrompts(term, (key) => window.api.writeTerminal(id, key), () => received === drawn && copy.isCurrent())
+                            watchStartupPrompts(term, (key) => window.api.writeTerminal(id, key),
+                                () => !disposed && received === drawn && copy.isCurrent(), () => window.api.startupRepository(id))
                         } catch (error) {
                             console.error(`[Terminal ${id.slice(0, 8)}] resume command unavailable:`, error)
                         }

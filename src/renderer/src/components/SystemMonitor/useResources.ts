@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ResourceAnswer, ResourceHistoryView, ResourceRange, ResourcesAtView, ResourcesNow } from '../../../../shared/resources'
-import type { OwnerMac } from '../../../../shared/sharedCrons'
+import { ownerMacName, type OwnerMac } from '../../../../shared/sharedCrons'
 
 /** While the page is in front. Behind, it is unmounted and asks nothing. */
 const REFRESH_MS = 30_000
@@ -53,7 +53,7 @@ export function useMacs(refreshKey: number): { macs: MacChoice[]; now: Record<st
         let alive = true
         const readList = async (): Promise<MacChoice[]> => {
             const { here, others } = await window.api.getResourceMacs()
-            const list: MacChoice[] = [{ id: null, name: here, reachable: true, asOf: null }, ...others.map((mac: OwnerMac) => ({ id: mac.id, name: mac.name || 'Another Mac', reachable: mac.reachable, asOf: mac.asOf }))]
+            const list: MacChoice[] = [{ id: null, name: here, reachable: true, asOf: null }, ...others.map((mac: OwnerMac) => ({ id: mac.id, name: ownerMacName(mac) || 'Another Mac', reachable: mac.reachable, asOf: mac.asOf }))]
             if (alive) setMacs(list)
             return list
         }

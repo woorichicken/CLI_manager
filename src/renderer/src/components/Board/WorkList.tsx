@@ -1,10 +1,12 @@
 import React from 'react'
+import { Pin } from 'lucide-react'
 import type { SessionScreenState } from '../../../../shared/types'
 import { boardEmptyMessage, mostUrgentFirst, statusBoard, type BoardNode, type StatusColumn } from '../../utils/board'
+import { orderWorkTrees } from '../../utils/workSearch'
 import { belowCounts, passingTreeRows, WORK_ROWS_SHOWN } from '../../utils/work'
 import type { BoardCardModel } from './BoardCard'
 import type { WorkBot } from './useWorkBots'
-import { BotRow, Capped, LeadRow, Section, SessionRow, TreeRow } from './WorkRows'
+import { BotRow, Capped, LeadRow, Section, SessionRow, TreeRow, useWork } from './WorkRows'
 
 const STATUS_TITLES: Record<StatusColumn['key'], string> = { needs: 'Needs you', done: 'Finished, not seen', working: 'Working', idle: 'Idle' }
 
@@ -38,7 +40,7 @@ export function StatusSections({ ids, cards, stateOf, filtered }: { ids: readonl
 }
 
 /** Group ▾ Lead with a filter on: what passes, still under the bot or lead it belongs to. */
-export function FilteredByLead({ trees, loose, looseTitle, cards, stateOf, isBot, isLead, passes }: {
+export function FilteredByLead({ trees, loose, looseTitle, cards, stateOf, isBot, isLead, passes, rank }: {
     trees: readonly BoardNode[]
     loose: readonly string[]
     looseTitle: string
@@ -46,12 +48,17 @@ export function FilteredByLead({ trees, loose, looseTitle, cards, stateOf, isBot
     stateOf: StateOf
     isBot: (id: string) => boolean
     isLead: (id: string) => boolean
+    rank: (id: string) => number
     passes: (id: string) => boolean
 }): React.ReactElement {
-    const shown = trees.map(tree => ({ id: tree.id, rows: passingTreeRows(tree, passes) })).filter(tree => tree.rows.length > 0)
+    const { pinned } = useWork()
+    const ordered = orderWorkTrees(trees, id => passes(id) ? rank(id) : 2)
+    const shown = ordered.map(tree => ({
+        id: tree.id, rows: passingTreeRows(tree, passes).filter(row => !pinned?.has(row.id))
+    })).filter(tree => tree.rows.length > 0)
     const bots = shown.filter(tree => isBot(tree.id))
     const leads = shown.filter(tree => !isBot(tree.id))
-    const rest = loose.filter(passes)
+    const rest = loose.filter(passes).sort((a, b) => rank(a) - rank(b))
     if (shown.length + rest.length === 0) return <p className="py-6 text-ds-control text-gray-500" data-board-empty>{boardEmptyMessage(true)}</p>
     const section = (name: string, title: string, list: typeof shown): React.ReactNode => list.length > 0 && (
         <Section name={name} title={title} count={list.flatMap(tree => tree.rows).filter(row => passes(row.id)).length}>
@@ -86,10 +93,11 @@ export function BotSection({ bots, cards, nodes, stateOf, onOpen, onWake, waking
     waking: string | null
     problem: { key: string; text: string } | null
 }): React.ReactElement | null {
+    const { onPin } = useWork()
     if (bots.length === 0) return null
     return (
         <Section name="bots" title="Bots" count={bots.length}>
-            <div className="-mx-3">
+            <div className={onPin ? '-mx-3 pr-7' : '-mx-3'}>
                 {bots.map(bot => (
                     <BotRow
                         key={bot.key}
@@ -125,4 +133,13 @@ export function LeadSection({ leads, cards, stateOf, onOpen }: { leads: Readonly
 export function LooseSection({ ids, cards, title }: { ids: readonly string[]; cards: Cards; title: string }): React.ReactElement | null {
     if (ids.length === 0) return null
     return <Section name="loose" title={title} count={ids.length}><SessionRows ids={ids} cards={cards} name="loose" /></Section>
+}
+
+export function PinnedSection({ ids, cards }: { ids: readonly string[]; cards: Cards }): React.ReactElement | null {
+    if (!ids.length) return null
+    return (
+        <Section name="pinned" title={<><Pin size={13} /> Pinned</>} count={ids.length}>
+            <SessionRows ids={ids} cards={cards} name="pinned" />
+        </Section>
+    )
 }
