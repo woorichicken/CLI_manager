@@ -3,7 +3,7 @@ description: When a merged change needs work outside this repository that must w
 authority: The list of work that waits for an app release, and what to do once it ships
 status: active
 owner: maintainer
-last-reviewed: 2026-12-28
+last-reviewed: 2026-12-29
 ---
 
 # Release todos — work that waits for the release
@@ -29,25 +29,10 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
-- **Group hooks in `clim`** (582300ff, decision 0040, `feat/hooks-in-group-1228`)
-  - **Waits for** the installed app’s own `GET /v1/hooks` to return a boolean `receiving` on each Mac.
-  - **Do** add hook commands to `climanager-session/scripts/clim.mjs`, document them in `references/app.md` and mark the minimum installed app version in help. Follow the [hook routes](architecture/control-api.md#hooks) for list and per-Mac delivery, add with optional `macs`, edit, global enable/disable, local mute, remove, undo and receive. Offer recovery only when the local list includes `recovery`. Show the current list and count before confirming `POST /v1/hooks/recover` with the matching token. Preserve `ownerId` and `rev` and read again after a lost response.
-  - **Not before** the app accepts these routes. Older versions reject `macs` and can silently ignore a revision on delete.
-
-- **Checklist tags in clim** (dddee8a8, `feat/checklist-tags-1228`)
-  - **Waits for** the installed app and the target Mac to include `checklist-tags` in `GET /v1/health` → `features`.
-  - **Do** in `climanager-session/scripts/clim.mjs`, its help and `SKILL.md`. Add `clim checklist tag <id> feedback email`. Read `GET /v1/checklists/<id>`, then replace via `POST /v1/checklists/<id>?rev=<headRev>` with `{"tags":["feedback","email"]}`. Use `{"tags":[]}` for an explicit clear. On 409 read again and show the change. Support `GET /v1/checklists?tag=feedback&status=all` and `POST /v1/checklists` with `{"title":"Review","tags":["feedback"]}`. Mark the first supported app release in help.
-  - **Not before** the feature appears on both ends. An older API silently ignores tags and could return the whole list or apply only the title.
-
 - **Finish the other-Macs move on the Mac mini** (PR #339, decision 0024 slice 5 — the skill side shipped with 1.53)
   - **Waits for**: the Mac mini's CLI Manager updated to 1.53.0 (`clim --on "Mac mini" doctor` answered 1.52.0 on 2026-12-18).
   - **Do**: on the Mac mini update the app; `other-macs` is already on there and the MacBook's `Mac mini` host already has `--cli-manager` (`clim hosts check "Mac mini"` → «ready to take this Mac's sessions»). Then open a real session for that host from the MacBook and turn the MacBook off — the session must keep running on the Mac mini.
   - **Not before**: the person is at both Macs; turning the MacBook off is theirs.
-
-- **Add `clim hide` for Chat visibility and rules** (5a5280ef, 2026-12-28)
-  - **Waits for** the installed app to answer `GET /v1/chat-visibility` with six `messageVisibility` entries and `GET /v1/hide-rules` with a `rules` array. Check the destination app too for `--on`.
-  - **Do** update `~/.claude/skills/climanager-session/scripts/clim.mjs`, its tests and help with the first supported version. Map `clim hide notice hide` to `PATCH /v1/chat-visibility/notice` with `{"action":"hide"}` and use GET to read it. List and inspect with `GET /v1/hide-rules` and `GET /v1/hide-rules/build`. Add with `POST /v1/hide-rules` and `{"id":"build","name":"Build reports","text":"[Build]","match":"contains","action":"dim"}`. Edit, disable or move with `PATCH /v1/hide-rules/build?rev=<rev>` and `{"name":"Build","enabled":false,"index":0}`. Remove with `DELETE /v1/hide-rules/build?rev=<rev>`. Read the current revision before changing a rule and report a 409 without retrying. Preview with `POST /v1/chat-visibility/preview` and `{"kind":"notice","text":"[Build] ready"}`.
-  - **Not before** the installed app supports the routes. Older apps return 404 for these paths. Do not fall back to replacing the list or changing the old shared switch.
 
 - **Check ⌘+ / ⌘- / ⌘0 inside an HTML document with the real keyboard** (fb-1128 5c6ddf8f, branch `fix/fb-1128-composer`)
   - **Waits for**: the release that carries the document zoom.
