@@ -62,7 +62,7 @@ function fixture() {
     const outside = (name: string) => {
         const tree = path.join(root, name)
         git(repo, 'worktree', 'add', '-q', '-b', name, tree)
-        return { name, path: tree, id: name, branchName: name, parentWorkspaceId: 'repo', sessions: [] }
+        return { name, path: tree, id: name, createdAt: Date.now(), branchName: name, parentWorkspaceId: 'repo', sessions: [] }
     }
     let ctx: LaunchResult | undefined
     return {

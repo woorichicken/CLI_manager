@@ -57,6 +57,7 @@ export interface SeedSession {
 }
 
 export interface SeedWorkspace {
+    createdAt?: number
     id: string
     name: string
     /** Defaults to the repo root. */
@@ -185,7 +186,7 @@ export async function launchAppWithWorkspaces(workspaces: SeedWorkspace[], optio
                 ...(s.remote ? { remote: s.remote } : {})
             })),
             // get-workspaces sorts by createdAt, so seeded order has to be encoded here
-            createdAt: 1700000000000 + index,
+            createdAt: workspace.createdAt ?? 1700000000000 + index,
             ...(workspace.parentWorkspaceId ? { parentWorkspaceId: workspace.parentWorkspaceId } : {}),
             ...(workspace.branchName ? { branchName: workspace.branchName } : {}),
             ...(workspace.aiRegistration ? { aiRegistration: workspace.aiRegistration } : {}),

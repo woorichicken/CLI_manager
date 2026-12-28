@@ -12,9 +12,9 @@ import { v4 as uuidv4 } from 'uuid'
 import { simpleGit } from 'simple-git'
 import { CurrentBranches } from './currentBranch'
 import { WorktreeEdits } from './worktreeEdits'
-import { WorkspaceReads, currentGitBranch, listWorktrees, probeFolder } from './workspaceReads'
+import { WorkspaceReads, currentGitBranch, listWorktrees, probeFolder, type WorktreeFile } from './workspaceReads'
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, readFileSync } from 'fs'
-import { access, open, realpath } from 'fs/promises'
+import { access, lstat, open, realpath } from 'fs/promises'
 import { exec, execFile, execFileSync } from 'child_process'
 import { createHash } from 'crypto'
 import { promisify } from 'util'
@@ -3061,7 +3061,7 @@ function parseWorktreeListPorcelain(output: string): ParsedWorktree[] {
 }
 
 // Keep a large sidebar from launching a process for every path at once.
-async function eachWorkspace(rows: Workspace[], visit: (row: Workspace) => Promise<void>, timeoutMs?: number): Promise<void> {
+async function eachWorkspace<T>(rows: T[], visit: (row: T) => Promise<void>, timeoutMs?: number): Promise<void> {
     let next = 0
     const workers = Promise.all(Array.from({ length: Math.min(8, rows.length) }, async () => {
         while (next < rows.length) await visit(rows[next++])
@@ -3095,6 +3095,23 @@ async function folderIdentity(folder: string): Promise<string | null | undefined
             throw error
         }
     }).catch(() => undefined)
+}
+
+async function worktreeFile(folder: string): Promise<WorktreeFile | null | undefined> {
+    return workspaceReads.read(folder, 'worktreeFile', async () => {
+        const file = await lstat(path.join(folder, '.git'), { bigint: true })
+        if (!file.isFile()) return null
+        return { id: `${file.ino}:${file.birthtimeNs}`, changedAt: Number(file.ctimeMs) }
+    }, false).catch(() => undefined)
+}
+
+function worktreeMatch(row: Workspace, branch: string | undefined, file: WorktreeFile | null | undefined) {
+    const name = branch?.normalize()
+    const onSavedBranch = !!name && row.branchName?.normalize() === name && row.name.normalize() === name
+    const sameTree = !!file && row.worktreeFileId === file.id
+    const legacyMatch = row.worktreeFileId === undefined && onSavedBranch
+        && !!file && file.changedAt > 0 && file.changedAt < row.createdAt
+    return { onSavedBranch, sameTree, legacyMatch }
 }
 
 // Share the reconciliation too, but release the Git read before waiting for other
@@ -3146,6 +3163,15 @@ async function syncWorktreeWorkspaces(onlyFolder?: string): Promise<WorktreeSync
                 await eachWorkspace(candidates, async w => {
                     places.set(w.path, await identify(w.path))
                 })
+                const place = (w: Workspace) => places.get(w.path) ?? path.resolve(w.path).normalize()
+                const legacyPaths = new Set(before.filter(w => w.parentWorkspaceId === parent.id && w.worktreeFileId === undefined).map(place))
+                const files = new Map<string, WorktreeFile>()
+                const toCheck = items.filter(item => item.branchName && (legacyPaths.has(item.path.normalize())
+                    || (item.available && !paths.has(item.path.normalize()))))
+                await eachWorkspace(toCheck, async item => {
+                    const file = await worktreeFile(item.path)
+                    if (file) files.set(item.path.normalize(), file)
+                })
                 const rows = storedWorkspaces()
                 const current = rows.find(w => w.id === parent.id)
                 if (!current) return true
@@ -3154,7 +3180,6 @@ async function syncWorktreeWorkspaces(onlyFolder?: string): Promise<WorktreeSync
                     return false
                 }
                 const found = new Map<string, string | undefined>()
-                const place = (w: Workspace) => places.get(w.path) ?? path.resolve(w.path).normalize()
                 for (const item of items) {
                     if (item.path.normalize() === place(parent)) continue
                     if (item.available) workspaceReads.listedWorktree(item.path)
@@ -3162,7 +3187,9 @@ async function syncWorktreeWorkspaces(onlyFolder?: string): Promise<WorktreeSync
                 }
                 const changes: WorktreeChanges = { added: [], removed: [], updated: [] }
                 const next: Workspace[] = []
+                let backfilled = false
                 for (const row of rows) {
+                    let updated = row
                     if (row.parentWorkspaceId === parent.id) {
                         const folder = place(row)
                         const unknown = places.has(row.path) && places.get(row.path) === undefined
@@ -3173,21 +3200,28 @@ async function syncWorktreeWorkspaces(onlyFolder?: string): Promise<WorktreeSync
                         const branchName = found.get(folder)
                         if (branchName && row.branchName !== branchName) {
                             changes.updated.push({ id: row.id, branchName })
-                            next.push({ ...row, branchName })
-                            continue
+                            updated = { ...row, branchName }
+                        }
+                        const file = files.get(folder)
+                        if (file && worktreeMatch(row, branchName, file).legacyMatch) {
+                            updated = { ...updated, worktreeFileId: file.id }
+                            backfilled = true
                         }
                     }
-                    next.push(row)
+                    next.push(updated)
                 }
                 const registered = new Set(rows.map(place))
                 for (const { path: folder, branchName } of items) {
                     if (!branchName || registered.has(folder.normalize())) continue
                     changes.added.push({
                         id: uuidv4(), name: branchName, path: folder, sessions: [],
-                        createdAt: Date.now(), parentWorkspaceId: parent.id, branchName
+                        createdAt: Date.now(), parentWorkspaceId: parent.id, branchName, worktreeFileId: files.get(folder.normalize())?.id ?? null
                     })
                 }
-                if (!changes.added.length && !changes.removed.length && !changes.updated.length) return true
+                if (!changes.added.length && !changes.removed.length && !changes.updated.length) {
+                    if (backfilled) store.set('workspaces', next)
+                    return true
+                }
                 store.set('workspaces', [...next, ...changes.added])
                 summary.imported += changes.added.length
                 summary.removed += changes.removed.length
@@ -4460,6 +4494,7 @@ app.whenReady().then(async () => {
                 id: uuidv4(),
                 name: branchName,
                 path: worktreePath,
+                worktreeFileId: (await worktreeFile(worktreePath))?.id ?? null,
                 sessions: [
                     {
                         id: uuidv4(),
@@ -4508,7 +4543,8 @@ app.whenReady().then(async () => {
             if (workspace.parentWorkspaceId && workspace.branchName) {
                 const parentWorkspace = workspaces.find((w: Workspace) => w.id === workspace.parentWorkspaceId)
 
-                if (parentWorkspace) {
+                if (!parentWorkspace) kept = unconfirmed
+                else {
                     const git = simpleGit(parentWorkspace.path)
 
                     const identity = await folderIdentity(workspace.path)
@@ -4525,7 +4561,9 @@ app.whenReady().then(async () => {
                             : await folderIdentity(w.path)
                         places.set(w.path, place)
                     }, workspaceReads.timeoutMs)
-                    // Re-read after the checks. New or unanswered rows rule out a forced removal.
+                    const listed = trees.find(tree => tree.path.normalize() === treePath)
+                    if (identity === null && listed && await folderIdentity(listed.path) !== null) kept = unconfirmed
+                    const file = identity && listed ? await worktreeFile(listed.path) : null
                     const latest = storedWorkspaces()
                     const uncertain = latest.some(w => w.id !== id && places.get(w.path) === undefined)
                     const sharedPath = latest.some(w => {
@@ -4535,21 +4573,22 @@ app.whenReady().then(async () => {
                     })
                     if (sharedPath) kept = sharedNotice
                     else if (identity === undefined || !latest.some(w => w.id === id && w.path === workspace.path)) kept = unconfirmed
-                    const listed = trees.find(tree => tree.path.normalize() === treePath)
                     const branch = listed?.branchName
-                    // The sidebar shows the name; a sync moves only branchName to the branch now at this path.
-                    const onSavedBranch = !!branch && [workspace.branchName, workspace.name].every((name) => name.normalize() === branch.normalize())
-                    if (listed ? !!branch && !onSavedBranch : identity !== null) kept = unconfirmed
+                    const { onSavedBranch, sameTree, legacyMatch } = worktreeMatch(workspace, branch, file)
+                    if (branch && !onSavedBranch) kept = unconfirmed
+                    if (identity !== null && !sameTree && !legacyMatch) kept = unconfirmed
                     if (identity === null && listed?.available) kept = unconfirmed
                     if (!kept && listed) {
                         try {
-                            // Match Git's refusal without depending on the user's language.
-                            if (uncertain) git.env({ PATH: process.env.PATH, HOME: process.env.HOME, LC_ALL: 'C' })
-                            await git.raw(['worktree', 'remove', listed.path, ...(identity && !uncertain ? ['--force'] : [])])
+                            const force = !uncertain && (legacyMatch || (sameTree && onSavedBranch && listed.available))
+                            if (!force) git.env({ PATH: process.env.PATH, HOME: process.env.HOME, LC_ALL: 'C' })
+                            await git.raw(['worktree', 'remove', listed.path, ...(force ? ['--force'] : [])])
                             console.log(`Removed worktree: ${workspace.path}`)
                         } catch (error) {
-                            if (uncertain && /modified or untracked files/i.test(String(error))) {
-                                return { error: 'Kept uncommitted changes. Couldn’t check another workspace folder.' }
+                            if (/modified or untracked files/i.test(String(error))) {
+                                return { error: uncertain
+                                    ? 'Kept uncommitted changes. Couldn’t check another workspace folder.'
+                                    : 'Kept uncommitted changes. Move or discard them, then delete this workspace.' }
                             }
                             return { error: 'Git could not remove the worktree. Its workspace and branch were kept.' }
                         }
@@ -4572,7 +4611,10 @@ app.whenReady().then(async () => {
             endedSessions.finishWhere((_session, workspaceId) => workspaceId === id)
             // Forget the sessions while they are still stored: a remote session's end (decision 0018) reads its
             // target from the store, and after the filter below it is gone — its tmux session would keep running.
-            for (const session of storedWorkspaces().find((w) => w.id === id)?.sessions ?? []) controlApiService.forgetSession(session.id)
+            for (const session of storedWorkspaces().find(w => w.id === id)?.sessions ?? []) {
+                if (!session.remote && !session.fromOtherMac) terminalManager.killTerminal(session.id)
+                controlApiService.forgetSession(session.id)
+            }
             store.set('workspaces', storedWorkspaces().filter((w) => w.id !== id))
             checklists.forgetWorkspace(id)
             return kept ?? true

@@ -396,7 +396,7 @@ exec('/bin/zsh -l -c "code ."')
 
 - **Workspace 구조**: Worktree는 별도의 workspace로 생성되며 `parentWorkspaceId`로 부모 workspace와 연결
 - **디렉토리 구조**: `{workspace-path}/../{workspace-name}-worktrees/{branch-name}` 형식
-- **자동 정리**: Worktree workspace 삭제 시 `git worktree remove --force` 실행
+- **자동 정리**: 등록한 작업 트리인지 확인한 뒤에만 삭제한다. 강제 삭제 조건은 [remove-workspace](docs/architecture/AGENTS.md#workspace-management) 참고
 - **다중 세션**: 각 worktree workspace는 여러 터미널 세션을 가질 수 있음
 - **브랜치 제한**: 브랜치가 이미 존재하면 worktree 생성 실패
 

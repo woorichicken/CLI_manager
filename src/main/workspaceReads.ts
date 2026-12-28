@@ -8,6 +8,11 @@ const RETRY_MS = 60_000
 const INSIDE_TTL_MS = 60_000
 const MAX_GIT_OUTPUT = 16 * 1024 * 1024
 
+export interface WorktreeFile {
+    id: string
+    changedAt: number
+}
+
 interface Answers {
     worktrees: boolean | { applied: Promise<boolean> }
     branch: string | null
@@ -15,6 +20,7 @@ interface Answers {
     place: string
     identity: string | null
     owner: string
+    worktreeFile: WorktreeFile | null
 }
 type Check = keyof Answers
 type Pending = { check: Check; controller: AbortController; answer: Promise<unknown> }
@@ -104,7 +110,7 @@ export class WorkspaceReads {
                 signal.throwIfAborted()
                 if (check === 'worktrees' && !this.delayed.has(key)) this.reachable.add(key)
                 if (this.warned.get(key) === check) this.warned.delete(key)
-                if (this.delayed.has(key) && check !== 'worktrees' && check !== 'identity' && check !== 'owner') this.late.set(key, { check, value })
+                if (this.delayed.has(key) && check !== 'worktrees' && check !== 'identity' && check !== 'owner' && check !== 'worktreeFile') this.late.set(key, { check, value })
                 return value
             })
             const finish = (answered: boolean) => {

@@ -180,6 +180,7 @@ export interface Workspace {
     pendingHomePath?: string  // get-workspaces only: keep the row, defer starting its terminals
     isPinned?: boolean  // Pin workspace to top of sidebar
     folderId?: string  // Folder this workspace belongs to
+    worktreeFileId?: string | null
     parentWorkspaceId?: string  // Worktree인 경우 부모 workspace ID
     branchName?: string  // Worktree의 브랜치명
     baseBranch?: string  // Worktree 생성 시 분기한 브랜치 (merge 대상)
