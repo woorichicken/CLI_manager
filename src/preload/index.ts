@@ -15,7 +15,7 @@ import type { HostCatalogState } from '../shared/hostCatalog'
 import type { RemoteHost, RemoteHostCheckResult, RemoteHostInput, RemoteHostSaveResult } from '../shared/remoteHosts'
 import type { GroupAddStep, GroupRemovePlan, MacGroupView, GroupShown } from '../shared/macGroup'
 import { electronAPI } from '@electron-toolkit/preload'
-import type { BrowserState, BrowserWindowApi, BrowserZoomKey } from '../shared/browser'
+import type { BrowserWindowState, BrowserWindowApi, BrowserZoomKey } from '../shared/browser'
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, LOOP_CHANNELS, LoopState, LoopSession, LoopDetectionConfig, LoopUpdatePayload, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, NoticeView, NoticeDraft, NoticeCallResult, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, SESSION_SCREEN_STATUS_CHANNEL, AppPageTabWithStatus, APP_PAGE_TAB_OPEN_CHANNEL, SETTINGS_CHANGED_CHANNEL, type SettingsChangedEvent } from '../shared/types'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRun, CronSaveResult, CronState, CronView } from '../shared/autocron'
 import type { StarMoveResult, StarReach, StarredMessage, StarReopenResult, StarResult, StarTurnRef } from '../shared/stars'
@@ -42,10 +42,15 @@ import type { DictationCancelReason, DictationEvent, DictationLocalesResult, Dic
 // Custom APIs for renderer
 const browser: BrowserWindowApi = {
     shown: (id) => ipcRenderer.invoke('browser-shown', id),
-    extensions: (action, id) => ipcRenderer.invoke('browser-extensions', action, id),
+    extensions: (action, id, anchor) => ipcRenderer.invoke('browser-extensions', action, id, anchor),
+    onExtensionToolbarChanged: (listener) => {
+        const wrapped = () => listener()
+        ipcRenderer.on('browser-extension-toolbar-changed', wrapped)
+        return () => ipcRenderer.removeListener('browser-extension-toolbar-changed', wrapped)
+    },
     state: () => ipcRenderer.invoke('browser-state'),
     onState: (listener) => {
-        const wrapped = (_event: Electron.IpcRendererEvent, state: BrowserState): void => listener(state)
+        const wrapped = (_event: Electron.IpcRendererEvent, state: BrowserWindowState): void => listener(state)
         ipcRenderer.on('browser-state', wrapped)
         return () => ipcRenderer.removeListener('browser-state', wrapped)
     },

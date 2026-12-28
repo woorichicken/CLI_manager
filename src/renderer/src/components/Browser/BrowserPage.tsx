@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Bot, Check, Copy, Crosshair, Globe, LockKeyhole, Plus, RotateCw, X } from 'lucide-react'
-import { BROWSER_PARTITION, PRIVATE_BROWSER_PARTITION, openerLabel, pickMessage, type BrowserPick, type BrowserState, type BrowserTab } from '../../../../shared/browser'
+import { BROWSER_PARTITION, PRIVATE_BROWSER_PARTITION, openerLabel, pickMessage, type BrowserPick, type BrowserWindowState, type BrowserTab } from '../../../../shared/browser'
 import { usePageTabFocus } from '../../hooks/usePageTabFocus'
 import { hasPageTabEscapeLayer, usePageTabEscape } from '../../hooks/usePageTabEscape'
 import { BrowserExtensions } from './BrowserExtensions'
@@ -19,7 +19,7 @@ interface BrowserPageProps {
     active: boolean
     /** The web tab whose tab in the main row is in front (each page has its own tab there). */
     shownId: string | null
-    state: BrowserState
+    state: BrowserWindowState
     /** Every session a tab can belong to; the ones with `chat` can take a pick. */
     sessions: BrowserSessionChoice[]
     onBack: () => void
@@ -29,17 +29,20 @@ interface BrowserPageProps {
     onInsert: (sessionId: string, text: string) => void
 }
 
-const EMPTY: BrowserState = { tabs: [], activeId: null }
+const EMPTY: BrowserWindowState = { tabs: [], activeId: null, revision: -1 }
 
 /** Keeps the window's copy of main's tab list (decision 0026 — main holds it, the window draws it). */
-export function useBrowserState(): BrowserState {
-    const [state, setState] = useState<BrowserState>(EMPTY)
+export function useBrowserState(): BrowserWindowState {
+    const [state, setState] = useState<BrowserWindowState>(EMPTY)
     useEffect(() => {
         let alive = true
-        void window.api.browser.state().then((result) => {
-            if (alive && result.ok) setState(result.ok)
+        const receive = (next: BrowserWindowState): void => {
+            if (alive) setState(current => next.revision > current.revision ? next : current)
+        }
+        const off = window.api.browser.onState(receive)
+        void window.api.browser.state().then(result => {
+            if (result.ok) receive(result.ok)
         })
-        const off = window.api.browser.onState((next) => setState(next))
         return () => {
             alive = false
             off()
@@ -69,11 +72,6 @@ export function BrowserPage({ active, shownId, state, sessions, onBack, onNewTab
             onBack()
         })
     }, [active, held, onBack, pick, picking, shownId])
-    // main's active tab follows the tab row: a pick, the address bar and the API's `active` all mean the one in front
-    useEffect(() => {
-        if (active && shownId) void window.api.browser.select(shownId)
-    }, [active, shownId])
-
     const tabsRef = useRef(state.tabs)
     tabsRef.current = state.tabs
     const asked = useRef(new Map<string, number>())
@@ -416,7 +414,7 @@ function BrowserToolbar({ active, loginButton, tab, picking, sessions, onPick, o
                         <span className="hidden min-[1100px]:inline">{picking ? 'Cancel' : 'Pick'}</span>
                     </button>
                 </>}
-                <BrowserExtensions key={tab?.id} />
+                <BrowserExtensions key={active ? tab?.id : undefined} privateTabId={active && tab?.isPrivate ? tab.id : undefined} />
                 <button type="button" className={button} title="New tab" aria-label="New tab" data-browser-new-tab onClick={onNewTab}>
                     <Plus size={14} className="text-gray-300" />
                 </button>

@@ -182,6 +182,10 @@ until quit. That prevented a person and an agent using different tabs at the sam
 - **Invisible to agents.** Private IDs are absent from the agent list, active ID and ordinary quota. A lookup, claim,
   release, close or CDP request for one gets the same error as an unknown ID. REST and MCP only create ordinary tabs.
   Active ordinary leases survive enabling, disabling and removing an extension. While a private tab is selected or still on screen, agent opens and popups from ordinary pages stay in the background. The private field keeps keyboard focus.
+- **Main owns the selected Browser tab (2026-12-28).** The app window draws the row and visible guest from the latest numbered snapshot.
+  A person can select a tab while an extension is loading. The extension still opens its private tab, in the background when
+  a newer selection has already taken effect. Registering a guest with the extension bridge and reporting which guest is
+  visible update the bridge without changing main's selection.
 - **Private means separate from agents.** Both tab and toolbar show a lock. The tab row keeps a generic name.
   Pick, Chrome login import and suggestions, new visit records and feedback capture are off on private pages.
   Stored site data persists across restarts within this partition. The site and any extensions granted access can
@@ -216,11 +220,20 @@ until quit. That prevented a person and an agent using different tabs at the sam
   URL and title, then filters replies and events per recipient, including window tabs, change records and frames.
   The bridge requires `tabs` or matching required host access for the URL, pending URL, title or favicon. Frame calls and
   events also require `webNavigation`. Optional grants and content script matches confer no bridge access.
-  The bridge provides no legacy CSS or script injection or permission changes.
-- **Extensions can finish startup without a toolbar.** Action setters and context menu calls finish locally, including
-  callbacks. Action getters can read local state. The app displays no action icon or menu item. This keeps a rejected
-  display request from stopping the worker. Other unsupported APIs still report failure.
-- **Changes have an owner.** The bridge allows tab updates and removals only for tracked private tabs and the caller’s
+  `tabs.getAllInWindow` uses the same filtered view. The bridge provides no legacy CSS or script injection.
+  Optional permission requests and removals return false.
+- **Private tabs show up to three extension icons (2026-12-28).** Enabled extensions with a declared popup are ordered by
+  name. Each icon comes from the reviewed copy, with a generic icon when no supported image is present. Further
+  popups are available in Extensions. The icon opens the existing sandboxed child window directly below it.
+  The window follows the document's preferred width and height up to Chrome's 800 × 600 content limit and the app
+  window's edges. Layout is measured in document coordinates so viewport overflow and scrolling do not feed back
+  into the window's size. The toolbar refreshes after the enabled set changes and ignores superseded replies.
+  The popup grows leftward from its anchor. An outside click, Escape, loss of focus or a tab change closes
+  the popup. Separate windows opened by the extension have their own lifetime. `action.getUserSettings` reports toolbar
+  membership while a private tab is shown. Action setters and context menu calls finish locally, including callbacks.
+  The toolbar uses the reviewed icon and does not display runtime icon or badge changes.
+- **Changes have an owner.** The bridge allows tab updates, reloads, history traversal and removals only for tracked
+  private tabs and the caller’s
   own extension windows. It checks the whole removal list before closing anything. Navigation accepts HTTP(S),
   about:blank and the caller’s extension origin, opening a separate surface when crossing between a site and an
   extension document. Window updates and removals are limited to child windows belonging to that extension.
@@ -228,6 +241,7 @@ until quit. That prevented a person and an agent using different tabs at the sam
 - **Every enabled extension can see the URLs and titles of all private tabs.** Electron’s native `chrome.tabs.query` in extension subframes runs outside the bridge, even without `tabs` or matching host access.
 - **Cookie scope includes the top-level site.** The caller needs `cookies` and host access. A domain cookie needs a
   wildcard covering the domain. A partitioned cookie also needs access to its partition site. Opaque keys are excluded.
+  Extensions with `cookies` can list the private store and its tab IDs.
   Electron 39's Cookies API omits the partition key. Main uses a blank sandboxed WebContentsView in the private
   session with just two fixed internal debugger commands to read and set keyed cookies. Removal expires the precise
   cookie. The view is outside the bridge tab list. It exposes no debugger endpoint, closes on navigation and closes

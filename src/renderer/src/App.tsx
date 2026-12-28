@@ -25,7 +25,7 @@ import { useMediaQuery } from './hooks/useMediaQuery'
 import { requestSidebarView, viewShortcutTarget, SIDEBAR_VIEW_REQUEST_EVENT } from './utils/sidebarViewRequest'
 import { useKnownBots } from './hooks/useBots'
 import { useBotFaces } from './hooks/useBotFaces'
-import { noteScreenChoice } from './utils/screenChoice'
+import { noteScreenChoice, screenChoiceCount } from './utils/screenChoice'
 import { botHomePaths, botHomePlaces, botPlaceOf, botRowOfSession, comparablePath, hideBotProblem, sidebarBots, withBotHomesAsRows, withHiddenBot } from './utils/bots'
 import { PanelLeft, Search, LayoutGrid, MessageSquare, Megaphone, Monitor, Repeat, GitCompare, Bot, Globe } from 'lucide-react'
 import { SplitTerminalHeader } from './components/SplitTerminalHeader'
@@ -91,9 +91,8 @@ import { PluginsHeaderButton } from './components/Plugins/PluginsHeaderButton'
 import { PluginTabPage } from './components/Plugins/PluginTabPage'
 import { PluginHeaderButtons } from './components/Plugins/PluginHeaderButtons'
 import { PluginInstallRequests } from './components/Plugins/PluginInstallRequests'
-import { usePluginTabs, isAppPageTab, requestAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, NOTICES_TAB_ID, BOTS_TAB_ID, MEMOS_TAB_ID, CHECKLISTS_TAB_ID, browserPageId, browserTabOfPage, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
+import { usePluginTabs, isAppPageTab, requestAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, NOTICES_TAB_ID, BOTS_TAB_ID, MEMOS_TAB_ID, CHECKLISTS_TAB_ID, browserTabOfPage, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
 import { BrowserPage, useBrowserState, type BrowserSessionChoice } from './components/Browser/BrowserPage'
-import { browserTabLabel } from '../../shared/browser'
 import { chatPreferencesOf } from '../../shared/conversation'
 import { openInBrowserTab } from './utils/openInBrowserTab'
 import { addToDraft } from './components/ChatView/draftStore'
@@ -254,39 +253,31 @@ function App() {
         const webTab = browserTabOfPage(pageId)
         if (webTab) void window.api.browser.close(webTab)
     }, [])
-    const pluginTabs = usePluginTabs(pluginsOverview, closeBrowserPage)
     // every web page is a tab of its own in this row, an agent's in the back (decision 0026, review 12-15)
     const browserState = useBrowserState()
-    const syncBrowserPages = pluginTabs.syncBrowser
-    useEffect(() => {
-        syncBrowserPages(browserState.tabs.map((tab) => ({ id: browserPageId(tab.id), title: browserTabLabel(tab) })))
-    }, [browserState.tabs, syncBrowserPages])
+    const pluginTabs = usePluginTabs(pluginsOverview, browserState, closeBrowserPage)
     const shownBrowserTab = browserTabOfPage(pluginTabs.activeId)
     const privateBrowserShown = browserState.tabs.some(tab => tab.id === shownBrowserTab && tab.isPrivate)
     useLayoutEffect(() => {
         void window.api.browser.shown(shownBrowserTab)
     }, [shownBrowserTab])
-    const openBrowserPage = pluginTabs.open
-    // a page that opens a pop-up while the Browser is in front shows it, as main made it the active tab
-    const lastBrowserActive = useRef<string | null>(null)
-    useEffect(() => {
-        const next = browserState.activeId
-        if (next === lastBrowserActive.current) return
-        lastBrowserActive.current = next
-        const tab = browserState.tabs.find((entry) => entry.id === next)
-        if (tab && shownBrowserTab && shownBrowserTab !== tab.id) openBrowserPage(browserPageId(tab.id), browserTabLabel(tab))
-    }, [browserState, shownBrowserTab, openBrowserPage])
+    const { open: openPage, showBrowser } = pluginTabs
+    const selectPageTab = useCallback((pageId: string, title: string): void => {
+        const browserId = browserTabOfPage(pageId)
+        if (browserId) {
+            void window.api.browser.select(browserId)
+            showBrowser()
+        } else openPage(pageId, title)
+    }, [openPage, showBrowser])
     const openBlankBrowserTab = useCallback(async () => {
+        noteScreenChoice()
+        const choice = screenChoiceCount()
         const result = await window.api.browser.open('about:blank')
-        if (result.ok) openBrowserPage(browserPageId(result.ok.id), browserTabLabel(result.ok))
-    }, [openBrowserPage])
+        if (result.ok && screenChoiceCount() === choice) showBrowser()
+    }, [showBrowser])
     const toggleBrowser = (): void => {
-        if (shownBrowserTab) {
-            pluginTabs.hide()
-            return
-        }
-        const tab = browserState.tabs.find((entry) => entry.id === browserState.activeId) ?? browserState.tabs.at(-1)
-        if (tab) openBrowserPage(browserPageId(tab.id), browserTabLabel(tab))
+        if (shownBrowserTab) pluginTabs.hide()
+        else if (browserState.activeId) showBrowser()
         else void openBlankBrowserTab()
     }
     // Width of the terminal area, so a split pane wide enough can carry the single-view header (report 08343040).
@@ -1172,7 +1163,7 @@ function App() {
         if (!target) return
         if (target.kind === 'page') {
             const tab = pluginTabs.tabs.find((entry) => entry.pluginId === target.id)
-            if (tab) pluginTabs.open(tab.pluginId, tab.title)
+            if (tab) selectPageTab(tab.pluginId, tab.title)
             return
         }
         if (target.id !== viewedSessionId) {
@@ -2919,7 +2910,7 @@ function App() {
                         activePageId={pluginTabs.activeId}
                         onSelectPage={(pluginId) => {
                             const tab = pluginTabs.tabs.find((entry) => entry.pluginId === pluginId)
-                            if (tab) pluginTabs.open(tab.pluginId, tab.title)
+                            if (tab) selectPageTab(tab.pluginId, tab.title)
                         }}
                         onClosePage={pluginTabs.close}
                         onArrangePages={pluginTabs.arrange}

@@ -6,11 +6,12 @@ import { chmodSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 
 import { basename, dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Worker } from 'node:worker_threads'
-import { BROWSER_PARTITION, PRIVATE_BROWSER_PARTITION, BROWSER_SUGGESTIONS_MAX, type BrowserExtension, type BrowserExtensionList, type ChromeExtensionChoice, isAllowedBrowserUrl, type BrowserLoginHint, type BrowserLoginOutcome, type BrowserLoginProfile, type BrowserOpener } from '../../shared/browser'
+import { BROWSER_PARTITION, PRIVATE_BROWSER_PARTITION, BROWSER_SUGGESTIONS_MAX, type BrowserExtension, type BrowserExtensionList, type BrowserExtensionPopupAnchor, type ChromeExtensionChoice, isAllowedBrowserUrl, type BrowserLoginHint, type BrowserLoginOutcome, type BrowserLoginProfile, type BrowserOpener } from '../../shared/browser'
 import { BrowserError, BrowserService } from './BrowserService'
 import { clearExtensionOrigin, EXTENSION_COPY, EXTENSION_ID, extensionIdFor, ExtensionStorage } from './extensionStorage'
 import { ExtensionPolicy } from './extensionPolicy'
 import { BrowserVisits } from './BrowserVisits'
+import { BROWSER_WORLD_ID, popupSizeScript } from './browserScripts'
 import {
     cleanDomains, cleanStaleCookieSnapshots, CookieSnapshotChangedError, createCookieSnapshotDirectory, defaultBrowserRoot,
     defaultLoginDomain, hasLoginCookie, isGoogleHost, listCookieSources, readChromiumCookies, readKeychainPassword,
@@ -346,7 +347,7 @@ export function setupBrowser(deps: BrowserSetupDeps): BrowserService {
         service.shown(shown)
         extensions.select(shown)
     })
-    handle('browser-extensions', (action, id) => extensions.run(action, id))
+    handle('browser-extensions', (action, id, anchor) => extensions.run(action, id, anchor))
     const person: BrowserOpener = { kind: 'person' }
     handle('browser-state', () => service.state())
     handle('browser-open', (url) => service.open({ url: String(url ?? ''), opener: person }))
@@ -602,11 +603,25 @@ const ONE_PASSWORD = {
     startupMs: 2500
 } as const
 
+const EXTENSION_TOOLBAR_LIMIT = 3
+const POPUP_INITIAL_SIZE = { width: 300, height: 190 }
+const POPUP_MIN_SIZE = 25
+const POPUP_MAX_SIZE = { width: 800, height: 600 }
+const POPUP_RIGHT_OVERHANG = 48
+const POPUP_GAP = 4
+
+type ToolbarPopupSpace = {
+    right: number
+    top: number
+    width: number
+    height: number
+}
+
 class BrowserExtensions {
     private readonly root = join(app.getPath('userData'), 'browser-extensions')
     private readonly staging = join(app.getPath('userData'), 'browser-extension-review')
     private readonly ready: Promise<void>
-    private readonly active = new Map<string, Electron.Extension>()
+    private readonly active = new Map<string, { extension: Electron.Extension; row: BrowserExtension }>()
     private readonly choices = new Map<string, string>()
     private reviewed?: { id: string; digest: string }
     private pending?: BrowserExtension
@@ -615,12 +630,15 @@ class BrowserExtensions {
     private readonly tabs = new Map<string, WebContents>()
     private readonly bridge: ElectronChromeExtensions
     private shown: string | null = null
+    private toolbarPopup?: BrowserWindow
     private busy = false
 
     constructor(private readonly partition: Electron.Session, private readonly browser: BrowserService, private readonly host: BrowserSetupDeps['mainContents'], private readonly storage: ExtensionStorage) {
         this.bridge = new ElectronChromeExtensions({
             session: partition,
             policy: new ExtensionPolicy(partition),
+            isOnToolbar: extensionId => this.isPrivateShown(this.shown) &&
+                this.toolbar().some(row => row.extensionId === extensionId),
             canChangeWindow: (window, extensionId) => this.windows.get(window) === extensionId,
             canChangeTab: (guest, extensionId) => {
                 if (guest.session !== this.partition) return false
@@ -638,7 +656,7 @@ class BrowserExtensions {
             },
             selectTab: guest => {
                 const id = this.idOf(guest)
-                if (id && this.shown !== id) this.browser.select(id)
+                if (id) this.browser.select(id)
             },
             removeTab: guest => {
                 const id = this.idOf(guest)
@@ -670,9 +688,21 @@ class BrowserExtensions {
     }
 
     select(id: string | null): void {
+        if (this.shown !== id) this.toolbarPopup?.destroy()
         this.shown = id
         const guest = id && this.tabs.get(id)
         if (guest && !guest.isDestroyed()) this.bridge.selectTab(guest)
+    }
+
+    private isPrivateShown(id: unknown): boolean {
+        return typeof id === 'string' && this.shown === id && this.browser.state().tabs.some(tab => tab.id === id && tab.isPrivate)
+    }
+
+    private toolbar(): BrowserExtension[] {
+        return Array.from(this.active.values(), ({ row }) => row)
+            .filter(row => row.popup)
+            .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+            .slice(0, EXTENSION_TOOLBAR_LIMIT)
     }
 
     private async createTab(raw: string, activate: boolean): Promise<[WebContents, BrowserWindow]> {
@@ -692,13 +722,19 @@ class BrowserExtensions {
         return [child.webContents, child]
     }
 
+    private notifyToolbarChanged(): void {
+        const host = this.host()
+        if (host && !host.isDestroyed()) host.send('browser-extension-toolbar-changed')
+    }
+
     private async load(row: BrowserExtension, folder: string): Promise<void> {
         const extension = await this.partition.extensions.loadExtension(folder, { allowFileAccess: false })
         if (extension.id !== row.extensionId) {
             this.partition.extensions.removeExtension(extension.id)
             extensionError('The extension ID differs from the reviewed ID.')
         }
-        this.active.set(row.id, extension)
+        this.active.set(row.id, { extension, row: { ...row, enabled: true } })
+        this.notifyToolbarChanged()
         if (extension.id === ONE_PASSWORD.extensionId) this.welcomeReadyAt = Date.now() + ONE_PASSWORD.startupMs
     }
 
@@ -719,8 +755,8 @@ class BrowserExtensions {
         }
     }
 
-    private openPrivate(): void {
-        this.browser.open({ url: 'about:blank', opener: { kind: 'person' }, isPrivate: true })
+    private openPrivate(order: number | undefined): void {
+        this.browser.open({ url: 'about:blank', opener: { kind: 'person' }, isPrivate: true }, order)
     }
 
     private async installed(): Promise<BrowserExtension[]> {
@@ -812,15 +848,98 @@ class BrowserExtensions {
         this.reviewed = undefined
     }
 
-    private async openDocument(extension: Electron.Extension, url: URL, compact = false): Promise<BrowserWindow> {
+    private positionPopup(parent: BrowserWindow, anchor: BrowserExtensionPopupAnchor, zoom: number): ToolbarPopupSpace {
+        const content = parent.getContentBounds()
+        const right = typeof anchor.right === 'number' ? Math.round(anchor.right * zoom) : NaN
+        const bottom = typeof anchor.bottom === 'number' ? Math.round(anchor.bottom * zoom) : NaN
+        const top = bottom + POPUP_GAP
+        if (!Number.isFinite(right) || !Number.isFinite(bottom) ||
+            right < 0 || right > content.width || bottom < 0 || top + POPUP_MIN_SIZE > content.height) {
+            extensionError('Could not place this extension popup.')
+        }
+        const edge = Math.min(right + POPUP_RIGHT_OVERHANG, content.width - POPUP_GAP)
+        return {
+            right: content.x + edge,
+            top: content.y + top,
+            width: Math.min(POPUP_MAX_SIZE.width, edge),
+            height: content.height - top
+        }
+    }
+
+    private watchToolbarPopup(window: BrowserWindow, parent: BrowserWindow, placement: ToolbarPopupSpace): void {
+        this.toolbarPopup?.destroy()
+        this.toolbarPopup = window
+        const close = () => { if (!window.isDestroyed()) window.destroy() }
+        const escape = (event: Electron.Event, input: Electron.Input) => {
+            if (input.type !== 'keyDown' || input.key !== 'Escape' || input.isComposing) return
+            event.preventDefault()
+            close()
+        }
+        const outside = (_event: Electron.Event, input: Electron.MouseInputEvent) => {
+            if (input.type === 'mouseDown') close()
+        }
+        const host = parent.webContents
+        const guest = this.shown ? this.tabs.get(this.shown) : undefined
+        const safeGuest = guest?.isDestroyed() ? undefined : guest
+        host.on('before-mouse-event', outside)
+        host.on('before-input-event', escape)
+        safeGuest?.on('before-mouse-event', outside)
+        window.on('blur', close)
+        parent.on('resize', close)
+        const contents = window.webContents
+        contents.on('before-input-event', escape)
+        const resize = (preferred: Electron.Size): void => {
+            const bounds = window.getBounds()
+            const frameHeight = bounds.height - window.getContentBounds().height
+            const width = Math.min(placement.width, Math.max(POPUP_MIN_SIZE, preferred.width))
+            const contentHeight = Math.min(POPUP_MAX_SIZE.height, Math.max(POPUP_MIN_SIZE, preferred.height))
+            const height = Math.min(placement.height, contentHeight + frameHeight)
+            if (bounds.width !== width || bounds.height !== height) {
+                window.setBounds({ ...bounds, x: bounds.x + bounds.width - width, width, height })
+            }
+        }
+        let hasDocumentSize = false
+        const sizeTag = `climanager-popup-${randomUUID()}:`
+        contents.on('preferred-size-changed', (_event, preferred) => {
+            if (!hasDocumentSize) resize(preferred)
+        })
+        contents.on('dom-ready', () => {
+            hasDocumentSize = false
+            void contents.executeJavaScriptInIsolatedWorld(BROWSER_WORLD_ID, [{ code: popupSizeScript(sizeTag) }]).catch(() => undefined)
+        })
+        contents.on('console-message', details => {
+            if (details.frame !== contents.mainFrame || !details.message.startsWith(sizeTag)) return
+            const [width, height] = details.message.slice(sizeTag.length).split(':').map(Number)
+            if (!Number.isFinite(width) || !Number.isFinite(height)) return
+            hasDocumentSize = true
+            resize({ width, height })
+        })
+        window.once('closed', () => {
+            if (this.toolbarPopup === window) this.toolbarPopup = undefined
+            host.removeListener('before-mouse-event', outside)
+            host.removeListener('before-input-event', escape)
+            safeGuest?.removeListener('before-mouse-event', outside)
+            parent.removeListener('resize', close)
+        })
+    }
+
+    private async openDocument(extension: Electron.Extension, url: URL, compact = false, anchor?: BrowserExtensionPopupAnchor): Promise<BrowserWindow> {
         const host = this.host()
         if (!host || host.isDestroyed() || !url.href.startsWith(extension.url)) extensionError('Invalid extension address.')
+        const parent = BrowserWindow.fromWebContents(host) ?? undefined
+        const placement = anchor && parent ? this.positionPopup(parent, anchor, host.getZoomFactor()) : undefined
+        const width = placement ? Math.min(POPUP_INITIAL_SIZE.width, placement.width) : compact ? 390 : 960
+        const height = placement ? Math.min(POPUP_INITIAL_SIZE.height, placement.height) : compact ? 520 : 720
         const window = new BrowserWindow({
-            parent: BrowserWindow.fromWebContents(host) ?? undefined,
-            width: compact ? 390 : 960, height: compact ? 520 : 720, show: false, title: extension.name, autoHideMenuBar: true,
-            webPreferences: { session: this.partition, sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false }
+            parent, width, height, show: false, title: extension.name, autoHideMenuBar: true,
+            ...(placement && { x: placement.right - width, y: placement.top, movable: false, resizable: false, fullscreenable: false }),
+            webPreferences: {
+                session: this.partition, sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false,
+                enablePreferredSizeMode: Boolean(placement)
+            }
         })
         this.windows.set(window, extension.id)
+        if (parent && placement) this.watchToolbarPopup(window, parent, placement)
         window.webContents.on('will-attach-webview', event => event.preventDefault())
         window.on('closed', () => this.windows.delete(window))
         const openLink = (target: string): void => {
@@ -843,13 +962,26 @@ class BrowserExtensions {
             if (!window.isDestroyed() && process.env.CLIMANGER_TEST_HEADLESS !== '1') window.show()
             return window
         } catch {
+            if (placement && window.isDestroyed()) return window
             if (!window.isDestroyed()) window.destroy()
             extensionError('Could not open this extension page.')
         }
     }
 
-    async run(action: unknown, id: unknown): Promise<BrowserExtensionList> {
+    async run(action: unknown, id: unknown, anchor?: unknown): Promise<BrowserExtensionList> {
+        const order = action === 'enable' || action === 'private' ? this.browser.reserveActivation() : undefined
         await this.ready
+        if (action === 'toolbar') return { installed: this.toolbar() }
+        if (action === 'popup' && anchor !== undefined) {
+            const placement = anchor as BrowserExtensionPopupAnchor | null
+            const row = this.toolbar().find(item => item.id === id)
+            const extension = row && this.active.get(row.id)?.extension
+            if (!placement || !this.isPrivateShown(placement.tabId) || !row?.popup || !extension) {
+                extensionError('This extension has no active toolbar popup.')
+            }
+            await this.openDocument(extension, new URL(row.popup, extension.url), true, placement)
+            return { installed: this.toolbar() }
+        }
         if (action === 'cancel' && (!this.reviewed || this.reviewed.id !== id)) return { installed: [] }
         if (this.busy) extensionError('An extension operation is already in progress.')
         this.busy = true
@@ -860,7 +992,7 @@ class BrowserExtensions {
             if (action === 'choose') return { installed: rows, review: await this.choose(id) }
             if (action === 'cancel') {
                 await this.cancel()
-            } else if (action === 'private') this.openPrivate()
+            } else if (action === 'private') this.openPrivate(order)
             else if (action === 'clear-private') {
                 const excludeOrigins = rows.flatMap(row => row.extensionId ? ['chrome-extension://' + row.extensionId] : [])
                 await this.partition.clearData({
@@ -908,29 +1040,30 @@ class BrowserExtensions {
                         await this.load(row, folder)
                         this.storage.save(row.id, { ...record, digest })
                     } catch (error) {
-                        const loaded = this.active.get(row.id)
+                        const loaded = this.active.get(row.id)?.extension
                         if (loaded) {
                             this.partition.extensions.removeExtension(loaded.id)
                             this.active.delete(row.id)
+                            this.notifyToolbarChanged()
                         }
                         if (pending && !this.storage.get(row.id)) await rm(folder, { recursive: true, force: true })
                         if (error instanceof BrowserError) throw error
                         extensionError('Could not enable this extension. Check its files and permissions.')
                     }
                     try {
-                        this.openPrivate()
+                        this.openPrivate(order)
                     } catch (error) {
                         if (!(error instanceof BrowserError && error.code === 'too_many_tabs')) throw error
                     }
                 } else if (action === 'popup' || action === 'welcome') {
-                    const extension = this.active.get(row.id)
+                    const extension = this.active.get(row.id)?.extension
                     const welcome = action === 'welcome' && extension?.id === ONE_PASSWORD.extensionId
                     const page = welcome ? ONE_PASSWORD.welcome : row.popup
                     if (!extension || !page) extensionError('This extension has no active popup.')
                     if (welcome && Date.now() < this.welcomeReadyAt) await delay(this.welcomeReadyAt - Date.now())
                     await this.openDocument(extension, new URL(page, extension.url), !welcome)
                 } else if (action === 'disable' || action === 'remove') {
-                    const loaded = this.active.get(row.id)
+                    const loaded = this.active.get(row.id)?.extension
                     const record = this.storage.get(row.id)
                     if (record && action === 'remove' && rows.some(other => other.id !== row.id && other.enabled && other.extensionId === record.extensionId)) {
                         extensionError('Disable the active copy first.')
@@ -944,6 +1077,7 @@ class BrowserExtensions {
                         }
                         this.partition.extensions.removeExtension(loaded.id)
                         this.active.delete(row.id)
+                        this.notifyToolbarChanged()
                     }
                     if (action === 'remove') {
                         if (record) await clearExtensionOrigin(this.partition, record.extensionId)

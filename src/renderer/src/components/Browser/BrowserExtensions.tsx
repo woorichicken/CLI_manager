@@ -57,7 +57,7 @@ function ExtensionReview({ item }: { item: BrowserExtension }) {
     </>
 }
 
-export function BrowserExtensions() {
+export function BrowserExtensions({ privateTabId }: { privateTabId?: string }) {
     const root = useRef<HTMLDivElement>(null)
     const trigger = useRef<HTMLButtonElement>(null)
     const find = useRef<HTMLInputElement>(null)
@@ -71,6 +71,35 @@ export function BrowserExtensions() {
     const [error, setError] = useState<string>()
     const [busy, setBusy] = useState(false)
     const [notice, setNotice] = useState<string>()
+    const [toolbar, setToolbar] = useState<BrowserExtension[]>([])
+    const [popupError, setPopupError] = useState<string>()
+
+    useEffect(() => {
+        if (!privateTabId) return
+        const browser = window.api.browser
+        let revision = 0
+        const refresh = () => {
+            const request = ++revision
+            void browser.extensions('toolbar').then(result => {
+                if (request === revision && result.ok) setToolbar(result.ok.installed)
+            })
+        }
+        const unsubscribe = browser.onExtensionToolbarChanged(refresh)
+        refresh()
+        return () => {
+            revision++
+            unsubscribe()
+        }
+    }, [privateTabId])
+
+    const openToolbarPopup = async (item: BrowserExtension, button: HTMLButtonElement) => {
+        if (!privateTabId) return
+        setOpen(false)
+        setPopupError(undefined)
+        const { right, bottom } = button.getBoundingClientRect()
+        const result = await window.api.browser.extensions('popup', item.id, { tabId: privateTabId, right, bottom })
+        if (result.error) setPopupError(result.error)
+    }
 
     const confirm = (target?: BrowserExtension | 'clear-private') => {
         setError(undefined)
@@ -158,10 +187,18 @@ export function BrowserExtensions() {
     const rows = selected && !filtered.includes(selected) ? [selected, ...filtered] : filtered
 
     return (
-        <div ref={root} className="relative shrink-0" data-feedback-kit="private" data-feedback-private="">
+        <div ref={root} className="relative flex shrink-0 items-center gap-1.5" data-feedback-kit="private" data-feedback-private="">
+            {privateTabId && toolbar.map(item => (
+                <Button key={item.id} iconOnly aria-label={item.name} title={item.name} aria-haspopup="dialog"
+                    data-browser-extension-icon className="!border-0 bg-ds-fill hover:bg-white/10"
+                    onClick={event => void openToolbarPopup(item, event.currentTarget)}>
+                    <Icon item={item} />
+                </Button>
+            ))}
+            {popupError && <p role="alert" className="absolute right-0 top-full mt-2 z-30 w-56 rounded border border-ds-line bg-ds-surface p-2 text-ds-danger">{popupError}</p>}
             <Button ref={trigger} aria-label="Extensions" aria-expanded={open} aria-haspopup="dialog" title="Extensions"
                 className="!border-0 hover:bg-white/10 max-[1149px]:!w-7 max-[1149px]:!px-0"
-                onClick={() => setOpen(value => !value)}>
+                onClick={() => { setPopupError(undefined); setOpen(value => !value) }}>
                 <Puzzle />
                 <span className="hidden min-[1150px]:inline">{title}</span>
             </Button>

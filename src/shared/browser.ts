@@ -77,11 +77,21 @@ export interface BrowserExtensionList {
     chrome?: ChromeExtensionChoice[]
 }
 
-export type ExtensionAction = 'list' | 'chrome' | 'choose' | 'review' | 'cancel' | 'enable' | 'disable' | 'remove' | 'popup' | 'welcome' | 'private' | 'clear-private'
+export interface BrowserExtensionPopupAnchor {
+    tabId: string
+    right: number
+    bottom: number
+}
+
+export type ExtensionAction = 'toolbar' | 'list' | 'chrome' | 'choose' | 'review' | 'cancel' | 'enable' | 'disable' | 'remove' | 'popup' | 'welcome' | 'private' | 'clear-private'
 
 export interface BrowserState {
     tabs: BrowserTab[]
     activeId: string | null
+}
+
+export interface BrowserWindowState extends BrowserState {
+    revision: number
 }
 
 export interface BrowserPick {
@@ -275,9 +285,10 @@ export interface BrowserZoomKey {
 
 export interface BrowserWindowApi {
     shown: (id: string | null) => Promise<BrowserResult<void>>
-    extensions: (action: ExtensionAction, id?: string) => Promise<BrowserResult<BrowserExtensionList>>
-    state: () => Promise<BrowserResult<BrowserState>>
-    onState: (listener: (state: BrowserState) => void) => () => void
+    extensions: (action: ExtensionAction, id?: string, anchor?: BrowserExtensionPopupAnchor) => Promise<BrowserResult<BrowserExtensionList>>
+    onExtensionToolbarChanged: (listener: () => void) => () => void
+    state: () => Promise<BrowserResult<BrowserWindowState>>
+    onState: (listener: (state: BrowserWindowState) => void) => () => void
     open: (url: string) => Promise<BrowserResult<BrowserTab>>
     close: (id: string) => Promise<BrowserResult<void>>
     select: (id: string) => Promise<BrowserResult<void>>

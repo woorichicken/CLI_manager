@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { pluginsWithPanel, type PluginsOverview } from '../../../shared/plugins'
 import type { AppPageTabWithStatus } from '../../../shared/types'
 import type { PageTabSlot } from '../../../shared/sessionTabs'
 import { noteScreenChoice } from '../utils/screenChoice'
+import { browserTabLabel, type BrowserState } from '../../../shared/browser'
 
 export interface PluginTab {
     /** The plugin's id, or an app page's id (`app:…` — a plugin id cannot hold a colon) */
@@ -29,6 +30,7 @@ export const PLUGINS_TAB_ID = 'app:plugins'
 export const LOOP_TAB_ID = 'app:loop'
 /** The in-app Browser (decision 0026): one tab in this row per web page, `app:browser:<tab id>`. */
 export const BROWSER_PAGE_PREFIX = 'app:browser:'
+const BROWSER_IN_FRONT = 'app:browser'
 
 export function browserPageId(tabId: string): string {
     return `${BROWSER_PAGE_PREFIX}${tabId}`
@@ -103,8 +105,7 @@ export interface PluginTabsApi {
     sendBack: () => void
     /** A drag in the tab row placed page tabs among the sessions: their new order and places (fb-1203 d9eeace2). */
     arrange: (slots: Array<{ id: string; slot?: PageTabSlot }>) => void
-    /** The Browser's web tabs as they are in main: a tab per page, titled by its name, gone with the page. */
-    syncBrowser: (pages: Array<{ id: string; title: string }>) => void
+    showBrowser: () => void
 }
 
 /**
@@ -113,9 +114,11 @@ export interface PluginTabsApi {
  * underneath (no PTY resize). Not saved: after a restart the row has only sessions, like document panes. A tab whose
  * plugin can no longer show a panel (turned off, removed, the global switch off) closes.
  */
-export function usePluginTabs(overview: PluginsOverview, onClosed?: (id: string) => void): PluginTabsApi {
+export function usePluginTabs(overview: PluginsOverview, browser: BrowserState, onClosed?: (id: string) => void): PluginTabsApi {
     const [tabs, setTabs] = useState<PluginTab[]>([])
-    const [activeId, setActiveId] = useState<string | null>(null)
+    const [front, setFront] = useState<string | null>(null)
+    const browserActive = browser.activeId ? browserPageId(browser.activeId) : null
+    const activeId = front === BROWSER_IN_FRONT ? browserActive : front
     const closedListener = useRef(onClosed)
     closedListener.current = onClosed
 
@@ -125,14 +128,23 @@ export function usePluginTabs(overview: PluginsOverview, onClosed?: (id: string)
             const kept = current.filter((tab) => isAppPageTab(tab.pluginId) || canShow.has(tab.pluginId))
             return kept.length === current.length ? current : kept
         })
-        setActiveId((current) => (current && !isAppPageTab(current) && !canShow.has(current) ? null : current))
+        setFront((current) => (current && !isAppPageTab(current) && !canShow.has(current) ? null : current))
     }, [overview])
 
+    const showBrowser = useCallback(() => {
+        noteScreenChoice()
+        setFront(BROWSER_IN_FRONT)
+    }, [])
+
     const open = useCallback((pluginId: string, title: string) => {
+        if (browserTabOfPage(pluginId)) {
+            showBrowser()
+            return
+        }
         noteScreenChoice()
         setTabs((current) => (current.some((tab) => tab.pluginId === pluginId) ? current : [...current, { pluginId, title }]))
-        setActiveId(pluginId)
-    }, [])
+        setFront(pluginId)
+    }, [showBrowser])
 
     const add = useCallback((pluginId: string, title: string) => {
         setTabs((current) => (current.some((tab) => tab.pluginId === pluginId) ? current : [...current, { pluginId, title }]))
@@ -140,36 +152,35 @@ export function usePluginTabs(overview: PluginsOverview, onClosed?: (id: string)
 
     const close = useCallback((pluginId: string) => {
         noteScreenChoice()
-        setTabs((current) => current.filter((tab) => tab.pluginId !== pluginId))
-        setActiveId((current) => (current === pluginId ? null : current))
+        if (!browserTabOfPage(pluginId)) setTabs(current => current.filter(tab => tab.pluginId !== pluginId))
+        setFront(current => (current === pluginId || (current === BROWSER_IN_FRONT && browserActive === pluginId) ? null : current))
         closedListener.current?.(pluginId)
-    }, [])
+    }, [browserActive])
 
-    const syncBrowser = useCallback((pages: Array<{ id: string; title: string }>) => {
-        const wanted = new Map(pages.map((page) => [page.id, page.title]))
-        setTabs((current) => {
-            let changed = false
-            const kept = current.flatMap((tab) => {
-                if (!tab.pluginId.startsWith(BROWSER_PAGE_PREFIX)) return [tab]
-                const title = wanted.get(tab.pluginId)
-                if (title === undefined) {
-                    changed = true
-                    return []
-                }
-                if (title === tab.title) return [tab]
-                changed = true
-                return [{ ...tab, title }]
-            })
-            const added = pages.filter((page) => !current.some((tab) => tab.pluginId === page.id)).map((page) => ({ pluginId: page.id, title: page.title }))
-            return changed || added.length ? [...kept, ...added] : current
+    const mergeBrowserPages = useCallback((current: PluginTab[]) => {
+        const wanted = new Map(browser.tabs.map(tab => [browserPageId(tab.id), browserTabLabel(tab)]))
+        let changed = false
+        const kept = current.flatMap(tab => {
+            if (!browserTabOfPage(tab.pluginId)) return [tab]
+            const title = wanted.get(tab.pluginId)
+            wanted.delete(tab.pluginId)
+            if (title === tab.title) return [tab]
+            changed = true
+            return title === undefined ? [] : [{ ...tab, title }]
         })
-        setActiveId((current) => (current && current.startsWith(BROWSER_PAGE_PREFIX) && !wanted.has(current) ? null : current))
-    }, [])
+        const added = Array.from(wanted, ([pluginId, title]) => ({ pluginId, title }))
+        return changed || added.length ? [...kept, ...added] : current
+    }, [browser.tabs])
+    const visibleTabs = useMemo(() => mergeBrowserPages(tabs), [mergeBrowserPages, tabs])
+    useEffect(() => setTabs(mergeBrowserPages), [mergeBrowserPages])
+    useEffect(() => {
+        if (!browserActive) setFront(current => current === BROWSER_IN_FRONT ? null : current)
+    }, [browserActive])
 
-    const sendBack = useCallback(() => setActiveId(null), [])
+    const sendBack = useCallback(() => setFront(null), [])
     const hide = useCallback(() => {
         noteScreenChoice()
-        setActiveId(null)
+        setFront(null)
     }, [])
 
     const arrange = useCallback((slots: Array<{ id: string; slot?: PageTabSlot }>) => {
@@ -194,5 +205,5 @@ export function usePluginTabs(overview: PluginsOverview, onClosed?: (id: string)
         return () => window.removeEventListener(OPEN_APP_PAGE_EVENT, onRequest)
     }, [open])
 
-    return { tabs, activeId, open, add, close, hide, sendBack, arrange, syncBrowser }
+    return { tabs: visibleTabs, activeId, open, add, close, hide, sendBack, arrange, showBrowser }
 }

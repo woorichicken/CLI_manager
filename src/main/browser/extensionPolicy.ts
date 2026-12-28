@@ -6,10 +6,12 @@ type Details = Record<string, unknown>
 
 const handlers = new Set([
     'commands.getAll', 'permissions.contains', 'permissions.getAll', 'runtime.openOptionsPage',
-    'tabs.get', 'tabs.getCurrent', 'tabs.query', 'tabs.create', 'tabs.update', 'tabs.remove',
+    'browserAction.getUserSettings',
+    'tabs.get', 'tabs.getCurrent', 'tabs.query', 'tabs.getAllInWindow',
+    'tabs.create', 'tabs.update', 'tabs.remove', 'tabs.reload', 'tabs.goBack', 'tabs.goForward',
     'windows.get', 'windows.getCurrent', 'windows.getLastFocused', 'windows.getAll', 'windows.create', 'windows.update', 'windows.remove',
     'webNavigation.getFrame', 'webNavigation.getAllFrames',
-    'cookies.get', 'cookies.getAll', 'cookies.set', 'cookies.remove'
+    'cookies.get', 'cookies.getAll', 'cookies.set', 'cookies.remove', 'cookies.getAllCookieStores'
 ])
 const events = new Set([
     'tabs.onCreated', 'tabs.onUpdated', 'tabs.onActivated', 'tabs.onRemoved',
@@ -166,7 +168,9 @@ export class ExtensionPolicy {
     async invoke(extension: Extension, name: string, args: unknown[], run: () => Promise<unknown>): Promise<unknown> {
         if (!handlers.has(name) || !allowed(extension, name)) deny()
         try {
-            if (name.startsWith('cookies.')) return await this.cookie(extension, name, args[0] as Details)
+            if (name.startsWith('cookies.') && name !== 'cookies.getAllCookieStores') {
+                return await this.cookie(extension, name, args[0] as Details)
+            }
             return this.result(extension, name, await run())
         } catch {
             deny()
