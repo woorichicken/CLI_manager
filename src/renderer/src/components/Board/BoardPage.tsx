@@ -125,7 +125,8 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
     }, [relations, workspaces, folders, showWorktrees, showPlayground])
     const sessions = useMemo(() => entries.map(entry => entry.session), [entries])
     const ids = useMemo(() => sessions.map(session => session.id), [sessions])
-    const sessionById = useMemo(() => new Map(sessions.map(session => [session.id, session])), [sessions])
+    const allEntries = useMemo(() => workspaces.flatMap(workspace => (workspace.sessions ?? []).map(session => ({ workspace, session }))), [workspaces])
+    const sessionById = useMemo(() => new Map(allEntries.map(({ session }) => [session.id, session])), [allEntries])
     const forest = useMemo(() => sessionForestFor(relations, entries), [relations, entries])
     const treeRows = useMemo(() => forest.rows.map(row => ({ id: row.session.id, depth: row.depth })), [forest])
     const roots = useMemo(() => treeFromRows(treeRows), [treeRows])
@@ -135,9 +136,9 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
     const peeks = useBoardPeeks(ids, active)
     const stateOf = useCallback((id: string): SessionScreenState => statuses.get(id)?.state ?? 'idle', [statuses])
     const isLead = useCallback((id: string): boolean => parseSessionWorkRole(sessionById.get(id)?.role) === 'lead', [sessionById])
-    const isListed = useCallback((id: string): boolean => sessionById.has(id), [sessionById])
+    const isListed = useCallback((id: string): boolean => ids.includes(id), [ids])
     const leadOf = useMemo(() => leadIndex(leadBoard(treeRows, unlinked, stateOf, isLead)), [treeRows, unlinked, stateOf, isLead])
-    const { cards, now } = useBoardCards({ active, entries, statuses, peeks, marks, leads: leadOf, botFaces })
+    const { cards, now } = useBoardCards({ active, entries: allEntries, statuses, peeks, marks, leads: leadOf, botFaces })
     const { bots, isBot, itemQuestions } = useWorkBots({ active, showBots, hiddenBots, sessions, botFaces })
     const scope = workScopeOf(savedScope, bots.length > 0)
 
@@ -145,7 +146,7 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
         setOpenedId(null)
         return openedId !== null
     }
-    const { peekId, show, close, goTo, panelNow } = useBoardPeek({ active, root, find, clearFind, isListed, onShowSession, onPeekChange, onStepBack: stepBack })
+    const { peekId, show, close, goTo, panelNow } = useBoardPeek({ active, root, find, clearFind, isListed, hasSession: id => sessionById.has(id), onShowSession, onPeekChange, onStepBack: stepBack })
     const openTree = useCallback((id: string, go: boolean) => {
         if (!go && nodes.get(id)?.children.length) setOpenedId(id)
         show(id, go)
@@ -214,7 +215,7 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
             {searching && !byStatus && !filtered && (
                 <>
                     <Questions questions={questions.filter(q => q.kind === 'screen' ? passes(q.card.id) : matchesWorkName(words, q.face.name, q.face.displayName))} compact={scope === 'all'} now={now} />
-                    <YourTurn turns={turns.filter(turn => passes(turn.id))} cards={cards} now={now} linkSchemes={linkSchemes} />
+                    <YourTurn matches={passes} turns={turns.filter(turn => passes(turn.id))} cards={cards} now={now} linkSchemes={linkSchemes} />
                 </>
             )}
             {(asleep.length === 0 || scoped.some(passes)) && (byStatus

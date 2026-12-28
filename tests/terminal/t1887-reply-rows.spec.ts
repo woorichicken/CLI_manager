@@ -1,0 +1,123 @@
+import { expect } from '@playwright/test'
+import { workTest as test } from './fixtures/work-list'
+
+test('T1887 Hide takes a session off the list but its draft still opens the panel and sends', async ({ work: { app, page } }) => {
+    await app.evaluate(({ BrowserWindow }) => {
+        for (const window of BrowserWindow.getAllWindows()) window.webContents.send('agent-pending', { sessionId: 'plain', agent: 'codex' })
+    })
+    await page.locator('[data-work-scope="all"]').click()
+    const row = page.locator('[data-work-turn="plain"]')
+    const title = row.locator('[data-work-turn-open]')
+    const input = row.getByTestId('inbox-reply-input')
+    await row.getByRole('button', { name: 'Reply', exact: true }).click()
+    await input.fill('plain')
+    await input.press('Escape')
+    await title.click({ button: 'right' })
+    await page.getByText(/^Hide$/).first().click()
+    await expect.poll(() => page.evaluate(async () => (await window.api.getWorkspaces())
+        .some(w => w.sessions?.some(s => s.id === 'plain' && s.putAway)))).toBe(true)
+    await expect(page.locator('[data-board-card="plain"]')).toHaveCount(0)
+    await row.getByTestId('inbox-reply-kept').click()
+    await expect(input).toHaveValue('plain')
+    await expect(row.getByTestId('inbox-reply-status')).not.toHaveText('This session is closed')
+    await expect(row.getByTestId('inbox-reply-send')).toBeEnabled()
+    await title.click()
+    await expect(page.locator('[data-session-peek="plain"]')).toBeVisible()
+    await page.getByTestId('chat-thread-panel-close').click()
+    const field = page.locator('[data-board-bar] input')
+    await field.fill('weekly')
+    await row.getByTestId('inbox-reply-kept').click()
+    await expect(input).toHaveValue('plain')
+    await input.press('Enter')
+    await expect(row).toHaveCount(0)
+})
+
+test('T1887 a new request stays above the fold while typing Korean in the last visible reply', async ({ work: { app, page } }) => {
+    const inbox = (count: number) => app.evaluate(({ BrowserWindow }, n) => {
+        const requests = Array.from({ length: n }, (_, i) => ({
+            id: 'req' + i, sessionId: i === 0 ? 'studio' : 'review', kind: 'question', text: 'Request ' + i, at: i + 1
+        }))
+        for (const window of BrowserWindow.getAllWindows()) window.webContents.send('inbox', requests)
+    }, count)
+    const rows = page.locator('[data-work-turn]')
+    await inbox(6)
+    await expect(rows).toHaveCount(6)
+    const first = rows.filter({ hasText: 'Request 5' })
+    const last = rows.filter({ hasText: 'Request 0' })
+    await first.locator('[data-work-turn-reply]').click()
+    await last.locator('[data-work-turn-reply]').click()
+    const input = last.getByTestId('inbox-reply-input')
+    await input.fill('일정')
+    const cdp = await page.context().newCDPSession(page)
+    try {
+        await cdp.send('Input.imeSetComposition', { text: '표', selectionStart: 1, selectionEnd: 1 })
+        await inbox(7)
+        await expect(page.locator('[data-board-more="your-turn"]')).toBeVisible()
+        await expect(rows.filter({ hasText: 'Request 6' })).toBeVisible()
+        await expect(first.getByTestId('inbox-reply-input')).toBeVisible()
+        await expect(input).toBeFocused()
+        await cdp.send('Input.insertText', { text: '표' })
+        await page.keyboard.press('d')
+        await expect(input).toHaveValue('일정표d')
+    } finally { await cdp.detach() }
+})
+
+test('T1887 an older row moving ahead of the reply does not take the caret', async ({ work: { app, page } }) => {
+    const inbox = (at: number) => app.evaluate(({ BrowserWindow }, time) => {
+        const requests = [3, 2, time].map((stamp, index) => ({
+            id: 'req' + index, sessionId: index === 0 ? 'studio' : 'review', kind: 'question', text: 'Request ' + index, at: stamp
+        }))
+        for (const window of BrowserWindow.getAllWindows()) window.webContents.send('inbox', requests)
+    }, at)
+    await inbox(1)
+    const rows = page.locator('[data-work-turn]')
+    const row = rows.filter({ hasText: 'Request 1' })
+    await row.locator('[data-work-turn-reply]').click()
+    const input = row.getByTestId('inbox-reply-input')
+    await input.fill('draft')
+    await inbox(4)
+    await expect(rows.first()).toContainText('Request 2')
+    await expect(input).toBeFocused()
+    await page.keyboard.press('d')
+    await expect(input).toHaveValue('draftd')
+    await input.press('Escape')
+    await expect(row.locator('[data-work-turn-reply]')).toBeFocused()
+})
+
+test('T1887 Done keeps a draft, and sending after another turn finishes checks that visible turn', async ({ work: { app, page } }) => {
+    const row = page.locator('[data-work-turn="review"]')
+    const input = row.getByTestId('inbox-reply-input')
+    await row.locator('[data-work-turn-reply]').click()
+    await input.fill('review')
+    await input.press('Escape')
+    await row.locator('[data-work-turn-done]').click()
+    await expect(row.locator('[data-work-turn-done]')).toHaveCount(0)
+    await row.getByTestId('inbox-reply-kept').click()
+    const at = Date.now()
+    await app.evaluate(({ BrowserWindow }, unseenSince) => {
+        const changes = [{ sessionId: 'review', state: 'done', unseenSince }]
+        for (const window of BrowserWindow.getAllWindows()) window.webContents.send('session-screen-status', { enabled: true, running: true, reset: false, changes })
+    }, at)
+    await expect(row.locator('[data-work-turn-done]')).toBeVisible()
+    await expect(input).toHaveValue('review')
+    await input.press('Enter')
+    await expect(row).toHaveCount(0)
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('work-your-turn')!).review)).toEqual({ at, checked: true })
+})
+
+test('T1887 hiding the session in the open panel leaves Cmd+W to close Work', async ({ work: { page } }) => {
+    await page.locator('[data-work-scope="all"]').click()
+    const title = page.locator('[data-work-turn-open="plain"]')
+    const panel = page.locator('[data-session-peek="plain"]')
+    const hidden = () => page.evaluate(async () => (await window.api.getWorkspaces())
+        .some(w => w.sessions?.some(s => s.id === 'plain' && s.putAway)))
+    await title.click()
+    await expect(panel).toBeVisible()
+    await title.click({ button: 'right' })
+    await page.getByText(/^Hide$/).first().click()
+    await expect.poll(hidden).toBe(true)
+    await expect.soft(panel).toHaveCount(0, { timeout: 1500 })
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+w' : 'Control+w')
+    await expect.soft(page.locator('[data-board-page][data-active]')).toHaveCount(0, { timeout: 2000 })
+    expect(await hidden()).toBe(true)
+})

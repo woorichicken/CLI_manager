@@ -35,13 +35,14 @@ interface InboxPopoverProps {
  * Session name and workspace name for a request; the session can be renamed after it asked.
  * `replyBlocked`: why a reply would reach no one (closed session, no agent), null when it can go.
  */
-function locate(workspaces: Workspace[], { sessionId, owner, sessionName }: InboxRow): { session: string; workspace: string; replyBlocked: string | null } {
+function locate(workspaces: Workspace[], { sessionId, owner, sessionName }: InboxRow): { session: string; workspace: string; conversationId?: string; replyBlocked: string | null } {
     for (const workspace of workspaces) {
         const session = workspace.sessions?.find((s) => s.id === sessionId)
         if (session) {
             return {
                 session: session.name,
                 workspace: workspace.name,
+                conversationId: session.remote?.conversation?.id ?? session.cliSessionId,
                 replyBlocked: isAgentSession(session) ? null : 'No agent in this session to read a reply — answer in its terminal'
             }
         }
@@ -71,11 +72,13 @@ export function InboxPopover({
 }: InboxPopoverProps) {
     const ref = useRef<HTMLDivElement>(null)
     // One reply box at a time (report 5f9002d5).
-    const [replyingId, setReplyingId] = useState<string | null>(null)
+    const [replying, setReplying] = useState<{ id: string; aboveFold: boolean } | null>(null)
+    const replyingId = replying?.id
+    const openReply = (request: InboxRow): void => setReplying({ id: request.id, aboveFold: !request.readAt })
     // A Codex session started in the terminal is an agent before its cliToolName arrives (isAgentSession).
     useAgentPendingVersion()
     const closeReply = (requestId: string): void => {
-        setReplyingId(null)
+        setReplying(null)
         // The caret goes back to the row's Reply button, not to the page.
         requestAnimationFrame(() => {
             ref.current
@@ -84,9 +87,10 @@ export function InboxPopover({
         })
     }
     // fb-1125 5b1198ba: what is still to do first; what was read waits folded under one line (not remembered)
-    const unreadRequests = requests.filter((r) => !r.readAt)
-    const readRequests = requests.filter((r) => r.readAt)
-    const unread = unreadRequests.length
+    const aboveFold = (r: InboxRow): boolean => !r.readAt || (replying?.id === r.id && replying.aboveFold)
+    const visible = requests.filter(aboveFold)
+    const readRequests = requests.filter(r => !aboveFold(r))
+    const unread = visible.filter(r => !r.readAt).length
     // open when the bell's mark is about one of them
     const [readOpen, setReadOpen] = useState(() => readRequests.some((r) => replyNeedsLook(replyDrafts.get(r.id))))
     const now = Date.now()
@@ -148,9 +152,12 @@ export function InboxPopover({
                             <InboxReplyToggle
                                 open={replyingId === request.id}
                                 disabledReason={where.replyBlocked}
-                                onToggle={() => setReplyingId((id) => (id === request.id ? null : request.id))}
+                                onToggle={() => replyingId === request.id ? setReplying(null) : openReply(request)}
                             />
-                            {!request.readAt && <MarkReadButton onMark={() => onMarkRead(request)} />}
+                            {!request.readAt && <MarkReadButton onMark={() => {
+                                if (replyingId === request.id) setReplying({ id: request.id, aboveFold: false })
+                                onMarkRead(request)
+                            }} />}
                         </div>
                         <p
                             data-inbox-text
@@ -169,9 +176,9 @@ export function InboxPopover({
                     </div>
                 </div>
                 {/* Beside the row, not in it: the row's click and Enter open the session */}
-                {replyingId === request.id && !where.replyBlocked
-                    ? <InboxReplyBox requestId={request.id} sessionId={request.sessionId} onClose={() => closeReply(request.id)} />
-                    : <InboxKeptReply requestId={request.id} onOpen={where.replyBlocked ? null : () => setReplyingId(request.id)} />}
+                {replyingId === request.id
+                    ? <InboxReplyBox requestId={request.id} sessionId={request.sessionId} conversationId={where.conversationId} disabledReason={where.replyBlocked} onClose={() => closeReply(request.id)} />
+                    : <InboxKeptReply requestId={request.id} onOpen={() => openReply(request)} />}
             </li>
         )
     }
@@ -189,7 +196,10 @@ export function InboxPopover({
                 </span>
                 <button
                     data-testid="inbox-mark-all-read"
-                    onClick={onMarkAllRead}
+                    onClick={() => {
+                        if (replying) setReplying({ ...replying, aboveFold: false })
+                        onMarkAllRead()
+                    }}
                     disabled={unread === 0}
                     className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-gray-400 hover:bg-white/10 hover:text-gray-200 disabled:opacity-40 disabled:hover:bg-transparent"
                 >
@@ -198,7 +208,7 @@ export function InboxPopover({
                 </button>
             </div>
             <div className="overflow-y-auto py-1" data-testid="inbox-body">
-                {unread > 0 && <ul>{unreadRequests.map(renderRequest)}</ul>}
+                {visible.length > 0 && <ul>{visible.map(renderRequest)}</ul>}
                 {unread === 0 && readRequests.length > 0 && <ReadFold open={readOpen} count={readRequests.length} onToggle={() => setReadOpen((o) => !o)} onClear={onClearRead} />}
                 {unread === 0 && (
                     <p className="px-3 py-4 text-xs text-gray-500">

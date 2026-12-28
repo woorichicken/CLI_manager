@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { hasPrimaryModifier } from '../../utils/platform'
 import { otherLayerOpen } from '../../utils/pageEscapeLayers'
 
@@ -8,6 +8,7 @@ interface BoardPeekInput {
     find: RefObject<HTMLInputElement | null>
     clearFind: () => void
     isListed: (id: string) => boolean
+    hasSession: (id: string) => boolean
     onShowSession: (id: string) => void
     onPeekChange?: (sessionId: string | null) => void
     /** Esc with no panel open: true when there was something to step back from */
@@ -30,7 +31,7 @@ export interface BoardPeek {
 }
 
 /** The session shown in the panel beside the page: opened by a press, closed by Esc, gone when the page goes behind. */
-export function useBoardPeek({ active, root, find, clearFind, isListed, onShowSession, onPeekChange, onStepBack }: BoardPeekInput): BoardPeek {
+export function useBoardPeek({ active, root, find, clearFind, isListed, hasSession, onShowSession, onPeekChange, onStepBack }: BoardPeekInput): BoardPeek {
     const [peekId, setPeekId] = useState<string | null>(null)
     const onShowSessionRef = useRef(onShowSession)
     onShowSessionRef.current = onShowSession
@@ -53,10 +54,14 @@ export function useBoardPeek({ active, root, find, clearFind, isListed, onShowSe
         panel.current = { ...panel.current, open: true }
         setPeekId(id)
     }, [goTo])
+    // Hide closes a listed session's panel. A draft can open an already hidden session again.
+    const listedPeek = useRef<string | null>(null)
     const listed = peekId !== null && isListed(peekId)
-    useEffect(() => {
-        if (peekId && !listed) left()
-    }, [peekId, listed, left])
+    const exists = peekId !== null && hasSession(peekId)
+    useLayoutEffect(() => {
+        if (peekId && (!exists || (!listed && listedPeek.current === peekId))) left()
+        listedPeek.current = listed ? peekId : null
+    }, [peekId, listed, exists, left])
     useEffect(() => {
         if (!active) left()
     }, [active, left])
@@ -64,8 +69,8 @@ export function useBoardPeek({ active, root, find, clearFind, isListed, onShowSe
     // the App's ⌘W ends the session in the panel while it is open
     const onPeekChangeRef = useRef(onPeekChange)
     onPeekChangeRef.current = onPeekChange
-    const shownPeekId = active && listed ? peekId : null
-    useEffect(() => {
+    const shownPeekId = active && exists ? peekId : null
+    useLayoutEffect(() => {
         onPeekChangeRef.current?.(shownPeekId)
     }, [shownPeekId])
     useEffect(() => () => onPeekChangeRef.current?.(null), [])
