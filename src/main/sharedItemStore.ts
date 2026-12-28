@@ -121,6 +121,16 @@ export class SharedItemStore {
         return this.mark(owner).upTo
     }
 
+    heldForOwner(owner: string): number {
+        let held = this.upTo(owner)
+        for (const row of this.items.values()) {
+            if (row.owner === owner && row.kind === 'checklist' && !('deleted' in row) && (!row.tags || row.tagsPending)) {
+                held = Math.min(held, row.version - 1)
+            }
+        }
+        return held
+    }
+
     live(owner: string): SharedItem[] {
         const items: SharedItem[] = []
         for (const record of this.items.values()) {
@@ -141,7 +151,8 @@ export class SharedItemStore {
             this.owners.set(owner, { ...this.mark(owner), upTo: record.version })
             changed = true
         }
-        for (const item of current) {
+        for (const source of current) {
+            const item = source.kind === 'checklist' && !source.tags ? { ...source, tags: [] } : source
             const k = keyOf({ ...item, owner })
             if (seen.has(k)) continue
             seen.add(k)
@@ -195,12 +206,30 @@ export class SharedItemStore {
         return batch
     }
 
+    private restoreTags(batch: SharedBatch, owner: string): boolean {
+        const mark = batch.owners[owner]
+        if (!mark || mark.after > this.upTo(owner)) return false
+        let changed = false
+        for (const row of batch.items) {
+            if (row.owner !== owner || row.kind !== 'checklist' || 'deleted' in row || !row.tags || row.tagsPending) continue
+            if (row.version <= mark.after || row.version <= mark.floor || row.version > mark.upTo) continue
+            const kept = this.items.get(keyOf(row))
+            if (!kept || kept.kind !== 'checklist' || 'deleted' in kept || kept.version !== row.version || kept.rev !== row.rev) continue
+            if (kept.tags && !kept.tagsPending) continue
+            const { tagsPending: _pending, ...complete } = kept
+            this.items.set(keyOf(row), { ...complete, tags: row.tags, ...(row.cut ? { cut: true } : {}) })
+            changed = true
+        }
+        return changed
+    }
+
     /**
      * Takes what another Mac sent, for owners in `known`. A batch that starts after what is held here is left: what lies
      * between would be missed for good. Up to an owner's `upTo` everything is held, so an item not newer than that is an
      * old copy: it is not taken, also when it is not here — then it has ended.
      */
-    take(batch: SharedBatch, known: ReadonlySet<string>): boolean {
+    take(batch: SharedBatch, known: ReadonlySet<string>, from?: string): boolean {
+        const restored = !!from && from !== this.counter.me.id && known.has(from) && this.restoreTags(batch, from)
         const before = new Map<string, number>()
         for (const [owner, { after, upTo, floor }] of Object.entries(batch.owners)) {
             const held = this.mark(owner)
@@ -208,7 +237,7 @@ export class SharedItemStore {
             before.set(owner, held.upTo)
             this.owners.set(owner, { upTo, floor: Math.max(floor, held.floor) })
         }
-        if (!before.size) return false
+        if (!before.size) return restored
         const count = new Map<string, { live: number; gone: number }>()
         const counted = (owner: string): { live: number; gone: number } => {
             const kept = count.get(owner) ?? { live: 0, gone: 0 }
@@ -235,7 +264,12 @@ export class SharedItemStore {
                 counts[kind] += 1
                 if (keptKind) counts[keptKind] -= 1
             }
-            this.items.set(keyOf(record), record)
+            if (record.kind === 'checklist' && !('deleted' in record) && (!record.tags || record.tagsPending)
+                && kept?.kind === 'checklist' && !('deleted' in kept) && kept.tags) {
+                this.items.set(keyOf(record), { ...record, tags: kept.tags, tagsPending: true })
+            } else {
+                this.items.set(keyOf(record), record)
+            }
         }
         return true
     }

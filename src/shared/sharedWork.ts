@@ -3,6 +3,7 @@
  * showing. The Mac that owns an item makes them, the exchange of decision 0030 carries them, and every field is read
  * again on arrival.
  */
+import { MAX_TAG_LENGTH, MAX_TAGS_PER_SESSION, normalizeTags } from './sessionLabels'
 import { cutText } from './cutText'
 
 export const SHARED_KINDS = ['cron', 'checklist', 'checklist-item', 'loop', 'inbox'] as const
@@ -55,6 +56,8 @@ export interface SharedCron extends SharedBase {
 
 export interface SharedChecklist extends SharedBase {
     kind: 'checklist'
+    tags?: string[]
+    tagsPending?: true
     title: string
     project: string | null
     due: string | null
@@ -175,6 +178,12 @@ class Fields {
         return this.raw[key] === true
     }
 
+    tags(): string[] | undefined {
+        const tags = this.raw.tags
+        if (!Array.isArray(tags)) return undefined
+        return normalizeTags(tags.slice(0, MAX_TAGS_PER_SESSION).map((tag) => this.clean(tag, MAX_TAG_LENGTH * 2)))
+    }
+
     list(key: string): unknown[] {
         const value = this.raw[key]
         return Array.isArray(value) ? value : []
@@ -227,8 +236,11 @@ const READERS: { [K in SharedKind]: (f: Fields) => Body<K> | null } = {
         const title = f.text('title', SHARED_NAME_MAX)
         if (!title) return null
         const due = f.text('due', SHORT_MAX)
+        const tags = f.tags()
         return {
             title,
+            ...(tags ? { tags } : {}),
+            ...(f.on('tagsPending') ? { tagsPending: true as const } : {}),
             project: f.text('project', SHARED_NAME_MAX),
             due: due && DUE.test(due) ? due : null,
             createdAt: f.count('createdAt'),

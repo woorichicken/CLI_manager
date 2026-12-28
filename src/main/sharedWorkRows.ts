@@ -5,6 +5,7 @@ import { itemState } from '../shared/bots'
 import { readSharedItem, SHARED_ITEMS_MAX, type MaskText, type SharedItem, type SharedKind } from '../shared/sharedWork'
 import type { Checklist, ChecklistItem, InboxRequest, LoopProject, LoopState } from '../shared/types'
 import type { CronJob } from '../shared/autocron'
+import { normalizeTags } from '../shared/sessionLabels'
 import { isComplete } from './ChecklistStore'
 
 /** Rows are made again when their source says it changed, and at least this often (names, a job's problem, its next run). */
@@ -22,12 +23,19 @@ export function cronRev(job: CronJob): string {
 
 /** What its title line says: another item on it does not refuse a new title. */
 export function checklistHeadRev(checklist: Checklist): string {
-    return revOf([checklist.title, checklist.due, checklist.workspaceId])
+    return revOf(checklistHead(checklist))
+}
+
+function checklistHead(checklist: Checklist): unknown[] {
+    const fields: unknown[] = [checklist.title, checklist.due, checklist.workspaceId]
+    const tags = normalizeTags(checklist.tags)
+    if (tags.length) fields.push(tags)
+    return fields
 }
 
 export function checklistRev(checklist: Checklist): string {
     // which items it has: a checklist seen with one item is not removed once it has four
-    return revOf([checklist.title, checklist.due, checklist.workspaceId, checklist.items.map((item) => item.id)])
+    return revOf([...checklistHead(checklist), checklist.items.map((item) => item.id)])
 }
 
 export function checklistItemRev(item: ChecklistItem): string {
@@ -68,7 +76,7 @@ function cronRow(job: CronView, homeDir: string): Record<string, unknown> {
 function checklistRows(checklist: Checklist, names: Names): Record<string, unknown>[] {
     return [
         {
-            kind: 'checklist', id: checklist.id, rev: checklistRev(checklist), title: checklist.title,
+            kind: 'checklist', id: checklist.id, rev: checklistRev(checklist), title: checklist.title, tags: normalizeTags(checklist.tags),
             project: checklist.workspaceId ? names.workspaces.get(checklist.workspaceId) : undefined,
             due: checklist.due, createdAt: checklist.createdAt,
             createdBy: (checklist.createdBy && names.sessions.get(checklist.createdBy)) || checklist.client

@@ -3,8 +3,10 @@ import type { OwnerAnswer } from '../shared/sharedCrons'
 import type { ChecklistEdit, ChecklistSaved, WholeChecklist } from '../shared/sharedChecklists'
 import type { SharedItem } from '../shared/sharedWork'
 import type { Checklist, ChecklistItem } from '../shared/types'
-import { cleanText } from './ChecklistStore'
+import { checkChecklistInput, cleanText } from './ChecklistStore'
 import type { OwnerCallResult, OwnerRequest } from './OwnerCalls'
+
+export const CHECKLIST_TAGS_UNSUPPORTED = 'Update CLI Manager on the other Mac to use checklist tags. Nothing was changed.'
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/
 
@@ -55,7 +57,9 @@ export function readOwnerChecklist(value: unknown): Checklist | null {
     const raw = record(value)
     if (typeof raw.id !== 'string' || !ID.test(raw.id) || typeof raw.title !== 'string' || !Array.isArray(raw.items)) return null
     const due = text(raw.due, 10)
+    const checked = checkChecklistInput({ tags: raw.tags }, { requireTitle: false })
     return {
+        ...(checked.ok && checked.tags ? { tags: checked.tags } : {}),
         id: raw.id, title: raw.title.slice(0, 1_000), items: raw.items.slice(0, 500).map(readItem).filter((item): item is ChecklistItem => !!item),
         createdAt: at(raw.createdAt) ?? 0, updatedAt: at(raw.updatedAt) ?? 0, client: text(raw.client, 64) ?? '', ...(due ? { due } : {})
     }
@@ -85,6 +89,12 @@ export class SharedChecklists {
     async edit(macId: unknown, checklistId: unknown, edit: unknown, rev: unknown): Promise<OwnerAnswer<ChecklistSaved | null>> {
         const request = isId(macId) && isId(checklistId) ? requestOf(checklistId, edit as ChecklistEdit) : null
         if (!request) return NOT_ONE
+        if (record(request.body).tags !== undefined) {
+            if (!isRev(rev)) return { ok: false, message: 'Read the checklist before changing its tags.' }
+            const whole = await this.whole(macId, checklistId)
+            if (!whole.ok) return whole
+            if (!whole.value.checklist.tags) return { ok: false, message: CHECKLIST_TAGS_UNSUPPORTED }
+        }
         const result = await this.deps.ask(macId as string, { ...request, ...(typeof rev === 'string' && rev ? { rev } : {}) })
         const headRev = result.ok ? record(result.body).headRev : undefined
         return result.ok ? { ok: true, value: isRev(headRev) ? { headRev } : null } : { ok: false, message: result.message, ...(result.why === 'changed' ? { changed: true as const } : {}), ...(result.why === 'unknown' ? { unknown: true as const } : {}) }
@@ -115,7 +125,7 @@ function requestOf(checklistId: string, edit: ChecklistEdit): OwnerRequest | nul
     const item = 'itemId' in edit ? edit.itemId : null
     if (item !== null && !isId(item)) return null
     switch (edit.kind) {
-        case 'update': return { method: 'POST', path, body: { title: edit.title, due: edit.due } }
+        case 'update': return { method: 'POST', path, body: { title: edit.title, due: edit.due, tags: edit.tags } }
         case 'remove': return { method: 'DELETE', path }
         case 'add-item': return { method: 'POST', path: `${path}/items`, body: { text: edit.text } }
         case 'item': return { method: 'POST', path: `${path}/items/${item}`, body: { text: edit.text, done: edit.done, assignee: edit.assignee } }

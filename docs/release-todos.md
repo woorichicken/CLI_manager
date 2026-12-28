@@ -29,6 +29,11 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **Checklist tags in clim** (dddee8a8, `feat/checklist-tags-1228`)
+  - **Waits for** the installed app and the target Mac to include `checklist-tags` in `GET /v1/health` → `features`.
+  - **Do** in `climanager-session/scripts/clim.mjs`, its help and `SKILL.md`. Add `clim checklist tag <id> feedback email`. Read `GET /v1/checklists/<id>`, then replace via `POST /v1/checklists/<id>?rev=<headRev>` with `{"tags":["feedback","email"]}`. Use `{"tags":[]}` for an explicit clear. On 409 read again and show the change. Support `GET /v1/checklists?tag=feedback&status=all` and `POST /v1/checklists` with `{"title":"Review","tags":["feedback"]}`. Mark the first supported app release in help.
+  - **Not before** the feature appears on both ends. An older API silently ignores tags and could return the whole list or apply only the title.
+
 - **Finish the other-Macs move on the Mac mini** (PR #339, decision 0024 slice 5 — the skill side shipped with 1.53)
   - **Waits for**: the Mac mini's CLI Manager updated to 1.53.0 (`clim --on "Mac mini" doctor` answered 1.52.0 on 2026-12-18).
   - **Do**: on the Mac mini update the app; `other-macs` is already on there and the MacBook's `Mac mini` host already has `--cli-manager` (`clim hosts check "Mac mini"` → «ready to take this Mac's sessions»). Then open a real session for that host from the MacBook and turn the MacBook off — the session must keep running on the Mac mini.

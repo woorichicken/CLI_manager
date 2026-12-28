@@ -75,6 +75,18 @@ stored), session folders (one per session), and the AI mark. None says what a se
   the person picks later stays. Threads are out of the session lists, so a thread's role alone does not show the
   filter button. Its first message also carries a one-line work-session brief (`src/main/threadBrief.ts`, T308·T309).
 
+## 2026-12-28 · Checklist tags
+
+A checklist can carry its own tags under the same rules (`sessionLabels.ts`). A project can have many
+checklists, and a person may want to see only the ones collecting feedback. The list shows the first
+tag and a count of the rest. The tag filter works together with the Mac filter. Only checklist tags
+appear in the filter. In the detail, Add tag suggests checklist tags first, then names used only on
+visible sessions. Picking one copies the spelling. Closing or changing a session leaves the checklist
+alone. Reconsider sharing suggestions if the two vocabularies prove unrelated.
+
+See [0034](0034-shared-work-has-one-owner-mac.md) for editing across Macs and
+[the API](../architecture/control-api.md#checklists) for the storage and query rules.
+
 ## Consequences
 
 - Every code path that writes `workspaces` must keep the two fields. Most mutate the stored session in place;

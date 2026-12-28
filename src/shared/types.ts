@@ -1737,6 +1737,7 @@ export interface NoticeDraft {
  */
 export interface Checklist {
     id: string
+    tags?: string[]
     /** One line, at most 200 characters. */
     title: string
     /** The workspace (project) it is for. Absent when it is for none, or that workspace was removed. */

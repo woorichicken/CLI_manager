@@ -16,7 +16,7 @@ const WHOLE_RETRY_MS = 5_000
  * edit begins, not when it ends, so what someone else wrote in between is never put over without a word.
  */
 export interface ChecklistOps {
-    update(patch: { title?: string; due?: string | null; workspaceId?: string | null }, seen?: string): Promise<ChecklistOpResult>
+    update(patch: { title?: string; due?: string | null; workspaceId?: string | null; tags?: string[] }, seen?: string): Promise<ChecklistOpResult>
     remove(): Promise<ChecklistOpResult>
     addItem(text: string): Promise<ChecklistOpResult>
     updateItem(itemId: string, patch: { text?: string; done?: boolean }, seen?: string): Promise<ChecklistOpResult>
@@ -37,6 +37,7 @@ export interface ChecklistInPanel {
     asked: ReadonlySet<string>
     /** These words are its Mac's own: a copy's can be cut or have something hidden, and are not to be edited. */
     titleWhole: boolean
+    tagsEditable: boolean
     itemWhole: (itemId: string) => boolean
 }
 
@@ -66,7 +67,7 @@ interface Seen {
     itemRevs: Record<string, string>
 }
 
-function there(list: HeaderChecklist, seen: Seen, say: (problem: string | null) => void, wait: (key: string, on: boolean) => void): ChecklistOps {
+function there(list: HeaderChecklist, seen: Seen, say: (problem: string | null) => void, wait: (key: string, on: boolean) => void, refresh: () => void): ChecklistOps {
     const { mac } = list.other!
     const ask = async (edit: ChecklistEdit, rev?: string): Promise<ChecklistOpResult> => {
         say(null)
@@ -85,7 +86,11 @@ function there(list: HeaderChecklist, seen: Seen, say: (problem: string | null) 
         return { ok: false, message }
     }
     return {
-        update: ({ title, due }, from = seen.headRev) => guarded({ kind: 'update', title, due }, from),
+        update: async ({ title, due, tags }, from = seen.headRev) => {
+            const result = await guarded({ kind: 'update', title, due, ...(tags && { tags }) }, from)
+            if (tags && (result.ok || result.changed || result.unknown)) refresh()
+            return result
+        },
         remove: () => guarded({ kind: 'remove' }, seen.rev),
         // nothing is overwritten by one more item
         addItem: (text) => ask({ kind: 'add-item', text }),
@@ -112,7 +117,7 @@ export function useChecklistOps(list: HeaderChecklist | null): ChecklistInPanel 
     const askable = !!mac?.direct && mac.reachable && !mac.older
     const of = mac && list ? `${mac.id}/${list.id}` : null
     // the copy as it is now: the whole one is read again when any part of it changed
-    const key = list?.other ? JSON.stringify([of, list.other.rev, list.other.itemRevs]) : null
+    const key = list?.other ? JSON.stringify([of, list.other.rev, list.other.itemRevs, again]) : null
     const alive = useRef(true)
     useEffect(() => {
         alive.current = true
@@ -168,7 +173,8 @@ export function useChecklistOps(list: HeaderChecklist | null): ChecklistInPanel 
         if (!list?.other) return here(id ?? '', say)
         return there(
             list, view.seen, say,
-            (what, on) => alive.current && setAsked((kept) => new Set(on ? [...kept, `${of} ${what}`] : [...kept].filter((entry) => entry !== `${of} ${what}`)))
+            (what, on) => alive.current && setAsked((kept) => new Set(on ? [...kept, `${of} ${what}`] : [...kept].filter((entry) => entry !== `${of} ${what}`))),
+            () => alive.current && setAgain((n) => n + 1)
         )
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [id, of, view])
@@ -183,6 +189,7 @@ export function useChecklistOps(list: HeaderChecklist | null): ChecklistInPanel 
     const partly = unread && unread.of === of && !view.titleWhole ? `Only a short copy is shown: ${unread.message} Trying again…` : null
     return {
         shown: view.shown, readOnly: why !== null, ops, problem: why ?? said.get(of ?? id ?? '') ?? partly, asked: askedHere,
+        tagsEditable: !mac || (askable && read !== null && read.key === key && Array.isArray(read.whole.checklist.tags)),
         titleWhole: view.titleWhole, itemWhole: (itemId) => !view.whole || view.whole.has(itemId)
     }
 }

@@ -7,6 +7,8 @@ import type { CurrentChecklist } from '../../hooks/useChecklists'
 import { useChecklistOps } from '../../utils/checklistOps'
 import { useItemDraft } from '../../utils/itemDrafts'
 import { OwnerMacMark } from '../LoopDashboard/OwnerCrons'
+import { Button } from '../ui/Button'
+import { ChecklistTags } from './ChecklistTags'
 import { ChecklistFooter } from './ChecklistFooter'
 import { ChecklistItemRow } from './ChecklistItemRow'
 import { ChecklistTitle } from './ChecklistTitle'
@@ -25,7 +27,7 @@ interface ChecklistDetailProps {
 export function ChecklistDetail({ nav, workspaces, todayKey, addRef, onShowSession, onBack }: ChecklistDetailProps): React.ReactElement {
     const { current: picked } = nav
     const other = picked?.other
-    const { shown: current, readOnly, ops, problem, asked, titleWhole, itemWhole } = useChecklistOps(picked)
+    const { shown: current, readOnly, ops, problem, asked, titleWhole, itemWhole, tagsEditable } = useChecklistOps(picked)
     const shownKey = current && `${other?.mac.id ?? ''}/${current.id}`
     const ref = useRef<HTMLDivElement>(null)
     const problemRef = useRef<HTMLParagraphElement>(null)
@@ -68,7 +70,12 @@ export function ChecklistDetail({ nav, workspaces, todayKey, addRef, onShowSessi
     if (!current) {
         return (
             <div ref={ref} tabIndex={-1} data-testid="checklist-none" className="flex-1 min-w-0 flex items-center justify-center p-6 text-center text-xs text-gray-500 outline-none">
-                {nav.all.length > 0 ? 'No checklists on the Mac you picked.' : 'No checklists yet. Write a title to start one — agents can make them too.'}
+                {nav.tag ? (
+                    <div className="space-y-2">
+                        <p>No matching checklists.</p>
+                        <Button onClick={() => nav.setTag(null)}>Clear filter</Button>
+                    </div>
+                ) : nav.all.length > 0 ? 'No checklists on the Mac you picked.' : 'No checklists yet. Write a title to start one — agents can make them too.'}
             </div>
         )
     }
@@ -110,6 +117,14 @@ export function ChecklistDetail({ nav, workspaces, todayKey, addRef, onShowSessi
                     <span data-testid="checklist-maker" className="truncate">by {maker}</span>
                 ))}
             </div>
+            <ChecklistTags
+                key={`tags/${shownKey}`}
+                tags={current.tags ?? picked?.tags ?? []}
+                lists={nav.all}
+                workspaces={workspaces}
+                ops={ops}
+                disabled={!tagsEditable || asked.has(current.id)}
+            />
             {problem && <p ref={problemRef} tabIndex={-1} onKeyDown={keepArrows} data-testid="checklist-owner-problem" role="alert" className="outline-none mx-3 mb-1.5 text-[11px] leading-4 text-amber-300">{problem}</p>}
             <div className="h-[3px] mx-3 mb-1 shrink-0 rounded bg-white/10" title={`${done} of ${total} checked`}>
                 <div className="h-full rounded bg-emerald-500 transition-all" style={{ width: total ? `${(done / total) * 100}%` : 0 }} />

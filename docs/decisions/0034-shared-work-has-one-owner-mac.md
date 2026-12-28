@@ -91,6 +91,29 @@ checklist a lead made on one Mac is not in another's header.
    - A copy whose own Mac cannot be asked can be ended on this Mac alone; a newer version of it does not start it again
      here.
 
+## 2026-12-28 · Checklist tags across versions
+
+The owner includes normalized [tags](0015-session-role-and-tags.md) in the title revision and the
+removal revision. Empty tags leave the old revisions unchanged. A tag edit does not invalidate an
+item edit. Only an explicit `tags` array replaces tags, including on a repeated creation. A client
+that knows only title and deadline cannot clear them by saving either.
+
+The owner masks tags in a copy and the reader masks them again. The editor works from the owner's
+whole answer. A missing array means support is unknown. Check the owner again before sending any
+change that includes tags, even a rename with tags, because an older owner can accept only the rename
+and report success. A direct host call checks the owner's `checklist-tags` feature first. The usual
+single write and read-back rules apply.
+
+An older relay may forward the right version with the tags missing. Keep the last tags for display
+and mark them as pending. When meeting the owner that supports tags (`shared.checklistTags`), request
+changes from just before the earliest incomplete row. Accept the owner's tags on that same version
+and revision, including a known empty list. A relay cannot replace a complete row at the same version.
+The normal exchange uses no additional requests or ssh calls at 2, 5 or 10 Macs. In an otherwise
+unchanged round the capability adds 21 JSON bytes each way per directed connection (84, 840 or
+3,780 bytes for a fully connected group). A changed checklist carries up to eight 32-character tags.
+A tag write needs one extra read of its owner, independent of group size. Revisit the replay if large
+groups regularly move through relays that discard tags.
+
 ## Slices
 
 | # | Slice | Must be proven |
