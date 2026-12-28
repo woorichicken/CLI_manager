@@ -15,7 +15,7 @@ test('T1893 search by either name, all words and NFC, combined with filters and 
     await field.fill('일정 출시'.normalize('NFD'))
     await expect(page.locator('[data-work-tree-row="studio"]')).toBeVisible()
     await expect(page.locator('[data-work-tree-row="child"]')).toBeVisible()
-    await expect(page.locator('[data-work-tree-row="other"]')).toHaveCount(0)
+    await expect(page.locator('[data-work-tree-row="9bad8765"]')).toHaveCount(0)
     await page.locator('[data-board-pill="working"]').click()
     await expect(page.locator('[data-board-empty]')).toBeVisible()
     await page.locator('[data-board-pill="working"]').click()

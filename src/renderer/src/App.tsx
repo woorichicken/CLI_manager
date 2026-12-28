@@ -2991,6 +2991,7 @@ function App() {
                                 hiddenBots={hiddenBots}
                                 linkSchemes={settings.terminalLinkSchemes}
                                 onShowSession={(id) => showSessions([id])}
+                                onPin={handleToggleSessionPin}
                                 onOpenMap={openMapAround}
                                 fontSize={settings.fontSize}
                                 chatPreferences={chatPreferences}

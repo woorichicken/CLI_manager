@@ -21,7 +21,7 @@ import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRun, CronSaveResult, Cr
 import type { StarMoveResult, StarReach, StarredMessage, StarReopenResult, StarResult, StarTurnRef } from '../shared/stars'
 import type { ClosedMemo } from '../shared/closedMemos'
 import type { MemoStars } from '../shared/memoStars'
-import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, LocalPreview, RemoteFileResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
+import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, LocalPreview, RemoteFileResult, ConversationReadOptions, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
 import type { PhoneMacOrderEntry, PhoneState, PtyDaemonRunning } from '../shared/types'
 import { ENDED_SESSIONS_CHANNEL, SESSION_RESTORED_CHANNEL, type EndedSessionRow, type RestoredSession } from '../shared/endedSessions'
 import { PHONE_ENDED_SESSION_CHANNEL, type PhoneEndedSession, type PhoneTestPushResult } from '../shared/phone'
@@ -749,8 +749,8 @@ const api = {
         ipcRenderer.on('phone-state-changed', listener)
         return () => ipcRenderer.removeListener('phone-state-changed', listener)
     },
-    getConversation: (sessionId: string, limit?: number): Promise<ConversationSnapshot | null> =>
-        ipcRenderer.invoke('conversation-get', sessionId, limit),
+    getConversation: (sessionId: string, limit?: number, options?: ConversationReadOptions): Promise<ConversationSnapshot | null> =>
+        ipcRenderer.invoke('conversation-get', sessionId, limit, options),
     subscribeConversation: (sessionId: string): Promise<void> => ipcRenderer.invoke('conversation-subscribe', sessionId),
     unsubscribeConversation: (sessionId: string): Promise<void> => ipcRenderer.invoke('conversation-unsubscribe', sessionId),
     onConversationChanged: (callback: (change: { sessionId: string; revision: number }) => void) => {

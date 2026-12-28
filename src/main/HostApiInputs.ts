@@ -84,6 +84,11 @@ export class HostApiInputs {
         })
     }
 
+    known(sessionId: string): boolean {
+        const read = this.reads.get(sessionId)
+        return !!read && read.step > 0 && read.failedAt === null && read.target === this.deps.hostOf(sessionId)
+    }
+
     forget(sessionId: string): void {
         const read = this.reads.get(sessionId)
         if (read?.timer) clearTimeout(read.timer)

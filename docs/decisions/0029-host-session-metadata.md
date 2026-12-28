@@ -87,6 +87,18 @@ adds 106, 1,060 and 4,770 bytes per round respectively.
 | The opener appeared on both Macs. A separate parent added with `--parent` appeared only on the host. | [0020](0020-reaching-a-session-is-not-a-relation.md) and 0024 carry the opener once when both endpoints exist. Copying later edges would undo local dismissals and could create cycles. |
 | Closing on the host removed the viewer's row on the next daemon poll. | Closing on the viewer detaches and dismisses the row. The host alone ends its terminal. |
 
+### Session pins (2026-12-28)
+
+A pin orders one Mac’s sidebar and Work list. A host poll cannot change it. When a daemon stops listing
+a pinned session, the viewing app remembers its ID and the host’s known names in `awayHostPins`. For a
+terminal another Mac opened on this Mac, `awayForeignPins` records its ID and the opening Mac’s name.
+Each list holds the last 500 pins because a daemon cannot say which missing sessions have ended for good.
+The ordinary adoption rules still decide which sessions to show. A matching row takes back its pin on
+opening. Closing a row here leaves no pin to restore. T1920–T1922 exercise these paths.
+
+Keeping pins local adds no host requests, SSH calls or bytes per poll with two, five or ten Macs. Revisit
+this if the person asks for one pin order across all Macs.
+
 ## Consequences
 
 The viewer needs an enabled CLI Manager host entry and SSH access to the host's Control API.

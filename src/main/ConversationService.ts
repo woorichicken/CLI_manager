@@ -15,6 +15,7 @@ import type {
     ChatAgent,
     CommandAgent,
     ConversationAgent,
+    ConversationReadOptions,
     ConversationSnapshot,
     ConversationTurn,
     InterruptResult,
@@ -42,6 +43,7 @@ import { CLAUDE_DEFAULT_MODE, claudePermissionMode, forkBaseCommand, forkCommand
 import { replyForThread, replyQuote, turnsAfterFork } from '../renderer/src/components/ChatView/threadTurns'
 import { shownThreadTurnCount } from '../renderer/src/components/ChatView/chatLib'
 import { briefSkips, holdsOwnWords, stripThreadBrief, withThreadBrief } from './threadBrief'
+import { workTurnInfo } from './workTurn'
 import { stripBotPreamble } from './botPreamble'
 import { OUTCOME_UNKNOWN_CODE } from './RemoteBots'
 import { REMOTE_CHAT_HOME, tidyHostPath } from './RemoteFiles'
@@ -337,6 +339,7 @@ export interface ConversationServiceDeps {
     answerHoldMs?: number
     /** The user turns the Control API typed, marked `via` (ApiInputLog.mark). Absent: none are marked. */
     markApiTurns?(sessionId: string, turns: ConversationTurn[], agent: ChatAgent): ConversationTurn[]
+    hostApiInputsKnown?(sessionId: string): boolean
     markApiTurnsForSnapshot?(sessionId: string, turns: ConversationTurn[], agent: ChatAgent): Promise<ConversationTurn[]>
     /**
      * When a session is a reply thread (an anchored fork — its relation's time), else null: its first message gets
@@ -583,11 +586,15 @@ export class ConversationService {
         }
     }
 
-    async getConversation(sessionId: string, limit = CHAT_TURN_LIMIT, before?: number): Promise<ConversationSnapshot> {
+    async getConversation(sessionId: string, limit = CHAT_TURN_LIMIT, readOptions?: ConversationReadOptions | number): Promise<ConversationSnapshot> {
+        const before = typeof readOptions === 'number' ? readOptions : undefined
+        const options = typeof readOptions === 'object' ? readOptions : undefined
         const entry = this.entry(sessionId)
         await this.refreshScreen(sessionId, entry)
         const info = this.deps.session(sessionId)
+        const forWork = options?.work === true
         const base = {
+            ...(forWork ? { work: { unknown: true, asks: false } } : {}),
             sessionId,
             draftTarget: draftTarget(sessionId, info),
             ...(info?.name ? { sessionName: info.name } : {}),
@@ -624,6 +631,10 @@ export class ConversationService {
                 ? await this.deps.markApiTurnsForSnapshot(sessionId, read.turns, agent)
                 : this.deps.markApiTurns?.(sessionId, read.turns, agent) ?? read.turns
             const all = this.turnsAsShown(sessionId, info, marked)
+            if (forWork) {
+                const incomplete = !!entry.catchingUpWith || (!!info.remoteHost && !this.deps.hostApiInputsKnown?.(sessionId))
+                base.work = workTurnInfo(all, incomplete, read.truncated)
+            }
             const end = before ?? all.length
             const turns = all.slice(Math.max(0, end - Math.max(1, Math.min(limit, CHAT_TURN_MAX))), end)
             // the screen follows shift+tab at once; the record only names the mode of the last prompt

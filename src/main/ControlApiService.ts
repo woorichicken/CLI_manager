@@ -98,7 +98,7 @@ import { REACHED_MAX,
 import type { TextHooks, TextHookWho } from './TextHooks'
 import type { HookRequest, TextHookResult, TextHooksState, TextHookView } from '../shared/textHooks'
 import type { NoticeSessionView, Notice, NoticeMacs, NoticeTarget, NoticeView } from '../shared/types'
-import { isApiMessage, readApiInputEntries, type ApiInputEntry } from './ApiInputLog'
+import { isApiMessage, readApiInputEntries, readSharedApiInput, type ApiInputEntry } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, sameAnswer, type AnswerRef, type ItemFilter } from './ChecklistStore'
 import { checklistHeadRev, checklistItemRev, checklistRev, loopRev } from './sharedWorkRows'
 import { ITEM_CHANGED_CODE, type OwnerCallResult, type OwnerRequest } from './OwnerCalls'
@@ -362,6 +362,7 @@ export interface ApiTemplate {
 
 export interface ApiSession {
     id: string
+    pinned: boolean
     name: string
     workspaceId: string
     workspaceName: string
@@ -574,6 +575,7 @@ export interface OpenSessionInput {
     caller?: string
     /** Internal (never from the API): the session takes this id — another Mac's pty in this Mac's daemon (decision 0024). */
     fixedId?: string
+    pinned?: boolean
     /** Internal: false leaves off the AI mark (the app itself opened it, not an AI). */
     aiMark?: boolean
     /** Internal: the person opens it: a folder registered for it is theirs, at the top level, not the API's to clean up. */
@@ -862,6 +864,7 @@ export interface ControlApiDeps {
     noteApiInput?: (sessionId: string, text: string, origin: { caller?: string; client?: string }, at: number) => void
     hasOtherApiInput?: (sessionId: string, caller: string) => boolean
     apiInputs?: (sessionId: string) => readonly ApiInputEntry[]
+    receiveApiInput?: (sessionId: string, entry: ApiInputEntry) => void
     remoteInputRefusal?: (sessionId: string, remote?: RemoteTarget) => string | null
     /** Asks a remote session's Mac whether its shell is alone in front; null: it cannot tell. */
     remoteForegroundReader?: (sessionId: string, withinMs: number) => Promise<ForegroundReader | null>
@@ -1611,6 +1614,7 @@ export class ControlApiService {
         }
         const session: TerminalSession = {
             id: input.fixedId ?? uuidv4(),
+            ...(input.fixedId && input.pinned ? { isPinned: true } : {}),
             name: (input.name?.trim() || template?.name || 'AI Terminal').slice(0, MAX_NAME_LENGTH),
             cwd: workspace.path,
             type: 'regular',
@@ -3064,6 +3068,33 @@ export class ControlApiService {
         }
     }
 
+    async shareApiInput(sessionId: string, entry: ApiInputEntry): Promise<void> {
+        const remote = this.findSession(sessionId)?.session.remote
+        if (remote?.via !== 'daemon') return
+        const host = this.metadataHost(remote.host)
+        const macId = this.deps.macRunning?.()
+        if (!host || !macId) return
+        await this.forwardToHost(host.hostId, {
+            method: 'POST', path: '/v1/sessions/' + encodeURIComponent(sessionId) + '/api-inputs',
+            body: Buffer.from(JSON.stringify({ macId, entry })), contentType: 'application/json',
+            client: 'host-sessions', ownApiInput: true
+        }).catch(() => undefined)
+    }
+
+    receiveApiInput(sessionId: string, body: Record<string, unknown>, client: string, forwarded: boolean): { ok: true } {
+        const { macId } = body
+        if (!forwarded || !client.startsWith('host-sessions@') || typeof macId !== 'string' || !macId ||
+            !hostSessionsHosts(this.deps.remoteHosts?.() ?? []).some(host => this.deps.macRunning?.({ host: host.target }) === macId)) {
+            throw new ControlApiError(403, 'forbidden', 'Only a listed Mac can report what it typed.')
+        }
+        if (this.requireSession(sessionId).session.remote) throw new ControlApiError(409, 'not_local', 'This session runs on another Mac.')
+        const entry = readSharedApiInput(body.entry)
+        if (!entry) throw new ControlApiError(400, 'bad_input', 'Expected the message hashes, time and sender.')
+        if (!this.deps.receiveApiInput) throw new ControlApiError(503, 'unavailable', 'This Mac cannot record the sender.')
+        this.deps.receiveApiInput(sessionId, entry)
+        return { ok: true }
+    }
+
     /** Who typed into a session that runs on `target`, as that Mac noted it; null when it did not answer (or is older). */
     async readHostApiInputs(target: string, sessionId: string): Promise<ApiInputEntry[] | null> {
         const host = this.metadataHost(target)
@@ -3073,7 +3104,8 @@ export class ControlApiService {
                 method: 'GET', path: '/v1/sessions/' + encodeURIComponent(sessionId) + '/api-inputs', client: 'host-sessions'
             })
             if (response.status !== 200) return null
-            return readApiInputEntries((JSON.parse(response.body.toString()) as { entries?: unknown } | null)?.entries)
+            const entries = (JSON.parse(response.body.toString()) as { entries?: unknown } | null)?.entries
+            return Array.isArray(entries) ? readApiInputEntries(entries) : null
         } catch {
             return null
         }
@@ -3254,11 +3286,18 @@ export class ControlApiService {
         return { ok: true }
     }
 
+    pinSession(sessionId: string, pinned: unknown): ApiSession {
+        if (typeof pinned !== 'boolean') throw new ControlApiError(400, 'bad_request', 'pinned must be a boolean.')
+        this.setSessionPinned(sessionId, pinned)
+        return this.getSession(sessionId)
+    }
+
     setSessionPinned(sessionId: string, pinned: boolean): boolean {
         const workspaces = this.workspaces()
         for (const workspace of workspaces) {
             const session = workspace.sessions.find((s) => s.id === sessionId)
             if (!session) continue
+            if ((session.isPinned === true) === pinned) return true
             if (pinned) session.isPinned = true
             else delete session.isPinned
             this.deps.store.set('workspaces', workspaces)
@@ -4100,7 +4139,7 @@ export class ControlApiService {
      * Settings › Remote hosts. Only an entry that is on; a destination in no entry is refused (unlike open_session's
      * `host`). Refusals here run no ssh.
      */
-    async forwardToHost(ref: string, input: { method: string; path: unknown; body?: Buffer; contentType?: string; client: string; signal?: AbortSignal; forwarded?: boolean; ownMemo?: true }): Promise<RemoteApiResponse> {
+    async forwardToHost(ref: string, input: { method: string; path: unknown; body?: Buffer; contentType?: string; client: string; signal?: AbortSignal; forwarded?: boolean; ownMemo?: true; ownApiInput?: true }): Promise<RemoteApiResponse> {
         if (input.forwarded) {
             throw new ControlApiError(403, 'forwarded_call', 'This call was passed on from another Mac; it is not passed on again. Call that host from the Mac that has it in its list.')
         }
@@ -4117,6 +4156,9 @@ export class ControlApiService {
         }
         if (/^\/v1\/hook-copies\/?(?:\?|$)/i.test(path)) throw new ControlApiError(403, 'forbidden', 'Only group members can exchange hooks directly.')
         if (!input.ownMemo && method !== 'GET' && isMemoRoute(path)) throw memoNotWritable()
+        if (!input.ownApiInput && method === 'POST' && /^\/v1\/sessions\/[^/]+\/api-inputs\/?$/i.test(path.split('?')[0])) {
+            throw new ControlApiError(403, 'forbidden', 'Only the app can pass on a sender.')
+        }
         if (!this.deps.remoteApi) throw new ControlApiError(503, 'unavailable', 'Calling another Mac\'s API is not available in this build.')
         const requiresReply = needsNoticeReply(method, path, input.body)
         if (requiresReply || needsChecklistTags(method, path, input.body)) {
@@ -5247,6 +5289,7 @@ export class ControlApiService {
         const hook = this.deps.hookStatus(session.id)
         return {
             ...this.metadata(session),
+            pinned: session.isPinned === true,
             workspaceId: workspace.id,
             workspaceName: workspace.name,
             cwd: session.cwd,

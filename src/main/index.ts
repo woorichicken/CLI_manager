@@ -120,7 +120,7 @@ import { installTextHooks } from './textHookInstall'
 import { TEXT_HOOKS_CHANNEL, type OtherMacTextHooksAnswer, type TextHookResult, type TextHookSession, type TextHooksState } from '../shared/textHooks'
 import { NOTICES_CHANNEL, NoticeStore, viewNotice, type NoticeSessionInfo } from './NoticeStore'
 import { NoticeDelivery } from './NoticeDelivery'
-import { ApiInputLog } from './ApiInputLog'
+import { ApiInputLog, type ApiInputOrigin } from './ApiInputLog'
 import { HostApiInputs } from './HostApiInputs'
 import { hookSaysRunning } from './hookRunning'
 import { FINISHED_CLIENT, FinishedSessions, finishedAnswer, firstAnswerLine, type FinishedActivity } from './FinishedSessions'
@@ -145,7 +145,7 @@ import { TranscriptReader } from './TranscriptReader'
 import { ConversationService } from './ConversationService'
 import { createChatCommandLister } from './chatCommands'
 import { saveChatAttachment } from './chatAttachments'
-import type { ChatAgent, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ConversationSnapshot, PromptAnswer } from '../shared/conversation'
+import type { ChatAgent, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ConversationReadOptions, ConversationSnapshot, PromptAnswer } from '../shared/conversation'
 import { chatAgentOf, chatSendOptions, MAX_CHAT_TEXT_LENGTH, SCREEN_BEHIND_CODE } from '../shared/conversation'
 import { relayFeedbackRequest } from './FeedbackRelay'
 import { FeedbackModeState } from './feedbackMode'
@@ -1004,6 +1004,13 @@ function noticeViews(): NoticeView[] {
 /** What the Control API typed into each session — Chat's «Mine» hides it, and marks it (fb-1128 efa3932b). */
 let finishedSessions: FinishedSessions | null = null
 const apiInputs = new ApiInputLog(path.join(app.getPath('userData'), 'api-inputs.json'))
+function noteApiInput(sessionId: string, text: string, origin: ApiInputOrigin, at: number): void {
+    const entry = apiInputs.note(sessionId, text, origin, at)
+    if (!entry) return
+    conversationService.marksChanged(sessionId)
+    void controlApiService.shareApiInput(sessionId, entry)
+}
+
 const sessionNameOf = (id: string): string | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === id)?.name
 // a session that runs on another Mac: its messages were typed by that Mac's API, noted in that Mac's log
@@ -1453,15 +1460,16 @@ const controlApiService: ControlApiService = new ControlApiService({
     },
     starts: agentStarts,
     apiInputs: (sessionId) => apiInputs.entries(sessionId),
+    receiveApiInput: (sessionId, entry) => {
+        if (apiInputs.receive(sessionId, entry)) conversationService.marksChanged(sessionId)
+    },
     hasOtherApiInput: (sessionId, caller) => apiInputs.entries(sessionId).some(entry =>
         entry.from !== caller && entry.client !== FINISHED_CLIENT &&
         !(caller && entry.client === 'notice' && entry.windowNotice === true && entry.from === undefined)),
     noteSessionRead: (sessionId, caller) => finishedSessions?.noteRead(sessionId, caller),
     noteApiInput: (sessionId, text, origin, at) => {
         finishedSessions?.noteInput(sessionId, origin.caller, at)
-        apiInputs.note(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at)
-        // the Chat may have read the turn before this note: it reads again, now marked
-        conversationService.marksChanged(sessionId)
+        noteApiInput(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at)
     },
     forkConversation: async (sessionId, request, aiClient): Promise<ChatForkResult> => {
         await ensureShellAliases()
@@ -1552,7 +1560,7 @@ const foreignSessions = new ForeignSessions({
     store,
     list: () => ptyDaemon.list(),
     pollMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined,
-    open: async (info) => {
+    open: async (info, pinned) => {
         if (endedSessions.holds(info.id)) return
         await controlApiService.openSession({
             path: os.homedir(),
@@ -1561,6 +1569,7 @@ const foreignSessions = new ForeignSessions({
             focus: false,
             aiMark: false,
             fixedId: info.id,
+            pinned,
             fromOtherMac: { from: info.meta?.from ?? 'another Mac', ...(info.meta?.openedBy ? { openedBy: info.meta.openedBy } : {}) },
             client: 'other-macs'
         })
@@ -1593,7 +1602,7 @@ const hostSessions = new HostSessions({
     expireHostAiMarks: () => controlApiService.expireHostAiMarks(),
     noteLook: (host, look) => hostCatalog.noteDaemon(host.hostId, look, look === 'unsupported' ? terminalManager.remoteDaemonRefusal(host.target) : null),
     pollMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined,
-    open: async (info, host) => {
+    open: async (info, host, pinned) => {
         if (endedSessions.holds(info.id)) return
         const input = {
             path: os.homedir(),
@@ -1601,6 +1610,7 @@ const hostSessions = new HostSessions({
             focus: false,
             aiMark: false,
             fixedId: info.id,
+            pinned,
             hostSession: { host: host.target, hostId: host.hostId, via: 'daemon' as const, hostOwned: true as const },
             client: 'other-macs'
         }
@@ -2414,6 +2424,7 @@ const conversationService: ConversationService = new ConversationService({
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
     openFork: (input) => controlApiService.openFork(input),
     markApiTurns: (sessionId, turns, agent) => apiInputs.mark(sessionId, turns, sessionNameOf, agent, hostApiInputs.entriesFor(sessionId, turns)),
+    hostApiInputsKnown: (sessionId) => hostApiInputs.known(sessionId),
     markApiTurnsForSnapshot: async (sessionId, turns, agent) =>
         apiInputs.mark(sessionId, turns, sessionNameOf, agent, await hostApiInputs.entriesBeforeShowing(sessionId, turns)),
     // a reply thread (threadSessionIds' rule): its first Chat message gets the work-session brief (fb-1204 a71d6af7)
@@ -2433,8 +2444,7 @@ noticeDelivery = new NoticeDelivery({
         const windowNotice = !notice.origin && !notice.createdBy && notice.windowVersion === notice.updatedAt
         const callerId = !notice.origin && notice.createdAt === notice.updatedAt ? notice.createdBy : undefined
         if (!windowNotice) controlApiService.noteWorkInput(sessionId, callerId)
-        apiInputs.note(sessionId, text, { client: 'notice', callerId, ...(windowNotice ? { windowNotice: true } : {}) }, at)
-        conversationService.marksChanged(sessionId)
+        noteApiInput(sessionId, text, { client: 'notice', callerId, ...(windowNotice ? { windowNotice: true } : {}) }, at)
     },
     ...(process.env.CLIMANGER_TEST_USERDATA && Number(process.env.CLIMANAGER_TEST_NOTICE_TICK_MS) > 0
         ? { tickMs: Number(process.env.CLIMANAGER_TEST_NOTICE_TICK_MS) }
@@ -2478,8 +2488,7 @@ finishedSessions = new FinishedSessions({
     attempt: (sessionId, text, quietMs) => conversationService.deliverNotice(sessionId, text, quietMs, { appLine: true }),
     onTyped: (parent, text, children, at) => {
         const only = children.length === 1 ? children[0] : undefined
-        apiInputs.note(parent, text, { ...(only ? { callerId: only, callerName: sessionNameOf(only) } : {}), client: FINISHED_CLIENT }, at)
-        conversationService.marksChanged(parent)
+        noteApiInput(parent, text, { ...(only ? { callerId: only, callerName: sessionNameOf(only) } : {}), client: FINISHED_CLIENT }, at)
     },
     tickMs: testFinishedMs('CLIMANAGER_TEST_FINISHED_TICK_MS'),
     quietMs: testFinishedMs('CLIMANAGER_TEST_FINISHED_QUIET_MS'),
@@ -6961,8 +6970,8 @@ app.whenReady().then(async () => {
     ipcMain.handle('agent-conversation-connect', (_e, id: string, body: AgentConversationConnectInput) =>
         agentConversationReply(() => agentConversations.connect(id, body)))
 
-    ipcMain.handle('conversation-get', (_e, sessionId: string, limit?: number) =>
-        typeof sessionId === 'string' ? conversationService.getConversation(sessionId, typeof limit === 'number' ? limit : undefined) : null
+    ipcMain.handle('conversation-get', (_e, sessionId: string, limit?: number, options?: ConversationReadOptions) =>
+        typeof sessionId === 'string' ? conversationService.getConversation(sessionId, typeof limit === 'number' ? limit : undefined, options) : null
     )
     ipcMain.handle('conversation-subscribe', (event, sessionId: string): void => {
         if (typeof sessionId !== 'string') return

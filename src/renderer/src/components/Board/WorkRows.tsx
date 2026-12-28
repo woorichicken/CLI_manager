@@ -1,20 +1,25 @@
 import React, { createContext, useContext, useState } from 'react'
-import { ChevronDown, ChevronRight, Flag } from 'lucide-react'
+import { ChevronDown, ChevronRight, Flag, Pin, PinOff } from 'lucide-react'
 import clsx from 'clsx'
 import type { SessionScreenState } from '../../../../shared/types'
 import type { BoardDisplay } from '../../utils/board'
 import { shortSessionId, splitMore } from '../../utils/board'
 import type { BelowCounts, WorkTreeRow } from '../../utils/work'
+import { matchesWorkId, workHighlights } from '../../utils/workSearch'
 import { hasPrimaryModifier } from '../../utils/platform'
 import { pressAction } from '../../utils/sessionPeek'
 import { useLastWords } from '../../hooks/useLastWords'
 import type { BotFaceInfo } from '../../hooks/useBotFaces'
 import { BotFace, botFaceTitle } from '../BotFace'
+import { Button } from '../ui'
 import { RemoteHostMark } from '../RemoteHostMark'
 import { BOARD_STATE_LABELS, BoardAgentMark, BoardStatusIcon, EXITED_LABEL, type BoardCardModel } from './BoardCard'
 
 /** The same for every row of the page. */
 export interface WorkRowsContext {
+    highlights?: readonly string[]
+    pinned?: ReadonlySet<string>
+    onPin?: (id: string) => void
     display: BoardDisplay
     /** the page is in front: a row may read its session's last words */
     live: boolean
@@ -41,6 +46,8 @@ const AGO = 'w-8 shrink-0 text-right tabular-nums text-gray-500'
 /** Icons of a lead's sessions drawn on its row; the count beside them covers the rest. */
 const DOTS_SHOWN = 8
 
+export const cardTurn = (card: BoardCardModel): string => `${card.conversationId ?? ''}:${card.turnEndedAt ?? card.state}${card.seenFollowUp ? ':seen' : ''}`
+
 interface CardWords {
     text: string
     /** the agent's own words, not the last line on screen */
@@ -54,9 +61,9 @@ export function useCardWords(card: BoardCardModel, finished = false): CardWords 
     const { display, live } = useWork()
     const quiet = card.state === 'idle' || card.state === 'done'
     const hasTurn = card.turnEndedAt !== undefined || card.quietSince !== undefined
-    const turn = `${card.conversationId ?? ''}:${card.turnEndedAt ?? card.state}`
+    const turn = cardTurn(card)
     const version = live && display.lastLine && quiet && card.chat && hasTurn ? `${turn}:${card.quietSince ?? ''}` : null
-    const last = useLastWords(card.id, turn, version, finished, !!card.remoteHost)
+    const last = useLastWords(card.id, turn, version, finished, card.remoteHost)
     const isSaid = quiet && last.turn === turn && card.lineKind === 'line' && last.words !== ''
     return { text: isSaid ? last.words : card.line, isSaid, reading: version !== null && last.turn !== turn }
 }
@@ -65,7 +72,7 @@ const WORDS_TONE: Record<BoardCardModel['lineKind'], string> = { question: 'text
 
 export const goes = (event: React.MouseEvent): boolean => pressAction(event.detail, hasPrimaryModifier(event)) === 'go'
 
-export function Section({ name, title, count, children }: { name: string; title: string; count: number; children: React.ReactNode }): React.ReactElement {
+export function Section({ name, title, count, children }: { name: string; title: React.ReactNode; count: number; children: React.ReactNode }): React.ReactElement {
     return (
         <section className="mb-6" data-work-section={name}>
             <h2 className="mb-2 flex items-center gap-1.5 text-ds-control font-medium text-ds-ink-2">
@@ -92,14 +99,27 @@ export function Capped<T>({ items, limit, name, className, children }: { items: 
     )
 }
 
+export function Matched({ text }: { text: string }): React.ReactElement {
+    const { highlights } = useWork()
+    if (!highlights?.length) return <>{text}</>
+    return <>{workHighlights(text, highlights).map((part, i) => part.hit
+        ? <mark key={i} className="rounded-sm bg-blue-500/35 text-ds-ink">{part.text}</mark> : part.text)}</>
+}
+
 /** The parts the eye menu adds to a row. */
 function Extras({ card }: { card: BoardCardModel }): React.ReactElement {
-    const { display } = useWork()
+    const { display, highlights } = useWork()
+    const tags = card.tags.map(tag => '#' + tag).join(' ')
+    const tagMatch = highlights?.some(word => tags.normalize('NFC').toLowerCase().includes(word))
+    const prefix = highlights?.filter(word => matchesWorkId(card.id, word)).sort((a, b) => b.length - a.length)[0]
+    const alias = card.bot?.name
+    const aliasMatch = alias && highlights?.some(word => alias.normalize('NFC').toLowerCase().includes(word) && !card.name.normalize('NFC').toLowerCase().includes(word))
     return (
         <>
-            {display.tags && card.tags.length > 0 && <span className="shrink-0 max-w-32 truncate text-gray-500" data-board-card-tags>{card.tags.map(tag => `#${tag}`).join(' ')}</span>}
+            {aliasMatch && <span className="max-w-32 truncate text-ds-ink-2"><Matched text={alias} /></span>}
+            {(display.tags || tagMatch) && card.tags.length > 0 && <span className="shrink-0 max-w-32 truncate text-gray-500" data-board-card-tags><Matched text={tags} /></span>}
             {display.workspace && <span className="shrink-0 max-w-32 truncate text-gray-500" data-board-card-workspace>{card.workspaceName}</span>}
-            {display.sessionId && <span className="shrink-0 font-mono text-gray-500" data-board-card-id>#{shortSessionId(card.id)}</span>}
+            {(display.sessionId || prefix) && <span className="shrink-0 font-mono text-gray-500" data-board-card-id>#{prefix ? <Matched text={prefix} /> : shortSessionId(card.id)}</span>}
             {display.agentLogo && <BoardAgentMark agent={card.agent} templateId={card.templateId} />}
         </>
     )
@@ -130,22 +150,41 @@ const cardAttributes = (card: BoardCardModel): Record<string, string | undefined
     'data-exited': card.exited ? 'true' : undefined
 })
 
+function Pinnable({ card, children }: { card: BoardCardModel; children: React.ReactElement }): React.ReactElement {
+    const { onPin, pinned } = useWork()
+    if (!onPin) return children
+    if (card.bot) return <div className="min-w-0 flex-1 pr-7">{children}</div>
+    const isPinned = pinned?.has(card.id) ?? false
+    const Icon = isPinned ? PinOff : Pin
+    const label = isPinned ? 'Unpin' : 'Pin'
+    return (
+        <div className="group/pin flex min-w-0 flex-1 items-center">
+            {children}
+            <Button iconOnly aria-label={`${label} ${card.name}`} title={label} aria-pressed={isPinned} data-work-pin={card.id}
+                className="opacity-0 group-hover/pin:opacity-100 group-focus-within/pin:opacity-100"
+                onClick={() => onPin(card.id)}><Icon /></Button>
+        </div>
+    )
+}
+
 export const SessionRow = React.memo(function SessionRow({ card }: { card: BoardCardModel }): React.ReactElement {
-    const { display, onShow, peekId } = useWork()
+    const { display, onShow, onOpen, pinned, peekId } = useWork()
     const quiet = card.state === 'idle'
     return (
-        <button type="button" {...cardAttributes(card)} onClick={event => onShow(card.id, goes(event))} title={rowTitle(card, 'Click to open it beside the list')} className={clsx(ROW, 'h-10', peekId === card.id && 'bg-ds-selected')}>
-            <BoardStatusIcon state={card.state} size={14} />
-            <span className="flex w-44 shrink-0 items-center gap-2 min-w-0">
-                {card.bot && <BotFace bot={card.bot} size={18} />}
-                <span className={clsx(NAME, quiet ? 'text-ds-ink-2 !font-normal' : 'text-ds-ink')} data-board-card-name>{card.name}</span>
-                <Marks card={card} />
-            </span>
-            <Words card={card} />
-            <Extras card={card} />
-            {display.leadName && <span className="w-32 shrink-0 truncate text-right text-gray-500" data-board-card-lead>{card.bot ? 'Bot' : card.leadName ?? ''}</span>}
-            {display.time && <span className={AGO} data-board-card-time>{card.ago}</span>}
-        </button>
+        <Pinnable card={card}>
+            <button type="button" {...cardAttributes(card)} onClick={event => (pinned?.has(card.id) ? onOpen : onShow)(card.id, goes(event))} title={rowTitle(card, 'Click to open it beside the list')} className={clsx(ROW, 'h-10', peekId === card.id && 'bg-ds-selected')}>
+                <BoardStatusIcon state={card.state} size={14} />
+                <span className="flex w-44 shrink-0 items-center gap-2 min-w-0">
+                    {card.bot && <BotFace bot={card.bot} size={18} />}
+                    <span className={clsx(NAME, quiet ? 'text-ds-ink-2 !font-normal' : 'text-ds-ink')} data-board-card-name><Matched text={card.name} /></span>
+                    <Marks card={card} />
+                </span>
+                <Words card={card} />
+                <Extras card={card} />
+                {display.leadName && <span className="w-32 shrink-0 truncate text-right text-gray-500" data-board-card-lead><Matched text={card.bot ? 'Bot' : card.leadName ?? ''} /></span>}
+                {display.time && <span className={AGO} data-board-card-time>{card.ago}</span>}
+            </button>
+        </Pinnable>
     )
 })
 
@@ -190,7 +229,7 @@ export function BotRow({ face, card, below, toDo, onOpen, onWake, waking, proble
         >
             <BotFace bot={face} size={24} awake={card !== null} />
             <span className="flex w-36 shrink-0 items-center gap-2 min-w-0">
-                <span className={clsx(NAME, card ? 'text-ds-ink' : 'text-ds-ink-2 !font-normal')} data-board-card-name>{name}</span>
+                <span className={clsx(NAME, card ? 'text-ds-ink' : 'text-ds-ink-2 !font-normal')} data-board-card-name><Matched text={name} /></span>
                 {card && (card.state === 'working' || card.state === 'error') && <BoardStatusIcon state={card.state} size={12} />}
                 {card && <Marks card={card} />}
             </span>
@@ -220,18 +259,20 @@ function MemberDots({ states }: { states: readonly SessionScreenState[] }): Reac
 export function LeadRow({ card, members, onOpen }: { card: BoardCardModel; members: readonly SessionScreenState[]; onOpen: (id: string, go: boolean) => void }): React.ReactElement {
     const { display, peekId } = useWork()
     return (
-        <button type="button" data-work-lead={card.id} {...cardAttributes(card)} onClick={event => onOpen(card.id, goes(event))} title={rowTitle(card, members.length > 0 ? 'Click to open it with its sessions' : 'Click to open it beside the list')} className={clsx(ROW, 'h-11', peekId === card.id && 'bg-ds-selected')}>
-            <BoardStatusIcon state={card.state} size={14} />
-            <span className="flex w-44 shrink-0 items-center gap-1.5 min-w-0">
-                <Flag size={13} className="shrink-0 text-rose-400" />
-                <span className={clsx(NAME, 'text-ds-ink')} data-board-card-name>{card.name}</span>
-                <Marks card={card} />
-            </span>
-            <Words card={card} />
-            <Extras card={card} />
-            {display.counts && <MemberDots states={members} />}
-            {display.time && <span className={AGO} data-board-card-time>{card.ago}</span>}
-        </button>
+        <Pinnable card={card}>
+            <button type="button" data-work-lead={card.id} {...cardAttributes(card)} onClick={event => onOpen(card.id, goes(event))} title={rowTitle(card, members.length > 0 ? 'Click to open it with its sessions' : 'Click to open it beside the list')} className={clsx(ROW, 'h-11', peekId === card.id && 'bg-ds-selected')}>
+                <BoardStatusIcon state={card.state} size={14} />
+                <span className="flex w-44 shrink-0 items-center gap-1.5 min-w-0">
+                    <Flag size={13} className="shrink-0 text-rose-400" />
+                    <span className={clsx(NAME, 'text-ds-ink')} data-board-card-name><Matched text={card.name} /></span>
+                    <Marks card={card} />
+                </span>
+                <Words card={card} />
+                <Extras card={card} />
+                {display.counts && <MemberDots states={members} />}
+                {display.time && <span className={AGO} data-board-card-time>{card.ago}</span>}
+            </button>
+        </Pinnable>
     )
 }
 
@@ -252,17 +293,19 @@ export function TreeRow({ row, card, members, isLead, aside, onToggle }: { row: 
                     </button>
                 )}
             </span>
-            <button type="button" {...cardAttributes(card)} onClick={event => onShow(card.id, goes(event))} title={rowTitle(card, 'Click to open it beside the list')} className={clsx(ROW, 'h-9 !px-2 !gap-2', aside && 'opacity-60', peekId === card.id && 'bg-ds-selected')}>
-                {card.bot && <BotFace bot={card.bot} size={18} />}
-                <BoardStatusIcon state={card.state} size={14} />
-                {isLead && <Flag size={13} className="shrink-0 text-rose-400" />}
-                <span className={clsx(NAME, 'max-w-[45%] shrink-0', card.state === 'idle' ? 'text-ds-ink-2 !font-normal' : 'text-ds-ink')} data-board-card-name>{card.name}</span>
-                <Marks card={card} />
-                <Words card={card} />
-                <Extras card={card} />
-                {display.counts && row.depth > 0 && <MemberDots states={members} />}
-                {display.time && <span className={AGO} data-board-card-time>{card.ago}</span>}
-            </button>
+            <Pinnable card={card}>
+                <button type="button" {...cardAttributes(card)} onClick={event => onShow(card.id, goes(event))} title={rowTitle(card, 'Click to open it beside the list')} className={clsx(ROW, 'h-9 !px-2 !gap-2', aside && 'opacity-60', peekId === card.id && 'bg-ds-selected')}>
+                    {card.bot && <BotFace bot={card.bot} size={18} />}
+                    <BoardStatusIcon state={card.state} size={14} />
+                    {isLead && <Flag size={13} className="shrink-0 text-rose-400" />}
+                    <span className={clsx(NAME, 'max-w-[45%] shrink-0', card.state === 'idle' ? 'text-ds-ink-2 !font-normal' : 'text-ds-ink')} data-board-card-name><Matched text={card.name} /></span>
+                    <Marks card={card} />
+                    <Words card={card} />
+                    <Extras card={card} />
+                    {display.counts && row.depth > 0 && <MemberDots states={members} />}
+                    {display.time && <span className={AGO} data-board-card-time>{card.ago}</span>}
+                </button>
+            </Pinnable>
         </div>
     )
 }

@@ -386,7 +386,7 @@ test("T1822 the Board's choices are taken over, and a filter keeps the leads", a
     await page.evaluate(old => {
         localStorage.setItem('board-display-status', old)
         localStorage.setItem('work-scope', 'all')
-        localStorage.setItem('work-your-turn', JSON.stringify({ 's-onb': { at: 90 } }))
+        localStorage.setItem('work-your-turn', JSON.stringify({ 's-onb': { at: Date.now() - 90_000 }, 's-d1': { at: 90 } }))
     }, old)
     await page.reload()
     await openWork(page)
@@ -396,6 +396,10 @@ test("T1822 the Board's choices are taken over, and a filter keeps the leads", a
     expect(await page.evaluate(() => localStorage.getItem('board-display-status'))).toBe(old)
     await expect.poll(() => ids(page, '[data-work-turn]', 'data-work-turn'), { timeout: 10_000 }).toEqual(['s-onb'])
     await expect(work(page).locator('[data-work-turn="s-onb"] [data-work-turn-text]')).toHaveText('')
+    await expect(work(page).locator('[data-work-finished-toggle]')).toHaveAttribute('aria-expanded', 'false')
+    await work(page).locator('[data-work-finished-toggle]').click()
+    await expect(work(page).locator('[data-work-finished="s-d1"]')).toBeVisible()
+    await work(page).locator('[data-work-finished-toggle]').click()
 
     await ask(page, 's-dev', 'QUESTION')
     await ask(page, 's-ask', 'QUESTION')

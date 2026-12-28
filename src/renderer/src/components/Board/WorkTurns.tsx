@@ -1,14 +1,16 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
+import { ChevronDown, ChevronRight } from 'lucide-react'
+import { lastWordsNow, subscribeLastWords, wantLastWords, type LastWords } from '../../hooks/useLastWords'
 import clsx from 'clsx'
 import { formatAgo } from '../../utils/board'
-import { YOUR_TURN_ROWS_SHOWN, type WorkTurn } from '../../utils/work'
+import { keepsTurn, YOUR_TURN_ROWS_SHOWN, type WorkTurn } from '../../utils/work'
 import { isLinkAllowed } from '../../utils/terminalLinks'
-import { markYourTurnDone } from '../../hooks/useYourTurn'
+import { clearFinished, markYourTurnDone } from '../../hooks/useYourTurn'
 import { BotFace } from '../BotFace'
 import { InboxKeptReply, InboxReplyBox, replyDrafts, replyNeedsLook } from '../Inbox/InboxReply'
 import { Button } from '../ui'
 import { BoardStatusIcon, type BoardCardModel } from './BoardCard'
-import { Capped, goes, Section, useCardWords, useWork } from './WorkRows'
+import { Capped, cardTurn, goes, Matched, Section, useCardWords, useWork } from './WorkRows'
 
 interface Row {
     turn: WorkTurn
@@ -67,8 +69,8 @@ function TurnRow({ turn, card, kept, closed, now, linkSchemes, replying, toggle 
                 {card.bot ? <BotFace bot={card.bot} size={20} /> : <BoardStatusIcon state={turn.kind === 'request' ? 'waiting' : turn.kind === 'error' ? 'error' : 'done'} size={14} />}
                 <button type="button" data-work-turn-open={turn.id} disabled={closed} onClick={event => onOpen(turn.id, goes(event))} title="Click to open it beside the list" className="ds-focus min-w-0 flex-1 rounded py-2 text-left">
                     <span className="flex items-baseline gap-2">
-                        <span className="truncate text-ds-label font-medium text-ds-ink">{card.name}</span>
-                        {card.leadName && <span className="min-w-0 truncate text-ds-ink-2">{card.leadName}</span>}
+                        <span className="truncate text-ds-label font-medium text-ds-ink"><Matched text={card.name} /></span>
+                        {card.leadName && <span className="min-w-0 truncate text-ds-ink-2"><Matched text={card.leadName} /></span>}
                     </span>
                     <span className={clsx('line-clamp-2 break-words', turn.kind === 'error' ? 'text-ds-danger' : 'text-gray-300')} data-work-turn-text>{turn.kind === 'request' ? turn.text : words}</span>
                 </button>
@@ -87,8 +89,114 @@ function TurnRow({ turn, card, kept, closed, now, linkSchemes, replying, toggle 
     )
 }
 
+type Cards = ReadonlyMap<string, BoardCardModel>
+type Results = ReadonlyMap<string, LastWords>
+const FINISHED_OPEN = 'work-finished-open'
+
+function useTurnResults(turns: readonly WorkTurn[], cards: Cards): Results {
+    const { live } = useWork()
+    const [results, setResults] = useState<Results>(() => new Map())
+    useEffect(() => {
+        if (!live) return
+        const wanted = turns.flatMap(({ kind, id }) => {
+            const card = cards.get(id)
+            if (kind !== 'finished' || !card?.chat) return []
+            const turn = cardTurn(card)
+            return [{ id, turn, host: card.remoteHost, version: `${turn}:${card.quietSince ?? ''}` }]
+        })
+        if (!wanted.length) return
+        for (const item of wanted) wantLastWords(item)
+        const publish = (): void => {
+            if (wanted.some(item => lastWordsNow(item.id).turn !== item.turn)) return
+            setResults(previous => previous.size === wanted.length && wanted.every(item => previous.get(item.id) === lastWordsNow(item.id))
+                ? previous : new Map(wanted.map(item => [item.id, lastWordsNow(item.id)])))
+        }
+        publish()
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const unsubscribe = subscribeLastWords(() => {
+            if (timer) return
+            timer = setTimeout(() => {
+                timer = undefined
+                publish()
+            }, 100)
+        })
+        return () => {
+            clearTimeout(timer)
+            unsubscribe()
+        }
+    }, [turns, cards, live])
+    return results
+}
+
+function Finished({ turns, results, cards, now, searching }: {
+    turns: WorkTurn[]; results: Results; cards: Cards; now: number; searching: boolean
+}): React.ReactElement {
+    const { display, onOpen, peekId } = useWork()
+    const [expanded, setExpanded] = useState(() => {
+        try { return localStorage.getItem(FINISHED_OPEN) === 'true' } catch { return false }
+    })
+    const open = expanded || searching
+    const toggle = (): void => {
+        setExpanded(!expanded)
+        try { localStorage.setItem(FINISHED_OPEN, String(!expanded)) } catch {}
+    }
+    const Arrow = open ? ChevronDown : ChevronRight
+    return (
+        <section className="mb-6 text-ds-ink-2" data-work-section="finished">
+            <div className="flex items-center gap-2">
+                <button type="button" data-work-finished-toggle aria-expanded={open} disabled={searching} onClick={toggle} className="ds-focus flex h-9 min-w-0 flex-1 items-center gap-2 rounded text-left hover:text-ds-ink">
+                    <Arrow size={14} />
+                    <span className="shrink-0 font-medium">Finished <span data-work-section-count>{turns.length}</span></span>
+                    <span className="truncate text-gray-500">· automated or over 24h old</span>
+                </button>
+                <Button data-work-finished-clear onClick={() => clearFinished(turns)}>Clear</Button>
+            </div>
+            {open && <div className="-mx-3">{turns.map(({ id, at }) => {
+                const card = cards.get(id)!
+                const result = results.get(id)
+                const via = result?.work?.via
+                const source = via?.client?.toLowerCase() === 'autocron' ? 'Autocron' : via?.from || via?.client || (via ? 'API' : '')
+                return (
+                    <button key={id} type="button" data-work-finished={id} data-work-turn={id} onClick={event => onOpen(id, goes(event))}
+                        className={clsx('ds-focus flex h-10 w-full items-center gap-3 rounded-[7px] px-3 text-left hover:bg-white/[0.045]', peekId === id && 'bg-ds-selected')}>
+                        {card.bot ? <BotFace bot={card.bot} size={18} /> : <BoardStatusIcon state="done" size={14} />}
+                        <span className="max-w-[35%] truncate font-medium text-ds-ink"><Matched text={card.name} /></span>
+                        <span className="min-w-0 flex-1 truncate">{display.lastLine && result?.words}</span>
+                        {source && <span className="max-w-[30%] truncate text-gray-500" title={source}>after {source}</span>}
+                        <span className="w-8 shrink-0 text-right tabular-nums text-gray-500">{formatAgo(at, now)}</span>
+                    </button>
+                )
+            })}</div>}
+        </section>
+    )
+}
+
+export function YourTurn({ turns, cards, now, linkSchemes, matches, searching = false }: {
+    turns: readonly WorkTurn[]; cards: Cards; now: number; linkSchemes: readonly string[]; matches?: (id: string) => boolean; searching?: boolean
+}): React.ReactElement | null {
+    const results = useTurnResults(turns, cards)
+    const waiting: WorkTurn[] = []
+    const finished: WorkTurn[] = []
+    const initial = useWork().live && !results.size && turns.filter(t => t.kind === 'finished' && cards.get(t.id)?.chat).length > 1
+    for (const turn of turns) {
+        const card = cards.get(turn.id)
+        if (!card || (initial && turn.kind === 'finished' && card.chat)) continue
+        const result = results.get(turn.id)
+        const info = card.chat && result?.turn === cardTurn(card) ? result.work : undefined
+        if (turn.kind !== 'finished' || keepsTurn(info, !!card.bot || !!card.talk, turn.at, now, card.checkedThrough, card.seenFollowUp)) waiting.push(turn)
+        else if (!card.seenFollowUp) finished.push(turn)
+    }
+    return (
+        <>
+            <Waiting turns={waiting} matches={matches} cards={cards} now={now} linkSchemes={linkSchemes} />
+            {initial && <p className="mb-6 h-9 text-ds-ink-2" role="status">Checking finished turns…</p>}
+            {finished.length > 0 && <Finished turns={finished} results={results} cards={cards} now={now} searching={searching} />}
+        </>
+    )
+}
+
 /** What waits on the person with no question menu on screen: requests, turns that ended unseen, failed turns. */
-export function YourTurn({ turns, cards, now, linkSchemes, matches }: { matches?: (id: string) => boolean; turns: readonly WorkTurn[]; cards: ReadonlyMap<string, BoardCardModel>; now: number; linkSchemes: readonly string[] }): React.ReactElement | null {
+function Waiting({ turns, cards, now, linkSchemes, matches }: { matches?: (id: string) => boolean; turns: readonly WorkTurn[]; cards: ReadonlyMap<string, BoardCardModel>; now: number; linkSchemes: readonly string[] }): React.ReactElement | null {
     const drafts = replyDrafts.useAll()
     const [open, setOpen] = useState<ReadonlyMap<string, Row>>(new Map())
     const [order, setOrder] = useState<string[]>([])

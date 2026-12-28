@@ -3,7 +3,7 @@ import { ElectronAPI } from '@electron-toolkit/preload'
 import type { ResourceAnswer, ResourceHistoryView, ResourceRange, ResourcesAtView, ResourcesNow } from '../shared/resources'
 import type { WorktreeChanges, FitHereReason, FitHereResult, HostSize } from '../shared/types'
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, WorkspaceFolder, LoopState, LoopUpdatePayload, LoopSession, LoopDetectionConfig, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, NoticeView, NoticeDraft, NoticeCallResult, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, AppPageTabWithStatus } from '../shared/types'
-import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
+import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, ConversationReadOptions, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
 import type { StarMoveResult, StarReach, StarredMessage, StarReopenResult, StarResult, StarTurnRef } from '../shared/stars'
 import type { OtherMacTextHooksAnswer, TextHookInput, TextHookResult, TextHooksState } from '../shared/textHooks'
 import type { ClosedMemo } from '../shared/closedMemos'
@@ -481,7 +481,7 @@ declare global {
             onPhoneStateChanged: (callback: (state: PhoneState) => void) => () => void
             /** a phone ended a session (f683eafe r2): the sidebar's notice */
             onPhoneEndedSession: (callback: (ended: PhoneEndedSession) => void) => () => void
-            getConversation: (sessionId: string, limit?: number) => Promise<ConversationSnapshot | null>
+            getConversation: (sessionId: string, limit?: number, options?: ConversationReadOptions) => Promise<ConversationSnapshot | null>
             subscribeConversation: (sessionId: string) => Promise<void>
             unsubscribeConversation: (sessionId: string) => Promise<void>
             onConversationChanged: (callback: (change: { sessionId: string; revision: number }) => void) => () => void

@@ -646,6 +646,7 @@ export class ControlApiServer {
                 if (name === undefined) throw new ControlApiError(400, 'bad_request', 'name is required')
                 return service.renameSession(params.id, name, { forwarded })
             }),
+            route('POST', '/v1/sessions/:id/pin', ({ params, body }) => service.pinSession(params.id, body.pinned)),
             route('POST', '/v1/sessions/:id/labels', ({ params, body, forwarded }) => {
                 if (body.role === undefined && body.tags === undefined) {
                     throw new ControlApiError(400, 'bad_request', 'Give role, tags or both.')
@@ -695,6 +696,10 @@ export class ControlApiServer {
                 return { ok: true, ...result }
             }),
             route('GET', '/v1/sessions/:id/api-inputs', ({ params }) => service.listApiInputs(params.id)),
+            route('POST', '/v1/sessions/:id/api-inputs', ({ params, body, client, forwarded }) => {
+                rejectUnknownFields(body, ['macId', 'entry'], '/v1/sessions/:id/api-inputs')
+                return service.receiveApiInput(params.id, body, client, forwarded)
+            }),
             route('GET', '/v1/sessions/:id/relations', ({ params }) => service.sessionRelations(params.id)),
             route('POST', '/v1/sessions/:id/relations', ({ params, body }) => {
                 const result = service.addRelation(params.id, body.child)

@@ -1,6 +1,7 @@
 import type { PtyDaemonTerminalInfo } from './ptyDaemon/protocol'
 import type { TerminalSession, Workspace } from '../shared/types'
 import { openersToRelate } from './SessionRelations'
+import { AwaySessionPins } from './AwaySessionPins'
 
 /** The session folder another Mac's sessions are shown in. */
 export const FOREIGN_SESSIONS_FOLDER = 'From other Macs'
@@ -47,7 +48,7 @@ export interface ForeignSessionsDeps {
     store: { get(key: string): unknown; set(key: string, value: unknown): void }
     /** This Mac's daemon's ptys, or null when it does not answer (then nothing is closed). */
     list(): Promise<PtyDaemonTerminalInfo[] | null>
-    open(info: PtyDaemonTerminalInfo): Promise<void>
+    open(info: PtyDaemonTerminalInfo, pinned: boolean): Promise<void>
     close(sessionId: string): void
     /** `openerId` opened `sessionId` on the other Mac and both are sessions here: put them in a relation. */
     relateOpener?(openerId: string, sessionId: string): void
@@ -70,7 +71,11 @@ export class ForeignSessions {
     private readonly dropping = new Set<string>()
     private readonly related = new Set<string>()
 
-    constructor(private readonly deps: ForeignSessionsDeps) {}
+    private readonly pins: AwaySessionPins
+
+    constructor(private readonly deps: ForeignSessionsDeps) {
+        this.pins = new AwaySessionPins(deps.store, 'awayForeignPins')
+    }
 
     settings(): ForeignSessionsSettings {
         return readForeignSessionsSettings(this.deps.store.get('sessionsFromOtherMacs'))
@@ -116,13 +121,16 @@ export class ForeignSessions {
             const live = await this.deps.list()
             if (live === null) return
             const settings = this.settings()
-            const plan = planForeignSessions({ live, sessions: this.sessions(), dismissed: settings.dismissed })
+            const sessions = this.sessions()
+            const plan = planForeignSessions({ live, sessions, dismissed: settings.dismissed })
             if (plan.forget.length) {
                 this.deps.store.set('sessionsFromOtherMacs', { ...settings, dismissed: settings.dismissed.filter((id) => !plan.forget.includes(id)) })
             }
             for (const id of plan.drop) {
                 this.dropping.add(id)
                 try {
+                    const session = sessions.find(s => s.id === id)
+                    if (session?.isPinned && session.fromOtherMac) this.pins.remember(id, [session.fromOtherMac.from])
                     this.deps.setRelationsAside?.(id)
                     this.related.delete(id)
                     this.deps.close(id)
@@ -136,7 +144,7 @@ export class ForeignSessions {
                 if (!this.settings().enabled) break
                 // closed while the one before it opened
                 if (this.settings().dismissed.includes(info.id)) continue
-                await this.deps.open(info).catch((error) => console.warn('[foreign-sessions] could not show', info.id, error))
+                await this.pins.restore(info.id, info.meta!.from!, pinned => this.deps.open(info, pinned)).catch((error) => console.warn('[foreign-sessions] could not show', info.id, error))
             }
             this.deps.bringRelationsBack?.()
             this.relateOpeners(live.filter((t) => t.meta?.from))

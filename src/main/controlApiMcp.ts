@@ -459,6 +459,15 @@ const TOOLS: ToolDefinition[] = [
         }
     },
     {
+        name: 'set_session_pin',
+        description: 'Pin or unpin a session on this Mac, including a session running on another Mac.',
+        inputSchema: {
+            type: 'object',
+            properties: { ...sessionIdProperty, pinned: { type: 'boolean' } },
+            required: ['session_id', 'pinned']
+        }
+    },
+    {
         name: 'set_session_labels',
         description:
             "Set a session's role and/or tags, shown beside its name in the sidebar. Omit a field to keep it; role null clears the role; tags replaces the whole list ([] clears). Does not mark the session as AI-driven.",
@@ -1597,6 +1606,8 @@ async function callTool(
             return JSON.stringify(service.focusSession(str(args, 'session_id', true)!, client, caller), null, 1)
         case 'rename_session':
             return JSON.stringify(await service.renameSession(str(args, 'session_id', true)!, str(args, 'name', true)!, { forwarded }), null, 1)
+        case 'set_session_pin':
+            return JSON.stringify(service.pinSession(str(args, 'session_id', true)!, args.pinned), null, 1)
         case 'set_session_labels': {
             if (args.role === undefined && args.tags === undefined) throw new InvalidParams('Give role, tags or both.')
             return JSON.stringify(await service.setSessionLabels(str(args, 'session_id', true)!, { role: args.role, tags: args.tags }, forwarded), null, 1)

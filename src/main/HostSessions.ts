@@ -5,6 +5,7 @@ import { remoteHostDestination, type RemoteHost } from '../shared/remoteHosts'
 import type { TerminalSession, Workspace } from '../shared/types'
 import { usablePath } from './phone/phoneFileAccess'
 import { openersToRelate } from './SessionRelations'
+import { AwaySessionPins } from './AwaySessionPins'
 
 export const HOST_SESSIONS_POLL_MS = 10_000
 export const HOST_AI_MAX_AGE_MS = 3 * HOST_SESSIONS_POLL_MS
@@ -164,7 +165,7 @@ export interface HostSessionsDeps {
      * (that Mac does not run it), not to take what one of the names shows for what the others would.
      */
     lastNamesOf?(target: string): string[]
-    open(info: PtyDaemonTerminalInfo, host: HostSessionsHost): Promise<void>
+    open(info: PtyDaemonTerminalInfo, host: HostSessionsHost, pinned: boolean): Promise<void>
     close(sessionId: string): void
     /** `openerId` opened `sessionId` on the host and both are sessions here: put them in a relation. */
     relateOpener?(openerId: string, sessionId: string): void
@@ -194,7 +195,11 @@ export class HostSessions {
     /** The host's own sessions that ran at the last look at each host; null when it did not answer. */
     private readonly ran = new Map<string, ReadonlySet<string> | null>()
 
-    constructor(private readonly deps: HostSessionsDeps) {}
+    private readonly pins: AwaySessionPins
+
+    constructor(private readonly deps: HostSessionsDeps) {
+        this.pins = new AwaySessionPins(deps.store, 'awayHostPins')
+    }
 
     settings(): HostSessionsSettings {
         return readHostSessionsSettings(this.deps.store.get('hostSessions'))
@@ -229,6 +234,7 @@ export class HostSessions {
 
     /** That host is in the list no more: what was closed here of it is forgotten, so a later entry for it shows all. That Mac's other names keep theirs. */
     forgetHost(target: string): void {
+        this.pins.forgetHost(target)
         const { dismissed, ended } = this.settings()
         if (dismissed[target] || ended[target]) this.save({ dismissed: withIds(dismissed, target, []), ended: withIds(ended, target, []) })
     }
@@ -273,13 +279,17 @@ export class HostSessions {
                 if (down) this.ran.set(host.target, null)
                 else this.ran.set(host.target, new Set((live ?? []).filter(isHostsOwn).map((t) => t.id)))
                 if (live === null) continue
-                const plan = planHostSessions({ target: host.target, live, sessions: this.sessions(), dismissed: this.noteClosed(host, live) })
-                for (const id of plan.drop) this.letGo(id)
+                const sessions = this.sessions()
+                const plan = planHostSessions({ target: host.target, live, sessions, dismissed: this.noteClosed(host, live) })
+                for (const id of plan.drop) {
+                    if (sessions.find(s => s.id === id)?.isPinned) this.pins.remember(id, this.lastNamesOf(host.target))
+                    this.letGo(id)
+                }
                 for (const info of plan.adopt) {
                     if (!isListed()) break
                     // closed while the one before it opened
                     if (this.isClosed(host.target, info.id)) continue
-                    const isShown = await this.deps.open(info, host).then(() => true, (error) => {
+                    const isShown = await this.pins.restore(info.id, host.target, pinned => this.deps.open(info, host, pinned)).then(() => true, (error) => {
                         console.warn('[host-sessions] could not show', info.id, error)
                         return false
                     })

@@ -217,6 +217,23 @@ export function readApiInputEntries(value: unknown): ApiInputEntry[] {
         optionalText(entry.from) && optionalText(entry.fromName) && optionalText(entry.client)).slice(-MAX_PER_SESSION)
 }
 
+const HASH_FIELDS = ['h', 'literalHash', 'claudeHash', 'claudeNoTabsHash'] as const
+const INPUT_FIELDS = new Set([...HASH_FIELDS, 'at', 'from', 'fromName', 'client'])
+
+export function readSharedApiInput(value: unknown): ApiInputEntry | null {
+    const [entry] = readApiInputEntries([value])
+    if (!entry || !Number.isSafeInteger(entry.at) || entry.at <= 0) return null
+    if (Object.keys(entry).some(key => !INPUT_FIELDS.has(key))) return null
+    if (HASH_FIELDS.some(key => entry[key] !== undefined && !/^[0-9a-f]{32}$/.test(entry[key]))) return null
+    if (entry.from !== undefined && !/^[A-Za-z0-9_-]{1,64}$/.test(entry.from)) return null
+    if ((entry.fromName?.length ?? 0) > 120 || (entry.client?.length ?? 0) > 60) return null
+    return entry
+}
+
+function inputKey(entry: ApiInputEntry): string {
+    return JSON.stringify([entry.at, entry.from, entry.client, ...HASH_FIELDS.map(key => entry[key])])
+}
+
 export class ApiInputLog {
     private readonly sessions = new Map<string, ApiInputEntry[]>()
     private saveTimer: NodeJS.Timeout | null = null
@@ -237,7 +254,7 @@ export class ApiInputLog {
     }
 
     /** The API typed `text` into a session (and pressed Enter), starting at `at`. Empty words are no message. */
-    note(sessionId: string, text: string, origin: ApiInputOrigin = {}, at: number = this.now()): void {
+    note(sessionId: string, text: string, origin: ApiInputOrigin = {}, at: number = this.now()): ApiInputEntry | undefined {
         const { literal, words } = wordForms(text)
         if (!words) return
         const claudeWords = escapeClaudeTags(words)
@@ -256,8 +273,23 @@ export class ApiInputLog {
             ...(origin.callerName && origin.callerId !== sessionId ? { fromName: origin.callerName.slice(0, 120) } : {}),
             ...(origin.client ? { client: origin.client.slice(0, 60) } : {})
         }
+        this.append(sessionId, entry)
+        return entry
+    }
+
+    receive(sessionId: string, entry: ApiInputEntry): boolean {
+        const list = this.entries(sessionId)
+        const key = inputKey(entry)
+        if (list.some(other => inputKey(other) === key)) return false
+        if (list.length >= MAX_PER_SESSION && entry.at < list[0].at) return false
+        this.append(sessionId, entry)
+        return true
+    }
+
+    private append(sessionId: string, entry: ApiInputEntry): void {
         const list = this.sessions.get(sessionId) ?? []
         list.push(entry)
+        if (list.length > 1 && list[list.length - 2].at > entry.at) list.sort((a, b) => a.at - b.at)
         if (list.length > MAX_PER_SESSION) list.splice(0, list.length - MAX_PER_SESSION)
         this.sessions.set(sessionId, list)
         this.scheduleSave()
@@ -269,7 +301,10 @@ export class ApiInputLog {
 
     /** The session's turns with the API's marked (markApiTurns); the same array when it has no entries. `hostEntries`: what the Mac it runs on noted. */
     mark(sessionId: string, turns: ConversationTurn[], nameOf?: (sessionId: string) => string | undefined, agent?: ChatAgent, hostEntries: readonly ApiInputEntry[] = []): ConversationTurn[] {
-        return markApiTurns(turns, hostEntries.length ? [...this.entries(sessionId), ...hostEntries] : this.entries(sessionId), nameOf, agent)
+        const local = this.entries(sessionId)
+        if (!hostEntries.length || !local.length) return markApiTurns(turns, local.length ? local : hostEntries, nameOf, agent)
+        const here = new Set(local.map(inputKey))
+        return markApiTurns(turns, [...local, ...hostEntries.filter(entry => !here.has(inputKey(entry)))], nameOf, agent)
     }
 
     /** The session is gone for good. */

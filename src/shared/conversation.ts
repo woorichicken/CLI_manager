@@ -317,7 +317,21 @@ export function retryWords(retry: AgentRetry): string {
     return `Retrying${attempt} — ${retry.reason}`
 }
 
+export interface ConversationReadOptions {
+    work?: boolean
+}
+
+export interface WorkTurnInfo {
+    lastHumanAt?: number
+    previousHumanTurnAt?: number
+    previousAskAt?: number
+    unknown: boolean
+    asks: boolean
+    via?: ConversationTurn['via']
+}
+
 export interface ConversationSnapshot {
+    work?: WorkTurnInfo
     sessionId: string
     /** the session's sidebar name (an answer's «Copy for agent» names it — fb-1123 45127b82) */
     sessionName?: string

@@ -54,6 +54,9 @@ export function useBoardCards({ active, entries, statuses, peeks, marks, leads, 
                 ...line,
                 ago: formatAgo(peek?.lastOutputAt, now),
                 agent: chatAgentOf(session.cliToolName) ?? session.remote?.conversation?.agent ?? agentOfCommand(session.cliCommand ?? session.initialCommand ?? session.remote?.command),
+                talk: session.role === 'talk',
+                seenFollowUp: marks[session.id]?.seenFollowUp,
+                checkedThrough: marks[session.id]?.checkedThrough,
                 chat: isAgentSession(session),
                 conversationId: session.remote?.conversation?.id ?? session.cliSessionId,
                 turnEndedAt: marks[session.id]?.at,
@@ -77,7 +80,7 @@ export function useBoardCards({ active, entries, statuses, peeks, marks, leads, 
 
 function sameCard(a: BoardCardModel, b: BoardCardModel): boolean {
     return a.name === b.name && a.state === b.state && a.line === b.line && a.lineKind === b.lineKind && a.ago === b.ago
-        && a.agent === b.agent && a.chat === b.chat && a.conversationId === b.conversationId && a.quietSince === b.quietSince && a.turnEndedAt === b.turnEndedAt && a.templateId === b.templateId
+        && a.agent === b.agent && a.talk === b.talk && a.seenFollowUp === b.seenFollowUp && a.checkedThrough === b.checkedThrough && a.chat === b.chat && a.conversationId === b.conversationId && a.quietSince === b.quietSince && a.turnEndedAt === b.turnEndedAt && a.templateId === b.templateId
         && a.leadName === b.leadName && a.workspaceName === b.workspaceName
         && a.remoteHost === b.remoteHost && a.remoteCwd === b.remoteCwd && a.exited === b.exited && a.bot?.name === b.bot?.name && a.bot?.picture === b.bot?.picture && a.bot?.displayName === b.bot?.displayName && a.bot?.hostId === b.bot?.hostId
         && a.tags.join('\n') === b.tags.join('\n')

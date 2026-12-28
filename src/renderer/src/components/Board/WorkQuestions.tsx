@@ -14,7 +14,7 @@ import { useConversation } from '../ChatView/useConversation'
 import { ItemAskBox } from '../Checklists/ItemAskBox'
 import { Button } from '../ui'
 import { BoardStatusIcon, type BoardCardModel } from './BoardCard'
-import { Capped, goes, Section, useWork } from './WorkRows'
+import { Capped, goes, Matched, Section, useWork } from './WorkRows'
 
 /** Claude Code's row under its menu; the card's own field says the same */
 const CHAT_ABOUT_THIS = 'Chat about this'
@@ -135,8 +135,8 @@ function QuestionHead({ mark, name, by, ago }: { mark: React.ReactNode; name: st
     return (
         <span className="flex items-center gap-2 text-ds-ink-2">
             {mark}
-            <b className="truncate font-medium text-gray-300" data-work-question-name>{name}</b>
-            <span className="min-w-0 truncate">{by}</span>
+            <b className="truncate font-medium text-gray-300" data-work-question-name><Matched text={name} /></b>
+            <span className="min-w-0 truncate"><Matched text={by} /></span>
             <span className="ml-auto shrink-0 tabular-nums">{ago}</span>
         </span>
     )
