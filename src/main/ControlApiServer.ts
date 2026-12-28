@@ -6,6 +6,7 @@ import { homedir } from 'os'
 import { join } from 'path'
 import type { HookRequest } from '../shared/textHooks'
 import { CALLER_SESSION_HEADER, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API } from '../shared/types'
+import { NOTICE_REPLY_FEATURE } from './NoticeStore'
 import { FIRST_PROMPT_FEATURES } from './firstPrompt'
 import { ControlApiError, ControlApiService, ControlApiStore } from './ControlApiService'
 import { AGENT_STARTING_CODE } from './remoteResume'
@@ -496,7 +497,7 @@ export class ControlApiServer {
         const itemNow = ({ checklist, item }: Record<string, string>): string => service.checklistItemRev(checklist, item)
         return [
             route('GET', '/v1/health', () => ({
-                ok: true, app: 'CLI Manager', version: this.options.appVersion, features: ['cron-run-expect', CHECKLIST_TAGS_FEATURE, CRON_OWNER_BOT_FEATURE, 'input-require-agent', ...FIRST_PROMPT_FEATURES]
+                ok: true, app: 'CLI Manager', version: this.options.appVersion, features: ['cron-run-expect', CHECKLIST_TAGS_FEATURE, CRON_OWNER_BOT_FEATURE, 'input-require-agent', NOTICE_REPLY_FEATURE, ...FIRST_PROMPT_FEATURES]
             })),
             route('POST', HOST_CATALOG_ROUTE, ({ body }) => service.exchangeHostCatalog(body)),
             route('GET', '/v1/workspaces', ({ query }) => service.listWorkspaces(query.get('query') ?? undefined)),

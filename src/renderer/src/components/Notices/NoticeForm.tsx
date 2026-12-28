@@ -61,8 +61,9 @@ const sameSet = (a: ReadonlySet<string>, b: readonly string[]): boolean => a.siz
 /** A new notice, or a change of one: the words, who gets them, and how long they last. Main types them; nothing is typed here. */
 export function NoticeForm({ sessions: openSessions, folders, macs, grouped, onPost, onCancel, editing, onSave }: NoticeFormProps): React.ReactElement {
     // as the notice was when the form opened: what is different from this is what gets saved
-    const [before] = useState(() => ({ ...(editing ? chosenOf(editing.target) : { who: 'all' as const, picked: [] }), text: editing?.text ?? '' }))
+    const [before] = useState(() => ({ ...(editing ? chosenOf(editing.target) : { who: 'all' as const, picked: [] }), text: editing?.text ?? '', requestReply: editing?.requestReply ?? false }))
     const [text, setText] = useState(before.text)
+    const [requestReply, setRequestReply] = useState(before.requestReply)
     const [who, setWho] = useState<WhoOrNow>(before.who)
     const [picked, setPicked] = useState<Set<string>>(new Set(before.picked))
     const [query, setQuery] = useState('')
@@ -152,13 +153,14 @@ export function NoticeForm({ sessions: openSessions, folders, macs, grouped, onP
         if (length === 'days' && !daysValid) return setError(`Days must be a whole number from 1 (today only) to ${MAX_DAYS}.`)
         const changes: Partial<NoticeDraft> = {
             ...(text.trim() !== before.text ? { text } : {}),
+            ...(requestReply !== before.requestReply ? { requestReply } : {}),
             ...(kept ? {} : { target: to }),
             ...(until !== lastDay ? { until } : {})
         }
         if (editing && Object.keys(changes).length === 0) return onCancel()
         setPosting(true)
         setError(null)
-        const refused = editing ? await onSave!(changes) : await onPost({ text, target: to, until, ...(asksMacs ? { macs: onMacs } : {}) })
+        const refused = editing ? await onSave!(changes) : await onPost({ text, requestReply, target: to, until, ...(asksMacs ? { macs: onMacs } : {}) })
         setPosting(false)
         if (refused) setError(refused)
     }
@@ -174,6 +176,10 @@ export function NoticeForm({ sessions: openSessions, folders, macs, grouped, onP
                 rows={3}
                 className="w-full resize-y rounded bg-black/30 border border-white/10 px-2 py-1.5 text-sm text-gray-100 placeholder:text-gray-500 outline-none focus:border-blue-400/60"
             />
+            <label className="flex items-center gap-2 text-ds-control text-ds-ink cursor-pointer">
+                <input type="checkbox" checked={requestReply} onChange={(event) => setRequestReply(event.target.checked)} />
+                Ask for a reply after the current task
+            </label>
             <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="Who gets it">
                 <span className="text-[11px] uppercase tracking-wider text-gray-500 mr-1">To</span>
                 {before.who === 'now' && (

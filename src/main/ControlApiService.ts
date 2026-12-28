@@ -75,6 +75,8 @@ import { SessionRelations } from './SessionRelations'
 import { SessionFolders, SESSION_FOLDERS_CHANNEL } from './SessionFolders'
 import { checkInboxInput, InboxStore } from './InboxStore'
 import { REACHED_MAX,
+    NOTICE_REPLY_FEATURE,
+    supportsNoticeReply,
     checkNoticeTarget,
     checkNoticeText,
     checkNoticeUntil,
@@ -248,6 +250,15 @@ function isMemoRoute(path: string): boolean {
         return /^\/v1\/sessions\/[^/]+\/memo\/?$/i.test(decodeURIComponent(path.split('?')[0]))
     } catch {
         return true
+    }
+}
+
+function needsNoticeReply(method: string, path: string, body?: Buffer): boolean {
+    if (!body || (method !== 'POST' && method !== 'PATCH') || !/^\/v1\/notices(?:\/[^/]+)?\/?$/.test(path.split('?')[0])) return false
+    try {
+        return JSON.parse(body.toString('utf8'))?.requestReply !== undefined
+    } catch {
+        return false
     }
 }
 
@@ -946,6 +957,13 @@ const NOTICE_ID = /^[A-Za-z0-9_-]{1,64}$/
 const NOTICE_NAME_MAX = 64
 const NOTICE_LIST_MAX = REACHED_MAX
 const badNotice = (what: string): ControlApiError => new ControlApiError(400, 'bad_request', what)
+
+const NOTICE_REPLY_UNSUPPORTED = 'Update CLI Manager on the other Mac to change whether a notice asks for a reply.'
+
+function noticeReply(value: unknown): boolean {
+    if (value !== undefined && typeof value !== 'boolean') throw badNotice('requestReply must be a boolean')
+    return value === true
+}
 
 function noticeOrigin(value: unknown): NoticeOrigin {
     const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
@@ -4100,7 +4118,9 @@ export class ControlApiService {
         if (/^\/v1\/hook-copies\/?(?:\?|$)/i.test(path)) throw new ControlApiError(403, 'forbidden', 'Only group members can exchange hooks directly.')
         if (!input.ownMemo && method !== 'GET' && isMemoRoute(path)) throw memoNotWritable()
         if (!this.deps.remoteApi) throw new ControlApiError(503, 'unavailable', 'Calling another Mac\'s API is not available in this build.')
-        if (needsChecklistTags(method, path, input.body)) {
+        const requiresReply = needsNoticeReply(method, path, input.body)
+        if (requiresReply || needsChecklistTags(method, path, input.body)) {
+            const feature = requiresReply ? NOTICE_REPLY_FEATURE : CHECKLIST_TAGS_FEATURE
             const health = await this.forwardToHost(ref, { method: 'GET', path: '/v1/health', client: input.client, signal: input.signal })
             let features: unknown
             try {
@@ -4108,8 +4128,8 @@ export class ControlApiService {
             } catch {
                 features = undefined
             }
-            if (health.status !== 200 || !Array.isArray(features) || !features.includes(CHECKLIST_TAGS_FEATURE)) {
-                throw new ControlApiError(409, 'needs_update', CHECKLIST_TAGS_UNSUPPORTED)
+            if (health.status !== 200 || !Array.isArray(features) || !features.includes(feature)) {
+                throw new ControlApiError(409, 'needs_update', requiresReply ? NOTICE_REPLY_UNSUPPORTED : CHECKLIST_TAGS_UNSUPPORTED)
             }
         }
         try {
@@ -4229,6 +4249,7 @@ export class ControlApiService {
         const target = this.checkTarget(body.to ?? body.target)
         const notice = store.create({
             text: text.text,
+            requestReply: noticeReply(body.requestReply),
             target,
             macs: this.checkMacs(body.macs, target),
             macsChosen: body.macs !== undefined,
@@ -4246,6 +4267,7 @@ export class ControlApiService {
         const notice = store.get(this.requireNotice(id))!
         if (notice.releasedAt !== undefined) throw new ControlApiError(409, 'released', 'This notice was released; make a new one.')
         const patch: NoticePatch = {}
+        if (body.requestReply !== undefined) patch.requestReply = noticeReply(body.requestReply)
         if (body.text !== undefined) {
             const text = checkNoticeText(body.text)
             if (!text.ok) throw new ControlApiError(400, 'bad_request', text.message)
@@ -4264,7 +4286,7 @@ export class ControlApiService {
             patch.macs = this.checkMacs(chosen, target)
             patch.macsChosen = body.macs !== undefined
         }
-        if (Object.keys(patch).length === 0) throw new ControlApiError(400, 'bad_request', 'Give text, to, until, days or untilReleased to change.')
+        if (Object.keys(patch).length === 0) throw new ControlApiError(400, 'bad_request', 'Give text, requestReply, to, until, days or untilReleased to change.')
         store.update(notice.id, { ...patch, fromWindow })
         return { notice: this.describeNotice(notice.id)! }
     }
@@ -4309,6 +4331,12 @@ export class ControlApiService {
         }
         if (!origin) return change === 'update' ? this.updateNotice(id, body, fromWindow) : change === 'release' ? this.releaseNotice(id, body, fromWindow) : this.removeNotice(id)
         if (!this.deps.askOwner) throw new ControlApiError(409, 'made_elsewhere', `This notice was made on ${origin.name}; change it there.`)
+        if (change === 'update' && body.requestReply !== undefined) {
+            noticeReply(body.requestReply)
+            const health = await this.deps.readOwner?.(origin.id, '/v1/health')
+            if (health && !health.ok) throw new ControlApiError(health.status ?? 502, health.code ?? `owner_${health.why}`, health.message)
+            if (!supportsNoticeReply(health?.body)) throw new ControlApiError(409, 'needs_update', NOTICE_REPLY_UNSUPPORTED)
+        }
         const path = `/v1/notices/${encodeURIComponent(id)}`
         const result = await this.deps.askOwner(origin.id, change === 'remove'
             ? { method: 'DELETE', path }
@@ -4357,7 +4385,7 @@ export class ControlApiService {
         if (releaseText && !releaseText.ok) throw badNotice(releaseText.message)
         const sessions = this.noticeSessionList()
         const taken = store.receive({
-            id, text: text.text, target: target.target, until: sent.until as string | null, createdAt, updatedAt, reached: ids('reached'),
+            id, text: text.text, requestReply: noticeReply(sent.requestReply), target: target.target, until: sent.until as string | null, createdAt, updatedAt, reached: ids('reached'),
             ...(releasedAt ? { releasedAt, releaseTo: ids('releaseTo') } : {}), ...(releaseText?.ok ? { releaseText: releaseText.text } : {})
         }, origin, new Set(sessions.filter((session) => !session.runsOn).map((session) => session.id)))
         if (taken === 'full') throw new ControlApiError(409, 'too_many', 'Too many notices here. Remove ended ones first.')

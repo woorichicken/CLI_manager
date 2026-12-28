@@ -35,7 +35,7 @@ When you coordinate work across sessions, keep the plan in a checklist the user 
 
 When the user explicitly asks to split the conversation — to move one topic into a new session and keep going here ("split this off", "fork this into a new session", "세션 나눠줘") — call fork_session on the session the conversation is in (your own: $CLIMANAGER_SESSION_ID), not open_session with the context retyped. scope "whole" (the default) gives the new session the agent's own fork of the whole conversation (Claude --fork-session, Codex fork); "excerpt" starts a fresh agent whose first message is the last few turns, copied. Put what the new session should work on in message. The new session opens in the background under this one in Related; tell the user its name. Do not split on your own initiative.
 
-The user may post session notices — «today, Claude runs on the work account» — that CLI Manager types into sessions with "[Notice · …]" in front. Take one as standing context, do not reply to it, and go on with your work. When you start and after your context is compacted, list_notices mine: true shows the ones in effect for you.
+The user may post session notices — «today, Claude runs on the work account» — that CLI Manager types into sessions with "[Notice · …]" in front. Use it as standing context. Reply after your current task only if the notice asks for a reply. When you start and after your context is compacted, list_notices mine: true shows the ones in effect for you.
 
 When you need the user's hands — sign in to something in a browser, review a page or a diff, answer a question you cannot decide — call inbox_notify. The request appears in CLI Manager's inbox. Opening your session leaves it unread. Keep the text to one line saying what to do and put the page in url.
 
@@ -786,7 +786,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'add_notice',
         description:
-            "Make a session notice. CLI Manager types it once into each target agent session while the agent rests (never into a shell, never over a question or a draft), with \"[Notice · until MM-DD]\" in front and a line saying not to reply. Sessions opened while it lasts get it too. Give how long: until (YYYY-MM-DD), days (1 = today only) or until_released: true. Give who: all, or sessions, folders, tags, roles. It goes to every Mac listed in Settings › Remote hosts, each typing into its own sessions, unless macs says otherwise.",
+            "Make a session notice. CLI Manager types it once into each target agent session while the agent rests (never into a shell, never over a question or a draft), with \"[Notice · until MM-DD]\" in front and a line saying no reply is needed unless request_reply is true. Sessions opened while it lasts get it too. Give how long: until (YYYY-MM-DD), days (1 = today only) or until_released: true. Give who: all, or sessions, folders, tags, roles. It goes to every Mac listed in Settings › Remote hosts, each typing into its own sessions, unless macs says otherwise.",
         inputSchema: {
             type: 'object',
             properties: {
@@ -799,6 +799,7 @@ const TOOLS: ToolDefinition[] = [
                 roles: { type: 'array', items: { type: 'string', enum: ['lead', 'work', 'talk', 'watch'] } },
                 until: { type: 'string', description: 'Last day it is pushed, YYYY-MM-DD.' },
                 days: { type: 'number', description: 'How many days, today included.' },
+                request_reply: { type: 'boolean', description: 'Ask for a reply after the current task.' },
                 until_released: { type: 'boolean', description: 'Until release_notice.' }
             },
             required: ['text']
@@ -806,7 +807,7 @@ const TOOLS: ToolDefinition[] = [
     },
     {
         name: 'update_notice',
-        description: 'Change a notice\'s text, target or how long it lasts. Sessions it already reached are not typed into again.',
+        description: 'Change a notice\'s text, reply request, target or how long it lasts. Sessions it already reached are not typed into again.',
         inputSchema: {
             type: 'object',
             properties: {
@@ -819,6 +820,7 @@ const TOOLS: ToolDefinition[] = [
                 roles: { type: 'array', items: { type: 'string' } },
                 until: { type: 'string' },
                 days: { type: 'number' },
+                request_reply: { type: 'boolean', description: 'Ask for a reply after the current task.' },
                 until_released: { type: 'boolean' }
             },
             required: ['notice_id']
@@ -1379,6 +1381,8 @@ function hookArgs(args: Record<string, unknown>): Record<string, unknown> {
 /** add_notice / update_notice arguments as the REST body: a `to` object when any target key is given. */
 function noticeArgs(args: Record<string, unknown>, creating: boolean): Record<string, unknown> {
     const body: Record<string, unknown> = {}
+    const requestReply = bool(args, 'request_reply')
+    if (requestReply !== undefined) body.requestReply = requestReply
     const text = str(args, 'text', creating)
     if (text !== undefined) body.text = text
     const to: Record<string, unknown> = {}

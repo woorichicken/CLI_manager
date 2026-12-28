@@ -1,7 +1,8 @@
 import type { Notice, NoticeSessionView } from '../shared/types'
+import type { OwnerCallResult } from './OwnerCalls'
 import type { HostSessionsHost } from './HostSessions'
 import { remoteAnswerError } from './RemoteControlApi'
-import { noticeActive, noticeGoesTo, REACHED_MAX, reachedSessions, type NoticeFromMac, type NoticeMac, type NoticeOrigin, type NoticeStore } from './NoticeStore'
+import { noticeActive, noticeGoesTo, supportsNoticeReply, REACHED_MAX, reachedSessions, type NoticeFromMac, type NoticeMac, type NoticeOrigin, type NoticeStore } from './NoticeStore'
 
 export const NOTICE_SHARE_TICK_MS = 10_000
 /** An app that has no route for notices is asked again after this: it may have been updated. */
@@ -37,6 +38,7 @@ export interface NoticeShareDeps {
     apiOn?(): boolean
     /** Lines are being typed: which sessions they went into is not known yet. */
     typing?(): boolean
+    readOwner?(macId: string, path: string): Promise<OwnerCallResult>
     call(host: HostSessionsHost, path: string, body: unknown): Promise<{ status: number; body: Buffer }>
     tickMs?: number
     now?: () => number
@@ -51,6 +53,7 @@ interface CopyThere {
 function forMac(notice: Notice): NoticeFromMac {
     return {
         id: notice.id, text: notice.text, target: notice.target, until: notice.until, createdAt: notice.createdAt, updatedAt: notice.updatedAt, reached: reachedSessions(notice),
+        ...(notice.requestReply && notice.releasedAt === undefined ? { requestReply: true } : {}),
         ...(notice.releasedAt !== undefined ? { releasedAt: notice.releasedAt, releaseTo: (notice.releaseTo ?? []).slice(-REACHED_MAX) } : {}),
         ...(notice.releaseText ? { releaseText: notice.releaseText } : {})
     }
@@ -65,6 +68,7 @@ function forMac(notice: Notice): NoticeFromMac {
  */
 export class NoticeShare {
     private timer: ReturnType<typeof setInterval> | null = null
+    private readonly noReplyUntil = new Map<string, number>()
     private readonly older = new Map<string, number>()
     private readonly busy = new Map<string, { again: boolean; run?: Promise<void> }>()
     /** By Mac id: the notices it was told to keep since it last answered. */
@@ -95,6 +99,7 @@ export class NoticeShare {
         if (this.known && now - this.known.at < MACS_KEPT_MS) return this.known.macs
         const here = this.deps.apiOn?.() === false
         const macs = this.deps.macs().map((mac): NoticeMac => ({
+            ...(mac.id && this.noReplyUntil.has(mac.id) ? { needsReplyUpdate: true } : {}),
             id: mac.id, name: mac.name, targets: mac.targets, takes: this.takes(mac), ...(here ? { apiOff: 'here' } : mac.apiOff ? { apiOff: 'there' } : {}), ...(mac.outside ? { outside: true as const } : {})
         }))
         this.known = { at: now, macs }
@@ -158,6 +163,7 @@ export class NoticeShare {
     }
 
     private belongs(notice: Notice, mac: NoticeShareMac): boolean {
+        if (notice.requestReply && notice.releasedAt === undefined && this.noReplyUntil.has(mac.id!)) return false
         if (mac.outside) return !notice.origin && notice.releasedAt !== undefined && !!notice.delivered?.[mac.id!]
         return !notice.origin && noticeGoesTo(notice, mac.id!) && (noticeActive(notice, new Date(this.now())) || !!notice.delivered?.[mac.id!])
     }
@@ -169,6 +175,18 @@ export class NoticeShare {
 
     private async bring(mac: NoticeShareMac, macId: string, rows: boolean): Promise<void> {
         const { store } = this.deps
+        let canRequestReply = false
+        if ((this.noReplyUntil.get(macId) ?? 0) <= this.now()) {
+            this.noReplyUntil.delete(macId)
+            const pending = store.list().some(notice => notice.requestReply && notice.releasedAt === undefined &&
+                this.belongs(notice, mac) && notice.delivered?.[macId]?.version !== notice.updatedAt)
+            if (pending) {
+                const health = await this.deps.readOwner?.(macId, '/v1/health')
+                canRequestReply = !!health?.ok && supportsNoticeReply(health.body)
+                if (health?.ok && !canRequestReply) this.noReplyUntil.set(macId, this.now() + NOTICE_OLDER_RETRY_MS)
+                this.known = null
+            }
+        }
         if (!(await this.readLeaving(mac, macId))) return
         const meant = store.list().filter((notice) => this.belongs(notice, mac))
         const ids = new Set(meant.map((notice) => notice.id))
@@ -186,6 +204,7 @@ export class NoticeShare {
             const notice = store.get(id)
             const has = notice?.delivered?.[macId]
             if (!notice || !this.belongs(notice, mac) || has?.version === notice.updatedAt) continue
+            if (notice.requestReply && notice.releasedAt === undefined && !canRequestReply) continue
             // a line on its way into one of that Mac's sessions is not noted yet; the next round names it
             if (!has && this.deps.typing?.()) continue
             const version = notice.updatedAt // an edit while it is on its way is a version of its own

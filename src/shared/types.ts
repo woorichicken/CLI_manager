@@ -1621,6 +1621,7 @@ export interface Notice {
     id: string
     /** What the person wrote, as written (one or more lines). */
     text: string
+    requestReply?: boolean
     target: NoticeTarget
     /** Last day it is pushed, YYYY-MM-DD in this Mac's time zone (inclusive); null: until released. */
     until: string | null
@@ -1670,7 +1671,7 @@ export interface NoticeMacView {
      * sent: it has the notice · waiting: it gets it when it answers · older: its app
      * cannot take one, this Mac types there · api_off_*: nothing goes there while that Control API is off.
      */
-    state: 'sent' | 'waiting' | 'older' | 'api_off_here' | 'api_off_there'
+    state: 'sent' | 'waiting' | 'older' | 'needs_update' | 'api_off_here' | 'api_off_there'
 }
 
 /** What a notice's list shows for one session. */
@@ -1703,6 +1704,7 @@ export interface PtyDaemonRunning {
 export interface NoticeView {
     id: string
     text: string
+    requestReply?: boolean
     target: NoticeTarget
     /** One line naming the target: "All sessions", "2 sessions · tag batch-1". */
     targetLabel: string
@@ -1729,6 +1731,7 @@ export type NoticeCallResult = { ok: true } | { ok: false; message: string }
 /** What the Notices tab sends to create or edit a notice. `until`: a date, or null for until released. */
 export interface NoticeDraft {
     text: string
+    requestReply?: boolean
     target: NoticeTarget
     macs?: NoticeMacs
     until: string | null

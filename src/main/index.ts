@@ -1961,6 +1961,7 @@ const hookShare: TextHookShareService = new TextHookShareService({
 })
 noticeShare = new NoticeShare({
     store: notices,
+    readOwner: (macId, path) => ownerCalls.read(macId, path),
     me: () => hostCatalog.me,
     macs: () => hostCatalog.listedMacs().map((mac) => ({ ...mac, outside: !hostCatalog.inRange(mac.id ?? '') })),
     apiOn: () => controlApiServer.state().running,
@@ -6528,7 +6529,7 @@ app.whenReady().then(async () => {
     }
     const noticeBody = (draft: unknown): Record<string, unknown> => {
         const d = (draft && typeof draft === 'object' ? draft : {}) as Partial<NoticeDraft>
-        return { text: d.text, to: d.target, ...(d.macs !== undefined ? { macs: d.macs } : {}), ...(d.until === null ? { untilReleased: true } : { until: d.until }) }
+        return { text: d.text, requestReply: d.requestReply, to: d.target, ...(d.macs !== undefined ? { macs: d.macs } : {}), ...(d.until === null ? { untilReleased: true } : { until: d.until }) }
     }
     ipcMain.handle('create-notice', (_e, draft: unknown) => noticeCall(() => controlApiService.createNotice(noticeBody(draft), 'app', undefined, true)))
     const changeNotice = async (...change: Parameters<ControlApiService['changeNotice']>): Promise<{ ok: true } | { ok: false; message: string }> =>

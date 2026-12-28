@@ -55,6 +55,7 @@ export function noticeMacLabel(mac: NoticeMacView): string {
     if (mac.state === 'sent') return `${mac.name} has it`
     if (mac.state === 'api_off_here') return `${mac.name}: not sent — this Mac's Control API is off (Settings › Agents)`
     if (mac.state === 'api_off_there') return `${mac.name}: not sent — its Control API is off (Settings › Agents there)`
+    if (mac.state === 'needs_update') return `Update CLI Manager on ${mac.name} to send this reply request`
     if (mac.state === 'older') return `${mac.name} runs an older app · typed from here`
     return `${mac.name} gets it when it answers`
 }
@@ -95,6 +96,7 @@ export function noticeForAgent(notice: NoticeView): string {
         '',
         notice.text,
         '',
+        ...(notice.requestReply && notice.status === 'active' ? ['Reply requested after the current task.'] : []),
         `For: ${notice.targetLabel}`,
         ...chosen,
         `Until: ${until}`,

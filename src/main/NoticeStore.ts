@@ -16,6 +16,12 @@ import type { RelationStore } from './SessionRelations'
 
 export const NOTICES_KEY = 'notices'
 export const NOTICES_CHANNEL = 'notices'
+export const NOTICE_REPLY_FEATURE = 'notice-request-reply'
+
+export function supportsNoticeReply(health: unknown): boolean {
+    const features = (health as { features?: unknown } | null)?.features
+    return Array.isArray(features) && features.includes(NOTICE_REPLY_FEATURE)
+}
 
 /** What the person writes. Longer is refused, not cut: a notice cut mid-sentence says something else. */
 export const NOTICE_TEXT_MAX = 2000
@@ -37,7 +43,8 @@ export const NOTICE_WORDS = {
     noticeUntilReleased: '[Notice · until released]',
     released: '[Notice released]',
     releasedDefault: (text: string) => `This notice no longer applies: ${text}`,
-    tail: '(No reply needed — keep doing what you were doing.)'
+    tail: '(No reply needed — keep doing what you were doing.)',
+    reply: '(Please reply after you finish what you are doing.)'
 } as const
 
 const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/
@@ -78,12 +85,8 @@ export function noticePrefix(until: string | null): string {
     return until === null ? NOTICE_WORDS.noticeUntilReleased : NOTICE_WORDS.noticeUntil(until.slice(5))
 }
 
-/**
- * What is typed into a session: the prefix, the person's text, and the tail asking the agent not to answer.
- * One line stays one line (no paste needed); several lines keep their breaks, the tail on its own line.
- */
-export function noticeLine(notice: Pick<Notice, 'text' | 'until'>): string {
-    return joinLine(noticePrefix(notice.until), notice.text)
+export function noticeLine(notice: Pick<Notice, 'text' | 'until' | 'requestReply'>): string {
+    return joinLine(noticePrefix(notice.until), notice.text, notice.requestReply === true)
 }
 
 export function releaseLine(notice: Pick<Notice, 'text' | 'releaseText'>): string {
@@ -91,9 +94,10 @@ export function releaseLine(notice: Pick<Notice, 'text' | 'releaseText'>): strin
     return joinLine(NOTICE_WORDS.released, body)
 }
 
-function joinLine(prefix: string, text: string): string {
+function joinLine(prefix: string, text: string, requestReply = false): string {
+    const tail = requestReply ? NOTICE_WORDS.reply : NOTICE_WORDS.tail
     const body = text.trim()
-    return body.includes('\n') ? `${prefix} ${body}\n${NOTICE_WORDS.tail}` : `${prefix} ${body} ${NOTICE_WORDS.tail}`
+    return `${prefix} ${body}${body.includes('\n') ? '\n' : ' '}${tail}`
 }
 
 /** What a target needs to know about a session. */
@@ -119,6 +123,7 @@ export interface NoticeMac {
     name: string
     targets: string[]
     takes: TakesNotices
+    needsReplyUpdate?: boolean
     /** Nothing goes there while this holds: this Mac's Control API is off, or that Mac's is. */
     apiOff?: 'here' | 'there'
     /** Not in the person's group (decision 0035): it gets nothing new, only the end of what it was given before. */
@@ -371,6 +376,7 @@ export function viewNotice(
     return {
         id: notice.id,
         text: notice.text,
+        requestReply: notice.requestReply === true,
         target: notice.target,
         targetLabel: describeTarget(notice.target, names.folder),
         until: notice.until,
@@ -412,16 +418,21 @@ function takeReached(named: readonly string[], known: readonly string[]): string
 
 function macViews(notice: Notice, macs: readonly NoticeMac[], active: boolean): NoticeMacView[] {
     const views: NoticeMacView[] = []
+    const pending = (mac?: NoticeMac): NoticeMacView['state'] => {
+        if (mac?.apiOff) return `api_off_${mac.apiOff}`
+        if (active && notice.requestReply && mac?.needsReplyUpdate) return 'needs_update'
+        return 'waiting'
+    }
     for (const [id, mac] of Object.entries(notice.delivered ?? {})) {
         if (!noticeMacWanted(notice, { id })) continue
         const now = macs.find((entry) => entry.id === id)
         if (now?.outside && active) continue
-        views.push({ name: mac.name, state: mac.version === notice.updatedAt ? 'sent' : now?.apiOff ? `api_off_${now.apiOff}` : 'waiting' })
+        views.push({ name: mac.name, state: mac.version === notice.updatedAt ? 'sent' : pending(now) })
     }
     if (!active) return views
     for (const mac of macs) {
         if (mac.outside || !noticeMacWanted(notice, mac) || (mac.id !== null && notice.delivered?.[mac.id])) continue
-        views.push({ name: mac.name, state: mac.apiOff ? `api_off_${mac.apiOff}` : mac.takes === 'older' ? 'older' : 'waiting' })
+        views.push({ name: mac.name, state: mac.takes === 'older' && !mac.apiOff ? 'older' : pending(mac) })
     }
     return views
 }
@@ -436,6 +447,7 @@ export interface NoticeOrigin {
 /** A notice as the Mac it was made on sends it to another; `reached`: sessions the line went into already. */
 export interface NoticeFromMac {
     id: string
+    requestReply?: boolean
     text: string
     target: NoticeTarget
     until: string | null
@@ -468,6 +480,7 @@ function dropRecord(notice: Notice, sessionId: string): void {
 
 export interface NoticePatch {
     fromWindow?: boolean
+    requestReply?: boolean
     text?: string
     target?: NoticeTarget
     until?: string | null
@@ -499,12 +512,13 @@ export class NoticeStore {
     }
 
     /** Null when the list is full (NOTICES_MAX). */
-    create(input: { text: string; target: NoticeTarget; until: string | null; client: string; createdBy?: string; fromWindow?: boolean; macs?: NoticeMacs; macsChosen?: boolean }, now = Date.now()): Notice | null {
+    create(input: { text: string; requestReply?: boolean; target: NoticeTarget; until: string | null; client: string; createdBy?: string; fromWindow?: boolean; macs?: NoticeMacs; macsChosen?: boolean }, now = Date.now()): Notice | null {
         const all = this.all()
         if (this.list().length >= NOTICES_MAX) return null
         const notice: Notice = {
             id: randomUUID(),
             text: input.text,
+            ...(input.requestReply ? { requestReply: true } : {}),
             target: input.target,
             until: input.until,
             createdAt: now,
@@ -526,6 +540,7 @@ export class NoticeStore {
      */
     update(id: string, patch: NoticePatch, now = Date.now()): Notice | null {
         return this.change(id, (notice) => {
+            if (patch.requestReply !== undefined) notice.requestReply = patch.requestReply
             if (patch.text !== undefined) notice.text = patch.text
             if (patch.target !== undefined) notice.target = patch.target
             if (patch.until !== undefined) notice.until = patch.until
