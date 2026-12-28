@@ -126,3 +126,25 @@ test('T1956 a submodule keeps its own root and a bare repository has none', asyn
         rmSync(root, { recursive: true, force: true })
     }
 })
+
+test('T1956 leave home folder trust to the user', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'startup-home-')))
+    try {
+        const repo = join(root, 'proj')
+        const tree = join(root, 'task')
+        const seed = join(root, 'seed')
+        execFileSync('git', ['init', '-q', seed])
+        execFileSync('git', ['-C', seed, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'seed', '--allow-empty'])
+        execFileSync('git', ['clone', '-q', '--bare', seed, join(repo, '.git')])
+        execFileSync('git', ['-C', repo, 'worktree', 'add', '-q', '--detach', tree])
+        const other = join(root, 'task-user')
+        mkdirSync(other)
+        expect(await startupRepository(tree, other)).toEqual([tree, repo])
+        for (const home of [join(tree, 'home'), join(repo, 'home')]) {
+            mkdirSync(home)
+            expect.soft(await startupRepository(tree, home)).toBeNull()
+        }
+    } finally {
+        rmSync(root, { recursive: true, force: true })
+    }
+})
