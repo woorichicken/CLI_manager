@@ -32,9 +32,13 @@ test('T1887 Hide takes a session off the list but its draft still opens the pane
     await page.getByTestId('chat-thread-panel-close').click()
     const field = page.locator('[data-board-bar] input')
     await field.fill('weekly')
-    await expect(page.locator('[data-board-card="plain"]')).toHaveCount(0)
-    await expect(pinned).toHaveCount(0)
-    await expect(page.locator('[data-board-total]')).toHaveText('4')
+    for (const view of ['tree', 'teams', 'list']) {
+        await page.locator(`[data-work-view="${view}"]`).click()
+        await expect(row.getByTestId('inbox-reply-kept')).toContainText('plain')
+        await expect(page.locator('[data-board-card="plain"]')).toHaveCount(0)
+        await expect(pinned).toHaveCount(0)
+        await expect(page.locator('[data-board-total]')).toHaveText('4')
+    }
     await row.getByTestId('inbox-reply-kept').click()
     await expect(input).toHaveValue('plain')
     await input.press('Enter')

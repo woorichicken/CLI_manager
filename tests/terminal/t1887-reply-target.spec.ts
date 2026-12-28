@@ -135,6 +135,7 @@ test('T1887 a late Codex ID reaches the normal no-agent check on the first Enter
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 't1887-reply-'))
     const ctx = await launchAppWithWorkspaces([{ id: 'demo', name: 'Design', path: home, sessions: [{ id: 'plain', name: 'plain', cliToolName: 'codex' }] }], {
         env: { CLIMANAGER_HOME: home, HOME: home, ZDOTDIR: home, CODEX_HOME: path.join(home, '.codex') },
+        workView: 'list',
         settings: { portFilter: { enabled: true, minPort: 65535, maxPort: 65535 }, showHomeWorkspace: false }
     })
     try {

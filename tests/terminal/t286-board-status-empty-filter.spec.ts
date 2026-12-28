@@ -32,7 +32,7 @@ test('T286 45c5863b: an empty filter result says «No sessions match.» in the S
             { id: 's-one', name: 'T286 one', cliToolName: 'claude', role: 'work' },
             { id: 's-two', name: 'T286 two', role: 'lead' }
         ] }],
-        { settings: { showBots: false, showSessionStatus: false } }
+        { workView: 'list', settings: { showBots: false, showSessionStatus: false } }
     )
     const { page } = ctx
     await openBoard(page)

@@ -107,7 +107,7 @@ export function Matched({ text }: { text: string }): React.ReactElement {
 }
 
 /** The parts the eye menu adds to a row. */
-function Extras({ card }: { card: BoardCardModel }): React.ReactElement {
+export function Extras({ card }: { card: BoardCardModel }): React.ReactElement {
     const { display, highlights } = useWork()
     const tags = card.tags.map(tag => '#' + tag).join(' ')
     const tagMatch = highlights?.some(word => tags.normalize('NFC').toLowerCase().includes(word))
@@ -134,23 +134,23 @@ function Marks({ card }: { card: BoardCardModel }): React.ReactElement {
     )
 }
 
-function Words({ card, plain }: { card: BoardCardModel; plain?: boolean }): React.ReactElement {
+export function Words({ card, plain }: { card: BoardCardModel; plain?: boolean }): React.ReactElement {
     const { display } = useWork()
     const { text } = useCardWords(card)
     const shown = display.lastLine || card.lineKind !== 'line'
     return <span className={clsx(WORDS, plain && card.lineKind === 'question' ? WORDS_TONE.line : WORDS_TONE[card.lineKind])} data-board-card-line={card.lineKind}>{shown ? text : ''}</span>
 }
 
-const rowTitle = (card: BoardCardModel, press: string): string =>
+export const rowTitle = (card: BoardCardModel, press: string): string =>
     `${card.bot ? botFaceTitle(card.bot) : card.name} — ${card.exited ? EXITED_LABEL : BOARD_STATE_LABELS[card.state]}\n${press} · ⌘ Click or Enter to go to the session · Right-click for its menu`
 
-const cardAttributes = (card: BoardCardModel): Record<string, string | undefined> => ({
+export const cardAttributes = (card: BoardCardModel): Record<string, string | undefined> => ({
     'data-board-card': card.id,
     'data-state': card.state,
     'data-exited': card.exited ? 'true' : undefined
 })
 
-function Pinnable({ card, children }: { card: BoardCardModel; children: React.ReactElement }): React.ReactElement {
+export function Pinnable({ card, children }: { card: BoardCardModel; children: React.ReactElement }): React.ReactElement {
     const { onPin, pinned } = useWork()
     if (!onPin) return children
     if (card.bot) return <div className="min-w-0 flex-1 pr-7">{children}</div>

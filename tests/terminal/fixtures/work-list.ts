@@ -19,6 +19,7 @@ export const workTest = base.extend<{ work: LaunchResult }>({
         ]
         const ctx = await launchAppWithWorkspaces([{ id: 'demo', name: 'Design', path: home, sessions }], {
             env: { CLIMANAGER_HOME: home },
+            workView: 'list',
             settings: { portFilter: { enabled: true, minPort: 65535, maxPort: 65535 }, showHomeWorkspace: false, showBots: true, botsFolder: bots },
             config: { sessionRelations: ['child', '9bad8765'].map((to, at) => ({ from: 'studio', to, kind: 'opened', at: at + 1 })) }
         })

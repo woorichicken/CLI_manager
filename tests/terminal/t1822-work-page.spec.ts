@@ -75,6 +75,7 @@ async function launch(): Promise<LaunchResult> {
         WORKSPACES.map(({ id, dir, agents, quiet }) => ({ id, name: path.basename(dir), path: folder(dir), sessions: [...quiet.map(({ id: sid, name, says, extra }) => ({ id: sid, name, initialCommand: `clear; echo '${says}'; exec cat`, ...extra })), ...agents.map(seed => agent(dir, seed))] })) as never,
         {
             env: { CLIMANAGER_HOME: home, CLAUDE_CONFIG_DIR: claudeDir },
+            workView: 'list',
             settings: { showHomeWorkspace: false, showSessionStatus: true, showBots: true, undoSessionEnd: true, botsFolder: path.join(home, 'bots'), controlApi: { enabled: true, port: 0 } },
             config: { sessionRelations: OPENED.map(([from, to], i) => ({ from, to, kind: 'opened', at: i + 1 })) }
         } as never

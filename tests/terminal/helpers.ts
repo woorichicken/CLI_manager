@@ -103,6 +103,7 @@ export async function launchAppWithSessions(sessions: SeedSession[]): Promise<La
 }
 
 export interface LaunchOptions {
+    workView?: 'list' | 'tree' | 'teams'
     /** Runs once the app's data folder is made, before the app starts. */
     beforeLaunch?: (userDataDir: string) => Promise<void>
     /** Merged over the default seeded settings. */
@@ -268,6 +269,7 @@ export async function launchAppWithWorkspaces(workspaces: SeedWorkspace[], optio
         { timeout: 30_000 }
     )
 
+    if (options.workView) await page.evaluate(view => localStorage.setItem('work-view', view), options.workView)
     return { app, page, userDataDir, pageErrors, consoleErrors }
 }
 

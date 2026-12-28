@@ -57,6 +57,7 @@ async function launch(): Promise<LaunchResult> {
             ]
         }],
         {
+            workView: 'list',
             settings: { showBots: false, showSessionStatus: false },
             config: {
                 sessionRelations: [

@@ -145,9 +145,34 @@ export function subscribeLastWords(listener: () => void): () => void {
     return () => listeners.delete(listener)
 }
 
+const consumers = new Map<string, number>()
+
+export function requestLastWords(item: WordsWanted): () => void {
+    const { id } = item
+    consumers.set(id, (consumers.get(id) ?? 0) + 1)
+    wantLastWords(item)
+    return () => {
+        const remaining = (consumers.get(id) ?? 1) - 1
+        if (remaining) {
+            consumers.set(id, remaining)
+            return
+        }
+        consumers.delete(id)
+        if (!queue.has(id)) return
+        queueMicrotask(() => {
+            if (consumers.has(id) || !queue.delete(id)) return
+            readFor.delete(id)
+            if (!reading.has(id)) {
+                clearTimeout(waits.get(id)?.limit)
+                waits.delete(id)
+            }
+        })
+    }
+}
+
 export function useLastWords(id: string, turn: string, version: string | null, finished = false, host?: string): LastWords {
     useEffect(() => {
-        if (version !== null) wantLastWords({ id, turn, version, host })
+        if (version !== null) return requestLastWords({ id, turn, version, host })
     }, [id, turn, version, host])
     const last = useSyncExternalStore(subscribeLastWords, () => lastWordsNow(id))
     const retry = useRef(0)

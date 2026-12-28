@@ -58,6 +58,7 @@ test.describe('T361 Cmd+Click goes straight to session on Map and Board', () => 
                 ]
             }],
             {
+                workView: 'list',
                 settings: { showBots: false, showSessionStatus: false },
                 config: {
                     sessionRelations: [
