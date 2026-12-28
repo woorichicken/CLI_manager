@@ -14,7 +14,6 @@ export interface ChatMenuTarget {
     x: number
     y: number
     text: string
-    /** The words are picked in one of the agent's answers: they can be replied to. */
     reply?: ReplyTo
 }
 

@@ -15,6 +15,8 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+- **Stop 뒤 인용을 다시 보낸 다음 대기열에 넣기** (2026-12-28 모의 Claude로 확인) — 인용을 보낸 직후 Stop → 돌아온 인용을 다시 보냄 → 일하는 중 다음 답장 전송 순서에서 `src/main/ConversationService.ts`의 `blockedReason`이 `input_busy`를 반환했다. 기준판 `513928f1f`의 기존 답 인용에서도 같은 동작을 봤다. 다음 Chat 전송 검증이나 같은 실사용 제보에서 `scripts/mock-cli/chat-mock.cjs --restore-on-esc --wrap-box`의 입력칸을 실제 Claude 화면과 비교한다.
+
 - **폰 ↔ Mac 격차 — 폰은 아직 옛 Board 다** (2026-12-27 Mac 의 Board 를 Work 화면이 대신함) — 폰(`src/renderer/src/phone/PhoneBoardPanel.tsx`)은 상태 묶음 넷만 그린다. Bots 먼저 보기, 질문에 바로 답하기, 「Your turn」, 봇 밑 나무가 없고 이름도 Board 그대로다. 「Your turn」 기록은 그 맥의 렌더러 localStorage(`work-your-turn`)에 있어 폰이 읽을 수 없다. 트리거: 폰에서 봇을 자주 챙기게 되거나 이름이 달라 헷갈린다는 말이 나올 때. 방향: 기록을 main 으로 옮기고 `/api/phone/sessions` 옆에 봇과 턴을 준다.
 - **Work 화면의 사용량(목업 W-3)** (2026-12-27 목업까지만) — 봇을 연 화면 오른쪽 위에 그 나무가 쓴 토큰과 모델, 동시에 일할 수 있는 수를 보이기로 했으나 목업의 숫자는 예시다. 세션마다 쓴 토큰을 모아 주는 자리가 아직 없다. 트리거: 이 화면의 다음 조각. 방향: 대화 기록의 `usage` 를 세션별로 더하는 비용부터 잰다.
 - **Work 화면의 「Your turn」에 다른 맥이 보낸 받은편지함 요청이 없음** (2026-12-27 코드로 확인) — `src/renderer/src/utils/work.ts` `workTurns` 는 이 맥 목록에 있는 세션의 요청만 넣는다. 나머지는 종 모양 받은편지함에 그대로 있다. 자고 있는 다른 맥의 봇도 Bots 목록에 없다. 트리거: 다른 맥 봇을 이 화면에서 챙기려 할 때.

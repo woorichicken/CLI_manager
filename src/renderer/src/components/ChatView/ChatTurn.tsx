@@ -1,13 +1,12 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle, Bot, Check, Copy, CornerUpLeft, FileText, GitFork, Hammer, Link2, Star } from 'lucide-react'
 import type { ChatAgent, ChatThread, ConversationTurn } from '../../../../shared/conversation'
-import { splitReply } from '../../../../shared/replyTo'
 import { STAR_NOTE_MAX } from '../../../../shared/stars'
 import { Markdown } from './markdown/Markdown'
 import { UserParts } from './TurnParts'
 import { WorkBlock } from './WorkBlock'
 import { isLiveWorkTurn, turnSegments, workBlockStartsOpen } from './workBlocks'
-import { answerForAgent, answerMeta, clockTime, formatElapsed, INTERRUPTED_TEXT } from './chatLib'
+import { answerForAgent, answerMeta, clockTime, copyableUserWords, formatElapsed } from './chatLib'
 import { InlineDocuments } from './InlineDocuments'
 import { ThreadChip } from './ThreadChip'
 import type { StarPlace } from './useStars'
@@ -97,10 +96,7 @@ export const ChatTurn = memo(function ChatTurn({
         </span>
     )
     if (turn.role === 'user') {
-        // the person's own words, to copy back (16f1402e) — not the «Stopped» marker
-        const said = turn.parts
-            .flatMap((part) => (part.kind === 'text' && !INTERRUPTED_TEXT.test(part.text.trim()) ? [splitReply(part.text).words] : []))
-            .join('\n\n')
+        const said = copyableUserWords(turn)
         return (
             <div className={`chat-turn chat-turn-user${turn.via ? ' is-api' : ''}${fromOtherSession ? ' is-other-session' : ''}`} data-testid="chat-turn" data-role="user" data-via={turn.via?.kind} data-other-session={fromOtherSession || undefined} data-turn-index={index} data-star-place={starPlace} title={turnTime(turn.ts)}>
                 {starPlace && <StarPlaceChip place={starPlace} />}
@@ -109,7 +105,10 @@ export const ChatTurn = memo(function ChatTurn({
                 {turn.botPreamble && <BotPreambleMark preamble={turn.botPreamble} />}
                 <UserParts parts={turn.parts} last={last} />
                 {noReply && <div className="chat-turn-foot">{noReply}</div>}
-                {said.trim() && <CopyMine text={said} star={onStar && <StarButton starred={starred} onPress={() => onStar(index)} />} starred={starred} />}
+                {said.trim() && (
+                    <UserMessageActions text={said} star={onStar && <StarButton starred={starred} onPress={() => onStar(index)} />}
+                        starred={starred} onReply={!turn.via && onReply ? () => onReply(index) : undefined} />
+                )}
                 {onStarNote && <StarNoteBox onDone={onStarNote} />}
             </div>
         )
@@ -188,9 +187,7 @@ export const ChatTurn = memo(function ChatTurn({
                 {answer && settled && onReply && <span className="chat-foot-break" aria-hidden="true" />}
                 {answer && settled && onReply && (
                     <span className="chat-copy-answer chat-reply">
-                        <button type="button" data-testid="chat-reply" title="Reply — quotes this answer in your next message" onMouseDown={(event) => event.preventDefault()} onClick={() => onReply(index)}>
-                            <CornerUpLeft size={12} aria-hidden="true" /> Reply
-                        </button>
+                        <ReplyButton target="answer" onReply={() => onReply(index)} />
                     </span>
                 )}
                 {answer && settled && onStar && (
@@ -335,8 +332,16 @@ function StarNoteBox({ onDone }: { onDone: (text: string | null) => void }) {
     )
 }
 
-/** Copy what the person sent, as they wrote it. */
-function CopyMine({ text, star, starred }: { text: string; star?: ReactNode; starred: boolean }) {
+function ReplyButton({ target, onReply }: { target: 'answer' | 'message'; onReply: () => void }) {
+    return (
+        <button type="button" className="chat-reply-button" data-testid="chat-reply" title={`Reply — quotes this ${target} in your next message`}
+            onMouseDown={(event) => event.preventDefault()} onClick={onReply}>
+            <CornerUpLeft size={12} aria-hidden="true" /> Reply
+        </button>
+    )
+}
+
+function UserMessageActions({ text, star, starred, onReply }: { text: string; star?: ReactNode; starred: boolean; onReply?: () => void }) {
     const [copied, setCopied] = useState(false)
     const copy = async (): Promise<void> => {
         try {
@@ -349,6 +354,7 @@ function CopyMine({ text, star, starred }: { text: string; star?: ReactNode; sta
     }
     return (
         <span className="chat-copy-answer chat-copy-mine" data-starred={starred || undefined}>
+            {onReply && <ReplyButton target="message" onReply={onReply} />}
             {star}
             <button type="button" data-testid="chat-copy-mine" title="Copy your message" aria-label="Copy your message" onClick={() => void copy()}>
                 {copied ? <Check size={12} /> : <Copy size={12} />}

@@ -1,5 +1,5 @@
-/** The answer a message replies to: when it was given (to the second) and the words quoted from it. */
 export interface ReplyTo {
+    target?: 'user'
     at: string | null
     quote: string
 }
@@ -29,8 +29,10 @@ export const SKILL_CHARS_MAX = 800
 /** Less of a longer quote than this says nothing. */
 const SKILL_QUOTE_MIN = 40
 
-const HEAD = '[Reply] To your answer'
-const WHICH = '\\[Reply\\] To your answer(?: of (\\d{4}-\\d\\d-\\d\\d) (\\d\\d:\\d\\d:\\d\\d) \\(UTC([+-]\\d\\d:\\d\\d)\\))?:'
+const PREFIX = '[Reply] To '
+const ANSWER = 'your answer'
+const MY_MESSAGE = 'my message'
+const WHICH = '\\[Reply\\] To (your answer|my message)(?: of (\\d{4}-\\d\\d-\\d\\d) (\\d\\d:\\d\\d:\\d\\d) \\(UTC([+-]\\d\\d:\\d\\d)\\))?:'
 const FILE_HEAD = '[Comment] On this part of '
 const QUOTED = '("(?:[^"\\\\\\n]|\\\\.)*")'
 const WHERE = `\\[Comment\\] On this part of ${QUOTED}(?: \\(under ${QUOTED}\\))?:`
@@ -40,7 +42,7 @@ const BEFORE = before(WHICH)
 const AFTER = after(WHICH)
 const FILE_BEFORE = before(WHERE)
 const FILE_AFTER = after(WHERE)
-const BARE_COMMAND = /^(\s*\/\S+) (?=\[Reply\] To your answer|\[Comment\] On this part of ")/
+const BARE_COMMAND = /^(\s*\/\S+) (?=\[Reply\] To (?:your answer|my message)|\[Comment\] On this part of ")/
 
 function stamp(at: string | null): string | null {
     const date = at ? new Date(at) : null
@@ -60,7 +62,7 @@ export function cutQuote(words: string, max: number): string {
 
 const headOf = (reply: ReplyTo): string => {
     const when = stamp(reply.at)
-    return `${HEAD}${when ? ` of ${when}` : ''}:`
+    return `${PREFIX}${reply.target === 'user' ? MY_MESSAGE : ANSWER}${when ? ` of ${when}` : ''}:`
 }
 const fileHeadOf = ({ path, section }: FileComment): string => `${FILE_HEAD}${JSON.stringify(path)}${section ? ` (under ${JSON.stringify(section)})` : ''}:`
 
@@ -108,7 +110,7 @@ function unquote(text: string | undefined): string | null {
 
 /** A message made here, taken apart again; any other comes back as its words. */
 export function splitReply(message: string): { reply: ReplyTo | null; comment?: FileComment; words: string } {
-    if (!message.includes(HEAD) && !message.includes(FILE_HEAD)) return { reply: null, words: message }
+    if (!message.includes(PREFIX) && !message.includes(FILE_HEAD)) return { reply: null, words: message }
     // Claude Code records `/skill` and what follows on the next line as one line
     let text = message.replace(/\r\n?/g, '\n').replace(BARE_COMMAND, '$1\n')
     const opensWithCommand = /^\s*\//.test(text)
@@ -117,9 +119,9 @@ export function splitReply(message: string): { reply: ReplyTo | null; comment?: 
     let comment: FileComment | undefined
     const answer = (opensWithCommand ? AFTER : BEFORE).exec(text)
     if (answer) {
-        const [, day, time, zone, quoted] = answer
+        const [, target, day, time, zone, quoted] = answer
         const at = day ? new Date(`${day}T${time}${zone}`) : null
-        reply = { at: at && !Number.isNaN(at.getTime()) ? at.toISOString() : null, quote: quoteIn(quoted) }
+        reply = { ...(target === MY_MESSAGE ? { target: 'user' as const } : {}), at: at && !Number.isNaN(at.getTime()) ? at.toISOString() : null, quote: quoteIn(quoted) }
         text = without(answer)
     }
     const place = (opensWithCommand ? FILE_AFTER : FILE_BEFORE).exec(text)

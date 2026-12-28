@@ -23,22 +23,22 @@ function QuoteCard({ kind, who, title, quote, onRemove }: { kind: 'reply' | 'com
     )
 }
 
-/** Over the message box: the answer the next message replies to. */
 export function ReplyCard({ reply, agentName, onRemove }: { reply: ReplyTo; agentName: string; onRemove: () => void }) {
-    return <QuoteCard kind="reply" who={`Reply to ${agentName}${reply.at ? ` · ${clockTime(reply.at)}` : ''}`} title={reply.quote} quote={reply.quote} onRemove={onRemove} />
+    const who = reply.target === 'user' ? 'your message' : agentName
+    return <QuoteCard kind="reply" who={`Reply to ${who}${reply.at ? ` · ${clockTime(reply.at)}` : ''}`} title={reply.quote} quote={reply.quote} onRemove={onRemove} />
 }
 
 export function CommentCard({ comment, onRemove }: { comment: FileComment; onRemove: () => void }) {
     return <QuoteCard kind="comment" who={placeOf(comment)} title={`${comment.path}\n\n${comment.quote}`} quote={comment.quote} onRemove={onRemove} />
 }
 
-/** In the person's bubble, over their words: the answer it replies to, and the way to it. */
 export function ReplyQuote({ reply }: { reply: ReplyTo }) {
-    const answers = useChatActions()?.answers
+    const replies = useChatActions()?.replies
+    const mine = reply.target === 'user'
     return (
-        <button type="button" className="chat-reply-quote" data-testid="chat-reply-quote" title="Go to this answer" onClick={() => answers?.show(reply)}>
+        <button type="button" className="chat-reply-quote" data-testid="chat-reply-quote" title={mine ? 'Go to your message' : 'Go to this answer'} onClick={() => replies?.show(reply)}>
             <span className="chat-reply-who">
-                {answers?.agentName ?? 'The agent'}
+                {mine ? 'You' : replies?.agentName ?? 'The agent'}
                 {reply.at && ` · ${clockTime(reply.at)}`}
             </span>
             <span className="chat-reply-words">{oneLine(reply.quote)}</span>

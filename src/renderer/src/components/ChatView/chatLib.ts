@@ -5,7 +5,7 @@
 // omp/omo/gjc operation lists are left out). Gathered in one file; the chat's own helpers follow at the end.
 import type { ChatCommand, ChatOpenMode, ConversationPart, ConversationSnapshot, ConversationTurn, ToolPart } from '../../../../shared/conversation'
 import { BROWSER_PAGE_EXTENSIONS, SYSTEM_TYPES } from '../../../../shared/fileKinds'
-import { SKILL_CHARS_MAX, SKILL_LINES_MAX, withQuotes, withSkillQuotes, type Quotes, type ReplyTo } from '../../../../shared/replyTo'
+import { SKILL_CHARS_MAX, SKILL_LINES_MAX, splitReply, withQuotes, withSkillQuotes, type Quotes, type ReplyTo } from '../../../../shared/replyTo'
 import { SESSION_LINK_REGEX } from '../../utils/sessionLink'
 import { ANSWER_LINK } from './threadTurns'
 
@@ -366,27 +366,35 @@ export function replyMessage(
 const lettersOf = (text: string): string => text.replace(/[^\p{L}\p{N}]+/gu, '')
 const secondOf = (ts: string | null | undefined): number => (ts ? Math.floor(Date.parse(ts) / 1000) : NaN)
 
-/**
- * The answer a reply quotes among `turns`, or -1, never a near one: the one being given at its time (it may have gone on
- * since). A quote without a time is found by its words when one answer alone has them, which only the `whole`
- * conversation can tell.
- */
-export function answerRepliedTo(turns: readonly ConversationTurn[], reply: ReplyTo, whole: boolean): number {
-    const lines = reply.quote.replace(/…$/, '').split('\n').map(lettersOf).filter(Boolean)
-    const hasWords = (index: number): boolean => {
-        const source = turns[index].parts.flatMap((part) => (part.kind === 'text' ? [part.text] : [])).join('\n')
-        const matches = (written: string): boolean => lines.every((line) => written.includes(line))
-        return lines.length > 0 && (matches(lettersOf(source)) || matches(lettersOf(source.replace(ANSWER_LINK, '$1'))))
-    }
-    const at = secondOf(reply.at)
-    const answers = turns.flatMap((turn, index) => {
-        if (turn.role !== 'assistant') return []
-        const start = secondOf(turn.ts ?? turn.end_ts)
-        return reply.at === null || (start <= at && at <= secondOf(turn.end_ts ?? turn.ts)) ? [index] : []
-    })
+export function replyTurnIndex(turns: readonly ConversationTurn[], reply: ReplyTo, whole: boolean): number {
     if (reply.at === null && !whole) return -1
-    const worded = answers.filter(hasWords)
-    return worded.length === 1 ? worded[0] : -1
+    const quote = reply.quote.replace(/…$/, '').trim()
+    const lines = quote.split('\n').map(lettersOf).filter(Boolean)
+    const at = secondOf(reply.at)
+    const mine = reply.target === 'user'
+    const candidates = turns.flatMap((turn, index) => {
+        if (mine ? turn.role !== 'user' || turn.via : turn.role !== 'assistant') return []
+        const start = secondOf(mine ? turn.ts : turn.ts ?? turn.end_ts)
+        const end = mine ? start : secondOf(turn.end_ts ?? turn.ts)
+        if (reply.at !== null && !(start <= at && at <= end)) return []
+        return mine && !copyableUserWords(turn).trim() ? [] : [index]
+    })
+    if (mine && reply.at !== null && candidates.length === 1) return candidates[0]
+    const matches = candidates.filter((index) => {
+        const turn = turns[index]
+        if (mine) {
+            const written = copyableUserWords(turn).replace(/\s+/g, ' ')
+            const excerpt = (quote || reply.quote.trim()).replace(/\s+/g, ' ')
+            return excerpt.length > 0 && written.includes(excerpt)
+        }
+        const source = turn.parts.flatMap((part) => (part.kind === 'text' ? [part.text] : [])).join('\n')
+        const hasWords = (written: string): boolean => {
+            const letters = lettersOf(written)
+            return lines.length > 0 && lines.every((line) => letters.includes(line))
+        }
+        return hasWords(source) || hasWords(source.replace(ANSWER_LINK, '$1'))
+    })
+    return matches.length === 1 ? matches[0] : -1
 }
 
 /** `12s`, `3m 05s`, `1h 02m` — how long a turn has been working. */
@@ -429,7 +437,15 @@ export const INTERRUPTED_TEXT = /^\[Request interrupted by user(?: for tool use)
 
 /** The person's words in a user turn: its text parts, without the «stopped» marker. */
 export function userTurnWords(turn: ConversationTurn): string {
-    return turn.parts.flatMap((part) => (part.kind === 'text' && !INTERRUPTED_TEXT.test(part.text.trim()) ? [part.text] : [])).join('\n\n')
+    return userTextParts(turn).join('\n\n')
+}
+
+export function copyableUserWords(turn: ConversationTurn): string {
+    return userTextParts(turn).map((text) => splitReply(text).words).join('\n\n')
+}
+
+function userTextParts(turn: ConversationTurn): string[] {
+    return turn.parts.flatMap((part) => (part.kind === 'text' && !INTERRUPTED_TEXT.test(part.text.trim()) ? [part.text] : []))
 }
 
 const sameWords = (a: string, b: string): boolean => a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim()

@@ -29,7 +29,7 @@ import { clearThreadReveal, onOpenThreadChange, onThreadRevealRequest, openThrea
 import { ChatFind } from './ChatFind'
 import { useStarPick, useStars, useWantedStar, type StarPlace } from './useStars'
 import { draftBackAfterStop } from './draftHandoff'
-import { apiReplyTurns, artifactLinks, answerRepliedTo, chatOpenTitle, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, onlyLeftOutTurns, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, threadPaneWaiting, turnShown, turnsFilteredOut, userTurnWords, type ChatFilter, type FilteredOut, type ReturnedDraft, type TurnFilters } from './chatLib'
+import { apiReplyTurns, artifactLinks, chatOpenTitle, copyableUserWords, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, onlyLeftOutTurns, replyTurnIndex, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, threadPaneWaiting, turnShown, turnsFilteredOut, userTurnWords, type ChatFilter, type FilteredOut, type ReturnedDraft, type TurnFilters } from './chatLib'
 import { moveFocusOutFromUnderCard } from '../../utils/sessionInputFocus'
 import { useShortcutHint } from '../../utils/shortcutHints'
 import './chat.css'
@@ -605,8 +605,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const home = snapshot?.home
     const drawsDocuments = preferences.inlineDocuments === true && canOpenFiles && Boolean(transport.openDocument)
     const snapshotAgent = snapshot?.agent ?? null
-    /** the answer a reply's quote was pressed for, until it is on screen or known to be out of reach */
-    const [wantedAnswer, setWantedAnswer] = useState<ReplyTo | null>(null)
+    const [wantedReply, setWantedReply] = useState<ReplyTo | null>(null)
     const actions = useMemo<ChatActions>(
         () => ({
             sessionId,
@@ -643,7 +642,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                   }
                 : null,
             openGallery: (images, index) => setGallery({ images, index }),
-            answers: { agentName: snapshotAgent ? NAMES[snapshotAgent] : 'The agent', show: setWantedAnswer }
+            replies: { agentName: snapshotAgent ? NAMES[snapshotAgent] : 'The agent', show: setWantedReply }
         }),
         [sessionId, transport, cwd, home, canOpenFiles, remoteHost, onSessionLink, touch, drawsDocuments, snapshotAgent]
     )
@@ -872,8 +871,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     }
     /** a turn shown and lit a moment — after the next render, when it is one the view has to draw first */
     const revealAt = useRef<number | null>(null)
-    const revealAs = useRef<'turn' | 'star' | 'answer'>('turn')
-    const revealTurn = (index: number, as: 'turn' | 'star' | 'answer' = 'turn'): void => {
+    const revealAs = useRef<'turn' | 'star' | 'answer' | 'message'>('turn')
+    const revealTurn = (index: number, as: 'turn' | 'star' | 'answer' | 'message' = 'turn'): void => {
         revealAt.current = index
         revealAs.current = as
         setRevealTick((tick) => tick + 1)
@@ -888,6 +887,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         if (!turn) return
         turn.toggleAttribute('data-star-found', revealAs.current === 'star')
         turn.toggleAttribute('data-answer-found', revealAs.current === 'answer')
+        turn.toggleAttribute('data-message-found', revealAs.current === 'message')
         if (revealAs.current !== 'turn' && scroller.current) {
             const box = scroller.current
             const room = Math.max(STAR_ROOM_ABOVE_PX, (box.clientHeight - turn.offsetHeight) / 2)
@@ -959,10 +959,10 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
             return true
         }
     })
-    useEffect(() => setWantedAnswer(null), [sessionId])
+    useEffect(() => setWantedReply(null), [sessionId])
     useEffect(() => {
-        if (!wantedAnswer || !sourceSnapshot) return
-        const found = answerRepliedTo(sourceSnapshot.turns, wantedAnswer, sourceSnapshot.turns.length >= sourceSnapshot.totalTurns && !sourceSnapshot.truncated)
+        if (!wantedReply || !sourceSnapshot) return
+        const found = replyTurnIndex(sourceSnapshot.turns, wantedReply, sourceSnapshot.turns.length >= sourceSnapshot.totalTurns && !sourceSnapshot.truncated)
         const readable = Math.min(sourceSnapshot.totalTurns, CHAT_TURN_MAX)
         if (found < 0 && sourceSnapshot.turns.length < readable) {
             setLimit((current) => Math.max(current, readable))
@@ -973,17 +973,19 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
             onShowCopied()
             return
         }
-        setWantedAnswer(null)
+        setWantedReply(null)
+        const mine = wantedReply.target === 'user'
+        const kind = mine ? 'message' : 'answer'
         if (index < 0) {
-            setChatNotice('That answer is not in the part of this conversation that can be shown here.')
+            setChatNotice(`That ${kind} is not in the part of this conversation that can be shown here.`)
         } else if (!turnShown(turns[index], index, { ...turnFilters, onlyMine: false })) {
-            setChatNotice('That answer is hidden here, with what other sessions sent.')
+            setChatNotice(`That ${kind} is hidden here.`)
         } else {
             setOnlyMine(false)
-            revealTurn(index, 'answer')
+            revealTurn(index, kind)
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [wantedAnswer, sourceSnapshot, forkedAt])
+    }, [wantedReply, sourceSnapshot, forkedAt])
     const quotedReply = useMemo(() => {
         if (!selectedThread || !sourceSnapshot) return ''
         const reply = replyForThread(sourceSnapshot, selectedThread)
@@ -994,23 +996,34 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const canReply = !readOnly && !snapshot?.exited
     const replyToTurn = useCallback((index: number): void => {
         const turn = snapshotRef.current?.turns[index]
-        if (turn) replyInBox({ at: turn.end_ts ?? turn.ts, quote: answerOpening(answerText(turn), REPLY_HEAD_MAX) })
+        if (!turn) return
+        if (turn.role === 'assistant') {
+            replyInBox({ at: turn.end_ts ?? turn.ts, quote: answerOpening(answerText(turn), REPLY_HEAD_MAX) })
+        } else if (!turn.via) {
+            const quote = cutQuote(copyableUserWords(turn), REPLY_HEAD_MAX)
+            if (quote) replyInBox({ target: 'user', at: turn.ts, quote })
+        }
     }, [replyInBox])
-    /** The words picked in one of the answers here: both ends of the pick, whichever way it was dragged, in that answer's words. */
     const readPick = (): { reply: ReplyTo; range: Range; text: string } | null => {
         const selection = window.getSelection()
         const text = selection?.toString().trim() ?? ''
         if (!canReply || !snapshot || !text || !selection || selection.rangeCount === 0) return null
         const range = selection.getRangeAt(0)
-        const turnOf = (node: Node): HTMLElement | null => {
+        const bodyOf = (node: Node): Element | null => {
             const element = node instanceof Element ? node : node.parentElement
-            if (!element?.closest('[data-testid="chat-answer"]')) return null
-            return element.closest<HTMLElement>('[data-role="assistant"][data-turn-index]')
+            return element?.closest('[data-testid="chat-answer"], [data-chat-message-words]') ?? null
         }
-        const answer = turnOf(range.startContainer)
-        if (!answer || turnOf(range.endContainer) !== answer || !scroller.current?.contains(answer)) return null
-        const turn = snapshot.turns[Number(answer.dataset.turnIndex)]
-        return turn ? { reply: { at: turn.end_ts ?? turn.ts, quote: cutQuote(text, REPLY_PICK_MAX) }, range, text } : null
+        const start = bodyOf(range.startContainer)
+        const end = bodyOf(range.endContainer)
+        const row = start?.closest<HTMLElement>('[data-turn-index]')
+        if (!row || end?.closest('[data-turn-index]') !== row || !scroller.current?.contains(row)) return null
+        const turn = snapshot.turns[Number(row.dataset.turnIndex)]
+        if (!turn || (turn.role === 'user' && (turn.via || start !== end))) return null
+        const quote = cutQuote(text, REPLY_PICK_MAX)
+        const reply: ReplyTo = turn.role === 'user'
+            ? { target: 'user', at: turn.ts, quote }
+            : { at: turn.end_ts ?? turn.ts, quote }
+        return { reply, range, text }
     }
 
     return (

@@ -2605,6 +2605,7 @@ function App() {
                     onRemoveSession={handleRemoveSession}
                     onCreatePlayground={handleCreatePlayground}
                     activeSessionId={activeSession?.id}
+                    viewedSessionId={pluginTabs.activeId ? null : viewedSessionId}
                     sessionStatuses={sessionStatuses}
                     hooksSettings={settings.hooks}
                     terminalPreview={settings.terminalPreview}
