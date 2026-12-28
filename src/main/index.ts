@@ -179,7 +179,7 @@ import type { PluginManager } from './plugins/PluginManager'
 import { PLUGIN_SCHEME } from '../shared/plugins'
 import { RemoteSessions, STALE_AFTER_SLEEP_MS, listProcesses, type RemoteRetryReason } from './RemoteSessions'
 import { batchRemoteConversations, RemoteTranscripts } from './RemoteTranscripts'
-import { RemoteCommands } from './RemoteCommands'
+import { codexRolloutCwd, RemoteCommands, type RemoteCommandsOptions } from './RemoteCommands'
 import type { RemoteTmuxRef } from '../shared/remoteSession'
 import { remoteTmuxSessionFor } from '../shared/remoteSession'
 import { normalizeRemoteTarget, type RemoteTarget } from '../shared/remoteSession'
@@ -2338,6 +2338,15 @@ let knownClaudeHomes = (): string[] => [claudeConfigDir()]
 /** …of a session the Claude sessions in memory hold (`claudeSessionFor`). */
 const claudeConfigDirFor = (sessionId?: string): string => claudeHomeOf(sessionId === undefined ? undefined : claudeSessionFor(sessionId)) ?? claudeConfigDir()
 
+const remoteCommandOptions = (id: string): RemoteCommandsOptions | undefined => {
+    const remote = sessionById(id)?.remote
+    const conversation = remote?.conversation
+    if (conversation?.agent === 'opencode') return { cwd: remote?.cwd }
+    if (conversation?.agent !== 'codex') return undefined
+    const copy = remoteTranscripts.fileFor(conversation.id, id)
+    return { agent: 'codex', cwd: (copy && codexRolloutCwd(copy)) ?? remote?.cwd, codexHome: remoteTranscripts.codexHomeOf(id) }
+}
+
 const conversationService: ConversationService = new ConversationService({
     planFolder: (id) => path.join(claudeConfigDirFor(id), 'plans'),
     liveConversation: (id) => liveClaudeConversation(id),
@@ -2368,17 +2377,19 @@ const conversationService: ConversationService = new ConversationService({
     listCommands: createChatCommandLister({ home: os.homedir(), xdgConfigHome: process.env.XDG_CONFIG_HOME, claudeConfigDir, codexHome, agyHome }),
     remoteCommands: {
         read: (id) => {
-            const remote = sessionById(id)?.remote
-            const host = remote?.host
-            const openCode = remote?.conversation?.agent === 'opencode' ? { cwd: remote.cwd } : undefined
+            const host = sessionById(id)?.remote?.host
             if (!host) return Promise.resolve({ commands: [] })
-            return remoteSessions.states()[id] === 'connected' ? remoteCommands.forHost(host, openCode) : Promise.resolve(RemoteCommands.notConnected(host))
+            return remoteSessions.states()[id] === 'connected'
+                ? remoteCommands.forHost(host, remoteCommandOptions(id))
+                : Promise.resolve(RemoteCommands.notConnected(host))
         },
         cached: (id) => {
-            const remote = sessionById(id)?.remote
-            const host = remote?.host
-            const openCode = remote?.conversation?.agent === 'opencode' ? { cwd: remote.cwd } : undefined
-            return host ? remoteCommands.peek(host, openCode) : []
+            const host = sessionById(id)?.remote?.host
+            return host ? remoteCommands.peek(host, remoteCommandOptions(id)) : []
+        },
+        key: (id) => {
+            const host = sessionById(id)?.remote?.host
+            return host && RemoteCommands.keyOf(host, remoteCommandOptions(id))
         }
     },
     home: os.homedir(),

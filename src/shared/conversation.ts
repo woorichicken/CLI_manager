@@ -353,6 +353,8 @@ export interface ConversationSnapshot {
     conversationId?: string
     /** Opaque across transports, stable for one conversation in this session. */
     draftTarget?: string
+    /** Opaque: changes when the `/` · `$` list is another one (a Codex conversation on another machine, by its folder and home). */
+    commandsKey?: string
     /** why there is nothing to show (no conversation id, file not found, read failed) */
     unavailable?: 'no-conversation' | 'not-found' | 'read-failed'
     /**

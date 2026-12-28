@@ -208,12 +208,15 @@ def snapshot(row, pid):
         if len(data) <= ${MAX_SESSION_BYTES}:
             return key, version, data
 
-def frame(row, agent='-', key='-', version='-', size=0, offset=0, data=b''):
+def frame(row, agent='-', key='-', version='-', size=0, offset=0, data=b'', codex_home=''):
     if key == '-':
         lines = [line for line in (' '.join(commands[pid]) for pid in row['tree']) if len(line) <= ${FRONT_LINE_CHARS}]
         data = '\n'.join(lines[:${FRONT_LINES}]).encode()
         size = len(data)
-    header = '@@ %s %s %s %d %d %d %s\n' % (row['sessionId'], agent, key, size, offset, len(data), version)
+    header = '@@ %s %s %s %d %d %d %s' % (row['sessionId'], agent, key, size, offset, len(data), version)
+    if codex_home:
+        header += ' ' + os.fsencode(codex_home).hex()
+    header += '\n'
     sys.stdout.buffer.write(header.encode())
     sys.stdout.buffer.write(data)
 
@@ -278,7 +281,7 @@ def copy(row):
             stream.seek(offset)
             data = stream.read(min(chunk, budget, size - offset))
             budget -= len(data)
-            return frame(row, agent, key, version, size, offset, data)
+            return frame(row, agent, key, version, size, offset, data, file.parents[4] if agent == 'codex' else '')
     frame(row)
 
 for line in command(['ps', '-axww', '-o', 'pid=,ppid=,pgid=,tpgid=,args='], check=False):

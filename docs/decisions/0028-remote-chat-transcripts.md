@@ -32,8 +32,8 @@ when its rows change. The receiving Mac uses the same v1 and v2 turn adapters
 as local Chat. Copying the database would disclose other conversations and
 copying its main file alone could omit the latest committed rows.
 
-The frame starts with `@@ <terminal> <agent> <conversation> <size> <offset> <count> [version]`
-and carries exactly `count` bytes. The version is a file inode for logs and a
+The frame starts with `@@ <terminal> <agent> <conversation> <size> <offset> <count> [version] [home]`
+and carries exactly `count` bytes. The home is the `CODEX_HOME` a Codex log is in, in hex. The version is a file inode for logs and a
 signature of row counts, update times and undo state for OpenCode. JSONL logs
 travel in 4 MiB chunks. OpenCode snapshots are limited to 10,000 rows and 64 MiB.
 A frame without a conversation carries the command lines in front instead (at most 16, of 1,024 characters each). This

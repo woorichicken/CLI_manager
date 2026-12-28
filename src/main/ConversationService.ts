@@ -322,6 +322,8 @@ export interface ConversationServiceDeps {
     remoteCommands?: {
         read(sessionId: string): Promise<{ commands: ChatCommand[]; unavailable?: string }>
         cached(sessionId: string): ChatCommand[]
+        /** Which list that is (ConversationSnapshot.commandsKey). */
+        key?(sessionId: string): string | undefined
         /** How long the menu waits for the host before it answers with what it has (tests: shorter). */
         waitMs?: number
     }
@@ -597,6 +599,7 @@ export class ConversationService {
             ...(forWork ? { work: { unknown: true, asks: false } } : {}),
             sessionId,
             draftTarget: draftTarget(sessionId, info),
+            commandsKey: this.commandsKey(sessionId, info),
             ...(info?.name ? { sessionName: info.name } : {}),
             ...(info?.remoteHost ? { remoteHost: info.remoteHost } : {}),
             ...(entry.catchingUpWith ? { catchingUpWith: entry.catchingUpWith } : {}),
@@ -1650,6 +1653,7 @@ export class ConversationService {
      */
     async commandsFor(sessionId: string): Promise<ChatCommand[]> {
         const info = this.deps.session(sessionId)
+        const key = this.commandsKey(sessionId, info)
         const agent = commandAgentOf(info)
         if (!info?.remoteHost || !agent || agent === 'agy' || !this.deps.listCommands || !this.deps.remoteCommands) return this.listCommands(sessionId)
         const all = agent === 'opencode' ? openCodeBuiltins() : this.deps.listCommands(agent, undefined)
@@ -1663,12 +1667,18 @@ export class ConversationService {
         })
         const host = await Promise.race([reading, waited])
         clearTimeout(timer)
+        // the session went on to another conversation meanwhile: this answer is about the one before
+        if (this.commandsKey(sessionId, this.deps.session(sessionId)) !== key) return this.commandsFor(sessionId)
         if (!host) {
             const line = `Reading skills on ${remoteHostLabel(info.remoteHost)}…`
             return [{ name: '', description: line, source: 'notice' }, ...withBuiltins(this.deps.remoteCommands.cached(sessionId), all)]
         }
         const list = withBuiltins(host.commands, all)
         return host.unavailable ? [{ name: '', description: host.unavailable, source: 'notice' }, ...list] : list
+    }
+
+    private commandsKey(sessionId: string, info: ConversationSessionInfo | null): string | undefined {
+        return info?.remoteHost && agentOf(info) === 'codex' ? this.deps.remoteCommands?.key?.(sessionId) : undefined
     }
 
     /** Runs `find` with the session's transcript read (a view that is not open may have none yet). */
@@ -2278,7 +2288,8 @@ export class ConversationService {
     private noteState(sessionId: string, entry: Watched): void {
         const unsent = (this.unsent.get(sessionId) ?? []).map((row) => `${row.id}:${row.message}`)
         entry.catchingUpWith = this.deps.catchingUpWith?.(sessionId)
-        const key = JSON.stringify([entry.catchingUpWith ?? null, this.deps.session(sessionId)?.cliSessionId ?? null, entry.working, entry.inputShown === true, entry.exited ?? null, entry.retry ?? null, entry.screenMode ?? null, entry.background ?? null, entry.prompt?.signature ?? null, entry.prompt?.answerable ?? null, entry.suggestion ?? null, entry.queue.map((message) => message.id), unsent, entry.queue.length > 0 ? (entry.queueHeld?.reason ?? null) : null])
+        const info = this.deps.session(sessionId)
+        const key = JSON.stringify([entry.catchingUpWith ?? null, info?.cliSessionId ?? null, this.commandsKey(sessionId, info) ?? null, entry.working, entry.inputShown === true, entry.exited ?? null, entry.retry ?? null, entry.screenMode ?? null, entry.background ?? null, entry.prompt?.signature ?? null, entry.prompt?.answerable ?? null, entry.suggestion ?? null, entry.queue.map((message) => message.id), unsent, entry.queue.length > 0 ? (entry.queueHeld?.reason ?? null) : null])
         if (key === entry.lastKey) return
         entry.lastKey = key
         this.bump(sessionId, entry)
@@ -2545,8 +2556,8 @@ function rejection(error: unknown): ChatSendResult {
     return { status: 'rejected', reason: 'not_running', message }
 }
 
-/** The host's commands first, then the agent's built-ins whose name the host does not use (a skill replaces a built-in). */
+/** The host's commands first, then the agent's built-ins whose name no host `/` command uses. A `$` skill or `@` agent of that name leaves the built-in. */
 function withBuiltins(host: ChatCommand[], all: ChatCommand[]): ChatCommand[] {
-    const names = new Set(host.filter(command => command.trigger !== '@').map(command => command.name))
+    const names = new Set(host.filter(command => !command.trigger).map(command => command.name))
     return [...host, ...all.filter((command) => command.source === 'builtin' && !names.has(command.name))]
 }
