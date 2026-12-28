@@ -2,6 +2,8 @@ import type { ChatCommand } from '../shared/conversation'
 
 export const EMPTY_SHELL_MESSAGE = 'Type a command after !'
 
+export const OPENCODE_WINDOW_OPEN = 'OpenCode shows a window over its input. Nothing was typed. Close the window in the terminal (Esc), then send again.'
+
 export function emptyOpenCodeShell(text: string): boolean {
     return text.startsWith('!') && !text.slice(1).trim()
 }

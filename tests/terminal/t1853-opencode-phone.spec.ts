@@ -1,53 +1,15 @@
-import { expect, test, type ElectronApplication, type Locator } from '@playwright/test'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { expect, test } from '@playwright/test'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { closeApp, launchAppWithWorkspaces } from './helpers'
-import { checkCapture, Gold, until } from './opencode-gold/live'
+import { Gold, until } from './opencode-gold/live'
+import { openPhone, tailscaleStatus } from './opencode-gold/phone'
 import { provider, question, reply } from './opencode-gold/provider'
 
 test.skip(!process.env.GOLD_OUT, 'Opt in with GOLD_OUT and OpenCode v2.5.1')
 
-const owner = 'phone@example.invalid'
 const session = { id: 't1830', name: 'Gold terminal', initialCommand: 'opencode --standalone' }
-
-// Same isolated owner and mobile viewport as T212, with the real phone server and Chat page.
-async function openPhone(app: ElectronApplication, port: number) {
-    const opened = app.waitForEvent('window')
-    await app.evaluate(({ BrowserWindow, session }, { owner, port }) => {
-        const partition = 't1853-phone'
-        session.fromPartition(partition).webRequest.onBeforeSendHeaders({ urls: ['http://127.0.0.1/*'] }, (details, callback) => {
-            callback({ requestHeaders: { ...details.requestHeaders, 'Tailscale-User-Login': owner, 'X-Forwarded-For': '100.101.102.103' } })
-        })
-        const win = new BrowserWindow({
-            width: 390, height: 844, useContentSize: true, show: false,
-            webPreferences: { partition, backgroundThrottling: false }
-        })
-        void win.loadURL('http://127.0.0.1:' + port + '/')
-    }, { owner, port })
-    const phone = await opened
-    await phone.waitForLoadState('domcontentloaded')
-    const cdp = await phone.context().newCDPSession(phone)
-    await cdp.send('Emulation.setDeviceMetricsOverride', {
-        width: 390, height: 844, deviceScaleFactor: 2, mobile: true, screenOrientation: { type: 'portraitPrimary', angle: 0 }
-    })
-    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
-    await phone.reload()
-    async function tap(target: Locator) {
-        await expect(target).toBeInViewport()
-        await expect(target).toBeEnabled()
-        const box = await target.boundingBox()
-        if (!box) throw new Error('Missing touch target')
-        const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
-        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-    }
-    async function capture(name: string) {
-        checkCapture(await phone.locator('body').innerText())
-        await phone.screenshot({ path: join(process.env.GOLD_OUT!, name + '.png'), animations: 'disabled' })
-    }
-    return { phone, tap, capture }
-}
 
 test('T1853 phone Chat answers a real OpenCode question by touch', async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'gold-phone-')))
@@ -55,11 +17,7 @@ test('T1853 phone Chat answers a real OpenCode question by touch', async () => {
     let gold: Gold | undefined
     try {
         const g = gold = new Gold(root, server.config)
-        const status = join(root, 'tailscale-status.json')
-        writeFileSync(status, JSON.stringify({
-            BackendState: 'Running', Self: { UserID: 42, DNSName: 'mac.tail1234.ts.net.', TailscaleIPs: ['100.100.1.1'] },
-            User: { '42': { LoginName: owner } }
-        }))
+        const status = tailscaleStatus(root)
         g.app = await launchAppWithWorkspaces([{ id: 'gold', name: 'Gold workspace', path: g.project, sessions: [session] }], {
             env: { ...g.env, CLIMANAGER_PHONE_TAILSCALE_STATUS: status, CLIMANAGER_TEST_MAC_NAME: 'Gold Mac' },
             settings: { controlApi: { enabled: true, port: 0 }, phone: { enabled: true, port: 0 }, showHomeWorkspace: false }

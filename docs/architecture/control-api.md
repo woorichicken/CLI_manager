@@ -1287,6 +1287,13 @@ replaced after the input was received and before it was sent — see [Input and 
   The app types only that first character and pastes the command. Multiple lines go in one paste.
   A folded paste can gain a trailing space in OpenCode 2.5.1. Without bracketed paste the API withholds
   multiline input and text that starts with a digit or `!` after whitespace.
+  In a terminal on this Mac, when the app sees one of OpenCode's pickers over its input (commands, models, sessions, the
+  actions of a message), text is refused with `409 awaiting_input`, `written: false` and `windowOpen: true`. Close it with `keys: ["escape"]`, then send again. When
+  one opens or a mouse button is used between the text and its Enter, that Enter is not pressed: `409 outcome_unknown`
+  with `written: true`, and the text stays in the input. `force: true` still types into one that was already open.
+  Text sent right after a click or a key in OpenCode's terminal waits until that shows on the screen, 1.5 seconds at
+  most. When someone clicks or types there after the call arrived, or another conversation opened during that wait,
+  nothing is typed: `409 input_busy` with `written: false` and `terminalUsed: true`. Send it again.
 - `keys` run after `text`: a single character, or `enter escape tab shift-tab backspace space up
   down left right ctrl-c ctrl-d ctrl-l ctrl-u`.
 - Input goes through `CLISessionTracker` like typing, so a typed `claude` still gets `--session-id`.

@@ -1,4 +1,4 @@
-import { EMPTY_SHELL_MESSAGE, emptyOpenCodeShell } from './opencodeCommands'
+import { EMPTY_SHELL_MESSAGE, emptyOpenCodeShell, OPENCODE_WINDOW_OPEN } from './opencodeCommands'
 import { FOREGROUND_READ_MS, type ForegroundReader } from './shellPrompt'
 import type { ResourceHistory } from './resources/ResourceHistory'
 import { readAtRequest, readHistoryRequest } from './resources/requests'
@@ -181,6 +181,10 @@ const CODEX_PASTE_MIN = 200
  * deciding a lone ESC is a key press; waiting a little longer is on the safe side.
  */
 const ESCAPE_SETTLE_MS = 600
+/** What a click or a key in the terminal changed is on the screen after this long. */
+const HANDS_SETTLE_MS = 700
+/** A window that is still on the screen after a key may be one the key closed. */
+const WINDOW_CLOSE_MS = 1_500
 const ESCAPE = '\x1b'
 
 
@@ -285,6 +289,11 @@ const screenBehind = (written: boolean): ControlApiError =>
 
 const submissionUnknown = (message = "The text was typed and Enter pressed, but this app's copy of the screen stopped following the terminal, so whether it went in is not known. Look at the terminal itself."): ControlApiError =>
     inputStopped(OUTCOME_UNKNOWN_CODE, message, true)
+
+const windowOpen = (): ControlApiError =>
+    new ControlApiError(409, 'awaiting_input', `${OPENCODE_WINDOW_OPEN} To answer the window itself, send keys.`, { written: false, windowOpen: true })
+const terminalUsed = (): ControlApiError =>
+    new ControlApiError(409, 'input_busy', 'Someone used the terminal while this was being sent, so nothing was typed. Send it again.', { written: false, terminalUsed: true })
 
 function requireOpenCodeBody(text: string): void {
     if (emptyOpenCodeShell(text)) throw new ControlApiError(400, 'bad_request', EMPTY_SHELL_MESSAGE, { written: false })
@@ -586,6 +595,9 @@ export interface OpenSessionResult {
     promptRefused?: { status: number; code: string; message: string; written?: boolean }
 }
 
+/** `at`: `performance.now()`. `conversation`: the session's `cliSessionId` then. `opening`: its agent was not up yet, and the app's own start command still to be typed. */
+export interface Received { at: number; conversation?: string; opening?: boolean }
+
 export interface SendInputInput {
     text?: string
     submit?: boolean
@@ -613,6 +625,8 @@ export interface SendInputInput {
     generation?: number
     /** Internal (the Chat): the terminal it is for (TerminalManager.attachedPty) — it goes into no other. */
     pty?: unknown
+    /** Internal (the Chat): when it was sent, before the Chat's own checks. */
+    received?: Received
     /**
      * Internal (bot sessions): the text may carry the bot preamble. Decided in the session's typing lane: when the
      * session still owes it (TerminalSession.botPreamble) the preamble goes in front and the mark is taken; a refusal
@@ -939,6 +953,8 @@ const FOLDERS_ARE_LOCAL = 'Session folders differ between Macs: a notice for a f
 
 export class ControlApiService {
     private readonly lastEscapeAt = new Map<string, number>()
+    /** When we last wrote an Enter that may have opened another conversation: a `/` text's, or one on its own. */
+    private readonly commandAt = new Map<string, number>()
     private readonly typingLanes = new Map<string, Promise<void>>()
     private readonly firstPrompts = new Set<string>()
     /** Read with controlGeneration, raised with endControlGeneration; never lowered or dropped, since an id can come back. */
@@ -1938,11 +1954,11 @@ export class ControlApiService {
         return { output, submitted, ...(restarted ? { restarted, note } : {}) }
     }
 
-    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean; noticeSince?: number } = {}): Promise<boolean> {
+    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean; noticeSince?: number; received?: Received } = {}): Promise<boolean> {
         return this.typeAndSubmit(
             sessionId,
             {
-                text, submit: true, pty: options.pty, holdFromShell: 'sure',
+                text, submit: true, pty: options.pty, received: options.received, holdFromShell: 'sure',
                 ...(options.noticeSince !== undefined ? { noticeSince: options.noticeSince, refuseDraft: true } : {}),
                 ...(options.appLine ? { appLine: true, requireForeground: 'not-shell' as const } : { reopenWaitMs: REOPEN_REQUEST_MS }),
                 ...(options.botPreamble ? { botPreamble: true, ...(options.otherwise !== undefined ? { otherwise: options.otherwise } : {}) } : {})
@@ -1958,10 +1974,11 @@ export class ControlApiService {
         terminalId: string, text: string, agent?: string,
         pty: unknown = this.deps.terminals.attachedPty(terminalId), generation?: number
     ): Promise<LoopTypeResult> {
-        return this.inTypingLane(terminalId, () => this.typeIntoLoopNow(terminalId, pty, text, agent, generation))
+        const received = this.received(terminalId)
+        return this.inTypingLane(terminalId, () => this.typeIntoLoopNow(terminalId, pty, text, received, agent, generation))
     }
 
-    private async typeIntoLoopNow(terminalId: string, pty: unknown, text: string, agent?: string, generation?: number): Promise<LoopTypeResult> {
+    private async typeIntoLoopNow(terminalId: string, pty: unknown, text: string, received: Received, agent?: string, generation?: number): Promise<LoopTypeResult> {
         const stopped = (): 'gone' | 'released' | null => {
             const { terminals, mirror } = this.deps
             if (!terminals.hasTerminal(terminalId) || mirror.hasExited(terminalId) || terminals.attachedPty(terminalId) !== pty) return 'gone'
@@ -1980,12 +1997,17 @@ export class ControlApiService {
         const line = text.replace(/[\r\n]+/g, ' ')
         if (agent === 'opencode') requireOpenCodeBody(line)
         await this.settleAfterEscape(terminalId)
-        const looked = await this.lookBeforeWrite(terminalId, async () => !(await shellLeft()))
+        let looked: Awaited<ReturnType<typeof this.lookBeforeWrite>> = 'ready'
+        const untouched = await this.lookOnceSettled(terminalId, agent, received, async () => {
+            looked = await this.lookBeforeWrite(terminalId, async () => !(await shellLeft()))
+        })
         if (looked !== 'ready') return looked === 'behind' ? 'behind' : 'ended'
-        if (this.deps.mirror.showsAwaitingInput(terminalId)) return 'asking'
+        // a draft from before the prompt was sent can be on the screen only now
+        if (!untouched) return 'used'
+        if (agent === 'opencode' && this.holdsDraft(terminalId, agent)) return 'busy'
+        if (this.deps.mirror.showsAwaitingInput(terminalId) || this.showsWindow(terminalId, agent)) return 'asking'
         const typedAt = Date.now()
         const typedSince = performance.now()
-        let enterSince = typedSince
         if (!write(this.encodeText(terminalId, line, false, agent))) return stopped() ?? 'gone'
         await sleep(submitDelay(line.length))
         let asked = false
@@ -1993,15 +2015,16 @@ export class ControlApiService {
             const seen = await this.lookBeforeWrite(terminalId, async () => !(await shellLeft()))
             if (seen === 'behind') throw screenBehind(true)
             asked = seen === 'ready' && this.deps.mirror.showsAwaitingInput(terminalId, 'guard', line, { agent })
-            if (retry && seen === 'ready' && !asked && agent === 'opencode') this.checkOpenCodeEnter(terminalId, line, typedSince, enterSince, completed)
-            if (!retry) enterSince = performance.now()
+            if (seen === 'ready' && !asked) this.checkUncovered(terminalId, agent, typedSince)
+            if (retry && seen === 'ready' && !asked && agent === 'opencode') this.checkOpenCodeEnter(terminalId, line, typedSince, completed)
             return seen === 'ready' && !asked && write('\r')
         }
         const entered = await enter().catch((error: unknown) => {
-            if (error instanceof ControlApiError && error.code === SCREEN_BEHIND_CODE) return null
+            if (error instanceof ControlApiError && error.code === SCREEN_BEHIND_CODE) return 'stuck'
+            if (error instanceof ControlApiError && error.code === OUTCOME_UNKNOWN_CODE) return 'unknown'
             throw error
         })
-        if (entered === null) return 'stuck'
+        if (typeof entered === 'string') return entered
         if (!entered) return stopped() === 'released' ? 'released' : asked ? 'asked' : 'lost'
         const submitted = await this.confirmSubmitted(terminalId, line, enter, readsKeys, agent, { plainLoop }).catch((error: unknown) => {
             if (error instanceof ControlApiError && error.code === OUTCOME_UNKNOWN_CODE) return null
@@ -2030,12 +2053,13 @@ export class ControlApiService {
         if (input.text !== undefined && input.text.length > MAX_TEXT_LENGTH) {
             return Promise.reject(new ControlApiError(413, 'too_large', `text is limited to ${MAX_TEXT_LENGTH} characters.`))
         }
+        const received = { ...(input.received ?? this.received(sessionId)), opening: this.stillOpening(sessionId) }
         const generation = input.generation ?? this.controlGeneration(sessionId)
         const released = (): boolean =>
             this.controlGeneration(sessionId) !== generation || (input.pty !== undefined && this.deps.terminals.attachedPty(sessionId) !== input.pty)
         return this.logInput(sessionId, this.inTypingLane(sessionId, async () => {
             const checked = this.withoutTheirAgent.has(sessionId) && !released() ? await this.asWordsForItsAgent(sessionId, input) : input
-            return this.typeAndSubmitNow(sessionId, checked, released, allowed, asks, agent)
+            return this.typeAndSubmitNow(sessionId, checked, received, released, allowed, asks, agent)
         }))
     }
 
@@ -2054,6 +2078,7 @@ export class ControlApiService {
     private async typeAndSubmitNow(
         sessionId: string,
         input: SendInputInput,
+        received: Received,
         released: () => boolean,
         allowed: (() => boolean) | undefined,
         asks: (id: string) => boolean,
@@ -2084,8 +2109,11 @@ export class ControlApiService {
             throw new ControlApiError(413, 'too_large', `text is limited to ${MAX_TEXT_LENGTH} characters.`)
         }
 
+        const opening = received.opening || this.stillOpening(sessionId)
         await this.waitForReopen(sessionId, input.reopenWaitMs, stillAllowed, input.force)
         const started = await this.waitForPty(sessionId, PTY_START_TIMEOUT_MS)
+        // the person may answer the agent's start questions while the text waits for it to open
+        const ready = opening ? this.received(sessionId) : received
         refuseRevoked()
         if (!started) {
             throw new ControlApiError(409, 'not_started', 'The terminal for this session is not running.')
@@ -2124,7 +2152,10 @@ export class ControlApiService {
             stillAllowed()
         }
         const hadQuestion = asks(sessionId)
+        const hadWindow = (input.force || input.text === undefined) && this.showsWindow(sessionId, agent)
         const hadDraft = this.holdsDraft(sessionId, agent)
+        // OpenCode had no input yet when this was sent: whatever is in it was typed since
+        if (opening && hadDraft && input.text && (agent ?? this.agentOf(sessionId)) === 'opencode') throw inputBusy(DRAFT_WOULD_MIX)
         this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent)
 
         const write = (data: string): void => {
@@ -2202,8 +2233,11 @@ export class ControlApiService {
             if (!hadQuestion) refuseQuestion()
             if (text && !hadDraft && this.holdsDraft(sessionId, agent)) throw inputBusy(DRAFT_WOULD_MIX)
         }
+        let typedSince: number | undefined
         /** Right after `beforeWrite`, which leaves the screen read: nothing is waited for between the last check and the key. */
         const refuseNewQuestion = (text: string): void => {
+            if (typedSince !== undefined) this.checkUncovered(sessionId, agent, typedSince, hadWindow || !knowsScreen)
+            else if (!hadWindow && knowsScreen && this.showsWindow(sessionId, agent)) throw windowOpen()
             if (hadQuestion || !knowsScreen) return
             const asked = written ? this.deps.mirror.showsAwaitingInput(sessionId, 'guard', text, { agent: agent ?? this.agentOf(sessionId) }) : asks(sessionId)
             if (asked) throw newQuestion()
@@ -2229,7 +2263,7 @@ export class ControlApiService {
                 const placeholdersBefore = !notice && text.length > 0 && submit ? await this.pastePlaceholders(sessionId, kind) : 0
                 if (text.length > 0) {
                     await this.settleAfterEscape(sessionId)
-                    await beforeWrite(text)
+                    if (!await this.lookOnceSettled(sessionId, kind, ready, () => beforeWrite(text))) throw terminalUsed()
                     refuseNewQuestion(text)
                     stillAllowed()
                     this.refuseUnwanted(sessionId, finalCheck, agent)
@@ -2240,19 +2274,20 @@ export class ControlApiService {
                         // Even forced input must not turn a question or a person's draft into a shell command.
                         if (!knowsScreen) throw screenBehind(false)
                         if (hadQuestion || this.deps.mirror.showsAwaitingInput(sessionId)) throw newQuestion()
+                        if (this.showsWindow(sessionId, kind)) throw windowOpen()
                         if (this.deps.mirror.opencodeInput(sessionId)?.typed !== '') throw inputBusy(DRAFT_WOULD_MIX)
                     }
                     // End a mention before Enter can select it. Keep unsent drafts editable.
                     const mention = kind === 'opencode' && submit && !shell && /(?:^|\s)@\S*$/.test(text)
                     if (mention && this.deps.mirror.bracketedPaste(sessionId)) recordedText += ' '
-                    write(this.encodeText(sessionId, recordedText, !!input.checkCronTarget, kind, shell))
+                    const encoded = this.encodeText(sessionId, recordedText, !!input.checkCronTarget, kind, shell)
+                    typedSince = performance.now()
+                    write(encoded)
                     typed = true
                     if (!submit) unsent = text
                 }
                 let idleDraft = false
                 let enterAt = 0
-                const inputSince = performance.now()
-                let enterSince = inputSince
                 const pressEnter = async (retry = false, completed?: string): Promise<boolean> => {
                     if (notice) {
                         const front = await this.lookBeforeWrite(sessionId, () => this.noticeCanProceed(sessionId))
@@ -2271,13 +2306,11 @@ export class ControlApiService {
                     }
                     if (retry && kind === 'opencode') {
                         if (!knowsScreen) throw submissionUnknown()
-                        this.checkOpenCodeEnter(sessionId, text, inputSince, enterSince, completed)
+                        this.checkOpenCodeEnter(sessionId, text, typedSince ?? 0, completed)
                     }
-                    if (!retry) {
-                        enterAt = Date.now()
-                        enterSince = performance.now()
-                    }
+                    if (!retry) enterAt = Date.now()
                     write('\r')
+                    if (!text || text.startsWith('/')) this.commandAt.set(sessionId, performance.now())
                     return true
                 }
                 if (submit) {
@@ -2327,6 +2360,7 @@ export class ControlApiService {
             // the first keys after text that was not submitted are for that text; what a key opened, the next ones answer
             if (unsent) refuseNewQuestion(unsent)
             write(key)
+            if (key === '\r') this.commandAt.set(sessionId, performance.now())
             unsent = unsent && EDITS_THE_LINE.test(key) ? unsent + key.trim() : ''
         }
 
@@ -2493,12 +2527,53 @@ export class ControlApiService {
         }
     }
 
-    /** Called after the last flush, without yielding before the write. */
-    private checkOpenCodeEnter(id: string, text: string, since: number, enterSince: number, completed?: string): void {
-        // A press or a release can open a dialog over the input, and a late screen does not show it yet.
-        if (this.deps.terminals.mouseButtonSince?.(id, enterSince)) {
-            throw submissionUnknown('The mouse was used in the terminal after Enter. Check the input box.')
+    /** A window over OpenCode's input takes the text and the keys meant for it. One started by hand has no agent name yet. */
+    private showsWindow(id: string, agent = this.agentOf(id)): boolean {
+        return (agent === 'opencode' || agent === undefined) && this.deps.mirror.opencodeWindow?.(id) === true
+    }
+
+    /**
+     * Waits until what was clicked or typed in OpenCode's terminal before the text was received shows on the screen,
+     * then runs `look`, the last checks before text is typed. False: do not type. Someone used the terminal after that,
+     * so the input may hold their words or belong to another conversation, or what they did just before it opened one.
+     */
+    private async lookOnceSettled(id: string, agent: string | undefined, received: Received, look: () => Promise<void>): Promise<boolean> {
+        const { terminals } = this.deps
+        const hands = agent === 'opencode' || this.showsWindow(id, agent)
+        const used = (since: number): boolean => hands &&
+            (terminals.mouseButtonSince?.(id, since) === true || terminals.noticeInterruptedSince?.(id, since) === true)
+        while (!used(received.at) && used(performance.now() - (this.showsWindow(id, agent) ? WINDOW_CLOSE_MS : HANDS_SETTLE_MS))) {
+            await sleep(SUBMIT_GONE_POLL_MS)
         }
+        if (used(received.at)) return false
+        await look()
+        // a /new or a tab someone used just before; one an Enter of ours may have opened since is where the next text belongs
+        const before = used(Math.max(received.at - WINDOW_CLOSE_MS, this.commandAt.get(id) ?? 0)) && received.conversation
+        return !used(received.at) && (!before || this.received(id).conversation === before)
+    }
+
+    private stillOpening(id: string): boolean {
+        return !this.deps.terminals.hasTerminal(id) || (this.reopening.has(id) && !this.deps.mirror.showsComposer(id))
+    }
+
+    private received(id: string): Received {
+        const session = this.findSession(id)?.session
+        return { at: performance.now(), conversation: session?.remote?.conversation?.id ?? session?.cliSessionId }
+    }
+
+    /** Text is in the input: before each Enter, called after the last flush without yielding before the write. */
+    private checkUncovered(id: string, agent = this.agentOf(id), typedSince: number, hadWindow = false): void {
+        // A press or a release can open a window over the input, and a late screen does not show it yet.
+        if (agent === 'opencode' && this.deps.terminals.mouseButtonSince?.(id, typedSince)) {
+            throw submissionUnknown('The mouse was used in the terminal after the text was typed, so Enter was not pressed after that. Check the input box.')
+        }
+        if (!hadWindow && this.showsWindow(id, agent)) {
+            throw submissionUnknown('A window opened over the input after the text was typed, so Enter was not pressed after that. Close it, then check the input box.')
+        }
+    }
+
+    /** Called after the last flush, without yielding before the write. */
+    private checkOpenCodeEnter(id: string, text: string, since: number, completed?: string): void {
         const box = this.promptBox(id, 'opencode')
         if (!completed) return checkOpencodeRetry(box, text)
         if (box?.completedCommand !== completed || this.deps.mirror.showsAwaitingInput(id) ||
@@ -3394,6 +3469,7 @@ export class ControlApiService {
         this.deps.onSessionForgotten?.(sessionId)
         this.deps.terminals.forgetSession(sessionId)
         this.lastEscapeAt.delete(sessionId)
+        this.commandAt.delete(sessionId)
         this.openedBy.delete(sessionId)
         this.deps.relations.forget(sessionId, { present: this.sessionIds(), bridge: handTo === undefined })
 
@@ -4666,6 +4742,7 @@ export class ControlApiService {
         this.deps.onSessionForgotten?.(sessionId)
         this.deps.terminals.forgetSession(sessionId)
         this.lastEscapeAt.delete(sessionId)
+        this.commandAt.delete(sessionId)
         this.openedBy.delete(sessionId)
         this.deps.relations.forget(sessionId, { present: this.sessionIds() })
     }

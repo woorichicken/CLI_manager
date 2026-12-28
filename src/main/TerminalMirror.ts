@@ -1091,6 +1091,26 @@ export class TerminalMirror {
         }
     }
 
+    /**
+     * An OpenCode 2.5.1 window that starts a quarter of the way down: its pickers, its lists and its short forms.
+     * It is centred on the terminal and has a background of its own; its title and `esc` keep equal margins (recorded
+     * at 10–70 rows and 40–240 columns, in 34 themes).
+     * The same words in the conversation lie on a background that starts or ends elsewhere.
+     */
+    opencodeWindow(id: string): boolean {
+        const term = this.mirrors.get(id)?.term
+        const buffer = term?.buffer.active
+        if (!term || buffer?.type !== 'alternate') return false
+        const head = buffer.viewportY + Math.round(term.rows / 4) + 1
+        const above = backgroundRuns(buffer.getLine(head - 1), term.cols)
+        return backgroundRuns(buffer.getLine(head), term.cols).some(({ start, end, text }) => {
+            if (start === 0 || end === term.cols || Math.abs(start - (term.cols - end)) > 1) return false
+            const margins = OPENCODE_WINDOW_HEAD.exec(text)
+            return margins !== null && margins[1] === margins[2] &&
+                above.some((run) => run.start === start && run.end === end && !run.text.trim())
+        })
+    }
+
     /** The screen currently shows an agent turn in progress. */
     showsBusy(id: string): boolean {
         return screenShowsBusy(this.screen(id))
@@ -1454,6 +1474,26 @@ function isCodexStar(cell: IBufferCell, textColour: number | null): boolean {
     const blend = (star[widest] - background[widest]) / range[widest]
     return blend > 0 && blend <= CODEX_STAR_MAX_BLEND
         && star.every((value, at) => Math.abs(value - (background[at] + blend * range[at])) <= COLOUR_ROUNDING)
+}
+
+/** The first row of an OpenCode window, margins included: its title, or what was typed to filter it, and `esc`. */
+const OPENCODE_WINDOW_HEAD = /^( {3,4})\S.* esc(?:\/enter)?( {3,4})$/
+
+/** A row cut where its background changes. Columns, not characters. */
+function backgroundRuns(line: IBufferLine | undefined, cols: number): { start: number; end: number; text: string }[] {
+    if (!line) return []
+    const colour = (col: number): string => {
+        const cell = line.getCell(col)
+        return `${cell?.getBgColorMode()}/${cell?.getBgColor()}`
+    }
+    const runs: { start: number; end: number; text: string }[] = []
+    for (let start = 0; start < cols;) {
+        let end = start + 1
+        while (end < cols && colour(end) === colour(start)) end++
+        runs.push({ start, end, text: line.translateToString(false, start, end) })
+        start = end
+    }
+    return runs
 }
 
 /** The bottom edge of OpenCode's composer: `╹` and a heavy half-block rule. */
