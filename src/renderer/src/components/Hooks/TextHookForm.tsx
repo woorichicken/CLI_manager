@@ -6,6 +6,9 @@ import {
     TEXT_HOOK_NAME_MAX,
     TEXT_HOOK_WHENS,
     type TextHookInput,
+    type TextHookMacs,
+    type TextHookResult,
+    type TextHooksState,
     type TextHookTarget,
     type TextHookView,
     type TextHookWhen
@@ -13,6 +16,7 @@ import {
 import { SESSION_WORK_ROLES, SESSION_WORK_ROLE_LABELS, type SessionWorkRole } from '../../../../shared/sessionLabels'
 import { Button, Field, Input, ListRow, Select, TextArea } from '../ui'
 import { fileMentionAt, offeredFiles, withFileMention, type FileMention } from './fileMention'
+import { HookMacsPicker, ReviewHookChanges } from './GroupHook'
 import { WHEN_LABELS } from './textHookWords'
 
 type ListKey = 'bots' | 'roles' | 'tags' | 'sessionIds'
@@ -50,12 +54,14 @@ function useChoices(): Chip[] {
         let alive = true
         void Promise.all([window.api.listBots().catch(() => null), window.api.getWorkspaces().catch(() => [])]).then(([bots, workspaces]) => {
             if (!alive) return
-            const tags = new Map(workspaces.flatMap((w) => w.sessions ?? []).flatMap((s) => s.tags ?? []).map((tag) => [tag.toLowerCase(), tag]))
+            const sessions = workspaces.flatMap((w) => w.sessions ?? [])
+            const tags = new Map(sessions.flatMap((s) => s.tags ?? []).map((tag) => [tag.toLowerCase(), tag]))
             setChoices([
                 ALL,
                 ...(bots?.bots ?? []).map((bot) => chip('bots', bot.name)),
                 ...SESSION_WORK_ROLES.map((role) => chip('roles', role)),
-                ...[...tags.values()].sort((a, b) => a.localeCompare(b)).map((tag) => chip('tags', tag))
+                ...[...tags.values()].sort((a, b) => a.localeCompare(b)).map((tag) => chip('tags', tag)),
+                ...sessions.filter((s) => !s.remote).map((s) => ({ ...chip('sessionIds', s.id), label: s.name || s.id.slice(0, 8) }))
             ])
         })
         return () => {
@@ -73,12 +79,18 @@ export interface OpenTextHookForm {
 
 interface TextHookFormProps {
     hook: TextHookView | null
+    latest?: TextHookView
+    macGroup?: TextHooksState['group']
+    refresh: () => void
     onDone: () => void
     open?: React.MutableRefObject<OpenTextHookForm | null>
 }
 
 /** One hook, new or being changed. */
-export function TextHookForm({ hook, onDone, open }: TextHookFormProps): React.ReactElement {
+export function TextHookForm({ hook, latest, macGroup, refresh, onDone, open }: TextHookFormProps): React.ReactElement {
+    const [base, setBase] = useState(hook)
+    const initialGroup = useRef(macGroup?.id)
+    const [macs, setMacs] = useState<TextHookMacs>(hook?.macs ?? (!hook && macGroup ? 'group' : 'local'))
     const [name, setName] = useState(hook?.name ?? '')
     const [when, setWhen] = useState<TextHookWhen[]>(hook?.when ?? [...TEXT_HOOK_WHENS])
     const [chips, setChips] = useState<Chip[]>(() => (hook ? chipsOf(hook.target) : []))
@@ -90,7 +102,15 @@ export function TextHookForm({ hook, onDone, open }: TextHookFormProps): React.R
     const [pickedAt, setPicked] = useState(0)
     const area = useRef<HTMLTextAreaElement>(null)
     const choices = useChoices()
-    const atFirst = useRef([name, when, chips, text] as const)
+    const atFirst = useRef([name, when, chips, text, macs] as const)
+    const shared = macs !== 'local' || (base?.macs ?? 'local') !== 'local' || (latest?.macs ?? 'local') !== 'local'
+    const changed = shared && !!base && !!latest && base.rev !== latest.rev
+    const hasSession = chips.some((one) => one.key === 'sessionIds')
+    const blocked = base && (!latest || latest.change.what === 'removed') ? 'This hook is no longer available. Your draft is here.'
+        : latest?.offline ? 'The Mac that owns this hook is offline. Your draft is here.'
+        : shared && (!macGroup || macGroup.id !== initialGroup.current) ? 'Your Mac group changed. Reopen this form.'
+        : Array.isArray(macs) && !macs.some((id) => macGroup?.macs.some((mac) => mac.id === id)) ? 'Choose at least one Mac.'
+        : null
     const files = useMemo(() => textHookFiles(text).filter((path) => !path.endsWith('/')), [text])
 
     useEffect(() => {
@@ -135,8 +155,9 @@ export function TextHookForm({ hook, onDone, open }: TextHookFormProps): React.R
 
     /** What was changed here: an agent may have changed the rest since the form was opened. */
     const changedOnly = (): TextHookInput => {
-        const [oldName, oldWhen, oldChips, oldText] = atFirst.current
+        const [oldName, oldWhen, oldChips, oldText, oldMacs] = atFirst.current
         return {
+            ...(JSON.stringify(macs) !== JSON.stringify(oldMacs) ? { macs } : {}),
             ...(name !== oldName ? { name } : {}),
             ...(when.join() !== oldWhen.join() ? { when } : {}),
             ...(JSON.stringify(chips) !== JSON.stringify(oldChips) ? { for: targetOf(chips) } : {}),
@@ -144,18 +165,39 @@ export function TextHookForm({ hook, onDone, open }: TextHookFormProps): React.R
         }
     }
 
+    const resolveConflict = (keepDraft: boolean) => {
+        if (!latest) return
+        const edits = keepDraft ? changedOnly() : {}
+        const targets = chipsOf(latest.target)
+        const scope = latest.macs ?? 'local'
+        atFirst.current = [latest.name, latest.when, targets, latest.text, scope]
+        setBase(latest)
+        setName(edits.name ?? latest.name)
+        setWhen(edits.when ?? latest.when)
+        setChips(edits.for ? chips : targets)
+        setText(edits.text ?? latest.text)
+        setMacs(edits.macs ?? scope)
+        setMention(null)
+        setProblem(null)
+    }
+
     const save = async (): Promise<boolean> => {
-        if (busy) return false
+        if (busy || changed || blocked) return false
         setBusy(true)
         setProblem(null)
-        const result = await window.api.saveTextHook(hook?.id ?? null, hook ? changedOnly() : { name, when, for: targetOf(chips), text }).catch(() => ({ ok: false as const, message: 'It could not be saved.' }))
+        const input = base ? changedOnly() : { name, when, for: targetOf(chips), text, macs }
+        const result = await window.api.saveTextHook(base?.id ?? null, input, base?.ownerId, shared ? base?.rev : undefined)
+            .catch((): TextHookResult => ({ ok: false, message: 'It could not be saved.' }))
         setBusy(false)
         if (result.ok) onDone()
-        else setProblem(result.message)
+        else {
+            setProblem(result.message)
+            if (result.status === 409) refresh()
+        }
         return result.ok
     }
 
-    const written = JSON.stringify([name, when, chips, text])
+    const written = JSON.stringify([name, when, chips, text, macs])
     useEffect(() => {
         if (!open) return
         open.current = { changed: () => written !== JSON.stringify(atFirst.current), save }
@@ -164,7 +206,8 @@ export function TextHookForm({ hook, onDone, open }: TextHookFormProps): React.R
         }
     })
 
-    const left = choices.filter((choice) => !chips.some((one) => sameChip(one, choice)))
+    const allowSessions = macs === 'local' && (!macGroup || !base?.ownerId || base.ownerId === macGroup.me)
+    const left = choices.filter((choice) => (choice.key !== 'sessionIds' || allowSessions) && !chips.some((one) => sameChip(one, choice)))
     const canAddTarget = left.length > 0 && !chips.includes(ALL)
     const group = (label: string, key: Chip['key']): React.ReactElement | null => {
         const options = left.filter((choice) => choice.key === key)
@@ -194,6 +237,17 @@ export function TextHookForm({ hook, onDone, open }: TextHookFormProps): React.R
             <Field label="Name" htmlFor="text-hook-name">
                 <Input id="text-hook-name" autoFocus value={name} maxLength={TEXT_HOOK_NAME_MAX} onChange={(event) => setName(event.target.value)} placeholder="Before asking" data-testid="text-hook-name" />
             </Field>
+            {macGroup && (
+                <div>
+                    <HookMacsPicker group={macGroup} ownerId={base?.ownerId} value={macs} onChange={setMacs} hasSession={hasSession} />
+                    {changed && latest && (
+                        <div className="mt-2">
+                            <ReviewHookChanges key={latest.rev} group={macGroup} latest={latest} resolve={resolveConflict} />
+                        </div>
+                    )}
+                </div>
+            )}
+            {blocked && <p role="alert" className="text-ds-warning">{blocked}</p>}
             <div className="grid grid-cols-2 gap-3">
                 <fieldset>
                     <legend className="text-ds-ink-2">When</legend>
@@ -231,6 +285,7 @@ export function TextHookForm({ hook, onDone, open }: TextHookFormProps): React.R
                                 {group('Bots', 'bots')}
                                 {group('Roles', 'roles')}
                                 {group('Tags', 'tags')}
+                                {group('Sessions', 'sessionIds')}
                             </Select>
                         )}
                     </div>
@@ -245,7 +300,7 @@ export function TextHookForm({ hook, onDone, open }: TextHookFormProps): React.R
                     id="text-hook-text"
                     ref={area}
                     value={text}
-                    rows={5}
+                    rows={macGroup ? 2 : 5}
                     data-testid="text-hook-text"
                     className="mt-1 !resize-y"
                     onChange={(event) => {
@@ -279,9 +334,9 @@ export function TextHookForm({ hook, onDone, open }: TextHookFormProps): React.R
             </div>
             {files.length > 0 && (
                 <div className="space-y-1" data-testid="text-hook-files">
-                    <p className="text-ds-ink-2">Files — read again each time the text is added</p>
+                    <p className="text-ds-ink-2">{macs === 'local' ? 'Files — read again each time the text is added' : 'Each Mac reads its own files under ~/ when the text is added.'}</p>
                     {files.map((path) => {
-                        const saved = hook?.files.find((file) => file.path === path)
+                        const saved = base?.files.find((file) => file.path === path)
                         return (
                             <p key={path} className="flex items-center justify-between gap-3 rounded border border-ds-line px-3 py-1.5">
                                 <span className="truncate text-blue-300" title={path}>{path}</span>
@@ -296,7 +351,7 @@ export function TextHookForm({ hook, onDone, open }: TextHookFormProps): React.R
                 <span className="text-ds-ink-2">{TEXT_HOOK_MAX_CHARACTERS.toLocaleString('en-US')} characters at most, files included</span>
                 <span className="flex gap-2">
                     <Button onClick={onDone}>Cancel</Button>
-                    <Button type="submit" variant="primary" disabled={busy || !name.trim() || !text.trim() || when.length === 0 || chips.length === 0} data-testid="text-hook-save">{hook ? 'Save hook' : 'Add hook'}</Button>
+                    <Button type="submit" variant="primary" disabled={busy || changed || !!blocked || !name.trim() || !text.trim() || when.length === 0 || chips.length === 0} data-testid="text-hook-save">{hook ? 'Save hook' : 'Add hook'}</Button>
                 </span>
             </div>
         </form>

@@ -29,6 +29,11 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **Group hooks in `clim`** (582300ff, decision 0040, `feat/hooks-in-group-1228`)
+  - **Waits for** the installed app’s own `GET /v1/hooks` to return a boolean `receiving` on each Mac.
+  - **Do** add hook commands to `climanager-session/scripts/clim.mjs`, document them in `references/app.md` and mark the minimum installed app version in help. Follow the [hook routes](architecture/control-api.md#hooks) for list and per-Mac delivery, add with optional `macs`, edit, global enable/disable, local mute, remove, undo and receive. Offer recovery only when the local list includes `recovery`. Show the current list and count before confirming `POST /v1/hooks/recover` with the matching token. Preserve `ownerId` and `rev` and read again after a lost response.
+  - **Not before** the app accepts these routes. Older versions reject `macs` and can silently ignore a revision on delete.
+
 - **Checklist tags in clim** (dddee8a8, `feat/checklist-tags-1228`)
   - **Waits for** the installed app and the target Mac to include `checklist-tags` in `GET /v1/health` → `features`.
   - **Do** in `climanager-session/scripts/clim.mjs`, its help and `SKILL.md`. Add `clim checklist tag <id> feedback email`. Read `GET /v1/checklists/<id>`, then replace via `POST /v1/checklists/<id>?rev=<headRev>` with `{"tags":["feedback","email"]}`. Use `{"tags":[]}` for an explicit clear. On 409 read again and show the change. Support `GET /v1/checklists?tag=feedback&status=all` and `POST /v1/checklists` with `{"title":"Review","tags":["feedback"]}`. Mark the first supported app release in help.

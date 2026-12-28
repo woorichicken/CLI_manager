@@ -17,6 +17,7 @@ const api = {
     getOwnerCronChoices: async () => ({ ok: true, value: { folders: [], bots: ['ops'], loops: [] } }),
     getChecklists: async () => [], getRemoteSessionStates: async () => ({}), getHostCatalog: async () => ({ hosts: [] }), listRemoteBotItems: async () => ({ items: [], problem: null }),
     getBotWebhooks: async () => ({ enabled: false, port: 0, running: false, hooks: [] }),
+    getTextHooks: async () => ({ hooks: [] }),
     getResourceMacs: async () => ({ here: 'MacBook', others: [mini] }),
     getOtherMacTextHooks: async () => { window.asked++; return { ok: true, hooks: [], unread: 0 } }
 }

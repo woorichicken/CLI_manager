@@ -4,6 +4,7 @@ import { randomBytes, timingSafeEqual } from 'crypto'
 import { chmodSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
+import type { HookRequest } from '../shared/textHooks'
 import { CALLER_SESSION_HEADER, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API } from '../shared/types'
 import { FIRST_PROMPT_FEATURES } from './firstPrompt'
 import { ControlApiError, ControlApiService, ControlApiStore } from './ControlApiService'
@@ -469,6 +470,17 @@ export class ControlApiServer {
 
     private buildRoutes(): Route[] {
         const service = this.options.service
+        const hookChange = (change: HookRequest['change']): JsonHandler => async ({ params, query, body, client, caller, forwarded, hasBody }) => {
+            if (change === 'remove' && hasBody) throw new ControlApiError(400, 'bad_request', 'Pass ownerId and rev in the query string for DELETE.')
+            for (const key of ['ownerId', 'rev']) {
+                const value = query.get(key)
+                if (value === null) continue
+                if (query.getAll(key).length > 1 || key in body) throw new ControlApiError(400, 'bad_request', `Give ${key} once.`)
+                body[key] = value
+            }
+            const answer = await service.changeTextHook(change, params.hook, body, client, caller, forwarded)
+            return change === 'create' ? created(answer) : answer
+        }
         const loopNow = ({ loop }: Record<string, string>): string => service.loopRev(loop)
         const checklistNow = ({ checklist }: Record<string, string>): string => service.checklistRev(checklist)
         // a checklist of another Mac: the same call there, once
@@ -742,9 +754,9 @@ export class ControlApiServer {
             }),
             route('GET', '/v1/sessions-from-other-macs', () => service.sessionsFromOtherMacs()),
             route('POST', '/v1/sessions-from-other-macs', ({ body }) => service.setSessionsFromOtherMacs(body)),
-            route('GET', '/v1/settings', () => service.getSettings()),
-            route('PATCH', '/v1/settings', ({ body }) => service.updateSettings(body)),
-            route('POST', '/v1/settings', ({ body }) => service.updateSettings(body)),
+            route('GET', '/v1/settings', ({ forwarded }) => service.getSettings(forwarded)),
+            route('PATCH', '/v1/settings', ({ body, forwarded }) => service.updateSettings(body, forwarded)),
+            route('POST', '/v1/settings', ({ body, forwarded }) => service.updateSettings(body, forwarded)),
             route('GET', '/v1/quick-replies', () => service.quickReplies()),
             route('POST', '/v1/quick-replies', ({ body }) => created(service.addQuickReply(body))),
             route('PATCH', '/v1/quick-replies/:reply', ({ params, body }) => service.updateQuickReply(params.reply, body)),
@@ -782,12 +794,16 @@ export class ControlApiServer {
             route('POST', '/v1/notice-copies', ({ body }) => service.keepNoticeCopies(body)),
             route('POST', '/v1/notice-copies/:notice', ({ params, body }) => service.receiveNotice(params.notice, body)),
             route('DELETE', '/v1/notices/:notice', ({ params }) => service.changeNotice(params.notice, 'remove')),
-            route('GET', '/v1/hooks', () => service.listTextHooks()),
-            route('POST', '/v1/hooks', ({ body, client, caller }) => created(service.changeTextHook('create', undefined, body, client, caller))),
-            route('PATCH', '/v1/hooks/:hook', ({ params, body, client, caller }) => service.changeTextHook('update', params.hook, body, client, caller)),
-            route('POST', '/v1/hooks/:hook', ({ params, body, client, caller }) => service.changeTextHook('update', params.hook, body, client, caller)),
-            route('POST', '/v1/hooks/:hook/undo', ({ params, client, caller }) => service.changeTextHook('undo', params.hook, {}, client, caller)),
-            route('DELETE', '/v1/hooks/:hook', ({ params, client, caller }) => service.changeTextHook('remove', params.hook, {}, client, caller)),
+            route('POST', '/v1/hook-copies', ({ body, client, forwarded }) => service.hookCopies(body, client, forwarded)),
+            route('GET', '/v1/hooks', ({ forwarded }) => service.listTextHooks(forwarded)),
+            route('POST', '/v1/hooks', hookChange('create')),
+            route('POST', '/v1/hooks/receive', hookChange('receive')),
+            route('POST', '/v1/hooks/recover', hookChange('recover')),
+            route('POST', '/v1/hooks/:hook/mute', hookChange('mute')),
+            route('PATCH', '/v1/hooks/:hook', hookChange('update')),
+            route('POST', '/v1/hooks/:hook', hookChange('update')),
+            route('POST', '/v1/hooks/:hook/undo', hookChange('undo')),
+            route('DELETE', '/v1/hooks/:hook', hookChange('remove')),
             route('GET', '/v1/checklists', ({ query }) => {
                 const status = query.get('status') ?? undefined
                 if (status !== undefined && status !== 'open' && status !== 'done' && status !== 'all') {

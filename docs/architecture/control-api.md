@@ -406,19 +406,56 @@ when the finished session typed into the caller itself. Switch: `tellParentWhenD
 
 ## Hooks
 
-A text added to Claude Code conversations when a session starts and right after a compaction
-([decision 0040](../decisions/0040-text-hooks-add-words-after-a-compaction.md)). Code: `src/shared/textHooks.ts` (checks) ·
-`src/main/TextHooks.ts` · `textHookScript.ts` · `textHookInstall.ts` · renderer `components/Hooks/`. Tests: `t1567-text-hooks-unit.spec.ts`, `t1567-text-hooks.spec.ts`.
+Settings › Hooks adds text to Claude Code at session start and after a compaction. Hooks cannot run commands.
+See [decision 0040](../decisions/0040-text-hooks-add-words-after-a-compaction.md),
+`src/shared/textHooks.ts`, `src/main/TextHooks.ts`, `TextHookGroup.ts`, `TextHookShareService.ts`,
+`textHookScript.ts` and `textHookInstall.ts`. Tests include `t1567-text-hooks-unit.spec.ts`,
+`t1567-text-hooks.spec.ts` and `t1903-hooks-api-unit.spec.ts`.
 
-| Piece | Contract |
-|---|---|
-| List | `GET /v1/hooks` → `{ hooks[], removed[], problem? }`. Each: `id · name · enabled · when · target · text · files[] ({ path, characters? \| problem? }) · characters · tooLong · sessions` (open now that it is for) ` · added { week, last? { at, when, session? } } · change { what, via, by?, at } · canUndo`. `problem`: why nothing is added although a hook is on (the settings file is broken, `disableAllHooks`) |
-| Add | `POST /v1/hooks { name, text, for, when?, enabled? }` → `201 { hook, problem? }`. `when`: `start`, `compact` (both when left out). `for`: `{ all: true }` or any of `bots`, `tags`, `roles`, `sessionIds`. Wrong → `400 bad_request` with why; 50 hooks at most |
-| Files | `@~/path`, `@/path` or `@"~/a b.md"` in `text`, at its start or after a space: read each time the text is added. 8,000 characters at most with the files, 40 KB a file |
-| Change | `PATCH` (or `POST`) `/v1/hooks/:id` with any of those fields; `for` replaces the whole target. `404 unknown_hook` |
-| Remove · Undo | `DELETE /v1/hooks/:id` · `POST /v1/hooks/:id/undo` takes back the last change (a new hook goes, a removed one is back — for 7 days) |
-| Who | `change.by` is the calling session's name (`X-Caller-Session`), else the client. The person sees it with Undo in Settings › Hooks |
-| MCP | `list_hooks` · `add_hook { name, text, when?, all? \| bots? \| tags? \| roles? \| session_ids?, enabled? }` · `update_hook { hook_id, … }` · `remove_hook` · `undo_hook` |
+| REST | MCP | Effect |
+|---|---|---|
+| `GET /v1/hooks` | `list_hooks` | Returns `{ hooks[], removed[], receiving, group?, recovery?, problem? }`. Find Mac ids in `group.macs[]` and this Mac’s id in `group.me`. |
+| `POST /v1/hooks` | `add_hook` | Send `{ name, text, for, macs?, when?, enabled? }`. Returns `201 { hook, problem? }`. Repeating the same name, text, schedule, target and scope returns the existing hook even if disabled. Change it explicitly to enable it. A Mac can own up to 50 active or disabled hooks. |
+| `PATCH` or `POST /v1/hooks/:id` | `update_hook` | Send only changes. `for` replaces the whole target. `enabled: false` turns it off everywhere. |
+| `POST /v1/hooks/:id/mute` | `mute_hook` | Send `{ muted: true }` to pause just here or `{ muted: false }` to resume. This works while the owner is offline. |
+| `DELETE /v1/hooks/:id` | `remove_hook` | Remove it on all selected Macs. The owner retains the last 20 removals for up to seven days. |
+| `POST /v1/hooks/:id/undo` | `undo_hook` | Undo the last change, including an addition or removal. |
+| `POST /v1/hooks/receive` | `set_hook_receiving` | Send `{ receiving: false }` to drop this Mac’s copies or `{ receiving: true }` to receive the current list again. Returns `{ receiving, problem? }`. Enabled by default within the group. |
+| `POST /v1/hooks/recover` | `recover_hooks` | Send `{ token }` from `recovery.token` on this Mac after reviewing its current list. Returns `{ recovered: true, problem? }`. |
+
+**Recovery.** If this Mac needs a decision about its original list, `GET /v1/hooks` and `list_hooks` include
+`recovery { token, count }`. Review the current list and count first. Confirming replaces this Mac’s shared
+hooks on the other Macs. Entries missing here disappear there, including all of this Mac’s copies if the
+list is empty. A stale or already used token gives `409 changed_since`. Read the list again before deciding
+whether to confirm. Forwarded calls omit recovery details and cannot confirm. Local hooks remain editable.
+
+**Where and when.** API and MCP creation default to `macs: "local"` so existing scripts stay on one Mac.
+Send `"group"` to include all current and future Macs in the group, or an array of Mac ids for a fixed selection.
+`"local"` means the owner Mac. `when` defaults to both `["start", "compact"]`.
+Use `for: { all: true }` or combine arrays of `bots`, `roles` and `tags`. Any match counts once.
+Only local hooks can use `sessionIds`. MCP takes the target fields at the top level and spells `sessionIds` as `session_ids`.
+
+**Files.** Each Mac reads its own `@~/path` or `@"~/a b.md"` at the start of the text or after whitespace.
+Only local hooks accept `@/absolute/path`. At save time the body with files can hold up to 8,000 characters.
+Files are limited to 40 KB. At delivery the 8,000-character limit still applies to shared hooks, which require UTF-8.
+Local hooks preserve file bytes and may grow to fit the remaining session budget. Invalid UTF-8 bytes do not count
+toward that budget. The session limit of 9,000 UTF-16 units includes headings and separators. A hook that does not fit is skipped whole.
+
+**Reading and editing.** Keep `id`, `ownerId` and `rev` from the returned hook. Supply
+`?ownerId=<id>&rev=<rev>` on changes (also accepted in a POST or PATCH body). DELETE takes no body.
+MCP uses `hook_id`, `owner_id` and `rev`. Use the owner id to resolve `409 ambiguous_hook`.
+Updating, removing or undoing a shared hook requires the revision. A mismatch gives `409 changed_since`.
+An edit goes to the owner once. If the answer is lost, read the list before deciding whether to send a new edit.
+If an edit drops this Mac from the selection, the returned `hook` holds only `id`, `ownerId`, `macs` and `rev` when available.
+A generic call through `/v1/hosts/:host/api` is limited to local hooks and omits prior content, including in `/v1/settings`.
+
+Each hook identifies its `macs`, `name`, `enabled`, `muted`, `when`, `target`, `text`, `createdBy` when known and
+`change { what, via, by?, macId?, at }`. The caller’s session name (`X-Caller-Session`) or client name appears in Settings.
+The owner reports `delivery[]` by Mac id with status `Added`, `Waiting` or `Update needed`. A Mac that stored a copy but cannot apply it stays `Waiting`. Check `problem` on that Mac and restart after repairing its settings.
+A received copy can show
+`offline` and `checkedAt` and keeps working with the last received words. Check `files[]` for paths, lengths or errors,
+`characters`, `tooLong`, `leftOut`, matching `sessions`, `added { week, last? { at, when, session? } }` and `canUndo`.
+A top-level `problem` explains an installation issue. Invalid input gives `400 bad_request` and unknown ids give `404 unknown_hook`.
 
 ## Checklists
 

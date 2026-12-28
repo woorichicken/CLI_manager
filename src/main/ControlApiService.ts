@@ -93,12 +93,12 @@ import { REACHED_MAX,
     type NoticeStore
 } from './NoticeStore'
 import type { TextHooks, TextHookWho } from './TextHooks'
-import type { TextHookResult, TextHooksState, TextHookView } from '../shared/textHooks'
+import type { HookRequest, TextHookResult, TextHooksState, TextHookView } from '../shared/textHooks'
 import type { NoticeSessionView, Notice, NoticeMacs, NoticeTarget, NoticeView } from '../shared/types'
 import { isApiMessage, readApiInputEntries, type ApiInputEntry } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, sameAnswer, type AnswerRef, type ItemFilter } from './ChecklistStore'
 import { checklistHeadRev, checklistItemRev, checklistRev, loopRev } from './sharedWorkRows'
-import type { OwnerCallResult, OwnerRequest } from './OwnerCalls'
+import { ITEM_CHANGED_CODE, type OwnerCallResult, type OwnerRequest } from './OwnerCalls'
 import { CHECKLIST_TAGS_UNSUPPORTED, readOwnerChecklist, type ChecklistElsewhere } from './SharedChecklists'
 import { CHECKLIST_TAGS_FEATURE, type ChecklistRevs } from '../shared/sharedChecklists'
 import { LoopLaunchError, type LoopLauncher } from './LoopLauncher'
@@ -206,6 +206,18 @@ export const NAMED_KEYS: Record<string, string> = {
 }
 
 export type SessionState = 'starting' | 'busy' | 'idle' | 'exited'
+
+function localHook(hook: TextHookView): boolean {
+    return hook.macs === undefined || hook.macs === 'local'
+}
+
+function withHookScope(hook: TextHookView): TextHookView {
+    return { ...hook, macs: hook.macs ?? 'local' }
+}
+
+function forwardedHook({ before, groupId, delivery, ownerId, ...hook }: TextHookView): TextHookView {
+    return withHookScope(hook)
+}
 
 export class ControlApiError extends Error {
     constructor(
@@ -789,6 +801,8 @@ export interface ControlApiDeps {
     notices?: NoticeStore
     /** Text hooks (decision 0040). */
     textHooks?: TextHooks
+    hookCopies?: (body: Record<string, unknown>, client: string, forwarded: boolean) => Promise<unknown>
+    changeTextHook?: (request: HookRequest, who: TextHookWho) => Promise<TextHookResult>
     noticeSessions?: () => NoticeSessionInfo[]
     /** The other Macs a notice can go to (decision 0034). */
     noticeMacs?: () => NoticeMac[]
@@ -3677,18 +3691,18 @@ export class ControlApiService {
     }
 
     /** `GET /v1/settings`: each setting's saved value (null: the default applies), whether the API may change it, and the settings with routes of their own. */
-    getSettings(): ApiSettingsView {
+    getSettings(forwarded = false): ApiSettingsView {
         const store = this.settingsStore()
-        return { settings: settingValues(store.get()), keys: settingKeysView(), elsewhere: this.settingsElsewhere() }
+        return { settings: settingValues(store.get()), keys: settingKeysView(), elsewhere: this.settingsElsewhere(forwarded) }
     }
 
     /** `PATCH /v1/settings`: only the keys sent; all or nothing. Saved and applied as Settings › Save does, and the open windows follow. */
-    updateSettings(body: unknown): ApiSettingsView & { changed: string[] } {
+    updateSettings(body: unknown, forwarded = false): ApiSettingsView & { changed: string[] } {
         const store = this.settingsStore()
         const result = applySettingsPatch(store.get(), body)
         if (!result.ok) throw new ControlApiError(result.status, result.code, result.message, result.details)
         if (result.changed.length > 0) store.commit(result.next, result.changed, result.previous)
-        return { ...this.getSettings(), changed: result.changed }
+        return { ...this.getSettings(forwarded), changed: result.changed }
     }
 
     /** `GET /v1/quick-replies`: Settings › Chat «Quick replies», with whether this Mac's Chat and its phones show them. */
@@ -3746,12 +3760,12 @@ export class ControlApiService {
         return this.deps.settings
     }
 
-    private settingsElsewhere(): ApiSettingElsewhere[] {
+    private settingsElsewhere(forwarded: boolean): ApiSettingElsewhere[] {
         const valueOf: Record<string, () => unknown> = {
             sessionsFromOtherMacs: () => this.sessionsFromOtherMacs(),
             claudeAccountOnThisMac: () => this.localClaudeAccount(),
             botWebhooks: () => this.botWebhooks(),
-            textHooks: () => this.listTextHooks(),
+            textHooks: () => this.listTextHooks(forwarded),
             remoteHosts: () => this.listRemoteHosts()
         }
         return SETTINGS_ELSEWHERE.map((entry) => {
@@ -3826,6 +3840,7 @@ export class ControlApiService {
         if (!path) {
             throw new ControlApiError(400, 'bad_path', "The path on the host must be one of its REST routes, /v1/… — not /mcp or /v1/hosts/…/api, which would pass the call on again.")
         }
+        if (/^\/v1\/hook-copies\/?(?:\?|$)/i.test(path)) throw new ControlApiError(403, 'forbidden', 'Only group members can exchange hooks directly.')
         if (!input.ownMemo && method !== 'GET' && isMemoRoute(path)) throw memoNotWritable()
         if (!this.deps.remoteApi) throw new ControlApiError(503, 'unavailable', 'Calling another Mac\'s API is not available in this build.')
         if (needsChecklistTags(method, path, input.body)) {
@@ -3851,29 +3866,72 @@ export class ControlApiService {
         }
     }
 
+    async hookCopies(body: Record<string, unknown>, client: string, forwarded: boolean): Promise<unknown> {
+        const reply = await this.deps.hookCopies?.(body, client, forwarded)
+        if (!reply) throw new ControlApiError(403, 'forbidden', 'A direct connection to a group member is required.')
+        return reply
+    }
+
     private textHookStore(): TextHooks {
         if (!this.deps.textHooks) throw new ControlApiError(503, 'unavailable', 'Hooks are not available in this build.')
         return this.deps.textHooks
     }
 
-    /** Settings › Hooks (decision 0040). `removed`: taken out in the last week, for undo. */
-    listTextHooks(): { hooks: TextHookView[]; removed: TextHookView[]; problem?: string } {
-        const { hooks, problem }: TextHooksState = this.textHookStore().state()
-        const isRemoved = (hook: TextHookView): boolean => hook.change.what === 'removed'
-        return { hooks: hooks.filter((hook) => !isRemoved(hook)), removed: hooks.filter(isRemoved), ...(problem ? { problem } : {}) }
+    listTextHooks(forwarded = false): TextHooksState & { removed: TextHookView[] } {
+        const { hooks, problem, group, receiving, recovery } = this.textHookStore().state()
+        const visible = forwarded ? hooks.filter(localHook).map(forwardedHook) : hooks.map(withHookScope)
+        return {
+            hooks: visible.filter((hook) => hook.change.what !== 'removed'),
+            removed: visible.filter((hook) => hook.change.what === 'removed'),
+            ...(forwarded ? {} : { group, receiving: receiving ?? true }),
+            ...(!forwarded && recovery ? { recovery } : {}),
+            ...(problem ? { problem } : {})
+        }
     }
 
-    /** Every agent may add, change, remove and undo any hook (the person, 2026-12-26); who did it stays on the hook. */
-    changeTextHook(change: 'create' | 'update' | 'remove' | 'undo', id: string | undefined, body: Record<string, unknown>, client: string, caller?: string): { hook: TextHookView; problem?: string } {
+    async changeTextHook(change: HookRequest['change'], id: string | undefined, body: Record<string, unknown>, client: string, caller?: string, forwarded = false): Promise<{ hook?: TextHookView | Pick<TextHookView, 'id' | 'ownerId' | 'rev' | 'macs'>; receiving?: boolean; recovered?: true; problem?: string }> {
         const store = this.textHookStore()
-        const name = caller ? this.listSessionsForHooks().get(caller) : undefined
-        const who: TextHookWho = { via: 'api', by: name ?? client }
-        if (id !== undefined && !store.state().hooks.some((hook) => hook.id === id)) throw new ControlApiError(404, 'unknown_hook', `No hook ${id}. GET /v1/hooks lists them.`)
-        const result: TextHookResult =
-            change === 'create' ? store.create(body, who) : change === 'update' ? store.update(id!, body, who) : change === 'remove' ? store.remove(id!, who) : store.undo(id!, who)
-        if (!result.ok) throw new ControlApiError(400, 'bad_request', result.message)
-        const { hooks, problem } = store.state()
-        return { hook: hooks.find((hook) => hook.id === result.id)!, ...(problem ? { problem } : {}) }
+        const { ownerId, rev, ...input } = body
+        if (ownerId !== undefined && (typeof ownerId !== 'string' || !ownerId.trim())) throw new ControlApiError(400, 'bad_request', 'Give the ownerId from GET /v1/hooks.')
+        if (rev !== undefined && (typeof rev !== 'string' || !rev.trim())) throw new ControlApiError(400, 'bad_request', 'Give the rev from GET /v1/hooks.')
+        if (id === undefined && (ownerId !== undefined || rev !== undefined)) throw new ControlApiError(400, 'bad_request', 'ownerId and rev refer to an existing hook.')
+        if (change === 'recover') {
+            if (typeof input.token !== 'string' || !input.token.trim() || Object.keys(input).length !== 1) throw new ControlApiError(400, 'bad_request', 'Send only the recovery token from GET /v1/hooks.')
+        } else if (change === 'receive' || change === 'mute') {
+            const field = change === 'receive' ? 'receiving' : 'muted'
+            if (typeof input[field] !== 'boolean' || Object.keys(input).length !== 1) throw new ControlApiError(400, 'bad_request', `Send only ${field} as true or false.`)
+        } else if ((change === 'remove' || change === 'undo') && Object.keys(input).length) {
+            throw new ControlApiError(400, 'bad_request', 'Only ownerId and rev apply here.')
+        }
+        const denied = new ControlApiError(403, 'forwarded_call', 'Only local hooks can be managed through a forwarded call.')
+        if (forwarded && (ownerId !== undefined || change === 'receive' || change === 'recover' || change === 'mute' || (input.macs !== undefined && input.macs !== 'local'))) throw denied
+        let owner = ownerId
+        if (id !== undefined) {
+            const { hooks, group } = store.state()
+            const matches = hooks.filter((hook) => hook.id === id && (!owner || hook.ownerId === owner))
+            if (matches.length > 1) throw new ControlApiError(409, 'ambiguous_hook', 'Give the ownerId from GET /v1/hooks.')
+            const current = matches[0]
+            if (!current && !(change === 'undo' && owner && owner !== group?.me && !forwarded)) throw new ControlApiError(404, 'unknown_hook', `No hook ${id}. GET /v1/hooks lists them.`)
+            if (forwarded && (!localHook(current) || (change === 'undo' && current.before?.macs && current.before.macs !== 'local'))) throw denied
+            owner ??= current?.ownerId
+        }
+        const who: TextHookWho = { via: 'api', by: (caller && this.listSessionsForHooks().get(caller)) || client }
+        const request = { change, id, ownerId: owner, rev, input }
+        const result = this.deps.changeTextHook && !forwarded ? await this.deps.changeTextHook(request, who) : store.change(request, who)
+        if (!result.ok) {
+            const status = result.status ?? 400
+            const code = status === 409 ? ITEM_CHANGED_CODE : status === 404 ? 'unknown_hook' : status === 403 ? 'forbidden' : status >= 500 ? 'unavailable' : 'bad_request'
+            throw new ControlApiError(status, code, result.message)
+        }
+        const { hooks, problem, receiving } = store.state()
+        const warning = problem ? { problem } : {}
+        if (change === 'receive') return { receiving: receiving ?? true, ...warning }
+        if (change === 'recover') return { recovered: true, ...warning }
+        if (result.scope && !result.hook && !forwarded) return { hook: result.scope, ...warning }
+        const hook = hooks.find((one) => one.id === result.id && (!owner || one.ownerId === owner)) ?? result.hook
+        if (!hook) throw new ControlApiError(502, 'unavailable', 'Read the hook list before making another change.')
+        if (forwarded && !localHook(hook)) throw denied
+        return { hook: forwarded ? forwardedHook(hook) : withHookScope(hook), ...warning }
     }
 
     private listSessionsForHooks(): Map<string, string> {
