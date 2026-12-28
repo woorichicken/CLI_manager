@@ -25,7 +25,7 @@ import type { RemoteTarget } from '../shared/remoteSession'
 import type { GroupOwnLogins } from '../shared/macGroup'
 import { readSharedKinds, SHARED_KINDS, type SharedItem, type SharedKind } from '../shared/sharedWork'
 import type { OwnerMac } from '../shared/sharedCrons'
-import { CatalogStore, MAX_CLAIMED_COUNT, readCatalogBatch, readCatalogStoreData, type MergeResult } from './hostCatalogStore'
+import { CatalogStore, MAX_CLAIMED_COUNT, readCatalogBatch, readCatalogStoreData, type CatalogStoreData, type MergeResult } from './hostCatalogStore'
 import type { HostSessionsHost } from './HostSessions'
 import { readHeldUpTo, readSharedBatch, readSharedItemsData, SharedItemStore, type HeldUpTo, type SharedBatch, type SharedItemsData } from './sharedItemStore'
 
@@ -231,6 +231,19 @@ export class HostCatalog {
     /** This Mac's id among the Macs (kept in the store). */
     get macId(): string {
         return this.store.me.id
+    }
+
+    loadId(): void {
+        const id = this.savedStore()?.me.id
+        if (id) this.store = new CatalogStore({ me: { id, name: this.deps.macName() }, seq: 0, macs: [], rows: [] })
+    }
+
+    private savedStore(): CatalogStoreData | null {
+        try {
+            return readCatalogStoreData((JSON.parse(fs.readFileSync(path.join(this.deps.dir, STORE_FILE), 'utf8')) as Record<string, unknown>).store, maskLine)
+        } catch {
+            return null
+        }
     }
 
     start(): void {
