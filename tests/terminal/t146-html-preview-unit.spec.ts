@@ -66,7 +66,12 @@ test.describe('T146 the document scheme', () => {
         fs.mkdirSync(project, { recursive: true })
         tokens = new DocPreviewTokens()
     })
-    test.afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
+    let answers: Response[] = []
+    test.afterEach(async () => {
+        for (const answer of answers) if (!answer.bodyUsed) await answer.body?.cancel()
+        answers = []
+        fs.rmSync(dir, { recursive: true, force: true })
+    })
 
     const write = (relative: string, content: string | Buffer, root = project): string => {
         const file = path.join(root, relative)
@@ -80,7 +85,11 @@ test.describe('T146 the document scheme', () => {
         return result.url
     }
     const besideOf = (url: string, name: string): string => url.replace(/[^/]+$/, name)
-    const get = (url: string, method = 'GET'): Promise<Response> => serveDocPreview(url, method, tokens)
+    const get = async (url: string, method = 'GET'): Promise<Response> => {
+        const answer = await serveDocPreview(url, method, tokens)
+        answers.push(answer)
+        return answer
+    }
 
     test('a document gets an address under a token; refusals say why', async () => {
         const report = write('report.html', '<!doctype html><title>R</title><p>hi')

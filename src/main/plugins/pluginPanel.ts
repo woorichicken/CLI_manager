@@ -405,12 +405,10 @@ export async function servePluginPanel(url: string, method: string, tokens: Plug
 
 function streamOf(handle: FileHandle, start: number, before: Buffer | null): ReadableStream<Uint8Array> {
     async function* chunks(): AsyncGenerator<Buffer> {
-        try {
-            if (before) yield before
-            for await (const chunk of handle.createReadStream({ start, autoClose: false })) yield chunk as Buffer
-        } finally {
-            await handle.close().catch(() => undefined)
-        }
+        if (before) yield before
+        for await (const chunk of handle.createReadStream({ start, autoClose: false })) yield chunk as Buffer
     }
-    return Readable.toWeb(Readable.from(chunks())) as unknown as ReadableStream<Uint8Array>
+    const body = Readable.from(chunks())
+    body.once('close', () => void handle.close().catch(() => undefined))
+    return Readable.toWeb(body) as unknown as ReadableStream<Uint8Array>
 }
