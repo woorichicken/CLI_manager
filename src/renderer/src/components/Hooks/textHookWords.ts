@@ -1,4 +1,4 @@
-import { textHookParts, TEXT_HOOK_SESSION_CHARACTERS, type TextHookView, type TextHookWhen } from '../../../../shared/textHooks'
+import { textHookParts, TEXT_HOOK_MAX_CHARACTERS, TEXT_HOOK_SESSION_CHARACTERS, type TextHookView, type TextHookWhen } from '../../../../shared/textHooks'
 import { formatAgo } from '../../utils/board'
 
 export const WHEN_LABELS: Record<TextHookWhen, string> = { start: 'A session starts', compact: 'After compaction' }
@@ -24,9 +24,10 @@ export function addedWords({ added, sessions }: Pick<TextHookView, 'added' | 'se
 }
 
 /** What the script passes over: said while the hook is on, not after the fact. */
-export function noRoomWords({ tooLong, leftOut, characters, enabled }: Pick<TextHookView, 'tooLong' | 'leftOut' | 'characters' | 'enabled'>): string | null {
+export function noRoomWords({ tooLong, leftOut, characters, enabled, macs }: Pick<TextHookView, 'tooLong' | 'leftOut' | 'characters' | 'enabled' | 'macs'>): string | null {
     const count = (value: number): string => value.toLocaleString('en-US')
-    if (tooLong) return `Left out: ${count(characters)} characters with its files now, and ${count(TEXT_HOOK_SESSION_CHARACTERS)} fit.`
+    if (tooLong && (!macs || macs === 'local')) return `Left out: with its heading and files this hook exceeds the ${count(TEXT_HOOK_SESSION_CHARACTERS)} characters that fit in a session.`
+    if (tooLong) return `Left out: ${count(characters)} characters with its files now, and ${count(TEXT_HOOK_MAX_CHARACTERS)} fit in one hook.`
     if (!enabled || leftOut === 0) return null
     return `Left out of ${leftOut} open session${leftOut === 1 ? '' : 's'}: with the hooks above it there it is more than the ${count(TEXT_HOOK_SESSION_CHARACTERS)} characters that fit.`
 }

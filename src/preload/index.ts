@@ -673,9 +673,12 @@ const api = {
         ipcRenderer.on(TEXT_HOOKS_CHANNEL, listener)
         return () => { ipcRenderer.removeListener(TEXT_HOOKS_CHANNEL, listener) }
     },
-    saveTextHook: (id: string | null, input: TextHookInput): Promise<TextHookResult> => ipcRenderer.invoke('save-text-hook', id, input),
-    removeTextHook: (id: string): Promise<TextHookResult> => ipcRenderer.invoke('remove-text-hook', id),
-    undoTextHook: (id: string): Promise<TextHookResult> => ipcRenderer.invoke('undo-text-hook', id),
+    saveTextHook: (id: string | null, input: TextHookInput, ownerId?: string, rev?: string): Promise<TextHookResult> => ipcRenderer.invoke('save-text-hook', id, input, ownerId, rev),
+    removeTextHook: (id: string, ownerId?: string, rev?: string): Promise<TextHookResult> => ipcRenderer.invoke('remove-text-hook', id, ownerId, rev),
+    undoTextHook: (id: string, ownerId?: string, rev?: string): Promise<TextHookResult> => ipcRenderer.invoke('undo-text-hook', id, ownerId, rev),
+    muteTextHook: (id: string, ownerId: string, muted: boolean): Promise<TextHookResult> => ipcRenderer.invoke('mute-text-hook', id, ownerId, muted),
+    recoverTextHooks: (token: string): Promise<TextHookResult> => ipcRenderer.invoke('recover-text-hooks', token),
+    receiveTextHooks: (receiving: boolean): Promise<TextHookResult> => ipcRenderer.invoke('receive-text-hooks', receiving),
     suggestTextHookFiles: (typed: string): Promise<string[]> => ipcRenderer.invoke('suggest-text-hook-files', typed),
     pickTextHookFile: (): Promise<string | null> => ipcRenderer.invoke('pick-text-hook-file'),
     getChecklists: (): Promise<Checklist[]> => ipcRenderer.invoke('get-checklists'),

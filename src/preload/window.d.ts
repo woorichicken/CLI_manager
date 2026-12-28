@@ -405,9 +405,12 @@ declare global {
             getTextHooks: () => Promise<TextHooksState>
             getOtherMacTextHooks: (macId: string) => Promise<OtherMacTextHooksAnswer>
             onTextHooksChanged: (callback: () => void) => () => void
-            saveTextHook: (id: string | null, input: TextHookInput) => Promise<TextHookResult>
-            removeTextHook: (id: string) => Promise<TextHookResult>
-            undoTextHook: (id: string) => Promise<TextHookResult>
+            saveTextHook: (id: string | null, input: TextHookInput, ownerId?: string, rev?: string) => Promise<TextHookResult>
+            removeTextHook: (id: string, ownerId?: string, rev?: string) => Promise<TextHookResult>
+            undoTextHook: (id: string, ownerId?: string, rev?: string) => Promise<TextHookResult>
+            muteTextHook: (id: string, ownerId: string, muted: boolean) => Promise<TextHookResult>
+            recoverTextHooks: (token: string) => Promise<TextHookResult>
+            receiveTextHooks: (receiving: boolean) => Promise<TextHookResult>
             suggestTextHookFiles: (typed: string) => Promise<string[]>
             pickTextHookFile: () => Promise<string | null>
             getNotices: () => Promise<NoticeView[]>

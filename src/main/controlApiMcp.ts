@@ -57,7 +57,21 @@ const sessionIdProperty = {
     session_id: { type: 'string', description: 'Session id returned by open_session or list_sessions.' }
 }
 
+const HOOK_ID = {
+    hook_id: { type: 'string' },
+    owner_id: { type: 'string', description: 'ownerId from list_hooks. Required when two Macs have the same hook id.' }
+}
+
+const HOOK_EDIT = {
+    ...HOOK_ID,
+    rev: { type: 'string', description: 'Revision from list_hooks. Required to edit a shared hook. Read again on conflict.' }
+}
+
 const HOOK_PROPERTIES = {
+    macs: {
+        oneOf: [{ type: 'string', enum: ['local', 'group'] }, { type: 'array', items: { type: 'string' }, minItems: 1 }],
+        description: 'On the owner Mac only (local, default on creation), every Mac in the group (group), or the selected Mac ids from list_hooks. Session ids are local only.'
+    },
     when: { type: 'array', items: { type: 'string', enum: ['start', 'compact'] }, description: 'start: the session starts. compact: right after a compaction. Both when left out.' },
     all: { type: 'boolean', description: 'Every session.' },
     bots: { type: 'array', items: { type: 'string' }, description: "Bots' names." },
@@ -778,7 +792,7 @@ const TOOLS: ToolDefinition[] = [
     },
     {
         name: 'list_hooks',
-        description: "List the text hooks of Settings › Hooks: a text CLI Manager adds to a Claude Code conversation when a session starts and right after a compaction. Each says when, for whom, its words and files, who changed it last, and how often it was added this week.",
+        description: "List text hooks, removed hooks, reception setting and group Mac ids. Check each hook’s ownerId, rev, macs, delivery status, muted flag, author and latest change before editing.",
         inputSchema: { type: 'object', properties: {} }
     },
     {
@@ -788,18 +802,33 @@ const TOOLS: ToolDefinition[] = [
     },
     {
         name: 'update_hook',
-        description: 'Change a text hook, whoever made it: only what is given changes. Naming anyone it is for replaces the whole list.',
-        inputSchema: { type: 'object', properties: { hook_id: { type: 'string' }, name: { type: 'string' }, text: { type: 'string' }, ...HOOK_PROPERTIES }, required: ['hook_id'] }
+        description: 'Change a text hook on its owner Mac. Naming anyone it is for replaces the whole list. enabled applies everywhere. Use mute_hook to turn it off here only.',
+        inputSchema: { type: 'object', properties: { ...HOOK_EDIT, name: { type: 'string' }, text: { type: 'string' }, ...HOOK_PROPERTIES }, required: ['hook_id'] }
     },
     {
         name: 'remove_hook',
         description: 'Remove a text hook. undo_hook brings it back for a week.',
-        inputSchema: { type: 'object', properties: { hook_id: { type: 'string' } }, required: ['hook_id'] }
+        inputSchema: { type: 'object', properties: HOOK_EDIT, required: ['hook_id'] }
     },
     {
         name: 'undo_hook',
         description: 'Take back the last change of a text hook.',
-        inputSchema: { type: 'object', properties: { hook_id: { type: 'string' } }, required: ['hook_id'] }
+        inputSchema: { type: 'object', properties: HOOK_EDIT, required: ['hook_id'] }
+    },
+    {
+        name: 'mute_hook',
+        description: 'Pause a shared hook on this Mac only, or turn it back on here. Works while the owner Mac is off.',
+        inputSchema: { type: 'object', properties: { ...HOOK_ID, muted: { type: 'boolean' } }, required: ['hook_id', 'muted'] }
+    },
+    {
+        name: 'set_hook_receiving',
+        description: 'Receive hooks from other Macs in the group on this Mac. Turning this off removes the copies here.',
+        inputSchema: { type: 'object', properties: { receiving: { type: 'boolean' } }, required: ['receiving'] }
+    },
+    {
+        name: 'recover_hooks',
+        description: 'Use this Mac’s current list as the source for its shared hooks. This replaces copies on other Macs and removes any missing entries there, even if the list is empty. First review the list and count in list_hooks, then send the matching recovery.token.',
+        inputSchema: { type: 'object', properties: { token: { type: 'string', minLength: 1 } }, required: ['token'] }
     },
     {
         name: 'inbox_list',
@@ -1288,6 +1317,7 @@ function hookArgs(args: Record<string, unknown>): Record<string, unknown> {
         text: str(args, 'text'),
         when: strList(args, 'when'),
         enabled: bool(args, 'enabled'),
+        macs: args.macs,
         for: Object.values(target).some((value) => value !== undefined) ? target : undefined
     }
     return Object.fromEntries(Object.entries(body).filter(([, value]) => value !== undefined))
@@ -1635,11 +1665,11 @@ async function callTool(
         case 'get_resources_at':
             return JSON.stringify(service.resourcesAt(args), null, 1)
         case 'get_settings':
-            return JSON.stringify(service.getSettings(), null, 1)
+            return JSON.stringify(service.getSettings(forwarded), null, 1)
         case 'update_settings': {
             const settings = args.settings
             if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new InvalidParams('settings must be an object of settings to change')
-            return JSON.stringify(service.updateSettings(settings), null, 1)
+            return JSON.stringify(service.updateSettings(settings, forwarded), null, 1)
         }
         case 'list_quick_replies':
             return JSON.stringify(service.quickReplies(), null, 1)
@@ -1674,15 +1704,28 @@ async function callTool(
         case 'remove_notice':
             return JSON.stringify(await service.changeNotice(str(args, 'notice_id', true)!, 'remove'), null, 1)
         case 'list_hooks':
-            return JSON.stringify(service.listTextHooks(), null, 1)
+            return JSON.stringify(service.listTextHooks(forwarded), null, 1)
         case 'add_hook':
-            return JSON.stringify(service.changeTextHook('create', undefined, hookArgs(args), client, caller), null, 1)
+            refuseUnknown(name, args, ['name', 'text', ...Object.keys(HOOK_PROPERTIES)])
+            return JSON.stringify(await service.changeTextHook('create', undefined, hookArgs(args), client, caller, forwarded), null, 1)
         case 'update_hook':
-            return JSON.stringify(service.changeTextHook('update', str(args, 'hook_id', true), hookArgs(args), client, caller), null, 1)
         case 'remove_hook':
-            return JSON.stringify(service.changeTextHook('remove', str(args, 'hook_id', true), {}, client, caller), null, 1)
         case 'undo_hook':
-            return JSON.stringify(service.changeTextHook('undo', str(args, 'hook_id', true), {}, client, caller), null, 1)
+        case 'mute_hook': {
+            const change = { update_hook: 'update', remove_hook: 'remove', undo_hook: 'undo', mute_hook: 'mute' } as const
+            const keys = name === 'mute_hook' ? [...Object.keys(HOOK_ID), 'muted'] : Object.keys(HOOK_EDIT)
+            if (name === 'update_hook') keys.push('name', 'text', ...Object.keys(HOOK_PROPERTIES))
+            refuseUnknown(name, args, keys)
+            const input = name === 'update_hook' ? hookArgs(args) : name === 'mute_hook' ? { muted: args.muted } : {}
+            const body = { ...input, ownerId: args.owner_id, rev: args.rev }
+            return JSON.stringify(await service.changeTextHook(change[name], str(args, 'hook_id', true), body, client, caller, forwarded), null, 1)
+        }
+        case 'set_hook_receiving':
+            refuseUnknown(name, args, ['receiving'])
+            return JSON.stringify(await service.changeTextHook('receive', undefined, { receiving: args.receiving }, client, caller, forwarded), null, 1)
+        case 'recover_hooks':
+            refuseUnknown(name, args, ['token'])
+            return JSON.stringify(await service.changeTextHook('recover', undefined, { token: args.token }, client, caller, forwarded), null, 1)
         case 'inbox_list':
             return JSON.stringify(service.listInbox({ unreadOnly: bool(args, 'unread_only') }), null, 1)
         case 'checklist_list': {

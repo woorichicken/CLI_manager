@@ -111,6 +111,8 @@ export interface HostCatalogDeps {
     onOutside?(): void
     /** The hosts were asked: how each stands is as fresh as it gets. */
     onLooked?(): void
+    hookMark?(id: string): unknown
+    hooksSeen?(id: string, mark: unknown): void
     /** Where this Mac's phone page answers, '' while Phone is off (decision 0024's Mac order). */
     phoneUrl?(): string
     onChange(state: HostCatalogState): void
@@ -171,6 +173,7 @@ interface ExchangeAnswer {
     shared: SharedPart
     /** Absent from an app from before decision 0035. */
     group?: { mark: string }
+    hooks?: unknown
     /** For `BotCopies` to read (decision 0041). */
     bots?: unknown
 }
@@ -431,6 +434,11 @@ export class HostCatalog {
         return macs.flatMap((owner) => this.shared.live(owner)
             .filter((item): item is Extract<SharedItem, { kind: K }> => item.kind === kind)
             .map((item) => ({ owner, ownerName: this.store.mac(owner)?.name ?? '', own: owner === this.store.me.id, item })))
+    }
+
+    groupHostOf(macId: string) {
+        const hosts = this.hostsOf(macId).filter(host => this.deps.group?.isAt?.(macId, host.target))
+        return this.bestHost(hosts, this.views())
     }
 
     /** The Remote hosts entry that reaches a Mac — one that answers before one that does not — or null: known only through another. */
@@ -793,6 +801,7 @@ export class HostCatalog {
         entry.catalog = 'ok'
         entry.catalogAt = now
         this.dirty = true
+        if (this.deps.group?.isAt?.(entry.macId, host.target)) this.deps.hooksSeen?.(entry.macId, parsed.hooks)
     }
 
     /** The Mac an entry led to until another one answered there. One that another entry still leads to is not gone. */
@@ -832,6 +841,7 @@ export class HostCatalog {
         entry.readAt = now
         entry.catalog = 'ok'
         entry.catalogAt = now
+        if (entry.macId && this.deps.group?.isAt?.(entry.macId, host.target)) this.deps.hooksSeen?.(entry.macId, undefined)
     }
 
     /**
@@ -877,7 +887,8 @@ export class HostCatalog {
         const yourPulse = peer ? this.store.mac(peer)?.pulse ?? 0 : 0
         const shared: SharedPart = member ? { checklistTags: true, kinds: SHARED_KINDS, holds: this.holdsFor(peer, theirs.kinds, false, theirs.checklistTags), ...items, away: this.awayHere() } : this.nothingShared()
         const group = this.deps.group ? { group: { mark: this.deps.group.mark() } } : {}
-        const lists = { mac: { id: this.store.me.id, name: this.store.me.name }, seq: this.store.seq, full, yourPulse, resend, macs: out.macs, rows: out.rows, whole: out.whole ?? [], shared, ...group }
+        const hooks = peer && this.deps.hookMark ? { hooks: this.deps.hookMark(peer) } : {}
+        const lists = { mac: { id: this.store.me.id, name: this.store.me.name }, seq: this.store.seq, full, yourPulse, resend, macs: out.macs, rows: out.rows, whole: out.whole ?? [], shared, ...group, ...hooks }
         return { ...lists, ...this.withBots((bots) => bots.answer(raw.bots, peer, this.store.me.id, lists)) }
     }
 
@@ -1060,6 +1071,7 @@ function readExchangeAnswer(value: unknown): ExchangeAnswer | null {
         whole: batch.whole ?? [],
         shared: readSharedPart(raw.shared),
         bots: raw.bots,
+        hooks: raw.hooks,
         ...(typeof group?.mark === 'string' && GROUP_MARK.test(group.mark) ? { group: { mark: group.mark } } : {})
     }
 }

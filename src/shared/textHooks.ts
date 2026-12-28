@@ -47,7 +47,19 @@ export interface TextHookTarget {
     roles?: SessionWorkRole[]
 }
 
+export type TextHookMacs = 'local' | 'group' | string[]
+
+export interface HookRequest {
+    change: 'create' | 'update' | 'remove' | 'undo' | 'mute' | 'receive' | 'recover'
+    id?: string
+    ownerId?: string
+    rev?: string
+    input: Record<string, unknown>
+}
+
 export interface TextHookContent {
+    macs?: TextHookMacs
+    groupId?: string
     name: string
     enabled: boolean
     when: TextHookWhen[]
@@ -57,6 +69,7 @@ export interface TextHookContent {
 }
 
 export interface TextHookChange {
+    macId?: string
     what: 'added' | 'changed' | 'removed' | 'undone'
     via: 'app' | 'api'
     /** The session or client that asked over the API. */
@@ -65,6 +78,8 @@ export interface TextHookChange {
 }
 
 export interface TextHook extends TextHookContent {
+    rev?: string
+    createdBy?: TextHookChange
     id: string
     createdAt: number
     change: TextHookChange
@@ -80,6 +95,11 @@ export interface TextHookFile {
 }
 
 export interface TextHookView extends TextHook {
+    ownerId?: string
+    muted?: boolean
+    delivery?: { id: string; status: 'Added' | 'Waiting' | 'Update needed' }[]
+    offline?: boolean
+    checkedAt?: number
     files: TextHookFile[]
     /** The words and the files together, as they would be added now. */
     characters: number
@@ -94,6 +114,9 @@ export interface TextHookView extends TextHook {
 }
 
 export interface TextHooksState {
+    recovery?: { token: string; count: number }
+    group?: { id: string; me: string; macs: { id: string; name: string }[] }
+    receiving?: boolean
     hooks: TextHookView[]
     /** Why nothing is added now although a hook is on. */
     problem?: string
@@ -111,11 +134,11 @@ export interface TextHookSession {
 }
 
 /** What the form and the API send: `for` is the target. */
-export interface TextHookInput extends Partial<Omit<TextHookContent, 'target'>> {
+export interface TextHookInput extends Partial<Omit<TextHookContent, 'target' | 'groupId'>> {
     for?: TextHookTarget
 }
 
-export type TextHookResult = { ok: true; id: string } | { ok: false; message: string }
+export type TextHookResult = { ok: true; id: string; hook?: TextHookView; scope?: { id: string; ownerId: string; rev?: string; macs: TextHookMacs } } | { ok: false; message: string; status?: number }
 
 /** The line above a hook's words in the conversation: Chat finds the hook's name in it. */
 export function textHookHeading(name: string): string {
@@ -264,28 +287,49 @@ export function checkTextHook(input: Record<string, unknown>, current?: TextHook
     return { ok: true, value: { name: name.value, enabled: (input.enabled as boolean | undefined) ?? current?.enabled ?? true, when: when.value, target: target.value, text: text.value } }
 }
 
-/** Saved hooks as read back: one that is not whole is left out. */
+export function hookScope(value: unknown): TextHookMacs | null {
+    if (value === undefined || value === 'local') return 'local'
+    if (value === 'group') return 'group'
+    if (!Array.isArray(value) || !value.length || value.some((id) => typeof id !== 'string' || !id)) return null
+    return [...new Set<string>(value)].sort()
+}
+
+function savedContent(row: Record<string, unknown>): TextHookContent | null {
+    const { name, enabled, when, target, text, groupId } = row
+    const content = checkTextHook({ name, enabled, when, for: target, text })
+    const macs = hookScope(row.macs)
+    if (!content.ok || !macs) return null
+    if (macs === 'local') return groupId === undefined ? { ...content.value, macs } : null
+    if (typeof groupId !== 'string' || !groupId || content.value.target.sessionIds) return null
+    return { ...content.value, macs, groupId }
+}
+
+function savedChange(value: unknown): TextHookChange {
+    const said = (value && typeof value === 'object' ? value : {}) as Partial<TextHookChange>
+    return {
+        what: said.what === 'changed' || said.what === 'removed' || said.what === 'undone' ? said.what : 'added',
+        via: said.via === 'api' ? 'api' : 'app',
+        ...(typeof said.by === 'string' ? { by: said.by } : {}),
+        ...(typeof said.macId === 'string' ? { macId: said.macId } : {}),
+        at: typeof said.at === 'number' ? said.at : 0
+    }
+}
+
 export function readTextHooks(value: unknown): TextHook[] {
     if (!Array.isArray(value)) return []
     return value.flatMap((raw): TextHook[] => {
         if (!raw || typeof raw !== 'object') return []
-        const { id, createdAt, change, before, name, enabled, when, target, text } = raw as Record<string, unknown>
-        const content = checkTextHook({ name, enabled, when, for: target, text })
-        if (!content.ok || typeof id !== 'string' || !/^[a-z0-9-]{1,64}$/.test(id)) return []
-        const old = before && typeof before === 'object' ? (before as Record<string, unknown>) : null
-        const previous = old ? checkTextHook({ name: old.name, enabled: old.enabled, when: old.when, for: old.target, text: old.text }) : null
-        const said = (change && typeof change === 'object' ? change : {}) as Partial<TextHookChange>
+        const { id, createdAt, change, before, rev, createdBy } = raw
+        const content = savedContent(raw)
+        if (!content || typeof id !== 'string' || !/^[a-z0-9-]{1,64}$/.test(id)) return []
+        const previous = before && typeof before === 'object' ? savedContent(before) : null
+        const author = createdBy ?? (change?.what === 'added' ? change : null)
         return [{
-            ...content.value,
-            id,
-            createdAt: typeof createdAt === 'number' ? createdAt : 0,
-            change: {
-                what: said.what === 'changed' || said.what === 'removed' || said.what === 'undone' ? said.what : 'added',
-                via: said.via === 'api' ? 'api' : 'app',
-                ...(typeof said.by === 'string' ? { by: said.by } : {}),
-                at: typeof said.at === 'number' ? said.at : 0
-            },
-            ...(previous?.ok ? { before: previous.value } : {})
+            ...content, id, createdAt: typeof createdAt === 'number' ? createdAt : 0,
+            change: savedChange(change),
+            ...(author ? { createdBy: savedChange(author) } : {}),
+            ...(typeof rev === 'string' && rev ? { rev } : {}),
+            ...(previous ? { before: previous } : {})
         }]
     })
 }
@@ -296,8 +340,12 @@ export const TEXT_HOOKS_FOR_AGENT = [
     'Address and token: ~/.climanager/control-api.json (url, token). Send Authorization: Bearer <token> and X-Caller-Session: $CLIMANAGER_SESSION_ID.',
     'List: GET /v1/hooks',
     'Add: POST /v1/hooks {"name":"Before asking","when":["start","compact"],"for":{"bots":["cli"],"tags":["lead"],"roles":["lead"]},"text":"Read this first.\\n@~/notes/rules.md"}',
-    'Change: PATCH /v1/hooks/<id> with the fields to change (enabled, name, when, for, text)',
+    'Change: PATCH /v1/hooks/<id> with the fields to change (enabled, name, when, for, text, macs)',
     'Remove: DELETE /v1/hooks/<id> · take back the last change: POST /v1/hooks/<id>/undo',
     `"for" is {"all":true} or any of bots, tags, roles, sessionIds. "@~/path" names a file: it is read again each time. ${TEXT_HOOK_MAX_CHARACTERS} characters at most, files included.`,
-    'Over MCP: list_hooks, add_hook, update_hook, remove_hook, undo_hook. Every change is shown to the person with your session\'s name.'
+    'macs: "local" (default on create), "group", or an array of Mac ids from group.macs. Shared hooks use @~/ paths and no sessionIds.',
+    'For a shared change, removal or undo append ?ownerId=<ownerId>&rev=<rev> from the list. On conflict read again. Never retry a lost response blindly.',
+    'Pause here: POST /v1/hooks/<id>/mute {"muted":true}. Receive copies here: POST /v1/hooks/receive {"receiving":true}.',
+    'Recovery replaces group copies with this Mac’s list. Only after confirmation send its current recovery.token to POST /v1/hooks/recover or recover_hooks.',
+    'Over MCP: list_hooks, add_hook, update_hook, remove_hook, undo_hook, mute_hook, set_hook_receiving. Every change is shown to the person with your session\'s name.'
 ].join('\n')

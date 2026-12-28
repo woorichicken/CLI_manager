@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { TextHooksState } from '../../../shared/textHooks'
 
 /** The hooks while they are on screen: read once, on every change, and as the window comes back (a tagged file may have changed). */
-export function useTextHooks(active = true): { state: TextHooksState | null; failed: boolean } {
+export function useTextHooks(active = true, revision = 0): { state: TextHooksState | null; failed: boolean } {
     const [read, setRead] = useState<{ state: TextHooksState | null; failed: boolean }>({ state: null, failed: false })
     useEffect(() => {
         if (!active) return
@@ -21,6 +21,6 @@ export function useTextHooks(active = true): { state: TextHooksState | null; fai
             off()
             window.removeEventListener('focus', refresh)
         }
-    }, [active])
+    }, [active, revision])
     return read
 }

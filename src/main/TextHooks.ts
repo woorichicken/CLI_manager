@@ -1,10 +1,12 @@
 import { createHash, randomUUID } from 'crypto'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
+import { isDeepStrictEqual } from 'util'
 import {
     checkTextHook,
+    hookScope,
+    type HookRequest,
     hasUnclosedFile,
-    readTextHooks,
     textHookFiles,
     textHookHeading,
     textHookIsFor,
@@ -28,8 +30,12 @@ import {
 import { isProtectedPath } from './phone/phoneFileAccess'
 import type { RelationStore } from './SessionRelations'
 import { textHookScript, TEXT_HOOK_FILE_BYTES } from './textHookScript'
+import { TextHookGroup, shared, included, shareProblem, type HookReceipt, type HookSnapshot, type HookPeers } from './TextHookGroup'
 
-export const TEXT_HOOKS_KEY = 'textHooks'
+export { TEXT_HOOKS_KEY } from './TextHookOriginals'
+
+const failure = (message: string) => ({ ok: false as const, message })
+const conflict = (): TextHookResult => ({ ...failure('This hook changed. Review the current version before trying again.'), status: 409 })
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000
 const LOG_KEPT_MS = 30 * 24 * 60 * 60 * 1000
@@ -39,10 +45,12 @@ const SUGGESTIONS_MAX = 8
 const PRIVATE_FOLDER = 0o700
 const PRIVATE_FILE = 0o600
 
-export type TextHookWho = Pick<TextHookChange, 'via' | 'by'>
+export type TextHookWho = Pick<TextHookChange, 'via' | 'by' | 'macId'>
 
 export interface TextHooksDeps {
     store: RelationStore
+    group?: HookPeers
+    commit?: (entries: Record<string, unknown>) => void
     /** `~/.climanager`. */
     root: string
     home: string
@@ -55,6 +63,7 @@ export interface TextHooksDeps {
     heldBecause?: string
     onChange: () => void
     now?: () => number
+    runtimeProblem?: () => string | undefined
 }
 
 interface Added {
@@ -66,8 +75,18 @@ interface Added {
 
 const isRemoved = (hook: TextHook): boolean => hook.change.what === 'removed'
 
-function contentOf({ name, enabled, when, target, text }: TextHookContent): TextHookContent {
-    return { name, enabled, when, target, text }
+function contentOf({ name, enabled, when, target, text, macs = 'local', groupId }: TextHookContent): TextHookContent {
+    return { name, enabled, when, target, text, macs, ...(groupId ? { groupId } : {}) }
+}
+
+const MAC_ICONV_SUBSTITUTIONS = /(?:\xf4[\x90-\xbf]|[\xf5-\xf7][\x80-\xbf]|\xf8[\x88-\xbf][\x80-\xbf]|[\xf9-\xfb][\x80-\xbf]{2}|\xfc[\x84-\xbf][\x80-\xbf]{2}|\xfd[\x80-\xbf]{3})[\x80-\xbf]{2}/g
+
+function localFileLength(bytes: Buffer, text: string): number {
+    if (!text.includes('\uFFFD')) return text.length
+    const raw = bytes.toString('latin1')
+    const literal = raw.match(/\xef\xbf\xbd/g)?.length ?? 0
+    const substitutions = process.platform === 'darwin' ? raw.match(MAC_ICONV_SUBSTITUTIONS)?.length ?? 0 : 0
+    return text.replaceAll('\uFFFD', '').length + literal + substitutions
 }
 
 /** With its heading and the empty line after it. */
@@ -79,72 +98,246 @@ const printedLength = ({ name, characters }: Pick<TextHookView, 'name' | 'charac
  */
 export class TextHooks {
     private hooks: TextHook[]
+    private readonly group: TextHookGroup
     private problem: string | undefined
     private readonly folder: string
     private readonly written = new Map<string, string>()
 
     constructor(private readonly deps: TextHooksDeps) {
+        this.group = new TextHookGroup(deps.store, deps.group, deps.commit)
         this.folder = join(deps.root, 'text-hooks')
-        this.hooks = readTextHooks(deps.store.get(TEXT_HOOKS_KEY)).filter((hook) => !isRemoved(hook) || this.now() - hook.change.at < REMOVED_KEPT_MS)
+        this.hooks = this.group.originals.takeInitial().filter((hook) => !isRemoved(hook) || this.now() - hook.change.at < REMOVED_KEPT_MS)
     }
 
     get scriptPath(): string {
         return join(this.deps.root, 'hooks', TEXT_HOOK_SCRIPT_NAME)
     }
 
+    private rows(): Array<{ owner: string; hook: TextHook }> {
+        const me = this.group.me
+        const local = this.hooks.filter(hook => !shared(hook)).map(hook => ({ owner: me, hook }))
+        const others = this.hooks.filter(shared).map(hook => ({ owner: me, hook }))
+        for (const list of this.group.lists) {
+            const owner = list.ownerId
+            for (const hook of list.hooks) others.push({ owner, hook })
+            for (const row of list.removed ?? []) {
+                if (this.now() - row.change.at < REMOVED_KEPT_MS) others.push({ owner, hook: {
+                    ...row, text: '', enabled: false, createdAt: 0, target: {}, when: [], groupId: list.groupId
+                } })
+            }
+        }
+        others.sort((a, b) => a.owner.localeCompare(b.owner) || a.hook.id.localeCompare(b.hook.id))
+        return [...local, ...others]
+    }
+
     state(): TextHooksState {
         const added = this.readAdded()
         const sessions = this.deps.sessions()
         const names = new Map(sessions.map((session) => [session.id, session.name]))
-        const views = this.hooks.map((hook) => this.view(hook, added, sessions, names))
+        const { me, group } = this.group
+        const peers = this.deps.group
+        const macs = group?.members.map(id => ({ id, name: peers?.name?.(id) ?? id })) ?? []
+        const copies = new Map(this.group.lists.map(list => [list.ownerId, list]))
+        const views = this.rows().map(({ hook, owner }): TextHookView => {
+            const id = this.group.executionId(owner, hook.id)
+            const view = this.view(hook, added.filter(row => row.hookId === id), sessions, names)
+            if (owner) view.ownerId = owner
+            if (shared(hook)) {
+                view.muted = this.group.muted(owner, hook.id)
+                if (owner !== me) {
+                    const copy = copies.get(owner)
+                    view.canUndo = !copy?.noUndo?.includes(hook.id)
+                    view.offline = peers?.offline?.(owner)
+                    view.checkedAt = peers?.checkedAt?.(owner) ?? copy?.receivedAt
+                } else {
+                    view.delivery = macs.filter(mac => included(hook, mac.id, group?.id)).map(({ id }) => ({
+                        id, status: id === me ? this.applying() ? 'Added' : 'Waiting' : peers?.status?.(id) ?? 'Waiting'
+                    }))
+                }
+                if (!included(hook, me, group?.id)) view.sessions = 0
+            }
+            return view
+        })
         const leftOut = this.leftOut(views, sessions)
+        const token = this.group.recoveryToken
+        const count = token ? this.hooks.filter(hook => !isRemoved(hook) && hook.groupId === group?.id && shared(hook)).length : 0
+        const warning = this.group.lost ? 'The shared hook list on this Mac needs your review. Other Macs keep their last copies.' : peers?.problem?.()
+        const problem = [warning, this.problem, this.deps.runtimeProblem?.()].filter(Boolean).join(' ')
         return {
-            hooks: views.map((view) => ({ ...view, leftOut: leftOut.get(view.id)?.size ?? 0 })),
-            ...(this.problem ? { problem: this.problem } : {})
+            ...(token ? { recovery: { token, count } } : {}),
+            hooks: views.map(view => ({ ...view, leftOut: leftOut.get(this.group.executionId(view.ownerId ?? me, view.id))?.size ?? 0 })),
+            ...(peers ? { receiving: this.receiving() } : {}),
+            ...(group ? { group: { id: group.id, me, macs } } : {}),
+            ...(problem ? { problem } : {})
         }
     }
 
+    snapshot(id: string): HookSnapshot | null {
+        return this.group.snapshot(id, this.hooks)
+    }
+
+    outgoing(id: string) {
+        return this.group.outgoing(id, this.hooks)
+    }
+
+    noteReceipt(id: string, receipt: HookReceipt | null): void {
+        this.group.note(id, receipt)
+    }
+
+    applying(): boolean {
+        return !this.problem && !this.deps.runtimeProblem?.()
+    }
+
+    receipt(id: string): HookReceipt | null {
+        return this.group.receipt(id)
+    }
+
+    accept(owner: string, value: unknown): boolean {
+        if (!this.group.accept(owner, value)) return false
+        this.refresh()
+        return true
+    }
+
+    receiving(): boolean { return this.group.receiving }
+
+    setReceiving(receiving: boolean): void {
+        this.group.reconcile(receiving)
+        this.refresh()
+    }
+
+    rangeChanged(): void {
+        this.refresh()
+    }
+
+    setMuted(owner: string, id: string, muted: boolean): boolean {
+        if (!this.rows().some(row => row.owner === owner && row.hook.id === id && shared(row.hook) && !isRemoved(row.hook))) return false
+        this.group.mute(owner, id, muted)
+        this.refresh()
+        return true
+    }
+
+    private refresh(): void {
+        this.start()
+        this.deps.onChange()
+    }
+
+    change(request: HookRequest, who: TextHookWho): TextHookResult {
+        const { change, id, input, rev, ownerId = this.group.me } = request
+        const remote = who.macId !== this.group.me ? who.macId : undefined
+        const hook = this.hooks.find(one => one.id === id)
+        if (remote && (!['update', 'remove', 'undo'].includes(change) || !hook || !this.group.group?.members.includes(remote) ||
+            !included(hook, remote, this.group.group.id))) return { ok: false, status: 403, message: 'This Mac cannot change that hook.' }
+        if (change === 'recover') {
+            if (ownerId !== this.group.me) return failure('Confirm the list on its owner Mac.')
+            const next = this.hooks.map(hook => shared(hook) ? { ...hook, rev: randomUUID() } : hook)
+            if (!this.group.recover(input.token, next)) return { ok: false, status: 409, message: 'The list changed. Review it again before replacing copies.' }
+            this.hooks = next
+            this.refresh()
+            return { ok: true, id: '' }
+        }
+        if (change === 'receive') {
+            if (typeof input.receiving !== 'boolean') return { ok: false, message: 'receiving must be true or false.' }
+            this.setReceiving(input.receiving)
+            return { ok: true, id: '' }
+        }
+        if (change === 'mute') {
+            if (!id || typeof input.muted !== 'boolean' || !this.setMuted(ownerId, id, input.muted)) return { ok: false, message: 'Choose a shared hook and set muted to true or false.' }
+            return { ok: true, id, hook: this.state().hooks.find(row => row.id === id && row.ownerId === ownerId) }
+        }
+        if (ownerId !== this.group.me) return { ok: false, status: 403, message: 'Ask the Mac that owns this hook.' }
+        let result: TextHookResult
+        if (change === 'create') result = this.create(input, who)
+        else {
+            if (!id || !hook) return { ok: false, status: 404, message: 'No such hook.' }
+            if ((shared(hook) && !rev) || (rev !== undefined && hook.rev !== rev)) return conflict()
+            if (change === 'update') result = this.update(id, input, who, rev)
+            else if (change === 'remove') result = this.remove(id, who, rev)
+            else if (change === 'undo') result = this.undo(id, who, rev)
+            else return { ok: false, message: 'Unknown hook change.' }
+        }
+        if (!result.ok) return result
+        const saved = result.id
+        return { ...result, hook: this.state().hooks.find(row => row.id === saved && (row.ownerId ?? '') === ownerId) }
+    }
+
+    private checked(input: Record<string, unknown>, hook?: TextHook) {
+        const { macs: wanted, ...fields } = input
+        const result = checkTextHook(fields, hook)
+        if (!result.ok) return result
+        const macs = hookScope(wanted === undefined ? hook?.macs : wanted)
+        if (!macs) return failure('Choose the group, this Mac or one or more Macs in this group.')
+        const content: TextHookContent = { ...result.value, macs }
+        if (macs !== 'local') {
+            const group = this.group.group
+            if (!group || (Array.isArray(macs) && wanted !== undefined && macs.some(id => !group.members.includes(id))) ||
+                (hook?.groupId && hook.groupId !== group.id && wanted === undefined)) return failure('Choose Macs in the current group.')
+            if ((fields.for as TextHookContent['target'] | undefined)?.sessionIds?.length) return failure('Sessions belong to one Mac. Remove them to share this hook.')
+            content.groupId = group.id
+            const problem = shareProblem(content)
+            if (problem) return failure(problem)
+        }
+        if (content.text !== hook?.text || (shared(content) && !hook?.groupId)) {
+            const refused = this.filesProblem(content.text, shared(content))
+            if (refused) return failure(refused)
+        }
+        return { ok: true as const, value: content }
+    }
+
+    private author(who: TextHookWho): TextHookWho {
+        const macId = who.macId ?? this.group.me
+        return { via: who.via, ...(who.by ? { by: who.by } : {}), ...(macId ? { macId } : {}) }
+    }
+
     create(input: Record<string, unknown>, who: TextHookWho): TextHookResult {
-        if (this.hooks.filter((hook) => !isRemoved(hook)).length >= TEXT_HOOKS_MAX) return { ok: false, message: `At most ${TEXT_HOOKS_MAX} hooks. Remove one first.` }
-        const content = checkTextHook(input)
+        const content = this.checked(input)
         if (!content.ok) return content
-        const refused = this.filesProblem(content.value.text)
-        if (refused) return { ok: false, message: refused }
-        const hook: TextHook = { ...content.value, id: randomUUID(), createdAt: this.now(), change: { what: 'added', ...who, at: this.now() } }
+        const live = this.hooks.filter(hook => !isRemoved(hook))
+        if (who.via === 'api') {
+            const same = live.find(hook => isDeepStrictEqual(contentOf(hook), { ...content.value, enabled: hook.enabled }))
+            if (same) return { ok: true, id: same.id }
+        }
+        if (live.length >= TEXT_HOOKS_MAX) return failure(`At most ${TEXT_HOOKS_MAX} hooks. Remove one first.`)
+        const change = { what: 'added' as const, ...this.author(who), at: this.now() }
+        const hook: TextHook = { ...content.value, id: randomUUID(), rev: randomUUID(), createdAt: change.at, createdBy: change, change }
         return this.save([...this.hooks, hook], hook.id)
     }
 
-    update(id: string, input: Record<string, unknown>, who: TextHookWho): TextHookResult {
+    update(id: string, input: Record<string, unknown>, who: TextHookWho, rev?: string): TextHookResult {
         const hook = this.live(id)
-        if (!hook) return { ok: false, message: 'No such hook. It may have been removed.' }
-        const content = checkTextHook(input, hook)
+        if (rev !== undefined && rev !== hook?.rev) return conflict()
+        if (!hook) return failure('No such hook. It may have been removed.')
+        const content = this.checked(input, hook)
         if (!content.ok) return content
-        const refused = content.value.text === hook.text ? null : this.filesProblem(content.value.text)
-        if (refused) return { ok: false, message: refused }
-        if (JSON.stringify(content.value) === JSON.stringify(contentOf(hook))) return { ok: true, id }
-        return this.replace({ ...hook, ...content.value, before: contentOf(hook), change: { what: 'changed', ...who, at: this.now() } })
+        if (isDeepStrictEqual(content.value, contentOf(hook))) return { ok: true, id }
+        const { groupId: _old, ...current } = hook
+        return this.replace({ ...current, ...content.value, before: contentOf(hook), change: { what: 'changed', ...this.author(who), at: this.now() } })
     }
 
-    remove(id: string, who: TextHookWho): TextHookResult {
+    remove(id: string, who: TextHookWho, rev?: string): TextHookResult {
         const hook = this.live(id)
-        if (!hook) return { ok: false, message: 'No such hook. It may have been removed.' }
-        return this.replace({ ...hook, change: { what: 'removed', ...who, at: this.now() } })
+        if (rev !== undefined && rev !== hook?.rev) return conflict()
+        if (!hook) return failure('No such hook. It may have been removed.')
+        return this.replace({ ...hook, change: { what: 'removed', ...this.author(who), at: this.now() } })
     }
 
-    /** Takes back the last change: a new hook goes, a removed one is back, a changed one is as it was before. */
-    undo(id: string, who: TextHookWho): TextHookResult {
-        const hook = this.hooks.find((one) => one.id === id)
-        if (!hook) return { ok: false, message: 'No such hook.' }
+    undo(id: string, who: TextHookWho, rev?: string): TextHookResult {
+        const hook = this.hooks.find(one => one.id === id)
+        if (rev !== undefined && rev !== hook?.rev) return conflict()
+        if (!hook) return failure('No such hook.')
         if (hook.change.what === 'added') return this.remove(id, who)
-        const change: TextHookChange = { what: 'undone', ...who, at: this.now() }
+        const change: TextHookChange = { what: 'undone', ...this.author(who), at: this.now() }
+        const restore = isRemoved(hook) ? hook : hook.before
+        if (!restore) return failure('There is no change to take back.')
+        if (shared(restore) && restore.groupId !== this.group.group?.id) return failure('The original group is no longer available.')
         if (isRemoved(hook)) return this.replace({ ...hook, change })
-        if (!hook.before) return { ok: false, message: 'There is no change to take back.' }
-        return this.replace({ ...hook, ...hook.before, before: contentOf(hook), change })
+        const { groupId: _old, ...current } = hook
+        return this.replace({ ...current, ...restore, before: contentOf(hook), change })
     }
 
     /** At app start: the settings entries are put right again, and what the script reads is written anew. */
     start(): void {
-        // the lists on disk may still name the words of before
+        this.hooks = this.group.moveIds(this.hooks)
+        this.group.reconcile()
         if (!this.apply()) return
         try {
             this.prune()
@@ -155,7 +348,7 @@ export class TextHooks {
 
     /** Sessions were opened, closed or relabelled. */
     sessionsChanged(): void {
-        if (this.hooks.length === 0 || this.deps.heldBecause) return
+        if (this.deps.heldBecause || (!this.hooks.length && !this.group.lists.length)) return
         try {
             if (this.active().length > 0 && !existsSync(this.scriptPath)) this.writeScript()
             this.writeSessions()
@@ -173,21 +366,32 @@ export class TextHooks {
     }
 
     private replace(hook: TextHook): TextHookResult {
-        return this.save(this.hooks.map((one) => (one.id === hook.id ? hook : one)), hook.id)
+        return this.save(this.hooks.map((one) => (one.id === hook.id ? { ...hook, rev: randomUUID() } : one)), hook.id)
     }
 
     private save(hooks: TextHook[], id: string): TextHookResult {
         const removed = hooks.filter(isRemoved).sort((a, b) => b.change.at - a.change.at)
         const dropped = new Set(removed.slice(REMOVED_MAX))
-        this.hooks = hooks.filter((hook) => !dropped.has(hook))
-        this.deps.store.set(TEXT_HOOKS_KEY, this.hooks)
+        const guarded = !!this.group.recoveryToken
+        const next = hooks.filter(hook => !dropped.has(hook) || (guarded && shared(hook)))
+        const changed = !isDeepStrictEqual(this.hooks.filter(shared), next.filter(shared))
+        if (guarded && changed) return failure('Review this Mac’s shared list before changing shared hooks.')
+        if (this.deps.group && !this.group.originals.unchanged(changed)) return failure('The saved hook list changed outside the app. Reopen the app to review it.')
+        this.group.originals.save(next, changed)
+        this.hooks = next
         this.apply()
         this.deps.onChange()
         return { ok: true, id }
     }
 
     private active(): TextHook[] {
-        return this.hooks.filter((hook) => hook.enabled && !isRemoved(hook))
+        const { group, me } = this.group
+        return this.rows().flatMap(({ owner, hook }) => {
+            if (!hook.enabled || isRemoved(hook)) return []
+            if (!shared(hook)) return [hook]
+            if (!included(hook, me, group?.id) || this.group.muted(owner, hook.id)) return []
+            return [{ ...hook, id: this.group.executionId(owner, hook.id) }]
+        })
     }
 
     /** Whether what the script reads is written out as it is now. */
@@ -211,7 +415,7 @@ export class TextHooks {
 
     private writeScript(): void {
         mkdirSync(join(this.deps.root, 'hooks'), { recursive: true })
-        writeFileSync(this.scriptPath, textHookScript(this.folder), 'utf-8')
+        writeFileSync(this.scriptPath, textHookScript(this.folder, this.deps.home, this.deps.ownFolders()), 'utf-8')
         chmodSync(this.scriptPath, 0o755)
     }
 
@@ -241,7 +445,7 @@ export class TextHooks {
 
     /** A hook's words, under a name that changes with them: a script that reads them now is not handed half of the next. */
     private writeWords(hook: TextHook): string {
-        const parts: Array<{ kind: 'txt' | 'path'; content: string }> = []
+        const parts: Array<{ kind: 'txt' | 'path' | 'shared-path'; content: string }> = []
         const say = (words: string): void => {
             const last = parts.at(-1)
             if (last?.kind === 'txt') last.content += words
@@ -252,7 +456,7 @@ export class TextHooks {
             if ('text' in part) say(part.text)
             else {
                 say(`${part.file}:\n`)
-                parts.push({ kind: 'path', content: `${this.expand(part.file)}\n` })
+                parts.push({ kind: shared(hook) ? 'shared-path' : 'path', content: `${this.expand(part.file)}\n` })
             }
         }
         const name = `${hook.id}-${createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 8)}`
@@ -297,29 +501,36 @@ export class TextHooks {
         return path.startsWith('~/') ? join(this.deps.home, path.slice(2)) : path
     }
 
-    private readFile(path: string): TextHookFile & { text?: string } {
+    private readFile(path: string, homeOnly: boolean, live = false): TextHookFile & { text?: string } {
         const full = this.expand(path)
         try {
             const real = realpathSync(full)
             const homes = [this.deps.home, existsSync(this.deps.home) ? realpathSync(this.deps.home) : this.deps.home]
-            if (isProtectedPath(real, homes, this.deps.ownFolders()) || isProtectedPath(full, homes, this.deps.ownFolders())) {
+            if ((homeOnly && !real.startsWith(homes[1] + '/')) || isProtectedPath(real, homes, this.deps.ownFolders()) || isProtectedPath(full, homes, this.deps.ownFolders())) {
                 return { path, problem: 'is on the protected list (keys, credentials, the shell\'s secrets)' }
             }
             const stat = statSync(real)
             if (!stat.isFile()) return { path, problem: 'is not a file' }
             if (stat.size > TEXT_HOOK_FILE_BYTES) return { path, characters: stat.size, problem: `is larger than ${TEXT_HOOK_FILE_BYTES / 1000} KB` }
-            const text = readFileSync(real, 'utf-8')
+            const bytes = readFileSync(real)
+            let text: string
+            try {
+                text = new TextDecoder('utf-8', { fatal: homeOnly, ignoreBOM: true }).decode(bytes)
+            } catch {
+                return { path, problem: 'is not a UTF-8 text file' }
+            }
             if (text.includes('\u0000')) return { path, problem: 'is not a text file' }
-            return { path, characters: text.length, text }
+            const characters = live && !homeOnly ? localFileLength(bytes, text) : text.length
+            return { path, characters, text }
         } catch (error) {
             return { path, problem: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'is not there' : 'cannot be read' }
         }
     }
 
     /** Why this text cannot be saved. */
-    private filesProblem(text: string): string | null {
+    private filesProblem(text: string, homeOnly: boolean): string | null {
         if (hasUnclosedFile(text)) return 'A file after @" has no closing ".'
-        const files = textHookFiles(text).map((path) => this.readFile(path))
+        const files = textHookFiles(text).map((path) => this.readFile(path, homeOnly))
         const bad = files.find((file) => file.problem)
         if (bad) return `${bad.path} ${bad.problem}.`
         const characters = this.countCharacters(text, files)
@@ -327,7 +538,7 @@ export class TextHooks {
     }
 
     private countCharacters(text: string, files: TextHookFile[]): number {
-        const sizes = new Map(files.map((file) => [file.path, file.characters ?? 0]))
+        const sizes = new Map(files.map((file) => [file.path, file.characters ?? (file.problem ? (`(${this.expand(file.path)} could not be read)`).length : 0)]))
         return textHookParts(text).reduce((sum, part) => sum + ('text' in part ? part.text.length : part.file.length + 2 + (sizes.get(part.file) ?? 0)), 0)
     }
 
@@ -339,10 +550,11 @@ export class TextHooks {
             for (const when of TEXT_HOOK_WHENS) {
                 let room = TEXT_HOOK_SESSION_CHARACTERS
                 for (const view of views) {
-                    if (!active.has(view.id) || !view.when.includes(when) || !textHookIsFor(view.target, session)) continue
+                    const id = this.group.executionId(view.ownerId ?? this.group.me, view.id)
+                    if (!active.has(id) || !view.when.includes(when) || !textHookIsFor(view.target, session)) continue
                     const length = printedLength(view)
-                    if (length <= room) room -= length
-                    else out.set(view.id, (out.get(view.id) ?? new Set()).add(session.id))
+                    if (!view.tooLong && length <= room) room -= length
+                    else out.set(id, (out.get(id) ?? new Set()).add(session.id))
                 }
             }
         }
@@ -350,23 +562,28 @@ export class TextHooks {
     }
 
     private view(hook: TextHook, added: Added[], sessions: TextHookSession[], names: Map<string, string>): TextHookView {
+        const groupHook = shared(hook)
+        const lastPart = textHookParts(hook.text).at(-1)
+        let trimmed = 0
         const files = textHookFiles(hook.text).map((path): TextHookFile => {
-            const { text: _text, ...file } = this.readFile(path)
+            const { text, ...file } = this.readFile(path, groupHook, true)
+            if (!groupHook && text !== undefined && lastPart && 'file' in lastPart && lastPart.file === path) {
+                trimmed = ('\n' + text).match(/\n+$/)?.[0].length ?? 0
+            }
             return file
         })
-        const characters = this.countCharacters(hook.text, files)
-        const mine = added.filter((one) => one.hookId === hook.id)
-        const last = mine.at(-1)
+        const characters = this.countCharacters(hook.text, files) - trimmed
+        const last = added.at(-1)
         const session = last && names.get(last.sessionId)
         return {
             ...hook,
             files,
             characters,
-            tooLong: printedLength({ name: hook.name, characters }) > TEXT_HOOK_SESSION_CHARACTERS,
+            tooLong: (groupHook && characters > TEXT_HOOK_MAX_CHARACTERS) || printedLength({ name: hook.name, characters }) > TEXT_HOOK_SESSION_CHARACTERS,
             leftOut: 0,
             sessions: sessions.filter((one) => textHookIsFor(hook.target, one)).length,
             added: {
-                week: mine.filter((one) => this.now() - one.at < WEEK_MS).length,
+                week: added.filter((one) => this.now() - one.at < WEEK_MS).length,
                 ...(last ? { last: { at: last.at, when: last.when, ...(session ? { session } : {}) } } : {})
             },
             canUndo: hook.change.what === 'added' || isRemoved(hook) || hook.before !== undefined

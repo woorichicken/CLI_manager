@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { ChevronDown, ChevronRight, Server } from 'lucide-react'
-import { textHookTargetLabels, type TextHookView } from '../../../../shared/textHooks'
+import { textHookTargetLabels, type TextHooksState, type TextHookView } from '../../../../shared/textHooks'
 import { useOtherMacTextHooks, type OtherMacTextHooksShown } from '../../hooks/useOtherMacTextHooks'
 import { addedWords, changeWords, noRoomWords, unreadWords, whenWords } from './textHookWords'
 
@@ -15,7 +15,7 @@ export function LookedAtHook({ hook }: { hook: TextHookView }): React.ReactEleme
             <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full min-w-0 items-center gap-1.5 text-left text-sm text-white hover:underline" title={open ? 'Hide its text' : 'Show its text'} data-looked-at-hook-open>
                 <Chevron size={13} className="shrink-0 text-ds-ink-2" />
                 <span className="truncate">{hook.name}</span>
-                {!hook.enabled && <span className="shrink-0 rounded bg-white/10 px-1.5 text-ds-meta text-gray-300" data-looked-at-hook-off>Off</span>}
+                {(!hook.enabled || hook.muted) && <span className="shrink-0 rounded bg-white/10 px-1.5 text-ds-meta text-gray-300" data-looked-at-hook-off>Off</span>}
             </button>
             <p className="text-ds-ink-2 break-words" data-looked-at-hook-rule>{whenWords(hook.when)} → <span className="text-ds-ink">{textHookTargetLabels(hook.target).join(', ')}</span></p>
             {open
@@ -29,8 +29,10 @@ export function LookedAtHook({ hook }: { hook: TextHookView }): React.ReactEleme
     )
 }
 
-function MacHooks({ mac }: { mac: OtherMacTextHooksShown }): React.ReactElement {
+function MacHooks({ mac, shown }: { mac: OtherMacTextHooksShown; shown: Set<string> }): React.ReactElement | null {
     const { name, answer } = mac
+    const rows = answer?.ok ? answer.hooks.filter((hook) => !shown.has(`${hook.ownerId ?? mac.id}:${hook.id}`)) : []
+    if (answer?.ok && answer.hooks.length && !rows.length && !answer.problem && !answer.unread) return null
     return (
         <div className="space-y-2" data-other-mac-hooks={name}>
             <h4 className="flex items-center gap-1.5 text-ds-ink"><Server size={12} className="text-teal-300" /> On {name}</h4>
@@ -40,7 +42,7 @@ function MacHooks({ mac }: { mac: OtherMacTextHooksShown }): React.ReactElement 
                 <>
                     {answer.problem && <p className="text-ds-warning break-words" data-other-mac-hooks-problem>{answer.problem}</p>}
                     {answer.hooks.length === 0 && answer.unread === 0 && <p className="text-ds-ink-2">No hooks there.</p>}
-                    {answer.hooks.map((hook) => <LookedAtHook key={hook.id} hook={hook} />)}
+                    {rows.map((hook) => <LookedAtHook key={`${hook.ownerId ?? mac.id}:${hook.id}`} hook={hook} />)}
                     {answer.unread > 0 && <p className="text-ds-warning">{unreadWords(answer.unread)}</p>}
                 </>
             )}
@@ -49,16 +51,17 @@ function MacHooks({ mac }: { mac: OtherMacTextHooksShown }): React.ReactElement 
 }
 
 /** Settings › Hooks: the hooks of the other Macs, only to look at. Each Mac's are changed on that Mac. */
-export function OtherMacsHooks(): React.ReactElement | null {
+export function OtherMacsHooks({ shown }: { shown: TextHooksState | null }): React.ReactElement | null {
     const macs = useOtherMacTextHooks()
     if (macs.length === 0) return null
+    const keys = new Set(shown?.hooks.map((hook) => `${hook.ownerId ?? shown.group?.me}:${hook.id}`))
     return (
         <div className="space-y-4 border-t border-ds-line pt-4" data-testid="other-macs-hooks">
             <div>
                 <h3 className="text-sm font-semibold text-white">Other Macs</h3>
-                <p className="text-ds-ink-2 mt-1">What runs on another Mac gets that Mac&apos;s hooks. They are shown here and changed there.</p>
+                <p className="text-ds-ink-2 mt-1">Hooks local to other Macs are shown here and changed there.</p>
             </div>
-            {macs.map((mac) => <MacHooks key={mac.id} mac={mac} />)}
+            {macs.map((mac) => <MacHooks key={mac.id} mac={mac} shown={keys} />)}
         </div>
     )
 }

@@ -42,7 +42,7 @@ import { groupDir, ownDestinations, signInControlPath, signInHostKeys, writePriv
 import { GroupLogins } from './group/GroupLogins'
 import { MacGroup, type GroupDirectMac } from './group/MacGroup'
 import { readSelfReach, type SelfReach } from './group/selfReach'
-import { aliasMac, readGroupShown, type GroupTold } from '../shared/macGroup'
+import { aliasMac, idNow, readGroupShown, type GroupTold } from '../shared/macGroup'
 import { askOverSsh, openOverSsh, tellOverSsh } from './group/groupOverSsh'
 import { ToldFolder } from './group/toldFolder'
 import { NoticeShare } from './NoticeShare'
@@ -111,6 +111,9 @@ import { isMemoPages } from '../shared/hostMemo'
 import { StarredMessages } from './StarredMessages'
 import { conversationOf, isSameConversation, type StarTurnRef } from '../shared/stars'
 import { TextHooks } from './TextHooks'
+import { perlProblem } from './textHookScript'
+import { TextHookShareService } from './TextHookShareService'
+import type { HookGroup } from './TextHookGroup'
 import { protectedPlaces } from './phone/phoneFileAccess'
 import { installTextHooks } from './textHookInstall'
 import { TEXT_HOOKS_CHANNEL, type OtherMacTextHooksAnswer, type TextHookResult, type TextHookSession, type TextHooksState } from '../shared/textHooks'
@@ -927,8 +930,29 @@ function textHookSessions(): TextHookSession[] {
 }
 let textHookPlaces = [app.getPath('userData')]
 void protectedPlaces(os.homedir(), textHookPlaces).then(({ places }) => { textHookPlaces = [...textHookPlaces, ...places] })
-const textHooks = new TextHooks({
+function currentHookGroup(): HookGroup | null {
+    const group = macGroup.group
+    if (!group) return null
+    const members = macGroup.members()
+    const moves = Object.fromEntries(group.rows.filter(row => row.removed && row.now)
+        .map(row => [row.id, idNow(group.rows, row.id)]).filter(([, id]) => members.includes(id)))
+    return { id: group.id, members, moves }
+}
+let hookRuntimeProblem: string | undefined
+const textHooks: TextHooks = new TextHooks({
     store,
+    commit: entries => store.set(entries),
+    runtimeProblem: () => hookRuntimeProblem,
+    group: {
+        me: () => hostCatalog.me.id,
+        group: currentHookGroup,
+        name: id => id === hostCatalog.me.id ? hostCatalog.me.name : hostCatalog.nameOf(id) ?? macGroup.group?.rows.find(row => row.id === id)?.name ?? 'A Mac',
+        status: id => hookShare.status(id),
+        checkedAt: id => hookShare.checkedAt(id),
+        problem: () => hookShare.problem(),
+        receipts: () => hookShare.receipts(),
+        offline: id => !controlApiServer.state().running || hostCatalog.groupHostOf(id)?.reachable !== true
+    },
     root: hookInstaller.root,
     home: os.homedir(),
     ownFolders: () => textHookPlaces,
@@ -1356,6 +1380,8 @@ const controlApiService: ControlApiService = new ControlApiService({
     checklists,
     notices,
     textHooks,
+    changeTextHook: (request, who) => hookShare.change(request, who),
+    hookCopies: (body, client, forwarded) => hookShare.handle(body, client, forwarded),
     noticeSessions: noticeSessionInfos,
     noticeMacs: () => noticeShare?.macs() ?? [],
     noticesLookedAt: () => noticeShare?.lookedAt(),
@@ -1632,6 +1658,8 @@ const hostCatalog: HostCatalog = new HostCatalog({
     phoneUrl: () => phone?.ownUrl() ?? '',
     onChange: (state) => broadcast(HOST_CATALOG_CHANNEL, state),
     onItemsChange: () => tellSharedWork(),
+    hookMark: id => hookShare.mark(id),
+    hooksSeen: (id, mark) => hookShare.seen(id, mark),
     group: { shares: (macId) => macGroup.shares(macId), members: () => macGroup.members(), mark: () => macGroup.mark(), isAt: (macId, target) => macGroup.isAt(macId, target) },
     onOutside: () => dropNoticesOutside(),
     onLooked: () => {
@@ -1714,6 +1742,7 @@ const macGroup: MacGroup = new MacGroup({
     onRange: () => {
         hostCatalog.rangeChanged()
         dropNoticesOutside()
+        hookShare.rangeChanged()
         void noticeShare?.tick()
         tellSharedWork()
     },
@@ -1907,6 +1936,17 @@ const hostSessionKeeper = new HostSessionKeeper({
         console.warn(`[phone] ${sure ? 'a background session on another Mac may still be closed there' : 'another Mac could not be asked whether Autocron opened a session'} (${sessionId.slice(0, 8)}): ${why}`)
         terminalEventLog.record(sessionId, 'phone-input', sure ? 'its Mac was not told to keep this session open' : 'its Mac could not be asked whether Autocron opened this session')
     }
+})
+const hookShare: TextHookShareService = new TextHookShareService({
+    hooks: textHooks,
+    me: () => hostCatalog.me.id,
+    group: currentHookGroup,
+    isAt: (id, target) => macGroup.isAt(id, target),
+    apiOn: () => controlApiServer.state().running,
+    hostOf: id => hostCatalog.groupHostOf(id),
+    nameOf: id => hostCatalog.nameOf(id),
+    call: (host, request) => remoteControlApi.forward(host.target, host.name, request),
+    onChange: () => broadcast(TEXT_HOOKS_CHANNEL, null)
 })
 noticeShare = new NoticeShare({
     store: notices,
@@ -6430,12 +6470,27 @@ app.whenReady().then(async () => {
     // Text hooks (decision 0040): Settings › Hooks edits here, the Control API the same store
     ipcMain.handle('get-text-hooks', (): TextHooksState => textHooks.state())
     ipcMain.handle('get-other-mac-text-hooks', (_e, macId: unknown): Promise<OtherMacTextHooksAnswer> => otherMacTextHooks.list(String(macId)))
-    ipcMain.handle('save-text-hook', (_e, id: unknown, input: unknown): TextHookResult => {
-        const given = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
-        return typeof id === 'string' ? textHooks.update(id, given, { via: 'app' }) : textHooks.create(given, { via: 'app' })
+    const invalidHook = (): TextHookResult => ({ ok: false, message: 'Invalid hook request.' })
+    const validHookId = (value: unknown): value is string => typeof value === 'string' && !!value
+    const optionalHookId = (value: unknown): value is string | undefined => value === undefined || validHookId(value)
+    ipcMain.handle('save-text-hook', (_e, id: unknown, input: unknown, ownerId: unknown, rev: unknown) => {
+        if ((id !== null && !validHookId(id)) || !optionalHookId(ownerId) || !optionalHookId(rev)) return invalidHook()
+        if (!input || typeof input !== 'object' || Array.isArray(input)) return invalidHook()
+        return hookShare.change({ change: id === null ? 'create' : 'update', id: id ?? undefined, input: input as Record<string, unknown>, ownerId, rev }, { via: 'app' })
     })
-    ipcMain.handle('remove-text-hook', (_e, id: unknown): TextHookResult => textHooks.remove(String(id), { via: 'app' }))
-    ipcMain.handle('undo-text-hook', (_e, id: unknown): TextHookResult => textHooks.undo(String(id), { via: 'app' }))
+    for (const change of ['remove', 'undo'] as const) {
+        ipcMain.handle(`${change}-text-hook`, (_e, id: unknown, ownerId: unknown, rev: unknown) => {
+            if (!validHookId(id) || !optionalHookId(ownerId) || !optionalHookId(rev)) return invalidHook()
+            return hookShare.change({ change, id, ownerId, rev, input: {} }, { via: 'app' })
+        })
+    }
+    ipcMain.handle('mute-text-hook', (_e, id: unknown, ownerId: unknown, muted: unknown) =>
+        validHookId(id) && validHookId(ownerId) && typeof muted === 'boolean'
+            ? hookShare.change({ change: 'mute', id, ownerId, input: { muted } }, { via: 'app' }) : invalidHook())
+    ipcMain.handle('receive-text-hooks', (_e, receiving: unknown) =>
+        typeof receiving === 'boolean' ? hookShare.change({ change: 'receive', input: { receiving } }, { via: 'app' }) : invalidHook())
+    ipcMain.handle('recover-text-hooks', (_e, token: unknown) =>
+        validHookId(token) ? hookShare.change({ change: 'recover', input: { token } }, { via: 'app' }) : invalidHook())
     ipcMain.handle('suggest-text-hook-files', (_e, typed: unknown): string[] => textHooks.suggestFiles(String(typed)))
     ipcMain.handle('pick-text-hook-file', async (event): Promise<string | null> => {
         const window = BrowserWindow.fromWebContents(event.sender)
@@ -6984,7 +7039,10 @@ app.whenReady().then(async () => {
             console.log('[agent-hooks] Install state:', JSON.stringify(state))
         }
 
-        if (isSpoolOurs) textHooks.start()
+        if (isSpoolOurs) {
+            hookRuntimeProblem = perlProblem()
+            textHooks.start()
+        }
         if (isSpoolOurs) agentHookBridge.start()
         usageTracker.setAlertSettings(getUsageAlertSettings())
         usageTracker.start()
@@ -7033,6 +7091,7 @@ app.whenReady().then(async () => {
         .then(() => sharedWorkChanged('loop'))
         .catch((error) => console.warn('[loops] kept terminals were not taken over:', error))
     noticeShare?.start()
+    hookShare.start()
 
     phone = setupPhone({
         remoteFiles,
@@ -7244,6 +7303,7 @@ app.on('will-quit', () => {
     resourceHistory.stop()
     toldFolder.stop()
     noticeShare?.stop()
+    hookShare.stop()
     cronService.stop()
     botWebhooks.stop()
     void controlApiServer.stop()
