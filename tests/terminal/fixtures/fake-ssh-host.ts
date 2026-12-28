@@ -54,6 +54,8 @@ export function sandbox(options: { tmux?: boolean; sshFailures?: number; apiForw
         `grep -qx "$host" ${shQuote(join(root, 'fail-hosts'))} 2>/dev/null && exit 255`,
         '[ "$n" -le "$failures" ] && exit 255',
         `[ -n "$fwd" ] && { printf "ssh-W %s %s\\n" "$host" "$fwd" >> "$log"; exec ${shQuote(process.execPath)} ${shQuote(join(bin, 'forward.cjs'))} "\${fwd%:*}" "\${fwd##*:}"; }`,
+        // a real ssh does not pass this on, and GitHub's Ubuntu sets it
+        'unset XDG_CONFIG_HOME',
         ...(options.apiForward ? ['unset CLIMANAGER_HOME'] : []),
         // not exec'd: a connection "drops" when the drop file exists and the remote side dies — 255, as ssh says.
         // The remote side runs as a child we wait for, so SIGINT/SIGTERM end this at once with 255, as they end a
