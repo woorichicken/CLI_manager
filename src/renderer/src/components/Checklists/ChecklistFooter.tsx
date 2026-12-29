@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
-import { Check, Copy, Trash2 } from 'lucide-react'
+import { Button } from '../ui'
+import { Check, CircleAlert, Copy, Trash2 } from 'lucide-react'
 import type { Checklist } from '../../../../shared/types'
 import { checklistForAgent } from '../../utils/checklistForAgent'
 
@@ -16,30 +17,37 @@ interface ChecklistFooterProps {
 
 export function ChecklistFooter({ checklist, project, names, locked, onRemove }: ChecklistFooterProps): React.ReactElement {
     const [confirming, setConfirming] = useState(false)
-    const [copied, setCopied] = useState(false)
+    const [result, setResult] = useState<'Copied' | 'Could not copy' | null>(null)
+    const copy = async (): Promise<void> => {
+        try {
+            await navigator.clipboard.writeText(checklistForAgent(checklist, project, names))
+            setResult('Copied')
+        } catch {
+            setResult('Could not copy')
+        }
+    }
     useEffect(() => {
         if (!confirming) return
         const timer = setTimeout(() => setConfirming(false), DELETE_CONFIRM_MS)
         return () => clearTimeout(timer)
     }, [confirming])
     useEffect(() => {
-        if (!copied) return
-        const timer = setTimeout(() => setCopied(false), COPIED_MS)
+        if (!result) return
+        const timer = setTimeout(() => setResult(null), COPIED_MS)
         return () => clearTimeout(timer)
-    }, [copied])
+    }, [result])
 
     return (
-        <div className="flex items-center justify-between px-3 py-2.5 shrink-0 text-[11px] text-gray-500">
-            <button
+        <div className="flex items-center justify-between gap-2 flex-wrap px-3 py-2 shrink-0 text-ds-ink-2">
+            <Button
                 data-testid="checklist-copy-agent"
-                onClick={() => void navigator.clipboard.writeText(checklistForAgent(checklist, project, names)).then(() => setCopied(true))}
-                className="flex items-center gap-1 hover:text-gray-300"
+                onClick={copy}
                 title="Copy this checklist with how an agent checks items off — paste it to an agent"
             >
-                {copied ? <Check size={11} /> : <Copy size={11} />}
-                {copied ? 'Copied' : 'Copy for agent'}
-            </button>
-            <button
+                {result === 'Copied' ? <Check /> : result ? <CircleAlert /> : <Copy />}
+                <span role="status">{result ?? 'Copy for agent'}</span>
+            </Button>
+            <Button
                 data-testid="checklist-delete"
                 data-state={confirming ? 'confirm' : 'idle'}
                 onClick={() => {
@@ -47,12 +55,13 @@ export function ChecklistFooter({ checklist, project, names, locked, onRemove }:
                     if (confirming) onRemove()
                 }}
                 disabled={locked}
-                className={`flex items-center gap-1 ${confirming ? 'text-red-300' : 'hover:text-red-300'}`}
+                variant="danger"
+                confirming={confirming}
                 title="Delete this checklist"
             >
                 <Trash2 size={11} />
                 {confirming ? 'Click again to delete' : 'Delete'}
-            </button>
+            </Button>
         </div>
     )
 }

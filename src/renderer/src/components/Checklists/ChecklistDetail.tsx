@@ -4,7 +4,10 @@ import { ownerMacName } from '../../../../shared/sharedCrons'
 import type { Workspace } from '../../../../shared/types'
 import { checklistProgress } from '../../../../shared/bots'
 import type { CurrentChecklist } from '../../hooks/useChecklists'
-import { useChecklistOps } from '../../utils/checklistOps'
+import type { ChecklistInPanel } from '../../utils/checklistOps'
+import { checklistForAgent, checklistText } from '../../utils/checklistForAgent'
+import { ChecklistSelectionBar } from './ChecklistSelectionBar'
+import type { ChecklistSelection } from './useChecklistSelection'
 import { useItemDraft } from '../../utils/itemDrafts'
 import { OwnerMacMark } from '../LoopDashboard/OwnerCrons'
 import { Button } from '../ui/Button'
@@ -17,6 +20,8 @@ import { useDueSaves } from './useDueSaves'
 
 interface ChecklistDetailProps {
     nav: CurrentChecklist
+    selection: ChecklistSelection
+    detail: ChecklistInPanel
     workspaces: Workspace[]
     todayKey: string
     addRef: React.RefObject<HTMLInputElement | null>
@@ -24,10 +29,10 @@ interface ChecklistDetailProps {
     onBack: () => void
 }
 
-export function ChecklistDetail({ nav, workspaces, todayKey, addRef, onShowSession, onBack }: ChecklistDetailProps): React.ReactElement {
+export function ChecklistDetail({ nav, selection, detail, workspaces, todayKey, addRef, onShowSession, onBack }: ChecklistDetailProps): React.ReactElement {
     const { current: picked } = nav
     const other = picked?.other
-    const { shown: current, readOnly, ops, problem, asked, titleWhole, itemWhole, tagsEditable } = useChecklistOps(picked)
+    const { shown: current, readOnly, ops, problem, asked, titleWhole, itemWhole, tagsEditable } = detail
     const shownKey = current && `${other?.mac.id ?? ''}/${current.id}`
     const ref = useRef<HTMLDivElement>(null)
     const problemRef = useRef<HTMLParagraphElement>(null)
@@ -81,6 +86,9 @@ export function ChecklistDetail({ nav, workspaces, todayKey, addRef, onShowSessi
     }
 
     const { done, total, complete } = checklistProgress(current.items)
+    const { items } = selection
+    const names = new Map([...sessionNames, ...Object.entries(other?.sessionNames ?? {})])
+    const whole = titleWhole && current.items.every(item => itemWhole(item.id))
     const maker = current.createdBy ? sessionNames.get(current.createdBy) : undefined
     const project = other ? other.project ?? undefined : workspaces.find((w) => w.id === current.workspaceId)?.name
 
@@ -147,6 +155,8 @@ export function ChecklistDetail({ nav, workspaces, todayKey, addRef, onShowSessi
                         owner={other ? other.mac.hostIds[0] ?? other.mac.id : undefined}
                         checklistId={current.id}
                         item={item}
+                        selected={items.has(item.id)}
+                        onSelect={range => selection.toggleItem(item.id, range)}
                         ops={ops}
                         readOnly={readOnly}
                         busy={asked.has(item.id)}
@@ -158,6 +168,17 @@ export function ChecklistDetail({ nav, workspaces, todayKey, addRef, onShowSessi
                     />
                 ))}
             </ul>
+            {items.size > 0 && (
+                <ChecklistSelectionBar
+                    key={JSON.stringify([shownKey, ...items])}
+                    clear={selection.clear}
+                    selection={{
+                        items,
+                        text: agent => agent ? checklistForAgent(current, project, names, items) : checklistText(current, items),
+                        problem: other && !whole ? `Could not read “${current.title}” on ${ownerMacName(other.mac)}.` : undefined
+                    }}
+                />
+            )}
             {!readOnly && (
                 <form onSubmit={addItem} className="flex items-center gap-1.5 mt-1 px-3 h-8 shrink-0 rounded bg-white/5">
                     <input
@@ -181,7 +202,7 @@ export function ChecklistDetail({ nav, workspaces, todayKey, addRef, onShowSessi
                     </button>
                 </form>
             )}
-            <ChecklistFooter key={shownKey} checklist={current} project={project} names={new Map([...sessionNames, ...Object.entries(other?.sessionNames ?? {})])} locked={readOnly || asked.has(current.id)} onRemove={() => void ops.remove()} />
+            <ChecklistFooter key={shownKey} checklist={current} project={project} names={names} locked={readOnly || asked.has(current.id)} onRemove={() => void ops.remove()} />
         </div>
     )
 }

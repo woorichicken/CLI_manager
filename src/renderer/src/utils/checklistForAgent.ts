@@ -19,6 +19,13 @@ function box(item: ChecklistItem): string {
     return state === 'done' ? '[x]' : state === 'canceled' ? '[canceled]' : '[ ]'
 }
 
+export function checklistText(checklist: Checklist, selected?: ReadonlySet<string>): string {
+    return [
+        ...(selected ? [] : [checklist.title]),
+        ...checklist.items.filter(item => !selected || selected.has(item.id)).map(item => `${box(item)} ${item.text}`)
+    ].join('\n')
+}
+
 /** Who does it and its state, then what it waits on, the question and its answer, what done means — one line each. */
 function workLines(item: ChecklistItem, sessionNames?: Map<string, string>): string[] {
     const state = itemState(item)
@@ -49,9 +56,9 @@ function workLines(item: ChecklistItem, sessionNames?: Map<string, string>): str
  * does what and what waits on the user, and how the agent checks an item off. By id — the title may
  * not be unique, and the chip then shows the agent's progress.
  */
-export function checklistForAgent(checklist: Checklist, projectName?: string, sessionNames?: Map<string, string>): string {
+export function checklistForAgent(checklist: Checklist, projectName?: string, sessionNames?: Map<string, string>, selected?: ReadonlySet<string>): string {
     const about = [projectName ? `Project: ${projectName}` : null, checklist.due ? `Due: ${checklist.due}` : null].filter(Boolean).join(' · ')
-    const items = checklist.items.flatMap((item, index) => [
+    const items = checklist.items.flatMap((item, index) => selected && !selected.has(item.id) ? [] : [
         oneLineForAgent(`${index + 1}. ${box(item)} ${item.text}`),
         ...workLines(item, sessionNames)
     ])
