@@ -5,6 +5,7 @@ import { closeApp, launchAppWithWorkspaces, resizeMainWindow, type LaunchResult 
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { endTurn, readYourTurn } from './fixtures/your-turn'
 
 async function replyAgent({ app }: LaunchResult, target: string | null, hold = false) {
     await app.evaluate(({ ipcMain }, { target, hold, message }) => {
@@ -102,11 +103,8 @@ test('T1887 an accepted Work reply leaves a turn that finished during delivery u
     await box.press('Enter')
     await expect.poll(() => app.evaluate(() => !!(globalThis as any).replyAgent.release)).toBe(true)
     const at = Date.now()
-    await app.evaluate(({ BrowserWindow }, unseenSince) => {
-        const changes = [{ sessionId: 'review', state: 'done', unseenSince }]
-        for (const window of BrowserWindow.getAllWindows()) window.webContents.send('session-screen-status', { enabled: true, running: true, reset: false, changes })
-    }, at)
-    const mark = () => page.evaluate(() => JSON.parse(localStorage.getItem('work-your-turn')!).review)
+    await endTurn(app, 'review', at)
+    const mark = async () => (await readYourTurn(page)).review
     await expect.poll(mark).toEqual({ at })
     await agent.release()
     await expect(row.locator('[data-state="sending"]')).toHaveCount(0)

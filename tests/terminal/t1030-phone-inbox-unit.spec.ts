@@ -349,7 +349,7 @@ test('T1030 the count on the bell costs the list no read of the store', () => {
             const reads: string[] = []
             const store = { get: (key: string) => (reads.push(key), structuredClone(data[key])), set: () => undefined }
             const phone = setupPhone({
-                store, inbox: bell?.(store.get), userDataDir: dir, staticDir: dir, mask: {}, broadcast: () => undefined, recentSessions: () => [], sidebarSessionOrder: () => null, toldByApprovalAlerts: () => false, hookStatus: () => null,
+                store, inbox: bell?.(store.get), userDataDir: dir, staticDir: dir, mask: {}, broadcast: () => undefined, recentSessions: () => [], sidebarSessionOrder: () => null, toldByApprovalAlerts: () => false, screenStatus: { states: () => [], follow: () => () => undefined },
                 terminals: { hasTerminal: () => true }, mirror: { hasExited: () => false }, eventLog: {}, conversation: { onQueueChange: () => undefined },
                 bots: { homes: () => [{ name: 'scout', home: '/tmp/scout', homeWorkspacePaths: [] }], checklists: () => store.get('checklists') ?? [] }
             } as never)

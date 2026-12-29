@@ -46,9 +46,8 @@ interface Deps {
     lastTurnError?: (sessionId: string) => string | null
     publish: (message: SessionScreenStatusMessage) => void
     /**
-     * Turns that ended while the person was not looking show as `done` (green). The sidebar's poller and the phone's
-     * each have their own (index.ts unseenDone · phoneUnseenDone — stop() clears only this one); the phone's alerts
-     * read `done` as `idle` (PhonePush.onStatus).
+     * Turns that ended while the person was not looking show as `done` (green), here and on the phone; the phone's
+     * alerts read `done` as `idle` (PhonePush.onStatus).
      */
     unseenDone?: UnseenDone
     /** Test instrumentation: how long one tick took and how many sessions it covered. */
@@ -77,8 +76,7 @@ export class SessionScreenStatusPoller {
     /**
      * Whether the sidebar shows the dots (Settings › Sidebar 「Show Session Status」). The poller can also run for
      * the Board tab alone (agent visualisation ③); then it judges and sends as usual but says `enabled: false`, so
-     * the sidebar rows and session tabs keep their old badges. True by default: a poller started without a reason
-     * behaves as before (the phone's).
+     * the sidebar rows and session tabs keep their old badges.
      */
     private sidebarShown = true
 

@@ -7,7 +7,7 @@ import { electronChatTransport } from '../../utils/electronChatTransport'
 import type { NeedsYouRow } from '../../utils/bots'
 import { formatAgo } from '../../utils/board'
 import { questionDrafts, questionOver, sendAnswer, wordsAreFor, writeAnswer } from '../../utils/questionDrafts'
-import { answersOnCard, QUESTIONS_SHOWN } from '../../utils/work'
+import { answersOnCard, questionContext, QUESTIONS_SHOWN } from '../../utils/work'
 import type { BotFaceInfo } from '../../hooks/useBotFaces'
 import { BotFace } from '../BotFace'
 import { useConversation } from '../ChatView/useConversation'
@@ -18,8 +18,6 @@ import { Capped, goes, Matched, Section, useWork } from './WorkRows'
 
 /** Claude Code's row under its menu; the card's own field says the same */
 const CHAT_ABOUT_THIS = 'Chat about this'
-/** Claude Code's short title over one question: `☐ Color` */
-const QUESTION_TITLE = /^\s*[☐☒☑✔]\s+\S/
 
 const CARD = 'min-w-0 rounded-[10px] bg-ds-surface ring-1 ring-white/10'
 
@@ -101,7 +99,7 @@ function Choices({ sessionId, prompt, compact, state }: { sessionId: string; pro
     const writing = pressed || text !== ''
     const custom = prompt.options.some(option => option.custom)
     const choices = prompt.options.filter(option => !option.custom && !(custom && option.label === CHAT_ABOUT_THIS))
-    const context = prompt.context.filter(line => !QUESTION_TITLE.test(line))
+    const context = questionContext(prompt)
     const choose = (index: number) => (event: React.MouseEvent): void => {
         // the second click of a double-click must not land on a question that came up in between
         if (event.detail < 2) state.answer(prompt, { optionIndex: index })

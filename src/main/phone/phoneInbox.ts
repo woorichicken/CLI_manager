@@ -36,7 +36,7 @@ export function maskFor(deps: Mask & Pick<PhoneApiDeps, 'access'>): Mask {
 }
 
 /** The link as this phone gets it, or null: `localhost` on a phone is the phone. */
-function linkFor(url: string, { access, maskLine }: PhoneApiDeps): string | null {
+export function linkFor(url: string, { access, maskLine }: Pick<PhoneApiDeps, 'access' | 'maskLine'>): string | null {
     if (!URL.canParse(url)) return null
     const { protocol, hostname } = new URL(url)
     if (!/^https?:$/.test(protocol) || MAC_ITSELF.test(hostname) || maskLine(url) !== url) return null

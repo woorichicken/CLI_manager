@@ -3,6 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { launchAppWithWorkspaces, closeApp, writeToTerminal, resizeMainWindow, setMainWindowSeen, termText, LaunchResult, REPO_ROOT } from './helpers'
+import { readYourTurn } from './fixtures/your-turn'
 
 /**
  * T1822 — the Work tab (`app:board`) with bots, in the real app: Bots first and the yellow number for what waits outside
@@ -233,7 +234,7 @@ test('T1822 the Work tab: bots first, questions answered in place, your turn kep
     await page.getByTestId('sidebar-view-menu-list').locator('[data-view-tab="board"]').click()
     await expect(work(page)).toHaveAttribute('data-work-shown', 'all', { timeout: 10_000 })
     await expect(work(page)).toHaveAttribute('data-board-group', 'status')
-    expect(await page.evaluate(() => (JSON.parse(localStorage.getItem('work-your-turn') ?? '{}') as Record<string, { checked?: boolean }>)['s-inbox']?.checked)).toBe(true)
+    expect((await readYourTurn(page))['s-inbox']?.checked).toBe(true)
 })
 
 async function openWork(page: Page): Promise<void> {
@@ -488,7 +489,7 @@ test("T1822 Done waits for the turn's own words", async () => {
     const row = work(page).locator('[data-work-turn="s-inbox"][data-turn-kind="finished"]')
     const words = row.locator('[data-work-turn-text]')
     const done = row.locator('[data-work-turn-done]')
-    const turnAt = (): Promise<number> => page.evaluate(() => (JSON.parse(localStorage.getItem('work-your-turn') ?? '{}') as Record<string, { at: number }>)['s-inbox']?.at ?? 0)
+    const turnAt = async (): Promise<number> => (await readYourTurn(page))['s-inbox']?.at ?? 0
     await ask(page, 's-inbox', '첫 번째 시험 턴')
     await expect(words).toHaveText('답장 초안 3개를 써 뒀습니다. 보고 알려 주세요.', { timeout: 15_000 })
     const firstAt = await turnAt()

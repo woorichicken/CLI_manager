@@ -3,6 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { closeApp, launchAppWithWorkspaces, resizeMainWindow } from './helpers'
+import { tellStates } from './fixtures/your-turn'
 
 const OUT = process.env.T1967_SHOTS
 type Row = [id: string, name: string, kind: 'bot' | 'lead' | 'talk' | 'work', state: string, minutes: number, words: string, parent?: string]
@@ -71,12 +72,7 @@ test('T1967 Work keeps branches, replies and the side panel across views at both
         await page.locator('[data-view-tab="board"]').click()
         await page.locator('[data-work-scope="bots"]').click()
         await expect(page.locator('[data-board-scroll]')).toBeVisible()
-        await app.evaluate(({ BrowserWindow }, rows) => {
-            for (const w of BrowserWindow.getAllWindows()) w.webContents.send('session-screen-status', {
-                enabled: true, running: true, reset: false,
-                changes: rows.filter(r => r[3] !== 'idle').map(r => ({ sessionId: r[0], state: r[3], ...(r[3] === 'done' ? { unseenSince: Date.now() - r[4] * 60000 } : {}) }))
-            })
-        }, ROWS)
+        await tellStates(app, ROWS.filter(r => r[3] !== 'idle').map(r => ({ sessionId: r[0], state: r[3], ...(r[3] === 'done' ? { unseenSince: Date.now() - r[4] * 60000 } : {}) })))
         await expect(page.locator('[data-board-scroll]')).toContainText('오늘 정하실 것은')
         await expect(page.locator('[data-board-scroll]')).toContainText('이번 달 글 네 편')
         const board = page.locator('[data-board-scroll]')

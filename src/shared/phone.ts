@@ -13,6 +13,7 @@ import type { RemoteConnectionState } from './remoteSession'
 import type { ItemState } from './bots'
 import type { ChatAgent, ChatPreferences } from './conversation'
 import type { PhoneSentAnswer } from './phoneInbox'
+import type { PhoneWork } from './phoneWork'
 import type { SessionWorkRole } from './sessionLabels'
 
 /** What a request may do: `drive` types and answers, `watch` only reads. */
@@ -95,6 +96,7 @@ export interface PhoneSession {
     hostOwned?: true
     hostState?: RemoteConnectionState
     pinned?: boolean
+    tags?: string[]
     /**
      * It is a bot's session: the bot's real name (`name` above is then the shown one, unless the person renamed the
      * session) and its picture's version — GET bots/<name>/picture?v=<version>.
@@ -331,6 +333,10 @@ export interface PhoneSessionsResponse {
     chatSettingsRev?: string
     /** Unread requests in the Mac's bell and answers that never reached their bot. Absent: this Mac has no inbox route. */
     needs?: number
+    /** This Mac answers `?work=1`. Absent: an older one, and the Work screen draws what the list itself says. */
+    worksHere?: true
+    /** with `?work=1` */
+    work?: PhoneWork
 }
 
 export interface PhoneOtherMac {
@@ -628,6 +634,8 @@ export const PHONE_API = {
     /** GET `/api/phone/bots/<name>/questions` · POST `/api/phone/bots/<name>/open` (drive devices) */
     bots: '/api/phone/bots',
     inbox: '/api/phone/inbox',
+    /** POST: Done and Clear on the Work screen (drive devices) */
+    workDone: '/api/phone/work/done',
     jobs: '/api/phone/jobs',
     /** GET: the starred messages · GET `/api/phone/stars/<id>`: the kept words of one. Nothing here is written */
     stars: '/api/phone/stars',

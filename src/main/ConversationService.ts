@@ -569,6 +569,11 @@ export class ConversationService {
         this.deps.reader.forget(sessionId)
     }
 
+    /** `ConversationSnapshot.draftTarget` without reading the conversation. */
+    draftTargetOf(sessionId: string): string | undefined {
+        return draftTarget(sessionId, this.deps.session(sessionId))
+    }
+
     hasQueuedWork(sessionId: string): boolean {
         const entry = this.watched.get(sessionId)
         return !!entry && (entry.queue.length > 0 || entry.sending)

@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react'
 import { lastWordsNow, subscribeLastWords, requestLastWords, type LastWords } from '../../hooks/useLastWords'
 import clsx from 'clsx'
 import { formatAgo } from '../../utils/board'
-import { keepsTurn, YOUR_TURN_ROWS_SHOWN, type WorkTurn } from '../../utils/work'
+import { keepsTurn, turnSource, YOUR_TURN_ROWS_SHOWN, type WorkTurn } from '../../utils/work'
 import { isLinkAllowed } from '../../utils/terminalLinks'
 import { clearFinished, markYourTurnDone } from '../../hooks/useYourTurn'
 import { BotFace } from '../BotFace'
@@ -40,10 +40,15 @@ function keepButtonFocus(row: HTMLDivElement | null) {
 
 export function useTurnAction(card: BoardCardModel, turn: WorkTurn, kept?: boolean) {
     const words = useCardWords(card, !kept && turn.kind === 'finished')
+    const [problem, setProblem] = useState<string | null>(null)
+    const finish = (at: number): void => {
+        setProblem(null)
+        void markYourTurnDone(turn.id, at).then(setProblem)
+    }
     const done = turn.kind === 'request' ? () => void window.api.markInboxRead(turn.requestId)
-        : turn.kind === 'finished' ? () => markYourTurnDone(turn.id, turn.at)
+        : turn.kind === 'finished' ? () => finish(turn.at)
         : null
-    return { ...words, done, isUnread: turn.kind === 'finished' && words.reading }
+    return { ...words, done, finish, problem, isUnread: turn.kind === 'finished' && words.reading }
 }
 
 export function TurnRow({ children, turn, card, kept, closed, now, linkSchemes, replying, toggle }: Row & {
@@ -56,7 +61,7 @@ export function TurnRow({ children, turn, card, kept, closed, now, linkSchemes, 
         requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(`[data-work-turn-reply="${CSS.escape(turn.key)}"]`)?.focus())
     }
     const requestId = turn.kind === 'request' ? turn.requestId : `work:${turn.key}`
-    const { text, isSaid, done, isUnread } = useTurnAction(card, turn, kept)
+    const { text, isSaid, done, finish, problem, isUnread } = useTurnAction(card, turn, kept)
     const isHidden = card.lineKind === 'line' && (!display.lastLine || ((card.chat || card.agent || card.bot) && !isSaid))
     const words = kept || isUnread || isHidden ? '' : text
     const url = turn.kind === 'request' && turn.url && isLinkAllowed(turn.url, linkSchemes) ? turn.url : null
@@ -64,7 +69,7 @@ export function TurnRow({ children, turn, card, kept, closed, now, linkSchemes, 
         : !card.chat ? 'No agent in this session to read a reply — answer in its terminal' : null
     const canReply = kept || replying || (done && !disabledReason)
     const accepted = (): void => {
-        if (turn.kind === 'request' && card.turnEndedAt !== undefined && card.turnEndedAt <= turn.at) markYourTurnDone(turn.id, card.turnEndedAt)
+        if (turn.kind === 'request' && card.turnEndedAt !== undefined && card.turnEndedAt <= turn.at) finish(card.turnEndedAt)
         if (!kept || turn.kind === 'finished') done?.()
         toggle(false)
     }
@@ -88,6 +93,7 @@ export function TurnRow({ children, turn, card, kept, closed, now, linkSchemes, 
                 {!kept && done && <Button data-work-turn-done disabled={isUnread} onClick={() => { done(); toggle(false) }}>Done</Button>}
                 {(!children || display.time) && <span className="w-8 shrink-0 text-right tabular-nums text-gray-500">{formatAgo(turn.at, now)}</span>}
             </div>
+            {problem && <p role="alert" data-work-turn-problem className="px-3 pb-2 text-ds-danger">{problem}</p>}
             {turn.kind !== 'error' && (replying
                 ? <InboxReplyBox requestId={requestId} sessionId={turn.id} conversationId={card.conversationId} work={{ turn, card }}
                     disabledReason={disabledReason} onAccepted={accepted} onClose={close} />
@@ -143,6 +149,7 @@ function Finished({ turns, results, cards, now, searching }: {
     const [expanded, setExpanded] = useState(() => {
         try { return localStorage.getItem(FINISHED_OPEN) === 'true' } catch { return false }
     })
+    const [problem, setProblem] = useState<string | null>(null)
     const open = expanded || searching
     const toggle = (): void => {
         setExpanded(!expanded)
@@ -157,13 +164,13 @@ function Finished({ turns, results, cards, now, searching }: {
                     <span className="shrink-0 font-medium">Finished <span data-work-section-count>{turns.length}</span></span>
                     <span className="truncate text-gray-500">· automated or over 24h old</span>
                 </button>
-                <Button data-work-finished-clear onClick={() => clearFinished(turns)}>Clear</Button>
+                <Button data-work-finished-clear onClick={() => void clearFinished(turns).then(setProblem)}>Clear</Button>
             </div>
+            {problem && <p role="alert" data-work-turn-problem className="pb-2 text-ds-danger">{problem}</p>}
             {open && <div className="-mx-3">{turns.map(({ id, at }) => {
                 const card = cards.get(id)!
                 const result = results.get(id)
-                const via = result?.work?.via
-                const source = via?.client?.toLowerCase() === 'autocron' ? 'Autocron' : via?.from || via?.client || (via ? 'API' : '')
+                const source = turnSource(result?.work)
                 return (
                     <button key={id} type="button" data-work-finished={id} data-work-turn={id} onClick={event => onOpen(id, goes(event))}
                         className={clsx('ds-focus flex h-10 w-full items-center gap-3 rounded-[7px] px-3 text-left hover:bg-white/[0.045]', peekId === id && 'bg-ds-selected')}>

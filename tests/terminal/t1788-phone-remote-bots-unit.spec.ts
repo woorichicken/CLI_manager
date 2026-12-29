@@ -60,7 +60,7 @@ function phoneList(apiOff = false) {
     const phone = setupPhone({
         store: { get: (key: keyof typeof data) => data[key], set: () => undefined }, userDataDir: dir, staticDir: dir,
         mask: {}, broadcast: () => undefined, recentSessions: () => [], sidebarSessionOrder: () => null,
-        sessionRelations: () => [], toldByApprovalAlerts: () => false, hookStatus: () => null,
+        sessionRelations: () => [], toldByApprovalAlerts: () => false, screenStatus: { states: () => [], follow: () => () => undefined },
         terminals: { hasTerminal: () => true }, mirror: { hasExited: () => false }, eventLog: {}, conversation: { onQueueChange: () => undefined },
         bots: {
             homes: () => [{ name: 'guide', home: '/bots/guide', homeWorkspacePaths: [] }], checklists: () => [],

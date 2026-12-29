@@ -138,6 +138,8 @@ import { waitForWindowLoad } from './windowLoad'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRunConversation, CronSaveResult, CronView } from '../shared/autocron'
 import { SessionScreenStatusPoller } from './SessionScreenStatus'
 import { StatusPollerReasons } from './statusPollerReasons'
+import { YourTurnStore } from './YourTurnStore'
+import { parseEndedTurns, YOUR_TURN_CHANNEL } from '../shared/yourTurn'
 import { UnseenDone } from './UnseenDone'
 import { ApprovalAlerts, type ApprovalAlert, type ShownAlert } from './ApprovalAlerts'
 import { personAtDesk } from './atDesk'
@@ -162,7 +164,7 @@ import { PHONE_ENDED_SESSION_CHANNEL } from '../shared/phone'
 import { EndedSessions } from './EndedSessions'
 import { ENDED_SESSIONS_CHANNEL, SESSION_RESTORED_CHANNEL, UNDO_END_MS } from '../shared/endedSessions'
 import { workspacesInLoadOrder } from './workspaceLoadOrder'
-import { tellsParentWhenDone, type ControlApiSessionEvent, type FeedbackRelayRequest, type NoticeDraft, type NoticeView } from '../shared/types'
+import { tellsParentWhenDone, type SessionScreenStatusMessage, type ControlApiSessionEvent, type FeedbackRelayRequest, type NoticeDraft, type NoticeView } from '../shared/types'
 import { net } from 'electron'
 import { DictationService } from './Dictation'
 import { DictationLog } from './DictationLog'
@@ -2830,17 +2832,21 @@ const mainWindowSees = (): boolean => {
     return test ? (test.__atDesk ?? true) : personAtDesk()
 }
 const unseenDone = new UnseenDone(mainWindowSees)
-// The phone's list gets the same green dot from its own poller (agent visualisation r3): a second set of marks with the
-// same "seen" and the same on-screen list, so each poller's stop() clears only its own — the sidebar's setting going off
-// leaves the phone's dots, and the phone server going off leaves the sidebar's.
-const phoneUnseenDone = new UnseenDone(mainWindowSees)
+const yourTurn = new YourTurnStore(join(app.getPath('userData'), 'your-turn.json'), (marks) => broadcast(YOUR_TURN_CHANNEL, marks))
+if (process.env.CLIMANGER_TEST_USERDATA) (globalThis as { __yourTurn?: YourTurnStore }).__yourTurn = yourTurn
+/** The phone server while it is on: its list, its alerts and «Your turn» go by the one judgement of how a turn ended. */
+let phoneFollowsStatus: ((changes: SessionScreenStatusMessage['changes']) => void) | null = null
 const sessionScreenStatus = new SessionScreenStatusPoller({
     mirror: terminalMirror,
     hookStatus: shownHookStatus,
     lastTurnError: lastTurnApiError,
     lastTurnDone: (id) => conversationService.lastTurnDone(id),
     unseenDone,
-    publish: (message) => broadcast(SESSION_SCREEN_STATUS_CHANNEL, message),
+    publish: (message) => {
+        yourTurn.note(message.changes)
+        phoneFollowsStatus?.(message.changes)
+        broadcast(SESSION_SCREEN_STATUS_CHANNEL, message)
+    },
     // Tests read tick timings from main (window.__termDebug has no view of main).
     onTick: process.env.CLIMANGER_TERM_DEBUG === '1'
         ? (ms, sessions) => {
@@ -5035,13 +5041,15 @@ app.whenReady().then(async () => {
     })
 
     ipcMain.handle('get-session-screen-statuses', () => sessionScreenStatus.snapshot())
+    ipcMain.handle('your-turn-get', () => yourTurn.list())
+    ipcMain.handle('your-turn-take-over', (_, raw: unknown) => typeof raw === 'string' && yourTurn.takeOver(raw, sessionScreenStatus.snapshot().changes))
+    ipcMain.handle('your-turn-check', (_, turns: unknown) => yourTurn.check(parseEndedTurns(turns)))
     // the sessions on the main window's screen, sent when they change — the poller reads it each tick to clear
     // and to skip "Finished — not viewed yet" marks. The Grid window does not count as seeing, nor does a page tab over the sessions (the Loop tab — fb-1204).
     ipcMain.on('on-screen-sessions', (event, ids: unknown) => {
         if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return
         const onScreen = Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []
         unseenDone.setOnScreen(onScreen)
-        phoneUnseenDone.setOnScreen(onScreen)
         sessionScreenStatus.nudge()
     })
     // The main window says which of its status-drawing page tabs are open (Board, Map) — sent on mount too, so a reload
@@ -7399,9 +7407,19 @@ app.whenReady().then(async () => {
                 return updated.ok ? { ok: true, value: null } : { ok: false, message: updated.message }
             }
         },
-        hookStatus: shownHookStatus,
-        lastTurnError: lastTurnApiError,
-        unseenDone: phoneUnseenDone,
+        screenStatus: {
+            states: () => sessionScreenStatus.snapshot().changes,
+            follow: (onChange) => {
+                if (sessionScreenStatus.running) onChange(sessionScreenStatus.snapshot().changes)
+                phoneFollowsStatus = onChange
+                if (statusPollerReasons.setPhone(true)) applySessionStatusReasons()
+                return () => {
+                    phoneFollowsStatus = null
+                    if (statusPollerReasons.setPhone(false)) applySessionStatusReasons()
+                }
+            }
+        },
+        yourTurn,
         broadcast,
         mask: { homeDir: os.homedir(), username: currentUsername() },
         userDataDir: app.getPath('userData'),

@@ -1,6 +1,7 @@
 import { expect } from '@playwright/test'
 import { workTest as test } from './fixtures/work-list'
 import type { LaunchResult } from './helpers'
+import { endTurnUnheard, readYourTurn } from './fixtures/your-turn'
 
 async function finish({ app, page }: LaunchResult, late = false) {
     await app.evaluate(({ ipcMain }, late) => {
@@ -40,16 +41,12 @@ test('T1917 Finished remembers expansion and opens a bot beside its tree', async
 
 test('T1918 Clear touches only the shown matches, leaving a newer same-session turn alone', async ({ work }) => {
     await finish(work)
-    const { page } = work
+    const { app, page } = work
     const clear = page.locator('[data-work-finished-clear]')
     await expect(clear).toBeVisible()
-    await page.evaluate(() => {
-        const marks = JSON.parse(localStorage.getItem('work-your-turn')!)
-        marks.studio.at += 100
-        localStorage.setItem('work-your-turn', JSON.stringify(marks))
-    })
+    await endTurnUnheard(app, 'studio', (await readYourTurn(page)).studio.at + 100)
     await clear.click()
-    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('work-your-turn')!))
+    const saved = await readYourTurn(page)
     expect(saved.review.checked).toBe(true)
     expect(saved.studio.checked).toBeUndefined()
     expect(saved.plain.checked).toBeUndefined()

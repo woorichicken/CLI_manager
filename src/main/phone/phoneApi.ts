@@ -1,7 +1,7 @@
 import { maskUsageList } from '../UsageListReader'
 import { MASK } from '../maskSecrets'
 import { maskOneLine } from '../maskText'
-import { createHash } from 'crypto'
+import { createHash, randomUUID } from 'crypto'
 import type http from 'http'
 import type {
     AttachResult,
@@ -50,6 +50,9 @@ import type { PhoneInboxDeps } from './phoneInboxRows'
 import type { PhoneSentAnswer } from '../../shared/phoneInbox'
 import { handlePhoneJobs, type PhoneJobsDeps } from './phoneJobs'
 import { handlePhoneStars, type PhoneStarsDeps } from './phoneStars'
+import { maskPhoneWork } from './phoneWork'
+import type { PhoneWork } from '../../shared/phoneWork'
+import { parseEndedTurns, type EndedTurn, type TurnsChecked } from '../../shared/yourTurn'
 import { chatAttachmentRoot } from '../chatAttachments'
 import { memoRevision, phoneMemoView, restorePhoneMemo, type MemoMask } from './phoneMemo'
 import { readBody, readJson, send } from './PhoneServer'
@@ -170,6 +173,10 @@ export interface PhoneApiDeps {
     answerBotItem?(input: { checklistId: string; itemId: string; askId?: string; text: string }): PhoneBotAnswered | PhoneRefusal
     /** A person writes into this session from the phone: one Autocron opened in the background is theirs from here on. */
     personWrites?(sessionId: string): void
+    /** What the Work screen adds to the list, unmasked. Absent: the list alone. */
+    work?(list: PhoneSessionsResponse): PhoneWork
+    /** Done, on the marks the Mac's Work keeps */
+    finishTurns?(turns: EndedTurn[]): TurnsChecked
     /** absent: no inbox routes (phoneInbox.ts) */
     inbox?: PhoneInboxDeps
     /** absent: no Autocron routes (phoneJobs.ts) */
@@ -215,6 +222,19 @@ export function refuseRevoked(res: http.ServerResponse): void {
 const MAX_RETURNED_DRAFT = MAX_CHAT_TEXT_LENGTH
 /** an `@` query is a few typed letters: a longer one is cut, not searched for */
 const MAX_MENTION_QUERY = 200
+
+const RUN = randomUUID()
+const NOT_KNOWN: ChatSendResult = { status: 'rejected', reason: 'not_running', message: 'The Mac does not know whether it took this. Look at the chat before you send it again.' }
+const sends = new Map<string, Promise<ChatSendResult>>()
+
+/** A message the phone numbered: typed once, however often it comes, and answered with what became of it. */
+function sendOnce(key: string, isFromBefore: boolean, type: () => Promise<ChatSendResult>): Promise<ChatSendResult> {
+    const before = sends.get(key)
+    if (before) return before
+    const result = isFromBefore ? Promise.resolve(NOT_KNOWN) : type()
+    sends.set(key, result.catch(() => NOT_KNOWN))
+    return result
+}
 
 function headerValue(req: http.IncomingMessage, name: string): string | null {
     const value = req.headers[name]
@@ -301,11 +321,32 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
 
     if (path === PHONE_API.sessions && method === 'GET') {
         const remoteBots = url.searchParams.get('remoteBots') === '1'
-        if (remoteBots && !askedByThePage(req)) {
+        const withWork = url.searchParams.get('work') === '1'
+        // both set reads going
+        if ((remoteBots || withWork) && !askedByThePage(req)) {
             send(res, 403, { error: 'cross_site' })
             return
         }
-        send(res, 200, deps.listSessions(remoteBots))
+        const list = deps.listSessions(remoteBots)
+        send(res, 200, { ...list, ...(deps.work ? { worksHere: true } : {}), ...(deps.work && withWork ? { work: { ...maskPhoneWork(deps.work(list), deps), run: RUN } } : {}) })
+        return
+    }
+
+    if (path === PHONE_API.workDone && method === 'POST' && deps.finishTurns) {
+        if (deps.access.role !== 'drive') {
+            send(res, 403, { error: 'view_only', message: 'This device can only watch. Pair it again with "Can type" to check a turn off.' })
+            return
+        }
+        const body = await readJson(req)
+        if (!deps.stillAllowed()) return refuseRevoked(res)
+        const turns = parseEndedTurns(body?.turns)
+        if (turns.length === 0) {
+            send(res, 400, { error: 'bad_request', message: 'Send turns: a list of { id, at }.' })
+            return
+        }
+        const result = deps.finishTurns(turns)
+        if (result.status === 'done') send(res, 200, result)
+        else send(res, result.reason === 'not_saved' ? 500 : 409, { error: result.reason, message: result.message })
         return
     }
 
@@ -782,9 +823,14 @@ async function handleChat(
         case 'send': {
             const text = typeof body.text === 'string' ? body.text : ''
             // «Clear and send» (C-1): only the text the refusal showed; main checks the box still holds it
-            const result = await c.send(sessionId, text, sender, chatSendOptions(body))
-            if (result.status !== 'rejected') deps.recordPhoneInput(sessionId, `chat message ${result.status} (${text.length} chars)`)
-            send(res, 200, result)
+            const type = async (): Promise<ChatSendResult> => {
+                const result = await c.send(sessionId, text, sender, chatSendOptions(body))
+                if (result.status !== 'rejected') deps.recordPhoneInput(sessionId, `chat message ${result.status} (${text.length} chars)`)
+                return result
+            }
+            // what stands in the terminal's input is not kept with the result, and Work has no use for it
+            const typeNumbered = (): Promise<ChatSendResult> => type().then((result) => (result.status === 'rejected' ? { ...result, draft: undefined } : result))
+            send(res, 200, await (body.sendId ? sendOnce(JSON.stringify([deps.owner, sessionId, body.sendId]), body.again === true && body.run !== RUN, typeNumbered) : type()))
             return
         }
         case 'draft-to-terminal': {

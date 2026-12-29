@@ -4,9 +4,7 @@ import { join } from 'path'
 import type { ConversationService } from '../ConversationService'
 import { saveChatAttachment } from '../chatAttachments'
 import { maskSecretLines, type MaskOptions } from '../maskSecrets'
-import { SessionScreenStatusPoller } from '../SessionScreenStatus'
 import { personAtDesk } from '../atDesk'
-import type { UnseenDone } from '../UnseenDone'
 import { phoneSessionState } from './phoneSessionState'
 import { relatedForPhone } from './phoneRelated'
 import { phoneFileNames, phoneSessionMentions } from './phoneMentions'
@@ -14,7 +12,7 @@ import type { TerminalEventLog } from '../TerminalEventLog'
 import type { TerminalManager } from '../TerminalManager'
 import type { TerminalMirror } from '../TerminalMirror'
 import type { PhoneBot, PhoneBotAnswerResponse, PhoneBotOpenResponse, PhoneBotQuestion, PhoneBotTodo, PhoneRemoteBot, PhoneSession, PhoneSessionsResponse, PhoneSessionState, PhoneUsageResponse } from '../../shared/phone'
-import type { AgentStatusUpdate, AppConfig, Checklist, PhoneSettings, PhoneState, SessionFolder, SessionRelation, TerminalSession, TerminalTemplate, UserSettings, Workspace, WorkspaceFolder } from '../../shared/types'
+import type { AppConfig, Checklist, PhoneSettings, PhoneState, SessionFolder, SessionRelation, SessionScreenStatus, TerminalSession, TerminalTemplate, UserSettings, Workspace, WorkspaceFolder } from '../../shared/types'
 import { visibleAiControl, botsShown, DEFAULT_PHONE, hiddenBotNames } from '../../shared/types'
 import { remoteBotKey, type RemoteBotHost } from '../../shared/remoteBots'
 import { remoteHostLabel, type RemoteConnectionState } from '../../shared/remoteSession'
@@ -41,6 +39,10 @@ import { drawnWorkspaces, phoneListed, type DrawnFrom } from './phoneListed'
 import type { PhoneStarsDeps, PhoneStarsSource } from './phoneStars'
 import { PhonePush } from './PhonePush'
 import { PhoneServer, type PhoneServerDeps } from './PhoneServer'
+import { PhoneWorkTurns } from './phoneWork'
+import type { PhoneWork } from '../../shared/phoneWork'
+import type { EndedTurn, TurnsChecked } from '../../shared/yourTurn'
+import type { YourTurnStore } from '../YourTurnStore'
 import { phoneTemplateLogo } from './templateLogos'
 import { TailscaleStatus } from './tailscaleStatus'
 import { currentMacDisplayName, macsForPhoneMe, resolvePhoneMacOrder, sanitizeSavedMacOrder } from './phoneMacOrder'
@@ -80,14 +82,13 @@ export interface PhoneSetupDeps {
     pinSession?(sessionId: string, pinned: boolean): boolean
     /** the Control API's move into a session folder (by id) or out (`null`): the sidebar follows */
     moveSessionToFolder?(sessionId: string, folderId: string | null): 'moved' | 'unknown_session' | 'unknown_folder'
-    hookStatus(id: string): AgentStatusUpdate | null
-    /** the API error a Claude session's last turn ended on (the sidebar's red dot, fb-1123 3239a243) */
-    lastTurnError?(id: string): string | null
     /**
-     * "Finished — not viewed yet" for the list's dots: the phone poller's own marks, judged by the Mac's "seen" (main
-     * window focused, at the Mac, on its screen) — a session opened on the phone is not seen. Absent: no `done`.
+     * The Mac's reader of session states, the one that also feeds «Your turn»: the ones that are not idle now, and every
+     * change for as long as it is followed, beginning with those.
      */
-    unseenDone?: UnseenDone
+    screenStatus: { states(): SessionScreenStatus[]; follow(onChange: (changes: SessionScreenStatus[]) => void): () => void }
+    /** The Mac's «Your turn» marks. Absent: no Work on the phone but the list */
+    yourTurn?: Pick<YourTurnStore, 'list' | 'check'>
     broadcast(channel: string, payload: unknown): void
     mask: MaskOptions
     userDataDir: string
@@ -145,6 +146,7 @@ export interface PhoneBotsDeps {
     answer(input: { checklistId: string; itemId: string; askId?: string; text: string }): PhoneBotAnswerResponse | PhoneRefusal
 }
 
+const NOT_LISTED: TurnsChecked = { status: 'refused', reason: 'not_listed', message: 'Not checked off: the session is no longer in this phone’s list.' }
 const NOT_A_BOT_QUESTION: PhoneRefusal = { refused: { status: 404, code: 'not_a_bot_question', message: 'No bot on the phone asked this — read the questions again.' } }
 const UNKNOWN_BOT = (name: string): PhoneRefusal => ({ refused: { status: 404, code: 'unknown_bot', message: `No bot ${name} on the phone.` } })
 
@@ -191,6 +193,15 @@ function phoneRemoteBots(hosts: RemoteBotHost[], hidden: string[], ordered: Sess
     }
 }
 
+/** The sidebar's Tree (Sidebar/index.tsx sessionForest), by the same function over the same entries: its order with pinned first and no recently viewed order, so a look never moves a row. */
+const sidebarForest = (relations: SessionRelation[], drawn: SessionEntry[], threads: ReadonlySet<string>, hosts: HostReachView[]) =>
+    mergedForest(relations, orderForAllSessions(drawn.filter((entry) => !threads.has(entry.session.id)), []), hosts)
+
+const treeOf = (forest: ReturnType<typeof sidebarForest>): NonNullable<PhoneSessionsResponse['tree']> => ({
+    rows: forest.rows.map(({ id, depth }) => ({ id, depth })),
+    unlinked: forest.unlinked.map(({ id }) => id)
+})
+
 export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
     const dir = join(deps.userDataDir, 'phone')
     const devices = new PhoneDevices(join(dir, 'devices.json'))
@@ -220,19 +231,8 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         hasCountdown: deps.toldByApprovalAlerts
     })
 
-    // A status poller of the phone's own: alerts and the list's dots, while the server runs —
-    // the sidebar's poller follows its own setting (off by default).
     let server: PhoneServer
-    const poller = new SessionScreenStatusPoller({
-        mirror: deps.mirror,
-        hookStatus: deps.hookStatus,
-        lastTurnDone: (id) => deps.conversation.lastTurnDone(id),
-        ...(deps.lastTurnError ? { lastTurnError: deps.lastTurnError } : {}),
-        ...(deps.unseenDone ? { unseenDone: deps.unseenDone } : {}),
-        publish: (message) => {
-            if (message.changes.length > 0) server.statusChanged(message.changes)
-        }
-    })
+    let unfollow: (() => void) | null = null
 
     // The sessions the sidebar draws, in its order (sessionsInSidebarOrder, or the renderer's own when it reported one)
     const drawnSessions = (all: Workspace[], settings: UserSettings | undefined, folders: WorkspaceFolder[]): SessionEntry[] => {
@@ -258,7 +258,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         resolvePhoneMacOrder((saved?.phone ?? DEFAULT_PHONE).macOrder, { self: tailscale.peek()?.selfMac ?? null, peers: tailscale.peek()?.peers ?? [] })
 
     const listSessions = (remoteBots = false): PhoneSessionsResponse => {
-        const dots = new Map(poller.snapshot().changes.map((c) => [c.sessionId, c]))
+        const dots = new Map(deps.screenStatus.states().map((c) => [c.sessionId, c]))
         const settings = deps.store.get('settings') as UserSettings | undefined
         const folders = (deps.store.get('folders') as WorkspaceFolder[] | undefined) ?? []
         const sessionFolders = (deps.store.get('sessionFolders') as SessionFolder[] | undefined) ?? []
@@ -317,6 +317,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                 ...(session.remote ? { host: remoteHostLabel(session.remote.host), ...(hostState ? { hostState } : {}) } : {}),
                 ...(session.remote?.hostOwned ? { hostOwned: true as const } : {}),
                 ...(session.isPinned ? { pinned: true } : {}),
+                ...(session.tags?.length ? { tags: session.tags.map(maskLine) } : {}),
                 ...(filledMemoPages(session) > 0 ? { memoPages: filledMemoPages(session) } : {}),
                 ...(icon ? { icon } : {}),
                 ...(icon === 'logo' ? { templateId: session.templateId } : {}),
@@ -325,11 +326,9 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                 ...(session.putAway ? { putAway: true as const } : {})
             }
         })
-        // The sidebar's Tree (Sidebar/index.tsx sessionForest): the same function over the same entries —
-        // the sidebar's order with pinned first and no recently viewed order, so a look never moves a row.
         const showsTree = settings?.showSessionTree !== false
         const hosts = deps.otherMacs?.() ?? []
-        const forest = mergedForest(relations, orderForAllSessions(drawn.filter((entry) => !threads.has(entry.session.id)), []), hosts)
+        const forest = sidebarForest(relations, drawn, threads, hosts)
         const otherMacs = phoneOtherMacs({ hosts, forest, macs: phoneMacs(settings), maskLine })
         let bots: PhoneBot[] | undefined
         let undelivered = 0
@@ -358,17 +357,54 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                 .map(({ folder }) => ({ id: folder.id, name: folder.name })),
             // every folder, empty ones too: where «Move to Folder» may send a row (decision 0009 amendment 2026-12-03)
             ...(deps.moveSessionToFolder ? { allSessionFolders: sessionFolders.map((folder) => ({ id: folder.id, name: folder.name })) } : {}),
-            ...(showsTree
-                ? {
-                      tree: {
-                          rows: forest.rows.map(({ id, depth }) => ({ id, depth })),
-                          unlinked: forest.unlinked.map(({ id }) => id)
-                      }
-                  }
-                : {}),
+            ...(showsTree ? { tree: treeOf(forest) } : {}),
             ...(otherMacs.length > 0 ? { otherMacs } : {}),
             ...(deps.inbox ? { needs: deps.inbox.unread() + undelivered } : {})
         }
+    }
+    const sessionTree = (): NonNullable<PhoneSessionsResponse['tree']> => {
+        const all = workspaces()
+        const relations = deps.sessionRelations?.() ?? []
+        const drawn = drawnSessions(all, deps.store.get('settings') as UserSettings | undefined, (deps.store.get('folders') as WorkspaceFolder[] | undefined) ?? [])
+        return treeOf(sidebarForest(relations, drawn, unlistedSessionIds(relations, all), deps.otherMacs?.() ?? []))
+    }
+    const workTurns = deps.yourTurn && new PhoneWorkTurns({
+        marks: () => deps.yourTurn!.list(),
+        requests: () => deps.inbox?.rows() ?? [],
+        lastOutputAt: (id) => deps.mirror.lastOutputAt(id),
+        read: (id, turns) => deps.conversation.getConversation(id, turns, { work: true }),
+        maskLines: (lines) => maskSecretLines(lines, { ...deps.mask, joinLines: false }).lines,
+        target: (id) => deps.conversation.draftTargetOf(id),
+        chatVisibility: () => {
+            const { messageVisibility, hideRules, otherSessionMessages } = (deps.store.get('settings') as UserSettings | undefined)?.chat ?? {}
+            return { messageVisibility, hideRules, otherSessionMessages }
+        }
+    })
+    const drawnFrom = (): DrawnFrom => ({
+        workspaces: workspaces(),
+        settings: deps.store.get('settings') as UserSettings | undefined,
+        folders: (deps.store.get('folders') as WorkspaceFolder[] | undefined) ?? []
+    })
+    /** The sessions a phone may read and answer about as rows (phoneListed.ts). */
+    const listedSessions = (from = drawnFrom()): SessionEntry[] => phoneListed(from, deps.sessionRelations?.() ?? [])
+    const finishTurns = (turns: EndedTurn[]): TurnsChecked => {
+        const listed = new Set(listedSessions().map(({ session }) => session.id))
+        const here = turns.filter(({ id }) => listed.has(id))
+        const result: TurnsChecked = here.length > 0 ? deps.yourTurn!.check(here) : { status: 'done' }
+        return result.status === 'done' && here.length < turns.length ? NOT_LISTED : result
+    }
+    const readWork = (list: PhoneSessionsResponse): PhoneWork => {
+        const from = drawnFrom()
+        const { settings } = from
+        const listed = listedSessions(from).map(({ session }) => session)
+        const hidden = hiddenBotNames(settings)
+        const otherBots = botsShown(settings)
+            ? listed.filter((session) => {
+                const bot = session.remote?.hostOwned ? deps.remoteBotOf?.(session) : undefined
+                return bot !== undefined && !(session.remote?.hostId && hidden.includes(remoteBotKey(session.remote.hostId, bot.name)))
+            }).map((session) => session.id)
+            : []
+        return { ...workTurns!.read(list, new Set(listed.map(({ id }) => id))), otherBots, ...(list.tree ? {} : { tree: sessionTree() }) }
     }
     const sessionExists = (id: string): boolean => findSession(id) !== null
     const openBot = async (name: string): Promise<PhoneBotOpenResponse | PhoneRefusal> =>
@@ -414,15 +450,11 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
     const stars: PhoneStarsDeps | undefined = deps.stars && {
         ...deps.stars,
         around: () => {
-            const from: DrawnFrom = {
-                workspaces: workspaces(),
-                settings: deps.store.get('settings') as UserSettings | undefined,
-                folders: (deps.store.get('folders') as WorkspaceFolder[] | undefined) ?? []
-            }
+            const from = drawnFrom()
             const botOf = botOfSession(deps.bots?.homes() ?? [])
             return {
                 stored: [...from.workspaces.flatMap((workspace) => workspace.sessions ?? []), ...waitingEnds(deps.store.get(ENDED_SESSIONS_KEY as keyof AppConfig)).map(({ session }) => session)],
-                listed: new Map(phoneListed(from, deps.sessionRelations?.() ?? []).map(({ workspace, session }) => [session.id, { sessionName: botSessionTitle(session.name, botOf(session)), workspaceName: workspace.name }])),
+                listed: new Map(listedSessions(from).map(({ workspace, session }) => [session.id, { sessionName: botSessionTitle(session.name, botOf(session)), workspaceName: workspace.name }])),
                 workspaces: new Set(drawnWorkspaces(from).map((workspace) => workspace.id))
             }
         }
@@ -525,7 +557,17 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         tailscale,
         staticDir: deps.staticDir,
         onStateChange,
-        statusPoller: poller,
+        statusPoller: {
+            start: () => {
+                unfollow ??= deps.screenStatus.follow((changes) => {
+                    if (changes.length > 0) server.statusChanged(changes)
+                })
+            },
+            stop: () => {
+                unfollow?.()
+                unfollow = null
+            }
+        },
         listSessions,
         sessionExists,
         usage: deps.usage,
@@ -544,6 +586,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         ...(inbox ? { inbox } : {}),
         ...(jobs ? { jobs } : {}),
         ...(stars ? { stars } : {}),
+        ...(workTurns ? { work: readWork, finishTurns } : {}),
         dock,
         conversation: deps.conversation,
         saveAttachment: (name, bytes) => saveChatAttachment(join(os.tmpdir(), 'climanager-chat'), name, bytes),

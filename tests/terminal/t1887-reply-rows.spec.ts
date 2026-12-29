@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test'
 import { workTest as test } from './fixtures/work-list'
+import { endTurn, readYourTurn } from './fixtures/your-turn'
 
 test('T1887 Hide takes a session off the list but its draft still opens the panel and sends', async ({ work: { app, page } }) => {
     await app.evaluate(({ BrowserWindow }) => {
@@ -112,15 +113,12 @@ test('T1887 Done keeps a draft, and sending after another turn finishes checks t
     await expect(row.locator('[data-work-turn-done]')).toHaveCount(0)
     await row.getByTestId('inbox-reply-kept').click()
     const at = Date.now()
-    await app.evaluate(({ BrowserWindow }, unseenSince) => {
-        const changes = [{ sessionId: 'review', state: 'done', unseenSince }]
-        for (const window of BrowserWindow.getAllWindows()) window.webContents.send('session-screen-status', { enabled: true, running: true, reset: false, changes })
-    }, at)
+    await endTurn(app, 'review', at)
     await expect(row.locator('[data-work-turn-done]')).toBeVisible()
     await expect(input).toHaveValue('review')
     await input.press('Enter')
     await expect(row).toHaveCount(0)
-    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('work-your-turn')!).review)).toEqual({ at, checked: true })
+    expect((await readYourTurn(page)).review).toEqual({ at, checked: true })
 })
 
 test('T1887 hiding the session in the open panel leaves Cmd+W to close Work', async ({ work: { page } }) => {

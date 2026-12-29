@@ -36,10 +36,11 @@ export const DROPLET_HOLD_MS = 6_000
 
 /**
  * What changed between two polls of the list, for sessions other than the one open on the
- * phone (that one is already in front of the user). `previous` is null on the first load —
- * nothing is "new" then. A question wins over a finish.
+ * phone (that one is already in front of the user) and those `isShown` says stand on the screen
+ * with just that. `previous` is null on the first load — nothing is "new" then. A question wins
+ * over a finish.
  */
-export function dropletFor(previous: ReadonlyMap<string, SeenState> | null, sessions: readonly PhoneSession[], openId: string | null, now: number): Droplet | null {
+export function dropletFor(previous: ReadonlyMap<string, SeenState> | null, sessions: readonly PhoneSession[], openId: string | null, now: number, isShown: (droplet: Droplet) => boolean = () => false): Droplet | null {
     if (!previous) return null
     let finished: Droplet | null = null
     for (const session of sessions) {
@@ -47,12 +48,14 @@ export function dropletFor(previous: ReadonlyMap<string, SeenState> | null, sess
         const before = previous.get(session.id)
         if (before === undefined) continue // a session new to the list is not news
         if (session.state === 'waiting' && before.state !== 'waiting') {
-            return { sessionId: session.id, name: session.name, kind: 'waiting', ...(session.question ? { detail: session.question } : {}) }
+            const asks: Droplet = { sessionId: session.id, name: session.name, kind: 'waiting', ...(session.question ? { detail: session.question } : {}) }
+            if (!isShown(asks)) return asks
         }
         // an agent's long turn ended: working → idle (or `done`, not viewed on the Mac yet), or on an API error (an exit
         // is not a finished turn) — as PhonePush
         if (!finished && !session.noReply && session.agent && before.state === 'working' && (session.state === 'idle' || session.state === 'done' || session.state === 'error') && now - before.since >= LONG_TURN_MS) {
-            finished = { sessionId: session.id, name: session.name, kind: 'finished' }
+            const ended: Droplet = { sessionId: session.id, name: session.name, kind: 'finished' }
+            if (!isShown(ended)) finished = ended
         }
     }
     return finished

@@ -6,7 +6,7 @@ import { AGO_REFRESH_MS } from '../../hooks/useBoardPeeks'
 import type { BotFaces } from '../../hooks/useBotFaces'
 import { isAgentSession, useAgentPendingVersion } from '../../utils/agentSession'
 import { formatAgo } from '../../utils/board'
-import type { YourTurnMarks } from '../../utils/yourTurn'
+import type { YourTurnMarks } from '../../../../shared/yourTurn'
 import type { BotSessionEntry } from '../../utils/bots'
 import type { BoardCardModel } from './BoardCard'
 

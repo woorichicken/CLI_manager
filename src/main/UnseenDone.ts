@@ -26,7 +26,7 @@ export class UnseenDone {
     /** The sessions on the main window's screen (active session, visible split panes); empty while covered. */
     setOnScreen(ids: readonly string[]): void {
         this.onScreen = new Set(ids)
-        // The phone poller may miss a brief visit between two ticks.
+        // a tick may miss a brief visit
         if (this.windowFocused()) for (const id of ids) this.forget(id)
     }
 

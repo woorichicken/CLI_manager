@@ -2,7 +2,8 @@ import { APP_PAGE_TABS_WITH_STATUS, type AppPageTabWithStatus } from '../shared/
 
 /**
  * Why main's session status poller runs. It runs for any reason: the sidebar's dots (Settings › Sidebar 「Show Session
- * Status」) or an app page tab in the main window that draws states — the Board (agent visualisation ③) or the Map (④).
+ * Status」), an app page tab in the main window that draws states — the Board (agent visualisation ③) or the Map (④) — or
+ * the phone connection, whose Work shows the turns this poller sees end (`YourTurnStore`).
  * The sidebar rows follow the setting alone.
  *
  * The tabs are the main window's: when that window closes or its renderer dies, they are gone with it, so their reasons
@@ -10,6 +11,7 @@ import { APP_PAGE_TABS_WITH_STATUS, type AppPageTabWithStatus } from '../shared/
  */
 export class StatusPollerReasons {
     private sidebar = false
+    private phone = false
     private readonly tabs = new Set<AppPageTabWithStatus>()
 
     get sidebarShown(): boolean {
@@ -17,7 +19,7 @@ export class StatusPollerReasons {
     }
 
     get running(): boolean {
-        return this.sidebar || this.tabs.size > 0
+        return this.sidebar || this.phone || this.tabs.size > 0
     }
 
     /** The open tabs that keep the poller running, in a fixed order (for logs and tests). */
@@ -29,6 +31,13 @@ export class StatusPollerReasons {
     setSidebar(shown: boolean): boolean {
         if (shown === this.sidebar) return false
         this.sidebar = shown
+        return true
+    }
+
+    /** True when the answer changed. */
+    setPhone(on: boolean): boolean {
+        if (on === this.phone) return false
+        this.phone = on
         return true
     }
 

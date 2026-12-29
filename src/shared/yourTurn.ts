@@ -1,4 +1,4 @@
-import type { SessionScreenStatus } from '../../../shared/types'
+import type { SessionScreenStatus } from './types'
 
 /**
  * «Your turn»: a session whose turn ended while the person was not looking, kept until they answer it or press Done.
@@ -15,9 +15,36 @@ export interface YourTurnMark {
     working?: true
 }
 
+export interface EndedTurn {
+    id: string
+    /** the turn on screen ended then (`YourTurnMark.at`) */
+    at: number
+}
+
+/** What became of a Done or a Clear. Refused: the rows it did not reach stay, and `message` says why. */
+export type TurnsChecked = { status: 'done' } | { status: 'refused'; reason: 'not_saved' | 'turn_changed' | 'not_listed'; message: string }
+
+export const TURNS_NOT_SAVED: TurnsChecked = { status: 'refused', reason: 'not_saved', message: 'Not checked off: the Mac could not save it.' }
+
+export const turnsChanged = (changed: number, asked: number): TurnsChecked => ({
+    status: 'refused', reason: 'turn_changed',
+    message: asked === 1 ? 'Not checked off: the session has gone on since.' : `${changed} not checked off: ${changed === 1 ? 'that session has' : 'those sessions have'} gone on since.`
+})
+
+export function parseEndedTurns(raw: unknown): EndedTurn[] {
+    if (!Array.isArray(raw)) return []
+    return raw.flatMap((entry): EndedTurn[] => {
+        const { id, at } = (entry ?? {}) as Partial<EndedTurn>
+        return typeof id === 'string' && typeof at === 'number' && Number.isFinite(at) ? [{ id, at }] : []
+    })
+}
+
 export type YourTurnMarks = Readonly<Record<string, YourTurnMark>>
 
+/** Where a window kept the marks before main did (localStorage). */
 export const YOUR_TURN_KEY = 'work-your-turn'
+/** main → windows: every mark, on each change */
+export const YOUR_TURN_CHANNEL = 'your-turn-changed'
 export const YOUR_TURN_MAX = 200
 
 const without = (marks: YourTurnMarks, id: string): YourTurnMarks => {
@@ -47,16 +74,39 @@ function next(marks: YourTurnMarks, status: SessionScreenStatus): YourTurnMarks 
 
 export function applyYourTurn(marks: YourTurnMarks, changes: readonly SessionScreenStatus[]): YourTurnMarks {
     const after = changes.reduce(next, marks)
-    if (after === marks) return marks
-    const entries = Object.entries(after)
-    if (entries.length <= YOUR_TURN_MAX) return after
+    return after === marks ? marks : newestMarks(after)
+}
+
+function newestMarks(marks: YourTurnMarks): YourTurnMarks {
+    const entries = Object.entries(marks)
+    if (entries.length <= YOUR_TURN_MAX) return marks
     return Object.fromEntries(entries.sort(([, a], [, b]) => b.at - a.at).slice(0, YOUR_TURN_MAX))
 }
 
-/** Done, for the turn the person had in front of them (`at`): one that ended since stays. */
+const doneThrough = (mark: YourTurnMark): number => Math.max(mark.checked ? mark.at : 0, mark.checkedThrough ?? 0)
+
+/** `saved` put under `marks`: of two marks for one session the later turn stays, and what was checked off stays checked off. */
+export function mergeYourTurn(marks: YourTurnMarks, saved: YourTurnMarks): YourTurnMarks {
+    const merged: Record<string, YourTurnMark> = { ...marks }
+    for (const [id, old] of Object.entries(saved)) {
+        const mark = marks[id]
+        if (!mark) {
+            merged[id] = old
+            continue
+        }
+        const [later, earlier] = old.at > mark.at ? [old, mark] : [mark, old]
+        const through = doneThrough(earlier)
+        merged[id] = through === 0 || later.checked ? later
+            : through >= later.at ? { at: later.at, checked: true, ...(later.working ? { working: true as const } : {}) }
+            : { ...later, checkedThrough: Math.max(through, later.checkedThrough ?? 0) }
+    }
+    return newestMarks(merged)
+}
+
+/** Done, for the turn the person had in front of them (`at`), also while the next one runs: one that ended since stays. */
 export function checkYourTurn(marks: YourTurnMarks, id: string, at: number): YourTurnMarks {
     const mark = marks[id]
-    return mark?.at === at && !mark.checked && !mark.working ? { ...marks, [id]: { at, checked: true } } : marks
+    return mark?.at === at && !mark.checked ? { ...marks, [id]: { at, checked: true, ...(mark.working ? { working: true } : {}) } } : marks
 }
 
 export function yourTurnAt(marks: YourTurnMarks, id: string): number | null {
@@ -65,14 +115,16 @@ export function yourTurnAt(marks: YourTurnMarks, id: string): number | null {
 }
 
 export function parseYourTurn(raw: string | null): YourTurnMarks {
-    if (!raw) return {}
-    let saved: unknown
     try {
-        saved = JSON.parse(raw)
+        return marksFrom(JSON.parse(raw ?? '{}')) ?? {}
     } catch {
         return {}
     }
-    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {}
+}
+
+/** The marks in what was saved; null when it is no list of marks at all. */
+export function marksFrom(saved: unknown): YourTurnMarks | null {
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return null
     const out: Record<string, YourTurnMark> = {}
     for (const [id, value] of Object.entries(saved as Record<string, unknown>)) {
         const mark = value as Partial<YourTurnMark> | null

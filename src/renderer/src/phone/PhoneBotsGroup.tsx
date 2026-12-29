@@ -1,14 +1,13 @@
 import { useState } from 'react'
 import { Bot, ChevronDown, ChevronRight, ListTodo, MessageCircleQuestionMark, Moon } from 'lucide-react'
 import type { BotItemsPart } from '../../../shared/botItems'
-import { PHONE_API, type PhoneBot, type PhoneBotOpenResponse, type PhoneRemoteBot, type PhoneSessionsResponse } from '../../../shared/phone'
+import type { PhoneBot, PhoneRemoteBot, PhoneSessionsResponse } from '../../../shared/phone'
 import { remoteBotKey } from '../../../shared/remoteBots'
 import { botTitle } from '../../../shared/bots'
 import { PhoneHostTag } from './SessionRow'
 import { PhoneBotFace } from './PhoneBotFace'
 import './phone-bots.css'
-import { PhoneApiError, postJson } from './api'
-
+import { usePhoneBotPress } from './usePhoneBotPress'
 
 const STATE_WORDS: Partial<Record<NonNullable<PhoneBot['state']>, string>> = {
     working: 'Working…',
@@ -18,12 +17,6 @@ const STATE_WORDS: Partial<Record<NonNullable<PhoneBot['state']>, string>> = {
     exited: 'Exited',
     stopped: 'Not running'
 }
-
-/**
- * What the person looks at: the session, as PhoneApp writes it in the address, and the view or sheet over it, which each
- * keep a history entry of their own. Known here also after the list has closed.
- */
-const whatIsOnScreen = (): string => JSON.stringify([new URLSearchParams(window.location.search).get('session'), window.history.state])
 
 const FOLDED_KEY = 'phone-bots-collapsed'
 
@@ -76,7 +69,8 @@ export function PhoneBotsGroup({
     activeId,
     canDrive,
     onOpened,
-    onItems
+    onItems,
+    belowWords
 }: {
     data: PhoneSessionsResponse
     /** the session on screen: its bot's row is drawn as selected */
@@ -86,10 +80,11 @@ export function PhoneBotsGroup({
     onOpened: (sessionId: string) => void
     /** a count's tap: the bot's sheet, at that part */
     onItems: (bot: string, part: BotItemsPart) => void
+    /** what is under a bot's session, on its second line (the Work screen) */
+    belowWords?: (sessionId: string) => string | null
 }) {
     const [folded, setFolded] = useState(readFolded)
-    const [opening, setOpening] = useState<string | null>(null)
-    const [problem, setProblem] = useState<{ bot: string; text: string } | null>(null)
+    const { opening, problem, press } = usePhoneBotPress(canDrive, onOpened)
 
     const { bots = [], remoteBots = [], remoteBotsApiOff, remoteBotProblems = [], sessions } = data
     const count = bots.length + remoteBots.length
@@ -104,30 +99,6 @@ export function PhoneBotsGroup({
             return
         }
     }
-    const press = async (bot: PhoneBot): Promise<void> => {
-        if (opening) return
-        setProblem(null)
-        if (bot.sessionId) {
-            onOpened(bot.sessionId)
-            return
-        }
-        if (!canDrive) {
-            setProblem({ bot: bot.name, text: 'This device can only watch — wake it from the Mac or a device that can type.' })
-            return
-        }
-        setOpening(bot.name)
-        const before = whatIsOnScreen()
-        try {
-            const opened = await postJson<PhoneBotOpenResponse>(`${PHONE_API.bots}/${encodeURIComponent(bot.name)}/open`, {})
-            // another session, a view or a bot's questions opened while the bot woke up stay on screen, as on the Mac
-            if (whatIsOnScreen() === before) onOpened(opened.sessionId)
-        } catch (failure) {
-            setProblem({ bot: bot.name, text: failure instanceof PhoneApiError ? failure.message : "Couldn't wake it — the Mac did not answer." })
-        } finally {
-            setOpening(null)
-        }
-    }
-
     return (
         <section className="phone-bots" data-testid="phone-bots" aria-label="Bots">
             <button
@@ -145,7 +116,8 @@ export function PhoneBotsGroup({
             {!folded && bots.map((bot) => {
                 const asleep = bot.sessionId === null
                 const waking = opening === bot.name
-                const words = waking ? 'Waking…' : asleep ? (canDrive ? 'Asleep — tap to talk' : 'Asleep') : bot.state ? STATE_WORDS[bot.state] : undefined
+                const said = waking ? 'Waking…' : asleep ? (canDrive ? 'Asleep — tap to talk' : 'Asleep') : bot.state ? STATE_WORDS[bot.state] : undefined
+                const words = [said, bot.sessionId && belowWords?.(bot.sessionId)].filter(Boolean).join(' · ')
                 return (
                     <div key={bot.name} className="phone-row-wrap phone-bot-wrap">
                         <button

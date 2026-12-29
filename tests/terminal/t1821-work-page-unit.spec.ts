@@ -4,9 +4,8 @@ import type { SessionScreenState, SessionScreenStatus } from '../../src/shared/t
 import { treeFromRows } from '../../src/renderer/src/utils/board'
 import { displayFromOldBoard } from '../../src/renderer/src/utils/board'
 import { answersOnCard, belowCounts, botsElsewhere, byBotThenOldest, CARD_CONTEXT_LINES, idsUnderBots, passingTreeRows, pathTo, waitingOutsideBots, workScopeOf, workTreeRows, workTurns } from '../../src/renderer/src/utils/work'
-import { applyYourTurn, checkYourTurn, parseYourTurn, YOUR_TURN_KEY, YOUR_TURN_MAX, yourTurnAt, type YourTurnMarks } from '../../src/renderer/src/utils/yourTurn'
+import { applyYourTurn, checkYourTurn, parseYourTurn, YOUR_TURN_MAX, yourTurnAt, type YourTurnMarks } from '../../src/shared/yourTurn'
 import { questionDrafts, sendAnswer, wordsAreFor, writeAnswer } from '../../src/renderer/src/utils/questionDrafts'
-import { noteYourTurn } from '../../src/renderer/src/hooks/useYourTurn'
 import { LAST_WORDS_MAX, lastWordsOf } from '../../src/renderer/src/hooks/useLastWords'
 
 /**
@@ -75,51 +74,6 @@ test.describe('T1821 work — your turn', () => {
         const newer = applyYourTurn(ended, [status('a', 'done', { unseenSince: 250 })])
         expect(checkYourTurn(newer, 'a', 100)).toBe(newer)
         expect(yourTurnAt(checkYourTurn(newer, 'a', 250), 'a')).toBeNull()
-    })
-
-    test("another window's late storage event does not bring back what was checked off here since", () => {
-        const store = new Map<string, string>()
-        const scope = globalThis as { localStorage?: unknown; window?: unknown }
-        const before = { localStorage: scope.localStorage, window: scope.window }
-        let onStorage: (event: { key: string; newValue: string | null }) => void = () => undefined
-        const set = (name: 'localStorage' | 'window', value: unknown): void => void Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
-        set('localStorage', { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => void store.set(key, value) })
-        set('window', { addEventListener: (_type: string, listener: typeof onStorage) => { onStorage = listener } })
-        // what the page is drawn from, without drawing it
-        const react = require('react') as { useSyncExternalStore: unknown }
-        const real = react.useSyncExternalStore
-        react.useSyncExternalStore = (_subscribe: unknown, read: () => unknown) => read()
-        const file = require.resolve('../../src/renderer/src/hooks/useYourTurn')
-        try {
-            // a window of its own
-            delete require.cache[file]
-            const mine = require(file) as typeof import('../../src/renderer/src/hooks/useYourTurn')
-            mine.noteYourTurn([status('a', 'done', { unseenSince: 100 }), status('b', 'done', { unseenSince: 110 })])
-            const theirs = JSON.stringify(checkYourTurn(parseYourTurn(store.get(YOUR_TURN_KEY)!), 'b', 110))
-            store.set(YOUR_TURN_KEY, theirs)
-            mine.markYourTurnDone('a', 100)
-            onStorage({ key: YOUR_TURN_KEY, newValue: theirs })
-            expect(mine.useYourTurn()).toEqual({ a: { at: 100, checked: true }, b: { at: 110, checked: true } })
-        } finally {
-            delete require.cache[file]
-            react.useSyncExternalStore = real
-            set('localStorage', before.localStorage)
-            set('window', before.window)
-        }
-    })
-
-    test("another window's Done is not written over", () => {
-        const store = new Map<string, string>()
-        const before = (globalThis as { localStorage?: unknown }).localStorage
-        Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => void store.set(key, value) } })
-        try {
-            noteYourTurn([status('a', 'done', { unseenSince: 100 }), status('b', 'done', { unseenSince: 110 })])
-            store.set(YOUR_TURN_KEY, JSON.stringify(checkYourTurn(parseYourTurn(store.get(YOUR_TURN_KEY)!), 'a', 100)))
-            noteYourTurn([status('c', 'done', { unseenSince: 120 })])
-            expect(parseYourTurn(store.get(YOUR_TURN_KEY)!)).toEqual({ a: { at: 100, checked: true }, b: { at: 110 }, c: { at: 120 } })
-        } finally {
-            Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: before })
-        }
     })
 
     test('a change that means nothing keeps the object; the oldest go past the cap; a bad saved value is dropped', () => {

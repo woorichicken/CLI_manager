@@ -6,6 +6,7 @@ import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, Status
 import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, ConversationReadOptions, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
 import type { StarMoveResult, StarReach, StarredMessage, StarReopenResult, StarResult, StarTurnRef } from '../shared/stars'
 import type { OtherMacTextHooksAnswer, TextHookInput, TextHookResult, TextHooksState } from '../shared/textHooks'
+import type { EndedTurn, TurnsChecked, YourTurnMarks } from '../shared/yourTurn'
 import type { ClosedMemo } from '../shared/closedMemos'
 import type { MemoStars } from '../shared/memoStars'
 import type { PhoneMacOrderEntry, PhoneState } from '../shared/types'
@@ -370,6 +371,11 @@ declare global {
             /** A Board or Map tab is open in the main window (the status poller runs for it — agent visualisation ③ ④). */
             setAppPageTabOpen: (tab: AppPageTabWithStatus, open: boolean) => void
             onSessionScreenStatus: (callback: (message: SessionScreenStatusMessage) => void) => () => void
+            getYourTurn: () => Promise<YourTurnMarks>
+            /** The marks a window kept before main did; true once main has them on the disk. */
+            takeOverYourTurn: (raw: string) => Promise<boolean>
+            checkYourTurn: (turns: EndedTurn[]) => Promise<TurnsChecked>
+            onYourTurn: (callback: (marks: YourTurnMarks) => void) => () => void
 
             // Related sessions (the Map tab's Around · List, decision 0017)
             getSessionRelations: () => Promise<SessionRelation[]>

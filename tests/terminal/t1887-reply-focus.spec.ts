@@ -14,6 +14,7 @@ const request = { id: 'new', key: 'request:n', kind: 'request', requestId: 'n', 
 const linked = { ...request, id: 'linked', key: 'request:p', requestId: 'p', url: 'https://example.com/x' }
 window.api = {
     openExternal: url => { window.opened = url },
+    checkYourTurn: async () => ({ status: 'done' }),
     getConversation: async () => null,
     sendChatMessage: () => new Promise(resolve => { window.finish = () => resolve({ status: 'sent' }) })
 }

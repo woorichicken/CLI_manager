@@ -4,6 +4,7 @@ import os from 'os'
 import path from 'path'
 import { AT_DESK_IDLE_SECONDS, isAtDesk } from '../../src/main/atDesk'
 import { SessionScreenStatusPoller } from '../../src/main/SessionScreenStatus'
+import { StatusPollerReasons } from '../../src/main/statusPollerReasons'
 import { UnseenDone } from '../../src/main/UnseenDone'
 import { PhonePush } from '../../src/main/phone/PhonePush'
 import { phoneSessionState } from '../../src/main/phone/phoneSessionState'
@@ -18,9 +19,9 @@ import { REPO_ROOT } from './helpers'
  *
  * - main/atDesk.ts: the 120 s boundary, and the two callers (the sidebar's "seen" and the phone's macInUse) both use it
  *   — the system idle clock is read nowhere else in src/main.
- * - The phone poller with its own UnseenDone (as index.ts phoneUnseenDone): a turn that ends while the Mac is not looking
- *   is `done` in the list; looking at it on the Mac clears it; the phone opening it does not (it never reaches "seen");
- *   the sidebar's poller stopping (its setting going off) leaves the phone's marks.
+ * - One poller for the sidebar and the phone, running while either wants it (statusPollerReasons.ts): a turn that ends while
+ *   the Mac is not looking is `done` in the list; looking at it on the Mac clears it; the phone opening it does not (it never
+ *   reaches "seen"); the sidebar's setting going off leaves the phone's dots, and the other way round.
  * - Alerts read `done` as `idle`: working → done is the turn-end push and droplet exactly once; done → idle is none.
  *
  * Fails on the code before this change: there is no atDesk.ts / phoneSessionState.ts, and PhonePush would treat
@@ -41,39 +42,40 @@ function fakeMirror() {
     }
 }
 
-/** The two pollers main runs, on one mirror, each with its own marks and the same "seen" (index.ts mainWindowSees). */
+/** The poller main runs, and why it runs (index.ts applySessionStatusReasons). */
 function setup() {
     const mirror = fakeMirror()
     let now = 10_000
     let focused = true
     let atDesk = true
     const seen = () => focused && atDesk
-    const macUnseen = new UnseenDone(seen)
-    const phoneUnseen = new UnseenDone(seen)
+    const unseen = new UnseenDone(seen)
     const phoneSent: SessionScreenStatus[] = []
-    const mac = new SessionScreenStatusPoller({ mirror, hookStatus: () => null, unseenDone: macUnseen, publish: () => {}, now: () => now })
-    const phone = new SessionScreenStatusPoller({
+    const reasons = new StatusPollerReasons()
+    let phoneOn = false
+    const poller = new SessionScreenStatusPoller({
         mirror,
         hookStatus: () => null,
-        unseenDone: phoneUnseen,
-        publish: (m) => phoneSent.push(...m.changes),
+        unseenDone: unseen,
+        publish: (message) => { if (phoneOn) phoneSent.push(...message.changes) },
         now: () => now
     })
-    /** What the main window shows (the IPC handler sets both). */
+    const apply = () => { if (reasons.running) poller.start(); else poller.stop() }
+    const mac = { start: () => { reasons.setSidebar(true); apply() }, stop: () => { reasons.setSidebar(false); apply() } }
+    const phone = { start: () => { phoneOn = true; reasons.setPhone(true); apply() }, stop: () => { phoneOn = false; reasons.setPhone(false); apply() } }
+    /** What the main window shows. */
     const onScreen = (ids: string[]) => {
-        macUnseen.setOnScreen(ids)
-        phoneUnseen.setOnScreen(ids)
+        unseen.setOnScreen(ids)
     }
-    /** One second later: the screen printed (read again), then whichever pollers run tick. */
+    /** One second later: the screen printed (read again), then the poller ticks, if it runs. */
     const step = (id?: string, busy?: boolean) => {
         now += 1000
         if (id !== undefined && busy !== undefined) mirror.screens.set(id, { busy, question: null, outputAt: now - 1 })
-        if (mac.running) mac.tick()
-        if (phone.running) phone.tick()
+        if (poller.running) poller.tick()
     }
     /** The phone list's state for one session (phoneSetup listSessions). */
-    const listed = (id: string) => phoneSessionState(true, false, phone.snapshot().changes.find((c) => c.sessionId === id))
-    const macState = (id: string) => mac.snapshot().changes.find((c) => c.sessionId === id)?.state ?? 'idle'
+    const listed = (id: string) => phoneSessionState(true, false, poller.snapshot().changes.find((c) => c.sessionId === id))
+    const macState = (id: string) => poller.snapshot().changes.find((c) => c.sessionId === id)?.state ?? 'idle'
     return {
         mirror, mac, phone, phoneSent, onScreen, step, listed, macState,
         setFocused: (v: boolean) => { focused = v },
@@ -101,7 +103,6 @@ test.describe('T240 at desk', () => {
         // the "seen" judge and macInUse each ask it (their other conditions and test overrides stay their own)
         expect(index).toMatch(/__atDesk \?\? true\) : personAtDesk\(\)/)
         expect(phone).toMatch(/return front && personAtDesk\(\)/)
-        expect(index).toContain('unseenDone: phoneUnseenDone')
         expect(phone).toContain('__phoneMacInUse')
         // no second limit, no second reader
         const sources: string[] = []
@@ -170,7 +171,7 @@ test.describe('T240 phone list done', () => {
         expect(t.listed('a')).toBe('idle')
     })
 
-    test('the sidebar\'s poller stopping (its setting off) leaves the phone\'s done', () => {
+    test('the sidebar\'s setting going off leaves the phone\'s done', () => {
         const t = setup()
         t.mac.start()
         t.phone.start()
@@ -182,7 +183,7 @@ test.describe('T240 phone list done', () => {
         expect(t.listed('a')).toBe('done')
         t.step()
         expect(t.listed('a')).toBe('done')
-        // and the phone server going off leaves the sidebar's (each stop clears its own marks)
+        // and the phone server going off leaves the sidebar's 
         t.mac.start()
         t.step('b', true)
         t.step('b', false)

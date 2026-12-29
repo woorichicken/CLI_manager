@@ -14,7 +14,7 @@ const PILLS: ReadonlyArray<{ state: ListFilter; label: string; hint: string }> =
  * that state; a second tap lets go. A count of 0 stays in its place, dim, so the line does not shift.
  *
  * Unlike the Mac there is no «Mark finished sessions you have not seen» switch here: main always sends `done`
- * (the phone's own poller keeps the marks), so the done pill is always shown.
+ * (main keeps the marks), so the done pill is always shown.
  * With three-digit counts at 390px the pills' words give way (…), never the numbers.
  */
 export function PhoneStatusSummary({ counts, filter, onFilter }: { counts: StateCounts; filter: ListFilter | null; onFilter: (filter: ListFilter | null) => void }) {
