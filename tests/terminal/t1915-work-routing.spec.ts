@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { keepsTurn, workTurns } from '../../src/renderer/src/utils/work'
-import { applyYourTurn, checkYourTurn, parseYourTurn } from '../../src/renderer/src/utils/yourTurn'
+import { applyYourTurn, checkYourTurn, parseYourTurn } from '../../src/shared/yourTurn'
 
 const day = 86400000
 const at = day * 5

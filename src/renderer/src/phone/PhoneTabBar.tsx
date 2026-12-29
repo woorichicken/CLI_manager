@@ -5,7 +5,7 @@ export type PhoneTab = 'list' | 'tree' | 'board' | 'map'
 const TABS: ReadonlyArray<{ tab: PhoneTab; label: string; testId: string; Icon: typeof List }> = [
     { tab: 'list', label: 'List', testId: 'phone-tab-list', Icon: List },
     { tab: 'tree', label: 'Tree', testId: 'phone-tab-tree', Icon: Network },
-    { tab: 'board', label: 'Board', testId: 'phone-board-entry', Icon: LayoutGrid },
+    { tab: 'board', label: 'Work', testId: 'phone-board-entry', Icon: LayoutGrid },
     { tab: 'map', label: 'Map', testId: 'phone-tab-map', Icon: Share2 }
 ]
 

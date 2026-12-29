@@ -20,6 +20,7 @@ import type { BrowserWindowState, BrowserWindowApi, BrowserZoomKey } from '../sh
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, LOOP_CHANNELS, LoopState, LoopSession, LoopDetectionConfig, LoopUpdatePayload, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, NoticeView, NoticeDraft, NoticeCallResult, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, SESSION_SCREEN_STATUS_CHANNEL, AppPageTabWithStatus, APP_PAGE_TAB_OPEN_CHANNEL, SETTINGS_CHANGED_CHANNEL, type SettingsChangedEvent } from '../shared/types'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRun, CronSaveResult, CronState, CronView } from '../shared/autocron'
 import type { StarMoveResult, StarReach, StarredMessage, StarReopenResult, StarResult, StarTurnRef } from '../shared/stars'
+import { YOUR_TURN_CHANNEL, type EndedTurn, type TurnsChecked, type YourTurnMarks } from '../shared/yourTurn'
 import type { ClosedMemo } from '../shared/closedMemos'
 import type { MemoStars } from '../shared/memoStars'
 import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, LocalPreview, RemoteFileResult, ConversationReadOptions, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
@@ -622,6 +623,15 @@ const api = {
         const listener = (_e: unknown, message: SessionScreenStatusMessage) => callback(message)
         ipcRenderer.on(SESSION_SCREEN_STATUS_CHANNEL, listener)
         return () => ipcRenderer.removeListener(SESSION_SCREEN_STATUS_CHANNEL, listener)
+    },
+
+    getYourTurn: (): Promise<YourTurnMarks> => ipcRenderer.invoke('your-turn-get'),
+    takeOverYourTurn: (raw: string): Promise<boolean> => ipcRenderer.invoke('your-turn-take-over', raw),
+    checkYourTurn: (turns: EndedTurn[]): Promise<TurnsChecked> => ipcRenderer.invoke('your-turn-check', turns),
+    onYourTurn: (callback: (marks: YourTurnMarks) => void) => {
+        const listener = (_e: unknown, marks: YourTurnMarks) => callback(marks)
+        ipcRenderer.on(YOUR_TURN_CHANNEL, listener)
+        return () => ipcRenderer.removeListener(YOUR_TURN_CHANNEL, listener)
     },
 
     // Related sessions (the Map tab's Around · List, decision 0017)

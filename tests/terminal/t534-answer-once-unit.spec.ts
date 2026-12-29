@@ -40,13 +40,13 @@ function frozenTerminal() {
     }
 }
 
-function serviceOn(terminal: ReturnType<typeof frozenTerminal>): ConversationService {
+function serviceOn(terminal: ReturnType<typeof frozenTerminal>, flush: () => Promise<void> = async () => undefined): ConversationService {
     const deps: ConversationServiceDeps = {
         session: () => ({ cwd: '/w', cliSessionId: 'c1', cliToolName: 'claude' }),
         reader: new TranscriptReader({ claudeConfigDir: () => '/nonexistent', codexHome: () => '/nonexistent' }),
         mirror: {
             screen: () => terminal.screen(),
-            flush: async () => undefined,
+            flush,
             lastOutputAt: () => terminal.lastOutputAt(),
             hasExited: () => false,
             showsAwaitingInput: () => false,
@@ -79,6 +79,20 @@ test.describe('T534 a list-row answer reaches the terminal once', () => {
         const second = await conversations.answerPrompt('s', answer)
         expect(second).toMatchObject({ status: 'rejected', reason: 'prompt_changed' })
         expect(terminal.writes).toEqual(firstKeys)
+    })
+
+    test('one held up on its way and another option pressed meanwhile: the first goes, the second is refused', async () => {
+        const terminal = frozenTerminal()
+        let letThrough = (): void => undefined
+        const held = new Promise<void>((resolve) => { letThrough = resolve })
+        const conversations = serviceOn(terminal, () => held)
+        const { signature } = readPrompt(terminal.screen(), 'claude')!
+        const both = Promise.all([0, 1].map((optionIndex) => conversations.answerPrompt('s', { signature, optionIndex })))
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        expect(terminal.writes).toEqual([])
+        letThrough()
+        expect(await both).toMatchObject([{ status: 'answered' }, { status: 'rejected', reason: 'prompt_changed' }])
+        expect(terminal.writes.filter((key) => key === '\r')).toHaveLength(1)
     })
 
     test('the question changed right before the tap: prompt_changed, no key', async () => {

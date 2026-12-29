@@ -61,7 +61,7 @@ function swallowPressEnd(): void {
  * 0015 — a lead's mark since the crown went, decision 0020), its template's logo, the robot of an
  * AI-driven session — and otherwise the phone's own mark of where a tap opens it (Chat or Terminal).
  */
-function RowIcon({ session, logo }: { session: PhoneSession; logo?: string }) {
+export function RowIcon({ session, logo }: { session: PhoneSession; logo?: string }) {
     if (session.icon === 'role' && session.workRole && SESSION_ROLE_ICONS[session.workRole]) {
         // the phone page has its own CSS, not the Mac's Tailwind colours: phone.css colours each role
         const Icon = SESSION_ROLE_ICONS[session.workRole]
@@ -82,7 +82,8 @@ export function SessionRow({
     onRename,
     onRenamed,
     onCancelRename,
-    badge
+    badge,
+    testId = 'phone-session-row'
 }: {
     session: PhoneSession
     /** the template logo for `session.icon === 'logo'` (the response's `templateLogos`) */
@@ -95,6 +96,7 @@ export function SessionRow({
     onRenamed: (session: PhoneSession, kept: string) => void
     onCancelRename: () => void
     badge?: ReactNode
+    testId?: string
 }) {
     const actions = useRef({ session, canRename, onRename })
     actions.current = { session, canRename, onRename }
@@ -134,7 +136,7 @@ export function SessionRow({
         <button
             type="button"
             className="phone-row"
-            data-testid="phone-session-row"
+            data-testid={testId}
             data-session-id={session.id}
             data-state={session.state}
             aria-current={active ? 'true' : undefined}

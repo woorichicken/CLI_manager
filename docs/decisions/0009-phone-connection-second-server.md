@@ -1,9 +1,9 @@
 ---
-description: When changing how a phone reaches the app (Settings › Phone), who it lets in, whether a phone may resize a terminal, or what a phone may do with bots, the inbox, Autocron jobs or starred messages
+description: When changing how a phone reaches the app (Settings › Phone), who it lets in, whether a phone may resize a terminal, or what a phone may do with bots, the inbox, Autocron jobs, Work or starred messages
 authority: Rationale for the phone connection's separate server, its access rule, and the Mac-size terminal
 status: active
 owner: maintainer
-last-reviewed: 2026-12-27
+last-reviewed: 2026-12-29
 ---
 
 # 0009. A phone reaches the app through a second, opt-in server — never the Control API
@@ -315,3 +315,34 @@ started and owned here the usual End and interruption warnings still apply.
 The phone replaces the current session’s history entry with the list on success or when the
 session is already gone. A refusal leaves the sheet open with a reason. A late list response
 from before the close cannot put the row back.
+
+## Amendment 2026-12-29 — Work on the phone
+
+The phone's Board becomes the Mac's Work: List, Tree and Teams, with the questions and «Your turn» on top.
+
+- **What it reads.** With Work open the session list is asked for with `?work=1` and carries the turns that wait for the
+  person, the Finished ones, and the last line each ended with, masked as the inbox is. A view-only phone reads them, without
+  a link that could sign it in. Another site's page gets neither.
+- **Which sessions.** The ones that are rows of the phone's list (`phoneListed`), for what it reads and for what a Done
+  reaches. An answer the Chat hides by a rule comes without its words.
+- **What it changes.** Done and Clear (`POST /api/phone/work/done`), drive only, answered with success once the disk has
+  them; otherwise with why, and the row stays. A reply is the phone's Chat send, an answer its question card: the same routes,
+  the same refusals. Nothing here lets a phone do what it could not do before, other than checking off a turn.
+- **Words go only to what they were begun for.** A reply or an answer being written keeps the name of the turn (in its
+  conversation) or of the question that was on the screen. For another one, or a question that went and came back, it stays
+  and takes one press, «Use it here». It keeps none of the row it was for, and a phone that may only watch is shown none of it.
+- **Another Mac's turns are opened, not replied to.** Its copy can be whole and still end with the turn before, so nothing
+  here can say that the words shown are the ones being answered. The same where the conversation is not known. Questions are
+  answered as before: they are read off the screen.
+- **A press counts only on what stood still.** Done, an option and a send are dropped when their row moved or came to stand
+  for something else under the finger or in the half second before it, and as the second of a double tap. The keyboard is not.
+- **What is shown goes by the rules of now.** When the hide rules change, words read under the old ones are blank until read
+  again. The eye menu of the Mac's Work chooses what that window draws; it hides nothing and the phone does not follow it.
+- **The record is main's.** «Your turn» was kept in the window's localStorage, where a phone cannot reach it. Main keeps it
+  now (`userData/your-turn.json`). A window's copy is taken once ever, and dropped there once main wrote it to the disk: a
+  copy left by a crash is not taken again. An older build started afterwards has none of the marks, and what it marks itself is
+  not taken when the app is updated again. A file that cannot be read is kept beside a new one.
+- **One reader of the screens.** The phone's list, its alerts and «Your turn» go by the sidebar's status reader, which runs
+  while the phone server is on even with the sidebar's dots off. Two readers each missed turns the other saw.
+- **An older Mac.** Its list says neither `worksHere` nor `work`: the phone draws the turns from the sessions that are done or
+  failed, and offers neither Done nor Reply.

@@ -8,7 +8,7 @@ import { closeApp, launchAppWithWorkspaces, type LaunchResult, REPO_ROOT, resize
 /**
  * T500 — the phone in Muse's way (mobile-ux-1217 review): a 390×844 touch phone let in as the Mac's owner.
  *  1. Light by default; the phone's settings switch it to Dark and the choice survives a reload.
- *  2. The views' tab bar under the list: List · Tree · Board · Map, a finger's size each, over the Board and the Map
+ *  2. The views' tab bar under the list: List · Tree · Work · Map, a finger's size each, over the Board and the Map
  *     (nothing covers it). Dock and Usage moved to the list's ⋯.
  *  3. A session's header: ‹ back to the list (a page of its own), memo · find · related under ⋯; the bar stays under it.
  *  5. A question: words typed in the chat box are its own answer (chat-mock prints `CHOSE: custom <text>`); the card
@@ -160,7 +160,7 @@ test('T500 app: the tab bar, the session header, and the Map (Around · All)', a
 
     const bar = phone.getByTestId('phone-tabbar')
     await expect(bar).toBeVisible()
-    await expect(bar.locator('.phone-tab')).toHaveText(['List', 'Tree', 'Board', 'Map'])
+    await expect(bar.locator('.phone-tab')).toHaveText(['List', 'Tree', 'Work', 'Map'])
     for (const tab of await bar.locator('.phone-tab').all()) {
         const box = (await tab.boundingBox())!
         expect(box.height).toBeGreaterThanOrEqual(44)

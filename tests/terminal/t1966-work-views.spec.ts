@@ -11,7 +11,8 @@ import { workForest } from '@r/utils/workViews'
 const root = createRoot(document.getElementById('root'))
 const node = (id, ...children) => ({ id, children })
 const face = { name: 'Planner', hostId: null }
-window.api = { getConversation: async () => null }
+window.checked = []
+window.api = { getConversation: async () => null, checkYourTurn: async turns => { window.checked.push(turns); return { status: 'done' } } }
 window.show = (view, id = 'bot', state = 'idle', hasTurn = true, fixture = {}) => {
     const { loose = false, live = false, nested = false, target = 'worker' } = fixture
     const bots = [{ key: 'planner', face, sessionId: id, toDo: 0 }]
@@ -123,7 +124,7 @@ test('T1966 only the newest 500 fold keys survive loading and toggling', async (
     } finally { await ctx.close() }
 })
 
-test('T1966 Teams waits to read the turn, then Done leaves a newer turn intact', async () => {
+test('T1966 Teams waits to read the turn, then Done is for that turn', async () => {
     const ctx = await openComponentPage(ENTRY, { appStyles: true })
     try {
         const { page } = ctx
@@ -136,9 +137,8 @@ test('T1966 Teams waits to read the turn, then Done leaves a newer turn intact',
         await expect(done).toBeDisabled()
         await page.evaluate(() => (window as any).release())
         await expect(done).toBeEnabled()
-        await page.evaluate(() => localStorage.setItem('work-your-turn', JSON.stringify({ talk: { at: 2 } })))
         await done.click()
-        expect(await page.evaluate(() => JSON.parse(localStorage.getItem('work-your-turn')!))).toEqual({ talk: { at: 2 } })
+        expect(await page.evaluate(() => (window as any).checked)).toEqual([[{ id: 'talk', at: 1 }]])
         await expect(page.locator('[data-board-card="talk"]')).toBeFocused()
     } finally { await ctx.close() }
 })

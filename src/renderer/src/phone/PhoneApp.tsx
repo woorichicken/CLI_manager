@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Bell, CalendarClock, Gauge, Layers, MessageSquareWarning, MoreHorizontal, Star } from 'lucide-react'
 import type { PhoneDockItem, PhoneMac, PhoneMe, PhoneSession, PhoneSessionsResponse } from '../../../shared/phone'
 import { getMe, getSessions, PhoneApiError } from './api'
@@ -7,7 +7,7 @@ import { badgeText } from '../components/Inbox/inboxFormat'
 import { DropletPill } from './DropletPill'
 import { dropletFor, nextSeen, waitingElsewhere, type Droplet, type SeenState } from './droplets'
 import { PairScreen } from './PairScreen'
-import { PhoneBoardPanel } from './PhoneBoardPanel'
+import { isOnWorkCard, PhoneWorkPanel } from './PhoneWorkPanel'
 import { PhoneMapPanel } from './PhoneMapPanel'
 import { PhoneInboxPanel } from './PhoneInboxPanel'
 import { isJobsEntry, jobOfEntry, JOBS_ENTRY, PhoneJobsPanel } from './PhoneJobsPanel'
@@ -56,8 +56,8 @@ const DOCK_DOC_ENTRY = 'phone-dock-doc'
 /** The entry opening the usage view pushed (same address): Back closes the view, as it closes the Dock and a file. */
 const USAGE_ENTRY = 'phone-usage'
 /**
- * The entry opening the Board pushed (same address). Unlike Usage, the Board is open whenever this entry is the
- * current one: a row tapped pushes the session after it, and Back lands here again with the Board open.
+ * The entry opening Work (the Board until 2026-12-29) pushed (same address). Unlike Usage, it is open whenever this entry is the
+ * current one: a row tapped pushes the session after it, and Back lands here again with Work open.
  */
 const BOARD_ENTRY = 'phone-board'
 const MAP_ENTRY = 'phone-map'
@@ -167,7 +167,7 @@ export function PhoneApp() {
     /** the usage view (3b4efdfc): over everything but the drawer is closed first */
     const [usageOpen, setUsageOpen] = useState(false)
     const [relatedOpen, setRelatedOpen] = useState(false)
-    /** the Board (agent visualisation r3): open exactly while BOARD_ENTRY is the current history entry */
+    /** Work: open exactly while BOARD_ENTRY is the current history entry */
     const [boardOpen, setBoardOpen] = useState(() => window.history.state === BOARD_ENTRY)
     const [mapOpen, setMapOpen] = useState(() => window.history.state === MAP_ENTRY)
     const [workPanel, setWorkPanel] = useState<WorkPanel | null>(() => workPanelOf(window.history.state))
@@ -200,23 +200,33 @@ export function PhoneApp() {
     const requestBots = showList && (wide || !route.sessionId || !!data) && !boardOpen && !mapOpen && !workPanel && !usageOpen && !route.dockPanel
     const readList = useCallback(async (): Promise<PhoneSessionsResponse | null> => {
         const seq = ++listSeq.current
-        const next = await getSessions(requestBots && document.visibilityState === 'visible')
+        const next = await getSessions({ remoteBots: requestBots && document.visibilityState === 'visible', work: boardOpen })
         if (seq < shownSeq.current) return null
         shownSeq.current = seq
         return next
-    }, [requestBots])
+    }, [requestBots, boardOpen])
     const chatSettings = usePhoneChatSettings()
     const edge = useRef<{ x: number; y: number } | null>(null)
     const [droplet, setDroplet] = useState<Droplet | null>(null)
     const seen = useRef<Map<string, SeenState> | null>(null)
     const openIdRef = useRef<string | null>(route.sessionId)
     openIdRef.current = route.sessionId
-    const alertsRef = useRef(chatSettings.alerts)
-    alertsRef.current = chatSettings.alerts
     // turned off with a banner up: it goes, and does not come back when turned on again
     useEffect(() => {
         if (!chatSettings.alerts) setDroplet(null)
     }, [chatSettings.alerts])
+    const alertsRef = useRef(chatSettings.alerts)
+    alertsRef.current = chatSettings.alerts
+    // Another session asked or finished a long turn while this page is open. Judged once the list is drawn: a card of
+    // Work that has just come up on the screen says it already, one scrolled or searched away does not.
+    useLayoutEffect(() => {
+        if (!data) return
+        const now = Date.now()
+        const news = dropletFor(seen.current, data.sessions, openIdRef.current, now, isOnWorkCard)
+        seen.current = nextSeen(seen.current, data.sessions, now)
+        if (news && alertsRef.current) setDroplet(news)
+        else setDroplet((shown) => (shown && isOnWorkCard(shown) ? null : shown))
+    }, [data, boardOpen])
 
     const [storedMacs, setStoredMacs] = useState(() => readStoredPhoneMacs(window.localStorage))
     const rememberMacs = useCallback((next: PhoneMe) => {
@@ -227,16 +237,27 @@ export function PhoneApp() {
         setStoredMacs(readStoredPhoneMacs(window.localStorage))
     }, [])
 
+    const access = useRef<string | null>(null)
+    const takeMe = useCallback((next: PhoneMe): void => {
+        const nextAccess = next.access === 'full' ? next.role : next.access
+        if (access.current !== null && access.current !== nextAccess) {
+            // read under the access it had: that list goes, and so do the answers still on the way
+            shownSeq.current = ++listSeq.current
+            setData(null)
+        }
+        access.current = nextAccess
+        setMe(next)
+    }, [])
     const loadMe = useCallback(() => {
         getMe()
             .then((next) => {
-                setMe(next)
+                takeMe(next)
                 setOffline(false)
                 clearOfflineSelfRetry(window.sessionStorage)
                 rememberMacs(next)
             })
             .catch(() => setOffline(true))
-    }, [rememberMacs])
+    }, [rememberMacs, takeMe])
     useEffect(loadMe, [loadMe])
 
     const currentMacName = (me?.access === 'full' && me.macName) || storedMacs.currentName || 'This Mac'
@@ -321,11 +342,6 @@ export function PhoneApp() {
                         setData(next)
                         setOffline(false)
                         if (next.chatSettingsRev !== undefined && next.chatSettingsRev !== me.chatSettingsRev) loadMe()
-                        // another session asked or finished a long turn while this page is open
-                        const now = Date.now()
-                        const news = dropletFor(seen.current, next.sessions, openIdRef.current, now)
-                        seen.current = nextSeen(seen.current, next.sessions, now)
-                        if (news && alertsRef.current) setDroplet(news)
                     }
                 })
                 .catch((error) => {
@@ -364,7 +380,7 @@ export function PhoneApp() {
             void getMe()
                 .then((next) => {
                     if (stopped) return
-                    setMe(next)
+                    takeMe(next)
                     rememberMacs(next)
                 })
                 .catch(() => undefined)
@@ -883,7 +899,7 @@ export function PhoneApp() {
             {/* a view-only device gets the list alone (decision 0010): a row only shows its whole folder name */}
             {usageOpen && <PhoneUsagePanel onClose={closeUsage} />}
             {/* a row pushes its session after the Board's entry (navigate closes the Board): Back opens it again */}
-            {boardOpen && <PhoneBoardPanel data={data} onClose={closeBoard} onOpen={open} />}
+            {boardOpen && <PhoneWorkPanel data={data} role={me.role} onClose={closeBoard} onOpen={open} onOpenBotSession={openBotSession} onChanged={changedFromList} />}
             {mapOpen && <PhoneMapPanel data={data} startId={session?.id ?? lastSessionId.current} onClose={closeMap} onOpen={open} />}
             {workPanel === 'inbox' && (
                 <PhoneInboxPanel

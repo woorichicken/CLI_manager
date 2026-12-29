@@ -12,24 +12,41 @@ export class PhoneApiError extends Error {
     }
 }
 
-async function request<T>(path: string, init?: RequestInit, reads = false): Promise<T> {
+async function exchange(path: string, init?: RequestInit): Promise<{ ok: boolean; status: number; body: unknown }> {
     const response = await fetch(path, { credentials: 'same-origin', ...init })
-    let body: unknown = null
-    try {
-        body = await response.json()
-    } catch {
-        body = null
-    }
-    if (!response.ok && !(body && typeof body === 'object' && 'status' in body && !(reads && response.status === 401))) {
+    return { ok: response.ok, status: response.status, body: await response.json().catch(() => null) }
+}
+
+async function request<T>(path: string, init?: RequestInit, reads = false): Promise<T> {
+    const { ok, status, body } = await exchange(path, init)
+    if (!ok && !(body && typeof body === 'object' && 'status' in body && !(reads && status === 401))) {
         const code = (body as { error?: string } | null)?.error ?? 'error'
-        const message = (body as { message?: string } | null)?.message ?? `${response.status} ${code}`
-        throw new PhoneApiError(response.status, code, message)
+        const message = (body as { message?: string } | null)?.message ?? `${status} ${code}`
+        throw new PhoneApiError(status, code, message)
     }
     return body as T
 }
 
-export const postJson = <T>(path: string, body: unknown, init?: RequestInit): Promise<T> =>
-    request<T>(path, { ...init, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) })
+/** A phone between networks gets its buttons back after this; an older browser has no such limit. */
+export const writeLimit = (): AbortSignal | undefined => AbortSignal.timeout?.(20_000)
+
+const posted = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) })
+
+export const postJson = <T>(path: string, body: unknown, init?: RequestInit): Promise<T> => request<T>(path, { ...init, ...posted(body) })
+
+/** What the Mac did with what was sent. Null: not known — no answer, one cut short, or none of its own. */
+export async function sendToMac<T extends { status: string }>(path: string, body: unknown, taken: ReadonlyArray<T['status']>): Promise<T | { status: 'rejected'; reason: 'not_running'; message: string } | null> {
+    const sent = await Promise.resolve().then(() => exchange(path, { ...posted(body), signal: writeLimit() })).catch(() => null)
+    // a proxy's 5xx in the Mac's place says nothing of what the Mac did
+    if (!sent || sent.status >= 500) return null
+    const answer = sent.body as (T & { message?: unknown; notice?: unknown }) | null
+    if (!sent.ok || answer?.status === 'rejected') {
+        const message = typeof answer?.message === 'string' ? answer.message : sent.ok ? null : `${sent.status} error`
+        return message === null ? null : { reason: 'not_running', ...answer, status: 'rejected', message }
+    }
+    if (!answer || !taken.includes(answer.status)) return null
+    return typeof answer.notice === 'string' ? answer : { ...answer, notice: undefined }
+}
 
 /** A device disconnected while the Mac was reading gets a 401 with a `status`: an error here, not what was asked for. */
 export const getJson = <T>(path: string, init?: RequestInit): Promise<T> => request<T>(path, init, true)
@@ -38,8 +55,10 @@ export const getMe = (): Promise<PhoneMe> => getJson<PhoneMe>(PHONE_API.me)
 
 export const pair = (code: string, label: string): Promise<PhonePairResult> => postJson<PhonePairResult>(PHONE_API.pair, { code, label })
 
-export const getSessions = (remoteBots = false): Promise<PhoneSessionsResponse> =>
-    getJson<PhoneSessionsResponse>(remoteBots ? `${PHONE_API.sessions}?remoteBots=1` : PHONE_API.sessions)
+export function getSessions({ remoteBots = false, work = false } = {}): Promise<PhoneSessionsResponse> {
+    const asks = [...(remoteBots ? ['remoteBots=1'] : []), ...(work ? ['work=1'] : [])]
+    return getJson<PhoneSessionsResponse>(asks.length > 0 ? `${PHONE_API.sessions}?${asks.join('&')}` : PHONE_API.sessions)
+}
 
 export async function getDock(): Promise<PhoneDockResponse> {
     const list = await getJson<PhoneDockResponse>(PHONE_API.dock)

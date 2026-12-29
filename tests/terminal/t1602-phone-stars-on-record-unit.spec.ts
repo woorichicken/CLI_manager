@@ -97,7 +97,7 @@ function mac(settings: Partial<UserSettings> = {}) {
     }
     const phone = setupPhone({
         store: { get: settingsFile.get, set: () => undefined }, userDataDir: dir, staticDir: dir, mask: { get homeDir() { return (masks++, undefined) } }, broadcast: () => undefined,
-        recentSessions: () => [], sidebarSessionOrder: () => order, sessionRelations: () => relations, toldByApprovalAlerts: () => false, hookStatus: () => null,
+        recentSessions: () => [], sidebarSessionOrder: () => order, sessionRelations: () => relations, toldByApprovalAlerts: () => false, screenStatus: { states: () => [], follow: () => () => undefined },
         terminals: { hasTerminal: () => true }, mirror: { hasExited: () => false }, eventLog: {}, conversation: { onQueueChange: () => undefined },
         stars: { list: () => kept.list(), text: (id: string) => kept.text(id) }
     } as never)

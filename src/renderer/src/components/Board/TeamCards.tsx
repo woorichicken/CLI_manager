@@ -29,9 +29,9 @@ function Detail({ card }: { card: BoardCardModel }) {
 }
 
 function TeamDone({ item }: { item: Row }) {
-    const { done, isUnread } = useTurnAction(item.card, item.turn)
+    const { done, problem, isUnread } = useTurnAction(item.card, item.turn)
     if (!done) return null
-    return (
+    return <>
         <Button iconOnly aria-label="Done" title="Done" data-work-turn-done={item.turn.key} disabled={isUnread}
             className="absolute right-0 top-0.5 !size-5 !opacity-0 group-hover/action:!opacity-100 group-focus-within/action:!opacity-100 disabled:!text-gray-500"
             onClick={event => {
@@ -45,7 +45,8 @@ function TeamDone({ item }: { item: Row }) {
                     target?.focus({ preventScroll: true })
                 })
             }}><Check /></Button>
-    )
+        {problem && <p role="alert" data-work-turn-problem className="text-ds-danger">{problem}</p>}
+    </>
 }
 
 function TeamLine({ model, id, children }: { model: ViewModel; id: string; children: ReactElement }) {

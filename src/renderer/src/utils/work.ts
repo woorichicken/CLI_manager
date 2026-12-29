@@ -3,7 +3,7 @@ import type { InboxRow } from '../../../shared/sharedInbox'
 import type { SessionScreenState } from '../../../shared/types'
 import type { PromptMenu, WorkTurnInfo } from '../../../shared/conversation'
 import { countStates, descendantIds, type BoardNode } from './board'
-import { yourTurnAt, type YourTurnMarks } from './yourTurn'
+import { yourTurnAt, type YourTurnMarks } from '../../../shared/yourTurn'
 
 /** Work (the `app:board` tab): the bots alone, or every session. */
 export type WorkScope = 'bots' | 'all'
@@ -164,6 +164,12 @@ export function answersOnCard(prompt: PromptMenu): boolean {
         && prompt.context.length <= CARD_CONTEXT_LINES
 }
 
+/** Claude Code's short title over one question: `☐ Color` */
+const QUESTION_TITLE = /^\s*[☐☒☑✔]\s+\S/
+
+/** What stands over a question on its card. */
+export const questionContext = (prompt: PromptMenu): string[] => prompt.context.filter(line => !QUESTION_TITLE.test(line))
+
 const DAY = 86_400_000
 
 export function keepsTurn(info: WorkTurnInfo | undefined, acceptsQuestions: boolean, at: number, now: number, checkedThrough = 0, seenFollowUp = false): boolean {
@@ -175,4 +181,10 @@ export function keepsTurn(info: WorkTurnInfo | undefined, acceptsQuestions: bool
     }
     const previous = Math.max(info.previousHumanTurnAt ?? 0, acceptsQuestions ? info.previousAskAt ?? 0 : 0)
     return previous > checkedThrough && now - previous < DAY
+}
+
+/** What a finished turn came after, when it was not the person's own message. */
+export function turnSource(info: WorkTurnInfo | undefined): string {
+    const via = info?.via
+    return via?.client?.toLowerCase() === 'autocron' ? 'Autocron' : via?.from || via?.client || (via ? 'API' : '')
 }

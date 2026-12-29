@@ -1,7 +1,7 @@
 import { useMemo, useRef, useSyncExternalStore } from 'react'
 import { SessionScreenState, SessionScreenStatus, SessionScreenStatusMessage } from '../../../shared/types'
 import { questionsOver } from '../utils/questionDrafts'
-import { noteYourTurn } from './useYourTurn'
+import { startYourTurn } from './useYourTurn'
 
 /**
  * Sidebar status dots judged in main from each screen (Settings > Sidebar
@@ -58,7 +58,6 @@ function apply(message: SessionScreenStatusMessage): void {
     const statuses = new Map<string, SessionScreenStatus>()
     for (const [id, row] of rows) if (row.status) statuses.set(id, row.status)
     all = { running: message.running ?? message.enabled, statuses }
-    noteYourTurn(message.changes)
     questionsOver(id => statuses.get(id)?.state === 'waiting')
     notify()
 }
@@ -94,6 +93,7 @@ function shownState(sessionId: string): SessionScreenState {
 function subscribe(listener: () => void): () => void {
     listeners.add(listener)
     if (!unsubscribeIpc) {
+        startYourTurn()
         unsubscribeIpc = window.api.onSessionScreenStatus(apply)
         // Dots shown before this window (re)loaded were sent to nobody.
         window.api.getSessionScreenStatuses().then(apply).catch(() => {})
