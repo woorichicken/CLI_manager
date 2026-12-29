@@ -3,7 +3,7 @@ import React, { useEffect, useRef } from 'react'
 interface NarrowListDrawerProps {
     open: boolean
     label: string
-    kind: 'loop' | 'autocron' | 'notice'
+    kind: 'loop' | 'autocron' | 'notice' | 'inbox'
     /** Called when Esc or the backdrop closes the drawer; `restoreFocus` tells the parent to focus the toggle button. */
     onClose: (restoreFocus: boolean) => void
     children: React.ReactNode
@@ -39,7 +39,7 @@ export function NarrowListDrawer({ open, label, kind, onClose, children }: Narro
 
         // Move focus to the first list item (or first control, or the panel itself when empty) on open.
         const first =
-            panel.querySelector<HTMLElement>('[data-loop-project], [data-testid="autocron-item"]') ??
+            panel.querySelector<HTMLElement>('[data-inbox-request][aria-pressed="true"], [data-loop-project], [data-testid="autocron-item"]') ??
             focusableIn(panel)[0] ??
             panel
         first.focus()

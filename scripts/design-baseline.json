@@ -35,8 +35,6 @@
   "components/GitPanel.tsx": {"background":2,"field":1,"copy":1},
   "components/HostSizeNote.tsx": {"font":1},
   "components/Inbox/InboxButton.tsx": {"font":1},
-  "components/Inbox/InboxPopover.tsx": {"font":8,"background":1},
-  "components/Inbox/InboxReply.tsx": {"font":2,"field":1},
   "components/LoopDashboard/AutocronBotField.tsx": {"font":2,"field":2},
   "components/LoopDashboard/AutocronChat.tsx": {"button":1},
   "components/LoopDashboard/AutocronOwnerBotField.tsx": {"font":1,"field":1},

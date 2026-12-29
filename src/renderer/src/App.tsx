@@ -73,6 +73,7 @@ import { describeSessionLinkProblems, MAX_LINKED_SESSIONS, parseSessionLink, res
 import { useTemplates } from './hooks/useTemplates'
 import { useSessionRelations } from './hooks/useSessionRelations'
 import { useSessionFolders } from './hooks/useSessionFolders'
+import { InboxPage, useInboxOpening } from './components/Inbox/InboxPage'
 import { InboxButton } from './components/Inbox/InboxButton'
 import { parentSessionsOf, sessionsBelow, threadOriginsOf, threadSessionIds, unlistedSessionIds, withoutThreadSessions } from './utils/relatedSessions'
 import { countHiddenBelow, endChoice, endSessionPrompt } from './utils/endSessionPrompt'
@@ -91,7 +92,7 @@ import { PluginsHeaderButton } from './components/Plugins/PluginsHeaderButton'
 import { PluginTabPage } from './components/Plugins/PluginTabPage'
 import { PluginHeaderButtons } from './components/Plugins/PluginHeaderButtons'
 import { PluginInstallRequests } from './components/Plugins/PluginInstallRequests'
-import { usePluginTabs, isAppPageTab, requestAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, NOTICES_TAB_ID, BOTS_TAB_ID, MEMOS_TAB_ID, CHECKLISTS_TAB_ID, browserTabOfPage, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
+import { usePluginTabs, isAppPageTab, requestAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, NOTICES_TAB_ID, BOTS_TAB_ID, MEMOS_TAB_ID, CHECKLISTS_TAB_ID, INBOX_TAB_ID, browserTabOfPage, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
 import { BrowserPage, useBrowserState, type BrowserSessionChoice } from './components/Browser/BrowserPage'
 import { chatPreferencesOf } from '../../shared/conversation'
 import { chatInUse } from '../../shared/quickReplySource'
@@ -1248,6 +1249,9 @@ function App() {
     // used to leave you.
     const mapAroundInFront = (sessionId: string | null): boolean =>
         Boolean(sessionId) && pluginTabs.activeId === MAP_TAB_ID && mapScope.around === sessionId
+    const inboxOpening = useInboxOpening(workspaces)
+    const inboxInFront = pluginTabs.activeId === INBOX_TAB_ID
+    const toggleInbox = (): void => inboxInFront ? pluginTabs.hide() : pluginTabs.open(INBOX_TAB_ID, 'Inbox')
     const toggleChecklists = (): void => (pluginTabs.activeId === CHECKLISTS_TAB_ID ? pluginTabs.hide() : pluginTabs.open(CHECKLISTS_TAB_ID, 'Checklists'))
     const toggleMapAround = (): void => {
         const targetId = viewedSessionId
@@ -2055,7 +2059,9 @@ function App() {
         // be ended by a key the person thinks harmless.
         onCloseSession: (workspaceId, sessionId) => {
             if (pluginTabs.activeId) {
-                const peekId = pagePeeks.current.get(pluginTabs.activeId)
+                const peekId = inboxInFront
+                    ? document.activeElement?.closest<HTMLElement>('[data-inbox-page] [data-session-peek]')?.dataset.sessionPeek
+                    : pagePeeks.current.get(pluginTabs.activeId)
                 const peekOwner = peekId ? sessionOwnerById.get(peekId) : undefined
                 if (peekId && peekOwner) void handleRemoveSession(peekOwner.workspace.id, peekId, false, sessionTabsEnabled ? 'tab' : 'recent', true)
                 else pluginTabs.close(pluginTabs.activeId)
@@ -2645,10 +2651,7 @@ function App() {
                     </>}
                     inboxSlot={
                         <InboxButton
-                            placement="sidebar"
-                            workspaces={workspaces}
-                            linkSchemes={settings.terminalLinkSchemes}
-                            onShowSession={id => showSessions([id])}
+                            placement="sidebar" inFront={inboxInFront} onToggle={toggleInbox}
                             compact={Boolean(splitLayout)}
                         />
                     }
@@ -2662,7 +2665,7 @@ function App() {
                         requestSidebarSearch()
                     }}
                     inboxSlot={
-                        <InboxButton placement="rail" workspaces={workspaces} linkSchemes={settings.terminalLinkSchemes} onShowSession={id => showSessions([id])} />
+                        <InboxButton placement="rail" inFront={inboxInFront} onToggle={toggleInbox} />
                     }
                     activePageId={pluginTabs.activeId}
                     sessionIds={listedSessionIds}
@@ -2696,10 +2699,7 @@ function App() {
                         {/* The inbox must not vanish with the sidebar */}
                         {closedInHeader && (
                             <InboxButton
-                                placement="header"
-                                workspaces={workspaces}
-                                linkSchemes={settings.terminalLinkSchemes}
-                                onShowSession={id => showSessions([id])}
+                                placement="header" inFront={inboxInFront} onToggle={toggleInbox}
                                 compact={Boolean(splitLayout)}
                             />
                         )}
@@ -3020,6 +3020,23 @@ function App() {
                                 folders={folders}
                                 paper={memoPaper}
                                 onShowSession={(id) => {
+                                    showSessions([id])
+                                    pluginTabs.hide()
+                                }}
+                                onBack={pluginTabs.hide}
+                            />
+                        ) : tab.pluginId === INBOX_TAB_ID ? (
+                            <InboxPage
+                                key={tab.pluginId}
+                                active={inboxInFront}
+                                opening={inboxOpening}
+                                workspaces={workspaces}
+                                linkSchemes={settings.terminalLinkSchemes}
+                                fontSize={settings.fontSize}
+                                preferences={chatPreferences}
+                                onRename={renameSessionById}
+                                onSessionLink={handleSessionLink}
+                                onGoToSession={(id) => {
                                     showSessions([id])
                                     pluginTabs.hide()
                                 }}

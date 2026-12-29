@@ -36,6 +36,7 @@ const STICK_TO_BOTTOM_PX = 24
 const DIM_OPACITY = 0.5
 
 interface SessionPeekPanelProps {
+    fill?: boolean
     session: TerminalSession
     state: SessionScreenState
     /** the session's shell has exited (the page's peek): the header says Exited, not the last state */
@@ -58,12 +59,13 @@ interface SessionPeekPanelProps {
     onSessionLink?: (uri: string) => void
 }
 
-export function SessionPeekPanel({ session, state, exited = false, forkedAt, lastOutputAt, fontSize, preferences, onClose, onGoToSession, onRename, onSessionLink }: SessionPeekPanelProps): React.ReactElement {
+export function SessionPeekPanel({ fill, session, state, exited = false, forkedAt, lastOutputAt, fontSize, preferences, onClose, onGoToSession, onRename, onSessionLink }: SessionPeekPanelProps): React.ReactElement {
     const agent = isAgentSession(session)
     const bot = useBotFaceOf(session)
     return (
         <ThreadPanel
             session
+            fill={fill}
             thread={{ childId: session.id, name: botSessionTitle(session.name, bot), status: peekPanelStatus(state, exited) }}
             onClose={onClose}
             onOpenSession={() => onGoToSession(session.id)}

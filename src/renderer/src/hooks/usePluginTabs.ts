@@ -50,6 +50,7 @@ export const NOTICES_TAB_ID = 'app:notices'
 export const BOTS_TAB_ID = 'app:bots'
 /** Every session's memo as a card. */
 export const MEMOS_TAB_ID = 'app:memos'
+export const INBOX_TAB_ID = 'app:inbox'
 export const CHECKLISTS_TAB_ID = 'app:checklists'
 
 /** The app pages that draw session states, by the name main knows them by: main's status poller runs while one is open. */
@@ -59,7 +60,7 @@ export function isAppPageTab(id: string): boolean {
     return id.startsWith('app:')
 }
 
-const APP_PAGE_TAB_IDS: ReadonlySet<string> = new Set([BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, NOTICES_TAB_ID, BOTS_TAB_ID, MEMOS_TAB_ID, CHECKLISTS_TAB_ID])
+const APP_PAGE_TAB_IDS: ReadonlySet<string> = new Set([BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, NOTICES_TAB_ID, BOTS_TAB_ID, MEMOS_TAB_ID, CHECKLISTS_TAB_ID, INBOX_TAB_ID])
 
 /** An app page this build draws: a request for any other `app:` id (an older or newer build's) opens no blank tab. */
 export function isKnownAppPage(id: string): boolean {

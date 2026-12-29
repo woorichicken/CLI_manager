@@ -5,7 +5,7 @@ import path from 'path'
 import { closeApp, launchAppWithWorkspaces, resizeMainWindow, type LaunchResult } from './helpers'
 
 /**
- * T1498 — words written in a small box stay until they are sent: an inbox reply when the popover or the row is left, a
+ * T1498 — words written in a small box stay until they are sent: an inbox reply when the Inbox tab or the row is left, a
  * bot's Wake line when another bot is looked at, and a name being typed when an earlier rename ends late. No agent runs:
  * main's handlers for the three sends are replaced, and answer when the test says so.
  */
@@ -56,65 +56,99 @@ test.describe('T1498 written words are kept', () => {
         }
     }
 
-    const popover = (page: Page) => page.getByTestId('inbox-popover')
-    const reply = (page: Page) => page.getByTestId('inbox-reply-input')
+    const inboxPage = (page: Page) => page.getByTestId('inbox-page')
+    const reply = (page: Page) => inboxPage(page).getByTestId('inbox-reply-input')
     async function openInbox(page: Page): Promise<void> {
         await page.getByTestId('inbox-button').click()
-        await expect(popover(page)).toBeVisible()
+        await expect(inboxPage(page)).toBeVisible()
+    }
+    async function startInWork(page: Page): Promise<void> {
+        await page.getByTestId('sidebar-view-menu').click()
+        await page.locator('[data-view-tab="board"]').click()
+        await page.locator('[data-work-scope="all"]').click()
+        const row = page.locator(`[data-work-turn="${ASKS}"][data-turn-kind="request"]`)
+        await row.locator('[data-work-turn-reply]').click()
+        await row.getByTestId('inbox-reply-input').fill('the blue one')
+        await openReply(page)
+        await expect(reply(page)).toHaveValue('the blue one')
     }
     async function openReply(page: Page): Promise<void> {
         await openInbox(page)
-        await page.getByTestId('inbox-reply-toggle').click()
-        await expect(reply(page)).toBeVisible()
+        await inboxPage(page).getByTestId('inbox-reply-kept').click()
+        await expect(reply(page)).toBeFocused()
     }
 
-    test('an inbox reply: outside the popover, on its row, on its check', async () => {
+    test('an inbox reply: outside the Inbox tab, on its row, on its check', async () => {
         const { page } = app!
-        await openReply(page)
-        await reply(page).fill('the blue one')
-        await page.mouse.click(900, 600)
-        await expect(popover(page)).toHaveCount(0)
+        await startInWork(page)
+        await page.getByTestId('inbox-button').click()
+        await expect(inboxPage(page)).toHaveCount(0)
 
         await openReply(page)
         await expect(reply(page)).toHaveValue('the blue one')
-        await page.locator(`[data-inbox-request="${REQUEST}"]`).click()
-        await expect(popover(page)).toHaveCount(0)
+        await inboxPage(page).getByTestId('chat-thread-open-session').click()
+        await expect(inboxPage(page)).toHaveCount(0)
 
         await openInbox(page)
-        await expect(page.getByTestId('inbox-reply-kept')).toHaveText('Unsent reply: the blue one')
-        await page.getByTestId('inbox-reply-kept').click()
+        await expect(inboxPage(page).getByTestId('inbox-reply-kept')).toHaveText('Unsent reply: the blue one')
+        await inboxPage(page).getByTestId('inbox-reply-kept').click()
         await expect(reply(page)).toHaveValue('the blue one')
         await page.getByTestId('inbox-mark-read').click()
-        await page.getByTestId('inbox-read-toggle').click()
         await expect(page.locator(`[data-inbox-request="${REQUEST}"]`)).toHaveAttribute('data-read', 'true')
         await expect(reply(page)).toHaveValue('the blue one')
+        await inboxPage(page).getByRole('button', { name: 'Discard' }).click()
+        await expect(reply(page)).toHaveCount(0)
+        await expect(inboxPage(page).getByTestId('inbox-reply-kept')).toHaveCount(0)
+        await page.locator('[data-page-tab="app:board"]').click()
+        await expect(page.locator('[data-board-page]').getByTestId('inbox-reply-input')).toHaveValue('')
     })
 
-    test('an inbox reply refused after the popover closed: the words are there, and that they did not go', async () => {
+    test('an inbox reply refused after the Inbox tab closed: the words are there, and that they did not go', async () => {
         const { page } = app!
         const answer = await hold('chat-send')
-        await openReply(page)
-        await reply(page).fill('the blue one')
+        await startInWork(page)
         await reply(page).press('Enter')
-        await page.mouse.click(900, 600)
-        await expect(popover(page)).toHaveCount(0)
+        await page.getByTestId('inbox-button').click()
+        await expect(inboxPage(page)).toHaveCount(0)
         await answer({ status: 'rejected', reason: 'awaiting_input', message: 'It asks a question first.' })
         await expect(page.getByTestId('inbox-reply-not-sent')).toBeVisible()
         await openInbox(page)
-        await expect(page.getByTestId('inbox-reply-kept')).toHaveText('Reply not sent — It asks a question first.')
-        await page.getByTestId('inbox-reply-toggle').click()
+        await expect(inboxPage(page).getByTestId('inbox-reply-kept')).toHaveText('Reply not sent — It asks a question first.')
+        await inboxPage(page).getByTestId('inbox-reply-kept').click()
         await expect(reply(page)).toHaveValue('the blue one')
-        await expect(page.getByTestId('inbox-reply-status')).toHaveText('It asks a question first.')
+        await expect(inboxPage(page).getByTestId('inbox-reply-status')).toHaveText('It asks a question first.')
 
         // sent at last: nothing is left of it
         await reply(page).press('Enter')
         await answer({ status: 'sent' })
-        await expect(page.getByTestId('inbox-reply-status')).toHaveText('Sent')
+        await expect(inboxPage(page).getByTestId('inbox-reply-status')).toHaveText('Sent')
         await expect(reply(page)).toHaveValue('')
         await expect(page.getByTestId('inbox-reply-not-sent')).toHaveCount(0)
-        await page.mouse.click(900, 600)
+        await page.getByTestId('inbox-button').click()
         await openInbox(page)
-        await expect(page.getByTestId('inbox-reply-kept')).toHaveCount(0)
+        await expect(inboxPage(page).getByTestId('inbox-reply-kept')).toHaveCount(0)
+    })
+
+    test('a Work reply with uncertain delivery still shows on a read request after closing Inbox', async () => {
+        const { page } = app!
+        const answer = await hold('chat-send')
+        await startInWork(page)
+        await page.getByTestId('inbox-mark-read').click()
+        await expect(page.getByTestId('inbox-button')).toHaveAttribute('data-unread', '0')
+        await reply(page).press('Enter')
+        await page.locator('[data-page-tab-close="app:inbox"]').click()
+        await expect(inboxPage(page)).toHaveCount(0)
+        await answer({ status: 'sent', notice: 'Check the other Mac.' })
+        await expect(page.getByTestId('inbox-reply-not-sent')).toBeVisible()
+        await openInbox(page)
+        await expect(inboxPage(page).getByTestId('inbox-read-toggle')).toHaveAttribute('aria-expanded', 'true')
+        const kept = inboxPage(page).getByTestId('inbox-reply-kept')
+        await expect(kept).toHaveText('Check whether your reply went — Check the other Mac.')
+        await kept.click()
+        await expect(inboxPage(page).getByTestId('inbox-reply-status')).toHaveText('Check the other Mac.')
+        await reply(page).press('Escape')
+        await expect(page.getByTestId('inbox-reply-not-sent')).toHaveCount(0)
+        await expect(kept).toHaveCount(0)
     })
 
     async function showBot(page: Page, bot: string): Promise<void> {

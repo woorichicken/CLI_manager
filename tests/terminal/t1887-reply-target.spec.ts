@@ -14,7 +14,7 @@ async function replyAgent({ app }: LaunchResult, target: string | null, hold = f
             target, delivered: [] as unknown[], release: null as (() => void) | null
         }
         handlers.set('conversation-get', async (event: unknown, id: string, limit: number) => {
-            if (id === 'plain') return { sessionId: id, agent: 'codex', unavailable: 'not-found', turns: [] }
+            if (id === 'plain') return { sessionId: id, agent: 'codex', unavailable: 'not-found', turns: [], queued: [], totalTurns: 0, truncated: false, working: false, inputShown: true, revision: 1 }
             return { ...await read(event, id, limit), draftTarget: state.target }
         })
         handlers.set('chat-send', async (_: unknown, id: string, text: string, options?: { draftTarget?: string | null }) => {
@@ -38,14 +38,17 @@ for (const source of ['Work', 'Inbox']) {
         const { page, app } = work
         const agent = await replyAgent(work, 'first')
         const fromBell = source === 'Inbox'
-        const parent = fromBell ? page.getByTestId('inbox-popover') : page.locator('[data-work-turn="review"]')
+        const parent = fromBell ? page.getByTestId('inbox-page') : page.locator('[data-work-turn="review"]')
         if (fromBell) {
             await app.evaluate(({ BrowserWindow }) => {
                 const row = { id: 'q', kind: 'question', sessionId: 'review', at: Date.now(), text: 'Which day?' }
                 for (const window of BrowserWindow.getAllWindows()) window.webContents.send('inbox', [row])
             })
+            const request = page.locator('[data-work-turn="review"][data-turn-kind="request"]')
+            await request.locator('[data-work-turn-reply]').click()
+            await request.getByTestId('inbox-reply-input').fill('금요일')
             await page.locator('[data-testid="inbox-button"][data-inbox-placement="sidebar"]').click()
-            await parent.getByTestId('inbox-reply-toggle').click()
+            await parent.getByTestId('inbox-reply-kept').click()
         } else {
             await parent.locator('[data-work-turn-reply]').click()
         }
@@ -182,8 +185,8 @@ test('T1887 the same request in Work and the bell sends once when an ID arrives 
     await box.fill('Friday')
     await agent.change('first')
     await page.locator('[data-testid="inbox-button"][data-inbox-placement="sidebar"]').click()
-    const bell = page.getByTestId('inbox-popover')
-    await bell.getByTestId('inbox-reply-toggle').click()
+    const bell = page.getByTestId('inbox-page')
+    await bell.getByTestId('inbox-reply-kept').click()
     const reply = bell.getByTestId('inbox-reply-input')
     await expect(reply).toHaveValue('Friday')
     await reply.press('Enter')

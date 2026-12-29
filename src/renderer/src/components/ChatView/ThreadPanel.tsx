@@ -110,7 +110,7 @@ export function ThreadQuote({ quote, agentName }: { quote: string; agentName: st
  * A shell around a child ChatView: keeping it as children avoids a recursive view import. The Board's and the Map's
  * session panel (fb-1203 cd60f1da · b943c54c) is the same shell with `session` set: its button says «Go to session».
  */
-export function ThreadPanel({ thread, onClose, onOpenSession, onRename, onEnd, session = false, icon, titleExtra, statusExtra, children }: {
+export function ThreadPanel({ thread, onClose, onOpenSession, onRename, onEnd, session = false, fill = false, icon, titleExtra, statusExtra, children }: {
     thread: Pick<ChatThread, 'childId' | 'name'> & { status: PanelStatus }
     onClose: () => void
     onOpenSession?: () => void
@@ -119,6 +119,7 @@ export function ThreadPanel({ thread, onClose, onOpenSession, onRename, onEnd, s
     onEnd?: () => void
     /** a whole session beside a page tab, not a reply thread */
     session?: boolean
+    fill?: boolean
     /** In place of the speech bubble before the name — a shell's panel draws a terminal. */
     icon?: ReactNode
     /**
@@ -132,12 +133,12 @@ export function ThreadPanel({ thread, onClose, onOpenSession, onRename, onEnd, s
 }) {
     const panel = useRef<HTMLElement>(null)
     const widthKey = session ? SESSION_PANEL_WIDTH_KEY : THREAD_PANEL_WIDTH_KEY
-    const [width, setWidth] = useState<number | null>(() => savedWidth(widthKey))
+    const [width, setWidth] = useState<number | null>(() => fill ? null : savedWidth(widthKey))
     const saveWidth = (next: number | null): void => saveWidthAt(widthKey, next)
     const [dragging, setDragging] = useState(false)
     useLayoutEffect(() => {
-        panel.current?.focus({ preventScroll: true })
-    }, [thread.childId])
+        if (!fill) panel.current?.focus({ preventScroll: true })
+    }, [thread.childId, fill])
     // A thread is a session of its own: its memo comes into the card while the card is open (fb-1204 7d23416f), and a
     // session beside the Board or the Map brings its memo into the panel (fb-1206 d8a0006b · 770ed2c3).
     useLayoutEffect(() => {
@@ -202,6 +203,7 @@ export function ThreadPanel({ thread, onClose, onOpenSession, onRename, onEnd, s
             className="chat-thread-panel"
             data-testid="chat-thread-panel"
             data-session-id={thread.childId}
+            data-fill={fill || undefined}
             data-session-peek={session ? thread.childId : undefined}
             data-memo-host={thread.childId}
             data-resized={width === null ? undefined : 'true'}
@@ -216,7 +218,7 @@ export function ThreadPanel({ thread, onClose, onOpenSession, onRename, onEnd, s
                 onClose()
             }}
         >
-            <div
+            {!fill && <div
                 className="chat-thread-panel-resize"
                 data-testid="chat-thread-panel-resize"
                 role="separator"
@@ -230,7 +232,7 @@ export function ThreadPanel({ thread, onClose, onOpenSession, onRename, onEnd, s
                 onPointerDown={startDrag}
                 onDoubleClick={resetWidth}
                 onKeyDown={resizeByKey}
-            />
+            />}
             <header className="chat-thread-panel-header">
                 <div className="chat-thread-panel-title">
                     {icon ?? (session ? <MessageSquareText size={15} aria-hidden="true" /> : <MessagesSquare size={15} aria-hidden="true" />)}
@@ -244,9 +246,9 @@ export function ThreadPanel({ thread, onClose, onOpenSession, onRename, onEnd, s
                     {onEnd && <Button variant="danger" data-testid="chat-thread-end" title="End the thread's session — asks first while its agent runs" onClick={onEnd}>
                         <Trash2 aria-hidden="true" /> End thread
                     </Button>}
-                    <Button iconOnly className="absolute right-2 top-2" data-testid="chat-thread-panel-close" title={session ? 'Close (Esc)' : 'Close the panel (Esc) — the thread stays'} aria-label={session ? 'Close session panel' : 'Close thread'} onClick={onClose}>
+                    {!fill && <Button iconOnly className="absolute right-2 top-2" data-testid="chat-thread-panel-close" title={session ? 'Close (Esc)' : 'Close the panel (Esc) — the thread stays'} aria-label={session ? 'Close session panel' : 'Close thread'} onClick={onClose}>
                         <X aria-hidden="true" />
-                    </Button>
+                    </Button>}
                 </div>
                 <div className="chat-thread-panel-status">
                     <span className="chat-thread-status-dot" data-testid="chat-thread-status-dot" data-status={thread.status} aria-hidden="true" />

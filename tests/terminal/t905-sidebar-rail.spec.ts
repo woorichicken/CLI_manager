@@ -110,8 +110,10 @@ test('T905 the closed sidebar leaves a rail: ways in, pages, counts; the lights 
 
         // ② inbox opens beside it; a page opens as a tab with the rail left as it is
         await page.getByTestId('inbox-button').click()
-        const popover = (await page.getByTestId('inbox-popover').boundingBox())!
-        expect(popover.x).toBeGreaterThanOrEqual(0)
+        const inboxPage = (await page.getByTestId('inbox-page').boundingBox())!
+        expect(inboxPage.x).toBeGreaterThanOrEqual((await rail.boundingBox())!.x + (await rail.boundingBox())!.width)
+        await expect(page.locator('[data-page-tab="app:inbox"]')).toHaveAttribute('data-active', 'true')
+        await expect(rail).toBeVisible()
         await page.keyboard.press('Escape')
         await page.getByTestId('rail-page-map').click()
         await expect(page.locator('[data-page-tab="app:map"]')).toHaveAttribute('data-active', 'true')
