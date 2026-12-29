@@ -1,6 +1,6 @@
 import React from 'react'
 import { ListChecks } from 'lucide-react'
-import { useCurrentChecklist } from '../../hooks/useChecklists'
+import { checklistKey, useCurrentChecklist } from '../../hooks/useChecklists'
 import { describeDue, localDateKey, type DueTone } from '../../utils/dueDate'
 import { shortcutDescription, useShortcutHint } from '../../utils/shortcutHints'
 import { checklistProgress, itemState } from '../../../../shared/bots'
@@ -30,10 +30,13 @@ const DUE_DOT_CLASSES: Record<DueTone, string> = {
 export function HeaderChecklists({ inFront, onToggle, compact, hidden = false, activeWorkspaceId }: HeaderChecklistsProps): React.ReactElement {
     const nav = useCurrentChecklist(activeWorkspaceId)
     const hint = useShortcutHint()
-    const { current } = nav
+    const current = nav.current && checklistProgress(nav.current.items).complete
+        ? nav.checklists.find(list => activeWorkspaceId && list.workspaceId === activeWorkspaceId && !checklistProgress(list.items).complete)
+            ?? nav.checklists.find(list => !checklistProgress(list.items).complete) ?? null
+        : nav.current
 
     const todayKey = localDateKey()
-    const { done, total, complete } = checklistProgress(current?.items ?? [])
+    const { done, total } = checklistProgress(current?.items ?? [])
     // Any checklist, not only the one shown: a question waiting on the user is not to be missed.
     const needsYou = nav.all.reduce((n, c) => n + c.items.filter((i) => itemState(i) === 'needs_you').length, 0)
     const due = current?.due ? describeDue(current.due, todayKey) : null
@@ -41,7 +44,7 @@ export function HeaderChecklists({ inFront, onToggle, compact, hidden = false, a
     // The key comes from Settings › Keyboard, like every other button's tooltip (386b0c76).
     // The checklist's own line comes first; what the key does goes last (78a79526).
     const label = hint('Checklists', 'toggleChecklists', false)
-    const dueText = complete ? ' · done' : due ? ` · due ${due.label} (${current?.due})` : ''
+    const dueText = due ? ` · due ${due.label} (${current?.due})` : ''
     const needsYouText = needsYou > 0 ? ` · ${needsYou} need${needsYou === 1 ? 's' : ''} you` : ''
     const tooltip = `${current
         ? `${label} — ${current.title} · ${done}/${total}${dueText}${needsYouText}`
@@ -54,7 +57,10 @@ export function HeaderChecklists({ inFront, onToggle, compact, hidden = false, a
             data-testid="checklist-chip"
             data-checklist-id={current?.id ?? ''}
             data-progress={current ? `${done}/${total}` : ''}
-            onClick={onToggle}
+            onClick={() => {
+                if (!inFront && current) nav.select(checklistKey(current))
+                onToggle()
+            }}
             title={tooltip}
             aria-label={current ? `Checklists — ${done} of ${total} done` : 'Checklists'}
             aria-pressed={inFront}
@@ -73,8 +79,8 @@ export function HeaderChecklists({ inFront, onToggle, compact, hidden = false, a
                 deadline's words are in the tooltip, and a click opens the tab with all of it. */}
             {current && (
                 <>
-                    <span className={`tabular-nums ${complete ? 'text-emerald-300' : 'text-gray-300'}`}>{done}/{total}</span>
-                    {!complete && due && (
+                    <span className="tabular-nums text-gray-300">{done}/{total}</span>
+                    {due && (
                         <span
                             data-testid="checklist-chip-due"
                             data-due-tone={due.tone}

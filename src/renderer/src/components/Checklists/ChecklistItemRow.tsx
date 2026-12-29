@@ -7,6 +7,7 @@ import { ItemWorkChips } from './ItemWorkChips'
 import { ItemAskBox, ItemKeptAnswer } from './ItemAskBox'
 import { assignDrafts, ItemAssignForm } from './ItemAssignForm'
 import { answerKey } from '../../utils/answerDrafts'
+import { Button } from '../ui/Button'
 import { AnswerDelivery } from './AnswerDelivery'
 
 interface ChecklistItemRowProps {
@@ -51,6 +52,16 @@ export function ChecklistItemRow({ owner, onEscape, checklistId, item, ops, read
     const seenRef = useRef<{ text: string; rev: string | undefined }>({ text: item.text, rev: undefined })
     const assignSeenRef = useRef<string | undefined>(undefined)
     const locked = readOnly || busy
+    const [reopenError, setReopenError] = useState<string>()
+    const reopen = async (): Promise<void> => {
+        if (!item.answer?.id) return
+        try {
+            const result = await window.api.reopenChecklistQuestion(checklistId, item.id, item.answer.id)
+            setReopenError(result.ok ? undefined : result.message)
+        } catch {
+            setReopenError('Could not reopen the question.')
+        }
+    }
     const openAssign = (open: boolean): void => {
         if (open) assignSeenRef.current = ops.itemSeen(item.id)
         else assignDrafts.delete(draftKey)
@@ -174,11 +185,19 @@ export function ChecklistItemRow({ owner, onEscape, checklistId, item, ops, read
                 {doneMeansOpen && item.doneMeans && (
                     <p data-testid="checklist-item-done-means" className="mt-0.5 whitespace-pre-wrap break-words text-[11px] leading-4 text-gray-400">{item.doneMeans}</p>
                 )}
-                {state !== 'needs_you' && item.answer && (
+                {state !== 'needs_you' && item.answer && (item.answer.recordedInSession ? (
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-ds-meta text-gray-400">
+                        <span data-testid="checklist-item-answer" title={item.ask?.text}>Answered in session</span>
+                        {here && state === 'working' && item.answer.id && item.ask?.id && (
+                            <Button disabled={locked} onClick={reopen}>Reopen question</Button>
+                        )}
+                        {reopenError && <span role="alert" className="text-red-300">{reopenError}</span>}
+                    </div>
+                ) : (
                     <p data-testid="checklist-item-answer" title={item.ask?.text} className="mt-0.5 truncate text-[10px] text-gray-500">
                         Answered: {item.answer.text}
                     </p>
-                )}
+                ))}
                 {here && <AnswerDelivery item={item} onSendAgain={(anyway) => window.api.answerChecklistItem(checklistId, item.id, item.answer?.text ?? '', item.ask?.id, anyway)} />}
                 {state === 'needs_you' && item.ask && readOnly && <p className="mt-1 text-[11px] leading-4 text-amber-100/80 whitespace-pre-wrap break-words">{item.ask.text}</p>}
                 {state === 'needs_you' && item.ask && !readOnly

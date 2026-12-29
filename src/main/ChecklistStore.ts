@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto'
 import { Checklist, ChecklistAnswerWake, ChecklistAssignee, ChecklistItem } from '../shared/types'
-import { isItemClosed, itemState, OPEN_ITEM_STATES, sameAssignee, type ItemState } from '../shared/bots'
+import { answerGoesTo, isItemClosed, itemState, OPEN_ITEM_STATES, sameAssignee, type ItemState } from '../shared/bots'
 import { applySessionLabels, matchesSessionLabels, normalizeTags } from '../shared/sessionLabels'
 import { cutText } from '../shared/cutText'
 import type { RelationStore } from './SessionRelations'
@@ -332,8 +332,34 @@ export class ChecklistStore {
     }
 
     /** The user's answer to a needs_you item; it goes back to working. */
-    answerItem(id: string, itemId: string, text: string, client: string, now = Date.now(), expectedAskId?: string, anyway = false): WorkCheck<{ checklist: Checklist }> | 'missing' {
-        return this.editItem(id, itemId, now, (item) => applyAnswer(item, text, client, now, expectedAskId, anyway))
+    answerItem(id: string, itemId: string, text: string, client: string, now = Date.now(), expectedAskId?: string, anyway = false, recordOnly = false): WorkCheck<{ checklist: Checklist }> | 'missing' {
+        return this.editItem(id, itemId, now, (item) => {
+            if (recordOnly && (itemState(item) !== 'needs_you' || !expectedAskId)) {
+                return { ok: false, code: 'not_needs_you', message: 'This question is no longer waiting.' }
+            }
+            const result = applyAnswer(item, text, client, now, expectedAskId, anyway)
+            if (recordOnly && result.ok && item.answer) {
+                delete item.answer.wake
+                item.answer.recordedInSession = true
+                item.answer.text = 'Marked answered in session (no reply recorded here)'
+            }
+            return result
+        })
+    }
+
+    reopenQuestion(id: string, itemId: string, answerId: string, now = Date.now()): boolean {
+        let reopened = false
+        this.change(id, now, (c) => {
+            const item = c.items.find(i => i.id === itemId)
+            if (!answerId || !item?.answer?.recordedInSession || item.answer.id !== answerId ||
+                !item.ask?.id || itemState(item) !== 'working') return false
+            delete item.answer
+            item.status = 'needs_you'
+            item.updatedAt = now
+            reopened = true
+            return true
+        })
+        return reopened
     }
 
     /**
@@ -403,6 +429,22 @@ export class ChecklistStore {
             return found
         })
         return found ? updated : null
+    }
+
+    keepBotAssignments(sessionId: string, name: string, now = Date.now()): void {
+        const all = this.all()
+        let changed = false
+        for (const list of all) {
+            for (const item of list.items) {
+                if (isItemClosed(item)) continue
+                const target = item.assignee ?? (itemState(item) === 'needs_you' ? answerGoesTo(item) : null)
+                if (target?.kind !== 'session' || target.id !== sessionId) continue
+                item.assignee = { kind: 'bot', name }
+                item.updatedAt = list.updatedAt = now
+                changed = true
+            }
+        }
+        if (changed) this.save(all)
     }
 
     /** A workspace was removed: its checklists stay, without the project. */

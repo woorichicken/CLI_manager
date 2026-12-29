@@ -77,6 +77,7 @@ export interface SharedChecklistItem extends SharedBase {
     wait: string | null
     ask: { id: string | null; text: string; replies: string[]; at: number } | null
     answer: string | null
+    recordedInSession?: true
 }
 
 export interface SharedLoop extends SharedBase {
@@ -266,7 +267,8 @@ const READERS: { [K in SharedKind]: (f: Fields) => Body<K> | null } = {
             ask: asked && question
                 ? { id: asked.id('id'), text: question, replies: asked.list('replies').slice(0, REPLIES_MAX).map((reply) => asked.clean(reply, REPLY_MAX)).filter((reply): reply is string => !!reply), at: asked.count('at') }
                 : null,
-            answer: f.text('answer')
+            answer: f.text('answer'),
+            ...(f.on('recordedInSession') ? { recordedInSession: true as const } : {})
         }
         if (asked?.cut) f.cut = true
         return item

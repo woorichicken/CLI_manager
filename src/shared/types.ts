@@ -1787,7 +1787,7 @@ export interface ChecklistItem {
     ask?: ChecklistItemAsk
     /** The answer to `ask`; answering moves the item back to working. */
     /** `id` tells one answer from the next (two can share a millisecond); answers saved before it have none. */
-    answer?: { id?: string; text: string; at: number; client: string; wake?: ChecklistAnswerWake }
+    answer?: { id?: string; text: string; at: number; client: string; recordedInSession?: true; wake?: ChecklistAnswerWake }
     /** Epoch ms of the last work-state change (assignee, status, ask, answer, doneMeans). */
     updatedAt?: number
 }

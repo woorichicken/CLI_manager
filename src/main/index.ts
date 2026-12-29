@@ -823,7 +823,7 @@ const sessionRelations = new SessionRelations(store, (visible) => {
     anchoredChatParents = chatThreadParentIds(visible)
     broadcast(SESSION_RELATIONS_CHANNEL, visible)
     refreshChatThreadSubscriptions()
-})
+}, (id, bot) => checklists.keepBotAssignments(id, bot))
 anchoredChatParents = chatThreadParentIds(sessionRelations.list())
 // Each thread's reply count reads the child's transcript only when its output moved (fb-1117 2c8bc2b5).
 // conversationService is made further down; the counter only runs from IPC and the thread tick, after both exist.
@@ -6644,10 +6644,10 @@ app.whenReady().then(async () => {
         )
     })
     ipcMain.handle('answer-checklist-item', (_e, id: unknown, itemId: unknown, text: unknown, askId: unknown, anyway: unknown) => {
-        const expect = { itemId: String(itemId), ...(anyway === true ? { anyway: true as const } : {}), ...(typeof askId === 'string' && askId ? { askId } : {}) }
+        const expect = { itemId: String(itemId), ...(anyway === 'record' ? { recordOnly: true as const } : {}), ...(anyway === true ? { anyway: true as const } : {}), ...(typeof askId === 'string' && askId ? { askId } : {}) }
         const answered = noticeCall(() => controlApiService.answerChecklistItem(String(id), String(itemId), text, 'app', expect))
         // the assignee hears of it in the background; what came of it is kept on the answer (answer.wake)
-        if (answered.ok) {
+        if (answered.ok && anyway !== 'record') {
             try {
                 controlApiService.startWakeAfterAnswer(String(id), String(itemId), 'app')
             } catch (error) {
@@ -6656,6 +6656,9 @@ app.whenReady().then(async () => {
         }
         return answered
     })
+    ipcMain.handle('reopen-checklist-question', (_e, id: string, itemId: string, answerId: string) => noticeCall(() => {
+        if (!checklists.reopenQuestion(id, itemId, answerId)) throw new Error('This question is no longer marked as answered in session.')
+    }))
     // Bots on other Macs (Remote hosts that run CLI Manager): their list, and a press that opens one there.
     ipcMain.handle('list-remote-bots', () => remoteBots.list())
     ipcMain.handle('open-remote-bot', (_e, hostId: unknown, name: unknown) => remoteBots.open(hostId, name))

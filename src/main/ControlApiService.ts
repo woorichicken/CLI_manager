@@ -723,7 +723,7 @@ export interface ApiChecklistItem {
     doneMeans: string | null
     wait: string | null
     ask: { id: string | null; text: string; replies: string[]; at: string; by: string | null; byName: string | null } | null
-    answer: { text: string; at: string; client: string; wake: ApiItemWake | null } | null
+    answer: { text: string; at: string; client: string; recordedInSession?: true; wake: ApiItemWake | null } | null
     updatedAt: string | null
 }
 
@@ -4734,7 +4734,7 @@ export class ControlApiService {
     }
 
     /** The user's (or a lead's) answer to a needs_you item: the item goes back to working. */
-    answerChecklistItem(ref: string, itemRef: unknown, text: unknown, client: string, expect: { itemId?: unknown; askId?: unknown; anyway?: true } = {}): ApiChecklist {
+    answerChecklistItem(ref: string, itemRef: unknown, text: unknown, client: string, expect: { itemId?: unknown; askId?: unknown; anyway?: true; recordOnly?: true } = {}): ApiChecklist {
         const answer = checkAnswer(text)
         if (!answer.ok) throw this.workError(answer)
         for (const key of ['itemId', 'askId'] as const) {
@@ -4748,7 +4748,7 @@ export class ControlApiService {
         if (expect.itemId !== undefined && expect.itemId !== itemId) {
             throw new ControlApiError(409, 'item_changed', `Item ${String(itemRef)} of "${target.title}" is another item now — read the checklist again.`)
         }
-        const result = this.deps.checklists.answerItem(target.id, itemId, answer.text, client, Date.now(), expect.askId as string | undefined, expect.anyway)
+        const result = this.deps.checklists.answerItem(target.id, itemId, answer.text, client, Date.now(), expect.askId as string | undefined, expect.anyway, expect.recordOnly)
         if (result === 'missing') throw new ControlApiError(404, 'item_not_found', `No item ${String(itemRef)} in "${target.title}".`)
         if (!result.ok) throw this.workError(result)
         return this.describeChecklist(result.checklist)
@@ -4947,6 +4947,7 @@ export class ControlApiService {
                     text: item.answer.text,
                     at: iso(item.answer.at),
                     client: item.answer.client,
+                    ...(item.answer.recordedInSession ? { recordedInSession: true as const } : {}),
                     wake: item.answer.wake ? this.describeWake(item.answer.wake) : null
                 }
                 : null,

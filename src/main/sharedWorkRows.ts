@@ -84,6 +84,7 @@ function checklistRows(checklist: Checklist, names: Names): Record<string, unkno
         ...checklist.items.map((item, index) => ({
             kind: 'checklist-item', id: item.id, rev: checklistItemRev(item), checklistId: checklist.id, n: index + 1, text: item.text,
             status: itemState(item), doneAt: item.doneAt, wait: item.wait, ask: item.ask, answer: item.answer?.text,
+            ...(item.answer?.recordedInSession ? { recordedInSession: true as const } : {}),
             assignee: item.assignee?.kind === 'bot'
                 ? { kind: 'bot', id: item.assignee.name, name: item.assignee.name }
                 : item.assignee && { kind: 'session', id: item.assignee.id, name: names.sessions.get(item.assignee.id) }
