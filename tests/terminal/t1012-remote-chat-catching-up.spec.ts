@@ -57,7 +57,7 @@ test('T1012 the Chat says it is catching up, on the Mac and the phone, and stops
     temps.push(box.root)
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t1012-ws-'))
     temps.push(folder)
-    const { ssh, speed } = slowSsh(box)
+    const { ssh, speed, openRequests } = slowSsh(box)
     speed(FAST)
     const statusFile = path.join(box.root, 'tailscale-status.json')
     fs.writeFileSync(statusFile, JSON.stringify({ BackendState: 'Running', Self: { UserID: 42, DNSName: 'mac.tail1234.ts.net.', TailscaleIPs: ['100.100.1.1'] }, User: { '42': { LoginName: OWNER } } }))
@@ -177,6 +177,7 @@ test('T1012 the Chat says it is catching up, on the Mac and the phone, and stops
 
     // the outage of 2026-12-24: every request hangs until it is given up, and brings nothing
     speed({ bytesPerSecond: 1, silent: true })
+    await expect.poll(openRequests, { message: 'no request from before the outage is open', timeout: 15_000 }).toBe(0)
     said('And the lint?', 'Clean.')
     await expect(line).toBeVisible({ timeout: 15_000 })
     await expect(view).not.toContainText('Clean.')

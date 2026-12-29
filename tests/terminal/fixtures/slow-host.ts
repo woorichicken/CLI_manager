@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { RemoteTranscripts, type RemoteTranscriptSession } from '../../../src/main/RemoteTranscripts'
 import { sandbox, type Sandbox } from './fake-ssh-host'
@@ -6,11 +6,26 @@ import { sandbox, type Sandbox } from './fake-ssh-host'
 /** `silent`: the ssh stays up and passes nothing on. `cutAfter`: the line drops after so many bytes. */
 export interface Line { bytesPerSecond: number; cutAfter?: number; silent?: boolean }
 
-/** The sandbox's ssh behind a line of a given speed, read anew by every ssh. A terminal's own (`-t`) is not slowed. */
-export function slowSsh(box: Sandbox): { ssh: string; speed: (line: Line) => void; receivedBytes: () => number } {
+/** One the app gave up (SIGKILL) could not take itself off the list. */
+function isRunning(pid: number): boolean {
+    try {
+        return process.kill(pid, 0)
+    } catch {
+        return false
+    }
+}
+
+/**
+ * The sandbox's ssh behind a line of a given speed, read anew by every ssh. A terminal's own (`-t`) is not slowed.
+ * An ssh already open keeps the speed it began with: after `speed({ silent })`, wait for `openRequests()` to be 0 before
+ * writing what must not come through.
+ */
+export function slowSsh(box: Sandbox): { ssh: string; speed: (line: Line) => void; openRequests: () => number; receivedBytes: () => number } {
     const settings = join(box.root, 'line.json')
     const received = join(box.root, 'received')
+    const requests = join(box.root, 'open-requests')
     const ssh = join(box.bin, 'slow-ssh')
+    mkdirSync(requests)
     writeFileSync(received, '')
     writeFileSync(ssh, `#!/bin/sh
 for a in "$@"; do [ "$a" = -t ] && exec ${JSON.stringify(join(box.bin, 'ssh'))} "$@"; done
@@ -18,8 +33,12 @@ exec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(box.bin, 'slow-ss
 `, { mode: 0o755 })
     writeFileSync(join(box.bin, 'slow-ssh.cjs'), `
 const { spawn } = require('child_process'), fs = require('fs')
+const request = ${JSON.stringify(requests)} + '/' + process.pid
+const ended = () => fs.rmSync(request, { force: true })
+fs.writeFileSync(request, '') // before the speed is read: one that is not listed yet will read the new speed
+process.on('exit', ended)
 const { bytesPerSecond, cutAfter = Infinity, silent } = JSON.parse(fs.readFileSync(${JSON.stringify(settings)}, 'utf8'))
-if (silent) return void setTimeout(() => process.exit(255), 60_000)
+if (silent) return ended(), void setTimeout(() => process.exit(255), 60_000)
 const child = spawn(${JSON.stringify(join(box.bin, 'ssh'))}, process.argv.slice(2), { stdio: ['ignore', 'pipe', 'ignore'] })
 const closed = new Promise((done) => child.on('close', done))
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
@@ -43,6 +62,7 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
     return {
         ssh,
         speed: (line) => writeFileSync(settings, JSON.stringify(line)),
+        openRequests: () => readdirSync(requests).filter((pid) => isRunning(Number(pid))).length,
         receivedBytes: () => readFileSync(received, 'utf8').split('\n').reduce((sum, n) => sum + Number(n), 0)
     }
 }
