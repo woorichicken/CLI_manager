@@ -19,9 +19,9 @@ test.describe('T1005 taking a Mac out, over real ssh', () => {
     let net: GroupSshNet
     const open: ChildProcess[] = []
     test.beforeEach(() => { net = new GroupSshNet() })
-    test.afterEach(() => {
+    test.afterEach(async () => {
         for (const child of open.splice(0)) child.kill('SIGKILL')
-        net.close()
+        await net.close()
     })
     const ours = (name: string): number => fs.readFileSync(net.macs.get(name)!.box.keysFile, 'latin1').split('\n').filter((line) => line.startsWith('restrict,pty,command=')).length
     const app = (from: string, to: string, id = net.id(to)): { code: number | null; text: string } => {

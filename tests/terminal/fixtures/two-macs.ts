@@ -4,6 +4,7 @@ import os from 'os'
 import path from 'path'
 import { controlApi, type Api } from './control-api'
 import { sandbox } from './fake-ssh-host'
+import { removeFolder } from './remove-folder'
 import { launchAppWithWorkspaces, closeApp, resizeMainWindow, type LaunchResult, APP_ROOT, REPO_ROOT } from '../helpers'
 
 export { controlApi, type Api }
@@ -98,6 +99,6 @@ export async function withTwoMacs(miniAppRoot: string | undefined, run: (pair: P
     } finally {
         for (const ctx of apps.splice(0).reverse()) await closeApp(ctx).catch(() => undefined)
         if (daemonPid) try { process.kill(daemonPid, 'SIGKILL') } catch { /* gone */ }
-        for (const made of temps) fs.rmSync(made, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+        for (const made of temps) await removeFolder(made)
     }
 }

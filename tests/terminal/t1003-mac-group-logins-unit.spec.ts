@@ -24,7 +24,7 @@ const PERSON = '# mine — héllo\r\nssh-rsa AAAAB3Nza person@old\n\n  # climana
 test.describe('T1003 a new Mac, over real ssh', () => {
     let net: GroupSshNet
     test.beforeEach(() => { net = new GroupSshNet() })
-    test.afterEach(() => net.close())
+    test.afterEach(async () => { await net.close() })
     const ours = (name: string): string[] => fs.readFileSync(net.macs.get(name)!.box.keysFile, 'latin1').split('\n').filter((line) => / climanager-group:[^ ]+$/.test(line) && line.startsWith('restrict,pty,'))
     const theirs = (name: string): Buffer => withoutOurs(fs.readFileSync(net.macs.get(name)!.box.keysFile))
     const words = (viewer: string, of: string): ReturnType<typeof groupMacWords> => groupMacWords(net.view(viewer).macs!.find((mac) => mac.name === of)!, () => 'then')
@@ -324,7 +324,7 @@ test.describe('T1003 a new Mac, over real ssh', () => {
 test.describe('T1003 an account name no login can be made for', () => {
     let net: GroupSshNet
     test.beforeEach(() => { net = new GroupSshNet() })
-    test.afterEach(() => net.close())
+    test.afterEach(async () => { await net.close() })
     const kept = (name: string): unknown => {
         const mac = net.macs.get(name)!
         const { seen: _asked, ...group } = (mac.config.get('macGroup') ?? {}) as Record<string, unknown>
@@ -381,7 +381,7 @@ test.describe('T1003 an account name no login can be made for', () => {
 
 test.describe('T1003 signing in to a new Mac', () => {
     let boxes: SshBox[] = []
-    test.afterEach(() => closeBoxes(boxes.splice(0)))
+    test.afterEach(async () => { await closeBoxes(boxes.splice(0)) })
 
     test('the key it names must be the one the person said yes to; an open connection is no login of theirs; it ends', async () => {
         test.setTimeout(60_000)

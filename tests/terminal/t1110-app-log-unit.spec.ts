@@ -193,7 +193,7 @@ test('T1110 remote Chat: one line when the host\'s line fails time after time, o
         expect(text()).not.toContain('fakehost')
     } finally {
         remote.stop()
-        host.remove()
+        await host.remove()
     }
 })
 

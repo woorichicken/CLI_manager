@@ -5,6 +5,7 @@ import path from 'path'
 import { shQuote } from '../../../src/shared/remoteSession'
 import { sandbox, type Sandbox } from './fake-ssh-host'
 import { closeBoxes, sshBox, type SshBox } from './ssh-box'
+import { removeFolder } from './remove-folder'
 import { closeApp, launchAppWithWorkspaces, resizeMainWindow, type LaunchResult } from '../helpers'
 
 export type Api = (method: string, route: string, body?: unknown) => Promise<{ status: number; json: any }>
@@ -97,7 +98,7 @@ export async function withMacs(plans: Record<string, MacPlan>, run: (macs: Recor
         await run(macs)
     } finally {
         await Promise.all(Object.values(macs).map((mac) => closeApp(mac.ctx).catch(() => undefined)))
-        for (const made of temps) fs.rmSync(made, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+        for (const made of temps) await removeFolder(made)
     }
 }
 
@@ -135,6 +136,6 @@ export async function withSshMacs(plans: Record<string, MacPlan>, before: (boxes
         await run(macs)
     } finally {
         await Promise.all(Object.values(macs).map((mac) => closeApp(mac.ctx).catch(() => undefined)))
-        closeBoxes(Object.values(boxes))
+        await closeBoxes(Object.values(boxes))
     }
 }

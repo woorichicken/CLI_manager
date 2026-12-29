@@ -28,7 +28,7 @@ for (const python of [true, false]) {
             await expect.poll(() => host.copied(remote), { timeout: 6_000, intervals: [50] }).toBeGreaterThan(before + MB)
         } finally {
             remote.stop()
-            host.remove()
+            await host.remove()
         }
     })
 
@@ -47,7 +47,7 @@ for (const python of [true, false]) {
             expect(host.same(remote, 2)).toBe(false)
         } finally {
             remote.stop()
-            host.remove()
+            await host.remove()
         }
     })
 
@@ -60,7 +60,7 @@ for (const python of [true, false]) {
             expect([0, 1, 2].map((n) => host.same(remote, n))).toEqual([true, true, false])
             await expect.poll(async () => { await remote.tick(); return host.same(remote, 2) }).toBe(true)
         } finally {
-            host.remove()
+            await host.remove()
         }
     })
 
@@ -91,7 +91,7 @@ for (const python of [true, false]) {
             expect(readFileSync(third.copyPath(host.ids[2]), 'utf8'), 'never two files in one copy').toBe(whole)
             await expect.poll(async () => { await third.tick(); return host.ids.every((_, n) => host.same(third, n)) }).toBe(true)
         } finally {
-            host.remove()
+            await host.remove()
         }
     })
 }

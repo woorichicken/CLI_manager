@@ -1,7 +1,8 @@
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { RemoteTranscripts, type RemoteTranscriptSession } from '../../../src/main/RemoteTranscripts'
 import { sandbox, type Sandbox } from './fake-ssh-host'
+import { removeFolder } from './remove-folder'
 
 /** `silent`: the ssh stays up and passes nothing on. `cutAfter`: the line drops after so many bytes. */
 export interface Line { bytesPerSecond: number; cutAfter?: number; silent?: boolean }
@@ -102,6 +103,6 @@ export function slowHost(count: number, bytesEach: number, python: boolean) {
         same: (remote: RemoteTranscripts, n: number): boolean => read(remote.copyPath(ids[n])) === read(transcript(n)),
         copied: (remote: RemoteTranscripts): number => ids.reduce((sum, id) => { try { return sum + statSync(remote.copyPath(id)).size } catch { return sum } }, 0),
         receivedBytes,
-        remove: () => rmSync(box.root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+        remove: () => removeFolder(box.root)
     }
 }

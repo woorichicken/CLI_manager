@@ -5,6 +5,7 @@ import path from 'path'
 import type { Workspace, TerminalTemplate } from '../../src/shared/types'
 import { APP_ROOT, REPO_ROOT, closeApp, launchAppWithWorkspaces, termText, chooseSidebarView } from './helpers'
 import { sandbox } from './fixtures/fake-ssh-host'
+import { removeFolder } from './fixtures/remove-folder'
 import { agent, controlApi } from './fixtures/two-macs'
 
 const views = (page: Page): Promise<Record<string, string>> =>
@@ -62,7 +63,7 @@ test('T1768 upgrade: a saved remote conversation opens once, without taking the 
         await expect(reopened.getByTestId('view-toggle')).toHaveAttribute('data-mode', 'terminal')
     } finally {
         await closeApp(ctx)
-        fs.rmSync(box.root, { recursive: true, force: true })
+        await removeFolder(box.root)
     }
 })
 
@@ -280,7 +281,7 @@ test('T1768 ssh + tmux: wait for the transcript, keep a visible draft and an app
         expect(await views(page)).toMatchObject({ [fourth.id]: 'terminal', [last.id]: 'chat', [standard.id]: 'terminal', [first.id]: 'terminal', [second.id]: 'terminal' })
     } finally {
         await closeApp(ctx)
-        fs.rmSync(box.root, { recursive: true, force: true })
+        await removeFolder(box.root)
     }
 })
 
@@ -341,7 +342,7 @@ test('T1768 one renderer batch for 73 remote conversations', async () => {
         expect(counts).toEqual({ writes: 1, commits: 1, chats: sessions.length })
     } finally {
         await closeApp(ctx)
-        fs.rmSync(box.root, { recursive: true, force: true })
+        await removeFolder(box.root)
     }
 })
 
@@ -383,6 +384,6 @@ test('T1768 New session on another Mac opens Codex in Chat before the first prom
         await expect(page.getByTestId('chat-answer')).toContainText('Echo: Read the status', { timeout: 15_000 })
     } finally {
         await closeApp(ctx)
-        fs.rmSync(box.root, { recursive: true, force: true })
+        await removeFolder(box.root)
     }
 })

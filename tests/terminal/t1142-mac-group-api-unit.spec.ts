@@ -11,7 +11,7 @@ import { GroupSshNet } from './fixtures/group-ssh-net'
 
 let net: GroupSshNet
 test.beforeEach(() => { net = new GroupSshNet() })
-test.afterEach(() => net.close())
+test.afterEach(async () => { await net.close() })
 
 function api(name: string): ControlApiService {
     const { group, hosts } = net.macs.get(name)!
