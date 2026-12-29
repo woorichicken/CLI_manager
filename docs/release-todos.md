@@ -29,6 +29,11 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **`clim quick-replies` with another Mac's list** (decision 0042 — the `climanager-session` skill)
+  - **Waits for**: the release that carries it: `GET /v1/quick-replies` answers with `from`.
+  - **Do**: add `clim quick-replies from [<Mac>|this]` over `/v1/quick-reply-source`, and print `from` in the list.
+  - **Not before**: an older app answers `404`.
+
 - **Finish the other-Macs move on the Mac mini** (PR #339, decision 0024 slice 5 — the skill side shipped with 1.53)
   - **Waits for**: the Mac mini's CLI Manager updated to 1.53.0 (`clim --on "Mac mini" doctor` answered 1.52.0 on 2026-12-18).
   - **Do**: on the Mac mini update the app; `other-macs` is already on there and the MacBook's `Mac mini` host already has `--cli-manager` (`clim hosts check "Mac mini"` → «ready to take this Mac's sessions»). Then open a real session for that host from the MacBook and turn the MacBook off — the session must keep running on the Mac mini.

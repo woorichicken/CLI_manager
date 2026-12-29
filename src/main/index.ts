@@ -47,7 +47,7 @@ import { aliasMac, idNow, liveRows, readGroupShown, type GroupTold } from '../sh
 import { askOverSsh, openOverSsh, tellOverSsh } from './group/groupOverSsh'
 import { ToldFolder } from './group/toldFolder'
 import { NoticeShare } from './NoticeShare'
-import { OWNER_CALLS_CLIENT, OwnerCalls } from './OwnerCalls'
+import { OWNER_CALLS_CLIENT, OwnerCalls, type OwnerCallsDeps } from './OwnerCalls'
 import { SharedChecklists } from './SharedChecklists'
 import { SharedCrons } from './SharedCrons'
 import { SharedLoops } from './SharedLoops'
@@ -117,6 +117,8 @@ import { TextHookShareService } from './TextHookShareService'
 import type { HookGroup } from './TextHookGroup'
 import { protectedPlaces } from './phone/phoneFileAccess'
 import { installTextHooks } from './textHookInstall'
+import { QuickReplySource } from './QuickReplySource'
+import { QUICK_REPLY_SOURCE_CHANNEL } from '../shared/quickReplySource'
 import { TEXT_HOOKS_CHANNEL, type OtherMacTextHooksAnswer, type TextHookResult, type TextHookSession, type TextHooksState } from '../shared/textHooks'
 import { NOTICES_CHANNEL, NoticeStore, viewNotice, type NoticeSessionInfo } from './NoticeStore'
 import { NoticeDelivery } from './NoticeDelivery'
@@ -1448,6 +1450,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     },
     localClaudeAccount,
     remoteClaudeAccount: remoteClaudeAccountFor,
+    quickReplySource: () => quickReplySource,
     settings: {
         get: () => store.get('settings') as UserSettings | undefined,
         commit: (next, changed, previous) => {
@@ -1681,12 +1684,16 @@ const hostCatalog: HostCatalog = new HostCatalog({
     onChange: (state) => broadcast(HOST_CATALOG_CHANNEL, state),
     onItemsChange: () => tellSharedWork(),
     hookMark: id => hookShare.mark(id),
-    hooksSeen: (id, mark) => hookShare.seen(id, mark),
+    hooksSeen: (id, mark) => {
+        hookShare.seen(id, mark)
+        if (quickReplySource.from?.id === id) void quickReplySource.look()
+    },
     group: { shares: (macId) => macGroup.shares(macId), members: () => macGroup.members(), mark: () => macGroup.mark(), isAt: (macId, target) => macGroup.isAt(macId, target) },
     onOutside: () => dropNoticesOutside(),
     onLooked: () => {
         void macGroup.look()
         broadcast(MAC_GROUP_CHANNEL, null)
+        quickReplySource.checkGroup()
     },
     pollMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined
 })
@@ -1765,6 +1772,7 @@ const macGroup: MacGroup = new MacGroup({
         hostCatalog.rangeChanged()
         dropNoticesOutside()
         hookShare.rangeChanged()
+        quickReplySource.checkGroup()
         void noticeShare?.tick()
         tellSharedWork()
     },
@@ -1900,12 +1908,21 @@ sharedWorkChanged = (kind) => {
     hostCatalog.ownChanged()
 }
 /** An edit of another Mac's item, asked of that Mac (decision 0034). */
-const ownerCalls = new OwnerCalls({
+const ownerCallsDeps: OwnerCallsDeps = {
     hostOf: (macId) => hostCatalog.hostOf(macId),
     nameOf: (macId) => hostCatalog.nameOf(macId),
     apiOn: () => controlApiServer.state().running,
     call: (host, request) => remoteControlApi.forward(host.target, host.name, { client: OWNER_CALLS_CLIENT, ...request, contentType: 'application/json' }),
     readAgain: (hostId) => hostCatalog.readNow(hostId)
+}
+const ownerCalls = new OwnerCalls(ownerCallsDeps)
+const groupCalls = new OwnerCalls({ ...ownerCallsDeps, hostOf: (macId) => hostCatalog.groupHostOf(macId) })
+/** Settings › Chat «Quick replies from» (decision 0042). */
+const quickReplySource: QuickReplySource = new QuickReplySource({
+    store,
+    macs: () => liveRows(macGroup.group).filter(({ id }) => id !== hostCatalog.me.id).map(({ id, name }) => ({ id, name: hostCatalog.nameOf(id) ?? name })).sort((a, b) => a.name.localeCompare(b.name)),
+    read: (macId, path) => groupCalls.read(macId, path),
+    onChange: () => broadcast(QUICK_REPLY_SOURCE_CHANNEL, null)
 })
 const otherMacResources = new OtherMacResources({
     read: (macId, path) => ownerCalls.read(macId, path),
@@ -3628,6 +3645,7 @@ app.whenReady().then(async () => {
     hostCatalog.loadId()
     macGroup.load()
     textHooks.load()
+    quickReplySource.start()
     setupDocPreview()
     browserService = setupBrowser({
         mainContents: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null),
@@ -5007,6 +5025,9 @@ app.whenReady().then(async () => {
         broadcast(SETTINGS_CHANGED_CHANNEL, { changed: ['chat'], settings, previous })
         return true
     })
+
+    ipcMain.handle('quick-reply-source-get', () => quickReplySource.view())
+    ipcMain.handle('quick-reply-source-choose', (_, macId: string | null) => { if (quickReplySource.choose(macId) !== 'done') throw new Error('not in the group') })
 
     ipcMain.handle('save-settings', (_, settings: UserSettings) => {
         commitSettings(withLiveSettingsKept(settings, store.get('settings') as UserSettings | undefined))
@@ -7260,6 +7281,7 @@ app.whenReady().then(async () => {
 
     phone = setupPhone({
         remoteFiles,
+        quickReplyChat: () => quickReplySource.chat(),
         store,
         remoteState: (id) => remoteSessions.state(id),
         plugins: {

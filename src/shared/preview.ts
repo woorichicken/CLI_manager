@@ -16,6 +16,6 @@ export const PREVIEW_AGENTS: ReadonlySet<string> = new Set(['agy', 'opencode'])
 export const PREVIEW_SETTINGS_CATEGORIES: ReadonlySet<string> = new Set(['remote-hosts', 'plugins', 'bots', 'hooks'])
 
 /** Settings rows (Settings › Terminal «Keep Sessions Across Restarts» — the terminal daemon, 0023, 12-06). */
-export const PREVIEW_SETTINGS: ReadonlySet<string> = new Set(['keepSessionsAcrossRestarts', 'phoneMacOrder', 'tellParentWhenDone', 'showDocumentsInChat'])
+export const PREVIEW_SETTINGS: ReadonlySet<string> = new Set(['keepSessionsAcrossRestarts', 'phoneMacOrder', 'tellParentWhenDone', 'showDocumentsInChat', 'quickReplySource'])
 
 export const PREVIEW_BROWSER_EXTENSIONS = true

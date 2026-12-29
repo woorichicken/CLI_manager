@@ -66,6 +66,7 @@ know X".
 | [0038](0038-a-history-of-who-used-this-mac.md) | The app records a week of who used this Mac (footprint, not rss; names and numbers only), kept on this Mac and answered over the API | proposed |
 | [0039](0039-app-log-says-what-happened-not-what-was-said.md) | The app's own log: on by default, this Mac only, and only events, codes, numbers and places in the code — words have no way in | active |
 | [0041](0041-a-bots-memory-is-copied-in-the-group.md) | A bot's memory is copied to the Macs of the group, read only; the original stays on one | active |
+| [0042](0042-quick-replies-can-come-from-another-mac.md) | A Mac can use the quick replies of another Mac of its group, which stays their only owner | active |
 
 ## Template
 

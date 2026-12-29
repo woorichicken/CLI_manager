@@ -404,6 +404,9 @@ declare global {
             /** Drops every read request (the inbox's «Clear read»); resolves to how many went. */
             clearInboxRead: () => Promise<number>
             /** Session notices (decision 0025) with every target session's state. */
+            getQuickReplySource: () => Promise<import('../shared/quickReplySource').QuickReplySourceView>
+            chooseQuickReplySource: (macId: string | null) => Promise<void>
+            onQuickReplySourceChanged: (callback: () => void) => () => void
             getTextHooks: () => Promise<TextHooksState>
             getOtherMacTextHooks: (macId: string) => Promise<OtherMacTextHooksAnswer>
             onTextHooksChanged: (callback: () => void) => () => void
