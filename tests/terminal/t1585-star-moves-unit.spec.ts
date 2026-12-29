@@ -215,7 +215,7 @@ test('T1585 a copy is current once the host said that nothing is left, and not w
         expect(host.same(remote, 0)).toBe(true)
     } finally {
         remote.stop()
-        host.remove()
+        await host.remove()
     }
 })
 

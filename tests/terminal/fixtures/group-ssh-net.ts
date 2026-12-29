@@ -180,8 +180,8 @@ export class GroupSshNet {
         return this.macs.get(name)!.group.view()
     }
 
-    close(): void {
+    async close(): Promise<void> {
         this.net.close()
-        closeBoxes([...this.macs.values()].map((mac) => mac.box))
+        await closeBoxes([...this.macs.values()].map((mac) => mac.box))
     }
 }

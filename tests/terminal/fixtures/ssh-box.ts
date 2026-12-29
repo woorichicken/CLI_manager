@@ -5,6 +5,7 @@ import net from 'net'
 import os from 'os'
 import path from 'path'
 import { shQuote } from '../../../src/shared/remoteSession'
+import { removeFolder } from './remove-folder'
 
 /**
  * One Mac with a real sshd of its own on loopback and a home in a temp folder. The sshd sets HOME for what it runs, so a
@@ -139,12 +140,12 @@ export function sshRun(from: SshBox, args: string[], input = ''): { code: number
     return { code: done.status, text: `${done.stdout}${done.stderr}`.trim() }
 }
 
-export function closeBoxes(boxes: SshBox[]): void {
+export async function closeBoxes(boxes: SshBox[]): Promise<void> {
     for (const box of boxes) {
         for (const name of fs.existsSync(box.controlDir) ? fs.readdirSync(box.controlDir) : []) {
             spawnSync('/usr/bin/ssh', ['-F', '/dev/null', '-O', 'exit', '-o', `ControlPath=${path.join(box.controlDir, name)}`, 'x'], { stdio: 'ignore', timeout: 3_000 })
         }
         box.stop()
-        fs.rmSync(box.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+        await removeFolder(box.root)
     }
 }

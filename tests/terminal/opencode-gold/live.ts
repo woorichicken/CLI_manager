@@ -1,11 +1,12 @@
 import { execFile, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { hostname, tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 import { closeApp, launchAppWithWorkspaces, type LaunchResult, writeToTerminal } from '../helpers'
+import { removeFolder } from '../fixtures/remove-folder'
 import { provider, reply, skill } from './provider'
 
 const terminal = 't1830'
@@ -52,7 +53,7 @@ export async function live(group: string, run: (gold: Gold) => Promise<void>, pr
         } finally {
             if (gold?.app) await closeApp(gold.app)
             server.close()
-            rmSync(root, { recursive: true, force: true, maxRetries: 5 })
+            await removeFolder(root)
         }
     }
 }

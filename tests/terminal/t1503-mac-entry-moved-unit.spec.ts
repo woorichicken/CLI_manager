@@ -22,7 +22,7 @@ test.describe('T1503 a member\'s entry', () => {
         expect(await net.macs.get('Book')!.group.confirm([net.id('Office'), net.id('Studio')])).toEqual({ ok: true })
         await net.round(3)
     })
-    test.afterEach(() => net.close())
+    test.afterEach(async () => { await net.close() })
     const listed = (): string[] => net.macs.get('Book')!.hosts.list().map((host) => `${host.name}=${host.target}`).sort()
     const move = (target: string): void => {
         const { hosts } = net.macs.get('Book')!

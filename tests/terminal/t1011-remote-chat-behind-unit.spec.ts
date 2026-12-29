@@ -41,7 +41,7 @@ test('T1011 a long backlog counts after some seconds and stops counting once it 
         await expect.poll(() => remote.behind('s0'), { timeout: 1_000 }).toBe(false)
     } finally {
         remote.stop()
-        host.remove()
+        await host.remove()
     }
 })
 
@@ -59,7 +59,7 @@ test('T1011 a copy that keeps up never counts, also over a slow line that is bus
     } finally {
         clearInterval(talk)
         remote.stop()
-        host.remove()
+        await host.remove()
     }
 })
 
@@ -85,8 +85,8 @@ test('T1011 a host that answers nothing counts: from the first request on, and a
         expect(never.same(remotes[0], 0)).toBe(true)
     } finally {
         remotes.forEach((remote) => remote.stop())
-        never.remove()
-        once.remove()
+        await never.remove()
+        await once.remove()
     }
 })
 
@@ -100,7 +100,7 @@ test('T1011 a request that is cut before this session’s part counts too', asyn
         expect(await saysBehind(remote, 's1', 15_000)).toBeGreaterThanOrEqual(REMOTE_SILENT_AFTER_MS - 100)
     } finally {
         remote.stop()
-        host.remove()
+        await host.remove()
     }
 })
 
@@ -127,7 +127,7 @@ test('T1011 a dropped connection does not count, and the count starts over when 
     } finally {
         Date.now = clock
         remote.stop()
-        host.remove()
+        await host.remove()
     }
 })
 
@@ -146,7 +146,7 @@ test('T1011 a host that answers but cannot tell of a session (no lsof for Codex)
         expect(host.same(remote, 1)).toBe(false)
     } finally {
         remote.stop()
-        host.remove()
+        await host.remove()
     }
 })
 

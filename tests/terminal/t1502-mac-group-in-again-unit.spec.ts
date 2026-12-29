@@ -18,7 +18,7 @@ import { ownLogin, sshRun } from './fixtures/ssh-box'
 
 let net: GroupSshNet
 test.beforeEach(() => { net = new GroupSshNet() })
-test.afterEach(() => net.close())
+test.afterEach(async () => { await net.close() })
 
 /** «Add a Mac» on `on`, wired as the app does it. */
 function addMac(on: string, to: string): AddMac {
