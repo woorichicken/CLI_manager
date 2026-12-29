@@ -33,6 +33,7 @@ export function RuleDialog({ rules, original, message, onClose, onSave }: RuleDi
     return createPortal(
         <Dialog title={title} role="dialog" aria-modal="true" aria-label={title} layer={{ ref: layer, style: { zIndex: 10000 } }} ref={dialog}
             onKeyDown={event => {
+                if (event.key === 'Enter' && event.nativeEvent.isComposing) event.preventDefault()
                 if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
                     event.preventDefault()
                     event.stopPropagation()

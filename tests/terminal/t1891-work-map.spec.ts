@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { composeAndPress } from './fixtures/compose'
 import { closeApp, launchAppWithWorkspaces, resizeMainWindow, setMainWindowSeen, waitForBufferText, writeToTerminal, REPO_ROOT } from './helpers'
 
 test('T1891 a reply from Work reaches the agent once and opens only its memo on the Map', async () => {
@@ -48,6 +49,9 @@ test('T1891 a reply from Work reaches the agent once and opens only its memo on 
         await panel.getByTestId('chat-composer').focus()
         await page.keyboard.press(mod + '+f')
         await expect(panel.getByTestId('chat-find-input')).toBeFocused()
+        await composeAndPress(panel.getByTestId('chat-find-input'), '한', 'Escape')
+        await composeAndPress(panel.getByTestId('chat-composer'), '한', 'Escape')
+        await expect(panel).toBeVisible()
         await page.keyboard.press(mod + '+j')
         await expect(panel.locator('[data-session-memo-panel="artist"]')).toBeVisible()
         await expect(page.locator('[data-session-memo-panel="lead"]')).toHaveCount(0)

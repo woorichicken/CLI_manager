@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Check, ChevronDown, ChevronUp, ClipboardList, HelpCircle, ShieldQuestion, Terminal as TerminalIcon, X } from 'lucide-react'
 import type { ChatTransport, PromptAnswer, PromptMenu, PromptOption } from '../../../../shared/conversation'
+import { Button, Input } from '../ui'
 
 /**
  * The agent's question menu as a card at the bottom of the chat (ovis puts it
@@ -188,13 +189,17 @@ export function PromptCard({
                     {custom && prompt.answerable && !customInComposer && (
                         <form
                             className="chat-prompt-custom"
+                            onKeyDown={(event) => {
+                                // the Enter that ends a Korean syllable does not answer
+                                if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.preventDefault()
+                            }}
                             onSubmit={(event) => {
                                 event.preventDefault()
                                 if (multi) sendTicks()
                                 else if (customText.trim()) void answer({ signature: prompt.signature, customText })
                             }}
                         >
-                            <input
+                            <Input
                                 value={customText}
                                 onChange={(event) => setCustomText(event.target.value)}
                                 placeholder={prompt.kind === 'plan' ? 'Tell Claude what to change…' : multi ? 'Add your own answer (optional)…' : 'Type your own answer…'}
@@ -202,34 +207,34 @@ export function PromptCard({
                                 disabled={busy}
                             />
                             {!multi && (
-                                <button type="submit" disabled={busy || !customText.trim()} data-testid="chat-prompt-custom-send">
+                                <Button type="submit" variant="primary" disabled={busy || !customText.trim()} data-testid="chat-prompt-custom-send">
                                     {prompt.kind === 'plan' ? 'Send' : 'Answer'}
-                                </button>
+                                </Button>
                             )}
                         </form>
                     )}
                     {multi && (
-                        <button
-                            type="button"
+                        <Button
+                            variant="primary"
                             className="chat-prompt-multi-submit"
                             data-testid="chat-prompt-multi-submit"
                             disabled={busy || (ticked.length === 0 && !customText.trim())}
                             onClick={sendTicks}
                         >
                             {prompt.submitRow!.label} · {ticked.length + (customText.trim() ? 1 : 0)} picked
-                        </button>
+                        </Button>
                     )}
                     {picked !== null && (
                         <div className="chat-prompt-picked" data-testid="chat-prompt-picked" role="status">
                             <span>
                                 Option {picked} picked — <kbd>Enter</kbd> confirms · <kbd>Esc</kbd> cancels
                             </span>
-                            <button type="button" data-testid="chat-prompt-confirm" disabled={busy} onClick={onConfirmPick}>
-                                <Check size={12} aria-hidden="true" /> Confirm
-                            </button>
-                            <button type="button" onClick={onCancelPick} aria-label="Cancel">
-                                <X size={12} aria-hidden="true" />
-                            </button>
+                            <Button data-testid="chat-prompt-confirm" disabled={busy} onClick={onConfirmPick}>
+                                <Check aria-hidden="true" /> Confirm
+                            </Button>
+                            <Button iconOnly onClick={onCancelPick} aria-label="Cancel">
+                                <X aria-hidden="true" />
+                            </Button>
                         </div>
                     )}
                 </div>

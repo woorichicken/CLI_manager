@@ -5,6 +5,7 @@ import { formatTokens, modelLabel, todoProgress, type TodoItem } from './chatLib
 import { TodoList } from './WorkBlock'
 import { chatZoom } from './chatZoom'
 import { isMac } from '../../utils/platform'
+import { Button } from '../ui'
 
 /**
  * The quiet row under the message box: the model and its reasoning effort, how full the context
@@ -248,13 +249,11 @@ export function ModelChip({
                         <p>{refused}</p>
                         <div className="chat-confirm-actions">
                             {onOpenTerminal && (
-                                <button type="button" className="chat-confirm-primary" data-testid="chat-model-open-terminal" onClick={() => (onOpenTerminal(), close())}>
+                                <Button className="chat-confirm-primary" data-testid="chat-model-open-terminal" onClick={() => (onOpenTerminal(), close())}>
                                     Open Terminal
-                                </button>
+                                </Button>
                             )}
-                            <button type="button" onClick={close}>
-                                Close
-                            </button>
+                            <Button onClick={close}>Close</Button>
                         </div>
                     </div>
                 ) : confirm ? (
@@ -273,12 +272,10 @@ export function ModelChip({
                         </p>
                         {working && <p className="chat-confirm-note">The agent is working: the command waits for the turn to end.</p>}
                         <div className="chat-confirm-actions">
-                            <button type="button" className="chat-confirm-primary" data-testid="chat-model-confirm-ok" disabled={running} onClick={() => void run(confirm.text)}>
+                            <Button variant="primary" className="chat-confirm-primary" data-testid="chat-model-confirm-ok" disabled={running} onClick={() => void run(confirm.text)}>
                                 {confirm.text === '/model' ? 'Open the picker' : `Use ${confirm.label}`}
-                            </button>
-                            <button type="button" data-testid="chat-model-confirm-cancel" onClick={() => setConfirm(null)}>
-                                Cancel
-                            </button>
+                            </Button>
+                            <Button data-testid="chat-model-confirm-cancel" onClick={() => setConfirm(null)}>Cancel</Button>
                         </div>
                     </div>
                 ) : (
@@ -411,8 +408,7 @@ export function ContextChip({ meta, canCompact, onCompact }: { meta: Conversatio
                     </p>
                     <p>{detail}</p>
                     <div className="chat-confirm-actions">
-                        <button
-                            type="button"
+                        <Button
                             className="chat-confirm-primary"
                             data-testid="chat-compact"
                             disabled={!canCompact}
@@ -420,7 +416,7 @@ export function ContextChip({ meta, canCompact, onCompact }: { meta: Conversatio
                             onClick={() => (onCompact(), setOpen(false))}
                         >
                             Compact now
-                        </button>
+                        </Button>
                     </div>
                 </div>
             </Popover>

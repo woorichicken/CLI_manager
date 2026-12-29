@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { CornerUpLeft, X } from 'lucide-react'
 import { splitReply, type FileComment, type ReplyTo } from '../../../../shared/replyTo'
+import { Button } from '../ui'
 import { useChatActions } from './chatContext'
 import { clockTime } from './chatLib'
 
@@ -16,9 +17,9 @@ function QuoteCard({ kind, who, title, quote, onRemove }: { kind: 'reply' | 'com
                 </span>
                 <span className="chat-reply-words">{oneLine(quote)}</span>
             </div>
-            <button type="button" className="chat-reply-remove" data-testid={`chat-${kind}-remove`} title="Take the quote off" aria-label="Take the quote off" onPointerDown={(event) => event.preventDefault()} onClick={onRemove}>
-                <X size={14} />
-            </button>
+            <Button iconOnly className="chat-reply-remove" data-testid={`chat-${kind}-remove`} title="Take the quote off" aria-label="Take the quote off" onPointerDown={(event) => event.preventDefault()} onClick={onRemove}>
+                <X />
+            </Button>
         </div>
     )
 }

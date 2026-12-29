@@ -1,4 +1,5 @@
 import { expect } from '@playwright/test'
+import { composeAndPress } from './fixtures/compose'
 import { workTest as test } from './fixtures/work-list'
 
 const findKey = process.platform === 'darwin' ? 'Meta+f' : 'Control+f'
@@ -34,6 +35,8 @@ test('T1893 search by either name, all words and NFC, combined with filters and 
     await field.fill('review')
     await page.locator('[data-board-card="review"]').click()
     const panel = page.locator('[data-session-peek="review"]')
+    await composeAndPress(panel.getByTestId('chat-composer'), '한', 'Escape')
+    await expect(panel).toBeVisible()
     await panel.getByTestId('chat-composer').focus()
     await page.keyboard.press(findKey)
     await expect(panel.getByTestId('chat-find-input')).toBeFocused()

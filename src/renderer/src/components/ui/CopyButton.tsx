@@ -5,10 +5,13 @@ import clsx from 'clsx'
 interface CopyButtonProps extends ComponentPropsWithRef<'button'> {
     label: string
     value: string
+    /** Only the picture says the result, the words are read out: for a row of buttons, where none may move. */
+    keepWidth?: boolean
 }
 
 export function CopyButton({ label, value, onClick, ...props }: CopyButtonProps) {
     const [result, setResult] = useState<'Copied' | 'Could not copy' | null>(null)
+    const [resultId, setResultId] = useState(0)
     const attempt = useRef(0)
     const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
     useEffect(() => {
@@ -31,11 +34,12 @@ export function CopyButton({ label, value, onClick, ...props }: CopyButtonProps)
         }
         if (attempt.current !== id) return
         setResult(copied ? 'Copied' : 'Could not copy')
+        setResultId(id)
         timer.current = setTimeout(() => setResult(null), 1500)
     }
 
     return (
-        <CopyControl {...props} label={label} result={result}
+        <CopyControl {...props} label={label} result={result} resultId={resultId}
             onClick={event => {
                 onClick?.(event)
                 if (!event.defaultPrevented) void copy()
@@ -44,14 +48,15 @@ export function CopyButton({ label, value, onClick, ...props }: CopyButtonProps)
 }
 
 /** The gallery can show both outcomes without touching the clipboard. */
-export function CopyControl({ label, result, className, ...props }: Omit<CopyButtonProps, 'value'> & { result: 'Copied' | 'Could not copy' | null }) {
+export function CopyControl({ label, result, resultId, keepWidth, className, ...props }: Omit<CopyButtonProps, 'value'> & { result: 'Copied' | 'Could not copy' | null; resultId?: number }) {
     const Icon = !result ? Copy : result === 'Copied' ? Check : CircleAlert
     return (
         <button type="button" title={`Copy ${label}`} aria-label={`Copy ${label}`} {...props}
             className={clsx('ds-focus inline-flex h-7 shrink-0 items-center justify-center rounded-[5px] text-ds-control font-medium whitespace-nowrap hover:bg-white/5',
-                !result ? 'w-7 text-ds-ink-2' : ['gap-1.5 px-1.5', result === 'Copied' ? 'text-ds-success' : 'text-ds-danger'], className)}>
+                !result ? 'text-ds-ink-2' : result === 'Copied' ? 'text-ds-success' : 'text-ds-danger',
+                keepWidth ? 'relative w-7' : result ? 'gap-1.5 px-1.5' : 'w-7', className)}>
             <Icon size={14} aria-hidden />
-            <span role="status">{result}</span>
+            <span role="status" className={keepWidth ? 'sr-only' : undefined}>{result && <span key={resultId}>{result}</span>}</span>
         </button>
     )
 }

@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useState } from 'react'
-import { AlertTriangle, ArrowUp, Clock, Copy, Pencil, RotateCw, X } from 'lucide-react'
+import { AlertTriangle, ArrowUp, Clock, Pencil, RotateCw, X } from 'lucide-react'
 import { splitReply } from '../../../../shared/replyTo'
+import { Button, CopyButton } from '../ui'
 import { MessageWords } from './ReplyCard'
 import { SCREEN_BEHIND_CODE, type ChatTransport, type ConversationSnapshot, type QueuedMessage, type UnsentMessage } from '../../../../shared/conversation'
 
@@ -159,25 +160,23 @@ export const QueuedMessages = forwardRef<QueuedMessagesHandle, {
                             </div>
                         ) : (
                         <div className="chat-queued-actions">
-                            <button type="button" data-testid="chat-queued-send-now" disabled={busy !== null} title="Send now — the agent reads it when it can" onClick={() => void sendNow(message)}>
-                                <ArrowUp size={12} aria-hidden="true" /> Send now
-                            </button>
-                            <button
-                                type="button"
+                            <Button data-testid="chat-queued-send-now" disabled={busy !== null} title="Send now — the agent reads it when it can" onClick={() => void sendNow(message)}>
+                                <ArrowUp aria-hidden="true" /> Send now
+                            </Button>
+                            <Button
+                                iconOnly
                                 data-testid="chat-queued-edit"
                                 title="Edit — back into the box"
                                 aria-label="Edit queued message"
                                 disabled={busy !== null}
                                 onClick={() => void edit(message)}
                             >
-                                <Pencil size={12} />
-                            </button>
-                            <button type="button" title="Copy message" aria-label="Copy message" onClick={() => void navigator.clipboard.writeText(splitReply(message.text).words).catch(() => undefined)}>
-                                <Copy size={12} />
-                            </button>
-                            <button type="button" data-testid="chat-queued-discard" title="Discard" aria-label="Discard queued message" disabled={busy !== null} onClick={() => void discard(message)}>
-                                <X size={12} />
-                            </button>
+                                <Pencil />
+                            </Button>
+                            <CopyButton keepWidth label="message" value={splitReply(message.text).words} />
+                            <Button iconOnly data-testid="chat-queued-discard" title="Discard" aria-label="Discard queued message" disabled={busy !== null} onClick={() => void discard(message)}>
+                                <X />
+                            </Button>
                         </div>
                         )}
                     </li>
@@ -200,19 +199,17 @@ export const QueuedMessages = forwardRef<QueuedMessagesHandle, {
                             ) : (
                                 <div className="chat-queued-actions">
                                     {message.reason !== 'not_submitted' && message.reason !== 'left_input' && message.reason !== 'not_known' && (
-                                        <button type="button" data-testid="chat-unsent-retry" disabled={busy !== null} title="Retry — send it again from here" onClick={() => void sendNow(message)}>
-                                            <RotateCw size={12} aria-hidden="true" /> Retry
-                                        </button>
+                                        <Button data-testid="chat-unsent-retry" disabled={busy !== null} title="Retry — send it again from here" onClick={() => void sendNow(message)}>
+                                            <RotateCw aria-hidden="true" /> Retry
+                                        </Button>
                                     )}
-                                    <button type="button" data-testid="chat-unsent-edit" title="Edit — back into the box" aria-label="Edit message not sent" disabled={busy !== null} onClick={() => void edit(message)}>
-                                        <Pencil size={12} />
-                                    </button>
-                                    <button type="button" title="Copy message" aria-label="Copy message" onClick={() => void navigator.clipboard.writeText(splitReply(message.text).words).catch(() => undefined)}>
-                                        <Copy size={12} />
-                                    </button>
-                                    <button type="button" data-testid="chat-unsent-discard" title="Discard" aria-label="Discard message not sent" disabled={busy !== null} onClick={() => void discard(message)}>
-                                        <X size={12} />
-                                    </button>
+                                    <Button iconOnly data-testid="chat-unsent-edit" title="Edit — back into the box" aria-label="Edit message not sent" disabled={busy !== null} onClick={() => void edit(message)}>
+                                        <Pencil />
+                                    </Button>
+                                    <CopyButton keepWidth label="message" value={splitReply(message.text).words} />
+                                    <Button iconOnly data-testid="chat-unsent-discard" title="Discard" aria-label="Discard message not sent" disabled={busy !== null} onClick={() => void discard(message)}>
+                                        <X />
+                                    </Button>
                                 </div>
                             )}
                         </li>
