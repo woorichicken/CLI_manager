@@ -1,0 +1,51 @@
+name: Bug report
+description: Something does not work the way it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Remove tokens, passwords and private paths from logs and screenshots.
+        For a security problem, use the [private form](https://github.com/woorichicken/CLI_manager/security/advisories/new) instead.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a workspace
+        2. Start a new session with …
+        3. …
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: CLI Manager version
+      description: Shown in Settings.
+      placeholder: v1.67.0
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and Mac
+      placeholder: macOS 26.1, Apple Silicon
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Agent and its version
+      description: Only if the problem involves one.
+      placeholder: Claude Code 2.1.357
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or logs

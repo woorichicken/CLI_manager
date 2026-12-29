@@ -9,6 +9,10 @@ Thank you for your interest in contributing! This document covers how to report 
 3. Include steps to reproduce, expected behavior, and actual behavior.
 4. Attach screenshots or logs if applicable.
 
+For a security problem, do not open an issue. Follow [SECURITY.md](./SECURITY.md) instead.
+
+Everyone taking part is expected to follow the [Code of Conduct](./CODE_OF_CONDUCT.md).
+
 ## Submitting a Pull Request
 
 1. Fork the repository and create a new branch from `main`:
