@@ -12,6 +12,7 @@ const ENTRY = `
 import { createRoot } from 'react-dom/client'
 ${CHECKLISTS_VIEW}
 localStorage.clear()
+localStorage.setItem('checklists-done-open', 'true')
 const day = (offset: number) => { const d = new Date(); d.setDate(d.getDate() + offset); return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-') }
 const ask = (id: string) => ({ id, text: 'Which one?', replies: ['A', 'B'], at: 1 })
 const base = { client: 'app', createdAt: 1, updatedAt: 1 }

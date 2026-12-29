@@ -1,5 +1,10 @@
 import { expect, test, type Locator } from '@playwright/test'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { readPrompt, answerSteps, KEYS } from '../../src/main/promptScreen'
+import { readOpencodePrompt } from '../../src/main/opencodePrompt'
+import { screens } from './fixtures/opencode/2.5.1/permissions.json'
+import type { PromptAnswer } from '../../src/shared/conversation'
 import { MAC, PHONE } from './fixtures/chat-parts-page'
 import { openComponentPage, type ComponentPage } from './fixtures/component-page'
 
@@ -40,7 +45,7 @@ let revision = 1
 const sent = []
 const change = values => { Object.assign(prompt, values); revision++; update() }
 const transport = {
-    getConversation: async id => ({sessionId: id, sessionName: 'Sample', agent: 'claude', turns, totalTurns: turns.length,
+    getConversation: async id => ({sessionId: id, sessionName: 'Sample', agent: prompt.agent, turns, totalTurns: turns.length,
         working: false, queued: [], unsent: [], prompt: {...prompt}, revision, truncated: false, suggestion: null}),
     subscribe: (_, notify) => { update = notify; return () => {} },
     answerPrompt: async (_, answer) => { sent.push(answer)
@@ -210,6 +215,39 @@ test('T2039 no approval on scroll, a second click or a changed command under the
     await expect.poll(answers).toEqual([{signature: 'changed', optionIndex: 0}, {signature: 'next-1', optionIndex: 1}])
 })
 
+for (const [agent, file, reject, keys] of [
+    ['claude', 'claude-2.1.319-permission-bash', '4. No', [KEYS.down, KEYS.down, KEYS.down, KEYS.enter]],
+    ['codex', 'codex-0.166-exec-approval', '3. No, and tell Codex what to do differently', [KEYS.esc]]
+] as const) {
+    for (const [width, index] of [[1200, 0], [900, 1], [640, 0], [480, 1]] as const) {
+        test(`T2039 numbered quick approvals on ${agent} at ${width}`, async () => {
+            const screen = readFileSync(join(__dirname, 'fixtures/prompts', file + '.txt'), 'utf8').split('\n')
+            const prompt = readPrompt(screen, agent)!
+            const approve = agent === 'claude' ? '1. Yes' : '1. Yes, proceed'
+            const card = await show(width === 1200 ? 'main' : 'side', width, true)
+            await changePrompt(prompt)
+            const options = card.getByTestId('chat-prompt-option')
+            await expect(options.nth(1)).toContainText("don't ask again")
+            const quick = card.getByTestId('chat-prompt-quick')
+            if (process.env.T2039_SHOTS) {
+                if (await quick.count()) await expect(quick.first()).toBeEnabled()
+                await shot(agent + '-' + width)
+            }
+            await expect(quick).toHaveText(['Yes', 'No'], { timeout: 1000 })
+            for (const [i, name] of [approve, reject].entries()) {
+                await expect(quick.nth(i)).toHaveAttribute('title', name)
+                await expect(quick.nth(i)).toHaveAccessibleName(name)
+            }
+            await expect(options).toHaveCount(prompt.options.length)
+            expect(await card.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+            await quick.nth(index).click()
+            const sent = await answers() as PromptAnswer[]
+            expect(sent).toEqual([{ signature: prompt.signature, optionIndex: index ? prompt.options.length - 1 : 0 }])
+            expect(answerSteps(prompt, sent[0])).toEqual((index ? keys : [KEYS.enter]).map(key => ({ key })))
+        })
+    }
+}
+
 test('T2039 only short, plain, single-choice approvals have header actions', async () => {
     const card = await show('side', 640, true)
     const buttons = card.getByTestId('chat-prompt-quick')
@@ -223,6 +261,55 @@ test('T2039 only short, plain, single-choice approvals have header actions', asy
         await expect(buttons).toHaveCount(0)
         await set({ options, kind:'permission', multi:false })
         await expect(buttons).toHaveCount(3)
+    }
+})
+
+for (const [name, labels] of [['OpenCode', ['Allow once', 'Reject']], ['MCP', ['Accept', 'Decline', 'Cancel']]] as const) {
+    test('T2039 short approvals and rapid clicks on ' + name, async () => {
+        const card = await show('side', 900, true)
+        const prompt = name === 'OpenCode'
+            ? readOpencodePrompt(screens.always, (row, offset) => ({
+                bg: screens.always[row].startsWith('Allow once', offset) ? 'active' : 'normal', bold: false
+            }), 'sample')!.menu
+            : readPrompt(readFileSync(join(__dirname, 'fixtures/prompts/claude-2.1.319-mcp-elicitation.txt'), 'utf8').split('\n'), 'claude')!
+        await changePrompt(prompt)
+        const option = card.getByTestId('chat-prompt-option').first()
+        await expect(option).toContainText(labels[0])
+        await expect.soft(card.getByTestId('chat-prompt-quick')).toHaveText([...labels], { timeout: 1000 })
+        await option.click()
+        await option.dblclick()
+        expect(await answers()).toEqual([{ signature: prompt.signature, optionIndex: 0 }, { signature: 'next-1', optionIndex: 0 }])
+    })
+}
+
+test('T2039 only unambiguous pairs get numbered Yes and No actions on long menus', async () => {
+    const card = await show('side', 640, true)
+    const buttons = card.getByTestId('chat-prompt-quick')
+    const menu = (...labels: string[]) => labels.map((label, index) => ({ label, index, number: index + 1, selected: index === 0 }))
+    const options = menu('Yes', 'No')
+    await changePrompt({ options: menu('Yes, and always allow', 'No', 'Yes'), signature: 'reordered' })
+    await expect(buttons.first()).toHaveAccessibleName('3. Yes')
+    await expect(buttons.first()).toBeEnabled()
+    await buttons.first().focus()
+    for (const key of ['Enter', 'Escape']) {
+        const canceled = await buttons.first().evaluate((el, key) =>
+            !el.dispatchEvent(new KeyboardEvent('keydown', { key, isComposing: true, bubbles: true, cancelable: true })), key)
+        expect(canceled).toBe(true)
+    }
+    expect(await answers()).toEqual([])
+    await buttons.first().press('Enter')
+    await expect.poll(answers).toEqual([{ signature: 'reordered', optionIndex: 2 }])
+    for (const change of [{ multi: true }, { kind: 'question' }, { kind: 'plan' }, { kind: 'trust' },
+        { options: menu('Yes, and always allow', 'No') },
+        { options: menu('Yes', 'Yes', 'No, do not proceed') }, { options: menu('Yes', 'No', 'No, do not proceed') },
+        { options: menu('Yes', 'Nobody should proceed') }, { options: menu('Yes, proceed', 'No, do not proceed') },
+        { options: [{ ...options[0], description: 'and always allow' }, options[1]] },
+        { options: [options[0], { ...options[1], label: 'No, do not proceed', number: 1 }] },
+        { options: [options[0], { ...options[1], custom: true }] }]) {
+        await changePrompt(change)
+        await expect(buttons).toHaveCount(0)
+        await changePrompt({ options, kind: 'permission', multi: false })
+        await expect(buttons).toHaveCount(2)
     }
 })
 

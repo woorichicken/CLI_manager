@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainWindow, waitForBufferText } from './helpers'
+import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainWindow, termText, waitForBufferText, writeToTerminal } from './helpers'
 
 /**
  * T109 — question cards answered from the Chat view, and the Chat button of a session started from
@@ -160,6 +160,20 @@ test('T109 cards: question tabs, multiple choice, review, fold, plan, Codex appr
     await card.locator('[data-testid="chat-prompt-option"][data-index="1"]').click()
     await waitForBufferText(page, 't109-claude', 'CHOSE: Yes, manually approve edits', 10_000)
 
+    await expect(card).toHaveCount(0)
+    await send(page, 'ASK')
+    const quick = card.getByTestId('chat-prompt-quick')
+    await expect(quick).toHaveText(['Yes', 'No'])
+    await expect(card.getByTestId('chat-prompt-option').nth(1)).toContainText('always allow')
+    await writeToTerminal(page, 't109-claude', '\x1b[B')
+    await expect(card.locator('.chat-prompt-option.is-selected')).toHaveAttribute('data-index', '1')
+    await quick.first().click()
+    await expect.poll(() => termText(page, 't109-claude'), { timeout: 10_000 }).toMatch(/CHOSE: Yes\s*$/m)
+    await expect(card).toHaveCount(0)
+    await send(page, 'ASK')
+    await quick.last().click()
+    await waitForBufferText(page, 't109-claude', 'CHOSE: No', 10_000)
+
     // --- Q-6: Codex's command approval answers from the card; "No" is Esc -------------------------
     await selectSession(page, 'T109 Codex')
     await waitForBufferText(page, 't109-codex', 'OpenAI Codex (mock)', 20_000)
@@ -172,12 +186,12 @@ test('T109 cards: question tabs, multiple choice, review, fold, plan, Codex appr
     await expect(codexCard.getByTestId('chat-prompt-context')).toContainText('$ touch hello.txt')
     await expect(codexCard.getByTestId('chat-prompt-option')).toHaveText([/Yes, proceed$/, /don't ask again/, /No, and tell Codex/])
     await shotBoth(app, page, 'codex-approve')
-    await codexCard.locator('[data-testid="chat-prompt-option"][data-index="2"]').click()
+    await codexCard.getByTestId('chat-prompt-quick').last().click()
     await waitForBufferText(page, 't109-codex', 'CHOSE: esc', 10_000)
     await expect(codexCard).toHaveCount(0, { timeout: 10_000 })
     await send(page, 'APPROVE')
     await expect(codexCard).toHaveAttribute('data-answerable', 'true', { timeout: 10_000 })
-    await codexCard.locator('[data-testid="chat-prompt-option"][data-index="0"]').click()
+    await codexCard.getByTestId('chat-prompt-quick').first().click()
     await waitForBufferText(page, 't109-codex', 'CHOSE: option y', 10_000)
 
     // --- 390 wide: the terminal narrows, the CLIs wrap their dialogs; the cards still read and answer ---

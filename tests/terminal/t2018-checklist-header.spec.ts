@@ -29,6 +29,7 @@ test('T2018 the header prefers open work in the current project while the tab ke
             if (process.env.LISTS_SHOTS) await page.screenshot({ path: `${process.env.LISTS_SHOTS}/header-${width}.png` })
         }
         await expect(page.getByTestId('checklist-title')).toHaveText('Planning', { timeout: 1800 })
+        await page.getByRole('button', { name: /^Done \d/ }).click()
         await pickChecklist(page, 'Shipping')
         await expect(page.getByTestId('checklist-title')).toHaveText('Shipping')
         expect(await chip.getAttribute('data-checklist-id')).toBe('1')

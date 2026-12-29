@@ -75,6 +75,7 @@ test('T2051 a finished selection leaves the chip on the first starred open list 
         await expect(chip).toHaveAttribute('data-checklist-id', 'later')
         await chip.click()
         await expect(page.getByTestId('checklist-title')).toHaveText('Later')
+        await page.getByRole('button', { name: /^Done \d/ }).click()
         await expect(page.getByTestId('checklist-row')).toContainText(['Later', 'Soon', 'Sent', 'Done'])
     } finally {
         await close()

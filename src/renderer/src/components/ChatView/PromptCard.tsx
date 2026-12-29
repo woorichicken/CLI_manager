@@ -2,8 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, ChevronUp, ClipboardList, HelpCircle, ShieldQuestion, Terminal as TerminalIcon, X } from 'lucide-react'
 import type { ChatTransport, PromptAnswer, PromptMenu, PromptOption } from '../../../../shared/conversation'
 import { Button, Input } from '../ui'
+import { quickApprovalOptions } from './quickApprovals'
 
-const QUICK_LABEL_MAX = 12
 const APPROVAL_SETTLE_MS = 400
 
 /**
@@ -77,10 +77,8 @@ export function PromptCard({
     const terminalOnly = openCodePermission && !prompt.answerable
     const multi = prompt.multi && prompt.answerable && prompt.submitRow !== undefined
 
-    const quick = quickApprovals && !readOnly && !collapsed && prompt.answerable && prompt.kind === 'permission' && !prompt.multi &&
-        prompt.options.length >= 2 && prompt.options.length <= 3 &&
-        prompt.options.every(option => !option.custom && !option.description && option.checked === undefined &&
-            option.label.trim() && option.label.length <= QUICK_LABEL_MAX)
+    const actions = quickApprovals && !readOnly && !collapsed ? quickApprovalOptions(prompt) : null
+    const quick = actions !== null
     const [ready, setReady] = useState(false)
     const pressed = useRef<HTMLButtonElement | null>(null)
     const timer = useRef<number | undefined>(undefined)
@@ -125,6 +123,10 @@ export function PromptCard({
             className="chat-prompt"
             data-testid="chat-prompt-card"
             onKeyDown={event => {
+                if (quick && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) && (event.key === 'Enter' || event.key === 'Escape')) {
+                    event.preventDefault()
+                    event.stopPropagation()
+                }
                 if (event.target instanceof HTMLButtonElement && event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
             }}
             onScroll={quick ? pauseQuickAnswers : undefined}
@@ -138,10 +140,10 @@ export function PromptCard({
                 <span className="chat-prompt-question" data-testid="chat-prompt-question">
                     {prompt.question || 'The agent is waiting for an answer'}
                 </span>
-                {quick && (
-                    <div key={prompt.signature} className="chat-prompt-quick">
-                        {prompt.options.map(option => (
-                            <Button key={option.index} data-testid="chat-prompt-quick" disabled={busy || !ready}
+                {actions && (
+                    <div key={sessionId + prompt.signature} className="chat-prompt-quick">
+                        {actions.map(({ option, label, name }) => (
+                            <Button key={option.index} data-testid="chat-prompt-quick" title={name} aria-label={name} disabled={busy || !ready}
                                 onPointerDown={event => { pressed.current = event.currentTarget.disabled ? null : event.currentTarget }}
                                 onPointerCancel={() => { pressed.current = null }}
                                 onClick={event => {
@@ -149,7 +151,7 @@ export function PromptCard({
                                     pressed.current = null
                                     if (event.detail === 0 || startedHere) choose(option, event.detail)
                                 }}>
-                                {option.label}
+                                {label}
                             </Button>
                         ))}
                     </div>
