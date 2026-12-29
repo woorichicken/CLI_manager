@@ -3011,6 +3011,8 @@ function ensureHomeWorkspace(checked?: { folder: string; exists: boolean }): Wor
                     id: uuidv4(),
                     name: 'Main',
                     cwd: homePath,
+                    createdAt: Date.now(),
+                    terminalStarted: false,
                     type: 'regular'
                 }
             ],
@@ -4358,6 +4360,8 @@ app.whenReady().then(async () => {
                     id: uuidv4(),
                     name: 'Main',
                     cwd: dirPath,
+                    createdAt: Date.now(),
+                    terminalStarted: false,
                     type: 'regular'
                 }
             ],
@@ -4416,6 +4420,8 @@ app.whenReady().then(async () => {
         if (!workspace) return null
 
         const newSession: TerminalSession = {
+            createdAt: Date.now(),
+            terminalStarted: false,
             id: uuidv4(),
             name: sessionName || 'Terminal',
             cwd: workspace.path,
@@ -4529,6 +4535,8 @@ app.whenReady().then(async () => {
                         id: uuidv4(),
                         name: 'Main',
                         cwd: worktreePath,
+                        createdAt: Date.now(),
+                        terminalStarted: false,
                         type: 'regular'
                     }
                 ],
@@ -4929,6 +4937,8 @@ app.whenReady().then(async () => {
                     id: uuidv4(),
                     name: 'Main',
                     cwd: playgroundPath,
+                    createdAt: Date.now(),
+                    terminalStarted: false,
                     type: 'regular'
                 }
             ],

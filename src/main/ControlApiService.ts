@@ -362,6 +362,8 @@ export interface ApiTemplate {
 
 export interface ApiSession {
     id: string
+    createdAt: string | null
+    terminalStarted: boolean | null
     pinned: boolean
     name: string
     workspaceId: string
@@ -1061,11 +1063,26 @@ export class ControlApiService {
             this.withoutTheirAgent.delete(id)
         })
         deps.terminals.events.on('directInput', (id: string) => this.noteWorkInput(id))
-        const opening = (typed: boolean) => (id: string): void => {
+        const opening = (id: string, typed: boolean): void => {
             if (deps.reopenPending?.(id)) this.reopening.set(id, { since: Date.now(), typed })
         }
-        deps.terminals.events.on('created', opening(false))
-        deps.terminals.events.on('startCommandTyped', opening(true))
+        deps.terminals.events.on('created', (id: string) => {
+            opening(id, false)
+            // Daemon PTYs subscribe to output and exit only after every created listener returns.
+            try {
+                const workspaces = this.workspaces()
+                for (const workspace of workspaces) {
+                    const session = workspace.sessions.find(s => s.id === id)
+                    if (!session || session.terminalStarted) continue
+                    session.terminalStarted = true
+                    deps.store.set('workspaces', workspaces)
+                    break
+                }
+            } catch {
+                console.warn('[control-api] Could not save the terminal start.')
+            }
+        })
+        deps.terminals.events.on('startCommandTyped', (id: string) => opening(id, true))
         deps.terminals.events.on('restoreInputFinished', (id: string) => {
             if (this.reopening.get(id)?.typed === false) this.reopening.delete(id)
         })
@@ -1613,6 +1630,8 @@ export class ControlApiService {
             throw new ControlApiError(409, 'session_exists', 'A session with that id is already here.')
         }
         const session: TerminalSession = {
+            createdAt: Date.now(),
+            terminalStarted: false,
             id: input.fixedId ?? uuidv4(),
             ...(input.fixedId && input.pinned ? { isPinned: true } : {}),
             name: (input.name?.trim() || template?.name || 'AI Terminal').slice(0, MAX_NAME_LENGTH),
@@ -1769,6 +1788,8 @@ export class ControlApiService {
     private async openForkNow(input: ForkOpenInput, began: (sessionId: string) => void): Promise<ForkOpenResult> {
         const { workspace, session: parent } = this.requireSession(input.parentId)
         const session: TerminalSession = {
+            createdAt: Date.now(),
+            terminalStarted: false,
             id: uuidv4(),
             name: input.name.slice(0, MAX_NAME_LENGTH),
             cwd: parent.cwd || workspace.path,
@@ -5289,6 +5310,8 @@ export class ControlApiService {
         const hook = this.deps.hookStatus(session.id)
         return {
             ...this.metadata(session),
+            createdAt: session.createdAt == null ? null : new Date(session.createdAt).toISOString(),
+            terminalStarted: session.terminalStarted ?? null,
             pinned: session.isPinned === true,
             workspaceId: workspace.id,
             workspaceName: workspace.name,

@@ -38,6 +38,8 @@ export interface IPCResult<T> {
 
 export interface TerminalSession {
     id: string
+    createdAt?: number
+    terminalStarted?: boolean
     name: string
     cwd: string
     type: 'regular' | 'worktree'
