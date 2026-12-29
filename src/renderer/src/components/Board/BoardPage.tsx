@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SessionScreenState, Workspace, WorkspaceFolder } from '../../../../shared/types'
 import type { ChatPreferences } from '../../../../shared/conversation'
 import { parseSessionWorkRole } from '../../../../shared/sessionLabels'
+import { useHostCatalogHosts } from '../../hooks/useHostCatalog'
+import { withHostParents } from '../../utils/otherMacs'
 import { useSessionRelations } from '../../hooks/useSessionRelations'
 import { useAllSessionScreenStatuses } from '../../hooks/useSessionScreenStatus'
 import { useBoardPeeks } from '../../hooks/useBoardPeeks'
@@ -135,7 +137,8 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
     const ids = useMemo(() => sessions.map(session => session.id), [sessions])
     const allEntries = useMemo(() => workspaces.flatMap(workspace => (workspace.sessions ?? []).map(session => ({ workspace, session }))), [workspaces])
     const sessionById = useMemo(() => new Map(allEntries.map(({ session }) => [session.id, session])), [allEntries])
-    const forest = useMemo(() => sessionForestFor(relations, entries), [relations, entries])
+    const hosts = useHostCatalogHosts()
+    const forest = useMemo(() => sessionForestFor(withHostParents(relations, entries, hosts), entries), [relations, entries, hosts])
     const treeRows = useMemo(() => forest.rows.map(row => ({ id: row.session.id, depth: row.depth })), [forest])
     const roots = useMemo(() => treeFromRows(treeRows), [treeRows])
     const nodes = useMemo(() => nodeIndex(roots), [roots])

@@ -9,7 +9,7 @@ import { usePageTabFocus } from '../../hooks/usePageTabFocus'
 import { sessionTreeFor, unlistedSessionIds, withoutThreadSessions, type RelatedOrder } from '../../utils/relatedSessions'
 import { orderForAllSessions, sessionsInSidebarOrder } from '../../utils/sessionNavigation'
 import { formatAgo } from '../../utils/board'
-import { mergedForest, withoutRowsUnder, type OtherMacSession } from '../../utils/otherMacs'
+import { groupForestByMac, withHostParents, withoutRowsUnder, type OtherMacSession } from '../../utils/otherMacs'
 import { useHostCatalogHosts } from '../../hooks/useHostCatalog'
 import { catalogRowState } from '../../../../shared/hostCatalog'
 import { OtherMacCard } from './OtherMacCard'
@@ -118,11 +118,18 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         }
         return bots.sort((a, b) => a.name.localeCompare(b.name)).map(bot => bot.id)
     }, [listedEntries, remoteBotMarks])
-    const forestRelations = useMemo(() => withoutParentsOf(relations, new Set(botIds)), [relations, botIds])
+    const otherHosts = useHostCatalogHosts()
+    const aroundId = scope.around
+    const hostRelations = useMemo(
+        () => withHostParents(relations, listedEntries, otherHosts, aroundId ? 'around' : 'all'),
+        [relations, listedEntries, otherHosts, aroundId]
+    )
     const { hide } = useMapHidden()
     // The tree on screen says what a branch is: All draws the bots apart, Around draws them under who opened them.
-    const aroundId = scope.around
-    const drawnRelations = aroundId ? relations : forestRelations
+    const drawnRelations = useMemo(
+        () => aroundId ? hostRelations : withoutParentsOf(hostRelations, new Set(botIds)),
+        [aroundId, hostRelations, botIds]
+    )
     const hidden = useMemo(() => hiddenSessionIds(hide, workspaces, listedEntries, drawnRelations), [hide, workspaces, listedEntries, drawnRelations])
     const entries = useMemo(
         () => (hidden.size === 0 ? listedEntries : listedEntries.filter(entry => !hidden.has(entry.session.id))),
@@ -135,14 +142,18 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         return map
     }, [workspaces])
     const botFaces = useBotFaces()
-    // Another Mac's sessions this Mac cannot open hang in the whole map where the sidebar's Tree puts them (decision 0030);
-    // Around is one session of this Mac and its own relations.
-    const otherHosts = useHostCatalogHosts()
-    const merged = useMemo(() => {
-        if (aroundId) return null
-        const relationsHere = hidden.size === 0 ? forestRelations : bridgedRelations(forestRelations, hidden, new Set(index.keys()))
-        return mergedForest(relationsHere, entries, withoutRowsUnder(otherHosts, hidden))
-    }, [aroundId, hidden, forestRelations, index, entries, otherHosts])
+    const mapRelations = useMemo(() => {
+        if (hidden.size === 0) return drawnRelations
+        const present = new Set(index.keys())
+        if (!aroundId) for (const host of otherHosts) for (const row of host.rows) present.add(row.id)
+        const bridged = new Set(hidden)
+        if (aroundId) bridged.delete(aroundId)
+        return bridgedRelations(drawnRelations, bridged, present)
+    }, [drawnRelations, index, otherHosts, hidden, aroundId])
+    const merged = useMemo(
+        () => aroundId ? null : groupForestByMac(mapRelations, entries, withoutRowsUnder(otherHosts, hidden)),
+        [aroundId, hidden, mapRelations, entries, otherHosts]
+    )
     const others = useMemo(() => {
         const map = new Map<string, OtherMacSession>()
         for (const row of merged ? [...merged.rows, ...merged.macs.flatMap(group => group.rows)] : []) if (row.other) map.set(row.id, row.other)
@@ -194,15 +205,6 @@ export function MapPage(props: MapPageProps): React.ReactElement {
 
     const hiddenCount = countHidden(hidden, hide, listedEntries, around)
     const shownWorkspaces = useMemo(() => withoutHiddenSessions(workspaces, hidden, around), [workspaces, hidden, around])
-    const mapRelations = useMemo(() => {
-        const base = around ? relations : forestRelations
-        if (hidden.size === 0) return base
-        const present = new Set<string>()
-        for (const workspace of workspaces) for (const session of workspace.sessions ?? []) present.add(session.id)
-        const bridged = new Set(hidden)
-        if (around) bridged.delete(around)
-        return bridgedRelations(base, bridged, present)
-    }, [relations, forestRelations, workspaces, hidden, around])
     const tree = useMemo(
         () => (around ? sessionTreeFor(mapRelations, around, shownWorkspaces, order, recentIds) : null),
         [mapRelations, around, shownWorkspaces, order, recentIds]

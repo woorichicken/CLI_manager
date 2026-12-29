@@ -1,4 +1,4 @@
-import type { SessionRelation } from '../../../shared/types'
+import type { SessionRelation, TerminalSession } from '../../../shared/types'
 import type { HostCatalogRow, HostReachView } from '../../../shared/hostCatalog'
 import { sessionForestFor, splitTreeRelations, type ForestEntry } from './relatedSessions'
 
@@ -32,40 +32,87 @@ export interface MergedForest<E extends ForestEntry> {
 
 type Leaf<E> = ForestEntry & { own?: E; other?: OtherMacSession }
 
-/**
- * This Mac's sessions and the other Macs' list rows as one set of trees, by the sidebar Tree's own rules
- * (`sessionForestFor`): a list row sits under the session above it, whichever Mac runs that one. A session here keeps
- * the parent it has here; it goes under another Mac's row only when it has none.
- */
+type TreeSession = Pick<TerminalSession, 'id' | 'remote' | 'fromOtherMac'>
+
+export function withHostParents(
+    relations: SessionRelation[],
+    entries: readonly { session: TreeSession }[],
+    hosts: readonly HostReachView[],
+    scope: 'around' | 'all' = 'around'
+): SessionRelation[] {
+    if (!hosts.length) return relations
+    const own = new Map(entries.map(({ session }) => [session.id, session]))
+    const present = new Set(own.keys())
+    const wanted = new Map<string, string>()
+    for (const host of hosts) {
+        for (const row of host.rows) {
+            if (own.has(row.id)) continue
+            if (scope === 'all') present.add(row.id)
+            if (row.openedBy && !wanted.has(row.id)) wanted.set(row.id, row.openedBy)
+        }
+    }
+    for (const host of hosts) {
+        const runsOnHost = new Set(host.sessionIds)
+        for (const { id, under } of host.placed) {
+            const remote = own.get(id)?.remote
+            const owner = remote ? remote.host === host.target : runsOnHost.has(id)
+            if (!owner) continue
+            wanted.set(id, under)
+        }
+    }
+    for (const { session } of entries) {
+        const opener = session.fromOtherMac?.openedBy?.id
+        if (opener && !own.has(opener) && !wanted.has(session.id)) wanted.set(session.id, opener)
+    }
+    if (!wanted.size) return relations
+    const parents = new Map<string, string[]>()
+    for (const { from, to } of splitTreeRelations(relations, id => present.has(id)).tree) {
+        parents.set(to, [...(parents.get(to) ?? []), from])
+    }
+    const dismissed = new Set<string>()
+    for (const { from, to, dismissed: removed } of relations) {
+        if (!removed) continue
+        dismissed.add(from + '>' + to)
+        dismissed.add(to + '>' + from)
+        if (wanted.get(to) === from) wanted.delete(to)
+        if (wanted.get(from) === to) wanted.delete(from)
+    }
+    const links: SessionRelation[] = []
+    for (const [to, parent] of wanted) {
+        if (!present.has(to) || parents.has(to)) continue
+        let from: string | undefined = parent
+        const seen = new Set<string>()
+        while (from && !present.has(from) && !seen.has(from)) {
+            seen.add(from)
+            from = wanted.get(from)
+        }
+        if (!from || !present.has(from) || dismissed.has(from + '>' + to)) continue
+        const above = new Set([from])
+        for (const id of above) {
+            if (id === to) break
+            for (const ancestor of parents.get(id) ?? []) above.add(ancestor)
+        }
+        if (above.has(to)) continue
+        parents.set(to, [from])
+        links.push({ from, to, kind: 'opened', at: Number.MAX_SAFE_INTEGER - wanted.size + links.length, source: 'other-mac' })
+    }
+    return links.length ? [...relations, ...links] : relations
+}
+
 export function mergedForest<E extends ForestEntry>(relations: SessionRelation[], entries: E[], hosts: readonly HostReachView[]): MergedForest<E> {
-    const own = new Map(entries.map((entry) => [entry.session.id, entry]))
+    return groupForestByMac(withHostParents(relations, entries, hosts, 'all'), entries, hosts)
+}
+
+export function groupForestByMac<E extends ForestEntry>(relations: SessionRelation[], entries: E[], hosts: readonly HostReachView[]): MergedForest<E> {
+    const own = new Set(entries.map(entry => entry.session.id))
     const others = new Map<string, OtherMacSession>()
     for (const host of hosts) for (const row of host.rows) if (!own.has(row.id) && !others.has(row.id)) others.set(row.id, { row, host })
-
-    const hasParent = new Set(splitTreeRelations(relations, (id) => own.has(id)).tree.map((relation) => relation.to))
-    const wanted: Array<{ from: string; to: string }> = []
-    for (const { row } of others.values()) if (row.openedBy) wanted.push({ from: row.openedBy, to: row.id })
-    for (const host of hosts) for (const { id, under } of host.placed) wanted.push({ from: under, to: id })
-    for (const entry of entries) {
-        const opener = (entry.session as { fromOtherMac?: { openedBy?: { id: string } } }).fromOtherMac?.openedBy?.id
-        if (opener) wanted.push({ from: opener, to: entry.session.id })
-    }
-    const present = (id: string): boolean => own.has(id) || others.has(id)
-    const linked = new Set<string>()
-    const links: SessionRelation[] = []
-    for (const { from, to } of wanted) {
-        // two sessions here are related (or taken apart) by this Mac's own relations
-        if (!present(from) || !present(to) || (own.has(from) && own.has(to)) || hasParent.has(to) || linked.has(to)) continue
-        linked.add(to)
-        // after this Mac's own children, in the order that Mac listed them
-        links.push({ from, to, kind: 'opened', at: Number.MAX_SAFE_INTEGER - wanted.length + links.length, source: 'other-mac' })
-    }
 
     const leaves: Leaf<E>[] = [
         ...entries.map((entry): Leaf<E> => ({ session: { id: entry.session.id }, own: entry })),
         ...[...others].map(([id, other]): Leaf<E> => ({ session: { id }, other }))
     ]
-    const forest = sessionForestFor([...relations, ...links], leaves)
+    const forest = sessionForestFor(relations, leaves)
     const merged = ({ session, own: entry, other }: Leaf<E>, depth: number): MergedRow<E> => ({ id: session.id, depth, ...(entry ? { own: entry } : {}), ...(other ? { other } : {}) })
 
     const result: MergedForest<E> = { rows: [], unlinked: [], macs: hosts.map((host) => ({ host, rows: [] })) }

@@ -473,7 +473,8 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
             relations,
             listed.map((entry) => ({ ...entry, session: titled(entry.session) })),
             all.map((workspace) => ({ ...workspace, sessions: (workspace.sessions ?? []).map(titled) })),
-            id
+            id,
+            deps.otherMacs?.()
         )
     }
     // the Chat box's `@` menu (phoneMentions.ts): the Mac's «Sessions» group from the stored values, and file names

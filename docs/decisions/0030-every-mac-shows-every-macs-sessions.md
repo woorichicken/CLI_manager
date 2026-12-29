@@ -161,11 +161,16 @@ held the MacBook's 48 sessions, **one** of them with an opener; the phone on Jun
    whichever Mac runs that one — a session here that the MacBook's lead opened hangs under that lead and still opens. A
    tree that starts on another Mac is drawn under that Mac's name, after this Mac's own. The views that are not a tree
    (List, Folders) and the search have the same groups at the end of the list. The relations are drawn, never stored: a
-   parent here wins, and two sessions here are related by this Mac's relations only.
+   parent here wins. If there is none, Tree, Map (All and Around), Work and the phone's Related sheet use the parent
+   reported by the Mac running the child, even when both sessions open here. Seeing both sessions does not mean
+   this Mac saw one open the other. A pair taken apart here stays apart, and a link that would close a loop is skipped.
+   When a person removes a direct link in Around › List, this Mac records that choice even if only the other Mac knew
+   the link. The catalog and the offer to end sessions together still use this Mac's own relations.
 3. **Dark, with the reason.** A row that does not open is dimmed; a press says its state, its last line, when that was,
    and why — one reason, the one that stands in the way first. Folding a Mac never folds away a session that opens here.
 4. **Map as the Tree, Board not.** The Map is the same picture of who opened whom, so it has the rows as dimmed, dashed
    pills. The Board asks what needs a hand here; a card nobody can act on from this Mac only makes its columns longer.
+   Work (Tree and Teams) skips those rows on the way to the nearest parent this Mac can open, as Around does.
    A status filter leaves the rows out for the same reason.
 5. **The phone has the same trees** (switched on 2026-12-24, after the person saw the screens and said to go ahead). A
    phone paired with one Mac reads the names and masked last lines of the others' sessions, a view-only one too — the
