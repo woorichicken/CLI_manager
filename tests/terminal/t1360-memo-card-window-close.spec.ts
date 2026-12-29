@@ -10,7 +10,7 @@ import { MemosPage } from '@r/components/Memos/MemosPage'
 const workspaces = [{ id: 'w1', name: 'W', path: '/w', sessions: [{ id: 's1', name: 'One', memo: 'A' }, { id: 's2', name: 'Two', memo: 'Z' }] }]
 Object.assign(window, { api: {
     updateSessionMemo: (...call: unknown[]) => (window as never as { toMain: (...call: unknown[]) => Promise<void> }).toMain(...call),
-    onSessionScreenStatus: () => () => {}, getSessionScreenStatuses: async () => ({ enabled: false, running: true, statuses: [] }),
+    onSessionScreenStatus: () => () => {}, onYourTurn: () => () => {}, getYourTurn: async () => ({}), getSessionScreenStatuses: async () => ({ enabled: false, running: true, statuses: [] }),
     getWorkspaces: async () => workspaces, onClosedMemosChanged: () => () => {}, listClosedMemos: async () => []
 } })
 createRoot(document.getElementById('root')!).render(<MemosPage active workspaces={workspaces as never} folders={[]} paper={'yellow' as never} onShowSession={() => {}} onBack={() => {}} />)

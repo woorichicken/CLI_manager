@@ -37,7 +37,7 @@ Object.assign(window, {
         starMemoPage: async (id: string, pages: string[], index: number, on: boolean) => memos.star(id, pages, index, on) ?? closed.star(id, pages, index, on),
         onMemoStarred: (listener: typeof tellStars) => { tellStars = listener; return () => {} },
         onControlApiSession: (listener: typeof tellSession) => { tellSession = listener; return () => {} },
-        onSessionScreenStatus: () => () => {}, getSessionScreenStatuses: async () => ({ enabled: false, running: true, statuses: [] }),
+        onSessionScreenStatus: () => () => {}, onYourTurn: () => () => {}, getYourTurn: async () => ({}), getSessionScreenStatuses: async () => ({ enabled: false, running: true, statuses: [] }),
         listChatCommands: async () => [],
         getWorkspaces: async () => structuredClone(workspaces), onClosedMemosChanged: (listener: typeof tellClosed) => { tellClosed = listener; return () => {} }, listClosedMemos: async () => closed.list()
     }
