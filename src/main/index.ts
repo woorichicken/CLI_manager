@@ -1071,7 +1071,8 @@ const remoteClaudeAccountFor = (choice: RemoteHostClaudeAccount | undefined) => 
 // Remote sessions (decision 0018): ssh + tmux launchers, and the remote tmux session stopped when a
 // session is ended. Tests point ssh at a fake one — only in test mode, never in a person's app.
 const remoteSessions = new RemoteSessions({
-    ...(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? { sshBinary: process.env.CLIMANAGER_TEST_SSH } : {}),
+    sshBinary: remoteSshBinary,
+    hostOf: (id) => sessionById(id)?.remote?.host,
     // connected / 대기 / cannot connect, read from the terminal's own output: the host mark shows it
     onState: (sessionId, info) => {
         broadcast('remote-session-state', { sessionId, info })
@@ -7513,6 +7514,7 @@ app.on('will-quit', () => {
     finishedSessions?.stop()
     foreignSessions.stop()
     hostSessions.stop()
+    remoteSessions.stop()
     hostCatalog.stop()
     resourceHistory.stop()
     toldFolder.stop()

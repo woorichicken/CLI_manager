@@ -1,12 +1,13 @@
+import { probeSshFailure } from './RemoteHostCheck'
 import { groupSshArgs } from './group/groupFiles'
 import { execFileSync, spawn } from 'child_process'
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
-import type { RemoteConnectionInfo, RemoteConnectionState, RemoteTarget, RemoteTmuxRef } from '../shared/remoteSession'
+import type { RemoteConnectionInfo, RemoteConnectionState, RemoteTarget, RemoteTmuxRef, SshFailure } from '../shared/remoteSession'
 import { remoteSyncCommand } from './RemoteTranscripts'
 import type { PtyDaemonRemoteState } from './ptyDaemon/protocol'
-import { REMOTE_KEEPALIVE_COUNT, REMOTE_KEEPALIVE_SECONDS, REMOTE_TMUX_SOCKET, RemoteStateScanner, isValidRemoteHost, isValidRemoteSessionId, isValidTmuxName, nextRemoteState, remoteKillCommand, remoteLauncherScript, shQuote, sshConfigHosts } from '../shared/remoteSession'
+import { REMOTE_KEEPALIVE_COUNT, REMOTE_KEEPALIVE_SECONDS, REMOTE_TMUX_SOCKET, RemoteStateScanner, SSH_FAILURE_MESSAGE, isValidRemoteHost, isValidRemoteSessionId, isValidTmuxName, nextRemoteState, remoteKillCommand, remoteLauncherScript, shQuote, sshConfigHosts } from '../shared/remoteSession'
 
 /** One tmux session running on a host, offered to attach to (New session › Where › a host, ④). */
 export interface RemoteTmuxSession extends RemoteTmuxRef {
@@ -46,10 +47,23 @@ export interface RemoteSessionsOptions {
     dir?: string
     /** The ssh program. Tests point it at a fake one; the app uses `ssh` from PATH. */
     sshBinary?: string
+    /** Stored ssh destination, also available for launchers adopted from the daemon. */
+    hostOf?: (sessionId: string) => string | undefined
     /** The person's ssh config, read for the host list. Defaults to ~/.ssh/config. */
     sshConfigPath?: string
     /** A remote session's connection changed, or its next try (null: its terminal is gone). */
     onState?: (sessionId: string, info: RemoteConnectionInfo | null) => void
+}
+
+const PROBE_INTERVAL_MS = 30_000
+
+interface HostProbe {
+    host: string
+    sessions: Set<string>
+    nextAt: number
+    failure?: SshFailure
+    running?: AbortController
+    timer?: NodeJS.Timeout
 }
 
 interface LiveRemote {
@@ -60,6 +74,9 @@ interface LiveRemote {
     since: number
     /** when the launcher tries again, from its `waiting:<s>` marker */
     retryAt?: number
+    failure?: SshFailure
+    probe?: HostProbe
+    ignoreProbe?: AbortController
     /** the last time main ended this connection (stale after a sleep) */
     retryAskedAt?: number
     /** when the last marker came (cleared when main ends a connection — a marker after it shows the end took) */
@@ -91,7 +108,12 @@ export class RemoteSessions {
     /** Remote terminals started in this run, with the connection their own output reports. */
     private readonly live = new Map<string, LiveRemote>()
 
+    private readonly hostOf?: RemoteSessionsOptions['hostOf']
+    private readonly probes = new Map<string, HostProbe>()
+    private stopped = false
+
     constructor(options: RemoteSessionsOptions = {}) {
+        this.hostOf = options.hostOf
         this.dir = options.dir ?? join(process.env.CLIMANAGER_HOME ?? join(homedir(), '.climanager'), 'remote')
         this.ssh = options.sshBinary ?? 'ssh'
         this.sshConfigPath = options.sshConfigPath ?? join(homedir(), '.ssh', 'config')
@@ -173,6 +195,7 @@ export class RemoteSessions {
             const state = nextRemoteState(before?.state, held.state, held.everConnected)
             const retryAt = held.state === 'waiting' && held.retryIn !== undefined ? held.at + held.retryIn * 1000 : undefined
             this.setState(sessionId, {
+                ...(state === 'failing' ? { probe: before?.probe, ignoreProbe: before?.ignoreProbe, failure: before?.failure } : {}),
                 ...(before ? { restartedAt: before.restartedAt, readAt: before.readAt } : {}),
                 state,
                 everConnected: held.everConnected,
@@ -219,7 +242,10 @@ export class RemoteSessions {
 
     /** The terminal is gone (its launcher ended, or it was closed): nothing to report any more. */
     noteExited(sessionId: string): void {
-        if (!this.live.delete(sessionId)) return
+        const entry = this.live.get(sessionId)
+        if (!entry) return
+        if (entry.probe) this.leaveProbe(sessionId, entry.probe)
+        this.live.delete(sessionId)
         this.onState?.(sessionId, null)
     }
 
@@ -266,7 +292,12 @@ export class RemoteSessions {
             } catch {
                 return false
             }
-            this.setState(sessionId, { ...entry, retryAt: now })
+            const next = { ...entry, retryAt: now }
+            if (reason === 'person') {
+                next.failure = undefined
+                next.ignoreProbe = entry.probe?.running
+            }
+            this.setState(sessionId, next)
             return true
         }
         // ending a connection: once per session in the cooldown (resume, unlock and `online` arrive together)
@@ -320,15 +351,88 @@ export class RemoteSessions {
         // second of a new terminal) or when writing it failed, the terminal is a plain shell on this Mac.
         if (!entry) return stored ? 'The session is still connecting to its host.' : null
         if (entry.state === 'connected') return null
+        if (entry.failure) return SSH_FAILURE_MESSAGE[entry.failure]
         if (entry.state === 'waiting') return 'The connection to the host dropped; CLI Manager is reconnecting. The session keeps running there — try again once it is back.'
         if (entry.state === 'failing') return 'CLI Manager cannot reach the host (ssh fails to connect). Check the host in the terminal.'
         return 'The session is still connecting to its host.'
     }
 
+    /** At will-quit, end detached diagnostics before the app loses their timeout timers. */
+    stop(): void {
+        this.stopped = true
+        for (const probe of this.probes.values()) {
+            clearTimeout(probe.timer)
+            probe.running?.abort()
+        }
+        this.probes.clear()
+    }
+
+    /** One check per destination, even when ssh is still at a prompt and prints no more markers. */
+    private joinProbe(sessionId: string, entry: LiveRemote): void {
+        const host = this.hostOf?.(sessionId)
+        if (!host) return
+        // Keep the cooldown through a short gap without keeping a timer for an idle host.
+        const now = Date.now()
+        for (const [key, probe] of this.probes) {
+            if (!probe.sessions.size && probe.nextAt <= now) this.probes.delete(key)
+        }
+        const probe: HostProbe = this.probes.get(host) ?? { host, sessions: new Set(), nextAt: 0 }
+        this.probes.set(host, probe)
+        probe.sessions.add(sessionId)
+        entry.probe = probe
+        entry.failure = probe.failure
+        this.refreshProbe(probe)
+    }
+
+    private refreshProbe(probe: HostProbe): void {
+        if (!probe.sessions.size || probe.running || probe.timer) return
+        const delay = probe.nextAt - Date.now()
+        if (delay > 0) {
+            probe.timer = setTimeout(() => {
+                probe.timer = undefined
+                this.refreshProbe(probe)
+            }, delay)
+            probe.timer.unref()
+            return
+        }
+        const run = new AbortController()
+        probe.running = run
+        void probeSshFailure(probe.host, this.ssh, run.signal).catch(() => undefined).then((failure) => {
+            if (run.signal.aborted) return
+            probe.running = undefined
+            probe.nextAt = Date.now() + PROBE_INTERVAL_MS
+            probe.failure = failure
+            for (const id of probe.sessions) {
+                const current = this.live.get(id)
+                if (current?.probe !== probe) continue
+                this.setState(id, { ...current, failure: current.ignoreProbe === run ? undefined : failure, ignoreProbe: undefined })
+            }
+            this.refreshProbe(probe)
+        })
+    }
+
+    private leaveProbe(sessionId: string, probe: HostProbe): void {
+        probe.sessions.delete(sessionId)
+        if (probe.sessions.size) return
+        clearTimeout(probe.timer)
+        probe.timer = undefined
+        probe.failure = undefined
+        probe.running?.abort()
+        if (probe.running || probe.nextAt <= Date.now()) this.probes.delete(probe.host)
+    }
+
     private setState(sessionId: string, entry: LiveRemote, announce = false): void {
         const before = this.live.get(sessionId)
+        if (entry.state === 'failing' && !entry.daemon) {
+            if (!this.stopped && !entry.probe) this.joinProbe(sessionId, entry)
+        } else if (before?.probe) {
+            this.leaveProbe(sessionId, before.probe)
+            entry.probe = undefined
+            entry.ignoreProbe = undefined
+            entry.failure = undefined
+        }
         this.live.set(sessionId, entry)
-        if (announce || before?.state !== entry.state || before.retryAt !== entry.retryAt || before.since !== entry.since) this.onState?.(sessionId, infoOf(entry))
+        if (announce || before?.state !== entry.state || before.retryAt !== entry.retryAt || before.failure !== entry.failure || before.since !== entry.since) this.onState?.(sessionId, infoOf(entry))
     }
 
     /**
@@ -437,6 +541,7 @@ function infoOf(entry: LiveRemote): RemoteConnectionInfo {
     return {
         state: entry.state,
         since: entry.since,
+        ...(entry.failure ? { failure: entry.failure } : {}),
         ...(entry.retryAt !== undefined ? { retryAt: entry.retryAt } : {}),
         ...(entry.restartedAt !== undefined ? { restartedAt: entry.restartedAt } : {})
     }

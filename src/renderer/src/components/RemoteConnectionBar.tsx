@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { remoteHostLabel } from '../../../shared/remoteSession'
+import { Button } from './ui'
+import { remoteHostLabel, SSH_FAILURE_MESSAGE } from '../../../shared/remoteSession'
 import { useRemoteConnectionInfo } from '../hooks/useRemoteSessionStates'
 import { retryHostCatalog, useUnreachableHostOf } from '../hooks/useHostCatalog'
 import { cannotReachWords } from '../../../shared/hostCatalog'
@@ -117,7 +118,8 @@ function ConnectionBar({ sessionId, host }: RemoteConnectionBarProps) {
 
     const label = remoteHostLabel(host)
     const failing = info.state === 'failing'
-    const lead = failing ? `Cannot reach ${label}` : `Connection to ${label} lost ${ago(now - info.since)} ago`
+    const failure = info.failure && SSH_FAILURE_MESSAGE[info.failure]
+    const lead = failure ?? (failing ? `Cannot reach ${label}` : `Connection to ${label} lost ${ago(now - info.since)} ago`)
     const retryIn = info.retryAt !== undefined ? info.retryAt - now : undefined
     const next = retryIn === undefined ? null : retryIn > 500 ? `next try in ${ago(retryIn)}` : 'trying…'
     const retry = async (): Promise<void> => {
@@ -129,25 +131,19 @@ function ConnectionBar({ sessionId, host }: RemoteConnectionBarProps) {
         <div
             role="status"
             data-remote-connection-bar={info.state}
-            className={`absolute top-2 left-1/2 -translate-x-1/2 z-[47] no-drag max-w-[calc(100%-7rem)] flex items-center gap-2 rounded-md border px-2.5 py-1 text-xs shadow-lg backdrop-blur-sm ${
+            className={`absolute top-2 left-1/2 -translate-x-1/2 z-[47] no-drag w-max max-w-[calc(100%-7rem)] flex items-center gap-2 rounded-md border px-2.5 py-1 text-xs shadow-lg backdrop-blur-sm ${
                 failing ? 'border-red-400/40 bg-red-950/80 text-red-200' : 'border-amber-400/40 bg-amber-950/80 text-amber-200'
             }`}
-            title={failing ? 'ssh does not get through to the host. Check the host, the network or the ssh key in the terminal.' : 'The session keeps running on the host; CLI Manager reconnects to it.'}
+            title={failure ?? (failing ? 'ssh does not get through to the host. Check the host, the network or the ssh key in the terminal.' : 'The session keeps running on the host; CLI Manager reconnects to it.')}
         >
             <span aria-hidden className={`w-1.5 h-1.5 rounded-full shrink-0 ${failing ? 'bg-red-400' : 'bg-amber-400 animate-pulse'}`} />
-            <span className="truncate">
+            <span className={failure ? undefined : 'truncate'}>
                 {lead}
                 {next && <span className="opacity-70"> · {next}</span>}
             </span>
-            <button
-                type="button"
-                data-remote-retry-now
-                disabled={asking}
-                onClick={() => void retry()}
-                className="shrink-0 rounded border border-white/20 px-1.5 py-0.5 hover:bg-white/10 disabled:opacity-50"
-            >
+            <Button data-remote-retry-now disabled={asking} onClick={() => void retry()}>
                 Retry now
-            </button>
+            </Button>
         </div>
     )
 }

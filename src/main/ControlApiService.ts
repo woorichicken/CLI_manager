@@ -4,7 +4,7 @@ import type { ResourceHistory } from './resources/ResourceHistory'
 import { readAtRequest, readHistoryRequest } from './resources/requests'
 import type { ResourceHistoryView, ResourcesAtView, ResourcesNow } from '../shared/resources'
 import os from 'os'
-import { normalizeRemoteTarget, REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT, type RemoteClaudeAccount, type RemoteConnectionInfo, type RemoteConnectionState, type RemoteTarget } from '../shared/remoteSession'
+import { type SshFailure, SSH_FAILURE_MESSAGE, normalizeRemoteTarget, REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT, type RemoteClaudeAccount, type RemoteConnectionInfo, type RemoteConnectionState, type RemoteTarget } from '../shared/remoteSession'
 import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
 import {
     findRemoteHost,
@@ -392,7 +392,7 @@ export interface ApiSession {
     openedBy: string | null
     sessionFolder: { id: string; name: string } | null
     /** `runsIn`: `cli-manager` — in that host's CLI Manager (its terminal daemon, decision 0024); `tmux` otherwise (0018). */
-    remote: { host: string; cwd: string | null; hostId: string | null; claudeAccount: ApiRemoteClaudeAccount | null; runsIn: 'tmux' | 'cli-manager'; connection: RemoteConnectionState | null } | null
+    remote: { host: string; cwd: string | null; hostId: string | null; claudeAccount: ApiRemoteClaudeAccount | null; runsIn: 'tmux' | 'cli-manager'; connection: RemoteConnectionState | null; reason?: SshFailure; error?: string } | null
     memoPages: string[]
     role: SessionWorkRole | null
     tags: string[]
@@ -5363,6 +5363,7 @@ export class ControlApiService {
     }
 
     private describe(workspace: Workspace, session: TerminalSession): ApiSession {
+        const connection = session.remote && this.deps.remoteConnection?.(session.id)
         const hook = this.deps.hookStatus(session.id)
         return {
             ...this.metadata(session),
@@ -5381,7 +5382,13 @@ export class ControlApiService {
             openedBy: this.openedBy.get(session.id)?.caller ?? null,
             sessionFolder: this.sessionFolderOf(session),
             remote: session.remote
-                ? { host: session.remote.host, cwd: session.remote.cwd ?? null, hostId: session.remote.hostId ?? null, claudeAccount: toApiClaudeAccount(session.remote.claudeAccount), runsIn: session.remote.via === 'daemon' ? 'cli-manager' : 'tmux', connection: this.deps.remoteConnection?.(session.id)?.state ?? null }
+                ? {
+                    host: session.remote.host, cwd: session.remote.cwd ?? null, hostId: session.remote.hostId ?? null,
+                    claudeAccount: toApiClaudeAccount(session.remote.claudeAccount),
+                    runsIn: session.remote.via === 'daemon' ? 'cli-manager' : 'tmux',
+                    connection: connection?.state ?? null,
+                    ...(connection?.failure ? { reason: connection.failure, error: SSH_FAILURE_MESSAGE[connection.failure] } : {})
+                }
                 : null,
             memoPages: [session.memo ?? '', ...(session.memoPages ?? [])],
             bot: session.bot ?? null

@@ -4,7 +4,7 @@
  * check and look up entries with the same rules.
  */
 import { AGENT_CLIS, type AgentCli } from './gettingStarted'
-import { isValidClaudeAccountName, isValidRemoteCwd, isValidRemoteHost, parseSshUri } from './remoteSession'
+import { type SshFailure, isValidClaudeAccountName, isValidRemoteCwd, isValidRemoteHost, parseSshUri } from './remoteSession'
 
 export interface RemoteHost {
     id: string
@@ -209,7 +209,11 @@ export interface RemoteHostCheckResult {
     connected: boolean
     /** the host's answer broke off (out of time, or the connection dropped) — what is not here was not asked */
     incomplete?: true
-    /** when not connected: ssh's last line (masked), or why the check stopped */
+    reason?: SshFailure
+    system?: { os: 'Linux'; name: string; cores?: number; memoryBytes?: number; freeDiskBytes?: number }
+    git?: string | null
+    installCommands?: Partial<Record<'git' | 'tmux' | 'claude' | 'codex', string>>
+    /** Why the check stopped and, for a known ssh failure, what to do next. */
     error?: string
     /** CLI Manager's version on the host (decision 0024), null when it is not installed; unset from an older app */
     cliManager?: string | null

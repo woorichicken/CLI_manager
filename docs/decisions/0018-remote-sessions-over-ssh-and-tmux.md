@@ -3,7 +3,7 @@ description: When changing how a session runs on another machine (the New sessio
 authority: Rationale for running remote sessions as ssh + tmux typed into an ordinary terminal, marked with the host, instead of a CLI Manager daemon on each host
 status: active
 owner: maintainer
-last-reviewed: 2026-12-03
+last-reviewed: 2026-12-30
 ---
 
 # 0018. Remote sessions are an ordinary terminal running ssh + tmux, marked with the host
@@ -38,7 +38,7 @@ needs ssh access and, to survive a dropped connection, tmux.
   this each time the terminal starts (`src/shared/remoteSession.ts`, written by `src/main/RemoteSessions.ts` to
   `$CLIMANAGER_HOME/remote/<id>.sh`, 0700), so a fix reaches sessions made before it, and the typed line is short.
 - **Launcher:** `exec /bin/sh <file>` replaces the local shell. It runs `ssh -t <host> 'exec "$SHELL" -lc <script>'` in a
-  loop: exit 255 (the connection failed) waits 3s and reconnects; any other exit ends the launcher and the terminal. It never
+  loop. A failed connection waits for a retry as described below. A normal exit ends the launcher and terminal. It never
   falls back to a shell on this Mac that still carries the host's mark — input meant for the host must not run here.
 - **On the host:** `cd` to the folder (a missing folder ends it, rather than starting somewhere else), then tmux on a socket
   of our own (`-L climanager -f /dev/null`, so the person's tmux and its config stay out): `new-session -A -s clim-<id8>`
@@ -76,6 +76,24 @@ needs ssh access and, to survive a dropped connection, tmux.
   the Mac's or a phone's Terminal tab — are not checked: they are that person's, as in any terminal.
 - **Network changes (2nd stage, after a study of mosh, Eternal Terminal, VS Code, Zed, WezTerm, Blink, Paseo and
   Orca — 2026-12-02):** no host daemon, so no roaming like mosh's; instead the ssh loop reacts faster.
+  - **SSH failures (T2054).** The launcher leaves ssh diagnostics, banners and prompts in the terminal. The
+    person's ssh configuration governs host keys for the launcher, Check, the tmux list and cleanup. The app
+    supplies no answer to a host key prompt. A login that eventually succeeds can print earlier failures, and
+    a Mac without a network can report a name lookup failure. Neither should stop a later reconnect.
+    While a session is `failing` (no connection yet), main asks separately with `ssh -o BatchMode=yes <host> true`.
+    The probe uses [Check](0021-remote-hosts-are-a-list-in-the-app.md)'s messages and allows 90 seconds overall
+    so ssh can report the macOS TCP timeout (about 75 seconds) when a host silently drops packets. It keeps
+    the person's connect timeout for slow jump hosts. Check still allows 10 seconds to connect and 25 overall.
+    Approval-based keys (1Password, `ssh-add -c`, FIDO) can prompt for approval on this separate attempt too.
+    Sessions share one request per destination. Main asks again 30 seconds after each answer, including an
+    unknown answer, even if the launcher is still at a prompt. The last advice stays until the answer arrives.
+    Success, an unrecognized failure or a timeout clears it. The last failing session to leave cancels the
+    request and timer. Automatic retries continue independently. A dropped connection (`waiting`) gets no probe.
+    On normal quit, main cancels all probes and their timers. After a force quit, a probe's ssh process
+    may stay alive until the host or the operating system closes the connection.
+    A connection, a person's Retry now or the terminal ending clears the advice and invalidates late replies.
+    On reattachment, a daemon's existing markers suffice to diagnose a failed start again. Reverting removes
+    the diagnostic and advice. The launcher, retry markers and saved sessions stay compatible in both directions.
   - The tries come on a ladder — 1, 2, 5, 5, 10, 10, 10, then every 30 s (Orca's) — and start again after an ssh
     that ran 20 s or more. No `ConnectTimeout` of ours: on the command line it would beat the person's own in ssh
     config (a slow bastion). The launcher's `waiting:<s>` marker carries the seconds to the next try.
@@ -83,7 +101,7 @@ needs ssh access and, to survive a dropped connection, tmux.
     between tries (checked every second); whether to reconnect is ssh's exit code alone — a flag that also decided
     that raced with main's later view of the launcher (two reviews). Asked on `powerMonitor` `resume`/`unlock-screen`,
     the main window's `online` event, and the person's Retry now — only while the launcher waits between tries; during
-    a try (`connecting`) it is left alone: it may be a password or host key prompt.
+    a try (`connecting`) it is left alone because ssh may be asking for a password or host key confirmation.
   - After a sleep longer than ssh's keepalive window (45 s), a connection that still reads as up is dead: the state
     goes to `waiting` first (nothing typed lands in the launcher), then ssh and what it started get SIGINT (one `ps`
     per wake; only the ssh whose pid the launcher wrote beside its script (`<script>.ssh`, checked to still be the

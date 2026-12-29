@@ -192,7 +192,13 @@ test.describe('T276 remote hosts — Check', () => {
 
             // ssh's last line, when it says something; its own words otherwise
             writeFileSync(wrapper, '#!/bin/sh\necho "debug1: x" >&2\necho "bob@fakehost: Permission denied (publickey)." >&2\nexit 255\n')
-            expect(await checkRemoteHost('fakehost', { sshBinary: wrapper })).toMatchObject({ connected: false, error: 'bob@fakehost: Permission denied (publickey).' })
+            expect(await checkRemoteHost('fakehost', { sshBinary: wrapper })).toMatchObject({ connected: false, reason: 'permission-denied', error: 'SSH could not sign in with a key. Check the user and key in Terminal.' })
+            writeFileSync(wrapper, '#!/bin/sh\necho "debug1: ignored" >&2\necho "Bad configuration option: token=fixture" >&2\nexit 255\n')
+            expect(await checkRemoteHost('fakehost', { sshBinary: wrapper })).toMatchObject({ connected: false, error: 'Bad configuration option: token=[REDACTED]' })
+            writeFileSync(wrapper, '#!/bin/sh\necho "Connection refused" >&2\nexit 1\n')
+            const shellFailed = await checkRemoteHost('fakehost', { sshBinary: wrapper })
+            expect(shellFailed.error).toBe('Connection refused')
+            expect(shellFailed).not.toHaveProperty('reason')
             writeFileSync(join(box.root, 'fail-hosts'), 'down-host\n')
             expect(await checkRemoteHost('down-host', { sshBinary: join(box.bin, 'ssh') })).toMatchObject({ connected: false, error: 'ssh could not connect.' })
             // a host that never answers ends at the timeout, not later
