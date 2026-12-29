@@ -91,6 +91,10 @@ checklist a lead made on one Mac is not in another's header.
    - A copy whose own Mac cannot be asked can be ended on this Mac alone; a newer version of it does not start it again
      here.
 
+## Checklist stars across versions
+
+The owner stores `starred`. A star changes only `rev`, so an open title, tag or deadline edit keeps its `headRev`. A star alone needs no revision. A mixed edit still checks `headRev`. An unstarred list keeps its previous revision format. If a relay drops the field, keep the last value with `starPending` until an owner advertising `shared.checklistStars` can restore it at the same version and revision, including `false`. Check support separately from tags and refuse the whole edit on older owners.
+
 ## 2026-12-28 · Checklist tags across versions
 
 The owner includes normalized [tags](0015-session-role-and-tags.md) in the title revision and the

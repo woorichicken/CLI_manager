@@ -15,6 +15,7 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+- **읽는 맥을 업데이트해도 중계로 받은 체크리스트에 기존 별이 안 보임** (2026-12-29, T2051 판 섞임 재현) — 구판 맥이 새 판 중계를 통해 별표된 목록을 받은 뒤 읽는 맥만 업데이트하면 주인 맥에 직접 닿거나 목록이 다시 바뀔 때까지 별이 보이지 않는다. 다음에 `src/main/HostCatalog.ts`의 중계 사본 동기화를 고칠 때 함께 본다.
 - **끝난 공지가 100개 한도를 차지함** (2026-12-29, 한 Mac 에서 100개 중 91개가 끝난 것이라 새 공지가 `409 too_many`) — `src/main/NoticeStore.ts` `NOTICES_MAX`. `feedback reply` 가 답마다 하루짜리 공지를 하나씩 만들어 쌓인다. 방향: 가득 차면 가장 오래전에 끝난 것부터 비우거나, 한도를 걸린 공지로만 센다. 트리거: 공지를 다음에 고칠 때.
 
 - **작업 공간을 지울 때 저장 안 한 변경과 안 합친 커밋을 따로 묻기** (2026-12-28 코드로 확인, 사람 결정: 지금은 백로그) — 워크트리 줄을 지우면 `src/main/index.ts` `remove-workspace` 가 그 줄의 폴더로 확인된 워크트리를 `git worktree remove --force` 로, 브랜치를 `git branch -D` 로 지운다. 확인 창(`src/renderer/src/App.tsx` `handleRemoveWorkspace`)은 「This action cannot be undone.」만 말하고, 커밋하지 않은 파일이나 어디에도 합치지 않은 커밋이 있는지는 보지 않는다. 트리거: 지운 뒤 작업을 잃었다는 제보, 또는 이 확인 창을 다음에 고칠 때. 방향: 지우기 전에 `git status --porcelain` 과 다른 브랜치·원격에 없는 커밋 수를 읽어, 있으면 수를 보이고 「Keep the folder and branch」를 기본으로 한 번 더 묻는다. 못 읽었으면 없다고 보지 않고 남긴다. 만들다 멈춘 것이 릴리즈하는 Mac 의 로컬 `refs/keep/ws-ask`(39086eaef — 화면·REST·MCP, T1975~T1979, 검수 중 멈춤)에 있으니 거기서 잇는다. 남은 지적은 폴더를 확인하지 못하면 영영 못 지우는 것 등이다.

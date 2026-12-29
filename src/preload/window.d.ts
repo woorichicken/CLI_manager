@@ -439,7 +439,7 @@ declare global {
             getChecklists: () => Promise<Checklist[]>
             onChecklists: (callback: (checklists: Checklist[]) => void) => () => void
             createChecklist: (title: string, workspaceId?: string) => Promise<string | null>
-            updateChecklist: (id: string, patch: { tags?: string[]; title?: string; due?: string | null; workspaceId?: string | null }) => Promise<boolean>
+            updateChecklist: (id: string, patch: { starred?: boolean; tags?: string[]; title?: string; due?: string | null; workspaceId?: string | null }) => Promise<boolean>
             removeChecklist: (id: string) => Promise<boolean>
             addChecklistItem: (id: string, text: string) => Promise<boolean>
             updateChecklistItem: (id: string, itemId: string, patch: { text?: string; done?: boolean }) => Promise<boolean>

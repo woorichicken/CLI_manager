@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { ChecklistEdit, WholeChecklist } from '../../../shared/sharedChecklists'
+import { isChecklistStarOnly, type ChecklistEdit, type WholeChecklist } from '../../../shared/sharedChecklists'
 import type { Checklist, ChecklistItem } from '../../../shared/types'
 import { ownerMacName } from '../../../shared/sharedCrons'
 import { asOfWords } from '../../../shared/hostCatalog'
@@ -16,7 +16,7 @@ const WHOLE_RETRY_MS = 5_000
  * edit begins, not when it ends, so what someone else wrote in between is never put over without a word.
  */
 export interface ChecklistOps {
-    update(patch: { title?: string; due?: string | null; workspaceId?: string | null; tags?: string[] }, seen?: string): Promise<ChecklistOpResult>
+    update(patch: { title?: string; due?: string | null; workspaceId?: string | null; tags?: string[]; starred?: boolean }, seen?: string): Promise<ChecklistOpResult>
     remove(): Promise<ChecklistOpResult>
     addItem(text: string): Promise<ChecklistOpResult>
     updateItem(itemId: string, patch: { text?: string; done?: boolean }, seen?: string): Promise<ChecklistOpResult>
@@ -86,9 +86,13 @@ function there(list: HeaderChecklist, seen: Seen, say: (problem: string | null) 
         return { ok: false, message }
     }
     return {
-        update: async ({ title, due, tags }, from = seen.headRev) => {
-            const result = await guarded({ kind: 'update', title, due, ...(tags && { tags }) }, from)
-            if (tags && (result.ok || result.changed || result.unknown)) refresh()
+        update: async ({ title, due, tags, starred }, from = seen.headRev) => {
+            const edit = { kind: 'update' as const, title, due, ...(tags && { tags }), ...(starred !== undefined && { starred }) }
+            const starOnly = isChecklistStarOnly(edit)
+            if (starOnly) say(null)
+            const result = starOnly ? await window.api.editOwnerChecklist(mac.id, list.id, { kind: 'update', starred }) : await guarded(edit, from)
+            if (starOnly && !result.ok) say(result.message)
+            if ((tags || starred !== undefined) && (result.ok || result.changed || result.unknown)) refresh()
             return result
         },
         remove: () => guarded({ kind: 'remove' }, seen.rev),

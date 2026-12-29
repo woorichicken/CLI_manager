@@ -2,8 +2,11 @@ import { expect } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { controlApi, type Api } from './control-api'
 import { sandbox } from './fake-ssh-host'
 import { launchAppWithWorkspaces, closeApp, resizeMainWindow, type LaunchResult, APP_ROOT, REPO_ROOT } from '../helpers'
+
+export { controlApi, type Api }
 
 /**
  * Two real apps for decision 0034: the «Mini», reached by the «MacBook» over a fake ssh and listed there twice. Each has
@@ -14,18 +17,6 @@ import { launchAppWithWorkspaces, closeApp, resizeMainWindow, type LaunchResult,
 const electronBinary = require('electron') as unknown as string
 const bridgeEntry = path.join(APP_ROOT, 'out/main/ptyDaemonBridge.js')
 const q = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`
-
-export type Api = (method: string, route: string, body?: unknown) => Promise<{ status: number; json: any }>
-export async function controlApi(home: string): Promise<Api> {
-    const file = path.join(home, 'control-api.json')
-    await expect.poll(() => fs.existsSync(file), { timeout: 15_000 }).toBe(true)
-    const { url, token } = JSON.parse(fs.readFileSync(file, 'utf8')) as { url: string; token: string }
-    return async (method, route, body) => {
-        const res = await fetch(url + route, { method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'X-Client-Name': 'two-macs' }, body: body === undefined ? undefined : JSON.stringify(body) })
-        const text = await res.text()
-        return { status: res.status, json: text ? JSON.parse(text) : null }
-    }
-}
 
 /** chat-mock under the name `claude`, with the registry entry Claude Code writes. */
 export function agent(home: string, conversation: string): string {

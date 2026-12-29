@@ -121,10 +121,11 @@ export class SharedItemStore {
         return this.mark(owner).upTo
     }
 
-    heldForOwner(owner: string): number {
+    heldForOwner(owner: string, tags = true, stars = false): number {
         let held = this.upTo(owner)
         for (const row of this.items.values()) {
-            if (row.owner === owner && row.kind === 'checklist' && !('deleted' in row) && (!row.tags || row.tagsPending)) {
+            if (row.owner !== owner || row.kind !== 'checklist' || 'deleted' in row) continue
+            if ((tags && (!row.tags || row.tagsPending)) || (stars && (row.starred === undefined || row.starPending))) {
                 held = Math.min(held, row.version - 1)
             }
         }
@@ -152,7 +153,7 @@ export class SharedItemStore {
             changed = true
         }
         for (const source of current) {
-            const item = source.kind === 'checklist' && !source.tags ? { ...source, tags: [] } : source
+            const item = source.kind === 'checklist' ? { ...source, tags: source.tags ?? [], starred: source.starred ?? false } : source
             const k = keyOf({ ...item, owner })
             if (seen.has(k)) continue
             seen.add(k)
@@ -206,18 +207,29 @@ export class SharedItemStore {
         return batch
     }
 
-    private restoreTags(batch: SharedBatch, owner: string): boolean {
+    private restoreChecklistFields(batch: SharedBatch, owner: string): boolean {
         const mark = batch.owners[owner]
         if (!mark || mark.after > this.upTo(owner)) return false
         let changed = false
         for (const row of batch.items) {
-            if (row.owner !== owner || row.kind !== 'checklist' || 'deleted' in row || !row.tags || row.tagsPending) continue
+            if (row.owner !== owner || row.kind !== 'checklist' || 'deleted' in row) continue
             if (row.version <= mark.after || row.version <= mark.floor || row.version > mark.upTo) continue
             const kept = this.items.get(keyOf(row))
             if (!kept || kept.kind !== 'checklist' || 'deleted' in kept || kept.version !== row.version || kept.rev !== row.rev) continue
-            if (kept.tags && !kept.tagsPending) continue
-            const { tagsPending: _pending, ...complete } = kept
-            this.items.set(keyOf(row), { ...complete, tags: row.tags, ...(row.cut ? { cut: true } : {}) })
+            const restoreTags = (!kept.tags || kept.tagsPending) && row.tags && !row.tagsPending
+            const restoreStar = (kept.starred === undefined || kept.starPending) && row.starred !== undefined && !row.starPending
+            if (!restoreTags && !restoreStar) continue
+            const complete = { ...kept }
+            if (restoreTags) {
+                complete.tags = row.tags
+                delete complete.tagsPending
+                if (row.cut) complete.cut = true
+            }
+            if (restoreStar) {
+                complete.starred = row.starred
+                delete complete.starPending
+            }
+            this.items.set(keyOf(row), complete)
             changed = true
         }
         return changed
@@ -229,7 +241,7 @@ export class SharedItemStore {
      * old copy: it is not taken, also when it is not here — then it has ended.
      */
     take(batch: SharedBatch, known: ReadonlySet<string>, from?: string): boolean {
-        const restored = !!from && from !== this.counter.me.id && known.has(from) && this.restoreTags(batch, from)
+        const restored = !!from && from !== this.counter.me.id && known.has(from) && this.restoreChecklistFields(batch, from)
         const before = new Map<string, number>()
         for (const [owner, { after, upTo, floor }] of Object.entries(batch.owners)) {
             const held = this.mark(owner)
@@ -264,9 +276,12 @@ export class SharedItemStore {
                 counts[kind] += 1
                 if (keptKind) counts[keptKind] -= 1
             }
-            if (record.kind === 'checklist' && !('deleted' in record) && (!record.tags || record.tagsPending)
-                && kept?.kind === 'checklist' && !('deleted' in kept) && kept.tags) {
-                this.items.set(keyOf(record), { ...record, tags: kept.tags, tagsPending: true })
+            if (record.kind === 'checklist' && !('deleted' in record) && kept?.kind === 'checklist' && !('deleted' in kept)) {
+                this.items.set(keyOf(record), {
+                    ...record,
+                    ...((!record.tags || record.tagsPending) && kept.tags && { tags: kept.tags, tagsPending: true }),
+                    ...((record.starred === undefined || record.starPending) && kept.starred !== undefined && { starred: kept.starred, starPending: true })
+                })
             } else {
                 this.items.set(keyOf(record), record)
             }

@@ -142,7 +142,7 @@ async function readOthers(): Promise<void> {
         if (!mac) return []
         const rows = (byList.get(`${owner}/${list.id}`) ?? []).sort((a, b) => a.n - b.n)
         return [{
-            id: list.id, title: list.title, tags: list.tags, items: rows.map(itemOfCopy), createdAt: list.createdAt, updatedAt: 0, client: list.createdBy, ...(list.due ? { due: list.due } : {}),
+            id: list.id, title: list.title, tags: list.tags, starred: list.starred, items: rows.map(itemOfCopy), createdAt: list.createdAt, updatedAt: 0, client: list.createdBy, ...(list.due ? { due: list.due } : {}),
             other: { mac, rev: list.rev, itemRevs: Object.fromEntries(rows.map((row) => [row.id, row.rev])), project: list.project, assigneeNames: Object.fromEntries(rows.map((row) => [row.id, row.assignee?.name ?? null])), sessionNames: Object.fromEntries(rows.flatMap((row) => (row.assignee?.kind === 'session' && row.assignee.name ? [[row.assignee.id, row.assignee.name]] : []))) }
         }]
     })
@@ -171,8 +171,9 @@ function subscribeOthers(listener: () => void): () => void {
 
 export function inListOrder(lists: readonly HeaderChecklist[]): HeaderChecklist[] {
     const finished = (list: HeaderChecklist): boolean => checklistProgress(list.items).complete
-    const open = lists.filter((list) => !finished(list)).sort((a, b) => (a.due ?? '9').localeCompare(b.due ?? '9'))
-    return [...open, ...lists.filter(finished)]
+    const starsFirst = (a: HeaderChecklist, b: HeaderChecklist): number => Number(!!b.starred) - Number(!!a.starred)
+    const open = lists.filter((list) => !finished(list)).sort((a, b) => starsFirst(a, b) || (a.due ?? '9').localeCompare(b.due ?? '9'))
+    return [...open, ...lists.filter(finished).sort(starsFirst)]
 }
 
 export interface CurrentChecklist {
@@ -210,7 +211,8 @@ export function useCurrentChecklist(viewedWorkspaceId?: string): CurrentChecklis
     const checklists = useMemo(() => all.filter((list) => (onMac === null || (list.other?.mac.id ?? 'this') === onMac) && matchesSessionLabels(list, { tag })), [all, onMac, tag])
     const byKey = checklists.findIndex((c) => checklistKey(c) === lastViewed)
     const found = byKey >= 0 ? byKey : checklists.findIndex((c) => c.id === lastViewed)
-    const index = found >= 0 ? found : Math.max(checklists.findIndex((c) => !c.other), checklists.length > 0 ? 0 : -1)
+    const index = found >= 0 ? found : checklists[0]?.starred ? 0
+        : Math.max(checklists.findIndex((c) => !c.other), checklists.length > 0 ? 0 : -1)
 
     // What the header shows is what was looked at: without this, a new checklist with an earlier
     // deadline would take the header over before the user ever picked one.

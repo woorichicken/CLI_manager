@@ -12,7 +12,7 @@ import { ControlApiError, ControlApiService, ControlApiStore } from './ControlAp
 import { AGENT_STARTING_CODE } from './remoteResume'
 import { CRON_MADE_IN_WINDOW, CronChangedError, type CronRunExpectation, type CronService } from './CronService'
 import type { StatusService } from './statusCommand'
-import { CHECKLIST_TAGS_FEATURE } from '../shared/sharedChecklists'
+import { CHECKLIST_STAR_FEATURE, CHECKLIST_TAGS_FEATURE } from '../shared/sharedChecklists'
 import { CRON_OWNER_BOT_FEATURE, type CronInput } from '../shared/autocron'
 import { handleMcpBody } from './controlApiMcp'
 import { FORWARDED_HEADER } from './RemoteControlApi'
@@ -497,7 +497,7 @@ export class ControlApiServer {
         const itemNow = ({ checklist, item }: Record<string, string>): string => service.checklistItemRev(checklist, item)
         return [
             route('GET', '/v1/health', () => ({
-                ok: true, app: 'CLI Manager', version: this.options.appVersion, features: ['cron-run-expect', CHECKLIST_TAGS_FEATURE, CRON_OWNER_BOT_FEATURE, 'input-require-agent', NOTICE_REPLY_FEATURE, ...FIRST_PROMPT_FEATURES]
+                ok: true, app: 'CLI Manager', version: this.options.appVersion, features: ['cron-run-expect', CHECKLIST_TAGS_FEATURE, CHECKLIST_STAR_FEATURE, CRON_OWNER_BOT_FEATURE, 'input-require-agent', NOTICE_REPLY_FEATURE, ...FIRST_PROMPT_FEATURES]
             })),
             route('POST', HOST_CATALOG_ROUTE, ({ body }) => service.exchangeHostCatalog(body)),
             route('GET', '/v1/workspaces', ({ query }) => service.listWorkspaces(query.get('query') ?? undefined)),
@@ -843,6 +843,7 @@ export class ControlApiServer {
                 const result = service.createChecklist({
                     title: body.title,
                     tags: body.tags,
+                    starred: body.starred,
                     due: body.due,
                     project: body.project,
                     items: body.items,
@@ -854,7 +855,7 @@ export class ControlApiServer {
             ...[
                 route('GET', '/v1/checklists/:checklist', ({ params }) => service.checklistWithRevs(params.checklist)),
                 route('POST', '/v1/checklists/:checklist', onRev(({ checklist }) => service.checklistHeadRev(checklist), ({ params, body }) => {
-                    const checklist = service.updateChecklist(params.checklist, { title: body.title, tags: body.tags, due: body.due, project: body.project })
+                    const checklist = service.updateChecklist(params.checklist, { title: body.title, tags: body.tags, starred: body.starred, due: body.due, project: body.project })
                     return { checklist, headRev: service.checklistHeadRev(checklist.id) }
                 })),
                 route('DELETE', '/v1/checklists/:checklist', onRev(checklistNow, ({ params }) => {

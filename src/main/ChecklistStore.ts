@@ -23,6 +23,7 @@ export type ChecklistStatus = 'open' | 'done' | 'all'
 
 /** A checked edit of a checklist. `null` clears due or the project; an absent field stays as it is. */
 export interface ChecklistPatch {
+    starred?: boolean
     tags?: string[]
     title?: string
     due?: string | null
@@ -51,10 +52,14 @@ export function cleanText(value: string): string {
  * due is YYYY-MM-DD, or null / "" to clear it.
  */
 export function checkChecklistInput(
-    input: { title?: unknown; due?: unknown; tags?: unknown },
+    input: { title?: unknown; due?: unknown; tags?: unknown; starred?: unknown },
     options: { requireTitle: boolean }
 ): Checked<ChecklistPatch> {
     const patch: ChecklistPatch = {}
+    if (input.starred !== undefined) {
+        if (typeof input.starred !== 'boolean') return { ok: false, message: 'starred must be a boolean.' }
+        patch.starred = input.starred
+    }
     if (input.tags !== undefined) {
         if (!Array.isArray(input.tags) || input.tags.some((tag) => typeof tag !== 'string')) return { ok: false, message: 'tags must be an array of strings.' }
         patch.tags = normalizeTags(input.tags)
@@ -158,6 +163,7 @@ export function compareChecklists(a: Checklist, b: Checklist): number {
     const aDone = isComplete(a)
     const bDone = isComplete(b)
     if (aDone !== bDone) return aDone ? 1 : -1
+    if (!!a.starred !== !!b.starred) return a.starred ? -1 : 1
     if (aDone && bDone) return completedAt(b) - completedAt(a)
     if (a.due !== b.due) {
         if (!a.due) return 1
@@ -219,7 +225,7 @@ export class ChecklistStore {
      * full or the items do not fit.
      */
     create(
-        input: { title: string; tags?: string[]; due?: string; workspaceId?: string; items?: Array<string | NewChecklistItem>; client: string; createdBy?: string },
+        input: { title: string; tags?: string[]; starred?: boolean; due?: string; workspaceId?: string; items?: Array<string | NewChecklistItem>; client: string; createdBy?: string },
         now = Date.now()
     ): { checklist: Checklist; created: boolean } | null {
         const all = this.all()
@@ -233,6 +239,7 @@ export class ChecklistStore {
                 ...(input.due ? { due: input.due } : {}),
                 ...(input.workspaceId ? { workspaceId: input.workspaceId } : {})
             }
+            if (input.starred !== undefined && input.starred !== !!repeat.starred) updated.starred = input.starred
             applySessionLabels(updated, { tags: input.tags })
             if (JSON.stringify(updated) === JSON.stringify(repeat)) return { checklist: repeat, created: false }
             updated.updatedAt = now
@@ -246,6 +253,7 @@ export class ChecklistStore {
         const checklist: Checklist = {
             id: randomUUID(),
             title: input.title,
+            ...(input.starred ? { starred: true } : {}),
             ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
             ...(input.due ? { due: input.due } : {}),
             items,
@@ -262,6 +270,7 @@ export class ChecklistStore {
     /** Null when no checklist has this id. A patch that changes nothing writes nothing. */
     update(id: string, patch: ChecklistPatch, now = Date.now()): Checklist | null {
         return this.change(id, now, (c) => {
+            if (patch.starred !== undefined && patch.starred !== !!c.starred) c.starred = patch.starred
             applySessionLabels(c, { tags: patch.tags })
             if (patch.title !== undefined) c.title = patch.title
             if (patch.due === null) delete c.due

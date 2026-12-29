@@ -103,7 +103,7 @@ import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cl
 import { checklistHeadRev, checklistItemRev, checklistRev, loopRev } from './sharedWorkRows'
 import { ITEM_CHANGED_CODE, type OwnerCallResult, type OwnerRequest } from './OwnerCalls'
 import { CHECKLIST_TAGS_UNSUPPORTED, readOwnerChecklist, type ChecklistElsewhere } from './SharedChecklists'
-import { CHECKLIST_TAGS_FEATURE, type ChecklistRevs } from '../shared/sharedChecklists'
+import { CHECKLIST_STAR_FEATURE, CHECKLIST_STAR_UNSUPPORTED, CHECKLIST_TAGS_FEATURE, isChecklistStarOnly, type ChecklistRevs } from '../shared/sharedChecklists'
 import { LoopLaunchError, type LoopLauncher } from './LoopLauncher'
 import type { ReadRequest } from '../shared/sharedInbox'
 import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
@@ -264,15 +264,22 @@ function needsNoticeReply(method: string, path: string, body?: Buffer): boolean 
     }
 }
 
-function needsChecklistTags(method: string, path: string, body?: Buffer): boolean {
+function checklistFeatures(method: string, path: string, body?: Buffer): Array<[string, string]> {
     const [route, query] = path.split('?')
-    if (method === 'GET') return /^\/v1\/checklists\/?$/.test(route) && new URLSearchParams(query).has('tag')
-    if (method !== 'POST' || !body || !/^\/v1\/checklists(?:\/[^/]+)?\/?$/.test(route)) return false
-    try {
-        return JSON.parse(body.toString('utf8'))?.tags !== undefined
-    } catch {
-        return false
+    const required: Array<[string, string]> = []
+    if (method === 'GET' && /^\/v1\/checklists\/?$/.test(route) && new URLSearchParams(query).has('tag')) {
+        required.push([CHECKLIST_TAGS_FEATURE, CHECKLIST_TAGS_UNSUPPORTED])
     }
+    if (method === 'POST' && body && /^\/v1\/checklists(?:\/[^/]+)?\/?$/.test(route)) {
+        try {
+            const patch = JSON.parse(body.toString('utf8'))
+            if (patch?.tags !== undefined) required.push([CHECKLIST_TAGS_FEATURE, CHECKLIST_TAGS_UNSUPPORTED])
+            if (patch?.starred !== undefined) required.push([CHECKLIST_STAR_FEATURE, CHECKLIST_STAR_UNSUPPORTED])
+        } catch {
+            throw new ControlApiError(400, 'bad_request', 'Expected a JSON checklist.')
+        }
+    }
+    return required
 }
 
 function disconnected(details?: { written: boolean }): ControlApiError {
@@ -745,6 +752,7 @@ export interface ApiChecklistItemRef extends ApiChecklistItem {
 }
 
 export interface ApiChecklist {
+    starred: boolean
     tags: string[]
     id: string
     title: string
@@ -776,6 +784,7 @@ export interface ItemEditInput {
 }
 
 export interface CreateChecklistInput {
+    starred?: unknown
     tags?: unknown
     title?: unknown
     due?: unknown
@@ -4205,9 +4214,9 @@ export class ControlApiService {
             throw new ControlApiError(403, 'forbidden', 'Only the app can pass on a sender.')
         }
         if (!this.deps.remoteApi) throw new ControlApiError(503, 'unavailable', 'Calling another Mac\'s API is not available in this build.')
-        const requiresReply = needsNoticeReply(method, path, input.body)
-        if (requiresReply || needsChecklistTags(method, path, input.body)) {
-            const feature = requiresReply ? NOTICE_REPLY_FEATURE : CHECKLIST_TAGS_FEATURE
+        const required = checklistFeatures(method, path, input.body)
+        if (needsNoticeReply(method, path, input.body)) required.push([NOTICE_REPLY_FEATURE, NOTICE_REPLY_UNSUPPORTED])
+        if (required.length) {
             const health = await this.forwardToHost(ref, { method: 'GET', path: '/v1/health', client: input.client, signal: input.signal })
             let features: unknown
             try {
@@ -4215,8 +4224,10 @@ export class ControlApiService {
             } catch {
                 features = undefined
             }
-            if (health.status !== 200 || !Array.isArray(features) || !features.includes(feature)) {
-                throw new ControlApiError(409, 'needs_update', requiresReply ? NOTICE_REPLY_UNSUPPORTED : CHECKLIST_TAGS_UNSUPPORTED)
+            for (const [feature, message] of required) {
+                if (health.status !== 200 || !Array.isArray(features) || !features.includes(feature)) {
+                    throw new ControlApiError(409, 'needs_update', message)
+                }
             }
         }
         try {
@@ -4646,6 +4657,7 @@ export class ControlApiService {
         const result = this.deps.checklists.create({
             title: check.title!,
             tags: check.tags,
+            starred: check.starred,
             ...(check.due ? { due: check.due } : {}),
             ...(workspaceId ? { workspaceId } : {}),
             items: items.items,
@@ -4656,13 +4668,13 @@ export class ControlApiService {
         return { checklist: this.describeChecklist(result.checklist), created: result.created }
     }
 
-    updateChecklist(ref: string, input: { tags?: unknown; title?: unknown; due?: unknown; project?: unknown }): ApiChecklist {
+    updateChecklist(ref: string, input: { starred?: unknown; tags?: unknown; title?: unknown; due?: unknown; project?: unknown }): ApiChecklist {
         const check = checkChecklistInput(input, { requireTitle: false })
         if (!check.ok) throw new ControlApiError(400, 'bad_request', check.message)
         const { ok: _ok, ...patch } = check
         const project = input.project === undefined ? undefined : input.project === null || input.project === '' ? null : this.projectOf(input.project)
         if (Object.keys(patch).length === 0 && project === undefined) {
-            throw new ControlApiError(400, 'bad_request', 'Send at least one of title, due, project or tags.')
+            throw new ControlApiError(400, 'bad_request', 'Send at least one of title, due, project, starred or tags.')
         }
         const target = this.requireChecklist(ref)
         const updated = this.deps.checklists.update(target.id, { ...patch, ...(project !== undefined ? { workspaceId: project } : {}) })
@@ -4844,14 +4856,21 @@ export class ControlApiService {
         if (request.method === 'DELETE' && there.ref !== there.id && request.path.split('/').length === 4) {
             throw new ControlApiError(409, 'checklist_elsewhere', `No checklist "${ref}" on this Mac; ${there.macName} has one. To delete that one, name it by its id: ${there.id}`)
         }
-        if (request.method === 'POST' && request.path.split('/').length === 4 && (request.body as { tags?: unknown } | undefined)?.tags !== undefined) {
+        const patch = (request.method === 'POST' ? request.body : undefined) as { tags?: unknown; starred?: unknown } | undefined
+        if (request.method === 'POST' && request.path.split('/').length === 4 && (patch?.tags !== undefined || patch?.starred !== undefined)) {
             const read = await this.deps.readOwner(there.macId, request.path)
             if (!read.ok) throw new ControlApiError(read.status ?? 502, read.code ?? `owner_${read.why}`, read.message)
             const body = read.body as { checklist?: unknown; headRev?: unknown } | null
-            if (!readOwnerChecklist(body?.checklist)?.tags || typeof body?.headRev !== 'string' || !body.headRev) {
-                throw new ControlApiError(409, 'needs_update', CHECKLIST_TAGS_UNSUPPORTED)
+            const checklist = readOwnerChecklist(body?.checklist)
+            if (patch.starred !== undefined && checklist?.starred === undefined) throw new ControlApiError(409, 'needs_update', CHECKLIST_STAR_UNSUPPORTED)
+            if (patch.tags !== undefined && !checklist?.tags) throw new ControlApiError(409, 'needs_update', CHECKLIST_TAGS_UNSUPPORTED)
+            if (isChecklistStarOnly(patch)) delete request.rev
+            else {
+                if (typeof body?.headRev !== 'string' || !body.headRev) {
+                    throw new ControlApiError(409, 'needs_update', patch.starred !== undefined ? CHECKLIST_STAR_UNSUPPORTED : CHECKLIST_TAGS_UNSUPPORTED)
+                }
+                request.rev ??= body.headRev
             }
-            request.rev ??= body.headRev
         }
         const result = request.method === 'GET' ? await this.deps.readOwner(there.macId, request.path) : await this.deps.askOwner(there.macId, request as OwnerRequest)
         if (!result.ok) throw new ControlApiError(result.status ?? (result.why === 'unreachable' || result.why === 'unknown' ? 502 : 409), result.code ?? `owner_${result.why}`, result.message)
@@ -4929,6 +4948,7 @@ export class ControlApiService {
             id: checklist.id,
             title: checklist.title,
             tags: checklist.tags ?? [],
+            starred: checklist.starred === true,
             workspaceId: workspaceName !== null ? checklist.workspaceId! : null,
             workspaceName,
             due: checklist.due ?? null,

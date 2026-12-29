@@ -35,7 +35,9 @@ function checklistHead(checklist: Checklist): unknown[] {
 
 export function checklistRev(checklist: Checklist): string {
     // which items it has: a checklist seen with one item is not removed once it has four
-    return revOf([...checklistHead(checklist), checklist.items.map((item) => item.id)])
+    const fields = checklistHead(checklist)
+    if (checklist.starred) fields.push(true)
+    return revOf([...fields, checklist.items.map((item) => item.id)])
 }
 
 export function checklistItemRev(item: ChecklistItem): string {
@@ -76,7 +78,7 @@ function cronRow(job: CronView, homeDir: string): Record<string, unknown> {
 function checklistRows(checklist: Checklist, names: Names): Record<string, unknown>[] {
     return [
         {
-            kind: 'checklist', id: checklist.id, rev: checklistRev(checklist), title: checklist.title, tags: normalizeTags(checklist.tags),
+            kind: 'checklist', id: checklist.id, rev: checklistRev(checklist), title: checklist.title, starred: checklist.starred === true, tags: normalizeTags(checklist.tags),
             project: checklist.workspaceId ? names.workspaces.get(checklist.workspaceId) : undefined,
             due: checklist.due, createdAt: checklist.createdAt,
             createdBy: (checklist.createdBy && names.sessions.get(checklist.createdBy)) || checklist.client

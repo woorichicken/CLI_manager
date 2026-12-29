@@ -713,7 +713,7 @@ const api = {
         return () => ipcRenderer.removeListener('checklists', listener)
     },
     createChecklist: (title: string, workspaceId?: string): Promise<string | null> => ipcRenderer.invoke('create-checklist', title, workspaceId),
-    updateChecklist: (id: string, patch: { tags?: string[]; title?: string; due?: string | null; workspaceId?: string | null }): Promise<boolean> => ipcRenderer.invoke('update-checklist', id, patch),
+    updateChecklist: (id: string, patch: { starred?: boolean; tags?: string[]; title?: string; due?: string | null; workspaceId?: string | null }): Promise<boolean> => ipcRenderer.invoke('update-checklist', id, patch),
     removeChecklist: (id: string): Promise<boolean> => ipcRenderer.invoke('remove-checklist', id),
     addChecklistItem: (id: string, text: string): Promise<boolean> => ipcRenderer.invoke('add-checklist-item', id, text),
     updateChecklistItem: (id: string, itemId: string, patch: { text?: string; done?: boolean }): Promise<boolean> => ipcRenderer.invoke('update-checklist-item', id, itemId, patch),

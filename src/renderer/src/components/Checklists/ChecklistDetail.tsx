@@ -14,12 +14,14 @@ import { Button } from '../ui/Button'
 import { ChecklistTags } from './ChecklistTags'
 import { ChecklistFooter } from './ChecklistFooter'
 import { ChecklistItemRow } from './ChecklistItemRow'
+import { ChecklistStar, type ChecklistStars } from './ChecklistStar'
 import { ChecklistTitle } from './ChecklistTitle'
 import { DueEditor } from './DueEditor'
 import { useDueSaves } from './useDueSaves'
 
 interface ChecklistDetailProps {
     nav: CurrentChecklist
+    stars: ChecklistStars
     selection: ChecklistSelection
     detail: ChecklistInPanel
     workspaces: Workspace[]
@@ -29,7 +31,7 @@ interface ChecklistDetailProps {
     onBack: () => void
 }
 
-export function ChecklistDetail({ nav, selection, detail, workspaces, todayKey, addRef, onShowSession, onBack }: ChecklistDetailProps): React.ReactElement {
+export function ChecklistDetail({ nav, stars, selection, detail, workspaces, todayKey, addRef, onShowSession, onBack }: ChecklistDetailProps): React.ReactElement {
     const { current: picked } = nav
     const other = picked?.other
     const { shown: current, readOnly, ops, problem, asked, titleWhole, itemWhole, tagsEditable } = detail
@@ -94,7 +96,8 @@ export function ChecklistDetail({ nav, selection, detail, workspaces, todayKey, 
 
     return (
         <div ref={ref} tabIndex={-1} data-testid="checklist-detail" className="flex-1 min-w-0 min-h-0 flex flex-col px-3 pt-3 outline-none">
-            <div className="flex items-center px-3">
+            <div className="flex items-center gap-2 px-3">
+                {picked && <ChecklistStar state={stars(picked)} />}
                 <ChecklistTitle key={shownKey} title={current.title} locked={readOnly || !titleWhole} ops={ops} />
             </div>
             <div className="flex flex-wrap items-center gap-1.5 px-3 pt-1.5 pb-2 text-[11px] text-gray-400">
