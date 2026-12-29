@@ -160,7 +160,7 @@ function SendToAgentDialog({ session, workspace, workspaces, relations, chat, on
             const said = /^\s*[/$]/.test(words)
                 ? skillTriggerFor(words, await window.api.listChatCommands(target.id).catch(() => []), agent === 'codex')
                 : words
-            result = await window.api.sendChatMessage(target.id, sendToAgentText(said, info))
+            result = await window.api.sendChatMessage(target.id, sendToAgentText(said, info, agent))
         } catch {
             result = { status: 'rejected', reason: 'not_running', message: UNREACHABLE }
         }
