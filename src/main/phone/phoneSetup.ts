@@ -404,7 +404,12 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                 return bot !== undefined && !(session.remote?.hostId && hidden.includes(remoteBotKey(session.remote.hostId, bot.name)))
             }).map((session) => session.id)
             : []
-        return { ...workTurns!.read(list, new Set(listed.map(({ id }) => id))), otherBots, ...(list.tree ? {} : { tree: sessionTree() }) }
+        const copies = new Map(listed.map(session => [session.id, session.remote?.conversation]))
+        const turns = workTurns!.read(list, new Set(copies.keys()), id => {
+            const conversation = copies.get(id)
+            return { conversationId: conversation?.id, version: conversation ? deps.conversation.workCopyVersion(id, conversation.id) : '' }
+        })
+        return { ...turns, otherBots, ...(list.tree ? {} : { tree: sessionTree() }) }
     }
     const sessionExists = (id: string): boolean => findSession(id) !== null
     const openBot = async (name: string): Promise<PhoneBotOpenResponse | PhoneRefusal> =>

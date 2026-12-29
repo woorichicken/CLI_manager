@@ -81,6 +81,7 @@ async function read({ id, turn, version, host }: WordsWanted): Promise<void> {
         settle(id, turn, { words: '' })
     } finally {
         reading.delete(id)
+        checkSender({ id, turn, version, host })
         drain()
     }
 }
@@ -117,11 +118,26 @@ export function subscribeLastWords(listener: () => void): () => void {
 }
 
 const consumers = new Map<string, number>()
+const senderChecks = new Map<string, ReturnType<typeof setTimeout>>()
+
+function checkSender(item: WordsWanted): void {
+    const { id, host, turn, version } = item
+    if (!host || !consumers.has(id) || readFor.get(id) !== version) return
+    clearTimeout(senderChecks.get(id))
+    senderChecks.delete(id)
+    const current = lastWordsNow(id)
+    if (current.turn !== turn || !current.work?.senderPending) return
+    senderChecks.set(id, setTimeout(() => {
+        senderChecks.delete(id)
+        if (readFor.get(id) === version && !reading.has(id)) wantLastWords(item, true)
+    }, COPY_RECHECK_MS))
+}
 
 export function requestLastWords(item: WordsWanted): () => void {
     const { id } = item
     consumers.set(id, (consumers.get(id) ?? 0) + 1)
     wantLastWords(item)
+    if (!senderChecks.has(id)) checkSender(item)
     return () => {
         const remaining = (consumers.get(id) ?? 1) - 1
         if (remaining) {
@@ -129,9 +145,12 @@ export function requestLastWords(item: WordsWanted): () => void {
             return
         }
         consumers.delete(id)
-        if (!queue.has(id)) return
+        if (!queue.has(id) && !senderChecks.has(id)) return
         queueMicrotask(() => {
-            if (consumers.has(id) || !queue.delete(id)) return
+            if (consumers.has(id)) return
+            clearTimeout(senderChecks.get(id))
+            senderChecks.delete(id)
+            if (!queue.delete(id)) return
             readFor.delete(id)
             if (!reading.has(id)) {
                 clearTimeout(waits.get(id)?.limit)
@@ -152,12 +171,12 @@ export function useLastWords(id: string, turn: string, version: string | null, f
         if (!finished || !host || version === null) return
         const timer = setTimeout(() => {
             const current = lastWordsNow(id)
-            if (current.turn === turn && current.words) wantLastWords({ id, turn, version, host }, true)
+            if (current.turn === turn && current.words && !current.work?.unknown) wantLastWords({ id, turn, version, host }, true)
         }, COPY_RECHECK_MS)
         return () => clearTimeout(timer)
     }, [id, turn, version, finished, host])
     useEffect(() => {
-        if (!finished || version === null || last.turn !== turn || last.words) return
+        if (!finished || version === null || last.turn !== turn || last.words || (host && last.work?.unknown)) return
         const timer = setTimeout(() => {
             retry.current++
             wantLastWords({ id, turn, version, host }, true)

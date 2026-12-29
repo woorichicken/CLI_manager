@@ -50,14 +50,23 @@ export class HostApiInputs {
             this.schedule(sessionId, read)
             return read.entries
         }
-        const retry = known.failedAt !== null && !known.timer && !known.reading && this.now() - known.failedAt >= HOST_RETRY_MS
-        if (known.newest !== newest || retry) {
-            if (known.firstRead?.settled) known.firstRead = undefined
+        if (known.newest !== newest) {
             known.newest = newest
-            known.step = 0
-            this.schedule(sessionId, known)
-        }
+            this.restart(sessionId, known)
+        } else this.retryFailed(sessionId)
         return known.entries
+    }
+
+    retryFailed(sessionId: string): void {
+        const read = this.reads.get(sessionId)
+        if (!read || read.failedAt === null || read.timer || read.reading || this.now() - read.failedAt < HOST_RETRY_MS) return
+        if (read.target === this.deps.hostOf(sessionId)) this.restart(sessionId, read)
+    }
+
+    private restart(sessionId: string, read: HostRead): void {
+        if (read.firstRead?.settled) read.firstRead = undefined
+        read.step = 0
+        this.schedule(sessionId, read)
     }
 
     entriesBeforeShowing(sessionId: string, turns: readonly ConversationTurn[]): readonly ApiInputEntry[] | Promise<readonly ApiInputEntry[]> {
@@ -84,9 +93,9 @@ export class HostApiInputs {
         })
     }
 
-    known(sessionId: string): boolean {
+    known(sessionId: string): boolean | undefined {
         const read = this.reads.get(sessionId)
-        return !!read && read.step > 0 && read.failedAt === null && read.target === this.deps.hostOf(sessionId)
+        return read && read.step > 0 && read.failedAt === null && read.target === this.deps.hostOf(sessionId)
     }
 
     forget(sessionId: string): void {

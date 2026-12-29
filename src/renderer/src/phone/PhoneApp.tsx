@@ -40,6 +40,7 @@ import { reconnectDelay } from './usePhoneTerminal'
 
 const WIDE = '(min-width: 768px)'
 const LIST_POLL_MS = 3000
+const WORK_FIRST_CHECK_MS = 400
 const EDGE_PX = 24
 const SWIPE_PX = 60
 const LENS_KEY = 'phone-session-lens'
@@ -334,11 +335,15 @@ export function PhoneApp() {
     useEffect(() => {
         if (me?.access !== 'full') return
         let stopped = false
+        let first = true
+        let check: number | undefined
         const load = (): void => {
             if (document.visibilityState !== 'visible') return
             readList()
                 .then((next) => {
                     if (next && !stopped) {
+                        if (first && next.work?.checking) check = window.setTimeout(load, WORK_FIRST_CHECK_MS)
+                        first = false
                         setData(next)
                         setOffline(false)
                         if (next.chatSettingsRev !== undefined && next.chatSettingsRev !== me.chatSettingsRev) loadMe()
@@ -355,6 +360,7 @@ export function PhoneApp() {
         document.addEventListener('visibilitychange', load)
         return () => {
             stopped = true
+            window.clearTimeout(check)
             window.clearInterval(timer)
             document.removeEventListener('visibilitychange', load)
         }

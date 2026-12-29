@@ -6,13 +6,12 @@ import type { YourTurnMarks } from '../../shared/yourTurn'
 import { messageRows } from '../../renderer/src/components/ChatView/messageRows'
 import { closingLine, lastAnswerOf } from '../../renderer/src/utils/lastWords'
 import { keepsTurn, turnSource, workTurns, type WorkTurn } from '../../renderer/src/utils/work'
+import { WORK_TURN_LIMIT } from '../workTurn'
 import { maskText } from '../maskText'
 import type { PhoneApiDeps } from './phoneApi'
 import { linkFor, maskFor } from './phoneInbox'
 
 const MAX_READS = 4
-/** Enough for the message an answer follows, which the Chat's hide rules go by, past the notices since. */
-const TURNS_READ = 40
 /** An ended turn is shown without its words when they take longer than this, as on the Mac. */
 export const WORDS_WAIT_MS = 10_000
 /** A copy of another Mac's conversation comes in late, and a read can fail: asked again this often. */
@@ -20,10 +19,12 @@ export const WORDS_RETRY_MS = 5_000
 
 type Visibility = Pick<ChatPreferences, 'messageVisibility' | 'hideRules' | 'otherSessionMessages'>
 
+type Copy = { conversationId: string | undefined; version: string }
+
 interface Read {
-    turn: number
+    entry: Entry
     /** the session's last output then */
-    version: number
+    version: number | string
     rules: string
     visibility: Visibility
 }
@@ -37,11 +38,12 @@ interface Words {
 
 interface Entry {
     turn: number
+    conversationId?: string
     askedAt: number
     /** the Chat's hide rules `words` go by */
     rules: string
     /** the session's last output when `words` were read */
-    version: number | null
+    version: number | string | null
     readAt: number
     words: Words | null
 }
@@ -74,7 +76,7 @@ export class PhoneWorkTurns {
     constructor(private readonly deps: PhoneWorkDeps) {}
 
     /** `listed`: the sessions that are rows on the phone. */
-    read(list: PhoneSessionsResponse, listed: ReadonlySet<string>): Omit<PhoneWork, 'tree' | 'otherBots'> {
+    read(list: PhoneSessionsResponse, listed: ReadonlySet<string>, copyOf?: (id: string) => Copy): Omit<PhoneWork, 'tree' | 'otherBots'> {
         const now = this.deps.now?.() ?? Date.now()
         const sessions = new Map(list.sessions.filter((session) => listed.has(session.id)).map((session) => [session.id, session]))
         const marks = this.deps.marks()
@@ -88,7 +90,7 @@ export class PhoneWorkTurns {
         })
         this.elsewhere = new Set([...sessions.values()].filter((session) => session.host).map((session) => session.id))
         const ended = rows.filter((row) => row.kind === 'finished' && sessions.get(row.id)?.agent)
-        this.want(ended, now)
+        this.want(ended, now, copyOf)
 
         const turns: PhoneWorkTurn[] = []
         const finished: PhoneFinishedTurn[] = []
@@ -134,7 +136,7 @@ export class PhoneWorkTurns {
         return entry.words ?? (now - entry.askedAt >= WORDS_WAIT_MS ? NOTHING : null)
     }
 
-    private want(rows: readonly WorkTurn[], now: number): void {
+    private want(rows: readonly WorkTurn[], now: number, copyOf?: (id: string) => Copy): void {
         const ids = new Set(rows.map((row) => row.id))
         for (const id of this.entries.keys()) if (!ids.has(id)) this.entries.delete(id)
         this.wanted = new Map()
@@ -142,13 +144,18 @@ export class PhoneWorkTurns {
         const visibility = this.deps.chatVisibility()
         const rules = JSON.stringify(visibility)
         for (const { id, at } of rows) {
+            const copy = this.elsewhere.has(id) ? copyOf?.(id) : undefined
             let entry = this.entries.get(id)
-            if (entry?.turn !== at) this.entries.set(id, entry = { turn: at, askedAt: now, rules, version: null, readAt: 0, words: null })
+            if (entry?.turn !== at || entry.conversationId !== copy?.conversationId) {
+                entry = { turn: at, conversationId: copy?.conversationId, askedAt: now, rules, version: null, readAt: 0, words: null }
+                this.entries.set(id, entry)
+            }
             if (entry.rules !== rules) Object.assign(entry, { rules, version: null, words: entry.words && { ...NOTHING, work: entry.words.work } })
-            const version = this.deps.lastOutputAt(id)
-            const isOld = entry.version !== version || (!entry.words?.target && now - entry.readAt >= WORDS_RETRY_MS)
+            const version = copy?.version ?? this.deps.lastOutputAt(id)
+            const retry = now - entry.readAt >= WORDS_RETRY_MS && (copy ? entry.words?.work?.senderPending : !entry.words?.target)
+            const isOld = entry.version !== version || retry
             const reading = this.reading.get(id)
-            if (isOld && !(reading?.turn === at && reading.rules === rules && reading.version === version)) this.wanted.set(id, { turn: at, version, rules, visibility })
+            if (isOld && !(reading?.entry === entry && reading.rules === rules && reading.version === version)) this.wanted.set(id, { entry, version, rules, visibility })
         }
         this.drain()
     }
@@ -160,12 +167,12 @@ export class PhoneWorkTurns {
             this.wanted.delete(id)
             this.reading.set(id, read)
             void this.readWords(id, read.visibility)
-                .catch(() => null)
+                .catch(() => undefined)
                 .then((words) => {
                     this.reading.delete(id)
                     const entry = this.entries.get(id)
-                    if (entry && entry.turn === read.turn && entry.rules === read.rules) {
-                        entry.version = read.version
+                    if (entry === read.entry && entry.rules === read.rules) {
+                        entry.version = words === undefined ? null : read.version
                         entry.readAt = this.deps.now?.() ?? Date.now()
                         entry.words = words ?? entry.words
                     }
@@ -175,9 +182,10 @@ export class PhoneWorkTurns {
     }
 
     /** Null: the ended turn is not in what this Mac has of the conversation yet. */
-    private async readWords(id: string, visibility: Visibility): Promise<Words | null> {
-        const snapshot = await this.deps.read(id, TURNS_READ)
+    private async readWords(id: string, visibility: Visibility): Promise<Words | null | undefined> {
+        const snapshot = await this.deps.read(id, WORK_TURN_LIMIT)
         if (snapshot.catchingUpWith) return null
+        if (snapshot.unavailable === 'read-failed') return undefined
         if (snapshot.unavailable) return NOTHING
         const tail = snapshot.turns.at(-1)
         const isBehind = tail?.role === 'user' && !tail.done?.noReply && tail.via?.client !== 'notice'
