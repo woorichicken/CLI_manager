@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { AlertTriangle, ArrowDown, Bot, Clock, CornerRightUp, Loader2, Search, Terminal as TerminalIcon, UserRound, Star } from 'lucide-react'
 import type { ChatCommand, ChatForkRequest, ChatOpenMode, ChatPreferences, ChatSendOptions, ChatSendResult, ChatThread, ChatAgent, ChatTransport, ConversationSnapshot, ConversationTurn } from '../../../../shared/conversation'
-import { CHAT_TURN_LIMIT, CHAT_TURN_MAX, retryWords } from '../../../../shared/conversation'
+import { CHAT_TURN_LIMIT, CHAT_TURN_MAX, SENT_WAIT_MS, retryWords } from '../../../../shared/conversation'
 import { isMac } from '../../utils/platform'
 import { Button } from '../ui'
 import { RuleDialog } from './RuleDialog'
@@ -135,8 +135,6 @@ const REMOTE_HOME = '/~'
 const STICK_PX = 80
 /** "Show earlier" asks for this many more turns. */
 const MORE_TURNS = 200
-/** A sent message waits faded this long for its turn; a clock joins it after CLOCK_MS. */
-const SENT_WAIT_MS = 60_000
 const CLOCK_MS = 5_000
 /** The agent's clock and this one may differ by a little. */
 const CLOCK_SKEW_MS = 10_000
@@ -572,14 +570,25 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         return () => observer.disconnect()
     }, [])
 
-    // A sent message waits faded until its turn is written, at most a minute.
+    const wasCatchingUp = useRef(false)
+    const caughtUpAt = useRef(0)
+    const waiting = snapshot?.sentFromQueue?.length
+        ? [...sent, ...snapshot.sentFromQueue].sort((a, b) => a.at - b.at)
+        : sent
     useEffect(() => {
-        if (sent.length === 0) return
+        if (waiting.length === 0) return
         const timer = window.setInterval(() => setNow(Date.now()), 1000)
         return () => window.clearInterval(timer)
-    }, [sent.length])
+    }, [waiting.length])
     useEffect(() => {
-        if (!snapshot || sent.length === 0) return
+        if (!snapshot || sent.length === 0) {
+            wasCatchingUp.current = false
+            caughtUpAt.current = 0
+            return
+        }
+        if (wasCatchingUp.current && !snapshot.catchingUpWith) caughtUpAt.current = Date.now()
+        wasCatchingUp.current = !!snapshot.catchingUpWith
+        const resumed = caughtUpAt.current
         // a user turn with the same words, written after it was sent (a clock a few seconds off still counts)
         const written = snapshot.turns
             .filter((turn) => turn.role === 'user')
@@ -587,7 +596,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         const arrived = (item: SentWaiting): boolean =>
             written.some((turn) => turn.text === item.text.trim() && (!Number.isFinite(turn.at) || turn.at >= item.at - CLOCK_SKEW_MS))
         setSent((current) => {
-            const next = current.filter((item) => !arrived(item) && now - item.at < SENT_WAIT_MS)
+            const next = current.filter((item) => !arrived(item) && (snapshot.catchingUpWith || now - Math.max(item.at, resumed) < SENT_WAIT_MS))
             return next.length === current.length ? current : next
         })
     }, [snapshot, sent.length, now])
@@ -1185,9 +1194,9 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                             <Turns revealIndex={reveal?.index} rows={rows} snapshot={snapshot} places={turnPlaces} answerNumbers={answerNumbers} foldWork={preferences.foldWork !== false} onFork={openFork} starMarks={starMarks} onStar={transport.stars && !readOnly ? pressStar : undefined} starNoting={starPick ? null : starNoting} onStarNote={noteStar} starPlaces={starPick?.places} onReply={canReply ? replyToTurn : undefined} progressReports={preferences.progressReports === true} onShowEarlier={showEarlier} threads={threads} onOpenThread={isThread ? undefined : sidePanel ? openThread : threadsAsSessions && !embedded ? openThreadAsSession : undefined} threadView={threadTurnsOnly} hasEarlierThreadReplies={earlierThreadReplies} filters={turnFilters}
                                 notice={filteredOut && <FilteredOutNotice result={filteredOut} onShow={showFilteredTurns} onOpenSettings={transport.openChatSettings} />} />
                         )}
-                        {sent.length > 0 && (
+                        {waiting.length > 0 && (
                             <div className="chat-sent" data-testid="chat-sent-waiting">
-                                {sent.map((item) => (
+                                {waiting.map((item) => (
                                     <div key={item.id} className="chat-turn chat-turn-user">
                                         <div className="chat-user-bubble is-sending" data-testid="chat-sent-bubble">
                                             <MessageWords text={item.text} />
