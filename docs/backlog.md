@@ -862,7 +862,7 @@ Any session may append to `## Open` without running a curation skill.
   - 파일 링크·Finder/에디터 열기는 원격 경로를 이 맥에서 찾는다 — 원격 세션에서는 끄거나 ssh 로 받기.
   - Shift+Enter 같은 확장 키가 tmux 를 지나는지 확인 안 함(`set -s extended-keys on` 후보). `-f /dev/null` 이라 tmux 안 TERM 이 기본값 — 실제 Claude 의 색·키는 아직 본 적 없다(맥미니 Claude 로그인 만료로 1단계는 맨 셸까지만 실호스트 확인).
   - 런처가 끝난 원격 세션(원격에서 exit·폴더 없음)은 다시 붙는 길이 없다 — 지우고 새로 만들어야 한다. 세션 메뉴 「Reconnect」 후보. (2단계 ④: 호스트의 tmux 가 살아 있으면 New session 「Session」에서 붙을 수 있다 — Control API `open` 에는 아직 붙기 인자가 없다.)
-  - 인증 실패·호스트 키 오류도 ssh 종료코드가 255 라 끝없이 다시 시도한다(12-02 부터 1·2·5…30초 사다리 — 30초마다) — 한 번도 안 붙었으면 빨간 「cannot connect」·안내 줄에 Retry now. 이유(인증·호스트 키·이름 없음·닿지 않음)를 가려 보이기는 아직 — `ssh -o BatchMode=yes` 탐침 후보.
+  - 한 번 붙었다 끊긴 원격 세션(`waiting`)은 호스트 키가 바뀌어도 터미널에만 SSH 경고가 보인다. 첫 연결 실패(`failing`)처럼 안내 띠와 API에도 까닭을 보일지 검토한다.
   - 폰은 원격 세션의 호스트 이름표 색만 따라간다 — 맥의 안내 줄(끊긴 지 · 다음 시도 · Retry now)·「호스트에서 새로 시작됨」 알림은 폰에 아직 없다(`phoneSetup` 의 `remoteState` 가 상태만 넘긴다).
   - 사람의 ssh config 에 `ControlMaster`·`ControlPersist` 가 있으면 터미널 ssh 도 그 마스터를 탄다 — 오래 잔 뒤 끊고 다시 걸어도 죽은 마스터를 다시 쓸 수 있다(그 마스터의 keepalive 가 끝낼 때까지). `ssh -O exit` 를 사람 마스터에도 보낼지, 터미널 ssh 에 `ControlPath=none` 을 줄지(2단계 인증 호스트는 매번 묻게 됨) 정해야 한다.
   - tmux 2.1 미만 호스트는 `has-session -t =이름` 을 몰라 재접속마다 「새로 시작됨」이 잘못 뜰 수 있다(검토 지적, 확인 안 함).

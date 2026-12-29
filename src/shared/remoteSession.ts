@@ -107,6 +107,28 @@ export const REMOTE_TMUX_SOCKET = 'climanager'
 /** ssh's exit code when the connection itself failed — the only code the launcher reconnects on. */
 export const SSH_CONNECTION_FAILED = 255
 
+export const SSH_FAILURE_MESSAGE = {
+    'changed-host-key': 'Host key changed. Verify the new fingerprint with the host owner before reconnecting.',
+    'unknown-host-key': 'Unknown host key. Connect with ssh in Terminal and verify the fingerprint first.',
+    'permission-denied': 'SSH could not sign in with a key. Check the user and key in Terminal.',
+    'unknown-host': 'Name lookup failed. Check the network and host name.',
+    unreachable: 'Host unreachable. Check the network and ssh port.'
+}
+
+export type SshFailure = keyof typeof SSH_FAILURE_MESSAGE
+
+const SSH_FAILURE_PATTERNS: [SshFailure, string[]][] = [
+    ['changed-host-key', ['REMOTE HOST IDENTIFICATION HAS CHANGED', 'has changed and you have requested strict checking']],
+    ['unknown-host-key', ['Host key verification failed', 'host key is known for']],
+    ['permission-denied', ['Permission denied (', 'Too many authentication failures', 'Permission denied, please try again']],
+    ['unreachable', ['Temporary failure in name resolution', 'Connection refused', 'Connection timed out', 'Operation timed out', 'No route to host', 'Network is unreachable', 'Host is down', 'Connection reset by peer']],
+    ['unknown-host', ['Could not resolve hostname', 'Name or service not known', 'nodename nor servname provided']]
+]
+
+export function classifySshFailure(stderr: string): SshFailure | undefined {
+    return SSH_FAILURE_PATTERNS.find(([, fragments]) => fragments.some((fragment) => stderr.includes(fragment)))?.[0]
+}
+
 /**
  * ssh ended by main's SIGINT (RemoteSessions.retryNow) before its connection was up — measured on macOS:
  * SIGINT ends an ssh that is still connecting with 130 and no line, a connected one with 255; SIGTERM gives
@@ -149,6 +171,7 @@ export interface RemoteConnectionInfo {
     state: RemoteConnectionState
     since: number
     retryAt?: number
+    failure?: SshFailure
     /**
      * When a reconnect found the session gone on the host (its tmux session ended, the host restarted)
      * and started it anew — what ran there is gone. Only seen within one run of the app.

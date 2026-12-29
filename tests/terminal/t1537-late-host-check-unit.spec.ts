@@ -91,7 +91,8 @@ test('T1537 as before: an answer that is whole, and a host that never began to a
     expect(await check('older', lines('cliManager=1.40.0', 'cliManagerSessions='), 'exit 0')).toMatchObject({ connected: true, cliManagerSessions: 'unknown' })
     const silent = await check('silent', 'Welcome\n', HANGS)
     expect(silent).toMatchObject({ connected: false, error: 'No answer within 1 s.' })
-    expect(await check('refused', '', 'echo "Permission denied (publickey)." >&2; exit 255')).toMatchObject({ connected: false, error: 'Permission denied (publickey).' })
+    expect(silent).not.toHaveProperty('reason')
+    expect(await check('refused', '', 'echo "Permission denied (publickey)." >&2; exit 255')).toMatchObject({ connected: false, reason: 'permission-denied', error: 'SSH could not sign in with a key. Check the user and key in Terminal.' })
 })
 
 test('T1537 the Control API and MCP answer the same: what came, and a whole answer or none word for word as before', async () => {

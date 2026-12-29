@@ -3,7 +3,7 @@ description: When changing Settings › Remote hosts, where the New session dial
 authority: Rationale for keeping remote hosts as the app's own list (not ~/.ssh/config), for turning off and deleting stopping only new sessions, and for a host's Claude account being a token file the host reads, chosen once per new session
 status: active
 owner: maintainer
-last-reviewed: 2026-12-17
+last-reviewed: 2026-12-30
 ---
 
 # 0021. Remote hosts are a list the app keeps; turning one off stops only new sessions
@@ -49,8 +49,21 @@ list: a host that is off stays listed, and `inspect` reports the provider on it.
   after a sentinel line; a timeout ends ssh's whole process group (a ProxyCommand helper too). It reports connection, tmux, `claude` and `codex` versions, and Claude's login — the host
   prints only `loggedIn` and `authMethod` from `claude auth status`; the email and org stay there. Over ssh the
   keychain is locked, so a Mac host reads «Not logged in» unless a setup token is in place (Mac mini, 2026-12-03:
-  `loggedIn: false`, `authMethod: none`). A failed connection shows ssh's last line, masked. An answer that broke off
-  keeps what came and says `incomplete`, in Settings and in the API (2026-12-26).
+  `loggedIn: false`, `authMethod: none`). An answer that broke off keeps what came and says
+  `incomplete`, in Settings and in the API (2026-12-26).
+  - **Linux (T2054).** The same ssh asks for the distribution, available processors, total memory, free space
+    on the home volume and git version. Check reads the OS name as text. It never sources the file or runs
+    an installer. This Mac offers copyable commands only for confirmed missing tools. For git and tmux the
+    package manager must match a known command. For Claude Code and Codex the commands come from their
+    [Claude Code](https://code.claude.com/docs/en/setup) and [Codex](https://github.com/openai/codex#quickstart)
+    installation instructions. Minimal images such as Alpine may need curl, bash or sudo before using the commands.
+    The results stay out of storage and shared work. Each click uses one ssh connection and adds no background polling.
+  - Check follows the person's ssh configuration. Batch mode suppresses interactive prompts. For exit 255,
+    Check and the separate connection probe in [0018](0018-remote-sessions-over-ssh-and-tmux.md) recognize
+    an unknown or changed host key, a failed key login, a name lookup failure and an unreachable host.
+    A failed key login still allows an interactive password login. A name lookup failure can mean the Mac is offline.
+    Check masks the last line of other errors. If time runs out before an answer starts, the elapsed limit is all
+    we know. Reverting removes the Linux rows and advice without changing stored hosts or ssh configuration.
 - **The API edits only what it added (amended 2026-12-05, the person: «there has to be an API for this»).** Until then the
   Control API and MCP only read the list and ran Check, so an agent that set up a machine could not register it — the
   person had to click through Settings. Now `POST /v1/hosts` (MCP `add_host`) adds an entry, `POST /v1/hosts/:host`

@@ -3,18 +3,26 @@ import { useEffect, useRef, useState } from 'react'
 import { Loader2, Server } from 'lucide-react'
 import { remoteHostDestination, type CliManagerSessions, type RemoteHost, type RemoteHostCheckResult } from '../../../../shared/remoteHosts'
 import { RemoteHostForm } from './RemoteHostForm'
-import { Button, SwitchControl } from '../ui'
+import { Button, CopyButton, SwitchControl } from '../ui'
 
 /** How long «Delete» waits for the second press. */
 const CONFIRM_MS = 4000
 
 /** One Check line: what was asked about and what the host said. */
-function CheckLine({ line, label, value, tone }: { line: string; label: string; value: string; tone: 'ok' | 'warn' | 'bad' }) {
+function CheckLine({ line, label, value, tone, install }: { line: string; install?: string; label: string; value: string; tone: 'ok' | 'warn' | 'bad' }) {
     const color = tone === 'ok' ? 'text-ds-success' : tone === 'warn' ? 'text-ds-warning' : 'text-ds-danger'
     return (
         <div className="flex gap-2 text-ds-meta" data-testid="remote-host-check-line" data-line={line} data-tone={tone}>
             <span className="w-24 shrink-0 text-ds-ink-2">{label}</span>
-            <span className={`min-w-0 break-words font-mono ${color}`}>{value}</span>
+            <div className={`min-w-0 break-words font-mono ${color}`}>
+                {value}
+                {install && (
+                    <div className="flex items-center gap-1 text-ds-ink">
+                        <span className="min-w-0 break-all">{install}</span>
+                        <CopyButton label={`${label} install command`} value={install} keepWidth />
+                    </div>
+                )}
+            </div>
         </div>
     )
 }
@@ -39,6 +47,12 @@ function cliManagerLine(result: RemoteHostCheckResult, hostName: string): { valu
     return { value: `${result.cliManager} · ${CLI_MANAGER_SESSIONS_TEXT[sessions]}`, tone: sessions === 'ok' ? 'ok' : 'warn' }
 }
 
+function capacity(bytes: number | undefined): string {
+    if (bytes === undefined) return 'Unknown'
+    if (bytes < 1024 ** 3) return `${Math.round(bytes / 1024 ** 2)} MB`
+    return `${Number((bytes / 1024 ** 3).toFixed(1))} GB`
+}
+
 export function CheckResult({ result, hostName }: { result: RemoteHostCheckResult; hostName: string }) {
     if (!result.connected) {
         return (
@@ -47,20 +61,27 @@ export function CheckResult({ result, hostName }: { result: RemoteHostCheckResul
             </div>
         )
     }
+    const { system, installCommands } = result
     const program = (value: string | null | undefined, missing = 'Not installed'): string => value === undefined ? 'Unknown' : value ?? missing
+    const loggedOut = system ? 'Not logged in' : "Not logged in — over ssh a Mac's keychain is locked; a setup token is needed"
     const login = result.claudeLogin === 'logged-in'
         ? `Logged in${result.claudeAuthMethod ? ` (${result.claudeAuthMethod})` : ''}`
         : result.claudeLogin === 'logged-out'
-            ? 'Not logged in — over ssh a Mac\'s keychain is locked; a setup token is needed'
+            ? loggedOut
             : 'Unknown'
     const cliManager = cliManagerLine(result, hostName)
     return (
         <div className="mt-2 space-y-0.5" data-testid="remote-host-check-result" data-connected="true">
             <CheckLine line="connection" label="Connection" value={`Connected (${(result.tookMs / 1000).toFixed(1)} s)`} tone="ok" />
+            {system && <>
+                <CheckLine line="system" label="System" value={`${system.name} · ${system.cores ?? 'Unknown'} ${system.cores === 1 ? 'core' : 'cores'} · ${system.memoryBytes ? capacity(system.memoryBytes) : 'Unknown memory'}`} tone={system.cores && system.memoryBytes ? 'ok' : 'warn'} />
+                <CheckLine line="free-disk" label="Free disk" value={capacity(system.freeDiskBytes)} tone={system.freeDiskBytes ? 'ok' : 'warn'} />
+                <CheckLine line="git" label="git" value={program(result.git)} tone={result.git ? 'ok' : 'warn'} install={installCommands?.git} />
+            </>}
             {cliManager && <CheckLine line="cli-manager" label="CLI Manager" value={cliManager.value} tone={cliManager.tone} />}
-            <CheckLine line="tmux" label="tmux" value={program(result.tmux, 'Not installed — sessions end when the connection drops')} tone={result.tmux ? 'ok' : 'warn'} />
-            <CheckLine line="claude" label="Claude Code" value={program(result.claude)} tone={result.claude ? 'ok' : 'warn'} />
-            <CheckLine line="codex" label="Codex" value={program(result.codex)} tone={result.codex ? 'ok' : 'warn'} />
+            <CheckLine line="tmux" install={installCommands?.tmux} label="tmux" value={program(result.tmux, 'Not installed — sessions end when the connection drops')} tone={result.tmux ? 'ok' : 'warn'} />
+            <CheckLine line="claude" install={installCommands?.claude} label="Claude Code" value={program(result.claude)} tone={result.claude ? 'ok' : 'warn'} />
+            <CheckLine line="codex" install={installCommands?.codex} label="Codex" value={program(result.codex)} tone={result.codex ? 'ok' : 'warn'} />
             {result.claude && <CheckLine line="login" label="Claude login" value={login} tone={result.claudeLogin === 'logged-in' ? 'ok' : 'warn'} />}
             {result.claude && (
                 <CheckLine

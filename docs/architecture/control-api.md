@@ -3,7 +3,7 @@ description: When calling, extending, or debugging the AI Control API (REST unde
 authority: Endpoint, tool, and state contract of the AI Control API
 status: active
 owner: maintainer
-last-reviewed: 2026-12-28
+last-reviewed: 2026-12-30
 ---
 
 # AI Control API
@@ -150,8 +150,24 @@ the `climanager-session` skill (`clim fork`) say so; an agent does not split on 
 ## Remote hosts
 
 Decision [0021](../decisions/0021-remote-hosts-are-a-list-in-the-app.md). Settings › Remote hosts is the app's list of
-hosts for remote sessions (0018). The API **reads** it and runs **Check**; adding, editing and deleting are the person's,
-in Settings.
+hosts for remote sessions (0018). Settings, REST and MCP use the same host list and run the same Check.
+
+- On Linux, `POST /v1/hosts/:host/check` and MCP `check_host` include `check.system` with `os: "Linux"`,
+  `name` (distribution or Linux), available logical `cores`, `memoryBytes` and `freeDiskBytes` on the home volume.
+  Unavailable measurements are omitted. `check.git` is a version line, null if missing and absent if unknown.
+  Optional `check.installCommands` maps missing tools (`git`, `tmux`, `claude`, `codex`) to suggested commands.
+  The app only copies them on request.
+- For recognized ssh failures, Check returns `check.reason` and advice in `check.error`. The codes are
+  `unknown-host-key`, `changed-host-key`, `permission-denied`, `unknown-host` and `unreachable`. A timeout
+  before Check receives an answer gives an error without assigning a cause.
+- While an ssh session is `failing`, REST and MCP (including `list_sessions`) can include `remote.reason` and
+  `remote.error` from a separate noninteractive connection attempt. The result is optional and may arrive
+  after the first response. Sessions on the same destination share one probe. While any is still `failing`,
+  the next probe starts 30 seconds after the last answer, even if it gave no reason. The previous reason stays
+  during that check. A successful probe, unknown error or timeout clears it. A session in `waiting` after a
+  drop gets no probe. The launcher keeps retrying automatically. Poll the session for `remote.connection`.
+  A successful connection clears the advice. Reverting the change removes the optional diagnostics and Linux
+  fields without affecting the retry schedule or stored sessions.
 
 - `host` on `POST /v1/sessions` (MCP `open_session` `host`) is looked up in the list — id, then name (case ignored), then
   target or destination. An entry that is on gives its ssh destination, and its folder when `remoteCwd` is not given; the
@@ -1188,7 +1204,7 @@ in place, and no links are copied to an heir.
 | POST | `/v1/group/macs` | `{ macs: [id or name] }` | `201 { added, already, leftOut, group }` — Macs registered here that already open each other join this Mac's group, or become one with it. `already`: members before the call, so it can be sent again. `leftOut`: registered Macs a first group stops sharing notices, jobs, checklists, loops and the inbox with. Writes no ssh login: `409 needs_logins` (with `needs`) — the person agrees to those, and adds a Mac that is not registered, in Settings › Remote hosts › My Macs. `409 needs_update` (`update`: members or Macs whose app is too old for this, `silent`: ones that did not answer — each is asked) · `409 group_refused` (the reason; nothing was changed) · `404 unknown_mac` · `409 ambiguous_mac` · `400 bad_request` (also for a field it does not know) · `403 forwarded_call` (passed on from another Mac). MCP `group_add_macs` A Mac that is registered and not a candidate says why: `409 not_cli_manager` (its entry has `runsCliManager` off, the default of `POST /v1/hosts`), `host_disabled`, or `not_heard_yet` (registered just now, not answering, or an app too old to say who it is; a Mac is heard within half a minute, up to 5 minutes while no window of this app is on screen). Turn `runsCliManager` on only for a Mac that runs CLI Manager (`POST /v1/hosts/:host/check`): new sessions there then run in its app, and while there is no group the two share notices, jobs, checklists, loops and the inbox |
 | GET | `/v1/group/macs/:mac/removal` | | `{ plan }` — what taking it out would do; changes nothing. `plan.effects` says it in words, `plan.entries` are this Mac's entries for it, `ownInto`/`ownFrom` the person's own logins that stay, `unknownInto`/`unknownFrom` where that is not known (a Mac that is off, still looking, an older app or not asked just now — with no window on screen each is asked every 5 minutes — or that has an entry nobody looks at: switched off, or without CLI Manager). MCP `group_remove_mac` with `dry_run` |
 | DELETE | `/v1/group/macs/:mac` | nothing else: a query or a body is `400` | `{ removed, plan }` — out here at once; the others and that Mac hear as they answer (`leaving`). **Not simply undone**: all Remote hosts entries for it go on every member, and the members' on it, also the person's own with their folder and Claude account; the logins the app made go and connections open over them close; to come back it has to be registered again. Sessions there leave the others' lists and go on (one over plain ssh without tmux may end). `404 unknown_mac` · `409 this_mac` · `403 forwarded_call`. MCP `group_remove_mac` |
-| POST | `/v1/hosts/:host/check` | `:host` = id, name or target | `{ host, check: { connected, incomplete?, error?, cliManager?, cliManagerSessions?, tmux, claude, codex, claudeLogin, claudeAuthMethod?, tookMs } }` — one ssh (BatchMode, 10 s connect), up to ~25 s. `cliManager`: the version there or null; `cliManagerSessions`: what its bridge answers a probe — `ok` · `no-daemon` (not running, or «Sessions from other Macs» off there) · `daemon-too-old` · `refused` · `no-answer` · `unknown` (too old to ask). `incomplete: true`: the host's answer broke off (out of time, or the connection dropped) — it has what came, and a field that is missing (or `claudeLogin: "unknown"`) did not come: it was not asked, or its answer was cut off. A host that never began to answer is `connected: false` with `error`. `404 unknown_host` |
+| POST | `/v1/hosts/:host/check` | `:host` = id, name or target | `{ host, check: { connected, incomplete?, reason?, error?, system?, git?, installCommands?, cliManager?, cliManagerSessions?, tmux, claude, codex, claudeLogin, claudeAuthMethod?, tookMs } }` — one ssh (BatchMode, 10 s connect), up to ~25 s. `cliManager`: the version there or null; `cliManagerSessions`: what its bridge answers a probe — `ok` · `no-daemon` (not running, or «Sessions from other Macs» off there) · `daemon-too-old` · `refused` · `no-answer` · `unknown` (too old to ask). `incomplete: true`: the host's answer broke off (out of time, or the connection dropped) — it has what came, and a field that is missing (or `claudeLogin: "unknown"`) did not come: it was not asked, or its answer was cut off. A host that never began to answer is `connected: false` with `error`. `404 unknown_host` |
 | GET | `/v1/sessions-from-other-macs` | | `{ enabled }` — this Mac's «Sessions from other Macs» switch (decision 0024) |
 | POST | `/v1/sessions-from-other-macs` | `{ enabled: true \| false }` | `{ enabled }` — on keeps this Mac's terminal host up for other Macs' sessions and lists them in «From other Macs»; off ends nothing. An open Settings page follows. `400 bad_request` |
 | GET | `/v1/settings` | | `{ settings, keys, elsewhere }` — every Settings value and whether the API may change it ([section](#settings)) |
