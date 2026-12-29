@@ -11,8 +11,7 @@ import { launchAppWithWorkspaces, closeApp, activateSession, resizeMainWindow, L
  * optional link) in the app's inbox. The sidebar header's bell shows the unread
  * count, the asking session's row gets an orange dot and the Dock badge carries
  * the count. Opening a request shows its session but leaves it unread; only the
- * row's check or "Mark all read" reads (report b165acc4). A long request shows
- * whole while its row is hovered (8bf5e3f9). Requests survive a restart and go
+ * Mark as read or Mark all read reads. A long request expands in the banner. Requests survive a restart and go
  * with their session.
  *
  * Judged at the ends: the API's own list (`read`), the sidebar DOM, which
@@ -44,7 +43,7 @@ interface ApiInboxRequest {
 }
 
 const visibleSession = (page: Page): Promise<string> => page.evaluate(() =>
-    Array.from(document.querySelectorAll('[data-session-id]'))
+    Array.from(document.querySelectorAll('[data-session-id]:not([data-session-peek])'))
         .filter((el) => getComputedStyle(el).visibility === 'visible')
         .map((el) => el.getAttribute('data-session-id'))
         .join(',') || 'none')
@@ -52,7 +51,7 @@ const visibleSession = (page: Page): Promise<string> => page.evaluate(() =>
 const sidebarBell = (page: Page) => page.locator('[data-testid="inbox-button"][data-inbox-placement="sidebar"]')
 const railBell = (page: Page) => page.locator('[data-testid="inbox-button"][data-inbox-placement="rail"]')
 const headerBell = (page: Page) => page.locator('[data-testid="inbox-button"][data-inbox-placement="header"]')
-const popover = (page: Page) => page.getByTestId('inbox-popover')
+const inboxPage = (page: Page) => page.getByTestId('inbox-page')
 const dot = (page: Page, sessionId: string) => page.locator(`[data-inbox-dot="${sessionId}"]`)
 
 const dockBadge = (app: ElectronApplication): Promise<string> =>
@@ -196,17 +195,19 @@ test.describe('T52 inbox', () => {
 
         // --- Opening a request shows its session; it stays unread ------------
         await sidebarBell(page).click()
-        await expect(popover(page)).toBeVisible()
-        const reviewRow = popover(page).locator(`[data-inbox-request="${review.json.request.id}"]`)
+        await expect(inboxPage(page)).toBeVisible()
+        const reviewRow = inboxPage(page).locator(`[data-inbox-request="${review.json.request.id}"]`)
         await expect(reviewRow).toContainText('T52B review agent')
         await expect(reviewRow).toContainText('Review the report')
         await expect(reviewRow).toHaveAttribute('data-read', 'false')
         // Newest first: B's review above A's sign-in.
-        const order = await popover(page).locator('[data-inbox-request]').evaluateAll((els) => els.map((el) => el.getAttribute('data-inbox-request')))
+        const order = await inboxPage(page).locator('[data-inbox-request]').evaluateAll((els) => els.map((el) => el.getAttribute('data-inbox-request')))
         expect(order).toEqual([review.json.request.id, first.json.request.id])
-        if (shots) await page.screenshot({ path: path.join(shots, 'popover-1280.png') })
+        if (shots) await page.screenshot({ path: path.join(shots, 'inboxPage-1280.png') })
         await reviewRow.click()
-        await expect(popover(page)).toHaveCount(0)
+        await expect(inboxPage(page).locator('[data-session-peek]')).toHaveAttribute('data-session-peek', B)
+        await inboxPage(page).getByTestId('chat-thread-open-session').click()
+        await expect(inboxPage(page)).toHaveCount(0)
         await expect.poll(() => visibleSession(page)).toBe(B)
         await page.waitForTimeout(500)
         await expect(sidebarBell(page)).toHaveAttribute('data-unread', '2')
@@ -221,65 +222,74 @@ test.describe('T52 inbox', () => {
         await expect(dot(page, A)).toBeVisible()
         if (process.platform === 'darwin') await expect.poll(() => dockBadge(app)).toBe('2')
 
-        // --- A long request is cut at two lines and shows whole on hover ----
+        // --- A long request is cut at two lines and shows whole in the banner ----
         const longText = 'Check the release notes draft for 1.22.0 and the screenshots at 1280 and 390 wide, then answer in the console which of the two layouts to keep, why, and whether the old one can go now'
         const long = await api<{ request: ApiInboxRequest }>('POST', '/v1/inbox', { kind: 'question', text: longText }, C)
         expect(long.status).toBe(200)
         await sidebarBell(page).click()
-        const longRow = popover(page).locator(`[data-inbox-request="${long.json.request.id}"]`)
+        const longRow = inboxPage(page).locator(`[data-inbox-request="${long.json.request.id}"]`)
         const longP = longRow.locator('[data-inbox-text]')
         await expect(longP).toHaveText(longText)
         const clipped = () => longP.evaluate((el) => ({ scroll: el.scrollHeight, client: el.clientHeight }))
         const before = await clipped()
         expect(before.scroll, 'two lines are not enough for the long text').toBeGreaterThan(before.client)
-        await longRow.hover()
-        await expect.poll(async () => { const now = await clipped(); return now.scroll <= now.client && now.client > before.client }).toBe(true)
-        if (shots) await page.screenshot({ path: path.join(shots, 'popover-hover-1280.png') })
+        await longRow.click()
+        const message = inboxPage(page).locator('[data-inbox-message]')
+        await expect(message).toHaveText(longText)
+        const more = inboxPage(page).getByRole('button', { name: 'Show more' })
+        if (await more.count()) await more.click()
+        await expect.poll(() => message.evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true)
+        if (shots) await page.screenshot({ path: path.join(shots, 'inbox-expanded-1280.png') })
 
-        // --- The row's check reads that one request only --------------------
-        await expect(popover(page).getByTestId('inbox-mark-read')).toHaveCount(3)
-        await reviewRow.getByTestId('inbox-mark-read').click()
-        // The check is not a click on the row: the popover stays, the session does not change.
-        await expect(popover(page)).toBeVisible()
+        for (const row of [reviewRow, longRow, inboxPage(page).locator(`[data-inbox-request="${first.json.request.id}"]`)]) {
+            await row.click()
+            await expect(inboxPage(page).getByTestId('inbox-mark-read')).toBeEnabled()
+        }
+        await reviewRow.click()
+        await inboxPage(page).getByTestId('inbox-mark-read').click()
+        await expect(inboxPage(page)).toBeVisible()
         expect(await visibleSession(page)).toBe(A)
         // a read request leaves the list for the folded «Read (n)» line (fb-1125 5b1198ba, T174): open it to see it read
         await expect(reviewRow).toHaveCount(0)
-        await expect(popover(page).getByTestId('inbox-read-toggle')).toHaveText('Read (1)')
-        await popover(page).getByTestId('inbox-read-toggle').click()
+        await expect(inboxPage(page).getByTestId('inbox-read-toggle')).toHaveText('Read (1)')
+        await inboxPage(page).getByTestId('inbox-read-toggle').click()
         await expect(reviewRow).toHaveAttribute('data-read', 'true')
-        await expect(reviewRow.getByTestId('inbox-mark-read')).toHaveCount(0)
+        await expect(inboxPage(page).getByTestId('inbox-mark-read')).toHaveCount(0)
         await expect(sidebarBell(page)).toHaveAttribute('data-unread', '2')
         await expect(dot(page, B)).toHaveCount(0)
         expect((await list()).find((r) => r.id === review.json.request.id)?.read).toBe(true)
-        await longRow.getByTestId('inbox-mark-read').click()
+        await longRow.click()
+        await inboxPage(page).getByTestId('inbox-mark-read').click()
         await expect(sidebarBell(page)).toHaveAttribute('data-unread', '1')
         await page.keyboard.press('Escape')
-        await expect(popover(page)).toHaveCount(0)
+        await expect(inboxPage(page)).toHaveCount(0)
 
         // --- Links: allowed ones reach the OS, others do not ----------------
         const obsidian = await api<{ request: ApiInboxRequest }>('POST', '/v1/inbox', { kind: 'other', text: 'Open the note', url: 'obsidian://open?vault=x' }, C)
         expect(obsidian.status).toBe(200)
         await sidebarBell(page).click()
-        await popover(page).locator(`[data-inbox-request="${first.json.request.id}"] [data-inbox-link]`).click()
+        await inboxPage(page).locator(`[data-inbox-request="${first.json.request.id}"]`).click()
+        await inboxPage(page).locator('[data-inbox-link]').click()
         await expect.poll(opened).toEqual(['https://example.com/login'])
-        const blocked = popover(page).locator(`[data-inbox-request="${obsidian.json.request.id}"] [data-inbox-link]`)
+        await inboxPage(page).locator(`[data-inbox-request="${obsidian.json.request.id}"]`).click()
+        const blocked = inboxPage(page).locator('[data-inbox-link]')
         await expect(blocked).toHaveAttribute('data-allowed', 'false')
-        await blocked.click()
+        await blocked.click({ force: true })
         await page.waitForTimeout(300)
         expect(await opened()).toEqual(['https://example.com/login'])
-        // The link click did not navigate away: the popover is still open on A.
-        await expect(popover(page)).toBeVisible()
+        // The link click did not navigate away: the inboxPage is still open on A.
+        await expect(inboxPage(page)).toBeVisible()
         expect(await visibleSession(page)).toBe(A)
         // …and opening the link did not read the request either.
         expect((await list()).find((r) => r.id === first.json.request.id)?.read).toBe(false)
 
         // --- Mark all read ---------------------------------------------------
         await expect(sidebarBell(page)).toHaveAttribute('data-unread', '2')
-        await popover(page).getByTestId('inbox-mark-all-read').click()
+        await inboxPage(page).getByTestId('inbox-mark-all-read').click()
         await expect(sidebarBell(page)).toHaveAttribute('data-unread', '0')
         if (process.platform === 'darwin') await expect.poll(() => dockBadge(app)).toBe('')
         await page.keyboard.press('Escape')
-        await expect(popover(page)).toHaveCount(0)
+        await expect(inboxPage(page)).toHaveCount(0)
 
         // --- The session on screen does not read what it asks, focused or not ---
         const onScreen = await api<{ request: ApiInboxRequest }>('POST', '/v1/inbox', { kind: 'question', text: 'Which port?' }, A)
@@ -292,7 +302,8 @@ test.describe('T52 inbox', () => {
         expect((await list()).find((r) => r.id === onScreen.json.request.id)?.read).toBe(false)
         await expect(sidebarBell(page)).toHaveAttribute('data-unread', '1')
         await sidebarBell(page).click()
-        await popover(page).locator(`[data-inbox-request="${onScreen.json.request.id}"]`).getByTestId('inbox-mark-read').click()
+        await inboxPage(page).locator(`[data-inbox-request="${onScreen.json.request.id}"]`).click()
+        await inboxPage(page).getByTestId('inbox-mark-read').click()
         await expect(sidebarBell(page)).toHaveAttribute('data-unread', '0')
         await page.keyboard.press('Escape')
 
@@ -329,12 +340,12 @@ test.describe('T52 inbox', () => {
         await expect(railBell(page)).toHaveAttribute('data-unread', '1')
         if (shots) await page.screenshot({ path: path.join(shots, 'rail-bell-1280.png') })
         await railBell(page).click()
-        await expect(popover(page)).toBeVisible()
+        await expect(inboxPage(page)).toBeVisible()
         await page.keyboard.press('Escape')
         await resizeMainWindow(app, 600, 800)
         await expect(railBell(page)).toHaveCount(0)
         await headerBell(page).click()
-        await expect(popover(page)).toBeVisible()
+        await expect(inboxPage(page)).toBeVisible()
         await page.keyboard.press('Escape')
         await resizeMainWindow(app, 1280, 800)
 
@@ -346,11 +357,11 @@ test.describe('T52 inbox', () => {
             await expect(sidebarBell(page)).toBeVisible()
             await page.screenshot({ path: path.join(shots, 'bell-count-390.png') })
             await sidebarBell(page).click()
-            await expect(popover(page)).toBeVisible()
-            const box = await popover(page).boundingBox()
+            await expect(inboxPage(page)).toBeVisible()
+            const box = await inboxPage(page).boundingBox()
             expect(box!.x).toBeGreaterThanOrEqual(0)
             expect(box!.x + box!.width).toBeLessThanOrEqual(390)
-            await page.screenshot({ path: path.join(shots, 'popover-390.png') })
+            await page.screenshot({ path: path.join(shots, 'inboxPage-390.png') })
             await page.keyboard.press('Escape')
             await resizeMainWindow(app, 1280, 800)
         } else {

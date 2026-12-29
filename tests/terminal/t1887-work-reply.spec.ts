@@ -141,9 +141,10 @@ test('T1887 a session leaving the list keeps its draft across closing Work and r
 test('T1887 another window reading a request leaves the bell reply above the fold while editing', async ({ work }) => {
     const { page } = work
     await emit(work, 'inbox', [request])
+    await reply(work, '답')
     await page.locator('[data-testid="inbox-button"][data-inbox-placement="sidebar"]').click()
-    const parent = page.getByTestId('inbox-popover')
-    await parent.getByTestId('inbox-reply-toggle').click()
+    const parent = page.getByTestId('inbox-page')
+    await parent.getByTestId('inbox-reply-kept').click()
     const input = parent.getByTestId('inbox-reply-input')
     await input.fill('답')
     await emit(work, 'inbox', [{ ...request, readAt: 100 }])
@@ -152,7 +153,7 @@ test('T1887 another window reading a request leaves the bell reply above the fol
     await page.keyboard.press('d')
     await expect(input).toHaveValue('답d')
     await input.press('Escape')
-    await parent.getByTestId('inbox-read-toggle').click()
+    await expect(parent.getByTestId('inbox-read-toggle')).toHaveAttribute('aria-expanded', 'true')
     await parent.getByTestId('inbox-reply-kept').click()
     await expect(input).toHaveValue('답d')
 })

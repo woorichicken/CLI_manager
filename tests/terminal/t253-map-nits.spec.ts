@@ -13,7 +13,6 @@ import { launchAppWithWorkspaces, closeApp, resizeMainWindow, LaunchResult, open
  * - blind (b): the filter's parts add up to All (Above 3 · Beside 0 · Below 1 · Also related 1 = All 5); Also related
  *   lists API lead, in the List and on the Map.
  * - the legend names every kind of line the view draws.
- * - Esc with the inbox's popover open and the focus on the body closes the popover only; the Map stays in front.
  * - ⌥ double-click opens the session beside once and does not re-centre the map.
  * - the hover card of the lowest pill stays inside the canvas (it grew the scroll area).
  * - the List sent behind the sessions comes back fresh (its name filter used to stay).
@@ -150,14 +149,21 @@ test.describe('T253 map nits (④ · blind QA)', () => {
         await page.locator(`[data-session-item="${WEB}"]`).first().click()
         await openMapAll(page)
 
-        // the inbox popover open, the focus on the body: Esc closes the popover and leaves the Map in front
+        await page.getByTestId('sidebar-view-menu').click()
+        const menu = page.getByTestId('sidebar-view-menu-list')
+        await expect(menu).toBeVisible()
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+        await page.keyboard.press('Escape')
+        await expect(menu).toHaveCount(0)
+        await expect(mapPage(page)).toHaveAttribute('data-active', 'true')
         await page.locator('[data-testid="inbox-button"][data-inbox-placement="sidebar"]').click()
-        await expect(page.getByTestId('inbox-popover')).toBeVisible()
+        await expect(page.getByTestId('inbox-page')).toBeVisible()
         await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
         expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true)
         await page.keyboard.press('Escape')
-        await expect(page.getByTestId('inbox-popover')).toHaveCount(0)
-        await page.waitForTimeout(300)
+        await expect(page.getByTestId('inbox-page')).toHaveCount(0)
+        await expect(mapPage(page)).not.toHaveAttribute('data-active', 'true')
+        await page.locator('[data-page-tab="app:map"]').click()
         await expect(mapPage(page)).toHaveAttribute('data-active', 'true')
         // with nothing else open the same Esc goes back to the session, as before
         await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())

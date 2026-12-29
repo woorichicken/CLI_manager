@@ -8,12 +8,12 @@ import type { InboxRequest } from '../../src/shared/types'
 
 /**
  * T174 — fb-1125 5b1198ba: «이거 정리도 필요할듯함» on the inbox bell. A real inbox held 33 read requests
- * (7-day retention) under the few that still need the user, and the list was long. The popover now shows
+ * (7-day retention) under the few that still need the user, and the list was long. The tab now shows
  * what is unread first and folds what was read under one «Read (n)» line; «Clear read» beside it removes
  * every read request at once (unread ones and the Dock badge stay). The pinned element is the bell's
  * second svg path (lucide Bell: body, clapper) — the app test resolves the report's selector in the DOM.
  *
- * T174_SHOTS=<dir> + T174_LABEL save the popover capture; T174_BEFORE=1 only takes it (the old code).
+ * T174_SHOTS=<dir> + T174_LABEL save the tab capture; T174_BEFORE=1 only takes it (the old code).
  */
 
 const BEFORE = process.env.T174_BEFORE === '1'
@@ -86,7 +86,7 @@ test.afterEach(async () => {
 const dockBadge = (app: LaunchResult['app']): Promise<string> =>
     app.evaluate(({ app: electronApp }) => (process.platform === 'darwin' ? electronApp.dock?.getBadge() ?? '' : 'n/a'))
 
-test('T174 popover: unread first, read folded under «Read (n)», «Clear read» removes them (5b1198ba)', async () => {
+test('T174 inboxPage: unread first, read folded under «Read (n)», «Clear read» removes them (5b1198ba)', async () => {
     test.setTimeout(120_000)
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t174-ws-'))
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t174-home-'))
@@ -108,9 +108,9 @@ test('T174 popover: unread first, read folded under «Read (n)», «Clear read»
     const { app, page, userDataDir } = result
     await resizeMainWindow(app, 1280, 800)
     const bell = page.locator('[data-testid="inbox-button"][data-inbox-placement="sidebar"]')
-    const popover = page.getByTestId('inbox-popover')
+    const inboxPage = page.getByTestId('inbox-page')
     const onDisk = (): InboxRequest[] => JSON.parse(fs.readFileSync(path.join(userDataDir, 'config.json'), 'utf-8')).inbox ?? []
-    const shown = (p: Page) => popover.locator('[data-inbox-request]').evaluateAll((els) => els.map((el) => `${el.getAttribute('data-inbox-request')}:${el.getAttribute('data-read')}`))
+    const shown = (p: Page) => inboxPage.locator('[data-inbox-request]').evaluateAll((els) => els.map((el) => `${el.getAttribute('data-inbox-request')}:${el.getAttribute('data-read')}`))
 
     await expect(bell).toHaveAttribute('data-unread', '2')
     // the report's pin is this bell's icon: resolve its selector in the real DOM
@@ -118,12 +118,12 @@ test('T174 popover: unread first, read folded under «Read (n)», «Clear read»
     expect(pinned, 'the pinned svg path is the inbox bell').toBe('sidebar')
 
     await bell.click()
-    await expect(popover).toBeVisible()
+    await expect(inboxPage).toBeVisible()
     const shotDir = process.env.T174_SHOTS
     if (shotDir) {
         fs.mkdirSync(shotDir, { recursive: true })
         await page.waitForTimeout(300)
-        await page.screenshot({ path: path.join(shotDir, `popover-1280-${LABEL}.png`) })
+        await page.screenshot({ path: path.join(shotDir, `inboxPage-1280-${LABEL}.png`) })
     }
     if (BEFORE) return
 
@@ -134,7 +134,7 @@ test('T174 popover: unread first, read folded under «Read (n)», «Clear read»
     await expect(page.getByTestId('inbox-read-fold')).toHaveAttribute('data-state', 'closed')
     await expect(page.getByTestId('inbox-clear-read')).toBeVisible()
     // the fold is under the unread rows
-    const lastUnread = await popover.locator('[data-inbox-request="t174-u2"]').boundingBox()
+    const lastUnread = await inboxPage.locator('[data-inbox-request="t174-u2"]').boundingBox()
     const fold = await page.getByTestId('inbox-read-fold').boundingBox()
     expect(fold!.y).toBeGreaterThan(lastUnread!.y)
 
@@ -142,36 +142,39 @@ test('T174 popover: unread first, read folded under «Read (n)», «Clear read»
     await toggle.click()
     await expect(page.getByTestId('inbox-read-fold')).toHaveAttribute('data-state', 'open')
     expect(await shown(page)).toEqual(['t174-u1:false', 't174-u2:false', 't174-r1:true', 't174-r2:true', 't174-r3:true', 't174-r4:true'])
-    if (shotDir) await page.screenshot({ path: path.join(shotDir, `popover-open-1280-${LABEL}.png`) })
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, `inboxPage-open-1280-${LABEL}.png`) })
 
-    // the row's check moves a request into Read: the count follows, the bell too
-    await popover.locator('[data-inbox-request="t174-u2"]').getByTestId('inbox-mark-read').click()
+    // Mark as read moves a request into Read: the count follows, the bell too
+    await inboxPage.locator('[data-inbox-request="t174-u2"]').click()
+    await inboxPage.getByTestId('inbox-mark-read').click()
     await expect(toggle).toHaveText('Read (5)')
     await expect(bell).toHaveAttribute('data-unread', '1')
     expect(await shown(page)).toEqual(['t174-u1:false', 't174-r1:true', 't174-r2:true', 't174-u2:true', 't174-r3:true', 't174-r4:true'])
 
-    // Clear read: every read request goes, the unread one and the badge stay, the popover stays open
+    // Clear read: every read request goes, the unread one and the badge stay, the tab stays open
     await page.getByTestId('inbox-clear-read').click()
     await expect.poll(() => onDisk().map((r) => r.id)).toEqual(['t174-u1'])
     expect(onDisk().every((r) => !r.readAt)).toBe(true)
     expect(await shown(page)).toEqual(['t174-u1:false'])
     await expect(page.getByTestId('inbox-read-fold')).toHaveCount(0)
-    await expect(popover).toBeVisible()
+    await expect(inboxPage).toBeVisible()
+    await expect(inboxPage.locator('[data-inbox-banner]')).toHaveAttribute('data-inbox-banner', 't174-u1')
     await expect(bell).toHaveAttribute('data-unread', '1')
     if (process.platform === 'darwin') await expect.poll(() => dockBadge(app)).toBe('1')
 
     // nothing unread but something read: the fold sits above the empty-state words
-    await popover.locator('[data-inbox-request="t174-u1"]').getByTestId('inbox-mark-read').click()
+    await inboxPage.locator('[data-inbox-request="t174-u1"]').click()
+    await inboxPage.getByTestId('inbox-mark-read').click()
     await expect(bell).toHaveAttribute('data-unread', '0')
     await expect(toggle).toHaveText('Read (1)')
-    await expect(popover).toContainText('No unread requests.')
+    await expect(inboxPage).toContainText('No unread requests.')
     const fold2 = await page.getByTestId('inbox-read-fold').boundingBox()
     const words = await page.getByTestId('inbox-body').locator(':scope > p').boundingBox()
     expect(fold2!.y).toBeLessThan(words!.y)
-    if (shotDir) await page.screenshot({ path: path.join(shotDir, `popover-none-unread-1280-${LABEL}.png`) })
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, `inboxPage-none-unread-1280-${LABEL}.png`) })
     await page.getByTestId('inbox-clear-read').click()
     await expect.poll(() => onDisk()).toEqual([])
-    await expect(popover).toContainText('No requests.')
+    await expect(inboxPage).toContainText('No requests.')
     await expect(page.getByTestId('inbox-read-fold')).toHaveCount(0)
     if (process.platform === 'darwin') await expect.poll(() => dockBadge(app)).toBe('')
 })

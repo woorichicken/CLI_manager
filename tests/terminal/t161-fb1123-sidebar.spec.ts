@@ -12,7 +12,7 @@ import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainW
  *  - 78a79526: a button with a shortcut says the shortcut and, on a second line, what it does — the
  *    description Settings › Keyboard shows. The first line stays "Label (keys)", so `title^=` selectors
  *    keep working. Labels that already say what the button does (Related) carry no second line.
- *  - 5f9002d5: an inbox request can be answered from the popover. The reply goes through the Chat
+ *  - 5f9002d5: an inbox request can be answered from the Inbox tab. The reply goes through the Chat
  *    view's send (no AI mark, the same refusals): it reaches the mock agent (`ANSWER[n]`), a question
  *    on screen refuses it inline, the request stays unread, and a session with no agent has no box.
  *
@@ -160,7 +160,7 @@ const terminalLines = (page: Page, id: string): Promise<string> =>
 const sessionRole = (page: Page, id: string) =>
     page.locator(`[data-session-item="${id}"][data-session-role]`).first().getAttribute('data-session-role')
 
-test('T161 5f9002d5: reply to an inbox request from the popover — it reaches the agent, a question refuses it, the request stays unread', async () => {
+test('T161 5f9002d5: reply to an inbox request from the Inbox tab — it reaches the agent, a question refuses it, the request stays unread', async () => {
     test.setTimeout(180_000)
     const { page, home } = await launch()
     await waitForBufferText(page, CLAUDE, 'Claude Code (mock)', 20_000)
@@ -172,30 +172,26 @@ test('T161 5f9002d5: reply to an inbox request from the popover — it reaches t
     await expect(bell).toHaveAttribute('data-unread', '2', { timeout: 10_000 })
     const roleBefore = await sessionRole(page, CLAUDE)
     await bell.click()
-    const popover = page.getByTestId('inbox-popover')
-    await expect(popover).toBeVisible()
+    const inboxPage = page.getByTestId('inbox-page')
+    await expect(inboxPage).toBeVisible()
     await shot(page, 't161-inbox-open')
 
-    const claudeItem = popover.locator('li').filter({ has: page.locator('[data-inbox-request]', { hasText: 'Which port' }) })
-    const shellItem = popover.locator('li').filter({ has: page.locator('[data-inbox-request]', { hasText: 'Sign in to the staging' }) })
-
-    // No agent in the shell session: Reply is there but off, and says why.
-    const shellReply = shellItem.getByTestId('inbox-reply-toggle')
-    await expect(shellReply).toBeDisabled()
-    await expect(shellReply).toHaveAttribute('title', /no agent/i)
-
-    // Reply: real keys, Enter sends; the popover stays and the row stays unread.
-    await claudeItem.getByTestId('inbox-reply-toggle').click()
-    const box = claudeItem.getByTestId('inbox-reply-input')
+    const claudeItem = inboxPage.locator('[data-inbox-request]', { hasText: 'Which port' })
+    const shellItem = inboxPage.locator('[data-inbox-request]', { hasText: 'Sign in to the staging' })
+    await shellItem.click()
+    await expect(inboxPage.locator('[data-session-peek-tail]')).toBeVisible()
+    await expect(inboxPage.getByTestId('chat-composer')).toHaveCount(0)
+    await claudeItem.click()
+    const box = inboxPage.getByTestId('chat-composer')
+    await box.click()
     await expect(box).toBeFocused()
     await page.keyboard.type('use port 4100')
     await shot(page, 't161-inbox-reply')
     await page.keyboard.press('Enter')
-    await expect(claudeItem.getByTestId('inbox-reply-status')).toHaveAttribute('data-state', 'sent', { timeout: 10_000 })
     await expect.poll(() => terminalLines(page, CLAUDE), { timeout: 10_000 }).toContain('ANSWER[1]: use port 4100')
     await expect(box).toHaveValue('')
-    await expect(popover).toBeVisible()
-    await expect(claudeItem.locator('[data-inbox-request]')).toHaveAttribute('data-read', 'false')
+    await expect(inboxPage).toBeVisible()
+    await expect(claudeItem).toHaveAttribute('data-read', 'false')
     await expect(bell).toHaveAttribute('data-unread', '2')
     expect(await sessionRole(page, CLAUDE)).toBe(roleBefore)
 
@@ -203,23 +199,20 @@ test('T161 5f9002d5: reply to an inbox request from the popover — it reaches t
     await page.keyboard.type('ASKLATER')
     await page.keyboard.press('Enter')
     // The mock may still be finishing the first answer's turn: then it waits in the queue (also right).
-    await expect(claudeItem.getByTestId('inbox-reply-status')).toHaveAttribute('data-state', /^(sent|queued)$/, { timeout: 10_000 })
     await expect.poll(() => terminalLines(page, CLAUDE), { timeout: 10_000 }).toContain('Do you want to proceed?')
     await box.focus()
     await page.keyboard.type('second answer')
     await page.keyboard.press('Enter')
-    const status = claudeItem.getByTestId('inbox-reply-status')
-    await expect(status).toHaveAttribute('data-state', 'rejected', { timeout: 10_000 })
-    await expect(status).toContainText('asking a question')
+    const status = inboxPage.getByTestId('chat-composer-note')
+    await expect(status).toHaveAttribute('role', 'alert', { timeout: 10000 })
+    await expect(status).toHaveText(/The agent is asking a question\. Answer it first|Answer the question above first — click an option or type its number\./)
     await expect(box).toHaveValue('second answer')
     await shot(page, 't161-inbox-refused')
     expect(await terminalLines(page, CLAUDE)).not.toContain('second answer')
 
-    // Esc closes the reply box, not the popover; a second Esc closes the popover.
     await page.keyboard.press('Escape')
-    await expect(box).toHaveCount(0)
-    await expect(popover).toBeVisible()
-    await expect(claudeItem.getByTestId('inbox-reply-toggle')).toBeFocused()
+    await expect(claudeItem).toBeFocused()
+    await expect(box).toHaveValue('second answer')
     await page.keyboard.press('Escape')
-    await expect(popover).toHaveCount(0)
+    await expect(inboxPage).toHaveCount(0)
 })

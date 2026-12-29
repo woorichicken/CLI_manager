@@ -2,7 +2,7 @@ import { useEffect, useRef, type RefObject } from 'react'
 import { onScreen } from '../utils/sessionInputFocus'
 
 /** Layers that take Esc themselves — a dialog, a menu, a preview, a popover (the Map's list, kept in step). */
-const ESCAPE_LAYERS = '[aria-modal="true"], [role="dialog"], [role="menu"], [data-file-preview], [data-testid="inbox-popover"], .fixed.inset-0'
+const ESCAPE_LAYERS = '[aria-modal="true"], [role="dialog"], [role="menu"], [data-file-preview], .fixed.inset-0'
 
 export function hasPageTabEscapeLayer(page: HTMLElement): boolean {
     return Array.from(document.querySelectorAll<HTMLElement>(ESCAPE_LAYERS)).some((layer) => !layer.contains(page) && onScreen(layer))

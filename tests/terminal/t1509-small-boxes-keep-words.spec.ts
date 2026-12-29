@@ -11,6 +11,7 @@ const ENTRY = `
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BotDetail } from '@r/components/Bots/BotDetail'
+import { InboxKeptReply, InboxReplyBox } from '@r/components/Inbox/InboxReply'
 import { InboxButton } from '@r/components/Inbox/InboxButton'
 import { ItemAskBox } from '@r/components/Checklists/ItemAskBox'
 import { SidebarBotItems } from '@r/components/Sidebar/SidebarBotItems'
@@ -48,6 +49,8 @@ function Items() {
 }
 
 function Page() {
+    const [inFront, setFront] = useState(false)
+    const [reply, setReply] = useState(false)
     const [bot, setBot] = useState('scout')
     const [waking, setWaking] = useState<string | null>(null)
     const [asking, setAsking] = useState(true)
@@ -55,7 +58,10 @@ function Page() {
     return (
         <>
             <h1>outside</h1>
-            <InboxButton placement="header" workspaces={workspaces as any} onShowSession={nothing} />
+            <InboxButton placement="header" inFront={inFront} onToggle={() => { setFront(!inFront); setReply(false) }} />
+            {inFront && (reply
+                ? <InboxReplyBox requestId="r1" sessionId="s1" onClose={() => setReply(false)} />
+                : <><button onClick={() => setReply(true)}>Write reply</button><InboxKeptReply requestId="r1" onOpen={() => setReply(true)} /></>)}
             {['scout', 'keeper'].map((name) => <button key={name} onClick={() => setBot(name)}>{'show ' + name}</button>)}
             <BotDetail key={bot} bot={botOf(bot) as any} actions={actions} section={null} />
             {['scout', 'ops', 'mail'].map((name) => (
@@ -190,7 +196,7 @@ test('the sidebar’s line for one bot does not close another’s, and is there 
 const reply = 'inbox-reply-input'
 async function openReply(): Promise<void> {
     await id('inbox-button').click()
-    await id('inbox-reply-toggle').click()
+    await press('Write reply')
 }
 const rejected = (reason: string, message: string): object => ({ status: 'rejected', reason, message })
 
@@ -230,12 +236,12 @@ test('a reply that may have gone is not said to be sent, nor not sent', async ()
     await answer('reply', rejected('not_submitted', 'It is in the terminal input line. Press Enter there, or clear it.'))
     await id('inbox-button').click()
     await expect(id('inbox-reply-kept')).toHaveText('Check whether your reply went — It is in the terminal input line. Press Enter there, or clear it.')
-    await id('inbox-reply-toggle').click()
+    await press('Write reply')
     await id(reply).press('Enter')
     await answer('reply', { status: 'sent', notice: 'No answer came from Mini: look there.' })
     await expect(id('inbox-reply-status')).toHaveText('No answer came from Mini: look there.')
 
-    // the same after the popover was closed: said there, until it was read
+    // the same after the tab was closed: said there, until it was read
     await id(reply).fill('the green one')
     await id(reply).press('Enter')
     await id('inbox-button').click()
