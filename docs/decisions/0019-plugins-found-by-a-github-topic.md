@@ -65,7 +65,8 @@ publish themselves; verification comes later.
   the pane says so and the folder/GitHub fields above it still work.
 - Opening Browse sends the person's IP and the typed words to GitHub — the first request the app makes about plugins without
   being given an address. It happens only on the person's action and the pane states where the request goes.
-- A plugin kept in a subfolder of a larger repository cannot be listed until the installer reads a manifest below the root. The
+- Browse lists repositories. Its Install button and Installed label apply only to the root plugin. To install a plugin in a
+  subfolder, paste its [GitHub folder link](../architecture/plugins.md#installing-from-a-github-subfolder). The
   first listed plugin, `woorichicken/auth-queue` (2026-12-03), keeps its manifest at the root and points at `plugin/…` paths.
 - Stars and recency are GitHub's numbers, not install counts; the app does not count installs.
 

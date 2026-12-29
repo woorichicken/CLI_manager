@@ -226,34 +226,62 @@ presses Install — there is no route that keeps a plugin without that click. `P
 | a folder | Settings › Plugins › From a folder… | where it is (edits apply on Restart) | leaves the folder |
 | GitHub | `owner/repo`, `owner/repo@<commit or branch>` or any github.com link (the repository page, `…/tree/<branch>`, `…/commit/<sha>`, `…/releases/tag/<tag>`, the clone address) — cloned with the person's `git`, pinned to one commit | `userData/plugins/<id>/<commit>`, without `.git` | deletes the copy |
 
-The GitHub field says under itself what the text would install (`github.com/<repo> · <ref or default branch>`, or the refusal) —
-read by the install's own parser, nothing fetched while typing. Before anything is kept the approval dialog shows the warnings (the server's rights, `network`, the pin or the folder —
-folded under one line that counts them) and the file list. Check for update compares the default branch's head with the pin and shows the diff; Update moves the pin and keeps
-the plugin's place and switch. A cancelled or failed install leaves nothing (`userData/plugin-staging` is cleared at start).
+The GitHub field previews the link without fetching anything while you type. The approval dialog shows the source,
+warnings (server rights, `network`, pin or folder) and files before you install. **Check for update** compares the
+default branch with the pin. **Update** moves the pin and keeps the plugin's place and switch. A cancelled or failed
+install leaves nothing behind. The app clears `userData/plugin-staging` at startup.
+
+### Installing from a GitHub subfolder
+
+Paste a GitHub folder link such as `https://github.com/example/tools/tree/main/plugins/calendar` into the GitHub field.
+Branch names can contain slashes, so the field initially shows the repository and the text after `/tree/`.
+When you press **From GitHub**, a branch or tag matching the entire name after `/tree/` selects the repository root.
+A branch wins a tie. Use `refs/heads/` or `refs/tags/` to specify which kind to search.
+If no name matches the entire text, the app looks for branch or tag names followed by a folder. It tries a commit
+hash only when no name matches. The app refuses links that still identify multiple commits or folders. In that case,
+replace the ref with the full commit hash. The approval dialog shows the folder and commit.
+
+Put `climanager-plugin.json` directly inside the selected folder. **Keep the plugin self-contained.** Git applies
+the repository's `.gitattributes` when checking out the selected folder. The app previews, counts and copies only
+those files. It does not follow imports into sibling folders. The path must be relative to the repository root,
+with no empty segments, `..` or Git metadata paths. The path to the folder cannot cross a symbolic link. Links
+inside must stay within the folder, even through other links. An internal link can point to the folder itself
+or to a file that does not yet exist. If part of the target is missing, the remaining path cannot use `..`
+to go back up.
+
+The GitHub source keeps `repo` and `commit`. A subfolder install adds `subdir` (here `plugins/calendar`) and `tree`
+(the Git tree object id for that folder). The app discards the original ref. **Check for update** compares that same
+folder on the default branch, using the pinned commit for comparison if the stored tree id is missing. An unchanged
+tree keeps the current pin as long as the clone contains that commit. If the commit is gone, the app offers an
+update so you can move the pin even when the folder is unchanged. The diff covers only that folder. Plugins with
+distinct ids in the same repository can be installed, updated and removed independently.
 
 ### Installing on other Macs in a group
 
-For a GitHub repository with the manifest at its root, **On which Macs** starts at **This Mac only**.
+For GitHub installs from the root or a subfolder, **On which Macs** starts at **This Mac only**.
 **Choose Macs** adds individual members. **All Macs in group** includes only eligible members that answer now.
 The dialog lists exclusions before approval. A Control API or MCP install request accepts only the source.
 Only the window supplies the selection. The first install must succeed here before any other Mac can install.
 
 Each destination confirms the approval with the sending Mac and downloads the approved commit with its own Git login.
-It verifies the checked-out commit, manifest id, app compatibility and file limits before keeping the plugin.
+It verifies the checked-out commit, selected folder, manifest id, app compatibility and file limits before keeping the plugin.
+For a subfolder, the dialog marks Macs that only support root installs **Update CLI Manager there — not installed**.
+The receiver refuses the install if support is lost after selection. It never substitutes the repository root.
 No settings, credentials or `plugin-data` move. If plugins are off there, the install leaves them off unless the person
 checks **Turn on plugins** for that Mac. If that could start another plugin, turn them on there instead.
 
-The dialog reports each result separately. An existing copy at that commit counts as installed. A folder plugin or
-another commit stays intact. **Check again** reads the outcome after a lost reply and never repeats an install.
+The dialog reports each result separately. A copy at the same commit and path counts as installed. Any other existing
+plugin with that id stays intact. **Check again** reads the outcome after a lost reply and never repeats an install.
 Once installation finishes here, closing the dialog lets the other Macs continue. **Other Macs…** shows which Macs have the plugin when you open it again.
 After the person presses Install in an agent's dialog, only the latest new request waits for that dialog to close, even after a refusal.
 Use **Other Macs…** on an installed GitHub plugin to select destinations later. A Mac that joins later or comes back
 online gets nothing automatically. Updates, switches after installation and removal remain local.
 
-**Browse** (decision 0019): a public repository with the GitHub topic `climanager-plugin` and `climanager-plugin.json` at its root is
+**Browse** (decision 0019) installs from the repository root only. Use the GitHub field for subfolders.
+A public repository with the GitHub topic `climanager-plugin` and `climanager-plugin.json` at its root is
 listed in Settings › Plugins › Browse — nobody reviews it. Browse is closed until the person opens it; opening, searching and changing
 the order (stars, recently updated) are the only times the app asks `api.github.com/search/repositories` (signed out, no token). Every
-row says Not reviewed, a row whose repository is installed from GitHub says Installed, and Install… is the GitHub install above (default
+row says Not reviewed, a row whose root plugin is installed says Installed, and Install… is the GitHub install above (default
 branch, pinned, approval dialog). GitHub's refusal, its rate limit (10 searches a minute signed out) or no connection is one line in the pane.
 
 Code: `src/main/plugins/` (manifest · server · install · browse · panel scheme · manager · feedback store · setup), `src/shared/plugins.ts`, renderer

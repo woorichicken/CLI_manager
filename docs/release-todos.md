@@ -29,6 +29,8 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **GitHub subfolders (T2057)** — Once the installed app shows a subfolder and commit in the approval dialog for a GitHub folder link, replace the root-only installer guidance in `climanager-plugin/SKILL.md` with the link format and the first supported app version. Older apps require a root manifest.
+
 - **`clim quick-replies` with another Mac's list** (decision 0042 — the `climanager-session` skill)
   - **Waits for**: the release that carries it: `GET /v1/quick-replies` answers with `from`.
   - **Do**: add `clim quick-replies from [<Mac>|this]` over `/v1/quick-reply-source`, and print `from` in the list.

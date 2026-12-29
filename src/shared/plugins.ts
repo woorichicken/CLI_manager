@@ -99,7 +99,13 @@ export interface PluginManifest {
 
 export type PluginSource =
     | { kind: 'folder'; path: string }
-    | { kind: 'github'; repo: string; commit: string }
+    | { kind: 'github'; repo: string; commit: string; subdir?: string; tree?: string }
+
+export function pluginSourceLabel(source: PluginSource): string {
+    if (source.kind === 'folder') return source.path
+    const folder = source.subdir ? '/tree/' + source.commit.slice(0, 12) + '/' + source.subdir : ''
+    return 'github.com/' + source.repo + (folder || ' @ ' + source.commit.slice(0, 12))
+}
 
 /** Kept in the store, one per installed plugin, in install order. */
 export interface PluginRecord {
@@ -327,6 +333,6 @@ export type PluginBrowseResult =
 /** The installed GitHub repositories, lower-cased — a Browse row says Installed when its repository is one of them. */
 export function installedGithubRepos(plugins: ReadonlyArray<{ source: PluginSource }>): Set<string> {
     const repos = new Set<string>()
-    for (const plugin of plugins) if (plugin.source.kind === 'github') repos.add(plugin.source.repo.toLowerCase())
+    for (const plugin of plugins) if (plugin.source.kind === 'github' && !plugin.source.subdir) repos.add(plugin.source.repo.toLowerCase())
     return repos
 }

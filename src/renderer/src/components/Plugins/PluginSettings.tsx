@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { FolderOpen, Github, PanelTop, Puzzle, RotateCw, Trash2 } from 'lucide-react'
-import { installedGithubRepos, type PluginInstallPreview, type PluginPreviewResult, type PluginStatus } from '../../../../shared/plugins'
+import { installedGithubRepos, pluginSourceLabel, type PluginInstallPreview, type PluginPreviewResult, type PluginStatus } from '../../../../shared/plugins'
 import { Button, Input, SwitchControl } from '../ui'
 import { usePlugins } from '../../hooks/usePlugins'
 import { GithubSpecPreview } from './GithubSpecPreview'
@@ -22,9 +22,6 @@ const STATE_LABEL: Record<PluginStatus['state'], { text: string; tone: string }>
     broken: { text: 'Cannot load', tone: 'text-ds-danger bg-red-500/10' }
 }
 
-const sourceText = (plugin: PluginStatus): string =>
-    plugin.source.kind === 'folder' ? plugin.source.path : `github.com/${plugin.source.repo} @ ${plugin.source.commit.slice(0, 12)}`
-
 function PluginRow({ plugin, globalOn, hasGroup, onPreview }: { plugin: PluginStatus; globalOn: boolean; hasGroup?: boolean; onPreview: (result: Promise<PluginPreviewResult>) => void }) {
     const [confirmRemove, setConfirmRemove] = useState(false)
     const [note, setNote] = useState<string | null>(null)
@@ -39,7 +36,7 @@ function PluginRow({ plugin, globalOn, hasGroup, onPreview }: { plugin: PluginSt
                         {plugin.version && <span className="text-ds-control text-ds-ink-2 shrink-0">{plugin.version}</span>}
                         <span className={`text-ds-meta px-1.5 py-0.5 rounded shrink-0 ${state.tone}`} data-testid="plugin-state">{state.text}</span>
                     </div>
-                    <p className="text-ds-meta text-ds-ink-2 truncate font-mono" title={sourceText(plugin)}>{sourceText(plugin)}</p>
+                    <p className="text-ds-meta text-ds-ink-2 truncate font-mono" title={pluginSourceLabel(plugin.source)}>{pluginSourceLabel(plugin.source)}</p>
                     {plugin.description && <p className="mt-1 text-ds-control text-ds-ink-2">{plugin.description}</p>}
                     {plugin.network.length > 0 && <p className="mt-1 text-ds-meta text-ds-warning">Data goes to: {plugin.network.join(', ')}</p>}
                     {plugin.reason && <p className="mt-1 text-ds-control text-ds-danger" data-testid="plugin-reason">{plugin.reason}</p>}

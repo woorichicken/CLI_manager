@@ -1043,14 +1043,6 @@ Any session may append to `## Open` without running a curation skill.
 - Fix direction: ① 차단 목록(앱이 읽는 저장소 목록 — 숨기고 설치 거절)부터. ② 검토 목록 저장소(`index.json`, 항목마다 커밋, PR 검토)와 Browse 의 「Reviewed」 묶음·검토 카드. ③ 인증 배지는 그 뒤. 각 단계에서 0019 를 고친다.
 - Owner: 없음
 
-### 플러그인 설치 — 저장소 하위 폴더의 매니페스트를 못 읽는다
-- Discovered: 2026-12-02 talk-plugin-market-1202 — 첫 공개 후보 auth-queue 가 `plugin/` 하위 폴더에 있었다.
-- Evidence: `PluginInstaller.previewGithub` 는 clone 루트의 `climanager-plugin.json` 만 읽는다(`readManifestIn(staging)`), `parseGithubSpec` 은 `…/tree/<ref>/<path>` 의 경로를 ref 로 붙인다.
-- Why deferred: 12-03 사람 결정 「스킬 가이드에 올리면」 — 코드 대신 작성 가이드(`climanager-plugin` 스킬 5번 「공유·게시」)에 「매니페스트는 저장소 맨 위, 하위 폴더 파일은 `plugin/server.mjs` 처럼 경로로 가리킨다」를 적었다. auth-queue 는 그렇게 공개했다(`woorichicken/auth-queue` — 맨 위 매니페스트 + `plugin/…` 경로, 저장소 전체가 복사돼 `../scripts` import 도 산다). 매니페스트 검사는 앱 `parsePluginManifest` 로 통과.
-- Trigger: 맨 위에 매니페스트를 둘 수 없는 저장소(한 저장소에 플러그인 여럿 · 모노레포)를 올리고 싶다는 요청.
-- Fix direction: 스펙에 경로(`owner/repo@ref:path` 또는 `…/tree/<ref>/<path>` 를 ref·path 로)를 받고, 매니페스트·파일 목록·복사 범위를 그 폴더로. Browse 는 topic 저장소의 루트만 보므로 0019 에 「하위 폴더는 루트에 경로 표시 파일」 같은 규칙을 같이 정한다.
-- Owner: 없음
-
 ### 패널 피드백 (#324) 머지 전 독립 검증 MINOR 5건
 
 - **무엇**: ① 피드백 저장 IPC(`plugins-feedback-save`)에 속도 제한이 없다 — 플러그인당 최대 200건 × 그림 4MB 까지 쌓일 수 있다. ② 플러그인을 지워도 `userData/plugin-feedback/<id>/` 가 남아, 같은 id 로 다시 깔면 옛 피드백을 이어받는다(의도 — `docs/architecture/plugins.md` 「Panel feedback」에 적힘. 바꾸려면 그 문서부터). ③ `plugins-feedback-capture` 가 영역을 플러그인 칸으로 제한하지 않는다 — 렌더러를 믿는 0016 모델 안이지만 `capturePage` 노출이 넓어진다. ④ T372 경로 탈출 시험의 미끼 파일이 원래 닿지 않는 자리에 있어, id 정규식을 빼도 시험이 통과한다(시험이 아무것도 증명하지 않음). ⑤ 목록의 수정 칸이 `onBlur` 저장과 Esc 취소를 둘 다 가진다 — 지금은 React 배치로 Esc 가 이기지만 순서에 기대는 구조다.
@@ -1074,10 +1066,10 @@ Any session may append to `## Open` without running a curation skill.
 
 ### 플러그인 그룹 설치의 다음 조각
 - Discovered: 2026-12-23 여러 맥에서 같은 플러그인을 쓰려는 요청.
-- Evidence: [0016](decisions/0016-plugins-run-trusted-beside-the-app.md)에 따라 GitHub 저장소 맨 위의 플러그인은 고른 맥에 같은 커밋을 설치한다. 한 저장소에 여러 플러그인이 있으면 아래 「저장소 하위 폴더의 매니페스트를 못 읽는다」가 먼저다.
-- Why deferred: 하위 폴더는 미리보기와 복사 범위를 함께 정해야 한다. 그룹 업데이트에는 맥마다 다른 현재 커밋과 변경 내역을 보여 줄 방법이 필요하다.
-- Trigger: 여러 플러그인을 둔 저장소를 그룹에 설치할 때 하위 폴더부터 지원한다. 여러 맥의 업데이트 요청이 오면 커밋별 승인 범위를 정한다.
-- Fix direction: 경로와 승인한 커밋을 함께 확인한다. 응답하지 않는 맥에 나중에 설치하려면 별도로 기한과 취소 방법을 먼저 정한다.
+- Evidence: [0016](decisions/0016-plugins-run-trusted-beside-the-app.md)에 따라 GitHub 저장소 루트와 하위 폴더 모두 고른 맥에 같은 커밋과 경로로 설치할 수 있다. 업데이트는 맥마다 따로 하고, 응답하지 않은 맥에는 나중에 직접 설치한다.
+- Why deferred: 그룹 업데이트에는 맥마다 다른 현재 커밋과 변경 내역을 보여 줄 방법이 필요하다. 나중에 설치하려면 승인 기한과 취소 방법을 정해야 한다.
+- Trigger: 여러 맥의 플러그인을 한 번에 업데이트하거나 맥이 다시 연결되면 자동으로 설치해 달라는 요청이 올 때.
+- Fix direction: 그룹 업데이트는 커밋별 승인 범위를 정하고, 예약 설치는 기한과 취소 방법을 먼저 알린다.
 - Owner: 없음
 
 ### 폰 ↔ Mac 격차 — 플러그인 패널이 폰에 없다

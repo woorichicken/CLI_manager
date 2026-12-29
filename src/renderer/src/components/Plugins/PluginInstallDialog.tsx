@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, ChevronRight, FileCode2, Puzzle } from 'lucide-react'
-import type { PluginInstallOutcome, PluginInstallPreview } from '../../../../shared/plugins'
+import { pluginSourceLabel, type PluginInstallOutcome, type PluginInstallPreview } from '../../../../shared/plugins'
 import { Button } from '../ui'
 import { PluginInstallResults, usePluginInstallMacs } from './PluginInstallMacs'
 
@@ -13,9 +13,6 @@ interface PluginInstallDialogProps {
 }
 
 const sizeOf = (bytes: number): string => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`)
-
-const sourceLine = (preview: PluginInstallPreview): string =>
-    preview.source.kind === 'folder' ? preview.source.path : `github.com/${preview.source.repo} @ ${preview.source.commit.slice(0, 12)}`
 
 export function PluginInstallDialog({ preview, onClose, onSubmit, askedByAgent = false }: PluginInstallDialogProps) {
     const { manifest, token, otherMacs } = preview
@@ -113,8 +110,8 @@ export function PluginInstallDialog({ preview, onClose, onSubmit, askedByAgent =
                             {title} <span className="text-ds-ink-2 font-normal">{manifest.version}</span>
                         </h3>
                     </div>
-                    <p className="mt-1 text-ds-control text-ds-ink-2 truncate" title={sourceLine(preview)}>
-                        <span className="font-mono">{manifest.id}</span> · {sourceLine(preview)}
+                    <p className={`mt-1 text-ds-control text-ds-ink-2 ${preview.source.kind === 'github' && preview.source.subdir ? 'break-all' : 'truncate'}`} title={pluginSourceLabel(preview.source)}>
+                        <span className="font-mono">{manifest.id}</span> · {pluginSourceLabel(preview.source)}
                         {preview.previousCommit && <> · from {preview.previousCommit.slice(0, 12)}</>}
                     </p>
                     {manifest.description && <p className="mt-2 text-ds-control text-ds-ink">{manifest.description}</p>}

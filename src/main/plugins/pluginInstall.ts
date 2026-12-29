@@ -5,6 +5,7 @@ import { cp, lstat, mkdir, open, readdir, realpath, rm, stat, type FileHandle } 
 import path from 'path'
 import type { PluginInstallFile, PluginInstallPreview, PluginManifest, PluginPreviewResult, PluginRecord, PluginSource } from '../../shared/plugins'
 import { PLUGIN_GITHUB_SPEC_HINT, PLUGIN_MANIFEST_FILE } from '../../shared/plugins'
+import { checkoutFolder, folderTree, OBJECT_ID, OUTSIDE_LINK, resolveTreeLink, TREE_HINT, treePath, validSubdir } from './pluginTree'
 import { parsePluginManifest } from './pluginManifest'
 
 /**
@@ -26,6 +27,11 @@ const GIT_TIMEOUT_MS = 120_000
 const REPO = /^([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100})$/
 const REF = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/
 
+function validRepo(repo: string): boolean {
+    const match = REPO.exec(repo)
+    return !!match && match[2] !== '.' && match[2] !== '..'
+}
+
 export interface GithubSpec {
     repo: string
     ref: string | null
@@ -45,15 +51,31 @@ function githubPathOf(raw: string): string | null {
  * `git@github.com:…`), with `?tab=…` or `#readme` on the end. Any other page of the repository means the repository.
  */
 export function parseGithubSpec(value: unknown): GithubSpec | null {
+    const spec = githubInput(value)
+    return spec && { repo: spec.repo, ref: spec.ref }
+}
+
+type GithubInput = GithubSpec & { treeLink?: boolean; subdir?: string }
+
+function githubInput(value: unknown): GithubInput | null {
     if (typeof value !== 'string') return null
     let raw = value.trim().replace(/^github:/i, '')
     const linked = githubPathOf(raw)
     if (linked !== null) {
-        const parts = linked.replace(/[?#].*$/, '').split('/').filter(Boolean)
+        const address = linked.replace(/[?#].*$/, '').replace(/\/+$/, '')
+        const parts = address.split('/').filter(Boolean)
         if (parts.length < 2) return null
         const [owner, name, page, ...rest] = parts
+        if (page === 'tree' && rest.length) {
+            const repo = owner + '/' + name.replace(/\.git$/i, '')
+            // Keep empty components inside a folder path so validation can reject them.
+            const tail = address.replace(/^\/*[^/]+\/+[^/]+\/+tree\/+/, '')
+            const ref = treePath(tail.split('/'))
+            if (!ref || !validRepo(repo)) return null
+            return { repo, ref, treeLink: true }
+        }
         const ref =
-            (page === 'tree' || page === 'commit') && rest.length ? rest.join('/')
+            page === 'commit' && rest.length ? rest.join('/')
             : page === 'blob' && rest.length ? rest[0]
             : page === 'releases' && rest[0] === 'tag' && rest[1] ? rest[1]
             : null
@@ -62,8 +84,7 @@ export function parseGithubSpec(value: unknown): GithubSpec | null {
     const at = raw.indexOf('@')
     const repo = (at < 0 ? raw : raw.slice(0, at)).replace(/\.git$/i, '')
     const ref = at < 0 ? null : raw.slice(at + 1)
-    const match = REPO.exec(repo)
-    if (!match || match[2] === '.' || match[2] === '..') return null
+    if (!validRepo(repo)) return null
     if (ref !== null && (!REF.test(ref) || ref.includes('..') || ref.endsWith('/') || ref.endsWith('.lock'))) return null
     return { repo, ref }
 }
@@ -72,14 +93,16 @@ export interface PluginPin {
     id: string
     repo: string
     commit: string
+    subdir?: string
 }
 
 export function validPluginPin(value: unknown): value is PluginPin {
     if (!value || typeof value !== 'object') return false
-    const { id, repo, commit } = value as Partial<PluginPin>
+    const { id, repo, commit, subdir } = value as Partial<PluginPin>
     return typeof id === 'string' && /^[a-z0-9][a-z0-9-]{1,39}$/.test(id)
         && typeof repo === 'string' && parseGithubSpec(repo)?.repo === repo
-        && typeof commit === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)
+        && typeof commit === 'string' && OBJECT_ID.test(commit)
+        && (subdir === undefined || validSubdir(subdir))
 }
 
 function cloneProblem(error: unknown): string {
@@ -195,7 +218,7 @@ export function installWarnings(manifest: PluginManifest, source: PluginSource):
     if (manifest.network.length > 0) warnings.push(`Says its data goes to: ${manifest.network.join(', ')}. Its panel may connect there.`)
     else if (manifest.server) warnings.push("Lists no network use. Its server is not limited by that list — only its author's word.")
     if (source.kind === 'folder') warnings.push(`Used where it is (${source.path}). Changes to that folder take effect when the plugin restarts; removing the plugin keeps the folder.`)
-    else warnings.push(`Pinned to commit ${source.commit.slice(0, 12)} of github.com/${source.repo}. It does not update by itself.`)
+    else warnings.push(`Pinned to commit ${source.commit.slice(0, 12)} of github.com/${source.repo}${source.subdir ? ' in ' + source.subdir : ''}. It does not update by itself.`)
     return warnings
 }
 
@@ -233,7 +256,11 @@ export class PluginInstaller {
     /** A new plugin from GitHub (`update` null), or a newer commit of one installed from there. */
     async previewGithub(specText: unknown, installed: readonly PluginRecord[], update: PluginRecord | null = null): Promise<PluginPreviewResult> {
         this.sweep()
-        const spec = update && update.source.kind === 'github' ? { repo: update.source.repo, ref: null } : parseGithubSpec(specText)
+        if (update && (update.source.kind !== 'github' || !validPluginPin({ ...update.source, id: update.id }))) {
+            return refused('Invalid GitHub source')
+        }
+        const spec = update?.source.kind === 'github'
+            ? { repo: update.source.repo, ref: null, subdir: update.source.subdir } : githubInput(specText)
         if (!spec) return refused(PLUGIN_GITHUB_SPEC_HINT)
         return this.previewClone(spec, installed, update, null)
     }
@@ -241,13 +268,13 @@ export class PluginInstaller {
     async previewPinned(pin: PluginPin, installed: readonly PluginRecord[]): Promise<PluginPreviewResult> {
         this.sweep()
         if (!validPluginPin(pin)) return refused('Invalid plugin pin')
-        return this.previewClone({ repo: pin.repo, ref: null }, installed, null, pin)
+        return this.previewClone({ repo: pin.repo, ref: null, subdir: pin.subdir }, installed, null, pin)
     }
 
     async previewInstalled(record: PluginRecord): Promise<PluginPreviewResult> {
         this.sweep()
         const { source, id, dir } = record
-        if (source.kind !== 'github' || !validPluginPin({ id, repo: source.repo, commit: source.commit })) return refused('Choose a plugin installed from GitHub')
+        if (source.kind !== 'github' || !validPluginPin({ ...source, id })) return refused('Choose a plugin installed from GitHub')
         const read = await readManifestIn(dir)
         if ('error' in read) return refused(read.error)
         if (read.manifest.id !== id) return refused('The installed plugin has a different id')
@@ -259,7 +286,7 @@ export class PluginInstaller {
         }, dir, null, unlisted)
     }
 
-    private async previewClone(spec: GithubSpec, installed: readonly PluginRecord[], update: PluginRecord | null, pin: PluginPin | null): Promise<PluginPreviewResult> {
+    private async previewClone(spec: GithubInput, installed: readonly PluginRecord[], update: PluginRecord | null, pin: PluginPin | null): Promise<PluginPreviewResult> {
         await mkdir(this.options.stagingRoot, { recursive: true })
         const staging = path.join(this.options.stagingRoot, randomBytes(8).toString('hex'))
         const discard = async (message: string): Promise<PluginPreviewResult> => {
@@ -273,17 +300,47 @@ export class PluginInstaller {
             return discard(`Could not clone ${spec.repo}: ${(error as Error).message}`)
         }
         let commit: string
-        try {
-            commit = pin ? pin.commit : await this.resolve(staging, spec.ref)
-            await this.git(['checkout', '--quiet', '--detach', commit], staging)
-            if (pin && (await this.git(['rev-parse', '--verify', 'HEAD^{commit}'], staging)).trim() !== commit) {
-                return discard('Git did not check out the approved commit')
+        let subdir = spec.subdir
+        if (spec.treeLink && spec.ref) {
+            try {
+                const resolved = await resolveTreeLink(this.git, staging, spec.ref)
+                commit = resolved.commit
+                subdir = resolved.subdir
+            } catch {
+                return discard(TREE_HINT)
             }
-        } catch (error) {
-            if (pin) return discard('Could not check out the approved commit')
-            return discard(spec.ref ? `No commit or branch "${spec.ref}" in ${spec.repo}` : `Could not read ${spec.repo}: ${(error as Error).message}`)
+        } else {
+            try {
+                commit = pin ? pin.commit : await this.resolve(staging, spec.ref)
+            } catch {
+                return discard(spec.ref ? `No commit or branch "${spec.ref}" in ${spec.repo}` : `Could not read ${spec.repo}`)
+            }
         }
-        const read = await readManifestIn(staging)
+        let dir = staging
+        let tree: string | undefined
+        if (subdir) {
+            try {
+                tree = await folderTree(this.git, staging, commit, subdir)
+            } catch {
+                return discard('No such folder at this commit')
+            }
+            try {
+                dir = await checkoutFolder(this.git, staging, commit, subdir)
+            } catch (error) {
+                return discard(error instanceof Error && error.message === OUTSIDE_LINK ? OUTSIDE_LINK : 'Could not read the plugin folder')
+            }
+        } else {
+            try {
+                await this.git(['checkout', '--quiet', '--detach', commit], staging)
+                if (pin && (await this.git(['rev-parse', '--verify', 'HEAD^{commit}'], staging)).trim() !== commit) {
+                    return discard('Git did not check out the approved commit')
+                }
+            } catch (error) {
+                if (pin) return discard('Could not check out the approved commit')
+                return discard(spec.ref ? `No commit or branch "${spec.ref}" in ${spec.repo}` : `Could not read ${spec.repo}: ${(error as Error).message}`)
+            }
+        }
+        const read = await readManifestIn(dir)
         if ('error' in read) return discard(read.error)
         const { manifest } = read
         if (pin && manifest.id !== pin.id) return discard('The approved commit has a different plugin id')
@@ -294,26 +351,34 @@ export class PluginInstaller {
             if (update.source.kind !== 'github') return discard('Only a plugin installed from GitHub updates')
             if (manifest.id !== update.id) return discard(`The new commit's id is "${manifest.id}", not "${update.id}"`)
             previousCommit = update.source.commit
-            if (previousCommit === commit) {
+            const previousTree = subdir ? update.source.tree ?? await folderTree(this.git, staging, previousCommit, subdir).catch(() => null) : null
+            const unchanged = tree && previousTree === tree
+            const keepPin = unchanged && await this.git(['cat-file', '-e', previousCommit + '^{commit}'], staging).then(() => true, () => false)
+            if (previousCommit === commit || keepPin) {
                 await rm(staging, { recursive: true, force: true }).catch(() => undefined)
-                return { status: 'up_to_date', commit }
+                return { status: 'up_to_date', commit: previousCommit }
             }
-            try {
-                await this.git(['cat-file', '-e', `${previousCommit}^{commit}`], staging)
-                const full = await this.git(['diff', '--no-color', '--no-ext-diff', previousCommit, commit], staging)
-                diffTruncated = full.length > MAX_DIFF_CHARS
-                diff = diffTruncated ? full.slice(0, MAX_DIFF_CHARS) : full
-            } catch {
-                diff = null
+            if (unchanged) {
+                diff = 'The folder is unchanged. The previous commit is no longer available.'
+            } else {
+                try {
+                    if (tree && (!previousTree || !OBJECT_ID.test(previousTree))) throw Error('Missing previous tree')
+                    if (!tree) await this.git(['cat-file', '-e', `${previousCommit}^{commit}`], staging)
+                    const full = await this.git(['diff', '--no-color', '--no-ext-diff', previousTree ?? previousCommit, tree ?? commit], staging)
+                    diffTruncated = full.length > MAX_DIFF_CHARS
+                    diff = diffTruncated ? full.slice(0, MAX_DIFF_CHARS) : full
+                } catch {
+                    diff = null
+                }
             }
         } else if (installed.some((record) => record.id === manifest.id)) {
             return discard(`A plugin with the id "${manifest.id}" is already installed`)
         }
-        const listed = await listPluginFiles(staging)
+        const listed = await listPluginFiles(dir)
         if ('error' in listed) return discard(listed.error)
-        const source: PluginSource = { kind: 'github', repo: spec.repo, commit }
+        const source: PluginSource = { kind: 'github', repo: spec.repo, commit, ...(subdir && { subdir, tree }) }
         const { unlisted, ...counted } = listed
-        const result = this.keep({ kind: update ? 'update' : 'install', manifest, source, ...counted, previousCommit, diff, diffTruncated }, staging, staging, unlisted)
+        const result = this.keep({ kind: update ? 'update' : 'install', manifest, source, ...counted, previousCommit, diff, diffTruncated }, dir, staging, unlisted)
         if (update && previousCommit && diff === null) {
             result.preview.warnings.unshift(`The commit you have (${previousCommit.slice(0, 12)}) is no longer in the repository, so there is no diff — read the files.`)
         }
@@ -386,7 +451,7 @@ export class PluginInstaller {
         for (const candidate of tries) {
             try {
                 const sha = (await this.git(['rev-parse', '--verify', '--quiet', `${candidate}^{commit}`], staging)).trim()
-                if (/^[0-9a-f]{40,64}$/.test(sha)) return sha
+                if (OBJECT_ID.test(sha)) return sha
             } catch {
                 // the next form
             }
