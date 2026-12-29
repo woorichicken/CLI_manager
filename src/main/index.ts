@@ -6321,6 +6321,7 @@ app.whenReady().then(async () => {
     // ---------------------------------------------------------------------
 
     const GIT_MAX_BUFFER = 64 * 1024 * 1024
+    const diffArgs = ['diff', '--no-ext-diff', '--no-color', '--relative']
 
     const runGit = async (cwd: string, args: string[]): Promise<string> => {
         const { stdout } = await execFileAsync('git', args, { cwd, maxBuffer: GIT_MAX_BUFFER })
@@ -6368,6 +6369,17 @@ app.whenReady().then(async () => {
         }
     }
 
+    const countOutside = async (cwd: string, range: string): Promise<number> => {
+        const prefix = (await runGit(cwd, ['rev-parse', '--show-prefix'])).trimEnd()
+        if (!prefix) return 0
+        const outside = ['--', ':/', ':(top,exclude,literal)' + prefix]
+        const [tracked, untracked] = await Promise.all([
+            runGit(cwd, ['diff', '--no-ext-diff', '--no-color', '--no-relative', '--name-only', '-z', range, ...outside]),
+            runGit(cwd, ['ls-files', '--others', '--exclude-standard', '-z', ...outside])
+        ])
+        return (tracked + untracked).split('\0').length - 1
+    }
+
     ipcMain.handle('git-diff-summary', async (_e, workspaceId: string, base: DiffBase): Promise<IPCResult<DiffSummary>> => {
         try {
             const workspace = findWorkspace(workspaceId)
@@ -6375,10 +6387,11 @@ app.whenReady().then(async () => {
 
             const { range, label } = await resolveDiffRange(workspace, base)
 
-            const [numstat, nameStatus, untracked] = await Promise.all([
-                runGit(workspace.path, ['diff', '--numstat', '-z', range]),
-                runGit(workspace.path, ['diff', '--name-status', '-z', range]),
-                listUntracked(workspace.path)
+            const [numstat, nameStatus, untracked, outsideCount] = await Promise.all([
+                runGit(workspace.path, [...diffArgs, '--numstat', '-z', range]),
+                runGit(workspace.path, [...diffArgs, '--name-status', '-z', range]),
+                listUntracked(workspace.path),
+                countOutside(workspace.path, range).catch(() => null)
             ])
 
             const files = parseDiffSummary(numstat, nameStatus)
@@ -6404,6 +6417,7 @@ app.whenReady().then(async () => {
                 data: {
                     base,
                     baseLabel: label,
+                    outsideCount,
                     files,
                     totalAdditions: files.reduce((sum, f) => sum + f.additions, 0),
                     totalDeletions: files.reduce((sum, f) => sum + f.deletions, 0)
@@ -6432,15 +6446,15 @@ app.whenReady().then(async () => {
                     // --no-index exits 1 when the files differ, which is the
                     // normal case here, so the non-zero exit is not an error.
                     try {
-                        raw = await runGit(workspace.path, ['diff', '--no-index', '--unified=3', '--', '/dev/null', filePath])
+                        raw = await runGit(workspace.path, ['diff', '--no-ext-diff', '--no-color', '--no-index', '--unified=3', '--', '/dev/null', filePath])
                     } catch (e: any) {
                         raw = e?.stdout ?? ''
                     }
                 } else {
-                    raw = await runGit(workspace.path, ['diff', '--unified=3', range, '--', filePath])
+                    raw = await runGit(workspace.path, [...diffArgs, '--unified=3', range, '--', `:(literal)${filePath}`])
                     if (!raw.trim()) {
                         // Renames with no content change produce empty output.
-                        raw = await runGit(workspace.path, ['diff', '--unified=3', '--find-renames', range, '--', filePath])
+                        raw = await runGit(workspace.path, [...diffArgs, '--unified=3', '--find-renames', range, '--', `:(literal)${filePath}`])
                     }
                 }
 

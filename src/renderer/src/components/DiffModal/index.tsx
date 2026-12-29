@@ -193,6 +193,8 @@ export function DiffModal({ workspace, sessions, activeSessionId, onClose }: Dif
     }
 
     const fileCount = summary?.files.length ?? 0
+    const outside = summary?.outsideCount === null ? 'Could not count changes outside this folder.'
+        : summary?.outsideCount ? `${summary.outsideCount} ${summary.outsideCount === 1 ? 'change' : 'changes'} outside this folder` : null
 
     return createPortal(
         <div
@@ -263,7 +265,7 @@ export function DiffModal({ workspace, sessions, activeSessionId, onClose }: Dif
                     {/* File list */}
                     <div className="w-64 shrink-0 border-r border-white/10 overflow-y-auto">
                         {loading && fileCount === 0 && <div className="p-3 text-xs text-gray-500">Loading changes…</div>}
-                        {!loading && fileCount === 0 && !error && (
+                        {!loading && fileCount === 0 && !outside && !error && (
                             <div className="p-3 text-xs text-gray-500">No changes to review.</div>
                         )}
                         {summary?.files.map((file) => {
@@ -291,6 +293,7 @@ export function DiffModal({ workspace, sessions, activeSessionId, onClose }: Dif
                                 </button>
                             )
                         })}
+                        {outside && <div className="border-t border-white/10 p-3 text-xs text-gray-400">{outside}</div>}
                     </div>
 
                     {/* Diff pane */}
