@@ -143,6 +143,7 @@ export interface PluginStatus {
 }
 
 export interface PluginsOverview {
+    hasGroup?: boolean
     enabled: boolean
     plugins: PluginStatus[]
 }
@@ -237,6 +238,7 @@ export interface PluginInstallFile {
 
 /** What the person sees before a plugin is kept: approve with the token, or cancel it. */
 export interface PluginInstallPreview {
+    otherMacs?: boolean
     token: string
     kind: 'install' | 'update'
     manifest: PluginManifest
@@ -255,6 +257,34 @@ export type PluginPreviewResult =
     | { status: 'ok'; preview: PluginInstallPreview }
     | { status: 'up_to_date'; commit: string }
     | { status: 'refused'; message: string }
+
+export interface PluginInstallMac {
+    id: string
+    name: string
+    local?: true
+    eligible: boolean
+    message: string
+    enable?: 'ask' | 'there'
+}
+
+export interface PluginInstallChoice {
+    id: string
+    turnOn: boolean
+}
+
+export interface PluginInstallOutcome {
+    id: string
+    name: string
+    message: string
+    check?: boolean
+}
+
+export interface PluginInstallProgress {
+    token: string
+    results: PluginInstallOutcome[]
+}
+
+export type PluginApprovalResult = { status: 'ok'; results?: PluginInstallOutcome[] } | { status: 'refused'; message: string; restart?: true }
 
 export type PluginActionResult = { status: 'ok' } | { status: 'refused'; message: string }
 

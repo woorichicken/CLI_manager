@@ -25,7 +25,7 @@ const STATE_LABEL: Record<PluginStatus['state'], { text: string; tone: string }>
 const sourceText = (plugin: PluginStatus): string =>
     plugin.source.kind === 'folder' ? plugin.source.path : `github.com/${plugin.source.repo} @ ${plugin.source.commit.slice(0, 12)}`
 
-function PluginRow({ plugin, globalOn, onPreview }: { plugin: PluginStatus; globalOn: boolean; onPreview: (result: Promise<PluginPreviewResult>) => void }) {
+function PluginRow({ plugin, globalOn, hasGroup, onPreview }: { plugin: PluginStatus; globalOn: boolean; hasGroup?: boolean; onPreview: (result: Promise<PluginPreviewResult>) => void }) {
     const [confirmRemove, setConfirmRemove] = useState(false)
     const [note, setNote] = useState<string | null>(null)
     const state = STATE_LABEL[plugin.state]
@@ -76,6 +76,15 @@ function PluginRow({ plugin, globalOn, onPreview }: { plugin: PluginStatus; glob
                                 Check for update
                             </Button>
                         )}
+                        {hasGroup && plugin.source.kind === 'github' && (
+                            <Button data-testid="plugin-other-macs" onClick={() => {
+                                setNote('Reading…')
+                                const result = window.api.previewPluginOtherMacs(plugin.id)
+                                    .catch(() => ({ status: 'refused', message: 'Could not read the installed plugin.' } as const))
+                                void result.then((answer) => setNote(answer.status === 'refused' ? answer.message : null))
+                                onPreview(result)
+                            }}>Other Macs…</Button>
+                        )}
                         <Button
                             type="button"
                             onClick={() => {
@@ -113,46 +122,43 @@ export function PluginSettings({ onOpenAsTab }: { onOpenAsTab?: () => string | v
     const [loading, setLoading] = useState(false)
     const [message, setMessage] = useState<string | null>(null)
     const [preview, setPreview] = useState<PluginInstallPreview | null>(null)
-    const [approving, setApproving] = useState(false)
-    const [approveError, setApproveError] = useState<string | null>(null)
-    // A preview still waiting when the panel goes away (Settings closed, the Plugins tab closed) is cancelled, so a
-    // GitHub clone made for it does not stay behind (decision 0016: nothing is kept before approval)
+    const request = useRef(0)
     const waiting = useRef<string | null>(null)
-    waiting.current = preview?.token ?? null
+
     useEffect(() => () => {
+        request.current++
         if (waiting.current) void window.api.cancelPluginInstall(waiting.current)
+        waiting.current = null
     }, [])
 
     const take = (result: Promise<PluginPreviewResult>, quiet = false): void => {
+        const current = ++request.current
         setLoading(true)
         if (!quiet) setMessage(null)
-        void result
-            .then((answer) => {
-                if (answer.status === 'ok') {
-                    setApproveError(null)
-                    setPreview(answer.preview)
-                } else if (!quiet) setMessage(answer.status === 'up_to_date' ? 'Up to date' : answer.message)
-            })
-            .finally(() => setLoading(false))
+        void result.then((answer) => {
+            if (current !== request.current) {
+                if (answer.status === 'ok') void window.api.cancelPluginInstall(answer.preview.token)
+                return
+            }
+            if (answer.status === 'ok') {
+                if (waiting.current) void window.api.cancelPluginInstall(waiting.current)
+                waiting.current = answer.preview.token
+                setPreview(answer.preview)
+            } else if (!quiet) setMessage(answer.status === 'up_to_date' ? 'Up to date' : answer.message)
+        }).finally(() => {
+            if (current === request.current) setLoading(false)
+        })
     }
 
-    const cancel = (): void => {
-        if (preview) void window.api.cancelPluginInstall(preview.token)
+    const close = (installed: boolean): void => {
+        if (!preview || waiting.current !== preview.token) return
+        waiting.current = null
+        void window.api.cancelPluginInstall(preview.token)
         setPreview(null)
-    }
-    const approve = (): void => {
-        if (!preview) return
-        setApproving(true)
-        void window.api
-            .approvePluginInstall(preview.token)
-            .then((result) => {
-                if (result.status === 'ok') {
-                    setPreview(null)
-                    setSpec('')
-                    setMessage(`${preview.kind === 'update' ? 'Updated' : 'Installed'} ${preview.manifest.name}`)
-                } else setApproveError(result.message)
-            })
-            .finally(() => setApproving(false))
+        if (installed && !preview.otherMacs) {
+            setSpec('')
+            setMessage(`${preview.kind === 'update' ? 'Updated' : 'Installed'} ${preview.manifest.name}`)
+        }
     }
 
     return (
@@ -190,8 +196,9 @@ export function PluginSettings({ onOpenAsTab }: { onOpenAsTab?: () => string | v
                         type="button"
                         disabled={loading}
                         onClick={() => {
+                            const current = request.current
                             void window.api.choosePluginFolder().then((folder) => {
-                                if (folder) take(window.api.previewPluginFolder(folder))
+                                if (folder && current === request.current) take(window.api.previewPluginFolder(folder))
                             })
                         }}
                         data-testid="plugin-install-folder"
@@ -254,13 +261,13 @@ export function PluginSettings({ onOpenAsTab }: { onOpenAsTab?: () => string | v
                 ) : (
                     <ul className="space-y-2">
                         {overview.plugins.map((plugin) => (
-                            <PluginRow key={plugin.id} plugin={plugin} globalOn={overview.enabled} onPreview={(result) => take(result, true)} />
+                            <PluginRow key={plugin.id} plugin={plugin} globalOn={overview.enabled} hasGroup={overview.hasGroup} onPreview={(result) => take(result, true)} />
                         ))}
                     </ul>
                 )}
             </div>
 
-            {preview && <PluginInstallDialog preview={preview} busy={approving} error={approveError} onApprove={approve} onCancel={cancel} />}
+            {preview && <PluginInstallDialog key={preview.token} preview={preview} onClose={close} />}
         </div>
     )
 }

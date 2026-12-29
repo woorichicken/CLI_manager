@@ -1402,6 +1402,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     notices,
     textHooks,
     changeTextHook: (request, who) => hookShare.change(request, who),
+    pluginInstalls: async (body, client, forwarded) => pluginManager?.groupInstall?.handle(body, client, forwarded),
     hookCopies: (body, client, forwarded) => hookShare.handle(body, client, forwarded),
     noticeSessions: noticeSessionInfos,
     noticeMacs: () => noticeShare?.macs() ?? [],
@@ -1774,6 +1775,8 @@ const macGroup: MacGroup = new MacGroup({
         hostCatalog.rangeChanged()
         dropNoticesOutside()
         hookShare.rangeChanged()
+        pluginManager?.groupInstall?.rangeChanged()
+        broadcast('plugins-changed', null)
         quickReplySource.checkGroup()
         void noticeShare?.tick()
         tellSharedWork()
@@ -1978,15 +1981,17 @@ const hostSessionKeeper = new HostSessionKeeper({
         terminalEventLog.record(sessionId, 'phone-input', sure ? 'its Mac was not told to keep this session open' : 'its Mac could not be asked whether Autocron opened this session')
     }
 })
-const hookShare: TextHookShareService = new TextHookShareService({
-    hooks: textHooks,
+const groupPeers: import('./plugins/PluginGroupInstall').PluginGroupDeps = {
     me: () => hostCatalog.me.id,
     group: currentHookGroup,
     isAt: (id, target) => macGroup.isAt(id, target),
     apiOn: () => controlApiServer.state().running,
     hostOf: id => hostCatalog.groupHostOf(id),
     nameOf: id => hostCatalog.nameOf(id),
-    call: (host, request) => remoteControlApi.forward(host.target, host.name, request),
+    call: (host, request) => remoteControlApi.forward(host.target, host.name, request)
+}
+const hookShare: TextHookShareService = new TextHookShareService({
+    ...groupPeers, hooks: textHooks,
     onChange: () => broadcast(TEXT_HOOKS_CHANNEL, null)
 })
 noticeShare = new NoticeShare({
@@ -3659,7 +3664,10 @@ app.whenReady().then(async () => {
         sessionName: sessionNameOf
     })
     // plugins (decision 0016): nothing runs unless Settings › Plugins is on
-    pluginManager = setupPlugins(store as unknown as { get(key: string): unknown; set(key: string, value: unknown): void }, pluginSessionOf, syncUsageBar, () => browserService?.privateVisible === true)
+    pluginManager = setupPlugins(store as unknown as { get(key: string): unknown; set(key: string, value: unknown): void }, pluginSessionOf, syncUsageBar, () => browserService?.privateVisible === true, {
+        ...groupPeers,
+        nameOf: id => id === hostCatalog.me.id ? hostCatalog.me.name : hostCatalog.nameOf(id) ?? macGroup.group?.rows.find(row => row.id === id)?.name
+    })
 
     // Headless test mode: keep the app out of the macOS dock
     if (isTestHeadless && process.platform === 'darwin') {
@@ -7509,6 +7517,7 @@ app.on('will-quit', () => {
     resourceHistory.stop()
     toldFolder.stop()
     noticeShare?.stop()
+    pluginManager?.groupInstall?.stop()
     hookShare.stop()
     cronService.stop()
     botWebhooks.stop()

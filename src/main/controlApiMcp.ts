@@ -1590,7 +1590,10 @@ async function callTool(
         case 'plugin_log':
             return JSON.stringify(await service.getPluginLog(str(args, 'plugin_id', true)!, { lines: num(args, 'lines') }), null, 1)
         case 'plugin_install':
-            return JSON.stringify(await service.requestPluginInstall({ folder: str(args, 'folder'), repo: str(args, 'repo') }), null, 1)
+            if (Object.keys(args).some(key => !ARGS_CLIENTS_ADD.includes(key) && key !== 'folder' && key !== 'repo')) {
+                throw new ControlApiError(400, 'install_source_only', 'Give only folder or repo. Choose Macs in the install dialog.')
+            }
+            return JSON.stringify(await service.requestPluginInstall({ folder: args.folder, repo: args.repo }), null, 1)
         case 'plugin_restart':
             return JSON.stringify(await service.restartPlugin(str(args, 'plugin_id', true)!), null, 1)
         case 'plugin_set_enabled': {

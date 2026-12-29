@@ -3,6 +3,7 @@ import path from 'path'
 import { PLUGIN_SCHEME } from '../../shared/plugins'
 import { GITHUB_API_BASE, searchPlugins } from './pluginBrowse'
 import { parseGithubSpec, PluginInstaller } from './pluginInstall'
+import type { PluginGroupDeps } from './PluginGroupInstall'
 import { PluginManager, type PluginStore } from './PluginManager'
 import { servePluginPanel } from './pluginPanel'
 
@@ -17,7 +18,7 @@ const sessionInfoOf = (lookup: (id: string) => { name: string; cwd: string } | n
     return found ? { id, ...found } : null
 }
 
-export function setupPlugins(store: PluginStore, sessionLookup: (id: string) => { name: string; cwd: string } | null, onChange: () => void, blockCapture: () => boolean): PluginManager {
+export function setupPlugins(store: PluginStore, sessionLookup: (id: string) => { name: string; cwd: string } | null, onChange: () => void, blockCapture: () => boolean, group: PluginGroupDeps): PluginManager {
     const userData = app.getPath('userData')
     // tests clone from a local repository instead of github.com (never outside the test mode)
     const testGitBase = process.env.CLIMANGER_TEST_USERDATA ? process.env.CLIMANAGER_TEST_PLUGIN_GIT_BASE : undefined
@@ -34,6 +35,7 @@ export function setupPlugins(store: PluginStore, sessionLookup: (id: string) => 
     }
     const manager = new PluginManager({
         store,
+        group,
         installer,
         appVersion: app.getVersion(),
         dataRoot: path.join(userData, 'plugin-data'),
@@ -66,8 +68,14 @@ export function setupPlugins(store: PluginStore, sessionLookup: (id: string) => 
     // only on the person's action in Settings › Plugins › Browse — nothing here runs at start-up or on a timer (0019)
     ipcMain.handle('plugins-browse', (_event, query: unknown, sort: unknown) => searchPlugins(query, sort, { base: searchBase }))
     ipcMain.handle('plugins-check-update', (_event, pluginId: unknown) => manager.checkUpdate(id(pluginId)))
-    ipcMain.handle('plugins-approve', (_event, token: unknown) => manager.approve(token))
-    ipcMain.handle('plugins-cancel', (_event, token: unknown) => manager.cancel(token))
+    const installs = manager.groupInstall!
+    ipcMain.handle('plugins-preview-other-macs', (_event, pluginId: unknown) => manager.previewOtherMacs(id(pluginId)))
+    ipcMain.handle('plugins-install-macs', (_event, token: unknown) => installs.macs(id(token)))
+    ipcMain.handle('plugins-install-check', (_event, token: unknown, mac: unknown) => installs.check(id(token), id(mac)))
+    ipcMain.handle('plugins-approve', ({ sender }, token: unknown, choices) => installs.approve(id(token), choices, results => {
+        if (!sender.isDestroyed()) sender.send('plugins-install-progress', { token, results })
+    }))
+    ipcMain.handle('plugins-cancel', (_event, token: unknown) => installs.cancel(id(token)))
     ipcMain.handle('plugins-mentions', (_event, query: unknown, sessionId: unknown, trigger: unknown) =>
         manager.mentions(typeof query === 'string' ? query : '', sessionInfoOf(sessionLookup, sessionId), typeof trigger === 'string' ? trigger : undefined)
     )

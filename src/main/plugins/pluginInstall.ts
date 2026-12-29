@@ -68,6 +68,28 @@ export function parseGithubSpec(value: unknown): GithubSpec | null {
     return { repo, ref }
 }
 
+export interface PluginPin {
+    id: string
+    repo: string
+    commit: string
+}
+
+export function validPluginPin(value: unknown): value is PluginPin {
+    if (!value || typeof value !== 'object') return false
+    const { id, repo, commit } = value as Partial<PluginPin>
+    return typeof id === 'string' && /^[a-z0-9][a-z0-9-]{1,39}$/.test(id)
+        && typeof repo === 'string' && parseGithubSpec(repo)?.repo === repo
+        && typeof commit === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)
+}
+
+function cloneProblem(error: unknown): string {
+    const message = error instanceof Error ? error.message : ''
+    if (/repository .*not found|repository not found|does not exist/i.test(message)) return 'Repository not found'
+    if (/authentication failed|could not read username|permission denied/i.test(message)) return 'Git needs access on that Mac'
+    if (/could not resolve host|failed to connect/i.test(message)) return 'Cannot reach GitHub'
+    return 'Git could not download the repository'
+}
+
 export type GitRunner = (args: string[], cwd: string) => Promise<string>
 
 /** The person's own `git`, with the places a Finder launch's PATH lacks; never asks for a password. */
@@ -213,6 +235,31 @@ export class PluginInstaller {
         this.sweep()
         const spec = update && update.source.kind === 'github' ? { repo: update.source.repo, ref: null } : parseGithubSpec(specText)
         if (!spec) return refused(PLUGIN_GITHUB_SPEC_HINT)
+        return this.previewClone(spec, installed, update, null)
+    }
+
+    async previewPinned(pin: PluginPin, installed: readonly PluginRecord[]): Promise<PluginPreviewResult> {
+        this.sweep()
+        if (!validPluginPin(pin)) return refused('Invalid plugin pin')
+        return this.previewClone({ repo: pin.repo, ref: null }, installed, null, pin)
+    }
+
+    async previewInstalled(record: PluginRecord): Promise<PluginPreviewResult> {
+        this.sweep()
+        const { source, id, dir } = record
+        if (source.kind !== 'github' || !validPluginPin({ id, repo: source.repo, commit: source.commit })) return refused('Choose a plugin installed from GitHub')
+        const read = await readManifestIn(dir)
+        if ('error' in read) return refused(read.error)
+        if (read.manifest.id !== id) return refused('The installed plugin has a different id')
+        const listed = await listPluginFiles(dir)
+        if ('error' in listed) return refused(listed.error)
+        const { unlisted, ...counted } = listed
+        return this.keep({
+            kind: 'install', otherMacs: true, manifest: read.manifest, source, ...counted, previousCommit: null, diff: null, diffTruncated: false
+        }, dir, null, unlisted)
+    }
+
+    private async previewClone(spec: GithubSpec, installed: readonly PluginRecord[], update: PluginRecord | null, pin: PluginPin | null): Promise<PluginPreviewResult> {
         await mkdir(this.options.stagingRoot, { recursive: true })
         const staging = path.join(this.options.stagingRoot, randomBytes(8).toString('hex'))
         const discard = async (message: string): Promise<PluginPreviewResult> => {
@@ -222,18 +269,24 @@ export class PluginInstaller {
         try {
             await this.git(['clone', '--quiet', '--no-checkout', '--', this.cloneUrl(spec.repo), staging], this.options.stagingRoot)
         } catch (error) {
+            if (pin) return discard(`Could not clone — ${cloneProblem(error)}`)
             return discard(`Could not clone ${spec.repo}: ${(error as Error).message}`)
         }
         let commit: string
         try {
-            commit = await this.resolve(staging, spec.ref)
+            commit = pin ? pin.commit : await this.resolve(staging, spec.ref)
             await this.git(['checkout', '--quiet', '--detach', commit], staging)
+            if (pin && (await this.git(['rev-parse', '--verify', 'HEAD^{commit}'], staging)).trim() !== commit) {
+                return discard('Git did not check out the approved commit')
+            }
         } catch (error) {
+            if (pin) return discard('Could not check out the approved commit')
             return discard(spec.ref ? `No commit or branch "${spec.ref}" in ${spec.repo}` : `Could not read ${spec.repo}: ${(error as Error).message}`)
         }
         const read = await readManifestIn(staging)
         if ('error' in read) return discard(read.error)
         const { manifest } = read
+        if (pin && manifest.id !== pin.id) return discard('The approved commit has a different plugin id')
         let previousCommit: string | null = null
         let diff: string | null = null
         let diffTruncated = false
@@ -277,6 +330,7 @@ export class PluginInstaller {
         if (!candidate) return { error: 'This install expired — start it again' }
         this.candidates.delete(token as string)
         const { preview } = candidate
+        if (preview.otherMacs) return { error: 'This plugin is already installed here' }
         let dir = candidate.dir
         if (preview.source.kind === 'github') {
             dir = path.join(this.options.pluginsRoot, preview.manifest.id, preview.source.commit)
@@ -300,6 +354,7 @@ export class PluginInstaller {
 
     /** What a token would install, without spending it — so the caller can refuse before anything is copied. */
     peek(token: unknown): PluginInstallPreview | null {
+        this.sweep()
         return typeof token === 'string' ? (this.candidates.get(token)?.preview ?? null) : null
     }
 
