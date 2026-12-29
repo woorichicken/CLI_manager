@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, FolderOpen, Folder } from 'lucide-react'
+import { Input } from '../ui'
 import { SessionFolder } from '../../../../shared/types'
 import { groupBySessionFolder, sessionFolderOf, type SessionEntry } from '../../utils/sessionNavigation'
 import type { SessionFolderActions } from '../../hooks/useSessionFolders'
@@ -124,10 +125,11 @@ export function SidebarAllSessions({ entries, sessionFolders, folderActions, lis
                                 ? <FolderOpen size={14} className="text-sky-400/70 shrink-0" />
                                 : <Folder size={14} className="text-sky-400/70 shrink-0" />}
                             {renamingId === folder.id ? (
-                                <input
+                                <Input
+                                    aria-label="Session folder name"
                                     autoFocus
                                     data-testid="session-folder-rename"
-                                    className="bg-transparent border border-white/20 rounded px-1 text-xs outline-none focus:border-blue-500 w-full min-w-0"
+                                    className="!h-auto !px-1"
                                     defaultValue={folder.name}
                                     style={{ fontSize: `${fontSize}px` }}
                                     onClick={(e) => e.stopPropagation()}

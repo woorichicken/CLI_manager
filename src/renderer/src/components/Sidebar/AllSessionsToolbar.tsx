@@ -1,5 +1,6 @@
 import type React from 'react'
 import { MessagesSquare, Plus, Star } from 'lucide-react'
+import { Button } from '../ui'
 import { SidebarViewMenu, type SidebarView } from './SidebarViewMenu'
 
 export type AllSessionsLayout = 'list' | 'tree'
@@ -59,16 +60,12 @@ export function AllSessionsToolbar({
         <div className={`flex items-center ${tight ? 'gap-0.5' : 'gap-1'} px-1 pb-1.5`} data-testid="all-sessions-toolbar" data-view={view}>
             <SidebarViewMenu view={view} showTree={showTree} dimmed={threads?.open || starred.open} onChoose={onChooseView} />
             {threads && (
-                <button
+                <Button iconOnly
                     data-testid="all-sessions-threads"
                     aria-pressed={threads.open}
                     aria-label={threads.waiting > 0 ? `Threads (${threads.waiting} waiting for you)` : 'Threads'}
                     onClick={threads.onToggle}
-                    className={`relative shrink-0 flex items-center justify-center w-[26px] h-[22px] rounded border transition-colors ${
-                        threads.open
-                            ? 'border-blue-500/50 bg-blue-500/15 text-blue-200'
-                            : 'border-white/10 text-gray-400 hover:bg-white/5'
-                    }`}
+                    className={`relative !h-[22px] !w-[26px] ${threads.open ? '!border-blue-500/50 bg-ds-selected' : '!text-ds-ink-2 hover:bg-white/5'}`}
                     title={threads.open ? 'Back to the session list' : 'Every thread in the app'}
                 >
                     <MessagesSquare size={13} />
@@ -80,35 +77,31 @@ export function AllSessionsToolbar({
                             {threads.waiting}
                         </span>
                     )}
-                </button>
+                </Button>
             )}
-            <button
+            <Button iconOnly
                 data-testid="sidebar-starred-toggle"
                 aria-pressed={starred.open}
                 aria-label="Starred messages"
                 onClick={starred.onToggle}
-                className={`shrink-0 flex items-center justify-center w-[26px] h-[22px] rounded border transition-colors ${
-                    starred.open
-                        ? 'border-blue-500/50 bg-blue-500/15 text-amber-400'
-                        : 'border-white/10 text-gray-400 hover:bg-white/5'
-                }`}
+                className={`relative !h-[22px] !w-[26px] ${starred.open ? '!border-blue-500/50 bg-ds-selected !text-amber-400' : '!text-ds-ink-2 hover:bg-white/5'}`}
                 title={starred.open ? 'Back to the session list' : 'Starred messages'}
             >
                 <Star size={13} fill={starred.open ? 'currentColor' : 'none'} />
-            </button>
+            </Button>
             {labelFilter}
-            <button
+            <Button
                 data-testid="all-sessions-new-session"
                 onClick={onNewSession}
                 disabled={!canCreate}
                 aria-haspopup="dialog"
                 aria-expanded={newSessionOpen}
-                className={`ml-auto min-w-0 flex items-center gap-1 px-2 py-0.5 rounded text-[11px] border border-white/10 text-gray-300 hover:text-white hover:bg-white/5 disabled:text-gray-600 disabled:hover:bg-transparent transition-colors`}
+                className="ml-auto min-w-0 !shrink !h-[22.5px] !gap-1 !px-1.5 !text-ds-meta !font-normal enabled:hover:bg-white/5"
                 title={!canCreate ? 'Add a workspace first' : 'New session'}
             >
                 {!tight && <Plus size={12} className="shrink-0" />}
                 <span className="truncate">New session</span>
-            </button>
+            </Button>
         </div>
     )
 }

@@ -7,6 +7,7 @@ import {
     isSessionWorkRole,
     type SessionLabelFilter
 } from '../../../../shared/sessionLabels'
+import { Button } from '../ui'
 import { MENU_Z_INDEX } from '../../constants/styles'
 import { useCloseOnOutside } from './ContextMenus'
 import { SessionRoleIcon } from './SessionRoleIcon'
@@ -69,7 +70,7 @@ export function SessionLabelFilterButton({ filter, active, onChange, knownTags }
 
     return (
         <>
-            <button
+            <Button iconOnly
                 ref={buttonRef}
                 data-testid="all-sessions-label-filter"
                 // Counted as part of its menu, so pressing it again closes the menu instead of reopening it.
@@ -79,14 +80,12 @@ export function SessionLabelFilterButton({ filter, active, onChange, knownTags }
                 aria-expanded={open}
                 aria-label={active ? `Filter: ${label}` : 'Filter by role or tag'}
                 onClick={() => setOpen(prev => !prev)}
-                className={`relative shrink-0 flex items-center justify-center w-[26px] h-[22px] rounded border transition-colors ${
-                    active || open ? 'border-blue-500/50 bg-blue-500/15 text-blue-200' : 'border-white/10 text-gray-400 hover:bg-white/5'
-                }`}
+                className={`relative !h-[22px] !w-[26px] ${active || open ? '!border-blue-500/50 bg-ds-selected' : '!text-ds-ink-2 hover:bg-white/5'}`}
                 title={active ? `Showing ${label} — click to change` : 'Filter by role or tag'}
             >
                 <ListFilter size={13} />
                 {active && <span aria-hidden className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-blue-400" />}
-            </button>
+            </Button>
             {open && buttonRef.current && (
                 <FilterMenu
                     anchor={buttonRef.current}

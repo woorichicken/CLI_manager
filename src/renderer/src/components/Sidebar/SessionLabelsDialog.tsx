@@ -10,6 +10,7 @@ import {
     tagsInUse,
     type SessionWorkRole
 } from '../../../../shared/sessionLabels'
+import { Button, Dialog, DialogActions, Field, Input } from '../ui'
 import type { TerminalSession } from '../../../../shared/types'
 import { SessionRoleIcon } from './SessionRoleIcon'
 
@@ -85,40 +86,42 @@ export function SessionLabelsDialog({ sessionName, role: initialRole, tags: init
     }
 
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center px-4" role="dialog" aria-label="Role and tags" data-session-labels-dialog>
-            <div className="absolute inset-0 bg-black/40 backdrop-blur-[2px]" onClick={onCancel} />
-            <div className="relative w-full max-w-sm glass-panel rounded-lg shadow-2xl border border-white/10 px-4 py-3 space-y-3">
-                <div className="text-sm text-white truncate" title={sessionName}>Role and tags — {sessionName}</div>
-
+        <Dialog
+            title={<div className="truncate" title={sessionName}>Role and tags — {sessionName}</div>}
+            role="dialog"
+            aria-label="Role and tags"
+            data-session-labels-dialog
+            onBackdropClick={onCancel}
+        >
+            <div className="space-y-3">
                 <div className="space-y-1">
-                    <div className="text-[11px] text-gray-500">Role</div>
+                    <div className="text-ds-meta text-ds-ink-2">Role</div>
                     <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Role">
                         {[...SESSION_WORK_ROLES, null].map(option => {
                             const picked = role === option
                             return (
-                                <button
+                                <Button
                                     key={option ?? 'none'}
                                     role="radio"
                                     aria-checked={picked}
                                     data-labels-role={option ?? 'none'}
                                     onClick={() => setRole(option)}
                                     title={option ? SESSION_WORK_ROLE_HINTS[option] : 'No role'}
-                                    className={`flex items-center gap-1.5 px-2 py-1 rounded text-xs border transition-colors ${
-                                        picked ? 'border-blue-500/50 bg-blue-500/20 text-blue-100' : 'border-white/10 bg-white/5 text-gray-300 hover:bg-white/10'
+                                    className={`!px-2 ${
+                                        picked ? '!border-blue-500/50 bg-ds-selected' : 'hover:bg-white/5'
                                     }`}
                                 >
                                     {option && <SessionRoleIcon role={option} size={12} />}
                                     {option ? SESSION_WORK_ROLE_LABELS[option] : 'None'}
-                                </button>
+                                </Button>
                             )
                         })}
                     </div>
                 </div>
 
-                <div className="space-y-1">
-                    <label className="text-[11px] text-gray-500" htmlFor="session-labels-tag-input">Tags</label>
+                <Field label="Tags" htmlFor="session-labels-tag-input">
                     <div
-                        className="flex flex-wrap items-center gap-1 bg-black/30 border border-white/10 rounded px-1.5 py-1 focus-within:border-blue-500/50"
+                        className="flex flex-wrap items-center gap-1"
                         onClick={() => inputRef.current?.focus()}
                     >
                         {tags.map(tag => (
@@ -136,7 +139,7 @@ export function SessionLabelsDialog({ sessionName, role: initialRole, tags: init
                                 </button>
                             </span>
                         ))}
-                        <input
+                        <Input
                             id="session-labels-tag-input"
                             ref={inputRef}
                             value={draft}
@@ -160,13 +163,13 @@ export function SessionLabelsDialog({ sessionName, role: initialRole, tags: init
                                 }
                             }}
                             placeholder={full ? `Up to ${MAX_TAGS_PER_SESSION} tags` : tags.length ? '' : 'Add a tag…'}
-                            className="flex-1 min-w-[80px] bg-transparent text-xs text-white placeholder-gray-600 outline-none py-0.5"
+                            className="flex-1 !min-w-20 disabled:opacity-40"
                             data-labels-tag-input
                             autoFocus
                         />
                     </div>
                     {suggestions.length > 0 && !full && (
-                        <div className="flex flex-wrap items-center gap-1 text-[11px] text-gray-500">
+                        <div className="mt-1 flex flex-wrap items-center gap-1 text-ds-meta text-ds-ink-2">
                             <span>Used elsewhere:</span>
                             {suggestions.map(tag => (
                                 <button
@@ -180,27 +183,14 @@ export function SessionLabelsDialog({ sessionName, role: initialRole, tags: init
                             ))}
                         </div>
                     )}
-                </div>
-
-                <div className="flex items-center gap-2">
-                    {failure && <span className="text-[11px] text-red-400" role="alert" data-labels-error>{failure}</span>}
-                    <button
-                        onClick={onCancel}
-                        className="ml-auto px-2.5 py-1 rounded text-xs text-gray-400 hover:text-white hover:bg-white/10 transition-colors"
-                    >
-                        Cancel
-                    </button>
-                    <button
-                        onClick={() => void save()}
-                        disabled={saving}
-                        className="px-3 py-1 rounded text-xs text-white bg-blue-600 hover:bg-blue-500 disabled:bg-white/5 disabled:text-gray-500 transition-colors"
-                        data-labels-save
-                    >
-                        Save
-                    </button>
-                </div>
+                </Field>
             </div>
-        </div>
+            <DialogActions>
+                {failure && <span className="text-ds-meta text-ds-danger" role="alert" data-labels-error>{failure}</span>}
+                <Button onClick={onCancel}>Cancel</Button>
+                <Button variant="primary" onClick={() => void save()} disabled={saving} data-labels-save>Save</Button>
+            </DialogActions>
+        </Dialog>
     )
 }
 

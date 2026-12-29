@@ -1,4 +1,5 @@
 import React, { useState, useRef, useCallback } from 'react'
+import { Input } from '../ui'
 import { RemoteHostMark } from '../RemoteHostMark'
 import { describeSessionLabels } from '../../../../shared/sessionLabels'
 import { SessionRoleIcon } from './SessionRoleIcon'
@@ -667,14 +668,15 @@ export function SessionItem({
                         </span>
                     ) : roleIcon}
                     {isRenaming ? (
-                        <input
+                        <Input
+                            aria-label="Session name"
                             ref={inputRef}
                             type="text"
                             defaultValue={session.name}
                             data-rename-session={session.id}
                             onBlur={handleRenameBlur}
                             onKeyDown={handleKeyDown}
-                            className="flex-1 bg-black/50 border border-blue-500/50 rounded px-1 py-0.5 text-xs text-white focus:outline-none min-w-0"
+                            className="flex-1 !h-[22px] !px-1"
                             onClick={(e) => e.stopPropagation()}
                         />
                     ) : workspaceLabel && workspaceLabelFromEnd ? (

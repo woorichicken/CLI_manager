@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { Search, X } from 'lucide-react'
+import { FindField } from '../ui/FindField'
 import { Workspace, WorkspaceFolder } from '../../../../shared/types'
 import type { SessionEntry } from '../../utils/sessionNavigation'
 import { sessionIdQuery } from '../../utils/sessionLink'
@@ -96,42 +96,26 @@ export function SidebarSearchInput({ focusTick = 0, query, onQueryChange, onSubm
     }, [focusTick])
 
     return (
-        <div className="px-2 pt-2">
-            <div className="flex items-center gap-1.5 px-2 py-1 rounded border border-white/10 bg-white/5 focus-within:border-blue-500/60">
-                <Search size={12} className="text-gray-500 shrink-0" />
-                <input
-                    ref={inputRef}
-                    data-testid="sidebar-search-input"
-                    className="flex-1 min-w-0 bg-transparent text-xs text-gray-300 outline-none placeholder:text-gray-500"
-                    placeholder="Search projects and sessions"
-                    value={query}
-                    onChange={e => onQueryChange(e.target.value)}
-                    onKeyDown={e => {
-                        if (e.key === 'Enter') {
-                            e.preventDefault()
-                            onSubmit()
-                        }
-                        if (e.key === 'Escape') {
-                            e.preventDefault()
-                            onClose()
-                            // ⌘⇧S then Esc: back to the terminal or Chat box (86fd5a37 — the box went, the keyboard fell to the body)
-                            returnFocusToSession()
-                        }
-                    }}
-                />
-                {query && (
-                    <button
-                        onClick={() => {
-                            onQueryChange('')
-                            inputRef.current?.focus()
-                        }}
-                        className="p-0.5 hover:bg-white/10 rounded transition-colors shrink-0"
-                        title="Clear search"
-                    >
-                        <X size={12} className="text-gray-400" />
-                    </button>
-                )}
-            </div>
+        <div className="px-2 pt-2 [&>div]:h-[26px]">
+            <FindField
+                label="Search projects and sessions"
+                ref={inputRef}
+                data-testid="sidebar-search-input"
+                value={query}
+                onChange={onQueryChange}
+                onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                        e.preventDefault()
+                        onSubmit()
+                    }
+                    if (e.key === 'Escape') {
+                        e.preventDefault()
+                        onClose()
+                        // ⌘⇧S then Esc: back to the terminal or Chat box (86fd5a37 — the box went, the keyboard fell to the body)
+                        returnFocusToSession()
+                    }
+                }}
+            />
         </div>
     )
 }

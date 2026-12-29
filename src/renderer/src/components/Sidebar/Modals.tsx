@@ -1,6 +1,9 @@
 import React from 'react'
 import { createPortal } from 'react-dom'
+import { Button, Dialog, DialogActions, Input } from '../ui'
 import { MENU_Z_INDEX } from '../../constants/styles'
+
+const layer = { style: { zIndex: MENU_Z_INDEX } }
 
 interface BranchPromptModalProps {
     onSubmit: (branchName: string) => void
@@ -22,40 +25,26 @@ export function BranchPromptModal({ onSubmit, onCancel }: BranchPromptModalProps
     }
 
     return createPortal(
-        <div className={`fixed inset-0 z-[${MENU_Z_INDEX}] flex items-center justify-center bg-black/50 backdrop-blur-sm`}>
-            <div
-                className="bg-[#1e1e20] border border-white/10 rounded-lg p-4 w-80 shadow-2xl"
-                onClick={e => e.stopPropagation()}
-            >
-                <h3 className="text-sm font-medium text-white mb-3">Enter Branch Name</h3>
-                <form onSubmit={handleSubmit}>
-                    <input
-                        type="text"
-                        autoFocus
-                        value={branchName}
-                        onChange={e => setBranchName(e.target.value)}
-                        placeholder="feature/my-branch"
-                        className="w-full bg-black/30 border border-white/10 rounded px-2 py-1.5 text-sm text-white focus:outline-none focus:border-blue-500 mb-3"
-                    />
-                    <div className="flex justify-end gap-2">
-                        <button
-                            type="button"
-                            onClick={onCancel}
-                            className="px-3 py-1 text-xs text-gray-400 hover:text-white"
-                        >
-                            Cancel
-                        </button>
-                        <button
-                            type="submit"
-                            className="px-3 py-1 text-xs bg-blue-600 text-white rounded hover:bg-blue-500"
-                            disabled={!branchName}
-                        >
-                            Create
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>,
+        <Dialog
+            title={<h3>Enter Branch Name</h3>}
+            layer={layer}
+            onClick={e => e.stopPropagation()}
+        >
+            <form onSubmit={handleSubmit}>
+                <Input
+                    type="text"
+                    autoFocus
+                    value={branchName}
+                    onChange={e => setBranchName(e.target.value)}
+                    aria-label="Branch name"
+                    placeholder="feature/my-branch"
+                />
+                <DialogActions>
+                    <Button onClick={onCancel}>Cancel</Button>
+                    <Button type="submit" variant="primary" disabled={!branchName}>Create</Button>
+                </DialogActions>
+            </form>
+        </Dialog>,
         document.body
     )
 }
@@ -106,42 +95,29 @@ export function ConfirmationModal({
         return () => window.removeEventListener('keydown', onKey, true)
     }, [dismissible, onCancel])
     return createPortal(
-        <div
-            className={`fixed inset-0 z-[${MENU_Z_INDEX}] flex items-center justify-center bg-black/50 backdrop-blur-sm`}
-            data-testid={testId}
-            onClick={dismissible ? onCancel : undefined}
+        <Dialog
+            title={<h3>{title}</h3>}
+            layer={testId === undefined ? layer : { ...layer, 'data-testid': testId }}
+            onBackdropClick={dismissible ? onCancel : undefined}
+            role={dismissible ? 'alertdialog' : undefined}
+            aria-modal={dismissible || undefined}
+            aria-label={dismissible ? title : undefined}
+            onClick={e => e.stopPropagation()}
         >
-            <div
-                className="bg-[#1e1e20] border border-white/10 rounded-lg p-4 w-80 shadow-2xl"
-                role={dismissible ? 'alertdialog' : undefined}
-                aria-modal={dismissible ? true : undefined}
-                aria-label={dismissible ? title : undefined}
-                onClick={e => e.stopPropagation()}
-            >
-                <h3 className="text-sm font-medium text-white mb-2">{title}</h3>
-                <p className="text-xs text-gray-400 mb-4">{message}</p>
-                <div className="flex justify-end gap-2">
-                    <button
-                        ref={cancelRef}
-                        onClick={onCancel}
-                        data-testid={testId ? `${testId}-cancel` : undefined}
-                        className="px-3 py-1 text-xs text-gray-400 hover:text-white rounded focus-visible:outline focus-visible:outline-1 focus-visible:outline-white/40"
-                    >
-                        {cancelText}
-                    </button>
-                    <button
-                        onClick={onConfirm}
-                        data-testid={testId ? `${testId}-confirm` : undefined}
-                        className={`px-3 py-1 text-xs text-white rounded ${isDangerous
-                                ? 'bg-red-600 hover:bg-red-500'
-                                : 'bg-blue-600 hover:bg-blue-500'
-                            }`}
-                    >
-                        {confirmText}
-                    </button>
-                </div>
-            </div>
-        </div>,
+            <p className="text-ds-ink-2">{message}</p>
+            <DialogActions>
+                <Button ref={cancelRef} onClick={onCancel} data-testid={testId ? `${testId}-cancel` : undefined}>
+                    {cancelText}
+                </Button>
+                <Button
+                    variant={isDangerous ? 'danger' : 'default'}
+                    onClick={onConfirm}
+                    data-testid={testId ? `${testId}-confirm` : undefined}
+                >
+                    {confirmText}
+                </Button>
+            </DialogActions>
+        </Dialog>,
         document.body
     )
 }

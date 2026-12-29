@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { Columns2, X } from 'lucide-react'
+import { Input } from '../ui'
 import { RENAME_FOCUS_GRACE_MS } from '../SessionTabs/SessionTabBar'
 import type { ChatThread, ChatThreadEntry } from '../../../../shared/conversation'
 import { threadDisplayName } from '../ChatView/threadTurns'
@@ -53,12 +54,12 @@ function RowNameInput({ name, onFinish }: { name: string; onFinish: (name: strin
         onFinish(next && next !== name ? next : null)
     }
     return (
-        <input
+        <Input
             ref={field}
             data-testid="sidebar-thread-rename"
             aria-label="Thread name"
             defaultValue={name}
-            className="flex-1 min-w-0 bg-black/50 border border-blue-500/50 rounded px-1 py-0.5 text-xs text-white focus:outline-none"
+            className="flex-1 !h-[22px] !px-1"
             onClick={(event) => event.stopPropagation()}
             onBlur={(event) => {
     // A double-click's first click shows the session, which then takes the focus (its terminal or chat box):

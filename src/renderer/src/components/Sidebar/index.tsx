@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react'
 import { Plus, PanelLeftClose, GripVertical, Folder, ChevronDown, ChevronRight, Search, ChevronsDownUp, ChevronsUpDown } from 'lucide-react'
 import { Reorder, useDragControls } from 'framer-motion'
+import { Dialog, Input } from '../ui'
 import { Workspace, WorkspaceFolder, SessionFolder, SessionRelation, TerminalSession, SessionStatus, HooksSettings, SplitTerminalLayout, AgentStatusSource, SHOW_PLAYGROUND_DEFAULT, SHOW_BOTS_DEFAULT } from '../../../../shared/types'
 import type { SessionFolderActions } from '../../hooks/useSessionFolders'
 import { useWorkspaceBranches } from '../../hooks/useWorkspaceBranches'
@@ -1425,30 +1426,31 @@ export function Sidebar({
             )}
 
             {showFolderPrompt && (
-                <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" onClick={() => setShowFolderPrompt(false)}>
-                    <div className="bg-[#1e1e20] border border-white/10 rounded-lg p-4 w-72" onClick={e => e.stopPropagation()}>
-                        <div className="text-sm font-medium text-gray-200 mb-3">{showFolderPrompt === 'session' ? 'New Session Folder' : 'New Folder'}</div>
-                        <input
-                            autoFocus
-                            className="w-full bg-transparent border border-white/20 rounded px-3 py-2 text-sm outline-none focus:border-blue-500 text-gray-200"
-                            placeholder="Folder name"
-                            onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                    const value = (e.target as HTMLInputElement).value.trim()
-                                    if (value) {
-                                        if (showFolderPrompt === 'session') void sessionFolderActions?.create(value)
-                                        else onCreateFolder(value)
-                                    }
-                                    setShowFolderPrompt(false)
+                <Dialog
+                    title={showFolderPrompt === 'session' ? 'New Session Folder' : 'New Folder'}
+                    onBackdropClick={() => setShowFolderPrompt(false)}
+                    onClick={e => e.stopPropagation()}
+                >
+                    <Input
+                        autoFocus
+                        aria-label="Folder name"
+                        placeholder="Folder name"
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                                const value = (e.target as HTMLInputElement).value.trim()
+                                if (value) {
+                                    if (showFolderPrompt === 'session') void sessionFolderActions?.create(value)
+                                    else onCreateFolder(value)
                                 }
-                                if (e.key === 'Escape') {
-                                    setShowFolderPrompt(false)
-                                }
-                            }}
-                        />
-                        <div className="mt-2 text-[10px] text-gray-500">Press Enter to create, Escape to cancel</div>
-                    </div>
-                </div>
+                                setShowFolderPrompt(false)
+                            }
+                            if (e.key === 'Escape') {
+                                setShowFolderPrompt(false)
+                            }
+                        }}
+                    />
+                    <div className="mt-2 text-ds-meta text-ds-ink-2">Press Enter to create, Escape to cancel</div>
+                </Dialog>
             )}
 
             {/* Sidebar Content */}
@@ -1856,9 +1858,10 @@ export function Sidebar({
                                             )}
                                             <Folder size={14} className="text-amber-400/70 shrink-0" />
                                             {renamingFolderId === folder.id ? (
-                                                <input
+                                                <Input
                                                     autoFocus
-                                                    className="bg-transparent border border-white/20 rounded px-1 text-xs outline-none focus:border-blue-500 w-full"
+                                                    aria-label="Folder name"
+                                                    className="!h-auto !px-1"
                                                     defaultValue={folder.name}
                                                     style={{ fontSize: `${fontSize}px` }}
                                                     onKeyDown={(e) => {
