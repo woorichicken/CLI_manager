@@ -591,7 +591,11 @@ export class ControlApiServer {
             route('POST', '/v1/browser/tabs/:tab/name', ({ params, body, caller, client }) => service.browserTabAction(params.tab, { kind: 'name', name: body.name }, caller, client)),
             route('DELETE', '/v1/browser/tabs/:tab/claim', ({ params, caller, client }) => service.browserTabAction(params.tab, { kind: 'release' }, caller, client)),
             route('DELETE', '/v1/browser/tabs/:tab', ({ params, caller, client }) => service.browserTabAction(params.tab, { kind: 'close' }, caller, client)),
-            route('POST', '/v1/plugins/install', async ({ body }) => accepted(await service.requestPluginInstall(body))),
+            route('POST', '/v1/plugin-installs', ({ body, client, forwarded }) => service.pluginInstalls(body, client, forwarded)),
+            route('POST', '/v1/plugins/install', async ({ body, query }) => {
+                if (query.size) throw new ControlApiError(400, 'install_source_only', 'Give only folder or repo in the request body.')
+                return accepted(await service.requestPluginInstall(body))
+            }),
             route('POST', '/v1/plugins/:id/restart', ({ params }) => service.restartPlugin(params.id)),
             route('POST', '/v1/plugins/:id/enable', ({ params }) => service.setPluginEnabled(params.id, true)),
             route('POST', '/v1/plugins/:id/disable', ({ params }) => service.setPluginEnabled(params.id, false)),

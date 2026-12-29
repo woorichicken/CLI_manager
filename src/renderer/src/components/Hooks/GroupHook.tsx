@@ -1,6 +1,7 @@
 import React from 'react'
 import { mentionFile, textHookParts, textHookTargetLabels, type TextHookChange, type TextHookResult, type TextHooksState, type TextHookView } from '../../../../shared/textHooks'
 import { Button } from '../ui'
+import { MacsPicker } from '../MacsPicker'
 import { formatAgo } from '../../utils/board'
 import { addedWords, noRoomWords, whenWords } from './textHookWords'
 
@@ -27,23 +28,8 @@ interface PickerProps {
 
 export function HookMacsPicker({ group, ownerId = group.me, value, onChange, hasSession }: PickerProps) {
     const label = ({ name, id }: Group['macs'][number]) => id === group.me ? `${name} (this Mac)` : name
-    const choices = [
-        { text: 'All Macs in group', macs: 'group' },
-        { text: scope(group, 'local', ownerId), macs: 'local' },
-        { text: 'Choose Macs', macs: Array.isArray(value) ? value : [group.me] }
-    ] as const
     return (
-        <fieldset className="min-w-0">
-            <legend className="text-ds-ink-2">On which Macs</legend>
-            <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-2">
-                {choices.map(({ text, macs }) => (
-                    <label key={text} className="flex items-center gap-2">
-                        <input type="radio" name="hook-macs" className="accent-ds-focus" checked={value === macs}
-                            disabled={hasSession && macs !== 'local'} onChange={() => onChange(macs)} />
-                        {text}
-                    </label>
-                ))}
-            </div>
+        <MacsPicker name="hook-macs" value={value} onChange={onChange} localLabel={scope(group, 'local', ownerId)} localOnly={hasSession} initialIds={[group.me]}>
             {Array.isArray(value) ? (
                 <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
                     {group.macs.map((mac) => (
@@ -61,7 +47,7 @@ export function HookMacsPicker({ group, ownerId = group.me, value, onChange, has
                         : `Only Claude Code sessions on ${macName(group, ownerId)} get this hook.`}
                 </p>
             )}
-        </fieldset>
+        </MacsPicker>
     )
 }
 

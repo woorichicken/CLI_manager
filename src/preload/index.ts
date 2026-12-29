@@ -35,7 +35,7 @@ import type { ShellPeek } from '../shared/terminalStyle'
 import type { BotDetails, BotProfileChange, BotSaveResult, BotTextName, BotView } from '../shared/bots'
 import type { RemoteBotActionResult, RemoteBotDetails, RemoteBotHost, RemoteBotOpenResult } from '../shared/remoteBots'
 import type { RemoteBotAnswerResult, RemoteBotItems } from '../shared/botItems'
-import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginInstallPreview, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
+import type { PluginApprovalResult, PluginInstallProgress, PluginInstallMac, PluginInstallChoice, PluginInstallOutcome, PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginInstallPreview, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { SessionTabsState } from '../shared/sessionTabs'
 import type { AgentCli, AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
 import type { OnboardingFinish, OnboardingState, SkillInstallResult } from '../shared/onboarding'
@@ -868,7 +868,10 @@ const api = {
     previewPluginGithub: (spec: string): Promise<PluginPreviewResult> => ipcRenderer.invoke('plugins-preview-github', spec),
     browsePlugins: (query: string, sort: PluginBrowseSort): Promise<PluginBrowseResult> => ipcRenderer.invoke('plugins-browse', query, sort),
     checkPluginUpdate: (id: string): Promise<PluginPreviewResult> => ipcRenderer.invoke('plugins-check-update', id),
-    approvePluginInstall: (token: string): Promise<PluginActionResult> => ipcRenderer.invoke('plugins-approve', token),
+    previewPluginOtherMacs: (id: string): Promise<PluginPreviewResult> => ipcRenderer.invoke('plugins-preview-other-macs', id),
+    pluginInstallMacs: (token: string): Promise<PluginInstallMac[] | null> => ipcRenderer.invoke('plugins-install-macs', token),
+    checkPluginInstall: (token: string, id: string): Promise<PluginInstallOutcome> => ipcRenderer.invoke('plugins-install-check', token, id),
+    approvePluginInstall: (token: string, macs?: PluginInstallChoice[]): Promise<PluginApprovalResult> => ipcRenderer.invoke('plugins-approve', token, macs),
     cancelPluginInstall: (token: string): Promise<void> => ipcRenderer.invoke('plugins-cancel', token),
     pluginMentions: (query: string, sessionId: string, trigger?: string): Promise<PluginMentionGroup[]> => ipcRenderer.invoke('plugins-mentions', query, sessionId, trigger),
     pluginMentionTriggers: (): Promise<string[]> => ipcRenderer.invoke('plugins-mention-triggers'),
@@ -886,6 +889,11 @@ const api = {
         const listener = () => callback()
         ipcRenderer.on('plugins-changed', listener)
         return () => ipcRenderer.removeListener('plugins-changed', listener)
+    },
+    onPluginInstallProgress: (callback: (progress: PluginInstallProgress) => void) => {
+        const listener = (_event: Electron.IpcRendererEvent, progress: PluginInstallProgress) => callback(progress)
+        ipcRenderer.on('plugins-install-progress', listener)
+        return () => ipcRenderer.removeListener('plugins-install-progress', listener)
     },
     /** an agent asked to install a plugin (POST /v1/plugins/install): show the approval dialog */
     onPluginInstallRequest: (callback: (preview: PluginInstallPreview) => void) => {

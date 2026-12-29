@@ -161,6 +161,28 @@ their own on `mentions.trigger`.
 - **The set of characters is read again when the page is shown**, so a plugin turned on at the Mac needs no reload. If
   that read fails, what was known stays.
 
+## Amended 2026-12-30 — one approval for the Macs the person selects
+
+A person who trusts a GitHub plugin can approve the same commit on several Macs in [one group](0035-macs-in-one-group.md).
+This Mac only remains the default, including when an agent opens the dialog. The person can also use Other Macs on a
+GitHub plugin they already have. A new install must succeed here first. Folder plugins stay here.
+
+The receiver calls the approving Mac back at its own registered destination. Only a live approval for this member can
+answer once. Each member gets a separate number. The approving app keeps it in memory for at most 15 minutes and drops
+it when the group changes or the app quits. The receiving Mac clones the repository itself, checks the full commit and
+manifest id, and applies the usual file limits. Sign-ins, settings and plugin data stay on each Mac. A separate,
+initially clear checkbox can turn plugins on there only when no other enabled plugin would start.
+
+This keeps a Control API request alone from distributing new code to the group. Group members can already open terminals
+on one another. This decision cannot prevent programs running with the person's rights from using ssh directly.
+Revisit group approval if membership ever includes machines under different people's control.
+
+For a group of 2, 5 or 10 Macs, opening a GitHub preview asks 1, 4 or 9 peers. Installing on every peer adds three
+calls per peer if the first status read is final. With cached connections that totals 4, 16 or 36 ssh calls.
+Example combined JSON bodies are 1,419, 5,676 or 12,771 bytes respectively for 36-character ids, a 40-character commit,
+`example/plugin` with id `sample`, app 1.0.0 and switches off. This excludes headers, discovery and Git traffic.
+A pending install adds one call per further status read on that Mac. There is no background distribution.
+
 ## Reversal
 
 - ~~If plugins become common enough that people install ones they have not read, add a reviewed index (a repository with

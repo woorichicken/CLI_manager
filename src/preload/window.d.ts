@@ -19,7 +19,7 @@ import type { BotDetails, BotProfileChange, BotSaveResult, BotTextName, BotView 
 import type { BotMemoryView } from '../shared/botMemoryTidy'
 import type { RemoteBotActionResult, RemoteBotDetails, RemoteBotHost, RemoteBotOpenResult } from '../shared/remoteBots'
 import type { RemoteBotAnswerResult, RemoteBotItems } from '../shared/botItems'
-import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginInstallPreview, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
+import type { PluginApprovalResult, PluginInstallProgress, PluginInstallMac, PluginInstallChoice, PluginInstallOutcome, PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginInstallPreview, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { AgentCli, AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
 import type { OnboardingFinish, OnboardingState, SkillInstallResult } from '../shared/onboarding'
 import type { DictationCancelReason, DictationEvent, DictationLocalesResult, DictationOutcome, DictationStartContext, DictationStartResult, DictationStatus } from '../shared/dictation'
@@ -557,7 +557,10 @@ declare global {
             previewPluginGithub: (spec: string) => Promise<PluginPreviewResult>
             browsePlugins: (query: string, sort: PluginBrowseSort) => Promise<PluginBrowseResult>
             checkPluginUpdate: (id: string) => Promise<PluginPreviewResult>
-            approvePluginInstall: (token: string) => Promise<PluginActionResult>
+            previewPluginOtherMacs: (id: string) => Promise<PluginPreviewResult>
+            pluginInstallMacs: (token: string) => Promise<PluginInstallMac[] | null>
+            checkPluginInstall: (token: string, id: string) => Promise<PluginInstallOutcome>
+            approvePluginInstall: (token: string, macs?: PluginInstallChoice[]) => Promise<PluginApprovalResult>
             cancelPluginInstall: (token: string) => Promise<void>
             pluginMentions: (query: string, sessionId: string, trigger?: string) => Promise<PluginMentionGroup[]>
             pluginMentionTriggers: () => Promise<string[]>
@@ -572,6 +575,7 @@ declare global {
             deletePluginFeedback: (id: string, feedbackId: string) => Promise<PluginActionResult>
             capturePluginFeedback: (rect: { x: number; y: number; width: number; height: number }) => Promise<string | null>
             onPluginsChanged: (callback: () => void) => () => void
+            onPluginInstallProgress: (callback: (progress: PluginInstallProgress) => void) => () => void
             onPluginInstallRequest: (callback: (preview: PluginInstallPreview) => void) => () => void
             onPluginFrameCloseKey: (callback: () => void) => () => void
             onPluginFrameShortcut: (callback: (press: import('../shared/shortcutKeys').KeyPress & { repeat: boolean }) => void) => () => void

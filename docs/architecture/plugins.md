@@ -231,6 +231,25 @@ read by the install's own parser, nothing fetched while typing. Before anything 
 folded under one line that counts them) and the file list. Check for update compares the default branch's head with the pin and shows the diff; Update moves the pin and keeps
 the plugin's place and switch. A cancelled or failed install leaves nothing (`userData/plugin-staging` is cleared at start).
 
+### Installing on other Macs in a group
+
+For a GitHub repository with the manifest at its root, **On which Macs** starts at **This Mac only**.
+**Choose Macs** adds individual members. **All Macs in group** includes only eligible members that answer now.
+The dialog lists exclusions before approval. A Control API or MCP install request accepts only the source.
+Only the window supplies the selection. The first install must succeed here before any other Mac can install.
+
+Each destination confirms the approval with the sending Mac and downloads the approved commit with its own Git login.
+It verifies the checked-out commit, manifest id, app compatibility and file limits before keeping the plugin.
+No settings, credentials or `plugin-data` move. If plugins are off there, the install leaves them off unless the person
+checks **Turn on plugins** for that Mac. If that could start another plugin, turn them on there instead.
+
+The dialog reports each result separately. An existing copy at that commit counts as installed. A folder plugin or
+another commit stays intact. **Check again** reads the outcome after a lost reply and never repeats an install.
+Once installation finishes here, closing the dialog lets the other Macs continue. **Other Macs…** shows which Macs have the plugin when you open it again.
+After the person presses Install in an agent's dialog, only the latest new request waits for that dialog to close, even after a refusal.
+Use **Other Macs…** on an installed GitHub plugin to select destinations later. A Mac that joins later or comes back
+online gets nothing automatically. Updates, switches after installation and removal remain local.
+
 **Browse** (decision 0019): a public repository with the GitHub topic `climanager-plugin` and `climanager-plugin.json` at its root is
 listed in Settings › Plugins › Browse — nobody reviews it. Browse is closed until the person opens it; opening, searching and changing
 the order (stars, recently updated) are the only times the app asks `api.github.com/search/repositories` (signed out, no token). Every

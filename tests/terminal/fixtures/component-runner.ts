@@ -13,7 +13,7 @@ interface Hook {
     isEffect?: boolean
 }
 
-const HOOKS = ['useState', 'useRef', 'useMemo', 'useCallback', 'useEffect', 'useLayoutEffect', 'useSyncExternalStore']
+const HOOKS = ['useState', 'useRef', 'useMemo', 'useCallback', 'useEffect', 'useLayoutEffect', 'useSyncExternalStore', 'useId']
 const STAND_INS: Record<string, string> = {
     // CommonJS: a name that no component drawn here uses may be missing
     react: `${HOOKS.map((name) => `exports.${name} = (...given) => globalThis.__runner.${name}(...given)`).join('\n')}\nexports.forwardRef = (component) => component`,
@@ -48,6 +48,7 @@ export class ComponentRunner {
     tree!: Drawn
     private readonly hooks = new Map<string, Hook[]>()
     private at: { hooks: Hook[]; next: number } = { hooks: [], next: 0 }
+    private nextId = 0
     private changed = false
     private effects: Array<() => void> = []
 
@@ -89,6 +90,9 @@ export class ComponentRunner {
             hook.value = value
             this.changed = true
         }]
+    }
+    useId(): string {
+        return this.hook(() => ({ value: 'id-' + ++this.nextId })).value
     }
     useRef(first: unknown): unknown {
         return this.hook(() => ({ value: { current: first } })).value

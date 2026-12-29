@@ -36,7 +36,8 @@ import {
 } from '../../shared/plugins'
 import { keepLastLines, maskSecretLines } from '../maskSecrets'
 import { PluginFeedbackError, PluginFeedbackStore } from './PluginFeedbackStore'
-import { PluginInstaller, readManifestIn } from './pluginInstall'
+import { PluginGroupInstall, type PluginGroupDeps } from './PluginGroupInstall'
+import { PluginInstaller, readManifestIn, type PluginPin } from './pluginInstall'
 import { versionSatisfies } from './pluginManifest'
 import { PluginPanelTokens, pluginPanelUrl } from './pluginPanel'
 import { PluginServer, RestartBudget, type Spawner } from './PluginServer'
@@ -64,6 +65,7 @@ export interface PluginStore {
 }
 
 export interface PluginManagerOptions {
+    group?: PluginGroupDeps
     store: PluginStore
     installer: PluginInstaller
     appVersion: string
@@ -132,12 +134,15 @@ const readStored = (raw: unknown): StoredPlugins => {
 }
 
 export class PluginManager {
+    readonly groupInstall?: PluginGroupInstall
     private stored: StoredPlugins
     private readonly live = new Map<string, Live>()
+    private readonly installing = new Set<string>()
     private readonly panels = new PluginPanelTokens()
     private readonly feedback: PluginFeedbackStore
 
     constructor(private readonly options: PluginManagerOptions) {
+        if (options.group) this.groupInstall = new PluginGroupInstall(this, options.group)
         this.stored = readStored(options.store.get(PLUGINS_STORE_KEY))
         this.feedback = new PluginFeedbackStore(options.feedbackRoot ?? path.join(path.dirname(options.dataRoot), 'plugin-feedback'), options.now)
     }
@@ -161,7 +166,7 @@ export class PluginManager {
     async overview(): Promise<PluginsOverview> {
         const plugins: PluginStatus[] = []
         for (const record of this.stored.list) plugins.push(await this.statusOf(record))
-        return { enabled: this.stored.enabled, plugins }
+        return { enabled: this.stored.enabled, plugins, ...(this.groupInstall?.hasGroup() && { hasGroup: true }) }
     }
 
     async statusById(id: string): Promise<PluginStatus | null> {
@@ -246,7 +251,81 @@ export class PluginManager {
         return this.options.installer.previewGithub(null, this.stored.list, record)
     }
 
+    previewOtherMacs(id: string): Promise<PluginPreviewResult> {
+        const record = this.record(id)
+        if (!record) return Promise.resolve({ status: 'refused', message: 'No such plugin' })
+        return this.options.installer.previewInstalled(record)
+    }
+
+    pendingInstall(token: string): PluginInstallPreview | null {
+        return this.options.installer.peek(token)
+    }
+
+    installInfo(id: string) {
+        const source = this.record(id)?.source
+        return {
+            version: this.options.appVersion,
+            enabled: this.stored.enabled,
+            installing: this.installing.has(id),
+            otherEnabled: this.stored.list.some(record => record.enabled && record.id !== id),
+            installed: source?.kind === 'github' ? source.commit : source ? 'folder' : null
+        }
+    }
+
+    async installedMessage(id: string): Promise<string> {
+        const plugin = await this.statusById(id)
+        if (!plugin) return 'Not installed'
+        if (!this.stored.enabled) return 'Installed · Plugins are off there'
+        if (plugin.state === 'ready') return 'Installed · Ready'
+        if (plugin.state === 'running') {
+            return this.live.get(id)?.server?.running ? 'Installed · Running' : 'Installed · Stopped — server is restarting'
+        }
+        if (plugin.state === 'off') return 'Installed · Stopped — plugin is off'
+        if (plugin.state === 'crashed') return 'Installed · Stopped — server repeatedly exited'
+        if (plugin.state === 'incompatible') return 'Installed · Stopped — incompatible app version'
+        return 'Installed · Stopped — ' + (plugin.reason?.endsWith(" is not in the plugin's folder") ? 'server file is missing' : 'cannot load the plugin')
+    }
+
+    async receiveInstall(pin: PluginPin, turnOn: boolean, interruption: () => string | null): Promise<string> {
+        const { id } = pin
+        const { installed } = this.installInfo(id)
+        if (installed === 'folder') return 'Used from a folder there — left as is'
+        if (installed) return installed === pin.commit ? 'Already installed' : 'Has another commit — left as is'
+        if (this.installing.has(id)) return 'Another installation is in progress'
+        this.installing.add(id)
+        try {
+            const result = await this.options.installer.previewPinned(pin, this.stored.list)
+            if (result.status !== 'ok') {
+                if (result.status === 'refused' && result.message.startsWith('Could not clone — ')) return result.message
+                return 'Plugin checks failed — not installed'
+            }
+            const { token, manifest } = result.preview
+            const reason = interruption()
+            if (reason || manifest.requiresApp && !versionSatisfies(this.options.appVersion, manifest.requiresApp)) {
+                await this.cancel(token)
+                return reason ?? `Needs CLI Manager ${manifest.requiresApp} — not installed`
+            }
+            const saved = await this.keepApproved(token, interruption, turnOn)
+            if (saved.status !== 'ok') return interruption() ?? 'Could not install — not installed'
+            return await this.installedMessage(id)
+        } finally {
+            this.installing.delete(id)
+        }
+    }
+
     async approve(token: unknown): Promise<PluginActionResult> {
+        const id = this.options.installer.peek(token)?.manifest.id
+        if (!id) return { status: 'refused', message: 'This install expired — start it again' }
+        if (this.installing.has(id)) return { status: 'refused', message: 'Another installation is in progress' }
+        this.installing.add(id)
+        try {
+            return await this.keepApproved(token)
+        } finally {
+            this.installing.delete(id)
+        }
+    }
+
+    private async keepApproved(token: unknown, interruption?: () => string | null, turnOn = false): Promise<PluginActionResult> {
         // refuse before the installer copies anything: a refusal after the copy would leave it on disk
         const pending = this.options.installer.peek(token)
         if (pending) {
@@ -279,7 +358,13 @@ export class PluginManager {
             if (this.stored.enabled && kept.enabled) await this.startPlugin(kept)
         } else {
             if (this.record(record.id)) return { status: 'refused', message: `A plugin with the id "${record.id}" is already installed` }
-            this.stored = { ...this.stored, list: [...this.stored.list, record] }
+            const reason = interruption?.()
+            if (reason) {
+                await this.options.installer.removeRevisions(record.id, null)
+                return { status: 'refused', message: reason }
+            }
+            const enabled = this.stored.enabled || (turnOn && !this.stored.list.some(other => other.enabled))
+            this.stored = { enabled, list: [...this.stored.list, record] }
             this.save()
             if (this.stored.enabled) await this.startPlugin(record)
         }

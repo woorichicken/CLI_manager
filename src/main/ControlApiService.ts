@@ -848,6 +848,7 @@ export interface ControlApiDeps {
     notices?: NoticeStore
     /** Text hooks (decision 0040). */
     textHooks?: TextHooks
+    pluginInstalls?: (body: Record<string, unknown>, client: string, forwarded: boolean) => Promise<unknown>
     hookCopies?: (body: Record<string, unknown>, client: string, forwarded: boolean) => Promise<unknown>
     changeTextHook?: (request: HookRequest, who: TextHookWho) => Promise<TextHookResult>
     noticeSessions?: () => NoticeSessionInfo[]
@@ -1492,6 +1493,9 @@ export class ControlApiService {
 
     /** Opens the person's install dialog for a folder or a GitHub repository; nothing is installed until they approve. */
     async requestPluginInstall(body: Record<string, unknown>): Promise<ApiPluginInstallRequest> {
+        if (Object.keys(body).some(key => key !== 'folder' && key !== 'repo')) {
+            throw new ControlApiError(400, 'install_source_only', 'Give only folder or repo. Choose Macs in the install dialog.')
+        }
         const manager = this.pluginManager()
         const answer = await manager.requestInstall({ folder: body.folder, repo: body.repo })
         if (answer.status === 'refused') throw new ControlApiError(400, 'install_refused', answer.message)
@@ -4208,6 +4212,7 @@ export class ControlApiService {
         if (!path) {
             throw new ControlApiError(400, 'bad_path', "The path on the host must be one of its REST routes, /v1/… — not /mcp or /v1/hosts/…/api, which would pass the call on again.")
         }
+        if (/^\/v1\/plugin-installs\/?(?:\?|$)/i.test(path)) throw new ControlApiError(403, 'forbidden', 'Only group members can exchange plugin approvals directly.')
         if (/^\/v1\/hook-copies\/?(?:\?|$)/i.test(path)) throw new ControlApiError(403, 'forbidden', 'Only group members can exchange hooks directly.')
         if (!input.ownMemo && method !== 'GET' && isMemoRoute(path)) throw memoNotWritable()
         if (!input.ownApiInput && method === 'POST' && /^\/v1\/sessions\/[^/]+\/api-inputs\/?$/i.test(path.split('?')[0])) {
@@ -4239,6 +4244,12 @@ export class ControlApiService {
             const said = /[.!?]$/.test(error.message) ? error.message : `${error.message}.`
             throw new ControlApiError(error.status, error.code, `${said} The request may have reached it — look before sending it again.`, { ...error.details, mayHaveReached: true })
         }
+    }
+
+    async pluginInstalls(body: Record<string, unknown>, client: string, forwarded: boolean): Promise<unknown> {
+        const reply = await this.deps.pluginInstalls?.(body, client, forwarded)
+        if (!reply) throw new ControlApiError(403, 'forbidden', 'A direct connection to a group member is required.')
+        return reply
     }
 
     async hookCopies(body: Record<string, unknown>, client: string, forwarded: boolean): Promise<unknown> {
