@@ -36,7 +36,7 @@ import {
 } from '../../shared/plugins'
 import { keepLastLines, maskSecretLines } from '../maskSecrets'
 import { PluginFeedbackError, PluginFeedbackStore } from './PluginFeedbackStore'
-import { PluginGroupInstall, type PluginGroupDeps } from './PluginGroupInstall'
+import { existingPluginMessage, PluginGroupInstall, type PluginGroupDeps } from './PluginGroupInstall'
 import { PluginInstaller, readManifestIn, type PluginPin } from './pluginInstall'
 import { versionSatisfies } from './pluginManifest'
 import { PluginPanelTokens, pluginPanelUrl } from './pluginPanel'
@@ -268,7 +268,8 @@ export class PluginManager {
             enabled: this.stored.enabled,
             installing: this.installing.has(id),
             otherEnabled: this.stored.list.some(record => record.enabled && record.id !== id),
-            installed: source?.kind === 'github' ? source.commit : source ? 'folder' : null
+            installed: source?.kind === 'github' ? source.commit : source ? 'folder' : null,
+            subdir: source?.kind === 'github' ? source.subdir : undefined
         }
     }
 
@@ -288,9 +289,8 @@ export class PluginManager {
 
     async receiveInstall(pin: PluginPin, turnOn: boolean, interruption: () => string | null): Promise<string> {
         const { id } = pin
-        const { installed } = this.installInfo(id)
-        if (installed === 'folder') return 'Used from a folder there — left as is'
-        if (installed) return installed === pin.commit ? 'Already installed' : 'Has another commit — left as is'
+        const existing = existingPluginMessage(this.installInfo(id), pin)
+        if (existing) return existing
         if (this.installing.has(id)) return 'Another installation is in progress'
         this.installing.add(id)
         try {
@@ -299,7 +299,11 @@ export class PluginManager {
                 if (result.status === 'refused' && result.message.startsWith('Could not clone — ')) return result.message
                 return 'Plugin checks failed — not installed'
             }
-            const { token, manifest } = result.preview
+            const { token, manifest, source } = result.preview
+            if (manifest.id !== id || source.kind !== 'github' || source.repo !== pin.repo || source.commit !== pin.commit || source.subdir !== pin.subdir) {
+                await this.cancel(token)
+                return 'Plugin checks failed — not installed'
+            }
             const reason = interruption()
             if (reason || manifest.requiresApp && !versionSatisfies(this.options.appVersion, manifest.requiresApp)) {
                 await this.cancel(token)

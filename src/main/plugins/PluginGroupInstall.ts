@@ -20,19 +20,32 @@ const KEY = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/
 export type PluginGroupDeps = Omit<TextHookShareServiceDeps, 'hooks' | 'onChange'> & { now?: () => number }
 type Info = ReturnType<PluginManager['installInfo']>
 type Approval = { pin: PluginPin; turnOn: boolean }
-type Answer = { denied?: true; id: string; groupId: string; info?: Info; approval?: Approval; started?: true; missing?: true; result?: string | null }
+type Answer = { subfolders?: true; denied?: true; id: string; groupId: string; info?: Info; approval?: Approval; started?: true; missing?: true; result?: string | null }
 type Destination = { id: string; name: string; target: string; groupId: string; epoch: number }
 type Receipt = Destination & { key: string; expires: number; pin: PluginPin }
 type Preview = { macs: PluginInstallMac[]; peers: Destination[]; expires: number }
 type Job = { from: string; pin: PluginPin; expires: number; result: string | null }
-type Request = { kind: 'hello'; pluginId: string } | { kind: 'take' | 'offer' | 'status'; key: string }
+type Request = { kind: 'hello'; pluginId: string } | { kind: 'take' | 'offer' | 'take-subdir' | 'offer-subdir' | 'status'; key: string }
 
 const refused = (message: string): PluginApprovalResult => ({ status: 'refused', message })
 
-function availability(info: Info, commit: string, requires: string | null): string | null {
-    if (info.installing) return 'Installing…'
+type Revision = Pick<PluginPin, 'commit' | 'subdir'>
+
+function matches(info: Info, pin: Revision): boolean {
+    return info.installed === pin.commit && info.subdir === pin.subdir
+}
+
+export function existingPluginMessage(info: Info, pin: Revision): string | null {
+    if (!info.installed) return null
     if (info.installed === 'folder') return 'Used from a folder there — left as is'
-    if (info.installed) return info.installed === commit ? 'Already installed' : 'Has another commit — left as is'
+    if (matches(info, pin)) return 'Already installed'
+    return info.installed === pin.commit ? 'Has another folder — left as is' : 'Has another commit — left as is'
+}
+
+function availability(info: Info, pin: Revision, requires: string | null): string | null {
+    if (info.installing) return 'Installing…'
+    const existing = existingPluginMessage(info, pin)
+    if (existing) return existing
     if (requires && !versionSatisfies(info.version, requires)) return `Needs CLI Manager ${requires} — not installed`
     return null
 }
@@ -40,7 +53,7 @@ function availability(info: Info, commit: string, requires: string | null): stri
 export class PluginGroupInstall {
     private readonly watching = new Set<string>()
     // Kept until the result dialog closes, independently of the group's approval lifetime.
-    private readonly localResults = new Map<string, { id: string; name: string; pluginId: string }>()
+    private readonly localResults = new Map<string, { id: string; name: string; pin: PluginPin }>()
     private readonly previews = new Map<string, Preview>()
     private readonly pending = new Map<string, Receipt & { turnOn: boolean }>()
     private readonly checks = new Map<string, Receipt>()
@@ -105,7 +118,7 @@ export class PluginGroupInstall {
         try {
             const response = await this.deps.call(host, {
                 client: CLIENT, method: 'POST', path: '/v1/plugin-installs', contentType: 'application/json',
-                body: Buffer.from(JSON.stringify({ from: me, to: row.id, groupId, ...request })),
+                body: Buffer.from(JSON.stringify({ from: me, to: row.id, groupId, ...request, ...(request.kind === 'hello' && { subfolders: true }) })),
                 signal: request.kind === 'hello' || request.kind === 'status' ? AbortSignal.timeout(CHECK_MS) : undefined
             })
             if (!this.current(row)) return null
@@ -151,7 +164,10 @@ export class PluginGroupInstall {
                 || !(info.installed === null || typeof info.installed === 'string')) {
                 return { id, name, eligible: false, message: answer === 'old' ? UPDATE : answer?.denied ? DENIED : OFFLINE }
             }
-            const reason = availability(info, source.commit, manifest.requiresApp)
+            if (source.subdir !== undefined && (!answer || answer === 'old' || answer.subfolders !== true)) {
+                return { id, name, eligible: false, message: UPDATE }
+            }
+            const reason = availability(info, source, manifest.requiresApp)
             if (reason) return { id, name, eligible: false, message: reason }
             const message = [preview.otherMacs && 'Not installed', !info.enabled && 'Plugins are off'].filter(Boolean).join(' · ')
             return { id, name, eligible: true, message, enable: info.enabled ? undefined : info.otherEnabled ? 'there' : 'ask' }
@@ -191,8 +207,8 @@ export class PluginGroupInstall {
         if (preview.kind !== 'install' || preview.source.kind !== 'github' || !shown || !Array.isArray(choices)) {
             return refused('Check the Macs again before installing.')
         }
-        const { repo, commit } = preview.source
-        const pin = { id: preview.manifest.id, repo, commit }
+        const { repo, commit, subdir } = preview.source
+        const pin = { id: preview.manifest.id, repo, commit, ...(subdir !== undefined && { subdir }) }
         if (!validPluginPin(pin)) return refused('Invalid plugin pin')
         const selected = new Map<Destination, boolean>()
         for (const choice of choices) {
@@ -209,9 +225,9 @@ export class PluginGroupInstall {
             const local = preview.otherMacs ? null : { id: shown.macs[0].id, name: shown.macs[0].name + ' · This Mac' }
             if (!local) {
                 await this.manager.cancel(token)
-                if (this.manager.installInfo(pin.id).installed !== commit) return { status: 'refused', message: 'The plugin changed. Open it again.', restart: true }
+                if (!matches(this.manager.installInfo(pin.id), pin)) return { status: 'refused', message: 'The plugin changed. Open it again.', restart: true }
             } else {
-                this.localResults.set(token, { ...local, pluginId: pin.id })
+                this.localResults.set(token, { ...local, pin })
                 const result = await this.approveHere(token)
                 if (result.status !== 'ok') {
                     this.localResults.delete(token)
@@ -244,10 +260,17 @@ export class PluginGroupInstall {
         if (row.expires <= this.now()) return { id, name, message: 'Approval expired — not installed' }
         if (!this.current(row)) return { id, name, message: OFFLINE }
         this.pending.set(key, { ...row, turnOn })
-        const reply = await this.post(row, { kind: 'offer', key })
+        const subfolder = row.pin.subdir !== undefined
+        const reply = await this.post(row, { kind: subfolder ? 'offer-subdir' : 'offer', key })
         const unclaimed = this.pending.delete(key)
         if (reply === 'old') return { id, name, message: UPDATE }
-        if (reply?.denied) return { id, name, message: DENIED }
+        if (reply?.denied) {
+            if (subfolder && unclaimed) {
+                const hello = await this.post(row, { kind: 'hello', pluginId: row.pin.id })
+                if (hello === 'old' || hello?.info && hello.subfolders !== true) return { id, name, message: UPDATE }
+            }
+            return { id, name, message: DENIED }
+        }
         if (unclaimed) return { id, name, message: OFFLINE }
         if (reply?.started) {
             while (this.watching.has(token) && this.current(row) && row.expires > this.now()) {
@@ -266,7 +289,7 @@ export class PluginGroupInstall {
     async check(token: string, id: string): Promise<PluginInstallOutcome> {
         this.sweep()
         const local = this.localResults.get(token)
-        if (local?.id === id) return { id, name: local.name, message: await this.manager.installedMessage(local.pluginId) }
+        if (local?.id === id) return { id, name: local.name, message: await this.currentMessage(local.pin) }
         const row = this.checks.get(token + ':' + id)
         const name = row?.name ?? this.deps.nameOf(id) ?? 'Mac'
         if (!row) return { id, name, message: 'Check expired — open Other Macs… to check again' }
@@ -278,12 +301,18 @@ export class PluginGroupInstall {
         if (reply && reply !== 'old' && reply.missing) {
             const status = await this.post(row, { kind: 'hello', pluginId: row.pin.id })
             if (status && status !== 'old' && status.info) {
-                const message = availability(status.info, row.pin.commit, null)
+                if (row.pin.subdir !== undefined && status.subfolders !== true) return { id, name, message: UPDATE }
+                const message = availability(status.info, row.pin, null)
                 if (message) return { id, name, message, check: message === 'Installing…' }
                 if (status.info.installed === null && status.info.installing === false) return { id, name, message: 'Not installed' }
             }
         }
         return { id, name, message: LOST, check: true }
+    }
+
+    private async currentMessage(pin: PluginPin): Promise<string> {
+        if (!matches(this.manager.installInfo(pin.id), pin)) return 'The plugin changed — check that Mac'
+        return this.manager.installedMessage(pin.id)
     }
 
     async handle(body: Record<string, unknown>, client: string, forwarded: boolean): Promise<Answer | null> {
@@ -295,12 +324,18 @@ export class PluginGroupInstall {
         const base = { id: peer.me, groupId }
         if (kind === 'hello') {
             if (typeof pluginId !== 'string' || !/^[a-z0-9][a-z0-9-]{1,39}$/.test(pluginId)) return null
-            return { ...base, info: this.manager.installInfo(pluginId) }
+            const info = this.manager.installInfo(pluginId)
+            if (body.subfolders !== true && info.subdir !== undefined) {
+                info.installed = 'subfolder'
+                info.subdir = undefined
+            }
+            return { ...base, subfolders: true, info }
         }
         if (typeof key !== 'string' || !KEY.test(key)) return null
-        if (kind === 'take') {
+        if (kind === 'take' || kind === 'take-subdir') {
             const entry = this.pending.get(key)
             if (!entry || entry.id !== from || !this.current(entry)) return null
+            if ((kind === 'take-subdir') !== (entry.pin.subdir !== undefined)) return null
             this.pending.delete(key)
             return { ...base, approval: { pin: entry.pin, turnOn: entry.turnOn } }
         }
@@ -312,15 +347,14 @@ export class PluginGroupInstall {
             }
             if (job.from !== from) return null
             if (job.result?.startsWith('Installed · ')) {
-                const installed = this.manager.installInfo(job.pin.id).installed
-                if (installed === job.pin.commit) return { ...base, result: await this.manager.installedMessage(job.pin.id) }
-                return { ...base, result: 'The plugin changed — check that Mac' }
+                return { ...base, result: await this.currentMessage(job.pin) }
             }
             return { ...base, result: job.result }
         }
-        if (kind !== 'offer' || this.jobs.has(key)) return null
+        if ((kind !== 'offer' && kind !== 'offer-subdir') || this.jobs.has(key)) return null
         const sender = { id: from, name: peer.host.name, target: peer.host.target, groupId, epoch: this.epoch }
-        const request = { kind: 'take', key } as const
+        const subfolder = kind === 'offer-subdir'
+        const request = { kind: subfolder ? 'take-subdir' : 'take', key } as const
         this.confirming.add(request)
         let reply
         try {
@@ -330,6 +364,7 @@ export class PluginGroupInstall {
         }
         if (!reply || reply === 'old' || !reply.approval || !validPluginPin(reply.approval.pin) || typeof reply.approval.turnOn !== 'boolean') return null
         const { pin, turnOn } = reply.approval
+        if (subfolder !== (pin.subdir !== undefined)) return null
         const job: Job = { from, pin, expires: this.now() + LIFETIME, result: null }
         this.jobs.set(key, job)
         // After take, the sender's network route is no longer needed for this install.

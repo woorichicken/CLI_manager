@@ -179,12 +179,34 @@ Revisit group approval if membership ever includes machines under different peop
 
 For a group of 2, 5 or 10 Macs, opening a GitHub preview asks 1, 4 or 9 peers. Installing on every peer adds three
 calls per peer if the first status read is final. With cached connections that totals 4, 16 or 36 ssh calls.
-Example combined JSON bodies are 1,419, 5,676 or 12,771 bytes respectively for 36-character ids, a 40-character commit,
+Before subfolder support, example combined JSON bodies were 1,419, 5,676 or 12,771 bytes respectively for 36-character ids, a 40-character commit,
 `example/plugin` with id `sample`, app 1.0.0 and switches off. This excludes headers, discovery and Git traffic.
 A pending install adds one call per further status read on that Mac. There is no background distribution.
 
+## Amended 2026-12-30 — a GitHub plugin can occupy one subfolder
+
+Several plugins can share a repository. A commit alone identifies the whole repository, so the approval also names
+the folder containing the manifest. Each Mac checks the same folder, commit and plugin id and keeps only that folder.
+An app that understands group installs but cannot confirm the folder is ineligible, even if the repository also has
+a root manifest. Root installs still work between those versions.
+
+Authors must keep the plugin self-contained. Copying shared files from a parent folder would extend the install
+beyond the files the person approved. Check for update compares that folder's Git tree on the default branch with
+the installed tree. Changes to a sibling plugin leave the pin alone while the pinned commit is available in the clone.
+
+The folder travels in the existing approval. For groups of 2, 5 and 10 Macs, the call counts above stay the same.
+For a new install on every Mac, `,"subfolders":true` adds 18 bytes to each hello request and 18 to its reply.
+The two subfolder request names add 14 bytes together and `,"subdir":"plugins/calendar"` adds 28 bytes to the
+approval. That adds 78, 312 or 702 bytes to the examples above.
+Each Mac still clones the repository with its own Git login.
+
+[Browse](0019-plugins-found-by-a-github-topic.md) continues to list repositories and install from the root.
+Revisit discovery if authors need separate listings for several plugins in one repository.
+
 ## Reversal
 
+- After a downgrade, 1.68.0 and the build from #757 ignore the saved subfolder when checking for updates. Both read
+  the repository root, as does **Other Macs…** in #757. A root plugin with the same id can then replace the subfolder on update.
 - ~~If plugins become common enough that people install ones they have not read, add a reviewed index (a repository with
   `index.json` and PR review, as Paseo's registry) before anything that installs from a search.~~ Superseded by
   [0019](0019-plugins-found-by-a-github-topic.md) (2026-12-02): plugins are found first by a self-published GitHub topic, unreviewed;
