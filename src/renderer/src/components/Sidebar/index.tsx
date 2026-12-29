@@ -29,6 +29,7 @@ import { SIDEBAR_SEARCH_REQUEST_EVENT, takeSidebarSearchRequest } from '../../ut
 import { SIDEBAR_VIEW_REQUEST_EVENT, takeSidebarViewRequest } from '../../utils/sidebarViewRequest'
 import { useBots } from '../../hooks/useBots'
 import { botHomePaths, botPlaceOf, inBotHome, isBotHomeWorkspace } from '../../utils/bots'
+import { sidebarLeads } from '../../utils/sidebarLeads'
 import { SidebarBots } from './SidebarBots'
 import { SidebarHostCatalog } from './SidebarHostCatalog'
 import { mergedForest } from '../../utils/otherMacs'
@@ -565,14 +566,20 @@ export function Sidebar({
         return () => window.removeEventListener(SIDEBAR_SEARCH_REQUEST_EVENT, handle)
     }, [])
 
-    useLayoutEffect(() => {
-        if (!renameRequest) return
-        const id = CSS.escape(renameRequest.sessionId)
+    const isSearching = searchOpen && searchQuery.trim().length > 0
+    const starredView = useStarredView({ workspaces, viewedSessionId, onSelect })
+    const startSessionRename = useCallback((sessionId: string, reveal: boolean) => {
+        const id = CSS.escape(sessionId)
         const row = Array.from(sidebarRef.current?.querySelectorAll(`[data-session-item="${id}"], [data-thread-nav="${id}"]`) ?? []).find(onScreen)
         row?.scrollIntoView({ block: 'nearest' })
-        setRenamingSession({ id: renameRequest.sessionId, temporary: renameRequest.reveal && !row })
+        setRenamingSession({ id: sessionId, temporary: reveal && (!row || (starredView.open && !isSearching)) })
+    }, [starredView.open, isSearching])
+
+    useLayoutEffect(() => {
+        if (!renameRequest) return
+        startSessionRename(renameRequest.sessionId, renameRequest.reveal)
         onRenameRequestHandled?.(renameRequest)
-    }, [renameRequest, onRenameRequestHandled])
+    }, [renameRequest, onRenameRequestHandled, startSessionRename])
 
     // Helper functions for native dialogs with app logo
     const showAlert = useCallback(async (title: string, message: string, type: 'info' | 'warning' | 'error' = 'info') => {
@@ -892,7 +899,6 @@ export function Sidebar({
     // While searching, the grouped list (pinned / folders / drag-reorderable rows) is
     // replaced by a flat result list. Reorder groups must see the whole list: the
     // reorder handlers save the order they are given, so a filtered one would drop rows.
-    const isSearching = searchOpen && searchQuery.trim().length > 0
     const searchResults = isSearching
         ? findMatchingProjects(workspaces, folders, searchQuery, showWorktrees).filter(w => !inBotHome(w, workspaces, botHomes))
         : []
@@ -922,6 +928,14 @@ export function Sidebar({
     // Another Mac's sessions this Mac has only list rows for (decision 0030). The role/tag filter reads them too; a status
     // filter leaves them out, as its counts do: it asks what needs a look here.
     const otherHosts = useHostCatalogHosts()
+    const leads = useMemo(() => {
+        if (!botsSectionOn) return []
+        const entries = sessionsInSidebarOrder(workspaces, folders, showWorktrees, showPlayground)
+            .filter(({ session }) => !threadIds.has(session.id))
+        if (!entries.some(({ session }) => session.role === 'lead' && !session.bot)) return []
+        const forest = mergedForest(sessionRelations, orderForAllSessions(entries, []), otherHosts)
+        return sidebarLeads(entries, threadIds, forest, session => !!remoteBotOfSession(remoteBotSessions, session))
+    }, [botsSectionOn, workspaces, folders, showWorktrees, showPlayground, threadIds, sessionRelations, otherHosts, remoteBotSessions])
     const hostsWithRows = (keeps: (row: HostCatalogRow) => boolean) =>
         otherHosts.map(host => ({ ...host, rows: host.rows.filter(keeps) })).filter(host => host.rows.length > 0)
     const listedHosts = useMemo(
@@ -984,7 +998,6 @@ export function Sidebar({
 
     // All sessions › Threads (its own icon beside List / Tree): every thread in the app.
     const threadsView = useThreadsView({ inAllSessions: isAllSessionsView, workspaces, viewedSessionId, onSelect })
-    const starredView = useStarredView({ workspaces, viewedSessionId, onSelect })
     const statusSummaryShown = isAllSessionsView && !threadsView.threadsOpen && !starredView.open && !isSearching && dotsOn && statusOptions.statusSummary
     // ...and when nothing is left in its state (the last waiting session got its answer, the done one was opened):
     // an empty list with only «Clear filter» would hide every session for no reason (②).
@@ -1329,7 +1342,7 @@ export function Sidebar({
                             ))
                         } : undefined}
                         onRename={() => {
-                            setRenamingSessionId(sessionMenuOpen.sessionId)
+                            startSessionRename(sessionMenuOpen.sessionId, true)
                             setSessionMenuOpen(null)
                         }}
                         onDelete={() => {
@@ -2009,6 +2022,8 @@ export function Sidebar({
 
                 {botsSectionOn && onHideBots && (
                     <SidebarBots
+                        leads={leads}
+                        onSessionContextMenu={handleSessionContextMenu}
                         bots={bots}
                         root={botsRoot}
                         remoteHosts={remoteBotHosts}

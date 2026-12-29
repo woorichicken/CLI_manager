@@ -113,8 +113,9 @@ test('T362 Mac: PREVIEW above Board · Map, Antigravity · OpenCode, Remote host
     await page.keyboard.press('Escape')
     await expect(viewList).toHaveCount(0)
 
-    // —— the sidebar's Bots section (decision 0027, 2026-12-18): the mark is on its heading ——
-    await expectMark(page.locator('[data-sidebar-bots-heading]'), 'BOTS')
+    const heading = page.locator('[data-sidebar-bots-heading]')
+    await expect(heading.locator('[data-bots-view]')).toHaveCount(2)
+    await expect(heading.locator('[data-preview-mark]')).toHaveCount(0)
 
     // —— the folder + menu ——
     await page.getByText('T362 project').first().click({ button: 'right' })
@@ -136,6 +137,8 @@ test('T362 Mac: PREVIEW above Board · Map, Antigravity · OpenCode, Remote host
     await expectMark(page.getByTestId('settings-category-hooks'), 'Hooks')
     for (const id of ['phone', 'agents', 'sidebar', 'general']) await expect(page.locator(`[data-testid="settings-category-${id}"] [data-preview-mark]`)).toHaveCount(0)
     await expect(page.locator('[data-testid^="settings-category-"] [data-preview-mark]')).toHaveCount(4)
+    await page.getByTestId('settings-category-sidebar').click()
+    await expectMark(page.getByTestId('settings-sidebar-bots'), 'Show Bots')
     await page.getByTestId('settings-category-plugins').click()
     const browse = page.getByTestId('plugin-browse')
     await expect(browse).toBeVisible()

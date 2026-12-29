@@ -8,7 +8,7 @@ import { SESSION_WORK_ROLES, SESSION_WORK_ROLE_LABELS } from '../../../../shared
 import { BOARD_AGENT_CHOICES, BOARD_DISPLAY_KEYS, type BoardAgentChoice, type BoardDisplay, type BoardFilter, type BoardGroup, type BoardStateFilter } from '../../utils/board'
 import type { WorkScope } from '../../utils/work'
 import { BoardStatusIcon } from './BoardCard'
-import { FindField } from '../ui'
+import { FindField, ScopeButton, ScopeSwitch, WaitingCount } from '../ui'
 import { BoardMenuButton } from './BoardMenu'
 
 const DISPLAY_LABELS: Record<keyof BoardDisplay, { label: string; hint?: string }> = {
@@ -44,18 +44,17 @@ interface ScopeSwitchProps {
     outside: number
 }
 
-function ScopeSwitch({ scope, onScope, bots, total, outside }: ScopeSwitchProps): React.ReactElement {
-    const segment = (on: boolean): string => clsx('ds-focus inline-flex h-[26px] items-center gap-1.5 rounded-md px-2.5 text-ds-control', on ? 'bg-white/15 text-white' : 'text-ds-ink-2 hover:text-ds-ink')
+function WorkScopeSwitch({ scope, onScope, bots, total, outside }: ScopeSwitchProps): React.ReactElement {
     return (
-        <div role="group" aria-label="Show" className="flex shrink-0 rounded-lg bg-white/[0.06] p-0.5">
-            <button type="button" data-work-scope="bots" aria-pressed={scope === 'bots'} onClick={() => onScope('bots')} className={segment(scope === 'bots')}>
+        <ScopeSwitch label="Show">
+            <ScopeButton data-work-scope="bots" selected={scope === 'bots'} onClick={() => onScope('bots')}>
                 <Bot size={13} /> Bots <b className="font-medium tabular-nums">{bots}</b>
-            </button>
-            <button type="button" data-work-scope="all" aria-pressed={scope === 'all'} onClick={() => onScope('all')} title={outside > 0 && scope === 'bots' ? `${outside} waiting for you outside the bots` : undefined} className={segment(scope === 'all')}>
+            </ScopeButton>
+            <ScopeButton data-work-scope="all" selected={scope === 'all'} onClick={() => onScope('all')} title={outside > 0 && scope === 'bots' ? `${outside} waiting for you outside the bots` : undefined}>
                 Everything <b className="font-medium tabular-nums" data-board-total>{total}</b>
-                {scope === 'bots' && outside > 0 && <span data-work-outside className="grid h-[18px] min-w-[18px] place-items-center rounded-full bg-amber-400 px-1 font-semibold tabular-nums text-stone-900">{outside}</span>}
-            </button>
-        </div>
+                {scope === 'bots' && outside > 0 && <WaitingCount data-work-outside>{outside}</WaitingCount>}
+            </ScopeButton>
+        </ScopeSwitch>
     )
 }
 
@@ -89,7 +88,7 @@ export function BoardToolbar({ find, query, onQuery, scope, onScope, bots, total
     return (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-3.5 py-2.5 border-b border-white/10 shrink-0 min-w-0" data-board-bar>
             {bots > 0
-                ? <ScopeSwitch scope={scope} onScope={onScope} bots={bots} total={total} outside={outside} />
+                ? <WorkScopeSwitch scope={scope} onScope={onScope} bots={bots} total={total} outside={outside} />
                 : <span className="shrink-0 text-ds-control text-ds-ink-2"><span data-board-total>{total}</span> {total === 1 ? 'session' : 'sessions'}</span>}
             <div className="min-w-44 flex-1">
                 <FindField ref={find} label="Find bots or sessions" value={query} onChange={onQuery} shortcut />

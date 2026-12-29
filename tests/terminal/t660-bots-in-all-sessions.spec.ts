@@ -9,7 +9,7 @@ import { REPO_ROOT, LaunchResult, chooseSidebarView, closeApp, launchAppWithWork
  * 「List 등에도 나오는게 좋지 않을까」). Two bots over the Control API, each behind its own `claude` that runs chat-mock:
  * awake (woken) and sleepy (never run).
  *
- * List: the section under the list, «BOTS», both rows, no Playground; a bot's session stays a row of the list too (its
+ * List: the section under the list, «Bots | Leads», both rows, no Playground; a bot's session stays a row of the list too (its
  * session menu is there), marked with the bot. A press on awake shows its session in Chat and the view stays List; a
  * press on sleepy opens its session. Tree: the section, a press shows the session. Map and Board in front:
  * the section, a press shows the session and the page goes back. Folders as before. A search and Threads keep the section,
@@ -158,7 +158,7 @@ test.describe('T660 Bots section in All sessions', () => {
             return
         }
         await expect(section).toBeVisible({ timeout: 10_000 })
-        await expect(section.locator('[data-sidebar-bots-heading]')).toHaveText('BOTS')
+        await expect(section.locator('[data-sidebar-bots-heading] [data-bots-view]')).toHaveText(['Bots', 'Leads'])
         expect(await section.locator('[data-sidebar-bot]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-sidebar-bot')))).toEqual(['awake', 'sleepy'])
         await expect(row('sleepy')).toHaveAttribute('data-state', 'asleep')
         await expect(page.getByText('PLAYGROUND', { exact: true })).toHaveCount(0)

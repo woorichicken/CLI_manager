@@ -42,7 +42,7 @@ function Page() {
         setList(false)
     }
     return <><output>{shown}</output><button onClick={() => go('other')}>Other session</button><button onClick={() => setList(false)}>Close the list</button><button onClick={openBoard}>Board</button>
-        {list && <PhoneBotsGroup data={{ bots, sessions: [] } as never} activeId={shown} canDrive onOpened={go} onItems={() => setAsked(true)} />}
+        {list && <PhoneBotsGroup onLead={start.has('leads') ? () => {} : undefined} data={{ bots, sessions: [] } as never} activeId={shown} canDrive onOpened={go} onItems={() => setAsked(true)} />}
         {list && asked && <PhoneBotQuestionsSheet bot="scout" title="scout" openedAt="needs-you" canAnswer onClose={closeQuestions} onAnswered={() => {}} />}</>
 }
 createRoot(document.getElementById('root')!).render(<Page />)
@@ -110,4 +110,13 @@ test('T1466 the list closed over the same session: the bot is shown once it is a
     await view.page.getByRole('button', { name: 'Close the list' }).click()
     await answer()
     await expect(shown()).toHaveText('bot-session')
+})
+
+test('T2053 switching to Leads while a bot wakes keeps the new view', async () => {
+    await pressBot('?session=first&leads')
+    const leads = view.page.locator('[data-bots-view="leads"]')
+    await leads.click()
+    await answer()
+    await expect(shown()).toHaveText('first', { timeout: 1000 })
+    await expect(leads).toHaveAttribute('aria-pressed', 'true')
 })

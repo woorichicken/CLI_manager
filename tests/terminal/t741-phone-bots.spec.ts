@@ -2,7 +2,7 @@ import { test, expect, type CDPSession, type ElectronApplication, type Page } fr
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { REPO_ROOT, closeApp, expectFakeAgents, fakeAgentShell, launchAppWithWorkspaces, resizeMainWindow, type LaunchResult } from './helpers'
+import { REPO_ROOT, closeApp, expectFakeAgents, fakeAgentShell, launchAppWithWorkspaces, resizeMainWindow, setMainWindowSeen, termText, writeToTerminal, type LaunchResult } from './helpers'
 import { claudeProjectSlug } from '../../src/main/TranscriptReader'
 
 /**
@@ -362,7 +362,7 @@ test('T1789 phone: remote bots by Mac, folded questions, existing chat only and 
         return { id: 'trail-' + i, name, cliToolName: 'claude', cliSessionId: conv, cliCommand: `node ${MOCK} --transcript ${transcript}` }
     })
     ctx = await launchAppWithWorkspaces([{ id: 'forest', path: project, name: 'Forest', sessions }], {
-        settings: { phone: { enabled: true, port: 0 }, showHomeWorkspace: false },
+        settings: { phone: { enabled: true, port: 0 }, showHomeWorkspace: false, showSessionStatus: true },
         env: { CLIMANAGER_HOME: path.join(home, 'app'), CLAUDE_CONFIG_DIR: path.join(home, 'claude'), CLIMANAGER_PHONE_TAILSCALE_STATUS: status }
     })
     const { app, page } = ctx
@@ -424,7 +424,7 @@ test('T1789 phone: remote bots by Mac, folded questions, existing chat only and 
             await expect(rows).toHaveCount(0)
             await phone.reload()
             await expect(phone.locator(toggle)).toHaveAttribute('aria-expanded', 'false')
-            await expect(phone.locator(toggle)).toContainText('2 waiting')
+            await expect(group.locator('[data-bots-view="bots"] [aria-label="2 waiting"]')).toHaveText('2')
             await capture(`${theme}-${width}-fold`)
             await tap(cdp, phone, toggle)
             await expect(rows).toHaveCount(8)
@@ -441,7 +441,10 @@ test('T1789 phone: remote bots by Mac, folded questions, existing chat only and 
     await phone.reload()
     await expect(rows).toHaveCount(9)
     await expect(group.locator('.phone-bot-problem')).toHaveText(['Desk — Offline'])
-    await expect(phone.locator(toggle)).toContainText('3 waiting')
+    await expect(group.locator('[data-bots-view="bots"] .phone-work-outside')).toHaveCount(0)
+    await tap(cdp, phone, toggle)
+    await expect(group.locator('[data-bots-view="bots"] [aria-label="3 waiting"]')).toHaveText('3')
+    await tap(cdp, phone, toggle)
     await capture('mixed')
     await tap(cdp, phone, botRow('guide') + '[data-host-id="studio"]')
     await expect(phone).toHaveURL(base + '?session=trail-1&view=chat')
@@ -513,4 +516,163 @@ test('T2020 app, phone, REST and MCP keep two different decisions separate', asy
         await answer(2, second.id, 'No')
         expect((await api('GET', route)).json.checklist.items.map((item: { answer: { text: string } }) => item.answer.text)).toEqual(['Yes', 'No'])
     }
+})
+
+test('T2053 phone List switches between bots and leads on a view-only device', async () => {
+    const home = tempDir('climanger-t2053-')
+    const status = path.join(home, 'status.json')
+    fs.writeFileSync(status, JSON.stringify({ BackendState: 'Running', Self: { UserID: 42, DNSName: 'studio.tail1234.ts.net.', TailscaleIPs: ['100.100.1.1'] }, User: { '42': { LoginName: OWNER } } }))
+    ctx = await launchAppWithWorkspaces([{ id: 'studio', name: 'Studio', path: home, sessions: [
+        { id: 'trip', role: 'lead', name: 'Trip planning' },
+        { id: 'inn', name: 'Lodging' },
+        { id: 'film', role: 'lead', name: 'Film', cliToolName: 'claude' }
+    ] }], {
+        settings: { phone: { enabled: true, port: 0 }, showHomeWorkspace: false, showSessionStatus: true },
+        config: { sessionRelations: [{ from: 'trip', to: 'inn', kind: 'opened', at: 1 }] },
+        env: { CLIMANAGER_HOME: path.join(home, 'app'), CLIMANAGER_PHONE_TAILSCALE_STATUS: status }
+    })
+    const { app, page } = ctx
+    await expect.poll(() => page.evaluate(() => window.api.getPhoneState().then(s => s.running))).toBe(true)
+    const base = `http://127.0.0.1:${(await page.evaluate(() => window.api.getPhoneState())).port}/`
+    await page.locator('[title^="Settings"]').first().click()
+    await page.getByTestId('settings-category-phone').click()
+    await page.getByTestId('phone-pair-watch').click()
+    const watchCode = (await page.getByTestId('phone-pair-code-mac').textContent())!.replace(/\D/g, '')
+    await page.keyboard.press('Escape')
+    const { phone, cdp } = await openPhone(app, base, 't2053', false)
+    await phone.getByTestId('phone-pair-code').fill(watchCode)
+    await phone.getByTestId('phone-pair-submit').click()
+    await expect.poll(() => phone.evaluate(async () => (await (await fetch('/api/phone/me')).json()).role)).toBe('watch')
+    await phone.goto(base)
+    await phone.addInitScript(() => {
+        const read = window.fetch.bind(window)
+        window.fetch = async (...args) => {
+            const res = await read(...args)
+            const route = new URL(res.url).pathname
+            if (route === '/api/phone/me') return Response.json({ ...await res.json(), macName: sessionStorage.noMac ? undefined : 'Studio' })
+            if (route !== '/api/phone/sessions') return res
+            const data = await res.json()
+            data.sessions.find((s: { id: string }) => s.id === 'trip').state = 'waiting'
+            if (sessionStorage.noLeads) data.leads = []
+            if (!sessionStorage.noBots) {
+                data.bots = [{ name: 'atlas', sessionId: null, needsYou: 2, todo: 4 }]
+                data.remoteBots = [{ name: 'brook', displayName: 'The very long name of the planning assistant', hostId: 'north', hostName: 'The long name of a remote computer', sessionId: null, needsYou: 10, todo: 0, unavailable: 'asleep' }]
+            }
+            return Response.json(data)
+        }
+    })
+    const section = phone.getByTestId('phone-bots')
+    const bots = '[data-bots-view="bots"]'
+    const leads = '[data-bots-view="leads"]'
+    const toggle = '[data-testid="phone-bots-toggle"]'
+    const lead = '[data-phone-lead="trip"]'
+    for (const theme of ['light', 'dark']) {
+        for (const width of [344, 390]) {
+            const shot = async (view: string) => {
+                if (!process.env.T2053_SHOTS || (process.env.T2053_LEADS_ONLY && view !== 'leads')) return
+                await phone.waitForTimeout(200)
+                await phone.screenshot({ path: path.join(process.env.T2053_SHOTS, `phone-${view}-${width}-${theme}.png`), scale: 'css' })
+            }
+            await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 780, deviceScaleFactor: 1, mobile: true })
+            await phone.evaluate(value => localStorage.setItem('phone-theme', value), theme)
+            await phone.reload()
+            await expect(section.getByTestId('phone-bot-row')).toHaveCount(2)
+            if (process.env.T2053_BEFORE) {
+                await shot('before')
+                continue
+            }
+            await expect(section.locator('.phone-bot-sub .phone-host-tag')).toHaveText(['Studio', 'The long name of a remote computer'])
+            await expect(section.locator(leads)).toContainText('1')
+            expect(await section.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+            for (const target of [bots, leads, toggle]) expect((await section.locator(target).boundingBox())!.height).toBeGreaterThanOrEqual(44)
+            await shot('bots')
+            await tap(cdp, phone, leads)
+            await expect(section.locator(lead)).toContainText('1 below')
+            await expect(section.locator(bots)).toContainText('12')
+            await shot('leads')
+            await tap(cdp, phone, toggle)
+            await expect(section.locator(lead)).toBeHidden()
+            await expect(section.locator(leads)).toContainText('1')
+            await phone.reload()
+            await expect(section.locator(leads)).toHaveAttribute('aria-pressed', 'true')
+            await tap(cdp, phone, toggle)
+            await tap(cdp, phone, bots)
+        }
+    }
+    await expect(section.locator(leads)).toBeVisible({ timeout: 1500 })
+    await phone.evaluate(() => { sessionStorage.noMac = '1' })
+    await phone.reload()
+    await expect(section.getByTestId('phone-bot-row')).toHaveCount(2)
+    await expect(section.locator('.phone-host-tag')).toHaveCount(1)
+    await phone.evaluate(() => { sessionStorage.noLeads = '1' })
+    await phone.reload()
+    await tap(cdp, phone, leads)
+    await expect(section).toContainText('No leads yet')
+    await expect.soft(section).toContainText('On the Mac: session menu › Role › Lead', { timeout: 1000 })
+    await tap(cdp, phone, bots)
+    await phone.evaluate(() => { delete sessionStorage.noLeads; sessionStorage.noBots = '1' })
+    await phone.reload()
+    await tap(cdp, phone, leads)
+    await tap(cdp, phone, lead)
+    await expect(phone).toHaveURL(base)
+    await phone.waitForTimeout(550)
+    await tap(cdp, phone, lead)
+    await expect(phone).toHaveURL(base + '?session=trip&view=terminal')
+
+    const driver = await openPhone(app, base, 't2053-drive')
+    await tap(driver.cdp, driver.phone, leads)
+    await driver.phone.waitForTimeout(550)
+    await tap(driver.cdp, driver.phone, '[data-phone-lead="film"]')
+    await expect(driver.phone).toHaveURL(base + '?session=film&view=chat')
+    const composer = driver.phone.getByTestId('chat-composer')
+    await expect(composer).toBeVisible()
+    await driver.phone.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+    await expect(composer).not.toBeFocused({ timeout: 1000 })
+})
+
+test('T2053 Mac status off keeps bot questions on both devices and leaves phone dots and lead counts on', async () => {
+    const home = tempDir('climanger-t2053-status-')
+    const status = path.join(home, 'status.json')
+    fs.writeFileSync(status, JSON.stringify({ BackendState: 'Running', Self: { UserID: 42, DNSName: 'studio.tail1234.ts.net.', TailscaleIPs: ['100.100.1.1'] }, User: { '42': { LoginName: OWNER } } }))
+    const atlas = path.join(home, 'bots', 'atlas')
+    fs.mkdirSync(atlas, { recursive: true })
+    fs.writeFileSync(path.join(atlas, 'SOUL.md'), 'Atlas')
+    const agent = `node ${path.join(REPO_ROOT, 'scripts/mock-cli/agent-mock.cjs')} --box --work-ms 2500`
+    ctx = await launchAppWithWorkspaces([
+        { id: 'studio', name: 'Studio', sessions: [{ id: 'home', name: 'Home' }, { id: 'plan', name: 'Plan', role: 'lead', cliToolName: 'claude', initialCommand: agent }] },
+        { id: 'atlas-home', name: 'Atlas', path: atlas, sessions: [{ id: 'bot', name: 'Atlas', bot: 'atlas' }] }
+    ], {
+        settings: { showSessionStatus: false, markUnseenDone: false, showHomeWorkspace: false, phone: { enabled: true, port: 0 }, controlApi: { enabled: true, port: 0 } },
+        env: { CLIMANAGER_HOME: home, CLIMANAGER_PHONE_TAILSCALE_STATUS: status }
+    })
+    const { app, page } = ctx
+    await setMainWindowSeen(ctx, true)
+    await expect.poll(() => page.evaluate(() => window.api.getPhoneState().then(s => s.running))).toBe(true)
+    await expect.poll(() => fs.existsSync(path.join(home, 'control-api.json'))).toBe(true)
+    const api = apiFor(home)
+    const list = await api('POST', '/v1/checklists', { title: 'Plan', items: [{ text: 'Pick a day', assignee: 'bot:atlas' }] })
+    expect((await api('POST', `/v1/checklists/${list.json.checklist.id}/items/1`, { ask: { text: 'Which day?' } })).status).toBe(200)
+    await page.locator('[data-session-item="home"]').first().click()
+    const base = `http://127.0.0.1:${(await page.evaluate(() => window.api.getPhoneState())).port}/`
+    const { phone, cdp } = await openPhone(app, base, 't2053-status')
+    await expect.poll(() => termText(page, 'plan'), { timeout: 15000 }).toContain('❯')
+    await writeToTerminal(page, 'plan', 'ASK\r')
+    await expect(phone.locator('[data-status-pill="waiting"]')).toHaveAttribute('data-count', '1', { timeout: 15000 })
+
+    const bots = '[data-bots-view="bots"]'
+    const leads = '[data-bots-view="leads"]'
+    const sidebar = page.locator('[data-sidebar-bots]')
+    await expect(sidebar.locator('[data-sidebar-bot-needs]')).toHaveText('1')
+    await expect(sidebar.locator(leads)).toHaveText('Leads')
+    await sidebar.locator(leads).click()
+    await expect(sidebar.locator('[data-sidebar-lead="plan"]')).toBeVisible()
+    await expect(sidebar.locator('[data-session-status]')).toHaveCount(0)
+    await expect.soft(sidebar.locator(bots)).toHaveText('Bots1', { timeout: 1000 })
+
+    const group = phone.getByTestId('phone-bots')
+    await expect.soft(group.locator(botRow('atlas') + ' .phone-dot')).toBeVisible({ timeout: 1000 })
+    await expect.soft(group.locator(leads)).toHaveText('Leads1', { timeout: 1000 })
+    await tap(cdp, phone, leads)
+    await expect.soft(group.locator('[data-phone-lead="plan"] .phone-dot-waiting')).toBeVisible({ timeout: 1000 })
+    await expect.soft(group.locator(bots)).toHaveText('Bots1', { timeout: 1000 })
 })

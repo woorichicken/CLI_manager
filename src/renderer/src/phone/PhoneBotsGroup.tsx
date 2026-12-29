@@ -1,9 +1,13 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Bot, ChevronDown, ChevronRight, ListTodo, MessageCircleQuestionMark, Moon } from 'lucide-react'
 import type { BotItemsPart } from '../../../shared/botItems'
-import type { PhoneBot, PhoneRemoteBot, PhoneSessionsResponse } from '../../../shared/phone'
+import type { PhoneSession, PhoneBot, PhoneRemoteBot, PhoneSessionsResponse } from '../../../shared/phone'
 import { remoteBotKey } from '../../../shared/remoteBots'
 import { botTitle } from '../../../shared/bots'
+import { useBotsView } from '../hooks/useBotsView'
+import { waitingBadges } from '../utils/sidebarLeads'
+import { SESSION_ROLE_ICONS } from '../components/Sidebar/SessionRoleIcon'
+import { usePressGuard } from './usePressGuard'
 import { PhoneHostTag } from './SessionRow'
 import { PhoneBotFace } from './PhoneBotFace'
 import './phone-bots.css'
@@ -30,12 +34,52 @@ function readFolded(): boolean {
 
 const UNAVAILABLE = { offline: 'Offline', asleep: 'Asleep', not_shown: 'Not shown here' }
 
-function RemoteBotRow({ bot, activeId, onOpened }: {
+function PhoneLeads({ rows, macName, activeId, onOpen }: {
+    rows: Array<{ session: PhoneSession; below: number }>
+    macName?: string
+    activeId: string | null
+    onOpen: (session: PhoneSession) => void
+}) {
+    const list = useRef<HTMLDivElement>(null)
+    const guard = usePressGuard(list)
+    const Flag = SESSION_ROLE_ICONS.lead
+    return (
+        <div ref={list} {...guard}>
+            {!rows.length && <div className="phone-row phone-row-text">
+                <span className="phone-row-name">No leads yet</span>
+                <span className="phone-row-meta">On the Mac: session menu › Role › Lead</span>
+            </div>}
+            {rows.map(({ session, below }) => {
+                const host = session.host || macName
+                const { state } = session
+                return (
+                    <button key={session.id} type="button" className="phone-row" data-phone-lead={session.id}
+                        data-press={session.id} data-acts aria-current={session.id === activeId || undefined} onClick={() => onOpen(session)}>
+                        <span className={`phone-dot phone-dot-${state}`} aria-hidden="true" />
+                        <Flag size={14} className="phone-row-icon phone-row-role-lead" aria-hidden="true" />
+                        <span className="phone-row-text">
+                            <span className="phone-row-name">{session.name}</span>
+                            <span className="phone-row-meta phone-bot-sub">
+                                {host && <PhoneHostTag host={host} state={session.hostState} />}
+                                <span className="phone-row-meta">{STATE_WORDS[state] || 'Idle'}</span>
+                                {below > 0 && <span className="phone-lead-below">{' · '}{below} below</span>}
+                            </span>
+                        </span>
+                    </button>
+                )
+            })}
+        </div>
+    )
+}
+
+function RemoteBotRow({ bot, activeId, onOpened, inList }: {
+    inList: boolean
     bot: PhoneRemoteBot
     activeId: string | null
     onOpened: (id: string) => void
 }) {
     const { sessionId, hostId, hostName, state, unavailable, needsYou } = bot
+    const host = hostName && <PhoneHostTag host={hostName} state={unavailable === 'offline' ? 'failing' : undefined} />
     const words = unavailable ? UNAVAILABLE[unavailable] : (state && STATE_WORDS[state]) || 'Idle'
     return (
         <button
@@ -52,14 +96,16 @@ function RemoteBotRow({ bot, activeId, onOpened }: {
             <Bot size={14} className="phone-row-icon phone-bot-icon" aria-hidden="true" />
             <span className="phone-row-text">
                 <span className="phone-row-name" title={bot.name}>{botTitle(bot)}</span>
-                <span className="phone-row-meta phone-bot-sub">{words}</span>
+                <span className="phone-row-meta phone-bot-sub">
+                    {inList ? <>{host}<span className="phone-row-meta">{words}</span></> : words}
+                </span>
             </span>
             {needsYou > 0 && (
                 <span className="phone-bot-count" aria-label={`${needsYou} waiting for you`}>
                     <MessageCircleQuestionMark size={12} aria-hidden="true" />{needsYou}
                 </span>
             )}
-            <PhoneHostTag host={hostName} state={unavailable === 'offline' ? 'failing' : undefined} />
+            {!inList && host}
         </button>
     )
 }
@@ -70,9 +116,13 @@ export function PhoneBotsGroup({
     canDrive,
     onOpened,
     onItems,
+    macName,
+    onLead,
     belowWords
 }: {
     data: PhoneSessionsResponse
+    macName?: string
+    onLead?: (session: PhoneSession) => void
     /** the session on screen: its bot's row is drawn as selected */
     activeId: string | null
     canDrive: boolean
@@ -83,14 +133,21 @@ export function PhoneBotsGroup({
     /** what is under a bot's session, on its second line (the Work screen) */
     belowWords?: (sessionId: string) => string | null
 }) {
+    const { view, select } = useBotsView('phone-bots-view')
     const [folded, setFolded] = useState(readFolded)
-    const { opening, problem, press } = usePhoneBotPress(canDrive, onOpened)
+    const { opening, problem, press, stayHere } = usePhoneBotPress(canDrive, onOpened)
 
     const { bots = [], remoteBots = [], remoteBotsApiOff, remoteBotProblems = [], sessions } = data
     const count = bots.length + remoteBots.length
-    if (!count && !remoteBotsApiOff && !remoteBotProblems.length) return null
-    const sessionIds = new Set(remoteBots.length && !folded ? sessions.map((s) => s.id) : [])
+    const byId = new Map(sessions.map(session => [session.id, session]))
+    const leads = onLead ? (data.leads ?? []).flatMap(({ id, below }) => {
+        const session = byId.get(id)
+        return session && !session.thread && !session.putAway && !session.bot ? [{ session, below }] : []
+    }) : []
+    if (!count && !leads.length && !remoteBotsApiOff && !remoteBotProblems.length) return null
+    const showBots = !folded && (!onLead || view === 'bots')
     const waiting = [...bots, ...remoteBots].reduce((sum, bot) => sum + bot.needsYou, 0)
+    const badges = waitingBadges(view, waiting, leads.filter(row => row.session.state === 'waiting').length, folded)
     const toggle = (): void => {
         setFolded(!folded)
         try {
@@ -100,8 +157,29 @@ export function PhoneBotsGroup({
         }
     }
     return (
-        <section className="phone-bots" data-testid="phone-bots" aria-label="Bots">
-            <button
+        <section className={onLead ? 'phone-bots phone-bots-list' : 'phone-bots'} data-testid="phone-bots" aria-label={onLead ? 'Bots and leads' : 'Bots'}>
+            {onLead ? (
+                <div className="phone-bots-switch">
+                    <div className="phone-work-segment" role="group" aria-label="Show bots or leads">
+                        {(['bots', 'leads'] as const).map(key => (
+                            <button type="button" key={key} data-bots-view={key} aria-pressed={view === key} onClick={event => {
+                                if (key === view) return
+                                stayHere()
+                                select(key, event)
+                            }}>
+                                {key === 'bots' ? 'Bots' : 'Leads'}
+                                {badges[key] > 0 && (
+                                    <span className="phone-work-outside" aria-label={`${badges[key]} waiting`}>{badges[key]}</span>
+                                )}
+                            </button>
+                        ))}
+                    </div>
+                    <button type="button" data-testid="phone-bots-toggle" aria-expanded={!folded} onClick={toggle}
+                        aria-label={folded ? 'Expand bots and leads' : 'Collapse bots and leads'}>
+                        {folded ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                    </button>
+                </div>
+            ) : <button
                 type="button"
                 className="phone-list-folder phone-list-folder-toggle phone-bots-head"
                 data-testid="phone-bots-toggle"
@@ -112,11 +190,15 @@ export function PhoneBotsGroup({
                 {folded ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
                 <span>Bots</span>
                 {waiting > 0 && <span className="phone-list-folder-waiting">· {waiting} waiting</span>}
-            </button>
-            {!folded && bots.map((bot) => {
+            </button>}
+            {onLead && !folded && view === 'leads' && (
+                <PhoneLeads rows={leads} activeId={activeId} macName={macName} onOpen={onLead} />
+            )}
+            {showBots && bots.map((bot) => {
                 const asleep = bot.sessionId === null
                 const waking = opening === bot.name
-                const said = waking ? 'Waking…' : asleep ? (canDrive ? 'Asleep — tap to talk' : 'Asleep') : bot.state ? STATE_WORDS[bot.state] : undefined
+                const { state } = bot
+                const said = waking ? 'Waking…' : asleep ? (canDrive ? 'Asleep — tap to talk' : 'Asleep') : state ? STATE_WORDS[state] : undefined
                 const words = [said, bot.sessionId && belowWords?.(bot.sessionId)].filter(Boolean).join(' · ')
                 return (
                     <div key={bot.name} className="phone-row-wrap phone-bot-wrap">
@@ -135,12 +217,15 @@ export function PhoneBotsGroup({
                             {asleep ? (
                                 <Moon size={10} className="phone-bot-moon" data-testid="phone-bot-asleep" aria-hidden="true" />
                             ) : (
-                                <span className={`phone-dot phone-dot-${bot.state ?? 'idle'}`} aria-hidden="true" />
+                                <span className={`phone-dot phone-dot-${state ?? 'idle'}`} aria-hidden="true" />
                             )}
                             <PhoneBotFace bot={bot} moves fallback={<Bot size={14} className="phone-row-icon phone-bot-icon" aria-hidden="true" />} />
                             <span className="phone-row-text">
                                 <span className="phone-row-name" title={bot.name}>{botTitle(bot)}</span>
-                                {words && <span className="phone-row-meta phone-bot-sub" data-testid="phone-bot-sub">{words}</span>}
+                                {macName ? <span className="phone-row-meta phone-bot-sub">
+                                    <PhoneHostTag host={macName} />
+                                    {words && <span className="phone-row-meta" data-testid="phone-bot-sub">{words}</span>}
+                                </span> : words && <span className="phone-row-meta phone-bot-sub" data-testid="phone-bot-sub">{words}</span>}
                             </span>
                         </button>
                         {bot.needsYou > 0 && (
@@ -175,18 +260,19 @@ export function PhoneBotsGroup({
                     </div>
                 )
             })}
-            {!folded && remoteBots.map((bot) => (
+            {showBots && remoteBots.map((bot) => (
                 <RemoteBotRow
                     key={remoteBotKey(bot.hostId, bot.name)}
-                    bot={bot.sessionId && !sessionIds.has(bot.sessionId) ? { ...bot, sessionId: null, unavailable: 'not_shown' } : bot}
+                    inList={!!onLead}
+                    bot={bot.sessionId && !byId.has(bot.sessionId) ? { ...bot, sessionId: null, unavailable: 'not_shown' } : bot}
                     activeId={activeId}
                     onOpened={onOpened}
                 />
             ))}
-            {!folded && remoteBotsApiOff && (
+            {showBots && remoteBotsApiOff && (
                 <p className="phone-bot-problem">This Mac’s Control API is off, so bots on other Macs are not read.</p>
             )}
-            {!folded && remoteBotProblems.map(({ hostId, hostName }) => (
+            {showBots && remoteBotProblems.map(({ hostId, hostName }) => (
                 <p key={hostId} className="phone-bot-problem">{hostName} — Offline</p>
             ))}
         </section>
