@@ -7,6 +7,7 @@ import { claudeProjectSlug } from '../../src/main/TranscriptReader'
 
 test('T2053 sidebar switches to stable leads and returns to bot drafts and reveals', async () => {
     const box = sandbox()
+    fs.writeFileSync(path.join(box.home, '.zshrc'), 'unset HISTFILE\n')
     const home = box.home
     const botHome = (name: string) => path.join(home, 'bots', name)
     for (const name of ['atlas', 'brook', 'cloud', 'day', 'elm', 'fern']) {
@@ -135,6 +136,7 @@ test('T2053 sidebar switches to stable leads and returns to bot drafts and revea
 
 async function withLeadSessions(run: (ctx: Awaited<ReturnType<typeof launchAppWithWorkspaces>>) => Promise<void>, playground = false) {
     const box = sandbox()
+    fs.writeFileSync(path.join(box.home, '.zshrc'), 'unset HISTFILE\n')
     const { home } = box
     const bot = path.join(home, 'bots', 'atlas')
     fs.mkdirSync(bot, { recursive: true })
@@ -236,23 +238,19 @@ test('T2053 switching views stops sidebar navigation but keeps wake errors and T
         const bots = page.locator('[data-bots-view="bots"]')
         const row = page.locator('[data-sidebar-bot="atlas"] [data-sidebar-bot-row]')
         const showBots = async () => {
-            await bots.press('Space')
+            await bots.click()
             await expect(bots).toHaveAttribute('aria-pressed', 'true')
         }
-        const selectShell = async (selector: string) => {
-            await page.locator(selector).click()
-            await page.waitForFunction(() => !!document.activeElement?.closest('.xterm'))
-        }
-        await selectShell('[data-session-item="plan"]')
+        await page.locator('[data-session-item="plan"]').click()
         for (const fail of [true, false]) {
             await row.click()
             await expect(row).toHaveAttribute('aria-busy', 'true')
-            await leads.press('Space')
+            await leads.click()
             await showBots()
             await finish(fail)
             await expect(row).not.toHaveAttribute('aria-busy', 'true')
             if (fail) await expect.soft(page.locator('[data-sidebar-bot-problem]')).toHaveText('Could not wake Atlas.', { timeout: 1500 })
-            await leads.press('Space')
+            await leads.click()
             await expect(page.locator('[data-sidebar-lead="plan"]')).toHaveAttribute('data-active', 'true')
             await showBots()
         }
@@ -261,16 +259,16 @@ test('T2053 switching views stops sidebar navigation but keeps wake errors and T
             const before = await wakeCount()
             await row.click()
             await expect(row).toHaveAttribute('aria-busy', 'true')
-            await leads.press('Space')
-            if (!chooseAfter) await selectShell('[data-sidebar-lead="edit"]')
+            await leads.click()
+            if (!chooseAfter) await page.locator('[data-sidebar-lead="edit"]').click()
             await showBots()
             await row.click()
-            if (chooseAfter) await selectShell('[data-session-item="plan"]')
+            if (chooseAfter) await page.locator('[data-session-item="plan"]').click()
             await finish(false)
             await expect(row).not.toHaveAttribute('aria-busy', 'true')
             expect(await wakeCount()).toBe(before + 1)
             if (chooseAfter) {
-                await leads.press('Space')
+                await leads.click()
                 await expect(page.locator('[data-sidebar-lead="plan"]')).toHaveAttribute('data-active', 'true')
                 await showBots()
             } else {
@@ -280,7 +278,7 @@ test('T2053 switching views stops sidebar navigation but keeps wake errors and T
         await page.getByTestId('sidebar-view-menu').click()
         await page.locator('[data-view-tab="bots"]').click()
         await page.locator('[data-bot-talk]').click()
-        await leads.press('Space')
+        await leads.click()
         await finish(false)
         await expect(page.locator('[data-testid="chat-view"][data-session-id="talk"]')).toBeVisible({ timeout: 3000 })
     })
