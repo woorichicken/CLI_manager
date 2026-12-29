@@ -24,7 +24,21 @@ test.describe('T955 the words of Send to agent', () => {
     })
 
     test('the words come first, so a skill at the start still runs; no words sends the session alone', () => {
-        expect(sendToAgentText('  /review this \n', ['Session: a', 'Now: idle'])).toBe('/review this\n\nSession: a\nNow: idle')
-        expect(sendToAgentText(' \n', ['Session: a'])).toBe('Session: a')
+        expect(sendToAgentText('  /review this \n', ['Session: a', 'Now: idle'], 'claude')).toBe('/review this\nSession: a · Now: idle')
+        expect(sendToAgentText(' \n', ['Session: a'], null)).toBe('Session: a')
     })
+})
+
+test('T2006 a slash command and session details fit a Claude command paste', () => {
+    const info = ['Session: example (climanager://session/abcd1234)', 'Folder: /project', 'Now: idle']
+    expect(sendToAgentText('/review this', info, 'claude')).toBe('/review this\n' + info.join(' · '))
+    expect(sendToAgentText('/검토', info, 'claude').split('\n')).toHaveLength(2)
+    expect(sendToAgentText('/review\na', info, 'claude').split('\n')).toHaveLength(3)
+    for (const words of ['review this', '/review\na\nb', '/review\ncode:\n~~~\n~~~', '/goal ' + 'x'.repeat(790), '/tmp is full ' + 'x'.repeat(900)]) {
+        expect(sendToAgentText(words, info, 'claude')).toBe(words + '\n\n' + info.join('\n'))
+    }
+    const long = [...info, 'x'.repeat(900)]
+    expect(sendToAgentText('/review', long, 'claude')).toBe('/review\n\n' + long.join('\n'))
+    expect(sendToAgentText('/review', info, 'codex')).toBe('/review\n\n' + info.join('\n'))
+    expect(sendToAgentText('/tmp is full', info, 'claude')).toContain('climanager://session/abcd1234')
 })

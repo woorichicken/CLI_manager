@@ -433,7 +433,7 @@ export type PhoneTestPushResult =
 
 export type PhoneTerminalServerMessage =
     /** history to draw first, at this size */
-    | { type: 'snapshot'; data: string; cols: number; rows: number; role: PhoneRole; lineAck?: true }
+    | { type: 'snapshot'; data: string; cols: number; rows: number; role: PhoneRole; lineAck?: true; exited?: boolean; screenId?: string }
     /** live pty output, in order */
     | { type: 'output'; data: string }
     /** the Mac resized the pty (its window); the phone redraws at the new size */

@@ -112,3 +112,99 @@ for (const state of ['running', 'starting', 'waiting', 'arrow', 'interrupt', 're
         }
     })
 }
+
+for (const when of ['before', 'during', 'after', 'hostLost', 'remote reconnect']) {
+    test('T2007 phone attachment and input after shell exit — ' + when, async () => {
+        const manager = new TerminalManager()
+        const inside = manager as any
+        const written: string[] = []
+        const pty = { write: (data: string) => written.push(data) }
+        inside.terminals.set('s', pty)
+        const waiting = when === 'hostLost' || when === 'remote reconnect'
+        const restarts: string[] = []
+        inside.restartAfterHostLoss = async (id: string) => { restarts.push(id) }
+        if (waiting || when === 'before') inside.exitedPtys.add(pty)
+        if (waiting) inside.hostLost.add('s')
+        if (when === 'remote reconnect') inside.remotePtys.set('s', 'other')
+        inside.history = { snapshot: async () => {
+            if (when === 'during') inside.exitedPtys.add(pty)
+            return { data: 'last screen', cols: 80, rows: 24 }
+        } }
+        const replies: PhoneTerminalServerMessage[] = []
+        const socket = Object.assign(new EventEmitter(), {
+            OPEN: 1, readyState: 1, bufferedAmount: 0,
+            close: () => { socket.readyState = 3 },
+            send: (raw: string) => replies.push(JSON.parse(raw))
+        })
+        try {
+            handleTerminalSocket(socket as unknown as WebSocket, 's', 'drive', {
+                terminals: manager, recordPhoneInput: () => {}, subscribeConversation: () => () => {}, sessionExists: () => true
+            }, () => true)
+            await new Promise(resolve => setImmediate(resolve))
+            if (when === 'after') inside.exitedPtys.add(pty)
+            socket.emit('message', JSON.stringify({ type: 'line', data: 'hello', lineId: 1 }))
+            expect(written).toEqual([])
+            expect(replies[0]).toMatchObject({ type: 'snapshot', data: 'last screen' })
+            if (waiting) {
+                expect(replies.at(-1)).toMatchObject({ type: 'error', reason: 'input_refused', lineId: 1 })
+                socket.emit('message', JSON.stringify({ type: 'input', data: '\r' }))
+                expect(restarts).toEqual(['s'])
+            } else if (when === 'after') expect(replies.at(-1)).toMatchObject({ type: 'error', reason: 'input_refused', lineId: 1 })
+            else {
+                expect(replies.slice(1)).toEqual([{ type: 'exit' }])
+                expect(inside.remoteSinks.has('s')).toBe(false)
+            }
+        } finally {
+            socket.emit('close')
+        }
+    })
+}
+
+test('T2007 a cached phone gets the last screen once and a new shell gets its own screen', async () => {
+    const manager = new TerminalManager()
+    const inside = manager as any
+    const finished = {}
+    inside.terminals.set('s', finished)
+    inside.exitedPtys.add(finished)
+    let reads = 0
+    inside.history = { snapshot: async () => ({ data: 'screen ' + ++reads, cols: 80, rows: 24 }) }
+    const frames: PhoneTerminalServerMessage[] = []
+    const connect = async (ended?: string) => {
+        const socket = Object.assign(new EventEmitter(), {
+            OPEN: 1, readyState: 1, bufferedAmount: 0,
+            close: () => { socket.readyState = 3; socket.emit('close') },
+            send: (raw: string) => frames.push(JSON.parse(raw))
+        })
+        handleTerminalSocket(socket as unknown as WebSocket, 's', 'drive', {
+            terminals: manager, recordPhoneInput: () => {}, subscribeConversation: () => () => {}, sessionExists: () => true
+        }, () => true, ended)
+        await new Promise(resolve => setImmediate(resolve))
+        return socket
+    }
+    // A cached client supplies no screen id. It must not be driven into a retry loop.
+    let socket = await connect()
+    try {
+        expect(frames.map(frame => frame.type)).toEqual(['snapshot', 'exit'])
+        expect(socket.readyState).toBe(socket.OPEN)
+        expect(inside.remoteSinks.has('s')).toBe(false)
+        const last = frames[0]
+        if (last.type !== 'snapshot' || !last.screenId) throw new Error('Missing last screen id')
+        socket.close()
+        socket = await connect(last.screenId)
+        expect(reads).toBe(1)
+        expect(frames.map(frame => frame.type)).toEqual(['snapshot', 'exit', 'exit'])
+        inside.terminals.set('s', {})
+        manager.events.emit('created', 's', 80, 24)
+        expect(socket.readyState).not.toBe(socket.OPEN)
+        socket = await connect(last.screenId)
+        expect(frames.at(-1)).toMatchObject({ type: 'snapshot', data: 'screen 2' })
+        socket.close()
+        inside.exitedPtys.add(inside.terminals.get('s'))
+        socket = await connect(last.screenId)
+        expect(frames.at(-2)).toMatchObject({ type: 'snapshot', data: 'screen 3', exited: true })
+    } finally {
+        socket.close()
+    }
+    expect(manager.events.listenerCount('created')).toBe(0)
+    expect(manager.events.listenerCount('startFailed')).toBe(0)
+})

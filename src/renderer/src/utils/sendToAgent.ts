@@ -1,5 +1,7 @@
+import type { ChatAgent } from '../../../shared/conversation'
 import type { SessionPeek, TerminalSession, Workspace } from '../../../shared/types'
 import { remoteHostLabel } from '../../../shared/remoteSession'
+import { SKILL_CHARS_MAX, SKILL_LINES_MAX } from '../../../shared/replyTo'
 import { sessionMentionText } from './sessionMentions'
 
 /** What the session is doing, in the Related list's words. '' while unknown. */
@@ -24,8 +26,12 @@ export function sessionInfoLines(session: TerminalSession, workspace: Pick<Works
 }
 
 /** The person's words first — a skill such as `/review` only runs at the start of a message — then the session. */
-export function sendToAgentText(words: string, info: string[]): string {
+export function sendToAgentText(words: string, info: string[], agent: ChatAgent | null): string {
     const said = words.trim()
+    if (agent === 'claude' && /^\/[\p{L}\p{N}_:.-]+(?=\s|$)/u.test(said)) {
+        const compact = said + '\n' + info.map(line => line.replace(/[\r\n]+/g, ' ')).join(' · ')
+        if (compact.length <= SKILL_CHARS_MAX && compact.split(/\r\n?|\n/).length <= SKILL_LINES_MAX) return compact
+    }
     const about = info.join('\n')
     return said ? `${said}\n\n${about}` : about
 }

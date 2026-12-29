@@ -1216,6 +1216,8 @@ export interface DiffSummary {
     /** Human label of the comparison, e.g. 'main...feat/login'. */
     baseLabel: string
     files: DiffFileSummary[]
+    /** null when Git could not count changes outside this folder. */
+    outsideCount?: number | null
     totalAdditions: number
     totalDeletions: number
 }

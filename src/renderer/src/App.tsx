@@ -2342,27 +2342,17 @@ function App() {
     }
 
     const handleOpenInEditor = async (workspacePath: string) => {
-        try {
-            const result = await window.api.openInEditor(workspacePath)
-            if (!result.success) {
-                console.error('Failed to open in editor:', result.error)
-            }
-        } catch (error) {
-            console.error('Failed to open in editor:', error)
-        }
+        const result = await window.api.openInEditor(workspacePath).catch(() => null)
+        if (!result?.success) showHandoffNotice('', 'Could not open the workspace. Check the editor in Settings.')
     }
 
     const handleFileSelect = async (filePath: string, line?: number) => {
         if (!activeWorkspace) return
 
-        try {
-            const result = await window.api.openFileInEditor(filePath, activeWorkspace.path, line)
-            if (!result.success) {
-                console.error('Failed to open file in editor:', result.error)
-            }
-        } catch (error) {
-            console.error('Failed to open file in editor:', error)
-        }
+        const result = await window.api.openFileInEditor(filePath, activeWorkspace.path, line).catch(() => null)
+        if (!result?.success) showHandoffNotice('', result?.error?.startsWith('File not found')
+            ? 'File not found. It may have been moved or deleted.'
+            : 'Could not open the file. Check the editor in Settings.')
     }
 
     const [settingsCategory, setSettingsCategory] = useState<any>('general')
