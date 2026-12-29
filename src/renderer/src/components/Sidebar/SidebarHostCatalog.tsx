@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import clsx from 'clsx'
 import { ChevronDown, ChevronRight, Server } from 'lucide-react'
+import { Button } from '../ui'
 import { retryHostCatalog } from '../../hooks/useHostCatalog'
 import { asOfWords, cannotReachWords, catalogRowState, refusalLabel, whyNotOpened, type HostReachView } from '../../../../shared/hostCatalog'
 import { isSessionWorkRole } from '../../../../shared/sessionLabels'
@@ -146,7 +147,7 @@ function MacHeading({ host, count, collapsed, onToggle }: { host: HostReachView;
             setAsking(false)
         }
     }
-    const small = 'ml-auto shrink-0 rounded border border-white/15 px-1 text-[10px] text-gray-300 hover:bg-white/10 disabled:opacity-50'
+    const small = 'ml-auto !h-[17px] !px-1 !text-ds-meta'
     return (
         <>
             <button
@@ -167,15 +168,15 @@ function MacHeading({ host, count, collapsed, onToggle }: { host: HostReachView;
                     <span data-host-unreachable-label className="truncate min-w-0 text-[10px] text-gray-400" title={cannotReachWords(host.name, host.asOf)}>
                         {host.asOf !== null ? `Can't reach · as of ${asOfWords(host.asOf)}` : "Can't reach"}
                     </span>
-                    <button type="button" data-host-retry disabled={asking} onClick={() => void retry()} className={small}>
+                    <Button data-host-retry disabled={asking} onClick={() => void retry()} className={small}>
                         {asking ? 'Trying…' : 'Retry'}
-                    </button>
+                    </Button>
                 </div>
             )}
             {label && (
                 <div className="flex items-center gap-2 pl-6 pr-1 min-w-0">
                     <span data-host-refusal={host.refusal ?? 'passed-on'} className="truncate min-w-0 text-[10px] text-amber-300/80" title={reason.why}>{label}</span>
-                    <button type="button" data-host-why aria-expanded={explained} onClick={() => setExplained((was) => !was)} className={small}>Why</button>
+                    <Button data-host-why aria-expanded={explained} onClick={() => setExplained((was) => !was)} className={small}>Why</Button>
                 </div>
             )}
             {label && explained && (

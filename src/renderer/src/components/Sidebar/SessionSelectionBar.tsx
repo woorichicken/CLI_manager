@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { X } from 'lucide-react'
+import { Button } from '../ui'
 import { MAX_LINKED_SESSIONS } from '../../utils/sessionLink'
 
 /** How long "Copied" stays on the button before it reads "Copy IDs" again. */
@@ -115,24 +116,24 @@ export function SessionSelectionBar({ selected, hiddenCount = 0, onShowSessions,
                 </button>
             </div>
             <div className="flex items-center gap-1.5 mt-1.5">
-            <button
-                data-testid="session-selection-split"
-                disabled={!canSplit}
-                onClick={() => onShowSessions(selected)}
-                title={canSplit ? 'Open these side by side' : `Side by side needs 2–${MAX_LINKED_SESSIONS} sessions`}
-                className="flex-1 min-w-0 truncate px-2 py-0.5 rounded border border-blue-500/40 text-blue-200 hover:bg-blue-500/15 disabled:opacity-40 disabled:hover:bg-transparent"
-            >
-                Side by side
-            </button>
-            <button
-                data-testid="session-selection-copy"
-                disabled={selected.length === 0}
-                onClick={copyIds}
-                title="Copy the session IDs, one per line"
-                className="flex-1 min-w-0 truncate px-2 py-0.5 rounded border border-white/15 text-gray-300 hover:bg-white/5 disabled:opacity-40 disabled:hover:bg-transparent"
-            >
-                {copied === 'ok' ? 'Copied' : copied === 'failed' ? 'Copy failed' : 'Copy IDs'}
-            </button>
+                <Button
+                    data-testid="session-selection-split"
+                    disabled={!canSplit}
+                    onClick={() => onShowSessions(selected)}
+                    title={canSplit ? 'Open these side by side' : `Side by side needs 2–${MAX_LINKED_SESSIONS} sessions`}
+                    className="min-w-0 flex-1 !h-[22px] !px-2"
+                >
+                    <span className="truncate">Side by side</span>
+                </Button>
+                <Button
+                    data-testid="session-selection-copy"
+                    disabled={selected.length === 0}
+                    onClick={copyIds}
+                    title="Copy the session IDs, one per line"
+                    className="min-w-0 flex-1 !h-[22px] !px-2"
+                >
+                    <span className="truncate">{copied === 'ok' ? 'Copied' : copied === 'failed' ? 'Copy failed' : 'Copy IDs'}</span>
+                </Button>
             </div>
         </div>
     )

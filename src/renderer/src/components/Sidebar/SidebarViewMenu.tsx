@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type React from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowRight, ChevronDown } from 'lucide-react'
+import { Button } from '../ui'
 import { MENU_Z_INDEX } from '../../constants/styles'
 import { BOARD_TAB_ID, BOTS_TAB_ID, MAP_TAB_ID, MEMOS_TAB_ID, requestAppPageTab } from '../../hooks/usePluginTabs'
 import { useShortcutKeys } from '../../utils/shortcutHints'
@@ -73,7 +74,7 @@ export function SidebarViewMenu({ view, showTree, dimmed, onChoose }: SidebarVie
 
     return (
         <>
-            <button
+            <Button
                 ref={buttonRef}
                 data-testid="sidebar-view-menu"
                 data-view={view}
@@ -82,14 +83,12 @@ export function SidebarViewMenu({ view, showTree, dimmed, onChoose }: SidebarVie
                 aria-expanded={open}
                 aria-label={`View: ${VIEW_LABELS[view]}`}
                 onClick={() => setOpen(prev => !prev)}
-                className={`shrink-0 flex items-center gap-1 px-2 py-0.5 rounded text-[11px] border transition-colors ${
-                    open ? 'border-blue-500/50 bg-blue-500/15 text-blue-200' : 'border-white/10 text-gray-300 hover:bg-white/5'
-                } ${dimmed ? 'opacity-50' : ''}`}
+                className={`!h-[22.5px] !gap-1 !px-1.5 !text-ds-meta !font-normal ${open ? '!border-blue-500/50 bg-ds-selected' : 'hover:bg-white/5'} ${dimmed ? 'opacity-50' : ''}`}
                 title={`View: ${VIEW_LABELS[view]} — ${VIEW_HINTS[view]}`}
             >
                 <span>{VIEW_LABELS[view]}</span>
                 <ChevronDown size={11} className="text-gray-500" />
-            </button>
+            </Button>
             {open && buttonRef.current && (
                 <ViewMenu
                     anchor={buttonRef.current}

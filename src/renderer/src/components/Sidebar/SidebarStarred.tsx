@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDownToLine, Check, Copy, PencilLine, Star } from 'lucide-react'
+import { Button, Input } from '../ui'
 import { CHAT_AGENT_NAMES } from '../../../../shared/conversation'
 import { isSameMessage, STAR_NOTE_MAX, type StarredMessage } from '../../../../shared/stars'
 import { shortActivityTime, TIME_REFRESH_MS } from './SidebarThreads'
@@ -107,28 +108,28 @@ export function SidebarStarred({ rows, selectedId, onOpen, onPick }: {
                                         </span>
                                     </button>
                                     {starred && (
-                                        <button
-                                            type="button"
+                                        <Button
+                                            iconOnly
                                             data-testid="sidebar-starred-latest"
                                             title="Move to the latest message"
                                             aria-label="Move the star to the latest message"
                                             onClick={(event) => { if (event.detail < 2) void moveStarToLatest(star, session?.id ?? null) }}
-                                            className="absolute right-[27px] bottom-[4px] p-[4px] rounded text-gray-400 opacity-0 hover:text-gray-100 hover:bg-white/10 group-hover:opacity-100 group-focus-within:opacity-100"
+                                            className="absolute right-[27px] bottom-[4px] !size-5 !border-0 !text-ds-ink-2 opacity-0 hover:!text-gray-100 hover:bg-white/10 group-hover:opacity-100 group-focus-within:opacity-100"
                                         >
                                             <ArrowDownToLine size={12} aria-hidden="true" />
-                                        </button>
+                                        </Button>
                                     )}
-                                    <button
-                                        type="button"
+                                    <Button
+                                        iconOnly
                                         data-testid="sidebar-starred-copy"
                                         data-copied={copiedId === star.id ? 'true' : undefined}
                                         title={copiedId === star.id ? 'Copied' : 'Copy message'}
                                         aria-label={copiedId === star.id ? 'Copied' : 'Copy message'}
                                         onClick={() => void copy(star)}
-                                        className={`absolute right-[5px] bottom-[4px] p-[4px] rounded text-gray-400 hover:text-gray-100 hover:bg-white/10 group-hover:opacity-100 group-focus-within:opacity-100 ${copiedId === star.id ? '' : 'opacity-0'}`}
+                                        className={`absolute right-[5px] bottom-[4px] !size-5 !border-0 !text-ds-ink-2 hover:!text-gray-100 hover:bg-white/10 group-hover:opacity-100 group-focus-within:opacity-100 ${copiedId === star.id ? '' : 'opacity-0'}`}
                                     >
                                         {copiedId === star.id ? <Check size={12} className="text-emerald-400" aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-                                    </button>
+                                    </Button>
                                 </div>
                                 {noting === star.id ? (
                                     <NoteInput initial={star.note ?? ''} onDone={(text) => void saveNote(star, text)} />
@@ -207,7 +208,7 @@ function NoteInput({ initial, onDone }: { initial: string; onDone: (text: string
     }
     return (
         <div className="pl-[27px] pr-2 pb-[7px]">
-            <input
+            <Input
                 ref={input}
                 type="text"
                 autoFocus
@@ -224,7 +225,7 @@ function NoteInput({ initial, onDone }: { initial: string; onDone: (text: string
                     event.stopPropagation()
                     done(event.key === 'Enter' ? text : null)
                 }}
-                className="w-full px-1.5 py-0.5 rounded border border-amber-400/40 bg-black/30 text-[11.5px] text-gray-100 outline-none focus:border-amber-400"
+                className="!inline-block !h-auto !px-1.5 py-0.5 !leading-[17.25px]"
             />
         </div>
     )
