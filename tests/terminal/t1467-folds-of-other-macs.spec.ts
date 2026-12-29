@@ -23,7 +23,7 @@ Object.assign(window, { api: {
     getHostCatalog: async () => ({ hosts: [macWith([...shown, ...hidden])] }),
     onHostCatalog: () => () => {},
     // a folded row counts the states of what is under it
-    onSessionScreenStatus: () => () => {},
+    onSessionScreenStatus: () => () => {}, onYourTurn: () => () => {}, getYourTurn: async () => ({}),
     getSessionScreenStatuses: async () => ({ enabled: false, changes: [] })
 } })
 startHostCatalog()

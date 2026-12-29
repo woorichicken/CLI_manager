@@ -28,7 +28,7 @@ const keepClosed = (id: string) => {
     tell(closed)
 }
 Object.assign(window, { saves, api: {
-    onSessionScreenStatus: () => () => {}, getSessionScreenStatuses: async () => ({ enabled: false, running: true, statuses: [] }),
+    onSessionScreenStatus: () => () => {}, onYourTurn: () => () => {}, getYourTurn: async () => ({}), getSessionScreenStatuses: async () => ({ enabled: false, running: true, statuses: [] }),
     getWorkspaces: async () => workspaces(), onClosedMemosChanged: (listener: typeof tell) => { tell = listener; return () => {} },
     listClosedMemos: async () => { await new Promise((resolve) => setTimeout(resolve, 80)); return closed },
     updateSessionMemo: async (_w: string, id: string, memo: string, more: string[]) => { 

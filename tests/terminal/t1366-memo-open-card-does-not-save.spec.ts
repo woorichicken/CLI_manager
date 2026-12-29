@@ -18,7 +18,7 @@ Object.assign(window, {
     saves, phoneWrites: (pages: string[]) => tell({ type: 'updated', sessionId: 's1', memoWritten: true, session: { id: 's1', memo: pages[0], memoPages: pages.slice(1) } }),
     api: {
         updateSessionMemo: async (_workspace: string, _session: string, memo: string, more: string[]) => { saves.push([memo, ...more]) }, onControlApiSession: (listener: typeof tell) => { tell = listener; return () => {} },
-        onSessionScreenStatus: () => () => {}, getSessionScreenStatuses: async () => ({ enabled: false, running: true, statuses: [] }),
+        onSessionScreenStatus: () => () => {}, onYourTurn: () => () => {}, getYourTurn: async () => ({}), getSessionScreenStatuses: async () => ({ enabled: false, running: true, statuses: [] }),
         getWorkspaces: async () => workspaces, onClosedMemosChanged: () => () => {}, listClosedMemos: async () => []
     }
 })
