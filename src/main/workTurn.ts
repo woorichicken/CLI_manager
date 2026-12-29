@@ -1,6 +1,8 @@
 import type { ConversationTurn, WorkTurnInfo } from '../shared/conversation'
-import { INTERRUPTED_TEXT } from '../renderer/src/components/ChatView/chatLib'
+import { INTERRUPTED_TEXT, userTurnWords } from '../renderer/src/components/ChatView/chatLib'
+import { lastAnswerOf, TURNS_READ } from '../renderer/src/utils/lastWords'
 
+export const WORK_TURN_LIMIT = 40
 const DAY_MS = 24 * 60 * 60 * 1000
 const REQUEST = /[?？](?=[\s*_)\]]|$)|정해\s*주|골라\s*주|알려\s*주세요|말씀해\s*주|답을\s*주|확인\s*부탁|승인/u
 
@@ -34,6 +36,20 @@ function asksQuestion(answer: ConversationTurn | undefined): boolean {
 function humanInput(turn: ConversationTurn): boolean {
     return turn.role === 'user' && !turn.via && turn.parts.some((part) =>
         part.kind === 'image' || (part.kind === 'text' && !!part.text.trim() && !INTERRUPTED_TEXT.test(part.text.trim())))
+}
+
+export function workTailDepth(turns: readonly ConversationTurn[]): 'more' | 'full' | 'enough' {
+    const human = turns.findLastIndex(humanInput)
+    if (human < 0) return 'more'
+    if (turns[human].queued || !Number.isFinite(Date.parse(turns[human].ts ?? ''))) return 'full'
+    if (!userTurnWords(turns[human]).trim() || turns.slice(human).some(turn => turn.via)) return 'full'
+    const answer = turns.findLastIndex(turn => !!lastAnswerOf({ turns: [turn] }))
+    if (answer <= human || answer < turns.length - TURNS_READ) return 'full'
+    return human === 0 ? 'more' : 'enough'
+}
+
+export function completeWorkTail(turns: readonly ConversationTurn[]): boolean {
+    return workTailDepth(turns) === 'enough'
 }
 
 export function workTurnInfo(turns: readonly ConversationTurn[], incomplete: boolean, truncated = false): WorkTurnInfo {

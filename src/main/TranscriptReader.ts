@@ -35,6 +35,8 @@ export const MAX_FIRST_READ_BYTES = 16 * 1024 * 1024
 /** One read() call's buffer. */
 const CHUNK_BYTES = 1024 * 1024
 const STATUS_TAIL_BYTES = 256 * 1024
+const WORK_TAIL_BYTES = 256 * 1024
+const WORK_GROWTH = 4
 /** Codex can start a new rollout segment mid-thread: look for new files this often. */
 const RELOCATE_MS = 10_000
 
@@ -47,6 +49,8 @@ export interface TranscriptRead {
     /** model · effort · context as the records read so far name them */
     meta: ConversationMeta | null
 }
+
+export type WorkRead = TranscriptRead & { complete: boolean; ancestors: string[] }
 
 /** Chunk of a backward search for one record (`findRecord`). */
 const FIND_CHUNK_BYTES = 4 * 1024 * 1024
@@ -119,6 +123,7 @@ interface ReadState {
     branch: ClaudeBranch | null
     floor: number
     forksKey: string
+    missingParent?: boolean
 }
 
 /** Claude's folder name for a project: every character that is not a letter or digit becomes "-". */
@@ -155,6 +160,11 @@ function readOpencodeCopy(file: string, id: string, known?: string) {
     return { kind: 'session' as const, signature, messages, end: messages.length }
 }
 
+function fileIdentity(file: string) {
+    const stat = statSync(file, { throwIfNoEntry: false })
+    return stat ? [file, stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs] : [file]
+}
+
 export class TranscriptReader {
     private readonly states = new Map<string, ReadState>()
     private readonly opencodeStates = new Map<string, OpencodeState>()
@@ -170,6 +180,43 @@ export class TranscriptReader {
         const pinned = this.deps.pinnedFile?.(id, key)
         if (pinned !== undefined) return existsSync(pinned) ? [pinned] : []
         return this.localFiles(agent, id, cwd, key)
+    }
+
+    workVersion(key: string, agent: ChatAgent, id: string, cwd?: string, ancestors: string[] = []): string | undefined {
+        if (agent === 'opencode' && this.deps.pinnedFile?.(id, key) === undefined) return undefined
+        const files = this.locate(agent, id, cwd, key)
+        if (!files.length) return undefined
+        return JSON.stringify([agent, id, cwd, [...files, ...ancestors].map(fileIdentity)])
+    }
+
+    copyVersion(key: string, id: string): string {
+        const file = this.deps.pinnedFile?.(id, key)
+        return JSON.stringify([id, file && fileIdentity(file)])
+    }
+
+    async *workReads(key: string, agent: ChatAgent, id: string, cwd?: string): AsyncGenerator<WorkRead, void, 'full' | 'more' | undefined> {
+        if (agent === 'opencode') {
+            const read = this.read(key, agent, id, cwd)
+            if (read) yield { ...read, complete: true, ancestors: [] }
+            return
+        }
+        const segments = this.segments(key, agent, id, cwd)
+        if (!segments.length) return
+        const ancestors = segments.slice(0, -1).map(segment => segment.path)
+        const max = this.deps.firstReadBytes ?? MAX_FIRST_READ_BYTES
+        for (let budget = Math.min(WORK_TAIL_BYTES, max); ; budget = Math.min(budget * WORK_GROWTH, max)) {
+            const state = this.freshState(agent, id, segments)
+            const chunks = this.feed(state, budget)
+            while (!chunks.next().done) await new Promise<void>(resolve => setImmediate(resolve))
+            const complete = !state.truncated || budget === max
+            if (complete || !state.missingParent) {
+                const tail = state.files.map(cursor => cursor.carry.toString('utf8')).join('')
+                const next = yield { turns: state.parser.snapshot(tail), meta: state.meta, truncated: state.truncated, changed: true, complete, ancestors }
+                if (next === 'full') budget = max
+            }
+            if (complete) return
+            await new Promise<void>(resolve => setImmediate(resolve))
+        }
     }
 
     /** Keep the prompt for attribution. A status check must not consume the Chat reader's next update. */
@@ -449,10 +496,14 @@ export class TranscriptReader {
 
     /** Feeds every file's new complete lines to the parser. True when anything was fed. */
     private advance(state: ReadState): boolean {
+        return this.feed(state).next().value
+    }
+
+    private *feed(state: ReadState, workBytes?: number): Generator<false, boolean> {
         let fed = false
         const firstRead = state.files.every((cursor) => cursor.offset === 0)
         // On a first read, only the newest MAX_FIRST_READ_BYTES of the whole thread are taken.
-        let budget = firstRead ? this.deps.firstReadBytes ?? MAX_FIRST_READ_BYTES : Infinity
+        let budget = firstRead ? workBytes ?? this.deps.firstReadBytes ?? MAX_FIRST_READ_BYTES : Infinity
         const stats = state.files.map((cursor) => (existsSync(cursor.path) ? statSync(cursor.path) : null))
         // a Codex segment's bytes past its cut belong to turns a backtrack discarded
         const sizes = stats.map((stat, i) => Math.min(stat?.size ?? 0, state.files[i].end ?? Infinity))
@@ -494,21 +545,27 @@ export class TranscriptReader {
                 cursor.mtimeMs = stat.mtimeMs
             }
             if (size === cursor.offset) continue
-            const lineStart = cursor.offset - cursor.carry.length
-            const bytes = this.readLines(cursor, size)
-            this.keepMark(cursor)
-            if (bytes.length > 0) {
-                if (state.branch && i === 0 && this.followBranch(state, bytes, lineStart)) {
-                    this.refeedWithoutForks(state, cursor)
-                } else {
-                    const text = bytes.toString('utf8')
-                    state.parser.write(text)
-                    state.meta = foldMetadata(text, state.agent, state.meta)
+            while (cursor.offset < size) {
+                const lineStart = cursor.offset - cursor.carry.length
+                const end = workBytes === undefined ? size : Math.min(size, cursor.offset + Math.max(WORK_TAIL_BYTES, cursor.carry.length))
+                const before = cursor.offset
+                const bytes = this.readLines(cursor, end)
+                if (workBytes === undefined) this.keepMark(cursor)
+                if (bytes.length > 0) {
+                    if (state.branch && i === 0 && this.followBranch(state, bytes, lineStart)) {
+                        this.refeedWithoutForks(state, cursor, workBytes === undefined)
+                    } else {
+                        const text = bytes.toString('utf8')
+                        state.parser.write(text)
+                        if (workBytes === undefined) state.meta = foldMetadata(text, state.agent, state.meta)
+                    }
+                    fed = true
+                } else if (cursor.carry.length > 0) {
+                    // only a partial line arrived: the snapshot's preview shows it
+                    fed = true
                 }
-                fed = true
-            } else if (cursor.carry.length > 0) {
-                // only a partial line arrived: the snapshot's preview shows it
-                fed = true
+                if (cursor.offset === before) break
+                if (workBytes !== undefined && (cursor.offset < size || i < state.files.length - 1)) yield false
             }
         }
         return fed
@@ -557,7 +614,13 @@ export class TranscriptReader {
         for (let offset = 0; offset < bytes.length; ) {
             const newline = bytes.indexOf(0x0a, offset)
             const end = newline < 0 ? bytes.length : newline
-            followClaudeBranch(branch, bytes.subarray(offset, end), start + offset, start + end + 1, state.floor)
+            const previous = branch.last
+            const row = followClaudeBranch(branch, bytes.subarray(offset, end), start + offset, start + end + 1, state.floor)
+            if (state.truncated && previous !== null) {
+                const { type, parentUuid: direct, logicalParentUuid } = asRecord(row)
+                const parentUuid = direct === null ? logicalParentUuid : direct
+                if ((type === 'user' || type === 'system') && typeof parentUuid === 'string' && !branch.ends.has(parentUuid)) state.missingParent = true
+            }
             offset = end + 1
         }
         const key = JSON.stringify(claudeForks(branch).filter(([, end]) => end > state.floor))
@@ -567,7 +630,7 @@ export class TranscriptReader {
     }
 
     /** A fresh parser fed the file from the read's start to the cursor, without the hidden forks. */
-    private refeedWithoutForks(state: ReadState, cursor: FileCursor): void {
+    private refeedWithoutForks(state: ReadState, cursor: FileCursor, withMetadata = true): void {
         const forks = JSON.parse(state.forksKey) as [number, number][]
         const end = cursor.offset - cursor.carry.length
         const kept: Buffer[] = []
@@ -591,7 +654,7 @@ export class TranscriptReader {
         const text = Buffer.concat(kept).toString('utf8')
         state.parser = createClaudeTranscriptParser()
         state.parser.write(text)
-        state.meta = foldMetadata(text, state.agent, null)
+        if (withMetadata) state.meta = foldMetadata(text, state.agent, null)
     }
 
     /** Moves the cursor past the next newline. */

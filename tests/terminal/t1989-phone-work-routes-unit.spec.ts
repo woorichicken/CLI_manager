@@ -331,3 +331,92 @@ test("T1989 the phone's list, its Work and a Done go by the same sessions, and t
         fs.rmSync(dir, { recursive: true, force: true })
     }
 })
+
+function remoteWork() {
+    const work = setup({ sessions: [session('far', 'done', { host: 'peer' })], marks: { far: { at: NOW } } })
+    let copy = { conversationId: 'first', version: '1' }
+    const read = () => work.turns.read(work.list, new Set(['far']), () => copy)
+    const change = (version: string, conversationId = copy.conversationId) => { copy = { conversationId, version } }
+    return { ...work, read, change }
+}
+
+for (const [kind, info] of [['automatic', AUTOMATED], ['human', HUMAN]] as const) {
+    for (const behind of [false, true]) {
+        test(`T2052 a remote ${kind} turn stays in place while the copy ${behind ? 'catches up' : 'updates'}`, async () => {
+            const work = remoteWork()
+            const row = (text: string) => {
+                const result = work.read()
+                expect(result.checking).toBe(0)
+                expect(result.turns.map(turn => turn.text)).toEqual(kind === 'human' ? [text] : [])
+                expect(result.finished.map(turn => turn.text)).toEqual(kind === 'automatic' ? [text] : [])
+                expect(result.turns[0]?.target).toBeUndefined()
+            }
+            work.said.set('far', { text: 'All done.', work: info })
+            work.read()
+            await work.settle()
+            work.clock.now += WORDS_RETRY_MS * 3
+            work.output.set('far', 99)
+            row('All done.')
+            expect(work.reads).toHaveLength(1)
+            work.said.set('far', { text: 'New copy.', work: info, catchingUpWith: behind ? 'peer' : undefined })
+            work.change('2')
+            row('All done.')
+            await work.settle()
+            if (behind) {
+                work.clock.now += WORDS_WAIT_MS
+                row('All done.')
+                expect(work.reads).toHaveLength(2)
+                work.said.set('far', { text: 'New copy.', work: info })
+                work.change('3')
+                row('All done.')
+                await work.settle()
+            }
+            row('New copy.')
+            expect(work.reads).toHaveLength(behind ? 3 : 2)
+        })
+    }
+}
+
+test('T2052 a growing copy can show a completed read while the next one waits', async () => {
+    const work = remoteWork()
+    const first = Promise.withResolvers<void>()
+    work.hold(first.promise)
+    work.said.set('far', { text: 'Ready.', work: AUTOMATED })
+    work.read()
+    work.change('2')
+    work.read()
+    const next = Promise.withResolvers<void>()
+    work.hold(next.promise)
+    first.resolve()
+    await work.settle()
+    expect(work.read()).toMatchObject({ turns: [], finished: [{ text: 'Ready.' }] })
+    work.said.set('far', { text: 'Updated.', work: AUTOMATED })
+    next.resolve()
+    await work.settle()
+    expect(work.read().finished[0].text).toBe('Updated.')
+    expect(work.reads).toHaveLength(2)
+})
+
+test('T2052 switching conversations clears the old answer and rejects its pending update', async () => {
+    const work = remoteWork()
+    work.said.set('far', { text: 'Old.', work: AUTOMATED })
+    work.read()
+    await work.settle()
+    expect(work.read().finished[0].text).toBe('Old.')
+    work.clock.now += WORDS_WAIT_MS
+    const first = Promise.withResolvers<void>()
+    work.hold(first.promise)
+    work.change('2')
+    work.read()
+    work.change('2', 'second')
+    expect(work.read()).toMatchObject({ turns: [], finished: [], checking: 1 })
+    const next = Promise.withResolvers<void>()
+    work.hold(next.promise)
+    first.resolve()
+    await work.settle()
+    expect(work.read()).toMatchObject({ turns: [], finished: [], checking: 1 })
+    work.said.set('far', { text: 'New.', work: HUMAN })
+    next.resolve()
+    await work.settle()
+    expect(work.read()).toMatchObject({ turns: [{ text: 'New.' }], finished: [] })
+})

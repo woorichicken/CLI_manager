@@ -2492,6 +2492,7 @@ const conversationService: ConversationService = new ConversationService({
     openFork: (input) => controlApiService.openFork(input),
     markApiTurns: (sessionId, turns, agent) => apiInputs.mark(sessionId, turns, sessionNameOf, agent, hostApiInputs.entriesFor(sessionId, turns)),
     hostApiInputsKnown: (sessionId) => hostApiInputs.known(sessionId),
+    retryHostApiInputs: (sessionId) => hostApiInputs.retryFailed(sessionId),
     markApiTurnsForSnapshot: async (sessionId, turns, agent) =>
         apiInputs.mark(sessionId, turns, sessionNameOf, agent, await hostApiInputs.entriesBeforeShowing(sessionId, turns)),
     // a reply thread (threadSessionIds' rule): its first Chat message gets the work-session brief (fb-1204 a71d6af7)

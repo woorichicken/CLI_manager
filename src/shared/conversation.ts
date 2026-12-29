@@ -327,6 +327,7 @@ export interface WorkTurnInfo {
     previousHumanTurnAt?: number
     previousAskAt?: number
     unknown: boolean
+    senderPending?: true
     asks: boolean
     via?: ConversationTurn['via']
 }

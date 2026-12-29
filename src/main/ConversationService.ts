@@ -32,7 +32,7 @@ import { addLinkedText, mentionedPaths } from '../renderer/src/components/ChatVi
 import { opencodeAwaitsSecondEsc, rowsThroughInputBox, rowsWithoutSnow, screenAgentMode, screenBackground, screenRetry, screenShowsBusy, screenShowsCodexPrompt, screenShowsInputBox } from './screenLines'
 import { answerSteps, confirmTarget, KEYS, PromptAnswerError, readPrompt, withPlanText } from './promptScreen'
 import { isPartOf, readPlanFile } from './planFile'
-import type { TranscriptReader } from './TranscriptReader'
+import type { TranscriptReader, WorkRead } from './TranscriptReader'
 import { holdsOnly, holdsWords, showsTailOf } from './TerminalMirror'
 import { chatAttachmentRoot, readChatAttachmentImage } from './chatAttachments'
 import { BackgroundTaskReader, settleBackground } from './transcript/backgroundTasks'
@@ -43,7 +43,7 @@ import { CLAUDE_DEFAULT_MODE, claudePermissionMode, forkBaseCommand, forkCommand
 import { replyForThread, replyQuote, turnsAfterFork } from '../renderer/src/components/ChatView/threadTurns'
 import { shownThreadTurnCount } from '../renderer/src/components/ChatView/chatLib'
 import { briefSkips, holdsOwnWords, stripThreadBrief, withThreadBrief } from './threadBrief'
-import { workTurnInfo } from './workTurn'
+import { completeWorkTail, WORK_TURN_LIMIT, workTailDepth, workTurnInfo } from './workTurn'
 import { stripBotPreamble } from './botPreamble'
 import { OUTCOME_UNKNOWN_CODE } from './RemoteBots'
 import { REMOTE_CHAT_HOME, tidyHostPath } from './RemoteFiles'
@@ -337,7 +337,8 @@ export interface ConversationServiceDeps {
     answerHoldMs?: number
     /** The user turns the Control API typed, marked `via` (ApiInputLog.mark). Absent: none are marked. */
     markApiTurns?(sessionId: string, turns: ConversationTurn[], agent: ChatAgent): ConversationTurn[]
-    hostApiInputsKnown?(sessionId: string): boolean
+    hostApiInputsKnown?(sessionId: string): boolean | undefined
+    retryHostApiInputs?(sessionId: string): void
     markApiTurnsForSnapshot?(sessionId: string, turns: ConversationTurn[], agent: ChatAgent): Promise<ConversationTurn[]>
     /**
      * When a session is a reply thread (an anchored fork — its relation's time), else null: its first message gets
@@ -446,6 +447,14 @@ const PASTE_PLACEHOLDERS = /\[Pasted text #\d+[^\]]*\]/g
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
 export class ConversationService {
+    private readonly workMarks = new Map<string, number>()
+    private readonly workResults = new Map<string, {
+        version: string
+        ancestors: string[]
+        attribution?: { known: boolean | undefined; marks: number | undefined }
+        pending?: WorkRead
+        result: Promise<Pick<ConversationSnapshot, 'turns' | 'work' | 'totalTurns' | 'truncated'> | null>
+    }>()
     private readonly watched = new Map<string, Watched>()
     private readonly backgroundReader = new BackgroundTaskReader()
     /**
@@ -508,6 +517,8 @@ export class ConversationService {
      * mark waits for the next record (an echo that came back at once left the bubble unmarked for good).
      */
     marksChanged(sessionId: string): void {
+        this.workMarks.set(sessionId, (this.workMarks.get(sessionId) ?? 0) + 1)
+        if (!this.workResults.get(sessionId)?.pending) this.workResults.delete(sessionId)
         const entry = this.watched.get(sessionId)
         if (entry) this.bump(sessionId, entry)
     }
@@ -554,6 +565,8 @@ export class ConversationService {
 
     /** The session closed: forget it, queued text included. */
     forget(sessionId: string): void {
+        this.workMarks.delete(sessionId)
+        this.workResults.delete(sessionId)
         const idleTimer = this.watched.get(sessionId)?.idleTimer
         if (idleTimer) clearTimeout(idleTimer)
         this.watched.delete(sessionId)
@@ -593,18 +606,94 @@ export class ConversationService {
         }
     }
 
+    workCopyVersion(sessionId: string, id: string): string {
+        return JSON.stringify([this.deps.reader.copyVersion(sessionId, id), this.deps.catchingUpWith?.(sessionId), !!this.deps.hostApiInputsKnown?.(sessionId), this.workMarks.get(sessionId)])
+    }
+
+    private async markedTurns(sessionId: string, info: ConversationSessionInfo, agent: ChatAgent, turns: ConversationTurn[]) {
+        const marked = this.deps.markApiTurnsForSnapshot
+            ? await this.deps.markApiTurnsForSnapshot(sessionId, turns, agent)
+            : this.deps.markApiTurns?.(sessionId, turns, agent) ?? turns
+        return this.turnsAsShown(sessionId, info, marked)
+    }
+
+    private workInfo(turns: ConversationTurn[], truncated: boolean, behind: boolean, known: boolean | undefined) {
+        const work = workTurnInfo(turns, behind || !known, truncated)
+        if (known === false) work.senderPending = true
+        return work
+    }
+
+    private async workResult(sessionId: string, agent: ChatAgent, id: string, info: ConversationSessionInfo, behind: boolean) {
+        const reader = this.deps.reader
+        const versionOf = (ancestors: string[]) => {
+            const stamp = reader.workVersion(sessionId, agent, id, info.cwd, ancestors)
+            return stamp && JSON.stringify([stamp, info.remoteHost, info.bot, behind])
+        }
+        const old = this.workResults.get(sessionId)
+        const version = versionOf(old?.ancestors ?? [])
+        const senderKnown = () => !info.remoteHost || this.deps.hostApiInputsKnown?.(sessionId)
+        if (old && version === old.version) {
+            const saved = old.attribution
+            if (!saved) return old.result
+            if (saved.known === senderKnown() && saved.marks === this.workMarks.get(sessionId)) {
+                if (saved.known === false) this.deps.retryHostApiInputs?.(sessionId)
+                return old.result
+            }
+        }
+        const pending = old && version === old.version ? old.pending : undefined
+        this.workResults.delete(sessionId)
+        const load = async () => {
+            await new Promise<void>(resolve => setImmediate(resolve))
+            const reads = reader.workReads(sessionId, agent, id, info.cwd)
+            let read = pending ?? (await reads.next()).value
+            while (read) {
+                const depth = read.complete ? 'enough' : workTailDepth(read.turns)
+                if (depth !== 'enough') {
+                    read = (await reads.next(depth)).value
+                    continue
+                }
+                const all = await this.markedTurns(sessionId, info, agent, read.turns)
+                if (!read.complete && !completeWorkTail(all)) {
+                    read = (await reads.next('full')).value
+                    continue
+                }
+                const current = this.workResults.get(sessionId)
+                const known = senderKnown()
+                if (current?.result === result) {
+                    if ((read.ancestors.length || current.ancestors.length) && versionOf(current.ancestors) === version) {
+                        current.ancestors = read.ancestors
+                        current.version = versionOf(read.ancestors) ?? ''
+                    }
+                    current.attribution = { known, marks: this.workMarks.get(sessionId) }
+                    if (known === false && read.complete && read.turns.length <= WORK_TURN_LIMIT) current.pending = read
+                }
+                return { turns: all.slice(-WORK_TURN_LIMIT), totalTurns: all.length, truncated: read.truncated, work: this.workInfo(all, read.truncated, behind, known) }
+            }
+            if (this.workResults.get(sessionId)?.result === result) this.workResults.delete(sessionId)
+            return null
+        }
+        const result = load()
+        if (version) this.workResults.set(sessionId, { version, ancestors: old?.ancestors ?? [], result })
+        try {
+            return await result
+        } catch (error) {
+            if (this.workResults.get(sessionId)?.result === result) this.workResults.delete(sessionId)
+            throw error
+        }
+    }
+
     async getConversation(sessionId: string, limit = CHAT_TURN_LIMIT, readOptions?: ConversationReadOptions | number): Promise<ConversationSnapshot> {
         const before = typeof readOptions === 'number' ? readOptions : undefined
         const options = typeof readOptions === 'object' ? readOptions : undefined
         const entry = this.entry(sessionId)
         await this.refreshScreen(sessionId, entry)
         const info = this.deps.session(sessionId)
+        const forWork = options?.work === true
         if (entry.sentFromQueue?.length) {
             if (entry.sentConversation && entry.sentConversation !== info?.cliSessionId) entry.sentFromQueue = undefined
             else entry.sentConversation = info?.cliSessionId
             this.noteState(sessionId, entry)
-        }
-        const forWork = options?.work === true
+        } else if (forWork && info?.remoteHost) this.noteState(sessionId, entry)
         const base = {
             ...(forWork ? { work: { unknown: true, asks: false } } : {}),
             sessionId,
@@ -632,19 +721,24 @@ export class ConversationService {
         }
         const agent = agentOf(info)
         if (!info?.cliSessionId || agent === null) {
+            this.workResults.delete(sessionId)
             this.dropIfIdle(sessionId, entry)
             // the agent runs and its file comes with the first message (Codex writes its rollout then):
             // nothing is wrong — the chat says «no conversation yet» and takes that first message
             return { ...base, agent, unavailable: agent === null ? 'no-conversation' : 'not-found', turns: [], totalTurns: 0, truncated: false }
         }
         try {
+            if (forWork && limit <= WORK_TURN_LIMIT && this.idle(entry) && !base.sentFromQueue && typeof this.deps.reader.workReads === 'function') {
+                const result = await this.workResult(sessionId, agent, info.cliSessionId, info, !!entry.catchingUpWith)
+                this.dropIfIdle(sessionId, entry)
+                if (!result) return { ...base, agent, conversationId: info.cliSessionId, unavailable: 'not-found', turns: [], totalTurns: 0, truncated: false }
+                return { ...base, agent, conversationId: info.cliSessionId, ...result, turns: result.turns.slice(-Math.max(1, limit)) }
+            }
             const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
             this.dropIfIdle(sessionId, entry)
             if (read === null) return { ...base, agent, conversationId: info.cliSessionId, unavailable: 'not-found', turns: [], totalTurns: 0, truncated: false }
-            const marked = this.deps.markApiTurnsForSnapshot
-                ? await this.deps.markApiTurnsForSnapshot(sessionId, read.turns, agent)
-                : this.deps.markApiTurns?.(sessionId, read.turns, agent) ?? read.turns
-            const all = this.turnsAsShown(sessionId, info, marked)
+            if (forWork && read.changed) this.bump(sessionId, entry)
+            const all = await this.markedTurns(sessionId, info, agent, read.turns)
             if (base.sentFromQueue) {
                 const recent = all.slice(-CHAT_TURN_LIMIT)
                 const remaining = base.sentFromQueue.filter(message => !recent.some(turn =>
@@ -654,8 +748,8 @@ export class ConversationService {
                 base.sentFromQueue = remaining
             }
             if (forWork) {
-                const incomplete = !!entry.catchingUpWith || (!!info.remoteHost && !this.deps.hostApiInputsKnown?.(sessionId))
-                base.work = workTurnInfo(all, incomplete, read.truncated)
+                const known = !info.remoteHost || this.deps.hostApiInputsKnown?.(sessionId)
+                base.work = this.workInfo(all, read.truncated, !!entry.catchingUpWith, known)
             }
             const end = before ?? all.length
             const turns = all.slice(Math.max(0, end - Math.max(1, Math.min(limit, CHAT_TURN_MAX))), end)
