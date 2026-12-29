@@ -3,7 +3,7 @@ description: When creating or changing a Mac screen, or drawing list rows, butto
 authority: Approved Mac screen rules, component sizes, states and design token values
 status: active
 owner: maintainer
-last-reviewed: 2026-12-27
+last-reviewed: 2026-12-29
 ---
 
 # 맥 화면을 만들거나 고칠 때
@@ -53,6 +53,13 @@ Board와 Map에는 목록 배치를 적용하지 않는다. Settings에서는 �
 - Settings 아래의 Save가 주 단추다. 별도로 제출하는 훅·웹훅·서버 양식에는 제출 단추 하나만 파랗게 둔다. Plugins의 Browse는 제출할 때 GitHub에 묻기 때문에 검색어 칸에 `Input`을 쓴다.
 - 템플릿 편집과 업데이트 도움말에는 `Dialog`를 쓴다. Settings 자체, 터미널을 담은 Add a Mac, 변경 내역을 보여 주는 플러그인 설치, 긴 라이선스 본문은 기존 창 크기를 유지한다.
 
+### Chat에 적용할 때
+
+- 질문 카드의 입력 칸, 대기 중인 메시지, 터미널에 남은 글, 모델과 문맥 확인, 스레드 창과 칸, 찾기 칸에 공용 부품을 쓴다. 찾기 줄에는 닫는 `×`가 따로 있으므로 찾기 칸을 `clearable={false}`로 두고 순서는 `1 / 3`처럼 옆에 쓴다.
+- 답과 내 메시지 아래의 단추는 테두리를 빼고 위아래 여백을 각각 −6으로 두어 줄 높이를 늘리지 않는다. Markdown과 내 메시지는 `CopyButton`, 나머지 세 복사는 서로 구별되는 그림이 필요하므로 그림만 있는 `Button`이다. 복사 결과는 그림으로만 보이고 글은 화면 읽기로 알린다. 결과가 떠 있는 동안 옆 단추가 움직이면 다른 단추를 누르게 된다.
+- 메시지를 쓰는 칸과 보내기, 그 아래 칩, 빠른 답, 글 속 링크, 질문의 보기, 도구 줄, 우클릭 메뉴, 전체 화면 그림은 제 모양을 유지한다.
+- 폰도 같은 Chat을 그린다. [phone-chat.css](../../src/renderer/src/phone/phone-chat.css)가 공용 부품의 모양을 지우고 폰의 모양을 입힌다. Chat에 공용 부품을 더하면 이 파일에도 폰의 모양을 적는다.
+
 ## 글자와 색
 
 | 이름 | 글자 크기 / 줄 높이 | 쓰는 자리 |
@@ -97,7 +104,7 @@ Board와 Map에는 목록 배치를 적용하지 않는다. Settings에서는 �
 | [SwitchControl](../../src/renderer/src/components/ui/Switch.tsx) | 줄에 이름이 이미 있고 설명이 필요 없으면 끝에 스위치만 둔다. 무엇을 켜고 끄는지 `aria-label`로 알리고 `checked`와 `onClick`을 연결한다. [Interface의 Running](../../src/renderer/src/design/InterfaceGallery.tsx)처럼 쓴다. |
 | [FindField](../../src/renderer/src/components/ui/FindField.tsx) | 검색어 `value`와 `onChange`를 준다. 일치 수 `matches`와 거르기 전 전체 수 `total`은 함께 준다. [Settings 찾기](../../src/renderer/src/components/SettingsCategoryList.tsx)처럼 아래에 결과가 보이면 둘 다 생략해 입력할 폭을 남긴다. ×는 기본으로 검색어가 있을 때 보인다. `clearable`로 표시 여부를 정하면 검색어가 비어 있어도 누른 단축키를 지울 수 있다. `clearTestId`는 ×의 `data-testid`다. ⌘F를 연결했을 때만 `shortcut`을 켠다. [예약 작업](../../src/renderer/src/components/LoopDashboard/AutocronPanel.tsx)은 좁으면 목록을 먼저 열고, [메모](../../src/renderer/src/components/Memos/MemosPage.tsx)는 찾기 칸 옆에 Important를 둔다. 한글 조합 중에는 Esc로 검색어를 지우지 않는다. |
 | [ListRow](../../src/renderer/src/components/ui/ListRow.tsx) | `selected`로 선택을 표시한다. [다른 맥의 예약 작업](../../src/renderer/src/components/LoopDashboard/OwnerCrons.tsx)과 [공지 목록](../../src/renderer/src/components/Notices/NoticesPage.tsx)처럼 `secondary`를 주면 두 줄이다. [봇 목록](../../src/renderer/src/components/Bots/BotsPage.tsx)은 얼굴을 `leading`에 넣고 `aria-pressed={undefined}`로 선택을 `aria-current`에만 표시한다. [봇 작업](../../src/renderer/src/components/Bots/BotCronSection.tsx)처럼 한 줄을 펼칠 때는 `aria-expanded`를 준다. |
-| [CopyButton](../../src/renderer/src/components/ui/CopyButton.tsx) | 복사할 대상의 이름 `label`과 전체 값 `value`를 준다. [봇의 Home](../../src/renderer/src/components/Bots/BotDetail.tsx)은 경로를 읽을 수 있을 때만 전체 경로를 복사한다. [루프 상세](../../src/renderer/src/components/LoopDashboard/OwnerLoops.tsx)에서 맥 이름과 경로 옆에 `-my-1.5`를 쓴다. |
+| [CopyButton](../../src/renderer/src/components/ui/CopyButton.tsx) | 복사할 대상의 이름 `label`과 전체 값 `value`를 준다. 다른 단추와 한 줄에 놓이면 `keepWidth`를 켜서 결과가 떠도 폭 28을 지킨다. [봇의 Home](../../src/renderer/src/components/Bots/BotDetail.tsx)은 경로를 읽을 수 있을 때만 전체 경로를 복사한다. [루프 상세](../../src/renderer/src/components/LoopDashboard/OwnerLoops.tsx)에서 맥 이름과 경로 옆에 `-my-1.5`를 쓴다. |
 
 창을 여는 화면이 Esc·Enter·한글 조합 처리와 초점 이동, 초안 보관을 맡는다. `layer`는 덮는 영역에, 나머지 HTML 속성은 안쪽 패널에 전달된다.
 [별표 창](../../src/renderer/src/components/StarWindow.tsx)은 두 곳에 각각 ref를 연결해 초점을 돌려준다. [Source Control의 PR 입력 칸](../../src/renderer/src/components/GitPanel.tsx)에서 제목의 Enter는 제출하지 않고 설명의 Enter는 줄을 바꾼다. Create PR을 눌러 제출한다.

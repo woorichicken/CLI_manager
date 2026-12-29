@@ -1,0 +1,79 @@
+/*
+ * The chat's buttons and fields on the phone. The Mac draws them with components/ui; the phone has its own look
+ * (docs/design), so the parts' own style is taken off here and the chat's put on. Before phone.css, which sizes some
+ * of them for a finger.
+ */
+.phone-session-body :where(.chat-find, .chat-prompt, .chat-queued, .chat-turn, .chat-reply-card, .chat-busy-draft, .chat-confirm, .chat-fork-notice, [data-testid='chat-fork-dialog']) .ds-focus:where(button) {
+    all: unset;
+    box-sizing: border-box;
+    position: relative;
+    display: inline-block;
+    margin: 0;
+    text-align: center;
+    cursor: pointer;
+    outline: revert;
+}
+/* the parts brighten under the pointer */
+.phone-session-body .chat-view .ds-focus:where(button) { filter: none; }
+/* a copy that failed */
+.phone-session-body { --ds-danger: #f87171; }
+html[data-phone-theme='light'] .phone-session-body { --ds-danger: #c01f37; }
+.phone-session-body .chat-view :is(.chat-queued-actions, .chat-copy-answer) button.text-ds-danger { color: var(--ds-danger); }
+
+.phone-session-body .chat-find { border: 1px solid var(--chat-line); border-radius: 8px; }
+.phone-session-body .chat-find > :first-child { display: contents; color: var(--chat-faint); }
+.phone-session-body .chat-find > :first-child > svg { width: 13px; height: 13px; }
+.phone-session-body .chat-find input { min-width: 0; color: var(--chat-fg); font-size: 12px; }
+.phone-session-body .chat-find-button { padding: 2px; border-radius: 4px; color: var(--chat-dim); }
+.phone-session-body .chat-find-button:hover:not(:disabled) { color: var(--chat-fg); background: var(--chat-soft); }
+.phone-session-body .chat-find-button:disabled { opacity: 0.4; }
+
+.phone-session-body .chat-prompt-custom { gap: 6px; }
+.phone-session-body .chat-prompt-custom input { flex: 1; width: auto; min-width: 0; height: auto; background: var(--chat-code-bg); border: 1px solid var(--chat-line); border-radius: 6px; padding: 5px 8px; color: var(--chat-fg); font: inherit; outline: revert; outline-offset: 0; }
+.phone-session-body .chat-prompt-custom button { padding: 4px 10px; border-radius: 6px; border: 1px solid var(--chat-line); }
+.phone-session-body .chat-prompt-multi-submit { align-self: flex-start; padding: 4px 12px; border-radius: 6px; border: 1px solid rgba(96, 165, 250, 0.6); background: rgba(96, 165, 250, 0.14); }
+.phone-session-body :is(.chat-prompt-custom button, .chat-prompt-multi-submit):disabled { opacity: 0.5; }
+.phone-session-body .chat-prompt-picked button { display: inline-flex; align-items: center; gap: 3px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--chat-line); }
+.phone-session-body .chat-prompt-picked button svg { width: 12px; height: 12px; }
+
+.phone-session-body .chat-busy-draft-actions { gap: 6px; }
+.phone-session-body .chat-busy-draft-button { padding: 5px 10px; min-height: 30px; border-radius: 6px; border: 1px solid var(--chat-line); color: var(--chat-fg); background: var(--chat-soft); }
+.phone-session-body .chat-busy-draft-button.is-danger { border-color: rgba(248, 113, 113, 0.6); color: #fecaca; background: rgba(185, 28, 28, 0.35); }
+
+.phone-session-body .chat-confirm-actions { gap: 6px; }
+.phone-session-body .chat-confirm-actions button { padding: 4px 10px; border-radius: 6px; border: 1px solid var(--chat-line); }
+.phone-session-body .chat-confirm-actions .chat-confirm-primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+.phone-session-body .chat-confirm-actions button:disabled { opacity: 0.5; }
+
+.phone-session-body .chat-queued-actions { gap: 2px; }
+.phone-session-body .chat-queued-actions button { display: inline-flex; align-items: center; gap: 3px; padding: 2px 6px; border-radius: 6px; font-size: 0.78em; color: var(--chat-dim); }
+.phone-session-body .chat-queued-actions button svg { width: 12px; height: 12px; }
+.phone-session-body .chat-queued-actions button:hover:not(:disabled) { color: var(--chat-fg); background: var(--chat-soft); }
+.phone-session-body .chat-queued-actions button:disabled { opacity: 0.5; }
+
+.phone-session-body .chat-turn-foot { gap: 0 5px; }
+/* the names the Mac's quiet icons ask for, important there */
+.phone-session-body .chat-copy-answer { flex-wrap: nowrap; gap: 2px; --ds-ink-2: var(--chat-faint); --ds-success: var(--chat-faint); }
+.phone-session-body .chat-copy-answer button { margin: 0 !important; color: var(--chat-faint); padding: 2px; border-radius: 4px; }
+.phone-session-body .chat-copy-answer button svg { width: 12px; height: 12px; }
+.phone-session-body .chat-copy-answer button:hover { color: var(--chat-fg); background: var(--chat-soft); }
+.phone-session-body .chat-copy-answer .chat-reply-button { display: inline-flex; align-items: center; gap: 5px; padding: 1px 6px; color: var(--chat-fg); }
+
+.phone-session-body .chat-reply-remove { flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px; color: var(--chat-dim); }
+.phone-session-body .chat-reply-remove:hover { color: var(--chat-fg); background: var(--chat-soft); }
+
+.phone-session-body [data-testid='chat-fork-dialog'] { background: rgba(0, 0, 0, 0.45); }
+.phone-session-body [data-testid='chat-fork-dialog'] > [role='dialog'] { max-width: 460px; padding: 14px 16px; border-radius: 10px; background: var(--chat-bg); border-color: var(--chat-line); color: inherit; font-size: 0.92em; line-height: inherit; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); }
+.phone-session-body [data-testid='chat-fork-dialog'] > [role='dialog'] > :first-child { margin-bottom: 10px; font-size: inherit; line-height: inherit; }
+.phone-session-body [data-testid='chat-fork-dialog'] > [role='dialog'] > :last-child { margin-top: 10px; gap: 6px; }
+.phone-session-body [data-testid='chat-fork-dialog'] button { padding: 5px 12px; border-radius: 6px; border: 1px solid var(--chat-line); }
+.phone-session-body button[data-testid='chat-fork-submit'] { background: #2563eb; border-color: #2563eb; color: #fff; }
+.phone-session-body .chat-fork-form { gap: 10px; }
+.phone-session-body .chat-fork-scope legend { margin-bottom: 2px; font-size: 0.86em; }
+.phone-session-body :is(.chat-fork-scope small, .chat-fork-note) { font-size: 0.86em; line-height: 1.4; }
+.phone-session-body .chat-fork-form > :has(textarea) label { color: var(--chat-dim); font-size: 0.9em; line-height: inherit; }
+.phone-session-body .chat-fork-form textarea { resize: vertical; min-height: 64px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--chat-line); background: var(--chat-soft); color: var(--chat-fg); font: inherit; font-size: 0.945em; outline: revert; outline-offset: 0; }
+.phone-session-body .chat-fork-notice button { color: #94a3b8; flex-shrink: 0; }
+.phone-session-body .chat-fork-notice button svg { width: 13px; height: 13px; margin-top: 2px; color: #93c5fd; }
+.phone-session-body .chat-fork-notice[data-state='rejected'] button svg { color: #fca5a5; }
+.phone-session-body .chat-fork-notice .chat-fork-show { color: #93c5fd; text-decoration: underline; }

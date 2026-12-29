@@ -3,6 +3,7 @@ import { ExternalLink, MessageSquareText, MessagesSquare, Trash2, X } from 'luci
 import type { ChatThread } from '../../../../shared/conversation'
 import { threadDisplayName } from './threadTurns'
 import { clearMemoHost, setMemoHost } from '../memoHosts'
+import { Button, Input } from '../ui'
 import type { PanelStatus } from '../../utils/sessionPeek'
 
 const STATUS_WORDS: Record<PanelStatus, string> = { working: 'Working', waiting: 'Waiting for you', idle: 'Idle', exited: 'Exited' }
@@ -81,7 +82,7 @@ function ThreadName({ name, onRename }: { name: string; onRename?: (name: string
         void onRename(next).then((ok) => { if (!ok) setSaved(null) }, () => setSaved(null))
     }
     return (
-        <input ref={field} className="chat-thread-panel-name-input" data-testid="chat-thread-rename-input" aria-label="Thread name" value={draft}
+        <Input ref={field} className="-my-[3px]" data-testid="chat-thread-rename-input" aria-label="Thread name" value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onBlur={() => finish(true)}
             onKeyDown={(event) => {
@@ -237,15 +238,15 @@ export function ThreadPanel({ thread, onClose, onOpenSession, onRename, onEnd, s
                     {titleExtra}
                 </div>
                 <div className="chat-thread-panel-actions">
-                    {onOpenSession && <button type="button" className="chat-thread-open-session" data-testid="chat-thread-open-session" onClick={onOpenSession} title={session ? 'Go to the session (this tab goes behind)' : 'Open as session'}>
-                        <ExternalLink size={12} aria-hidden="true" /> {session ? 'Go to session' : 'Open as session'}
-                    </button>}
-                    {onEnd && <button type="button" className="chat-thread-open-session chat-thread-panel-end" data-testid="chat-thread-end" title="End the thread's session — asks first while its agent runs" onClick={onEnd}>
-                        <Trash2 size={12} aria-hidden="true" /> End thread
-                    </button>}
-                    <button type="button" className="chat-thread-panel-close" data-testid="chat-thread-panel-close" title={session ? 'Close (Esc)' : 'Close the panel (Esc) — the thread stays'} aria-label={session ? 'Close session panel' : 'Close thread'} onClick={onClose}>
-                        <X size={16} aria-hidden="true" />
-                    </button>
+                    {onOpenSession && <Button data-testid="chat-thread-open-session" onClick={onOpenSession} title={session ? 'Go to the session (this tab goes behind)' : 'Open as session'}>
+                        <ExternalLink aria-hidden="true" /> {session ? 'Go to session' : 'Open as session'}
+                    </Button>}
+                    {onEnd && <Button variant="danger" data-testid="chat-thread-end" title="End the thread's session — asks first while its agent runs" onClick={onEnd}>
+                        <Trash2 aria-hidden="true" /> End thread
+                    </Button>}
+                    <Button iconOnly className="absolute right-2 top-2" data-testid="chat-thread-panel-close" title={session ? 'Close (Esc)' : 'Close the panel (Esc) — the thread stays'} aria-label={session ? 'Close session panel' : 'Close thread'} onClick={onClose}>
+                        <X aria-hidden="true" />
+                    </Button>
                 </div>
                 <div className="chat-thread-panel-status">
                     <span className="chat-thread-status-dot" data-testid="chat-thread-status-dot" data-status={thread.status} aria-hidden="true" />

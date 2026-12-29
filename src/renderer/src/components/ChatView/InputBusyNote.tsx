@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
+import { Button } from '../ui'
 
 interface InputBusyNoteProps {
     /** What the agent's input box holds — the refusal's `draft`. */
@@ -25,21 +26,21 @@ export function InputBusyNote({ draft, onClearAndSend, onDismiss }: InputBusyNot
             {confirming ? (
                 <div className="chat-busy-draft-actions">
                     <span className="chat-busy-draft-ask">Clear it? Someone at the Mac may be typing it.</span>
-                    <button type="button" className="chat-busy-draft-button is-danger" data-testid="chat-input-busy-confirm" onClick={onClearAndSend}>
+                    <Button variant="danger" confirming className="chat-busy-draft-button is-danger" data-testid="chat-input-busy-confirm" onClick={onClearAndSend}>
                         Clear and send
-                    </button>
-                    <button type="button" className="chat-busy-draft-button" data-testid="chat-input-busy-keep" onClick={() => setConfirming(false)}>
+                    </Button>
+                    <Button className="chat-busy-draft-button" data-testid="chat-input-busy-keep" onClick={() => setConfirming(false)}>
                         Keep it
-                    </button>
+                    </Button>
                 </div>
             ) : (
                 <div className="chat-busy-draft-actions">
-                    <button type="button" className="chat-busy-draft-button" data-testid="chat-input-busy-clear" onClick={() => setConfirming(true)}>
+                    <Button className="chat-busy-draft-button" data-testid="chat-input-busy-clear" onClick={() => setConfirming(true)}>
                         Clear and send…
-                    </button>
-                    <button type="button" className="chat-busy-draft-button" data-testid="chat-input-busy-dismiss" onClick={onDismiss}>
+                    </Button>
+                    <Button className="chat-busy-draft-button" data-testid="chat-input-busy-dismiss" onClick={onDismiss}>
                         Not now
-                    </button>
+                    </Button>
                 </div>
             )}
         </div>

@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
-import { AlertTriangle, Bot, Check, Copy, CornerUpLeft, FileText, GitFork, Hammer, Link2, Star } from 'lucide-react'
+import { AlertTriangle, Bot, Check, CircleAlert, CornerUpLeft, FileText, GitFork, Hammer, Link2, Star } from 'lucide-react'
 import type { ChatAgent, ChatThread, ConversationTurn } from '../../../../shared/conversation'
 import { STAR_NOTE_MAX } from '../../../../shared/stars'
 import { Markdown } from './markdown/Markdown'
@@ -10,9 +10,13 @@ import { answerForAgent, answerMeta, clockTime, copyableUserWords, formatElapsed
 import { InlineDocuments } from './InlineDocuments'
 import { ThreadChip } from './ThreadChip'
 import type { StarPlace } from './useStars'
+import { Button, CopyButton, Input } from '../ui'
 
 const AGENT_NAMES: Record<ChatAgent, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode' }
 const COPIED_MS = 1500
+/** A quiet shared button as high as the foot's line: 28px to press, no room taken over or under it. */
+const FOOT_BUTTON = '-my-1.5 !border-0'
+const FOOT_ICON = `${FOOT_BUTTON} !text-ds-ink-2`
 
 let turnFormatters: { time: Intl.DateTimeFormat; day: Intl.DateTimeFormat } | undefined
 
@@ -207,8 +211,9 @@ export const ChatTurn = memo(function ChatTurn({
                 )}
                 {answer && settled && onFork && (
                     <span className="chat-copy-answer">
-                        <button
-                            type="button"
+                        <Button
+                            iconOnly
+                            className={FOOT_ICON}
                             data-testid="chat-fork"
                             title="Reply in thread (Shift+click for options)"
                             aria-label="Reply in thread"
@@ -216,8 +221,8 @@ export const ChatTurn = memo(function ChatTurn({
                             onMouseDown={(event) => event.preventDefault()}
                             onClick={(event) => onFork(index, event.shiftKey)}
                         >
-                            <GitFork size={12} />
-                        </button>
+                            <GitFork />
+                        </Button>
                     </span>
                 )}
             </div>
@@ -273,9 +278,9 @@ function StarPlaceChip({ place }: { place: StarPlace }) {
 function StarButton({ starred, onPress }: { starred: boolean; onPress: () => void }) {
     const label = starred ? 'Remove star' : 'Star this message'
     return (
-        <button
-            type="button"
-            className="chat-star"
+        <Button
+            iconOnly
+            className={`chat-star ${FOOT_BUTTON} ${starred ? '!text-amber-400' : '!text-ds-ink-2'}`}
             data-testid="chat-star"
             title={starred ? label : `${label} — the ★ in the sidebar lists them`}
             aria-label={label}
@@ -283,8 +288,8 @@ function StarButton({ starred, onPress }: { starred: boolean; onPress: () => voi
             onMouseDown={(event) => event.preventDefault()}
             onClick={(event) => { if (event.detail < 2) onPress() }}
         >
-            <Star size={12} fill={starred ? 'currentColor' : 'none'} />
-        </button>
+            <Star fill={starred ? 'currentColor' : 'none'} />
+        </Button>
     )
 }
 
@@ -312,9 +317,9 @@ function StarNoteBox({ onDone }: { onDone: (text: string | null) => void }) {
         return () => window.clearTimeout(timer)
     }, [touched])
     return (
-        <input
+        <Input
             type="text"
-            className="chat-star-note"
+            className="chat-star-note -my-1.5 !w-[220px] max-w-full"
             data-testid="chat-star-note"
             value={text}
             maxLength={STAR_NOTE_MAX}
@@ -336,44 +341,41 @@ function StarNoteBox({ onDone }: { onDone: (text: string | null) => void }) {
 
 function ReplyButton({ target, onReply }: { target: 'answer' | 'message'; onReply: () => void }) {
     return (
-        <button type="button" className="chat-reply-button" data-testid="chat-reply" title={`Reply — quotes this ${target} in your next message`}
+        <Button className={`chat-reply-button ${FOOT_BUTTON}`} data-testid="chat-reply" title={`Reply — quotes this ${target} in your next message`}
             onMouseDown={(event) => event.preventDefault()} onClick={onReply}>
-            <CornerUpLeft size={12} aria-hidden="true" /> Reply
-        </button>
+            <CornerUpLeft aria-hidden="true" /> Reply
+        </Button>
     )
 }
 
 function UserMessageActions({ text, star, starred, onReply }: { text: string; star?: ReactNode; starred: boolean; onReply?: () => void }) {
-    const [copied, setCopied] = useState(false)
-    const copy = async (): Promise<void> => {
-        try {
-            await navigator.clipboard.writeText(text)
-            setCopied(true)
-            window.setTimeout(() => setCopied(false), COPIED_MS)
-        } catch {
-            setCopied(false)
-        }
-    }
     return (
         <span className="chat-copy-answer chat-copy-mine" data-starred={starred || undefined}>
             {onReply && <ReplyButton target="message" onReply={onReply} />}
             {star}
-            <button type="button" data-testid="chat-copy-mine" title="Copy your message" aria-label="Copy your message" onClick={() => void copy()}>
-                {copied ? <Check size={12} /> : <Copy size={12} />}
-            </button>
+            <CopyButton keepWidth className="-my-1.5" data-testid="chat-copy-mine" label="your message" value={text} />
         </span>
     )
 }
+
+type CopyKind = 'text' | 'agent' | 'meta'
 
 /**
  * Copy an answer as Markdown (what the agent wrote) or as plain text (what the chat shows: the
  * rendered words, without `**` and fences) — ovis "Copy an answer as Markdown or plain text".
  */
 function CopyAnswer({ markdown, forAgent, meta }: { markdown: string; forAgent?: () => string; meta?: () => string }) {
-    const [copied, setCopied] = useState<'md' | 'text' | 'agent' | 'meta' | null>(null)
+    const [result, setResult] = useState<{ kind: CopyKind; copied: boolean; id: number } | null>(null)
+    const attempt = useRef(0)
+    const timer = useRef(0)
+    useEffect(() => () => {
+        attempt.current++
+        window.clearTimeout(timer.current)
+    }, [])
     const anchor = useRef<HTMLSpanElement>(null)
-    const copy = async (kind: 'md' | 'text' | 'agent' | 'meta'): Promise<void> => {
-        let text = markdown
+    const copy = async (kind: CopyKind): Promise<void> => {
+        const id = ++attempt.current
+        let text = ''
         if (kind === 'agent' && forAgent) text = forAgent()
         if (kind === 'meta' && meta) text = meta()
         if (kind === 'text') {
@@ -381,33 +383,38 @@ function CopyAnswer({ markdown, forAgent, meta }: { markdown: string; forAgent?:
             const answers = turn ? Array.from(turn.querySelectorAll<HTMLElement>('[data-testid="chat-answer"]')) : []
             text = answers.map((element) => element.innerText.trim()).join('\n\n')
         }
+        let copied = false
         try {
             await navigator.clipboard.writeText(text)
-            setCopied(kind)
-            window.setTimeout(() => setCopied(null), COPIED_MS)
+            copied = true
         } catch {
-            setCopied(null)
+            // refused, or a page without a clipboard: the button says so
+        }
+        if (attempt.current !== id) return
+        window.clearTimeout(timer.current)
+        setResult({ kind, copied, id })
+        timer.current = window.setTimeout(() => setResult(null), COPIED_MS)
+    }
+    const button = (kind: CopyKind, icon: ReactNode) => {
+        const shown = result?.kind === kind ? result : null
+        return {
+            className: `${FOOT_BUTTON} ${!shown ? '!text-ds-ink-2' : shown.copied ? '!text-ds-success' : '!text-ds-danger'}`,
+            onClick: () => void copy(kind),
+            children: !shown ? icon : shown.copied ? <Check /> : <CircleAlert />
         }
     }
     return (
-        <span className="chat-copy-answer" ref={anchor}>
-            <button type="button" data-testid="chat-copy-markdown" title="Copy answer as Markdown" aria-label="Copy answer as Markdown" onClick={() => void copy('md')}>
-                {copied === 'md' ? <Check size={12} /> : <Copy size={12} />}
-            </button>
-            <button type="button" data-testid="chat-copy-text" title="Copy answer as plain text" aria-label="Copy answer as plain text" onClick={() => void copy('text')}>
-                {copied === 'text' ? <Check size={12} /> : <FileText size={12} />}
-            </button>
+        <span className="chat-copy-answer relative" ref={anchor}>
+            <span role="status" className="sr-only">{result && <span key={result.id}>{result.copied ? 'Copied' : 'Could not copy'}</span>}</span>
+            <CopyButton keepWidth className="-my-1.5" data-testid="chat-copy-markdown" label="answer as Markdown" value={markdown} />
+            <Button iconOnly data-testid="chat-copy-text" title="Copy answer as plain text" aria-label="Copy answer as plain text" {...button('text', <FileText />)} />
             {forAgent && (
                 // for another agent: the session's name and link and the turn's place and time over the answer (45127b82)
-                <button type="button" data-testid="chat-copy-for-agent" title="Copy for agent — the answer with its session link, turn and time" aria-label="Copy answer for an agent" onClick={() => void copy('agent')}>
-                    {copied === 'agent' ? <Check size={12} /> : <Bot size={12} />}
-                </button>
+                <Button iconOnly data-testid="chat-copy-for-agent" title="Copy for agent — the answer with its session link, turn and time" aria-label="Copy answer for an agent" {...button('agent', <Bot />)} />
             )}
             {meta && (
                 // which answer, without it (952d50ec): the session link, its place and time — the agent reads it there
-                <button type="button" data-testid="chat-copy-meta" title="Copy link — the session link, turn and time, without the answer" aria-label="Copy a link to this answer" onClick={() => void copy('meta')}>
-                    {copied === 'meta' ? <Check size={12} /> : <Link2 size={12} />}
-                </button>
+                <Button iconOnly data-testid="chat-copy-meta" title="Copy link — the session link, turn and time, without the answer" aria-label="Copy a link to this answer" {...button('meta', <Link2 />)} />
             )}
         </span>
     )

@@ -1148,7 +1148,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                     <div className="chat-star-pick" data-testid="chat-star-pick" role="status">
                         <Star size={14} fill="currentColor" aria-hidden="true" />
                         <span className="chat-star-pick-words">Click the message the star should move to</span>
-                        <button type="button" data-testid="chat-star-pick-cancel" onClick={starPick.cancel}>Cancel <kbd>Esc</kbd></button>
+                        <Button className="-my-1" data-testid="chat-star-pick-cancel" onClick={starPick.cancel}>Cancel <kbd>Esc</kbd></Button>
                     </div>
                 )}
                 <div className="chat-scroll" ref={scroller} tabIndex={-1} onScroll={onScroll} onClick={showMineInPlace} data-star-picking={starPick ? 'true' : undefined}

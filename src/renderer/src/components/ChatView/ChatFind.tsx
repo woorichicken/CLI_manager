@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { ChevronDown, ChevronUp, Search, X } from 'lucide-react'
+import { ChevronDown, ChevronUp, X } from 'lucide-react'
+import { Button, FindField } from '../ui'
 import { chatZoom } from './chatZoom'
 
 /** The Custom Highlight API names (chat.css paints them): every match, and the one being read. */
@@ -204,16 +205,16 @@ export function ChatFind({ scroller, version, focusKey, partial, onClose }: {
 
     return (
         <div className="chat-find" role="search" data-testid="chat-find">
-            <Search size={13} className="chat-find-icon" aria-hidden="true" />
-            <input
+            <FindField
                 ref={input}
-                type="text"
+                label="Find in this chat"
                 value={query}
+                // the bar's own × closes it: a second one in the field would read as the same button
+                clearable={false}
+                className="w-[176px]"
                 data-testid="chat-find-input"
-                placeholder="Find in this chat"
-                aria-label="Find in this chat"
                 spellCheck={false}
-                onChange={(event) => setQuery(event.target.value)}
+                onChange={setQuery}
                 onKeyDown={(event) => {
                     if (event.key === 'Escape') {
                         event.preventDefault()
@@ -236,15 +237,15 @@ export function ChatFind({ scroller, version, focusKey, partial, onClose }: {
                     shown turns
                 </span>
             )}
-            <button type="button" className="chat-find-button" data-testid="chat-find-prev" title="Previous match (⇧Enter)" aria-label="Previous match" disabled={matches.length === 0} onClick={() => step(-1)}>
-                <ChevronUp size={14} />
-            </button>
-            <button type="button" className="chat-find-button" data-testid="chat-find-next" title="Next match (Enter)" aria-label="Next match" disabled={matches.length === 0} onClick={() => step(1)}>
-                <ChevronDown size={14} />
-            </button>
-            <button type="button" className="chat-find-button" data-testid="chat-find-close" title="Close (Esc)" aria-label="Close find" onClick={onClose}>
-                <X size={14} />
-            </button>
+            <Button iconOnly className="chat-find-button" data-testid="chat-find-prev" title="Previous match (⇧Enter)" aria-label="Previous match" disabled={matches.length === 0} onClick={() => step(-1)}>
+                <ChevronUp />
+            </Button>
+            <Button iconOnly className="chat-find-button" data-testid="chat-find-next" title="Next match (Enter)" aria-label="Next match" disabled={matches.length === 0} onClick={() => step(1)}>
+                <ChevronDown />
+            </Button>
+            <Button iconOnly className="chat-find-button" data-testid="chat-find-close" title="Close (Esc)" aria-label="Close find" onClick={onClose}>
+                <X />
+            </Button>
         </div>
     )
 }
