@@ -6,6 +6,7 @@ import path from 'path'
 import { REPO_ROOT, LaunchResult, chooseSidebarView, closeApp, expectFakeAgents, fakeAgentShell, launchAppWithWorkspaces, resizeMainWindow, setMainWindowSeen } from './helpers'
 import { claudeProjectSlug } from '../../src/main/TranscriptReader'
 import { createBotHome } from '../../src/main/botHomes'
+import { screenShowsInputBox } from '../../src/main/screenLines'
 import { botPreamble, withBotPreamble } from '../../src/shared/bots'
 
 /**
@@ -54,6 +55,13 @@ function apiFor(home: string) {
         const text = await res.text()
         return { status: res.status, json: (text ? JSON.parse(text) : null) as T }
     }
+}
+
+async function waitForInputBox(api: ReturnType<typeof apiFor>, sessionId: string): Promise<void> {
+    await expect.poll(
+        async () => screenShowsInputBox((await api('GET', `/v1/sessions/${sessionId}/output?mode=screen`)).json.lines ?? []),
+        { message: 'the agent has drawn its input box', timeout: 20_000 }
+    ).toBe(true)
 }
 
 function readConfig(userDataDir: string): any {
@@ -233,6 +241,7 @@ test.describe('T615 a bot is one row you talk to', () => {
         await expect(freshChat).toBeVisible()
         await expect.poll(keysInChatOf, { timeout: 10_000 }).toBe(freshSession.id)
         await expect(freshChat.getByTestId('chat-composer')).toBeEnabled({ timeout: 20_000 })
+        await waitForInputBox(api, freshSession.id)
         await page.keyboard.type('first words')
         await page.keyboard.press('Enter')
         await expect.poll(() => screenOf(freshSession.id), { timeout: 20_000 }).toContain('ANSWER[1]')
@@ -252,6 +261,7 @@ test.describe('T615 a bot is one row you talk to', () => {
         await shot(page, 'fresh-first')
         await expect(freshChat.getByTestId('chat-composer')).toBeEnabled({ timeout: 20_000 })
         await freshChat.getByTestId('chat-composer').click()
+        await waitForInputBox(api, freshSession.id)
         await page.keyboard.type('second words')
         await page.keyboard.press('Enter')
         await expect.poll(() => userTexts(freshRecord()), { timeout: 20_000 }).toEqual([withBotPreamble('fresh', 'first words'), 'second words'])
@@ -538,6 +548,7 @@ test.describe('T615 a bot is one row you talk to', () => {
         const onceChat = page.locator(`[data-testid="chat-view"][data-session-id="${second.id}"]`)
         await expect(onceChat.getByTestId('chat-composer')).toBeEnabled({ timeout: 20_000 })
         await onceChat.getByTestId('chat-composer').click()
+        await waitForInputBox(api, second.id)
         await page.keyboard.type('hello once')
         await page.keyboard.press('Enter')
         await expect.poll(() => projectUserTexts(projectDir('once')), { timeout: 20_000 }).toEqual([withBotPreamble('once', 'hello once')]).catch(softly)
@@ -581,6 +592,7 @@ test.describe('T615 a bot is one row you talk to', () => {
         const laterChat = page.locator(`[data-testid="chat-view"][data-session-id="${owed.id}"]`)
         await expect(laterChat.getByTestId('chat-composer')).toBeEnabled({ timeout: 30_000 })
         await laterChat.getByTestId('chat-composer').click()
+        await waitForInputBox(apiFor(home), owed.id)
         await page.keyboard.type('after restart')
         await page.keyboard.press('Enter')
         await expect.poll(() => projectUserTexts(projectDir('later')), { timeout: 20_000 }).toEqual([withBotPreamble('later', 'after restart')])
