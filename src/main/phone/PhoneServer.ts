@@ -577,7 +577,7 @@ export class PhoneServer {
                 this.connections.closed(entry.who)
                 this.deps.onStateChange()
             })
-            if (isTerminal) handleTerminalSocket(ws, targetId, role, this.deps, () => this.stillAllowed(access))
+            if (isTerminal) handleTerminalSocket(ws, targetId, role, this.deps, () => this.stillAllowed(access), url.searchParams.get('ended'))
             else handleChatSocket(ws, targetId, this.deps)
         })
     }

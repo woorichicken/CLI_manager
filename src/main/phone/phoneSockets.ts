@@ -30,6 +30,7 @@ export interface PhoneSocketDeps {
         writeInput(id: string, data: string): boolean
         attachedPty?(id: string): unknown
         isAlive?(id: string): boolean
+        exitedScreenId?(id: string): string | undefined
         hasTerminal?(id: string): boolean
         awaitsNewShell?(id: string): boolean
         events: TerminalEventBus
@@ -74,10 +75,14 @@ export function phoneLinesUnderway(): string[] {
  * `stillAllowed`: the access this socket was opened with, asked again before each input — a revoked
  * device's socket is only closing (ws keeps emitting its frames until the phone answers the close).
  */
-export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: PhoneRole, deps: PhoneSocketDeps, stillAllowed: () => boolean): void {
+export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: PhoneRole, deps: PhoneSocketDeps, stillAllowed: () => boolean, ended?: string | null): void {
     let ready = false
+    let exitedDuringAttach = false
+    let showingExit = false
     let closed = false
     const queued: string[] = []
+    const shellExited = (): boolean =>
+        deps.terminals.hasTerminal?.(sessionId) !== false && deps.terminals.isAlive?.(sessionId) === false && !deps.terminals.awaitsNewShell?.(sessionId)
     let detach: (() => void) | null = null
     const stopPing = keepAlive(ws)
 
@@ -96,8 +101,16 @@ export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: Pho
     const onResized = (id: string, cols: number, rows: number): void => {
         if (id === sessionId) sendMessage({ type: 'size', cols, rows })
     }
+    const reconnect = (id: string): void => {
+        if (id === sessionId) ws.close(1000, 'terminal changed')
+    }
     const onExited = (id: string): void => {
-        if (id !== sessionId) return
+        if (showingExit) return reconnect(id)
+        if (id !== sessionId || deps.terminals.awaitsNewShell?.(sessionId)) return
+        if (!ready) {
+            exitedDuringAttach = true
+            return
+        }
         sendMessage({ type: 'exit' })
         ws.close(1000, 'exited')
     }
@@ -111,6 +124,8 @@ export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: Pho
         detach?.()
         deps.terminals.events.off('resized', onResized)
         deps.terminals.events.off('exited', onExited)
+        deps.terminals.events.off('created', reconnect)
+        deps.terminals.events.off('startFailed', reconnect)
     }
     ws.on('close', cleanup)
     ws.on('error', cleanup)
@@ -119,7 +134,7 @@ export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: Pho
     let finishingLine: FinishingLine | null = null
     ws.on('message', (raw) => {
         // closing (revoked, Phone off, exited) or no longer allowed: nothing more reaches the pty
-        if (closed || ws.readyState !== ws.OPEN || !stillAllowed()) return
+        if (closed || showingExit || ws.readyState !== ws.OPEN || !stillAllowed()) return
         let message: { type?: unknown; data?: unknown; lineId?: unknown } | null = null
         try {
             message = JSON.parse(String(raw))
@@ -168,6 +183,7 @@ export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: Pho
             type: 'error', lineId, reason: 'input_refused', message: 'The terminal did not accept the input. Check the connection.'
         })
         const starting = lineId !== undefined && deps.terminals.hasTerminal?.(sessionId) === false
+        if (shellExited()) return refused(lineId)
         if (lineId !== undefined && (finishingLine || deps.terminals.awaitsNewShell?.(sessionId))) return refused(lineId)
         const pty = deps.terminals.attachedPty?.(sessionId)
         if (!deps.terminals.writeInput(sessionId, message.data)) return refused(lineId)
@@ -200,20 +216,40 @@ export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: Pho
         setTimeout(enter, PHONE_ENTER_GAP_MS)
     })
 
+    // Keep the socket idle until a new shell or a reconnect prompt. Even cached pages
+    // that cannot tell us which screen they have should not retry just because it ended.
+    const showExit = (): void => {
+        showingExit = true
+        detach?.()
+        detach = null
+        deps.terminals.events.off('resized', onResized)
+        deps.terminals.events.on('created', reconnect)
+        deps.terminals.events.on('startFailed', reconnect)
+        sendMessage({ type: 'exit' })
+    }
+    if (ended && shellExited() && deps.terminals.exitedScreenId?.(sessionId) === ended) return showExit()
+
     void deps.terminals.attachRemote(sessionId, sink).then((attached) => {
         if (closed) {
             attached?.detach()
             return
         }
+        const exited = exitedDuringAttach || shellExited()
+        if (attached) {
+            detach = attached.detach
+            sendMessage({
+                type: 'snapshot', data: attached.snapshot ?? '', cols: attached.cols, rows: attached.rows, role, lineAck: true,
+                ...(exited ? { exited: true, screenId: attached.snapshot === null ? undefined : deps.terminals.exitedScreenId?.(sessionId) } : {})
+            })
+            for (const data of queued.splice(0)) sendMessage({ type: 'output', data })
+        }
+        if (attached && exited) return showExit()
         if (!attached) {
             sendMessage({ type: 'exit' })
             ws.close(1000, 'not running')
             cleanup()
             return
         }
-        detach = attached.detach
-        sendMessage({ type: 'snapshot', data: attached.snapshot ?? '', cols: attached.cols, rows: attached.rows, role, lineAck: true })
-        for (const data of queued.splice(0)) sendMessage({ type: 'output', data })
         ready = true
     })
 }

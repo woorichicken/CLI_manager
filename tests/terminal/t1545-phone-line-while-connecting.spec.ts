@@ -235,6 +235,21 @@ test('T1545 it stays under a shell that has ended', async () => {
     await expect(send()).toBeDisabled()
 })
 
+test('T2007 a retry keeps the shell exit visible until a new screen arrives', async () => {
+    const terminal = view.page.getByTestId('phone-terminal')
+    await line().fill(MEANWHILE)
+    await call('exited')
+    await expect(terminal).toHaveAttribute('data-status', 'exited')
+    const before = await connections()
+    await call('drop')
+    await expect.poll(connections).toBe(before + 1)
+    await expect(terminal).toHaveAttribute('data-status', 'exited', { timeout: 1000 })
+    await expect(send()).toBeDisabled()
+    await screenComes(SHELL)
+    await expect(line()).toHaveValue(MEANWHILE)
+    await expect(send()).toBeEnabled()
+})
+
 test('T1545 with no screen yet the line waits, and goes once when one comes', async () => {
     await awayAndConnecting()
     await line().fill(MEANWHILE)

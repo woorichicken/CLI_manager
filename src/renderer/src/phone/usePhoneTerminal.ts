@@ -124,7 +124,9 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
             cursorBlink: false,
             allowProposedApi: true
         })
+        let ended: string | undefined
         const copy = keepDrawing(term, () => {
+            ended = undefined
             const socket = socketRef.current
             const anew = (): void => { if (socketRef.current === socket) connectAnew() }
             // on another connection the Enter would not follow its text
@@ -171,10 +173,11 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
             setLate(false)
         }
         const open = (): void => {
-            setStatus('connecting')
-            markDrawn(0)
             const number = ++connection
-            const socket = new WebSocket(socketUrl(`${PHONE_API.terminal}?session=${encodeURIComponent(sessionId)}`))
+            setStatus(current => number > 1 && current === 'exited' ? current : 'connecting')
+            markDrawn(0)
+            const known = ended ? '&ended=' + encodeURIComponent(ended) : ''
+            const socket = new WebSocket(socketUrl(`${PHONE_API.terminal}?session=${encodeURIComponent(sessionId)}${known}`))
             lineAck.current = false
             socketRef.current = socket
             socket.onmessage = (event) => {
@@ -186,6 +189,7 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
                 }
                 switch (message.type) {
                     case 'snapshot': {
+                        ended = undefined
                         lineAck.current = message.lineAck === true
                         let above = 0
                         filling = true
@@ -205,14 +209,16 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
                             if (above > 0) term.scrollLines(-above)
                             // after what arrived with it: the output held for this view follows its snapshot at once
                             term.write('', () => {
-                                if (termRef.current === term && socketRef.current === socket) markDrawn(number)
+                                if (termRef.current !== term || socketRef.current !== socket) return
+                                if (message.exited) ended = message.screenId
+                                markDrawn(number)
                             })
                             changed()
                         })
                         setSize({ cols: message.cols, rows: message.rows })
                         setRole(message.role)
-                        setStatus('live')
-                        liveSince = Date.now()
+                        setStatus(message.exited ? 'exited' : 'live')
+                        liveSince = message.exited ? 0 : Date.now()
                         break
                     }
                     case 'output':

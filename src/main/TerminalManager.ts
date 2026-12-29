@@ -1,5 +1,6 @@
 import { ipcMain, BrowserWindow } from 'electron'
 import { EventEmitter } from 'events'
+import { randomUUID } from 'crypto'
 import os from 'os'
 import { execFile, execSync } from 'child_process'
 import { existsSync } from 'fs'
@@ -269,6 +270,7 @@ export class TerminalManager {
     private sizes: Map<string, { cols: number; rows: number }> = new Map()
     /** ptys whose program has exited — they stay in `terminals` (the view keeps showing them) but their fd is closed. */
     private exitedPtys: WeakSet<object> = new WeakSet()
+    private readonly exitedScreens = new WeakMap<object, string>()
     /** The pty last attached under each id (a daemon pty by its incarnation). Only another one attaching changes it. */
     private readonly attachedPtys = new Map<string, unknown>()
     private history: TerminalHistoryProvider | null = null
@@ -1386,6 +1388,18 @@ export class TerminalManager {
         return pty !== undefined && !this.exitedPtys.has(pty)
     }
 
+    /** A phone may already have this pty's final screen. Another shell in the same session has its own. */
+    exitedScreenId(id: string): string | undefined {
+        const pty = this.terminals.get(id)
+        if (!pty || !this.exitedPtys.has(pty) || this.awaitsNewShell(id)) return undefined
+        let screen = this.exitedScreens.get(pty)
+        if (!screen) {
+            screen = randomUUID()
+            this.exitedScreens.set(pty, screen)
+        }
+        return screen
+    }
+
     showsLiveScreen(id: string): boolean {
         const ptyProcess = this.terminals.get(id)
         if (!ptyProcess || this.hostLost.has(id)) return false
@@ -1413,7 +1427,7 @@ export class TerminalManager {
     }
 
     /**
-     * A view outside Electron (the phone) attaches to a running pty — never spawns one.
+     * The phone can also read the last screen of an exited pty. Attaching never spawns one.
      * Invariant 6 as `attachView`: output queued so far goes to the views already
      * listening, output is held while the mirror is serialized, and only what came after
      * reaches `sink`. The caller confirms at once (it keeps the order itself: it sends the
@@ -1425,9 +1439,10 @@ export class TerminalManager {
         id: string,
         sink: (data: string) => void
     ): Promise<{ snapshot: string | null; cols: number; rows: number; detach: () => void } | null> {
-        if (!this.terminals.has(id)) return null
+        const pty = this.terminals.get(id)
+        if (!pty && !this.awaitsNewShell(id)) return null
         while (this.holds.has(id)) await this.waitForRelease(id)
-        if (!this.terminals.has(id)) return null
+        if (this.terminals.get(id) !== pty) return null
         this.flushOutput(id)
         const token = this.holdOutput(id)
         let sinks = this.remoteSinks.get(id)
@@ -1449,6 +1464,10 @@ export class TerminalManager {
             const current = this.remoteSinks.get(id)
             current?.delete(sink)
             if (current?.size === 0) this.remoteSinks.delete(id)
+        }
+        if (this.terminals.get(id) !== pty) {
+            detach()
+            return null
         }
         return { snapshot: snapshot?.data ?? null, cols: size.cols, rows: size.rows, detach }
     }
