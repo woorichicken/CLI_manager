@@ -493,7 +493,7 @@ theme = "dark"
             // Codex passes its payload as argv, not stdin.
             execFileSync(notify, [JSON.stringify({ type: 'agent-turn-complete', 'thread-id': 't-1' })], { env })
 
-            const files = fs.readdirSync(spool)
+            const files = fs.readdirSync(spool).filter((name) => name.startsWith('ev-'))
             expect(files).toHaveLength(3)
 
             const payloads = files.map((f) => JSON.parse(fs.readFileSync(path.join(spool, f), 'utf-8')))
@@ -529,6 +529,210 @@ theme = "dark"
             expect(result.toString()).toBe('')
         } finally {
             fs.rmSync(dir, { recursive: true, force: true })
+        }
+    })
+
+    /** A program that notes its words and runs the command it was handed on, as the Codex app's Computer Use client does. It keeps its environment to itself. */
+    function notifier(home: string, name: string): string {
+        const file = path.join(home, name)
+        fs.writeFileSync(
+            file,
+            `#!${process.execPath}
+const { spawnSync } = require('child_process')
+const depth = Number(process.env.T8_DEPTH || 0)
+const args = process.argv.slice(2)
+require('fs').appendFileSync(${JSON.stringify(path.join(home, 'ran.txt'))}, JSON.stringify([${JSON.stringify(name)}, ...args]) + '\\n')
+const at = args.indexOf('--previous-notify')
+if (at !== -1 && depth < 5) {
+    const [program, ...rest] = JSON.parse(args[at + 1])
+    spawnSync(program, [...rest, args[args.length - 1]], { env: { HOME: process.env.HOME, T8_DEPTH: String(depth + 1) } })
+}
+`
+        )
+        fs.chmodSync(file, 0o755)
+        return file
+    }
+
+    const escaped = (command: string[]): string => JSON.stringify(command).replace(/\//g, '\\/')
+    const line = (command: string[]): string => `notify = [${command.map((word) => JSON.stringify(word)).join(', ')}]\n`
+    const onFile = (fixture: Fixture): string[] => JSON.parse(fs.readFileSync(fixture.codexPath, 'utf-8').match(/^notify = (.*)$/m)![1])
+
+    let turns = 0
+
+    /** Runs what Codex would run for one turn: the names of the programs, in order. */
+    function oneTurn(fixture: Fixture): string[] {
+        const ran = path.join(fixture.home, 'ran.txt')
+        fs.rmSync(ran, { force: true })
+        const [program, ...rest] = onFile(fixture)
+        execFileSync(program, [...rest, JSON.stringify({ type: 'agent-turn-complete', 'turn-id': String(++turns) })], { env: { ...process.env, HOME: fixture.home, CLIMANAGER_SPOOL: path.join(fixture.home, '.climanager', 'events'), T8_DEPTH: '0' } })
+        return fs.existsSync(ran) ? fs.readFileSync(ran, 'utf-8').trim().split('\n').map((entry) => JSON.parse(entry)[0]) : []
+    }
+
+    const spooled = (fixture: Fixture): number => {
+        const spool = path.join(fixture.home, '.climanager', 'events')
+        const names = fs.readdirSync(spool).filter((name) => name.startsWith('ev-'))
+        for (const name of names) {
+            expect(JSON.parse(fs.readFileSync(path.join(spool, name), 'utf-8')).payload['turn-id']).toBeTruthy()
+            fs.rmSync(path.join(spool, name))
+        }
+        return names.length
+    }
+
+    test('T8 a program that puts itself on top and hands ours on: a turn ends, and is noted once', () => {
+        const fixture = setupFixture({ withExisting: false })
+        try {
+            const installer = new HookInstaller()
+            const client = notifier(fixture.home, 'client')
+            const first = [client, 'turn-ended']
+            const again = [...first, '--previous-notify', escaped(['/bin/sh', installer.codexNotifyScriptPath])]
+            fs.writeFileSync(fixture.codexPath, line(first))
+            installer.install(ALL_TARGETS)
+            for (let start = 0; start < 3; start++) {
+                fs.writeFileSync(fixture.codexPath, line(again))
+                expect(oneTurn(fixture)).toEqual(['client', 'client'])
+                expect(spooled(fixture)).toBe(1)
+                installer.install(ALL_TARGETS)
+                expect(oneTurn(fixture)).toEqual(['client'])
+                expect(spooled(fixture)).toBe(1)
+            }
+            installer.uninstall()
+            expect(onFile(fixture)).toEqual(again)
+            expect(oneTurn(fixture)).toEqual(['client', 'client'])
+        } finally {
+            fixture.restore()
+        }
+    })
+
+    test('T8 a turn that a notify starts itself is still noted', () => {
+        const fixture = setupFixture({ withExisting: false })
+        try {
+            const installer = new HookInstaller()
+            const inner = path.join(fixture.home, 'starts-a-turn')
+            fs.writeFileSync(inner, `#!/bin/sh\ncase "$1" in *own*) ;; *) /bin/sh '${installer.codexNotifyScriptPath}' '{"turn-id":"own"}' ;; esac\n`)
+            fs.chmodSync(inner, 0o755)
+            fs.writeFileSync(fixture.codexPath, line([inner]))
+            installer.install(ALL_TARGETS)
+            oneTurn(fixture)
+            expect(spooled(fixture)).toBe(2)
+        } finally {
+            fixture.restore()
+        }
+    })
+
+    test('T8 words of its own before what Codex sends do not make two turns one', () => {
+        const fixture = setupFixture({ withExisting: false })
+        try {
+            const installer = new HookInstaller()
+            fs.writeFileSync(fixture.codexPath, line([notifier(fixture.home, 'client')]))
+            installer.install(ALL_TARGETS)
+            fs.writeFileSync(fixture.codexPath, line(['/bin/sh', installer.codexNotifyScriptPath, 'tenant-42']))
+            for (let turn = 0; turn < 2; turn++) expect(oneTurn(fixture)).toEqual(['client'])
+        } finally {
+            fixture.restore()
+        }
+    })
+
+    test('T8 a turn is known again when the app has already taken its event', () => {
+        const fixture = setupFixture({ withExisting: false })
+        const home = process.env.HOME
+        try {
+            const installer = new HookInstaller()
+            fs.writeFileSync(fixture.codexPath, line([notifier(fixture.home, 'client')]))
+            installer.install(ALL_TARGETS)
+            // an event that is gone as soon as it is written
+            const tools = path.join(fixture.home, 'tools')
+            fs.mkdirSync(tools)
+            fs.writeFileSync(path.join(tools, 'mktemp'), '#!/bin/sh\ncase "$1" in */ev-*) echo /dev/null ;; *) exec /usr/bin/mktemp "$1" ;; esac\n', { mode: 0o755 })
+            const ran = path.join(fixture.home, 'ran.txt')
+            for (let time = 0; time < 2; time++) {
+                execFileSync('/bin/sh', [installer.codexNotifyScriptPath, '{"turn-id":"taken"}'], { env: { HOME: home, PATH: `${tools}:/usr/bin:/bin` } })
+            }
+            expect(fs.readFileSync(ran, 'utf-8').trim().split('\n')).toHaveLength(1)
+        } finally {
+            fixture.restore()
+        }
+    })
+
+    test('T8 something else under the name of a mark is left as it is and the turn is passed on', () => {
+        const fixture = setupFixture({ withExisting: false })
+        const home = process.env.HOME
+        try {
+            const installer = new HookInstaller()
+            fs.writeFileSync(fixture.codexPath, line([notifier(fixture.home, 'client')]))
+            installer.install(ALL_TARGETS)
+            const ran = path.join(fixture.home, 'ran.txt')
+            const times = (PATH = '/usr/bin:/bin'): number => {
+                fs.rmSync(ran, { force: true })
+                execFileSync('/bin/sh', [installer.codexNotifyScriptPath, '{"turn-id":"place"}'], { env: { HOME: home, PATH }, timeout: 5000 })
+                return fs.existsSync(ran) ? fs.readFileSync(ran, 'utf-8').trim().split('\n').length : 0
+            }
+            expect([times(), times()]).toEqual([1, 0])
+            const marks = path.join(fixture.home, '.climanager', 'events', 'climanager-turns')
+            const [name] = fs.readdirSync(marks)
+            const mark = path.join(marks, name)
+            const theirs = path.join(fixture.home, 'theirs')
+            fs.writeFileSync(theirs, 'words')
+            const clear = (): void => {
+                for (const each of fs.readdirSync(marks)) fs.rmSync(path.join(marks, each))
+            }
+            for (const put of [() => fs.writeFileSync(mark, 'words'), () => fs.symlinkSync(theirs, mark)]) {
+                clear()
+                put()
+                expect(times()).toBe(1)
+                expect(fs.readFileSync(mark, 'utf-8')).toBe('words')
+            }
+            clear()
+            const near = path.join(marks, name.replace(/\w{6}$/, 'notes!'))
+            fs.writeFileSync(near, '')
+            expect(times()).toBe(1)
+            expect(fs.existsSync(near)).toBe(true)
+
+            clear()
+            execFileSync('mkfifo', [mark])
+            expect(times()).toBe(1)
+            expect(fs.lstatSync(mark).isFIFO()).toBe(true)
+
+            // an old mark that nothing can clear does not stand in the way of a new one
+            clear()
+            fs.writeFileSync(mark, '')
+            const longAgo = new Date(Date.now() - 20 * 60 * 1000)
+            fs.utimesSync(mark, longAgo, longAgo)
+            const tools = path.join(fixture.home, 'tools')
+            fs.mkdirSync(tools)
+            fs.writeFileSync(path.join(tools, 'rm'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+            expect([times(`${tools}:/usr/bin:/bin`), times(`${tools}:/usr/bin:/bin`)]).toEqual([1, 0])
+        } finally {
+            fixture.restore()
+        }
+    })
+
+    test('T8 the marks of old turns are cleared, and an events folder that takes none still passes a turn on', () => {
+        const fixture = setupFixture({ withExisting: false })
+        const spool = path.join(fixture.home, '.climanager', 'events')
+        try {
+            const installer = new HookInstaller()
+            fs.writeFileSync(fixture.codexPath, line([notifier(fixture.home, 'client')]))
+            installer.install(ALL_TARGETS)
+            const marks = (): string[] => fs.readdirSync(path.join(spool, 'climanager-turns'))
+            oneTurn(fixture)
+            const [old] = marks()
+            const longAgo = new Date(Date.now() - 20 * 60 * 1000)
+            fs.utimesSync(path.join(spool, 'climanager-turns', old), longAgo, longAgo)
+            const theirs = ['turn-summary.txt', 'climanager-turns/notes.txt', `climanager-turns/${'a'.repeat(32)}.abcdef`, `climanager-turns/kept/${'b'.repeat(32)}.abcdef`, `climanager-turns/${'c'.repeat(32)}.notes!`].map((name) => path.join(spool, name))
+            fs.mkdirSync(path.dirname(theirs[3]))
+            for (const file of theirs) {
+                fs.writeFileSync(file, file === theirs[2] ? 'words' : '')
+                fs.utimesSync(file, longAgo, longAgo)
+            }
+            expect(oneTurn(fixture)).toEqual(['client'])
+            expect(marks()).not.toContain(old)
+            for (const file of theirs) expect(fs.existsSync(file)).toBe(true)
+
+            fs.chmodSync(spool, 0o555)
+            expect(oneTurn(fixture)).toEqual(['client'])
+        } finally {
+            fs.chmodSync(spool, 0o755)
+            fixture.restore()
         }
     })
 })
