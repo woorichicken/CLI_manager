@@ -84,6 +84,7 @@ export function ChecklistStar({ state, row = false }: { state: ReturnType<Checkl
             ref={button}
             iconOnly
             data-testid="checklist-star"
+            data-checklist-control={row ? 'star' : undefined}
             aria-label={`Star ${title}`}
             aria-pressed={starred}
             aria-disabled={busy || !!reason}

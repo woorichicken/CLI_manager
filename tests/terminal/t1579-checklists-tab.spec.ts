@@ -83,6 +83,7 @@ test('T1579 the checklists open as a tab from the header, and go behind the sess
         await expect(page.locator(TAB)).toHaveAttribute('data-active', 'true')
         await expect(chip).toHaveAttribute('aria-pressed', 'true')
         await expect(page.locator('[data-checklist-section="open"]').getByTestId('checklist-row')).toContainText(['사무실 이사', '온라인 서점 1.4 배포', '예약 앱 알림 문자', '강의 자료 정리'])
+        await page.getByRole('button', { name: /^Done \d/ }).click()
         await expect(page.locator('[data-checklist-section="done"]').getByTestId('checklist-row')).toContainText(['1.3 배포'])
         await expect(page.getByTestId('checklist-title')).toHaveText('온라인 서점 1.4 배포')
         await expect(checklistRow(page, '온라인 서점 1.4 배포').getByTestId('checklist-row-needs-you')).toHaveText('1')

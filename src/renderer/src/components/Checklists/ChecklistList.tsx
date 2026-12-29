@@ -1,5 +1,5 @@
-import React, { useEffect, useRef } from 'react'
-import { ChevronDown, Plus, Tag, X } from 'lucide-react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ChevronDown, ChevronRight, Plus, Tag, X } from 'lucide-react'
 import { ownerMacName } from '../../../../shared/sharedCrons'
 import { tagsInUse } from '../../../../shared/sessionLabels'
 import type { Workspace } from '../../../../shared/types'
@@ -12,6 +12,8 @@ import { ChecklistStar, type ChecklistStars } from './ChecklistStar'
 import { ChecklistSelectionBar } from './ChecklistSelectionBar'
 import type { ChecklistSelection } from './useChecklistSelection'
 import { NewChecklistForm, useNewChecklist } from './NewChecklistForm'
+
+const DONE_OPEN = 'checklists-done-open'
 
 interface ChecklistListProps {
     nav: CurrentChecklist
@@ -39,30 +41,49 @@ export function ChecklistList({ nav, stars, selection, workspaces, activeWorkspa
     const open = checklists.filter((list) => !isDone(list))
     const done = checklists.filter(isDone)
     const picked = current && checklistKey(current)
+    const [expanded, setExpanded] = useState(() => {
+        try { return localStorage.getItem(DONE_OPEN) === 'true' } catch { return false }
+    })
+    const toggleDone = (): void => {
+        setExpanded(!expanded)
+        try { localStorage.setItem(DONE_OPEN, String(!expanded)) } catch {}
+    }
+    const Arrow = expanded ? ChevronDown : ChevronRight
+    const selectedDone = done.filter(list => selection.lists.has(checklistKey(list))).length
+    const currentDone = current && isDone(current)
     const pickedRow = useRef<HTMLButtonElement>(null)
-    useEffect(() => pickedRow.current?.scrollIntoView({ block: 'nearest' }), [picked, current?.starred])
+    const follow = useRef<string | null>(null)
+    const followPage = (e: React.KeyboardEvent): void => {
+        if (expanded || checklists.length < 2 || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return
+        if (e.target instanceof HTMLElement) follow.current = e.target.dataset.checklistControl ?? null
+    }
+    useLayoutEffect(() => {
+        const control = follow.current
+        follow.current = null
+        const row = pickedRow.current
+        if (!control || !row || document.activeElement !== document.body) return
+        const target = row.parentElement?.querySelector<HTMLElement>(`[data-checklist-control="${CSS.escape(control)}"]`)
+        if (target && !target.matches(':disabled, [aria-disabled="true"]')) target.focus({ preventScroll: true })
+        if (document.activeElement === document.body) row.focus({ preventScroll: true })
+    }, [picked])
+    useEffect(() => pickedRow.current?.scrollIntoView({ block: 'nearest' }), [picked, current?.starred, currentDone])
 
-    const section = (title: string, lists: HeaderChecklist[]): React.ReactNode => lists.length > 0 && (
-        <section data-checklist-section={title.toLowerCase()} className="pb-3">
-            <h2 className="px-3 pt-1.5 pb-1 text-ds-meta text-ds-ink-2">{title}</h2>
-            {lists.map((list) => {
-                const key = checklistKey(list)
-                return (
-                    <ChecklistRow
-                        key={key}
-                        rowRef={key === picked ? pickedRow : undefined}
-                        list={list}
-                        star={stars(list)}
-                        selection={selection}
-                        picked={key === picked}
-                        project={workspaces.find(w => w.id === list.workspaceId)?.name}
-                        todayKey={todayKey}
-                        onPick={() => select(key)}
-                    />
-                )
-            })}
-        </section>
-    )
+    const rows = (lists: HeaderChecklist[]): React.ReactNode => lists.map((list) => {
+        const key = checklistKey(list)
+        return (
+            <ChecklistRow
+                key={key}
+                rowRef={key === picked ? pickedRow : undefined}
+                list={list}
+                star={stars(list)}
+                selection={selection}
+                picked={key === picked}
+                project={workspaces.find(w => w.id === list.workspaceId)?.name}
+                todayKey={todayKey}
+                onPick={() => select(key)}
+            />
+        )
+    })
 
     return (
         <div data-testid="checklist-list" className={`flex flex-col min-h-0 border-white/10 ${stacked ? `${stackedHeight} shrink-0 border-b` : 'w-[42%] max-w-[300px] shrink-0 border-r'}`}>
@@ -90,8 +111,25 @@ export function ChecklistList({ nav, stars, selection, workspaces, activeWorkspa
             <TagFilter nav={nav} />
             {writing && <NewChecklistForm form={form} inputRef={newRef} />}
             <div className="flex-1 min-h-0 overflow-y-auto px-1.5 scroll-py-1">
-                {section('Open', open)}
-                {section('Done', done)}
+                {open.length > 0 && (
+                    <section data-checklist-section="open" className="pb-3">
+                        <h2 className="px-3 pt-1.5 pb-1 text-ds-meta text-ds-ink-2">Open</h2>
+                        {rows(open)}
+                    </section>
+                )}
+                {done.length > 0 && (
+                    <section data-checklist-section="done" className="pb-3" onKeyDown={followPage}>
+                        <h2 className="px-3 text-ds-meta text-ds-ink-2">
+                            <button type="button" aria-expanded={expanded} onClick={toggleDone}
+                                className="ds-focus flex h-9 w-full items-center gap-2 rounded text-left hover:text-ds-ink">
+                                <Arrow size={14} aria-hidden="true" />
+                                <span className="shrink-0 font-medium">Done {done.length}</span>
+                                {!expanded && selectedDone > 0 && <span>· {selectedDone} selected</span>}
+                            </button>
+                        </h2>
+                        {rows(expanded ? done : currentDone ? [current] : [])}
+                    </section>
+                )}
             </div>
             {selection.lists.size > 0 && (
                 <ChecklistSelectionBar
@@ -166,6 +204,7 @@ function ChecklistRow({ list, star, selection, picked, project, todayKey, rowRef
     return (
         <div className="group relative">
             <input
+                data-checklist-control="checkbox"
                 type="checkbox"
                 checked={selected}
                 onChange={() => selection.toggleList(key)}
@@ -175,6 +214,7 @@ function ChecklistRow({ list, star, selection, picked, project, todayKey, rowRef
             />
             <ListRow
                 ref={rowRef}
+                data-checklist-control="row"
                 data-testid="checklist-row"
                 data-checklist-key={key}
                 selected={active ? selected : picked}
