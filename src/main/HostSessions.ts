@@ -122,7 +122,7 @@ export function isHostMetadata(value: unknown): value is IncomingHostMetadata {
 }
 
 export function applyHostMetadata(session: TerminalSession, row: IncomingHostMetadata): boolean {
-    let changed = applySessionLabels(session, { role: isSessionWorkRole(row.role) ? row.role : null, tags: row.tags })
+    let changed = applySessionLabels(session, { role: row.role === null || isSessionWorkRole(row.role) ? row.role : undefined, tags: row.tags })
     if (session.name !== row.name) {
         session.name = row.name
         changed = true

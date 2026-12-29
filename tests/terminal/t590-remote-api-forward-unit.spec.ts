@@ -363,7 +363,7 @@ test.describe('T590 remote Control API forwarding (unit)', () => {
         service.expireHostAiMarks()
         expect(aiIds()).toEqual(['s2'])
         await service.refreshHostMetadata(host.target)
-        expect(service.getSession('s1')).toMatchObject({ name: 'Updated', role: null, tags: ['fresh'], aiControlled: true })
+        expect(service.getSession('s1')).toMatchObject({ name: 'Updated', role: 'work', tags: ['fresh'], aiControlled: true })
         online = false
         await service.refreshHostMetadata(host.target)
         service.expireHostAiMarks(Date.now() + 10_000)

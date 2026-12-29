@@ -23,7 +23,7 @@ interface SessionLabelsDialogProps {
     tags: string[]
     /** Tags in use across the app, most used first — offered so a batch is not spelt two ways. */
     knownTags: string[]
-    onSave: (role: SessionWorkRole | null, tags: string[]) => Promise<string | null>
+    onSave: (role: SessionWorkRole | null | undefined, tags: string[]) => Promise<string | null>
     onCancel: () => void
 }
 
@@ -33,7 +33,7 @@ interface SessionLabelsDialogProps {
  * last one.
  */
 export function SessionLabelsDialog({ sessionName, role: initialRole, tags: initialTags, knownTags, onSave, onCancel }: SessionLabelsDialogProps) {
-    const [role, setRole] = useState<SessionWorkRole | null>(initialRole ?? null)
+    const [role, setRole] = useState<SessionWorkRole | null>()
     const [tags, setTags] = useState<string[]>(initialTags)
     const [draft, setDraft] = useState('')
     const [saving, setSaving] = useState(false)
@@ -98,7 +98,7 @@ export function SessionLabelsDialog({ sessionName, role: initialRole, tags: init
                     <div className="text-ds-meta text-ds-ink-2">Role</div>
                     <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Role">
                         {[...SESSION_WORK_ROLES, null].map(option => {
-                            const picked = role === option
+                            const picked = (role === undefined ? initialRole ?? null : role) === option
                             return (
                                 <Button
                                     key={option ?? 'none'}
@@ -203,7 +203,7 @@ export function requestEditSessionLabels(sessionId: string): void {
 
 interface SessionLabelsHostProps {
     sessions: TerminalSession[]
-    onSave: (sessionId: string, change: { role: SessionWorkRole | null; tags: string[] }) => Promise<string | null>
+    onSave: (sessionId: string, change: { role?: SessionWorkRole | null; tags: string[] }) => Promise<string | null>
 }
 
 /** Mounted once (in the sidebar); shows the editor for whichever menu asked. */
@@ -230,7 +230,7 @@ export function SessionLabelsHost({ sessions, onSave }: SessionLabelsHostProps) 
             knownTags={knownTags}
             onCancel={() => setSessionId(null)}
             onSave={async (role, tags) => {
-                const error = await onSave(session.id, { role, tags })
+                const error = await onSave(session.id, role === undefined ? { tags } : { role, tags })
                 if (!error) setSessionId(null)
                 return error
             }}
