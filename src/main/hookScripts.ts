@@ -91,10 +91,35 @@ export const CODEX_NOTIFY_SCRIPT = `#!/bin/sh
 # Records the turn-complete payload, then delegates to the previous notify.
 ${SPOOL_PREAMBLE}
 
-f=$(mktemp "$spool/ev-XXXXXXXX" 2>/dev/null)
-if [ -n "$f" ]; then
-  printf '{"climanager":{"source":"codex-notify"},"payload":%s}' "$1" > "$f" 2>/dev/null
-fi
+# The previous notify may run this script again for the same turn: once is enough.
+# Prints what the marks of this turn start with. A shell of its own: the previous notify gets its environment as it was.
+climanager_turn_file() (
+  case "$*" in *'"turn-id":'*) ;; *) exit 0 ;; esac
+  command -v find > /dev/null 2>&1 || exit 0
+  turns="$spool/climanager-turns"
+  [ ! -L "$turns" ] || exit 0
+  mkdir -p "$turns" 2>/dev/null
+  [ -r "$turns" ] || exit 0
+  # only what this script made: empty, and named by a checksum and the end mktemp gives
+  LC_ALL=C find "$turns" -maxdepth 1 -type f -size 0 -name '${'[0-9a-f]'.repeat(32)}.${'[0-9A-Za-z]'.repeat(6)}' -mmin +10 -exec rm -f {} + 2>/dev/null || :
+  if [ -x /sbin/md5 ]; then sum='/sbin/md5 -q'; else sum=md5sum; fi
+  turn=$({ printf '%s\\0' "$@" | $sum; } 2>/dev/null) || exit 0
+  [ -z "$turn" ] || printf '%s' "$turns/\${turn%% *}"
+)
+climanager_note() {
+  f=$(mktemp "$spool/ev-XXXXXXXX" 2>/dev/null)
+  if [ -n "$f" ]; then
+    # the app may have taken the event already: the write says whether it is there
+    if printf '{"climanager":{"source":"codex-notify"},"payload":%s}' "$2" 2>/dev/null > "$f" && [ -n "$1" ]; then
+      # a new file each time: nothing that is there is ever written to
+      mktemp "$1.XXXXXX" > /dev/null 2>&1 || :
+    fi
+  fi
+}
+
+f=$(climanager_turn_file "$@") || :
+if [ -n "$f" ] && [ -n "$(LC_ALL=C find "\${f%/*}" -maxdepth 1 -type f -size 0 -name "\${f##*/}.${'[0-9A-Za-z]'.repeat(6)}" -mmin -10 2>/dev/null || :)" ]; then exit 0; fi
+climanager_note "$f" "$@"
 
 ${DELEGATE_TOKEN}
 
