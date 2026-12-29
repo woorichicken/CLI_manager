@@ -1,6 +1,8 @@
 import type { PhoneRelatedResponse, PhoneRelatedRow } from '../../shared/phone'
 import type { SessionRelation, Workspace } from '../../shared/types'
 import { sessionTreeFor, type RelatedEntry, type TreeEntry } from '../../renderer/src/utils/relatedSessions'
+import type { HostReachView } from '../../shared/hostCatalog'
+import { withHostParents } from '../../renderer/src/utils/otherMacs'
 import type { SessionEntry } from '../../renderer/src/utils/sessionNavigation'
 
 /**
@@ -19,7 +21,8 @@ export function relatedForPhone(
     relations: SessionRelation[],
     listed: ReadonlyArray<SessionEntry>,
     all: ReadonlyArray<Workspace>,
-    sessionId: string
+    sessionId: string,
+    hosts: readonly HostReachView[] = []
 ): PhoneRelatedResponse | null {
     let self: SessionEntry | null = null
     for (const workspace of all) {
@@ -39,7 +42,7 @@ export function relatedForPhone(
         holder.sessions = [...holder.sessions, session]
         grouped.set(workspace.id, holder)
     }
-    const tree = sessionTreeFor(relations, sessionId, [...grouped.values()], 'newest')
+    const tree = sessionTreeFor(withHostParents(relations, entries, hosts), sessionId, [...grouped.values()], 'newest')
 
     const row = (entry: RelatedEntry, indent: number): PhoneRelatedRow => ({
         id: entry.session.id,

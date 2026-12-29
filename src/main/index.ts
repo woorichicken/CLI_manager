@@ -151,6 +151,7 @@ import { relayFeedbackRequest } from './FeedbackRelay'
 import { FeedbackModeState } from './feedbackMode'
 import { phoneLinesUnderway } from './phone/phoneSockets'
 import { setupPhone, phoneConversationListeners, type PhoneSetup } from './phone/phoneSetup'
+import { withHostParents } from '../renderer/src/utils/otherMacs'
 import { phoneListed } from './phone/phoneListed'
 import type { UsageList } from '../shared/usageList'
 import { UsageListReader } from './UsageListReader'
@@ -819,9 +820,9 @@ let refreshChatThreadSubscriptions = (): void => {}
 /** Set where the thread tick lives (app ready); the phone server reaches it through setupPhone. */
 let subscribePhoneChatThreads: (sessionId: string, onChange: () => void) => () => void = () => () => undefined
 let anchoredChatParents = new Set<string>()
-const sessionRelations = new SessionRelations(store, (visible) => {
+const sessionRelations = new SessionRelations(store, (visible, all) => {
     anchoredChatParents = chatThreadParentIds(visible)
-    broadcast(SESSION_RELATIONS_CHANNEL, visible)
+    broadcast(SESSION_RELATIONS_CHANNEL, all)
     refreshChatThreadSubscriptions()
 }, (id, bot) => checklists.keepBotAssignments(id, bot))
 anchoredChatParents = chatThreadParentIds(sessionRelations.list())
@@ -2669,9 +2670,12 @@ function noteStarsOfClosing(sessionId: string): void {
     starredMessages.sessionClosing({ id: sessionId, conversation: conversationOf(session) }, () => (waited !== undefined ? waited : isPhoneRow(sessionId) ? workspace.id : null))
 }
 
+function sidebarSource() {
+    return { workspaces: storedWorkspaces(), settings: store.get('settings') as UserSettings | undefined, folders: (store.get('folders') || []) as WorkspaceFolder[] }
+}
+
 function isPhoneRow(sessionId: string): boolean {
-    const from = { workspaces: storedWorkspaces(), settings: store.get('settings') as UserSettings | undefined, folders: (store.get('folders') || []) as WorkspaceFolder[] }
-    return phoneListed(from, sessionRelations.list()).some((entry) => entry.session.id === sessionId)
+    return phoneListed(sidebarSource(), sessionRelations.list()).some((entry) => entry.session.id === sessionId)
 }
 
 // Phone connection (Settings › Phone): a second server, off by default, set up once the app is ready.
@@ -6521,9 +6525,14 @@ app.whenReady().then(async () => {
 
     // Related sessions (the Map tab's Around · List, decision 0017). Recorded automatically by the Control API
     // (ControlApiService), added and removed by hand here.
-    ipcMain.handle('get-session-relations', () => sessionRelations.list())
+    ipcMain.handle('get-session-relations', () => sessionRelations.all())
     ipcMain.handle('add-session-relation', (_e, from: string, to: string): boolean => sessionRelations.add(from, to))
-    ipcMain.handle('remove-session-relation', (_e, a: string, b: string): boolean => sessionRelations.remove(a, b))
+    ipcMain.handle('remove-session-relation', (_e, a: string, b: string): boolean => {
+        const source = sidebarSource()
+        const present = new Set(source.workspaces.flatMap(w => w.sessions.map(s => s.id)))
+        if (a === b || !present.has(a) || !present.has(b)) return false
+        return sessionRelations.remove(a, b, stored => withHostParents(stored, phoneListed(source, stored), hostCatalog.state().hosts))
+    })
     // Recently viewed sessions (sidebar All sessions order, the Related dialog's sort): the renderer reports each session the user switches to.
     ipcMain.handle('get-recent-sessions', () => recentSessions.list())
     ipcMain.handle('push-recent-session', (_e, sessionId: string): void => {
@@ -7344,7 +7353,7 @@ app.whenReady().then(async () => {
         remoteBots: () => remoteBots.phoneList(),
         remoteBotOf: (session) => (session.remote?.hostOwned ? remoteBots.shownBotOf(session.remote.host, session.id) : undefined),
         sidebarSessionOrder: () => sidebarSessionOrder,
-        sessionRelations: () => sessionRelations.list(),
+        sessionRelations: () => sessionRelations.all(),
         // the chips under a reply (phone gap ③): the rows the Mac's `chat-threads` returns, and its tick's changes
         chatThreads: {
             read: readChatThreads,

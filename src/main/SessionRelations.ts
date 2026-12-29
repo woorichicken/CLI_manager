@@ -152,7 +152,7 @@ export class SessionRelations {
 
     constructor(
         private readonly store: RelationStore,
-        private readonly onChange: (visible: SessionRelation[]) => void = () => {},
+        private readonly onChange: (visible: SessionRelation[], all: SessionRelation[]) => void = () => {},
         private readonly onBotClosed?: (sessionId: string, name: string) => void
     ) {}
 
@@ -226,9 +226,16 @@ export class SessionRelations {
     }
 
     /** Removed by hand. Leaves a marker so the relation API does not put the pair back. */
-    remove(a: string, b: string): boolean {
+    remove(a: string, b: string, drawn?: (stored: SessionRelation[]) => SessionRelation[]): boolean {
+        const all = this.all()
+        if (drawn && !all.some(r => samePair(r, a, b))) {
+            const pair = drawn(all).find(r => samePair(r, a, b))
+            if (!pair) return false
+            this.save([...all, { from: pair.from, to: pair.to, kind: 'opened', at: Date.now(), dismissed: true }])
+            return true
+        }
         let changed = false
-        const next = this.all().map((r) => {
+        const next = all.map((r) => {
             if (!samePair(r, a, b) || r.dismissed) return r
             changed = true
             const { anchor: _anchor, standIn: _standIn, ...relation } = r
@@ -500,7 +507,7 @@ export class SessionRelations {
         if (JSON.stringify(next) !== JSON.stringify(before)) this.store.set(AWAY_SESSION_RELATIONS_KEY, next)
     }
 
-    private all(): SessionRelation[] {
+    all(): SessionRelation[] {
         const stored = this.store.get(SESSION_RELATIONS_KEY)
         return Array.isArray(stored) ? (stored as SessionRelation[]) : []
     }
@@ -515,7 +522,7 @@ export class SessionRelations {
 
     private save(next: SessionRelation[]): void {
         this.store.set(SESSION_RELATIONS_KEY, next)
-        this.onChange(next.filter((r) => !r.dismissed))
+        this.onChange(next.filter((r) => !r.dismissed), next)
     }
 }
 
