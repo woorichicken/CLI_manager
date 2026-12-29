@@ -4,6 +4,7 @@
 // CodexSessionLocator, so it is not ported. Pictures are not read (codexImageParts / codexOutputPictures return none).
 import { cutText } from "../../shared/cutText";
 import type { ConversationPart, ConversationTurn } from "../../shared/conversation";
+import { textWords, wordsOf } from "../../shared/stars";
 import { patchFiles, patchText } from "./patch";
 import { codexReadCall, codexReadSkills, selectedSkill } from "./skillActivity";
 import { trimOutput } from "./toolOutput";
@@ -80,14 +81,14 @@ function entries(text: string): RecordValue[] {
 }
 
 /** Memory blocks are metadata unless the answer quotes them in Markdown code. */
-function withoutMemoryCitations(text: string): string {
+function withoutAnswerMetadata(text: string, keepDisplay = false): string {
   const opening = "<oai-mem-citation>";
   const closing = "</oai-mem-citation>";
-  if (!text.includes(opening)) return text.trimEnd();
+  if (!text.includes(opening) && (keepDisplay || !text.includes("\ue200genui\ue202"))) return text.trimEnd();
 
   type Line = { kind: "line"; index: number; quoteDepth: number; indent: number; listIndent?: number; blank: boolean };
   type Token = Line | { kind: "fence"; index: number; marker: string; info: string; line: Line }
-    | { kind: "ticks"; index: number; size: number } | { kind: "citation"; index: number };
+    | { kind: "ticks"; index: number; size: number } | { kind: "metadata"; index: number; end?: number };
   const tokens: Token[] = [];
   const quote = /[ \t]*>[ \t]?/y;
   for (const match of text.matchAll(/([^\r\n]*)(?:\r\n?|\n|$)/g)) {
@@ -108,9 +109,10 @@ function withoutMemoryCitations(text: string): string {
     // A backtick fence's info string cannot contain backticks.
     if (marker && (marker[0] !== "`" || !info.includes("`"))) tokens.push({ kind: "fence",
       index: match.index! + offset + indent + (list?.[0].length ?? 0), marker, info, line });
-    for (const token of source.matchAll(/`+|<oai-mem-citation>/g)) {
-      tokens.push(token[0] === opening ? { kind: "citation", index: match.index! + token.index! }
-        : { kind: "ticks", index: match.index! + token.index!, size: token[0].length });
+    for (const token of source.matchAll(/`+|<oai-mem-citation>|\ue200genui\ue202\{\s*"display_automation"\s*:\s*\{\s*"(?:automation_id|jawbone_id)"\s*:\s*"[^"\ue201]+"\s*\}\s*\}\ue201/g)) {
+      const index = match.index! + token.index!;
+      if (token[0][0] === "`") tokens.push({ kind: "ticks", index, size: token[0].length });
+      else tokens.push({ kind: "metadata", index, end: token[0] === opening ? undefined : index + token[0].length });
     }
   }
   const closes = new Map<number, number>();
@@ -162,10 +164,13 @@ function withoutMemoryCitations(text: string): string {
     }
     const pair = pairs[i];
     if (pair !== undefined && pair >= 0) { i = pair; continue; }
-    if (token.kind !== "citation") continue;
+    if (token.kind !== "metadata" || (keepDisplay && token.end !== undefined)) continue;
     parts.push(text.slice(kept, token.index));
-    const close = text.indexOf(closing, token.index + opening.length);
-    kept = close === -1 ? text.length : close + closing.length;
+    if (token.end !== undefined) kept = token.end;
+    else {
+      const close = text.indexOf(closing, token.index + opening.length);
+      kept = close === -1 ? text.length : close + closing.length;
+    }
     // Metadata contents cannot open code spans or fences in the surrounding answer.
     while (i + 1 < tokens.length && tokens[i + 1]!.index < kept) i++;
   }
@@ -251,7 +256,7 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
   };
   const message = (role: "user" | "assistant", text: string, source: string, ts: string, phase?: "commentary" | "final_answer", images: ConversationPart[] = []): void => {
     const body = role === "user" ? questionReply(text) ?? text
-      : withoutMemoryCitations(text);
+      : withoutAnswerMetadata(text);
     if (!body.trim() && images.length === 0) {
       if (role === "assistant" && phase === "final_answer" && !text.trim()) {
         const last = turns.at(-1);
@@ -271,9 +276,16 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
       return;
     }
     const part: Extract<ConversationPart, { kind: "text" }> = { kind: "text", text: body, ...(phase ? { phase } : {}) };
-    const turn = role === "user" ? { role, ts: ts || null, parts: [...images, ...(body.trim() ? [part] : [])] } : assistant(ts);
+    const turn: ConversationTurn = role === "user" ? { role, ts: ts || null, parts: [...images, ...(body.trim() ? [part] : [])] } : assistant(ts);
     if (role === "user") turns.push(turn);
-    else turn.parts.push(part);
+    else {
+      const original = text.includes("\ue200genui\ue202") ? withoutAnswerMetadata(text, true) : body;
+      if (turn.codexOriginalWords || original !== body) {
+        const previous = turn.codexOriginalWords ?? wordsOf({ ...turn });
+        turn.codexOriginalWords = textWords((previous.length ? "\n\n" : "") + original, previous);
+      }
+      turn.parts.push(part);
+    }
     messages.push({ role, text: body, source, ts, paired: false, part, turn });
     if (messages.length > 8) messages.shift();
   };

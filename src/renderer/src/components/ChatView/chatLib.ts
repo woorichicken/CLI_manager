@@ -369,7 +369,7 @@ const secondOf = (ts: string | null | undefined): number => (ts ? Math.floor(Dat
 export function replyTurnIndex(turns: readonly ConversationTurn[], reply: ReplyTo, whole: boolean): number {
     if (reply.at === null && !whole) return -1
     const quote = reply.quote.replace(/…$/, '').trim()
-    const lines = quote.split('\n').map(lettersOf).filter(Boolean)
+    const linesOf = (text: string) => text.split('\n').map(lettersOf).filter(Boolean)
     const at = secondOf(reply.at)
     const mine = reply.target === 'user'
     const candidates = turns.flatMap((turn, index) => {
@@ -380,7 +380,7 @@ export function replyTurnIndex(turns: readonly ConversationTurn[], reply: ReplyT
         return mine && !copyableUserWords(turn).trim() ? [] : [index]
     })
     if (mine && reply.at !== null && candidates.length === 1) return candidates[0]
-    const matches = candidates.filter((index) => {
+    const matching = (lines: string[]) => candidates.filter((index) => {
         const turn = turns[index]
         if (mine) {
             const written = copyableUserWords(turn).replace(/\s+/g, ' ')
@@ -394,6 +394,11 @@ export function replyTurnIndex(turns: readonly ConversationTurn[], reply: ReplyT
         }
         return hasWords(source) || hasWords(source.replace(ANSWER_LINK, '$1'))
     })
+    let matches = matching(linesOf(quote))
+    if (!mine && quote.includes('\ue200genui\ue202')) {
+        const withoutMarkers = matching(linesOf(quote.replace(/\ue200genui\ue202[^\ue201]*(?:\ue201|$)/g, '')))
+        matches = [...new Set([...matches, ...withoutMarkers.filter((index) => turns[index].codexOriginalWords)])]
+    }
     return matches.length === 1 ? matches[0] : -1
 }
 

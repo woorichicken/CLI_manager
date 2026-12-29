@@ -1,7 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, ChevronUp, ClipboardList, HelpCircle, ShieldQuestion, Terminal as TerminalIcon, X } from 'lucide-react'
 import type { ChatTransport, PromptAnswer, PromptMenu, PromptOption } from '../../../../shared/conversation'
 import { Button, Input } from '../ui'
+
+const QUICK_LABEL_MAX = 12
+const APPROVAL_SETTLE_MS = 400
 
 /**
  * The agent's question menu as a card at the bottom of the chat (ovis puts it
@@ -25,6 +28,7 @@ export function PromptCard({
     transport,
     onOpenTerminal,
     onAnswered,
+    quickApprovals,
     customInComposer = false,
     picked = null,
     pickProblem = null,
@@ -39,6 +43,7 @@ export function PromptCard({
     onAnswered: () => void
     /** the chat box below takes the typed answer (a phone's question): the card leaves its own field out */
     customInComposer?: boolean
+    quickApprovals: boolean
     /** an option number typed in the composer, waiting for Enter (ovis "type its number") */
     picked?: number | null
     /** why the picked number was not answered */
@@ -48,6 +53,10 @@ export function PromptCard({
     /** a view-only phone: the card is shown, its answers are not offered */
     readOnly?: boolean
 }) {
+    const card = useRef<HTMLDivElement>(null)
+    useLayoutEffect(() => {
+        if (card.current) card.current.scrollTop = 0
+    }, [prompt.dialog])
     const [sending, setBusy] = useState(false)
     const busy = sending || readOnly
     const [refused, setError] = useState<string | null>(null)
@@ -68,6 +77,23 @@ export function PromptCard({
     const terminalOnly = openCodePermission && !prompt.answerable
     const multi = prompt.multi && prompt.answerable && prompt.submitRow !== undefined
 
+    const quick = quickApprovals && !readOnly && !collapsed && prompt.answerable && prompt.kind === 'permission' && !prompt.multi &&
+        prompt.options.length >= 2 && prompt.options.length <= 3 &&
+        prompt.options.every(option => !option.custom && !option.description && option.checked === undefined &&
+            option.label.trim() && option.label.length <= QUICK_LABEL_MAX)
+    const [ready, setReady] = useState(false)
+    const pressed = useRef<HTMLButtonElement | null>(null)
+    const timer = useRef<number | undefined>(undefined)
+    const pauseQuickAnswers = (): void => {
+        window.clearTimeout(timer.current)
+        setReady(false)
+        timer.current = window.setTimeout(() => setReady(true), APPROVAL_SETTLE_MS)
+    }
+    useLayoutEffect(() => {
+        if (quick) pauseQuickAnswers()
+        return () => window.clearTimeout(timer.current)
+    }, [quick, prompt.signature, sessionId])
+
     const answer = async (value: PromptAnswer): Promise<void> => {
         setBusy(true)
         setError(null)
@@ -82,6 +108,10 @@ export function PromptCard({
             onAnswered()
         }
     }
+    const choose = (option: PromptOption, clicks: number): void => {
+        if (busy || !prompt.answerable || (clicks > 1 && (quick || prompt.agent === 'opencode'))) return
+        void answer({ signature: prompt.signature, optionIndex: option.index })
+    }
     const toggle = (option: PromptOption): void =>
         setTicked((now) => (now.includes(option.index) ? now.filter((index) => index !== option.index) : [...now, option.index].sort((a, b) => a - b)))
     const sendTicks = (): void => {
@@ -91,8 +121,14 @@ export function PromptCard({
 
     return (
         <div
+            ref={card}
             className="chat-prompt"
             data-testid="chat-prompt-card"
+            onKeyDown={event => {
+                if (event.target instanceof HTMLButtonElement && event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
+            }}
+            onScroll={quick ? pauseQuickAnswers : undefined}
+            onWheel={quick ? pauseQuickAnswers : undefined}
             data-kind={prompt.kind}
             data-answerable={prompt.answerable ? 'true' : 'false'}
             data-collapsed={collapsed ? 'true' : 'false'}
@@ -102,6 +138,22 @@ export function PromptCard({
                 <span className="chat-prompt-question" data-testid="chat-prompt-question">
                     {prompt.question || 'The agent is waiting for an answer'}
                 </span>
+                {quick && (
+                    <div key={prompt.signature} className="chat-prompt-quick">
+                        {prompt.options.map(option => (
+                            <Button key={option.index} data-testid="chat-prompt-quick" disabled={busy || !ready}
+                                onPointerDown={event => { pressed.current = event.currentTarget.disabled ? null : event.currentTarget }}
+                                onPointerCancel={() => { pressed.current = null }}
+                                onClick={event => {
+                                    const startedHere = pressed.current === event.currentTarget
+                                    pressed.current = null
+                                    if (event.detail === 0 || startedHere) choose(option, event.detail)
+                                }}>
+                                {option.label}
+                            </Button>
+                        ))}
+                    </div>
+                )}
                 {!terminalOnly && (
                     <button
                         type="button"
@@ -144,7 +196,7 @@ export function PromptCard({
                             ))}
                         </div>
                     )}
-                    <div className="chat-prompt-options">
+                    <div key={prompt.dialog} className="chat-prompt-options">
                         {prompt.options
                             .filter((option) => !option.custom)
                             .map((option) => {
@@ -160,9 +212,9 @@ export function PromptCard({
                                         {...(box ? { role: 'checkbox', 'aria-checked': on, 'data-checked': on ? 'true' : 'false' } : {})}
                                         disabled={busy || !prompt.answerable}
                                         onClick={(event) => {
-                                            if (prompt.agent === 'opencode' && event.detail > 1) return
-                                            if (box) toggle(option)
-                                            else void answer({ signature: prompt.signature, optionIndex: option.index })
+                                            if (box) {
+                                                if (prompt.agent !== 'opencode' || event.detail <= 1) toggle(option)
+                                            } else choose(option, event.detail)
                                         }}
                                     >
                                         <span className="chat-prompt-number">
@@ -191,7 +243,10 @@ export function PromptCard({
                             className="chat-prompt-custom"
                             onKeyDown={(event) => {
                                 // the Enter that ends a Korean syllable does not answer
-                                if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.preventDefault()
+                                if ((event.key === 'Enter' || event.key === 'Escape') && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) {
+                                    event.preventDefault()
+                                    event.stopPropagation()
+                                }
                             }}
                             onSubmit={(event) => {
                                 event.preventDefault()
@@ -239,11 +294,6 @@ export function PromptCard({
                     )}
                 </div>
             )}
-            {error && (
-                <p className="chat-prompt-error" role="alert" data-testid="chat-prompt-error">
-                    {error}
-                </p>
-            )}
             <div className="chat-prompt-foot">
                 {openCodePermission && prompt.answerable && (
                     <span className="chat-prompt-why">“Always allow” is available in Terminal.</span>
@@ -257,6 +307,11 @@ export function PromptCard({
                     <TerminalIcon size={12} aria-hidden="true" /> Answer in Terminal
                 </button>
             </div>
+            {error && (
+                <p className="chat-prompt-error" role="alert" data-testid="chat-prompt-error">
+                    {error}
+                </p>
+            )}
         </div>
     )
 }

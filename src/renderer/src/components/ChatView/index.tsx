@@ -60,6 +60,7 @@ export interface ChatViewProps {
      * chat does not take the keyboard — as ovis on a phone (Composer.tsx:274-276, docs/guide.md:963).
      */
     touch?: boolean
+    phone?: boolean
     /**
      * A device paired view-only (the phone's `watch` role): the conversation is shown, and where the box
      * would be one line says why there is none — the server refuses its sends anyway (403 view_only).
@@ -206,7 +207,7 @@ function remoteTransport(base: ChatTransport, host: string): ChatTransport {
     return wrapped
 }
 
-export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, fontSize = 14, preferences = {}, touch = false, readOnly = false, canOpenFiles = true, onSessionLink, turnPage, forkedAt, embedded = false, inPanel = false, focusOnShow = true, placeholder, onOpenSessionTerminal, onRenameSession, onEndSession, isThread = false, lead, onOpenThreadSession, onShowCopied }: ChatViewProps) {
+export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, fontSize = 14, preferences = {}, touch = false, phone = false, readOnly = false, canOpenFiles = true, onSessionLink, turnPage, forkedAt, embedded = false, inPanel = false, focusOnShow = true, placeholder, onOpenSessionTerminal, onRenameSession, onEndSession, isThread = false, lead, onOpenThreadSession, onShowCopied }: ChatViewProps) {
     const firstTurns = turnPage ?? CHAT_TURN_LIMIT
     const moreTurns = turnPage ?? MORE_TURNS
     // The panel beside the Board or the Map keeps its own place: the same session's Chat may be open in the main
@@ -1106,6 +1107,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 <div
                     className="chat-main"
                     ref={chatMain}
+                    data-prompt={prompt ? true : undefined}
                     data-chat-zoom={zoom === 1 ? undefined : zoom < 1 ? 'out' : 'in'}
                     style={zoom === 1 ? undefined : ({ '--chat-zoom': zoom } as CSSProperties)}
                 >
@@ -1264,6 +1266,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                                 onConfirmPick={() => void confirmPick()}
                                 onCancelPick={() => setPicked(null)}
                                 readOnly={readOnly}
+                                quickApprovals={!touch && !phone}
                                 customInComposer={typedAnswer !== undefined}
                             />
                         )}

@@ -304,6 +304,7 @@ export function SessionScreen({
                         sessionId={session.id}
                         transport={transport}
                         fontSize={15}
+                        phone
                         touch={COARSE_POINTER}
                         preferences={chatPreferences}
                         readOnly={role === 'watch'}

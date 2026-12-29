@@ -73,10 +73,10 @@ export type StarReopenResult = { ok: true; sessionId: string } | { ok: false; me
 const FNV_OFFSET = 0x811c9dc5
 const FNV_PRIME = 0x01000193
 
-function hashWords(words: string): number {
-    let hash = FNV_OFFSET
+export function textWords(words: string, previous?: TurnWords): TurnWords {
+    let hash = previous?.hash ?? FNV_OFFSET
     for (let index = 0; index < words.length; index++) hash = Math.imul(hash ^ words.charCodeAt(index), FNV_PRIME)
-    return hash >>> 0
+    return { hash: hash >>> 0, length: (previous?.length ?? 0) + words.length }
 }
 
 function writtenWords(turn: ConversationTurn): string {
@@ -88,8 +88,7 @@ const fingerprints = new WeakMap<ConversationTurn, TurnWords>()
 export function wordsOf(turn: ConversationTurn): TurnWords {
     let words = fingerprints.get(turn)
     if (!words) {
-        const written = writtenWords(turn)
-        words = { hash: hashWords(written), length: written.length }
+        words = textWords(writtenWords(turn))
         fingerprints.set(turn, words)
     }
     return words
@@ -101,7 +100,7 @@ export function sameWords(a: TurnWords, b: TurnWords): boolean {
 
 export function startsWithWords(turn: ConversationTurn, words: TurnWords): boolean {
     const written = writtenWords(turn)
-    return written.length >= words.length && hashWords(written.slice(0, words.length)) === words.hash
+    return written.length >= words.length && textWords(written.slice(0, words.length)).hash === words.hash
 }
 
 type StarAnchor = Pick<StarredMessage, 'role' | 'turnTs' | 'turnIndex' | 'words' | 'mayGrow'>
@@ -121,12 +120,13 @@ export interface ReadTurns {
 export function findStarredTurn(star: StarAnchor, read: ReadTurns): number {
     const offset = read.totalTurns - read.turns.length
     const isAt = (turn: ConversationTurn | undefined): turn is ConversationTurn => turn !== undefined && turn.role === star.role && turn.ts === star.turnTs
+    const matches = (turn: ConversationTurn) => sameWords(wordsOf(turn), star.words) || (turn.codexOriginalWords && sameWords(turn.codexOriginalWords, star.words))
     const own = star.turnIndex - offset
     const atOwn = read.turns[own]
-    if (!read.truncated && isAt(atOwn) && (sameWords(wordsOf(atOwn), star.words) || (star.mayGrow && startsWithWords(atOwn, star.words)))) return own
+    if (!read.truncated && isAt(atOwn) && (matches(atOwn) || (star.mayGrow && startsWithWords(atOwn, star.words)))) return own
     // an unread start leaves only the time to tell messages apart
     const mayMove = read.truncated ? star.turnTs !== null : offset === 0
-    const same = mayMove ? read.turns.flatMap((turn, index) => (isAt(turn) && sameWords(wordsOf(turn), star.words) ? [index] : [])) : []
+    const same = mayMove ? read.turns.flatMap((turn, index) => (isAt(turn) && matches(turn) ? [index] : [])) : []
     if (same.length === 1) return same[0]
     if (same.length > 1) return same.includes(own) ? own : -1
     if (!star.mayGrow || !read.truncated) return -1
