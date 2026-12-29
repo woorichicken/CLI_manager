@@ -14,8 +14,38 @@
     margin-top: 5px;
     color: var(--text-tertiary);
 }
+.phone-bots-switch {
+    display: flex;
+    align-items: center;
+    padding-left: 12px;
+}
+.phone-bots-switch > button {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    color: var(--text-tertiary);
+}
 .phone-bot-sub {
     color: var(--text-tertiary);
+}
+.phone-bot-remote > .phone-host-tag {
+    max-width: 28%;
+}
+.phone-bots-list .phone-bot-sub {
+    display: flex;
+    align-items: center;
+}
+.phone-bot-sub .phone-host-tag {
+    max-width: min(40%, 96px);
+    margin-left: 0;
+}
+.phone-bot-sub .phone-row-meta {
+    color: inherit;
+}
+.phone-lead-below {
+    flex-shrink: 0;
+    white-space: pre;
 }
 .phone-bot-needs {
     flex-shrink: 0;
@@ -244,7 +274,4 @@
 .phone-bot-remote .phone-bot-count {
     font-size: 12px;
     color: var(--ph-vpillcolor-fcd34d);
-}
-.phone-bot-remote .phone-host-tag {
-    max-width: 28%;
 }

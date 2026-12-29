@@ -101,6 +101,8 @@ export function SessionList({
     onRenamed,
     onEnded,
     onChanged,
+    macName,
+    onLead,
     onOpenBotSession
 }: {
     data: PhoneSessionsResponse | null
@@ -116,6 +118,8 @@ export function SessionList({
     onEnded?: (id: string) => void
     /** a pin or a folder move the Mac kept: read the list now, not at the next poll (main orders it) */
     onChanged?: () => void
+    macName?: string
+    onLead?: (session: PhoneSession) => void
     /** a bot row's session, to show in Chat */
     onOpenBotSession?: (sessionId: string) => void
 }) {
@@ -286,7 +290,7 @@ export function SessionList({
                 </div>
             )}
             {data && !searching && onOpenBotSession && (
-                <PhoneBotsGroup data={data} activeId={activeId} canDrive={canRename} onOpened={onOpenBotSession} onItems={(bot, part) => setBotItems({ bot, part })} />
+                <PhoneBotsGroup macName={macName} onLead={onLead} data={data} activeId={activeId} canDrive={canRename} onOpened={onOpenBotSession} onItems={(bot, part) => setBotItems({ bot, part })} />
             )}
             {found && found.length === 0 && <div className="phone-empty" data-testid="phone-list-search-empty">No session matches “{query.trim()}”.</div>}
             {!data && <div className="phone-empty">Loading sessions…</div>}

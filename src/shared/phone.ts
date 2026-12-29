@@ -326,6 +326,7 @@ export interface PhoneSessionsResponse {
      * Mac, or its «Show Bots» off.
      */
     bots?: PhoneBot[]
+    leads?: Array<{ id: string; below: number }>
     remoteBots?: PhoneRemoteBot[]
     remoteBotsApiOff?: true
     remoteBotProblems?: Array<{ hostId: string; hostName: string; reason: 'offline' }>

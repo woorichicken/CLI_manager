@@ -20,6 +20,10 @@ export function usePressGuard(list: RefObject<HTMLElement | null>): { onPointerD
     useEffect(() => {
         const box = list.current
         if (!box) return
+        let scroller = box
+        while (scroller.parentElement && !/^(auto|scroll)$/.test(getComputedStyle(scroller).overflowY)) {
+            scroller = scroller.parentElement
+        }
         const parts = new WeakSet<Element>()
         const look = (): void => {
             for (const part of Array.from(box.children)) {
@@ -29,7 +33,7 @@ export function usePressGuard(list: RefObject<HTMLElement | null>): { onPointerD
             }
             for (const row of Array.from(box.querySelectorAll<HTMLElement>(ROW))) {
                 // where it stands but for the person's own scrolling
-                const top = row.getBoundingClientRect().top + box.scrollTop
+                const top = row.getBoundingClientRect().top + scroller.scrollTop
                 const { press } = row.dataset
                 const last = seen.current.get(row)
                 if (!last || Math.abs(last.top - top) > 1 || last.press !== press) seen.current.set(row, { top, press, changedAt: performance.now() })

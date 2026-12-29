@@ -9,7 +9,7 @@ import { REPO_ROOT, LaunchResult, chooseSidebarView, closeApp, launchAppWithWork
  * the Playground»). Bots are made over the Control API, each behind its own `claude` that runs chat-mock; nothing of
  * the person's own bots folder or Claude is touched.
  *
- * The first screen has no Playground (off unless turned on) and a «BOTS» heading with «+ New bot». New bot → the form
+ * The first screen has no Playground (off unless turned on) and a «Bots | Leads» heading with «+ New bot». New bot → the form
  * → the row, with the keys on it. Two bots over the API: scribe woken (awake), triage asleep (a moon, «Asleep — click to
  * talk»). A bot's home workspace is in no folder and not in the list; a row is the bot's session — nothing opens under it
  * (PR 7); no «Bots» workspace folder is made. A question on triage's item → an amber «1» on its row → a press opens
@@ -145,7 +145,7 @@ test.describe('T613 sidebar Bots section', () => {
 
         // the first screen: no Playground, the Bots section with its heading and New bot
         await expect(section).toBeVisible({ timeout: 15_000 })
-        await expect(section.locator('[data-sidebar-bots-heading]')).toHaveText('BOTS')
+        await expect(section.locator('[data-sidebar-bots-heading] [data-bots-view]')).toHaveText(['Bots', 'Leads'])
         await expect(page.getByText('PLAYGROUND', { exact: true })).toHaveCount(0)
         expect(readConfig(c.userDataDir).settings.showPlayground).toBeUndefined()
         await shot(page, 'first')

@@ -243,3 +243,25 @@ or workspace paths, totals 985 / 3,940 / 8,865 bytes from peers. With labels lik
 ids like h0, the corresponding rows add about 903 / 3,567 / 8,007 bytes
 per phone poll, with no extra HTTP request from the phone. Estimates exclude headers and initial
 connection setup. Paths and display names change the size.
+
+## Amendment 2026-12-29 — Bots and Leads share the sidebar section and the phone List
+
+A lead often has a single project and no bot home. Give those sessions the same short route into Chat
+without making a second list of bots. Show Bots controls the whole section. Each device remembers
+its choice, initially Bots. The Preview mark stays in Settings and the View menu (0022).
+
+Leads follows sidebar order. It includes sessions this Mac can open on another Mac, skips bot sessions
+on either Mac and leaves out reply threads and hidden sessions. The count includes every descendant
+in the unfiltered Tree. A press opens Chat for an agent. A shell keeps its saved view so a remote
+conversation discovered later can still open in Chat. Rename uses the shortcut’s temporary row when
+the session has no visible row. Revealing a bot returns to Bots and switching views preserves drafts.
+Switching views stops a pending sidebar wake from taking the screen. Its error still appears under
+the bot and a Talk started on the Bots tab still opens.
+
+The unselected button counts waiting leads or questions for visible bots. A folded phone group shows
+both counts. Show Session Status controls the Mac’s dots and waiting lead count. Bot questions
+always count. The phone keeps its own dots and counts regardless of the Mac’s status settings.
+Opening a lead in Chat focuses the composer on the Mac and leaves the phone keyboard down.
+The phone uses the existing sessions response for lead IDs and descendant counts, even with Tree
+turned off. In the phone List, a bot’s second line starts with its Mac’s name when known. Neither
+view starts a poll or grants new actions (T2053).

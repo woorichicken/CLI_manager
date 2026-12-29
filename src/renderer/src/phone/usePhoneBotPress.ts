@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { PHONE_API, type PhoneBotOpenResponse } from '../../../shared/phone'
 import { PhoneApiError, postJson } from './api'
 
@@ -12,6 +12,7 @@ export interface PhoneBotPress {
     /** the bot being woken */
     opening: string | null
     problem: { bot: string; text: string } | null
+    stayHere: () => void
     press: (bot: { name: string; sessionId: string | null }) => Promise<void>
 }
 
@@ -19,6 +20,7 @@ export interface PhoneBotPress {
 export function usePhoneBotPress(canDrive: boolean, onOpened: (sessionId: string) => void): PhoneBotPress {
     const [opening, setOpening] = useState<string | null>(null)
     const [problem, setProblem] = useState<{ bot: string; text: string } | null>(null)
+    const follow = useRef(false)
     const press: PhoneBotPress['press'] = async (bot) => {
         if (opening) return
         setProblem(null)
@@ -30,17 +32,18 @@ export function usePhoneBotPress(canDrive: boolean, onOpened: (sessionId: string
             setProblem({ bot: bot.name, text: 'This device can only watch — wake it from the Mac or a device that can type.' })
             return
         }
+        follow.current = true
         setOpening(bot.name)
         const before = whatIsOnScreen()
         try {
             const opened = await postJson<PhoneBotOpenResponse>(`${PHONE_API.bots}/${encodeURIComponent(bot.name)}/open`, {})
             // another session, a view or a bot's questions opened while the bot woke up stay on screen, as on the Mac
-            if (whatIsOnScreen() === before) onOpened(opened.sessionId)
+            if (follow.current && whatIsOnScreen() === before) onOpened(opened.sessionId)
         } catch (failure) {
             setProblem({ bot: bot.name, text: failure instanceof PhoneApiError ? failure.message : "Couldn't wake it — the Mac did not answer." })
         } finally {
             setOpening(null)
         }
     }
-    return { opening, problem, press }
+    return { opening, problem, press, stayHere: () => { follow.current = false } }
 }

@@ -21,6 +21,7 @@ import { chatAgentOf, DEFAULT_QUICK_REPLIES, keepQuickReplyColors, type ChatThre
 // sessions List exactly because it is computed by the same code, not a copy of it.
 import { groupBySessionFolder, orderForAllSessions, type SessionEntry } from '../../renderer/src/utils/sessionNavigation'
 import { unlistedSessionIds } from '../../renderer/src/utils/relatedSessions'
+import { sidebarLeads } from '../../renderer/src/utils/sidebarLeads'
 import { mergedForest } from '../../renderer/src/utils/otherMacs'
 import type { HostReachView } from '../../shared/hostCatalog'
 import { phoneOtherMacs } from './phoneOtherMacs'
@@ -330,6 +331,9 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         const hosts = deps.otherMacs?.() ?? []
         const forest = sidebarForest(relations, drawn, threads, hosts)
         const otherMacs = phoneOtherMacs({ hosts, forest, macs: phoneMacs(settings), maskLine })
+        const leads = deps.bots && botsShown(settings) && drawn.some(({ session }) => session.role === 'lead' && !session.bot)
+            ? sidebarLeads(drawn, threads, forest, session => !!deps.remoteBotOf?.(session)).map(({ session, below }) => ({ id: session.id, below }))
+            : []
         let bots: PhoneBot[] | undefined
         let undelivered = 0
         if (deps.bots && botsShown(settings)) {
@@ -349,6 +353,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         }
         return {
             sessions,
+            ...(leads.length ? { leads } : {}),
             ...(bots && bots.length > 0 ? { bots } : {}),
             ...(remoteBots && botsShown(settings) && deps.remoteBots ? phoneRemoteBots(deps.remoteBots(), hiddenBotNames(settings), ordered, sessions) : {}),
             ...(Object.keys(templateLogos).length > 0 ? { templateLogos } : {}),

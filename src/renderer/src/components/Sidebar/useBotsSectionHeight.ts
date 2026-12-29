@@ -55,7 +55,7 @@ function px(value: string): number {
 function measure(section: HTMLElement, content: HTMLElement): BotsHeightMetrics {
     const inner = (content.firstElementChild as HTMLElement | null) ?? content
     const heading = content.querySelector<HTMLElement>('[data-sidebar-bots-heading]')
-    const row = content.querySelector<HTMLElement>('[data-sidebar-bot-row], [data-sidebar-bots-new]')
+    const row = content.querySelector<HTMLElement>('[data-sidebar-lead], [data-sidebar-leads-empty], [data-sidebar-bot-row], [data-sidebar-bots-new]')
     const border = px(getComputedStyle(section).borderTopWidth)
     const pads = px(getComputedStyle(inner).paddingTop) + px(getComputedStyle(inner).paddingBottom)
     const headingSpace = heading ? heading.getBoundingClientRect().height + px(getComputedStyle(heading).marginBottom) : 0

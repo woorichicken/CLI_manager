@@ -712,6 +712,10 @@ export function PhoneApp() {
             changedFromList()
         }
     }
+    const openLead = (next: PhoneSession): void => {
+        if (!next.agent) return open(next)
+        openBotSession(next.id)
+    }
     const openBotSession = (sessionId: string): void => {
         setDrawer(false)
         setUsageOpen(false)
@@ -846,7 +850,7 @@ export function PhoneApp() {
                             <span className="phone-spinner" aria-hidden="true" /> Refreshing…
                         </div>
                     )}
-                    <SessionList data={data} layout={layout} activeId={session?.id ?? null} canRename={me.role === 'drive'} onOpen={open} onRenamed={renamedFromList} onEnded={sessionEnded} onChanged={changedFromList} onOpenBotSession={openBotSession} />
+                    <SessionList macName={me.macName} onLead={openLead} data={data} layout={layout} activeId={session?.id ?? null} canRename={me.role === 'drive'} onOpen={open} onRenamed={renamedFromList} onEnded={sessionEnded} onChanged={changedFromList} onOpenBotSession={openBotSession} />
                 </aside>
             )}
             {tabbarShown && (
