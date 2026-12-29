@@ -148,7 +148,7 @@ export interface TerminalEvents {
     directInput: (id: string) => void
     restoreInputFinished: (id: string) => void
     /** The app typed the command that starts or resumes the session's agent. Before `restoreInputFinished`. */
-    startCommandTyped: (id: string) => void
+    startCommandTyped: (id: string, command?: string) => void
     output: (id: string, data: string) => void
     /** `afterOutput`: another Mac's size, in its place in the output — it holds from what follows. */
     resized: (id: string, cols: number, rows: number, afterOutput?: boolean) => void
@@ -974,7 +974,7 @@ export class TerminalManager {
                 if (mode === true && this.beforeRestoredInput?.(id) === false) return
                 if (mode === true) this.writeToTerminal(id, data)
                 else this.writeInput(id, data, 'startup')
-                this.events.emit('startCommandTyped', id)
+                this.events.emit('startCommandTyped', id, data)
             } finally { this.events.emit('restoreInputFinished', id) }
         })
 

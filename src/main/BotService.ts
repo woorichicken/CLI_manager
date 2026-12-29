@@ -2,7 +2,7 @@ import { BOT_SESSION_FROM_ROW_CODE, BOT_SESSION_FROM_ROW_MESSAGE, assigneeKey, b
 import { realpathSync } from 'fs'
 import { resolve } from 'path'
 import { ControlApiError } from './ControlApiService'
-import { botExists, botHome, createBotHome, listBotNames, listIncompleteHomes, readBotNames, readBotCommand, readBotDetails, readBotSession, writeBotSession } from './botHomes'
+import { botExists, botHome, createBotHome, listBotNames, listIncompleteHomes, readBotNames, readBotCommand, readBotDetails, readBotSession, retireBotSession, writeBotSession } from './botHomes'
 import { botMemoryView, botTidyDraftPrint, botTidyRequest, tidyBotMemory, tidyRunState, undoBotMemoryTidy, type BotTidyInput, type BotTidyResult, type BotUndoResult } from './botMemory'
 import { isBotTextName, saveBotCommand, saveBotText } from './botEdit'
 import { botPictureView, pictureDataUrl, readBotPicture, readBotProfile, saveBotProfile, type BotPictureBytes, type ShrinkPng } from './botProfile'
@@ -77,6 +77,8 @@ export interface BotServiceDeps {
     /** Opens a session the Control API's way, carrying the bot mark and the lead role. */
     open(input: BotOpenInput): Promise<BotOpened>
     resumeCommand(agent: 'claude' | 'codex', conversationId: string, command: string | undefined, claudeConfigDir?: string): Promise<string>
+    /** Keep the bot's children for its next session before clearing the mark on a failed resume. */
+    parkBotChildren?(sessionId: string): void
     /** Writes `TerminalSession.bot` (null clears it) and tells the windows. */
     assign(sessionId: string, bot: string | null): void
     /** The session's shell has exited — a lead left like that is closed and the bot woken in a new session. */
@@ -438,6 +440,16 @@ export class BotService {
             held = outcome.stale
         }
         throw new ControlApiError(409, 'busy', `The session's bot kept changing while ${sessionId} was being cleared. Try again.`)
+    }
+
+    retireMissingConversation(bot: string, sessionId: string, id: string): boolean {
+        const session = this.sessionOf(bot)
+        if (session?.id !== sessionId || (session.cliSessionId && session.cliSessionId !== id)) return false
+        if (!retireBotSession(botHome(this.deps.root(), bot), id)) return false
+        this.deps.parkBotChildren?.(sessionId)
+        // Leave the shell alone. Persistently unmark it so closing or restoring it cannot save the missing id again.
+        this.deps.assign(sessionId, null)
+        return true
     }
 
     /**
