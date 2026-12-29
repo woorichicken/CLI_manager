@@ -124,7 +124,12 @@ test('T1567 a hook made in Settings reaches the sessions it is for; an agent set
         await expect(page.getByTestId('text-hook-text')).toHaveValue('Look here before you ask.\n@~/notes/ask-table.md ')
         // the window's own Save takes the open form along, also from another tab, and stays when the form cannot be saved
         const windowSave = page.locator('[data-settings-dialog]').getByRole('button', { name: 'Save', exact: true })
-        await page.getByTestId('text-hook-name').fill('')
+        const hookName = page.getByTestId('text-hook-name')
+        // fill('') selects, then presses Delete: the form's focus on its text, a frame after a file is picked, can come between
+        await expect(async () => {
+            await hookName.fill('')
+            await expect(hookName).toHaveValue('', { timeout: 500 })
+        }).toPass({ timeout: 5000 })
         await page.getByTestId('settings-category-chat').click()
         await windowSave.click()
         await expect(page.getByTestId('text-hook-problem')).toHaveText('name is required')
