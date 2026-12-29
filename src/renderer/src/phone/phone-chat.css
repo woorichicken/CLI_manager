@@ -28,6 +28,11 @@ html[data-phone-theme='light'] .phone-session-body { --ds-danger: #c01f37; }
 .phone-session-body .chat-find-button:hover:not(:disabled) { color: var(--chat-fg); background: var(--chat-soft); }
 .phone-session-body .chat-find-button:disabled { opacity: 0.4; }
 
+.phone-session-body .chat-main[data-prompt] > .chat-pinned-last { position: static; flex: none; margin: 8px 16px 4px; }
+:root[data-keyboard] .phone-session-body .chat-main[data-prompt][data-chat-zoom="in"] { --chat-reserved: 132px; }
+:root[data-keyboard] .phone-session-body .chat-main[data-prompt][data-chat-zoom="in"] > .chat-pinned-last { margin-block: 4px; max-height: calc(60px / var(--chat-zoom)); }
+:root[data-keyboard] .phone-session-body .chat-main[data-prompt][data-chat-zoom="in"] .chat-pinned-last:not([data-expanded="true"]) .chat-pinned-last-text { -webkit-line-clamp: 1; }
+:root[data-keyboard] .phone-session-body .chat-main[data-prompt][data-chat-zoom="in"] > .chat-bottom > .chat-column { padding-block: 4px; gap: 4px; }
 .phone-session-body .chat-prompt-custom { gap: 6px; }
 .phone-session-body .chat-prompt-custom input { flex: 1; width: auto; min-width: 0; height: auto; background: var(--chat-code-bg); border: 1px solid var(--chat-line); border-radius: 6px; padding: 5px 8px; color: var(--chat-fg); font: inherit; outline: revert; outline-offset: 0; }
 .phone-session-body .chat-prompt-custom button { padding: 4px 10px; border-radius: 6px; border: 1px solid var(--chat-line); }

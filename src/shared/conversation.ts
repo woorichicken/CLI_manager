@@ -19,7 +19,7 @@ import type { PluginMentionGroup } from './plugins'
 import type { ChatMac, MacMentionSetting, OpenOnMacResult } from './macMention'
 
 import type { ChatDictation } from './dictation'
-import type { StarMiss, StarredMessage, StarMoveResult, StarPick, StarResult, StarTurnRef } from './stars'
+import type { StarMiss, StarredMessage, StarMoveResult, StarPick, StarResult, StarTurnRef, TurnWords } from './stars'
 
 /** Evidence of skill activity, not a claim that the skill's workflow completed. */
 export interface SkillActivity {
@@ -89,6 +89,7 @@ export interface ConversationTurn {
     /** Last recorded assistant activity, never the next user's timestamp. */
     end_ts?: string
     parts: ConversationPart[]
+    codexOriginalWords?: TurnWords
     /**
      * When the turn finished and how long it took. Claude: its turn-end record (`turn_duration`). Codex: a turn's
      * `task_complete` without an error (`duration_ms`). OpenCode: the step that finished with `stop` (`time.completed`).
