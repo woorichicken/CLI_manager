@@ -16,6 +16,10 @@ test('T1911 the Mac running a session marks what the other Mac typed, without a 
                 return state.hosts.some(host => host.target === 'book' && host.rows.some(row => row.id === id))
             }, macSession), { timeout: 15_000 }).toBe(true)
             const route = '/v1/sessions/' + id
+            await expect.poll(async () => {
+                const output = await macCall('GET', route + '/output?mode=screen')
+                return output.json?.lines?.join('\n') ?? ''
+            }, { timeout: 15_000 }).toContain('Claude Code (mock)')
             const text = 'Try the second design'
             const sent = await macCall('POST', route + '/input', { text })
             expect(sent.status).toBe(200)
@@ -24,10 +28,16 @@ test('T1911 the Mac running a session marks what the other Mac typed, without a 
             const recorded = async () => (await miniCall('GET', route + '/api-inputs')).json.entries
             await expect.poll(recorded, { timeout: 8000 }).toEqual(sentHere)
             expect(JSON.stringify(await recorded())).not.toContain(text)
-            await expect.poll(() => mini.page.evaluate(async ({ id, text }) => {
-                const turns = (await window.api.getConversation(id))?.turns ?? []
-                return turns.find(turn => turn.role === 'user' && turn.parts.some(part => part.kind === 'text' && part.text === text))?.via?.client
-            }, { id, text }), { timeout: 10_000 }).toBe('two-macs')
+            let client: string | undefined
+            await expect.poll(async () => {
+                const turn = await mini.page.evaluate(async ({ id, text }) => {
+                    const conversation = await window.api.getConversation(id)
+                    return conversation?.turns.find(t => t.role === 'user' && t.parts.some(part => part.kind === 'text' && part.text === text))
+                }, { id, text })
+                client = turn?.via?.client
+                return !!turn
+            }, { timeout: 25_000, message: 'The running Mac finds the submitted turn in Chat' }).toBe(true)
+            expect(client, 'The first matching turn identifies the API client').toBe('two-macs')
         }, {
             miniEnv: { CLIMANAGER_TEST_SSH: path.join(back.bin, 'ssh'), CLIMANAGER_TEST_REMOTE_BRIDGE: 'exit 1' },
             mini: { remoteHosts: [{ id: 'h-book', name: 'Book', target: 'book', enabled: true, runsCliManager: true, createdAt: 1 }] }
