@@ -2146,7 +2146,9 @@ const botService: BotService = new BotService({
         controlApiService.assignSessionBot(sessionId, bot)
         if (bot === null) sessionRelations.unnoteBotSession(sessionId)
     },
+    parkBotChildren: (sessionId) => sessionRelations.forget(sessionId, { present: presentSessionIds() }),
     sessionStarted: (bot, sessionId) => {
+        if (sessionById(sessionId)?.bot !== bot) return
         sessionRelations.noteBotSession(sessionId, localBotKey(bot), presentSessionIds())
     },
     exited: (sessionId) => terminalMirror.hasExited(sessionId),
@@ -2154,6 +2156,40 @@ const botService: BotService = new BotService({
     endWaiting: (bot) => endedSessions.finishWhere((session) => session.bot === bot),
     ensureWindow: () => ensureMainWindowForCron()
 })
+
+// Observe a local Claude resume independently of the open or wake that requested it.
+terminalManager.events.on('startCommandTyped', async (id, command) => {
+    const resume = command?.match(/(?:^|\s)--resume\s+([a-f0-9-]{36})(?=\s|$)/i)?.[1]
+    if (!resume) return
+    const session = sessionById(id)
+    if (!session?.bot || session.remote || session.botPreamble || (session.cliToolName && session.cliToolName !== 'claude')) return
+    const rejected = () => terminalMirror.logicalTail(id, 12).some(line => line.trim() === `No conversation found with session ID: ${resume}`)
+    if (rejected()) return
+    let seen = false, stopped = false
+    const stop = (key: string) => { if (key === id) stopped = true }
+    const off = terminalMirror.onParsed(key => {
+        if (key !== id) return
+        if (terminalMirror.showsComposer(id)) stop(id)
+        else seen ||= rejected()
+    })
+    terminalManager.events.on('replaced', stop)
+    try {
+        const until = Date.now() + 60_000
+        while (!stopped && Date.now() < until && terminalManager.isAlive(id)) {
+            await new Promise(resolve => setTimeout(resolve, 250))
+            if (!seen || stopped || !(await controlApiService.onlyShellLeft(id))) continue
+            if (!stopped && terminalManager.isAlive(id) && botService.retireMissingConversation(session.bot, id, resume)) {
+                broadcast('session-restore-blocked', { sessionId: id, message: 'Claude could not find the previous conversation. Open the bot again to start a new one.' })
+            }
+            break
+        }
+    } catch { console.warn('[bots] Could not archive a missing conversation.') }
+    finally {
+        off()
+        terminalManager.events.off('replaced', stop)
+    }
+})
+
 const botWebhooks = new BotWebhooks({
     dir: join(app.getPath('userData'), 'bot-webhooks'),
     root: localBotsRoot,

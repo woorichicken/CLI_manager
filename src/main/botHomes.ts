@@ -454,6 +454,17 @@ export function readBotCommand(home: string): string {
     return readBotConfigCommand(home) ?? BOT_DEFAULT_COMMAND
 }
 
+// Linking first saves the exact record without replacing any earlier backup.
+export function retireBotSession(home: string, id: string): boolean {
+    const record = readBotSession(home)
+    if (record?.agent !== 'claude' || record.conversationId !== id) return false
+    const file = join(home, BOT_SESSION_FILE)
+    const previous = join(dirname(file), 'previous-session.json')
+    linkSync(file, isPlainFile(previous) ? join(dirname(file), `previous-session-${randomBytes(8).toString('hex')}.json`) : previous)
+    unlinkSync(file)
+    return true
+}
+
 export function readBotSession(home: string): BotSessionRecord | null {
     const file = join(home, BOT_SESSION_FILE)
     if (!isPlainDirectory(dirname(file)) || !isPlainFile(file)) return null
