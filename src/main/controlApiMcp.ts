@@ -710,7 +710,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'list_quick_replies',
         description:
-            "The quick replies of Settings › Chat on this Mac — the one-tap chips over an empty message box, in Chat and on its phones: each one's id, text and colour in order, whether this Mac's Chat shows them (shownInChat), and whether its phones do (shownOnPhones: only once a list is saved here; the app's default ones are not). For another Mac's, host_api with /v1/quick-replies.",
+            "The quick replies of Settings › Chat on this Mac — the one-tap chips over an empty message box, in Chat and on its phones: each one's id, text and colour in order, whether this Mac's Chat shows them (shownInChat), and whether its phones do (shownOnPhones: only once a list is saved here; the app's default ones are not). from: the Mac that was chosen as the source, null for this Mac's own; before its first list came this Mac's own is still what is listed. With a source add, update and remove are refused here. For another Mac's, host_api with /v1/quick-replies.",
         inputSchema: { type: 'object', properties: {} }
     },
     {
@@ -745,6 +745,12 @@ const TOOLS: ToolDefinition[] = [
         name: 'remove_quick_reply',
         description: 'Remove one quick reply (Settings › Chat); the others stay.',
         inputSchema: { type: 'object', properties: { reply: { type: 'string', description: 'Its id, or its text.' } }, required: ['reply'] }
+    },
+    {
+        name: 'quick_reply_source',
+        description:
+            "Whose quick replies this Mac uses: its own, or those of one other Mac of its group, which are only read here. Without from it only says which, with the Macs to choose from (macs), the list as last read, and why the last look brought none (problem). This Mac's own list is never changed by it, and until the first list came it is still used. Each Mac chooses for itself: this cannot be set on another Mac. Change it only when the user asked for it.",
+        inputSchema: { type: 'object', properties: { from: { type: 'string', description: 'A Mac of the group by id, or by name when only one has it, or "this" for this Mac\'s own list.' } } }
     },
     {
         name: 'list_keyboard_shortcuts',
@@ -1774,6 +1780,10 @@ async function callTool(
             return JSON.stringify(service.updateQuickReply(str(args, 'reply', true) ?? '', quickReplyArgs(args)), null, 1)
         case 'remove_quick_reply':
             return JSON.stringify(service.removeQuickReply(str(args, 'reply', true) ?? ''), null, 1)
+        case 'quick_reply_source': {
+            const from = str(args, 'from')
+            return JSON.stringify(service.quickReplySource(from === undefined ? undefined : { from: from === 'this' ? null : from }), null, 1)
+        }
         case 'list_keyboard_shortcuts':
             return JSON.stringify(service.keyboardShortcuts(), null, 1)
         case 'set_keyboard_shortcut':

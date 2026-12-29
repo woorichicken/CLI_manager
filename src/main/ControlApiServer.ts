@@ -788,6 +788,8 @@ export class ControlApiServer {
             route('PATCH', '/v1/quick-replies/:reply', ({ params, body }) => service.updateQuickReply(params.reply, body)),
             route('POST', '/v1/quick-replies/:reply', ({ params, body }) => service.updateQuickReply(params.reply, body)),
             route('DELETE', '/v1/quick-replies/:reply', ({ params }) => service.removeQuickReply(params.reply)),
+            route('GET', '/v1/quick-reply-source', () => service.quickReplySource()),
+            route('PATCH', '/v1/quick-reply-source', ({ body, forwarded }) => service.quickReplySource(body, forwarded)),
             route('GET', '/v1/keyboard-shortcuts', () => service.keyboardShortcuts()),
             route('GET', '/v1/keyboard-shortcuts/:action', ({ params }) => service.keyboardShortcut(params.action)),
             route('PATCH', '/v1/keyboard-shortcuts/:action', ({ params, body }) => service.setKeyboardShortcut(params.action, body)),

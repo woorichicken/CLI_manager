@@ -94,6 +94,8 @@ import { PluginInstallRequests } from './components/Plugins/PluginInstallRequest
 import { usePluginTabs, isAppPageTab, requestAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, NOTICES_TAB_ID, BOTS_TAB_ID, MEMOS_TAB_ID, CHECKLISTS_TAB_ID, browserTabOfPage, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
 import { BrowserPage, useBrowserState, type BrowserSessionChoice } from './components/Browser/BrowserPage'
 import { chatPreferencesOf } from '../../shared/conversation'
+import { chatInUse } from '../../shared/quickReplySource'
+import { useQuickReplySource } from './hooks/useQuickReplySource'
 import { openInBrowserTab } from './utils/openInBrowserTab'
 import { addToDraft } from './components/ChatView/draftStore'
 import { chatAgentOf } from '../../shared/conversation'
@@ -433,7 +435,9 @@ function App() {
         }
     })
     const memoPaper = settings.memoPaper ?? DEFAULT_MEMO_PAPER
-    const chatPreferences = useMemo(() => chatPreferencesOf({ chat: settings.chat, showProgressReports: settings.showProgressReports, macMention: settings.macMention, showDocumentsInChat: settings.showDocumentsInChat }), [settings.chat, settings.showProgressReports, settings.macMention, settings.showDocumentsInChat])
+    const quickReplySource = useQuickReplySource()
+    const chat = useMemo(() => chatInUse(settings.chat, quickReplySource?.list), [settings.chat, quickReplySource])
+    const chatPreferences = useMemo(() => chatPreferencesOf({ chat, showProgressReports: settings.showProgressReports, macMention: settings.macMention, showDocumentsInChat: settings.showDocumentsInChat }), [chat, settings.showProgressReports, settings.macMention, settings.showDocumentsInChat])
     // what a status dot shows (Settings › Sidebar, under Show Session Status): read by every row from a module store
     useEffect(() => setScreenStatusOptions({
         markUnseenDone: settings.markUnseenDone ?? true,
@@ -2555,7 +2559,7 @@ function App() {
             {/* Mounted here, not in the sidebar: a tab's menu opens it while the sidebar is closed. */}
             <SessionLabelsHost sessions={labelSessions} onSave={saveSessionLabels} />
             <StarWindow />
-            <SendToAgentHost workspaces={workspaces} relations={sessionRelations} chat={settings.chat} onOpenSession={(id) => showSessions([id])} />
+            <SendToAgentHost workspaces={workspaces} relations={sessionRelations} chat={chat} onOpenSession={(id) => showSessions([id])} />
             {/* The sidebar row's session menu for a Board card or a Map pill (fb-1203 6d9a9b3b) — works with the sidebar closed. */}
             <PageSessionMenuHost
                 workspaces={workspaces}

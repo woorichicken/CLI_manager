@@ -367,7 +367,7 @@ Two shapes on purpose (2026-12-23). A route per item changes one reply or one ac
 who read the same list both keep their change; `PATCH /v1/settings` makes a Mac's list or map what was sent, for copying
 one Mac to another and for swapping two actions' keys. Both save through the same step, so windows and phones follow.
 
-- **Quick replies** (`GET /v1/quick-replies`) → `{ quickReplies: [{ id, text, color }], shownInChat, shownOnPhones, max }`.
+- **Quick replies** (`GET /v1/quick-replies`) → `{ quickReplies: [{ id, text, color }], shownInChat, shownOnPhones, max, from }`.
   - `id` is made from the text: the same on every Mac, and new when the text changes — an edit aimed at a reply someone
     changed meanwhile is `404 quick_reply_not_found`, not a change to another one. `:reply` is the id or the text; through
     `/v1/hosts/:host/api/…` use the id, since a text with `/` cannot be a path there.
@@ -389,6 +389,14 @@ one Mac to another and for swapping two actions' keys. Both save through the sam
 - **An open Settings window** merges reply by reply and action by action (`mergeEditedList`, `mergeShortcuts`): an unsaved
   row or key stays unless the API gave that key to another action meanwhile. **A phone page on screen** compares
   `chatSettingsRev` in its 3-second session list with the one in `/me` and reads `/me` again when they differ.
+- **Another Mac's quick replies** ([0042](../decisions/0042-quick-replies-can-come-from-another-mac.md)): `PATCH /v1/quick-reply-source { "from": "<Mac>" }` makes this Mac use the list of
+  one other Mac of its group; `null` is its own again, which was not touched.
+  - `from` is the Mac that was chosen. Before its first list came, `list` is null and this Mac's own replies are what is used and listed.
+  - `problem` says how the last try to read it ended when it brought none («Last try: …», also when nothing was sent, or that it uses another Mac's list itself), or that what is used could not be saved. It does not say
+    whether that Mac can be reached now.
+  - `GET /v1/quick-replies` lists what is used here, with `from`. While a Mac is chosen `POST`, `PATCH` and `DELETE` of a reply are refused: `409 quick_replies_from_another_mac`, with `from`. `chat.quickReplies`
+    in `PATCH /v1/settings` is this Mac's own list all the same.
+  - Each Mac chooses for itself: a `PATCH` through `/v1/hosts/<host>/api` is refused.
 - Another Mac: `/v1/hosts/<host>/api/v1/quick-replies` and so on; that Mac's app must be of a version that has them (an
   older one answers `404`, or `403 setting_locked` for `chat` and `keyboard`).
 
@@ -1192,7 +1200,9 @@ in place, and no links are copied to an heir.
 | POST | `/v1/hide-rules` | `{ name, text, id?, match?, action?, enabled?, index? }` | `{ rule, rules, created }`, 201 if added, 200 on a repeat |
 | PATCH | `/v1/hide-rules/:id?rev=…` | `{ name?, text?, match?, action?, enabled?, index? }` | `{ rule, rules }`, 409 if changed |
 | DELETE | `/v1/hide-rules/:id?rev=…` | | `{ rules }`, 409 if changed |
-| GET | `/v1/quick-replies` | | `{ quickReplies: [{ id, text, color }], shownInChat, shownOnPhones, max }` ([section](#quick-replies-and-keyboard-shortcuts)) |
+| GET | `/v1/quick-replies` | | `{ quickReplies: [{ id, text, color }], shownInChat, shownOnPhones, max, from }` ([section](#quick-replies-and-keyboard-shortcuts)) |
+| GET | `/v1/quick-reply-source` | | `{ from, macs: [{ id, name }], list, problem }` ([section](#quick-replies-and-keyboard-shortcuts)) |
+| PATCH | `/v1/quick-reply-source` | `{ from }`: a Mac's id, or its name when only one has it, or null | the same. `404 mac_not_in_group` · `409 ambiguous_mac` · from another Mac `403 forwarded_call` |
 | POST | `/v1/quick-replies` | `{ text, color?, index? }` | `201` the list plus `quickReply`. `409 quick_reply_exists` · `409 quick_replies_full` |
 | PATCH | `/v1/quick-replies/:reply` | `{ text?, color?, index? }` (`POST` too) | the list plus `quickReply` — `:reply` = id or text. `404 quick_reply_not_found` · `409 quick_reply_exists` |
 | DELETE | `/v1/quick-replies/:reply` | | the list. `404 quick_reply_not_found` |

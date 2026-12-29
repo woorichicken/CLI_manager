@@ -81,6 +81,7 @@ const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'chat', title: 'Keep my last message on top', keywords: 'pin last message top' },
     { category: 'chat', title: 'Open files in the app', keywords: 'file files preview open' },
     { category: 'chat', title: 'Quick replies', keywords: 'quick reply replies chip chips phrase colour color' },
+    { category: 'chat', title: 'Quick replies from', keywords: 'quick reply replies share group macs same list another mac' },
     { category: 'chat', title: 'Keep dictation log', keywords: 'dictation voice microphone mic speech log' },
     { category: 'chat', title: 'Also keep audio', keywords: 'dictation audio wav sound' },
     { category: 'chat', title: 'Dictation language', keywords: 'dictation voice microphone mic speech language locale korean english' },

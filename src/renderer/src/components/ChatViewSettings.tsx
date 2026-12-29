@@ -4,6 +4,8 @@ import { DEFAULT_NEW_SESSION_VIEW, type UserSettings } from '../../../shared/typ
 import { DEFAULT_QUICK_REPLIES } from '../../../shared/conversation'
 import { MAC_MENTION_TRIGGERS, macMentionTrigger, DEFAULT_MAC_MENTION_TRIGGER, type MacMentionSetting } from '../../../shared/macMention'
 import { QuickReplyEditor } from './QuickReplyEditor'
+import { QuickReplySourceSetting } from './QuickReplySourceSetting'
+import { useQuickReplySource } from '../hooks/useQuickReplySource'
 import { DictationLogSettings } from './DictationLogSettings'
 import { DictationLanguageSetting, type DescribeSetting } from './DictationLanguageSetting'
 import { Select, Switch, SwitchControl } from './ui'
@@ -18,6 +20,7 @@ const sameList = (a: readonly string[], b: readonly string[]): boolean => a.leng
  */
 export function ChatViewSettings({ settings, setSettings }: { settings: UserSettings; setSettings: React.Dispatch<React.SetStateAction<UserSettings>> }) {
     const chat = settings.chat ?? {}
+    const source = useQuickReplySource()
     const enterSends = chat.enterSends !== false
     const showQuick = chat.showQuickReplies === true
     const pinLast = chat.pinLastMessage === true
@@ -187,7 +190,7 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
                         data-testid="chat-setting-quick-replies"
                         onClick={() => update({ showQuickReplies: !showQuick })}
                     />
-                    {showQuick && (
+                    {showQuick && !source?.from && (
                         <QuickReplyEditor
                             replies={replies}
                             colors={chat.quickReplyColors}
@@ -201,6 +204,7 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
                             }
                         />
                     )}
+                    <QuickReplySourceSetting source={source} />
                 </div>
                 <DictationLogSettings
                     logOn={chat.dictationLog === true}

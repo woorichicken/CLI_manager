@@ -121,6 +121,8 @@ import { openerLabel, type BrowserHolder, type BrowserOpener, type BrowserTab } 
 import { effectiveVisibility, previewMessage } from '../shared/chatVisibility'
 import { changeHideRule, isMessageKind, ruleRow } from './chatVisibilityApi'
 import { addQuickReply, quickRepliesView, removeQuickReply, updateQuickReply, type ApiQuickReplies, type ApiQuickReply, type QuickReplyChange } from './quickReplyApi'
+import { QUICK_REPLY_SOURCE_PATH, type QuickReplySource } from './QuickReplySource'
+import type { QuickReplyMac, QuickReplySourceView } from '../shared/quickReplySource'
 import { changeShortcuts, isShortcutAction, shortcutsView, shortcutView, type ApiShortcut, type ApiShortcuts } from './shortcutApi'
 import { appLog, errorKind } from './appLog'
 import { applySettingsPatch, settingKeysView, settingValues, SETTINGS_ELSEWHERE, type SettingKeyView } from './settingsApi'
@@ -900,6 +902,7 @@ export interface ControlApiDeps {
     remoteClaudeAccount?: (choice: RemoteHostClaudeAccount | undefined) => Promise<RemoteClaudeAccount | undefined>
     /** The saved UserSettings and the same apply step as Settings › Save (rule 2026-12-16). */
     settings?: { get(): UserSettings | undefined; commit(next: UserSettings, changed: (keyof UserSettings)[], previous: Partial<UserSettings>): void }
+    quickReplySource?: () => QuickReplySource
     loopLauncher?: () => LoopLauncher
     loops?: () => LoopState
     usage?: () => UsageSnapshot
@@ -4041,23 +4044,44 @@ export class ControlApiService {
     }
 
     /** `GET /v1/quick-replies`: Settings › Chat «Quick replies», with whether this Mac's Chat and its phones show them. */
-    quickReplies(): ApiQuickReplies {
-        return quickRepliesView(this.settingsStore().get()?.chat)
+    quickReplies(): ApiQuickReplies & { from: QuickReplyMac | null } {
+        const source = this.deps.quickReplySource?.()
+        return { ...quickRepliesView(source ? source.chat() : this.settingsStore().get()?.chat), from: source?.from ?? null }
+    }
+
+    /** Without a body only read; `PATCH { from }`: a Mac of the group by id or name, or null for this Mac's own list. Each Mac chooses for itself. */
+    quickReplySource(body?: Record<string, unknown>, forwarded = false): QuickReplySourceView {
+        const source = this.deps.quickReplySource?.()
+        if (!source) throw new ControlApiError(503, 'unavailable', 'Choosing whose quick replies are used is not available in this build.')
+        if (!body) return source.view()
+        if (forwarded) throw new ControlApiError(403, 'forwarded_call', 'Whose quick replies a Mac uses is chosen on that Mac.')
+        if (typeof body.from !== 'string' && body.from !== null) throw new ControlApiError(400, 'bad_request', 'Send { "from": "<a Mac of the group>" }, or null for this Mac\'s own.')
+        const done = source.choose(body.from)
+        if (done === 'ambiguous') throw new ControlApiError(409, 'ambiguous_mac', `More than one Mac is named "${body.from}". Send its id: GET ${QUICK_REPLY_SOURCE_PATH} lists them.`)
+        if (done === 'unknown') throw new ControlApiError(404, 'mac_not_in_group', `No other Mac "${body.from}" in this Mac's group. GET ${QUICK_REPLY_SOURCE_PATH} lists them.`)
+        return source.view()
+    }
+
+    /** The chat settings an edit of this Mac's own list starts from. */
+    private ownQuickReplies(): UserSettings['chat'] {
+        const from = this.deps.quickReplySource?.().from
+        if (from) throw new ControlApiError(409, 'quick_replies_from_another_mac', `This Mac uses the quick replies of ${from.name}. Change them on that Mac, or send { "from": null } to ${QUICK_REPLY_SOURCE_PATH} to use this Mac's own.`, { from })
+        return this.settingsStore().get()?.chat
     }
 
     /** `POST /v1/quick-replies`: one more reply, at the end or at `index`. */
     addQuickReply(body: unknown): ApiQuickReplies & { quickReply: ApiQuickReply } {
-        return this.saveQuickReplies(addQuickReply(this.settingsStore().get()?.chat, body))
+        return this.saveQuickReplies(addQuickReply(this.ownQuickReplies(), body))
     }
 
     /** `PATCH /v1/quick-replies/:reply`: that reply's text, colour or place; the others stay. */
     updateQuickReply(ref: string, body: unknown): ApiQuickReplies & { quickReply: ApiQuickReply } {
-        return this.saveQuickReplies(updateQuickReply(this.settingsStore().get()?.chat, ref, body))
+        return this.saveQuickReplies(updateQuickReply(this.ownQuickReplies(), ref, body))
     }
 
     /** `DELETE /v1/quick-replies/:reply`. */
     removeQuickReply(ref: string): ApiQuickReplies {
-        const change = removeQuickReply(this.settingsStore().get()?.chat, ref)
+        const change = removeQuickReply(this.ownQuickReplies(), ref)
         if (!change.ok) throw new ControlApiError(change.status, change.code, change.message)
         this.updateSettings({ chat: change.patch })
         return this.quickReplies()

@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ExternalLink, MessageSquareText } from 'lucide-react'
 import { chatPreferencesOf, type ChatPreferences } from '../../../../shared/conversation'
+import { chatInUse } from '../../../../shared/quickReplySource'
+import { useQuickReplySource } from '../../hooks/useQuickReplySource'
 import type { TerminalSession } from '../../../../shared/types'
 import { ChatView } from '../ChatView'
 import { electronChatTransport } from '../../utils/electronChatTransport'
@@ -58,6 +60,7 @@ function useSession(sessionId: string): SessionLookup {
 
 function useChatPreferences(): ChatPreferences | undefined {
     const [preferences, setPreferences] = useState<ChatPreferences | undefined>(undefined)
+    const source = useQuickReplySource()
     useEffect(() => {
         let cancelled = false
         window.api.getSettings().then((settings) => {
@@ -69,7 +72,7 @@ function useChatPreferences(): ChatPreferences | undefined {
             unsubscribe?.()
         }
     }, [])
-    return preferences
+    return useMemo(() => chatInUse(preferences, source?.list), [preferences, source])
 }
 
 function Notice({ text, onOpenInMain }: { text: string; onOpenInMain?: () => void }) {

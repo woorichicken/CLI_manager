@@ -2,6 +2,7 @@ import type { UsageList } from '../shared/usageList'
 import type { ResourceAnswer, ResourceHistoryView, ResourceRange, ResourcesAtView, ResourcesNow } from '../shared/resources'
 import type { OwnerAnswer, OwnerCronAction, OwnerCronChoices, OwnerCronDetail, OwnerMac, SharedWorkState } from '../shared/sharedCrons'
 import type { SharedKind } from '../shared/sharedWork'
+import { QUICK_REPLY_SOURCE_CHANNEL, type QuickReplySourceView } from '../shared/quickReplySource'
 import { TEXT_HOOKS_CHANNEL, type OtherMacTextHooksAnswer, type TextHookInput, type TextHookResult, type TextHooksState } from '../shared/textHooks'
 import type { ChecklistEdit, ChecklistSaved, WholeChecklist } from '../shared/sharedChecklists'
 import type { InboxRow } from '../shared/sharedInbox'
@@ -673,6 +674,13 @@ const api = {
     releaseNotice: (id: string, sessionIds: string[], text?: string): Promise<NoticeCallResult> => ipcRenderer.invoke('release-notice', id, sessionIds, text),
     stopNoticeHere: (id: string): Promise<NoticeCallResult> => ipcRenderer.invoke('stop-notice-here', id),
     removeNotice: (id: string): Promise<NoticeCallResult> => ipcRenderer.invoke('remove-notice', id),
+    getQuickReplySource: (): Promise<QuickReplySourceView> => ipcRenderer.invoke('quick-reply-source-get'),
+    chooseQuickReplySource: (macId: string | null): Promise<void> => ipcRenderer.invoke('quick-reply-source-choose', macId),
+    onQuickReplySourceChanged: (callback: () => void) => {
+        const listener = () => callback()
+        ipcRenderer.on(QUICK_REPLY_SOURCE_CHANNEL, listener)
+        return () => { ipcRenderer.removeListener(QUICK_REPLY_SOURCE_CHANNEL, listener) }
+    },
     getTextHooks: (): Promise<TextHooksState> => ipcRenderer.invoke('get-text-hooks'),
     getOtherMacTextHooks: (macId: string): Promise<OtherMacTextHooksAnswer> => ipcRenderer.invoke('get-other-mac-text-hooks', macId),
     onTextHooksChanged: (callback: () => void) => {

@@ -359,7 +359,7 @@ test('T990 this Mac makes another Mac\'s quick replies and shortcuts its own, th
             keyboard: { scrollShortcuts, showScrollButtons, shortcuts: Object.fromEntries(shortcuts.map((row) => [row.action, row.binding ?? { modifiers: [], code: '' }])) }
         })
         expect(copied, JSON.stringify(copied.json.error)).toMatchObject({ status: 200, json: { changed: ['keyboard', 'chat'] } })
-        expect((await onHost('GET', '/v1/quick-replies')).json).toEqual({ quickReplies, shownInChat: true, shownOnPhones: true, max: 8 })
+        expect((await onHost('GET', '/v1/quick-replies')).json).toEqual({ quickReplies, shownInChat: true, shownOnPhones: true, max: 8, from: null })
         expect((await onHost('GET', '/v1/keyboard-shortcuts')).json.shortcuts).toEqual(shortcuts)
         expect(host.saved.settings?.chat?.dictationLog).toBe(false)
 

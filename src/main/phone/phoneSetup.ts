@@ -56,6 +56,8 @@ import type { PhoneFeedbackDeps } from './phoneFeedback'
 export const PHONE_STATE_CHANNEL = 'phone-state-changed'
 
 export interface PhoneSetupDeps {
+    /** The chat settings with the quick replies this Mac uses (decision 0042). */
+    quickReplyChat(): UserSettings['chat']
     remoteFiles?: PhoneServerDeps['remoteFiles']
     /** A remote session's connection (decision 0018): the phone's host tag shows it. */
     remoteState?: (sessionId: string) => RemoteConnectionState | undefined
@@ -559,14 +561,14 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         },
         ...(deps.feedback ? { feedback: deps.feedback } : {}),
         quickReplies: () => {
-            const chat = (deps.store.get('settings') as UserSettings | undefined)?.chat
+            const chat = deps.quickReplyChat()
             return (chat?.quickReplies ?? DEFAULT_QUICK_REPLIES).filter((reply) => reply.trim())
         },
         quickReplyColors: () => {
-            const chat = (deps.store.get('settings') as UserSettings | undefined)?.chat
+            const chat = deps.quickReplyChat()
             return keepQuickReplyColors(chat?.quickReplyColors, (chat?.quickReplies ?? DEFAULT_QUICK_REPLIES).filter((reply) => reply.trim()))
         },
-        quickRepliesSet: () => ((deps.store.get('settings') as UserSettings | undefined)?.chat?.quickReplies ?? []).some((reply) => reply.trim()),
+        quickRepliesSet: () => (deps.quickReplyChat()?.quickReplies ?? []).some((reply) => reply.trim()),
         pinLastMessage: () => (deps.store.get('settings') as UserSettings | undefined)?.chat?.pinLastMessage === true,
         foldWorkOff: () => (deps.store.get('settings') as UserSettings | undefined)?.chat?.foldWork === false,
         progressReports: () => (deps.store.get('settings') as UserSettings | undefined)?.showProgressReports === true,
