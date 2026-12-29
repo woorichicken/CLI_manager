@@ -6,6 +6,7 @@ const ENTRY = `
 import { createRoot } from 'react-dom/client'
 ${CHECKLISTS_VIEW}
 localStorage.clear()
+localStorage.setItem('checklists-done-open', 'true')
 const row = (title: string, tags?: string[], doneAt?: number) => ({
     id: title, title, tags, createdAt: 1, updatedAt: 1, client: 'app', items: [{ id: 'i', text: 'Write', createdAt: 1, doneAt }]
 })
