@@ -124,11 +124,7 @@ const REVOKED = {
 } as const
 const WINDOW_OPEN: ChatSendResult = { status: 'rejected', reason: 'no_input_line', message: OPENCODE_WINDOW_OPEN }
 const QUEUE_PAUSED = { reason: 'terminal_used', message: 'Someone used the terminal when its turn came. Look at which conversation is open there, then press Send now.' }
-const CONVERSATION_CHANGED: ChatSendResult = {
-    status: 'rejected',
-    reason: 'conversation_changed',
-    message: 'The agent moved to another conversation (/resume or /clear), so the waiting message was dropped.'
-}
+const CHANGED_AFTER_TYPING = 'The conversation changed. Your text may still be in the terminal input box.'
 export type NoticeRetry = (active: () => boolean) => Promise<'sent' | 'unknown' | 'wait' | 'stop'>
 export interface NoticeDraft {
     program: string
@@ -436,6 +432,7 @@ const UNSENT_MESSAGES: Record<UnsentMessage['reason'], string> = {
     exited: 'Not sent: the shell in this session exited.',
     failed: 'Not sent.'
 }
+const CONVERSATION_CHANGED = { status: 'rejected', reason: 'conversation_changed', message: UNSENT_MESSAGES.conversation_changed } as const
 
 let queueSequence = 0
 /** «Not sent» rows kept per session at most (the oldest go first) */
@@ -1018,7 +1015,7 @@ export class ConversationService {
             const currentTarget = draftTarget(sessionId, this.deps.session(sessionId)) ?? null
             return currentTarget === options.draftTarget ? null : {
                 status: 'rejected', reason: 'conversation_changed', currentTarget,
-                message: typed ? 'The conversation changed. Your text may still be in the terminal input box.' : DRAFT_TARGET_CHANGED
+                message: typed ? CHANGED_AFTER_TYPING : DRAFT_TARGET_CHANGED
             }
         }
         const mismatch = changed()
@@ -1165,11 +1162,12 @@ export class ConversationService {
 
     /** A queued message that did not go: kept as a «Not sent» row with why (019248e1), never typed again on its own. */
     private markUnsent(sessionId: string, message: QueueItem, reason: UnsentMessage['reason'], detail?: string): void {
+        const summary = reason === 'not_submitted' ? this.notSubmittedWords(sessionId) : UNSENT_MESSAGES[reason]
         const row: UnsentItem = {
             id: message.id,
             text: message.text,
             reason,
-            message: detail ? (reason === 'not_known' ? detail : `${UNSENT_MESSAGES[reason]} ${detail}`) : reason === 'not_submitted' ? this.notSubmittedWords(sessionId) : UNSENT_MESSAGES[reason],
+            message: !detail ? summary : reason === 'not_known' || reason === 'not_submitted' ? detail : `${summary} ${detail}`,
             ...(message.origin !== undefined ? { origin: message.origin } : {}),
             ...(message.allowed ? { allowed: message.allowed } : {}),
             ...(reason === 'not_submitted' ? this.boxMark(sessionId, message.text) : {})
@@ -1319,6 +1317,25 @@ export class ConversationService {
         return now === null || now === message.conversation
     }
 
+    private async typeQueued(sessionId: string, entry: Watched, message: QueueItem, received: Received, allowed: () => boolean): Promise<ChatSendResult> {
+        let changed = false
+        const canType = (): boolean => {
+            if (!allowed()) return false
+            changed = !this.sameConversation(sessionId, message)
+            return !changed
+        }
+        try {
+            if (await this.typeChat(sessionId, message.text, received, canType)) return { status: 'sent' }
+            if (this.isCurrent(sessionId, entry)) this.markUnsent(sessionId, message, 'not_submitted')
+            return this.notSubmitted(sessionId)
+        } catch (error) {
+            if (!changed || !allowed() || (error as { code?: string }).code !== 'revoked') throw error
+            const detail = wasTyped(error) ? CHANGED_AFTER_TYPING : undefined
+            this.markUnsent(sessionId, message, detail ? 'not_submitted' : 'conversation_changed', detail)
+            return detail ? { ...CONVERSATION_CHANGED, message: detail } : CONVERSATION_CHANGED
+        }
+    }
+
     private received(sessionId: string): Received {
         return { at: performance.now(), conversation: this.deps.session(sessionId)?.cliSessionId }
     }
@@ -1411,10 +1428,8 @@ export class ConversationService {
         try {
             // not put back in the queue when unsubmitted: the text is in the terminal's box, a later send would
             // type it twice — a «Not sent» row keeps it, retried only by the person
-            if (!(await this.typeChat(sessionId, message.text, received, allowed))) {
-                this.markUnsent(sessionId, message, 'not_submitted')
-                return this.notSubmitted(sessionId)
-            }
+            const result = await this.typeQueued(sessionId, entry, message, received, allowed)
+            if (result.status !== 'sent') return result
             for (const waiting of entry.queue) waiting.paused = false
             this.noteQueuedSend(sessionId, entry, message)
             return { status: 'sent' }
@@ -2434,10 +2449,8 @@ export class ConversationService {
             entry.sending = true
             try {
                 // left in the terminal's box: not queued again (typing it twice) — a «Not sent» row says where it is
-                const submitted = await this.typeChat(sessionId, message.text, received, () => this.isCurrent(sessionId, entry) && (message.allowed?.() ?? true))
-                if (!this.isCurrent(sessionId, entry)) return
-                if (!submitted) this.markUnsent(sessionId, message, 'not_submitted')
-                else this.noteQueuedSend(sessionId, entry, message)
+                const result = await this.typeQueued(sessionId, entry, message, received, () => this.isCurrent(sessionId, entry) && (message.allowed?.() ?? true))
+                if (this.isCurrent(sessionId, entry) && result.status === 'sent') this.noteQueuedSend(sessionId, entry, message)
             } catch (error) {
                 if (!this.isCurrent(sessionId, entry)) return
                 // A question or a draft appeared between the check and the typing, the agent is not up yet, or the terminal was replaced: put it back and wait.
