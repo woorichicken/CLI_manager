@@ -26,7 +26,7 @@ import type {
     UnsentMessage
 } from '../shared/conversation'
 import { sameWords, startsWithWords, wordsOf, type ReadTurns, type StarTurnRef } from '../shared/stars'
-import { ATTACHMENT_IMAGE_REF, CHAT_TURN_LIMIT, CHAT_TURN_MAX, DRAFT_TARGET_CHANGED, chatAgentOf, drivesChat, listsCommands, MAX_CHAT_TEXT_LENGTH, SCREEN_BEHIND_CODE, terminalCommand } from '../shared/conversation'
+import { ATTACHMENT_IMAGE_REF, CHAT_TURN_LIMIT, CHAT_TURN_MAX, DRAFT_TARGET_CHANGED, chatAgentOf, drivesChat, listsCommands, MAX_CHAT_TEXT_LENGTH, SCREEN_BEHIND_CODE, SENT_WAIT_MS, terminalCommand } from '../shared/conversation'
 // the chat's own functions (pure): a phone may open what the chat shows as a link, by the same reading
 import { addLinkedText, mentionedPaths } from '../renderer/src/components/ChatView/chatMentions'
 import { opencodeAwaitsSecondEsc, rowsThroughInputBox, rowsWithoutSnow, screenAgentMode, screenBackground, screenRetry, screenShowsBusy, screenShowsCodexPrompt, screenShowsInputBox } from './screenLines'
@@ -381,6 +381,9 @@ interface Watched {
     /** Claude's dim next-prompt suggestion the box may show (chatSuggestion), or null */
     suggestion?: string | null
     queue: QueueItem[]
+    sentFromQueue?: ConversationSnapshot['sentFromQueue']
+    sentConversation?: string
+    caughtUpAt?: number
     /** what keeps the queue's first message from going while the agent is idle (ConversationSnapshot.queueHeld) */
     queueHeld?: { reason: string; message: string }
     sending: boolean
@@ -594,6 +597,11 @@ export class ConversationService {
         const entry = this.entry(sessionId)
         await this.refreshScreen(sessionId, entry)
         const info = this.deps.session(sessionId)
+        if (entry.sentFromQueue?.length) {
+            if (entry.sentConversation && entry.sentConversation !== info?.cliSessionId) entry.sentFromQueue = undefined
+            else entry.sentConversation = info?.cliSessionId
+            this.noteState(sessionId, entry)
+        }
         const forWork = options?.work === true
         const base = {
             ...(forWork ? { work: { unknown: true, asks: false } } : {}),
@@ -612,6 +620,7 @@ export class ConversationService {
             ...(entry.retry ? { retry: entry.retry } : {}),
             prompt: entry.prompt,
             suggestion: entry.suggestion ?? null,
+            ...(info?.remoteHost && entry.sentFromQueue?.length ? { sentFromQueue: entry.sentFromQueue } : {}),
             queued: entry.queue.map(({ id, text }) => ({ id, text })),
             ...(entry.queue[0]?.paused ? { queueHeld: QUEUE_PAUSED } : entry.queueHeld && entry.queue.length > 0 ? { queueHeld: entry.queueHeld } : {}),
             unsent: (this.unsent.get(sessionId) ?? []).map(({ id, text, reason, message }) => ({ id, text, reason, message })),
@@ -634,6 +643,14 @@ export class ConversationService {
                 ? await this.deps.markApiTurnsForSnapshot(sessionId, read.turns, agent)
                 : this.deps.markApiTurns?.(sessionId, read.turns, agent) ?? read.turns
             const all = this.turnsAsShown(sessionId, info, marked)
+            if (base.sentFromQueue) {
+                const recent = all.slice(-CHAT_TURN_LIMIT)
+                const remaining = base.sentFromQueue.filter(message => !recent.some(turn =>
+                    turn.role === 'user' && (!turn.ts || Date.parse(turn.ts) >= message.at - 10_000) &&
+                    turn.parts.some(part => part.kind === 'text' && part.text.trim() === message.text.trim())))
+                if (entry.sentFromQueue === base.sentFromQueue) entry.sentFromQueue = remaining
+                base.sentFromQueue = remaining
+            }
             if (forWork) {
                 const incomplete = !!entry.catchingUpWith || (!!info.remoteHost && !this.deps.hostApiInputsKnown?.(sessionId))
                 base.work = workTurnInfo(all, incomplete, read.truncated)
@@ -1255,10 +1272,15 @@ export class ConversationService {
         return result
     }
 
-    /** A queued terminal-only `/` command went out: the views show the terminal (F18). */
-    private noteTerminalCommand(sessionId: string, entry: Watched, message: QueueItem): void {
+    private noteQueuedSend(sessionId: string, entry: Watched, message: QueueItem): void {
         const command = terminalCommand(message.text, this.listCommands(sessionId))
         if (command) entry.terminalOpened = { id: message.id, command }
+        else if (this.deps.session(sessionId)?.remoteHost && !/^\s*[/!]/.test(message.text)) {
+            const conversation = this.deps.session(sessionId)?.cliSessionId
+            const earlier = entry.sentConversation === conversation ? entry.sentFromQueue ?? [] : []
+            entry.sentConversation = conversation
+            entry.sentFromQueue = [...earlier, { id: message.id, text: message.text, at: Date.now() }].slice(-CHAT_TURN_LIMIT)
+        }
     }
 
     /** The program in front: its id, null when only the shell is there, true when it cannot be told (no dep). */
@@ -1389,7 +1411,7 @@ export class ConversationService {
                 return this.notSubmitted(sessionId)
             }
             for (const waiting of entry.queue) waiting.paused = false
-            this.noteTerminalCommand(sessionId, entry, message)
+            this.noteQueuedSend(sessionId, entry, message)
             return { status: 'sent' }
         } catch (error) {
             // a remote session dropped mid-send (decision 0018): its text may already be in the host's box —
@@ -2287,9 +2309,17 @@ export class ConversationService {
     /** Bumps the revision when what views show (conversation id, working, mode, menu, suggestion, queue) changed. */
     private noteState(sessionId: string, entry: Watched): void {
         const unsent = (this.unsent.get(sessionId) ?? []).map((row) => `${row.id}:${row.message}`)
-        entry.catchingUpWith = this.deps.catchingUpWith?.(sessionId)
+        const catchingUp = this.deps.catchingUpWith?.(sessionId)
+        if (!catchingUp && entry.sentFromQueue?.length) {
+            // The file can arrive one poll after catch-up ends. Keep the original send time for matching.
+            const now = Date.now()
+            if (entry.catchingUpWith) entry.caughtUpAt = now
+            const expired = (item: { at: number }): boolean => now - Math.max(item.at, entry.caughtUpAt ?? 0) >= SENT_WAIT_MS
+            if (entry.sentFromQueue.some(expired)) entry.sentFromQueue = entry.sentFromQueue.filter(item => !expired(item))
+        }
+        entry.catchingUpWith = catchingUp
         const info = this.deps.session(sessionId)
-        const key = JSON.stringify([entry.catchingUpWith ?? null, info?.cliSessionId ?? null, this.commandsKey(sessionId, info) ?? null, entry.working, entry.inputShown === true, entry.exited ?? null, entry.retry ?? null, entry.screenMode ?? null, entry.background ?? null, entry.prompt?.signature ?? null, entry.prompt?.answerable ?? null, entry.suggestion ?? null, entry.queue.map((message) => message.id), unsent, entry.queue.length > 0 ? (entry.queueHeld?.reason ?? null) : null])
+        const key = JSON.stringify([entry.catchingUpWith ?? null, entry.sentFromQueue?.length ?? 0, info?.cliSessionId ?? null, this.commandsKey(sessionId, info) ?? null, entry.working, entry.inputShown === true, entry.exited ?? null, entry.retry ?? null, entry.screenMode ?? null, entry.background ?? null, entry.prompt?.signature ?? null, entry.prompt?.answerable ?? null, entry.suggestion ?? null, entry.queue.map((message) => message.id), unsent, entry.queue.length > 0 ? (entry.queueHeld?.reason ?? null) : null])
         if (key === entry.lastKey) return
         entry.lastKey = key
         this.bump(sessionId, entry)
@@ -2402,7 +2432,7 @@ export class ConversationService {
                 const submitted = await this.typeChat(sessionId, message.text, received, () => this.isCurrent(sessionId, entry) && (message.allowed?.() ?? true))
                 if (!this.isCurrent(sessionId, entry)) return
                 if (!submitted) this.markUnsent(sessionId, message, 'not_submitted')
-                else this.noteTerminalCommand(sessionId, entry, message)
+                else this.noteQueuedSend(sessionId, entry, message)
             } catch (error) {
                 if (!this.isCurrent(sessionId, entry)) return
                 // A question or a draft appeared between the check and the typing, the agent is not up yet, or the terminal was replaced: put it back and wait.

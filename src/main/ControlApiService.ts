@@ -362,6 +362,8 @@ export interface ApiTemplate {
 
 export interface ApiSession {
     id: string
+    createdAt: string | null
+    terminalStarted: boolean | null
     pinned: boolean
     name: string
     workspaceId: string
@@ -721,7 +723,7 @@ export interface ApiChecklistItem {
     doneMeans: string | null
     wait: string | null
     ask: { id: string | null; text: string; replies: string[]; at: string; by: string | null; byName: string | null } | null
-    answer: { text: string; at: string; client: string; wake: ApiItemWake | null } | null
+    answer: { text: string; at: string; client: string; recordedInSession?: true; wake: ApiItemWake | null } | null
     updatedAt: string | null
 }
 
@@ -1061,11 +1063,26 @@ export class ControlApiService {
             this.withoutTheirAgent.delete(id)
         })
         deps.terminals.events.on('directInput', (id: string) => this.noteWorkInput(id))
-        const opening = (typed: boolean) => (id: string): void => {
+        const opening = (id: string, typed: boolean): void => {
             if (deps.reopenPending?.(id)) this.reopening.set(id, { since: Date.now(), typed })
         }
-        deps.terminals.events.on('created', opening(false))
-        deps.terminals.events.on('startCommandTyped', opening(true))
+        deps.terminals.events.on('created', (id: string) => {
+            opening(id, false)
+            // Daemon PTYs subscribe to output and exit only after every created listener returns.
+            try {
+                const workspaces = this.workspaces()
+                for (const workspace of workspaces) {
+                    const session = workspace.sessions.find(s => s.id === id)
+                    if (!session || session.terminalStarted) continue
+                    session.terminalStarted = true
+                    deps.store.set('workspaces', workspaces)
+                    break
+                }
+            } catch {
+                console.warn('[control-api] Could not save the terminal start.')
+            }
+        })
+        deps.terminals.events.on('startCommandTyped', (id: string) => opening(id, true))
         deps.terminals.events.on('restoreInputFinished', (id: string) => {
             if (this.reopening.get(id)?.typed === false) this.reopening.delete(id)
         })
@@ -1613,6 +1630,8 @@ export class ControlApiService {
             throw new ControlApiError(409, 'session_exists', 'A session with that id is already here.')
         }
         const session: TerminalSession = {
+            createdAt: Date.now(),
+            terminalStarted: false,
             id: input.fixedId ?? uuidv4(),
             ...(input.fixedId && input.pinned ? { isPinned: true } : {}),
             name: (input.name?.trim() || template?.name || 'AI Terminal').slice(0, MAX_NAME_LENGTH),
@@ -1769,6 +1788,8 @@ export class ControlApiService {
     private async openForkNow(input: ForkOpenInput, began: (sessionId: string) => void): Promise<ForkOpenResult> {
         const { workspace, session: parent } = this.requireSession(input.parentId)
         const session: TerminalSession = {
+            createdAt: Date.now(),
+            terminalStarted: false,
             id: uuidv4(),
             name: input.name.slice(0, MAX_NAME_LENGTH),
             cwd: parent.cwd || workspace.path,
@@ -4713,7 +4734,7 @@ export class ControlApiService {
     }
 
     /** The user's (or a lead's) answer to a needs_you item: the item goes back to working. */
-    answerChecklistItem(ref: string, itemRef: unknown, text: unknown, client: string, expect: { itemId?: unknown; askId?: unknown; anyway?: true } = {}): ApiChecklist {
+    answerChecklistItem(ref: string, itemRef: unknown, text: unknown, client: string, expect: { itemId?: unknown; askId?: unknown; anyway?: true; recordOnly?: true } = {}): ApiChecklist {
         const answer = checkAnswer(text)
         if (!answer.ok) throw this.workError(answer)
         for (const key of ['itemId', 'askId'] as const) {
@@ -4727,7 +4748,7 @@ export class ControlApiService {
         if (expect.itemId !== undefined && expect.itemId !== itemId) {
             throw new ControlApiError(409, 'item_changed', `Item ${String(itemRef)} of "${target.title}" is another item now — read the checklist again.`)
         }
-        const result = this.deps.checklists.answerItem(target.id, itemId, answer.text, client, Date.now(), expect.askId as string | undefined, expect.anyway)
+        const result = this.deps.checklists.answerItem(target.id, itemId, answer.text, client, Date.now(), expect.askId as string | undefined, expect.anyway, expect.recordOnly)
         if (result === 'missing') throw new ControlApiError(404, 'item_not_found', `No item ${String(itemRef)} in "${target.title}".`)
         if (!result.ok) throw this.workError(result)
         return this.describeChecklist(result.checklist)
@@ -4926,6 +4947,7 @@ export class ControlApiService {
                     text: item.answer.text,
                     at: iso(item.answer.at),
                     client: item.answer.client,
+                    ...(item.answer.recordedInSession ? { recordedInSession: true as const } : {}),
                     wake: item.answer.wake ? this.describeWake(item.answer.wake) : null
                 }
                 : null,
@@ -5289,6 +5311,8 @@ export class ControlApiService {
         const hook = this.deps.hookStatus(session.id)
         return {
             ...this.metadata(session),
+            createdAt: session.createdAt == null ? null : new Date(session.createdAt).toISOString(),
+            terminalStarted: session.terminalStarted ?? null,
             pinned: session.isPinned === true,
             workspaceId: workspace.id,
             workspaceName: workspace.name,

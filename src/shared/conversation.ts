@@ -387,6 +387,7 @@ export interface ConversationSnapshot {
     suggestion?: string | null
     /** messages sent from the chat while the agent worked, waiting for the turn to end, oldest first */
     queued: QueuedMessage[]
+    sentFromQueue?: (QueuedMessage & { at: number })[]
     /**
      * Why the queue waits although the agent neither works nor asks: what blocks its first message now (the terminal's
      * input line holds text, a question with no card, …). Absent once it can go.
@@ -876,6 +877,8 @@ export interface ChatTransport {
 
 /** How many turns a Chat view asks for first. */
 export const CHAT_TURN_LIMIT = 200
+/** A local echo waits a full minute after submission or the end of remote catch-up, whichever is later. */
+export const SENT_WAIT_MS = 60_000
 /** …and the most it can be given, however many it asks for. */
 export const CHAT_TURN_MAX = 2000
 

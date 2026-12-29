@@ -79,6 +79,7 @@ export function RemoveMacDialog({ macId, onClose }: { macId: string; onClose: ()
                     {plan.names > 1 ? ` ${plan.names === 2 ? 'Both' : 'All'} of its names here go.` : ''}
                 </p>
                 <ul className="list-disc pl-5 space-y-1.5">
+                    <li>Messages queued here for sessions on that Mac will be discarded. Copy them before removing it.</li>
                     {plan.madeLogins && <li>The lines and keys CLI Manager added are taken out, and connections still open are closed.</li>}
                     <li>Notices, jobs, checklists, loops and the inbox are no longer shared with it. Its own stay on it.</li>
                     <li data-testid="remove-mac-bot-copies">Copies of bots&apos; memory are deleted on both sides. On a Mac that is off they stay until CLI Manager is open there again.</li>

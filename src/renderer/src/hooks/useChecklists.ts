@@ -121,7 +121,7 @@ function itemOfCopy(copy: SharedChecklistItem): ChecklistItem {
         ...(copy.doneAt !== null ? { doneAt: copy.doneAt } : {}), ...(status ? { status } : {}),
         ...(copy.assignee ? { assignee: copy.assignee.kind === 'bot' ? { kind: 'bot', name: copy.assignee.id } as const : { kind: 'session', id: copy.assignee.id } as const } : {}),
         ...(copy.wait ? { wait: copy.wait } : {}), ...(copy.ask ? { ask: { ...(copy.ask.id ? { id: copy.ask.id } : {}), text: copy.ask.text, replies: copy.ask.replies, at: copy.ask.at } } : {}),
-        ...(copy.answer ? { answer: { text: copy.answer, at: 0, client: '' } } : {})
+        ...(copy.answer ? { answer: { text: copy.answer, at: 0, client: '', recordedInSession: copy.recordedInSession } } : {})
     }
 }
 
@@ -228,7 +228,7 @@ export function useCurrentChecklist(viewedWorkspaceId?: string): CurrentChecklis
         followedWorkspaceRef.current = viewedWorkspaceId
         const shown = index >= 0 ? checklists[index] : null
         if (shown?.workspaceId === viewedWorkspaceId) return
-        const match = checklists.find((c) => c.workspaceId === viewedWorkspaceId)
+        const match = checklists.find((c) => c.workspaceId === viewedWorkspaceId && !checklistProgress(c.items).complete)
         if (match) selectChecklist(match.id)
     }, [viewedWorkspaceId, checklists, index])
 

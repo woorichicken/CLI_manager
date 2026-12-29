@@ -453,3 +453,64 @@ test('T1789 phone: remote bots by Mac, folded questions, existing chat only and 
     await expect(phone).toHaveURL(base + '?session=trail-0&view=chat')
     expect(await phone.evaluate(() => sessionStorage.getItem('botAction'))).toBeNull()
 })
+
+test('T2020 app, phone, REST and MCP keep two different decisions separate', async () => {
+    const home = tempDir('t2020-home-')
+    const fake = fakeAgentShell(tempDir('t2020-shell-'))
+    const statusFile = path.join(home, 'status.json')
+    fs.writeFileSync(statusFile, JSON.stringify({ BackendState: 'Running', Self: { UserID: 42, DNSName: 'test.example.com.', TailscaleIPs: ['100.100.1.1'] }, User: { '42': { LoginName: OWNER } } }))
+    ctx = await launchAppWithWorkspaces([{ id: 'ws', name: 'Release', path: tempDir('t2020-work-'), sessions: [{ id: 'local', name: 'Local' }] }], {
+        settings: { controlApi: { enabled: true, port: 0 }, phone: { enabled: true, port: 0 }, showHomeWorkspace: false },
+        env: { CLIMANAGER_HOME: home, CLAUDE_CONFIG_DIR: tempDir('t2020-agent-'), CLIMANAGER_PHONE_TAILSCALE_STATUS: statusFile, ...fake.env }
+    })
+    const { app, page } = ctx
+    await expect.poll(() => fs.existsSync(path.join(home, 'control-api.json'))).toBe(true)
+    const api = apiFor(home)
+    await expectFakeAgents(api, 'local', fake.bin)
+    await expect.poll(() => page.evaluate(() => window.api.getPhoneState().then(s => s.running))).toBe(true)
+    const { phone } = await openPhone(app, `http://127.0.0.1:${(await page.evaluate(() => window.api.getPhoneState())).port}/`, 't2020')
+    expect((await api('POST', '/v1/bots', { name: 'review', command: path.join(fake.bin, 'claude') })).status).toBe(201)
+    for (const source of ['app', 'phone', 'REST', 'MCP']) {
+        const items = ['Deploy API', 'Drop old production table'].map(text => ({ text, assignee: 'bot:review' }))
+        const made = await api('POST', '/v1/checklists', { title: source, items })
+        expect(made.status).toBe(201)
+        const { id, items: [first, second] } = made.json.checklist
+        const route = `/v1/checklists/${id}`
+        for (const n of [1, 2]) expect((await api('POST', `${route}/items/${n}`, { ask: { text: 'Proceed?', replies: ['Yes', 'No'] } })).status).toBe(200)
+        const answer = async (n: number, itemId: string, text: string) => {
+            if (source === 'app') {
+                expect((await page.evaluate(a => window.api.answerChecklistItem(a.id, a.itemId, a.text), { id, itemId, text })).ok).toBe(true)
+            } else if (source === 'phone') {
+                expect((await fromPhone(phone, 'POST', '/api/phone/checklist-items/answer', { checklistId: id, itemId, text }))[0]).toBe(200)
+            } else if (source === 'REST') {
+                expect((await api('POST', `${route}/items/${n}/answer`, { text })).status).toBe(200)
+            } else {
+                const result = await api('POST', '/mcp', { jsonrpc: '2.0', id: n, method: 'tools/call', params: {
+                    name: 'checklist_answer', arguments: { checklist: id, item: n, text }
+                } })
+                expect(result.json.result.content).toBeTruthy()
+                expect(result.json.result.isError).not.toBe(true)
+            }
+        }
+        if (source === 'app') {
+            const ask = (await api('GET', route)).json.checklist.items[0].ask
+            const mark = await page.evaluate(a => window.api.answerChecklistItem(a.id, a.itemId, 'In session', a.askId, 'record'), { id, itemId: first.id, askId: ask.id })
+            expect(mark.ok).toBe(true)
+            const marked = (await api('GET', route)).json.checklist.items
+            expect(marked[0].answer).toMatchObject({ recordedInSession: true, wake: null })
+            expect(marked[1].answer).toBeNull()
+            const reopened = await page.evaluate(async a => {
+                const list = (await window.api.getChecklists()).find(c => c.id === a.id)!
+                return window.api.reopenChecklistQuestion(a.id, a.itemId, list.items[0].answer!.id!)
+            }, { id, itemId: first.id })
+            expect(reopened.ok).toBe(true)
+            expect((await api('GET', route)).json.checklist.items[0]).toMatchObject({ ask, status: 'needs_you', answer: null })
+        }
+        await answer(1, first.id, 'Yes')
+        const next = (await api('GET', route)).json.checklist.items[1]
+        expect.soft(next, source).toMatchObject({ status: 'needs_you', answer: null })
+        if (next.status !== 'needs_you') continue
+        await answer(2, second.id, 'No')
+        expect((await api('GET', route)).json.checklist.items.map((item: { answer: { text: string } }) => item.answer.text)).toEqual(['Yes', 'No'])
+    }
+})

@@ -61,10 +61,12 @@ export function ItemAskBox({ owner, checklistId, itemId, ask, askedBy, onAnswer,
             return { status: { ...now, sending: false, error: result.message, typedFor: question }, back: true }
         })
     }
-    const answerWith = async (reply: string): Promise<void> => {
+    const answerWith = async (reply: string, recordOnly = false): Promise<void> => {
         if (busy()) return
         set({ sending: true, error: null })
-        const result = await deliver(reply)
+        const result: Answered = recordOnly
+            ? await window.api.answerChecklistItem(checklistId, itemId, reply, ask.id, 'record').catch((): Answered => ({ ok: false, message: 'Could not record the answer.' }))
+            : await deliver(reply)
         const left = answerDrafts.get(key)
         const { maybe } = left.status
         if (!result.ok) {
@@ -72,7 +74,7 @@ export function ItemAskBox({ owner, checklistId, itemId, ask, askedBy, onAnswer,
             return
         }
         // the quick reply was the answer, not the words left in the box for that question; any others are for what comes next
-        const answered = left.text === text && left.status.typedFor === question
+        const answered = !recordOnly && left.text === text && left.status.typedFor === question
         set({ sending: false, maybe: withoutMaybe(maybe, reply), ...(answered ? { typedFor: null } : {}) }, answered ? '' : undefined)
     }
 
@@ -130,6 +132,12 @@ export function ItemAskBox({ owner, checklistId, itemId, ask, askedBy, onAnswer,
                     <Send size={11} />
                 </button>
             </div>
+            {!owner && ask.id && (
+                <button disabled={sending || reading} {...oncePerPress(() => void answerWith('In session', true))}
+                    title="Mark as answered without sending another message" className="mt-1 text-ds-meta text-gray-400 hover:text-gray-200 disabled:opacity-40">
+                    Already answered in session
+                </button>
+            )}
             {error && <p className="mt-1 text-[10px] text-red-300">{error}</p>}
             <MaybeSent keyOf={key} question={question} />
         </div>

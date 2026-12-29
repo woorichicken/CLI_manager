@@ -1,3 +1,4 @@
+import { parseAssignee } from '../shared/bots'
 import { SessionRelation, SessionRelationAnchor, SessionRelationKind, Workspace } from '../shared/types'
 import { splitTreeRelations, wouldMakeLoop, wouldMakeLoopAmong } from '../renderer/src/utils/relatedSessions'
 
@@ -151,7 +152,8 @@ export class SessionRelations {
 
     constructor(
         private readonly store: RelationStore,
-        private readonly onChange: (visible: SessionRelation[]) => void = () => {}
+        private readonly onChange: (visible: SessionRelation[]) => void = () => {},
+        private readonly onBotClosed?: (sessionId: string, name: string) => void
     ) {}
 
     /** Relations to show — everything but the ones the user removed. */
@@ -280,7 +282,9 @@ export class SessionRelations {
         if (this.settingAside.has(sessionId)) return
         const { relations: all, away } = this.everything()
         const isPresent = (id: string): boolean => id !== sessionId && !(id in away) && (options.present?.has(id) ?? true)
-        const park = options.bridge !== false && this.botKeyOf(sessionId) !== undefined
+        const key = this.botKeyOf(sessionId)
+        if (key) this.botClosed(sessionId, key)
+        const park = options.bridge !== false && key !== undefined
         const { kept, children, bridged } = without(all, sessionId, (id) => id in away || isPresent(id))
         let next = options.bridge === false || park ? kept : [...kept, ...bridged]
         this.dropParked((id) => id === sessionId)
@@ -429,6 +433,11 @@ export class SessionRelations {
         this.saveBotRelations({ sessions, parked: bots.parked })
     }
 
+    private botClosed(id: string, key: string): void {
+        const target = parseAssignee(key)
+        if (target?.kind === 'bot') this.onBotClosed?.(id, target.name)
+    }
+
     /** The bot `sessionId` was noted as, if any. */
     botKeyOf(sessionId: string): string | undefined {
         return this.botRelations().sessions[sessionId]?.key
@@ -450,6 +459,9 @@ export class SessionRelations {
         if (next.length !== all.length) this.save(next)
         const bots = this.botRelations()
         if (isEmpty(bots)) return
+        for (const [id, bot] of Object.entries(bots.sessions)) {
+            if (!existingSessionIds.has(id)) this.botClosed(id, bot.key)
+        }
         const sessions = Object.fromEntries(Object.entries(bots.sessions).filter(([id]) => existingSessionIds.has(id)))
         const away = readAway(this.store.get(AWAY_SESSION_RELATIONS_KEY)).sessions
         // a parked child that is away is still waited for; one past the wait is gone

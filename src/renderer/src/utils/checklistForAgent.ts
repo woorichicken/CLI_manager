@@ -36,7 +36,9 @@ function workLines(item: ChecklistItem, sessionNames?: Map<string, string>): str
         if (item.ask.replies.length > 0) lines.push(`Quick replies: ${item.ask.replies.map(oneLineForAgent).join(' | ')}`)
     } else if (item.answer) {
         if (item.ask) lines.push(`Asked the user: ${item.ask.text}`)
-        lines.push(`User answered: ${item.answer.text}`)
+        lines.push(item.answer.recordedInSession
+            ? 'Marked answered in session. No answer was sent from this checklist.'
+            : `User answered: ${item.answer.text}`)
     }
     if (item.doneMeans) lines.push(`Done means: ${item.doneMeans}`)
     return lines.map((line) => INDENT + oneLineForAgent(line))

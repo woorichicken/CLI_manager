@@ -48,7 +48,8 @@ function readItem(value: unknown): ChecklistItem | null {
         ...(who.kind === 'session' && typeof who.id === 'string' ? { assignee: { kind: 'session', id: who.id.slice(0, 64) } as const } : {}),
         ...(doneMeans ? { doneMeans } : {}), ...(wait ? { wait } : {}),
         ...(askText ? { ask: { ...(typeof ask.id === 'string' ? { id: ask.id.slice(0, 64) } : {}), text: askText, replies: Array.isArray(ask.replies) ? ask.replies.slice(0, 5).flatMap((reply) => text(reply, 80) ?? []) : [], at: at(ask.at) ?? 0 } } : {}),
-        ...(answerText ? { answer: { text: answerText, at: at(answer.at) ?? 0, client: text(answer.client, 64) ?? '' } } : {})
+        ...(answerText ? { answer: { text: answerText, at: at(answer.at) ?? 0, client: text(answer.client, 64) ?? '',
+            ...(answer.recordedInSession === true ? { recordedInSession: true as const } : {}) } } : {})
     }
 }
 

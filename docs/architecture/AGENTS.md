@@ -359,6 +359,8 @@ User Action (Renderer)
           name: string,
           cwd: string,
           type: 'regular' | 'worktree',
+          createdAt?: number,         // When this Mac created the session record
+          terminalStarted?: boolean, // True after its first pty, even after exit
           memo?: string,              // Session memo text — page 1
           memoPages?: string[],       // Memo pages 2..n (older builds ignore it)
           memoStars?: { pages, at },  // Memo pages marked important, on this Mac only
