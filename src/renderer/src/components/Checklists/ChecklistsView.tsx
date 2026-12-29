@@ -1,7 +1,10 @@
 import React, { useEffect, useRef } from 'react'
 import type { Workspace } from '../../../../shared/types'
 import type { CurrentChecklist } from '../../hooks/useChecklists'
+import { usePageTabEscape } from '../../hooks/usePageTabEscape'
 import { useElementWidth } from '../SystemMonitor/useElementWidth'
+import { useChecklistOps } from '../../utils/checklistOps'
+import { useChecklistSelection } from './useChecklistSelection'
 import { ChecklistDetail } from './ChecklistDetail'
 import { ChecklistList } from './ChecklistList'
 
@@ -10,6 +13,7 @@ const FOCUS_DELAY_MS = 50
 
 interface ChecklistsViewProps {
     nav: CurrentChecklist
+    pageRef?: React.RefObject<HTMLDivElement | null>
     workspaces: Workspace[]
     activeWorkspaceId?: string
     todayKey: string
@@ -22,8 +26,12 @@ function isTextField(target: EventTarget | null): boolean {
     return target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement
 }
 
-export function ChecklistsView({ nav, workspaces, activeWorkspaceId, todayKey, onShowSession, onBack }: ChecklistsViewProps): React.ReactElement {
+export function ChecklistsView({ nav, pageRef, workspaces, activeWorkspaceId, todayKey, onShowSession, onBack }: ChecklistsViewProps): React.ReactElement {
     const [box, width] = useElementWidth<HTMLDivElement>()
+    const detail = useChecklistOps(nav.current)
+    const selection = useChecklistSelection(nav, detail.shown)
+    const escape = selection.active ? selection.clear : onBack
+    usePageTabEscape(pageRef ?? box, true, escape)
     const addRef = useRef<HTMLInputElement>(null)
     const newRef = useRef<HTMLInputElement>(null)
     const stacked = width > 0 && width < SIDE_BY_SIDE_MIN_WIDTH
@@ -43,9 +51,18 @@ export function ChecklistsView({ nav, workspaces, activeWorkspaceId, todayKey, o
     }
 
     return (
-        <div ref={box} data-testid="checklist-panel" data-stacked={stacked ? 'true' : undefined} onKeyDown={keys} className={`flex-1 min-h-0 flex text-gray-200 ${stacked ? 'flex-col' : ''}`}>
-            <ChecklistList nav={nav} workspaces={workspaces} activeWorkspaceId={activeWorkspaceId} todayKey={todayKey} stacked={stacked} newRef={newRef} onCreated={focusAdd} />
-            <ChecklistDetail nav={nav} workspaces={workspaces} todayKey={todayKey} addRef={addRef} onShowSession={onShowSession} onBack={onBack} />
+        <div
+            ref={box}
+            data-testid="checklist-panel"
+            data-stacked={stacked ? 'true' : undefined}
+            onKeyDownCapture={e => {
+                if (e.nativeEvent.isComposing && (e.key === 'Enter' || e.key === 'Escape')) e.stopPropagation()
+            }}
+            onKeyDown={keys}
+            className={`flex-1 min-h-0 flex text-gray-200 ${stacked ? 'flex-col' : ''}`}
+        >
+            <ChecklistList nav={nav} selection={selection} workspaces={workspaces} activeWorkspaceId={activeWorkspaceId} todayKey={todayKey} stacked={stacked} newRef={newRef} onCreated={focusAdd} />
+            <ChecklistDetail nav={nav} detail={detail} selection={selection} workspaces={workspaces} todayKey={todayKey} addRef={addRef} onShowSession={onShowSession} onBack={escape} />
         </div>
     )
 }

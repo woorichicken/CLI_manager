@@ -3,6 +3,7 @@ import { UserPlus, X } from 'lucide-react'
 import type { ChecklistItem } from '../../../../shared/types'
 import { itemState } from '../../../../shared/bots'
 import type { ChecklistOpResult, ChecklistOps } from '../../utils/checklistOps'
+import { hasPrimaryModifier, isMac } from '../../utils/platform'
 import { ItemWorkChips } from './ItemWorkChips'
 import { ItemAskBox, ItemKeptAnswer } from './ItemAskBox'
 import { assignDrafts, ItemAssignForm } from './ItemAssignForm'
@@ -17,6 +18,8 @@ interface ChecklistItemRowProps {
     onEscape?: () => void
     checklistId: string
     item: ChecklistItem
+    selected: boolean
+    onSelect: (range: boolean) => void
     ops: ChecklistOps
     /** It cannot be changed from here now (another Mac's, not reached). */
     readOnly?: boolean
@@ -39,7 +42,7 @@ interface ChecklistItemRowProps {
  * keeps its place and is struck through — the order is the plan. Every change goes to
  * main, which sends the new list back; the row keeps no copy of its own.
  */
-export function ChecklistItemRow({ owner, onEscape, checklistId, item, ops, readOnly = false, busy = false, whole = true, here, assignable, assigneeName, sessionNames, onShowSession }: ChecklistItemRowProps) {
+export function ChecklistItemRow({ owner, onEscape, checklistId, item, selected, onSelect, ops, readOnly = false, busy = false, whole = true, here, assignable, assigneeName, sessionNames, onShowSession }: ChecklistItemRowProps) {
     const done = item.doneAt !== undefined
     const state = itemState(item)
     const [editing, setEditing] = useState(false)
@@ -116,7 +119,7 @@ export function ChecklistItemRow({ owner, onEscape, checklistId, item, ops, read
                 e.preventDefault()
                 if (!locked) openAssign(true)
             }}
-            className="group px-3 py-1 hover:bg-white/5"
+            className={`group px-3 py-1 ${selected ? 'bg-ds-selected' : 'hover:bg-white/5'}`}
         >
             <div className="flex items-start gap-2">
                 <input
@@ -142,14 +145,30 @@ export function ChecklistItemRow({ owner, onEscape, checklistId, item, ops, read
                 ) : (
                     <span
                         data-testid="checklist-item-text"
-                        onDoubleClick={() => {
-                            if (locked || !whole) return
+                        role="button"
+                        tabIndex={0}
+                        aria-pressed={selected}
+                        onMouseDown={e => {
+                            if (e.button !== 0 || (!hasPrimaryModifier(e) && !e.shiftKey)) return
+                            e.preventDefault()
+                            e.currentTarget.focus()
+                        }}
+                        onClick={e => {
+                            if (e.detail === 0 || hasPrimaryModifier(e) || e.shiftKey) onSelect(e.shiftKey)
+                        }}
+                        onKeyDown={e => {
+                            if (e.key !== ' ' && e.key !== 'Enter') return
+                            e.preventDefault()
+                            if (!e.repeat && !e.nativeEvent.isComposing) onSelect(e.shiftKey)
+                        }}
+                        onDoubleClick={e => {
+                            if (locked || !whole || hasPrimaryModifier(e) || e.shiftKey) return
                             seenRef.current = { text: item.text, rev: ops.itemSeen(item.id) }
                             setDraft(item.text)
                             setEditing(true)
                         }}
-                        title={item.text}
-                        className={`flex-1 min-w-0 text-xs leading-5 break-words cursor-default ${done || state === 'canceled' ? 'line-through text-gray-500' : 'text-gray-200'}`}
+                        title={`${isMac ? '⌘' : 'Ctrl'}+click or Space to select · Shift+click or Shift+Space for a range · Double-click to edit`}
+                        className={`ds-focus flex-1 min-w-0 text-xs leading-5 break-words cursor-default ${done || state === 'canceled' ? 'line-through text-gray-500' : 'text-gray-200'}`}
                     >
                         {item.text}
                     </span>
