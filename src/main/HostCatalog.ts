@@ -57,6 +57,7 @@ interface HostEntry {
     /** The kinds of items its app reads (none before decision 0034), and what it last said it holds of Macs it does not reach. */
     kinds: readonly SharedKind[]
     checklistTags?: boolean
+    checklistStars?: boolean
     holds: HeldUpTo
     /** Ask everything next time (its counter went back, another Mac answers there, or it brought a Mac new here). */
     needFull: boolean
@@ -141,6 +142,7 @@ const isCount = (value: unknown): value is number => typeof value === 'number' &
 /** The items' part of an exchange, both ways. An app from before decision 0034 neither sends nor reads it. */
 interface SharedPart extends SharedBatch {
     checklistTags?: boolean
+    checklistStars?: boolean
     kinds: readonly SharedKind[]
     /** What the sender holds, for the owners it asks about: it wants what is newer. */
     holds: HeldUpTo
@@ -156,7 +158,7 @@ const GROUP_MARK = /^[A-Za-z0-9_-]{1,32}$/
 
 function readSharedPart(value: unknown): SharedPart {
     const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
-    return { checklistTags: raw.checklistTags === true, kinds: readSharedKinds(raw.kinds), holds: readHeldUpTo(raw.holds), ...readSharedBatch(raw, maskLine), away: Array.isArray(raw.away) ? raw.away.filter((id): id is string => typeof id === 'string' && MAC_ID.test(id)).slice(0, AWAY_MAX) : [] }
+    return { checklistTags: raw.checklistTags === true, checklistStars: raw.checklistStars === true, kinds: readSharedKinds(raw.kinds), holds: readHeldUpTo(raw.holds), ...readSharedBatch(raw, maskLine), away: Array.isArray(raw.away) ? raw.away.filter((id): id is string => typeof id === 'string' && MAC_ID.test(id)).slice(0, AWAY_MAX) : [] }
 }
 
 interface ExchangeAnswer {
@@ -594,14 +596,14 @@ export class HostCatalog {
      * those it reads sends its own. A peer that does not read every kind would leave a gap, so it is asked for no other
      * Mac's items.
      */
-    private holdsFor(peer: string | null, peerKinds: readonly SharedKind[], asking: boolean, checklistTags = false): HeldUpTo {
+    private holdsFor(peer: string | null, peerKinds: readonly SharedKind[], asking: boolean, checklistTags = false, checklistStars = false): HeldUpTo {
         const readHere = new Set([...this.entries.values()].filter((entry) => entry.catalog === 'ok').map((entry) => entry.macId))
         const passesOn = SHARED_KINDS.every((kind) => peerKinds.includes(kind))
         const holds: HeldUpTo = {}
         for (const id of this.store.macIds()) {
             if (id === this.store.me.id || !this.inRange(id)) continue
             if (id === peer ? asking || !readHere.has(id) : passesOn && !readHere.has(id)) {
-                holds[id] = checklistTags && id === peer ? this.shared.heldForOwner(id) : this.shared.upTo(id)
+                holds[id] = (checklistTags || checklistStars) && id === peer ? this.shared.heldForOwner(id, checklistTags, checklistStars) : this.shared.upTo(id)
             }
         }
         return holds
@@ -735,7 +737,7 @@ export class HostCatalog {
         // a Mac whose entry is refused here (its clock is a day ahead) is asked for no items: they could not be kept
         const refused = macId !== null && !this.store.mac(macId)
         const [kinds, held] = isNew ? [[], {}] : [entry.kinds, entry.holds]
-        const shared: SharedPart = macId !== null && !this.ownGroupHas(macId) ? this.nothingShared() : { checklistTags: true, kinds: refused ? [] : SHARED_KINDS, holds: this.holdsFor(macId, kinds, true, entry.checklistTags), ...this.shared.newerThan(held, kinds), away: this.awayHere() }
+        const shared: SharedPart = macId !== null && !this.ownGroupHas(macId) ? this.nothingShared() : { checklistTags: true, checklistStars: true, kinds: refused ? [] : SHARED_KINDS, holds: this.holdsFor(macId, kinds, true, entry.checklistTags, entry.checklistStars), ...this.shared.newerThan(held, kinds), away: this.awayHere() }
         const lists = { mac: { id: this.store.me.id, name: this.store.me.name }, since, yourPulse, resting, macs: push.macs, rows: push.rows, whole: push.whole, shared }
         const asked = this.withBots((bots) => bots.ask(macId, host, lists))
         const body = Buffer.from(JSON.stringify({ ...lists, ...asked }))
@@ -798,6 +800,7 @@ export class HostCatalog {
         }
         entry.kinds = parsed.shared.kinds
         entry.checklistTags = parsed.shared.checklistTags
+        entry.checklistStars = parsed.shared.checklistStars
         entry.holds = parsed.shared.holds
         entry.groupMark = parsed.group?.mark ?? null
         this.takeItems(parsed.shared, parsed.mac.id, true)
@@ -898,7 +901,7 @@ export class HostCatalog {
         this.saveIfDue()
         if (shows) this.emit()
         const yourPulse = peer ? this.store.mac(peer)?.pulse ?? 0 : 0
-        const shared: SharedPart = member ? { checklistTags: true, kinds: SHARED_KINDS, holds: this.holdsFor(peer, theirs.kinds, false, theirs.checklistTags), ...items, away: this.awayHere() } : this.nothingShared()
+        const shared: SharedPart = member ? { checklistTags: true, checklistStars: true, kinds: SHARED_KINDS, holds: this.holdsFor(peer, theirs.kinds, false, theirs.checklistTags, theirs.checklistStars), ...items, away: this.awayHere() } : this.nothingShared()
         const group = this.deps.group ? { group: { mark: this.deps.group.mark() } } : {}
         const hooks = peer && this.deps.hookMark ? { hooks: this.deps.hookMark(peer) } : {}
         const lists = { mac: { id: this.store.me.id, name: this.store.me.name }, seq: this.store.seq, full, yourPulse, resend, macs: out.macs, rows: out.rows, whole: out.whole ?? [], shared, ...group, ...hooks }

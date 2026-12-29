@@ -1,6 +1,6 @@
 import type { ItemState } from '../shared/bots'
 import type { OwnerAnswer } from '../shared/sharedCrons'
-import type { ChecklistEdit, ChecklistSaved, WholeChecklist } from '../shared/sharedChecklists'
+import { CHECKLIST_STAR_UNSUPPORTED, isChecklistStarOnly, type ChecklistEdit, type ChecklistSaved, type WholeChecklist } from '../shared/sharedChecklists'
 import type { SharedItem } from '../shared/sharedWork'
 import type { Checklist, ChecklistItem } from '../shared/types'
 import { checkChecklistInput, cleanText } from './ChecklistStore'
@@ -60,6 +60,7 @@ export function readOwnerChecklist(value: unknown): Checklist | null {
     const due = text(raw.due, 10)
     const checked = checkChecklistInput({ tags: raw.tags }, { requireTitle: false })
     return {
+        ...(typeof raw.starred === 'boolean' ? { starred: raw.starred } : {}),
         ...(checked.ok && checked.tags ? { tags: checked.tags } : {}),
         id: raw.id, title: raw.title.slice(0, 1_000), items: raw.items.slice(0, 500).map(readItem).filter((item): item is ChecklistItem => !!item),
         createdAt: at(raw.createdAt) ?? 0, updatedAt: at(raw.updatedAt) ?? 0, client: text(raw.client, 64) ?? '', ...(due ? { due } : {})
@@ -90,11 +91,19 @@ export class SharedChecklists {
     async edit(macId: unknown, checklistId: unknown, edit: unknown, rev: unknown): Promise<OwnerAnswer<ChecklistSaved | null>> {
         const request = isId(macId) && isId(checklistId) ? requestOf(checklistId, edit as ChecklistEdit) : null
         if (!request) return NOT_ONE
-        if (record(request.body).tags !== undefined) {
-            if (!isRev(rev)) return { ok: false, message: 'Read the checklist before changing its tags.' }
+        const patch = record(request.body)
+        const { tags, starred } = patch
+        if (isChecklistStarOnly(patch)) {
+            rev = undefined
+            const answer = await this.deps.read(macId as string, request.path)
+            if (!answer.ok) return { ok: false, message: answer.message }
+            if (readOwnerChecklist(record(answer.body).checklist)?.starred === undefined) return { ok: false, message: CHECKLIST_STAR_UNSUPPORTED }
+        } else if (tags !== undefined || starred !== undefined) {
+            if (!isRev(rev)) return { ok: false, message: 'Read the checklist before editing it.' }
             const whole = await this.whole(macId, checklistId)
             if (!whole.ok) return whole
-            if (!whole.value.checklist.tags) return { ok: false, message: CHECKLIST_TAGS_UNSUPPORTED }
+            if (starred !== undefined && whole.value.checklist.starred === undefined) return { ok: false, message: CHECKLIST_STAR_UNSUPPORTED }
+            if (tags !== undefined && !whole.value.checklist.tags) return { ok: false, message: CHECKLIST_TAGS_UNSUPPORTED }
         }
         const result = await this.deps.ask(macId as string, { ...request, ...(typeof rev === 'string' && rev ? { rev } : {}) })
         const headRev = result.ok ? record(result.body).headRev : undefined
@@ -126,7 +135,7 @@ function requestOf(checklistId: string, edit: ChecklistEdit): OwnerRequest | nul
     const item = 'itemId' in edit ? edit.itemId : null
     if (item !== null && !isId(item)) return null
     switch (edit.kind) {
-        case 'update': return { method: 'POST', path, body: { title: edit.title, due: edit.due, tags: edit.tags } }
+        case 'update': return { method: 'POST', path, body: { title: edit.title, due: edit.due, tags: edit.tags, starred: edit.starred } }
         case 'remove': return { method: 'DELETE', path }
         case 'add-item': return { method: 'POST', path: `${path}/items`, body: { text: edit.text } }
         case 'item': return { method: 'POST', path: `${path}/items/${item}`, body: { text: edit.text, done: edit.done, assignee: edit.assignee } }

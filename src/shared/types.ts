@@ -1750,6 +1750,7 @@ export interface NoticeDraft {
  */
 export interface Checklist {
     id: string
+    starred?: boolean
     tags?: string[]
     /** One line, at most 200 characters. */
     title: string

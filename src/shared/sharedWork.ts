@@ -58,6 +58,8 @@ export interface SharedChecklist extends SharedBase {
     kind: 'checklist'
     tags?: string[]
     tagsPending?: true
+    starred?: boolean
+    starPending?: true
     title: string
     project: string | null
     due: string | null
@@ -179,6 +181,11 @@ class Fields {
         return this.raw[key] === true
     }
 
+    boolean(key: string): boolean | undefined {
+        const value = this.raw[key]
+        return typeof value === 'boolean' ? value : undefined
+    }
+
     tags(): string[] | undefined {
         const tags = this.raw.tags
         if (!Array.isArray(tags)) return undefined
@@ -238,9 +245,12 @@ const READERS: { [K in SharedKind]: (f: Fields) => Body<K> | null } = {
         if (!title) return null
         const due = f.text('due', SHORT_MAX)
         const tags = f.tags()
+        const starred = f.boolean('starred')
         return {
             title,
             ...(tags ? { tags } : {}),
+            ...(starred !== undefined ? { starred } : {}),
+            ...(f.on('starPending') ? { starPending: true as const } : {}),
             ...(f.on('tagsPending') ? { tagsPending: true as const } : {}),
             project: f.text('project', SHARED_NAME_MAX),
             due: due && DUE.test(due) ? due : null,

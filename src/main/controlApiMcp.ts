@@ -94,6 +94,7 @@ const HOOK_PROPERTIES = {
     enabled: { type: 'boolean' }
 }
 
+const checklistStar = { type: 'boolean', description: 'Show this checklist first in Open or Done. Set false to remove the star. Omit to keep.' }
 const checklistTags = { type: 'array', items: { type: 'string' }, description: 'Replace up to 8 tags, each up to 32 characters. Omit to keep, [] to clear.' }
 
 const TOOLS: ToolDefinition[] = [
@@ -911,7 +912,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'checklist_list',
         description:
-            "List the checklists shown in CLI Manager's header — open ones by default, the nearest deadline first — with each item's number, text and whether it is checked.",
+            "List the checklists shown in CLI Manager's header — open ones by default, starred first in each group, then by deadline for open lists — with each item's number, text and whether it is checked.",
         inputSchema: {
             type: 'object',
             properties: {
@@ -931,6 +932,7 @@ const TOOLS: ToolDefinition[] = [
                 title: { type: 'string', description: 'One line (cut at 200 characters).' },
                 items: { type: 'array', items: { type: 'string' }, description: 'One line each, in order. Optional.' },
                 tags: checklistTags,
+                starred: checklistStar,
                 due: { type: 'string', description: 'Deadline of the whole checklist, YYYY-MM-DD (local date). Optional.' },
                 project: { type: 'string', description: 'Workspace it is for: id, name or absolute path. Optional.' }
             },
@@ -939,12 +941,13 @@ const TOOLS: ToolDefinition[] = [
     },
     {
         name: 'checklist_update',
-        description: 'Rename a checklist, or set or clear its tags, deadline or project.',
+        description: 'Star or rename a checklist, or set or clear its tags, deadline or project.',
         inputSchema: {
             type: 'object',
             properties: {
                 checklist: { type: 'string', description: 'Checklist id or exact title.' },
                 tags: checklistTags,
+                starred: checklistStar,
                 title: { type: 'string', description: 'New title.' },
                 due: { type: ['string', 'null'], description: 'YYYY-MM-DD, or null to clear.' },
                 project: { type: ['string', 'null'], description: 'Workspace id, name or path, or null to clear.' }
@@ -1344,7 +1347,7 @@ async function onChecklistOwner(service: ControlApiService, name: string, args: 
     const itemPath = `/items/${item}`
     const call = ((): { method: 'POST' | 'DELETE'; rest?: string; body?: unknown } | null => {
         switch (name) {
-            case 'checklist_update': return { method: 'POST', body: { tags: args.tags, title: args.title, due: args.due, project: args.project } }
+            case 'checklist_update': return { method: 'POST', body: { tags: args.tags, starred: args.starred, title: args.title, due: args.due, project: args.project } }
             case 'checklist_add_items': return { method: 'POST', rest: '/items', body: { items: checklistItemsArg(args.items) } }
             case 'checklist_set_item': return { method: 'POST', rest: itemPath, body: { assignee: args.assignee, status: args.status, doneMeans: args.done_means, wait: args.wait } }
             case 'checklist_ask': return { method: 'POST', rest: itemPath, body: { ask: { text: str(args, 'text', true), replies: args.replies }, ...service.askerHere(caller) } }
@@ -1845,6 +1848,7 @@ async function callTool(
                 service.createChecklist({
                     title: str(args, 'title', true),
                     tags: args.tags,
+                    starred: args.starred,
                     items: args.items,
                     due: args.due,
                     project: args.project,
@@ -1856,7 +1860,7 @@ async function callTool(
             )
         case 'checklist_update':
             return JSON.stringify(
-                service.updateChecklist(str(args, 'checklist', true)!, { tags: args.tags, title: args.title, due: args.due, project: args.project }),
+                service.updateChecklist(str(args, 'checklist', true)!, { tags: args.tags, starred: args.starred, title: args.title, due: args.due, project: args.project }),
                 null,
                 1
             )

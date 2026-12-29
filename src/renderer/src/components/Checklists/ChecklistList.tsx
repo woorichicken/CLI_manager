@@ -8,12 +8,14 @@ import { checklistKey, type CurrentChecklist, type HeaderChecklist } from '../..
 import { describeDueInList } from '../../utils/dueDate'
 import { OwnerMacMark } from '../LoopDashboard/OwnerCrons'
 import { Button, ListRow, Select } from '../ui'
+import { ChecklistStar, type ChecklistStars } from './ChecklistStar'
 import { ChecklistSelectionBar } from './ChecklistSelectionBar'
 import type { ChecklistSelection } from './useChecklistSelection'
 import { NewChecklistForm, useNewChecklist } from './NewChecklistForm'
 
 interface ChecklistListProps {
     nav: CurrentChecklist
+    stars: ChecklistStars
     selection: ChecklistSelection
     workspaces: Workspace[]
     activeWorkspaceId?: string
@@ -23,7 +25,7 @@ interface ChecklistListProps {
     onCreated: () => void
 }
 
-export function ChecklistList({ nav, selection, workspaces, activeWorkspaceId, todayKey, stacked, newRef, onCreated }: ChecklistListProps): React.ReactElement {
+export function ChecklistList({ nav, stars, selection, workspaces, activeWorkspaceId, todayKey, stacked, newRef, onCreated }: ChecklistListProps): React.ReactElement {
     const { checklists, current, macs, onMac, setOnMac, select, tag, setTag } = nav
     const form = useNewChecklist(activeWorkspaceId, (id) => {
         setOnMac(null)
@@ -38,7 +40,7 @@ export function ChecklistList({ nav, selection, workspaces, activeWorkspaceId, t
     const done = checklists.filter(isDone)
     const picked = current && checklistKey(current)
     const pickedRow = useRef<HTMLButtonElement>(null)
-    useEffect(() => pickedRow.current?.scrollIntoView({ block: 'nearest' }), [picked])
+    useEffect(() => pickedRow.current?.scrollIntoView({ block: 'nearest' }), [picked, current?.starred])
 
     const section = (title: string, lists: HeaderChecklist[]): React.ReactNode => lists.length > 0 && (
         <section data-checklist-section={title.toLowerCase()} className="pb-3">
@@ -50,6 +52,7 @@ export function ChecklistList({ nav, selection, workspaces, activeWorkspaceId, t
                         key={key}
                         rowRef={key === picked ? pickedRow : undefined}
                         list={list}
+                        star={stars(list)}
                         selection={selection}
                         picked={key === picked}
                         project={workspaces.find(w => w.id === list.workspaceId)?.name}
@@ -131,6 +134,7 @@ function TagFilter({ nav }: { nav: CurrentChecklist }): React.ReactElement | nul
 
 interface ChecklistRowProps {
     list: HeaderChecklist
+    star: ReturnType<ChecklistStars>
     selection: ChecklistSelection
     picked: boolean
     project?: string
@@ -139,7 +143,7 @@ interface ChecklistRowProps {
     onPick: () => void
 }
 
-function ChecklistRow({ list, selection, picked, project, todayKey, rowRef, onPick }: ChecklistRowProps): React.ReactElement {
+function ChecklistRow({ list, star, selection, picked, project, todayKey, rowRef, onPick }: ChecklistRowProps): React.ReactElement {
     const { done, total, complete } = checklistProgress(list.items)
     const waiting = list.items.filter((item) => itemState(item) === 'needs_you').length
     const due = list.due && !complete ? describeDueInList(list.due, todayKey) : null
@@ -147,7 +151,7 @@ function ChecklistRow({ list, selection, picked, project, todayKey, rowRef, onPi
     const selected = selection.lists.has(key)
     const active = selection.lists.size > 0
     const secondary = (
-        <span className="flex w-full min-w-0 items-center gap-1.5">
+        <span className="flex w-full min-w-0 items-center gap-1">
             {list.other && <OwnerMacMark mac={list.other.mac} plain />}
             <span className="flex-1 min-w-0 truncate">{(list.other ? list.other.project : project) ?? 'No project'}</span>
             {!!list.tags?.length && (
@@ -178,7 +182,7 @@ function ChecklistRow({ list, selection, picked, project, todayKey, rowRef, onPi
                 aria-current={picked}
                 onClick={onPick}
                 secondary={secondary}
-                className="relative rounded-md"
+                className="relative rounded-md !pr-10"
             >
                 <span className={`flex items-center gap-2 ${active ? 'pl-6' : 'group-hover:pl-6 group-focus-within:pl-6'}`}>
                     <span title={list.title} className={`flex-1 min-w-0 truncate ${complete ? 'text-ds-ink-2' : ''}`}>{list.title}</span>
@@ -189,6 +193,8 @@ function ChecklistRow({ list, selection, picked, project, todayKey, rowRef, onPi
                     <span className="block h-full rounded bg-emerald-500" style={{ width: total ? `${(done / total) * 100}%` : 0 }} />
                 </span>
             </ListRow>
+            <ChecklistStar state={star} row />
+            {star.error && <p role="alert" className="px-3 py-1 text-ds-meta text-ds-warning">{star.error}</p>}
         </div>
     )
 }

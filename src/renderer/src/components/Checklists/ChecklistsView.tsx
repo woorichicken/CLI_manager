@@ -6,6 +6,7 @@ import { useElementWidth } from '../SystemMonitor/useElementWidth'
 import { useChecklistOps } from '../../utils/checklistOps'
 import { useChecklistSelection } from './useChecklistSelection'
 import { ChecklistDetail } from './ChecklistDetail'
+import { useChecklistStars } from './ChecklistStar'
 import { ChecklistList } from './ChecklistList'
 
 const SIDE_BY_SIDE_MIN_WIDTH = 540
@@ -29,6 +30,7 @@ function isTextField(target: EventTarget | null): boolean {
 export function ChecklistsView({ nav, pageRef, workspaces, activeWorkspaceId, todayKey, onShowSession, onBack }: ChecklistsViewProps): React.ReactElement {
     const [box, width] = useElementWidth<HTMLDivElement>()
     const detail = useChecklistOps(nav.current)
+    const stars = useChecklistStars(nav, detail)
     const selection = useChecklistSelection(nav, detail.shown)
     const escape = selection.active ? selection.clear : onBack
     usePageTabEscape(pageRef ?? box, true, escape)
@@ -61,8 +63,8 @@ export function ChecklistsView({ nav, pageRef, workspaces, activeWorkspaceId, to
             onKeyDown={keys}
             className={`flex-1 min-h-0 flex text-gray-200 ${stacked ? 'flex-col' : ''}`}
         >
-            <ChecklistList nav={nav} selection={selection} workspaces={workspaces} activeWorkspaceId={activeWorkspaceId} todayKey={todayKey} stacked={stacked} newRef={newRef} onCreated={focusAdd} />
-            <ChecklistDetail nav={nav} detail={detail} selection={selection} workspaces={workspaces} todayKey={todayKey} addRef={addRef} onShowSession={onShowSession} onBack={escape} />
+            <ChecklistList nav={nav} stars={stars} selection={selection} workspaces={workspaces} activeWorkspaceId={activeWorkspaceId} todayKey={todayKey} stacked={stacked} newRef={newRef} onCreated={focusAdd} />
+            <ChecklistDetail nav={nav} stars={stars} detail={detail} selection={selection} workspaces={workspaces} todayKey={todayKey} addRef={addRef} onShowSession={onShowSession} onBack={escape} />
         </div>
     )
 }
