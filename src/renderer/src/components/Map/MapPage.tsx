@@ -418,7 +418,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
                 mapKey(event)
                 return
             }
-            if (event.key !== 'Escape') return
+            if (event.key !== 'Escape' || event.isComposing) return
             const target = event.target as Node | null
             const page = root.current
             if (!page || (target && target !== document.body && !page.contains(target))) return

@@ -55,6 +55,7 @@ export function ForkDialog({
             aria-modal="true"
             aria-label="Reply in thread"
             onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
                 if (event.key === 'Escape') {
                     event.preventDefault()
                     event.stopPropagation()

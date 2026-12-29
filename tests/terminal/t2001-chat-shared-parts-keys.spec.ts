@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { MAC, PHONE, SCENES, callsOf, chatEntry, show, type Shown } from './fixtures/chat-parts-page'
+import { composeAndPress } from './fixtures/compose'
 import { openComponentPage, type ComponentPage } from './fixtures/component-page'
 
 let mac: ComponentPage
@@ -96,6 +97,82 @@ test('T2001 the message being written stays through the buttons around it', asyn
     await expect(box).toBeFocused()
     await expect(box).toHaveValue('half a thought')
     expect((await callsOf(page)).find(([name]) => name === 'fork')?.[1]).toMatchObject({ scope: 'whole', message: 'Look at the invoices' })
+})
+
+test('T2001 a key that ends a Korean syllable sends nothing, closes nothing and keeps the words', async () => {
+    for (const [view, at] of [[mac, {}], [phone, { width: 390, height: 780, phone: '1', mouse: '1' }]] as const) {
+        const page = await show(view, 'question', at)
+        const answer = page.getByTestId('chat-prompt-custom-input')
+        await composeAndPress(answer, '한', 'Enter')
+        expect(await callsOf(page)).toEqual([])
+        await answer.press('Enter')
+        await expect.poll(() => callsOf(page)).toEqual([['answer', { signature: 's', customText: '한' }]])
+
+        await show(view, 'multi', at)
+        await composeAndPress(answer, '한', 'Enter')
+        expect(await callsOf(page)).toEqual([])
+        await answer.press('Enter')
+        await expect.poll(() => callsOf(page)).toEqual([['answer', { signature: 's', optionIndices: [0], customText: '한' }]])
+
+        await show(view, 'fork', at)
+        await SCENES.fork(page)
+        const first = page.getByTestId('chat-fork-message')
+        await composeAndPress(first, '한', 'Escape')
+        await composeAndPress(first, '글', 'ControlOrMeta+Enter')
+        expect(await callsOf(page)).toEqual([])
+        await first.press('ControlOrMeta+Enter')
+        await expect.poll(async () => (await callsOf(page)).map(([name, request]) => [name, (request as { message: string }).message])).toEqual([['fork', '한글']])
+
+        await show(view, 'turns', at)
+        const box = page.locator('.chat-composer textarea')
+        await composeAndPress(box, '한', 'Enter')
+        expect(await callsOf(page)).toEqual([])
+        await box.press('Enter')
+        await expect.poll(async () => (await callsOf(page)).map(([name, text]) => [name, (text as string).trim()])).toEqual([['send', '한']])
+    }
+})
+
+test('T2001 the same in the find field, a star’s note, a thread’s panel and the rule window', async () => {
+    const page = await show(mac, 'turns')
+    await page.getByTestId('chat-find-open').click()
+    const find = page.getByTestId('chat-find-input')
+    await composeAndPress(find, '한', 'Escape')
+    await composeAndPress(find, '글', 'Enter')
+    await find.press('Escape')
+    await expect(page.getByTestId('chat-find')).toHaveCount(0)
+
+    await page.getByTestId('chat-turn').last().hover()
+    await page.getByTestId('chat-star').last().click()
+    const note = page.getByTestId('chat-star-note')
+    await composeAndPress(note, '한', 'Escape')
+    await composeAndPress(note, '글', 'Enter')
+    expect(await callsOf(page)).toEqual([])
+    await note.press('Enter')
+    await expect.poll(() => callsOf(page)).toEqual([['note', '한글']])
+
+    await show(mac, 'thread')
+    await page.getByTestId('chat-thread-rename').click()
+    const name = page.getByTestId('chat-thread-rename-input')
+    await name.fill('')
+    await composeAndPress(name, '한', 'Escape')
+    await composeAndPress(name, '글', 'Enter')
+    expect(await callsOf(page)).toEqual([])
+    await name.press('Enter')
+    await expect.poll(() => callsOf(page)).toEqual([['rename', '한글']])
+    // Esc on a syllable in the thread's own message box: the panel stays with it
+    const reply = page.getByTestId('chat-thread-panel').locator('.chat-composer textarea')
+    await composeAndPress(reply, '한', 'Escape')
+    await expect(page.getByTestId('chat-thread-panel')).toBeVisible()
+
+    await show(mac, 'turns')
+    await page.getByTestId('chat-turn').first().locator('.chat-user-bubble').click({ button: 'right' })
+    await page.getByTestId('chat-menu-hide').click()
+    const rule = page.getByRole('dialog', { name: 'Hide messages like this' }).getByLabel('Rule name')
+    await composeAndPress(rule, '한', 'Escape')
+    await composeAndPress(rule, '글', 'Enter')
+    expect(await callsOf(page)).toEqual([])
+    await rule.press('Enter')
+    await expect.poll(async () => (await callsOf(page)).map(([kind, saved]) => [kind, (saved as { name: string }).name])).toEqual([['rule', '한글']])
 })
 
 /** The test id of what a press at the middle, or `dx` from it, lands on. */

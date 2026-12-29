@@ -216,12 +216,12 @@ export function ChatFind({ scroller, version, focusKey, partial, onClose }: {
                 spellCheck={false}
                 onChange={setQuery}
                 onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing) return
                     if (event.key === 'Escape') {
                         event.preventDefault()
                         event.stopPropagation()
                         onClose()
                     } else if (event.key === 'Enter' || event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                        if (event.nativeEvent.isComposing) return
                         // ⌘↑ / ⌘↓ are the Chat's (top / bottom of the conversation), not a step through the matches
                         if (event.key !== 'Enter' && (event.metaKey || event.ctrlKey)) return
                         event.preventDefault()

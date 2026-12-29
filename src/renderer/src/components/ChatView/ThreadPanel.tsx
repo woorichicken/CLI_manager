@@ -210,7 +210,7 @@ export function ThreadPanel({ thread, onClose, onOpenSession, onRename, onEnd, s
             aria-label={`${session ? 'Session' : 'Thread'}: ${thread.name}`}
             tabIndex={-1}
             onKeyDown={(event) => {
-                if (event.key !== 'Escape' || event.defaultPrevented) return
+                if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
                 event.preventDefault()
                 event.stopPropagation()
                 onClose()

@@ -107,7 +107,7 @@ export function useBoardPeek({ active, root, find, clearFind, isListed, hasSessi
                 else if (onStepBackRef.current()) window.requestAnimationFrame(focus)
                 return
             }
-            if (event.key !== 'Escape') return
+            if (event.key !== 'Escape' || event.isComposing) return
             if ((!target || target === document.body) && layerOpenAtKeyDown) return
             if (find.current?.value && !target?.closest?.('[data-session-peek], textarea, [contenteditable="true"]')) {
                 event.preventDefault()

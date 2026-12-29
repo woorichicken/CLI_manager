@@ -189,6 +189,10 @@ export function PromptCard({
                     {custom && prompt.answerable && !customInComposer && (
                         <form
                             className="chat-prompt-custom"
+                            onKeyDown={(event) => {
+                                // the Enter that ends a Korean syllable does not answer
+                                if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.preventDefault()
+                            }}
                             onSubmit={(event) => {
                                 event.preventDefault()
                                 if (multi) sendTicks()

@@ -45,6 +45,7 @@ const transport = {
     answerPrompt: async (id: string, answer: unknown) => { calls.push(['answer', answer]); return { status: 'answered' } },
     sendQueuedNow: async (id: string, message: string) => { calls.push(['now', message]); return { status: 'rejected', reason: 'awaiting_input', message: 'A question is on screen.' } },
     discardQueued: async (id: string, message: string) => { calls.push(['discard', message]); return true },
+    addHideRule: async (rule: unknown) => { calls.push(['rule', rule]); return true },
     listCommands: async () => [], listBackgroundTasks: async () => ({ tasks: [] }), searchFiles: async () => [], getImage: async () => null,
     fork: async (id: string, request: unknown) => { calls.push(['fork', request]); return { status: 'forked', sessionId: 'thread', name: 'Exports · thread', messageSent: true, note: 'The new session is still starting.' } },
     ...(scene === 'thread' ? { getThreads: async (id: string) => (id === 'parent' ? [thread] : []), subscribeThreads: () => () => {} } : {}),
@@ -60,7 +61,7 @@ Object.assign(window, { calls, api: new Proxy({}, { get: () => () => () => {} })
 Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => { await (window as any).holdCopy; if ((window as any).refuseCopy) throw new Error('no'); calls.push(['copy', text]) } } })
 if (scene === 'thread') setOpenThread('parent', 'thread')
 const chat = <ChatView sessionId="parent" transport={transport as never} onOpenTerminal={() => {}} fontSize={phone ? 15 : 14} touch={phone && query.get('mouse') !== '1'}
-    onSessionLink={() => {}} onRenameSession={async () => true} onEndSession={() => calls.push(['end'])} onOpenThreadSession={phone ? () => {} : undefined} />
+    onSessionLink={() => {}} onRenameSession={async (id, name) => { calls.push(['rename', name]); return true }} onEndSession={() => calls.push(['end'])} onOpenThreadSession={phone ? () => {} : undefined} />
 createRoot(document.getElementById('root')!).render(phone
     ? <div className="phone-session-body" style={{ position: 'fixed', inset: 0 }}>{chat}</div>
     : <div style={{ position: 'fixed', inset: 0 }}>{chat}</div>)
