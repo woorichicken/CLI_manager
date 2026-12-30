@@ -541,15 +541,10 @@ export class PtyDaemonClient {
         if (this.socket && !this.socket.destroyed) return Promise.resolve()
         if (!this.connecting) {
             this.connecting = this.connectOrLaunch()
-                .then(
-                    () => {
-                        this.failure = null
-                    },
-                    (e: unknown) => {
-                        this.failure = { error: e, until: Date.now() + RETRY_AFTER_FAILURE_MS }
-                        throw e
-                    }
-                )
+                .catch((e: unknown) => {
+                    this.failure = { error: e, until: Date.now() + RETRY_AFTER_FAILURE_MS }
+                    throw e
+                })
                 .finally(() => {
                     this.connecting = null
                 })
@@ -1116,6 +1111,7 @@ export class PtyDaemonClient {
                         this.daemon = { pid: m.pid, generation: m.generation }
                         this.features = Array.isArray(m.features) ? m.features.filter((f): f is string => typeof f === 'string') : []
                         this.closed = false
+                        this.failure = null
                         this.onConnection?.(true)
                         this.sendUnsentKills()
                         resolve()
