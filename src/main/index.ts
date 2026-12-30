@@ -1476,8 +1476,8 @@ const controlApiService: ControlApiService = new ControlApiService({
         !(caller && entry.client === 'notice' && entry.windowNotice === true && entry.from === undefined)),
     noteSessionRead: (sessionId, caller) => finishedSessions?.noteRead(sessionId, caller),
     noteApiInput: (sessionId, text, origin, at) => {
-        finishedSessions?.noteInput(sessionId, origin.caller, at)
         noteApiInput(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at)
+        finishedSessions?.noteInput(sessionId, origin.caller, at)
     },
     forkConversation: async (sessionId, request, aiClient): Promise<ChatForkResult> => {
         await ensureShellAliases()

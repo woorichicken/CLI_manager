@@ -1524,7 +1524,7 @@ async function callTool(
             if (waitMs > 0) {
                 const { output, submitted, restarted, note: about } = await service.sendInputAndWait(sessionId, input, waitMs, signal)
                 if (restarted) return `restarted: true. ${about ?? 'A new shell runs here.'}\n\n${formatScreen(output)}`
-                return submitted === false ? `${note}\n\n${formatScreen(output)}` : formatScreen(output)
+                return [submitted === false ? note : about, formatScreen(output)].filter(Boolean).join('\n\n')
             }
             const { submitted, ...shown } = await service.sendInput(sessionId, input)
             const stuck = submitted === false ? { submitted, note } : {}

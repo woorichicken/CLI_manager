@@ -1158,7 +1158,7 @@ export class ControlApiService {
         const generation = this.controlGeneration(sessionId)
         await this.deps.mirror.flush(sessionId)
         const { workspace, session } = options.controlledOnly ? this.controlledSince(sessionId, generation) : initial
-        this.deps.noteSessionRead?.(sessionId, options.caller)
+        try { this.deps.noteSessionRead?.(sessionId, options.caller) } catch (error) { console.warn('[control-api] could not record session read', error) }
         const mode = options.mode ?? 'screen'
         const lines = clampLines(options.lines)
         const size = this.deps.mirror.size(sessionId)
@@ -1722,7 +1722,8 @@ export class ControlApiService {
             promptSent: false,
             ...(notes.length ? { note: notes.join(' ') } : {})
         }
-        const addNote = (note: string): void => {
+        const addNote = (note: string | undefined): void => {
+            if (!note) return
             result.note = result.note ? `${result.note} ${note}` : note
         }
         const refuse = ({ status, code, message, details }: ControlApiError): void => {
@@ -1784,7 +1785,7 @@ export class ControlApiService {
                     if (!(error instanceof ControlApiError)) throw error
                     refuse(error)
                 }
-                if (submitted && !input.byPerson && !input.promptGuard?.personWords) this.deps.noteApiInput?.(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt)
+                if (submitted && !input.byPerson && !input.promptGuard?.personWords) addNote(this.noteSubmittedInput(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt))
                 result.promptSent = submitted
                 if (!submitted && !result.promptRefused) {
                     result.promptTyped = true
@@ -1866,7 +1867,7 @@ export class ControlApiService {
         try {
             const typedAt = Date.now()
             result.messageSent = await this.typeAndSubmit(session.id, { text: input.prompt, submit: true, generation }, input.allowed, (id) => this.deps.mirror.asksQuestion(id))
-            if (input.aiClient && result.messageSent) this.deps.noteApiInput?.(session.id, input.prompt, { client: input.aiClient }, typedAt)
+            if (input.aiClient && result.messageSent) result.note = this.noteSubmittedInput(session.id, input.prompt, { client: input.aiClient }, typedAt)
             if (!result.messageSent) result.note = 'The first message is in the new session\'s input box but was not submitted. Look there: answer a question first if one is open, then press Enter.'
         } catch (error) {
             if (error instanceof ControlApiError && error.code === 'revoked') throw error
@@ -1920,9 +1921,10 @@ export class ControlApiService {
         const { outcome, at } = given
         const sent = outcome === 'taken'
         const pending = !sent && outcome !== 'ended'
-        const note = (): void => { if (origin) this.deps.noteApiInput?.(sessionId, prompt, origin, at) }
+        const note = (): string | undefined => origin ? this.noteSubmittedInput(sessionId, prompt, origin, at) : undefined
         // on record before it goes in, so a late landing is never the person's; an ignored one may be for nothing
-        if (sent || (pending && outcome !== 'ignored')) note()
+        const submittedNote = sent ? note() : undefined
+        if (pending && outcome !== 'ignored') note()
         if (pending) {
             const guard = { text: sameWords(prompt), caller: origin?.caller, client: origin?.client, until: Infinity }
             if (origin) this.pendingPrompts.set(sessionId, guard)
@@ -1934,7 +1936,7 @@ export class ControlApiService {
             })
         }
         const lastLine = outcome === 'ended' || outcome === 'ignored' ? this.deps.mirror.summary(sessionId).text : ''
-        const why = FIRST_PROMPT_NOTES[outcome]
+        const why = submittedNote ?? FIRST_PROMPT_NOTES[outcome]
         return { sent, pending, ...(why ? { note: lastLine ? `${why} Last line on its screen: ${maskWords(lastLine)}` : why } : {}) }
     }
 
@@ -1949,6 +1951,15 @@ export class ControlApiService {
         if (input.caller !== pending.caller || input.client !== pending.client || sameWords(input.text) !== pending.text) return false
         this.pendingPrompts.delete(sessionId)
         return true
+    }
+
+    private noteSubmittedInput(...input: Parameters<NonNullable<ControlApiDeps['noteApiInput']>>): string | undefined {
+        try {
+            this.deps.noteApiInput?.(...input)
+        } catch (error) {
+            console.warn('[control-api] could not record submitted input', error)
+            return 'The input was submitted, but its follow-up could not be saved. You may not receive a completion notice. Do not resend.'
+        }
     }
 
     async sendInput(sessionId: string, input: SendInputInput): Promise<ApiSession & { submitted?: boolean; agentConfirmed?: false; restarted?: true; note?: string }> {
@@ -1968,9 +1979,11 @@ export class ControlApiService {
             if (pending && input.text?.trim() && input.submit !== false && input.client === pending.client && input.caller === pending.caller &&
                 this.separatePrompts.get(sessionId) === pending) this.separatePrompts.delete(sessionId)
         }
-        if (isApiMessage(input, submitted) && input.text && !input.personWords) this.deps.noteApiInput?.(sessionId, input.text, { caller: input.caller, client: input.client }, typedAt)
+        const unsaved = isApiMessage(input, submitted) && input.text && !input.personWords
+            ? this.noteSubmittedInput(sessionId, input.text, { caller: input.caller, client: input.client }, typedAt) : undefined
+        const notes = [unconfirmed && AGENT_UNASKABLE, unsaved].filter(Boolean)
         const { workspace, session } = this.requireSession(sessionId)
-        return { ...this.describe(workspace, session), ...(submitted ? {} : { submitted: false as const }), ...(unconfirmed ? { agentConfirmed: false as const, note: AGENT_UNASKABLE } : {}) }
+        return { ...this.describe(workspace, session), ...(submitted ? {} : { submitted: false as const }), ...(unconfirmed ? { agentConfirmed: false as const } : {}), ...(notes.length ? { note: notes.join(' ') } : {}) }
     }
 
     /** The terminal host went down with the shell; its program did not end. A session of another Mac is that Mac's to start. */
@@ -2037,7 +2050,7 @@ export class ControlApiService {
         const output = await this.waitForIdle(sessionId, {
             timeoutMs, signal, client: input.client, caller: input.caller
         }, { generation })
-        return { output, submitted, ...(restarted ? { restarted, note } : {}) }
+        return { output, submitted, ...(restarted ? { restarted } : {}), ...(note ? { note } : {}) }
     }
 
     private firstPromptUnderway(sessionId: string): boolean {
@@ -2130,7 +2143,7 @@ export class ControlApiService {
         const after = stopped() ?? ((await shellLeft()) ? 'gone' : null)
         if (after) return after === 'gone' ? 'lost' : after
         if (!submitted) return asked ? 'asked' : 'stuck'
-        this.deps.noteApiInput?.(terminalId, line, { client: 'autocron' }, typedAt)
+        this.noteSubmittedInput(terminalId, line, { client: 'autocron' }, typedAt)
         return 'submitted'
     }
 
@@ -2459,7 +2472,10 @@ export class ControlApiService {
                 if (bot) this.preambleClaims.delete(sessionId)
             }
             if (typed && input.noticeSince !== undefined && !submitted) this.noteWorkInput(sessionId)
-            if (bot && submitted) this.settleBotPreamble(sessionId)
+            if (bot && submitted) {
+                // still owed on record: the next message finds the conversation begun, and settles it then
+                try { this.settleBotPreamble(sessionId) } catch (error) { console.warn('[control-api] could not record the bot preamble', error) }
+            }
         }
 
         for (const key of keys) {
@@ -3472,7 +3488,7 @@ export class ControlApiService {
             checkCronTarget()
             const typedAt = Date.now()
             const submitted = await this.typeAndSubmit(sessionId, { text: prompt, submit: true, refuseDraft: true, botPreamble: true, requireForeground: true, checkCronTarget, reopenWaitMs: REOPEN_REQUEST_MS })
-            if (submitted) this.deps.noteApiInput?.(sessionId, prompt, { client: 'autocron' }, typedAt)
+            if (submitted) this.noteSubmittedInput(sessionId, prompt, { client: 'autocron' }, typedAt)
             return submitted
         })
     }
@@ -3618,7 +3634,7 @@ export class ControlApiService {
                     wake = { status: 'failed', sessionId, note: 'The assignee session is closed.', resend: true, at: Date.now() }
                 } else {
                     const submitted = await this.typeAndSubmit(sessionId, { text: line, submit: true, caller, refuseDraft: true, stillWanted, holdFromShell: 'sure' })
-                    if (submitted) this.deps.noteApiInput?.(sessionId, line, { caller, client }, Date.now())
+                    if (submitted) this.noteSubmittedInput(sessionId, line, { caller, client }, Date.now())
                     wake = submitted
                         ? { status: 'typed', sessionId, at: Date.now() }
                         : { status: 'failed', sessionId, note: 'The line is in the input box but was not submitted.', at: Date.now() }
