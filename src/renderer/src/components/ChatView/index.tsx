@@ -319,12 +319,11 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
             const requested = ++revision
             void transport.getThreads!(sessionId).then((next) => {
                 if (alive && revision === requested) {
+                    writingInThread.current = Boolean(document.activeElement?.closest<HTMLTextAreaElement>('[data-testid="chat-thread-panel"] :is(textarea, input)')?.value)
                     setThreads(next)
                     setThreadsLoaded(true)
                 }
-            }).catch(() => {
-                if (alive && revision === requested) setThreads([])
-            })
+            }).catch(() => undefined)
         }
         refreshThreads.current = load
         const off = transport.subscribeThreads?.(sessionId, load)
@@ -341,7 +340,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     }, [sessionId])
     // The sidebar's Threads list opens a panel in a view that is already on screen.
     useEffect(() => sidePanel ? onOpenThreadChange(sessionId, setSelectedThreadId) : undefined, [sessionId, sidePanel])
-    const closeThread = useCallback((): void => {
+    const writingInThread = useRef(false)
+    const closeThread = useCallback((byPerson = true): void => {
         // a reveal still waiting for this panel goes with it — it must not move the chat later
         clearThreadReveal(sessionId)
         setOpenThread(sessionId, null)
@@ -349,7 +349,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         // typing in a memo (it moves out of the closing card's chat, fb-1204 7d23416f): the memo keeps the keyboard
         const active = document.activeElement
         if (active instanceof HTMLElement && active.closest('[data-session-memo-panel]')) return
-        window.setTimeout(() => composer.current?.focus(), 0)
+        if (byPerson) window.setTimeout(() => composer.current?.focus(), 0)
     }, [sessionId])
     const selectedThread = sidePanel ? threads.find((thread) => thread.childId === selectedThreadId) : undefined
     // While a thread card is open, this session's memo is drawn in the chat on the left of the card, and the card
@@ -365,7 +365,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     /** a fork's «Show» pressed before the new thread reached the list (551ee952) */
     const [showingFork, setShowingFork] = useState<string | null>(null)
     useEffect(() => {
-        if (threadsLoaded && selectedThreadId && !selectedThread) closeThread()
+        if (threadsLoaded && selectedThreadId && !selectedThread) closeThread(!writingInThread.current)
     }, [threadsLoaded, selectedThreadId, selectedThread, closeThread])
     // the latest link handler without restarting the wait on every render (App passes a new one each time)
     const sessionLink = useRef(onSessionLink)
@@ -1394,7 +1394,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 )}
                 </div>
                 {selectedThread && (
-                    <ThreadPanel thread={selectedThread} onClose={closeThread}
+                    <ThreadPanel thread={selectedThread} onClose={() => closeThread()}
                         onRename={onRenameSession && !readOnly ? (name) => onRenameSession(selectedThread.childId, name) : undefined}
                         onEnd={onEndSession && !readOnly ? () => onEndSession(selectedThread.childId) : undefined}
                         onOpenSession={onSessionLink ? () => onSessionLink(`climanager://session/${selectedThread.childId}`) : undefined}>
