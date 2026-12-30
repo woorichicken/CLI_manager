@@ -219,6 +219,7 @@ interface Mirror {
     parsedCount: number
     /** how many output chunks arrived: two in the same millisecond still differ (lastOutputAt does not) */
     outputCount: number
+    snapshotVersion: number
     /** `parsedCount` when a flush gave up on it; it is behind for as long as that number stays. */
     stalledAt: number | null
     /** since when its host was seen owing the screen (`TerminalManager.awaitsScreen`); null once it came */
@@ -342,7 +343,7 @@ export class TerminalMirror {
         const eraseStats = new EraseStatsWindow()
         const mirror: Mirror = {
             term, copy: keepDrawing(term, undefined, this.now), serializer, lastOutputAt: 0, outputCount: 0, parsedCount: 0, stalledAt: null, awaitingSince: null,
-            lastScreenChangeAt: 0, screenText: '', rowsScrolled: false, lastRepaintAt: 0, exited: false,
+            lastScreenChangeAt: 0, snapshotVersion: 0, screenText: '', rowsScrolled: false, lastRepaintAt: 0, exited: false,
             partial: this.terminals.hasTerminal(id), title: null, eraseStats, seeding: false, adopted: 0
         }
         term.onResize(() => this.refreshScreen(id, mirror))
@@ -441,9 +442,13 @@ export class TerminalMirror {
         mirror.awaitingSince = null
         mirror.seeding = true
         return new Promise((resolve) => {
+            let shown: string | undefined
             // in the queue: output still waiting there belongs to the screen this one replaces
             mirror.term.write('', () => {
-                if (isRefilled) mirror.term.reset()
+                if (isRefilled) {
+                    shown = mirror.screenText
+                    mirror.term.reset()
+                }
                 this.resize(mirror, size.cols, size.rows)
                 mirror.copy.restored(null)
             })
@@ -452,6 +457,7 @@ export class TerminalMirror {
                 this.refreshScreen(id, mirror)
                 mirror.seeding = false
                 mirror.eraseStats.reset()
+                if (shown !== undefined && shown !== mirror.screenText) mirror.snapshotVersion++
                 resolve()
             })
         })
@@ -610,6 +616,10 @@ export class TerminalMirror {
     /** Output chunks so far — a change test that two chunks in one millisecond do not fool. */
     outputCount(id: string): number {
         return this.mirrors.get(id)?.outputCount ?? 0
+    }
+
+    snapshotVersion(id: string): number {
+        return this.mirrors.get(id)?.snapshotVersion ?? 0
     }
 
     hasExited(id: string): boolean {
