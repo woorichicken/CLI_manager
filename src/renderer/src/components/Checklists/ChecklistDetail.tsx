@@ -200,6 +200,7 @@ export function ChecklistDetail({ nav, stars, selection, detail, order, workspac
                     <input
                         key={shownKey}
                         ref={addRef}
+                        data-keeps-words
                         data-testid="checklist-add-input"
                         value={itemDraft.text}
                         onChange={(e) => itemDraft.write(e.target.value)}
