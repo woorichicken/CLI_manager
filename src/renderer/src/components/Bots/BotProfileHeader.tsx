@@ -171,7 +171,7 @@ export function BotProfileHeader({ bot, awake, mark, offWhy, onSave }: BotProfil
                         <span className="min-w-0 break-all" title="Its real name: its folder, and what bot:<name>, clim and Autocron use. It does not change.">
                             Bot name <span className="font-mono text-gray-400" data-bot-real-name>{bot.name}</span>
                         </span>
-                        <span className="inline-flex" title={offWhy ?? 'Change the name and picture it is shown by'}>
+                        <span className="inline-flex" title={offWhy ?? 'Change the name and picture it is shown by'} data-bot-profile-edit-row>
                             <Button
                                 className="-my-1.5"
                                 disabled={disabled}
