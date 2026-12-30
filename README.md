@@ -1,108 +1,87 @@
 <div align="center">
   <img src="resources/logo-final.png" alt="CLI Manager" width="80" />
   <h1>CLI Manager</h1>
-  <p><strong>Your CLI Agents, All in One Place.</strong></p>
-  <p>Claude Code, Codex CLI, Gemini CLI — manage them all from a single macOS desktop app.</p>
+  <p><strong>Your CLI agents, all in one place.</strong></p>
+  <p>A macOS app for running Claude Code, Codex, Antigravity and OpenCode side by side, in terminals you can watch and take over.</p>
 
   [![MIT License](https://img.shields.io/badge/license-MIT-green.svg)](./LICENSE)
   [![macOS](https://img.shields.io/badge/platform-macOS-blue.svg)](https://github.com/woorichicken/CLI_manager/releases)
   [![Open Source](https://img.shields.io/badge/open%20source-%E2%9D%A4-red.svg)](https://github.com/woorichicken/CLI_manager)
   [![GitHub release](https://img.shields.io/github/v/release/woorichicken/CLI_manager)](https://github.com/woorichicken/CLI_manager/releases/latest)
 
-  [**Download for macOS**](https://github.com/woorichicken/CLI_manager/releases/latest) · [Website](https://climanager.solhun.com) · [Report a Bug](https://github.com/woorichicken/CLI_manager/issues)
+  [**Download for macOS**](https://github.com/woorichicken/CLI_manager/releases/latest) · [Website](https://climanager.solhun.com) · [Docs](https://climanager.solhun.com/docs) · [Report a Bug](https://github.com/woorichicken/CLI_manager/issues)
 </div>
 
 ---
 
-## Demo
+![A session in Chat view, with the projects in the sidebar](docs/assets/chat.webp)
 
-![CLI Manager Demo](docs/assets/demo.gif)
+## What it does
 
----
+You run several coding agents at once, in several projects. CLI Manager keeps each one in a named session under its project, shows which one is waiting for you, and lets you answer from the terminal, from a chat view or from your phone.
 
-## Why CLI Manager?
-
-**Stop switching between terminals and losing context.**
-
-As AI-powered development grows, developers are juggling Claude Code, Codex CLI, Gemini CLI — and dozens of project contexts at once. CLI Manager keeps everything organized so you can focus on building.
-
-| | Without CLI Manager | With CLI Manager |
-|---|---|---|
-| **Context switching** | Re-open terminals, lose history | Instant tab switch, full state preserved |
-| **Agent management** | Separate windows per tool | All agents in one sidebar |
-| **Project organization** | Scattered folders | Workspaces with named sessions |
-| **Git branching** | Manual worktree setup | One-click worktree workspace |
-
----
-
-## Performance
-
-- **Zero state loss** — Terminal sessions live in the DOM (`display: none`), never destroyed on tab switch
-- **Instant session switching** — No re-initialization overhead; switch in milliseconds
-- **Real-time port detection** — Local dev servers detected within 5 seconds via `lsof` polling
-- **500ms debounced auto-save** — Session memos save automatically without blocking your workflow
-- **Minimal footprint** — Built on Electron + xterm.js with no unnecessary background processes
+Features marked *Preview* work, but may still change.
 
 ---
 
 ## Features
 
-### All CLI Agents, One Dashboard
-Manage Claude Code, Codex CLI, and Gemini CLI from a single sidebar. Assign custom names and roles — "Frontend Dev", "Backend API", "Design Review" — so multi-agent workflows stay intuitive.
+### Sessions, terminal or chat
+Every session is a real terminal. For Claude Code, Codex, Antigravity (*Preview*) and OpenCode (*Preview*) you can also open the same conversation as a chat, with your messages, the answers and the files it changed. Split the window to see up to four sessions at once.
 
-![Agent renaming demo](docs/assets/changename.gif)
+### See who is waiting for you
+A dot beside each session shows whether its agent is working, asking you something, finished while you were away, or stopped by an error. The **Work** tab (*Preview*) puts the questions and finished turns from every session in one list, and you can answer there.
+
+![The Work tab, with one question waiting and two bots below it](docs/assets/work.webp)
+
+### Inbox
+An agent can send you a request when it needs a sign-in, a review or a decision. Pick a request and its session opens beside it.
+
+![The Inbox tab, with three requests and the picked session on the right](docs/assets/inbox.webp)
+
+### Bots and leads (*Preview*)
+A bot is an agent with its own folder, memory and one ongoing conversation. Click it in the sidebar to talk; it picks up where it left off. **Leads** lists the sessions that opened other sessions for their work.
+
+### Autocron
+Run a prompt on a schedule: in a new session, in a loop that is already open, or by waking a bot. Each job keeps a record of its runs. The app has to be open.
+
+### Checklists
+Keep the steps of a job next to the sessions that do them. You or an agent can add items, tick them off, set a due date and hand an item to a bot.
+
+![The Checklists tab, with a release list two of five done](docs/assets/checklists.webp)
+
+### Your phone
+Read and answer your sessions from your phone over [Tailscale](https://tailscale.com), and get a notification when an agent asks you something. Turn it on in **Settings › Phone**.
+
+### Let an agent drive the app
+The AI Control API lets an agent open sessions here, type into them and read the result, while you watch. It listens on this Mac only and needs a token. You can turn it off in **Settings › Agents**. To teach your agent how to use it:
+
+```bash
+npx skills add woorichicken/skills@climanager-session -g
+```
+
+The full API is in the [docs](https://climanager.solhun.com/docs/ai-control-api).
+
+### Git and GitHub
+Open a worktree as its own workspace, review a diff and send your comments to the agent, commit, push, and open a pull request with your own `gh` login.
+
+### And also
+- **Map** (*Preview*): which session opened which, as a picture
+- **Browser** tab that you and your agents can both use
+- **Memos** on every session
+- **Hooks** (*Preview*): add your own text when a Claude Code conversation starts or is compacted
+- **Plugins** (*Preview*): add your own tab, or a list to the message box
+- **Ports**: the local servers that are running, and a way to stop them
+- **Templates**, shortcuts you can change, and usage alerts for Claude Code and Codex
 
 ---
 
-### Git Worktree as Independent Workspaces
-Create Git worktrees directly from the UI. Each worktree becomes its own workspace with independent terminal sessions, branch tracking, and GitHub actions — no manual setup required.
+## More than one Mac
 
-![Git Worktree demo](docs/assets/worktree.gif)
+Install CLI Manager on each Mac and put them in one group in **Settings › Remote hosts › My Macs** (*Preview*). Each Mac then shows the others' sessions, and shares notices, jobs, checklists and the inbox. See [Your Macs](https://climanager.solhun.com/docs/your-macs).
 
----
-
-### GitHub Integration
-Push branches, create pull requests, and check GitHub Actions workflow status — all from within the app using your existing `gh` CLI authentication.
-
-![GitHub integration demo](docs/assets/github.gif)
-
----
-
-### Real-Time Port Monitoring
-Automatically detects running local development servers. See which ports are active across all your projects at a glance, with filtering and one-click kill.
-
-![Port monitoring demo](docs/assets/ports.gif)
-
----
-
-### Custom Terminal Templates
-Save your most-used command sequences as named templates — with icons and descriptions. Launch complex multi-step setups with a single click.
-
-![Templates demo](docs/assets/templates.gif)
-
----
-
-### Playground — Instant Isolated Environments
-Spin up a temporary workspace in your Downloads folder with one click. Experiment freely without touching your real projects.
-
-![Playground demo](docs/assets/playground.gif)
-
----
-
-### Session Persistence
-Every terminal session remains alive while you navigate. Switch between a dozen sessions without losing a single line of output.
-
-### Per-Session Memo Pad
-Each terminal session has its own notepad. Jot down context, commands, or notes — they auto-save and persist with the session.
-
-### Split View
-View and interact with two terminals side by side. Ideal for running a dev server while watching logs.
-
-### Fully Configurable Shortcuts
-Every action is bindable. Open the keyboard shortcut editor and make CLI Manager fit your workflow.
-
-### Remote Hosts
-Run a session on another machine over ssh — it lives in tmux there, so a dropped connection only pauses it. Add hosts in **Settings › Remote hosts** (an ssh alias, `user@host` or `user@host:port`), press **Check** to see tmux, Claude Code and its login there, and pick the host under **Where** in New session.
+### Remote hosts (*Preview*)
+Run a session on any machine you reach over ssh. It lives in tmux there, or in the CLI Manager on that Mac, so a dropped connection does not end it. Add hosts in **Settings › Remote hosts** (an ssh alias, `user@host` or `user@host:port`), press **Check** to see tmux, Claude Code and its login there, and pick the host under **Where** in New session.
 
 **Claude account on a host.** Over ssh a Mac's keychain is locked, so Claude Code on the host needs a setup token. On each host:
 
@@ -131,8 +110,8 @@ The app checks for updates on its own after that.
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) v18+
-- [pnpm](https://pnpm.io/) v8+
+- [Node.js](https://nodejs.org/) 22
+- [pnpm](https://pnpm.io/)
 - [Git](https://git-scm.com/)
 - [gh CLI](https://cli.github.com/) *(optional — required for GitHub integration)*
 
@@ -164,7 +143,7 @@ pnpm typecheck
 
 ```
 src/
-  main/         # Electron main process — IPC, terminal, port monitoring
+  main/         # Electron main process: terminals, sessions, Control API, phone server
   preload/      # Context bridge (main ↔ renderer)
   renderer/     # React frontend
     components/ # UI components (Sidebar, TerminalView, GitPanel, …)
