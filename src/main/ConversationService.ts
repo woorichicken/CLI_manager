@@ -28,11 +28,12 @@ import type {
 import { sameWords, startsWithWords, wordsOf, type ReadTurns, type StarTurnRef } from '../shared/stars'
 import { ATTACHMENT_IMAGE_REF, CHAT_TURN_LIMIT, CHAT_TURN_MAX, DRAFT_TARGET_CHANGED, chatAgentOf, drivesChat, listsCommands, MAX_CHAT_TEXT_LENGTH, SCREEN_BEHIND_CODE, SENT_WAIT_MS, terminalCommand } from '../shared/conversation'
 // the chat's own functions (pure): a phone may open what the chat shows as a link, by the same reading
-import { addLinkedText, mentionedPaths } from '../renderer/src/components/ChatView/chatMentions'
+import { AS_WRITTEN, addLinkedText, addTarget, mentionedPaths } from '../renderer/src/components/ChatView/chatMentions'
 import { opencodeAwaitsSecondEsc, rowsThroughInputBox, rowsWithoutSnow, screenAgentMode, screenBackground, screenRetry, screenShowsBusy, screenShowsCodexPrompt, screenShowsInputBox } from './screenLines'
 import { answerSteps, confirmTarget, KEYS, PromptAnswerError, readPrompt, withPlanText } from './promptScreen'
 import { isPartOf, readPlanFile } from './planFile'
-import type { TranscriptReader, WorkRead } from './TranscriptReader'
+import { displayedToolOutput, type TranscriptReader, type WorkRead } from './TranscriptReader'
+import { AGY_OUTPUT_REF, agyWholeOutput } from './transcript/agyTranscript'
 import { holdsOnly, holdsWords, showsTailOf } from './TerminalMirror'
 import { chatAttachmentRoot, readChatAttachmentImage } from './chatAttachments'
 import { BackgroundTaskReader, settleBackground } from './transcript/backgroundTasks'
@@ -453,6 +454,12 @@ const PASTE_PLACEHOLDERS = /\[Pasted text #\d+[^\]]*\]/g
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
+type ExpandedOutput = { named: Set<string>; agyDigest?: string }
+
+function outputDigest(output: string): string {
+    return createHash('sha256').update(output).digest('hex')
+}
+
 export class ConversationService {
     private readonly workMarks = new Map<string, number>()
     private readonly workResults = new Map<string, {
@@ -483,7 +490,7 @@ export class ConversationService {
      * Paths in tool outputs read whole, by session and output: links on the page that the turns do not hold. They
      * count only while that tool is in the chat — a `/resume` or a rewind takes it away, and its links with it.
      */
-    private readonly wholeOutputPaths = new Map<string, Map<string, Set<string>>>()
+    private readonly wholeOutputPaths = new Map<string, Map<string, ExpandedOutput>>()
     private readonly recentPaths = new Map<string, { at: number; paths: Promise<{ paths: ReadonlySet<string>; cwd?: string }> }>()
     /**
      * Queued messages that did not go when their turn came (019248e1), per session: kept apart from `watched`
@@ -1670,9 +1677,9 @@ export class ConversationService {
         // shown whole, its paths are links too — the turns only hold the cut part
         if (output) {
             const named = new Set<string>()
-            addLinkedText(named, output, this.deps.session(sessionId)?.cwd, this.deps.home)
-            const outputs = this.wholeOutputPaths.get(sessionId) ?? new Map<string, Set<string>>()
-            outputs.set(ref, named)
+            addLinkedText(named, output, AS_WRITTEN, undefined)
+            const outputs = this.wholeOutputPaths.get(sessionId) ?? new Map<string, ExpandedOutput>()
+            outputs.set(ref, { named, agyDigest: AGY_OUTPUT_REF.test(ref) ? outputDigest(output) : undefined })
             this.wholeOutputPaths.set(sessionId, outputs)
         }
         return output
@@ -1700,6 +1707,24 @@ export class ConversationService {
         return paths
     }
 
+    private addWholeOutputPaths(paths: Set<string>, sessionId: string, turns: ConversationTurn[], cwd: string | undefined, home: string | undefined): void {
+        const outputs = this.wholeOutputPaths.get(sessionId)
+        if (!outputs) return
+        for (const turn of turns) {
+            for (const part of turn.parts) {
+                if (part.kind !== 'tool') continue
+                const ref = part.output_ref ?? part.call_id
+                const expanded = ref && outputs.get(ref)
+                if (!expanded) continue
+                if (expanded.agyDigest) {
+                    const current = agyWholeOutput(part)
+                    if (!current || outputDigest(displayedToolOutput(current)) !== expanded.agyDigest) continue
+                }
+                for (const target of expanded.named) addTarget(paths, target, cwd, home)
+            }
+        }
+    }
+
     /**
      * A remote session's linked paths (decision 0026): written against the host folder with `~` kept, as RemoteFiles
      * asks for them — never compared with this Mac's files.
@@ -1713,7 +1738,10 @@ export class ConversationService {
             const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
             if (!read) return new Set()
             if (read.changed) this.bump(sessionId, entry)
-            return new Set([...mentionedPaths(read.turns, remoteCwd, REMOTE_CHAT_HOME)].map(tidyHostPath))
+            const paths = mentionedPaths(read.turns, remoteCwd, REMOTE_CHAT_HOME)
+            // OpenCode rewrites a result under the same ref: what was read whole may no longer be in the chat
+            if (agent !== 'opencode') this.addWholeOutputPaths(paths, sessionId, read.turns, remoteCwd, REMOTE_CHAT_HOME)
+            return new Set([...paths].map(tidyHostPath))
         } catch {
             console.error('[conversation] remote mentions failed', sessionId)
             return new Set()
@@ -1735,16 +1763,7 @@ export class ConversationService {
             // this read took the new records: the next poll will see nothing new, so whoever watches is told here
             if (read.changed) this.bump(sessionId, entry)
             const paths = mentionedPaths(read.turns, info.cwd, this.deps.home)
-            const outputs = this.wholeOutputPaths.get(sessionId)
-            if (outputs) {
-                for (const turn of read.turns) {
-                    for (const part of turn.parts) {
-                        // the ref the chat's «Show all» asks with (WorkBlock.tsx)
-                        const ref = part.kind === 'tool' ? part.output_ref ?? part.call_id : undefined
-                        for (const path of (ref && outputs.get(ref)) || []) paths.add(path)
-                    }
-                }
-            }
+            this.addWholeOutputPaths(paths, sessionId, read.turns, info.cwd, this.deps.home)
             return { ...none, paths }
         } catch (error) {
             console.error('[conversation] mentions failed', sessionId, error)

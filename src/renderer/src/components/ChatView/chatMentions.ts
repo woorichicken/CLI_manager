@@ -16,11 +16,11 @@ interface Targets {
     add(target: string): unknown
 }
 /** In place of a folder: the targets are handed on as the agent wrote them. */
-const AS_WRITTEN = Symbol('as written')
+export const AS_WRITTEN = Symbol('as written')
 type Folder = string | undefined | typeof AS_WRITTEN
 
 /** A target the chat would open: its line suffix off, resolved as `openPath` resolves it (ChatView/index.tsx). */
-function addTarget(out: Targets, target: string, cwd: Folder, home: string | undefined): void {
+export function addTarget(out: Targets, target: string, cwd: Folder, home: string | undefined): void {
     if (cwd === AS_WRITTEN) {
         out.add(target)
         return

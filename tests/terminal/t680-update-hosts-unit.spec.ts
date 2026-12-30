@@ -163,19 +163,18 @@ test('the generated scripts parse under /bin/sh and the probe reads a real bundl
     fs.mkdirSync(path.join(userData, 'pty-daemon'), { recursive: true })
     fs.writeFileSync(path.join(userData, 'config.json'), JSON.stringify({ settings: { keepSessionsAcrossRestarts: true } }))
     fs.writeFileSync(path.join(userData, 'pty-daemon', 'daemon.identity'), JSON.stringify({ pid: process.pid, protocol: 3, startedAtMs: 1 }))
-    const run = spawnSync('/bin/sh', ['-s'], { input: hosts.probeScript(), encoding: 'utf-8', env: { ...process.env, HOME: home } })
+    const probe = hosts.probeScript().replace(APP, path.join(home, 'missing.app'))
+    const run = spawnSync('/bin/sh', ['-s'], { input: probe, encoding: 'utf-8', env: { ...process.env, HOME: home } })
     const report = hosts.parseReport(run.stdout)
     expect(report.keep).toBe('true')
     expect(report.daemonPid).toBe(String(process.pid))
     expect(report.daemonProtocol).toBe('3')
     expect(report.daemonAlive).toBe('1')
     expect(report.arch).toBe(os.arch() === 'arm64' ? 'arm64' : 'x86_64')
-    if (!fs.existsSync(APP)) {
-        expect(report.app).toBe(path.join(home, 'Applications', 'CLI Manager.app'))
-        expect(report.version).toBe('9.8.7')
-    }
+    expect(report.app).toBe(path.join(home, 'Applications', 'CLI Manager.app'))
+    expect(report.version).toBe('9.8.7')
     fs.writeFileSync(path.join(userData, 'config.json'), JSON.stringify({ settings: {} }))
-    expect(hosts.parseReport(spawnSync('/bin/sh', ['-s'], { input: hosts.probeScript(), encoding: 'utf-8', env: { ...process.env, HOME: home } }).stdout).keep).toBe('')
+    expect(hosts.parseReport(spawnSync('/bin/sh', ['-s'], { input: probe, encoding: 'utf-8', env: { ...process.env, HOME: home } }).stdout).keep).toBe('')
 })
 
 test('update: probe → stage → restart → probe, once per machine, killing only the main pid', async () => {

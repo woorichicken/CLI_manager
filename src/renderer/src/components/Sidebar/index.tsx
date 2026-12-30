@@ -1256,10 +1256,14 @@ export function Sidebar({
                             )
                             const hasRunning = runningChecks.some(c => c.running)
 
-                            if (hasRunning) {
+                            const hidden = workspace.sessions.filter(s => s.putAway && !s.remote?.hostOwned && !s.fromOtherMac).length
+
+                            if (hasRunning || hidden > 0) {
                                 const confirmed = await showConfirm(
                                     'Terminate All Terminals',
-                                    'Some terminals have running processes. Are you sure you want to terminate all?'
+                                    (hasRunning ? 'Some terminals have running processes. ' : '') +
+                                    'Are you sure you want to terminate all?' +
+                                    (hidden > 0 ? ` ${hidden} of them ${hidden === 1 ? 'is' : 'are'} hidden.` : '')
                                 )
                                 if (!confirmed) return
                             }

@@ -305,8 +305,10 @@ declare global {
                     matches: Array<{ start: number; end: number }>
                 }>;
                 method?: string;
-                error?: string
+                error?: string;
+                cancelled?: boolean
             }>
+            cancelContentSearch: () => void
             readFileContent: (filePath: string, maxSize?: number) => Promise<{
                 success: boolean;
                 content?: string;

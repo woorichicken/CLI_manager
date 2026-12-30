@@ -55,6 +55,7 @@ export function FileSearch({ isOpen, onClose, workspacePath, onFileSelect, initi
         }
 
         let stale = false
+        let startedContent = false
         const performSearch = async () => {
             setIsSearching(true)
             try {
@@ -66,6 +67,7 @@ export function FileSearch({ isOpen, onClose, workspacePath, onFileSelect, initi
                         setSelectedIndex(0)
                     }
                 } else {
+                    startedContent = true
                     const result = await window.api.searchContent(workspacePath, searchQuery)
                     if (stale) return
                     if (result.success) {
@@ -85,6 +87,7 @@ export function FileSearch({ isOpen, onClose, workspacePath, onFileSelect, initi
         return () => {
             stale = true
             clearTimeout(debounce)
+            if (startedContent) window.api.cancelContentSearch()
         }
     }, [searchQuery, searchMode, workspacePath])
 

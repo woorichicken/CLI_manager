@@ -14,10 +14,12 @@ import { FileSearch } from '@r/components/FileSearch'
 const waiting = new Map<string, () => void>()
 const asked: string[] = []
 const opened: string[] = []
+const ended: string[] = []
 const wait = (query: string) => { asked.push(query); return new Promise<void>((go) => waiting.set(query, go)) }
 Object.assign(window, {
-    asked, opened, answer: (query: string) => waiting.get(query)!(),
+    asked, opened, ended, answer: (query: string) => waiting.get(query)!(),
     api: {
+        cancelContentSearch: () => { ended.push(asked[asked.length - 1]) },
         searchFiles: async (_: string, query: string) => { await wait(query); return { success: true, files: [{ path: '/w/' + query + '.ts', relativePath: query + '.ts', name: query + '.ts' }] } },
         searchContent: async (_: string, query: string) => { await wait('text ' + query); return { success: true, method: 'rg', results: [{ path: '/w/' + query + '.ts', relativePath: query + '.ts', line: 3, column: 0, text: query, matches: [] }] } }
     }
@@ -28,7 +30,7 @@ function Page() {
 createRoot(document.getElementById('root')!).render(<Page />)
 `
 
-type Probe = { asked: string[]; opened: string[]; answer: (query: string) => void }
+type Probe = { asked: string[]; opened: string[]; ended: string[]; answer: (query: string) => void }
 let view: ComponentPage
 
 test.beforeAll(async () => {
@@ -41,7 +43,7 @@ test.beforeEach(async () => {
 test.afterAll(async () => view.close())
 
 const box = () => view.page.getByPlaceholder(/Search/)
-const list = (name: 'asked' | 'opened'): Promise<string[]> => view.page.evaluate((key) => (window as unknown as Probe)[key], name)
+const list = (name: 'asked' | 'opened' | 'ended'): Promise<string[]> => view.page.evaluate((key) => (window as unknown as Probe)[key], name)
 const answer = (query: string): Promise<void> => view.page.evaluate((words) => (window as unknown as Probe).answer(words), query)
 
 test('a slow answer to the words before does not replace what the words in the box found', async () => {
@@ -95,4 +97,17 @@ test('an emptied box stays empty when its search answers', async () => {
     await view.page.waitForTimeout(200)
     await expect(view.page.getByText('a.ts')).toHaveCount(0)
     await expect(view.page.getByText('Searching...')).toHaveCount(0)
+})
+
+test('a Content search is ended as soon as its words change, and when the box goes back to Files', async () => {
+    await view.page.getByRole('button', { name: 'Content' }).click()
+    await box().fill('a')
+    await expect.poll(() => list('asked')).toEqual(['text a'])
+    expect(await list('ended')).toEqual([])
+    await box().fill('')
+    await expect.poll(() => list('ended')).toEqual(['text a'])
+    await box().fill('app')
+    await expect.poll(() => list('asked')).toEqual(['text a', 'text app'])
+    await view.page.getByRole('button', { name: 'Files' }).click()
+    await expect.poll(() => list('ended')).toEqual(['text a', 'text app'])
 })

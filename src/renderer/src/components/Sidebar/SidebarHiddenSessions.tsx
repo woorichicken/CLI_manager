@@ -29,7 +29,7 @@ interface SidebarHiddenSessionsProps {
 export function SidebarHiddenSessions({ groups, activeSessionId, fontSize, onSelect, onShowAgain, onSessionContextMenu }: SidebarHiddenSessionsProps) {
     const [expanded, setExpanded] = useState(readSavedExpanded)
     const ids = useMemo(() => groups.flatMap((group) => group.entries.map((entry) => entry.session.id)), [groups])
-    const { waiting } = useScreenStatusCounts(ids)
+    const { waiting, error } = useScreenStatusCounts(ids)
     if (ids.length === 0) return null
     const toggle = (): void => {
         setExpanded(!expanded)
@@ -41,19 +41,20 @@ export function SidebarHiddenSessions({ groups, activeSessionId, fontSize, onSel
     }
     return (
         <div className="mt-2 pt-1.5 border-t border-white/10" data-testid="sidebar-hidden-sessions" data-state={expanded ? 'expanded' : 'collapsed'}>
-            <div className="flex items-center gap-1 px-1 h-6">
+            <div className="flex items-center gap-1 px-1 min-h-6">
                 <button
                     type="button"
                     data-testid="sidebar-hidden-toggle"
                     aria-expanded={expanded}
                     onClick={toggle}
-                    className="flex-1 min-w-0 flex items-center gap-1.5 text-left text-xs text-gray-500 hover:text-gray-300 transition-colors"
+                    className="flex-1 min-w-0 flex flex-wrap items-center gap-x-1.5 text-left text-xs text-gray-500 hover:text-gray-300 transition-colors"
                     title="Sessions you hid. They keep running"
                 >
                     {expanded ? <ChevronDown size={12} className="shrink-0" /> : <ChevronRight size={12} className="shrink-0" />}
                     <EyeOff size={12} className="shrink-0" />
-                    <span className="truncate">Hidden ({ids.length})</span>
+                    <span className="shrink-0">Hidden ({ids.length})</span>
                     {waiting > 0 && <span className="shrink-0 text-amber-300" data-testid="sidebar-hidden-waiting">· {waiting} waiting</span>}
+                    {error > 0 && <span className="shrink-0 text-red-300" data-testid="sidebar-hidden-error">· {error} error</span>}
                 </button>
                 {expanded && groups.length > 1 && (
                     <button
