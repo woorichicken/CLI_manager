@@ -5,7 +5,7 @@ import { KeptSessionsNote } from './KeptSessionsNote'
 import { PreviewMark } from './PreviewMark'
 import { PREVIEW_SETTINGS } from '../../../shared/preview'
 import React, { useState, useEffect, useRef } from 'react'
-import { SAVED_PARTS, saveHeldBecause, SettingsSaveNote, type ReadParts, type SavedPart } from './SettingsSaveNote'
+import { SAVED_PARTS, saveHeldBecause, SettingsSaveNote, type ReadParts, type SavedPart, type SaveFailure } from './SettingsSaveNote'
 import { UserSettings, EditorType, TerminalTemplate, HooksSettings, LoopDetectionConfig, LoopCountMode, DEFAULT_LOOP_DETECTION, DEFAULT_PHONE, effectiveShortcuts, mergeChangedFields, withChangedSettings, homeWorkspaceShown, type Workspace, playgroundShown, sessionStatusShown } from '../../../shared/types'
 import { BotMessageSquare, CornerDownRight, Smartphone, PanelLeft, MessageSquare, Puzzle, Server, BookOpen } from 'lucide-react'
 import { X, Check, AlertCircle, CircleAlert, Plus, Trash2, Code2, Play, Package, GitBranch, Terminal, Settings as SettingsIcon, Monitor, Github, FolderOpen, Folder, Download, RefreshCw, Loader2, Home, Keyboard, Bug, HelpCircle, ExternalLink, GripVertical, Bot } from 'lucide-react'
@@ -103,6 +103,8 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
     })
     const [readParts, setReadParts] = useState<ReadParts>({})
     const saveHeld = saveHeldBecause(readParts)
+    const [saveFailed, setSaveFailed] = useState<SaveFailure | null>(null)
+    const saveAttemptRef = useRef(0)
     /** Which reading of each part is the last: the answer to one from an opening before is dropped. */
     const readingRef = useRef({ settings: 0, templates: 0, loop: 0 })
     /** The saved settings have arrived: until then the switches show the defaults above, not the person's. */
@@ -207,6 +209,8 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
     }
 
     useEffect(() => {
+        saveAttemptRef.current += 1
+        setSaveFailed(null)
         if (isOpen) {
             setActiveCategory(initialCategory)
             readSaved(SAVED_PARTS)
@@ -279,19 +283,27 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
     /** Save, with `also` set; onSaved runs once everything is saved, just before Settings closes. */
     const handleSave = async (also: Partial<UserSettings> = {}, onSaved?: () => void) => {
         if (saveHeld) return
+        setSaveFailed(null)
         if (claudeAccount.changed && !claudeAccount.nameOk) {
             void claudeAccount.save()
             setActiveCategory('agents')
             claudeAccount.reveal()
             return
         }
-        if (openHookForm.current?.changed() && !(await openHookForm.current.save())) {
+        const attempt = ++saveAttemptRef.current
+        const say = (failure: SaveFailure) => (error: unknown): never => {
+            if (attempt === saveAttemptRef.current) setSaveFailed(failure)
+            throw error
+        }
+        const savesHook = openHookForm.current?.changed() ?? false
+        if (savesHook && !(await openHookForm.current?.save())) {
+            if (attempt === saveAttemptRef.current) saveAttemptRef.current -= 1
             setActiveCategory('hooks')
             return
         }
         // loop detection is edited apart from the rest; the App saves `settings` back whole after this, so it carries the same value
-        await window.api.saveSettings({ ...settings, ...also, loopDetection: loopConfig })
-        await window.api.saveTemplates(templates)
+        await window.api.saveSettings({ ...settings, ...also, loopDetection: loopConfig }).catch(say(savesHook ? 'settings-after-hook' : 'settings'))
+        await window.api.saveTemplates(templates).catch(say('templates'))
         await window.api.setLoopConfig(loopNowRef.current).catch(() => {
             // Ignore errors saving loop config
         })
@@ -2061,7 +2073,9 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
 
                     {/* Footer */}
                     <div className="flex items-center justify-end gap-2 p-4 border-t border-white/10">
-                        {saveHeld && <SettingsSaveNote key={saveHeld} held={saveHeld} onRetry={() => readSaved(SAVED_PARTS.filter(part => readParts[part] === 'failed'))} />}
+                        {saveHeld
+                            ? <SettingsSaveNote key={saveHeld} held={saveHeld} onRetry={() => readSaved(SAVED_PARTS.filter(part => readParts[part] === 'failed'))} />
+                            : saveFailed && <SettingsSaveNote failed={saveFailed} />}
                         <Button
                             onClick={onClose}
                         >
@@ -2070,7 +2084,7 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
                         <Button variant="primary"
                             onClick={() => void handleSave()}
                             disabled={saveHeld !== null}
-                            aria-describedby={saveHeld ? 'settings-save-note' : undefined}
+                            aria-describedby={saveHeld || saveFailed ? 'settings-save-note' : undefined}
                         >
                             Save
                         </Button>
