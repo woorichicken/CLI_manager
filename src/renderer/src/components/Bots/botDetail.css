@@ -1,0 +1,45 @@
+[data-bot-detail] {
+    container: bot-detail / inline-size;
+}
+
+@container bot-detail (width < 360px) {
+    [data-bot-detail-fields] {
+        grid-template-columns: minmax(0, 1fr);
+        row-gap: 4px;
+    }
+
+    [data-bot-detail-fields] > dt:not(:first-child) {
+        margin-top: 8px;
+    }
+
+    [data-bot-profile-edit-row] {
+        flex-basis: 100%;
+        min-width: 0;
+    }
+
+    h2:has(> [data-bot-detail-name]) {
+        flex-wrap: wrap;
+    }
+
+    [data-bot-detail-name] {
+        overflow-wrap: anywhere;
+        white-space: normal;
+    }
+
+    [data-bot-edit='profile'],
+    [data-bot-detail-undo],
+    [data-bot-cron-new='tidy'] {
+        max-width: 100%;
+        min-height: 28px;
+        height: auto;
+        margin-block: 0;
+        white-space: normal;
+        text-align: left;
+    }
+
+    [data-bot-edit='profile'] > svg,
+    [data-bot-detail-undo] > svg,
+    [data-bot-cron-new='tidy'] > svg {
+        flex-shrink: 0;
+    }
+}
