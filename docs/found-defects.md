@@ -183,6 +183,7 @@ OpenCode 2.5.1에서 T1830의 세 줄을 직접 치면 28자, 한 번에 붙여�
 - Date: 2026-12-16
 - Where: `src/renderer/src/components/Settings.tsx` `handleSave` → IPC `save-settings`(설정을 통째로 씀). PATCH 쪽은 `src/main/index.ts` `commitSettings`.
 - What: 창은 `settings-changed` 로 바뀐 키를 합치지만(T489), 창이 저장할 객체를 만든 뒤 main 이 그것을 쓰기 전 몇 ms 안에 PATCH 가 커밋되면 그 키는 창의 옛 값으로 덮인다. 고치려면 창도 키 단위로 저장해야 한다(지금은 통째로).
+- 같은 종류: 템플릿 저장을 기다리는 동안 Settings 를 닫고 다른 길로 설정을 바꾸거나 다시 열어 값을 고치고 있으면, 늦게 끝난 앞 저장(`Settings.tsx` `handleSave` → `App.tsx` `handleSaveSettings`)이 통째로 덮는다. 다시 연 창은 Save 전의 값까지 저장하고 닫힌다(2026-12-30 리뷰에서 화면 부품으로 재현, 전부터).
 - Surfaced by: PR #373 Codex 리뷰 1(경쟁을 ref 로 좁혔고 이 구간만 남음) — 사람 결정 대기.
 
 ### ❓ 설정 API — Keep Sessions Across Restarts 를 켜도 단일 인스턴스 잠금 실패는 200 이다
