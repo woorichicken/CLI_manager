@@ -306,15 +306,16 @@ function App() {
     // A page tab (Map, Board, Loop, System Monitor, Plugins, a plugin) sent back — Esc, ⌘⇧L again, ⌘W, the header
     // button — left the keyboard on the page's body: back to the session on screen (86fd5a37). A page giving way to
     // another page keeps it; a click that sent the page back (a sidebar row) has put it somewhere already.
-    const pageTabWasInFront = useRef(false)
+    const pageTabWasInFront = useRef<string | null>(null)
     /** …or the Control API did, showing the session under it: what was typed on the page is not for that session. */
     const apiSentPageBack = useRef(false)
     useEffect(() => {
-        const inFront = Boolean(pluginTabs.activeId)
+        const page = pageTabWasInFront.current
+        const pageStopped = page !== null && !isAppPageTab(page) && !pluginsWithPanel(pluginsOverview).has(page)
         // the input it came from only: a session that came forward meanwhile (the Control API's focus) gets no keyboard
-        if (pageTabWasInFront.current && !inFront && !apiSentPageBack.current) returnFocusToSession()
+        if (page && !pluginTabs.activeId && !apiSentPageBack.current && !pageStopped) returnFocusToSession()
         apiSentPageBack.current = false
-        pageTabWasInFront.current = inFront
+        pageTabWasInFront.current = pluginTabs.activeId
     }, [pluginTabs.activeId])
 
     // Fullscreen terminal mode (for separate window)
