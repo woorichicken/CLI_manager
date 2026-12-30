@@ -441,7 +441,7 @@ export function Sidebar({
     }), [draggingSessionId, showDropNotice])
     // A drag that ends outside every row (or is cancelled) still has to clear the dragged id. A drop on
     // a session folder moves the row to another list, so its own dragend never comes: end the split
-    // view's drag too, or its drop zone stays over the terminals until App's safety timer.
+    // view's drag too, or its drop zone stays over the terminals until the mouse moves.
     useEffect(() => {
         if (!draggingSessionId) return
         const clear = (): void => {

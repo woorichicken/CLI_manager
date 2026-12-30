@@ -85,8 +85,9 @@ import { useSessionTabs } from './hooks/useSessionTabs'
 import { SessionTabBar, type SessionTabBarHandle, type SessionTabEntry } from './components/SessionTabs/SessionTabBar'
 import type { SessionTabMenuActions } from './components/SessionTabs/SessionTabMenu'
 import { closeSessionTab, stepTabRow, tabRow, tabsToClose } from '../../shared/sessionTabs'
-import { splitAfterDrop, SPLIT_DIVIDER_PX, splitHeadersWide, PANE_HEADER_WIDE_PX, PANE_HEADER_COMPACT_PX } from './utils/splitLayout'
+import { splitAfterDrop, splitBlockedReason, splitCells, SPLIT_DIVIDER_PX, splitHeadersWide, PANE_HEADER_WIDE_PX, PANE_HEADER_COMPACT_PX } from './utils/splitLayout'
 import { SplitDividers } from './components/SplitDividers'
+import { SplitDropZone } from './components/SplitDropZone'
 import { DocSplitPane } from './components/HtmlDoc/DocSplitPane'
 import { PluginSplitPane } from './components/Plugins/PluginSplitPane'
 import { PluginsHeaderButton } from './components/Plugins/PluginsHeaderButton'
@@ -115,6 +116,7 @@ import { zoomFocusedChat } from './components/ChatView/chatZoom'
 import { zoomFocusedBrowser } from './components/Browser/browserZoom'
 import { useDocPanes } from './hooks/useDocPanes'
 import { useSplitPanePress } from './hooks/useSplitPanePress'
+import { useSplitDrop, type SessionDrag } from './hooks/useSplitDrop'
 import { isDocPaneId, pluginPanesToClose, sessionPaneIds, splitAfterRemoveAll, splitAfterSwap, splitPanesGone } from './utils/docPanes'
 import { GettingStartedCard } from './components/GettingStarted/GettingStartedCard'
 import { builtinTemplateOf } from '../../shared/gettingStarted'
@@ -214,8 +216,6 @@ function App() {
 
     // Split terminal view state
     const [splitLayout, setSplitLayout] = useState<SplitTerminalLayout | null>(null)
-    const [isDraggingSession, setIsDraggingSession] = useState(false)
-    const [dragOverZone, setDragOverZone] = useState<'split' | null>(null)
     const [activeSplitIndex, setActiveSplitIndex] = useState<number>(0) // Which pane is active in split view
     // Split view's headers are shorter (h-6): main re-centres the macOS traffic lights in them (91fce7bf r2).
     // main ignores it from any window but the main one (the grid window renders App too).
@@ -1131,24 +1131,22 @@ function App() {
         if (activeSession && gone.has(activeSession.id)) showOnly(focusId)
     }
 
+    const splitWith = (sessionId: string, at?: number) =>
+        splitAfterDrop(splitLayout?.sessionIds ?? null, activeSession?.id ?? null, sessionId, at)
+
+    /** Beside what is on screen, at a place among the panes or last. */
+    const openBeside = (sessionId: string, at?: number): void => {
+        const result = splitWith(sessionId, at)
+        if (result.kind !== 'layout') return
+        // sizes reset: the panes are laid out again for the new count
+        setSplitLayout({ ...(splitLayout ?? {}), sessionIds: result.sessionIds, sizes: undefined })
+        if (!splitLayout) setActiveSession(null)
+    }
+
     const tabMenu: SessionTabMenuActions = {
         onCloseMany: handleCloseTabs,
-        sideBySideBlocked: (id) => {
-            const result = splitAfterDrop(splitLayout?.sessionIds ?? null, activeSession?.id ?? null, id)
-            if (result.kind === 'focus') return 'Already in split view'
-            if (result.kind === 'ignore') {
-                return splitLayout
-                    ? `Split view holds ${MAX_LINKED_SESSIONS} panes — close one first`
-                    : 'This is the session on screen'
-            }
-            return null
-        },
-        onOpenSideBySide: (id) => {
-            const result = splitAfterDrop(splitLayout?.sessionIds ?? null, activeSession?.id ?? null, id)
-            if (result.kind !== 'layout') return
-            setSplitLayout({ ...(splitLayout ?? {}), sessionIds: result.sessionIds, sizes: undefined })
-            if (!splitLayout) setActiveSession(null)
-        },
+        sideBySideBlocked: (id) => splitBlockedReason(splitWith(id), splitLayout !== null),
+        onOpenSideBySide: (id) => openBeside(id),
         onEndSession: (id) => {
             const owner = sessionOwnerById.get(id)
             if (owner) void handleRemoveSession(owner.workspace.id, id, false, 'tab')
@@ -1370,34 +1368,29 @@ function App() {
     // Split Terminal View Handlers
     // ============================================
 
-    // Handle drag over the terminal area for split view
-    const handleTerminalAreaDragOver = (e: React.DragEvent) => {
-        if (!e.dataTransfer.types.includes('application/x-session-id')) return
-        e.preventDefault()
-        setDragOverZone('split')
+    const dropBeside = (dropped: SessionDrag, at?: number): void => {
+        if (!sessionOwnerById.has(dropped.id)) return
+        const result = splitWith(dropped.id, at)
+        if (result.kind === 'ignore' || (result.kind === 'focus' && dropped.kind === 'tab')) return
+        // a preview tab leaves the row when its session leaves the screen: dropped, it is back as one kept
+        if (dropped.kind === 'tab') sessionTabs.restoreTab(dropped.id, viewedPaneId ? [viewedPaneId] : [], false)
+        openBeside(dropped.id, at)
+        // a tab's pane is the active one from the drop on, so that ⌘W is not for another one; a row leaves that to the pane in use until the new one takes the keyboard
+        const activeId = dropped.kind === 'row' && viewedPaneId ? viewedPaneId : dropped.id
+        setActiveSplitIndex(result.kind === 'focus' ? result.index : result.sessionIds.indexOf(activeId))
+        if (result.kind === 'layout') pluginTabs.hide()
     }
-
-    const handleTerminalAreaDragLeave = () => {
-        setDragOverZone(null)
-    }
-
-    // Handle drop on terminal area to add to split view
-    const handleTerminalAreaDrop = async (e: React.DragEvent) => {
-        e.preventDefault()
-        setDragOverZone(null)
-
-        const sessionId = e.dataTransfer.getData('application/x-session-id')
-        if (!sessionId) return
-
-        const result = splitAfterDrop(splitLayout?.sessionIds ?? null, activeSession?.id ?? null, sessionId)
-        if (result.kind === 'ignore') return
-        if (result.kind === 'focus') {
-            setActiveSplitIndex(result.index)
-            return
-        }
-        // sizes reset: the panes are laid out again for the new count
-        setSplitLayout({ ...(splitLayout ?? {}), sessionIds: result.sessionIds, sizes: undefined })
-        if (!splitLayout) setActiveSession(null)
+    const splitDrop = useSplitDrop({
+        paneCount: (splitLayout ? splitLayout.sessionIds.length : activeSession ? 1 : 0) + 1,
+        onDrop: dropBeside
+    })
+    const splitDropMark = (drag: SessionDrag, at: number) => {
+        const result = splitWith(drag.id, at)
+        const label = splitBlockedReason(result, splitLayout !== null)
+            ?? (splitLayout ? `Add to split view (${splitLayout.sessionIds.length}/${MAX_LINKED_SESSIONS})` : 'Create split view')
+        // a row dropped here brings its pane forward; a tab is clicked for that
+        if (result.kind === 'focus') return { cell: drag.kind === 'row' ? splitCells(splitLayout?.sessionIds.length ?? 1)[result.index] : null, label }
+        return { cell: result.kind === 'layout' ? splitCells(result.sessionIds.length)[at] : null, label }
     }
 
     // Handle removing a session (or a document pane) from split view
@@ -1503,37 +1496,6 @@ function App() {
             window.api.syncGridSessions(sessionIds)
         }
     }, [splitLayout?.sessionIds.join(',')])
-
-    // Handle drag start from sidebar
-    const dragSafetyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-    const handleSidebarDragStart = (sessionId: string) => {
-        setIsDraggingSession(true)
-
-        // Safety: auto-reset after 3s if dragEnd never fires (browser bug, focus loss, etc.)
-        if (dragSafetyTimerRef.current) clearTimeout(dragSafetyTimerRef.current)
-        dragSafetyTimerRef.current = setTimeout(() => {
-            setIsDraggingSession(false)
-            setDragOverZone(null)
-        }, 3000)
-    }
-
-    const handleSidebarDragEnd = () => {
-        setIsDraggingSession(false)
-        setDragOverZone(null)
-        if (dragSafetyTimerRef.current) clearTimeout(dragSafetyTimerRef.current)
-    }
-
-    // Fallback: document-level dragend to catch missed events
-    useEffect(() => {
-        const handleDocumentDragEnd = () => {
-            setIsDraggingSession(false)
-            setDragOverZone(null)
-            if (dragSafetyTimerRef.current) clearTimeout(dragSafetyTimerRef.current)
-        }
-        document.addEventListener('dragend', handleDocumentDragEnd)
-        return () => document.removeEventListener('dragend', handleDocumentDragEnd)
-    }, [])
 
     // Handle opening search for a specific workspace (from split pane)
     const handleOpenSearchForWorkspace = (workspacePath: string) => {
@@ -2651,8 +2613,8 @@ function App() {
                     onResumeConversationPrepared={handleResumePrepared}
                     sessionRelations={sessionRelations}
                     splitLayout={splitLayout}
-                    onDragStartSession={handleSidebarDragStart}
-                    onDragEndSession={handleSidebarDragEnd}
+                    onDragStartSession={(id) => splitDrop.begin({ kind: 'row', id })}
+                    onDragEndSession={splitDrop.end}
                     sessionFolders={sessionFolders}
                     sessionFolderActions={sessionFolderActions}
                     footerSlot={<>
@@ -2921,6 +2883,7 @@ function App() {
                         }}
                         onClosePage={pluginTabs.close}
                         onArrangePages={pluginTabs.arrange}
+                        onDragTab={(id) => splitDrop.begin({ kind: 'tab', id })}
                     />
                 )}
                 {/* With no tab yet the row's height stays reserved. Hidden terminals take their pty size from this
@@ -2934,44 +2897,11 @@ function App() {
                     <div
                         ref={splitAreaRef}
                         className="flex-1 relative overflow-hidden"
-                        onDragOver={handleTerminalAreaDragOver}
-                        onDragLeave={handleTerminalAreaDragLeave}
-                        onDrop={handleTerminalAreaDrop}
+                        {...splitDrop.area}
                     >
-                        {/* Drop zone - always present when dragging to capture events above terminal */}
-                        {isDraggingSession && (
-                            <div
-                                className={`absolute inset-0 z-30 rounded-lg flex items-center justify-center transition-colors ${
-                                    dragOverZone === 'split'
-                                        ? 'bg-blue-500/10 border-2 border-dashed border-blue-500/50'
-                                        : 'bg-transparent'
-                                }`}
-                                onDragOver={(e) => {
-                                    if (!e.dataTransfer.types.includes('application/x-session-id')) return
-                                    e.preventDefault()
-                                    e.stopPropagation()
-                                    setDragOverZone('split')
-                                }}
-                                onDragLeave={(e) => {
-                                    e.stopPropagation()
-                                    setDragOverZone(null)
-                                }}
-                                onDrop={(e) => {
-                                    e.preventDefault()
-                                    e.stopPropagation()
-                                    handleTerminalAreaDrop(e)
-                                }}
-                            >
-                                {dragOverZone === 'split' && (
-                                    <div className="bg-blue-500/20 px-4 py-2 rounded-lg pointer-events-none">
-                                        <span className="text-blue-300 text-sm font-medium">
-                                            {splitLayout
-                                                ? `Add to split view (${splitLayout.sessionIds.length}/4)`
-                                                : 'Create split view'}
-                                        </span>
-                                    </div>
-                                )}
-                            </div>
+                        {/* a session that ended while dragged cannot be dropped */}
+                        {splitDrop.drag && sessionOwnerById.has(splitDrop.drag.id) && (
+                            <SplitDropZone over={splitDrop.cell !== null} {...splitDropMark(splitDrop.drag, splitDrop.cell ?? 0)} />
                         )}
 
                         {/* Plugin pages as tabs (decision 0016) — over the terminals, which keep their size underneath */}

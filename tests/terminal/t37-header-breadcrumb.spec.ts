@@ -112,10 +112,11 @@ test.describe('T37 split panes (fb-1114)', () => {
     }
 
     // The positioned box App.tsx places each terminal in (the pane minus nothing — header room is padding).
-    const paneBox = (page: Page, id: string) => page.evaluate((sid) => {
+    /** In one read: the panes move for a moment after a drop, and two reads would see them at different times. */
+    const paneBoxes = (page: Page, ...ids: string[]) => page.evaluate((sids) => sids.map((sid) => {
         const r = document.querySelector(`[data-session-id="${sid}"]`)!.parentElement!.getBoundingClientRect()
         return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }
-    }, id)
+    }), ids)
 
     test('dropping the session on screen onto its own terminal leaves one full view (report d2e6adc7)', async () => {
         const page = await launchSplit(['s-a', 's-b'])
@@ -146,8 +147,7 @@ test.describe('T37 split panes (fb-1114)', () => {
             const r = document.querySelector('[data-session-id]')!.parentElement!.parentElement!.getBoundingClientRect()
             return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }
         })
-        let a = await paneBox(page, 's-a')
-        let b = await paneBox(page, 's-b')
+        const [a, b] = await paneBoxes(page, 's-a', 's-b')
         expect(b.left - a.right, 'space between side-by-side panes').toBeLessThanOrEqual(1.01)
         expect(b.left - a.right).toBeGreaterThan(0)
         expect(area.bottom - a.bottom, 'space under the panes').toBeLessThanOrEqual(0.5)
@@ -169,10 +169,9 @@ test.describe('T37 split panes (fb-1114)', () => {
         // Three panes: the same 1px between the top row and the full-width bottom pane.
         await dropIntoSplit(page, 's-c')
         await expect(page.locator('.pane-header')).toHaveCount(3)
-        a = await paneBox(page, 's-a')
-        const c = await paneBox(page, 's-c')
-        expect(c.top - a.bottom, 'space between rows').toBeLessThanOrEqual(1.01)
-        expect(c.top - a.bottom).toBeGreaterThan(0)
+        const [above, c] = await paneBoxes(page, 's-a', 's-c')
+        expect(c.top - above.bottom, 'space between rows').toBeLessThanOrEqual(1.01)
+        expect(c.top - above.bottom).toBeGreaterThan(0)
         expect(area.bottom - c.bottom).toBeLessThanOrEqual(0.5)
         await expect(page.locator('[data-split-divider="horizontal"]')).toHaveCount(1)
     })
