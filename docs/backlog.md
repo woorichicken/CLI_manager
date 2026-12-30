@@ -15,6 +15,7 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+- **다른 맥에서 부모를 지워도 여기서는 연 세션 아래에 남음** (T2064) — `src/shared/hostCatalog.ts`의 `readHostCatalogRows`가 `openedBy` 누락과 `null`을 같게 읽고 `hostListRows`가 둘 다 `placed`에서 뺀다. 다음에 세션 목록 규약을 고칠 때 삭제와 미상을 구분한다.
 - **임시 이름 칸이 열려 있으면 다른 세션을 처음 눌렀을 때 열리지 않음** (2026-12-29, T2053 검토에서 재현) — 접힌 작업 영역의 팀장 이름을 바꾸다 위쪽 목록의 다른 줄을 누르면 임시 줄이 사라지며 목록이 34px 올라가 손을 뗄 때 대상이 달라진다. 다음에 `src/renderer/src/components/Sidebar/index.tsx`의 임시 이름 칸을 고칠 때 단축키와 Leads 메뉴 양쪽을 확인한다.
 - **읽는 맥을 업데이트해도 중계로 받은 체크리스트에 기존 별이 안 보임** (2026-12-29, T2051 판 섞임 재현) — 구판 맥이 새 판 중계를 통해 별표된 목록을 받은 뒤 읽는 맥만 업데이트하면 주인 맥에 직접 닿거나 목록이 다시 바뀔 때까지 별이 보이지 않는다. 다음에 `src/main/HostCatalog.ts`의 중계 사본 동기화를 고칠 때 함께 본다.
 - **끝난 공지가 100개 한도를 차지함** (2026-12-29, 한 Mac 에서 100개 중 91개가 끝난 것이라 새 공지가 `409 too_many`) — `src/main/NoticeStore.ts` `NOTICES_MAX`. `feedback reply` 가 답마다 하루짜리 공지를 하나씩 만들어 쌓인다. 방향: 가득 차면 가장 오래전에 끝난 것부터 비우거나, 한도를 걸린 공지로만 센다. 트리거: 공지를 다음에 고칠 때.

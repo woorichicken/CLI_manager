@@ -44,6 +44,7 @@ export function withHostParents(
     const own = new Map(entries.map(({ session }) => [session.id, session]))
     const present = new Set(own.keys())
     const wanted = new Map<string, string>()
+    const placedByOwner = new Set<string>()
     for (const host of hosts) {
         for (const row of host.rows) {
             if (own.has(row.id)) continue
@@ -58,6 +59,7 @@ export function withHostParents(
             const owner = remote ? remote.host === host.target : runsOnHost.has(id)
             if (!owner) continue
             wanted.set(id, under)
+            placedByOwner.add(id)
         }
     }
     for (const { session } of entries) {
@@ -65,9 +67,9 @@ export function withHostParents(
         if (opener && !own.has(opener) && !wanted.has(session.id)) wanted.set(session.id, opener)
     }
     if (!wanted.size) return relations
-    const parents = new Map<string, string[]>()
-    for (const { from, to } of splitTreeRelations(relations, id => present.has(id)).tree) {
-        parents.set(to, [...(parents.get(to) ?? []), from])
+    const parents = new Map<string, SessionRelation[]>()
+    for (const pair of splitTreeRelations(relations, id => present.has(id)).tree) {
+        parents.set(pair.to, [...(parents.get(pair.to) ?? []), pair])
     }
     const dismissed = new Set<string>()
     for (const { from, to, dismissed: removed } of relations) {
@@ -77,9 +79,11 @@ export function withHostParents(
         if (wanted.get(to) === from) wanted.delete(to)
         if (wanted.get(from) === to) wanted.delete(from)
     }
-    const links: SessionRelation[] = []
+    const pending = new Set<SessionRelation>()
     for (const [to, parent] of wanted) {
-        if (!present.has(to) || parents.has(to)) continue
+        if (!present.has(to)) continue
+        const current = parents.get(to) ?? []
+        if (current.length && (!placedByOwner.has(to) || current.some(pair => pair.source !== 'other-mac'))) continue
         let from: string | undefined = parent
         const seen = new Set<string>()
         while (from && !present.has(from) && !seen.has(from)) {
@@ -87,16 +91,27 @@ export function withHostParents(
             from = wanted.get(from)
         }
         if (!from || !present.has(from) || dismissed.has(from + '>' + to)) continue
-        const above = new Set([from])
-        for (const id of above) {
-            if (id === to) break
-            for (const ancestor of parents.get(id) ?? []) above.add(ancestor)
-        }
-        if (above.has(to)) continue
-        parents.set(to, [from])
-        links.push({ from, to, kind: 'opened', at: Number.MAX_SAFE_INTEGER - wanted.size + links.length, source: 'other-mac' })
+        if (current.length === 1 && current[0].from === from) continue
+        pending.add({ from, to, kind: 'opened', at: Number.MAX_SAFE_INTEGER - wanted.size + pending.size, source: 'other-mac' })
     }
-    return links.length ? [...relations, ...links] : relations
+    const links: SessionRelation[] = []
+    const replaced = new Set<SessionRelation>()
+    for (let before = -1; pending.size > 0 && pending.size !== before; ) {
+        before = pending.size
+        for (const link of pending) {
+            const above = new Set([link.from])
+            for (const id of above) {
+                if (id === link.to) break
+                for (const ancestor of parents.get(id) ?? []) above.add(ancestor.from)
+            }
+            if (above.has(link.to)) continue
+            for (const pair of parents.get(link.to) ?? []) replaced.add(pair)
+            parents.set(link.to, [link])
+            links.push(link)
+            pending.delete(link)
+        }
+    }
+    return links.length ? [...relations.filter(pair => !replaced.has(pair)), ...links] : relations
 }
 
 export function mergedForest<E extends ForestEntry>(relations: SessionRelation[], entries: E[], hosts: readonly HostReachView[]): MergedForest<E> {

@@ -160,10 +160,11 @@ held the MacBook's 48 sessions, **one** of them with an opener; the phone on Jun
    box of their own because they were a flat list. Now All sessions › Tree puts a row under the session above it,
    whichever Mac runs that one — a session here that the MacBook's lead opened hangs under that lead and still opens. A
    tree that starts on another Mac is drawn under that Mac's name, after this Mac's own. The views that are not a tree
-   (List, Folders) and the search have the same groups at the end of the list. The relations are drawn, never stored: a
-   parent here wins. If there is none, Tree, Map (All and Around), Work and the phone's Related sheet use the parent
-   reported by the Mac running the child, even when both sessions open here. Seeing both sessions does not mean
-   this Mac saw one open the other. A pair taken apart here stays apart, and a link that would close a loop is skipped.
+   (List, Folders) and the search have the same groups at the end of the list. Tree, Map (All and Around), Work,
+   Board and the phone's Related sheet draw the parent reported by the Mac running the child, or its nearest visible
+   ancestor, without changing stored pairs. This can replace only an imported opener (`source: 'other-mac'`).
+   A parent set here by hand or through the API wins, a pair taken apart here stays apart, and loops are skipped.
+   A removed parent and an unreported one look the same in the catalog, so both leave the stored placement in use.
    When a person removes a direct link in Around › List, this Mac records that choice even if only the other Mac knew
    the link. The catalog and the offer to end sessions together still use this Mac's own relations.
 3. **Dark, with the reason.** A row that does not open is dimmed; a press says its state, its last line, when that was,
