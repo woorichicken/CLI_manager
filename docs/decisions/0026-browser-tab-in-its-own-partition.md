@@ -116,15 +116,36 @@ menu's «Open in App» both open a new Browser tab of the person's in front, thr
 applies to HTTP and HTTPS links in desktop windows that have the Browser tab and is explained on hover. A drag selects text and a
 modified double-click opens one tab. File links retain their own modifiers. Grid and phone keep their existing link behavior.
 
-Esc sends the Browser tab to the back and restores the session's keyboard and view in place. It leaves the tab open. The
-address suggestions, Logins, a focused login card, and Pick handle their own Esc first. The main document's isolated world
+Esc and the header's Browser button leave the web tab open in the background. After a link opens in Browser
+(⌘-click or Open in App), both return to the page tab that was in front. A link from a session or a closed source
+page returns to the session. Choosing another tab clears the return page. Pressing the current tab again, renaming
+it or having an agent bring another web tab forward keeps it. Selecting the current tab still counts as a
+choice, so a bot that finishes opening later stays in the background. As before, when the session on screen changes
+or ends, the foreground page moves to the background. This also clears the return page. The toolbar's Back
+follows web history only.
+
+Once Esc brings the page back to the foreground, the app window starts filtering repeated Esc events.
+From then on, filtering stops if the window loses focus, receives an Esc key release or a fresh Esc press,
+or the page leaves the foreground. The header button never starts filtering. A fresh Esc follows the page's
+usual rules. A page with a search query clears it first.
+
+The source page is inactive while Browser covers it. Work and Map used to leave the side panel closed.
+They now keep its session ID and reopen the panel on return. Chat behaves as it does when switching away
+from a session and back. It restores draft text and the scroll position in pixels. If older turns drop out
+of the list while Browser is in front, that position may show a different message. The pending message
+bubble, send rejection reason, attachments, search and unsubmitted answer choices are lost.
+
+Other pages resume as on an ordinary tab switch. Inbox keeps the selected request and reopens its chat.
+Focus returns to the last element focused inside the page, or to the page itself if the element is gone.
+
+The address suggestions, Logins, a focused login card, and Pick handle their own Esc first. The main document's isolated world
 reports an eligible key after the page has handled it. Main checks for a recent Escape input on the same active, unclaimed
 guest and accepts the private marker only from its main frame. While an agent holds the tab, the host window also leaves Escape
 alone because CDP input can reach its keyboard handler. Page-cancelled keys, repeats, composition, dialogs, native
 pickers and fullscreen keep Esc. An editing field can lose focus on the first Esc. Keys inside frames, including cross-origin
 frames, stay there because their events do not reach the isolated listener on the main document.
 Visible ARIA modal or dialog layers, open popovers, menus and listboxes get the first Esc. If the same layers remain visible
-after the page handles that key, a second unhandled Esc can return to the session. Hidden and off-screen layers do not count.
+after the page handles that key, a second unhandled Esc can leave Browser. Hidden and off-screen layers do not count.
 
 ### Chrome sign-in suggestions (2026-12-27, report 22b356af)
 

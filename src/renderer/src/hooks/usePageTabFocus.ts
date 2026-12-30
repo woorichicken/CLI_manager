@@ -1,4 +1,6 @@
-import { useEffect, type RefObject } from 'react'
+import { createContext, useContext, useEffect, useRef, type RefObject } from 'react'
+
+export const PageTabCovered = createContext(false)
 
 /**
  * Keeps the keyboard on a page tab (a plugin's page, the Board, the Map) while it is in front of the sessions.
@@ -23,16 +25,25 @@ export function usePageTabFocus(root: RefObject<HTMLElement | null>, active: boo
             pagesInFront -= 1
         }
     }, [active])
+    const covered = useContext(PageTabCovered)
+    const last = useRef<HTMLElement | null>(null)
     useEffect(() => {
-        if (!active) return
+        if (!active) {
+            if (!covered) last.current = null
+            return
+        }
         const page = root.current
-        page?.focus()
+        if (!page) return
+        const target = last.current
+        if (target && page.contains(target)) target.focus({ preventScroll: true })
+        if (!target || document.activeElement !== target) page.focus()
         const onFocusIn = (event: FocusEvent): void => {
-            const target = event.target as Node | null
-            if (!page || !target || page.contains(target) || !page.parentElement?.contains(target)) return
-            page.focus()
+            const target = event.target
+            if (!(target instanceof HTMLElement)) return
+            if (page.contains(target)) last.current = target
+            else if (page.parentElement?.contains(target)) page.focus()
         }
         document.addEventListener('focusin', onFocusIn)
         return () => document.removeEventListener('focusin', onFocusIn)
-    }, [active, root])
+    }, [active, covered, root])
 }
