@@ -280,7 +280,7 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" -H "X-Caller-Session: $CLIMA
 | GET | `/v1/browser/tabs/:tab/screenshot` | — | `{ tab, path, width, height }` — a PNG in `userData/browser-shots` (0600) |
 | POST | `/v1/browser/tabs/:tab/cdp` | — | `{ tab, endpoint, httpEndpoint }` — holds the tab |
 | DELETE | `/v1/browser/tabs/:tab/claim` | — | `Tab` — lets go (only the holder; `409 tab_in_use` for others) |
-| POST | `/v1/browser/tabs/:tab/navigate` | `url` | `Tab` |
+| POST | `/v1/browser/tabs/:tab/navigate` | `url` | `Tab` once the page loaded, or as it stands after 10 s; a download or an empty answer (204) leaves the page as it was; `409 page_not_loaded` when it did not open, whoever holds the tab by then; otherwise `409 tab_in_use` when you no longer hold it |
 | POST | `/v1/browser/tabs/:tab/click` | `ref` | `Tab` |
 | POST | `/v1/browser/tabs/:tab/fill` | `ref`, `text` | `Tab` — focuses the field, selects it, inserts the text |
 | POST | `/v1/browser/tabs/:tab/press` | `key` (`Enter` `Tab` `Escape` `Backspace` `Delete` arrows `Home` `End` `PageUp` `PageDown` `Space`) | `Tab` |

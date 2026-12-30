@@ -1448,7 +1448,7 @@ export class ControlApiService {
                 browser.claim(id, holder)
                 browser.rename(id, action.name)
             } else if (action.kind === 'release') browser.release(id, holder.key)
-            else if (action.kind === 'navigate') await browser.navigate(id, text(action.url, 'url'), holder)
+            else if (action.kind === 'navigate') return this.describeBrowserTab(browser, await browser.navigate(id, text(action.url, 'url'), holder), browser.agentState().activeId, holder)
             else if (action.kind === 'click') await browser.click(id, text(action.ref, 'ref'), holder)
             else if (action.kind === 'fill') await browser.fill(id, text(action.ref, 'ref'), text(action.text, 'text'), holder)
             else if (action.kind === 'press') await browser.press(id, text(action.key, 'key'), holder)
