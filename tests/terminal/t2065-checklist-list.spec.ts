@@ -328,6 +328,50 @@ test('T2065 a row copies its name, its ID and its details without being opened',
     await expect(by('sidebar-copy-notice')).toContainText('Could not copy name')
 })
 
+test('T2065 a checklist made late leaves the keyboard on Delete, which was pressed once', async () => {
+    await change('{ slow: true }')
+    await by('checklist-new').click()
+    await view.page.keyboard.type('Cellar shelves')
+    await view.page.keyboard.press('Enter')
+    await view.page.evaluate(`new Promise((done) => {
+        new MutationObserver((_, watch) => {
+            if (document.querySelector('[data-testid="checklist-title"]')?.textContent !== 'Cellar shelves') return
+            watch.disconnect()
+            const button = document.querySelector('[data-testid="checklist-delete"]')
+            button.focus()
+            button.click()
+            setTimeout(done, 200)
+        }).observe(document.body, { subtree: true, childList: true, characterData: true })
+        world.answer()
+    })`)
+    await expect(deleteButton()).toHaveText('Click again to delete')
+    await expect(deleteButton()).toBeFocused()
+    await deleteButton().click()
+    await expect.poll(removed).toEqual(['new'])
+})
+
+test('T2065 a checklist made late leaves the keyboard on a box to select, and otherwise puts it where items are added', async () => {
+    const boxes = { 'a box to select': '[data-testid="checklist-list"] input[type="checkbox"]', 'nothing to press': '[data-testid="checklist-items"]' }
+    for (const [name, selector] of Object.entries(boxes)) {
+        await change('{ slow: true }')
+        await by('checklist-new').click()
+        await view.page.keyboard.type(`Late ${name}`)
+        await view.page.keyboard.press('Enter')
+        const kept = await view.page.evaluate(`new Promise((done) => {
+            new MutationObserver((_, watch) => {
+                if (document.querySelector('[data-testid="checklist-title"]')?.textContent !== ${JSON.stringify(`Late ${name}`)}) return
+                watch.disconnect()
+                const control = document.querySelector(${JSON.stringify(selector)})
+                control.focus()
+                setTimeout(() => done(document.activeElement === control), 200)
+            }).observe(document.body, { subtree: true, childList: true, characterData: true })
+            world.answer()
+        })`)
+        expect(kept, name).toBe(name !== 'nothing to press')
+        if (!kept) await expect(by('checklist-add-input')).toBeFocused()
+    }
+})
+
 test('T2065 details that come late change neither the clipboard nor the next menu', async () => {
     await change('{ slow: true }')
     await openMenu('Island trip')
