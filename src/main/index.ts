@@ -36,6 +36,7 @@ import { cronRev, SharedWorkRows } from './sharedWorkRows'
 import { HostSessionKeeper } from './HostSessionKeeper'
 import { maskSecretLines } from './maskSecrets'
 import { createPullRequest, ripgrepJson } from './textCommands'
+import { CANCELLED_SEARCH, WindowSearches } from './contentSearch'
 import { TailscaleStatus } from './phone/tailscaleStatus'
 import { AddMac } from './group/AddMac'
 import { remoteHostLabel, setRemoteHostNames } from '../shared/remoteSession'
@@ -5886,15 +5887,19 @@ app.whenReady().then(async () => {
         }
     })
 
+    const contentSearches = new WindowSearches()
+    ipcMain.on('cancel-content-search', (event) => contentSearches.cancel(event.sender))
+
     // Search file contents in workspace (using bundled ripgrep, fallback to system ripgrep, then Node.js)
-    ipcMain.handle('search-content', async (_, workspacePath: string, searchQuery: string) => {
+    ipcMain.handle('search-content', async (event, workspacePath: string, searchQuery: string) => {
+        const signal = contentSearches.start(event.sender)
         try {
             const maxResults = 200
             const excludeDirs = ['.git', 'node_modules', '.next', 'dist', 'build', '.turbo', '.cache', 'coverage']
 
             // Try bundled ripgrep first (fastest, always available)
             const tryRipgrep = async (rgCommand: string, method: string) => {
-                const stdout = await ripgrepJson(rgCommand, workspacePath, searchQuery, excludeDirs)
+                const stdout = await ripgrepJson(rgCommand, workspacePath, searchQuery, excludeDirs, signal)
 
                 const results: Array<{
                     path: string
@@ -5946,16 +5951,18 @@ app.whenReady().then(async () => {
                 console.log('[searchContent] File exists:', existsSync(ripgrepPath))
                 return await tryRipgrep(ripgrepPath, 'ripgrep (bundled)')
             } catch (bundledError) {
+                signal.throwIfAborted()
                 console.log('[searchContent] Bundled ripgrep failed:', bundledError)
                 console.log('[searchContent] Trying system ripgrep')
 
                 // 2. Try system ripgrep (if installed via brew)
                 try {
-                    const { stdout: rgVersion } = await execAsync('which rg')
+                    const { stdout: rgVersion } = await execAsync('which rg', { signal })
                     const systemRgPath = rgVersion.trim()
                     console.log('[searchContent] Found system ripgrep:', systemRgPath)
                     return await tryRipgrep(systemRgPath, 'ripgrep (system)')
                 } catch (systemError) {
+                    signal.throwIfAborted()
                     // 3. Fallback to Node.js implementation
                     console.log('[searchContent] No ripgrep available, using Node.js fallback')
 
@@ -6055,8 +6062,11 @@ app.whenReady().then(async () => {
                 }
             }
         } catch (error: any) {
+            if (signal.aborted) return CANCELLED_SEARCH
             console.error('[searchContent] Error:', error)
             return { success: false, error: error.message, results: [] }
+        } finally {
+            contentSearches.finish(event.sender, signal)
         }
     })
 

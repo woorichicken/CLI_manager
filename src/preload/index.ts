@@ -536,9 +536,11 @@ const api = {
             matches: Array<{ start: number; end: number }>
         }>;
         method?: string;
-        error?: string
+        error?: string;
+        cancelled?: boolean
     }> =>
         ipcRenderer.invoke('search-content', workspacePath, searchQuery),
+    cancelContentSearch: (): void => ipcRenderer.send('cancel-content-search'),
     readFileContent: (filePath: string, maxSize?: number): Promise<{
         success: boolean;
         content?: string;
