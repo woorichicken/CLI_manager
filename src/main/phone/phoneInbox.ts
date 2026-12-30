@@ -3,9 +3,9 @@ import { PHONE_API, type PhoneBotAnswerResponse } from '../../shared/phone'
 import type { PhoneInboxRequest, PhoneInboxResponse, PhoneUndeliveredAnswer } from '../../shared/phoneInbox'
 import type { ReadRequest } from '../../shared/sharedInbox'
 import { visitUrl } from '../browser/BrowserVisits'
-import { askedByThePage, refuseRevoked, type PhoneApiDeps } from './phoneApi'
+import type { PhoneApiDeps } from './phoneApi'
 import { ADDRESS } from './PhonePush'
-import { readJson, send } from './PhoneServer'
+import { askedByThePage, readJson, refuseRevoked, send } from './phoneHttp'
 
 type Mask = Pick<PhoneApiDeps, 'maskLine' | 'maskLines'>
 /** More than the inbox ever lists. */

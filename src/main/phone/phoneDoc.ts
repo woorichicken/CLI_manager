@@ -13,7 +13,7 @@ import { isLoopbackAddress } from './phoneAccess'
 import type { PhoneDock } from './phoneDock'
 import { PHONE_DOC_BRIDGE } from './phoneDocBridge'
 import { dockFileSource, openGrantedFile, pathNamed, PHONE_FILE_REFUSAL_MESSAGE, PHONE_FILE_REFUSAL_STATUS, type GrantedFile, type PhoneFilesDeps, type PhoneFileSource } from './phoneFiles'
-import { readJson, send } from './PhoneServer'
+import { readJson, send } from './phoneHttp'
 
 /**
  * A document in a sandboxed frame (decision 0011). The frame's page has an opaque origin, so Chromium sends the phone's
