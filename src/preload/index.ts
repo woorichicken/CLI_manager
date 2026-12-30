@@ -720,7 +720,7 @@ const api = {
     addChecklistItem: (id: string, text: string): Promise<boolean> => ipcRenderer.invoke('add-checklist-item', id, text),
     updateChecklistItem: (id: string, itemId: string, patch: { text?: string; done?: boolean }): Promise<boolean> => ipcRenderer.invoke('update-checklist-item', id, itemId, patch),
     removeChecklistItem: (id: string, itemId: string): Promise<boolean> => ipcRenderer.invoke('remove-checklist-item', id, itemId),
-    setChecklistItemWork: (id: string, itemId: string, patch: { assignee?: string | null; status?: string }): Promise<{ ok: true } | { ok: false; message: string }> =>
+    setChecklistItemWork: (id: string, itemId: string, patch: { assignee?: string | null; status?: string; due?: string | null; dueSeen?: string | null }): Promise<{ ok: true } | { ok: false; message: string; changed?: true }> =>
         ipcRenderer.invoke('set-checklist-item-work', id, itemId, patch),
     answerChecklistItem: (id: string, itemId: string, text: string, askId?: string, anyway?: boolean | 'record'): Promise<{ ok: true } | { ok: false; message: string }> =>
         ipcRenderer.invoke('answer-checklist-item', id, itemId, text, askId, anyway),

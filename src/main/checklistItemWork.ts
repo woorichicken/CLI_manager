@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto'
 import type { ChecklistAnswerWake, ChecklistAssignee, ChecklistItem } from '../shared/types'
+import { isItemDue, ITEM_DUE_FORMAT } from '../shared/itemDue'
 import { answerGoesTo, ITEM_STATES, ITEM_WORK_LIMITS, isItemClosed, itemState, parseAssignee, parseItemState, type ItemState, canSendAnswerAgain } from '../shared/bots'
 
 /**
@@ -13,6 +14,7 @@ export interface ItemWorkPatch {
     status?: ItemState
     doneMeans?: string | null
     wait?: string | null
+    due?: string | null
     ask?: { text: string; replies: string[] }
 }
 
@@ -61,9 +63,9 @@ export function checkAsk(value: unknown, replies?: unknown): WorkCheck<{ ask: { 
 
 /**
  * The work fields of an item edit. An absent field stays as it is; null (or "") clears assignee,
- * doneMeans and wait. `ask` implies needs_you.
+ * doneMeans, wait and due. `ask` implies needs_you.
  */
-export function checkItemWork(input: { assignee?: unknown; status?: unknown; doneMeans?: unknown; wait?: unknown; ask?: unknown }): WorkCheck<{ patch: ItemWorkPatch }> {
+export function checkItemWork(input: { assignee?: unknown; status?: unknown; doneMeans?: unknown; wait?: unknown; due?: unknown; ask?: unknown }): WorkCheck<{ patch: ItemWorkPatch }> {
     const patch: ItemWorkPatch = {}
     if (input.assignee !== undefined) {
         const assignee = parseAssignee(input.assignee)
@@ -88,6 +90,12 @@ export function checkItemWork(input: { assignee?: unknown; status?: unknown; don
         else if (typeof input.wait !== 'string') return bad('wait must be a string, or null to clear it')
         else if (oneLine(input.wait).length > ITEM_WORK_LIMITS.wait) return bad(`wait is longer than ${ITEM_WORK_LIMITS.wait} characters`)
         else patch.wait = oneLine(input.wait) || null
+    }
+    if (input.due !== undefined) {
+        const due = typeof input.due === 'string' ? input.due.trim() : input.due
+        if (due === null || due === '') patch.due = null
+        else if (isItemDue(due)) patch.due = due
+        else return bad(ITEM_DUE_FORMAT)
     }
     if (input.ask !== undefined) {
         const ask = checkAsk(input.ask)
@@ -125,6 +133,8 @@ export function applyItemWork(item: ChecklistItem, patch: ItemWorkPatch, now: nu
     else if (patch.assignee) item.assignee = patch.assignee
     if (patch.doneMeans === null) delete item.doneMeans
     else if (patch.doneMeans !== undefined) item.doneMeans = patch.doneMeans
+    if (patch.due === null) delete item.due
+    else if (patch.due !== undefined) item.due = patch.due
     if (patch.status) setItemState(item, patch.status, now)
     if (patch.ask) {
         // A new question drops the old answer — but not one still on its way to the assignee.

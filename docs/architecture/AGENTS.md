@@ -401,7 +401,7 @@ User Action (Renderer)
   ],                                // ≤200 · read ones dropped after 7 days (startup) · a closed session takes its own
   checklists?: [                    // Header checklists — belong to no session (ChecklistStore), header order
     { id: string, title: string, starred?: boolean, tags?: string[], workspaceId?: string, due?: 'YYYY-MM-DD',
-      items: [{ id: string, text: string, doneAt?: number, createdAt: number }],
+      items: [{ id: string, text: string, doneAt?: number, due?: 'YYYY-MM-DD' | 'YYYY-MM-DD HH:MM', createdAt: number }],
       createdAt: number, updatedAt: number, client: string, createdBy?: string }
   ]                                 // ≤100 checklists × ≤100 items, refused beyond · removed only by hand · a removed workspace drops only workspaceId
 }
@@ -514,7 +514,8 @@ User Action (Renderer)
 #### Checklists
 - `get-checklists` → `Checklist[]`(Open과 Done 각각 별표 먼저, 그 안에서 Open은 마감 순, Done은 최근 완료 순) · `checklists` (main → renderer): 바뀔 때마다 전체 목록
 - `create-checklist(title, workspaceId?)` → 새 id 또는 `null` · `update-checklist(id, { title?, starred?: boolean, tags?: string[], due?: string|null, workspaceId?: string|null })` · `remove-checklist(id)` · `add-checklist-item(id, text)` · `update-checklist-item(id, itemId, { text?, done? })` · `remove-checklist-item(id, itemId)` → `boolean`. 검사는 API 와 같은 `checkChecklistInput`·`checkItemTexts`
-- 헤더가 보여 줄 체크리스트(마지막에 본 것)는 렌더러 localStorage `checklists-last-viewed` — 세션을 바꿔도 그대로
+- 항목의 담당과 마감은 `set-checklist-item-work(id, itemId, { assignee?, status?, due?: string|null, dueSeen?: string|null })` — API 와 같은 검사. `dueSeen` 은 칸을 연 때의 마감이고, 그새 다른 마감이 됐으면 저장하지 않고 `changed: true`
+- 헤더가 보여 줄 체크리스트(마지막에 본 것)는 렌더러 localStorage `checklists-last-viewed` — 세션을 바꿔도 그대로 · 마감순으로 보는 목록들은 `checklists-by-due`
 - 코드: `src/main/ChecklistStore.ts` · `ControlApiService.*Checklist*` · `hooks/useChecklists.ts` · `components/Checklists/`(칩·탭의 목록과 상세·항목 줄·마감 편집) · `utils/dueDate.ts`(마감 표시). 계약은 [`control-api.md`](control-api.md) 「Checklists」
 
 #### Chat view

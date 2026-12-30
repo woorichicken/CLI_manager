@@ -95,6 +95,33 @@ checklist a lead made on one Mac is not in another's header.
 
 The owner stores `starred`. A star changes only `rev`, so an open title, tag or deadline edit keeps its `headRev`. A star alone needs no revision. A mixed edit still checks `headRev`. An unstarred list keeps its previous revision format. If a relay drops the field, keep the last value with `starPending` until an owner advertising `shared.checklistStars` can restore it at the same version and revision, including `false`. Check support separately from tags and refuse the whole edit on older owners.
 
+## Item deadlines across versions
+
+An item's `due` is in its item revision only when it has one, so items without keep theirs. An older app sends only the
+fields it changes, so its edits leave a deadline alone. It drops one it is sent and still answers OK, so the owner's
+`checklist-item-due` feature is read before each write of one.
+
+**Between Macs a deadline travels beside its item, not on it.** An older app passes an item on without the field and with
+its version, which then counts as held: no later exchange brings the field. Asking the owner again from before the first
+gap, as tags and stars do, does not end when that gap is more than one exchange away, and never reaches a Mac behind a
+relay. So `shared.dues` is an exchange of its own: `{ kind: 'checklist-item-due', id, due }` for each item that has one,
+versioned by the owner's counter, with its own `holds`, pages, «gone» marks and limits — a second `SharedItemStore`.
+
+- An older app neither reads nor sends `dues`, so nothing is ever counted as held through it. Items pass through it as
+  before. Once it is updated, what it lacks is asked for and passed on; the owner changes nothing.
+- A deadline taken off is a «gone» mark, as a removed item is. One that does not read is left out, never «taken off».
+- They are kept in `shared-items.json` under `dues`. An older app that writes that file drops them: they are asked for
+  again, and an owner's own start over above its counter, so no old one comes back.
+- An owner that went back to an older app says nothing of its deadlines, itself or in its whole answer: they are asked of
+  the other Macs, though its items are read from it, and the copy's stay on screen. Only `null` takes one off.
+  No deadline is edited on such an answer: pressing one says the owner's app is older and reads the owner again.
+- What is shown is the last deadline heard of. Another Mac's item is edited only as its Mac gave it whole, never from the
+  copy, so no revision is needed on the deadline.
+- On this Mac the field sends the deadline it was opened on, and main refuses when the item has another one by then.
+
+A page can bring new items before the marks of those they replaced. One owner may have twice `SHARED_ITEMS_MAX` live here
+until the next page; with the limit itself, the new ones were dropped and counted as held.
+
 ## 2026-12-28 · Checklist tags across versions
 
 The owner includes normalized [tags](0015-session-role-and-tags.md) in the title revision and the

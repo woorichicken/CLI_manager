@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from 'react'
 import type { Workspace } from '../../../../shared/types'
 import { useCurrentChecklist } from '../../hooks/useChecklists'
 import { usePageTabFocus } from '../../hooks/usePageTabFocus'
-import { localDateKey } from '../../utils/dueDate'
+import { useLocalMinute } from '../../hooks/useLocalMinute'
 import { ChecklistsView } from './ChecklistsView'
 
 interface ChecklistsPageProps {
@@ -37,5 +37,5 @@ function ChecklistsInFront(props: Omit<ChecklistsPageProps, 'active'> & { pageRe
         setOnMac(null)
         setTag(null)
     }, [setOnMac, setTag])
-    return <ChecklistsView nav={nav} todayKey={localDateKey()} {...props} />
+    return <ChecklistsView nav={nav} now={useLocalMinute()} {...props} />
 }

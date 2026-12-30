@@ -3,6 +3,7 @@ import { Checklist, ChecklistAnswerWake, ChecklistAssignee, ChecklistItem } from
 import { answerGoesTo, isItemClosed, itemState, OPEN_ITEM_STATES, sameAssignee, type ItemState } from '../shared/bots'
 import { applySessionLabels, matchesSessionLabels, normalizeTags } from '../shared/sessionLabels'
 import { cutText } from '../shared/cutText'
+import { isDueDate } from '../shared/itemDue'
 import type { RelationStore } from './SessionRelations'
 import { applyAnswer, applyItemWork, checkItemWork, setItemState, type ItemWorkPatch, type WorkCheck } from './checklistItemWork'
 
@@ -15,8 +16,6 @@ export const CHECKLIST_TEXT_MAX = 200
 export const CHECKLIST_ITEMS_MAX = 100
 /** Checklists kept at once. Finished ones are only removed by hand, so this is the guard against a runaway caller. */
 export const CHECKLISTS_MAX = 100
-
-const DUE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/
 
 /** "open": not every item is checked yet (an empty checklist is open). "done": every item is checked. */
 export type ChecklistStatus = 'open' | 'done' | 'all'
@@ -31,15 +30,6 @@ export interface ChecklistPatch {
 }
 
 export type Checked<T> = ({ ok: true } & T) | { ok: false; message: string }
-
-/** True for a real calendar date written YYYY-MM-DD (2026-02-30 is refused). */
-export function isDueDate(value: string): boolean {
-    const match = DUE_PATTERN.exec(value)
-    if (!match) return false
-    const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])]
-    const date = new Date(year, month - 1, day)
-    return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day
-}
 
 /** Folds to one line and cuts at 200 characters. Empty after that means nothing was sent. */
 export function cleanText(value: string): string {
@@ -84,16 +74,17 @@ export function checkChecklistInput(
     return { ok: true, ...patch }
 }
 
-/** A new item: its text, and who does it and what done means when the caller said so. */
+/** A new item: its text, and who does it, what done means and its deadline when the caller said so. */
 export interface NewChecklistItem {
     text: string
     assignee?: ChecklistAssignee
     doneMeans?: string
+    due?: string
 }
 
 /**
  * Items as a caller of the Control API sent them: one, or a list, each a string or
- * `{ text, assignee?, doneMeans? }`. Blank texts are skipped.
+ * `{ text, assignee?, doneMeans?, due? }`. Blank texts are skipped.
  */
 export function checkNewItems(value: unknown): Checked<{ items: NewChecklistItem[] }> {
     const list = Array.isArray(value) ? value : [value]
@@ -104,17 +95,18 @@ export function checkNewItems(value: unknown): Checked<{ items: NewChecklistItem
             continue
         }
         if (!entry || typeof entry !== 'object' || typeof (entry as { text?: unknown }).text !== 'string') {
-            return { ok: false, message: 'items must be a string, { text, assignee?, doneMeans? }, or a list of them' }
+            return { ok: false, message: 'items must be a string, { text, assignee?, doneMeans?, due? }, or a list of them' }
         }
-        const input = entry as { text: string; assignee?: unknown; doneMeans?: unknown }
-        const work = checkItemWork({ assignee: input.assignee, doneMeans: input.doneMeans })
+        const input = entry as { text: string; assignee?: unknown; doneMeans?: unknown; due?: unknown }
+        const work = checkItemWork({ assignee: input.assignee, doneMeans: input.doneMeans, due: input.due })
         if (!work.ok) return { ok: false, message: work.message }
         const text = cleanText(input.text)
         if (!text) continue
         items.push({
             text,
             ...(work.patch.assignee ? { assignee: work.patch.assignee } : {}),
-            ...(work.patch.doneMeans ? { doneMeans: work.patch.doneMeans } : {})
+            ...(work.patch.doneMeans ? { doneMeans: work.patch.doneMeans } : {}),
+            ...(work.patch.due ? { due: work.patch.due } : {})
         })
     }
     return { ok: true, items }
@@ -322,7 +314,7 @@ export class ChecklistStore {
     }
 
     /**
-     * Assignee, status, doneMeans, wait or a question (needs_you) of one item. `by` is the asking
+     * Assignee, status, doneMeans, wait, due or a question (needs_you) of one item. `by` is the asking
      * session. "missing" when the checklist or the item is not there.
      */
     setItemWork(

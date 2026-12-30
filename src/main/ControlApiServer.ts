@@ -12,7 +12,7 @@ import { ControlApiError, ControlApiService, ControlApiStore } from './ControlAp
 import { AGENT_STARTING_CODE } from './remoteResume'
 import { CRON_MADE_IN_WINDOW, CronChangedError, type CronRunExpectation, type CronService } from './CronService'
 import type { StatusService } from './statusCommand'
-import { CHECKLIST_STAR_FEATURE, CHECKLIST_TAGS_FEATURE } from '../shared/sharedChecklists'
+import { CHECKLIST_ITEM_DUE_FEATURE, CHECKLIST_STAR_FEATURE, CHECKLIST_TAGS_FEATURE } from '../shared/sharedChecklists'
 import { CRON_OWNER_BOT_FEATURE, type CronInput } from '../shared/autocron'
 import { handleMcpBody } from './controlApiMcp'
 import { FORWARDED_HEADER } from './RemoteControlApi'
@@ -497,7 +497,7 @@ export class ControlApiServer {
         const itemNow = ({ checklist, item }: Record<string, string>): string => service.checklistItemRev(checklist, item)
         return [
             route('GET', '/v1/health', () => ({
-                ok: true, app: 'CLI Manager', version: this.options.appVersion, features: ['cron-run-expect', CHECKLIST_TAGS_FEATURE, CHECKLIST_STAR_FEATURE, CRON_OWNER_BOT_FEATURE, 'input-require-agent', NOTICE_REPLY_FEATURE, ...FIRST_PROMPT_FEATURES]
+                ok: true, app: 'CLI Manager', version: this.options.appVersion, features: ['cron-run-expect', CHECKLIST_TAGS_FEATURE, CHECKLIST_STAR_FEATURE, CHECKLIST_ITEM_DUE_FEATURE, CRON_OWNER_BOT_FEATURE, 'input-require-agent', NOTICE_REPLY_FEATURE, ...FIRST_PROMPT_FEATURES]
             })),
             route('POST', HOST_CATALOG_ROUTE, ({ body }) => service.exchangeHostCatalog(body)),
             route('GET', '/v1/workspaces', ({ query }) => service.listWorkspaces(query.get('query') ?? undefined)),
@@ -871,17 +871,18 @@ export class ControlApiServer {
                 route('POST', '/v1/checklists/:checklist/items', ({ params, body }) =>
                     service.addChecklistItems(
                         params.checklist,
-                        body.items ?? (typeof body.text === 'string' ? { text: body.text, assignee: body.assignee, doneMeans: body.doneMeans } : body.text)
+                        body.items ?? (typeof body.text === 'string' ? { text: body.text, assignee: body.assignee, doneMeans: body.doneMeans, due: body.due } : body.text)
                     )
                 ),
-                route('POST', '/v1/checklists/:checklist/items/:item', onRev(itemNow, ({ params, body, caller, forwarded }) => ({
-                    checklist: service.updateChecklistItem(
+                route('POST', '/v1/checklists/:checklist/items/:item', onRev(itemNow, ({ params, body, caller, forwarded }) => {
+                    const checklist = service.updateChecklistItem(
                         params.checklist,
                         params.item,
-                        { text: body.text, done: body.done, assignee: body.assignee, status: body.status, doneMeans: body.doneMeans, wait: body.wait, ask: body.ask },
+                        { text: body.text, done: body.done, assignee: body.assignee, status: body.status, doneMeans: body.doneMeans, wait: body.wait, due: body.due, ask: body.ask },
                         forwarded ? service.askerElsewhere(body.askedBy, body.askedOn) : caller
                     )
-                }))),
+                    return { checklist, itemRev: service.checklistItemRev(checklist.id, params.item) }
+                })),
                 route('POST', '/v1/checklists/:checklist/items/:item/answer', onRev(itemNow, ({ params, body, client, caller }) => {
                     service.answerChecklistItem(params.checklist, params.item, body.text, client, { itemId: body.itemId, askId: body.askId })
                     const { wake } = service.startWakeAfterAnswer(params.checklist, typeof body.itemId === 'string' ? body.itemId : params.item, client, caller)

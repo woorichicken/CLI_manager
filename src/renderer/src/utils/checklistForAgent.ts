@@ -19,10 +19,11 @@ function box(item: ChecklistItem): string {
     return state === 'done' ? '[x]' : state === 'canceled' ? '[canceled]' : '[ ]'
 }
 
-export function checklistText(checklist: Checklist, selected?: ReadonlySet<string>): string {
+/** `shown`: the items in the order they are on screen, when that is another one. */
+export function checklistText(checklist: Checklist, selected?: ReadonlySet<string>, shown: readonly ChecklistItem[] = checklist.items): string {
     return [
         ...(selected ? [] : [checklist.title]),
-        ...checklist.items.filter(item => !selected || selected.has(item.id)).map(item => `${box(item)} ${item.text}`)
+        ...shown.filter(item => !selected || selected.has(item.id)).map(item => `${box(item)} ${item.text}`)
     ].join('\n')
 }
 
@@ -47,6 +48,7 @@ function workLines(item: ChecklistItem, sessionNames?: Map<string, string>): str
             ? 'Marked answered in session. No answer was sent from this checklist.'
             : `User answered: ${item.answer.text}`)
     }
+    if (item.due) lines.push(`Due: ${item.due}`)
     if (item.doneMeans) lines.push(`Done means: ${item.doneMeans}`)
     return lines.map((line) => INDENT + oneLineForAgent(line))
 }
@@ -56,10 +58,10 @@ function workLines(item: ChecklistItem, sessionNames?: Map<string, string>): str
  * does what and what waits on the user, and how the agent checks an item off. By id — the title may
  * not be unique, and the chip then shows the agent's progress.
  */
-export function checklistForAgent(checklist: Checklist, projectName?: string, sessionNames?: Map<string, string>, selected?: ReadonlySet<string>): string {
+export function checklistForAgent(checklist: Checklist, projectName?: string, sessionNames?: Map<string, string>, selected?: ReadonlySet<string>, shown: readonly ChecklistItem[] = checklist.items): string {
     const about = [projectName ? `Project: ${projectName}` : null, checklist.due ? `Due: ${checklist.due}` : null].filter(Boolean).join(' · ')
-    const items = checklist.items.flatMap((item, index) => selected && !selected.has(item.id) ? [] : [
-        oneLineForAgent(`${index + 1}. ${box(item)} ${item.text}`),
+    const items = shown.flatMap((item) => selected && !selected.has(item.id) ? [] : [
+        oneLineForAgent(`${checklist.items.indexOf(item) + 1}. ${box(item)} ${item.text}`),
         ...workLines(item, sessionNames)
     ])
     return [
