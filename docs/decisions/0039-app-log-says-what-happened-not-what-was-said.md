@@ -50,6 +50,9 @@ recognise a conversation. The person chose on 2026-12-24: a log on this Mac, on 
   (`kAFAssistantErrorDomain`, `kLSRErrorDomain`, or `other`), the numeric `code`, and `restarts` already started in the run.
   Repeats are grouped by domain and number. Silence and an ordinary stop produce no event. The error message,
   transcript, and microphone name stay out of this log. [Apple’s Speech error table](https://developer.apple.com/documentation/speech/sfspeechrecognitiontask/error)
+  `notification-failed` records a desktop notification that macOS refused, with its `kind` (`approval`, `cron` or `usage`). Electron
+  passes on only a sentence: `error` is `UNErrorDomain.<number>` where the app can read the number near its end, and `other` where it
+  cannot. The sentence itself stays out.
 
 `app-start` with no `app-exit` of the same `pid` before the next one: the app was killed, or the Mac went down. A second launch that
 hands over to the first writes both lines too. `input-into-shell` says a shell was in front right after: sending an agent `/exit` does that as well.

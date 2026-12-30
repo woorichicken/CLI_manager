@@ -141,7 +141,7 @@ import { StatusPollerReasons } from './statusPollerReasons'
 import { YourTurnStore } from './YourTurnStore'
 import { parseEndedTurns, YOUR_TURN_CHANNEL } from '../shared/yourTurn'
 import { UnseenDone } from './UnseenDone'
-import { ApprovalAlerts, type ApprovalAlert, type ShownAlert } from './ApprovalAlerts'
+import { ApprovalAlerts, watchNotificationFailure, type ApprovalAlert, type DesktopNotificationKind, type ShownAlert } from './ApprovalAlerts'
 import { personAtDesk } from './atDesk'
 import { SizeHandover } from './sizeHandover'
 import { ApiErrorTails } from './transcript/apiError'
@@ -2321,8 +2321,7 @@ const cronService: CronService = new CronService({
     ensureMainWindow: () => ensureMainWindowForCron(),
     apiOn: () => getControlApiSettings().enabled,
     notify: (title, body) => {
-        if (isTestHeadless || !Notification.isSupported()) return
-        new Notification({ title, body }).show()
+        showDesktopNotification('cron', { title, body })
     },
     focusSession: (sessionId, terminal) => {
         if (loopManager.getState().sessions.some((s) => s.terminalId === sessionId)) {
@@ -2868,6 +2867,34 @@ interface TestApprovalAlert extends ApprovalAlert { sessionId: string; closed: b
 const testApprovalAlerts: TestApprovalAlert[] = []
 if (isTestHeadless) (globalThis as { __approvalAlerts?: TestApprovalAlert[] }).__approvalAlerts = testApprovalAlerts
 
+// Cron and usage discard the handle. Keep the native notification alive until Electron reports a result.
+const pendingNotifications = new Set<Notification>()
+
+function showDesktopNotification(kind: DesktopNotificationKind, options: Electron.NotificationConstructorOptions, click?: () => void): ShownAlert {
+    let notification: Notification | undefined
+    try {
+        if (isTestHeadless || !Notification.isSupported()) return { close: () => undefined }
+        notification = new Notification(options)
+        watchNotificationFailure(notification, kind, () => { notification = undefined }, pendingNotifications)
+        if (click) notification.on('click', click)
+        notification.show()
+    } catch {
+        if (notification) pendingNotifications.delete(notification)
+        return { close: () => undefined }
+    }
+    return {
+        close() {
+            if (!notification) return
+            pendingNotifications.delete(notification)
+            try {
+                notification.close()
+            } catch {
+                return
+            }
+        }
+    }
+}
+
 function showApprovalAlert(sessionId: string, alert: ApprovalAlert): ShownAlert {
     const click = (): void => showSessionForPerson(sessionId)
     if (isTestHeadless) {
@@ -2875,11 +2902,7 @@ function showApprovalAlert(sessionId: string, alert: ApprovalAlert): ShownAlert 
         testApprovalAlerts.push(entry)
         return { close: () => { entry.closed = true } }
     }
-    if (!Notification.isSupported()) return { close: () => undefined }
-    const notification = new Notification({ ...alert, icon: logoIcon })
-    notification.on('click', click)
-    notification.show()
-    return notification
+    return showDesktopNotification('approval', { ...alert, icon: logoIcon }, click)
 }
 
 /** The person pressed an alert: their session comes to the front. No AI mark — no AI asked for it. */
@@ -2974,19 +2997,17 @@ usageTracker.on('update', (snapshot: UsageSnapshot) => {
 usageTracker.on('threshold', (alert: UsageThresholdAlert) => {
     broadcast('usage-threshold', alert)
 
-    if (!Notification.isSupported()) return
-
     const toolLabel = alert.tool === 'claude' ? 'Claude Code' : 'Codex'
     const windowLabel = alert.label === '5h' ? '5-hour' : 'weekly'
     const resets = alert.resetsAt
         ? ` · resets ${new Date(alert.resetsAt * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`
         : ''
 
-    new Notification({
+    showDesktopNotification('usage', {
         title: `${toolLabel} usage at ${Math.round(alert.usedPercent)}%`,
         body: `${windowLabel} limit passed your ${alert.threshold}% alert${resets}`,
         icon: logoIcon
-    }).show()
+    })
 })
 
 // Background mode state

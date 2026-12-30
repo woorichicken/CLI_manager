@@ -159,7 +159,16 @@ test('T468 document pane (measured): main hands no app shortcut over from a clim
     await chat(page).getByRole('button', { name: 'report.html', exact: true }).first().click()
     await page.getByTestId('chat-file-preview').getByTestId('file-preview-side-by-side').click()
     const frame = await docFrame(page)
-    await frame.locator('li').first().click()
+    const item = frame.locator('li').first()
+    // A freshly loaded pane can still send pointer events to the outer iframe.
+    // Check that the item receives the pointer, then click once and verify delivery.
+    await expect.poll(async () => {
+        await item.hover()
+        return item.evaluate(el => el.matches(':hover'))
+    }).toBe(true)
+    await item.evaluate(el => el.addEventListener('click', () => el.setAttribute('data-clicked', 'true'), { once: true }))
+    await item.click()
+    await expect(item).toHaveAttribute('data-clicked', 'true')
     await expect.poll(() => focusedFrameUrl(run)).toMatch(/^climanager-doc:/)
     await recordFrameKeys(run)
     await sendKey(run, 'b', ['meta'])

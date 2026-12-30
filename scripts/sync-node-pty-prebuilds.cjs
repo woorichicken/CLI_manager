@@ -38,18 +38,7 @@ function copyFileSyncEnsureDir(src, dest) {
 }
 
 function detectElectronArch() {
-  const electronBin = path.join(
-    __dirname,
-    '..',
-    'node_modules',
-    'electron',
-    'dist',
-    'Electron.app',
-    'Contents',
-    'MacOS',
-    'Electron'
-  )
-
+  const electronBin = require('electron')
   if (!fs.existsSync(electronBin)) return null
 
   try {

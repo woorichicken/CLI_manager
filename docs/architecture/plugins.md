@@ -21,7 +21,7 @@ A plugin is a folder with `climanager-plugin.json`. That file is a plain file at
 
 | Part | What it does | Runs where |
 |---|---|---|
-| `server` | answers method calls (the `@` menu, the panel, Usage) | a process beside the app, the app's executable as Node 22 — your account's rights |
+| `server` | answers method calls (the `@` menu, the panel, Usage) | a process beside the app, the app's executable as Node 24 — your account's rights |
 | `panel` | a page as a tab in the main tab row (the plugin's own header button — kept or hidden in Settings › Sidebar › Header buttons like the built-in ones; the header 🧩 menu's row; the split pane's tab button) or beside a session in split view (the row's side button). The tab covers the session area — the terminals keep their size underneath; it is not saved across a restart, and closes when the plugin goes off | a sandboxed frame on `climanager-plugin://` — opaque origin, no `window.api` |
 | `mentions` | a group in the Chat `@` menu, or in the menu of its own `trigger` character; picking a row puts its `text` in the message box | answered by the server's `mentions.search` |
 | `usage` | usage numbers for the Mac status bar and the list on both screens | the server answers `usage.read` and the app draws the results |
@@ -82,7 +82,7 @@ shown in Settings and readable over the Control API via `GET /v1/plugins`, `GET 
   A server that could not be started at all (its folder is gone) counts as an exit.
 - **End when stdin closes.** Turning a plugin off sends SIGTERM (SIGKILL 2 s later); quitting the app sends SIGKILL at once. If the
   app itself is killed, a closed stdin is the only sign — a `readline` loop on stdin ends by itself; a server with timers must exit.
-- `.ts`/`.mts` runs as is (Node 22's type stripping, checked with Electron 39); imports of packages need a bundle or a shipped
+- `.ts`/`.mts` runs as is (Node 24's type stripping, checked with Electron 42); imports of packages need a bundle or a shipped
   `node_modules` (listed by name only in the install dialog, not counted against the 5,000-file cap).
 
 ## Usage

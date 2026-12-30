@@ -313,7 +313,10 @@ export class ExtensionPolicy {
         this.session.extensions.on('extension-loaded', (_, ext) => { if (has(ext, 'cookies')) update('') })
         this.session.extensions.on('extension-unloaded', (_, ext) => { if (has(ext, 'cookies')) update('') })
         this.session.cookies.on('changed', (_, _cookie, cause) => {
-            if (observing) update(cause === 'expired-overwrite' ? 'expired_overwrite' : cause)
+            if (!observing) return
+            // One refresh can include removals as well as the insertion that triggered it.
+            if (cause.startsWith('inserted')) update('explicit')
+            else update(cause === 'expired-overwrite' ? 'expired_overwrite' : cause)
         })
     }
 }

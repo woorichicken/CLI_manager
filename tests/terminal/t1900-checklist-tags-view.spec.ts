@@ -4,6 +4,7 @@ import { CHECKLISTS_VIEW, checklistRow, pickChecklist } from './fixtures/checkli
 
 const ENTRY = `
 import { createRoot } from 'react-dom/client'
+import '@r/design/tokens.css'
 ${CHECKLISTS_VIEW}
 localStorage.clear()
 localStorage.setItem('checklists-done-open', 'true')
@@ -119,6 +120,7 @@ test('T1900 the keyboard focus outline fits inside the tag scroller', async () =
     await add.click()
     await view.page.getByPlaceholder('Find or create a tag').press('Escape')
     await expect(add).toBeFocused()
+    await expect(add).toHaveCSS('outline-style', 'solid')
     const room = await add.evaluate((el) => {
         const wrap = el.closest('[data-testid="checklist-tags"]')!.getBoundingClientRect()
         const box = el.getBoundingClientRect()
