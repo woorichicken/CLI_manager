@@ -1002,7 +1002,7 @@ function noticeViews(): NoticeView[] {
     const macs = noticeShare?.macs() ?? []
     return notices.list().map((notice) => viewNotice(notice, sessions, {
         folder: (id) => folders.find((f) => f.id === id)?.name,
-        session: sessionNameOf
+        session: (id) => sessions.find((s) => s.id === id)?.name
     }, new Date(), macs))
 }
 
