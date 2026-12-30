@@ -36,8 +36,8 @@ export interface NoticeShareDeps {
     macs(): NoticeShareMac[]
     /** A host's token is read only while this Mac's own Control API is on (decision 0005). */
     apiOn?(): boolean
-    /** Lines are being typed: which sessions they went into is not known yet. */
-    typing?(): boolean
+    /** This notice is being typed into a session of the Mac with these targets, and not noted yet. */
+    typing?(noticeId: string, targets: string[]): boolean
     readOwner?(macId: string, path: string): Promise<OwnerCallResult>
     call(host: HostSessionsHost, path: string, body: unknown): Promise<{ status: number; body: Buffer }>
     tickMs?: number
@@ -206,7 +206,7 @@ export class NoticeShare {
             if (!notice || !this.belongs(notice, mac) || has?.version === notice.updatedAt) continue
             if (notice.requestReply && notice.releasedAt === undefined && !canRequestReply) continue
             // a line on its way into one of that Mac's sessions is not noted yet; the next round names it
-            if (!has && this.deps.typing?.()) continue
+            if (!has && this.deps.typing?.(id, mac.targets)) continue
             const version = notice.updatedAt // an edit while it is on its way is a version of its own
             // noted before it goes: when the answer is lost that Mac may have it, and still hears of its end
             this.told.get(macId)?.add(id)

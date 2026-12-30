@@ -2022,7 +2022,7 @@ noticeShare = new NoticeShare({
     me: () => hostCatalog.me,
     macs: () => hostCatalog.listedMacs().map((mac) => ({ ...mac, outside: !hostCatalog.inRange(mac.id ?? '') })),
     apiOn: () => controlApiServer.state().running,
-    typing: () => noticeDelivery?.typing === true,
+    typing: (id, targets) => noticeDelivery?.typing(id, targets) === true,
     call: (host, path, body) => remoteControlApi.forward(host.target, host.name, { method: 'POST', path, body: Buffer.from(JSON.stringify(body)), contentType: 'application/json', client: OWNER_CALLS_CLIENT }),
     tickMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined
 })
@@ -2534,6 +2534,7 @@ noticeDelivery = new NoticeDelivery({
     sessions: noticeSessionInfos,
     macs: () => noticeShare?.macs() ?? [],
     attempt: (sessionId, text, quietMs) => conversationService.deliverNotice(sessionId, text, quietMs),
+    holding: () => quitPhase === 'ending' || quitPhase === 'ended',
     // the Chat shows the line as a notice, not as something the person typed there
     onTyped: (sessionId, text, at, notice) => {
         const windowNotice = !notice.origin && !notice.createdBy && notice.windowVersion === notice.updatedAt
