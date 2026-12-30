@@ -187,7 +187,9 @@ import { batchRemoteConversations, RemoteTranscripts } from './RemoteTranscripts
 import { codexRolloutCwd, RemoteCommands, type RemoteCommandsOptions } from './RemoteCommands'
 import type { RemoteTmuxRef } from '../shared/remoteSession'
 import { remoteTmuxSessionFor } from '../shared/remoteSession'
-import { normalizeRemoteTarget, type RemoteTarget } from '../shared/remoteSession'
+import { RemoteCodeError, sendRemoteCode, stopCodeUploads } from './RemoteCode'
+import { remoteCodePreview } from './RemoteCodeSnapshot'
+import { normalizeRemoteTarget, validCodeId, type RemoteTarget } from '../shared/remoteSession'
 import { importableSshAliases, remoteHostDestination, resolveNewSessionHost, REMOTE_HOST_ERROR_TEXT, type RemoteHostClaudeAccount, type RemoteHostInput } from '../shared/remoteHosts'
 import { chooseRemoteClaudeAccount } from './remoteClaudeAccount'
 import { RemoteHostStore, REMOTE_HOSTS_CHANNEL } from './RemoteHostStore'
@@ -1149,6 +1151,16 @@ const remoteTranscripts = new RemoteTranscripts({
                 return pid ? [{ ...row, pid }] : []
             })
     },
+    onExitCode: (id, exitCode) => {
+        const workspaces = storedWorkspaces()
+        for (const workspace of workspaces) {
+            const code = workspace.sessions.find(session => session.id === id)?.remote?.code
+            if (!code || code.exitCode !== undefined) continue
+            code.exitCode = exitCode
+            store.set('workspaces', workspaces)
+            return
+        }
+    },
     onConversation: batchRemoteConversations({
         workspaces: storedWorkspaces,
         save: rows => store.set('workspaces', rows),
@@ -1438,6 +1450,7 @@ const controlApiService: ControlApiService = new ControlApiService({
         if (!remote || (remote.via === 'daemon' && pid === undefined)) return null
         return remoteTranscripts.foregroundReader(remote.host, pid !== undefined ? { pid } : { tmux: remoteTmuxSessionFor(remote, sessionId) }, withinMs)
     },
+    sendRemoteCode: (cwd, target, signal) => sendRemoteCode(remoteSshBinary, cwd, target, undefined, { signal }),
     remoteConnection: (sessionId) => remoteSessions.infos()[sessionId],
     remoteHosts: () => remoteHostStore.list(),
     remoteHostStore,
@@ -4446,7 +4459,17 @@ app.whenReady().then(async () => {
         return { success: true, data: newWorkspace }
     })
 
-    ipcMain.handle('add-session', async (_, workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remoteRequest?: unknown): Promise<IPCResult<TerminalSession> | null> => {
+    ipcMain.handle('remote-code-preview', (_, workspaceId: string) => {
+        const workspace = storedWorkspaces().find(row => row.id === workspaceId)
+        return workspace ? remoteCodePreview(workspace.path) : null
+    })
+
+    const dialogUploads = new Map<string, AbortController>()
+    ipcMain.on('remote-code-cancel', ({ sender }, id: unknown) => {
+        if (validCodeId(id)) dialogUploads.get(`${sender.id}:${id}`)?.abort()
+    })
+
+    ipcMain.handle('add-session', async ({ sender }, workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remoteRequest?: unknown): Promise<IPCResult<TerminalSession> | null> => {
         if (!(store.get('workspaces') as Workspace[]).some((w: Workspace) => w.id === workspaceId)) return null
 
         // A remote session (decision 0018): the template's command runs on the host, so it moves into the
@@ -4454,7 +4477,7 @@ app.whenReady().then(async () => {
         let remote: TerminalSession['remote']
         if (remoteRequest !== undefined && remoteRequest !== null) {
             // Settings › Remote hosts (0021): an entry id gives its destination; an entry that is off opens nothing
-            const request = remoteRequest as { hostId?: unknown; host?: unknown }
+            const request = remoteRequest as { hostId?: unknown; host?: unknown; sendCode?: unknown }
             const resolved = resolveNewSessionHost(remoteHostStore.list(), request)
             if (!resolved.ok) {
                 return { success: false, error: resolved.error === 'host_disabled' ? 'That host is turned off in Settings › Remote hosts' : 'That host is not in Settings › Remote hosts', errorType: 'UNKNOWN_ERROR' }
@@ -4466,11 +4489,31 @@ app.whenReady().then(async () => {
             if (target.tmux && remoteTmuxHeld(target.host).some((ref) => ref.socket === target.tmux!.socket && ref.name === target.tmux!.name)) {
                 return { success: false, error: 'Another session already shows that tmux session', errorType: 'UNKNOWN_ERROR' }
             }
-            if (!target.tmux) {
-                const account = await remoteClaudeAccountFor(resolved.claudeAccount)
-                if (account) target.claudeAccount = account
-            }
             remote = target
+            const id = (request.sendCode as { id?: unknown } | undefined)?.id
+            const key = validCodeId(id) ? `${sender.id}:${id}` : ''
+            const upload = request.sendCode === undefined ? undefined : new AbortController()
+            if (upload) {
+                if (!key || dialogUploads.has(key) || type !== 'regular') return null
+                dialogUploads.set(key, upload)
+            }
+            try {
+                if (!target.tmux) {
+                    const account = await remoteClaudeAccountFor(resolved.claudeAccount)
+                    if (account) target.claudeAccount = account
+                }
+                if (upload) {
+                    await ensureShellAliases()
+                    const workspace = storedWorkspaces().find(row => row.id === workspaceId)
+                    if (!workspace) return null
+                    remote = await sendRemoteCode(remoteSshBinary, workspace.path, target, request.sendCode, { signal: upload.signal })
+                }
+            } catch (error) {
+                if (!upload) throw error
+                return { success: false, error: error instanceof RemoteCodeError ? error.message : 'Could not send this commit.', errorType: 'UNKNOWN_ERROR' }
+            } finally {
+                if (upload) dialogUploads.delete(key)
+            }
         }
 
         // Worktree is now created as a separate workspace, not a session
@@ -4480,7 +4523,7 @@ app.whenReady().then(async () => {
         }
 
         // aliases decide whether a template command is an agent (cld → claude) for the open-in-Chat flag below
-        await ensureShellAliases()
+        if (!remote?.code) await ensureShellAliases()
         // Only a template that exists is remembered — the Related dialog's "plain terminal" choice
         // has an id of its own that is not a template.
         const templates = (store.get('customTemplates') as TerminalTemplate[] | undefined) ?? []
@@ -7515,6 +7558,7 @@ app.on('will-quit', () => {
     foreignSessions.stop()
     hostSessions.stop()
     remoteSessions.stop()
+    stopCodeUploads()
     hostCatalog.stop()
     resourceHistory.stop()
     toldFolder.stop()

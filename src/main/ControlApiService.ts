@@ -4,7 +4,8 @@ import type { ResourceHistory } from './resources/ResourceHistory'
 import { readAtRequest, readHistoryRequest } from './resources/requests'
 import type { ResourceHistoryView, ResourcesAtView, ResourcesNow } from '../shared/resources'
 import os from 'os'
-import { type SshFailure, SSH_FAILURE_MESSAGE, normalizeRemoteTarget, REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT, type RemoteClaudeAccount, type RemoteConnectionInfo, type RemoteConnectionState, type RemoteTarget } from '../shared/remoteSession'
+import { RemoteCodeError } from './RemoteCode'
+import { remoteCodeLog, type SshFailure, SSH_FAILURE_MESSAGE, normalizeRemoteTarget, REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT, type RemoteClaudeAccount, type RemoteConnectionInfo, type RemoteConnectionState, type RemoteTarget } from '../shared/remoteSession'
 import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
 import {
     findRemoteHost,
@@ -392,7 +393,7 @@ export interface ApiSession {
     openedBy: string | null
     sessionFolder: { id: string; name: string } | null
     /** `runsIn`: `cli-manager` — in that host's CLI Manager (its terminal daemon, decision 0024); `tmux` otherwise (0018). */
-    remote: { host: string; cwd: string | null; hostId: string | null; claudeAccount: ApiRemoteClaudeAccount | null; runsIn: 'tmux' | 'cli-manager'; connection: RemoteConnectionState | null; reason?: SshFailure; error?: string } | null
+    remote: { host: string; cwd: string | null; hostId: string | null; claudeAccount: ApiRemoteClaudeAccount | null; runsIn: 'tmux' | 'cli-manager'; connection: RemoteConnectionState | null; reason?: SshFailure; error?: string; commit?: string; excluded?: string[]; logPath?: string; exitCode?: number } | null
     memoPages: string[]
     role: SessionWorkRole | null
     tags: string[]
@@ -582,6 +583,8 @@ export interface OpenSessionInput {
     tags?: unknown
     host?: string
     remoteCwd?: string
+    sendCode?: boolean
+    signal?: AbortSignal
     client: string
     caller?: string
     /** Internal (never from the API): the session takes this id — another Mac's pty in this Mac's daemon (decision 0024). */
@@ -882,6 +885,7 @@ export interface ControlApiDeps {
     remoteInputRefusal?: (sessionId: string, remote?: RemoteTarget) => string | null
     /** Asks a remote session's Mac whether its shell is alone in front; null: it cannot tell. */
     remoteForegroundReader?: (sessionId: string, withinMs: number) => Promise<ForegroundReader | null>
+    sendRemoteCode?: (cwd: string, target: RemoteTarget, signal?: AbortSignal) => Promise<RemoteTarget>
     remoteConnection?: (sessionId: string) => RemoteConnectionInfo | undefined
     remoteHosts?: () => RemoteHost[]
     remoteHostStore?: {
@@ -1606,6 +1610,18 @@ export class ControlApiService {
             throw new ControlApiError(400, 'bad_remote', 'remoteCwd needs host.')
         }
         if (command && !remote) await this.deps.aliasesReady?.().catch(() => undefined)
+        if (input.sendCode) {
+            if (!remote || remote.via || remote.tmux || input.remoteCwd !== undefined || !this.deps.sendRemoteCode) {
+                throw new ControlApiError(400, 'bad_remote', 'sendCode needs a new ssh session without remoteCwd.')
+            }
+            const { workspace } = this.resolveWorkspace(input.workspaceId, input.path)
+            try {
+                remote = await this.deps.sendRemoteCode(workspace.path, remote, input.signal)
+                input.signal?.throwIfAborted()
+            } catch (error) {
+                throw new ControlApiError(400, 'send_code_failed', error instanceof RemoteCodeError ? error.message : 'Could not send this commit.')
+            }
+        }
         const { workspace, created } = this.resolveWorkspace(input.workspaceId, input.path)
         const notes: string[] = []
         if (remote?.claudeAccount?.note) notes.push(`Started without a Claude account: ${REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT[remote.claudeAccount.note]}.`)
@@ -5387,6 +5403,11 @@ export class ControlApiService {
                     claudeAccount: toApiClaudeAccount(session.remote.claudeAccount),
                     runsIn: session.remote.via === 'daemon' ? 'cli-manager' : 'tmux',
                     connection: connection?.state ?? null,
+                    ...(session.remote.code ? {
+                        commit: session.remote.code.commit, excluded: session.remote.code.excluded,
+                        ...(session.remote.command ? { logPath: remoteCodeLog(session.remote.code.id) } : {}),
+                        ...(session.remote.code.exitCode !== undefined ? { exitCode: session.remote.code.exitCode } : {})
+                    } : {}),
                     ...(connection?.failure ? { reason: connection.failure, error: SSH_FAILURE_MESSAGE[connection.failure] } : {})
                 }
                 : null,

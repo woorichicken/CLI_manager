@@ -1,4 +1,38 @@
+import { remoteCodeCheck, remoteCodeCommand } from './remoteCodeRun'
 import type { ChatAgent } from './conversation'
+
+export interface RemoteCodePreview {
+    commit: string
+    changes: number
+    id: string
+    excluded: string[]
+    problem?: string
+}
+
+export interface NewRemoteSessionRequest {
+    host?: string
+    hostId?: string
+    cwd?: string
+    tmux?: RemoteTmuxRef
+    sendCode?: Pick<RemoteCodePreview, 'commit' | 'id'>
+}
+
+export interface RemoteCode extends Omit<RemoteCodePreview, 'changes' | 'problem'> {
+    owner: string
+    exitCode?: number
+}
+
+export function remoteCodeFolder(id: string): string {
+    return `~/.climanager/work/${id}/project`
+}
+
+export function remoteCodeLog(id: string): string {
+    return `~/.climanager/work/${id}/run.log`
+}
+
+export function validCodeId(id: unknown): id is string {
+    return typeof id === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)
+}
 
 /**
  * Remote sessions: a session whose terminal runs on another machine over ssh, kept alive there by tmux.
@@ -16,6 +50,8 @@ export interface RemoteTarget {
     cwd?: string
     /** What runs in it (a template's command, `claude`). Unset = a plain shell. */
     command?: string
+    /** The committed snapshot prepared for this session, never taken from an incoming target. */
+    code?: RemoteCode
     /**
      * Attach to a tmux session that already runs on the host instead of starting this session's own
      * (New session › Where › a host › Attach to). `climanager`: one on our socket no stored session
@@ -411,7 +447,11 @@ export function remoteInnerScript(target: RemoteTarget, sessionId: string): stri
     if (target.tmux) return remoteAttachScript(target.tmux)
     const name = remoteTmuxSessionName(sessionId)
     const account = remoteClaudeAccountLines(target.claudeAccount)
-    const inTmux = target.command || account.length ? [...account, ...(target.command ? [target.command] : []), 'exec "$SHELL" -l'].join('; ') : ''
+    if (target.code && (!validCodeId(target.code.id) || !validCodeId(target.code.owner) || target.cwd !== remoteCodeFolder(target.code.id))) {
+        throw new Error('Invalid remote project folder')
+    }
+    const command = target.code ? remoteCodeCommand(target.code, target.command, shQuote) : target.command
+    const inTmux = command || account.length ? [...account, ...(command ? [command] : []), 'exec "$SHELL" -l'].join('; ') : ''
     const tmuxArgs = [
         'tmux', '-L', REMOTE_TMUX_SOCKET, '-f', '/dev/null',
         'start-server', '\\;',
@@ -429,13 +469,12 @@ export function remoteInnerScript(target: RemoteTarget, sessionId: string): stri
         `if command -v tmux >/dev/null 2>&1; then tmux -L ${REMOTE_TMUX_SOCKET} has-session -t ${shQuote(`=${name}`)} 2>/dev/null || ${stateMarkerPrintf('fresh')}; else ${stateMarkerPrintf('fresh')}; fi`,
         // the host's script runs: the connection stands (main's RemoteSessions reads this from the output)
         stateMarkerPrintf('connected'),
+        ...(target.code ? [remoteCodeCheck(target.code, shQuote)] : []),
         `cd ${remoteCdArgument(target.cwd)} || exit 1`,
         `if command -v tmux >/dev/null 2>&1; then exec ${tmuxArgs}; fi`,
         `printf '%s\\r\\n' ${shQuote('[CLI Manager] tmux is not installed here, so this session ends if the connection drops.')}`,
-        // without tmux every reconnect runs this again: the token file is read anew each time
-        ...account,
-        ...(target.command ? [target.command] : []),
-        'exec "$SHELL" -l'
+        // A sent command must run only inside tmux, even if tmux disappeared after upload.
+        ...(target.code ? ['exit 1'] : [...account, ...(target.command ? [target.command] : []), 'exec "$SHELL" -l'])
     ].join('\n')
 }
 

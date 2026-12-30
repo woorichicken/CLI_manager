@@ -1,3 +1,4 @@
+import type { NewRemoteSessionRequest, RemoteCodePreview } from '../shared/remoteSession'
 import type { UsageList } from '../shared/usageList'
 import { ElectronAPI } from '@electron-toolkit/preload'
 import type { ResourceAnswer, ResourceHistoryView, ResourceRange, ResourcesAtView, ResourcesNow } from '../shared/resources'
@@ -35,7 +36,9 @@ declare global {
             onWorkspaceReadDelay: (callback: (data: { folder: string; retry: boolean; treesDone?: boolean }) => void) => () => void
             syncWorktreeWorkspaces: (onlyFolder?: string, mode?: 'saved' | 'reload') => Promise<IPCResult<{ imported: number; removed: number; updated: number }>>
             addWorkspace: () => Promise<IPCResult<Workspace> | null>
-            addSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host?: string; hostId?: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }) => Promise<IPCResult<TerminalSession> | null>
+            remoteCodePreview: (workspaceId: string) => Promise<RemoteCodePreview | null>
+            cancelRemoteCode: (id: string) => void
+            addSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: NewRemoteSessionRequest) => Promise<IPCResult<TerminalSession> | null>
             getRemoteLaunchCommand: (sessionId: string) => Promise<string | undefined>
             listSshHosts: () => Promise<string[]>
             listRemoteHosts: () => Promise<import('../shared/remoteHosts').RemoteHost[]>

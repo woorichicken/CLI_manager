@@ -1,7 +1,8 @@
 import React, { useLayoutEffect, useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { flushSync } from 'react-dom'
 import { endPickingOutside } from './utils/starred'
-import { setRemoteHostNames } from '../../shared/remoteSession'
+import { SendCodeError } from './components/NewSessionDialog'
+import { setRemoteHostNames, type NewRemoteSessionRequest } from '../../shared/remoteSession'
 import { SessionLabelsHost } from './components/Sidebar/SessionLabelsDialog'
 import { StarWindow } from './components/StarWindow'
 import { SendToAgentHost } from './components/SendToAgentDialog'
@@ -1882,10 +1883,11 @@ function App() {
         }, 300)
     }
 
-    const handleAddSession = async (workspaceId: string, type: 'regular' | 'worktree' = 'regular', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host?: string; hostId?: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }): Promise<TerminalSession | undefined> => {
+    const handleAddSession = async (workspaceId: string, type: 'regular' | 'worktree' = 'regular', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: NewRemoteSessionRequest): Promise<TerminalSession | undefined> => {
         noteScreenChoice()
         const result = await window.api.addSession(workspaceId, type, branchName, initialCommand, sessionName, templateId, remote)
         if (!result) return undefined
+        if (remote?.sendCode && !result.success && result.error) throw new SendCodeError(result.error)
 
         if (result.success && result.data) {
             const newSession = result.data
@@ -2192,7 +2194,9 @@ function App() {
         const hiddenBelow = countHiddenBelow(sessionRelations, sessionId, sortedWorkspaces, folders)
         // The running-process question is skipped when already confirmed (⌘W); the one about the sessions under it is not.
         const running = skipConfirm ? false : await window.api.hasRunningProcess(sessionId)
-        const prompt = endSessionPrompt(sessionOwnerById.get(sessionId)?.session.name ?? 'this session', below.map(entry => entry.session.name), running, hiddenBelow)
+        const current = sessionOwnerById.get(sessionId)?.session
+        const sessions = below.map(entry => entry.session)
+        const prompt = endSessionPrompt(current?.name ?? 'this session', sessions.map(session => session.name), running, hiddenBelow, current ? [current, ...sessions] : sessions)
         let ids = [sessionId]
         if (prompt) {
             const { response } = await window.api.showMessageBox(prompt)

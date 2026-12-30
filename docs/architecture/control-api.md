@@ -175,6 +175,22 @@ hosts for remote sessions (0018). Settings, REST and MCP use the same host list 
   raw destination is passed. An entry that is on but whose target no longer reads as an ssh destination (a
   hand-edited `config.json`) is refused with `400 bad_remote`. A value in no entry is used as a raw ssh destination, as before (`clim open --host macmini`):
   the list is what the app offers, not an allow-list.
+- `POST /v1/sessions` with `host` and `sendCode: true` (MCP `open_session` with `send_code: true`) sends
+  the current commit of the Git root given by `workspaceId` or `path`. The host needs Python 3 and tmux.
+  Omit `remoteCwd` (`remote_cwd`). Local and daemon sessions refuse the option with `400 bad_remote`.
+  Uploads time out after 60 seconds without progress sending or unpacking the files.
+  If the caller disconnects during upload, the app cancels the transfer and creates no session.
+  A failed upload returns `400 send_code_failed` and starts no command. A partial folder can remain.
+  Check the session list before retrying if the response was lost after upload.
+  The session's `remote` includes `commit`, `cwd` and `excluded` (every omitted name, including protected
+  files, submodules and links outside the project). The 128 MiB total limit applies before compression.
+  For a command, `logPath` points to the recorded pane output. If recording stops early, the log can be
+  incomplete even when `exitCode` is zero. `exitCode` appears once known
+  in `GET /v1/sessions/:id` and MCP `list_sessions`. Zero means success. The folder and log stay there
+  after close. Read the [snapshot limits](../decisions/0018-remote-sessions-over-ssh-and-tmux.md)
+  before sending. The copy carries Git LFS pointers and internal relative links. Git history and
+  uncommitted edits stay behind. Contents and commands are not scanned. Output stays unchanged in
+  the host's private log (0600).
 - A target with a port (`user@host:2222`) is stored and passed as ssh's URI form, `ssh://user@host:2222`; sessions report
   that as `remote.host`.
 - Turning an entry off or deleting it does nothing to sessions already open on it.

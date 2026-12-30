@@ -11,7 +11,7 @@ import type { WorktreeChanges, FitHereReason, FitHereResult, HostSize } from '..
 import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
-import type { RemoteConnectionInfo, RemoteConversationChange } from '../shared/remoteSession'
+import type { NewRemoteSessionRequest, RemoteCodePreview, RemoteConnectionInfo, RemoteConversationChange } from '../shared/remoteSession'
 import type { HostCatalogState } from '../shared/hostCatalog'
 import type { RemoteHost, RemoteHostCheckResult, RemoteHostInput, RemoteHostSaveResult } from '../shared/remoteHosts'
 import type { GroupAddStep, GroupRemovePlan, MacGroupView, GroupShown } from '../shared/macGroup'
@@ -107,7 +107,9 @@ const api = {
     syncWorktreeWorkspaces: (onlyFolder?: string, mode: 'saved' | 'reload' = 'reload'): Promise<IPCResult<{ imported: number; removed: number; updated: number }>> =>
         ipcRenderer.invoke('sync-worktree-workspaces', onlyFolder, mode),
     addWorkspace: (): Promise<IPCResult<Workspace> | null> => ipcRenderer.invoke('add-workspace'),
-    addSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host?: string; hostId?: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }): Promise<IPCResult<TerminalSession> | null> => ipcRenderer.invoke('add-session', workspaceId, type, branchName, initialCommand, sessionName, templateId, remote),
+    remoteCodePreview: (workspaceId: string): Promise<RemoteCodePreview | null> => ipcRenderer.invoke('remote-code-preview', workspaceId),
+    cancelRemoteCode: (id: string): void => ipcRenderer.send('remote-code-cancel', id),
+    addSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: NewRemoteSessionRequest): Promise<IPCResult<TerminalSession> | null> => ipcRenderer.invoke('add-session', workspaceId, type, branchName, initialCommand, sessionName, templateId, remote),
     // Remote sessions (decision 0018): the line that starts the terminal's ssh launcher, and the ssh config's hosts.
     getRemoteLaunchCommand: (sessionId: string): Promise<string | undefined> => ipcRenderer.invoke('get-remote-launch-command', sessionId),
     listSshHosts: (): Promise<string[]> => ipcRenderer.invoke('list-ssh-hosts'),
