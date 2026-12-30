@@ -1981,15 +1981,19 @@ function App() {
     // ⌘[ ] and ⌘⇧[ ] walk the sessions the sidebar lists: reply threads (1b965ad1) and Autocron's background
     // sessions are not among them, except one on screen (the active session or a split pane), which keeps its place.
     const sidebarThreadIds = useMemo(() => unlistedSessionIds(sessionRelations, workspaces), [sessionRelations, workspaces])
-    /** The sessions the sidebar would list, for its rail's count while it is closed. */
-    const listedSessionIds = useMemo(
-        () => showRail
-            ? sessionsInSidebarOrder(withoutThreadSessions(sortedWorkspaces, sidebarThreadIds), folders, settings.showWorktrees ?? true, playgroundShown(settings)).map(({ session }) => session.id)
-            : [],
-        [showRail, sortedWorkspaces, sidebarThreadIds, folders, settings.showWorktrees, settings.showPlayground]
-    )
     // reply threads only (not Autocron's hidden sessions): their chat starts no threads of its own (12bf830d)
     const replyThreadIds = useMemo(() => threadSessionIds(sessionRelations), [sessionRelations])
+    /** For the closed sidebar's rail count: the sessions the sidebar would list, and those it leaves out only because a person hid them. */
+    const railSessionIds = useMemo(
+        () => showRail
+            ? [
+                ...sessionsInSidebarOrder(withoutThreadSessions(sortedWorkspaces, sidebarThreadIds), folders, settings.showWorktrees ?? true, playgroundShown(settings)),
+                ...sessionsInSidebarOrder(sortedWorkspaces, folders, true, true)
+                    .filter(({ session }) => session.putAway && !session.hidden && !session.hostHidden && !replyThreadIds.has(session.id))
+            ].map(({ session }) => session.id)
+            : [],
+        [showRail, sortedWorkspaces, sidebarThreadIds, replyThreadIds, folders, settings.showWorktrees, settings.showPlayground]
+    )
     const threadOrigins = useMemo(() => threadOriginsOf(sessionRelations, workspaces), [sessionRelations, workspaces])
     useEffect(() => {
         if (!isMainAppWindow) return
@@ -2668,7 +2672,7 @@ function App() {
                         <InboxButton placement="rail" inFront={inboxInFront} onToggle={toggleInbox} />
                     }
                     activePageId={pluginTabs.activeId}
-                    sessionIds={listedSessionIds}
+                    sessionIds={railSessionIds}
                     showBots={showBots}
                     bots={shownBots}
                     hiddenBots={hiddenBots}
