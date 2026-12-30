@@ -62,6 +62,8 @@ interface ConfirmationModalProps {
      * Enter does nothing harmful. Off by default so existing callers behave exactly as before.
      */
     dismissible?: boolean
+    /** Focus starts on Cancel. Tab and Esc are the dialog's only while the focus is in it, and a modal that takes the focus cancels it. */
+    holdsFocus?: boolean
     /** Prefix for test ids: `<id>`, `<id>-cancel`, `<id>-confirm`. */
     testId?: string
 }
@@ -78,6 +80,7 @@ export function ConfirmationModal({
     cancelText = 'Cancel',
     isDangerous = false,
     dismissible = false,
+    holdsFocus = false,
     testId
 }: ConfirmationModalProps) {
     const cancelRef = React.useRef<HTMLButtonElement>(null)
@@ -94,6 +97,25 @@ export function ConfirmationModal({
         window.addEventListener('keydown', onKey, true)
         return () => window.removeEventListener('keydown', onKey, true)
     }, [dismissible, onCancel])
+    React.useEffect(() => {
+        if (holdsFocus) cancelRef.current?.focus()
+    }, [holdsFocus])
+    React.useEffect(() => {
+        if (!holdsFocus) return
+        const cancelUnderAnotherModal = (event: FocusEvent) => {
+            if (event.target instanceof Element && event.target.closest('[aria-modal="true"]')) onCancel()
+        }
+        document.addEventListener('focusin', cancelUnderAnotherModal)
+        return () => document.removeEventListener('focusin', cancelUnderAnotherModal)
+    }, [holdsFocus, onCancel])
+    const holdKeys = (event: React.KeyboardEvent<HTMLDivElement>) => {
+        if (event.key !== 'Escape' && event.key !== 'Tab') return
+        event.preventDefault()
+        event.stopPropagation()
+        if (event.key === 'Escape') return onCancel()
+        const buttons = Array.from(event.currentTarget.querySelectorAll('button'))
+        buttons[(buttons.findIndex(button => button === document.activeElement) + 1) % buttons.length].focus()
+    }
     return createPortal(
         <Dialog
             title={<h3>{title}</h3>}
@@ -103,6 +125,7 @@ export function ConfirmationModal({
             aria-modal={dismissible || undefined}
             aria-label={dismissible ? title : undefined}
             onClick={e => e.stopPropagation()}
+            onKeyDown={holdsFocus ? holdKeys : undefined}
         >
             <p className="text-ds-ink-2">{message}</p>
             <DialogActions>
