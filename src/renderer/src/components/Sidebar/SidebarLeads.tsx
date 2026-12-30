@@ -1,7 +1,7 @@
 import type { MouseEvent } from 'react'
 import { ListTree } from 'lucide-react'
 import { useScreenStatusCounts } from '../../hooks/useSessionScreenStatus'
-import { waitingBadges, type BotsView, type LeadEntry } from '../../utils/sidebarLeads'
+import type { BotsView, LeadEntry } from '../../utils/sidebarLeads'
 import { RemoteHostMark } from '../RemoteHostMark'
 import { ListRow, ScopeButton, ScopeSwitch, WaitingCount } from '../ui'
 import { BotState } from './SidebarBotRow'
@@ -14,16 +14,18 @@ export function BotsScope({ view, select, leads, questions }: {
     questions: number
 }) {
     const counts = useScreenStatusCounts(leads.map(({ session }) => session.id))
-    const badges = waitingBadges(view, questions, counts.waiting)
+    const badges = { bots: questions, leads: counts.waiting }
     return (
-        <ScopeSwitch label="Show bots or leads">
-            {(['bots', 'leads'] as const).map(key => (
-                <ScopeButton key={key} selected={view === key} data-bots-view={key} onClick={event => select(key, event)}>
-                    {key === 'bots' ? 'Bots' : 'Leads'}
-                    {badges[key] > 0 && <WaitingCount aria-label={`${badges[key]} waiting`}>{badges[key]}</WaitingCount>}
-                </ScopeButton>
-            ))}
-        </ScopeSwitch>
+        <div className="grid [&_button]:grid [&_button]:grid-cols-[minmax(1.5rem,max-content)] [&_button]:auto-cols-max [&_button]:grid-flow-col">
+            <ScopeSwitch label="Show bots or leads">
+                {(['bots', 'leads'] as const).map(key => (
+                    <ScopeButton key={key} title={key === 'bots' ? 'Bots' : 'Leads'} selected={view === key} data-bots-view={key} onClick={event => select(key, event)}>
+                        <span className="overflow-hidden whitespace-nowrap">{key === 'bots' ? 'Bots' : 'Leads'}</span>
+                        {badges[key] > 0 && <WaitingCount aria-label={`${badges[key]} waiting`}>{badges[key]}</WaitingCount>}
+                    </ScopeButton>
+                ))}
+            </ScopeSwitch>
+        </div>
     )
 }
 

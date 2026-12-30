@@ -240,6 +240,7 @@ export function ThreadPanel({ thread, onClose, onOpenSession, onRename, onEnd, s
                     {titleExtra}
                 </div>
                 <div className="chat-thread-panel-actions">
+                    {session && <div data-peek-memo className="flex empty:hidden" />}
                     {onOpenSession && <Button data-testid="chat-thread-open-session" onClick={onOpenSession} title={session ? 'Go to the session (this tab goes behind)' : 'Open as session'}>
                         <ExternalLink aria-hidden="true" /> {session ? 'Go to session' : 'Open as session'}
                     </Button>}

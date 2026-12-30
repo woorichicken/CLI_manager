@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import type { SessionRelation, Workspace } from '../../src/shared/types'
 import { unlistedSessionIds } from '../../src/renderer/src/utils/relatedSessions'
 import { mergedForest } from '../../src/renderer/src/utils/otherMacs'
-import { botsView, sidebarLeads, waitingBadges } from '../../src/renderer/src/utils/sidebarLeads'
+import { botsView, sidebarLeads } from '../../src/renderer/src/utils/sidebarLeads'
 
 test('T2053 only listed non-bot leads in sidebar order with all Tree descendants', () => {
     const workspace = { id: 'studio', sessions: [
@@ -28,10 +28,6 @@ test('T2053 only listed non-bot leads in sidebar order with all Tree descendants
     expect(leads.map(({ session, below }) => [session.id, below])).toEqual([['z', 2], ['nested', 1], ['a', 0]])
 })
 
-test('T2053 only the unselected view counts waiting unless folded, and unknown views fall back to bots', () => {
+test('T2053 unknown views fall back to bots', () => {
     expect([null, 'other', 'bots', 'leads'].map(botsView)).toEqual(['bots', 'bots', 'bots', 'leads'])
-    expect(waitingBadges('bots', 5, 2)).toEqual({ bots: 0, leads: 2 })
-    expect(waitingBadges('leads', 5, 2)).toEqual({ bots: 5, leads: 0 })
-    expect(waitingBadges('leads', 5, 2, true)).toEqual({ bots: 5, leads: 2 })
-    expect(waitingBadges('bots', 5, 0)).toEqual({ bots: 0, leads: 0 })
 })

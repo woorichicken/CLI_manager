@@ -300,9 +300,9 @@ export function SidebarBots({ leads = [], onSessionContextMenu, bots, root, remo
                 className={`absolute -top-0.5 left-0 right-0 h-1.5 cursor-row-resize z-50 outline-none transition-colors hover:bg-blue-500/50 focus-visible:bg-blue-500/50 ${sizing.dragging ? 'bg-blue-500/50' : ''}`}
                 style={{ touchAction: 'none' }}
             />
-            <div ref={contentRef} data-sidebar-bots-scroll className="flex-1 min-h-0 overflow-y-auto">
+            <div ref={contentRef} data-sidebar-bots-scroll className="flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable]">
             <div className="px-4 pt-3 pb-3 flex flex-col">
-                <div className="flex items-center justify-between mb-2 pr-1" data-sidebar-bots-heading>
+                <div className="flex flex-wrap items-center gap-1 mb-2 pr-1" data-sidebar-bots-heading>
                     <BotsScope view={view} leads={leads} questions={questions} select={(next, event) => {
                         if (view === next) return
                         if (openingRef.current) openingRef.current.follow = false
@@ -312,13 +312,13 @@ export function SidebarBots({ leads = [], onSessionContextMenu, bots, root, remo
                         setItemsFor(null)
                         select(next, event)
                     }} />
-                    {view === 'bots' && <button
+                    {view !== 'bots' ? <span className="ml-auto h-[13px] w-[19px] shrink-0" /> : <button
                         type="button"
                         data-sidebar-bots-settings
                         title="Bot settings"
                         aria-label="Bot settings"
                         onClick={() => requestAppPageTab(BOTS_TAB_ID, 'Bots')}
-                        className="p-[3px] -my-[3px] rounded text-gray-500 hover:text-gray-200 hover:bg-white/10"
+                        className="ml-auto shrink-0 p-[3px] -my-[3px] rounded text-gray-500 hover:text-gray-200 hover:bg-white/10"
                     >
                         <Settings2 size={13} aria-hidden="true" />
                     </button>}

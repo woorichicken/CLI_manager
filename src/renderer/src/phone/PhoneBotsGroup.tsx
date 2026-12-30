@@ -5,7 +5,6 @@ import type { PhoneSession, PhoneBot, PhoneRemoteBot, PhoneSessionsResponse } fr
 import { remoteBotKey } from '../../../shared/remoteBots'
 import { botTitle } from '../../../shared/bots'
 import { useBotsView } from '../hooks/useBotsView'
-import { waitingBadges } from '../utils/sidebarLeads'
 import { SESSION_ROLE_ICONS } from '../components/Sidebar/SessionRoleIcon'
 import { usePressGuard } from './usePressGuard'
 import { PhoneHostTag } from './SessionRow'
@@ -147,7 +146,7 @@ export function PhoneBotsGroup({
     if (!count && !leads.length && !remoteBotsApiOff && !remoteBotProblems.length) return null
     const showBots = !folded && (!onLead || view === 'bots')
     const waiting = [...bots, ...remoteBots].reduce((sum, bot) => sum + bot.needsYou, 0)
-    const badges = waitingBadges(view, waiting, leads.filter(row => row.session.state === 'waiting').length, folded)
+    const badges = { bots: waiting, leads: leads.filter(row => row.session.state === 'waiting').length }
     const toggle = (): void => {
         setFolded(!folded)
         try {
