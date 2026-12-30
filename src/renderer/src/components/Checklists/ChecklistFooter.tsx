@@ -1,16 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Button } from '../ui'
-import { Check, CircleAlert, Copy, Trash2 } from 'lucide-react'
+import { Eye, EyeOff, Trash2 } from 'lucide-react'
 import type { Checklist } from '../../../../shared/types'
-import { checklistForAgent } from '../../utils/checklistForAgent'
+import type { ItemOrder } from './useItemOrder'
 
 const DELETE_CONFIRM_MS = 3000
-const COPIED_MS = 1500
 
 interface ChecklistFooterProps {
     checklist: Checklist
-    project?: string
-    names: Map<string, string>
+    order: ItemOrder
     locked: boolean
     /** Delete was pressed on its row: it is asked about here, once `onAsked` was told. */
     askDelete: boolean
@@ -20,7 +18,7 @@ interface ChecklistFooterProps {
     onRemove: (seen: string | undefined) => void
 }
 
-export function ChecklistFooter({ checklist, project, names, locked, askDelete, onAsked, seen, onRemove }: ChecklistFooterProps): React.ReactElement {
+export function ChecklistFooter({ checklist, order, locked, askDelete, onAsked, seen, onRemove }: ChecklistFooterProps): React.ReactElement {
     const [confirming, setConfirming] = useState<{ from: 'here' | 'menu'; seen: string | undefined } | null>(null)
     const deleteButton = useRef<HTMLButtonElement>(null)
     // before the next: the checklist it is asked about may be another one
@@ -33,35 +31,22 @@ export function ChecklistFooter({ checklist, project, names, locked, askDelete, 
         setConfirming({ from: 'menu', seen })
         deleteButton.current?.focus()
     }, [askDelete, locked, onAsked, seen])
-    const [result, setResult] = useState<'Copied' | 'Could not copy' | null>(null)
-    const copy = async (): Promise<void> => {
-        try {
-            await navigator.clipboard.writeText(checklistForAgent(checklist, project, names))
-            setResult('Copied')
-        } catch {
-            setResult('Could not copy')
-        }
-    }
     useEffect(() => {
         if (!confirming) return
         const timer = setTimeout(() => setConfirming(null), DELETE_CONFIRM_MS)
         return () => clearTimeout(timer)
     }, [confirming])
-    useEffect(() => {
-        if (!result) return
-        const timer = setTimeout(() => setResult(null), COPIED_MS)
-        return () => clearTimeout(timer)
-    }, [result])
 
     return (
         <div className="flex items-center justify-between gap-2 flex-wrap px-3 py-2 shrink-0 text-ds-ink-2">
             <Button
-                data-testid="checklist-copy-agent"
-                onClick={copy}
-                title="Copy this checklist with how an agent checks items off — paste it to an agent"
+                data-testid="checklist-hide-done"
+                onClick={order.toggleHideDone}
+                aria-pressed={order.hideDone}
+                title={order.hideDone ? 'Show the done items again' : 'Hide the done items — on this Mac, in every checklist'}
+                className={order.hideDone ? 'bg-ds-selected !border-blue-400/40 !text-blue-200' : ''}
             >
-                {result === 'Copied' ? <Check /> : result ? <CircleAlert /> : <Copy />}
-                <span role="status">{result ?? 'Copy for agent'}</span>
+                {order.hideDone ? <><Eye /> {order.hidden} hidden</> : <><EyeOff /> Hide done</>}
             </Button>
             <Button
                 ref={deleteButton}

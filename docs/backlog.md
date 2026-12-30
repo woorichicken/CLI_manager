@@ -15,6 +15,7 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+- **다른 맥의 체크리스트 제목이나 항목 이름을 쓰는 중 주인이 같은 것을 고치면 쓴 글이 거절되고 사라짐** (2026-12-30, T2073 검토에서 코드로 확인) — 전부터 있던 일. 입력칸은 떠날 때 닫히고 저장은 시작할 때 본 판으로 가서, 거절되면 까닭만 남고 글은 다시 써야 한다. `src/renderer/src/components/Checklists/ChecklistTitle.tsx` · `ChecklistItemRow.tsx` 의 `commit`. 방향: 거절되면 쓴 글로 입력칸을 다시 연다. 트리거: 다른 맥의 이름을 고치다 글을 잃었다는 말.
 - **옛 판을 쓰는 맥의 체크리스트는 `rev` 를 줘도 제목으로도 찾아 지움** (2026-12-30, T2065 검토) — 전부터 있던 일. 새 판의 주인 맥은 비어 있지 않은 `rev` 가 있으면 id 로만 찾는다(`src/main/ControlApiService.ts` `checklistRev`). 지워진 목록의 id 를 제목으로 쓰고 판까지 같은 목록이 있어야 난다. 트리거: 옛 판 지원을 줄일 때.
 - **다른 맥 체크리스트의 사본에 빠진 항목이 있으면 「Copy for agent」 의 번호가 주인 맥과 다를 수 있음** (2026-12-30, T2065 검토) — 전부터 있던 일. `src/renderer/src/utils/checklistForAgent.ts` `checklistForAgent` 가 사본에서 센다. 방향: 항목 하나 복사처럼 원본을 다 읽은 때만 번호를 적는다. 트리거: 에이전트가 다른 항목을 체크했다는 말.
 - **체크리스트를 항목 글로 찾아 열어도 그 항목으로 가지 않음** (2026-12-30, T2065를 만들며 확인) — 왼쪽 줄에는 맞은 항목이 보이지만, 줄을 누르면 오른쪽은 맨 위에서 열려 긴 목록에서는 다시 찾아야 한다. 방향: `src/renderer/src/components/Checklists/ChecklistDetail.tsx` 에서 맞은 항목을 화면 안에 놓고 같은 색으로 칠한다. 트리거: 찾은 항목을 못 찾겠다는 말.

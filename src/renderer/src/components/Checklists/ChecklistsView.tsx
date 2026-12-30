@@ -44,18 +44,19 @@ export function ChecklistsView({ nav: all, pageRef, workspaces, activeWorkspaceI
     if (toDelete !== null && (!nav.current || checklistKey(nav.current) !== toDelete)) setToDelete(null)
     const detail = useChecklistOps(nav.current)
     const stars = useChecklistStars(nav, detail)
-    const order = useItemOrder(nav.current && checklistKey(nav.current), detail.shown?.items ?? [])
+    const order = useItemOrder(nav.current && checklistKey(nav.current), detail.shown?.items ?? [], find.words.length > 0)
     const selection = useChecklistSelection(nav, order.items)
     const escape = selection.active ? selection.clear : onBack
     usePageTabEscape(pageRef ?? box, true, escape)
     const addRef = useRef<HTMLInputElement>(null)
     const newRef = useRef<HTMLInputElement>(null)
     const stacked = width > 0 && width < SIDE_BY_SIDE_MIN_WIDTH
-    // by then the person may be writing elsewhere, or in a menu or a dialog: the keyboard stays there
+    // by then the person may be writing elsewhere, on something to press here, or in a menu or a dialog: the keyboard stays there
     const focusAdd = useCallback(() => {
         const timer = setTimeout(() => {
             const at = document.activeElement
-            if (!isTextField(at) && !at?.closest(OTHER_ESCAPE_LAYERS)) (addRef.current ?? newRef.current)?.focus()
+            const onControl = at instanceof HTMLElement && at.tabIndex >= 0 && box.current?.contains(at)
+            if (!isTextField(at) && !onControl && !at?.closest(OTHER_ESCAPE_LAYERS)) (addRef.current ?? newRef.current)?.focus()
         }, FOCUS_DELAY_MS)
         return () => clearTimeout(timer)
     }, [])
