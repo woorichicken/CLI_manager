@@ -5312,6 +5312,8 @@ app.whenReady().then(async () => {
     })
 
     // Git handlers
+    const gitPathspec = (file: string) => `:(top,literal)${file}`
+
     ipcMain.handle('get-git-status', async (_, workspacePath: string) => {
         try {
             const git = simpleGit(workspacePath)
@@ -5323,6 +5325,7 @@ app.whenReady().then(async () => {
             if (!gitDir) return null
 
             const status = await git.status()
+            const root = (await git.raw(['rev-parse', '--show-toplevel'])).replace(/\n$/, '')
 
             // Check if MERGE_HEAD exists (merge in progress)
             // This is more reliable than checking conflicted files
@@ -5335,6 +5338,7 @@ app.whenReady().then(async () => {
             const allStaged = [...new Set([...status.staged, ...renamedFiles])]
 
             return {
+                ...(root === workspacePath || root === await realpath(workspacePath) ? {} : { root }),
                 branch: status.current || 'unknown',
                 modified: status.modified,
                 staged: allStaged,  // Include renamed files in staged
@@ -5356,7 +5360,7 @@ app.whenReady().then(async () => {
     ipcMain.handle('git-stage', async (_, workspacePath: string, file: string) => {
         try {
             const git = simpleGit(workspacePath)
-            await git.add(file)
+            await git.add(gitPathspec(file))
             return true
         } catch (e) {
             console.error('Git stage error:', e)
@@ -5379,7 +5383,7 @@ app.whenReady().then(async () => {
     ipcMain.handle('git-stage-files', async (_, workspacePath: string, files: string[]) => {
         try {
             const git = simpleGit(workspacePath)
-            await git.add(files)
+            await git.add(files.map(gitPathspec))
             return true
         } catch (e) {
             console.error('Git stage files error:', e)
@@ -5390,7 +5394,7 @@ app.whenReady().then(async () => {
     ipcMain.handle('git-unstage', async (_, workspacePath: string, file: string) => {
         try {
             const git = simpleGit(workspacePath)
-            await git.reset(['HEAD', file])
+            await git.reset(['HEAD', '--', gitPathspec(file)])
             return true
         } catch (e) {
             console.error('Git unstage error:', e)
