@@ -1471,6 +1471,7 @@ main 이 로드 중 죽고 앱 구동 시험마다 `electron.launch` 가 180초�
   - T1071 데몬 시작 날짜는 영어(42203123) — 창을 ko-KR 로 띄우고 「daemon since Dec 23」·툴팁 「Running since 12/23/2026, …」. 옛 빌드에서 「12월 23일」로 실패. `T1071_SHOTS`·`T1071_LABEL`
   - T1072 메모 카드에서 지우기(ad465d91) — 두 종이 색: 한 번으론 안 지워짐·3초 뒤 물음이 풀림·한 쪽 메모는 카드가 사라지고 세션은 남음·여러 쪽은 보이는 쪽만·쪽을 넘기거나 그사이 다른 글이 오면 다시 물음 · 닫힌 메모는 「all 2 pages」 · 앱 둘(`fixtures/two-macs`): 다른 맥 세션은 그 맥에서도 지워지고, 안 닿으면 닿을 때, 그사이 그 맥에서 고쳤으면 그 글이 남음. 옛 빌드에서 실패. `T1072_SHOTS`·`T1072_LABEL`·`T1072_BEFORE=1`
   - T1073 봇 일감 목록의 ✕(6e36cb4e) — 질문 25·할 일 16 인 이 맥·다른 맥 봇, 1200×800: ✕ 가 헤더 끌기 띠 안(y 18~35)이고 위에 덮인 것은 없음 · `fixtures/drag-region.ts` 가 Electron 의 끌기 영역 셈(문서 순서로 drag 더하고 no-drag 빼기)을 따라 해 그 자리가 창 끌기가 아닌지 봄 — Playwright 누름은 창 끌기를 거치지 않아 그것만으론 옛 빌드도 통과한다. 옛 빌드에서 실패. `T1073_SHOTS`·`T1073_LABEL`
+  - T2093 원격 대화의 Show all 속 파일 링크 유닛(`t2093-remote-whole-output-links-unit.spec.ts`) — 잘린 도구 출력을 펼친 뒤 `remoteMentionedPaths` 가 호스트 폴더·`~/` 유지 기준으로 `~/`·절대·상대 경로를 허용하고 호스트 폴더 변경을 따름 · 펼치기 전·다른 세션·대화 변경·`forget`·미언급 경로 거절 · 이 맥 홈/폴더 미혼입 · Antigravity 의 바뀐 단계는 다시 펼쳐야 허용 · 결과를 같은 참조로 고쳐 쓰는 OpenCode 는 전처럼 거절 · 이 맥 세션 동작 유지. 전의 코드에서 5건 중 3건 실패
   - `loop-counter.spec.ts` — Electron 없이 도는 순수 유닛
 - **실행**: `pnpm build && pnpm test:term` (빌드된 `out/`을 구동하므로 빌드 필수)
   - 범위·옵션 지정은 `pnpm exec playwright test tests/terminal/<spec>.spec.ts --workers=1`로 한다.
