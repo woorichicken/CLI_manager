@@ -28,9 +28,11 @@ interface ChecklistListProps {
     stacked: boolean
     newRef: React.RefObject<HTMLInputElement | null>
     onCreated: () => void
+    /** Delete of a row's menu: the open checklist is asked about, under it. */
+    onDelete: (key: string) => void
 }
 
-export function ChecklistList({ nav, find, stars, selection, workspaces, activeWorkspaceId, todayKey, stacked, newRef, onCreated }: ChecklistListProps): React.ReactElement {
+export function ChecklistList({ nav, find, stars, selection, workspaces, activeWorkspaceId, todayKey, stacked, newRef, onCreated, onDelete }: ChecklistListProps): React.ReactElement {
     const { checklists, current, macs, onMac, setOnMac, select, tag, setTag } = nav
     const form = useNewChecklist(activeWorkspaceId, (id) => {
         setOnMac(null)
@@ -56,6 +58,7 @@ export function ChecklistList({ nav, find, stars, selection, workspaces, activeW
     const Arrow = expanded ? ChevronDown : ChevronRight
     const selectedDone = done.filter(list => selection.lists.has(checklistKey(list))).length
     const currentDone = current && isDone(current)
+    const doneRows = expanded ? done : currentDone ? [current] : []
     const pickedRow = useRef<HTMLButtonElement>(null)
     const follow = useRef<string | null>(null)
     const followPage = (e: React.KeyboardEvent): void => {
@@ -89,11 +92,13 @@ export function ChecklistList({ nav, find, stars, selection, workspaces, activeW
     const projectOf = (list: HeaderChecklist): string | undefined => workspaces.find(w => w.id === list.workspaceId)?.name
     const { notice, copy } = useCopyWithNotice()
     const [menu, setMenu] = useState<ChecklistMenuAt | null>(null)
-    const menuList = menu && nav.all.find((list) => checklistKey(list) === menu.key)
+    const menuList = menu && [...open, ...doneRows].find((list) => checklistKey(list) === menu.key)
     const closeMenu = (): void => {
         setMenu(null)
         menu?.row.focus({ preventScroll: true })
     }
+
+    if (menu && !menuList) setMenu(null)
 
     const rows = (lists: HeaderChecklist[]): React.ReactNode => lists.map((list) => {
         const key = checklistKey(list)
@@ -163,7 +168,7 @@ export function ChecklistList({ nav, find, stars, selection, workspaces, activeW
                                 {!expanded && selectedDone > 0 && <span>· {selectedDone} selected</span>}
                             </button>
                         </h2>
-                        {rows(expanded ? done : currentDone ? [current] : [])}
+                        {rows(doneRows)}
                     </section>
                 )}
             </div>
@@ -174,7 +179,10 @@ export function ChecklistList({ nav, find, stars, selection, workspaces, activeW
                     selection={{ lists: selection.visible, hidden: selection.lists.size - selection.visible.length, workspaces }}
                 />
             )}
-            {menu && menuList && <ChecklistRowMenu key={menu.key} list={menuList} at={menu} project={projectOf(menuList)} onCopy={(text, label) => void copy(text, label)} onClose={closeMenu} />}
+            {menu && menuList && <ChecklistRowMenu key={menu.key} list={menuList} at={menu} project={projectOf(menuList)} onCopy={(text, label) => void copy(text, label)} onDelete={() => {
+                setMenu(null)
+                onDelete(menu.key)
+            }} onClose={closeMenu} />}
             <CopyNotice notice={notice} />
         </div>
     )

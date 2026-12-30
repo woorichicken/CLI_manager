@@ -303,7 +303,7 @@ test('T2065 a short list has no find field', async () => {
 
 test('T2065 a row copies its name, its ID and its details without being opened', async () => {
     await openMenu('Roof garden')
-    await expect(menu().getByRole('menuitem')).toHaveText(['Copy Name', 'Copy Checklist ID', 'Copy Details'])
+    await expect(menu().getByRole('menuitem')).toHaveText(['Copy Name', 'Copy Checklist ID', 'Copy Details', 'Delete'])
     await shots('menu')
     await wide(1440)
     await entry('Copy Name').click()
@@ -410,3 +410,203 @@ test('T2065 an item of another Mac has its number only while all of that checkli
     await expect(view.page.locator('[data-checklist-item="chairs"]')).toHaveCount(0)
     expect(await copied('ferry2', 2)).toBe('[ ] Send the ferry papers (id ferry2)')
 })
+
+const removed = (): Promise<unknown[]> => view.page.evaluate('world.removed')
+const deleteButton = () => by('checklist-delete')
+const asks = async (): Promise<void> => {
+    await expect(deleteButton()).toHaveText('Click again to delete')
+    await expect(deleteButton()).toBeFocused()
+}
+
+test('T2065 Delete on a row opens the checklist and asks under it; the second press deletes', async () => {
+    await by('checklist-add-input').fill('Feed the cat')
+    await openMenu('Roof garden')
+    await shots('menu')
+    await entry('Delete').click()
+    await expect(menu()).toHaveCount(0)
+    await expect(by('checklist-title')).toHaveText('Roof garden')
+    await asks()
+    expect(await removed()).toEqual([])
+    await shots('delete', 'Roof garden')
+    await wide(1440)
+    await openMenu('Roof garden')
+    await entry('Delete').click()
+    await asks()
+    await deleteButton().click()
+    await expect(checklistRow(view.page, 'Roof garden')).toHaveCount(0)
+    expect(await removed()).toEqual(['garden'])
+    await pickChecklist(view.page, 'Island trip')
+    await expect(by('checklist-add-input')).toHaveValue('Feed the cat')
+})
+
+test('T2065 the question goes with its checklist, with the keyboard and with time', async () => {
+    const ask = async (title: string): Promise<void> => {
+        await openMenu(title)
+        await entry('Delete').click()
+        await asks()
+    }
+    await ask('Roof garden')
+    await pickChecklist(view.page, 'Island trip')
+    await expect(deleteButton()).toHaveText('Delete')
+    await pickChecklist(view.page, 'Roof garden')
+    await expect(deleteButton()).toHaveText('Delete')
+    // of the one that is open already
+    await ask('Roof garden')
+    await view.page.keyboard.press('Shift+Tab')
+    await expect(deleteButton()).toHaveText('Delete')
+    await ask('Roof garden')
+    await expect(deleteButton()).toHaveText('Delete', { timeout: 4_000 })
+    expect(await removed()).toEqual([])
+})
+
+test('T2065 deleting from the keyboard: a key held down is one press', async () => {
+    await find().fill('basil')
+    await rows().first().focus()
+    for (const key of ['Shift+F10', 'ArrowUp']) await view.page.keyboard.press(key)
+    for (let i = 0; i < 4; i++) await view.page.keyboard.down('Enter')
+    await view.page.keyboard.up('Enter')
+    await asks()
+    expect(await removed()).toEqual([])
+    await view.page.keyboard.press('Enter')
+    await expect(rows()).toHaveCount(0)
+    expect(await removed()).toEqual(['garden'])
+    await expect(find()).toHaveValue('basil')
+})
+
+test('T2065 a double press on Delete in the menu only asks, where the button comes under the pointer', async () => {
+    await wide(560)
+    const box = (await checklistRow(view.page, 'Guitar').boundingBox())!
+    await view.page.mouse.click(box.x + box.width - 8, box.y + box.height / 2, { button: 'right' })
+    const at = await entry('Delete').boundingBox().then((menuBox) => ({ x: menuBox!.x + menuBox!.width / 2, y: menuBox!.y + menuBox!.height / 2 }))
+    const press = async (clickCount: number): Promise<void> => {
+        await view.page.mouse.move(at.x, at.y)
+        await view.page.mouse.down({ clickCount })
+        await view.page.mouse.up({ clickCount })
+    }
+    await press(1)
+    await view.page.waitForTimeout(150)
+    expect(await deleteButton().evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), at)).toBe(true)
+    await press(2)
+    await asks()
+    expect(await removed()).toEqual([])
+    // one more press, on its own, is the answer
+    await press(1)
+    await expect.poll(removed).toEqual(['more6'])
+})
+
+test('T2065 an item more or less takes the question back, whichever button asked', async () => {
+    const items = (change: string): Promise<unknown> => view.page.evaluate(`world.own = world.own.map((one) => one.id === 'garden' ? { ...one, items: ${change} } : one); publish()`)
+    await openMenu('Roof garden')
+    await entry('Delete').click()
+    await asks()
+    await items("[...one.items, item('new', 'Buy pots')]")
+    await expect(deleteButton()).toHaveText('Delete', { timeout: 1_000 })
+    await deleteButton().click()
+    await asks()
+    await items('one.items.slice(1)')
+    await expect(deleteButton()).toHaveText('Delete', { timeout: 1_000 })
+    // what changes in an item does not
+    await deleteButton().click()
+    await items("one.items.map((entry) => ({ ...entry, doneAt: 5 }))")
+    await asks()
+    expect(await removed()).toEqual([])
+})
+
+test('T2065 what was asked about is what is deleted: another name or other items, as many as before, ask again', async () => {
+    for (const { title, set } of [
+        { title: 'Roof garden', set: (to: string) => `{ own: world.own.map((one) => one.id === 'garden' ? { ...one, ${to} } : one) }` },
+        { title: 'Workshop', set: (to: string) => `{ rev: world.rev + '+', theirs: world.theirs.map((one) => ({ ...one, ${to} })) }` }
+    ]) {
+        for (const to of ["items: one.items.map((entry, i) => i ? entry : item('other', 'Pay the deposit'))", "title: 'Keep this'"]) {
+            await openMenu(title)
+            await entry('Delete').click()
+            await asks()
+            await change(set(to))
+            await expect(deleteButton()).toHaveText('Delete', { timeout: 1_000 })
+            await deleteButton().click()
+            await asks()
+            expect(await removed()).toEqual([])
+            await view.page.keyboard.press('Shift+Tab')
+        }
+    }
+})
+
+test('T2065 another Mac is sent the revision of the first press, whichever button that was', async () => {
+    await openMenu('Workshop')
+    await entry('Delete').click()
+    await asks()
+    // its deadline, say: nothing the question is about
+    await change("{ hold: true, changed: true, rev: 'second' }")
+    await expect.poll(() => view.page.evaluate('world.reads')).toBeGreaterThan(1)
+    await asks()
+    await deleteButton().click()
+    await expect.poll(removed).toEqual([['shop', 'remove', 'seen']])
+    await view.page.evaluate('world.answer()')
+    await expect(by('checklist-owner-problem')).toHaveText('It was changed on Studio meanwhile.')
+    await deleteButton().click()
+    await asks()
+    await change("{ rev: 'third' }")
+    await expect.poll(() => view.page.evaluate('world.reads')).toBeGreaterThan(2)
+    await deleteButton().click()
+    await expect.poll(removed).toEqual([['shop', 'remove', 'seen'], ['shop', 'remove', 'second']])
+})
+
+test('T2065 in a narrow window the button that asks is on screen', async () => {
+    await wide(500)
+    await expect(by('checklist-panel')).toHaveAttribute('data-stacked', 'true')
+    await openMenu('Roof garden')
+    await entry('Delete').click()
+    await asks()
+    await expect(deleteButton()).toBeInViewport({ ratio: 1 })
+    const box = (await deleteButton().boundingBox())!
+    expect(await deleteButton().evaluate((el, at) => el.contains(document.elementFromPoint(at.x, at.y)), { x: box.x + box.width / 2, y: box.y + box.height / 2 })).toBe(true)
+})
+
+test('T2065 another Mac\'s is asked for once, and a refusal is said on it', async () => {
+    await change('{ hold: true, changed: true }')
+    await openMenu('Workshop')
+    await entry('Delete').click()
+    await asks()
+    await deleteButton().click()
+    await expect.poll(removed).toEqual([['shop', 'remove', 'seen']])
+    // on its way: the row's menu brings no second one
+    await openMenu('Workshop')
+    await entry('Delete').click()
+    await expect(deleteButton()).toBeDisabled()
+    await view.page.evaluate('world.answer()')
+    await expect(by('checklist-owner-problem')).toHaveText('It was changed on Studio meanwhile.')
+    await expect(deleteButton()).toHaveText('Delete')
+    await expect(checklistRow(view.page, 'Workshop')).toBeVisible()
+    expect(await removed()).toHaveLength(1)
+})
+
+test('T2065 the menu closes with its row, when what is looked for or its name changes', async () => {
+    await find().fill('garden')
+    await openMenu('Roof garden')
+    await change("{ own: world.own.map((one) => one.id === 'garden' ? { ...one, title: 'Orchard' } : one) }")
+    await expect(rows()).toHaveCount(0)
+    await expect(menu()).toHaveCount(0)
+})
+
+test('T2065 the menu of a checklist that went away does not come back with it', async () => {
+    await openMenu('Workshop')
+    await change('{ away: world.theirs, theirs: [] }')
+    await expect(menu()).toHaveCount(0)
+    await change('{ theirs: world.away }')
+    await expect(checklistRow(view.page, 'Workshop')).toBeVisible()
+    await expect(menu()).toHaveCount(0)
+})
+
+for (const { state, flags, why } of [
+    { state: 'does not answer', flags: '{ reachable: false }', why: "Can't reach Studio" },
+    { state: 'runs an older app', flags: '{ older: true }', why: 'older CLI Manager' },
+    { state: 'is known through another', flags: '{ direct: false }', why: 'only through another Mac' }
+]) {
+    test(`T2065 a checklist of a Mac that ${state} is copied, not deleted`, async () => {
+        await change(`{ mac: { ...world.mac, ...${flags} } }`)
+        await openMenu('Workshop')
+        await expect(entry('Delete')).toBeDisabled()
+        await expect(entry('Delete').locator('..')).toHaveAttribute('title', new RegExp(why))
+        await expect(entry('Copy Details')).toBeEnabled()
+    })
+}

@@ -81,7 +81,8 @@ export class SharedChecklists {
         if (!answer.ok) return { ok: false, message: answer.message }
         const body = record(answer.body)
         const checklist = readOwnerChecklist(body.checklist)
-        if (!checklist || !isRev(body.rev) || !isRev(body.headRev)) return NOT_ONE
+        // the owner looks by title too: one named like a removed one's id is not that one
+        if (checklist?.id !== checklistId || !isRev(body.rev) || !isRev(body.headRev)) return NOT_ONE
         const itemRevs = Object.fromEntries(checklist.items.flatMap((item) => {
             const rev = record(body.itemRevs)[item.id]
             return isRev(rev) ? [[item.id, rev]] : []

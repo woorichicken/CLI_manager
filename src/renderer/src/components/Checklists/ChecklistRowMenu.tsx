@@ -1,13 +1,14 @@
 import React, { useEffect, useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { Hash, Info, Type } from 'lucide-react'
+import { Hash, Info, Trash2, Type } from 'lucide-react'
 import { ownerMacName } from '../../../../shared/sharedCrons'
 import { MENU_Z_INDEX } from '../../constants/styles'
 import type { HeaderChecklist } from '../../hooks/useChecklists'
 import { checklistDetails } from '../../utils/checklistForAgent'
+import { whyReadOnly } from '../../utils/checklistOps'
 import { useCloseOnOutside } from '../Sidebar/ContextMenus'
 
-const ROW = 'ds-focus w-full text-left px-2.5 py-1.5 text-ds-control text-gray-300 hover:bg-white/10 hover:text-white transition-colors flex items-center gap-2'
+const ROW = 'ds-focus !outline-offset-[-2px] w-full text-left px-2.5 py-1.5 text-ds-control text-gray-300 hover:bg-white/10 hover:text-white transition-colors flex items-center gap-2'
 const EDGE_PX = 8
 
 export interface ChecklistMenuAt {
@@ -24,12 +25,14 @@ interface ChecklistRowMenuProps {
     at: ChecklistMenuAt
     project?: string
     onCopy: (text: string, label: string) => void
+    onDelete: () => void
     onClose: () => void
 }
 
 /** A checklist's right-click menu, with the names and the place that a session's has. */
-export function ChecklistRowMenu({ list, at, project, onCopy, onClose }: ChecklistRowMenuProps): React.ReactElement {
+export function ChecklistRowMenu({ list, at, project, onCopy, onDelete, onClose }: ChecklistRowMenuProps): React.ReactElement {
     const menuRef = useCloseOnOutside(onClose)
+    const readOnly = whyReadOnly(list.other?.mac)
     useLayoutEffect(() => {
         const menu = menuRef.current
         if (!menu) return
@@ -96,6 +99,19 @@ export function ChecklistRowMenu({ list, at, project, onCopy, onClose }: Checkli
                 <Info size={12} className="text-gray-400 shrink-0" />
                 <span className="truncate">Copy Details</span>
             </button>
+            <div className="border-t border-white/10 my-0.5" />
+            <span className="block" title={readOnly ?? 'Open it and ask whether to delete it'}>
+                <button
+                    type="button"
+                    role="menuitem"
+                    disabled={readOnly !== null}
+                    className="ds-focus !outline-offset-[-2px] w-full text-left px-2.5 py-1.5 text-ds-control transition-colors flex items-center gap-2 disabled:opacity-40 text-red-300 enabled:hover:bg-red-500/20 enabled:hover:text-red-200"
+                    onClick={onDelete}
+                >
+                    <Trash2 size={12} className="shrink-0" />
+                    <span className="truncate">Delete</span>
+                </button>
+            </span>
         </div>,
         document.body
     )

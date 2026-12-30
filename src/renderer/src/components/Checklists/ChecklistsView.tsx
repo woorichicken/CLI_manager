@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { Workspace } from '../../../../shared/types'
 import { checklistKey, type CurrentChecklist } from '../../hooks/useChecklists'
 import { usePageTabEscape } from '../../hooks/usePageTabEscape'
@@ -35,6 +35,13 @@ export function ChecklistsView({ nav: all, pageRef, workspaces, activeWorkspaceI
     const [box, width] = useElementWidth<HTMLDivElement>()
     const find = useChecklistFind(all, pageRef ?? box)
     const { nav } = find
+    const [toDelete, setToDelete] = useState<string | null>(null)
+    const asked = useCallback(() => setToDelete(null), [])
+    const openToDelete = (key: string): void => {
+        nav.select(key)
+        setToDelete(key)
+    }
+    if (toDelete !== null && (!nav.current || checklistKey(nav.current) !== toDelete)) setToDelete(null)
     const detail = useChecklistOps(nav.current)
     const stars = useChecklistStars(nav, detail)
     const order = useItemOrder(nav.current && checklistKey(nav.current), detail.shown?.items ?? [])
@@ -73,8 +80,8 @@ export function ChecklistsView({ nav: all, pageRef, workspaces, activeWorkspaceI
             onKeyDown={keys}
             className={`flex-1 min-h-0 flex text-gray-200 ${stacked ? 'flex-col' : ''}`}
         >
-            <ChecklistList nav={nav} find={find} stars={stars} selection={selection} workspaces={workspaces} activeWorkspaceId={activeWorkspaceId} todayKey={now.slice(0, 10)} stacked={stacked} newRef={newRef} onCreated={focusAdd} />
-            <ChecklistDetail nav={nav} stars={stars} detail={detail} order={order} selection={selection} workspaces={workspaces} now={now} addRef={addRef} onShowSession={onShowSession} onBack={escape} />
+            <ChecklistList nav={nav} find={find} stars={stars} selection={selection} workspaces={workspaces} activeWorkspaceId={activeWorkspaceId} todayKey={now.slice(0, 10)} stacked={stacked} newRef={newRef} onCreated={focusAdd} onDelete={openToDelete} />
+            <ChecklistDetail nav={nav} askDelete={toDelete !== null} onAsked={asked} stars={stars} detail={detail} order={order} selection={selection} workspaces={workspaces} now={now} addRef={addRef} onShowSession={onShowSession} onBack={escape} />
         </div>
     )
 }

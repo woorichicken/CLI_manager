@@ -4715,8 +4715,11 @@ export class ControlApiService {
     }
 
     /** Digests of what an edit would change, for `?rev=` (decision 0034). */
-    checklistRev(ref: string): string {
-        return checklistRev(this.requireChecklist(ref))
+    /** By its id only: what is removed as it was seen is never another that has this id for its title. */
+    checklistRev(id: string): string {
+        const target = this.deps.checklists.get(id)
+        if (!target) throw new ControlApiError(404, 'checklist_not_found', `No checklist "${id}".`)
+        return checklistRev(target)
     }
 
     checklistHeadRev(ref: string): string {

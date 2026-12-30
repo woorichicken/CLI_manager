@@ -1050,7 +1050,8 @@ Mac it asks and the Macs it does not reach itself. An app that sends no `shared`
 
 Every route that edits a job (`POST`/`DELETE /v1/crons/:cron`, `…/run`, `…/pause`, `…/resume`), a checklist or a checklist item
 (`…/answer` included; adding items does not — nothing is overwritten) takes `?rev=<digest>`: the `rev` of the copy the edit was made from. When the item's editable part differs
-now — for a checklist also which items it has — nothing is done: `409 changed_since`. A run or a wake noted meanwhile does not change it. Without `rev` nothing is checked.
+now — for a checklist also which items it has — nothing is done: `409 changed_since`. A run or a wake noted meanwhile does not change it. Without `rev` nothing is checked. On a
+checklist route an empty `rev` is no `rev`, on the Mac that has the checklist and on one that passes the call on.
 
 ### A checklist another Mac has (0034)
 
@@ -1291,7 +1292,7 @@ in place, and no links are copied to an heir.
 | POST | `/v1/checklists` | `title`, `items?` (as below), `due?`, `project?`, `tags?`, `starred?` | `201 { checklist, created: true }`; an open checklist of that title → `200 { checklist, created: false }`. `400`, `404 workspace_not_found`, `409 ambiguous_project`, `409 too_many` |
 | GET | `/v1/checklists/:checklist` | id or title | `{ checklist, rev, headRev, itemRevs }` — the last three are what an edit goes back with (`?rev=`): `rev` for removing it, `headRev` for its title, tags, deadline and project, `itemRevs[<item id>]` for an item. `404 checklist_not_found`, `409 ambiguous_checklist` |
 | POST | `/v1/checklists/:checklist` | any of `title`, `starred`, `tags` (`[]` clears), `due` (`null` clears), `project` (`null` clears) | `{ checklist, headRev }`. Nothing to change → `400` |
-| DELETE | `/v1/checklists/:checklist` | | `{ ok }`. One only another Mac has is removed by its id; by a title → `409 checklist_elsewhere`, which names the id |
+| DELETE | `/v1/checklists/:checklist` | id or title; with a `?rev=` that is not empty the id only, `404 checklist_not_found` for a title | `{ ok }`. One only another Mac has is removed by its id; by a title → `409 checklist_elsewhere`, which names the id |
 | POST | `/v1/checklists/:checklist/items` | `items` (one or a list, each a string or `{ text, assignee?, doneMeans?, due? }`), or `text` (+ `assignee?`, `doneMeans?`, `due?`) | `{ checklist, added }` — text it already has is skipped (its assignee too). Empty → `400`, over the cap → `409 too_many`, unknown session → `404 session_not_found` |
 | POST | `/v1/checklists/:checklist/items/:item` | `done` (boolean) and/or `text`, and/or the work fields `assignee`, `status`, `doneMeans`, `wait`, `due`, `ask` (`null` clears assignee, doneMeans, wait, due); item by number from 1 or id | `{ checklist, itemRev }`. `404 item_not_found` — see [Items as work](#items-as-work-bot-items) for the rest. An item in an answer also carries `status`, `assignee`, `doneMeans`, `wait`, `due`, `overdue`, `ask` (`text`, `replies`, `at`, `by`, `byName`), `answer` (`text`, `at`, `client`), `updatedAt`; a checklist also carries `canceled` |
 | POST | `/v1/checklists/:checklist/items/:item/answer` | `text`, `askId?`, `itemId?` | `{ checklist, wake }` — the item goes back to `working`; `wake` is `{ status: "pending" }` while its assignee, or without one the session that asked, is being told (the outcome lands on `answer.wake` — see [Bots](#bots)). The same `text` again is one more try for an answer with `wake.resend`. `409 not_needs_you` · `409 ask_changed` · `409 item_changed` |

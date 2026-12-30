@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { isChecklistStarOnly, type ChecklistEdit, type WholeChecklist } from '../../../shared/sharedChecklists'
 import type { Checklist, ChecklistItem } from '../../../shared/types'
-import { ownerMacName } from '../../../shared/sharedCrons'
+import { ownerMacName, type OwnerMac } from '../../../shared/sharedCrons'
 import { asOfWords } from '../../../shared/hostCatalog'
 import type { HeaderChecklist } from '../hooks/useChecklists'
 
@@ -17,7 +17,7 @@ const WHOLE_RETRY_MS = 5_000
  */
 export interface ChecklistOps {
     update(patch: { title?: string; due?: string | null; workspaceId?: string | null; tags?: string[]; starred?: boolean }, seen?: string): Promise<ChecklistOpResult>
-    remove(): Promise<ChecklistOpResult>
+    remove(seen?: string): Promise<ChecklistOpResult>
     addItem(text: string): Promise<ChecklistOpResult>
     updateItem(itemId: string, patch: { text?: string; done?: boolean }, seen?: string): Promise<ChecklistOpResult>
     removeItem(itemId: string): Promise<ChecklistOpResult>
@@ -25,6 +25,7 @@ export interface ChecklistOps {
     setItemDue(itemId: string, due: string | null, seen?: string): Promise<ChecklistOpResult>
     answer(itemId: string, text: string, askId?: string): Promise<ChecklistOpResult>
     /** The revisions as they are on screen now; undefined on this Mac, where a change is in at once. */
+    seen(): string | undefined
     headSeen(): string | undefined
     itemSeen(itemId: string): string | undefined
     /** What a new deadline of it is compared with — on this Mac the deadline itself, as an agent can set one while the field is open. */
@@ -48,6 +49,14 @@ export interface ChecklistInPanel {
     itemWhole: (itemId: string) => boolean
 }
 
+/** Why another Mac's checklists cannot be changed from here now; null when they can. */
+export function whyReadOnly(mac: OwnerMac | undefined): string | null {
+    return !mac ? null
+        : mac.older ? `${ownerMacName(mac)} runs an older CLI Manager — update it to change its checklists from here.`
+            : !mac.reachable ? `Can't reach ${ownerMacName(mac)}${mac.asOf ? ` · as of ${asOfWords(mac.asOf)}` : ''}. It can be read, not changed, until it answers.`
+                : !mac.direct ? `${ownerMacName(mac)} is known here only through another Mac. Add it in Settings › Remote hosts to change its checklists from here.` : null
+}
+
 function here(id: string, say: (problem: string | null) => void): ChecklistOps {
     const done = async (went: Promise<boolean>, message = 'That did not go through.'): Promise<ChecklistOpResult> => {
         say(null)
@@ -68,6 +77,7 @@ function here(id: string, say: (problem: string | null) => void): ChecklistOps {
             return answer.ok ? { ok: true, rev: due ?? '' } : answer
         },
         answer: (itemId, text, askId) => window.api.answerChecklistItem(id, itemId, text, askId),
+        seen: () => undefined,
         headSeen: () => undefined,
         itemSeen: () => undefined,
         itemDueSeen: (item) => item.due ?? '',
@@ -116,7 +126,7 @@ function there(list: HeaderChecklist, seen: Seen, say: (problem: Said | null) =>
             if ((tags || starred !== undefined) && (result.ok || result.changed || result.unknown)) refresh()
             return result
         },
-        remove: () => guarded({ kind: 'remove' }, seen.rev),
+        remove: (from = seen.rev) => guarded({ kind: 'remove' }, from),
         // nothing is overwritten by one more item
         addItem: (text) => ask({ kind: 'add-item', text }),
         updateItem: (itemId, patch, from = seen.itemRevs[itemId]) => guarded({ kind: 'item', itemId, ...patch }, from),
@@ -124,6 +134,7 @@ function there(list: HeaderChecklist, seen: Seen, say: (problem: Said | null) =>
         assign: (itemId, assignee, from = seen.itemRevs[itemId]) => guarded({ kind: 'item', itemId, assignee }, from),
         setItemDue: (itemId, due, from = seen.itemRevs[itemId]) => guarded({ kind: 'item', itemId, due }, from),
         answer: (itemId, text, askId) => guarded({ kind: 'answer', itemId, text, askId }, seen.itemRevs[itemId]),
+        seen: () => seen.rev,
         headSeen: () => seen.headRev,
         itemSeen: (itemId) => seen.itemRevs[itemId],
         itemDueSeen: (item) => seen.itemRevs[item.id],
@@ -217,10 +228,7 @@ export function useChecklistOps(list: HeaderChecklist | null): ChecklistInPanel 
     // two Macs can hold the same ids: what is waited for on one does not lock the other's
     const askedHere = useMemo(() => new Set([...asked].filter((entry) => entry.startsWith(`${of} `)).map((entry) => entry.slice(`${of} `.length))), [asked, of])
 
-    const why = !mac ? null
-        : mac.older ? `${ownerMacName(mac)} runs an older CLI Manager — update it to change its checklists from here.`
-            : !mac.reachable ? `Can't reach ${ownerMacName(mac)}${mac.asOf ? ` · as of ${asOfWords(mac.asOf)}` : ''}. It can be read, not changed, until it answers.`
-                : !mac.direct ? `${ownerMacName(mac)} is known here only through another Mac. Add it in Settings › Remote hosts to change its checklists from here.` : null
+    const why = whyReadOnly(mac)
     const told = said.get(of ?? id ?? '')
     const saidNow = told !== WITHOUT_DUES ? told
         : mac && view.seen.duesUnknown ? `${ownerMacName(mac)} runs an older CLI Manager without item deadlines. Update it there, then try again.` : null
