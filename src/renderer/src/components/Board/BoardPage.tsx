@@ -10,7 +10,7 @@ import { useBoardPeeks } from '../../hooks/useBoardPeeks'
 import { useBotFaces } from '../../hooks/useBotFaces'
 import { useInbox } from '../../hooks/useInbox'
 import { useYourTurn } from '../../hooks/useYourTurn'
-import { usePageTabFocus } from '../../hooks/usePageTabFocus'
+import { PageTabCovered, usePageTabFocus } from '../../hooks/usePageTabFocus'
 import { sessionForestFor, unlistedSessionIds, withoutThreadSessions } from '../../utils/relatedSessions'
 import { orderForAllSessions, sessionsInSidebarOrder } from '../../utils/sessionNavigation'
 import {
@@ -115,6 +115,7 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
     const { view, onView, scroll } = useWorkView(openedId, running)
     const root = useRef<HTMLDivElement>(null)
     usePageTabFocus(root, active)
+    const covered = React.useContext(PageTabCovered)
 
     const setScope = (next: WorkScope): void => {
         setSavedScope(next)
@@ -157,7 +158,7 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
         setOpenedId(null)
         return openedId !== null
     }
-    const { peekId, show, close, goTo, panelNow } = useBoardPeek({ active, root, find, clearFind, isListed, hasSession: id => sessionById.has(id), onShowSession, onPeekChange, onStepBack: stepBack })
+    const { peekId, show, close, goTo, panelNow } = useBoardPeek({ active, covered, root, find, clearFind, isListed, hasSession: id => sessionById.has(id), onShowSession, onPeekChange, onStepBack: stepBack })
     useBotPanel(active, bots, peekId, cards, show)
     const { turnCards, teamNodes } = useWorkLayout(view, nodes, cards, unlinked, isBot, isLead)
     const openTree = useCallback((id: string, go: boolean) => {

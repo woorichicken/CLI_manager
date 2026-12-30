@@ -4,6 +4,7 @@ import { otherLayerOpen } from '../../utils/pageEscapeLayers'
 
 interface BoardPeekInput {
     active: boolean
+    covered: boolean
     root: RefObject<HTMLDivElement | null>
     find: RefObject<HTMLInputElement | null>
     clearFind: () => void
@@ -30,8 +31,8 @@ export interface BoardPeek {
     panelNow: () => PanelNow
 }
 
-/** The session shown in the panel beside the page: opened by a press, closed by Esc, gone when the page goes behind. */
-export function useBoardPeek({ active, root, find, clearFind, isListed, hasSession, onShowSession, onPeekChange, onStepBack }: BoardPeekInput): BoardPeek {
+/** The session shown in the panel beside the page: opened by a press, closed by Esc. */
+export function useBoardPeek({ active, covered, root, find, clearFind, isListed, hasSession, onShowSession, onPeekChange, onStepBack }: BoardPeekInput): BoardPeek {
     const [peekId, setPeekId] = useState<string | null>(null)
     const onShowSessionRef = useRef(onShowSession)
     onShowSessionRef.current = onShowSession
@@ -63,8 +64,8 @@ export function useBoardPeek({ active, root, find, clearFind, isListed, hasSessi
         listedPeek.current = listed ? peekId : null
     }, [peekId, listed, exists, left])
     useEffect(() => {
-        if (!active) left()
-    }, [active, left])
+        if (!active && !covered) left()
+    }, [active, covered, left])
 
     // the App's ⌘W ends the session in the panel while it is open
     const onPeekChangeRef = useRef(onPeekChange)

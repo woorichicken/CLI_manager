@@ -5,7 +5,7 @@ import { agentOfCommand } from '../../../../shared/gettingStarted'
 import { useSessionRelations } from '../../hooks/useSessionRelations'
 import { useAllSessionScreenStatuses } from '../../hooks/useSessionScreenStatus'
 import { AGO_REFRESH_MS, useBoardPeeks } from '../../hooks/useBoardPeeks'
-import { usePageTabFocus } from '../../hooks/usePageTabFocus'
+import { PageTabCovered, usePageTabFocus } from '../../hooks/usePageTabFocus'
 import { sessionTreeFor, unlistedSessionIds, withoutThreadSessions, type RelatedOrder } from '../../utils/relatedSessions'
 import { orderForAllSessions, sessionsInSidebarOrder } from '../../utils/sessionNavigation'
 import { formatAgo } from '../../utils/board'
@@ -100,6 +100,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
     const closePeekRef = useRef<(() => boolean) | null>(null)
     const root = useRef<HTMLDivElement>(null)
     usePageTabFocus(root, active)
+    const covered = React.useContext(PageTabCovered)
 
     // The sidebar's sessions, in its order (pinned first, as its Tree), threads and background sessions left out — the
     // Board's three lines (lead's call, 12-02: copied rather than a shared module).
@@ -497,11 +498,11 @@ export function MapPage(props: MapPageProps): React.ReactElement {
     useEffect(() => {
         if (panelId && (!panelSession || (hidden.has(panelId) && panelId !== around))) setPanelId(null)
     }, [panelId, panelSession, hidden, around])
-    // Around › List draws no panel: leaving the map for the list closes it; so does the Map going behind (#262 review 5)
+    // Around › List draws no panel: leaving the map for the list closes it
     const listShown = Boolean(around && tree && scope.view === 'list')
     useEffect(() => {
-        if (listShown || !active) setPanelId(null)
-    }, [listShown, active])
+        if (listShown || (!active && !covered)) setPanelId(null)
+    }, [listShown, active, covered])
     /** Closes the panel and gives the focus back to the pill it came from (#262 review 6). */
     const closePanel = (): void => {
         if (!panelId) return
@@ -619,7 +620,6 @@ export function MapPage(props: MapPageProps): React.ReactElement {
                             <div className="px-4 py-8 text-center text-xs text-gray-500" data-map-empty>No sessions yet.</div>
                         )}
                     </div>
-                    {/* in front only — a Map behind draws nothing; its panel is cleared when it goes behind */}
                     {panelSession && active && (
                         <SessionPeekPanel
                             session={panelSession}
