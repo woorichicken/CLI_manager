@@ -64,6 +64,21 @@ OpenCode 2.5.1에서 T1830의 세 줄을 직접 치면 28자, 한 번에 붙여�
 - Surfaced by: Codex 알림 고침의 리뷰, 임시 HOME 에서 두 꼴 모두 재현.
 - Fix direction: [`backlog.md`](backlog.md) 「기억해 둔 알림이 긴 글의 말인지, 끌 때에도 …」 는 앞의 꼴만 푼다. 뒤의 꼴은 기억이 누구의 말인지 따로 적어 두어야 풀린다(같은 문서 「1.62.0 이 이미 잃은 것과 …」 의 새 칸).
 
+### 🐛 훅 연동 — 다른 도구가 앱의 Codex 줄을 감싸면 앱을 다시 켤 때까지 그 도구가 한 턴에 두 번 돈다 (공개 이슈 #270)
+- Date: 2026-12-30
+- Where: `src/main/hookScripts.ts` `CODEX_NOTIFY_SCRIPT` 의 넘겨주기, `src/main/HookInstaller.ts` `installCodexNotify`.
+- What: `notify = ["<도구>", "turn-ended"]` 를 앱이 감싼 뒤 그 도구가 `["<도구>", "turn-ended", "--previous-notify", "[\"/bin/sh\", \"<앱의 스크립트>\"]"]` 로 다시 쓰면, 턴마다 도구 → 앱의 스크립트 → 기억한 `["<도구>", "turn-ended"]` 로 도구가 두 번 돈다. 앱을 다시 켜면 한 번이 된다(T8 「a program that puts itself on top …」).
+- 연동을 꺼도 그 도구가 앱의 스크립트를 계속 부르면 두 번 돈다. 끌 때 스크립트를 비우는 고침을 두 번 만들었다가 접었다(2026-12-30, T2062): 앞부분이 같은 명령이라도 다른 프로필로 가는 알림일 수 있고, 도구가 앞 명령을 제 파일에 적어 두면 앱이 알 수 없어서, 사람의 알림이 말없이 끊기는 순서가 매번 새로 나왔다. 두 번 도는 것이 끊기는 것보다 낫다.
+- 같은 검토에서 나온 것(전부터 있음): 도구가 앞 명령을 `/` 를 바꾸지 않은 보통 JSON 으로 제 줄에 적으면, 끌 때 그 도구의 줄을 앱의 줄로 읽고 지운다(`HookInstaller.ts` `isOurNotify`).
+- 안 고친 까닭: 두 번째는 스크립트가 다시 불리기 **전에** 돈다. 턴 표식(#752)은 스크립트가 같은 턴에 두 번 불릴 때만 보인다. 감싼 도구는 Codex 가 준 말만 넘겨서, 스크립트는 Codex 가 바로 불렀는지 그 도구가 불렀는지 가를 수 없다. 표식만으로는 안 된다.
+- Fix direction(안 돌려 봄): 스크립트가 넘기기 전에 `config.toml` 의 `notify` 가 기억한 명령으로 시작하고 앱의 스크립트를 담았는지 읽고 그러면 넘기지 않는다, 또는 앱이 `config.toml` 이 바뀔 때 Codex 칸을 다시 건다. 어느 쪽이든 아래 항목과 같이 본다.
+
+### 🐛 훅 연동 — 다른 도구가 앱의 Codex 줄을 감싼 뒤 앱을 다시 켜면 그 전의 사람 알림을 잃는다
+- Date: 2026-12-30
+- Where: `src/main/HookInstaller.ts` `installCodexNotify` 의 `state.codexNotifyOriginal = previous`.
+- What: 사람의 `notify = ["<내 알림>"]` 를 앱이 감싼 뒤 다른 도구가 `["<도구>", "--previous-notify", "[\"/bin/sh\", \"<앱의 스크립트>\"]"]` 로 바꾸면 그동안은 도구 · 내 알림이 둘 다 돈다. 앱을 다시 켜면 앱이 감싼 줄을 새 원래 명령으로 기억하고 내 알림은 기억에서 사라져, 그 뒤로 도구만 돌고 끄면 감싼 줄이 남는다. 임시 HOME 에서 재현(2026-12-30).
+- Fix direction: 감싼 줄이 앱의 스크립트를 담았으면 기억을 바꾸지 않고 앞의 기억을 지킨다. 그러면 위 항목의 「다시 켜면 한 번」 이 그 꼴에서 달라지니 같이 정한다.
+
 ### 🐛 분할 — 문서·플러그인 칸의 × 를 누르면 활성이 쓰던 칸이 아닌 칸으로 간다
 - Date: 2026-12-25
 - Where: `src/renderer/src/components/HtmlDoc/DocSplitPane.tsx` · `Plugins/PluginSplitPane.tsx` 의 `onMouseDown={onActivate}`.
