@@ -39,9 +39,9 @@ export async function sendToMac<T extends { status: string }>(path: string, body
     const sent = await Promise.resolve().then(() => exchange(path, { ...posted(body), signal: writeLimit() })).catch(() => null)
     // a proxy's 5xx in the Mac's place says nothing of what the Mac did
     if (!sent || sent.status >= 500) return null
-    const answer = sent.body as (T & { message?: unknown; notice?: unknown }) | null
+    const answer = sent.body as (T & { error?: unknown; message?: unknown; notice?: unknown }) | null
     if (!sent.ok || answer?.status === 'rejected') {
-        const message = typeof answer?.message === 'string' ? answer.message : sent.ok ? null : `${sent.status} error`
+        const message = typeof answer?.message === 'string' ? answer.message : sent.ok ? null : answer?.error === 'unknown_session' ? 'That session is gone from the Mac.' : `${sent.status} error`
         return message === null ? null : { reason: 'not_running', ...answer, status: 'rejected', message }
     }
     if (!answer || !taken.includes(answer.status)) return null

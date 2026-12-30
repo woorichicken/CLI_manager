@@ -179,6 +179,11 @@ And whatever ends a remote pty without an exit code (-1), the app asks the host:
 shell again; gone or no answer → «Lost track … Press Enter to reconnect», and Enter attaches first. Keys typed meanwhile
 are not sent. T548.
 
+The pipe being back is not the session being back (2026-12-24): a look at the host's list may open it while the recovery
+sleeps, and a daemon that started again drops what names the old shell. So a session reads as connected, and takes input,
+only once that Mac said its shell runs (its list, asked before the screens, or the attach); the new connection wakes the
+recovery. T1643.
+
 ### When the host's terminal host restarts (2026-12-22)
 
 A session this Mac started there loses its shell; Enter, or starting this app again, opens a new one. What is typed

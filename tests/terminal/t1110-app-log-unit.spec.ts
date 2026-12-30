@@ -205,6 +205,7 @@ function service(front: 'agent' | 'shell', more: { exited?: boolean; stuck?: boo
         store: { get: (key: string) => structuredClone(state[key]), set: (key: string, value: unknown) => { state[key] = structuredClone(value) } },
         broadcast() {}, hookStatus: () => null, relations: { recordOpened() {} },
         terminals: {
+            awaitsNewShell: () => false,
             events: new EventEmitter(), hasTerminal: () => true, attachedPty: () => 'pty', hasChildProcess: async () => true, foregroundProgram: async () => '42',
             foregroundBotProcess: async () => (front === 'shell' ? { shellSince: 0 } : '42:10'),
             writeInput(_id: string, value: string) { writes.push(value) }

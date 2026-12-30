@@ -247,7 +247,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const backdrop = useRef<HTMLDivElement>(null)
     const picker = useRef<HTMLInputElement>(null)
     const attachmentsRef = useRef<Attachment[]>([])
-    attachmentsRef.current = attachments
+    const updateAttachments = useCallback((next: Attachment[] | ((current: Attachment[]) => Attachment[])): void => {
+        const updated = typeof next === 'function' ? next(attachmentsRef.current) : next
+        attachmentsRef.current = updated
+        setAttachments(updated)
+    }, [])
     const retryAnswer = useRef<{ dialog: string; target?: string; words: string } | null>(null)
     const [waiting, setWaiting] = useState<{ session: string; message: string; typed: string; until: number } | null>(null)
     const retryHere = useRef<{ target: string | null; message: string } | null>(null)
@@ -274,7 +278,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         setBusyDraft(null)
         setCommands(null)
         setCommandNotice(null)
-        setAttachments([])
+        updateAttachments([])
         // The terminal under the chat may still hold focus: keys would go to it unseen.
         // Take focus only from it (or from nothing), never from another input.
         // A touch screen: focus raises the soft keyboard over the chat the user came to read — leave it.
@@ -405,14 +409,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     state: 'attaching'
                 }
             }))
-            setAttachments((current) => [...current, ...added.map(({ item }) => item)])
+            updateAttachments((current) => [...current, ...added.map(({ item }) => item)])
             for (const { item, file } of added) {
                 // a thumbnail as a data: URL — the app's page allows no blob: pictures (CSP img-src 'self' data:)
                 if (file.type.startsWith('image/') && file.size <= MAX_PREVIEW_BYTES) {
                     const reader = new FileReader()
                     reader.onload = () => {
                         const url = typeof reader.result === 'string' ? reader.result : null
-                        if (url) setAttachments((current) => current.map((entry) => (entry.id === item.id ? { ...entry, previewUrl: url } : entry)))
+                        if (url) updateAttachments((current) => current.map((entry) => (entry.id === item.id ? { ...entry, previewUrl: url } : entry)))
                     }
                     reader.readAsDataURL(file)
                 }
@@ -420,7 +424,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     .attachFile(sessionId, file)
                     .catch((error: unknown) => ({ status: 'rejected' as const, reason: 'unreadable' as const, message: error instanceof Error ? error.message : String(error) }))
                     .then((result) => {
-                        setAttachments((current) =>
+                        updateAttachments((current) =>
                             current.map((entry) =>
                                 entry.id !== item.id
                                     ? entry
@@ -433,7 +437,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             }
             box.current?.focus()
         },
-        [sessionId, transport]
+        [sessionId, transport, updateAttachments]
     )
 
     const removeQuote = (kind: keyof Quotes): void => {
@@ -443,7 +447,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     }
 
     const removeAttachment = (id: number): void => {
-        setAttachments((current) =>
+        updateAttachments((current) =>
             current.filter((item) => {
                 return item.id !== id
             })
@@ -712,7 +716,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         const dictated = taken ? dictation.takeForSend() : []
         if (taken) {
             setDraft('')
-            setAttachments([])
+            updateAttachments([])
         } else if (takenQuotes.reply || takenQuotes.comment) {
             setDraft(textRef.current)
         }
@@ -743,11 +747,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 dictation.restore(dictated)
                 showQuotes(takenQuotes)
                 setDraft(taken.text, taken.text.length)
-                setAttachments(taken.attachments)
+                updateAttachments(taken.attachments)
             } else if (taken) {
                 // the box holds what was typed since: both stay, the refused words first (the log counts them discarded)
                 setMessage(joinMessages(withQuotes(takenQuotes, taken.text), boxMessage(), '\n\n'))
-                setAttachments([...taken.attachments, ...attachmentsRef.current])
+                updateAttachments([...taken.attachments, ...attachmentsRef.current])
             } else if (takenQuotes.reply || takenQuotes.comment) {
                 showQuotes(quotesUnder(quotesRef.current, takenQuotes))
                 setDraft(textRef.current)

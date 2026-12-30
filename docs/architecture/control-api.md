@@ -488,7 +488,8 @@ A session that gave work to a session under it in the Tree (`X-Caller-Session` o
 on `…/input` with text) gets one line typed into it when that session is at rest — no route of its own
 ([decision 0037](../decisions/0037-finished-sessions-tell-the-one-above.md), `src/main/FinishedSessions.ts`, T976–T978).
 Not sent when the caller waited (`…/wait`) or read its screen at rest while that session had no work of its own out, or
-when the finished session typed into the caller itself. Switch: `tellParentWhenDone` in `/v1/settings`, off by default.
+when the finished session typed into the caller itself. A submitted input can carry a `note` if its follow-up record could
+not be saved. The text has already been submitted. Switch: `tellParentWhenDone` in `/v1/settings`, off by default.
 
 ## Hooks
 
