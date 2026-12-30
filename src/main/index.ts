@@ -4844,7 +4844,8 @@ app.whenReady().then(async () => {
         const pages = [memo, ...(texts(morePages) ?? [])]
         const edit = readMemoEdit(texts(seen), pages, from)
         if (!workspace || !session) {
-            return endedSessions.saveMemo(sessionId, memo, texts(morePages), texts(seen), edit) || closedMemos.lateSave(sessionId, pages, edit)
+            return endedSessions.saveMemo(sessionId, memo, texts(morePages), texts(seen), edit) ||
+                closedMemos.lateSave(sessionId, pages, edit, Array.isArray(morePages))
         }
 
         return controlApiService.saveWindowMemo(sessionId, memo, texts(morePages), texts(seen), edit)

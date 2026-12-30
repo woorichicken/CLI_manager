@@ -71,6 +71,7 @@ import {
     WorkspaceFolder
 } from '../shared/types'
 import { TerminalManager } from './TerminalManager'
+import { isInputBoxRule } from './screenLines'
 import { holdsOnly, holdsWords, MIN_QUIET_MS, showsTailOf, TerminalMirror } from './TerminalMirror'
 import { SessionRelations } from './SessionRelations'
 import { SessionFolders, SESSION_FOLDERS_CHANNEL } from './SessionFolders'
@@ -2175,10 +2176,12 @@ export class ControlApiService {
         sessionId: string,
         input: SendInputInput,
         allowed?: () => boolean,
-        asks: (id: string) => boolean = (id) => this.deps.mirror.showsAwaitingInput(id),
+        asks?: (id: string) => boolean,
         agent?: string
     ): Promise<boolean> {
         this.requireSession(sessionId)
+        const quotesPass = !asks && !input.force && input.text !== undefined && !isInputBoxRule(input.text.trimEnd().split('\n').at(-1)!.trim())
+        const isAsking = asks ?? ((id: string) => quotesPass ? this.awaitingQuestion(id, 'guard') : this.deps.mirror.showsAwaitingInput(id))
         if (input.text === undefined && (input.keys ?? []).length === 0) {
             return Promise.reject(new ControlApiError(400, 'bad_request', 'Provide text, keys, or both.'))
         }
@@ -2191,7 +2194,7 @@ export class ControlApiService {
             this.controlGeneration(sessionId) !== generation || (input.pty !== undefined && this.deps.terminals.attachedPty(sessionId) !== input.pty)
         return this.logInput(sessionId, this.inTypingLane(sessionId, async () => {
             const checked = this.withoutTheirAgent.has(sessionId) && !released() ? await this.asWordsForItsAgent(sessionId, input) : input
-            return this.typeAndSubmitNow(sessionId, checked, received, released, allowed, asks, agent)
+            return this.typeAndSubmitNow(sessionId, checked, received, released, allowed, isAsking, agent, quotesPass)
         }))
     }
 
@@ -2214,7 +2217,8 @@ export class ControlApiService {
         released: () => boolean,
         allowed: (() => boolean) | undefined,
         asks: (id: string) => boolean,
-        agent?: string
+        agent?: string,
+        quotesPass = false
     ): Promise<boolean> {
         let written = false
         let typed = false
@@ -2368,14 +2372,23 @@ export class ControlApiService {
             if (text && !hadDraft && this.holdsDraft(sessionId, agent)) throw inputBusy(DRAFT_WOULD_MIX)
         }
         let typedSince: number | undefined
+        let isUnderQuote = false
         /** Right after `beforeWrite`, which leaves the screen read: nothing is waited for between the last check and the key. */
         const refuseNewQuestion = (text: string): void => {
             if (typedSince !== undefined) this.checkUncovered(sessionId, agent, typedSince, hadWindow || !knowsScreen)
             else if (!hadWindow && knowsScreen && this.showsWindow(sessionId, agent)) throw windowOpen()
             if (hadQuestion || !knowsScreen) return
-            const asked = written ? this.deps.mirror.showsAwaitingInput(sessionId, 'guard', text, { agent: agent ?? this.agentOf(sessionId) }) : asks(sessionId)
+            const asked = written
+                ? this.deps.mirror.showsAwaitingInput(sessionId, 'guard', text, { agent: agent ?? this.agentOf(sessionId) }) ||
+                    (isUnderQuote && this.deps.hookStatus(sessionId)?.awaitingInput === true)
+                : asks(sessionId)
             if (asked) throw newQuestion()
+            if (!written) isUnderQuote = quotesPass && this.deps.mirror.showsAwaitingInput(sessionId)
         }
+        const mixed = (text: string): boolean =>
+            !!finalCheck.refuseDraft && input.noticeSince === undefined && typedSince !== undefined &&
+            this.deps.terminals.personTypedSince?.(sessionId, typedSince) &&
+            hasExtraWords(this.promptBox(sessionId, agent ?? this.agentOf(sessionId)), text)
         let unsent = ''
         let submitted = true
         if (input.text !== undefined) {
@@ -2433,7 +2446,7 @@ export class ControlApiService {
                     refuseNewQuestion(text)
                     stillAllowed()
                     if (text.length === 0) this.refuseUnwanted(sessionId, finalCheck, agent)
-                    if (interrupted()) return false
+                    if (interrupted() || mixed(text)) return false
                     if (notice && retry && noticeBox(this.promptBox(sessionId, kind), text, kind) !== 'exact') return false
                     if (guard && !guard()) return false
                     if (!retry && (kind === 'claude' || kind === 'codex') && !text.trimStart().startsWith('/')) {
@@ -2478,6 +2491,7 @@ export class ControlApiService {
                                 submitted = true
                             }
                         }
+                        if (!submitted && mixed(text)) return false
                     }
                     // a shell in front now: the box is empty because the agent ended, which does not say it took the text
                     if (input.requireForeground === 'not-shell' && await this.shellLeft(sessionId, command)) throw agentEnded()
@@ -2510,6 +2524,7 @@ export class ControlApiService {
             await beforeWrite('', input.requireForeground === 'not-shell')
             // the first keys after text that was not submitted are for that text; what a key opened, the next ones answer
             if (unsent) refuseNewQuestion(unsent)
+            if (key === '\r' && unsent && mixed(unsent)) return false
             write(key)
             if (key === '\r') this.commandAt.set(sessionId, performance.now())
             unsent = unsent && EDITS_THE_LINE.test(key) ? unsent + key.trim() : ''
@@ -5106,7 +5121,7 @@ export class ControlApiService {
             peeks.push({
                 sessionId,
                 state: this.stateOf(session, DEFAULT_QUIET_MS),
-                awaitingInput: this.deps.mirror.showsAwaitingInput(sessionId, 'status') || hook?.awaitingInput === true,
+                awaitingInput: this.awaitingQuestion(sessionId, 'status') || hook?.awaitingInput === true,
                 lastLine: summary.text,
                 lastLineIsRecap: summary.isRecap,
                 lastOutputAt: this.deps.mirror.lastOutputAt(sessionId)
@@ -5420,6 +5435,12 @@ export class ControlApiService {
         }
     }
 
+    private awaitingQuestion(id: string, purpose: 'guard' | 'status'): boolean {
+        return this.deps.mirror.showsAwaitingInput(id, purpose) &&
+            (this.agentOf(id) !== 'claude' || !this.deps.mirror.showsQuotedQuestion?.(id) ||
+                (purpose === 'guard' && this.deps.hookStatus(id)?.awaitingInput === true))
+    }
+
     private describe(workspace: Workspace, session: TerminalSession): ApiSession {
         const connection = session.remote && this.deps.remoteConnection?.(session.id)
         const hook = this.deps.hookStatus(session.id)
@@ -5434,7 +5455,7 @@ export class ControlApiService {
             command: session.remote ? session.remote.command ?? null : session.initialCommand ?? null,
             state: this.stateOf(session, DEFAULT_QUIET_MS),
             hostLost: this.lostItsShell(session),
-            awaitingInput: this.deps.mirror.showsAwaitingInput(session.id, 'status') || hook?.awaitingInput === true,
+            awaitingInput: this.awaitingQuestion(session.id, 'status') || hook?.awaitingInput === true,
             screenPartial: this.deps.mirror.isPartial(session.id),
             memo: session.memo ?? '',
             openedBy: this.openedBy.get(session.id)?.caller ?? null,
@@ -5691,6 +5712,19 @@ function noticeBox(box: ReturnType<TerminalMirror['inputBox']>, text: string, ag
     if (agent === 'codex' && fold && Number(fold[1]) === Array.from(text).length) return 'fold'
     if (agent === 'claude' && /^\[Pasted text #\d+(?: \+\d+ lines?)?\]$/.test(box.typed)) return 'fold'
     return 'unknown'
+}
+
+function hasExtraWords(box: ReturnType<TerminalMirror['inputBox']>, text: string): boolean {
+    if (!box || box.clipped || box.hiddenAbove) return false
+    const letters = text.replace(/\s/g, '')
+    const shown = box.typed.replace(/\s/g, '')
+    if (shown === letters) return false
+    const folds = countPastePlaceholders(box.typed)
+    if (folds) return folds > 1 || !!box.typed.replace(PASTE_PLACEHOLDER, '').trim()
+    if (shown.length <= letters.length) return false
+    let at = 0
+    for (let i = 0; i < shown.length; i++) if (shown[i] === letters[at]) at++
+    return at === letters.length
 }
 
 function countPastePlaceholders(typed: string): number {

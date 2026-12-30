@@ -1,0 +1,15 @@
+❯ When does the lantern light up?
+
+⏺ The lantern turns on after sunset.
+
+  A small window asks “Do you want to proceed?” when you change the timer.
+  You can check the new time on the clock face.
+
+✻ Worked for 5s
+
+──────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+──────────────────────────────────────────────────────────────────────────────────────────────────
+  Garden | Opus
+  session:5m | ctx:[###-------]30%
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

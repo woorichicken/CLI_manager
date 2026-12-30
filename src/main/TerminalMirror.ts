@@ -137,6 +137,7 @@ const ERASE_SCROLLBACK_PARAM = 3
 
 /** Agent dialogs put the question a few lines above the options at the bottom. */
 const QUESTION_REGION_LINES = 15
+const CLAUDE_FOOTER_ROWS = 4
 
 /** What an agent's input box currently holds, split by how it is drawn. */
 export interface InputBox {
@@ -1113,6 +1114,24 @@ export class TerminalMirror {
     /** Claude's empty input box is on screen and nothing was asked there yet. */
     showsUnusedInputBox(id: string): boolean {
         return this.inputBox(id)?.typed === '' && screenShowsUnusedInputBox(this.screen(id))
+    }
+
+    showsQuotedQuestion(id: string): boolean {
+        if (this.isPartial(id) || this.opencodePrompt(id, id)) return false
+        const lines = this.screen(id)
+        const bottom = lines.findLastIndex(row => isInputBoxRule(row.trim()))
+        const top = bottom - 2
+        if (top < 0 || lines.length - bottom - 1 > CLAUDE_FOOTER_ROWS ||
+            !lines[top + 1].startsWith('❯') || !isInputBoxRule(lines[top].trim()) || this.inputBox(id)?.typed !== '') return false
+        const under = lines.slice(bottom + 1)
+        if (showsQuestion(questionRegion(under)) || asksToProceed(under) || codexQuestion(lines, questionRegion(under))) return false
+        // A dialog of Claude starts with a rule and holds no answer row, so one being drawn over the box is told apart:
+        // the rule is in view, or it scrolled off and no answer starts above the question.
+        const answer = lines.findIndex(row => /^[⏺●]\s/.test(row))
+        if (answer < 0 || answer > top || showsQuestion(lines.slice(0, answer)) || lines.slice(0, top).some(row => isInputBoxRule(row.trim()))) return false
+        const above = lines.slice(0, top).filter((row, i, rows) =>
+            !(/^❯\s+1\.\s/.test(row) && rows[i + 1] === '' && /^⏺\s/.test(rows[i + 2]) && showsQuestion([rows[i + 2]])))
+        return showsQuestion(questionRegion(above)) && !readPrompt(above, 'claude')?.options.length
     }
 
     /**
