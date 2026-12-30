@@ -552,10 +552,16 @@ export class PtyDaemonClient {
         if (this.socket && !this.socket.destroyed) return Promise.resolve()
         if (!this.connecting) {
             this.connecting = this.connectOrLaunch()
-                .catch((e: unknown) => {
-                    this.failure = { error: e, until: Date.now() + RETRY_AFTER_FAILURE_MS }
-                    throw e
-                })
+                .then(
+                    () => {
+                        this.failure = null
+                    },
+                    (e: unknown) => {
+                        const silent = this.failure && !this.failure.unreached && Date.now() < this.failure.until
+                        this.failure = { error: e, until: Date.now() + RETRY_AFTER_FAILURE_MS, unreached: !silent }
+                        throw e
+                    }
+                )
                 .finally(() => {
                     this.connecting = null
                 })
@@ -563,7 +569,8 @@ export class PtyDaemonClient {
         return this.connecting
     }
 
-    private failure: { error: unknown; until: number } | null = null
+    /** `unreached`: it could not be connected to, so its next answer ends this. Else it was connected and silent. */
+    private failure: { error: unknown; until: number; unreached: boolean } | null = null
 
     get connected(): boolean {
         return Boolean(this.socket && !this.socket.destroyed && this.daemon)
@@ -587,7 +594,7 @@ export class PtyDaemonClient {
             if (reply.error === 'timeout') this.send({ t: 'kill', id: request.id, gen })
             const refused = new PtyDaemonSpawnError(request.id, reply.error)
             // Connected but silent: the next new terminals do not wait for it either.
-            if (reply.error === 'timeout') this.failure = { error: refused, until: Date.now() + RETRY_AFTER_FAILURE_MS }
+            if (reply.error === 'timeout') this.failure = { error: refused, until: Date.now() + RETRY_AFTER_FAILURE_MS, unreached: false }
             throw refused
         }
         ;(p as { pid: number }).pid = reply.pid!
@@ -1123,7 +1130,7 @@ export class PtyDaemonClient {
                         this.daemon = { pid: m.pid, generation: m.generation }
                         this.features = Array.isArray(m.features) ? m.features.filter((f): f is string => typeof f === 'string') : []
                         this.closed = false
-                        this.failure = null
+                        if (this.failure?.unreached) this.failure = null
                         this.onConnection?.(true)
                         this.sendUnsentKills()
                         this.wakeRecovery?.()
