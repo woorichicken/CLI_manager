@@ -413,6 +413,7 @@ button.chat-composer-send { background: #2563eb; }
 .chat-attachment.is-error { border-color: rgba(248, 113, 113, 0.5); }
 .chat-attachment button { color: var(--chat-faint); padding: 1px; }
 .chat-attachment button:hover { color: var(--chat-fg); }
+.chat-view[data-touch] .chat-attachment button { padding: 8px; }
 .chat-drop-hint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; border-radius: 12px; background: rgba(37, 99, 235, 0.12); color: #93c5fd; pointer-events: none; font-size: 0.9em; }
 /* one line, scrolled sideways — no scrollbar; the faded end says chips are past it (29993485, QuickReplyRow) */
 .chat-quick { display: flex; gap: 6px; flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; padding-block: 2px; }
