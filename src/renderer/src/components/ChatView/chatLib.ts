@@ -1,5 +1,5 @@
 // From ovis (https://github.com/devswha/ovis, 3e51902) — MIT, Copyright (c) 2026 devswha. Modified.
-// Sources: src/lib/filePaths.ts (splitFilePaths · codeIsFilePath · fileLineTarget, verbatim), src/lib/diff.ts
+// Sources: src/lib/filePaths.ts (splitFilePaths adapted for uploads · codeIsFilePath · fileLineTarget), src/lib/diff.ts
 // (lineDiff, verbatim), src/lib/userMessageFold.ts (verbatim), src/lib/modelName.ts (modelLabel, verbatim),
 // src/lib/todos.ts (todoSnapshot · todoCallSummary for Claude TodoWrite and Codex update_plan only — the
 // omp/omo/gjc operation lists are left out). Gathered in one file; the chat's own helpers follow at the end.
@@ -40,6 +40,13 @@ function* pathMatches(text: string): Generator<{ index: number; 0: string; 1: st
     }
 }
 
+const UPLOAD_PICTURE = /^(?:~|(?:\/[^/\s]+)+)\/\.climanager\/chat-attachments\/\d{4}-\d{2}-\d{2}\/\d{13}-[a-f0-9]{8}\.(?:png|jpe?g|gif|webp|bmp)$/
+
+/** The path a remote Chat upload receives on the host. */
+export function isUploadedPicture(path: string): boolean {
+    return !/\/\.{1,2}\//.test(path) && UPLOAD_PICTURE.test(path)
+}
+
 /** Text split into plain runs and the file paths in it. */
 export function splitFilePaths(text: string): (string | { path: string })[] {
     const parts: (string | { path: string })[] = []
@@ -47,8 +54,12 @@ export function splitFilePaths(text: string): (string | { path: string })[] {
     for (const match of pathMatches(text)) {
         const index = match.index
         if (!/\p{L}/u.test(match[1]!.replace(LINE_SUFFIX, '').replace(/\.[A-Za-z0-9]{1,8}$/, ''))) continue
-        if (index > offset) parts.push(text.slice(offset, index))
-        parts.push({ path: match[1]! })
+        const target = match[1]
+        // An upload's @ is message text. Keep @ in project aliases and scoped packages.
+        const upload = target.startsWith('@/') && isUploadedPicture(target.slice(1))
+        const start = upload ? index + 1 : index
+        if (start > offset) parts.push(text.slice(offset, start))
+        parts.push({ path: upload ? target.slice(1) : target })
         offset = index + match[0].length
     }
     if (offset < text.length) parts.push(text.slice(offset))

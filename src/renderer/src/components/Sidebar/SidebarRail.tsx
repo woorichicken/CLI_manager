@@ -30,7 +30,7 @@ interface SidebarRailProps {
     inboxSlot: React.ReactNode
     /** The page tab in front, marked. */
     activePageId: string | null
-    /** Sessions the sidebar would list: how many of them wait on the person. */
+    /** Sessions the sidebar would list and those a person hid: how many of them wait on the person. */
     sessionIds: readonly string[]
     showBots: boolean
     bots: readonly BotView[]

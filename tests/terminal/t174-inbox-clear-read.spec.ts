@@ -9,7 +9,7 @@ import type { InboxRequest } from '../../src/shared/types'
 /**
  * T174 — fb-1125 5b1198ba: «이거 정리도 필요할듯함» on the inbox bell. A real inbox held 33 read requests
  * (7-day retention) under the few that still need the user, and the list was long. The tab now shows
- * what is unread first and folds what was read under one «Read (n)» line; «Clear read» beside it removes
+ * unread requests first and folds the rest under «Read (n)». Confirming «Clear read» removes
  * every read request at once (unread ones and the Dock badge stay). The pinned element is the bell's
  * second svg path (lucide Bell: body, clapper) — the app test resolves the report's selector in the DOM.
  *
@@ -86,7 +86,7 @@ test.afterEach(async () => {
 const dockBadge = (app: LaunchResult['app']): Promise<string> =>
     app.evaluate(({ app: electronApp }) => (process.platform === 'darwin' ? electronApp.dock?.getBadge() ?? '' : 'n/a'))
 
-test('T174 inboxPage: unread first, read folded under «Read (n)», «Clear read» removes them (5b1198ba)', async () => {
+test('T174 inboxPage: unread first, read folded under «Read (n)», confirming «Clear read» removes them (5b1198ba)', async () => {
     test.setTimeout(120_000)
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t174-ws-'))
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t174-home-'))
@@ -153,6 +153,8 @@ test('T174 inboxPage: unread first, read folded under «Read (n)», «Clear read
 
     // Clear read: every read request goes, the unread one and the badge stay, the tab stays open
     await page.getByTestId('inbox-clear-read').click()
+    expect(onDisk()).toHaveLength(6)
+    await page.getByRole('button', { name: 'Click again to clear' }).click()
     await expect.poll(() => onDisk().map((r) => r.id)).toEqual(['t174-u1'])
     expect(onDisk().every((r) => !r.readAt)).toBe(true)
     expect(await shown(page)).toEqual(['t174-u1:false'])
@@ -173,6 +175,7 @@ test('T174 inboxPage: unread first, read folded under «Read (n)», «Clear read
     expect(fold2!.y).toBeLessThan(words!.y)
     if (shotDir) await page.screenshot({ path: path.join(shotDir, `inboxPage-none-unread-1280-${LABEL}.png`) })
     await page.getByTestId('inbox-clear-read').click()
+    await page.getByRole('button', { name: 'Click again to clear' }).click()
     await expect.poll(() => onDisk()).toEqual([])
     await expect(inboxPage).toContainText('No requests.')
     await expect(page.getByTestId('inbox-read-fold')).toHaveCount(0)

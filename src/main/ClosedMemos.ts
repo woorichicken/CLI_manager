@@ -1,5 +1,5 @@
 import type { ClosedMemo } from '../shared/closedMemos'
-import { isMemoPages, memoPagesIn, sameMemo, starredPagesIn, type HostMemo } from '../shared/hostMemo'
+import { isMemoPages, memoPagesIn, mergeMemos, sameMemo, starredPagesIn, type HostMemo } from '../shared/hostMemo'
 import { findPage, moveStars, NEW_PAGE, readMemoStars, setStar, type MemoEdit, type MemoStars } from '../shared/memoStars'
 
 export const CLOSED_MEMOS_KEY = 'closedMemos'
@@ -70,10 +70,22 @@ export class ClosedMemos {
         if (written(pages).length > 0) this.put(about, pages, starredPagesIn(session))
     }
 
-    /** False when no session of that id was closed this run. */
-    lateSave(sessionId: string, pages: readonly string[], edit?: MemoEdit): boolean {
+    lateSave(sessionId: string, pages: readonly string[], edit?: MemoEdit, hasEveryPage = true): boolean {
         const closed = this.latelyClosed.get(sessionId)
-        if (!closed) return false
+        if (!closed) {
+            if (!edit || !hasEveryPage) return false
+            const kept = this.of(sessionId)
+            if (!kept) return false
+            const { pages: stored, starred, ...about } = kept
+            const isSeen = sameMemo(written(edit.seen), stored)
+            const next = isSeen ? pages : mergeMemos(edit.seen, pages, stored)
+            if (written(next).length === 0) return false
+            const seenAt = edit.seen.flatMap((page, i) => (written([page]).length > 0 ? [i] : []))
+            const stars = isSeen ? { pages: [...edit.seen], at: (starred ?? []).map((place) => seenAt[place]) } : { pages: stored, at: starred ?? [] }
+            const at = moveStars(stars, next, edit)
+            this.save(this.list().map((memo) => (memo.sessionId === sessionId ? { ...about, ...keptWith(next, at) } : memo)))
+            return true
+        }
         const at = moveStars(closed.whole, pages, edit)
         this.put(closed.about, pages, at)
         closed.whole = { pages: [...pages], at }

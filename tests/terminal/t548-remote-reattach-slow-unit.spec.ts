@@ -425,7 +425,7 @@ test.describe('T548 a slow host does not end a remote daemon session', () => {
             try { return service.closeOwnedWork('work', 'lead') } catch (error) { return error }
         }
         const running = async (): Promise<number[]> => ((await host.list()) ?? []).filter((t) => t.id === 'work' && !t.exited).map((t) => t.pid)
-        const connection = (): boolean => ((tm as any).terminals.get('lead') as DaemonPty).writable
+        const connection = (): boolean => (tm as any).terminals.get('lead').client.connected
         await expect.poll(state, { timeout: 15_000 }).toBe('idle')
         const shell = await running()
         expect(shell).toHaveLength(1)

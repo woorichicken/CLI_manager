@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { pluginsWithPanel, type PluginsOverview } from '../../../shared/plugins'
 import type { AppPageTabWithStatus } from '../../../shared/types'
 import type { PageTabSlot } from '../../../shared/sessionTabs'
@@ -30,7 +30,10 @@ export const PLUGINS_TAB_ID = 'app:plugins'
 export const LOOP_TAB_ID = 'app:loop'
 /** The in-app Browser (decision 0026): one tab in this row per web page, `app:browser:<tab id>`. */
 export const BROWSER_PAGE_PREFIX = 'app:browser:'
-const BROWSER_IN_FRONT = 'app:browser'
+
+interface BrowserFront {
+    from?: string
+}
 
 export function browserPageId(tabId: string): string {
     return `${BROWSER_PAGE_PREFIX}${tabId}`
@@ -107,6 +110,8 @@ export interface PluginTabsApi {
     /** A drag in the tab row placed page tabs among the sessions: their new order and places (fb-1203 d9eeace2). */
     arrange: (slots: Array<{ id: string; slot?: PageTabSlot }>) => void
     showBrowser: () => void
+    coveredId?: string
+    backFromBrowser: (via: 'header' | 'escape') => void
 }
 
 /**
@@ -117,9 +122,38 @@ export interface PluginTabsApi {
  */
 export function usePluginTabs(overview: PluginsOverview, browser: BrowserState, onClosed?: (id: string) => void): PluginTabsApi {
     const [tabs, setTabs] = useState<PluginTab[]>([])
-    const [front, setFront] = useState<string | null>(null)
+    const [front, setFront] = useState<string | BrowserFront | null>(null)
     const browserActive = browser.activeId ? browserPageId(browser.activeId) : null
-    const activeId = front === BROWSER_IN_FRONT ? browserActive : front
+    const activeId = typeof front === 'string' ? front : front && browserActive
+    const from = front && typeof front !== 'string' ? front.from : undefined
+    const coveredId = from && tabs.some(tab => tab.pluginId === from) ? from : undefined
+    const escapeTarget = useRef<string | undefined>(undefined)
+    const backFromBrowser = useCallback((via: 'header' | 'escape') => {
+        noteScreenChoice()
+        escapeTarget.current = via === 'escape' ? coveredId : undefined
+        setFront(coveredId ?? null)
+    }, [coveredId])
+
+    // Only the page restored by this Escape should ignore repeats of the same press.
+    useLayoutEffect(() => {
+        const target = escapeTarget.current
+        escapeTarget.current = undefined
+        if (front !== target) return
+        const controller = new AbortController()
+        const stop = () => controller.abort()
+        const handle = (event: KeyboardEvent) => {
+            if (event.key !== 'Escape') return
+            if (event.type === 'keyup' || !event.repeat) return stop()
+            event.preventDefault()
+            event.stopImmediatePropagation()
+        }
+        const options = { capture: true, signal: controller.signal }
+        window.addEventListener('keydown', handle, options)
+        window.addEventListener('keyup', handle, options)
+        window.addEventListener('blur', stop, { signal: controller.signal })
+        return stop
+    }, [front])
+
     const closedListener = useRef(onClosed)
     closedListener.current = onClosed
 
@@ -129,12 +163,12 @@ export function usePluginTabs(overview: PluginsOverview, browser: BrowserState, 
             const kept = current.filter((tab) => isAppPageTab(tab.pluginId) || canShow.has(tab.pluginId))
             return kept.length === current.length ? current : kept
         })
-        setFront((current) => (current && !isAppPageTab(current) && !canShow.has(current) ? null : current))
+        setFront((current) => (typeof current === 'string' && !isAppPageTab(current) && !canShow.has(current) ? null : current))
     }, [overview])
 
     const showBrowser = useCallback(() => {
         noteScreenChoice()
-        setFront(BROWSER_IN_FRONT)
+        setFront({})
     }, [])
 
     const open = useCallback((pluginId: string, title: string) => {
@@ -154,7 +188,7 @@ export function usePluginTabs(overview: PluginsOverview, browser: BrowserState, 
     const close = useCallback((pluginId: string) => {
         noteScreenChoice()
         if (!browserTabOfPage(pluginId)) setTabs(current => current.filter(tab => tab.pluginId !== pluginId))
-        setFront(current => (current === pluginId || (current === BROWSER_IN_FRONT && browserActive === pluginId) ? null : current))
+        setFront(current => (current === pluginId || (typeof current !== 'string' && browserActive === pluginId) ? null : current))
         closedListener.current?.(pluginId)
     }, [browserActive])
 
@@ -175,7 +209,7 @@ export function usePluginTabs(overview: PluginsOverview, browser: BrowserState, 
     const visibleTabs = useMemo(() => mergeBrowserPages(tabs), [mergeBrowserPages, tabs])
     useEffect(() => setTabs(mergeBrowserPages), [mergeBrowserPages])
     useEffect(() => {
-        if (!browserActive) setFront(current => current === BROWSER_IN_FRONT ? null : current)
+        if (!browserActive) setFront(current => typeof current === 'string' ? current : null)
     }, [browserActive])
 
     const sendBack = useCallback(() => setFront(null), [])
@@ -200,11 +234,15 @@ export function usePluginTabs(overview: PluginsOverview, browser: BrowserState, 
     useEffect(() => {
         const onRequest = (event: Event): void => {
             const detail = (event as CustomEvent<{ id?: unknown; title?: unknown }>).detail
-            if (typeof detail?.id === 'string' && isKnownAppPage(detail.id) && typeof detail.title === 'string') open(detail.id, detail.title)
+            if (typeof detail?.id !== 'string' || !isKnownAppPage(detail.id) || typeof detail.title !== 'string') return
+            const id = detail.id
+            if (!browserTabOfPage(id)) return open(id, detail.title)
+            noteScreenChoice()
+            setFront(current => typeof current === 'string' ? { from: current } : current ?? {})
         }
         window.addEventListener(OPEN_APP_PAGE_EVENT, onRequest)
         return () => window.removeEventListener(OPEN_APP_PAGE_EVENT, onRequest)
     }, [open])
 
-    return { tabs: visibleTabs, activeId, open, add, close, hide, sendBack, arrange, showBrowser }
+    return { tabs: visibleTabs, activeId, open, add, close, hide, sendBack, arrange, showBrowser, coveredId, backFromBrowser }
 }

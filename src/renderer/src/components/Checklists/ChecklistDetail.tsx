@@ -1,46 +1,52 @@
-import React, { useLayoutEffect, useMemo, useRef } from 'react'
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { ownerMacName } from '../../../../shared/sharedCrons'
 import type { Workspace } from '../../../../shared/types'
 import { checklistProgress } from '../../../../shared/bots'
 import type { CurrentChecklist } from '../../hooks/useChecklists'
 import type { ChecklistInPanel } from '../../utils/checklistOps'
-import { checklistForAgent, checklistText } from '../../utils/checklistForAgent'
+import { checklistForAgent, checklistItemDetails, checklistText } from '../../utils/checklistForAgent'
 import { ChecklistSelectionBar } from './ChecklistSelectionBar'
 import type { ChecklistSelection } from './useChecklistSelection'
 import { useItemDraft } from '../../utils/itemDrafts'
 import { OwnerMacMark } from '../LoopDashboard/OwnerCrons'
-import { Button } from '../ui/Button'
+import { Button, ScopeButton, ScopeSwitch } from '../ui'
 import { ChecklistTags } from './ChecklistTags'
+import { ChecklistCopyAgent } from './ChecklistCopyAgent'
 import { ChecklistFooter } from './ChecklistFooter'
 import { ChecklistItemRow } from './ChecklistItemRow'
 import { ChecklistStar, type ChecklistStars } from './ChecklistStar'
 import { ChecklistTitle } from './ChecklistTitle'
 import { DueEditor } from './DueEditor'
 import { useDueSaves } from './useDueSaves'
+import type { ItemOrder } from './useItemOrder'
 
 interface ChecklistDetailProps {
     nav: CurrentChecklist
     stars: ChecklistStars
     selection: ChecklistSelection
     detail: ChecklistInPanel
+    askDelete: boolean
+    onAsked: () => void
+    order: ItemOrder
     workspaces: Workspace[]
-    todayKey: string
+    now: string
     addRef: React.RefObject<HTMLInputElement | null>
     onShowSession?: (sessionId: string) => void
     onBack: () => void
 }
 
-export function ChecklistDetail({ nav, stars, selection, detail, workspaces, todayKey, addRef, onShowSession, onBack }: ChecklistDetailProps): React.ReactElement {
+export function ChecklistDetail({ nav, stars, selection, detail, askDelete, onAsked, order, workspaces, now, addRef, onShowSession, onBack }: ChecklistDetailProps): React.ReactElement {
     const { current: picked } = nav
     const other = picked?.other
     const { shown: current, readOnly, ops, problem, asked, titleWhole, itemWhole, tagsEditable } = detail
     const shownKey = current && `${other?.mac.id ?? ''}/${current.id}`
     const ref = useRef<HTMLDivElement>(null)
     const problemRef = useRef<HTMLParagraphElement>(null)
-    const itemsRef = useRef<HTMLUListElement>(null)
+    const itemsRef = order.box
     const itemDraft = useItemDraft(shownKey ?? '', current?.items ?? [])
-    const dueSaves = useDueSaves(shownKey, ops)
+    const dueSaves = useDueSaves(shownKey, ops.headSeen, (due, seen) => ops.update({ due }, seen))
+    const [itemRefusals, setItemRefusals] = useState(0)
 
     const sessionNames = useMemo(() => {
         const names = new Map<string, string>()
@@ -63,8 +69,8 @@ export function ChecklistDetail({ nav, stars, selection, detail, workspaces, tod
         keysMovedToItems.current = true
     }, [shownKey])
     useLayoutEffect(() => {
-        if (dueSaves.refusals > 0 && document.activeElement === document.body) (problemRef.current ?? ref.current)?.focus()
-    }, [dueSaves.refusals])
+        if (dueSaves.refusals + itemRefusals > 0 && document.activeElement === document.body) (problemRef.current ?? ref.current)?.focus()
+    }, [dueSaves.refusals, itemRefusals])
 
     const keepArrows = (e: React.KeyboardEvent): void => {
         if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') e.stopPropagation()
@@ -96,9 +102,10 @@ export function ChecklistDetail({ nav, stars, selection, detail, workspaces, tod
 
     return (
         <div ref={ref} tabIndex={-1} data-testid="checklist-detail" className="flex-1 min-w-0 min-h-0 flex flex-col px-3 pt-3 outline-none">
-            <div className="flex items-center gap-2 px-3">
+            <div className="flex items-center gap-2 mx-3 [container-type:inline-size]">
                 {picked && <ChecklistStar state={stars(picked)} />}
                 <ChecklistTitle key={shownKey} title={current.title} locked={readOnly || !titleWhole} ops={ops} />
+                <ChecklistCopyAgent key={`copy/${shownKey}`} checklist={current} project={project} names={names} />
             </div>
             <div className="flex flex-wrap items-center gap-1.5 px-3 pt-1.5 pb-2 text-[11px] text-gray-400">
                 {other && <OwnerMacMark mac={other.mac} />}
@@ -118,7 +125,7 @@ export function ChecklistDetail({ nav, stars, selection, detail, workspaces, tod
                     </select>
                 )}
                 {readOnly ? current.due && <span>{current.due}</span> : (
-                    <DueEditor key={`${shownKey}/${dueSaves.refusals}`} due={current.due} todayKey={todayKey} complete={complete} disabled={!titleWhole} onStart={dueSaves.start} onSave={dueSaves.save} />
+                    <DueEditor key={`${shownKey}/${dueSaves.refusals}`} due={current.due} now={now} complete={complete} disabled={!titleWhole} onStart={dueSaves.start} onSave={dueSaves.save} />
                 )}
                 {maker && current.createdBy && (onShowSession ? (
                     <button data-testid="checklist-maker" onClick={() => onShowSession(current.createdBy!)} className="truncate rounded px-0.5 -mx-0.5 hover:bg-white/10 hover:text-gray-200" title={`Go to ${maker}`}>
@@ -140,6 +147,14 @@ export function ChecklistDetail({ nav, stars, selection, detail, workspaces, tod
             <div className="h-[3px] mx-3 mb-1 shrink-0 rounded bg-white/10" title={`${done} of ${total} checked`}>
                 <div className="h-full rounded bg-emerald-500 transition-all" style={{ width: total ? `${(done / total) * 100}%` : 0 }} />
             </div>
+            {(order.byDue || current.items.some((item) => item.due)) && (
+                <div className="flex px-3 pt-1 pb-1.5">
+                    <ScopeSwitch label="Order of the items">
+                        <ScopeButton data-testid="checklist-order-list" selected={!order.byDue} onClick={() => order.setByDue(false)}>List order</ScopeButton>
+                        <ScopeButton data-testid="checklist-order-due" selected={order.byDue} onClick={() => order.setByDue(true)}>By deadline</ScopeButton>
+                    </ScopeSwitch>
+                </div>
+            )}
             <ul
                 ref={itemsRef}
                 tabIndex={-1}
@@ -150,7 +165,8 @@ export function ChecklistDetail({ nav, stars, selection, detail, workspaces, tod
                 className="flex-1 min-h-0 overflow-y-auto py-1 outline-none"
             >
                 {current.items.length === 0 && <li className="px-3 py-2 text-[11px] text-gray-500">No items yet — add one below.</li>}
-                {current.items.map((item) => (
+                {order.hidden > 0 && order.items.length === 0 && <li data-testid="checklist-all-hidden" className="px-3 py-2 text-ds-meta text-ds-ink-2">Everything here is hidden.</li>}
+                {order.items.map((item) => (
                     <ChecklistItemRow
                         key={`${shownKey}/${item.id}`}
                         here={!other}
@@ -158,6 +174,9 @@ export function ChecklistDetail({ nav, stars, selection, detail, workspaces, tod
                         owner={other ? other.mac.hostIds[0] ?? other.mac.id : undefined}
                         checklistId={current.id}
                         item={item}
+                        details={checklistItemDetails(current, item, detail.original)}
+                        now={now}
+                        onDueRefused={() => setItemRefusals((n) => n + 1)}
                         selected={items.has(item.id)}
                         onSelect={range => selection.toggleItem(item.id, range)}
                         ops={ops}
@@ -177,7 +196,7 @@ export function ChecklistDetail({ nav, stars, selection, detail, workspaces, tod
                     clear={selection.clear}
                     selection={{
                         items,
-                        text: agent => agent ? checklistForAgent(current, project, names, items) : checklistText(current, items),
+                        text: agent => agent ? checklistForAgent(current, project, names, items, order.items) : checklistText(current, items, order.items),
                         problem: other && !whole ? `Could not read “${current.title}” on ${ownerMacName(other.mac)}.` : undefined
                     }}
                 />
@@ -187,6 +206,7 @@ export function ChecklistDetail({ nav, stars, selection, detail, workspaces, tod
                     <input
                         key={shownKey}
                         ref={addRef}
+                        data-keeps-words
                         data-testid="checklist-add-input"
                         value={itemDraft.text}
                         onChange={(e) => itemDraft.write(e.target.value)}
@@ -205,7 +225,7 @@ export function ChecklistDetail({ nav, stars, selection, detail, workspaces, tod
                     </button>
                 </form>
             )}
-            <ChecklistFooter key={shownKey} checklist={current} project={project} names={names} locked={readOnly || asked.has(current.id)} onRemove={() => void ops.remove()} />
+            <ChecklistFooter key={shownKey} checklist={current} order={order} locked={readOnly || asked.has(current.id)} askDelete={askDelete} onAsked={onAsked} seen={ops.seen()} onRemove={(seen) => void ops.remove(seen)} />
         </div>
     )
 }

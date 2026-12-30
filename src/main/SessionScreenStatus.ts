@@ -12,9 +12,8 @@ import { hookSaysRunning } from './hookRunning'
  * The same screen rules as the Related dialog's "Working" / "Waiting for you"
  * and the Control API's awaitingInput, so the three never disagree on a question.
  *
- * Off means off: no timer, no reads, no IPC. A screen is re-read only when the
- * session printed something since the last read, so idle sessions cost a map
- * lookup per tick.
+ * Off means off: no timer, no reads, no IPC. Output and a changed snapshot
+ * after reconnect both invalidate the cached screen.
  */
 
 /** A dot a second late is fine; the Related dialog peeks every 2s. */
@@ -31,6 +30,7 @@ interface ScreenReader {
     ids(): string[]
     hasExited(id: string): boolean
     lastOutputAt(id: string): number
+    snapshotVersion?(id: string): number
     screenStatus(id: string): { busy: boolean; question: string | null; retry?: AgentRetry }
     showsIdleInputBox?(id: string): boolean
 }
@@ -61,6 +61,7 @@ interface ScreenRead {
     retry?: AgentRetry
     idleBox: boolean
     readAt: number
+    version?: number
 }
 
 export class SessionScreenStatusPoller {
@@ -209,8 +210,9 @@ export class SessionScreenStatusPoller {
         if (this.deps.mirror.hasExited(id)) return { sessionId: id, state: 'idle' }
 
         let read = this.reads.get(id)
-        if (!read || this.deps.mirror.lastOutputAt(id) >= read.readAt - PARSE_SETTLE_MS) {
-            read = { ...this.deps.mirror.screenStatus(id), idleBox: this.deps.mirror.showsIdleInputBox?.(id) ?? false, readAt: now }
+        const version = this.deps.mirror.snapshotVersion?.(id)
+        if (!read || version !== read.version || this.deps.mirror.lastOutputAt(id) >= read.readAt - PARSE_SETTLE_MS) {
+            read = { ...this.deps.mirror.screenStatus(id), idleBox: this.deps.mirror.showsIdleInputBox?.(id) ?? false, readAt: now, version }
             this.reads.set(id, read)
         }
 

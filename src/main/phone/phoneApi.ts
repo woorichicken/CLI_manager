@@ -40,7 +40,7 @@ import {
     type PhoneRenameResponse,
     type PhoneUsageResponse
 } from '../../shared/phone'
-import { sameOrigin, type PhoneAccess } from './phoneAccess'
+import type { PhoneAccess } from './phoneAccess'
 import type { PhoneDevices } from './PhoneDevices'
 import type { PhoneDock } from './phoneDock'
 import type { PhonePush } from './PhonePush'
@@ -55,7 +55,7 @@ import type { PhoneWork } from '../../shared/phoneWork'
 import { parseEndedTurns, type EndedTurn, type TurnsChecked } from '../../shared/yourTurn'
 import { chatAttachmentRoot } from '../chatAttachments'
 import { memoRevision, phoneMemoView, restorePhoneMemo, type MemoMask } from './phoneMemo'
-import { readBody, readJson, send } from './PhoneServer'
+import { askedByThePage, decodedSegment, readBody, readJson, refuseRevoked, send } from './phoneHttp'
 import type { ChatSender } from '../ConversationService'
 import type { BotPictureBytes } from '../botProfile'
 
@@ -214,10 +214,6 @@ export interface PhoneBotAnswered extends PhoneBotAnswerResponse {
     sessionId: string | null
 }
 
-export function refuseRevoked(res: http.ServerResponse): void {
-    send(res, 401, { status: 'rejected', reason: 'revoked', error: 'revoked', message: 'This device was disconnected from the Mac.' })
-}
-
 /** Stop's returned prompt is a message the chat sent: no longer than one */
 const MAX_RETURNED_DRAFT = MAX_CHAT_TEXT_LENGTH
 /** an `@` query is a few typed letters: a longer one is cut, not searched for */
@@ -239,21 +235,6 @@ function sendOnce(key: string, isFromBefore: boolean, type: () => Promise<ChatSe
 function headerValue(req: http.IncomingMessage, name: string): string | null {
     const value = req.headers[name]
     return (Array.isArray(value) ? value[0] : value) ?? null
-}
-
-/**
- * Whether a read came from the phone page itself: no `Origin` from another site and no `Sec-Fetch-Site` that says
- * cross-site (the file routes' rule). PhoneServer checks the origin of writes only; the `@` names are worth the same care.
- */
-export function askedByThePage(req: http.IncomingMessage): boolean {
-    const header = (name: string): string | undefined => {
-        const value = req.headers[name]
-        return Array.isArray(value) ? value[0] : value
-    }
-    const origin = header('origin')
-    if (origin !== undefined && !sameOrigin(origin, req.headers.host)) return false
-    const site = header('sec-fetch-site')
-    return site === undefined || site === 'same-origin' || site === 'none'
 }
 
 /** A longer field of a plugin's is not read: the menu shows 300 characters at most, and masking a very long one holds up main. */
@@ -969,13 +950,4 @@ function memoWriteOf(raw: Buffer): { pages: string[]; revision: string } | 'too_
     if (!pages.every((page): page is string => typeof page === 'string')) return null
     if (pages.length > PHONE_MEMO_MAX_PAGES || pages.some((page) => page.length > PHONE_MEMO_MAX_PAGE_CHARS)) return 'too_large'
     return { pages, revision }
-}
-
-/** A session id from the path: a broken `%` sequence names no session (404), it does not throw. */
-export function decodedSegment(segment: string): string | null {
-    try {
-        return decodeURIComponent(segment)
-    } catch {
-        return null
-    }
 }

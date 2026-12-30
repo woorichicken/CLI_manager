@@ -102,6 +102,7 @@ test('T921 the Mini\'s requests in the MacBook\'s bell', async () => {
         await expect.poll(unreadThere, { timeout: 90_000 }).toBe(0)
 
         await inboxPage.getByTestId('inbox-clear-read').click()
+        await inboxPage.getByRole('button', { name: 'Click again to clear' }).click()
         await expect.poll(async () => (await miniCall('GET', '/v1/inbox')).json.requests.length, { timeout: 20_000 }).toBe(0)
         await expect(inboxPage.locator('[data-inbox-request]')).toHaveCount(0, { timeout: 20_000 })
     })

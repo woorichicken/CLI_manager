@@ -23,6 +23,12 @@ import {
 import { CdpProxy, HIDDEN_CAPTURE } from './cdp/cdpProxy'
 import { BROWSER_WORLD_ID, CANCEL_PICK_SCRIPT, escapeReturnScript, focusForFillScript, locateScript, PICK_SCRIPT, snapshotScript, zoomWheelScript } from './browserScripts'
 
+const NAVIGATE_WAIT_MS = 10_000
+/** Chromium's ERR_ABORTED. */
+export const NAVIGATION_ABORTED = -3
+/** ERR_FAILED: what `loadURL` gives for a load that stops without a page — a download, a 204, Stop (Electron 39). */
+const NAVIGATION_STOPPED = -2
+
 export class BrowserError extends Error {
     constructor(readonly status: number, readonly code: string, message: string) {
         super(message)
@@ -245,8 +251,24 @@ export class BrowserService {
         const url = normalizeBrowserUrl(raw)
         if (!url) throw new BrowserError(400, 'bad_url', 'Only http and https addresses open in the Browser tab.')
         const guest = holder ? await this.held(id, holder) : await this.guest(id)
-        void guest.loadURL(url).catch(() => undefined)
-        return this.tab(id)
+        const tab = this.tab(id)
+        const loading = guest.loadURL(url)
+        if (!holder) void loading.catch(() => undefined)
+        else {
+            await this.opened(loading, url)
+            if (this.tabs.includes(tab)) this.stillHeld(id, holder)
+        }
+        return tab
+    }
+
+    private async opened(loading: Promise<void>, url: string): Promise<void> {
+        let limit: ReturnType<typeof setTimeout> | undefined
+        const failed = await Promise.race([
+            loading.then(() => null, (error: { errno?: number; code?: string }) => (error.errno === NAVIGATION_ABORTED || error.errno === NAVIGATION_STOPPED ? null : error.code || 'unknown error')),
+            new Promise<null>((resolve) => { limit = setTimeout(() => resolve(null), NAVIGATE_WAIT_MS) })
+        ])
+        clearTimeout(limit)
+        if (failed) throw new BrowserError(409, 'page_not_loaded', `${url} did not open: ${failed}.`)
     }
 
     async history(id: string, direction: BrowserHistoryStep): Promise<void> {

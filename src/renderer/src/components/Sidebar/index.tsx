@@ -34,6 +34,7 @@ import { SidebarBots } from './SidebarBots'
 import { SidebarHostCatalog } from './SidebarHostCatalog'
 import { mergedForest } from '../../utils/otherMacs'
 import { useHostCatalogHosts } from '../../hooks/useHostCatalog'
+import type { NewRemoteSessionRequest } from '../../../../shared/remoteSession'
 import type { HostCatalogRow } from '../../../../shared/hostCatalog'
 import { isSessionWorkRole } from '../../../../shared/sessionLabels'
 import { remoteBotKey } from '../../../../shared/remoteBots'
@@ -166,7 +167,7 @@ interface SidebarProps {
     onSelect: (workspace: Workspace, session: TerminalSession) => void
     onAddWorkspace: () => void
     onRemoveWorkspace: (id: string) => void
-    onAddSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host?: string; hostId?: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }) => Promise<TerminalSession | undefined>
+    onAddSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: NewRemoteSessionRequest) => Promise<TerminalSession | undefined>
     onAddWorktreeWorkspace: (parentWorkspaceId: string, branchName: string) => void
     onRemoveSession: (workspaceId: string, sessionId: string, skipConfirm?: boolean, landing?: SessionLanding) => Promise<void>
     onCreatePlayground: () => void
@@ -1255,10 +1256,14 @@ export function Sidebar({
                             )
                             const hasRunning = runningChecks.some(c => c.running)
 
-                            if (hasRunning) {
+                            const hidden = workspace.sessions.filter(s => s.putAway && !s.remote?.hostOwned && !s.fromOtherMac).length
+
+                            if (hasRunning || hidden > 0) {
                                 const confirmed = await showConfirm(
                                     'Terminate All Terminals',
-                                    'Some terminals have running processes. Are you sure you want to terminate all?'
+                                    (hasRunning ? 'Some terminals have running processes. ' : '') +
+                                    'Are you sure you want to terminate all?' +
+                                    (hidden > 0 ? ` ${hidden} of them ${hidden === 1 ? 'is' : 'are'} hidden.` : '')
                                 )
                                 if (!confirmed) return
                             }

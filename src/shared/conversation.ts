@@ -224,6 +224,7 @@ export interface PromptMenu {
      * choice): the card then only offers "Answer in Terminal".
      */
     answerable: boolean
+    deleteCommandCut?: true
     /** Main only, no view is sent it: a plan approval's rows on screen, all of them or not, and the end of its file's name. */
     plan?: { whole: boolean; rows: string[]; first: boolean; last: boolean; fileNameEnd: string | null }
     /** This dialog whichever option is highlighted — a hash, like `signature`: the words may carry a key. */
@@ -841,6 +842,7 @@ export interface ChatTransport {
      * be shown with openFile.
      */
     fetchRemoteFile?(sessionId: string, path: string, line?: number): Promise<RemoteFileResult>
+    remoteAttachmentUrl?(sessionId: string, path: string): Promise<string | null>
     openRemoteFile?(sessionId: string, path: string, line?: number): void
     /** A remote session's chat: writes an attached file on the host and answers the host's path. Absent: attaching is refused there. */
     uploadRemoteAttachment?(sessionId: string, file: File): Promise<AttachResult>

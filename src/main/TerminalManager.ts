@@ -635,7 +635,7 @@ export class TerminalManager {
             client = this.remoteClientFactory!(target)
             const made = client
             made.onConnection = (connected) => {
-                for (const [id, host] of this.remotePtys) if (host === target) this.onRemoteConnection?.(id, connected)
+                for (const [id, host] of this.remotePtys) if (!connected && host === target && this.isAlive(id)) this.onRemoteConnection?.(id, false)
             }
             this.remoteDaemons.set(target, made)
         }
@@ -2006,7 +2006,9 @@ export class TerminalManager {
         if (!pty || this.remotePtys.has(id)) return null
         const rows = await readAgentProcesses()
         if (!rows || this.terminals.get(id) !== pty) return null
-        const front = selectForegroundAgentProcess(rows, pty.pid)
+        // a program of the bot's own choosing is matched by its name, whatever agent it runs
+        const versions = expectedAgent !== null
+        const front = selectForegroundAgentProcess(rows, pty.pid, versions)
         if (!front) return null
         const name = basename(front.command).replace(/^-/, '')
         const expected = basename(command?.trim().split(/\s+/)[0] ?? '')
@@ -2016,7 +2018,7 @@ export class TerminalManager {
             if (hasCompany(front, pty.pid, rows) && await this.foregroundReader(id) === 'program') return null
             return { shellSince: front.startedAt }
         }
-        const agent = classifyAgentProcess(front)
+        const agent = classifyAgentProcess(front, versions)
         // Conditional runs supply an agent or null for a custom executable. Webhooks omit the expectation.
         if (expectedAgent !== undefined && agent !== expectedAgent) return null
         if (expected === 'claude' || expected === 'codex') {
@@ -2027,9 +2029,10 @@ export class TerminalManager {
         return `${front.pid}:${front.startedAt}`
     }
 
-    /** Terminals with nothing but their shell, from one `ps` for all of them that later readers share until it is `maxAgeMs` old. */
+    /** Terminals with nothing but their shell, from one `ps` for all of them that later readers share until it is `maxAgeMs` old. None when it takes longer than that; the next one starts after it ends. */
     async shellsLeft(maxAgeMs: number): Promise<Set<string>> {
-        if (Date.now() - this.processes.at > maxAgeMs) this.processes = { at: Date.now(), rows: readAgentProcesses() }
+        const now = Date.now()
+        if (now - this.processes.at > maxAgeMs) this.processes = { at: Infinity, rows: Promise.race([readAgentProcesses().finally(() => { this.processes.at = now }), new Promise<null>((resolve) => setTimeout(resolve, maxAgeMs, null).unref())]) }
         const rows = await this.processes.rows ?? [], parents = new Set(rows.map(({ ppid }) => ppid))
         return new Set([...this.terminals].flatMap(([id, { pid }]) => !this.remotePtys.has(id) && !parents.has(pid) && rows.some((row) => row.pid === pid && row.tpgid === pid && isShellInput(row, pid, rows)) ? [id] : []))
     }
@@ -2283,6 +2286,7 @@ export class TerminalManager {
                 this.events.emit('resized', id, hostCols, hostRows, true)
                 this.tellHostSize(id)
             }
+            ;(ptyProcess as DaemonPty).onAvailability = (running) => void (this.remotePtys.has(id) && this.isAlive(id) && this.onRemoteConnection?.(id, running))
             ;(ptyProcess as DaemonPty).onInputLost = () => this.wordsDroppedAt.set(id, performance.now())
             ;(ptyProcess as DaemonPty).onGap = (dropped) => this.events.emit('outputGap', id, dropped)
             // After a gap or a dropped connection the daemon's copy is the whole history again: main's mirror takes it

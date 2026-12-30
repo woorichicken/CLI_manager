@@ -258,8 +258,8 @@ the session has no visible row. Revealing a bot returns to Bots and switching vi
 Switching views stops a pending sidebar wake from taking the screen. Its error still appears under
 the bot and a Talk started on the Bots tab still opens.
 
-The unselected button counts waiting leads or questions for visible bots. A folded phone group shows
-both counts. Show Session Status controls the Mac’s dots and waiting lead count. Bot questions
+Each button counts what waits on its side: questions for visible bots, waiting leads. Both counts
+show whichever side is chosen. Show Session Status controls the Mac’s dots and waiting lead count. Bot questions
 always count. The phone keeps its own dots and counts regardless of the Mac’s status settings.
 Opening a lead in Chat focuses the composer on the Mac and leaves the phone keyboard down.
 The phone uses the existing sessions response for lead IDs and descendant counts, even with Tree

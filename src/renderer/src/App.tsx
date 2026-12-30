@@ -1,7 +1,8 @@
 import React, { useLayoutEffect, useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { flushSync } from 'react-dom'
 import { endPickingOutside } from './utils/starred'
-import { setRemoteHostNames } from '../../shared/remoteSession'
+import { SendCodeError } from './components/NewSessionDialog'
+import { setRemoteHostNames, type NewRemoteSessionRequest } from '../../shared/remoteSession'
 import { SessionLabelsHost } from './components/Sidebar/SessionLabelsDialog'
 import { StarWindow } from './components/StarWindow'
 import { SendToAgentHost } from './components/SendToAgentDialog'
@@ -92,6 +93,7 @@ import { PluginsHeaderButton } from './components/Plugins/PluginsHeaderButton'
 import { PluginTabPage } from './components/Plugins/PluginTabPage'
 import { PluginHeaderButtons } from './components/Plugins/PluginHeaderButtons'
 import { PluginInstallRequests } from './components/Plugins/PluginInstallRequests'
+import { PageTabCovered } from './hooks/usePageTabFocus'
 import { usePluginTabs, isAppPageTab, requestAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, NOTICES_TAB_ID, BOTS_TAB_ID, MEMOS_TAB_ID, CHECKLISTS_TAB_ID, INBOX_TAB_ID, browserTabOfPage, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
 import { BrowserPage, useBrowserState, type BrowserSessionChoice } from './components/Browser/BrowserPage'
 import { chatPreferencesOf } from '../../shared/conversation'
@@ -264,14 +266,17 @@ function App() {
     useLayoutEffect(() => {
         void window.api.browser.shown(shownBrowserTab)
     }, [shownBrowserTab])
-    const { open: openPage, showBrowser } = pluginTabs
+    const { open: openPage, showBrowser, backFromBrowser } = pluginTabs
+    const onBrowserEscape = useCallback(() => backFromBrowser('escape'), [backFromBrowser])
     const selectPageTab = useCallback((pageId: string, title: string): void => {
         const browserId = browserTabOfPage(pageId)
         if (browserId) {
+            // Main may still be processing a previous click, even if this tab looks active.
             void window.api.browser.select(browserId)
-            showBrowser()
+            if (pageId === pluginTabs.activeId) noteScreenChoice()
+            else showBrowser()
         } else openPage(pageId, title)
-    }, [openPage, showBrowser])
+    }, [openPage, showBrowser, pluginTabs.activeId])
     const openBlankBrowserTab = useCallback(async () => {
         noteScreenChoice()
         const choice = screenChoiceCount()
@@ -279,7 +284,7 @@ function App() {
         if (result.ok && screenChoiceCount() === choice) showBrowser()
     }, [showBrowser])
     const toggleBrowser = (): void => {
-        if (shownBrowserTab) pluginTabs.hide()
+        if (shownBrowserTab) backFromBrowser('header')
         else if (browserState.activeId) showBrowser()
         else void openBlankBrowserTab()
     }
@@ -306,15 +311,16 @@ function App() {
     // A page tab (Map, Board, Loop, System Monitor, Plugins, a plugin) sent back — Esc, ⌘⇧L again, ⌘W, the header
     // button — left the keyboard on the page's body: back to the session on screen (86fd5a37). A page giving way to
     // another page keeps it; a click that sent the page back (a sidebar row) has put it somewhere already.
-    const pageTabWasInFront = useRef(false)
+    const pageTabWasInFront = useRef<string | null>(null)
     /** …or the Control API did, showing the session under it: what was typed on the page is not for that session. */
     const apiSentPageBack = useRef(false)
     useEffect(() => {
-        const inFront = Boolean(pluginTabs.activeId)
+        const page = pageTabWasInFront.current
+        const pageStopped = page !== null && !isAppPageTab(page) && !pluginsWithPanel(pluginsOverview).has(page)
         // the input it came from only: a session that came forward meanwhile (the Control API's focus) gets no keyboard
-        if (pageTabWasInFront.current && !inFront && !apiSentPageBack.current) returnFocusToSession()
+        if (page && !pluginTabs.activeId && !apiSentPageBack.current && !pageStopped) returnFocusToSession()
         apiSentPageBack.current = false
-        pageTabWasInFront.current = inFront
+        pageTabWasInFront.current = pluginTabs.activeId
     }, [pluginTabs.activeId])
 
     // Fullscreen terminal mode (for separate window)
@@ -1882,10 +1888,11 @@ function App() {
         }, 300)
     }
 
-    const handleAddSession = async (workspaceId: string, type: 'regular' | 'worktree' = 'regular', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host?: string; hostId?: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }): Promise<TerminalSession | undefined> => {
+    const handleAddSession = async (workspaceId: string, type: 'regular' | 'worktree' = 'regular', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: NewRemoteSessionRequest): Promise<TerminalSession | undefined> => {
         noteScreenChoice()
         const result = await window.api.addSession(workspaceId, type, branchName, initialCommand, sessionName, templateId, remote)
         if (!result) return undefined
+        if (remote?.sendCode && !result.success && result.error) throw new SendCodeError(result.error)
 
         if (result.success && result.data) {
             const newSession = result.data
@@ -1981,15 +1988,19 @@ function App() {
     // ⌘[ ] and ⌘⇧[ ] walk the sessions the sidebar lists: reply threads (1b965ad1) and Autocron's background
     // sessions are not among them, except one on screen (the active session or a split pane), which keeps its place.
     const sidebarThreadIds = useMemo(() => unlistedSessionIds(sessionRelations, workspaces), [sessionRelations, workspaces])
-    /** The sessions the sidebar would list, for its rail's count while it is closed. */
-    const listedSessionIds = useMemo(
-        () => showRail
-            ? sessionsInSidebarOrder(withoutThreadSessions(sortedWorkspaces, sidebarThreadIds), folders, settings.showWorktrees ?? true, playgroundShown(settings)).map(({ session }) => session.id)
-            : [],
-        [showRail, sortedWorkspaces, sidebarThreadIds, folders, settings.showWorktrees, settings.showPlayground]
-    )
     // reply threads only (not Autocron's hidden sessions): their chat starts no threads of its own (12bf830d)
     const replyThreadIds = useMemo(() => threadSessionIds(sessionRelations), [sessionRelations])
+    /** For the closed sidebar's rail count: the sessions the sidebar would list, and those it leaves out only because a person hid them. */
+    const railSessionIds = useMemo(
+        () => showRail
+            ? [
+                ...sessionsInSidebarOrder(withoutThreadSessions(sortedWorkspaces, sidebarThreadIds), folders, settings.showWorktrees ?? true, playgroundShown(settings)),
+                ...sessionsInSidebarOrder(sortedWorkspaces, folders, true, true)
+                    .filter(({ session }) => session.putAway && !session.hidden && !session.hostHidden && !replyThreadIds.has(session.id))
+            ].map(({ session }) => session.id)
+            : [],
+        [showRail, sortedWorkspaces, sidebarThreadIds, replyThreadIds, folders, settings.showWorktrees, settings.showPlayground]
+    )
     const threadOrigins = useMemo(() => threadOriginsOf(sessionRelations, workspaces), [sessionRelations, workspaces])
     useEffect(() => {
         if (!isMainAppWindow) return
@@ -2192,7 +2203,9 @@ function App() {
         const hiddenBelow = countHiddenBelow(sessionRelations, sessionId, sortedWorkspaces, folders)
         // The running-process question is skipped when already confirmed (⌘W); the one about the sessions under it is not.
         const running = skipConfirm ? false : await window.api.hasRunningProcess(sessionId)
-        const prompt = endSessionPrompt(sessionOwnerById.get(sessionId)?.session.name ?? 'this session', below.map(entry => entry.session.name), running, hiddenBelow)
+        const current = sessionOwnerById.get(sessionId)?.session
+        const sessions = below.map(entry => entry.session)
+        const prompt = endSessionPrompt(current?.name ?? 'this session', sessions.map(session => session.name), running, hiddenBelow, current ? [current, ...sessions] : sessions)
         let ids = [sessionId]
         if (prompt) {
             const { response } = await window.api.showMessageBox(prompt)
@@ -2668,7 +2681,7 @@ function App() {
                         <InboxButton placement="rail" inFront={inboxInFront} onToggle={toggleInbox} />
                     }
                     activePageId={pluginTabs.activeId}
-                    sessionIds={listedSessionIds}
+                    sessionIds={railSessionIds}
                     showBots={showBots}
                     bots={shownBots}
                     hiddenBots={hiddenBots}
@@ -2964,156 +2977,148 @@ function App() {
                         {/* Plugin pages as tabs (decision 0016) — over the terminals, which keep their size underneath */}
                         {/* By id, not the tab order: a drag in the tab row (fb-1203 d9eeace2) must not move these nodes —
                             a moved iframe reloads its plugin page. They all cover the same box, so the order shows nothing. */}
-                        {[...pluginTabs.tabs].sort((a, b) => (a.pluginId < b.pluginId ? -1 : a.pluginId > b.pluginId ? 1 : 0)).map((tab) => tab.pluginId === BOARD_TAB_ID ? (
-                            <BoardPage
-                                key={tab.pluginId}
-                                active={tab.pluginId === pluginTabs.activeId}
-                                workspaces={sortedWorkspaces}
-                                folders={folders}
-                                showWorktrees={settings.showWorktrees ?? true}
-                                showPlayground={playgroundShown(settings)}
-                                showBots={showBots}
-                                hiddenBots={hiddenBots}
-                                linkSchemes={settings.terminalLinkSchemes}
-                                onShowSession={(id) => showSessions([id])}
-                                onPin={handleToggleSessionPin}
-                                onOpenMap={openMapAround}
-                                fontSize={settings.fontSize}
-                                chatPreferences={chatPreferences}
-                                onRenameSession={renameSessionById}
-                                onSessionLink={handleSessionLink}
-                                onPeekChange={(id) => setPagePeek(tab.pluginId, id)}
-                            />
-                        ) : tab.pluginId === MAP_TAB_ID ? (
-                            <MapPage
-                                key={tab.pluginId}
-                                active={tab.pluginId === pluginTabs.activeId}
-                                scope={mapScope}
-                                onScope={setMapScope}
-                                workspaces={sortedWorkspaces}
-                                folders={folders}
-                                showWorktrees={settings.showWorktrees ?? true}
-                                showPlayground={playgroundShown(settings)}
-                                viewedSessionId={viewedSessionId}
-                                templates={customTemplates}
-                                onCreateSession={async (workspaceId, template, name) =>
-                                    (await handleAddSession(workspaceId, 'regular', undefined, template.command, name || template.name, template.id))?.id
-                                }
-                                onShowSessions={(ids) => {
-                                    showSessions(ids)
-                                    // a session already on screen changes nothing there: send the tab back by hand
-                                    pluginTabs.hide()
-                                }}
-                                onShowBeside={showBeside}
-                                onBack={pluginTabs.hide}
-                                fontSize={settings.fontSize}
-                                chatPreferences={chatPreferences}
-                                onRenameSession={renameSessionById}
-                                onSessionLink={handleSessionLink}
-                                onPeekChange={(id) => setPagePeek(tab.pluginId, id)}
-                            />
-                        ) : tab.pluginId === MEMOS_TAB_ID ? (
-                            <MemosPage
-                                key={tab.pluginId}
-                                active={tab.pluginId === pluginTabs.activeId}
-                                workspaces={sortedWorkspaces}
-                                folders={folders}
-                                paper={memoPaper}
-                                onShowSession={(id) => {
-                                    showSessions([id])
-                                    pluginTabs.hide()
-                                }}
-                                onBack={pluginTabs.hide}
-                            />
-                        ) : tab.pluginId === INBOX_TAB_ID ? (
-                            <InboxPage
-                                key={tab.pluginId}
-                                active={inboxInFront}
-                                opening={inboxOpening}
-                                workspaces={workspaces}
-                                linkSchemes={settings.terminalLinkSchemes}
-                                fontSize={settings.fontSize}
-                                preferences={chatPreferences}
-                                onRename={renameSessionById}
-                                onSessionLink={handleSessionLink}
-                                onGoToSession={(id) => {
-                                    showSessions([id])
-                                    pluginTabs.hide()
-                                }}
-                                onBack={pluginTabs.hide}
-                            />
-                        ) : tab.pluginId === CHECKLISTS_TAB_ID ? (
-                            <ChecklistsPage
-                                key={tab.pluginId}
-                                active={tab.pluginId === pluginTabs.activeId}
-                                workspaces={workspaces}
-                                activeWorkspaceId={activeWorkspace?.id}
-                                onShowSession={(id) => {
-                                    showSessions([id])
-                                    pluginTabs.hide()
-                                }}
-                                onBack={pluginTabs.hide}
-                            />
-                        ) : tab.pluginId === MONITOR_TAB_ID ? (
-                            <SystemMonitorPage
-                                key={tab.pluginId}
-                                active={tab.pluginId === pluginTabs.activeId}
-                                onBack={pluginTabs.hide}
-                                openSessions={liveSessionIds}
-                                onShowSession={(id) => {
-                                    showSessions([id])
-                                    pluginTabs.hide()
-                                }}
-                            />
-                        ) : tab.pluginId === NOTICES_TAB_ID ? (
-                            <NoticesPage
-                                key={tab.pluginId}
-                                active={tab.pluginId === pluginTabs.activeId}
-                                workspaces={sortedWorkspaces}
-                                onShowSession={(id) => {
-                                    showSessions([id])
-                                    pluginTabs.hide()
-                                }}
-                                onBack={pluginTabs.hide}
-                            />
-                        ) : tab.pluginId === BOTS_TAB_ID ? (
-                            <BotsPage
-                                key={tab.pluginId}
-                                active={tab.pluginId === pluginTabs.activeId}
-                                workspaces={sortedWorkspaces}
-                                onShowSession={(id) => {
-                                    showSessions([id])
-                                    pluginTabs.hide()
-                                }}
-                                onBack={pluginTabs.hide}
-                            />
-                        ) : tab.pluginId === PLUGINS_TAB_ID ? (
-                            <PluginsPage
-                                key={tab.pluginId}
-                                active={tab.pluginId === pluginTabs.activeId}
-                                onBack={pluginTabs.hide}
-                            />
-                        ) : tab.pluginId === LOOP_TAB_ID ? (
-                            <LoopPage
-                                key={tab.pluginId}
-                                active={tab.pluginId === pluginTabs.activeId}
-                                terminalFontSize={terminalFontSize}
-                                onBack={pluginTabs.hide}
-                                reveal={loopReveal}
-                            />
-                        ) : isAppPageTab(tab.pluginId) ? null : (
-                            <PluginTabPage
-                                key={tab.pluginId}
-                                pluginId={tab.pluginId}
-                                title={tab.title}
-                                active={tab.pluginId === pluginTabs.activeId}
-                                onOpenBeside={docPanes.blockedReason ? null : () => {
-                                    if (docPanes.placeBeside({ path: '', plugin: { id: tab.pluginId, title: tab.title } })) pluginTabs.close(tab.pluginId)
-                                }}
-                                besideBlockedReason={docPanes.blockedReason}
-                                onClose={() => pluginTabs.close(tab.pluginId)}
-                            />
-                        ))}
+                        {[...pluginTabs.tabs].sort((a, b) => (a.pluginId < b.pluginId ? -1 : a.pluginId > b.pluginId ? 1 : 0)).map((tab) => {
+                            const page = tab.pluginId === BOARD_TAB_ID ? (
+                                <BoardPage
+                                    active={tab.pluginId === pluginTabs.activeId}
+                                    workspaces={sortedWorkspaces}
+                                    folders={folders}
+                                    showWorktrees={settings.showWorktrees ?? true}
+                                    showPlayground={playgroundShown(settings)}
+                                    showBots={showBots}
+                                    hiddenBots={hiddenBots}
+                                    linkSchemes={settings.terminalLinkSchemes}
+                                    onShowSession={(id) => showSessions([id])}
+                                    onPin={handleToggleSessionPin}
+                                    onOpenMap={openMapAround}
+                                    fontSize={settings.fontSize}
+                                    chatPreferences={chatPreferences}
+                                    onRenameSession={renameSessionById}
+                                    onSessionLink={handleSessionLink}
+                                    onPeekChange={(id) => setPagePeek(tab.pluginId, id)}
+                                />
+                            ) : tab.pluginId === MAP_TAB_ID ? (
+                                <MapPage
+                                    active={tab.pluginId === pluginTabs.activeId}
+                                    scope={mapScope}
+                                    onScope={setMapScope}
+                                    workspaces={sortedWorkspaces}
+                                    folders={folders}
+                                    showWorktrees={settings.showWorktrees ?? true}
+                                    showPlayground={playgroundShown(settings)}
+                                    viewedSessionId={viewedSessionId}
+                                    templates={customTemplates}
+                                    onCreateSession={async (workspaceId, template, name) =>
+                                        (await handleAddSession(workspaceId, 'regular', undefined, template.command, name || template.name, template.id))?.id
+                                    }
+                                    onShowSessions={(ids) => {
+                                        showSessions(ids)
+                                        // a session already on screen changes nothing there: send the tab back by hand
+                                        pluginTabs.hide()
+                                    }}
+                                    onShowBeside={showBeside}
+                                    onBack={pluginTabs.hide}
+                                    fontSize={settings.fontSize}
+                                    chatPreferences={chatPreferences}
+                                    onRenameSession={renameSessionById}
+                                    onSessionLink={handleSessionLink}
+                                    onPeekChange={(id) => setPagePeek(tab.pluginId, id)}
+                                />
+                            ) : tab.pluginId === MEMOS_TAB_ID ? (
+                                <MemosPage
+                                    active={tab.pluginId === pluginTabs.activeId}
+                                    workspaces={sortedWorkspaces}
+                                    folders={folders}
+                                    paper={memoPaper}
+                                    onShowSession={(id) => {
+                                        showSessions([id])
+                                        pluginTabs.hide()
+                                    }}
+                                    onBack={pluginTabs.hide}
+                                />
+                            ) : tab.pluginId === INBOX_TAB_ID ? (
+                                <InboxPage
+                                    active={inboxInFront}
+                                    opening={inboxOpening}
+                                    workspaces={workspaces}
+                                    linkSchemes={settings.terminalLinkSchemes}
+                                    fontSize={settings.fontSize}
+                                    preferences={chatPreferences}
+                                    onRename={renameSessionById}
+                                    onSessionLink={handleSessionLink}
+                                    onGoToSession={(id) => {
+                                        showSessions([id])
+                                        pluginTabs.hide()
+                                    }}
+                                    onBack={pluginTabs.hide}
+                                />
+                            ) : tab.pluginId === CHECKLISTS_TAB_ID ? (
+                                <ChecklistsPage
+                                    active={tab.pluginId === pluginTabs.activeId}
+                                    workspaces={workspaces}
+                                    activeWorkspaceId={activeWorkspace?.id}
+                                    onShowSession={(id) => {
+                                        showSessions([id])
+                                        pluginTabs.hide()
+                                    }}
+                                    onBack={pluginTabs.hide}
+                                />
+                            ) : tab.pluginId === MONITOR_TAB_ID ? (
+                                <SystemMonitorPage
+                                    active={tab.pluginId === pluginTabs.activeId}
+                                    onBack={pluginTabs.hide}
+                                    openSessions={liveSessionIds}
+                                    onShowSession={(id) => {
+                                        showSessions([id])
+                                        pluginTabs.hide()
+                                    }}
+                                />
+                            ) : tab.pluginId === NOTICES_TAB_ID ? (
+                                <NoticesPage
+                                    active={tab.pluginId === pluginTabs.activeId}
+                                    workspaces={sortedWorkspaces}
+                                    onShowSession={(id) => {
+                                        showSessions([id])
+                                        pluginTabs.hide()
+                                    }}
+                                    onBack={pluginTabs.hide}
+                                />
+                            ) : tab.pluginId === BOTS_TAB_ID ? (
+                                <BotsPage
+                                    active={tab.pluginId === pluginTabs.activeId}
+                                    workspaces={sortedWorkspaces}
+                                    onShowSession={(id) => {
+                                        showSessions([id])
+                                        pluginTabs.hide()
+                                    }}
+                                    onBack={pluginTabs.hide}
+                                />
+                            ) : tab.pluginId === PLUGINS_TAB_ID ? (
+                                <PluginsPage
+                                    active={tab.pluginId === pluginTabs.activeId}
+                                    onBack={pluginTabs.hide}
+                                />
+                            ) : tab.pluginId === LOOP_TAB_ID ? (
+                                <LoopPage
+                                    active={tab.pluginId === pluginTabs.activeId}
+                                    terminalFontSize={terminalFontSize}
+                                    onBack={pluginTabs.hide}
+                                    reveal={loopReveal}
+                                />
+                            ) : isAppPageTab(tab.pluginId) ? null : (
+                                <PluginTabPage
+                                    pluginId={tab.pluginId}
+                                    title={tab.title}
+                                    active={tab.pluginId === pluginTabs.activeId}
+                                    onOpenBeside={docPanes.blockedReason ? null : () => {
+                                        if (docPanes.placeBeside({ path: '', plugin: { id: tab.pluginId, title: tab.title } })) pluginTabs.close(tab.pluginId)
+                                    }}
+                                    besideBlockedReason={docPanes.blockedReason}
+                                    onClose={() => pluginTabs.close(tab.pluginId)}
+                                />
+                            )
+                            return <PageTabCovered key={tab.pluginId} value={tab.pluginId === pluginTabs.coveredId}>{page}</PageTabCovered>
+                        })}
                         {/* One host for every web page's tab: a webview never moves, so a page never reloads */}
                         {browserState.tabs.length > 0 && (
                             <BrowserPage
@@ -3121,7 +3126,7 @@ function App() {
                                 shownId={shownBrowserTab}
                                 state={browserState}
                                 sessions={browserSessions}
-                                onBack={pluginTabs.hide}
+                                onBack={onBrowserEscape}
                                 onNewTab={() => void openBlankBrowserTab()}
                                 onInsert={insertBrowserPick}
                             />
@@ -3549,6 +3554,7 @@ function App() {
                     }}
                     onCancel={() => setConfirmationModal(prev => ({ ...prev, isOpen: false }))}
                     isDangerous={true}
+                    holdsFocus
                     confirmText="Delete"
                 />
             )}

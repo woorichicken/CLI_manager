@@ -8,7 +8,7 @@ import { shortLink } from '../components/Inbox/inboxFormat'
 import { formatAgo } from '../utils/board'
 import { chatPath, PhoneApiError, postJson, sendToMac, writeLimit } from './api'
 import { PhoneBotFace } from './PhoneBotFace'
-import { PhoneWorkDraft, useHasDraft, useWorkDrafts, type DraftSent, type SentWords } from './PhoneWorkDraft'
+import { PhoneUnavailableWorkDraft, PhoneWorkDraft, useHasDraft, useWorkDrafts, type DraftSent, type SentWords } from './PhoneWorkDraft'
 import { PhoneWorkLine, type OpenLine } from './PhoneWorkLine'
 
 const NO_ANSWER = 'The Mac did not answer.'
@@ -79,7 +79,7 @@ function ReplyBox({ draftKey, turn, session, canFinish, run, onClose, onChanged 
         onChanged(`${answer.notice ?? (answer.status === 'queued' ? `Queued — ${session.name} gets it when its turn ends.` : `Sent to ${session.name}.`)}${left}`)
         return { back: false }
     }
-    return <PhoneWorkDraft draftKey={draftKey} sessionId={session.id} name={turn ? nameOf(turn) : null} noun="answer" label={`Reply to ${session.name}`} testId="phone-work-reply" run={run} onSend={send} />
+    return <PhoneWorkDraft draftKey={draftKey} session={session} name={turn ? nameOf(turn) : null} noun="answer" label={`Reply to ${session.name}`} testId="phone-work-reply" run={run} onSend={send} />
 }
 
 /** `turn` undefined: it has gone, and words written for it have not. */
@@ -134,8 +134,9 @@ function TurnRow({ rowKey, turn, session, open, ...props }: YourTurnProps & { ro
 
 type YourTurnProps = TurnsProps & { open: OpenLine }
 
-export function PhoneYourTurn({ turns, section, ...props }: YourTurnProps & {
+export function PhoneYourTurn({ turns, unavailableDraftKeys, section, ...props }: YourTurnProps & {
     turns: readonly PhoneWorkTurn[]
+    unavailableDraftKeys: readonly string[]
     section: (name: string, title: string, count: number, children: ReactNode) => ReactNode
 }) {
     const drafts = useWorkDrafts()
@@ -146,6 +147,7 @@ export function PhoneYourTurn({ turns, section, ...props }: YourTurnProps & {
         const session = props.sessions.get(sessionId)
         return session ? [<TurnRow key={key} {...props} rowKey={key} turn={turn} session={session} />] : []
     })
+    shown.push(...unavailableDraftKeys.map((key) => <PhoneUnavailableWorkDraft key={key} draftKey={key} />))
     return shown.length > 0 ? <>{section('your-turn', 'Your turn', shown.length, shown)}</> : null
 }
 

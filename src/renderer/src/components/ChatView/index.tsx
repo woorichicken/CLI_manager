@@ -21,7 +21,7 @@ import { PromptCard } from './PromptCard'
 import { QueuedMessages, type QueuedMessagesHandle } from './QueuedMessages'
 import { useConversation } from './useConversation'
 import { useElapsed } from './WorkBlock'
-import { ChatActionsContext, onChatCommand, type ChatActions, type GalleryImage } from './chatContext'
+import { ChatActionsContext, onChatCommand, remotePictureReader, type ChatActions, type GalleryImage } from './chatContext'
 import { ForkDialog, ForkNotice, type ForkProgress, type ForkTarget } from './ForkDialog'
 import { groupThreadsByTurn, threadsForTurn, type ThreadGroups } from './threadGroups'
 import { answerOpening, answerText, hasEarlierThreadReplies, replyForThread, replyQuote, turnsAfterFork } from './threadTurns'
@@ -319,12 +319,11 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
             const requested = ++revision
             void transport.getThreads!(sessionId).then((next) => {
                 if (alive && revision === requested) {
+                    writingInThread.current = Boolean(document.activeElement?.closest<HTMLTextAreaElement>('[data-testid="chat-thread-panel"] :is(textarea, input)')?.value)
                     setThreads(next)
                     setThreadsLoaded(true)
                 }
-            }).catch(() => {
-                if (alive && revision === requested) setThreads([])
-            })
+            }).catch(() => undefined)
         }
         refreshThreads.current = load
         const off = transport.subscribeThreads?.(sessionId, load)
@@ -341,7 +340,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     }, [sessionId])
     // The sidebar's Threads list opens a panel in a view that is already on screen.
     useEffect(() => sidePanel ? onOpenThreadChange(sessionId, setSelectedThreadId) : undefined, [sessionId, sidePanel])
-    const closeThread = useCallback((): void => {
+    const writingInThread = useRef(false)
+    const closeThread = useCallback((byPerson = true): void => {
         // a reveal still waiting for this panel goes with it — it must not move the chat later
         clearThreadReveal(sessionId)
         setOpenThread(sessionId, null)
@@ -349,7 +349,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         // typing in a memo (it moves out of the closing card's chat, fb-1204 7d23416f): the memo keeps the keyboard
         const active = document.activeElement
         if (active instanceof HTMLElement && active.closest('[data-session-memo-panel]')) return
-        window.setTimeout(() => composer.current?.focus(), 0)
+        if (byPerson) window.setTimeout(() => composer.current?.focus(), 0)
     }, [sessionId])
     const selectedThread = sidePanel ? threads.find((thread) => thread.childId === selectedThreadId) : undefined
     // While a thread card is open, this session's memo is drawn in the chat on the left of the card, and the card
@@ -365,7 +365,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     /** a fork's «Show» pressed before the new thread reached the list (551ee952) */
     const [showingFork, setShowingFork] = useState<string | null>(null)
     useEffect(() => {
-        if (threadsLoaded && selectedThreadId && !selectedThread) closeThread()
+        if (threadsLoaded && selectedThreadId && !selectedThread) closeThread(!writingInThread.current)
     }, [threadsLoaded, selectedThreadId, selectedThread, closeThread])
     // the latest link handler without restarting the wait on every render (App passes a new one each time)
     const sessionLink = useRef(onSessionLink)
@@ -628,10 +628,16 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const drawsDocuments = preferences.inlineDocuments === true && canOpenFiles && Boolean(transport.openDocument)
     const snapshotAgent = snapshot?.agent ?? null
     const [wantedReply, setWantedReply] = useState<ReplyTo | null>(null)
+    const remoteAttachmentUrl = useMemo(
+        () => remoteHost && canOpenFiles && !phone ? remotePictureReader(transport, sessionId) : undefined,
+        [remoteHost, canOpenFiles, phone, transport, sessionId, snapshot?.conversationId]
+    )
     const actions = useMemo<ChatActions>(
         () => ({
             sessionId,
             transport,
+            remoteHost,
+            remoteAttachmentUrl,
             openPath: (target: string, mode?: ChatOpenMode) => {
                 if (!canOpenFiles) return
                 const { path, line } = fileLineTarget(target)
@@ -685,7 +691,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
             openGallery: (images, index) => setGallery({ images, index }),
             replies: { agentName: snapshotAgent ? NAMES[snapshotAgent] : 'The agent', show: setWantedReply }
         }),
-        [sessionId, transport, cwd, home, canOpenFiles, remoteHost, onSessionLink, touch, drawsDocuments, snapshotAgent]
+        [sessionId, transport, cwd, home, canOpenFiles, remoteHost, remoteAttachmentUrl, onSessionLink, touch, drawsDocuments, snapshotAgent]
     )
 
     const sendText = useCallback(
@@ -855,7 +861,12 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                   }
               }
             : undefined
-    const promptOptions = prompt ? (prompt.answerable && !prompt.multi ? prompt.options.flatMap((option) => (option.number !== null && !option.custom ? [option.number] : [])) : []) : null
+    // Keep the number for this signature, but neither the card nor Enter can confirm it while blocked.
+    const activePick = prompt?.answerable && !prompt.multi ? picked : null
+    const promptOptions = !prompt ? null
+        : !prompt.answerable ? 'terminal'
+        : prompt.multi ? []
+        : prompt.options.flatMap((option) => (option.number !== null && !option.custom ? [option.number] : []))
 
     // a latch made before the record had the stopped turn: bound by the first person's turn after it, or dropped
     useEffect(() => {
@@ -1261,7 +1272,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                                 transport={transport}
                                 onOpenTerminal={() => onOpenTerminal()}
                                 onAnswered={refresh}
-                                picked={picked}
+                                picked={activePick}
                                 pickProblem={pickProblem?.signature === prompt.signature ? pickProblem.text : null}
                                 onConfirmPick={() => void confirmPick()}
                                 onCancelPick={() => setPicked(null)}
@@ -1307,7 +1318,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                             readingConversation={snapshot?.sessionId !== sessionId}
                             promptDialog={prompt ? prompt.dialog ?? JSON.stringify([prompt.kind, prompt.question, prompt.options.map((o) => o.label)]) : null}
                             promptOptions={promptOptions}
-                            pendingPick={picked !== null}
+                            pendingPick={activePick !== null}
                             onTypedAnswer={typedAnswer}
                             onPick={setPicked}
                             onConfirmPick={() => void confirmPick()}
@@ -1383,7 +1394,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 )}
                 </div>
                 {selectedThread && (
-                    <ThreadPanel thread={selectedThread} onClose={closeThread}
+                    <ThreadPanel thread={selectedThread} onClose={() => closeThread()}
                         onRename={onRenameSession && !readOnly ? (name) => onRenameSession(selectedThread.childId, name) : undefined}
                         onEnd={onEndSession && !readOnly ? () => onEndSession(selectedThread.childId) : undefined}
                         onOpenSession={onSessionLink ? () => onSessionLink(`climanager://session/${selectedThread.childId}`) : undefined}>

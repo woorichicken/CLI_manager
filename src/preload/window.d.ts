@@ -1,3 +1,4 @@
+import type { NewRemoteSessionRequest, RemoteCodePreview } from '../shared/remoteSession'
 import type { UsageList } from '../shared/usageList'
 import { ElectronAPI } from '@electron-toolkit/preload'
 import type { ResourceAnswer, ResourceHistoryView, ResourceRange, ResourcesAtView, ResourcesNow } from '../shared/resources'
@@ -35,7 +36,9 @@ declare global {
             onWorkspaceReadDelay: (callback: (data: { folder: string; retry: boolean; treesDone?: boolean }) => void) => () => void
             syncWorktreeWorkspaces: (onlyFolder?: string, mode?: 'saved' | 'reload') => Promise<IPCResult<{ imported: number; removed: number; updated: number }>>
             addWorkspace: () => Promise<IPCResult<Workspace> | null>
-            addSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host?: string; hostId?: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }) => Promise<IPCResult<TerminalSession> | null>
+            remoteCodePreview: (workspaceId: string) => Promise<RemoteCodePreview | null>
+            cancelRemoteCode: (id: string) => void
+            addSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: NewRemoteSessionRequest) => Promise<IPCResult<TerminalSession> | null>
             getRemoteLaunchCommand: (sessionId: string) => Promise<string | undefined>
             listSshHosts: () => Promise<string[]>
             listRemoteHosts: () => Promise<import('../shared/remoteHosts').RemoteHost[]>
@@ -302,8 +305,10 @@ declare global {
                     matches: Array<{ start: number; end: number }>
                 }>;
                 method?: string;
-                error?: string
+                error?: string;
+                cancelled?: boolean
             }>
+            cancelContentSearch: () => void
             readFileContent: (filePath: string, maxSize?: number) => Promise<{
                 success: boolean;
                 content?: string;
@@ -444,7 +449,7 @@ declare global {
             addChecklistItem: (id: string, text: string) => Promise<boolean>
             updateChecklistItem: (id: string, itemId: string, patch: { text?: string; done?: boolean }) => Promise<boolean>
             removeChecklistItem: (id: string, itemId: string) => Promise<boolean>
-            setChecklistItemWork: (id: string, itemId: string, patch: { assignee?: string | null; status?: string }) => Promise<{ ok: true } | { ok: false; message: string }>
+            setChecklistItemWork: (id: string, itemId: string, patch: { assignee?: string | null; status?: string; due?: string | null; dueSeen?: string | null }) => Promise<{ ok: true } | { ok: false; message: string; changed?: true }>
             reopenChecklistQuestion: (id: string, itemId: string, answerId: string) => Promise<{ ok: true } | { ok: false; message: string }>
             answerChecklistItem: (id: string, itemId: string, text: string, askId?: string, anyway?: boolean | 'record') => Promise<{ ok: true } | { ok: false; message: string }>
             listBots: () => Promise<{ root: string; bots: BotView[] }>
@@ -499,6 +504,7 @@ declare global {
             cancelQueuedChat: (sessionId: string) => Promise<void>
             placeChatDraftInTerminal: (sessionId: string, text: string) => Promise<DraftToTerminalResult>
             fetchRemoteChatFile: (sessionId: string, path: string, maxBytes?: number, local?: import('../shared/conversation').LocalPreview) => Promise<import('../shared/conversation').RemoteFileResult>
+            readRemoteChatPicture: (sessionId: string, path: string) => Promise<string | null>
             uploadRemoteChatAttachment: (sessionId: string, name: string, bytes: Uint8Array) => Promise<AttachResult>
             takeTerminalDraft: (sessionId: string, returned?: string) => Promise<DraftFromTerminalResult>
             discardQueuedChat: (sessionId: string, id: string) => Promise<boolean>

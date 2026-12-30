@@ -9,6 +9,7 @@ const entry = `
 
     window.api = {
         agentCliStatus: async () => ({}),
+        remoteCodePreview: async () => null,
         listRemoteHosts: async () => [{ id: 'mini', name: 'Mini', enabled: true, target: 'mini', defaultCwd: '~/work' }],
         onRemoteHostsChanged: () => () => {},
         listRemoteTmuxSessions: async () => ({ sessions: [{ socket: 'default', name: 'docs', attached: 0 }] })

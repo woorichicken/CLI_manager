@@ -60,3 +60,8 @@ whose version has shipped, then deletes them in a commit that says what was done
   - **Waits for**: the release that carries slice 4, on every Mac the skill is used from.
   - **Do**: nothing in `clim.mjs` — the app passes the call on by itself. In the skill, drop «on june without `--on macmini-june`» for lists on other Macs, and say what `409 ambiguous_checklist` names.
   - **Do**: on the real Macs, check one item of the «CLI Manager 개선 제보» list from a Mac that does not have it, and uncheck it.
+
+- **`clim checklist due` · `add --due` · `show --by-due`, and `items` by deadline, finished ones last** (T2061, decision 0034 «Item deadlines across versions» — the `climanager-session` skill)
+  - **Waits for**: the release that carries the `checklist-item-due` feature, on the Mac the skill is used from.
+  - **Do**: merge the branch `feat/checklist-item-due` of the skills repository, and put that release's version where the branch says 1.70.0 if it is another one. Its own tests: `node --test clim.test.mjs`.
+  - **Not before**: it would only ever say that the app does not know item deadlines yet.

@@ -1,4 +1,4 @@
-import { app, shell, BrowserWindow, ipcMain, dialog, nativeImage, Tray, Menu, Notification, webContents, powerMonitor } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, dialog, nativeImage, Tray, Menu, Notification, webContents, powerMonitor, systemPreferences } from 'electron'
 import path, { join } from 'path'
 import { electronApp, is } from '@electron-toolkit/utils'
 import { autoUpdater } from 'electron-updater'
@@ -36,6 +36,7 @@ import { cronRev, SharedWorkRows } from './sharedWorkRows'
 import { HostSessionKeeper } from './HostSessionKeeper'
 import { maskSecretLines } from './maskSecrets'
 import { createPullRequest, ripgrepJson } from './textCommands'
+import { CANCELLED_SEARCH, WindowSearches } from './contentSearch'
 import { TailscaleStatus } from './phone/tailscaleStatus'
 import { AddMac } from './group/AddMac'
 import { remoteHostLabel, setRemoteHostNames } from '../shared/remoteSession'
@@ -47,7 +48,7 @@ import { aliasMac, idNow, liveRows, readGroupShown, type GroupTold } from '../sh
 import { askOverSsh, openOverSsh, tellOverSsh } from './group/groupOverSsh'
 import { ToldFolder } from './group/toldFolder'
 import { NoticeShare } from './NoticeShare'
-import { OWNER_CALLS_CLIENT, OwnerCalls, type OwnerCallsDeps } from './OwnerCalls'
+import { ITEM_CHANGED_CODE, OWNER_CALLS_CLIENT, OwnerCalls, type OwnerCallsDeps } from './OwnerCalls'
 import { SharedChecklists } from './SharedChecklists'
 import { SharedCrons } from './SharedCrons'
 import { SharedLoops } from './SharedLoops'
@@ -160,7 +161,8 @@ import { phoneListed } from './phone/phoneListed'
 import type { UsageList } from '../shared/usageList'
 import { UsageListReader } from './UsageListReader'
 import { AgentSwapReader, runAgentSwapInLoginShell } from './phone/phoneUsage'
-import { PHONE_ENDED_SESSION_CHANNEL } from '../shared/phone'
+import { PHONE_ENDED_SESSION_CHANNEL, PHONE_IMAGE_PREVIEW_BYTES } from '../shared/phone'
+import { fileFormat } from './phone/phoneFiles'
 import { EndedSessions } from './EndedSessions'
 import { ENDED_SESSIONS_CHANNEL, SESSION_RESTORED_CHANNEL, UNDO_END_MS } from '../shared/endedSessions'
 import { workspacesInLoadOrder } from './workspaceLoadOrder'
@@ -174,7 +176,7 @@ import { agentOfCommand, BUILTIN_AGENT_TEMPLATES, gettingStartedVisible, isProje
 import { OnboardingStore, SkillInstaller } from './Onboarding'
 import { isAgentCli, skillInstallFailure, type OnboardingFinish } from '../shared/onboarding'
 import { dockLocation } from './phone/phoneDock'
-import { BROWSER_PAGE_EXTENSIONS, FINDER_ALIAS_HEAD_BYTES, isFinderAlias, isWhatItsNameSays, opensInOwnApp } from '../shared/fileKinds'
+import { BROWSER_PAGE_EXTENSIONS, fileExtension, FINDER_ALIAS_HEAD_BYTES, IMAGE_EXTENSIONS, isFinderAlias, isWhatItsNameSays, opensInOwnApp } from '../shared/fileKinds'
 import { guardDocPreviewFrames, registerDocPreviewScheme, setupDocPreview } from './docPreviewProtocol'
 import { setupPlugins } from './plugins/pluginsSetup'
 import { setupBrowser } from './browser/browserSetup'
@@ -187,7 +189,9 @@ import { batchRemoteConversations, RemoteTranscripts } from './RemoteTranscripts
 import { codexRolloutCwd, RemoteCommands, type RemoteCommandsOptions } from './RemoteCommands'
 import type { RemoteTmuxRef } from '../shared/remoteSession'
 import { remoteTmuxSessionFor } from '../shared/remoteSession'
-import { normalizeRemoteTarget, type RemoteTarget } from '../shared/remoteSession'
+import { RemoteCodeError, sendRemoteCode, stopCodeUploads } from './RemoteCode'
+import { remoteCodePreview } from './RemoteCodeSnapshot'
+import { normalizeRemoteTarget, validCodeId, type RemoteTarget } from '../shared/remoteSession'
 import { importableSshAliases, remoteHostDestination, resolveNewSessionHost, REMOTE_HOST_ERROR_TEXT, type RemoteHostClaudeAccount, type RemoteHostInput } from '../shared/remoteHosts'
 import { chooseRemoteClaudeAccount } from './remoteClaudeAccount'
 import { RemoteHostStore, REMOTE_HOSTS_CHANNEL } from './RemoteHostStore'
@@ -198,6 +202,9 @@ import { RemoteApiError, RemoteControlApi } from './RemoteControlApi'
 import { restoredHistoryMarker } from './restoredHistoryMarker'
 import { resumeCommandFor } from '../renderer/src/utils/resumeCommand'
 import { quitCalledOff, quitDialogFor, type NotInYet } from './quitDialog'
+
+// We restore our own sessions. AppKit's crash recovery prompt can hold up ready and the Control API indefinitely.
+if (process.platform === 'darwin') systemPreferences.registerDefaults({ ApplePersistenceIgnoreState: true })
 
 /**
  * ⌘W with the keys inside a plugin's frame (decision 0016): the renderer never sees it (the frame is another process).
@@ -1002,7 +1009,7 @@ function noticeViews(): NoticeView[] {
     const macs = noticeShare?.macs() ?? []
     return notices.list().map((notice) => viewNotice(notice, sessions, {
         folder: (id) => folders.find((f) => f.id === id)?.name,
-        session: sessionNameOf
+        session: (id) => sessions.find((s) => s.id === id)?.name
     }, new Date(), macs))
 }
 
@@ -1148,6 +1155,16 @@ const remoteTranscripts = new RemoteTranscripts({
                 const pid = terminalManager.remotePtyPid(s.id)
                 return pid ? [{ ...row, pid }] : []
             })
+    },
+    onExitCode: (id, exitCode) => {
+        const workspaces = storedWorkspaces()
+        for (const workspace of workspaces) {
+            const code = workspace.sessions.find(session => session.id === id)?.remote?.code
+            if (!code || code.exitCode !== undefined) continue
+            code.exitCode = exitCode
+            store.set('workspaces', workspaces)
+            return
+        }
     },
     onConversation: batchRemoteConversations({
         workspaces: storedWorkspaces,
@@ -1438,6 +1455,7 @@ const controlApiService: ControlApiService = new ControlApiService({
         if (!remote || (remote.via === 'daemon' && pid === undefined)) return null
         return remoteTranscripts.foregroundReader(remote.host, pid !== undefined ? { pid } : { tmux: remoteTmuxSessionFor(remote, sessionId) }, withinMs)
     },
+    sendRemoteCode: (cwd, target, signal) => sendRemoteCode(remoteSshBinary, cwd, target, undefined, { signal }),
     remoteConnection: (sessionId) => remoteSessions.infos()[sessionId],
     remoteHosts: () => remoteHostStore.list(),
     remoteHostStore,
@@ -1476,8 +1494,8 @@ const controlApiService: ControlApiService = new ControlApiService({
         !(caller && entry.client === 'notice' && entry.windowNotice === true && entry.from === undefined)),
     noteSessionRead: (sessionId, caller) => finishedSessions?.noteRead(sessionId, caller),
     noteApiInput: (sessionId, text, origin, at) => {
-        finishedSessions?.noteInput(sessionId, origin.caller, at)
         noteApiInput(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at)
+        finishedSessions?.noteInput(sessionId, origin.caller, at)
     },
     forkConversation: async (sessionId, request, aiClient): Promise<ChatForkResult> => {
         await ensureShellAliases()
@@ -4446,7 +4464,17 @@ app.whenReady().then(async () => {
         return { success: true, data: newWorkspace }
     })
 
-    ipcMain.handle('add-session', async (_, workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remoteRequest?: unknown): Promise<IPCResult<TerminalSession> | null> => {
+    ipcMain.handle('remote-code-preview', (_, workspaceId: string) => {
+        const workspace = storedWorkspaces().find(row => row.id === workspaceId)
+        return workspace ? remoteCodePreview(workspace.path) : null
+    })
+
+    const dialogUploads = new Map<string, AbortController>()
+    ipcMain.on('remote-code-cancel', ({ sender }, id: unknown) => {
+        if (validCodeId(id)) dialogUploads.get(`${sender.id}:${id}`)?.abort()
+    })
+
+    ipcMain.handle('add-session', async ({ sender }, workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remoteRequest?: unknown): Promise<IPCResult<TerminalSession> | null> => {
         if (!(store.get('workspaces') as Workspace[]).some((w: Workspace) => w.id === workspaceId)) return null
 
         // A remote session (decision 0018): the template's command runs on the host, so it moves into the
@@ -4454,7 +4482,7 @@ app.whenReady().then(async () => {
         let remote: TerminalSession['remote']
         if (remoteRequest !== undefined && remoteRequest !== null) {
             // Settings › Remote hosts (0021): an entry id gives its destination; an entry that is off opens nothing
-            const request = remoteRequest as { hostId?: unknown; host?: unknown }
+            const request = remoteRequest as { hostId?: unknown; host?: unknown; sendCode?: unknown }
             const resolved = resolveNewSessionHost(remoteHostStore.list(), request)
             if (!resolved.ok) {
                 return { success: false, error: resolved.error === 'host_disabled' ? 'That host is turned off in Settings › Remote hosts' : 'That host is not in Settings › Remote hosts', errorType: 'UNKNOWN_ERROR' }
@@ -4466,11 +4494,31 @@ app.whenReady().then(async () => {
             if (target.tmux && remoteTmuxHeld(target.host).some((ref) => ref.socket === target.tmux!.socket && ref.name === target.tmux!.name)) {
                 return { success: false, error: 'Another session already shows that tmux session', errorType: 'UNKNOWN_ERROR' }
             }
-            if (!target.tmux) {
-                const account = await remoteClaudeAccountFor(resolved.claudeAccount)
-                if (account) target.claudeAccount = account
-            }
             remote = target
+            const id = (request.sendCode as { id?: unknown } | undefined)?.id
+            const key = validCodeId(id) ? `${sender.id}:${id}` : ''
+            const upload = request.sendCode === undefined ? undefined : new AbortController()
+            if (upload) {
+                if (!key || dialogUploads.has(key) || type !== 'regular') return null
+                dialogUploads.set(key, upload)
+            }
+            try {
+                if (!target.tmux) {
+                    const account = await remoteClaudeAccountFor(resolved.claudeAccount)
+                    if (account) target.claudeAccount = account
+                }
+                if (upload) {
+                    await ensureShellAliases()
+                    const workspace = storedWorkspaces().find(row => row.id === workspaceId)
+                    if (!workspace) return null
+                    remote = await sendRemoteCode(remoteSshBinary, workspace.path, target, request.sendCode, { signal: upload.signal })
+                }
+            } catch (error) {
+                if (!upload) throw error
+                return { success: false, error: error instanceof RemoteCodeError ? error.message : 'Could not send this commit.', errorType: 'UNKNOWN_ERROR' }
+            } finally {
+                if (upload) dialogUploads.delete(key)
+            }
         }
 
         // Worktree is now created as a separate workspace, not a session
@@ -4480,7 +4528,7 @@ app.whenReady().then(async () => {
         }
 
         // aliases decide whether a template command is an agent (cld → claude) for the open-in-Chat flag below
-        await ensureShellAliases()
+        if (!remote?.code) await ensureShellAliases()
         // Only a template that exists is remembered — the Related dialog's "plain terminal" choice
         // has an id of its own that is not a template.
         const templates = (store.get('customTemplates') as TerminalTemplate[] | undefined) ?? []
@@ -4796,7 +4844,8 @@ app.whenReady().then(async () => {
         const pages = [memo, ...(texts(morePages) ?? [])]
         const edit = readMemoEdit(texts(seen), pages, from)
         if (!workspace || !session) {
-            return endedSessions.saveMemo(sessionId, memo, texts(morePages), texts(seen), edit) || closedMemos.lateSave(sessionId, pages, edit)
+            return endedSessions.saveMemo(sessionId, memo, texts(morePages), texts(seen), edit) ||
+                closedMemos.lateSave(sessionId, pages, edit, Array.isArray(morePages))
         }
 
         return controlApiService.saveWindowMemo(sessionId, memo, texts(morePages), texts(seen), edit)
@@ -5263,15 +5312,19 @@ app.whenReady().then(async () => {
     ipcMain.handle('get-git-status', async (_, workspacePath: string) => {
         try {
             const git = simpleGit(workspacePath)
-            const isRepo = await git.checkIsRepo()
-            if (!isRepo) return null
+            const repo = await git.raw(['rev-parse', '--is-inside-work-tree', '--absolute-git-dir']).catch(error => {
+                if (!/not a git repository/i.test(String(error))) console.error('Git status error:', error)
+                return ''
+            })
+            const gitDir = /^true\n(.+)\n$/s.exec(repo)?.[1]
+            if (!gitDir) return null
 
             const status = await git.status()
 
             // Check if MERGE_HEAD exists (merge in progress)
             // This is more reliable than checking conflicted files
             // because conflicts can be resolved but merge not yet committed
-            const mergeHeadPath = path.join(workspacePath, '.git', 'MERGE_HEAD')
+            const mergeHeadPath = path.join(gitDir, 'MERGE_HEAD')
             const isMerging = existsSync(mergeHeadPath)
 
             // Combine staged files with renamed files (git mv creates renamed but not in staged array)
@@ -5886,15 +5939,19 @@ app.whenReady().then(async () => {
         }
     })
 
+    const contentSearches = new WindowSearches()
+    ipcMain.on('cancel-content-search', (event) => contentSearches.cancel(event.sender))
+
     // Search file contents in workspace (using bundled ripgrep, fallback to system ripgrep, then Node.js)
-    ipcMain.handle('search-content', async (_, workspacePath: string, searchQuery: string) => {
+    ipcMain.handle('search-content', async (event, workspacePath: string, searchQuery: string) => {
+        const signal = contentSearches.start(event.sender)
         try {
             const maxResults = 200
             const excludeDirs = ['.git', 'node_modules', '.next', 'dist', 'build', '.turbo', '.cache', 'coverage']
 
             // Try bundled ripgrep first (fastest, always available)
             const tryRipgrep = async (rgCommand: string, method: string) => {
-                const stdout = await ripgrepJson(rgCommand, workspacePath, searchQuery, excludeDirs)
+                const stdout = await ripgrepJson(rgCommand, workspacePath, searchQuery, excludeDirs, signal)
 
                 const results: Array<{
                     path: string
@@ -5946,16 +6003,18 @@ app.whenReady().then(async () => {
                 console.log('[searchContent] File exists:', existsSync(ripgrepPath))
                 return await tryRipgrep(ripgrepPath, 'ripgrep (bundled)')
             } catch (bundledError) {
+                signal.throwIfAborted()
                 console.log('[searchContent] Bundled ripgrep failed:', bundledError)
                 console.log('[searchContent] Trying system ripgrep')
 
                 // 2. Try system ripgrep (if installed via brew)
                 try {
-                    const { stdout: rgVersion } = await execAsync('which rg')
+                    const { stdout: rgVersion } = await execAsync('which rg', { signal })
                     const systemRgPath = rgVersion.trim()
                     console.log('[searchContent] Found system ripgrep:', systemRgPath)
                     return await tryRipgrep(systemRgPath, 'ripgrep (system)')
                 } catch (systemError) {
+                    signal.throwIfAborted()
                     // 3. Fallback to Node.js implementation
                     console.log('[searchContent] No ripgrep available, using Node.js fallback')
 
@@ -6055,8 +6114,11 @@ app.whenReady().then(async () => {
                 }
             }
         } catch (error: any) {
+            if (signal.aborted) return CANCELLED_SEARCH
             console.error('[searchContent] Error:', error)
             return { success: false, error: error.message, results: [] }
+        } finally {
+            contentSearches.finish(event.sender, signal)
         }
     })
 
@@ -6647,12 +6709,12 @@ app.whenReady().then(async () => {
         return noticeViews()
     })
     ipcMain.handle('get-notice-macs', () => (noticeShare?.macs() ?? []).flatMap((mac) => (mac.id && !mac.outside ? [{ id: mac.id, name: mac.name }] : [])))
-    const noticeCall = (work: () => unknown): { ok: true } | { ok: false; message: string } => {
+    const noticeCall = (work: () => unknown): { ok: true } | { ok: false; message: string; changed?: true } => {
         try {
             work()
             return { ok: true }
         } catch (error) {
-            return { ok: false, message: error instanceof ControlApiError ? error.message : String(error) }
+            return error instanceof ControlApiError ? { ok: false, message: error.message, ...(error.code === ITEM_CHANGED_CODE ? { changed: true as const } : {}) } : { ok: false, message: String(error) }
         }
     }
     const noticeBody = (draft: unknown): Record<string, unknown> => {
@@ -6737,8 +6799,9 @@ app.whenReady().then(async () => {
     // session that exists, limits) whether the panel or an agent sends them.
     ipcMain.handle('set-checklist-item-work', (_e, id: unknown, itemId: unknown, patch: unknown) => {
         const input = (patch && typeof patch === 'object' ? patch : {}) as Record<string, unknown>
+        const dueSeen = typeof input.dueSeen === 'string' || input.dueSeen === null ? input.dueSeen : undefined
         return noticeCall(() =>
-            controlApiService.updateChecklistItem(String(id), String(itemId), { assignee: input.assignee, status: input.status })
+            controlApiService.updateChecklistItem(String(id), String(itemId), { assignee: input.assignee, status: input.status, due: input.due }, undefined, dueSeen)
         )
     })
     ipcMain.handle('answer-checklist-item', (_e, id: unknown, itemId: unknown, text: unknown, askId: unknown, anyway: unknown) => {
@@ -7128,6 +7191,14 @@ app.whenReady().then(async () => {
                 local === 'preview' || local === 'source' ? local : undefined)
             : { status: 'refused', reason: 'bad_path', message: 'No path.' }
     )
+    ipcMain.handle('chat-read-remote-picture', async (_e, sessionId: unknown, filePath: unknown) => {
+        if (typeof sessionId !== 'string' || typeof filePath !== 'string' || !IMAGE_EXTENSIONS.includes(fileExtension(filePath))) return null
+        const file = await remoteFiles.fetchPhone(sessionId, filePath, new AbortController().signal, PHONE_IMAGE_PREVIEW_BYTES)
+        if (!file.ok || !file.bytes.length) return null
+        const format = await fileFormat(file.extension, async limit => file.bytes.subarray(0, limit))
+        if (format.kind !== 'image' || !(await remoteFiles.phoneNamed(sessionId, file.requested))) return null
+        return `data:${format.mime};base64,${file.bytes.toString('base64')}`
+    })
     // a file attached in a remote session's chat is written on the host, where its agent reads it
     ipcMain.handle('chat-upload-remote-attachment', (_e, sessionId: unknown, name: unknown, bytes: unknown) => {
         const data = bytes instanceof Uint8Array ? bytes : bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : null
@@ -7515,6 +7586,7 @@ app.on('will-quit', () => {
     foreignSessions.stop()
     hostSessions.stop()
     remoteSessions.stop()
+    stopCodeUploads()
     hostCatalog.stop()
     resourceHistory.stop()
     toldFolder.stop()

@@ -16,6 +16,17 @@ import { trimOutput } from './toolOutput'
 /** The ref a cut tool output is fetched back by: the GENERIC step that holds it. */
 export const AGY_OUTPUT_REF = /^agy-step:(\d{1,9})$/
 
+const wholeOutputs = new WeakMap<ToolPart, string>()
+
+export function agyWholeOutput(part: ToolPart): string | undefined {
+    return wholeOutputs.get(part)
+}
+
+function setStepOutput(part: ToolPart, output: string, index: number): void {
+    trimOutput(part, output, `agy-step:${index}`)
+    if (part.output_ref) wholeOutputs.set(part, output)
+}
+
 interface Step {
     index: number
     type: string
@@ -136,14 +147,14 @@ function turnsOf(steps: readonly Step[]): ConversationTurn[] {
             const output = agyResultText(step.content)
             if (tool) {
                 pending.shift()
-                trimOutput(tool, output, `agy-step:${step.index}`)
+                setStepOutput(tool, output, step.index)
                 delete tool.state
                 const turn = turns.at(-1)
                 if (turn?.role === 'assistant' && step.ts) turn.end_ts = step.ts
                 if (turn?.role === 'assistant') delete turn.done
             } else if (output.trim()) {
                 const part: ToolPart = { kind: 'tool', name: 'Tool output', summary: `Step ${step.index}`, input: '', output: '' }
-                trimOutput(part, output, `agy-step:${step.index}`)
+                setStepOutput(part, output, step.index)
                 const turn = assistant(step.ts)
                 turn.parts.push(part)
                 delete turn.done

@@ -4,7 +4,8 @@ import type { ResourceHistory } from './resources/ResourceHistory'
 import { readAtRequest, readHistoryRequest } from './resources/requests'
 import type { ResourceHistoryView, ResourcesAtView, ResourcesNow } from '../shared/resources'
 import os from 'os'
-import { type SshFailure, SSH_FAILURE_MESSAGE, normalizeRemoteTarget, REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT, type RemoteClaudeAccount, type RemoteConnectionInfo, type RemoteConnectionState, type RemoteTarget } from '../shared/remoteSession'
+import { RemoteCodeError } from './RemoteCode'
+import { remoteCodeLog, type SshFailure, SSH_FAILURE_MESSAGE, normalizeRemoteTarget, REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT, type RemoteClaudeAccount, type RemoteConnectionInfo, type RemoteConnectionState, type RemoteTarget } from '../shared/remoteSession'
 import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
 import {
     findRemoteHost,
@@ -70,6 +71,7 @@ import {
     WorkspaceFolder
 } from '../shared/types'
 import { TerminalManager } from './TerminalManager'
+import { isInputBoxRule } from './screenLines'
 import { holdsOnly, holdsWords, MIN_QUIET_MS, showsTailOf, TerminalMirror } from './TerminalMirror'
 import { SessionRelations } from './SessionRelations'
 import { SessionFolders, SESSION_FOLDERS_CHANNEL } from './SessionFolders'
@@ -103,7 +105,8 @@ import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cl
 import { checklistHeadRev, checklistItemRev, checklistRev, loopRev } from './sharedWorkRows'
 import { ITEM_CHANGED_CODE, type OwnerCallResult, type OwnerRequest } from './OwnerCalls'
 import { CHECKLIST_TAGS_UNSUPPORTED, readOwnerChecklist, type ChecklistElsewhere } from './SharedChecklists'
-import { CHECKLIST_STAR_FEATURE, CHECKLIST_STAR_UNSUPPORTED, CHECKLIST_TAGS_FEATURE, isChecklistStarOnly, type ChecklistRevs } from '../shared/sharedChecklists'
+import { isItemDuePast, localMinute } from '../shared/itemDue'
+import { carriesItemDue, CHECKLIST_ITEM_DUE_FEATURE, CHECKLIST_ITEM_DUE_UNSUPPORTED, CHECKLIST_STAR_FEATURE, CHECKLIST_STAR_UNSUPPORTED, CHECKLIST_TAGS_FEATURE, hasFeature, isChecklistStarOnly, type ChecklistRevs } from '../shared/sharedChecklists'
 import { LoopLaunchError, type LoopLauncher } from './LoopLauncher'
 import type { ReadRequest } from '../shared/sharedInbox'
 import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
@@ -211,6 +214,7 @@ export const NAMED_KEYS: Record<string, string> = {
     down: '\x1b[B',
     right: '\x1b[C',
     left: '\x1b[D',
+    'shift-left': '\x1b[1;2D',
     'ctrl-c': '\x03',
     'ctrl-d': '\x04',
     'ctrl-l': '\x0c',
@@ -270,9 +274,10 @@ function checklistFeatures(method: string, path: string, body?: Buffer): Array<[
     if (method === 'GET' && /^\/v1\/checklists\/?$/.test(route) && new URLSearchParams(query).has('tag')) {
         required.push([CHECKLIST_TAGS_FEATURE, CHECKLIST_TAGS_UNSUPPORTED])
     }
-    if (method === 'POST' && body && /^\/v1\/checklists(?:\/[^/]+)?\/?$/.test(route)) {
+    if (method === 'POST' && body && /^\/v1\/checklists(?:\/[^/]+){0,3}\/?$/.test(route)) {
         try {
             const patch = JSON.parse(body.toString('utf8'))
+            if (carriesItemDue(route, patch)) required.push([CHECKLIST_ITEM_DUE_FEATURE, CHECKLIST_ITEM_DUE_UNSUPPORTED])
             if (patch?.tags !== undefined) required.push([CHECKLIST_TAGS_FEATURE, CHECKLIST_TAGS_UNSUPPORTED])
             if (patch?.starred !== undefined) required.push([CHECKLIST_STAR_FEATURE, CHECKLIST_STAR_UNSUPPORTED])
         } catch {
@@ -380,7 +385,7 @@ export interface ApiSession {
     cwd: string
     command: string | null
     state: SessionState
-    agentGone?: true // On a busy row: its agent was killed and only the shell is left. A hint for the reader; no close, wait or event looks at it.
+    agentGone?: true // On a busy row: the agent program is gone from the terminal. Its work may go on (Codex's shared server, a command it started). No close, wait or event looks at it.
     /** `state` is `exited` because the terminal host stopped, not the program: Enter alone starts a new shell. */
     hostLost: boolean
     awaitingInput: boolean
@@ -392,7 +397,7 @@ export interface ApiSession {
     openedBy: string | null
     sessionFolder: { id: string; name: string } | null
     /** `runsIn`: `cli-manager` — in that host's CLI Manager (its terminal daemon, decision 0024); `tmux` otherwise (0018). */
-    remote: { host: string; cwd: string | null; hostId: string | null; claudeAccount: ApiRemoteClaudeAccount | null; runsIn: 'tmux' | 'cli-manager'; connection: RemoteConnectionState | null; reason?: SshFailure; error?: string } | null
+    remote: { host: string; cwd: string | null; hostId: string | null; claudeAccount: ApiRemoteClaudeAccount | null; runsIn: 'tmux' | 'cli-manager'; connection: RemoteConnectionState | null; reason?: SshFailure; error?: string; commit?: string; excluded?: string[]; logPath?: string; exitCode?: number } | null
     memoPages: string[]
     role: SessionWorkRole | null
     tags: string[]
@@ -582,6 +587,8 @@ export interface OpenSessionInput {
     tags?: unknown
     host?: string
     remoteCwd?: string
+    sendCode?: boolean
+    signal?: AbortSignal
     client: string
     caller?: string
     /** Internal (never from the API): the session takes this id — another Mac's pty in this Mac's daemon (decision 0024). */
@@ -731,6 +738,10 @@ export interface ApiChecklistItem {
         | null
     doneMeans: string | null
     wait: string | null
+    /** Local `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`. */
+    due: string | null
+    /** Open, and its deadline has passed on this Mac's clock. */
+    overdue: boolean
     ask: { id: string | null; text: string; replies: string[]; at: string; by: string | null; byName: string | null } | null
     answer: { text: string; at: string; client: string; recordedInSession?: true; wake: ApiItemWake | null } | null
     updatedAt: string | null
@@ -780,6 +791,7 @@ export interface ItemEditInput {
     status?: unknown
     doneMeans?: unknown
     wait?: unknown
+    due?: unknown
     ask?: unknown
 }
 
@@ -882,6 +894,7 @@ export interface ControlApiDeps {
     remoteInputRefusal?: (sessionId: string, remote?: RemoteTarget) => string | null
     /** Asks a remote session's Mac whether its shell is alone in front; null: it cannot tell. */
     remoteForegroundReader?: (sessionId: string, withinMs: number) => Promise<ForegroundReader | null>
+    sendRemoteCode?: (cwd: string, target: RemoteTarget, signal?: AbortSignal) => Promise<RemoteTarget>
     remoteConnection?: (sessionId: string) => RemoteConnectionInfo | undefined
     remoteHosts?: () => RemoteHost[]
     remoteHostStore?: {
@@ -1158,7 +1171,7 @@ export class ControlApiService {
         const generation = this.controlGeneration(sessionId)
         await this.deps.mirror.flush(sessionId)
         const { workspace, session } = options.controlledOnly ? this.controlledSince(sessionId, generation) : initial
-        this.deps.noteSessionRead?.(sessionId, options.caller)
+        try { this.deps.noteSessionRead?.(sessionId, options.caller) } catch (error) { console.warn('[control-api] could not record session read', error) }
         const mode = options.mode ?? 'screen'
         const lines = clampLines(options.lines)
         const size = this.deps.mirror.size(sessionId)
@@ -1435,7 +1448,7 @@ export class ControlApiService {
                 browser.claim(id, holder)
                 browser.rename(id, action.name)
             } else if (action.kind === 'release') browser.release(id, holder.key)
-            else if (action.kind === 'navigate') await browser.navigate(id, text(action.url, 'url'), holder)
+            else if (action.kind === 'navigate') return this.describeBrowserTab(browser, await browser.navigate(id, text(action.url, 'url'), holder), browser.agentState().activeId, holder)
             else if (action.kind === 'click') await browser.click(id, text(action.ref, 'ref'), holder)
             else if (action.kind === 'fill') await browser.fill(id, text(action.ref, 'ref'), text(action.text, 'text'), holder)
             else if (action.kind === 'press') await browser.press(id, text(action.key, 'key'), holder)
@@ -1606,6 +1619,18 @@ export class ControlApiService {
             throw new ControlApiError(400, 'bad_remote', 'remoteCwd needs host.')
         }
         if (command && !remote) await this.deps.aliasesReady?.().catch(() => undefined)
+        if (input.sendCode) {
+            if (!remote || remote.via || remote.tmux || input.remoteCwd !== undefined || !this.deps.sendRemoteCode) {
+                throw new ControlApiError(400, 'bad_remote', 'sendCode needs a new ssh session without remoteCwd.')
+            }
+            const { workspace } = this.resolveWorkspace(input.workspaceId, input.path)
+            try {
+                remote = await this.deps.sendRemoteCode(workspace.path, remote, input.signal)
+                input.signal?.throwIfAborted()
+            } catch (error) {
+                throw new ControlApiError(400, 'send_code_failed', error instanceof RemoteCodeError ? error.message : 'Could not send this commit.')
+            }
+        }
         const { workspace, created } = this.resolveWorkspace(input.workspaceId, input.path)
         const notes: string[] = []
         if (remote?.claudeAccount?.note) notes.push(`Started without a Claude account: ${REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT[remote.claudeAccount.note]}.`)
@@ -1722,7 +1747,8 @@ export class ControlApiService {
             promptSent: false,
             ...(notes.length ? { note: notes.join(' ') } : {})
         }
-        const addNote = (note: string): void => {
+        const addNote = (note: string | undefined): void => {
+            if (!note) return
             result.note = result.note ? `${result.note} ${note}` : note
         }
         const refuse = ({ status, code, message, details }: ControlApiError): void => {
@@ -1784,7 +1810,7 @@ export class ControlApiService {
                     if (!(error instanceof ControlApiError)) throw error
                     refuse(error)
                 }
-                if (submitted && !input.byPerson && !input.promptGuard?.personWords) this.deps.noteApiInput?.(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt)
+                if (submitted && !input.byPerson && !input.promptGuard?.personWords) addNote(this.noteSubmittedInput(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt))
                 result.promptSent = submitted
                 if (!submitted && !result.promptRefused) {
                     result.promptTyped = true
@@ -1866,7 +1892,7 @@ export class ControlApiService {
         try {
             const typedAt = Date.now()
             result.messageSent = await this.typeAndSubmit(session.id, { text: input.prompt, submit: true, generation }, input.allowed, (id) => this.deps.mirror.asksQuestion(id))
-            if (input.aiClient && result.messageSent) this.deps.noteApiInput?.(session.id, input.prompt, { client: input.aiClient }, typedAt)
+            if (input.aiClient && result.messageSent) result.note = this.noteSubmittedInput(session.id, input.prompt, { client: input.aiClient }, typedAt)
             if (!result.messageSent) result.note = 'The first message is in the new session\'s input box but was not submitted. Look there: answer a question first if one is open, then press Enter.'
         } catch (error) {
             if (error instanceof ControlApiError && error.code === 'revoked') throw error
@@ -1920,9 +1946,10 @@ export class ControlApiService {
         const { outcome, at } = given
         const sent = outcome === 'taken'
         const pending = !sent && outcome !== 'ended'
-        const note = (): void => { if (origin) this.deps.noteApiInput?.(sessionId, prompt, origin, at) }
+        const note = (): string | undefined => origin ? this.noteSubmittedInput(sessionId, prompt, origin, at) : undefined
         // on record before it goes in, so a late landing is never the person's; an ignored one may be for nothing
-        if (sent || (pending && outcome !== 'ignored')) note()
+        const submittedNote = sent ? note() : undefined
+        if (pending && outcome !== 'ignored') note()
         if (pending) {
             const guard = { text: sameWords(prompt), caller: origin?.caller, client: origin?.client, until: Infinity }
             if (origin) this.pendingPrompts.set(sessionId, guard)
@@ -1934,7 +1961,7 @@ export class ControlApiService {
             })
         }
         const lastLine = outcome === 'ended' || outcome === 'ignored' ? this.deps.mirror.summary(sessionId).text : ''
-        const why = FIRST_PROMPT_NOTES[outcome]
+        const why = submittedNote ?? FIRST_PROMPT_NOTES[outcome]
         return { sent, pending, ...(why ? { note: lastLine ? `${why} Last line on its screen: ${maskWords(lastLine)}` : why } : {}) }
     }
 
@@ -1949,6 +1976,15 @@ export class ControlApiService {
         if (input.caller !== pending.caller || input.client !== pending.client || sameWords(input.text) !== pending.text) return false
         this.pendingPrompts.delete(sessionId)
         return true
+    }
+
+    private noteSubmittedInput(...input: Parameters<NonNullable<ControlApiDeps['noteApiInput']>>): string | undefined {
+        try {
+            this.deps.noteApiInput?.(...input)
+        } catch (error) {
+            console.warn('[control-api] could not record submitted input', error)
+            return 'The input was submitted, but its follow-up could not be saved. You may not receive a completion notice. Do not resend.'
+        }
     }
 
     async sendInput(sessionId: string, input: SendInputInput): Promise<ApiSession & { submitted?: boolean; agentConfirmed?: false; restarted?: true; note?: string }> {
@@ -1968,9 +2004,11 @@ export class ControlApiService {
             if (pending && input.text?.trim() && input.submit !== false && input.client === pending.client && input.caller === pending.caller &&
                 this.separatePrompts.get(sessionId) === pending) this.separatePrompts.delete(sessionId)
         }
-        if (isApiMessage(input, submitted) && input.text && !input.personWords) this.deps.noteApiInput?.(sessionId, input.text, { caller: input.caller, client: input.client }, typedAt)
+        const unsaved = isApiMessage(input, submitted) && input.text && !input.personWords
+            ? this.noteSubmittedInput(sessionId, input.text, { caller: input.caller, client: input.client }, typedAt) : undefined
+        const notes = [unconfirmed && AGENT_UNASKABLE, unsaved].filter(Boolean)
         const { workspace, session } = this.requireSession(sessionId)
-        return { ...this.describe(workspace, session), ...(submitted ? {} : { submitted: false as const }), ...(unconfirmed ? { agentConfirmed: false as const, note: AGENT_UNASKABLE } : {}) }
+        return { ...this.describe(workspace, session), ...(submitted ? {} : { submitted: false as const }), ...(unconfirmed ? { agentConfirmed: false as const } : {}), ...(notes.length ? { note: notes.join(' ') } : {}) }
     }
 
     /** The terminal host went down with the shell; its program did not end. A session of another Mac is that Mac's to start. */
@@ -2037,7 +2075,7 @@ export class ControlApiService {
         const output = await this.waitForIdle(sessionId, {
             timeoutMs, signal, client: input.client, caller: input.caller
         }, { generation })
-        return { output, submitted, ...(restarted ? { restarted, note } : {}) }
+        return { output, submitted, ...(restarted ? { restarted } : {}), ...(note ? { note } : {}) }
     }
 
     private firstPromptUnderway(sessionId: string): boolean {
@@ -2130,7 +2168,7 @@ export class ControlApiService {
         const after = stopped() ?? ((await shellLeft()) ? 'gone' : null)
         if (after) return after === 'gone' ? 'lost' : after
         if (!submitted) return asked ? 'asked' : 'stuck'
-        this.deps.noteApiInput?.(terminalId, line, { client: 'autocron' }, typedAt)
+        this.noteSubmittedInput(terminalId, line, { client: 'autocron' }, typedAt)
         return 'submitted'
     }
 
@@ -2138,10 +2176,12 @@ export class ControlApiService {
         sessionId: string,
         input: SendInputInput,
         allowed?: () => boolean,
-        asks: (id: string) => boolean = (id) => this.deps.mirror.showsAwaitingInput(id),
+        asks?: (id: string) => boolean,
         agent?: string
     ): Promise<boolean> {
         this.requireSession(sessionId)
+        const quotesPass = !asks && !input.force && input.text !== undefined && !isInputBoxRule(input.text.trimEnd().split('\n').at(-1)!.trim())
+        const isAsking = asks ?? ((id: string) => quotesPass ? this.awaitingQuestion(id, 'guard') : this.deps.mirror.showsAwaitingInput(id))
         if (input.text === undefined && (input.keys ?? []).length === 0) {
             return Promise.reject(new ControlApiError(400, 'bad_request', 'Provide text, keys, or both.'))
         }
@@ -2154,7 +2194,7 @@ export class ControlApiService {
             this.controlGeneration(sessionId) !== generation || (input.pty !== undefined && this.deps.terminals.attachedPty(sessionId) !== input.pty)
         return this.logInput(sessionId, this.inTypingLane(sessionId, async () => {
             const checked = this.withoutTheirAgent.has(sessionId) && !released() ? await this.asWordsForItsAgent(sessionId, input) : input
-            return this.typeAndSubmitNow(sessionId, checked, received, released, allowed, asks, agent)
+            return this.typeAndSubmitNow(sessionId, checked, received, released, allowed, isAsking, agent, quotesPass)
         }))
     }
 
@@ -2177,7 +2217,8 @@ export class ControlApiService {
         released: () => boolean,
         allowed: (() => boolean) | undefined,
         asks: (id: string) => boolean,
-        agent?: string
+        agent?: string,
+        quotesPass = false
     ): Promise<boolean> {
         let written = false
         let typed = false
@@ -2214,7 +2255,9 @@ export class ControlApiService {
             throw new ControlApiError(409, 'not_started', 'The terminal for this session is not running.')
         }
         if (this.deps.mirror.hasExited(sessionId)) {
-            throw new ControlApiError(409, 'exited', 'The shell in this session has exited. Close it and open a new one.')
+            throw new ControlApiError(409, 'exited', this.deps.terminals.awaitsNewShell(sessionId)
+                ? 'This session lost its shell, or its connection to the Mac it runs on. Do not close it: press Enter in its terminal to bring it back.'
+                : 'The shell in this session has exited. Close it and open a new one.')
         }
         this.refuseRemote(sessionId, written)
         const refuseQuestion = (): void => {
@@ -2329,14 +2372,23 @@ export class ControlApiService {
             if (text && !hadDraft && this.holdsDraft(sessionId, agent)) throw inputBusy(DRAFT_WOULD_MIX)
         }
         let typedSince: number | undefined
+        let isUnderQuote = false
         /** Right after `beforeWrite`, which leaves the screen read: nothing is waited for between the last check and the key. */
         const refuseNewQuestion = (text: string): void => {
             if (typedSince !== undefined) this.checkUncovered(sessionId, agent, typedSince, hadWindow || !knowsScreen)
             else if (!hadWindow && knowsScreen && this.showsWindow(sessionId, agent)) throw windowOpen()
             if (hadQuestion || !knowsScreen) return
-            const asked = written ? this.deps.mirror.showsAwaitingInput(sessionId, 'guard', text, { agent: agent ?? this.agentOf(sessionId) }) : asks(sessionId)
+            const asked = written
+                ? this.deps.mirror.showsAwaitingInput(sessionId, 'guard', text, { agent: agent ?? this.agentOf(sessionId) }) ||
+                    (isUnderQuote && this.deps.hookStatus(sessionId)?.awaitingInput === true)
+                : asks(sessionId)
             if (asked) throw newQuestion()
+            if (!written) isUnderQuote = quotesPass && this.deps.mirror.showsAwaitingInput(sessionId)
         }
+        const mixed = (text: string): boolean =>
+            !!finalCheck.refuseDraft && input.noticeSince === undefined && typedSince !== undefined &&
+            this.deps.terminals.personTypedSince?.(sessionId, typedSince) &&
+            hasExtraWords(this.promptBox(sessionId, agent ?? this.agentOf(sessionId)), text)
         let unsent = ''
         let submitted = true
         if (input.text !== undefined) {
@@ -2394,7 +2446,7 @@ export class ControlApiService {
                     refuseNewQuestion(text)
                     stillAllowed()
                     if (text.length === 0) this.refuseUnwanted(sessionId, finalCheck, agent)
-                    if (interrupted()) return false
+                    if (interrupted() || mixed(text)) return false
                     if (notice && retry && noticeBox(this.promptBox(sessionId, kind), text, kind) !== 'exact') return false
                     if (guard && !guard()) return false
                     if (!retry && (kind === 'claude' || kind === 'codex') && !text.trimStart().startsWith('/')) {
@@ -2439,6 +2491,7 @@ export class ControlApiService {
                                 submitted = true
                             }
                         }
+                        if (!submitted && mixed(text)) return false
                     }
                     // a shell in front now: the box is empty because the agent ended, which does not say it took the text
                     if (input.requireForeground === 'not-shell' && await this.shellLeft(sessionId, command)) throw agentEnded()
@@ -2457,7 +2510,10 @@ export class ControlApiService {
                 if (bot) this.preambleClaims.delete(sessionId)
             }
             if (typed && input.noticeSince !== undefined && !submitted) this.noteWorkInput(sessionId)
-            if (bot && submitted) this.settleBotPreamble(sessionId)
+            if (bot && submitted) {
+                // still owed on record: the next message finds the conversation begun, and settles it then
+                try { this.settleBotPreamble(sessionId) } catch (error) { console.warn('[control-api] could not record the bot preamble', error) }
+            }
         }
 
         for (const key of keys) {
@@ -2468,6 +2524,7 @@ export class ControlApiService {
             await beforeWrite('', input.requireForeground === 'not-shell')
             // the first keys after text that was not submitted are for that text; what a key opened, the next ones answer
             if (unsent) refuseNewQuestion(unsent)
+            if (key === '\r' && unsent && mixed(unsent)) return false
             write(key)
             if (key === '\r') this.commandAt.set(sessionId, performance.now())
             unsent = unsent && EDITS_THE_LINE.test(key) ? unsent + key.trim() : ''
@@ -3470,7 +3527,7 @@ export class ControlApiService {
             checkCronTarget()
             const typedAt = Date.now()
             const submitted = await this.typeAndSubmit(sessionId, { text: prompt, submit: true, refuseDraft: true, botPreamble: true, requireForeground: true, checkCronTarget, reopenWaitMs: REOPEN_REQUEST_MS })
-            if (submitted) this.deps.noteApiInput?.(sessionId, prompt, { client: 'autocron' }, typedAt)
+            if (submitted) this.noteSubmittedInput(sessionId, prompt, { client: 'autocron' }, typedAt)
             return submitted
         })
     }
@@ -3616,7 +3673,7 @@ export class ControlApiService {
                     wake = { status: 'failed', sessionId, note: 'The assignee session is closed.', resend: true, at: Date.now() }
                 } else {
                     const submitted = await this.typeAndSubmit(sessionId, { text: line, submit: true, caller, refuseDraft: true, stillWanted, holdFromShell: 'sure' })
-                    if (submitted) this.deps.noteApiInput?.(sessionId, line, { caller, client }, Date.now())
+                    if (submitted) this.noteSubmittedInput(sessionId, line, { caller, client }, Date.now())
                     wake = submitted
                         ? { status: 'typed', sessionId, at: Date.now() }
                         : { status: 'failed', sessionId, note: 'The line is in the input box but was not submitted.', at: Date.now() }
@@ -4327,9 +4384,10 @@ export class ControlApiService {
     listNotices(options: { session?: string } = {}): { notices: ApiNotice[] } {
         const store = this.noticeStore()
         const sessions = this.noticeSessionList()
+        const names = this.nameIndex()
         if (options.session === undefined) {
             this.deps.noticesLookedAt?.()
-            return { notices: store.list().map((n) => this.describeNotice(n.id, sessions)!) }
+            return { notices: store.list().map((n) => this.describeNotice(n.id, sessions, names)!) }
         }
         const session = sessions.find((s) => s.id === options.session)
         if (!session) throw new ControlApiError(404, 'not_found', `No session with id ${options.session}. It may have been closed.`)
@@ -4339,7 +4397,7 @@ export class ControlApiService {
         store.noteRead(mine.map((n) => n.id), session.id)
         return {
             notices: mine.map((n) => {
-                const notice = this.describeNotice(n.id, sessions)!
+                const notice = this.describeNotice(n.id, sessions, names)!
                 return { ...notice, sessions: notice.sessions.filter((row) => row.sessionId === session.id) }
             })
         }
@@ -4579,10 +4637,9 @@ export class ControlApiService {
         return this.deps.noticeSessions?.() ?? []
     }
 
-    private describeNotice(id: string, sessions = this.noticeSessionList()): ApiNotice | null {
+    private describeNotice(id: string, sessions = this.noticeSessionList(), names = this.nameIndex()): ApiNotice | null {
         const notice = this.noticeStore().get(id)
         if (!notice) return null
-        const names = this.nameIndex()
         const view = viewNotice(notice, sessions, {
             folder: (folderId) => this.deps.sessionFolders.list().find((f) => f.id === folderId)?.name,
             session: (sessionId) => names.sessions.get(sessionId)
@@ -4708,8 +4765,11 @@ export class ControlApiService {
     }
 
     /** Digests of what an edit would change, for `?rev=` (decision 0034). */
-    checklistRev(ref: string): string {
-        return checklistRev(this.requireChecklist(ref))
+    /** By its id only: what is removed as it was seen is never another that has this id for its title. */
+    checklistRev(id: string): string {
+        const target = this.deps.checklists.get(id)
+        if (!target) throw new ControlApiError(404, 'checklist_not_found', `No checklist "${id}".`)
+        return checklistRev(target)
     }
 
     checklistHeadRev(ref: string): string {
@@ -4747,9 +4807,10 @@ export class ControlApiService {
 
     /**
      * Text, done, and the work fields of one item: assignee ("bot:<name>" / "session:<id>" / null),
-     * status, doneMeans, wait and ask (needs_you). `caller` is recorded as who asked.
+     * status, doneMeans, wait, due and ask (needs_you). `caller` is recorded as who asked.
      */
-    updateChecklistItem(ref: string, itemRef: unknown, input: ItemEditInput, caller?: string): ApiChecklist {
+    /** `dueSeen`: the deadline the edit was made from, null for none. Another one set meanwhile is not written over. */
+    updateChecklistItem(ref: string, itemRef: unknown, input: ItemEditInput, caller?: string, dueSeen?: string | null): ApiChecklist {
         const target = this.requireChecklist(ref)
         const itemId = this.requireItem(target, itemRef)
         const patch: { text?: string; done?: boolean } = {}
@@ -4770,9 +4831,13 @@ export class ControlApiService {
             throw new ControlApiError(400, 'bad_request', `done: ${patch.done} and status: ${status} say different things — send one.`)
         }
         if (Object.keys(patch).length === 0 && !hasWork) {
-            throw new ControlApiError(400, 'bad_request', 'Send text, done, assignee, status, doneMeans, wait or ask.')
+            throw new ControlApiError(400, 'bad_request', 'Send text, done, assignee, status, doneMeans, wait, due or ask.')
         }
         this.requireAssignee(work.patch.assignee)
+        const due = target.items.find((item) => item.id === itemId)?.due ?? null
+        if (dueSeen !== undefined && due !== dueSeen && due !== work.patch.due) {
+            throw new ControlApiError(409, ITEM_CHANGED_CODE, 'Its deadline was changed meanwhile. What it says now is shown — look, then try again.')
+        }
         const asker = caller && this.hasSession(caller) ? caller : undefined
         const result = this.deps.checklists.setItemWork(target.id, itemId, work.patch, asker, Date.now(), patch)
         if (result === 'missing') throw new ControlApiError(404, 'item_not_found', `No item ${String(itemRef)} in "${target.title}".`)
@@ -4867,10 +4932,16 @@ export class ControlApiService {
         if (request.method === 'DELETE' && there.ref !== there.id && request.path.split('/').length === 4) {
             throw new ControlApiError(409, 'checklist_elsewhere', `No checklist "${ref}" on this Mac; ${there.macName} has one. To delete that one, name it by its id: ${there.id}`)
         }
+        const failed = (answer: Exclude<OwnerCallResult, { ok: true }>): ControlApiError => new ControlApiError(answer.status ?? 502, answer.code ?? `owner_${answer.why}`, answer.message)
+        if (request.method === 'POST' && carriesItemDue(request.path, request.body)) {
+            const health = await this.deps.readOwner(there.macId, '/v1/health')
+            if (!health.ok) throw failed(health)
+            if (!hasFeature(health.body, CHECKLIST_ITEM_DUE_FEATURE)) throw new ControlApiError(409, 'needs_update', CHECKLIST_ITEM_DUE_UNSUPPORTED)
+        }
         const patch = (request.method === 'POST' ? request.body : undefined) as { tags?: unknown; starred?: unknown } | undefined
         if (request.method === 'POST' && request.path.split('/').length === 4 && (patch?.tags !== undefined || patch?.starred !== undefined)) {
             const read = await this.deps.readOwner(there.macId, request.path)
-            if (!read.ok) throw new ControlApiError(read.status ?? 502, read.code ?? `owner_${read.why}`, read.message)
+            if (!read.ok) throw failed(read)
             const body = read.body as { checklist?: unknown; headRev?: unknown } | null
             const checklist = readOwnerChecklist(body?.checklist)
             if (patch.starred !== undefined && checklist?.starred === undefined) throw new ControlApiError(409, 'needs_update', CHECKLIST_STAR_UNSUPPORTED)
@@ -4994,6 +5065,8 @@ export class ControlApiService {
                   : { kind: 'session', id: assignee.id, name: names.sessions.get(assignee.id) ?? null, closed: !names.sessions.has(assignee.id) },
             doneMeans: item.doneMeans ?? null,
             wait: item.wait ?? null,
+            due: item.due ?? null,
+            overdue: !!item.due && !isItemClosed(item) && isItemDuePast(item.due, localMinute()),
             ask: item.ask
                 ? { id: item.ask.id ?? null, text: item.ask.text, replies: item.ask.replies, at: iso(item.ask.at), by: item.ask.by ?? null, byName: item.ask.by ? names.sessions.get(item.ask.by) ?? null : null }
                 : null,
@@ -5048,7 +5121,7 @@ export class ControlApiService {
             peeks.push({
                 sessionId,
                 state: this.stateOf(session, DEFAULT_QUIET_MS),
-                awaitingInput: this.deps.mirror.showsAwaitingInput(sessionId, 'status') || hook?.awaitingInput === true,
+                awaitingInput: this.awaitingQuestion(sessionId, 'status') || hook?.awaitingInput === true,
                 lastLine: summary.text,
                 lastLineIsRecap: summary.isRecap,
                 lastOutputAt: this.deps.mirror.lastOutputAt(sessionId)
@@ -5362,6 +5435,12 @@ export class ControlApiService {
         }
     }
 
+    private awaitingQuestion(id: string, purpose: 'guard' | 'status'): boolean {
+        return this.deps.mirror.showsAwaitingInput(id, purpose) &&
+            (this.agentOf(id) !== 'claude' || !this.deps.mirror.showsQuotedQuestion?.(id) ||
+                (purpose === 'guard' && this.deps.hookStatus(id)?.awaitingInput === true))
+    }
+
     private describe(workspace: Workspace, session: TerminalSession): ApiSession {
         const connection = session.remote && this.deps.remoteConnection?.(session.id)
         const hook = this.deps.hookStatus(session.id)
@@ -5376,7 +5455,7 @@ export class ControlApiService {
             command: session.remote ? session.remote.command ?? null : session.initialCommand ?? null,
             state: this.stateOf(session, DEFAULT_QUIET_MS),
             hostLost: this.lostItsShell(session),
-            awaitingInput: this.deps.mirror.showsAwaitingInput(session.id, 'status') || hook?.awaitingInput === true,
+            awaitingInput: this.awaitingQuestion(session.id, 'status') || hook?.awaitingInput === true,
             screenPartial: this.deps.mirror.isPartial(session.id),
             memo: session.memo ?? '',
             openedBy: this.openedBy.get(session.id)?.caller ?? null,
@@ -5387,6 +5466,11 @@ export class ControlApiService {
                     claudeAccount: toApiClaudeAccount(session.remote.claudeAccount),
                     runsIn: session.remote.via === 'daemon' ? 'cli-manager' : 'tmux',
                     connection: connection?.state ?? null,
+                    ...(session.remote.code ? {
+                        commit: session.remote.code.commit, excluded: session.remote.code.excluded,
+                        ...(session.remote.command ? { logPath: remoteCodeLog(session.remote.code.id) } : {}),
+                        ...(session.remote.code.exitCode !== undefined ? { exitCode: session.remote.code.exitCode } : {})
+                    } : {}),
                     ...(connection?.failure ? { reason: connection.failure, error: SSH_FAILURE_MESSAGE[connection.failure] } : {})
                 }
                 : null,
@@ -5628,6 +5712,19 @@ function noticeBox(box: ReturnType<TerminalMirror['inputBox']>, text: string, ag
     if (agent === 'codex' && fold && Number(fold[1]) === Array.from(text).length) return 'fold'
     if (agent === 'claude' && /^\[Pasted text #\d+(?: \+\d+ lines?)?\]$/.test(box.typed)) return 'fold'
     return 'unknown'
+}
+
+function hasExtraWords(box: ReturnType<TerminalMirror['inputBox']>, text: string): boolean {
+    if (!box || box.clipped || box.hiddenAbove) return false
+    const letters = text.replace(/\s/g, '')
+    const shown = box.typed.replace(/\s/g, '')
+    if (shown === letters) return false
+    const folds = countPastePlaceholders(box.typed)
+    if (folds) return folds > 1 || !!box.typed.replace(PASTE_PLACEHOLDER, '').trim()
+    if (shown.length <= letters.length) return false
+    let at = 0
+    for (let i = 0; i < shown.length; i++) if (shown[i] === letters[at]) at++
+    return at === letters.length
 }
 
 function countPastePlaceholders(typed: string): number {

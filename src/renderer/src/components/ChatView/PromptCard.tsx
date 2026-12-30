@@ -208,7 +208,7 @@ export function PromptCard({
                                     <button
                                         key={option.index}
                                         type="button"
-                                        className={`chat-prompt-option${option.selected ? ' is-selected' : ''}${picked !== null && option.number === picked ? ' is-picked' : ''}${box && on ? ' is-checked' : ''}`}
+                                        className={`chat-prompt-option${prompt.answerable && option.selected ? ' is-selected' : ''}${picked !== null && option.number === picked ? ' is-picked' : ''}${box && on ? ' is-checked' : ''}`}
                                         data-testid="chat-prompt-option"
                                         data-index={option.index}
                                         {...(box ? { role: 'checkbox', 'aria-checked': on, 'data-checked': on ? 'true' : 'false' } : {})}
@@ -302,7 +302,9 @@ export function PromptCard({
                 )}
                 {!prompt.answerable && !terminalOnly && (
                     <span className="chat-prompt-why">
-                        {prompt.multi ? 'Multiple choice — pick in the terminal.' : 'This menu is answered in the terminal.'}
+                        {prompt.deleteCommandCut
+                            ? 'This card cannot show the full delete command. Review it and answer in the terminal.'
+                            : prompt.multi ? 'Multiple choice — pick in the terminal.' : 'This menu is answered in the terminal.'}
                     </span>
                 )}
                 <button type="button" className="chat-link-button" data-testid="chat-prompt-terminal" onClick={onOpenTerminal}>

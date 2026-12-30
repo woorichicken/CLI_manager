@@ -42,7 +42,9 @@ export function checklistRev(checklist: Checklist): string {
 
 export function checklistItemRev(item: ChecklistItem): string {
     const assignee = item.assignee ? [item.assignee.kind, item.assignee.kind === 'bot' ? item.assignee.name : item.assignee.id] : null
-    return revOf([item.text, itemState(item), assignee, item.doneMeans, item.wait, item.ask?.id ?? item.ask?.at, item.ask?.text, item.answer?.id ?? item.answer?.at, item.answer?.text])
+    const fields: unknown[] = [item.text, itemState(item), assignee, item.doneMeans, item.wait, item.ask?.id ?? item.ask?.at, item.ask?.text, item.answer?.id ?? item.answer?.at, item.answer?.text]
+    if (item.due) fields.push(item.due)
+    return revOf(fields)
 }
 
 export interface SharedWorkSources {
@@ -85,7 +87,7 @@ function checklistRows(checklist: Checklist, names: Names): Record<string, unkno
         },
         ...checklist.items.map((item, index) => ({
             kind: 'checklist-item', id: item.id, rev: checklistItemRev(item), checklistId: checklist.id, n: index + 1, text: item.text,
-            status: itemState(item), doneAt: item.doneAt, wait: item.wait, ask: item.ask, answer: item.answer?.text,
+            status: itemState(item), doneAt: item.doneAt, due: item.due, wait: item.wait, ask: item.ask, answer: item.answer?.text,
             ...(item.answer?.recordedInSession ? { recordedInSession: true as const } : {}),
             assignee: item.assignee?.kind === 'bot'
                 ? { kind: 'bot', id: item.assignee.name, name: item.assignee.name }

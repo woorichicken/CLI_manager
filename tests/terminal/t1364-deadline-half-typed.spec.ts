@@ -18,7 +18,7 @@ function Page() {
     const [due, setDue] = useState<string | undefined>('2027-01-31')
     const [open, setOpen] = useState(true)
     Object.assign(window, { setDue, close: () => setOpen(false) })
-    return <>{open && <DueEditor due={due} todayKey="2026-12-24" complete={false} onSave={(next) => saved.push(next)} />}<button>Elsewhere</button></>
+    return <>{open && <DueEditor due={due} now="2026-12-24 12:00" complete={false} onSave={(next) => saved.push(next)} />}<button>Elsewhere</button></>
 }
 createRoot(document.getElementById('root')!).render(<Page />)
 `

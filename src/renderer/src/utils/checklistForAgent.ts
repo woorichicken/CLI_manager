@@ -1,5 +1,6 @@
 import type { Checklist, ChecklistItem } from '../../../shared/types'
-import { itemState } from '../../../shared/bots'
+import { checklistProgress, itemState } from '../../../shared/bots'
+import type { HeaderChecklist } from '../hooks/useChecklists'
 
 const INDENT = '   '
 // Control characters (C0, DEL, C1 — NEL U+0085 among them) and the Unicode line and paragraph
@@ -19,11 +20,33 @@ function box(item: ChecklistItem): string {
     return state === 'done' ? '[x]' : state === 'canceled' ? '[canceled]' : '[ ]'
 }
 
-export function checklistText(checklist: Checklist, selected?: ReadonlySet<string>): string {
+/** `shown`: the items in the order they are on screen, when that is another one. */
+export function checklistText(checklist: Checklist, selected?: ReadonlySet<string>, shown: readonly ChecklistItem[] = checklist.items): string {
     return [
         ...(selected ? [] : [checklist.title]),
-        ...checklist.items.filter(item => !selected || selected.has(item.id)).map(item => `${box(item)} ${item.text}`)
+        ...shown.filter(item => !selected || selected.has(item.id)).map(item => `${box(item)} ${item.text}`)
     ].join('\n')
+}
+
+/** Which checklist it is and how far along, without its items. A copy of another Mac's may lack some, and is not counted. */
+export function checklistDetails(checklist: HeaderChecklist, macName: string, projectName?: string): string {
+    const { done, total } = checklistProgress(checklist.items)
+    const about = [
+        `Mac: ${macName}`,
+        projectName && `Project: ${projectName}`,
+        checklist.tags?.length && `Tags: ${checklist.tags.map((tag) => `#${tag}`).join(' ')}`,
+        checklist.due && `Due: ${checklist.due}`,
+        !checklist.other && `Done: ${done} of ${total}`
+    ].filter(Boolean).join(' · ')
+    return [`Checklist "${checklist.title}" (id ${checklist.id})`, about].map(oneLineForAgent).join('\n')
+}
+
+/** One item and both ids. `numbered`: with the number an agent names it by, which a copy that lacks an item does not know. */
+export function checklistItemDetails(checklist: Checklist, item: ChecklistItem, numbered: boolean): string {
+    return [
+        `Checklist "${checklist.title}" (id ${checklist.id})`,
+        `${numbered ? `${checklist.items.indexOf(item) + 1}. ` : ''}${box(item)} ${item.text} (id ${item.id})`
+    ].map(oneLineForAgent).join('\n')
 }
 
 /** Who does it and its state, then what it waits on, the question and its answer, what done means — one line each. */
@@ -47,6 +70,7 @@ function workLines(item: ChecklistItem, sessionNames?: Map<string, string>): str
             ? 'Marked answered in session. No answer was sent from this checklist.'
             : `User answered: ${item.answer.text}`)
     }
+    if (item.due) lines.push(`Due: ${item.due}`)
     if (item.doneMeans) lines.push(`Done means: ${item.doneMeans}`)
     return lines.map((line) => INDENT + oneLineForAgent(line))
 }
@@ -56,10 +80,10 @@ function workLines(item: ChecklistItem, sessionNames?: Map<string, string>): str
  * does what and what waits on the user, and how the agent checks an item off. By id — the title may
  * not be unique, and the chip then shows the agent's progress.
  */
-export function checklistForAgent(checklist: Checklist, projectName?: string, sessionNames?: Map<string, string>, selected?: ReadonlySet<string>): string {
+export function checklistForAgent(checklist: Checklist, projectName?: string, sessionNames?: Map<string, string>, selected?: ReadonlySet<string>, shown: readonly ChecklistItem[] = checklist.items): string {
     const about = [projectName ? `Project: ${projectName}` : null, checklist.due ? `Due: ${checklist.due}` : null].filter(Boolean).join(' · ')
-    const items = checklist.items.flatMap((item, index) => selected && !selected.has(item.id) ? [] : [
-        oneLineForAgent(`${index + 1}. ${box(item)} ${item.text}`),
+    const items = shown.flatMap((item) => selected && !selected.has(item.id) ? [] : [
+        oneLineForAgent(`${checklist.items.indexOf(item) + 1}. ${box(item)} ${item.text}`),
         ...workLines(item, sessionNames)
     ])
     return [

@@ -7,7 +7,8 @@
  * thing as before.
  */
 
-import type { SessionRelation, Workspace, WorkspaceFolder } from '../../../shared/types'
+import { remoteCodeFolder, remoteCodeLog, remoteHostLabel } from '../../../shared/remoteSession'
+import type { SessionRelation, TerminalSession, Workspace, WorkspaceFolder } from '../../../shared/types'
 import { sessionsBelow, unlistedSessionIds } from './relatedSessions'
 import { sessionsInSidebarOrder } from './sessionNavigation'
 
@@ -33,21 +34,36 @@ export function countHiddenBelow(relations: SessionRelation[], sessionId: string
     return sessionsBelow(relations, sessionId, entries).filter(row => row.session.putAway).length
 }
 
+function keptProjects(sessions: readonly Pick<TerminalSession, 'name' | 'remote'>[]): string {
+    const projects = sessions.flatMap(({ name, remote }) => {
+        if (!remote?.code) return []
+        const { id } = remote.code
+        const log = remote.command ? `\nLog · ${remoteCodeLog(id)}` : ''
+        return [`${name} · ${remoteHostLabel(remote.host)}\n${remoteCodeFolder(id)}${log}`]
+    })
+    if (!projects.length) return ''
+    const shown = projects.slice(0, END_PROMPT_NAMES)
+    if (shown.length < projects.length) shown.push(`…and ${projects.length - shown.length} more`)
+    return [projects.length === 1 ? 'The project stays on the host after the session ends.' : 'Projects stay on their hosts after sessions end.', ...shown].join('\n')
+}
+
 /**
- * The dialog for ending `name`, or null when nothing needs asking: no session under it and nothing running (or the
+ * The dialog for ending `name`, or null when nothing needs asking: no project sent, no session under it and nothing running (or the
  * running check skipped, as ⌘W skips it). `below` are the ones «End All» ends. `hiddenBelow` go on whatever is pressed:
  * a dialog says so, but they are no reason to ask.
  */
-export function endSessionPrompt(name: string, below: readonly string[], running: boolean, hiddenBelow = 0): EndPrompt | null {
+export function endSessionPrompt(name: string, below: readonly string[], running: boolean, hiddenBelow = 0, sessions: readonly Pick<TerminalSession, 'name' | 'remote'>[] = []): EndPrompt | null {
+    const kept = keptProjects(sessions)
     const hiddenLine = hiddenBelow === 0 ? null : hiddenBelow === 1 ? '1 hidden session under it keeps running.' : `${hiddenBelow} hidden sessions under it keep running.`
     if (below.length === 0) {
-        if (!running) return null
+        if (!running && !kept) return null
+        const detail = [hiddenLine, kept].filter(Boolean).join('\n\n')
         return {
             type: 'warning',
-            title: 'Terminate Session',
-            message: 'Do you want to terminate running processes?',
-            ...(hiddenLine ? { detail: hiddenLine } : {}),
-            buttons: ['Cancel', 'Terminate'],
+            title: running ? 'Terminate Session' : 'End Session',
+            message: running ? 'Do you want to terminate running processes?' : `End “${name}”?`,
+            ...(detail ? { detail } : {}),
+            buttons: ['Cancel', running ? 'Terminate' : 'End Session'],
             defaultId: 1,
             cancelId: 0
         }
@@ -66,6 +82,7 @@ export function endSessionPrompt(name: string, below: readonly string[], running
     if (running) lines.push('Its running processes will be terminated.')
     // last: «Its» above would be read as the hidden session's
     if (hiddenLine) lines.push(hiddenLine)
+    if (kept) lines.push('', kept)
     return {
         type: 'warning',
         title: 'End Session',

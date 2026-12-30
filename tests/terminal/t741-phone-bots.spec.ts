@@ -441,7 +441,7 @@ test('T1789 phone: remote bots by Mac, folded questions, existing chat only and 
     await phone.reload()
     await expect(rows).toHaveCount(9)
     await expect(group.locator('.phone-bot-problem')).toHaveText(['Desk — Offline'])
-    await expect(group.locator('[data-bots-view="bots"] .phone-work-outside')).toHaveCount(0)
+    await expect(group.locator('[data-bots-view="bots"] [aria-label="3 waiting"]')).toHaveText('3')
     await tap(cdp, phone, toggle)
     await expect(group.locator('[data-bots-view="bots"] [aria-label="3 waiting"]')).toHaveText('3')
     await tap(cdp, phone, toggle)
@@ -582,12 +582,14 @@ test('T2053 phone List switches between bots and leads on a view-only device', a
                 continue
             }
             await expect(section.locator('.phone-bot-sub .phone-host-tag')).toHaveText(['Studio', 'The long name of a remote computer'])
+            await expect(section.locator(bots)).toHaveText('Bots12')
             await expect(section.locator(leads)).toContainText('1')
             expect(await section.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
             for (const target of [bots, leads, toggle]) expect((await section.locator(target).boundingBox())!.height).toBeGreaterThanOrEqual(44)
             await shot('bots')
             await tap(cdp, phone, leads)
             await expect(section.locator(lead)).toContainText('1 below')
+            await expect(section.locator(leads)).toHaveText('Leads1')
             await expect(section.locator(bots)).toContainText('12')
             await shot('leads')
             await tap(cdp, phone, toggle)

@@ -9,10 +9,6 @@ export function botsView(saved: string | null): BotsView {
     return saved === 'leads' ? 'leads' : 'bots'
 }
 
-export function waitingBadges(view: BotsView, bots: number, leads: number, folded = false) {
-    return { bots: folded || view !== 'bots' ? bots : 0, leads: folded || view !== 'leads' ? leads : 0 }
-}
-
 export function sidebarLeads(
     entries: SessionEntry[],
     unlisted: ReadonlySet<string>,

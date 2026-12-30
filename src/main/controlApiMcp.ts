@@ -31,7 +31,7 @@ Reaching a session is not a relation: reading, typing into or waiting on a sessi
 
 Name a session for its work ("Fix the sidebar overlap"), not for its role or batch. Put those in open_session's role (lead · work · talk · watch) and tags (the batch, the project) — or set_session_labels later — and find them again with list_sessions role / tag.
 
-When you coordinate work across sessions, keep the plan in a checklist the user sees in CLI Manager's header: checklist_create with a title, the items, a due date (YYYY-MM-DD) and the project (workspace name). Give the work to sessions as usual with send_input, and check items off with checklist_check as they finish — any session may check them. Checklists belong to no session: closing a session leaves them alone. An item can be work for a bot or a session: checklist_set_item gives it an assignee, a status and what done means, and checklist_items lists the work across checklists (your own: assignee "session:" plus $CLIMANAGER_SESSION_ID). When an item needs the user's decision, checklist_ask puts the question with up to five quick replies in the header; their answer moves it back to working and wakes the assignee. A bot (bot_list) is a lasting agent with a home folder and one session: give it work as an item assigned to "bot:<name>" and bot_wake it.
+When you coordinate work across sessions, keep the plan in a checklist the user sees in CLI Manager's header: checklist_create with a title, the items, a due date (YYYY-MM-DD) and the project (workspace name). Give the work to sessions as usual with send_input, and check items off with checklist_check as they finish — any session may check them. Checklists belong to no session: closing a session leaves them alone. An item can be work for a bot or a session: checklist_set_item gives it an assignee, a status, a deadline and what done means, and checklist_items lists the work across checklists (your own: assignee "session:" plus $CLIMANAGER_SESSION_ID). When an item needs the user's decision, checklist_ask puts the question with up to five quick replies in the header; their answer moves it back to working and wakes the assignee. A bot (bot_list) is a lasting agent with a home folder and one session: give it work as an item assigned to "bot:<name>" and bot_wake it.
 
 When the user explicitly asks to split the conversation — to move one topic into a new session and keep going here ("split this off", "fork this into a new session", "세션 나눠줘") — call fork_session on the session the conversation is in (your own: $CLIMANAGER_SESSION_ID), not open_session with the context retyped. scope "whole" (the default) gives the new session the agent's own fork of the whole conversation (Claude --fork-session, Codex fork); "excerpt" starts a fresh agent whose first message is the last few turns, copied. Put what the new session should work on in message. The new session opens in the background under this one in Related; tell the user its name. Do not split on your own initiative.
 
@@ -95,6 +95,26 @@ const HOOK_PROPERTIES = {
 }
 
 const checklistStar = { type: 'boolean', description: 'Show this checklist first in Open or Done. Set false to remove the star. Omit to keep.' }
+const itemDue = 'Its deadline, local time: YYYY-MM-DD or YYYY-MM-DD HH:MM.'
+const newItems = {
+    type: 'array',
+    items: {
+        anyOf: [
+            { type: 'string' },
+            {
+                type: 'object',
+                properties: {
+                    text: { type: 'string' },
+                    assignee: { type: 'string', description: '"bot:<name>" or "session:<id>".' },
+                    done_means: { type: 'string', description: 'What done means for it (at most 2,000 characters).' },
+                    due: { type: 'string', description: itemDue }
+                },
+                required: ['text']
+            }
+        ]
+    },
+    description: 'In order — each a string of one line, or { text, assignee?, done_means?, due? }.'
+}
 const checklistTags = { type: 'array', items: { type: 'string' }, description: 'Replace up to 8 tags, each up to 32 characters. Omit to keep, [] to clear.' }
 
 const TOOLS: ToolDefinition[] = [
@@ -115,18 +135,12 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'list_sessions',
         description:
-            'List sessions with their state (starting, busy, idle, exited; agentGone: true on a busy one means its agent was killed and only the shell is left). By default only the ones marked as AI-driven; scope "all" includes every session the user has open.',
+            'List sessions with their state (starting, busy, idle, exited; agentGone: true on a busy one means the agent program is gone from the terminal, not that its work ended: Codex\'s shared server or a command it started may go on, so read the conversation, the running commands and any report before giving the work to another session). By default only the ones marked as AI-driven; scope "all" includes every session the user has open.',
         inputSchema: {
             type: 'object',
             properties: {
                 scope: { type: 'string', enum: ['ai', 'all'], description: 'Default "ai".' },
                 query: { type: 'string', description: 'Case-insensitive substring of the session name, workspace name or folder.' },
-                host: {
-                    type: 'string',
-                    description:
-                        'Run the session on another machine over ssh: a host from Settings › Remote hosts (its id or name — see list_hosts; its folder is the default remote_cwd), or an ssh destination like "macmini". A host that is off is refused. The template or command runs there inside tmux, so it survives a dropped connection. The path still files it in the sidebar.'
-                },
-                remote_cwd: { type: 'string', description: "Folder on that host to start in. Default: the host entry's folder, else the home folder there. Needs host." },
                 role: { type: 'string', enum: ['lead', 'work', 'talk', 'watch'], description: 'Only sessions with this role.' },
                 tag: { type: 'string', description: 'Only sessions carrying this tag (case ignored).' }
             }
@@ -141,6 +155,13 @@ const TOOLS: ToolDefinition[] = [
             properties: {
                 path: { type: 'string', description: 'Absolute folder path. Use this or workspace_id.' },
                 workspace_id: { type: 'string', description: 'Id from list_workspaces. Use this or path.' },
+                host: {
+                    type: 'string',
+                    description:
+                        'Run the session on another machine over ssh: a host from Settings › Remote hosts (its id or name — see list_hosts; its folder is the default remote_cwd), or an ssh destination like "builder". A host that is off is refused. The template or command runs there inside tmux, so it survives a dropped connection. The path still files it in the sidebar.'
+                },
+                send_code: { type: 'boolean', description: "Send the project's committed files to a new folder on the ssh host. No Git history. The folder and command log stay after close. Incompatible with remote_cwd." },
+                remote_cwd: { type: 'string', description: "Folder on that host to start in. Default: the host entry's folder, else the home folder there. Needs host." },
                 template: { type: 'string', description: 'Template name or id to run (see list_templates).' },
                 command: { type: 'string', description: 'Shell command to run instead of a template.' },
                 name: { type: 'string', description: 'Session name shown in the sidebar.' },
@@ -912,7 +933,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'checklist_list',
         description:
-            "List the checklists shown in CLI Manager's header — open ones by default, starred first in each group, then by deadline for open lists — with each item's number, text and whether it is checked.",
+            "List the checklists shown in CLI Manager's header — open ones by default, starred first in each group, then by deadline for open lists — with each item's number, text, deadline (due) and whether it is checked.",
         inputSchema: {
             type: 'object',
             properties: {
@@ -930,7 +951,7 @@ const TOOLS: ToolDefinition[] = [
             type: 'object',
             properties: {
                 title: { type: 'string', description: 'One line (cut at 200 characters).' },
-                items: { type: 'array', items: { type: 'string' }, description: 'One line each, in order. Optional.' },
+                items: newItems,
                 tags: checklistTags,
                 starred: checklistStar,
                 due: { type: 'string', description: 'Deadline of the whole checklist, YYYY-MM-DD (local date). Optional.' },
@@ -962,24 +983,7 @@ const TOOLS: ToolDefinition[] = [
             type: 'object',
             properties: {
                 checklist: { type: 'string', description: 'Checklist id or exact title.' },
-                items: {
-                    type: 'array',
-                    items: {
-                        anyOf: [
-                            { type: 'string' },
-                            {
-                                type: 'object',
-                                properties: {
-                                    text: { type: 'string' },
-                                    assignee: { type: 'string', description: '"bot:<name>" or "session:<id>".' },
-                                    done_means: { type: 'string', description: 'What done means for it (at most 2,000 characters).' }
-                                },
-                                required: ['text']
-                            }
-                        ]
-                    },
-                    description: 'One line each — a string, or { text, assignee?, done_means? }.'
-                }
+                items: newItems
             },
             required: ['checklist', 'items']
         }
@@ -1000,7 +1004,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'checklist_set_item',
         description:
-            'Set the work side of a checklist item: who does it (assignee "bot:<name>" or "session:<id>", "none" clears), its status (planned, working, waiting, done, canceled — needs_you goes through checklist_ask), what done means, and what a waiting item waits on.',
+            'Set the work side of a checklist item: who does it (assignee "bot:<name>" or "session:<id>", "none" clears), its status (planned, working, waiting, done, canceled — needs_you goes through checklist_ask), what done means, what a waiting item waits on, and its deadline.',
         inputSchema: {
             type: 'object',
             properties: {
@@ -1009,7 +1013,8 @@ const TOOLS: ToolDefinition[] = [
                 assignee: { type: ['string', 'null'], description: '"bot:<name>" (lowercase letters, digits, dashes), "session:<id>", or "none".' },
                 status: { type: 'string', enum: ['planned', 'working', 'waiting', 'done', 'canceled'] },
                 done_means: { type: ['string', 'null'], description: 'What done means for this item; null clears. At most 2,000 characters.' },
-                wait: { type: ['string', 'null'], description: 'With status waiting: what it waits on, one line (200 characters).' }
+                wait: { type: ['string', 'null'], description: 'With status waiting: what it waits on, one line (200 characters).' },
+                due: { type: ['string', 'null'], description: `${itemDue} null clears.` }
             },
             required: ['checklist', 'item']
         }
@@ -1162,7 +1167,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'checklist_items',
         description:
-            'List checklist items across every checklist, with their checklist, number, assignee, status, question and answer. Filter by assignee and status.',
+            'List checklist items across every checklist, with their checklist, number, assignee, status, deadline (due), question and answer. Filter by assignee and status.',
         inputSchema: {
             type: 'object',
             properties: {
@@ -1349,7 +1354,7 @@ async function onChecklistOwner(service: ControlApiService, name: string, args: 
         switch (name) {
             case 'checklist_update': return { method: 'POST', body: { tags: args.tags, starred: args.starred, title: args.title, due: args.due, project: args.project } }
             case 'checklist_add_items': return { method: 'POST', rest: '/items', body: { items: checklistItemsArg(args.items) } }
-            case 'checklist_set_item': return { method: 'POST', rest: itemPath, body: { assignee: args.assignee, status: args.status, doneMeans: args.done_means, wait: args.wait } }
+            case 'checklist_set_item': return { method: 'POST', rest: itemPath, body: { assignee: args.assignee, status: args.status, doneMeans: args.done_means, wait: args.wait, due: args.due } }
             case 'checklist_ask': return { method: 'POST', rest: itemPath, body: { ask: { text: str(args, 'text', true), replies: args.replies }, ...service.askerHere(caller) } }
             case 'checklist_answer': return { method: 'POST', rest: `${itemPath}/answer`, body: { text: str(args, 'text', true), itemId: args.item_id, askId: args.ask_id } }
             case 'checklist_check': return { method: 'POST', rest: itemPath, body: { done: bool(args, 'done') ?? true } }
@@ -1503,6 +1508,8 @@ async function callTool(
                 tags: args.tags,
                 host: str(args, 'host'),
                 remoteCwd: str(args, 'remote_cwd'),
+                sendCode: bool(args, 'send_code'),
+                signal,
                 client,
                 caller
             })
@@ -1524,7 +1531,7 @@ async function callTool(
             if (waitMs > 0) {
                 const { output, submitted, restarted, note: about } = await service.sendInputAndWait(sessionId, input, waitMs, signal)
                 if (restarted) return `restarted: true. ${about ?? 'A new shell runs here.'}\n\n${formatScreen(output)}`
-                return submitted === false ? `${note}\n\n${formatScreen(output)}` : formatScreen(output)
+                return [submitted === false ? note : about, formatScreen(output)].filter(Boolean).join('\n\n')
             }
             const { submitted, ...shown } = await service.sendInput(sessionId, input)
             const stuck = submitted === false ? { submitted, note } : {}
@@ -1852,7 +1859,7 @@ async function callTool(
                     title: str(args, 'title', true),
                     tags: args.tags,
                     starred: args.starred,
-                    items: args.items,
+                    items: checklistItemsArg(args.items),
                     due: args.due,
                     project: args.project,
                     client,
@@ -1873,7 +1880,7 @@ async function callTool(
             const checklist = service.updateChecklistItem(
                 str(args, 'checklist', true)!,
                 args.item,
-                { assignee: args.assignee, status: args.status, doneMeans: args.done_means, wait: args.wait },
+                { assignee: args.assignee, status: args.status, doneMeans: args.done_means, wait: args.wait, due: args.due },
                 caller
             )
             return JSON.stringify(checklist, null, 1)

@@ -698,6 +698,20 @@ test.describe('T884 a notice on every Mac', () => {
         expect(net.counts()).toEqual({ b1: 1, b2: 1, j1: 1, m1: 1 })
     })
 
+    test('T2063 a list, whole or one session\'s, reads the names once, however many notices there are', () => {
+        for (let i = 0; i < 20; i++) post(june)
+        const { store } = (june.service as unknown as { deps: { store: { get(key: string): unknown } } }).deps
+        const read = store.get
+        let reads = 0
+        store.get = (key) => { reads += key === 'workspaces' ? 1 : 0; return read(key) }
+        expect(june.service.listNotices().notices).toHaveLength(20)
+        expect(reads).toBe(1)
+        for (const { id } of june.store.list()) june.store.noteSent(id, 'j1')
+        reads = 0
+        expect(june.service.listNotices({ session: 'j1' }).notices).toHaveLength(20)
+        expect(reads).toBe(1)
+    })
+
     test('the file is read once, however often the delivery looks', async () => {
         const disk = net.disks.get('june')!
         post(june)

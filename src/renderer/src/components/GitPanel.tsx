@@ -347,7 +347,7 @@ function FolderGitPanel({ workspacePath, isOpen, onClose, panel }: GitPanelProps
     }
 
     // A merge whose conflicts were all settled for this side has nothing staged, and still has to be committed.
-    const somethingToCommit = status !== null && (status.staged.length > 0 || (status.isMerging && status.conflicted.length === 0))
+    const somethingToCommit = status !== null && status.conflicted.length === 0 && (status.staged.length > 0 || status.isMerging)
     // `loading` alone is not enough: the status read of a panel opened again ends it while the commit still runs
     const canCommit = !loading && !committing && commitMessage.trim() !== '' && somethingToCommit
 

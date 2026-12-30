@@ -84,8 +84,8 @@ test.describe('T888 another Mac\'s checklists', () => {
     test('two people, two items: both stay; the same item seen before a change is refused', async () => {
         const [first, second] = now().items
         const seen = checklistItemRev(first)
-        expect(await shared.edit('m', list.id, { kind: 'item', itemId: first.id, done: true }, seen)).toEqual({ ok: true, value: null })
-        expect(await shared.edit('m', list.id, { kind: 'item', itemId: second.id, done: true }, checklistItemRev(second))).toEqual({ ok: true, value: null })
+        expect(await shared.edit('m', list.id, { kind: 'item', itemId: first.id, done: true }, seen)).toEqual({ ok: true, value: { itemRev: checklistItemRev(now().items[0]) } })
+        expect(await shared.edit('m', list.id, { kind: 'item', itemId: second.id, done: true }, checklistItemRev(second))).toEqual({ ok: true, value: { itemRev: checklistItemRev(now().items[1]) } })
         expect(now().items.map((item) => item.doneAt !== undefined)).toEqual([true, true])
         expect(await shared.edit('m', list.id, { kind: 'item', itemId: first.id, text: 'late' }, seen)).toMatchObject({ ok: false, message: expect.stringContaining('changed on Mini meanwhile') })
         expect(now().items[0].text).toBe('build')

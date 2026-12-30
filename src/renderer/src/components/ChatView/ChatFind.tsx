@@ -10,7 +10,7 @@ const CURRENT_HIGHLIGHT = 'chat-find-current'
 const MAX_MATCHES = 2000
 
 /** What the view draws for the turn's own chrome, not for its words. */
-const NOT_SEARCHED = 'button[data-testid="chat-copy-mine"], .chat-turn-foot'
+const NOT_SEARCHED = 'button[data-testid="chat-copy-mine"], .chat-turn-foot, .chat-picture-words'
 
 /** Text nodes read as one line: what the person sees between two block edges (or two line breaks). */
 interface TextRun {
@@ -46,7 +46,7 @@ function textRuns(turn: HTMLElement): TextRun[] {
     })
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         if (node instanceof Element) {
-            if (node.tagName === 'BR') lineBreak = true
+            if (node.tagName === 'BR' || node.classList.contains('chat-remote-picture')) lineBreak = true
             continue
         }
         const text = node as Text
@@ -168,13 +168,22 @@ export function ChatFind({ scroller, version, focusKey, partial, onClose }: {
         input.current?.select()
     }, [focusKey])
 
+    const [pictureVersion, setPictureVersion] = useState(0)
+    useLayoutEffect(() => {
+        const observer = new MutationObserver(() => setPictureVersion(n => n + 1))
+        if (query && scroller.current) observer.observe(scroller.current, { subtree: true, attributeFilter: ['data-picture-fallback'] })
+        return () => observer.disconnect()
+    }, [query, scroller])
     // read the matches again when the words or the turns change; keep the place when it is still there
     useLayoutEffect(() => {
         const root = scroller.current
         const next = root ? findInTurns(root, query) : []
         setMatches(next)
-        setCurrent((at) => (next.length === 0 ? 0 : Math.min(at, next.length - 1)))
-    }, [query, version, scroller])
+        const selected = matches[current]
+        const same = !selected || selected.collapsed ? -1 : next.findIndex(range =>
+            range.startContainer === selected.startContainer && range.startOffset === selected.startOffset)
+        setCurrent(same >= 0 ? same : Math.min(current, Math.max(0, next.length - 1)))
+    }, [query, version, scroller, pictureVersion])
     // a new query starts at the first match
     useEffect(() => {
         setCurrent(0)

@@ -120,6 +120,7 @@ export function LoopDashboard({ active, terminalFontSize, reveal }: LoopDashboar
 
     // Track which project IDs have had terminals opened (so we mount TerminalView once and keep it)
     const [openedProjectIds, setOpenedProjectIds] = useState<string[]>([])
+    const shownWithoutKeyboard = useRef<string | null>(null)
 
     // Which project's stats modal is open (null = closed)
     const [statsProjectId, setStatsProjectId] = useState<string | null>(null)
@@ -159,15 +160,21 @@ export function LoopDashboard({ active, terminalFontSize, reveal }: LoopDashboar
             selectedProjectId !== null &&
             !projects.find((p) => p.id === selectedProjectId)
         ) {
-            setSelectedProjectId(projects.length > 0 ? projects[0].id : null)
+            if (active && tab === 'loops' && openedProjectIds.includes(selectedProjectId) && document.activeElement === document.body) shownWithoutKeyboard.current = projects[0].id
+            setSelectedProjectId(projects[0].id)
         }
-    }, [projects, selectedProjectId, setSelectedProjectId])
+    }, [projects, selectedProjectId, setSelectedProjectId, openedProjectIds, active, tab])
+
+    useEffect(() => {
+        shownWithoutKeyboard.current = null
+    }, [active, tab])
 
     // When a project is selected, ensure we request a terminal for it (once)
     const handleSelectProject = useCallback(
         async (projectId: string) => {
             setPickedThere(null)
             setMaking(false)
+            shownWithoutKeyboard.current = null
             setSelectedProjectId(projectId)
 
             // Open terminal if not yet opened for this project
@@ -436,6 +443,11 @@ export function LoopDashboard({ active, terminalFontSize, reveal }: LoopDashboar
                                                 cwd={project.path}
                                                 // behind the sessions (or on Autocron) it is hidden: no PTY resize (rendering invariant 2)
                                                 visible={active && tab === 'loops' && isVisible}
+                                                shouldFocusOnShow={() => {
+                                                    const quiet = shownWithoutKeyboard.current === projectId
+                                                    shownWithoutKeyboard.current = null
+                                                    return !quiet
+                                                }}
                                                 onSessionStatusChange={handleSessionStatusChange}
                                                 fontSize={terminalFontSize}
                                                 fontFamily={prefs.fontFamily}
