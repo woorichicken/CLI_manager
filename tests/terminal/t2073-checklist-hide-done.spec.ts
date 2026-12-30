@@ -72,6 +72,8 @@ const top = async (id: string): Promise<number> => (await row(id).boundingBox())
 const own = (id: string): Promise<Checklist> => view.page.evaluate(`world.own.find((one) => one.id === '${id}')`)
 const wide = async (width: number): Promise<void> => {
     await view.page.setViewportSize({ width, height: 800 })
+    // the page takes the new size a moment later: two boxes read around it are of two widths
+    await expect.poll(() => view.page.evaluate('innerWidth')).toBe(width)
     await view.page.locator('[data-checklists-page]').evaluate((el) => { el.parentElement!.style.width = '100%'; el.parentElement!.style.height = '740px' })
 }
 const leaveAndReturn = async (): Promise<void> => {
