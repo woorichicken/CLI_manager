@@ -56,6 +56,8 @@ interface SessionTabBarProps {
     onClosePage?: (id: string) => void
     /** A drag moved a page tab, or moved a session tab past one: the page tabs' new order and places. */
     onArrangePages?: (slots: Array<{ id: string; slot?: PageTabSlot }>) => void
+    /** A session's tab is being dragged: the session area takes it into split view. */
+    onDragTab?: (id: string) => void
 }
 
 /**
@@ -64,8 +66,10 @@ interface SessionTabBarProps {
  */
 const TAB_WIDTH = 'flex-none min-w-[80px] max-w-[200px]'
 
-/** A drag in this row carries this type, so a tab is not mistaken for a sidebar row dropped on split view. */
+/** Every drag from this row. */
 const TAB_DRAG_TYPE = 'application/x-climanager-tab'
+/** A session's tab too, for split view. Not the type of a sidebar row: the sidebar would take the tab for one of them. */
+export const SESSION_TAB_DRAG_TYPE = 'application/x-climanager-session-tab'
 /** A rename field ignores a blur this soon after it opened (see TabNameInput). */
 export const RENAME_FOCUS_GRACE_MS = 600
 
@@ -74,7 +78,7 @@ export const RENAME_FOCUS_GRACE_MS = 600
  * 200px); when they do not fit the row scrolls sideways (wheel, trackpad) and the tab on screen is
  * scrolled into view.
  */
-export function SessionTabBar({ ref, tabs, activeId, visibleIds, onSelect, onClose, onMove, menu, compact = false, onRename, pages = [], activePageId = null, onSelectPage, onClosePage, onArrangePages }: SessionTabBarProps): React.ReactElement | null {
+export function SessionTabBar({ ref, tabs, activeId, visibleIds, onSelect, onClose, onMove, menu, compact = false, onRename, pages = [], activePageId = null, onSelectPage, onClosePage, onArrangePages, onDragTab }: SessionTabBarProps): React.ReactElement | null {
     const rowRef = useRef<HTMLDivElement>(null)
     const [dropIndex, setDropIndexState] = useState<number | null>(null)
     // The drop reads the ref: dragover and drop can come before a render in between.
@@ -159,7 +163,8 @@ export function SessionTabBar({ ref, tabs, activeId, visibleIds, onSelect, onClo
 
     const startDrag = (event: React.DragEvent, id: string): void => {
         draggingRef.current = id
-        // only the tab type: a session id here would light up the split-view drop zone
+        // a tab that left the page while dragged never said its drag ended
+        setDropIndex(null)
         event.dataTransfer.setData(TAB_DRAG_TYPE, id)
         event.dataTransfer.effectAllowed = 'move'
     }
@@ -175,7 +180,13 @@ export function SessionTabBar({ ref, tabs, activeId, visibleIds, onSelect, onClo
             // No scrollbar: it would take height from the row; the wheel and the active-tab reveal still scroll it.
             style={{ scrollbarWidth: 'none' }}
             onWheel={(event) => { if (event.deltaY && !event.deltaX) rowRef.current?.scrollBy({ left: event.deltaY }) }}
-            onDragOver={(event) => { if (event.dataTransfer.types.includes(TAB_DRAG_TYPE)) event.preventDefault() }}
+            onDragOver={(event) => {
+                if (!event.dataTransfer.types.includes(TAB_DRAG_TYPE)) return
+                event.preventDefault()
+                setDropIndexState(dropIndexRef.current)
+            }}
+            // over the session area the place marked is there; back in the row the drop goes where it last pointed
+            onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropIndexState(null) }}
             onDrop={finishDrop}
         >
             {row.map((entry, index) => {
@@ -220,7 +231,11 @@ export function SessionTabBar({ ref, tabs, activeId, visibleIds, onSelect, onClo
                         const next = name?.trim()
                         if (onRename && next && next !== tab.name) void onRename(tab.id, next)
                     }}
-                    onDragStart={(event) => startDrag(event, tab.id)}
+                    onDragStart={(event) => {
+                        startDrag(event, tab.id)
+                        event.dataTransfer.setData(SESSION_TAB_DRAG_TYPE, tab.id)
+                        onDragTab?.(tab.id)
+                    }}
                     onDragOver={(event) => dropAt(event, index)}
                     onDragEnd={endDrag}
                     onContextMenu={(event) => {
