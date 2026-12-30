@@ -2,7 +2,7 @@ import type { AttachResult, BackgroundTaskList, ChatCommand, ChatForkResult, Cha
 import { MAX_ATTACH_BYTES } from '../../../shared/conversation'
 import { PHONE_API } from '../../../shared/phone'
 import type { PluginMentionGroup } from '../../../shared/plugins'
-import { chatPath, getJson, postJson, socketUrl } from './api'
+import { chatPath, getJson, PhoneApiError, postJson, socketUrl } from './api'
 import { reconnectDelay } from './usePhoneTerminal'
 
 /**
@@ -18,6 +18,8 @@ import { reconnectDelay } from './usePhoneTerminal'
 
 /** Away from the page this long, the chat socket is not trusted on return. */
 const STALE_AFTER_MS = 5_000
+const READ_RETRY_MS = 3_000
+const READ_RETRIES = 5
 
 export function createPhoneChatTransport(onViewOnly?: (message: string) => void, onOpenFile?: (sessionId: string, path: string, line?: number, remote?: boolean) => void): ChatTransport {
     const refuse = (error: unknown): ChatSendResult => {
@@ -31,10 +33,29 @@ export function createPhoneChatTransport(onViewOnly?: (message: string) => void,
     const threadsChanged = (sessionId: string): void => {
         for (const listener of [...(threadListeners.get(sessionId) ?? [])]) listener()
     }
+    const retriesBySession = new Map<string, { cancel: () => void; schedule: () => void; answered: () => void }>()
     return {
-        getConversation: (sessionId, limit) =>
-            getJson<ConversationSnapshot>(`${chatPath(sessionId, 'conversation')}${limit ? `?limit=${limit}` : ''}`),
+        async getConversation(sessionId, limit) {
+            const retry = retriesBySession.get(sessionId)
+            retry?.cancel()
+            try {
+                const snapshot = await getJson<ConversationSnapshot | null>(`${chatPath(sessionId, 'conversation')}${limit ? `?limit=${limit}` : ''}`)
+                if (!snapshot) throw new TypeError('The conversation was cut off on its way.')
+                retry?.answered()
+                return snapshot
+            } catch (error) {
+                if (error instanceof TypeError || (error instanceof PhoneApiError && error.status >= 502 && error.status <= 504)) retry?.schedule()
+                throw error
+            }
+        },
         subscribe(sessionId, onChange) {
+            let readTimer: number | undefined
+            let retriesLeft = READ_RETRIES
+            const cancel = (): void => window.clearTimeout(readTimer)
+            const schedule = (): void => {
+                if (!stopped && retriesLeft-- > 0) readTimer = window.setTimeout(() => onChange(-1), READ_RETRY_MS)
+            }
+            retriesBySession.set(sessionId, { cancel, schedule, answered: () => { retriesLeft = READ_RETRIES } })
             let socket: WebSocket | null = null
             let stopped = false
             let retry: number | null = null
@@ -97,6 +118,8 @@ export function createPhoneChatTransport(onViewOnly?: (message: string) => void,
             window.addEventListener('pageshow', now)
             return () => {
                 stopped = true
+                cancel()
+                retriesBySession.delete(sessionId)
                 document.removeEventListener('visibilitychange', now)
                 window.removeEventListener('online', now)
                 window.removeEventListener('pageshow', now)

@@ -136,8 +136,8 @@ test.describe('T167 autocron background sessions', () => {
         test.setTimeout(240_000)
         const { agent, sessionId, ctx: c } = await launch(15_000)
 
-        // the session carries a conversation id while it is still hidden (the injected --session-id first; the mock
-        // then registers its own, which ClaudeSessionSync's 10 s sweep picks up — the id kept is the last one)
+        // the session carries a conversation id while it is still hidden (the injected --session-id; the mock
+        // registers that same id)
         await expect.poll(() => sessionsIn(c.userDataDir).find((s) => s.id === sessionId)?.cliSessionId ?? '', { timeout: 40_000 })
             .toMatch(/^[0-9a-f-]{36}$/)
         await expect(sidebarRow(c.page, sessionId)).toHaveCount(0)

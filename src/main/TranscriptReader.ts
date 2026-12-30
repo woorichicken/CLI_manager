@@ -186,6 +186,14 @@ export class TranscriptReader {
         return this.localFiles(agent, id, cwd, key)
     }
 
+    /** The conversation's file in its own project folder, asked of the disk now: no scan, nothing remembered. */
+    claudeFileAt(id: string, cwd: string, key?: string): string | undefined {
+        const pinned = this.deps.pinnedFile?.(id, key)
+        if (!pinned && !UUID_LIKE.test(id)) return undefined
+        const file = pinned ?? join(this.deps.claudeConfigDir(key), 'projects', claudeProjectSlug(cwd), `${id}.jsonl`)
+        return existsSync(file) ? file : undefined
+    }
+
     workVersion(key: string, agent: ChatAgent, id: string, cwd?: string, ancestors: string[] = []): string | undefined {
         if (agent === 'opencode' && this.deps.pinnedFile?.(id, key) === undefined) return undefined
         const files = this.locate(agent, id, cwd, key)
