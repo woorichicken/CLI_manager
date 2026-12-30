@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { execFileSync } from 'child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import {
@@ -260,8 +261,10 @@ test.describe('T276 remote hosts — Check timeout', () => {
             const helperPid = join(box.root, 'helper.pid')
             const slowSsh = join(box.root, 'slow-ssh')
             // an ssh whose proxy helper never answers: the helper is its child, as ssh's ProxyCommand is
-            writeFileSync(slowSsh, `#!/bin/sh\nsleep 60 &\necho $! > ${shQuote(helperPid)}\nsleep 60\n`)
+            writeFileSync(slowSsh, `#!/bin/sh\n[ "$1" = --ready ] && exit 0\nsleep 60 &\necho $! > ${shQuote(helperPid)}\nsleep 60\n`)
             chmodSync(slowSsh, 0o755)
+            // macOS checks a new program the first time it runs (330-630 ms here, 7 ms after that)
+            execFileSync(slowSsh, ['--ready'])
             const result = await checkRemoteHost('slowhost', { sshBinary: slowSsh, timeoutMs: 800 })
             expect(result).toMatchObject({ connected: false, error: 'No answer within 1 s.' })
             const pid = Number(readFileSync(helperPid, 'utf8').trim())
