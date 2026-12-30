@@ -2764,7 +2764,7 @@ let phone: PhoneSetup | null = null
 // Sidebar status dots read from the screen mirrors (Settings > Sidebar). Off by default;
 // when off there is no timer at all.
 const apiErrorTails = new ApiErrorTails()
-const apiErrorMisses = new Map<string, number>()
+const apiErrorMisses = new Map<string, { at: number; outputCount: number }>()
 const API_ERROR_MISS_RETRY_MS = 30_000
 /** Sessions whose last turn failed: is a program (the agent) in front of the shell — and when that was read. */
 const agentInFront = new Map<string, { agent: boolean; at: number; reading: boolean }>()
@@ -2800,16 +2800,18 @@ function claudeSessionFor(id: string): { cliSessionId: string; cwd: string; clau
 const lastTurnApiError = (terminalId: string): string | null => {
     const session = claudeSessionFor(terminalId)
     if (!session) return null
-    // a transcript not on disk yet (or gone) is looked for again after a while, not every second:
-    // locate scans every project folder when the direct path misses
-    const missedAt = apiErrorMisses.get(session.cliSessionId)
-    if (missedAt !== undefined && Date.now() - missedAt < API_ERROR_MISS_RETRY_MS) return null
-    const [file] = apiErrorReader.locate('claude', session.cliSessionId, session.cwd, terminalId)
+    const miss = apiErrorMisses.get(session.cliSessionId)
+    const outputCount = terminalMirror.outputCount(terminalId)
+    const backingOff = miss !== undefined && Date.now() - miss.at < API_ERROR_MISS_RETRY_MS
+    if (backingOff && outputCount === miss.outputCount) return null
+    const file = backingOff
+        ? apiErrorReader.claudeFileAt(session.cliSessionId, session.cwd, terminalId)
+        : apiErrorReader.locate('claude', session.cliSessionId, session.cwd, terminalId)[0]
     if (!file) {
-        apiErrorMisses.set(session.cliSessionId, Date.now())
+        apiErrorMisses.set(session.cliSessionId, { at: backingOff ? miss.at : Date.now(), outputCount })
         return null
     }
-    apiErrorMisses.delete(session.cliSessionId)
+    if (!backingOff) apiErrorMisses.delete(session.cliSessionId)
     const error = apiErrorTails.read(file)
     // back at the shell (Ctrl+C, /exit): the agent is not there to be retried — no red dot. A program in front
     // (the agent, resumed after a restart too) keeps it. A synchronous look at the pty, only when there is an error.
