@@ -1,4 +1,4 @@
-import { app, shell, BrowserWindow, ipcMain, dialog, nativeImage, Tray, Menu, Notification, webContents, powerMonitor } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, dialog, nativeImage, Tray, Menu, Notification, webContents, powerMonitor, systemPreferences } from 'electron'
 import path, { join } from 'path'
 import { electronApp, is } from '@electron-toolkit/utils'
 import { autoUpdater } from 'electron-updater'
@@ -202,6 +202,9 @@ import { RemoteApiError, RemoteControlApi } from './RemoteControlApi'
 import { restoredHistoryMarker } from './restoredHistoryMarker'
 import { resumeCommandFor } from '../renderer/src/utils/resumeCommand'
 import { quitCalledOff, quitDialogFor, type NotInYet } from './quitDialog'
+
+// We restore our own sessions. AppKit's crash recovery prompt can hold up ready and the Control API indefinitely.
+if (process.platform === 'darwin') systemPreferences.registerDefaults({ ApplePersistenceIgnoreState: true })
 
 /**
  * ⌘W with the keys inside a plugin's frame (decision 0016): the renderer never sees it (the frame is another process).
