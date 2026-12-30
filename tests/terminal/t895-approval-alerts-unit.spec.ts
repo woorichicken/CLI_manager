@@ -4,7 +4,8 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { AgentStatusResolver } from '../../src/main/AgentStatusResolver'
-import { ApprovalAlerts, type ApprovalAlert } from '../../src/main/ApprovalAlerts'
+import { appLog } from '../../src/main/appLog'
+import { ApprovalAlerts, watchNotificationFailure, type ApprovalAlert } from '../../src/main/ApprovalAlerts'
 import { TerminalMirror } from '../../src/main/TerminalMirror'
 import { PhonePush } from '../../src/main/phone/PhonePush'
 import { readPrompt, readTimedApproval } from '../../src/main/promptScreen'
@@ -22,6 +23,64 @@ const otherCommand = (screen: string): string => screen.replaceAll('$D/*', '$E/*
 const highlightNo = (screen: string): string => screen.replace('❯ 1. Yes', '  1. Yes').replace('  2. No', '❯ 2. No')
 const WORKING = '✻ Working… (3s · esc to interrupt)\n'
 const rows = (screen: string): string[] => screen.split('\n')
+
+test('T895 a desktop notification logs one failure without its contents and nothing on success', () => {
+    const events: unknown[] = []
+    const log = appLog.event
+    try {
+        appLog.event = (event, fields) => events.push({ event, fields })
+        const shown = new EventEmitter()
+        watchNotificationFailure(shown, 'usage', () => {}, new Set())
+        shown.emit('show')
+        shown.emit('close')
+        expect(events).toEqual([])
+
+        for (const [message, error] of [
+            ['(UNErrorDomain error 1.)', 'UNErrorDomain.1'],
+            ['(UNErrorDomain erreur 1.)', 'UNErrorDomain.1'],
+            ['(Error de UNErrorDomain 1.)', 'UNErrorDomain.1'],
+            ['(UNErrorDomain 오류 1.)', 'UNErrorDomain.1'],
+            ['（UNErrorDomainエラー1）', 'UNErrorDomain.1'],
+            ['(UNErrorDomain-Fehler 1.)', 'UNErrorDomain.1'],
+            ['（UNErrorDomain错误1。）', 'UNErrorDomain.1'],
+            ['(Errore UNErrorDomain 1).', 'UNErrorDomain.1'],
+            ['(UNErrorDomain, erro 1.)', 'UNErrorDomain.1'],
+            ['(UNErrorDomain, ошибка 1)', 'UNErrorDomain.1'],
+            ['(ข้อผิดพลาด UNErrorDomain 1)', 'UNErrorDomain.1'],
+            ['（UNErrorDomain錯誤1 。）', 'UNErrorDomain.1'],
+            ['(שגיאת UNErrorDomain - 1.)', 'UNErrorDomain.1'],
+            ['(خطأ 1 في UNErrorDomain.)', 'UNErrorDomain.1'],
+            ['(Virhe 1 kohteessa UNErrorDomain.)', 'UNErrorDomain.1'],
+            ['(eroare 1 UNErrorDomain.)', 'UNErrorDomain.1'],
+            ['(Помилка 1 у UNErrorDomain.)', 'UNErrorDomain.1'],
+            ['/tmp/UNErrorDomain/4321/report.txt (UNErrorDomain error 1.)', 'UNErrorDomain.1'],
+            ['/tmp/UNErrorDomain/4321/report.txt', 'other'],
+            ['UNErrorDomain without a number', 'other']
+        ]) {
+            events.length = 0
+            const failed = new EventEmitter()
+            let released = 0
+            watchNotificationFailure(failed, 'approval', () => { released++ }, new Set())
+            failed.emit('failed', {}, `Private session /tmp/private/report.txt ${message}`)
+            failed.emit('failed', {}, 'duplicate')
+            expect(released).toBe(1)
+            expect(events, message).toEqual([{ event: 'notification-failed', fields: { kind: 'approval', error } }])
+        }
+    } finally {
+        appLog.event = log
+    }
+})
+
+test('T895 a discarded notification stays pending until show, failure or close', () => {
+    const pending = new Set<EventEmitter>()
+    for (const event of ['failed', 'show', 'close']) {
+        watchNotificationFailure(new EventEmitter(), 'cron', () => {}, pending)
+        expect(pending.size, event).toBe(1)
+        const [notification] = pending
+        notification.emit(event, {}, 'UNErrorDomain error 1.')
+        expect(pending.size, event).toBe(0)
+    }
+})
 
 interface Shown extends ApprovalAlert { id: string; closed: boolean }
 

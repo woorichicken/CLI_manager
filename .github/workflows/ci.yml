@@ -123,7 +123,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # pnpm install builds node-pty against Node's ABI (127); Electron needs 140.
+      # postinstall runs install-electron once before any test workers start.
+      # node-pty was built for Node during install. Electron 42 needs ABI 146.
       # Without this every app-launching test hangs in electron.launch for 3 minutes.
       - name: Rebuild native modules for Electron
         run: pnpm exec electron-builder install-app-deps

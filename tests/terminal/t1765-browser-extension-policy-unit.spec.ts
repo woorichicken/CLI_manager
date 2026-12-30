@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { EventEmitter } from 'node:events'
 import { ExtensionPolicy } from '../../src/main/browser/extensionPolicy'
 
 const policy = new ExtensionPolicy({} as Electron.Session)
@@ -10,6 +11,26 @@ const manifest = {
 }
 const limited = { manifest }
 const unrestricted = { manifest: { permissions: ['tabs', 'webNavigation'] } }
+
+test('T1765 — an insertion and a removal in one refresh have Chrome cookie causes', async () => {
+    const extensions = Object.assign(new EventEmitter(), { getAllExtensions: () => [limited] })
+    const cookies = new EventEmitter()
+    const watcher = new ExtensionPolicy({ extensions, cookies } as unknown as Electron.Session)
+    let name = 'first'
+    Object.assign(watcher, { read: async () => [{ name, domain: 'allowed.test', secure: true }] })
+    const changes: unknown[] = []
+    watcher.watch(change => changes.push(change))
+    extensions.emit('extension-loaded', {}, limited)
+    await watcher['refresh']
+
+    for (const cause of ['inserted', 'inserted-no-change-overwrite', 'inserted-no-value-change-overwrite']) {
+        name = cause
+        cookies.emit('changed', {}, {}, cause, false)
+        cookies.emit('changed', {}, {}, 'explicit', true)
+        await watcher['refresh']
+        expect(changes.splice(0)).toMatchObject([{ removed: true, cause: 'explicit' }, { removed: false, cause: 'explicit' }])
+    }
+})
 
 test('T1765 — the same cached details are filtered separately for each recipient', () => {
     const shown = { id: 1, url: 'https://sub.example.test/path', title: 'Page' }

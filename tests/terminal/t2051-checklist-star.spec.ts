@@ -46,6 +46,7 @@ test('T2051 stars reorder the list without moving selection and are saved on the
                     expect(selection!.x + selection!.width).toBeLessThan(box!.x)
                     const outline = await button.evaluate(el => {
                         const style = getComputedStyle(el)
+                        if (style.outlineStyle === 'none') return 0
                         return parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth)
                     })
                     for (const id of ['checklist-row-progress', 'checklist-row-due']) {

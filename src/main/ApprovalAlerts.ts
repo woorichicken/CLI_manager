@@ -1,3 +1,4 @@
+import { appLog } from './appLog'
 import type { OpenCodeFrame } from './opencodePrompt'
 import type { TimedApproval } from './promptScreen'
 
@@ -19,6 +20,28 @@ export interface ApprovalAlert {
 
 export interface ShownAlert {
     close(): void
+}
+
+export type DesktopNotificationKind = 'approval' | 'cron' | 'usage'
+
+interface NotificationEvents {
+    once(event: 'show' | 'close', listener: () => void): void
+    once(event: 'failed', listener: (event: unknown, message: string) => void): void
+}
+
+export function watchNotificationFailure<T extends NotificationEvents>(notification: T, kind: DesktopNotificationKind, release: () => void, pending: Set<T>): void {
+    pending.add(notification)
+    const settled = () => pending.delete(notification)
+    notification.once('show', settled)
+    notification.once('close', settled)
+    notification.once('failed', (_event, message) => {
+        settled()
+        release()
+        // Decision 0039: keep only the system error code, never the localized message or a path.
+        const cause = /[(（]([^()（）/]*UNErrorDomain[^()（）/]*)[)）]\.?\s*$/u.exec(message)?.[1] ?? ''
+        const code = /^\D*?(-?\d{1,6})\D*$/u.exec(cause)?.[1]
+        appLog.event('notification-failed', { kind, error: code ? `UNErrorDomain.${code}` : 'other' })
+    })
 }
 
 interface Deps {

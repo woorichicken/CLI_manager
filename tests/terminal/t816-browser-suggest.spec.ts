@@ -153,10 +153,17 @@ test('a page first opened as a popup is remembered once; one that failed is not'
     const { page, base, file, go } = await openBrowserWith({ '/home': 'Home', '/popup': 'Popup page', '/verify': 'Verify' }, link('good', '/popup', 20) + link('gone', '/gone', 60) + link('signin', '/verify?x=4928', 100))
     await go('/home', 'Home')
     const homeTab = page.locator('[data-browser-tab]').filter({ hasText: 'Home' })
-    for (const [top, title] of [[28, 'Popup page'], [68, 'Not found'], [108, 'Verify']] as const) {
+    for (const [id, top, title] of [['good', 28, 'Popup page'], ['gone', 68, 'Not found'], ['signin', 108, 'Verify']] as const) {
         await homeTab.click()
         await expect(activeTitle(page)).toHaveText('Home')
-        const view = (await page.locator('[data-browser-webview]:visible').first().boundingBox())!
+        // The previous link can stay hovered until the restored guest receives the pointer.
+        const guest = page.locator('[data-browser-webview]:visible').first()
+        const view = (await guest.boundingBox())!
+        await expect.poll(async () => {
+            await page.mouse.move(view.x + 29, view.y + top)
+            await page.mouse.move(view.x + 30, view.y + top)
+            return guest.evaluate(el => (el as Electron.WebviewTag).executeJavaScript('document.querySelector("a:hover")?.id'))
+        }).toBe(id)
         await page.mouse.click(view.x + 30, view.y + top)
         await expect(activeTitle(page)).toHaveText(title, { timeout: 20_000 })
     }
