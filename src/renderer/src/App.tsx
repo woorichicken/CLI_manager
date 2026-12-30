@@ -3549,6 +3549,7 @@ function App() {
                     }}
                     onCancel={() => setConfirmationModal(prev => ({ ...prev, isOpen: false }))}
                     isDangerous={true}
+                    holdsFocus
                     confirmText="Delete"
                 />
             )}
