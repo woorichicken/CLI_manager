@@ -2460,7 +2460,7 @@ export class ConversationService {
         entry.catchingUpWith = catchingUp
         const info = this.deps.session(sessionId)
         const shown = entry.reshown ?? entry
-        const key = JSON.stringify([entry.catchingUpWith ?? null, entry.sentFromQueue?.length ?? 0, info?.cliSessionId ?? null, this.commandsKey(sessionId, info) ?? null, shown.working, shown.inputShown === true, entry.exited ?? null, shown.retry ?? null, shown.screenMode ?? null, shown.background ?? null, shown.prompt?.signature ?? null, shown.prompt?.answerable ?? null, shown.suggestion ?? null, entry.queue.map((message) => message.id), unsent, entry.queue.length > 0 ? (entry.queueHeld?.reason ?? null) : null])
+        const key = JSON.stringify([entry.catchingUpWith ?? null, entry.sentFromQueue?.length ?? 0, info?.cliSessionId ?? null, this.commandsKey(sessionId, info) ?? null, shown.working, shown.inputShown === true, entry.exited ?? null, shown.retry ?? null, shown.screenMode ?? null, shown.background ?? null, shown.prompt?.signature ?? null, shown.prompt?.answerable ?? null, shown.prompt?.deleteCommandCut === true, shown.suggestion ?? null, entry.queue.map((message) => message.id), unsent, entry.queue.length > 0 ? (entry.queueHeld?.reason ?? null) : null])
         if (key === entry.lastKey) return
         entry.lastKey = key
         this.bump(sessionId, entry)

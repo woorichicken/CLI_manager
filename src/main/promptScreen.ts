@@ -612,10 +612,11 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
     const kind: PromptKind = review ? 'review' : plan ? 'plan' : confirm && TRUST_WORDS.test(text) ? 'trust' : kindOf({ question: questionWords, hint: tail.map((line) => line.trim()).join(' ') }, options)
     const approval = agent === 'claude' && kind === 'permission' ? readApproval(below) : null
     if (approval) context.splice(0, context.length, ...approval.context)
+    const cutDelete = approval?.deletes && !approval.whole
     const highlighted = options.some((option) => option.selected)
     // A multiple choice is answered only in the layout captured: tick boxes and the Next/Submit row under them.
     // a delete whose command the card cannot show whole is answered in the terminal, where it can be read
-    const claudeAnswerable = agent === 'claude' && options.length > 0 && !(approval?.deletes && !approval.whole) && !planUnread && !(plan && !plan.whole) && (multi ? submitRow !== undefined && (highlighted || submitRow.selected) : highlighted)
+    const claudeAnswerable = agent === 'claude' && options.length > 0 && !cutDelete && !planUnread && !(plan && !plan.whole) && (multi ? submitRow !== undefined && (highlighted || submitRow.selected) : highlighted)
     // Codex: its command and edit approvals, closed by their own hint and nothing after it (ovis codex.ts:147-166)
     // (the hint alone under the options, wrapped by a narrow pane perhaps)
     const codexAnswerable = agent === 'codex' && kind === 'permission' && codexAt >= 0 && !codexUnsure && highlighted &&
@@ -631,7 +632,7 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
     const dialog = hashOf([agent, kind, question, approval ? approval.words : plan ? plan.words : context, options.map((option) => approval ? [option.label, option.description ?? ''].join(' ').trim() : option.label)])
     const signature = hashOf([dialog, selected, submitRow?.selected ?? null])
     const shownPreview = preview && previewLines.length > 0 ? { preview: previewLines } : {}
-    return { agent, kind, question, context, options, multi, ...(submitRow ? { submitRow } : {}), ...(steps ? { steps } : {}), ...shownPreview, answerable, dialog, signature, ...(plan ? { plan: { whole: plan.whole, rows: plan.rows, first: plan.first, last: plan.last, fileNameEnd: plan.fileNameEnd } } : {}) }
+    return { agent, kind, question, context, options, multi, ...(submitRow ? { submitRow } : {}), ...(steps ? { steps } : {}), ...shownPreview, answerable, ...(cutDelete ? { deleteCommandCut: true } : {}), dialog, signature, ...(plan ? { plan: { whole: plan.whole, rows: plan.rows, first: plan.first, last: plan.last, fileNameEnd: plan.fileNameEnd } } : {}) }
 }
 
 /**

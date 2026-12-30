@@ -861,7 +861,12 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                   }
               }
             : undefined
-    const promptOptions = prompt ? (prompt.answerable && !prompt.multi ? prompt.options.flatMap((option) => (option.number !== null && !option.custom ? [option.number] : [])) : []) : null
+    // Keep the number for this signature, but neither the card nor Enter can confirm it while blocked.
+    const activePick = prompt?.answerable && !prompt.multi ? picked : null
+    const promptOptions = !prompt ? null
+        : !prompt.answerable ? 'terminal'
+        : prompt.multi ? []
+        : prompt.options.flatMap((option) => (option.number !== null && !option.custom ? [option.number] : []))
 
     // a latch made before the record had the stopped turn: bound by the first person's turn after it, or dropped
     useEffect(() => {
@@ -1267,7 +1272,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                                 transport={transport}
                                 onOpenTerminal={() => onOpenTerminal()}
                                 onAnswered={refresh}
-                                picked={picked}
+                                picked={activePick}
                                 pickProblem={pickProblem?.signature === prompt.signature ? pickProblem.text : null}
                                 onConfirmPick={() => void confirmPick()}
                                 onCancelPick={() => setPicked(null)}
@@ -1313,7 +1318,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                             readingConversation={snapshot?.sessionId !== sessionId}
                             promptDialog={prompt ? prompt.dialog ?? JSON.stringify([prompt.kind, prompt.question, prompt.options.map((o) => o.label)]) : null}
                             promptOptions={promptOptions}
-                            pendingPick={picked !== null}
+                            pendingPick={activePick !== null}
                             onTypedAnswer={typedAnswer}
                             onPick={setPicked}
                             onConfirmPick={() => void confirmPick()}
