@@ -195,12 +195,14 @@ function probeScript() {
         'echo "app=$A"',
         'echo "arch=$(uname -m)"',
         `echo "uuid=$(ioreg -rd1 -c IOPlatformExpertDevice 2>/dev/null | awk -F'"' '/IOPlatformUUID/{print $4}')"`,
-        'if [ "$A" != - ]; then echo "version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$A/Contents/Info.plist" 2>/dev/null)"; fi',
-        'echo "keep=$(plutil -extract settings.keepSessionsAcrossRestarts raw -o - "$U/config.json" 2>/dev/null)"',
+        'if [ "$A" != - ]; then v=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$A/Contents/Info.plist" 2>/dev/null) || v=; echo "version=$v"; fi',
+        'keep=$(plutil -extract settings.keepSessionsAcrossRestarts raw -o - "$U/config.json" 2>/dev/null) || keep=',
+        'echo "keep=$keep"',
         'I="$U/pty-daemon/daemon.identity"',
-        'P=$(plutil -extract pid raw -o - "$I" 2>/dev/null)',
+        'P=$(plutil -extract pid raw -o - "$I" 2>/dev/null) || P=',
         'echo "daemonPid=$P"',
-        'echo "daemonProtocol=$(plutil -extract protocol raw -o - "$I" 2>/dev/null)"',
+        'protocol=$(plutil -extract protocol raw -o - "$I" 2>/dev/null) || protocol=',
+        'echo "daemonProtocol=$protocol"',
         'if [ -n "$P" ] && kill -0 "$P" 2>/dev/null; then echo daemonAlive=1; else echo daemonAlive=0; fi',
         `ps -axww -o pid=,args= | grep -F "/Contents/MacOS/${PRODUCT_NAME}" | grep -v grep | sed 's/^/ps=/'`
     ].join('\n') + '\n'

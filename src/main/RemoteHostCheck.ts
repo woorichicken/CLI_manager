@@ -45,7 +45,7 @@ export function remoteHostCheckScript(productName?: string): string {
         // the bridge's own probe, in a subshell so its `exec` ends only that
         locateAppShell(productName),
         'if [ -d "$A" ]; then',
-        `  v=$(plutil -extract CFBundleShortVersionString raw -o - "$A/Contents/Info.plist" 2>/dev/null)`,
+        `  v=$(plutil -extract CFBundleShortVersionString raw -o - "$A/Contents/Info.plist" 2>/dev/null) || v=`,
         `  printf 'cliManager=%s\\n' "\${v:-?}"`,
         `  printf 'cliManagerSessions=%s\\n' "$( (${bridgeExecShell(productName, '--probe')}) </dev/null 2>/dev/null | head -n 1)"`,
         "else echo 'cliManager=-'; fi",
