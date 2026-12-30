@@ -1339,7 +1339,8 @@ replaced after the input was received and before it was sent — see [Input and 
   most. When someone clicks or types there after the call arrived, or another conversation opened during that wait,
   nothing is typed: `409 input_busy` with `written: false` and `terminalUsed: true`. Send it again.
 - `keys` run after `text`: a single character, or `enter escape tab shift-tab backspace space up
-  down left right ctrl-c ctrl-d ctrl-l ctrl-u`.
+  down left right shift-left ctrl-c ctrl-d ctrl-l ctrl-u`. Use `shift-left` to open a queued Codex question
+  while the agent is working. Read the screen again before choosing an answer.
 - Input goes through `CLISessionTracker` like typing, so a typed `claude` still gets `--session-id`.
 
 ### A screen that is behind

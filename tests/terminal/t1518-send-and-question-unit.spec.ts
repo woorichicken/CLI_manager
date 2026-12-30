@@ -239,6 +239,14 @@ test('T1518 a refusal before the first character says that nothing was typed', a
     expect(looped.writes).toEqual([])
 })
 
+test('T2046 Shift+Left sends the terminal sequence for opening a queued Codex question', async () => {
+    const it = await session('codex')
+    expect(await it.input({ keys: ['shift-left'] })).toBe('sent')
+    expect(it.writes).toEqual(['\x1b[1;2D'])
+    expect(await it.input({ keys: ['left', 'shift-unknown'] })).toMatchObject({ code: 'bad_key' })
+    expect(it.writes).toEqual(['\x1b[1;2D'])
+})
+
 test('T1518 the first keys after words that were not submitted are for those words', async () => {
     for (const keys of [['enter'], ['1'], ['tab', 'enter']]) {
         const it = await session('claude', { after: () => CLAUDE_MENU })

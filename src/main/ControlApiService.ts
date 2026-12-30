@@ -211,6 +211,7 @@ export const NAMED_KEYS: Record<string, string> = {
     down: '\x1b[B',
     right: '\x1b[C',
     left: '\x1b[D',
+    'shift-left': '\x1b[1;2D',
     'ctrl-c': '\x03',
     'ctrl-d': '\x04',
     'ctrl-l': '\x0c',
