@@ -380,7 +380,7 @@ export interface ApiSession {
     cwd: string
     command: string | null
     state: SessionState
-    agentGone?: true // On a busy row: its agent was killed and only the shell is left. A hint for the reader; no close, wait or event looks at it.
+    agentGone?: true // On a busy row: the agent program is gone from the terminal. Its work may go on (Codex's shared server, a command it started). No close, wait or event looks at it.
     /** `state` is `exited` because the terminal host stopped, not the program: Enter alone starts a new shell. */
     hostLost: boolean
     awaitingInput: boolean

@@ -1,15 +1,34 @@
 import { expect, test } from '@playwright/test'
+import { execFile } from 'child_process'
 import { EventEmitter } from 'events'
 import Module from 'module'
-import { parseAgentProcesses } from '../../src/main/CodexSessionLocator'
+import { promisify } from 'util'
+import { setTimeout as schedule } from 'node:timers'
+import * as locator from '../../src/main/CodexSessionLocator'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
+
+const { parseAgentProcesses } = locator
+/** Set: `ps` is a program that ignores SIGTERM and runs this many seconds. */
+let stuckFor = 0
+const looksAtPs = { started: 0, running: 0 }
+const readAgentProcesses: typeof locator.readAgentProcesses = async () => {
+    if (!stuckFor) return locator.readAgentProcesses()
+    looksAtPs.started++
+    looksAtPs.running++
+    try {
+        return await locator.readAgentProcesses((_file, _args, options) => promisify(execFile)('/bin/sh', ['-c', `trap '' TERM; /bin/sleep ${stuckFor}`], { ...options, encoding: 'utf8' }))
+    } finally { looksAtPs.running-- }
+}
 
 /** The real TerminalManager, without Electron and node-pty (whose build is for Electron). */
 const loader = Module as unknown as { _load: (request: string, ...rest: unknown[]) => unknown }
 const realLoad = loader._load
-const absent: Record<string, unknown> = { 'node-pty': {}, electron: { ipcMain: { handle() {}, on() {} }, app: { on() {}, getPath: () => '', isPackaged: false }, BrowserWindow: { getAllWindows: () => [] } } }
+const absent: Record<string, unknown> = { './CodexSessionLocator': { ...locator, readAgentProcesses }, 'node-pty': {}, electron: { ipcMain: { handle() {}, on() {} }, app: { on() {}, getPath: () => '', isPackaged: false }, BrowserWindow: { getAllWindows: () => [] } } }
 loader._load = (request, ...rest) => absent[request] ?? realLoad(request, ...rest)
+const MANAGER = require.resolve('../../src/main/TerminalManager')
+delete require.cache[MANAGER]
 const { TerminalManager } = require('../../src/main/TerminalManager') as typeof import('../../src/main/TerminalManager')
+delete require.cache[MANAGER]
 loader._load = realLoad
 
 /** T930 — a killed agent leaves its busy row on the screen. `state` stays busy; `agentGone` says only the shell is left. */
@@ -105,4 +124,40 @@ test('T930 readers share one ps until it is too old', async () => {
     read.at -= 2_000
     await tm.shellsLeft(1_500)
     expect(tm.processes).not.toBe(read)
+})
+
+test('T930 a ps that hangs costs no answer more than the age limit, and no second ps starts beside it', async () => {
+    const tm = new TerminalManager()
+    const timed = async (): Promise<number> => { const from = Date.now(); expect((await tm.shellsLeft(1_500)).size).toBe(0); return Date.now() - from }
+    stuckFor = 4
+    try {
+        expect(await timed()).toBeLessThan(1_900)
+        expect(looksAtPs).toEqual({ started: 1, running: 1 })
+        expect(Math.max(await timed(), await timed())).toBeLessThan(300)
+        expect(looksAtPs).toEqual({ started: 1, running: 1 })
+        await expect.poll(() => looksAtPs.running, { timeout: 6_000 }).toBe(0)
+    } finally { stuckFor = 0 }
+    const read = (tm as unknown as { processes: object }).processes
+    await tm.shellsLeft(1_500)
+    expect((tm as unknown as { processes: object }).processes, 'a later reader asks again').not.toBe(read)
+})
+
+test('T930 the age limit does not hold the process open after ps answers', async () => {
+    const tm = new TerminalManager()
+    const age = 1_500
+    const original = globalThis.setTimeout
+    const timers: NodeJS.Timeout[] = []
+    globalThis.setTimeout = ((fn: (...args: unknown[]) => void, ms: number, ...args: unknown[]) => {
+        const timer = schedule(fn, ms, ...args)
+        if (ms === age) timers.push(timer)
+        return timer
+    }) as typeof setTimeout
+    try {
+        await tm.shellsLeft(age)
+        expect(timers).toHaveLength(1)
+        expect(timers[0].hasRef()).toBe(false)
+    } finally {
+        globalThis.setTimeout = original
+        for (const timer of timers) clearTimeout(timer)
+    }
 })
