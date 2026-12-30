@@ -69,6 +69,7 @@ test('T2053 sidebar switches to stable leads and returns to bot drafts and revea
             await expect(leads).toBeFocused()
             await page.keyboard.press('Space')
             await expect(leads).toBeFocused()
+            await expect(leads).toHaveText('Leads1')
             await expect(section.locator('[data-sidebar-lead]')).toHaveCount(4)
             await expect(row).toContainText('2')
             await expect(section.locator('[data-session-host="studio"]')).toBeVisible()
