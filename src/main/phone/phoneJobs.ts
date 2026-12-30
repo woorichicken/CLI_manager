@@ -16,8 +16,8 @@ import {
 } from '../../shared/phoneJobs'
 import type { OwnerAnswer, OwnerCronDetail, OwnerMac, SharedWorkState } from '../../shared/sharedCrons'
 import type { SharedCron, SharedCronRun } from '../../shared/sharedWork'
-import { askedByThePage, decodedSegment, refuseRevoked, type PhoneApiDeps } from './phoneApi'
-import { readJson, send } from './PhoneServer'
+import type { PhoneApiDeps } from './phoneApi'
+import { askedByThePage, decodedSegment, readJson, refuseRevoked, send } from './phoneHttp'
 
 /** Autocron as the Loop tab has it (CronService and SharedCrons). `macId` null: this Mac. */
 export interface PhoneJobsSource {

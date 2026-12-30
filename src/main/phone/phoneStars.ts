@@ -7,9 +7,9 @@ import { conversationOf, isSameConversation, type StarredMessage } from '../../s
 import type { TerminalSession } from '../../shared/types'
 import { maskOneLine, maskText } from '../maskText'
 import { starPreview } from '../StarredMessages'
-import { askedByThePage, decodedSegment, refuseRevoked, type PhoneApiDeps } from './phoneApi'
+import type { PhoneApiDeps } from './phoneApi'
 import { maskFor } from './phoneInbox'
-import { send } from './PhoneServer'
+import { askedByThePage, decodedSegment, refuseRevoked, send } from './phoneHttp'
 
 /** The stars as this Mac keeps them (StarredMessages), newest first. No way to change one: the phone only reads. */
 export interface PhoneStarsSource {

@@ -9,7 +9,7 @@ import { PHONE_API, PHONE_IMAGE_PREVIEW_BYTES, PHONE_MAX_DOWNLOAD_BYTES, PHONE_T
 import { fileExtension, IMAGE_EXTENSIONS, SYSTEM_TYPES } from '../../shared/fileKinds'
 import type { PhoneDock } from './phoneDock'
 import { isProtectedPath, protectedPlaces, usablePath, withinRoots } from './phoneFileAccess'
-import { send } from './PhoneServer'
+import { send } from './phoneHttp'
 
 /**
  * A phone reads a file of the Mac (decision 0010). Eight steps, the first that refuses ends it:
