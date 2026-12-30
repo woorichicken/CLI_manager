@@ -139,3 +139,93 @@ test('T2066 phone counts and button bounds stay fixed with the list open or fold
         await view.close()
     }
 })
+
+test('T2066 phone: both choices sit on one rounded track, in the list and in Work', async () => {
+    const view = await openComponentPage(`
+        import { createRoot } from 'react-dom/client'
+        import '@r/phone/phone-theme.css'
+        import '@r/phone/phone.css'
+        import '@r/phone/phone-work.css'
+        import { PhoneBotsGroup } from '@r/phone/PhoneBotsGroup'
+        const root = createRoot(document.getElementById('root'))
+        const Segment = ({ names, on }) => <div className="phone-work-scope"><div className="phone-work-segment" role="group">
+            {names.map(name => <button type="button" key={name} aria-pressed={name === on}>{name}</button>)}
+        </div></div>
+        window.show = (theme, width, on) => {
+            document.documentElement.dataset.phoneTheme = theme
+            document.documentElement.classList.toggle('dark', theme === 'dark')
+            localStorage.setItem('phone-bots-view', on ? 'leads' : 'bots')
+            const data = {
+                sessions: [{ id: 'plan', name: 'Plan', state: 'waiting' }], leads: [{ id: 'plan', below: 0 }],
+                bots: [{ name: 'atlas', sessionId: null, needsYou: 2, todo: 0 }]
+            }
+            document.body.style.margin = 0
+            root.render(<main key={theme + width + on} data-shape={theme + width + on} style={{ width, background: 'var(--background-color)' }}>
+                <PhoneBotsGroup data={data} activeId={null} canDrive onLead={() => {}} onOpened={() => {}} onItems={() => {}} />
+                <Segment names={['Bots', 'Everything']} on={on ? 'Everything' : 'Bots'} />
+                <Segment names={['List', 'Tree', 'Teams']} on={['List', 'Tree', 'Teams'][on]} />
+            </main>)
+        }
+        window.show('dark', 390, 0)
+    `, { appStyles: true })
+    try {
+        const { page } = view
+        const measured: Record<string, unknown>[] = []
+        for (const theme of ['dark', 'light']) for (const width of [320, 390]) for (const on of [0, 1, 2]) {
+            await page.evaluate(([t, w, o]) => (window as unknown as { show(t: string, w: number, o: number): void }).show(t as string, w as number, o as number), [theme, width, on])
+            const main = page.locator(`[data-shape="${theme}${width}${on}"]`)
+            await expect(main).toBeVisible()
+            const png = await main.screenshot({ scale: 'css' })
+            if (process.env.T2066_SHOTS) fs.writeFileSync(path.join(process.env.T2066_SHOTS, `${process.env.T2066_LABEL ?? 'after'}-shape-${theme}-${width}-${on}.png`), await main.screenshot())
+            const found = await main.evaluate(async (node, data) => {
+                const image = new Image()
+                image.src = `data:image/png;base64,${data}`
+                await image.decode()
+                const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height })
+                const paint = canvas.getContext('2d')!
+                paint.drawImage(image, 0, 0)
+                const from = node.getBoundingClientRect()
+                const at = (x: number, y: number) => [...paint.getImageData(Math.round(x - from.x), Math.round(y - from.y), 1, 1).data.slice(0, 3)]
+                const light = (rgb: number[]) => {
+                    const [r, g, b] = rgb.map(v => v / 255).map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+                    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+                }
+                const contrast = (a: number[], b: number[]) => {
+                    const [low, high] = [light(a), light(b)].sort((p, q) => p - q)
+                    return Math.round((high + 0.05) / (low + 0.05) * 100) / 100
+                }
+                const ink = (el: Element, behind: number[]) => {
+                    const [r, g, b, alpha = 1] = getComputedStyle(el).color.match(/[\d.]+/g)!.map(Number)
+                    return [r, g, b].map((v, i) => v * alpha + behind[i] * (1 - alpha))
+                }
+                return Array.from(node.querySelectorAll('.phone-work-segment')).map(segment => {
+                    const buttons = Array.from(segment.querySelectorAll('button'))
+                    const chosen = buttons.findIndex(b => b.getAttribute('aria-pressed') === 'true')
+                    const box = (i: number) => buttons[i].getBoundingClientRect()
+                    const top = box(0).y + 8
+                    const page = at(segment.getBoundingClientRect().x + 1, top - 1)
+                    const track = at(box(chosen ? 0 : 1).x + 20, top)
+                    // the corners of the chosen button that touch a neighbour
+                    const corners = [chosen > 0 && at(box(chosen).x + 1, top), chosen < buttons.length - 1 && at(box(chosen).right - 2, top)].filter(Boolean)
+                    const words = buttons.map((b, i) => {
+                        const behind = at(box(i).x + 16, box(i).y + 22)
+                        return { chosen: i === chosen, contrast: contrast(ink(b, behind), behind) }
+                    })
+                    return { page, track, corners, words, fits: segment.scrollWidth <= segment.clientWidth && segment.getBoundingClientRect().right <= from.right }
+                })
+            }, png.toString('base64'))
+            expect(found).toHaveLength(3)
+            found.forEach((segment, i) => {
+                const label = `${theme} ${width} ${on} segment ${i}`
+                expect.soft(segment.track, `${label}: a track is drawn`).not.toEqual(segment.page)
+                for (const corner of segment.corners) expect.soft(corner, `${label}: the track runs on behind the chosen one`).toEqual(segment.track)
+                for (const word of segment.words) expect.soft(word.contrast, `${label}: ${word.chosen ? 'chosen' : 'other'}`).toBeGreaterThanOrEqual(4.5)
+                expect.soft(segment.fits, `${label}: fits`).toBe(true)
+                measured.push({ label, words: segment.words })
+            })
+        }
+        if (process.env.T2066_SHOTS) fs.writeFileSync(path.join(process.env.T2066_SHOTS, `${process.env.T2066_LABEL ?? 'after'}-shape.json`), JSON.stringify(measured, null, 1))
+    } finally {
+        await view.close()
+    }
+})
