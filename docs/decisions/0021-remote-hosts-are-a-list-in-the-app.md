@@ -130,6 +130,10 @@ list: a host that is off stays listed, and `inspect` reports the provider on it.
   amendment).** `ANY /v1/hosts/:host/api/<path>` (MCP `host_api`) reaches CLI Manager's API on an entry that is on, over
   ssh; off or not listed is refused. Turning the entry off closes that door too.
 
+The **Send this project's code** switch applies to one new ssh session. It overrides the entry's
+default folder for that session alone. Check, saved hosts and daemon sessions are unchanged.
+[Decision 0018](0018-remote-sessions-over-ssh-and-tmux.md) describes the snapshot and retention rules.
+
 ## Consequences
 
 - A port or user no longer needs an ssh config edit. Keys, `ProxyJump` and the like still do.

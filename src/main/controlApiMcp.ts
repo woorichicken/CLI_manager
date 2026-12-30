@@ -121,12 +121,6 @@ const TOOLS: ToolDefinition[] = [
             properties: {
                 scope: { type: 'string', enum: ['ai', 'all'], description: 'Default "ai".' },
                 query: { type: 'string', description: 'Case-insensitive substring of the session name, workspace name or folder.' },
-                host: {
-                    type: 'string',
-                    description:
-                        'Run the session on another machine over ssh: a host from Settings › Remote hosts (its id or name — see list_hosts; its folder is the default remote_cwd), or an ssh destination like "macmini". A host that is off is refused. The template or command runs there inside tmux, so it survives a dropped connection. The path still files it in the sidebar.'
-                },
-                remote_cwd: { type: 'string', description: "Folder on that host to start in. Default: the host entry's folder, else the home folder there. Needs host." },
                 role: { type: 'string', enum: ['lead', 'work', 'talk', 'watch'], description: 'Only sessions with this role.' },
                 tag: { type: 'string', description: 'Only sessions carrying this tag (case ignored).' }
             }
@@ -141,6 +135,13 @@ const TOOLS: ToolDefinition[] = [
             properties: {
                 path: { type: 'string', description: 'Absolute folder path. Use this or workspace_id.' },
                 workspace_id: { type: 'string', description: 'Id from list_workspaces. Use this or path.' },
+                host: {
+                    type: 'string',
+                    description:
+                        'Run the session on another machine over ssh: a host from Settings › Remote hosts (its id or name — see list_hosts; its folder is the default remote_cwd), or an ssh destination like "builder". A host that is off is refused. The template or command runs there inside tmux, so it survives a dropped connection. The path still files it in the sidebar.'
+                },
+                send_code: { type: 'boolean', description: "Send the project's committed files to a new folder on the ssh host. No Git history. The folder and command log stay after close. Incompatible with remote_cwd." },
+                remote_cwd: { type: 'string', description: "Folder on that host to start in. Default: the host entry's folder, else the home folder there. Needs host." },
                 template: { type: 'string', description: 'Template name or id to run (see list_templates).' },
                 command: { type: 'string', description: 'Shell command to run instead of a template.' },
                 name: { type: 'string', description: 'Session name shown in the sidebar.' },
@@ -1503,6 +1504,8 @@ async function callTool(
                 tags: args.tags,
                 host: str(args, 'host'),
                 remoteCwd: str(args, 'remote_cwd'),
+                sendCode: bool(args, 'send_code'),
+                signal,
                 client,
                 caller
             })

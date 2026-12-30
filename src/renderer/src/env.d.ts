@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import type { NewRemoteSessionRequest, RemoteCodePreview } from '../../shared/remoteSession'
 import type { UsageList } from '../../shared/usageList'
 
 import type { WorktreeChanges, FitHereReason, FitHereResult, HostSize } from '../../shared/types'
@@ -16,7 +17,9 @@ declare global {
             syncWorktreeWorkspaces: (onlyFolder?: string) => Promise<IPCResult<{ imported: number; removed: number; updated: number }>>
             addWorkspace: () => Promise<IPCResult<Workspace> | null>
             clearOpenInChat: (sessionId: string) => Promise<boolean>
-            addSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host?: string; hostId?: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }) => Promise<IPCResult<TerminalSession> | null>
+            remoteCodePreview: (workspaceId: string) => Promise<RemoteCodePreview | null>
+            cancelRemoteCode: (id: string) => void
+            addSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: NewRemoteSessionRequest) => Promise<IPCResult<TerminalSession> | null>
             getRemoteLaunchCommand: (sessionId: string) => Promise<string | undefined>
             listSshHosts: () => Promise<string[]>
             listRemoteHosts: () => Promise<import('../../shared/remoteHosts').RemoteHost[]>

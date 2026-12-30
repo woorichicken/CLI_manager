@@ -521,7 +521,7 @@ export class ControlApiServer {
                     tag: query.get('tag') || undefined
                 }))
             }),
-            route('POST', '/v1/sessions', ({ body, client, caller }) =>
+            route('POST', '/v1/sessions', ({ body, client, caller, signal }) =>
                 service.openSession({
                     path: optionalString(body, 'path'),
                     workspaceId: optionalString(body, 'workspaceId'),
@@ -539,6 +539,8 @@ export class ControlApiServer {
                     tags: body.tags,
                     host: optionalString(body, 'host'),
                     remoteCwd: optionalString(body, 'remoteCwd'),
+                    sendCode: optionalBoolean(body, 'sendCode'),
+                    signal,
                     client,
                     caller
                 })
