@@ -8,13 +8,14 @@ import { useFoldedBotItems } from '../hooks/useFoldedBotItems'
 import type { PhoneSentAnswer } from '../../../shared/phoneInbox'
 import { getJson, PhoneApiError, postJson } from './api'
 import { PhoneAnswerDelivery } from './PhoneAnswerDelivery'
+import { readAnswerDraft, saveAnswerDraft } from './answerDrafts'
 import { useSheetDrag } from './useSheetDrag'
 
 export const BOT_QUESTIONS_ENTRY = 'phone-bot-questions'
 /** Waking a bot can take a minute; its answer's row says when it is known. */
 const SENDING_POLL_MS = 1_500
 
-const questionKey = (question: PhoneBotQuestion): string => `${question.checklistId}:${question.itemId}:${question.askId ?? ''}`
+const questionKey = (question: PhoneBotQuestion): string => `phone-bot-answer:${question.checklistId}:${question.itemId}:${question.askId ?? question.askedAt}`
 
 const TODO_STATE: Partial<Record<ItemState, string>> = { working: 'Working', waiting: 'Waiting', planned: 'Planned' }
 
@@ -114,7 +115,13 @@ export function PhoneBotQuestionsSheet({
         return () => document.removeEventListener('keydown', key)
     }, [dismiss])
 
-    const answer = async (question: PhoneBotQuestion, words: string): Promise<void> => {
+    /** kept past the sheet and the page, for this question only */
+    const write = (key: string, text: string): void => {
+        saveAnswerDraft(key, text)
+        setDrafts((before) => ({ ...before, [key]: text }))
+    }
+
+    const answer = async (question: PhoneBotQuestion, words: string, draft: string): Promise<void> => {
         const text = words.trim()
         if (!canAnswer || sending || !text) return
         const key = questionKey(question)
@@ -127,7 +134,9 @@ export function PhoneBotQuestionsSheet({
                 text,
                 ...(question.askId ? { askId: question.askId } : {})
             })
-            setDrafts((before) => ({ ...before, [key]: '' }))
+            // another tab, or this sheet opened again, may keep newer words for it
+            if (readAnswerDraft(key) === draft) saveAnswerDraft(key, '')
+            setDrafts((before) => before[key] === draft ? { ...before, [key]: '' } : before)
             onAnswered()
         } catch (failure) {
             setNotice(failure instanceof PhoneApiError ? failure.message : "Couldn't send it — the Mac did not answer.")
@@ -172,7 +181,7 @@ export function PhoneBotQuestionsSheet({
                             )}
                             {(allQuestions ? questions : questions.slice(0, BOT_ITEMS_QUESTIONS_SHOWN)).map((question) => {
                                 const key = questionKey(question)
-                                const draft = drafts[key] ?? ''
+                                const draft = drafts[key] ?? readAnswerDraft(key)
                                 const busy = sending !== null
                                 return (
                                     <article key={key} className="phone-bot-ask" data-testid="phone-bot-question" data-item-id={question.itemId}>
@@ -191,7 +200,7 @@ export function PhoneBotQuestionsSheet({
                                                         className="phone-bot-ask-reply"
                                                         data-testid="phone-bot-reply"
                                                         disabled={busy}
-                                                        onClick={() => void answer(question, reply)}
+                                                        onClick={() => void answer(question, reply, draft)}
                                                     >
                                                         {reply}
                                                     </button>
@@ -203,7 +212,7 @@ export function PhoneBotQuestionsSheet({
                                                 className="phone-bot-ask-own"
                                                 onSubmit={(event) => {
                                                     event.preventDefault()
-                                                    void answer(question, draft)
+                                                    void answer(question, draft, draft)
                                                 }}
                                             >
                                                 <textarea
@@ -213,10 +222,7 @@ export function PhoneBotQuestionsSheet({
                                                     placeholder="Answer in your own words…"
                                                     aria-label="Your answer"
                                                     data-testid="phone-bot-answer-input"
-                                                    onChange={(event) => {
-                                                        const value = event.target.value
-                                                        setDrafts((before) => ({ ...before, [key]: value }))
-                                                    }}
+                                                    onChange={(event) => write(key, event.target.value)}
                                                 />
                                                 <button type="submit" className="phone-bot-ask-send" aria-label="Send answer" data-testid="phone-bot-answer-send" disabled={busy || !draft.trim()}>
                                                     <Send size={16} />
