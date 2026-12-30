@@ -70,6 +70,7 @@ import {
     WorkspaceFolder
 } from '../shared/types'
 import { TerminalManager } from './TerminalManager'
+import { isInputBoxRule } from './screenLines'
 import { holdsOnly, holdsWords, MIN_QUIET_MS, showsTailOf, TerminalMirror } from './TerminalMirror'
 import { SessionRelations } from './SessionRelations'
 import { SessionFolders, SESSION_FOLDERS_CHANNEL } from './SessionFolders'
@@ -2138,10 +2139,12 @@ export class ControlApiService {
         sessionId: string,
         input: SendInputInput,
         allowed?: () => boolean,
-        asks: (id: string) => boolean = (id) => this.deps.mirror.showsAwaitingInput(id),
+        asks?: (id: string) => boolean,
         agent?: string
     ): Promise<boolean> {
         this.requireSession(sessionId)
+        const quotesPass = !asks && !input.force && input.text !== undefined && !isInputBoxRule(input.text.trimEnd().split('\n').at(-1)!.trim())
+        const isAsking = asks ?? ((id: string) => quotesPass ? this.awaitingQuestion(id, 'guard') : this.deps.mirror.showsAwaitingInput(id))
         if (input.text === undefined && (input.keys ?? []).length === 0) {
             return Promise.reject(new ControlApiError(400, 'bad_request', 'Provide text, keys, or both.'))
         }
@@ -2154,7 +2157,7 @@ export class ControlApiService {
             this.controlGeneration(sessionId) !== generation || (input.pty !== undefined && this.deps.terminals.attachedPty(sessionId) !== input.pty)
         return this.logInput(sessionId, this.inTypingLane(sessionId, async () => {
             const checked = this.withoutTheirAgent.has(sessionId) && !released() ? await this.asWordsForItsAgent(sessionId, input) : input
-            return this.typeAndSubmitNow(sessionId, checked, received, released, allowed, asks, agent)
+            return this.typeAndSubmitNow(sessionId, checked, received, released, allowed, isAsking, agent, quotesPass)
         }))
     }
 
@@ -2177,7 +2180,8 @@ export class ControlApiService {
         released: () => boolean,
         allowed: (() => boolean) | undefined,
         asks: (id: string) => boolean,
-        agent?: string
+        agent?: string,
+        quotesPass = false
     ): Promise<boolean> {
         let written = false
         let typed = false
@@ -2329,13 +2333,18 @@ export class ControlApiService {
             if (text && !hadDraft && this.holdsDraft(sessionId, agent)) throw inputBusy(DRAFT_WOULD_MIX)
         }
         let typedSince: number | undefined
+        let isUnderQuote = false
         /** Right after `beforeWrite`, which leaves the screen read: nothing is waited for between the last check and the key. */
         const refuseNewQuestion = (text: string): void => {
             if (typedSince !== undefined) this.checkUncovered(sessionId, agent, typedSince, hadWindow || !knowsScreen)
             else if (!hadWindow && knowsScreen && this.showsWindow(sessionId, agent)) throw windowOpen()
             if (hadQuestion || !knowsScreen) return
-            const asked = written ? this.deps.mirror.showsAwaitingInput(sessionId, 'guard', text, { agent: agent ?? this.agentOf(sessionId) }) : asks(sessionId)
+            const asked = written
+                ? this.deps.mirror.showsAwaitingInput(sessionId, 'guard', text, { agent: agent ?? this.agentOf(sessionId) }) ||
+                    (isUnderQuote && this.deps.hookStatus(sessionId)?.awaitingInput === true)
+                : asks(sessionId)
             if (asked) throw newQuestion()
+            if (!written) isUnderQuote = quotesPass && this.deps.mirror.showsAwaitingInput(sessionId)
         }
         let unsent = ''
         let submitted = true
@@ -5048,7 +5057,7 @@ export class ControlApiService {
             peeks.push({
                 sessionId,
                 state: this.stateOf(session, DEFAULT_QUIET_MS),
-                awaitingInput: this.deps.mirror.showsAwaitingInput(sessionId, 'status') || hook?.awaitingInput === true,
+                awaitingInput: this.awaitingQuestion(sessionId, 'status') || hook?.awaitingInput === true,
                 lastLine: summary.text,
                 lastLineIsRecap: summary.isRecap,
                 lastOutputAt: this.deps.mirror.lastOutputAt(sessionId)
@@ -5362,6 +5371,12 @@ export class ControlApiService {
         }
     }
 
+    private awaitingQuestion(id: string, purpose: 'guard' | 'status'): boolean {
+        return this.deps.mirror.showsAwaitingInput(id, purpose) &&
+            (this.agentOf(id) !== 'claude' || !this.deps.mirror.showsQuotedQuestion?.(id) ||
+                (purpose === 'guard' && this.deps.hookStatus(id)?.awaitingInput === true))
+    }
+
     private describe(workspace: Workspace, session: TerminalSession): ApiSession {
         const connection = session.remote && this.deps.remoteConnection?.(session.id)
         const hook = this.deps.hookStatus(session.id)
@@ -5376,7 +5391,7 @@ export class ControlApiService {
             command: session.remote ? session.remote.command ?? null : session.initialCommand ?? null,
             state: this.stateOf(session, DEFAULT_QUIET_MS),
             hostLost: this.lostItsShell(session),
-            awaitingInput: this.deps.mirror.showsAwaitingInput(session.id, 'status') || hook?.awaitingInput === true,
+            awaitingInput: this.awaitingQuestion(session.id, 'status') || hook?.awaitingInput === true,
             screenPartial: this.deps.mirror.isPartial(session.id),
             memo: session.memo ?? '',
             openedBy: this.openedBy.get(session.id)?.caller ?? null,

@@ -958,9 +958,21 @@ after its last cursor move. Rows that scroll within 100ms of a repaint's last cu
 screen looking the same are not counted, so right after one a shell that is still printing can read `idle` early.
 
 `awaitingInput: true` — the last 15 nonblank screen lines show a question (permission prompt,
-folder-trust dialog, "Enter to confirm · Esc to cancel"), or a hook reported one. A newly drawn
-question can also be `busy`. While Codex shows its progress row above its composer, session status
-ignores approval text above that row. The text input guard still checks all 15 lines and can refuse
+folder-trust dialog, "Enter to confirm · Esc to cancel"), or a hook reported one. A hook can set this status even when
+the screen shows no question.
+
+For Claude Code, session status and ordinary text input ignore quoted question text above a complete,
+empty input box. The screen must show a single `❯` row between two rules with at most four rows below.
+A dim suggestion leaves the box empty. A previous `❯ 1. …` line followed by a blank line and an `⏺`
+reply quoting the question on its first line counts as history. A menu above the box or a question
+below it still counts as pending. A pending hook takes precedence over a quote,
+also one that arrives between the text and Enter.
+Text ending in an input-box rule still gets `409 awaiting_input` under a quoted question. So does any
+text while another such rule stands above the box, or no answer row (`⏺`) stands above the question: a question may
+still be being drawn there.
+
+A newly drawn question can also be `busy`. While Codex shows its progress row above its composer,
+session status ignores approval text above that row. The text input guard still checks all 15 lines and can refuse
 input with `409 awaiting_input`. Inspect the screen before answering a live question with keys.
 
 `suggestion` (on output and wait results) — text shown **dim** in an otherwise empty input box: Claude
