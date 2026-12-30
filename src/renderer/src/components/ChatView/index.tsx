@@ -21,7 +21,7 @@ import { PromptCard } from './PromptCard'
 import { QueuedMessages, type QueuedMessagesHandle } from './QueuedMessages'
 import { useConversation } from './useConversation'
 import { useElapsed } from './WorkBlock'
-import { ChatActionsContext, onChatCommand, type ChatActions, type GalleryImage } from './chatContext'
+import { ChatActionsContext, onChatCommand, remotePictureReader, type ChatActions, type GalleryImage } from './chatContext'
 import { ForkDialog, ForkNotice, type ForkProgress, type ForkTarget } from './ForkDialog'
 import { groupThreadsByTurn, threadsForTurn, type ThreadGroups } from './threadGroups'
 import { answerOpening, answerText, hasEarlierThreadReplies, replyForThread, replyQuote, turnsAfterFork } from './threadTurns'
@@ -628,10 +628,16 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const drawsDocuments = preferences.inlineDocuments === true && canOpenFiles && Boolean(transport.openDocument)
     const snapshotAgent = snapshot?.agent ?? null
     const [wantedReply, setWantedReply] = useState<ReplyTo | null>(null)
+    const remoteAttachmentUrl = useMemo(
+        () => remoteHost && canOpenFiles && !phone ? remotePictureReader(transport, sessionId) : undefined,
+        [remoteHost, canOpenFiles, phone, transport, sessionId, snapshot?.conversationId]
+    )
     const actions = useMemo<ChatActions>(
         () => ({
             sessionId,
             transport,
+            remoteHost,
+            remoteAttachmentUrl,
             openPath: (target: string, mode?: ChatOpenMode) => {
                 if (!canOpenFiles) return
                 const { path, line } = fileLineTarget(target)
@@ -685,7 +691,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
             openGallery: (images, index) => setGallery({ images, index }),
             replies: { agentName: snapshotAgent ? NAMES[snapshotAgent] : 'The agent', show: setWantedReply }
         }),
-        [sessionId, transport, cwd, home, canOpenFiles, remoteHost, onSessionLink, touch, drawsDocuments, snapshotAgent]
+        [sessionId, transport, cwd, home, canOpenFiles, remoteHost, remoteAttachmentUrl, onSessionLink, touch, drawsDocuments, snapshotAgent]
     )
 
     const sendText = useCallback(

@@ -78,6 +78,7 @@ export const electronChatTransport: ChatTransport = {
     sendQueuedNow: (sessionId, id) => window.api.sendQueuedChatNow(sessionId, id),
     placeDraftInTerminal: (sessionId, text) => window.api.placeChatDraftInTerminal(sessionId, text),
     fetchRemoteFile: (sessionId, path, line) => window.api.fetchRemoteChatFile(sessionId, path, undefined, line === undefined ? 'preview' : 'source'),
+    remoteAttachmentUrl: (sessionId, path) => window.api.readRemoteChatPicture(sessionId, path),
     async openDocument(sessionId, path, { answeredAt, maxBytes }, remote) {
         if (!remote) return drawable(path, maxBytes)
         const key = `${sessionId}\n${path}\n${answeredAt}`

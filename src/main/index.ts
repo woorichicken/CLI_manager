@@ -160,7 +160,8 @@ import { phoneListed } from './phone/phoneListed'
 import type { UsageList } from '../shared/usageList'
 import { UsageListReader } from './UsageListReader'
 import { AgentSwapReader, runAgentSwapInLoginShell } from './phone/phoneUsage'
-import { PHONE_ENDED_SESSION_CHANNEL } from '../shared/phone'
+import { PHONE_ENDED_SESSION_CHANNEL, PHONE_IMAGE_PREVIEW_BYTES } from '../shared/phone'
+import { fileFormat } from './phone/phoneFiles'
 import { EndedSessions } from './EndedSessions'
 import { ENDED_SESSIONS_CHANNEL, SESSION_RESTORED_CHANNEL, UNDO_END_MS } from '../shared/endedSessions'
 import { workspacesInLoadOrder } from './workspaceLoadOrder'
@@ -174,7 +175,7 @@ import { agentOfCommand, BUILTIN_AGENT_TEMPLATES, gettingStartedVisible, isProje
 import { OnboardingStore, SkillInstaller } from './Onboarding'
 import { isAgentCli, skillInstallFailure, type OnboardingFinish } from '../shared/onboarding'
 import { dockLocation } from './phone/phoneDock'
-import { BROWSER_PAGE_EXTENSIONS, FINDER_ALIAS_HEAD_BYTES, isFinderAlias, isWhatItsNameSays, opensInOwnApp } from '../shared/fileKinds'
+import { BROWSER_PAGE_EXTENSIONS, fileExtension, FINDER_ALIAS_HEAD_BYTES, IMAGE_EXTENSIONS, isFinderAlias, isWhatItsNameSays, opensInOwnApp } from '../shared/fileKinds'
 import { guardDocPreviewFrames, registerDocPreviewScheme, setupDocPreview } from './docPreviewProtocol'
 import { setupPlugins } from './plugins/pluginsSetup'
 import { setupBrowser } from './browser/browserSetup'
@@ -7172,6 +7173,14 @@ app.whenReady().then(async () => {
                 local === 'preview' || local === 'source' ? local : undefined)
             : { status: 'refused', reason: 'bad_path', message: 'No path.' }
     )
+    ipcMain.handle('chat-read-remote-picture', async (_e, sessionId: unknown, filePath: unknown) => {
+        if (typeof sessionId !== 'string' || typeof filePath !== 'string' || !IMAGE_EXTENSIONS.includes(fileExtension(filePath))) return null
+        const file = await remoteFiles.fetchPhone(sessionId, filePath, new AbortController().signal, PHONE_IMAGE_PREVIEW_BYTES)
+        if (!file.ok || !file.bytes.length) return null
+        const format = await fileFormat(file.extension, async limit => file.bytes.subarray(0, limit))
+        if (format.kind !== 'image' || !(await remoteFiles.phoneNamed(sessionId, file.requested))) return null
+        return `data:${format.mime};base64,${file.bytes.toString('base64')}`
+    })
     // a file attached in a remote session's chat is written on the host, where its agent reads it
     ipcMain.handle('chat-upload-remote-attachment', (_e, sessionId: unknown, name: unknown, bytes: unknown) => {
         const data = bytes instanceof Uint8Array ? bytes : bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : null

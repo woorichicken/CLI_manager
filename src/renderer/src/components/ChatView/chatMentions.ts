@@ -1,4 +1,5 @@
 import type { ConversationPart, ConversationTurn, ToolPart } from '../../../../shared/conversation'
+import { splitReply } from '../../../../shared/replyTo'
 import { BROWSER_PAGE_EXTENSIONS, fileExtension } from '../../../../shared/fileKinds'
 import { codeIsFilePath, codeIsSessionLink, fileLineTarget, FILE_LINK_COUNT, FILE_LINK_LIMIT, foldUserMessage, isTodoTool, resolveChatPath, splitAppAttachments, splitFilePaths, splitSessionLinks, todoSnapshot, toolFile } from './chatLib'
 import { parseMarkdown, type InlineNode, type MarkdownBlock } from './markdown/parseMarkdown'
@@ -116,19 +117,22 @@ function addTool(out: Set<string>, tool: ToolPart, cwd: string | undefined, home
 
 function addPart(out: Set<string>, part: ConversationPart, role: ConversationTurn['role'], cwd: string | undefined, home: string | undefined): void {
     switch (part.kind) {
-        case 'text':
+        case 'text': {
             if (role === 'assistant') {
                 addMarkdown(out, part.text, cwd, home)
                 break
             }
+            const { comment, words } = splitReply(part.text)
+            if (comment && !/[\u0000-\u001f\u007f]/.test(comment.path)) addLinkedText(out, comment.path, cwd, home)
             // UserText draws the folded head or the whole text: the limits apply to each on its own
-            for (const shown of [part.text, foldUserMessage(part.text)?.head ?? '']) {
+            for (const shown of [words, foldUserMessage(words)?.head ?? '']) {
                 for (const piece of splitAppAttachments(shown)) {
                     if (typeof piece === 'string') addLinkedText(out, piece, cwd, home)
                     else addTarget(out, piece.path, cwd, home)
                 }
             }
             break
+        }
         // the turn's role decides what is drawn: a person's turn has no tool rows (TurnParts.tsx), and in an
         // agent's turn a notice is plain words and a summary is not drawn at all (WorkBlock.tsx WorkPart)
         case 'tool':

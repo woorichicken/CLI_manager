@@ -547,6 +547,12 @@ button.chat-reply-selection:hover { background: #1d4ed8; }
 /* a picture the person attached, in their bubble (1c521ddd): whole, not cropped, on its own line */
 .chat-image-thumb.chat-attachment-thumb { display: flex; width: auto; height: auto; max-width: min(320px, 100%); margin: 2px 0 6px; background: transparent; cursor: zoom-in; }
 .chat-attachment-thumb img { width: auto; height: auto; max-width: 100%; max-height: 240px; object-fit: contain; }
+.chat-image-thumb.chat-remote-picture { display: inline-flex; vertical-align: middle; max-width: 100%; cursor: zoom-in; }
+.chat-remote-picture img { object-fit: contain; }
+/* Keep the original file mention in a text selection without painting it beside the thumbnail. */
+.chat-picture-words { font-size: 0; }
+.chat-upload-link { display: inline-block; max-width: 100%; vertical-align: top; }
+.chat-upload-link > span.chat-file-link { display: inline; }
 .chat-image-missing { color: var(--chat-faint); font-size: 0.75em; padding: 4px; text-align: center; }
 .chat-image-loading { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--chat-line); border-top-color: #60a5fa; animation: chat-spin 0.8s linear infinite; }
 @keyframes chat-spin { to { transform: rotate(360deg); } }

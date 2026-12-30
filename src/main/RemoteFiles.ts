@@ -79,7 +79,7 @@ export class RemoteFiles {
         return [...names].some(name => tidyHostPath(name) === requested)
     }
 
-    async fetchPhone(sessionId: string, raw: string, signal: AbortSignal): Promise<PhoneHostFile> {
+    async fetchPhone(sessionId: string, raw: string, signal: AbortSignal, maxBytes = REMOTE_FILE_MAX_BYTES): Promise<PhoneHostFile> {
         const session = this.session(sessionId)
         if (!session || !isValidRemoteHost(session.host)) return { ok: false, reason: 'unknown_session' }
         if (!raw || Buffer.byteLength(raw) > MAX_PATH_BYTES || /[\u0000-\u001f\u007f]/.test(raw)) return { ok: false, reason: 'bad_path' }
@@ -97,7 +97,7 @@ export class RemoteFiles {
         const beforeProbe = refused()
         if (beforeProbe) return { ok: false, reason: beforeProbe }
 
-        const limit = Math.min(REMOTE_FILE_MAX_BYTES, PHONE_MAX_DOWNLOAD_BYTES, PHONE_MAX_DOC_BYTES)
+        const limit = Math.min(maxBytes, REMOTE_FILE_MAX_BYTES, PHONE_MAX_DOWNLOAD_BYTES, PHONE_MAX_DOC_BYTES)
         const ask = async (size: number, timeout: number, fingerprint?: string) => {
             const marker = `CLIM-PHONE-${randomBytes(16).toString('hex')}`
             const script = phoneReadScript(requested, session.hostOwned ? undefined : session.cwd, limit, marker, fingerprint)
