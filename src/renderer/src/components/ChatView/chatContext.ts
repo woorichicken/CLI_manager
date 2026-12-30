@@ -17,6 +17,8 @@ export interface GalleryImage {
 export interface ChatActions {
     sessionId: string
     transport: ChatTransport
+    remoteHost?: string
+    remoteAttachmentUrl?: (path: string, signal: AbortSignal) => Promise<string | null>
     /** a path as the agent wrote it (relative to the session's folder, `~/`, `:12` / `#L12` after it) */
     openPath(path: string, mode?: ChatOpenMode): void
     /** the tooltip for a link to `path` — says what ⌘-click and ⌥-click do (empty hints on a phone) */
@@ -36,6 +38,28 @@ export interface ChatActions {
     } | null
     openGallery(images: GalleryImage[], index: number): void
     replies: { agentName: string; show(reply: ReplyTo): void }
+}
+
+/** Three pictures at once for as long as one Chat stays open on one conversation, in the order they came into view. */
+export function remotePictureReader(transport: ChatTransport, sessionId: string) {
+    const read = transport.remoteAttachmentUrl
+    if (!read) return undefined
+    const waiting: Array<() => void> = []
+    const active = new Map<string, Promise<string | null>>()
+    const enqueue = (path: string, signal: AbortSignal): Promise<string | null> => {
+        if (signal.aborted) return Promise.resolve(null)
+        const current = active.get(path)
+        if (current) return current
+        if (active.size === 3) return new Promise(resolve => waiting.push(() => resolve(enqueue(path, signal))))
+        // A reader leaving the screen cancels its place in line, never a shared copy.
+        const copy = read(sessionId, path).catch(() => null).finally(() => {
+            active.delete(path)
+            while (active.size < 3 && waiting.length) waiting.shift()!()
+        })
+        active.set(path, copy)
+        return copy
+    }
+    return enqueue
 }
 
 export const ChatActionsContext = createContext<ChatActions | null>(null)

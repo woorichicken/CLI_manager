@@ -787,6 +787,7 @@ const api = {
     cancelQueuedChat: (sessionId: string): Promise<void> => ipcRenderer.invoke('chat-cancel-queued', sessionId),
     placeChatDraftInTerminal: (sessionId: string, text: string): Promise<DraftToTerminalResult> => ipcRenderer.invoke('chat-draft-to-terminal', sessionId, text),
     fetchRemoteChatFile: (sessionId: string, path: string, maxBytes?: number, local?: LocalPreview): Promise<RemoteFileResult> => ipcRenderer.invoke('chat-fetch-remote-file', sessionId, path, maxBytes, local),
+    readRemoteChatPicture: (sessionId: string, path: string): Promise<string | null> => ipcRenderer.invoke('chat-read-remote-picture', sessionId, path),
     uploadRemoteChatAttachment: (sessionId: string, name: string, bytes: Uint8Array): Promise<AttachResult> =>
         ipcRenderer.invoke('chat-upload-remote-attachment', sessionId, name, bytes),
     takeTerminalDraft: (sessionId: string, returned?: string): Promise<DraftFromTerminalResult> => ipcRenderer.invoke('chat-draft-from-terminal', sessionId, returned),

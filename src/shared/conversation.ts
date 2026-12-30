@@ -841,6 +841,7 @@ export interface ChatTransport {
      * be shown with openFile.
      */
     fetchRemoteFile?(sessionId: string, path: string, line?: number): Promise<RemoteFileResult>
+    remoteAttachmentUrl?(sessionId: string, path: string): Promise<string | null>
     openRemoteFile?(sessionId: string, path: string, line?: number): void
     /** A remote session's chat: writes an attached file on the host and answers the host's path. Absent: attaching is refused there. */
     uploadRemoteAttachment?(sessionId: string, file: File): Promise<AttachResult>
