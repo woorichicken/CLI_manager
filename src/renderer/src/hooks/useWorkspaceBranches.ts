@@ -7,9 +7,10 @@ const sameNames = (a: BranchNames, b: BranchNames): boolean =>
     a.size === b.size && [...a].every(([id, name]) => b.get(id) === name)
 
 /**
- * The branch each workspace's folder is on, by workspace id; a folder in no repository has no entry. Read again
- * whenever the list changes, so a branch switched in a terminal shows soon after. One round runs at a time: what
- * changes during it is read by the next, and an older answer never lands on a newer one.
+ * The branch each workspace's folder is on, by workspace id. No entry for a folder in no repository, nor for a
+ * worktree: its row shows no branch. Read again whenever the list changes, so a branch switched in a terminal shows
+ * soon after. One round runs at a time: what changes during it is read by the next, and an older answer never lands
+ * on a newer one.
  */
 export function useWorkspaceBranches(workspaces: Workspace[]): { branchNames: BranchNames; refreshBranchNames: () => void } {
     const [branchNames, setBranchNames] = useState<BranchNames>(new Map())
@@ -22,7 +23,7 @@ export function useWorkspaceBranches(workspaces: Workspace[]): { branchNames: Br
         round.current.running = true
         while (round.current.wanted) {
             round.current.wanted = false
-            const asked = latest.current
+            const asked = latest.current.filter(workspace => !workspace.parentWorkspaceId)
             try {
                 const branches = await window.api.gitCurrentBranches(asked.map(workspace => workspace.path))
                 setBranchNames(shown => {

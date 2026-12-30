@@ -2006,7 +2006,9 @@ export class TerminalManager {
         if (!pty || this.remotePtys.has(id)) return null
         const rows = await readAgentProcesses()
         if (!rows || this.terminals.get(id) !== pty) return null
-        const front = selectForegroundAgentProcess(rows, pty.pid)
+        // a program of the bot's own choosing is matched by its name, whatever agent it runs
+        const versions = expectedAgent !== null
+        const front = selectForegroundAgentProcess(rows, pty.pid, versions)
         if (!front) return null
         const name = basename(front.command).replace(/^-/, '')
         const expected = basename(command?.trim().split(/\s+/)[0] ?? '')
@@ -2016,7 +2018,7 @@ export class TerminalManager {
             if (hasCompany(front, pty.pid, rows) && await this.foregroundReader(id) === 'program') return null
             return { shellSince: front.startedAt }
         }
-        const agent = classifyAgentProcess(front)
+        const agent = classifyAgentProcess(front, versions)
         // Conditional runs supply an agent or null for a custom executable. Webhooks omit the expectation.
         if (expectedAgent !== undefined && agent !== expectedAgent) return null
         if (expected === 'claude' || expected === 'codex') {

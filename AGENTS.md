@@ -291,7 +291,7 @@ pnpm build && pnpm test:term
    - `components/ui/` — 맥 공용 `Button`·`Switch`·`FindField`·`ListRow`·`CopyButton`·`Dialog`·`DialogActions`·`Field`·`Input`·`Select`·`TextArea` ([화면 규칙과 본보기](docs/design/README.md), 개발 빌드 Settings › Interface)
    - `components/Settings.tsx`: 설정 화면 — 왼쪽 목록은 묶음 다섯(App: General·Keyboard·Sidebar / Sessions: Terminal·Chat·Templates·Agents / Connections: Phone·Git (Local)·GitHub·Port Monitoring·Loop / Editor / Help: Guide — What's new 표·Show me·Open Keyboard, fb-1212 aaf7f12a), 제보 e3ac1981. 사이드바·헤더에 무엇을 보일지(글자 크기·세션 수·Home Workspace·Playground·탭·나무·Source Control·상태 점·Show Worktrees)는 Sidebar, Chat 설정은 Chat, 터미널 링크 둘(File Links·App Links)은 Terminal, 옛 Hooks 칸(Session Monitoring)은 Agents 맨 아래. Notifications 칸(Coming Soon 뿐)은 뺐다. 저장 키는 그대로 — 칸만 옮겼다 왼쪽 목록 위 검색칸(74c893e6, ⌘F — `SettingsCategoryList.tsx`): 낱말 모두·낱말 앞부분 일치로 칸을 거르고 맞은 설정 1~2개를 흐리게, Enter·누름이 그 칸을 열어 그 설정으로 스크롤·잠깐 강조. 찾을 설정은 `settingsIndex.ts` 표 한 곳(칸 id·그려지는 제목·낱말 — T208 이 제목이 실제로 그려지는지 본다). 단축키는 `SHORTCUT_LABELS` 에서 줄마다 항목이 저절로 생기고(이름·설명·묶음으로 찾음, fb-1201 16b8be39) 결과 끝 「Shortcuts」 묶음에 따로 나온다 — 줄마다 지금 키(Settings 가 들고 있는 값, 저장 전에 녹음한 키도) 또는 「Not set」, 누르면 Keyboard 칸의 그 줄로(r2 `searchShortcuts`). 한 칸에 맞은 설정이 2개를 넘으면 「+N more」를 눌러 전부 펼친다. Sidebar 의 「Header buttons」(d5efaf86, `HeaderButtonsSetting.tsx`) — 헤더 오른쪽 버튼마다 스위치(`hiddenHeaderButtons`, Source Control 은 옛 `showSourceControl`, Settings 는 끌 수 없음, 단축키는 숨겨도 동작 — `headerButtonShown` 은 `shared/types.ts`. Related 는 2026-12-02 에 뺐다가 2026-12-04 에 아이콘 하나로 돌아왔다 — 저장 id 는 옛 `'related'` 그대로라 그 전에 끈 사람은 꺼진 채, 0017)
    - `hooks/`: **커스텀 훅**
-     - `useWorkspaceBranches.ts` · main `currentBranch.ts`: 사이드바의 브랜치 이름 — 목록이 바뀔 때마다 모든 폴더를 IPC `git-current-branches` 한 번으로 읽는다(한 번에 한 바퀴, 도는 동안 바뀐 것은 다음 바퀴 하나로). 워크트리를 숨기면 파일부터 읽는다. 표시하면 부모의 Git 목록에서 확인한 워크트리도 응답한 폴더로 본다. 한 번 응답한 폴더는 앱을 끄거나 읽기가 지연될 때까지 다시 확인하지 않는다. 이름은 저장소의 `HEAD`·refs 파일에서 읽는다. 파일로 알 수 없는 꼴(분리된 HEAD·rebase·서브모듈·reftable·남의 저장소 …)만 git 에 묻고, 그 답이 기대는 것(그 폴더의 git 파일 · 마지막 checkout 이 이름 댄 ref · 못 쓰는 `.git` 이면 바깥 저장소)이 바뀔 때까지 답을 기억한다. 없는 폴더는 조용히 「이름 없음」
+     - `useWorkspaceBranches.ts` · main `currentBranch.ts`: 사이드바의 브랜치 이름 — 목록이 바뀔 때마다 워크트리가 아닌 줄의 폴더를 IPC `git-current-branches` 한 번으로 읽는다(워크트리 줄은 브랜치를 안 그린다 · 한 번에 한 바퀴, 도는 동안 바뀐 것은 다음 바퀴 하나로). 워크트리를 숨기면 파일부터 읽는다. 표시하면 부모의 Git 목록에서 확인한 워크트리도 응답한 폴더로 본다. 한 번 응답한 폴더는 앱을 끄거나 읽기가 지연될 때까지 다시 확인하지 않는다. 이름은 저장소의 `HEAD`·refs 파일에서 읽는다. 파일로 알 수 없는 꼴(분리된 HEAD·rebase·서브모듈·reftable·남의 저장소 …)만 git 에 묻고, 그 답이 기대는 것(그 폴더의 git 파일 · 마지막 checkout 이 이름 댄 ref · 못 쓰는 `.git` 이면 바깥 저장소)이 바뀔 때까지 답을 기억한다. 없는 폴더는 조용히 「이름 없음」
      - `useBranchMenu.ts`: 「Switch Branch」 메뉴 — 브랜치·워크트리 목록(`git-list-branches`)은 메뉴를 열거나 새로 고칠 때만 git 에 묻는다. Pull from main 은 누를 때 부모의 브랜치를 git 에 새로 묻는다(기억한 이름을 안 씀, `git-ask-current-branch`) — 못 읽으면 합치지 않고 말한다
      - `useTemplates.ts`: 커스텀 터미널 템플릿 관리
      - `useSidebarCollapseAll.ts`: 사이드바 전체 접기 — 접기 직전 펼침 상태를 기억했다가 다음 누름에 그대로 복원
@@ -608,6 +608,7 @@ main 이 로드 중 죽고 앱 구동 시험마다 `electron.launch` 가 180초�
     1.5초 조용해진 뒤 키를 하나씩 보낸다. 이 차이는 실제 Claude 복원으로만 확인된다(2026-10-01)
   - T25 Codex 대화 찾기 — Codex 는 `--session-id` 를 받지 않아, 시작 뒤 `$CODEX_HOME/sessions` 의 rollout
     첫 줄(`session_meta`: id·cwd·시작 시각)과 전경 프로세스로 대화를 찾는다. 같은 폴더 시작이 10초 이내면 비우며, 한 번 모호했던 파일은 한쪽이 끝나도 자동 연결하지 않는다. 다른 폴더·−2초/+30초 창 밖·이미 저장된 id 제외, ps/lsof 파서·실패 재시도·붙여넣은 UUID 후보·돌연변이 5종 검출도 확인
+  - T2076 판 번호 경로의 Claude 유닛 — 직접 실행과 앞 프로그램 선택 · 숫자 이름의 다른 프로그램과 인자 경로 제외 · Codex 이어 열기 판정 회귀.
   - T26 탭 이동·닫기·삭제 — Cmd+[ ] 와 Cmd+W, 사이드바 삭제가 모두 **사이드바 순서**를 따르고(드래그 뒤 포함),
     삭제된 세션으로 가지 않는지, 활성 탭 삭제 시 이웃 탭이 보이는지, 분할 화면에서 Cmd+` 가 커서를 옮기고
     Cmd+W 가 활성 칸을 닫는지, Cmd+Shift+[ ] 가 고정·폴더 순서로 워크스페이스를 도는지, 이름 변경 입력·Cmd+T 직후의
@@ -622,6 +623,7 @@ main 이 로드 중 죽고 앱 구동 시험마다 `electron.launch` 가 180초�
   - T1356 Commit & Push — 푸시만 실패하면 커밋은 된 것으로 보이고 그렇게 말함 · 커밋이 실패하면 글이 남음 · 커밋 키를 두 번 눌러도 한 번 · 커밋이 안 만들어지면 까닭을 말함 · 충돌을 모두 이쪽으로 푼 병합도 버튼으로 커밋. 전의 코드에서 20건 중 13건 실패
   - T1357 파일 검색의 늦은 답 — 앞 글자의 느린 답이 지금 글자의 결과를 안 덮음(이름·내용) · 답이 올 때까지 Searching · 비운 칸은 빈 채. 전의 코드에서 4건 모두 실패
   - T1362 다른 폴더를 보는 동안 끝난 git 일 — 시작한 폴더에서 끝나고, 돌아오면 됨 또는 실패한 까닭이 거기 있음 · 다른 폴더엔 아무것도 안 보임 · PR 을 만드는 동안 새로 쓴 제목·설명은 남음. 전의 코드에서 9건 중 6건 실패
+  - T2046 Control API 키 유닛(T1518 파일) — Codex 작업 중 대기 질문을 여는 `shift-left`는 터미널의 Shift+왼쪽과 같은 바이트를 한 번 보낸다. 알 수 없는 키가 섞이면 아무 키도 보내지 않는다.
   - T1518 보내는 글과 화면의 질문 유닛 — Electron 없이 진짜 화면 위에서 Chat·공지·`/input`·봇 깨우기·웹훅·Loop 붙기(Claude·Codex·OpenCode·agy, 이 맥·다른 맥): 질문은 사람에게 남고, 글이 어디까지 갔는지 답하고, 두 번 안 감 · 질문처럼 읽히기만 하는 글(인용·목록·긴 글·붙여넣기 표시·셸 명령)은 그대로 감. Diff 창: `t1518-diff-review-window`(부품 창 — 안 간 코멘트는 까닭과 함께 남음)·`t1518-diff-review`(앱)
   - T1521 Source Control 의 키보드 — 부품만 띄운 창(실제 패널과 Chat 입력칸): 패널이 열린 채 폴더가 바뀌면 키보드가 패널에 남음(글 칸이 아니라 패널 자체) · 쓰던 커밋 글은 그 폴더에 그대로 · 키보드가 패널 밖에 있거나 패널이 닫혀 있으면 안 가져옴. 전의 코드에서 4건 중 2건 실패
   - T18 폴더 정렬 — 사이드바 폴더를 드래그 핸들로 옮기면 순서가 config.json 까지 저장되고,
@@ -1408,6 +1410,7 @@ main 이 로드 중 죽고 앱 구동 시험마다 `electron.launch` 가 180초�
   - T1544 밝은 화면의 폰 Terminal 대비 앱(390) — 켜짐·꺼짐·누름의 View · Type · Wrap, 키 열 개와 Ctrl, 입력 줄과 암호 칸(글·안내 글·커서), 지난 기록 줄, Wrap 의 커서(흐린 글자 위도), 「Reconnecting…」 을 실제로 겹친 바탕까지 셈해 4.5(커서 3) 이상 · 터미널 쪽(도구 줄·기록 줄·Wrap 의 글과 흐린 글과 16색)은 두 화면에서 같은 색 · 어두운 화면의 대비는 전과 같음. 전의 밝은 화면에서 실패. `T1544_SHOTS`·`T1544_LABEL`
   - T1556 사이드바 브랜치 이름 유닛 — 폴더 꼴마다(하위 폴더·워크트리·커밋 없는 저장소·분리된 HEAD·rebase·서브모듈·reftable·bare …) git 에 묻던 때와 같은 이름이고, 보통 저장소는 git 에 브랜치 이름을 안 물음 · 터미널에서 바꾼 브랜치가 다음 읽기에 보임 · 없는 폴더는 조용함 · git 이 못 읽는 저장소의 오류는 1분에 한 번까지 남음 · 분리된 HEAD 가 선 ref 가 움직이거나(fetch·다른 워크트리의 커밋·태그 지움) 못 쓰는 `.git` 의 바깥 저장소가 바뀌면 이름이 따라옴
   - T1557 같은 것의 바퀴(부품 창) — 도는 동안 스무 번 바뀌어도 겹쳐 안 돌고, 늦게 끝난 옛 답이 새 이름을 안 덮고, 실패한 바퀴는 보이던 이름을 둠. 전의 코드에서 4건 중 3건 실패
+  - T2111 같은 것 부품 창 — 워크트리 줄의 폴더는 읽지 않고, 홈 · 저장소 줄만 제 브랜치를 보인다
   - T1558 같은 것 앱 — 저장소 20 · 없는 폴더 10 에서 목록을 20번 바꾸는 동안 뜬 git 을 셈(PATH 맨 앞의 셈하는 `git`) · 브랜치 메뉴는 열 때의 목록이고 워크트리에 나간 브랜치는 못 고름 · 터미널에서 부모의 브랜치를 바꾼 뒤 Pull from main 은 지금 브랜치로 합침(부모가 `origin/main` 에 분리된 채 fetch 해도), 부모를 못 읽으면 합치지 않음
   - T1400 터미널이 안 받은 Chat 의 글 유닛 — 연결이 끊겼거나 새 셸을 기다리는 터미널이면 「보냄」·「멈춤」·「답함」이라고 안 하고 글이 사람에게 남음 · 터미널이 돌아오면 한 번 감 · Terminal ↔ Chat 에서 못 지운 초안은 터미널에만. 전의 코드에서 12건 중 8건 실패
   - T1402 사람이 봇에게 쓴 줄 유닛 — Wake… 와 첫 Chat 말은 이 맥에서도 다른 맥에서도 Chat 에 사람 말로 보이고, 에이전트가 깨운 말은 아님
