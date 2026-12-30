@@ -69,6 +69,22 @@ checklist a lead made on one Mac is not in another's header.
    **Reading an inbox request is the one edit that is repeated:** it counts here at once and is told to its Mac until that
    Mac's copy says read (`inboxReadsElsewhere`), with the time the request had when it was seen instead of `rev`. Marking
    twice changes nothing, and a Mac that was off must not ring again for what the person has dealt with.
+   The check beside an unread request calls the same `markInboxRead` as Mark as read. The request moves
+   straight to Read without changing the selection or draft. Below 150px of usable width the checks disappear
+   and the person can open a request and choose Mark as read. On the Mac, Clear read sits to the right of
+   Read (n) or wraps below it. The first press shows Click again without moving the button or the rows
+   below it. The tooltip and accessible name say Click again to clear. The second click of a double-click
+   and repeating Enter do not count. After three seconds a press starts a new confirmation even if the
+   timer is late. Confirmation also ends on blur or when this window receives a change to the read list.
+   The main process batches updates from other Macs for 50 ms. A separate press within three seconds
+   uses the existing Clear read action, which removes every request marked read when the main process
+   handles it, including those hidden by a filter or not yet shown as read in this window.
+   Like opening a row or checking it on a phone, a click as
+   the list shifts acts on the request now under the pointer, and a checked request stays in Read (n).
+   A mouse check keeps input focus and only the first click of that double-click counts.
+   A keyboard check focuses the list. Pressing Enter again does nothing, even if the save failed.
+   Down goes to the row at the checked position or the last visible row if that position is gone.
+   Up goes to the last visible row.
 6. **Notices are the exception: every Mac delivers, each into its own sessions.**
    - The Mac that makes a notice sends it to each chosen Mac **directly**, under one notice id. It is never passed on by
      a third Mac: a notice is typed into an agent's input, and anyone holding a token can put a row of another owner
