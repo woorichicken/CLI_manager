@@ -486,11 +486,13 @@ export class ControlApiServer {
         const checklistNow = ({ checklist }: Record<string, string>): string => service.checklistRev(checklist)
         // a checklist of another Mac: the same call there, once
         const orOwner = (handler: JsonHandler): JsonHandler => async (ctx) => {
+            // an empty revision is none, on the Mac that has it and on the one that passes the call on
+            ctx.query.delete('rev', '')
             const method = ctx.method as 'GET' | 'POST' | 'DELETE'
             const rest = (ctx.path ?? '').split('/').slice(4).join('/')
             const there = await service.onChecklistOwner(ctx.params.checklist, (id) => ({
                 method, client: ctx.client, path: `/v1/checklists/${id}${rest ? `/${rest}` : ''}`,
-                ...(method === 'POST' ? { body: ctx.body.ask && ctx.caller ? { ...ctx.body, ...service.askerHere(ctx.caller) } : ctx.body } : {}), ...(ctx.query.get('rev') ? { rev: ctx.query.get('rev')! } : {})
+                ...(method === 'POST' ? { body: ctx.body.ask && ctx.caller ? { ...ctx.body, ...service.askerHere(ctx.caller) } : ctx.body } : {}), ...(ctx.query.has('rev') ? { rev: ctx.query.get('rev')! } : {})
             }), ctx.forwarded)
             return there ? there.body : handler(ctx)
         }

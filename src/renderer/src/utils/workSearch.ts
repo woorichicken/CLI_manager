@@ -39,6 +39,8 @@ export function workMatch(words: readonly string[], item: SearchItem): number {
 export function workHighlights(value: string, words: readonly string[]): { text: string; hit: boolean }[] {
     const text = value.normalize('NFC')
     const lower = text.toLowerCase()
+    // İ becomes two letters: no place after it is the same in both
+    if (lower.length !== text.length) return [{ text, hit: false }]
     const marks = new Uint8Array(text.length)
     for (const word of words) {
         if (!word) continue

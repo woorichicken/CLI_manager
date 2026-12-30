@@ -5,7 +5,7 @@ import type { Workspace } from '../../../../shared/types'
 import { checklistProgress } from '../../../../shared/bots'
 import type { CurrentChecklist } from '../../hooks/useChecklists'
 import type { ChecklistInPanel } from '../../utils/checklistOps'
-import { checklistForAgent, checklistText } from '../../utils/checklistForAgent'
+import { checklistForAgent, checklistItemDetails, checklistText } from '../../utils/checklistForAgent'
 import { ChecklistSelectionBar } from './ChecklistSelectionBar'
 import type { ChecklistSelection } from './useChecklistSelection'
 import { useItemDraft } from '../../utils/itemDrafts'
@@ -25,6 +25,8 @@ interface ChecklistDetailProps {
     stars: ChecklistStars
     selection: ChecklistSelection
     detail: ChecklistInPanel
+    askDelete: boolean
+    onAsked: () => void
     order: ItemOrder
     workspaces: Workspace[]
     now: string
@@ -33,7 +35,7 @@ interface ChecklistDetailProps {
     onBack: () => void
 }
 
-export function ChecklistDetail({ nav, stars, selection, detail, order, workspaces, now, addRef, onShowSession, onBack }: ChecklistDetailProps): React.ReactElement {
+export function ChecklistDetail({ nav, stars, selection, detail, askDelete, onAsked, order, workspaces, now, addRef, onShowSession, onBack }: ChecklistDetailProps): React.ReactElement {
     const { current: picked } = nav
     const other = picked?.other
     const { shown: current, readOnly, ops, problem, asked, titleWhole, itemWhole, tagsEditable } = detail
@@ -169,6 +171,7 @@ export function ChecklistDetail({ nav, stars, selection, detail, order, workspac
                         owner={other ? other.mac.hostIds[0] ?? other.mac.id : undefined}
                         checklistId={current.id}
                         item={item}
+                        details={checklistItemDetails(current, item, detail.original)}
                         now={now}
                         onDueRefused={() => setItemRefusals((n) => n + 1)}
                         selected={items.has(item.id)}
@@ -200,6 +203,7 @@ export function ChecklistDetail({ nav, stars, selection, detail, order, workspac
                     <input
                         key={shownKey}
                         ref={addRef}
+                        data-keeps-words
                         data-testid="checklist-add-input"
                         value={itemDraft.text}
                         onChange={(e) => itemDraft.write(e.target.value)}
@@ -218,7 +222,7 @@ export function ChecklistDetail({ nav, stars, selection, detail, order, workspac
                     </button>
                 </form>
             )}
-            <ChecklistFooter key={shownKey} checklist={current} project={project} names={names} locked={readOnly || asked.has(current.id)} onRemove={() => void ops.remove()} />
+            <ChecklistFooter key={shownKey} checklist={current} project={project} names={names} locked={readOnly || asked.has(current.id)} askDelete={askDelete} onAsked={onAsked} seen={ops.seen()} onRemove={(seen) => void ops.remove(seen)} />
         </div>
     )
 }

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { Button } from '../ui'
 import { Check, CircleAlert, Copy, Trash2 } from 'lucide-react'
 import type { Checklist } from '../../../../shared/types'
@@ -12,11 +12,27 @@ interface ChecklistFooterProps {
     project?: string
     names: Map<string, string>
     locked: boolean
-    onRemove: () => void
+    /** Delete was pressed on its row: it is asked about here, once `onAsked` was told. */
+    askDelete: boolean
+    onAsked: () => void
+    /** Its revision as it is on screen now, on another Mac. What is deleted is what was there at the first press. */
+    seen: string | undefined
+    onRemove: (seen: string | undefined) => void
 }
 
-export function ChecklistFooter({ checklist, project, names, locked, onRemove }: ChecklistFooterProps): React.ReactElement {
-    const [confirming, setConfirming] = useState(false)
+export function ChecklistFooter({ checklist, project, names, locked, askDelete, onAsked, seen, onRemove }: ChecklistFooterProps): React.ReactElement {
+    const [confirming, setConfirming] = useState<{ from: 'here' | 'menu'; seen: string | undefined } | null>(null)
+    const deleteButton = useRef<HTMLButtonElement>(null)
+    // before the next: the checklist it is asked about may be another one
+    const what = JSON.stringify([checklist.title, checklist.items.map((item) => item.id)])
+    useEffect(() => setConfirming(null), [what])
+    useEffect(() => {
+        if (!askDelete) return
+        onAsked()
+        if (locked) return
+        setConfirming({ from: 'menu', seen })
+        deleteButton.current?.focus()
+    }, [askDelete, locked, onAsked, seen])
     const [result, setResult] = useState<'Copied' | 'Could not copy' | null>(null)
     const copy = async (): Promise<void> => {
         try {
@@ -28,7 +44,7 @@ export function ChecklistFooter({ checklist, project, names, locked, onRemove }:
     }
     useEffect(() => {
         if (!confirming) return
-        const timer = setTimeout(() => setConfirming(false), DELETE_CONFIRM_MS)
+        const timer = setTimeout(() => setConfirming(null), DELETE_CONFIRM_MS)
         return () => clearTimeout(timer)
     }, [confirming])
     useEffect(() => {
@@ -48,15 +64,23 @@ export function ChecklistFooter({ checklist, project, names, locked, onRemove }:
                 <span role="status">{result ?? 'Copy for agent'}</span>
             </Button>
             <Button
+                ref={deleteButton}
                 data-testid="checklist-delete"
                 data-state={confirming ? 'confirm' : 'idle'}
-                onClick={() => {
-                    setConfirming(!confirming)
-                    if (confirming) onRemove()
+                onClick={(e) => {
+                    // the button can come under the pointer that is on the menu: a double press there is one
+                    if (confirming?.from === 'menu' && e.detail > 1) return
+                    setConfirming(confirming ? null : { from: 'here', seen })
+                    if (confirming) onRemove(confirming.seen)
+                }}
+                onBlur={() => setConfirming(null)}
+                onKeyDown={(e) => {
+                    // still held from the row's menu, Enter is not the second press
+                    if (e.repeat) e.preventDefault()
                 }}
                 disabled={locked}
                 variant="danger"
-                confirming={confirming}
+                confirming={confirming !== null}
                 title="Delete this checklist"
             >
                 <Trash2 size={11} />

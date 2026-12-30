@@ -32,10 +32,11 @@ export function ChecklistsPage({ active, onBack, ...body }: ChecklistsPageProps)
 
 function ChecklistsInFront(props: Omit<ChecklistsPageProps, 'active'> & { pageRef: React.RefObject<HTMLDivElement | null> }): React.ReactElement {
     const nav = useCurrentChecklist()
-    const { setOnMac, setTag } = nav
+    const { setOnMac, setTag, setQuery } = nav
     useEffect(() => () => {
         setOnMac(null)
         setTag(null)
-    }, [setOnMac, setTag])
+        setQuery('')
+    }, [setOnMac, setTag, setQuery])
     return <ChecklistsView nav={nav} now={useLocalMinute()} {...props} />
 }
