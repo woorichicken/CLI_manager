@@ -69,10 +69,18 @@ const wide = async (width: number): Promise<void> => {
     await view.page.setViewportSize({ width, height: 800 })
     await view.page.locator('[data-checklists-page]').evaluate((el) => { el.parentElement!.style.width = '100%'; el.parentElement!.style.height = '740px' })
 }
-async function shots(name: string): Promise<void> {
+const menu = () => view.page.getByRole('menu')
+const entry = (name: string) => menu().getByRole('menuitem', { name, exact: true })
+const openMenu = (title: string): Promise<void> => checklistRow(view.page, title).click({ button: 'right' })
+const writes = (): Promise<string[]> => view.page.evaluate('world.writes')
+async function shots(name: string, asking?: string): Promise<void> {
     if (!process.env.T2065_SHOTS) return
     for (const width of [900, 1440]) {
         await wide(width)
+        if (asking) {
+            await openMenu(asking)
+            await entry('Delete').click()
+        }
         await view.page.waitForTimeout(150)
         await view.page.screenshot({ path: join(process.env.T2065_SHOTS, `${name}-${width}.png`) })
     }
@@ -291,4 +299,114 @@ test('T2065 a short list has no find field', async () => {
     await change('{ own: world.own.slice(0, 7) }')
     await expect(rows()).toHaveCount(7)
     await expect(find()).toHaveCount(0)
+})
+
+test('T2065 a row copies its name, its ID and its details without being opened', async () => {
+    await openMenu('Roof garden')
+    await expect(menu().getByRole('menuitem')).toHaveText(['Copy Name', 'Copy Checklist ID', 'Copy Details'])
+    await shots('menu')
+    await wide(1440)
+    await entry('Copy Name').click()
+    await expect(menu()).toHaveCount(0)
+    await expect(by('sidebar-copy-notice')).toContainText('Copied name')
+    await openMenu('Roof garden')
+    await entry('Copy Checklist ID').click()
+    await openMenu('Island trip')
+    await entry('Copy Details').click()
+    await openMenu('Workshop')
+    await entry('Copy Details').click()
+    await expect.poll(writes).toEqual([
+        'Roof garden',
+        'garden',
+        'Checklist "Island trip" (id trip)\nMac: Desk Mac · Project: Holidays · Tags: #weekend #boat · Due: 2026-12-31 · Done: 1 of 2',
+        'Checklist "Workshop" (id shop)\nMac: Studio · Project: Fair · Tags: #home'
+    ])
+    await expect(by('checklist-title')).toHaveText('Island trip')
+    await change('{ denied: true }')
+    await openMenu('Roof garden')
+    await entry('Copy Name').click()
+    await expect(by('sidebar-copy-notice')).toContainText('Could not copy name')
+})
+
+test('T2065 details that come late change neither the clipboard nor the next menu', async () => {
+    await change('{ slow: true }')
+    await openMenu('Island trip')
+    await entry('Copy Details').click()
+    await openMenu('Roof garden')
+    await entry('Copy Name').click()
+    await expect.poll(writes).toEqual(['Roof garden'])
+    await openMenu('Art class')
+    await view.page.evaluate('world.answer()')
+    await view.page.waitForTimeout(200)
+    expect(await writes()).toEqual(['Roof garden'])
+    await expect(menu()).toHaveAccessibleName('Art class')
+})
+
+test('T2065 a checklist made late leaves the keyboard in a menu', async () => {
+    await change('{ slow: true }')
+    await by('checklist-new').click()
+    await by('checklist-new-input').fill('Picnic')
+    await by('checklist-new-input').press('Enter')
+    await checklistRow(view.page, 'Roof garden').focus()
+    await view.page.keyboard.press('Shift+F10')
+    await expect(entry('Copy Name')).toBeFocused()
+    await view.page.evaluate('world.answer()')
+    await expect(by('checklist-title')).toHaveText('Picnic')
+    await view.page.waitForTimeout(200)
+    await expect(entry('Copy Name')).toBeFocused()
+})
+
+test('T2065 the menu works from the keyboard and stays in the window', async () => {
+    const row = checklistRow(view.page, 'Roof garden')
+    await row.focus()
+    await view.page.keyboard.press('Shift+F10')
+    await expect(entry('Copy Name')).toBeFocused()
+    await view.page.keyboard.press('ArrowDown')
+    await view.page.keyboard.press('ArrowRight')
+    await expect(by('checklist-title')).toHaveText('Island trip')
+    await view.page.keyboard.press('Enter')
+    await expect.poll(writes).toEqual(['garden'])
+    await expect(row).toBeFocused()
+    await view.page.keyboard.press('Shift+F10')
+    await view.page.keyboard.press('Escape')
+    await expect(menu()).toHaveCount(0)
+    await expect(row).toBeFocused()
+    await expect(by('checklist-list')).toBeVisible()
+    const last = rows().filter({ hasText: 'Workshop' })
+    await last.scrollIntoViewIfNeeded()
+    await last.click({ button: 'right' })
+    const box = (await menu().boundingBox())!
+    expect(box.y + box.height).toBeLessThanOrEqual(800)
+})
+
+test('T2065 an item copies its number, its text and the ids', async () => {
+    const lunch = view.page.locator('[data-checklist-item="lunch"]')
+    await lunch.hover()
+    await lunch.getByTestId('checklist-item-copy').click()
+    await expect.poll(writes).toEqual(['Checklist "Island trip" (id trip)\n2. [x] Pack lunch (id lunch)'])
+    await shots('item')
+    // of a Mac that does not answer too: nothing is changed by it
+    await change('{ mac: { ...world.mac, reachable: false } }')
+    await pickChecklist(view.page, 'Workshop')
+    await view.page.locator('[data-checklist-item="chairs"]').hover()
+    await view.page.locator('[data-checklist-item="chairs"]').getByTestId('checklist-item-copy').click()
+    await expect.poll(writes).toHaveLength(2)
+    expect((await writes())[1]).toBe('Checklist "Workshop" (id shop)\n[ ] Set out the chairs (id chairs)')
+})
+
+test('T2065 an item of another Mac has its number only while all of that checklist was read', async () => {
+    const copied = async (id: string, times: number): Promise<string> => {
+        await view.page.locator(`[data-checklist-item="${id}"]`).hover()
+        await view.page.locator(`[data-checklist-item="${id}"]`).getByTestId('checklist-item-copy').click()
+        await expect.poll(writes).toHaveLength(times)
+        return (await writes())[times - 1].split('\n')[1]
+    }
+    await pickChecklist(view.page, 'Workshop')
+    await expect(view.page.locator('[data-checklist-item="ferry2"]').getByTestId('checklist-item-assign-open')).toBeAttached()
+    await expect.poll(() => view.page.evaluate('world.reads')).toBeGreaterThan(0)
+    expect(await copied('ferry2', 1)).toBe('2. [ ] Send the ferry papers (id ferry2)')
+    // a copy came that lacks the first, and its Mac has not answered again yet
+    await change("{ lacks: 'chairs', silent: true }")
+    await expect(view.page.locator('[data-checklist-item="chairs"]')).toHaveCount(0)
+    expect(await copied('ferry2', 2)).toBe('[ ] Send the ferry papers (id ferry2)')
 })

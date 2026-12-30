@@ -6,7 +6,9 @@ import type { Workspace } from '../../../../shared/types'
 import { checklistProgress } from '../../../../shared/bots'
 import { checklistKey, type CurrentChecklist, type HeaderChecklist } from '../../hooks/useChecklists'
 import { Button, FindField, Select } from '../ui'
+import { CopyNotice, useCopyWithNotice } from '../Sidebar/CopyNotice'
 import { ChecklistRow } from './ChecklistRow'
+import { ChecklistRowMenu, type ChecklistMenuAt } from './ChecklistRowMenu'
 import type { ChecklistStars } from './ChecklistStar'
 import { ChecklistSelectionBar } from './ChecklistSelectionBar'
 import type { ChecklistFind } from './useChecklistFind'
@@ -84,6 +86,15 @@ export function ChecklistList({ nav, find, stars, selection, workspaces, activeW
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [finding])
 
+    const projectOf = (list: HeaderChecklist): string | undefined => workspaces.find(w => w.id === list.workspaceId)?.name
+    const { notice, copy } = useCopyWithNotice()
+    const [menu, setMenu] = useState<ChecklistMenuAt | null>(null)
+    const menuList = menu && nav.all.find((list) => checklistKey(list) === menu.key)
+    const closeMenu = (): void => {
+        setMenu(null)
+        menu?.row.focus({ preventScroll: true })
+    }
+
     const rows = (lists: HeaderChecklist[]): React.ReactNode => lists.map((list) => {
         const key = checklistKey(list)
         return (
@@ -96,15 +107,16 @@ export function ChecklistList({ nav, find, stars, selection, workspaces, activeW
                 foundItem={find.itemOf(key)}
                 selection={selection}
                 picked={key === picked}
-                project={workspaces.find(w => w.id === list.workspaceId)?.name}
+                project={projectOf(list)}
                 todayKey={todayKey}
                 onPick={() => select(key)}
+                onMenu={setMenu}
             />
         )
     })
 
     return (
-        <div data-testid="checklist-list" className={`flex flex-col min-h-0 border-white/10 ${stacked ? `${stackedHeight} shrink-0 border-b` : 'w-[42%] max-w-[300px] shrink-0 border-r'}`}>
+        <div data-testid="checklist-list" className={`relative flex flex-col min-h-0 border-white/10 ${stacked ? `${stackedHeight} shrink-0 border-b` : 'w-[42%] max-w-[300px] shrink-0 border-r'}`}>
             <div className="flex flex-wrap items-center gap-2 px-3 pt-3 pb-1.5 text-ds-control text-ds-ink-2">
                 <span data-testid="checklist-open-count" className="shrink-0">{open.length} open</span>
                 {macs.length > 0 && (
@@ -162,6 +174,8 @@ export function ChecklistList({ nav, find, stars, selection, workspaces, activeW
                     selection={{ lists: selection.visible, hidden: selection.lists.size - selection.visible.length, workspaces }}
                 />
             )}
+            {menu && menuList && <ChecklistRowMenu key={menu.key} list={menuList} at={menu} project={projectOf(menuList)} onCopy={(text, label) => void copy(text, label)} onClose={closeMenu} />}
+            <CopyNotice notice={notice} />
         </div>
     )
 }

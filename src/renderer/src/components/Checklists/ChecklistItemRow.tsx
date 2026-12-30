@@ -9,6 +9,7 @@ import { ItemAskBox, ItemKeptAnswer } from './ItemAskBox'
 import { assignDrafts, ItemAssignForm } from './ItemAssignForm'
 import { answerKey } from '../../utils/answerDrafts'
 import { Button } from '../ui/Button'
+import { CopyButton } from '../ui/CopyButton'
 import { AnswerDelivery } from './AnswerDelivery'
 import { DueEditor } from './DueEditor'
 import { useDueSaves } from './useDueSaves'
@@ -20,6 +21,8 @@ interface ChecklistItemRowProps {
     onEscape?: () => void
     checklistId: string
     item: ChecklistItem
+    /** What its copy button copies. */
+    details: string
     /** `localMinute()`. */
     now: string
     /** Someone else changed the item while its deadline was edited. */
@@ -48,7 +51,7 @@ interface ChecklistItemRowProps {
  * keeps its place and is struck through — the order is the plan. Every change goes to
  * main, which sends the new list back; the row keeps no copy of its own.
  */
-export function ChecklistItemRow({ owner, onEscape, checklistId, item, now, onDueRefused, selected, onSelect, ops, readOnly = false, busy = false, whole = true, here, assignable, assigneeName, sessionNames, onShowSession }: ChecklistItemRowProps) {
+export function ChecklistItemRow({ owner, onEscape, checklistId, item, details, now, onDueRefused, selected, onSelect, ops, readOnly = false, busy = false, whole = true, here, assignable, assigneeName, sessionNames, onShowSession }: ChecklistItemRowProps) {
     const done = item.doneAt !== undefined
     const state = itemState(item)
     const [editing, setEditing] = useState(false)
@@ -185,6 +188,8 @@ export function ChecklistItemRow({ owner, onEscape, checklistId, item, now, onDu
                     dueSaves.start()
                     return true
                 }} onSave={dueSaves.save} />
+                <CopyButton keepWidth data-testid="checklist-item-copy" label={`"${item.text}"`} value={details} title="Copy item — its number, ID and text, with the checklist's"
+                    className="!w-3 !h-4 mt-0.5 [&>svg]:size-3 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity" />
                 {!locked && <><button
                     data-testid="checklist-item-assign-open"
                     onClick={() => openAssign(!assigning)}

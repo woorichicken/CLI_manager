@@ -42,6 +42,8 @@ export interface ChecklistInPanel {
     asked: ReadonlySet<string>
     /** These words are its Mac's own: a copy's can be cut or have something hidden, and are not to be edited. */
     titleWhole: boolean
+    /** All of it is as its Mac has it now, not put together from a copy. */
+    original: boolean
     tagsEditable: boolean
     itemWhole: (itemId: string) => boolean
 }
@@ -223,9 +225,10 @@ export function useChecklistOps(list: HeaderChecklist | null): ChecklistInPanel 
     const saidNow = told !== WITHOUT_DUES ? told
         : mac && view.seen.duesUnknown ? `${ownerMacName(mac)} runs an older CLI Manager without item deadlines. Update it there, then try again.` : null
     const partly = unread && unread.of === of && !view.titleWhole ? `Only a short copy is shown: ${unread.message} Trying again…` : null
+    const original = !mac || (read !== null && read.key === key)
     return {
-        shown: view.shown, readOnly: why !== null, ops, problem: why ?? saidNow ?? partly, asked: askedHere,
-        tagsEditable: !mac || (askable && read !== null && read.key === key && Array.isArray(read.whole.checklist.tags)),
+        shown: view.shown, original, readOnly: why !== null, ops, problem: why ?? saidNow ?? partly, asked: askedHere,
+        tagsEditable: !mac || (askable && original && Array.isArray(read?.whole.checklist.tags)),
         titleWhole: view.titleWhole, itemWhole: (itemId) => !view.whole || view.whole.has(itemId)
     }
 }

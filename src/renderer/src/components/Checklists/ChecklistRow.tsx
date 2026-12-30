@@ -6,6 +6,7 @@ import { describeDueInList } from '../../utils/dueDate'
 import { workHighlights } from '../../utils/workSearch'
 import { OwnerMacMark } from '../LoopDashboard/OwnerCrons'
 import { ListRow } from '../ui'
+import type { ChecklistMenuAt } from './ChecklistRowMenu'
 import { ChecklistStar, type ChecklistStars } from './ChecklistStar'
 import type { ChecklistSelection } from './useChecklistSelection'
 
@@ -41,9 +42,10 @@ interface ChecklistRowProps {
     todayKey: string
     rowRef?: React.Ref<HTMLButtonElement>
     onPick: () => void
+    onMenu: (at: ChecklistMenuAt) => void
 }
 
-export function ChecklistRow({ list, words, foundItem, star, selection, picked, project, todayKey, rowRef, onPick }: ChecklistRowProps): React.ReactElement {
+export function ChecklistRow({ list, words, foundItem, star, selection, picked, project, todayKey, rowRef, onPick, onMenu }: ChecklistRowProps): React.ReactElement {
     const { done, total, complete } = checklistProgress(list.items)
     const waiting = list.items.filter((item) => itemState(item) === 'needs_you').length
     const due = list.due && !complete ? describeDueInList(list.due, todayKey) : null
@@ -67,7 +69,14 @@ export function ChecklistRow({ list, words, foundItem, star, selection, picked, 
         </span>
     )
     return (
-        <div className="group relative">
+        <div
+            className="group relative"
+            onContextMenu={(e) => {
+                e.preventDefault()
+                const row = e.currentTarget.querySelector<HTMLElement>('[data-checklist-control="row"]')
+                if (row) onMenu({ key, x: e.clientX, y: e.clientY, row, keyboard: false })
+            }}
+        >
             <input
                 data-checklist-control="checkbox"
                 type="checkbox"
@@ -85,7 +94,15 @@ export function ChecklistRow({ list, words, foundItem, star, selection, picked, 
                 selected={active ? selected : picked}
                 aria-pressed={undefined}
                 aria-current={picked}
+                aria-haspopup="menu"
+                aria-keyshortcuts="Shift+F10"
                 onClick={onPick}
+                onKeyDown={(e) => {
+                    if (e.key !== 'ContextMenu' && !(e.key === 'F10' && e.shiftKey)) return
+                    e.preventDefault()
+                    const { left, bottom } = e.currentTarget.getBoundingClientRect()
+                    onMenu({ key, x: left + 12, y: bottom, row: e.currentTarget, keyboard: true })
+                }}
                 secondary={secondary}
                 className="relative rounded-md !pr-10"
             >

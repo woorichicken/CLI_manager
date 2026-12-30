@@ -1,5 +1,6 @@
 import type { Checklist, ChecklistItem } from '../../../shared/types'
-import { itemState } from '../../../shared/bots'
+import { checklistProgress, itemState } from '../../../shared/bots'
+import type { HeaderChecklist } from '../hooks/useChecklists'
 
 const INDENT = '   '
 // Control characters (C0, DEL, C1 — NEL U+0085 among them) and the Unicode line and paragraph
@@ -25,6 +26,27 @@ export function checklistText(checklist: Checklist, selected?: ReadonlySet<strin
         ...(selected ? [] : [checklist.title]),
         ...shown.filter(item => !selected || selected.has(item.id)).map(item => `${box(item)} ${item.text}`)
     ].join('\n')
+}
+
+/** Which checklist it is and how far along, without its items. A copy of another Mac's may lack some, and is not counted. */
+export function checklistDetails(checklist: HeaderChecklist, macName: string, projectName?: string): string {
+    const { done, total } = checklistProgress(checklist.items)
+    const about = [
+        `Mac: ${macName}`,
+        projectName && `Project: ${projectName}`,
+        checklist.tags?.length && `Tags: ${checklist.tags.map((tag) => `#${tag}`).join(' ')}`,
+        checklist.due && `Due: ${checklist.due}`,
+        !checklist.other && `Done: ${done} of ${total}`
+    ].filter(Boolean).join(' · ')
+    return [`Checklist "${checklist.title}" (id ${checklist.id})`, about].map(oneLineForAgent).join('\n')
+}
+
+/** One item and both ids. `numbered`: with the number an agent names it by, which a copy that lacks an item does not know. */
+export function checklistItemDetails(checklist: Checklist, item: ChecklistItem, numbered: boolean): string {
+    return [
+        `Checklist "${checklist.title}" (id ${checklist.id})`,
+        `${numbered ? `${checklist.items.indexOf(item) + 1}. ` : ''}${box(item)} ${item.text} (id ${item.id})`
+    ].map(oneLineForAgent).join('\n')
 }
 
 /** Who does it and its state, then what it waits on, the question and its answer, what done means — one line each. */

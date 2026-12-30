@@ -5,7 +5,7 @@ import type { Workspace } from '../../../../shared/types'
 import { checklistProgress } from '../../../../shared/bots'
 import type { CurrentChecklist } from '../../hooks/useChecklists'
 import type { ChecklistInPanel } from '../../utils/checklistOps'
-import { checklistForAgent, checklistText } from '../../utils/checklistForAgent'
+import { checklistForAgent, checklistItemDetails, checklistText } from '../../utils/checklistForAgent'
 import { ChecklistSelectionBar } from './ChecklistSelectionBar'
 import type { ChecklistSelection } from './useChecklistSelection'
 import { useItemDraft } from '../../utils/itemDrafts'
@@ -169,6 +169,7 @@ export function ChecklistDetail({ nav, stars, selection, detail, order, workspac
                         owner={other ? other.mac.hostIds[0] ?? other.mac.id : undefined}
                         checklistId={current.id}
                         item={item}
+                        details={checklistItemDetails(current, item, detail.original)}
                         now={now}
                         onDueRefused={() => setItemRefusals((n) => n + 1)}
                         selected={items.has(item.id)}
