@@ -5264,15 +5264,19 @@ app.whenReady().then(async () => {
     ipcMain.handle('get-git-status', async (_, workspacePath: string) => {
         try {
             const git = simpleGit(workspacePath)
-            const isRepo = await git.checkIsRepo()
-            if (!isRepo) return null
+            const repo = await git.raw(['rev-parse', '--is-inside-work-tree', '--absolute-git-dir']).catch(error => {
+                if (!/not a git repository/i.test(String(error))) console.error('Git status error:', error)
+                return ''
+            })
+            const gitDir = /^true\n(.+)\n$/s.exec(repo)?.[1]
+            if (!gitDir) return null
 
             const status = await git.status()
 
             // Check if MERGE_HEAD exists (merge in progress)
             // This is more reliable than checking conflicted files
             // because conflicts can be resolved but merge not yet committed
-            const mergeHeadPath = path.join(workspacePath, '.git', 'MERGE_HEAD')
+            const mergeHeadPath = path.join(gitDir, 'MERGE_HEAD')
             const isMerging = existsSync(mergeHeadPath)
 
             // Combine staged files with renamed files (git mv creates renamed but not in staged array)
