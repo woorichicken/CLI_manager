@@ -4343,9 +4343,10 @@ export class ControlApiService {
     listNotices(options: { session?: string } = {}): { notices: ApiNotice[] } {
         const store = this.noticeStore()
         const sessions = this.noticeSessionList()
+        const names = this.nameIndex()
         if (options.session === undefined) {
             this.deps.noticesLookedAt?.()
-            return { notices: store.list().map((n) => this.describeNotice(n.id, sessions)!) }
+            return { notices: store.list().map((n) => this.describeNotice(n.id, sessions, names)!) }
         }
         const session = sessions.find((s) => s.id === options.session)
         if (!session) throw new ControlApiError(404, 'not_found', `No session with id ${options.session}. It may have been closed.`)
@@ -4355,7 +4356,7 @@ export class ControlApiService {
         store.noteRead(mine.map((n) => n.id), session.id)
         return {
             notices: mine.map((n) => {
-                const notice = this.describeNotice(n.id, sessions)!
+                const notice = this.describeNotice(n.id, sessions, names)!
                 return { ...notice, sessions: notice.sessions.filter((row) => row.sessionId === session.id) }
             })
         }
@@ -4595,10 +4596,9 @@ export class ControlApiService {
         return this.deps.noticeSessions?.() ?? []
     }
 
-    private describeNotice(id: string, sessions = this.noticeSessionList()): ApiNotice | null {
+    private describeNotice(id: string, sessions = this.noticeSessionList(), names = this.nameIndex()): ApiNotice | null {
         const notice = this.noticeStore().get(id)
         if (!notice) return null
-        const names = this.nameIndex()
         const view = viewNotice(notice, sessions, {
             folder: (folderId) => this.deps.sessionFolders.list().find((f) => f.id === folderId)?.name,
             session: (sessionId) => names.sessions.get(sessionId)
