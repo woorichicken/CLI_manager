@@ -21,6 +21,7 @@ import { storeV1 } from './ovis-port/opencodeStoreV1'
  */
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'opencode-t194-'))
+test.beforeAll(() => { fs.mkdirSync(root, { recursive: true }) })
 test.afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
 /** The recorded rows in a fresh store with OpenCode's 1.x tables. */

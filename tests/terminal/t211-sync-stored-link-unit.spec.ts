@@ -51,6 +51,7 @@ function savedLinks(guard: (link: StoredLink, id: string) => boolean, tool: stri
 
 test.describe('T211 OpenCode', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 't211-opencode-'))
+    test.beforeAll(() => { fs.mkdirSync(root, { recursive: true }) })
     test.afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
     const SESSION = 'ses_t211a'
 
@@ -157,7 +158,7 @@ test.describe('T211 OpenCode', () => {
 
 test.describe('T211 agy', () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 't211-agy-'))
-    fs.mkdirSync(path.join(home, 'presence'))
+    test.beforeAll(() => { fs.mkdirSync(path.join(home, 'presence'), { recursive: true }) })
     test.afterAll(() => fs.rmSync(home, { recursive: true, force: true }))
     const CONVERSATION = '21121121-0000-4000-8000-00000000000a'
 
@@ -235,8 +236,11 @@ test.describe('T211 agy', () => {
 
 test.describe('T211 two tools alive in one terminal', () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 't211-both-'))
-    fs.mkdirSync(path.join(home, 'presence'))
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 't211-both-oc-'))
+    test.beforeAll(() => {
+        fs.mkdirSync(path.join(home, 'presence'), { recursive: true })
+        fs.mkdirSync(root, { recursive: true })
+    })
     test.afterAll(() => {
         fs.rmSync(home, { recursive: true, force: true })
         fs.rmSync(root, { recursive: true, force: true })
@@ -282,6 +286,7 @@ test.describe('T211 Claude', () => {
     const config = fs.mkdtempSync(path.join(os.tmpdir(), 't211-claude-'))
     const shells: ChildProcess[] = []
     const children: number[] = []
+    test.beforeAll(() => { fs.mkdirSync(config, { recursive: true }) })
     test.afterAll(() => {
         for (const child of children) {
             try {
