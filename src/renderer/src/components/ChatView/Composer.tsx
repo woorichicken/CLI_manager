@@ -135,7 +135,7 @@ export interface ComposerProps {
     shortSkills?: boolean
     working: boolean
     /** a question card is on screen: its option numbers can be typed here */
-    promptOptions: number[] | null
+    promptOptions: number[] | 'terminal' | null
     promptDialog?: string | null
     readingConversation?: boolean
     draftTarget?: string
@@ -211,7 +211,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     /** when the box last sent, and when an IME composition last ended: the send key right after is not «send now» */
     const lastBoxSendAt = useRef(0)
     const compositionEndAt = useRef(0)
-    const [notice, setNotice] = useState<{ tone: 'info' | 'error'; text: string; queued?: true; openTerminal?: true; showSession?: string; covered?: CoveredSubmission } | null>(null)
+    const terminalDialog = promptOptions === 'terminal' ? promptDialog ?? null : undefined
+    const [notice, setNotice] = useState<{ tone: 'info' | 'error'; text: string; queued?: true; terminalOnly?: true; openTerminal?: true; showSession?: string; covered?: CoveredSubmission } | null>(null)
+    useEffect(() => {
+        setNotice(current => current?.terminalOnly ? null : current)
+    }, [terminalDialog])
     useEffect(() => {
         if (notice?.covered && openCodeSnapshot && recordedQuestion(notice.covered, openCodeSnapshot)) {
             setNotice(current => current === notice ? null : current)
@@ -939,6 +943,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             void sendToMac(macTarget)
             return
         }
+        if (promptOptions === 'terminal') {
+            setNotice({ tone: 'error', text: 'Answer in the terminal.', terminalOnly: true })
+            return
+        }
         if (pendingPick && text.trim() === '') {
             onConfirmPick()
             return
@@ -1028,6 +1036,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 : null
     const placeholder = dictation.active
         ? 'Listening… Enter keeps the words · Esc discards them'
+        : promptOptions === 'terminal'
+        ? 'Answer in the terminal'
         : pendingPick
         ? 'Enter confirms the option above · Esc cancels'
         : promptOptions
