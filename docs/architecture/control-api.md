@@ -940,12 +940,15 @@ Coverage: T25 locator/tracker, T103 synthetic service tests, T104 app/store/REST
 | `idle` | None of the above |
 | `exited` | The pty is gone |
 
-`agentGone: true` — the session is `busy` by its screen or its hook, but its agent was killed: the screen has been quiet
-for 1.5s, the terminal's shell is in front and has no child. Only in the session list, one session and MCP `list_sessions`;
-otherwise the field is absent, as it is for a session on another machine, a shell that is `idle`, and when `ps` cannot answer.
-A hint to read the screen by, up to 1.5s old: `state`, `/wait`, closes and events do not look at it, and neither should a close.
+`agentGone: true` — the session is `busy` by its screen or its hook, but the agent program is gone from the terminal: the
+screen has been quiet for 1.5s, the terminal's shell is in front and has no child. **Its work may go on**: Codex's shared
+server finishes the turn without the program, and a command the agent started runs to its end. Read the conversation, the
+running commands and the report file before giving the work to another session. Only in the session list, one session and
+MCP `list_sessions`; otherwise the field is absent, as it is for a session on another machine, a shell that is `idle`, and
+when `ps` fails or takes longer than 1.5s.
 It can be on a session whose agent still lives: when only the script that wrapped the agent was killed, the agent runs on
 outside the terminal and `ps` no longer shows it under the shell. Read the screen before giving the same work out again.
+A hint to read the screen by, up to 1.5s old: `state`, `/wait`, closes and events do not look at it, and neither should a close.
 
 `hostLost: true` — the session is `exited` because the terminal host (decision 0023) went down with its shell, not because
 its program ended. Enter alone over `/input` or MCP `send_input` (`keys: ["enter"]`, or text that is only a newline) does what

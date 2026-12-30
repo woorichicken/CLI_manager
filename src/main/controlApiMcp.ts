@@ -135,7 +135,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'list_sessions',
         description:
-            'List sessions with their state (starting, busy, idle, exited; agentGone: true on a busy one means its agent was killed and only the shell is left). By default only the ones marked as AI-driven; scope "all" includes every session the user has open.',
+            'List sessions with their state (starting, busy, idle, exited; agentGone: true on a busy one means the agent program is gone from the terminal, not that its work ended: Codex\'s shared server or a command it started may go on, so read the conversation, the running commands and any report before giving the work to another session). By default only the ones marked as AI-driven; scope "all" includes every session the user has open.',
         inputSchema: {
             type: 'object',
             properties: {
