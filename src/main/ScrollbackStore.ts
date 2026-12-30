@@ -147,16 +147,15 @@ export class ScrollbackStore {
                 if (this.mirror.has(id)) this.dirty.add(id)
                 continue
             }
-            const snapshot = await this.mirror.snapshot(id, { forDisk: true })
-            if (snapshot === null || this.forgotten.has(id)) continue
-            const data = snapshot.data
             try {
+                const snapshot = await this.mirror.snapshot(id, { forDisk: true })
+                if (snapshot === null || this.forgotten.has(id)) continue
                 // Write-then-rename: a force-quit mid-write leaves the previous file intact.
-                writeFileSync(file + TMP_SUFFIX, data)
+                writeFileSync(file + TMP_SUFFIX, snapshot.data)
                 renameSync(file + TMP_SUFFIX, file)
             } catch (e) {
                 console.warn(`[ScrollbackStore] could not save ${id}:`, e)
-                this.dirty.add(id)
+                if (!this.forgotten.has(id)) this.dirty.add(id)
             }
             // Serializing blocks the main process; let terminal output through between sessions.
             await new Promise((resolve) => setImmediate(resolve))
