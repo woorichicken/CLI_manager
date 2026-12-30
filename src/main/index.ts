@@ -3438,6 +3438,7 @@ function createWindow(options: { hidden?: boolean } = {}): void {
         console.error(`[renderer] gone: ${details.reason} (exit code ${details.exitCode})`)
         if (details.reason === 'clean-exit' || window.isDestroyed()) return
         terminalEventLog.recordApp('renderer-gone', `${details.reason} (exit code ${details.exitCode})`)
+        if (terminalManager.startsNoMore) return
         const now = Date.now()
         while (reloads.length > 0 && now - reloads[0] > RENDERER_RELOAD_WINDOW_MS) reloads.shift()
         if (reloads.length >= RENDERER_RELOAD_LIMIT) {
@@ -7568,6 +7569,8 @@ app.whenReady().then(async () => {
 // for applications and their menu bar to stay active until the user quits
 // explicitly with Cmd + Q.
 app.on('window-all-closed', () => {
+    // On macOS a quit resumed inside before-quit can close the last window without emitting will-quit (T2119).
+    if (quitPhase === 'ended' && terminalManager.startsNoMore) return app.quit()
     // In background mode, don't quit
     if (isBackgroundMode) {
         return
@@ -7618,6 +7621,7 @@ app.on('before-quit', (event) => {
     if (process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_QUIT_DIALOG !== '1') {
         quitPhase = 'ending'
         endedSessions.finishAll()
+        terminalManager.startsNoMore = true
         void terminalManager.killAll().finally(() => {
             quitPhase = 'ended'
             app.quit()
