@@ -44,7 +44,7 @@ export function ChecklistsView({ nav: all, pageRef, workspaces, activeWorkspaceI
     if (toDelete !== null && (!nav.current || checklistKey(nav.current) !== toDelete)) setToDelete(null)
     const detail = useChecklistOps(nav.current)
     const stars = useChecklistStars(nav, detail)
-    const order = useItemOrder(nav.current && checklistKey(nav.current), detail.shown?.items ?? [])
+    const order = useItemOrder(nav.current && checklistKey(nav.current), detail.shown?.items ?? [], find.words.length > 0)
     const selection = useChecklistSelection(nav, order.items)
     const escape = selection.active ? selection.clear : onBack
     usePageTabEscape(pageRef ?? box, true, escape)

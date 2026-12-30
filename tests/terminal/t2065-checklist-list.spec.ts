@@ -475,9 +475,10 @@ test('T2065 deleting from the keyboard: a key held down is one press', async () 
 
 test('T2065 a double press on Delete in the menu only asks, where the button comes under the pointer', async () => {
     await wide(560)
-    const box = (await checklistRow(view.page, 'Guitar').boundingBox())!
+    await checklistRow(view.page, 'Nets').scrollIntoViewIfNeeded()
+    const box = (await checklistRow(view.page, 'Nets').boundingBox())!
     await view.page.mouse.click(box.x + box.width - 8, box.y + box.height / 2, { button: 'right' })
-    const at = await entry('Delete').boundingBox().then((menuBox) => ({ x: menuBox!.x + menuBox!.width / 2, y: menuBox!.y + menuBox!.height / 2 }))
+    const at = await entry('Delete').boundingBox().then((menuBox) => ({ x: menuBox!.x + menuBox!.width - 10, y: menuBox!.y + menuBox!.height / 2 }))
     const press = async (clickCount: number): Promise<void> => {
         await view.page.mouse.move(at.x, at.y)
         await view.page.mouse.down({ clickCount })
@@ -491,7 +492,7 @@ test('T2065 a double press on Delete in the menu only asks, where the button com
     expect(await removed()).toEqual([])
     // one more press, on its own, is the answer
     await press(1)
-    await expect.poll(removed).toEqual(['more6'])
+    await expect.poll(removed).toEqual(['more13'])
 })
 
 test('T2065 an item more or less takes the question back, whichever button asked', async () => {

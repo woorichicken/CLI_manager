@@ -12,6 +12,7 @@ import { useItemDraft } from '../../utils/itemDrafts'
 import { OwnerMacMark } from '../LoopDashboard/OwnerCrons'
 import { Button, ScopeButton, ScopeSwitch } from '../ui'
 import { ChecklistTags } from './ChecklistTags'
+import { ChecklistCopyAgent } from './ChecklistCopyAgent'
 import { ChecklistFooter } from './ChecklistFooter'
 import { ChecklistItemRow } from './ChecklistItemRow'
 import { ChecklistStar, type ChecklistStars } from './ChecklistStar'
@@ -101,9 +102,10 @@ export function ChecklistDetail({ nav, stars, selection, detail, askDelete, onAs
 
     return (
         <div ref={ref} tabIndex={-1} data-testid="checklist-detail" className="flex-1 min-w-0 min-h-0 flex flex-col px-3 pt-3 outline-none">
-            <div className="flex items-center gap-2 px-3">
+            <div className="flex items-center gap-2 mx-3 [container-type:inline-size]">
                 {picked && <ChecklistStar state={stars(picked)} />}
                 <ChecklistTitle key={shownKey} title={current.title} locked={readOnly || !titleWhole} ops={ops} />
+                <ChecklistCopyAgent key={`copy/${shownKey}`} checklist={current} project={project} names={names} />
             </div>
             <div className="flex flex-wrap items-center gap-1.5 px-3 pt-1.5 pb-2 text-[11px] text-gray-400">
                 {other && <OwnerMacMark mac={other.mac} />}
@@ -163,6 +165,7 @@ export function ChecklistDetail({ nav, stars, selection, detail, askDelete, onAs
                 className="flex-1 min-h-0 overflow-y-auto py-1 outline-none"
             >
                 {current.items.length === 0 && <li className="px-3 py-2 text-[11px] text-gray-500">No items yet — add one below.</li>}
+                {order.hidden > 0 && order.items.length === 0 && <li data-testid="checklist-all-hidden" className="px-3 py-2 text-ds-meta text-ds-ink-2">Everything here is hidden.</li>}
                 {order.items.map((item) => (
                     <ChecklistItemRow
                         key={`${shownKey}/${item.id}`}
@@ -222,7 +225,7 @@ export function ChecklistDetail({ nav, stars, selection, detail, askDelete, onAs
                     </button>
                 </form>
             )}
-            <ChecklistFooter key={shownKey} checklist={current} project={project} names={names} locked={readOnly || asked.has(current.id)} askDelete={askDelete} onAsked={onAsked} seen={ops.seen()} onRemove={(seen) => void ops.remove(seen)} />
+            <ChecklistFooter key={shownKey} checklist={current} order={order} locked={readOnly || asked.has(current.id)} askDelete={askDelete} onAsked={onAsked} seen={ops.seen()} onRemove={(seen) => void ops.remove(seen)} />
         </div>
     )
 }
