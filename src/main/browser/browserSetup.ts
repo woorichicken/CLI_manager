@@ -7,7 +7,7 @@ import { basename, dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Worker } from 'node:worker_threads'
 import { BROWSER_PARTITION, PRIVATE_BROWSER_PARTITION, BROWSER_SUGGESTIONS_MAX, type BrowserExtension, type BrowserExtensionList, type BrowserExtensionPopupAnchor, type ChromeExtensionChoice, isAllowedBrowserUrl, type BrowserLoginHint, type BrowserLoginOutcome, type BrowserLoginProfile, type BrowserOpener } from '../../shared/browser'
-import { BrowserError, BrowserService } from './BrowserService'
+import { BrowserError, BrowserService, NAVIGATION_ABORTED } from './BrowserService'
 import { clearExtensionOrigin, EXTENSION_COPY, EXTENSION_ID, extensionIdFor, ExtensionStorage } from './extensionStorage'
 import { ExtensionPolicy } from './extensionPolicy'
 import { BrowserVisits } from './BrowserVisits'
@@ -36,8 +36,6 @@ function cookieKey(service: string, account: string): Promise<string> {
 /** Permissions a page in the Browser tab gets without asking: none that reach the camera, microphone, location or files. */
 const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write', 'fullscreen'])
 
-/** Chromium's ERR_ABORTED: a download or a cancelled navigation, the page on screen stays. */
-const NAVIGATION_ABORTED = -3
 const LOGIN_CHECK_TIMEOUT_MS = 2_000
 const LOGIN_LOOKUP_TIMEOUT_MS = 5_000
 const LOGIN_RELOAD_TIMEOUT_MS = 15_000
