@@ -1,10 +1,11 @@
 import React, { useEffect, useRef } from 'react'
 import type { Workspace } from '../../../../shared/types'
-import type { CurrentChecklist } from '../../hooks/useChecklists'
+import { checklistKey, type CurrentChecklist } from '../../hooks/useChecklists'
 import { usePageTabEscape } from '../../hooks/usePageTabEscape'
 import { useElementWidth } from '../SystemMonitor/useElementWidth'
 import { useChecklistOps } from '../../utils/checklistOps'
 import { useChecklistSelection } from './useChecklistSelection'
+import { useItemOrder } from './useItemOrder'
 import { ChecklistDetail } from './ChecklistDetail'
 import { useChecklistStars } from './ChecklistStar'
 import { ChecklistList } from './ChecklistList'
@@ -17,7 +18,8 @@ interface ChecklistsViewProps {
     pageRef?: React.RefObject<HTMLDivElement | null>
     workspaces: Workspace[]
     activeWorkspaceId?: string
-    todayKey: string
+    /** `localMinute()`. */
+    now: string
     onShowSession?: (sessionId: string) => void
     onBack: () => void
 }
@@ -27,11 +29,12 @@ function isTextField(target: EventTarget | null): boolean {
     return target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement
 }
 
-export function ChecklistsView({ nav, pageRef, workspaces, activeWorkspaceId, todayKey, onShowSession, onBack }: ChecklistsViewProps): React.ReactElement {
+export function ChecklistsView({ nav, pageRef, workspaces, activeWorkspaceId, now, onShowSession, onBack }: ChecklistsViewProps): React.ReactElement {
     const [box, width] = useElementWidth<HTMLDivElement>()
     const detail = useChecklistOps(nav.current)
     const stars = useChecklistStars(nav, detail)
-    const selection = useChecklistSelection(nav, detail.shown)
+    const order = useItemOrder(nav.current && checklistKey(nav.current), detail.shown?.items ?? [])
+    const selection = useChecklistSelection(nav, order.items)
     const escape = selection.active ? selection.clear : onBack
     usePageTabEscape(pageRef ?? box, true, escape)
     const addRef = useRef<HTMLInputElement>(null)
@@ -63,8 +66,8 @@ export function ChecklistsView({ nav, pageRef, workspaces, activeWorkspaceId, to
             onKeyDown={keys}
             className={`flex-1 min-h-0 flex text-gray-200 ${stacked ? 'flex-col' : ''}`}
         >
-            <ChecklistList nav={nav} stars={stars} selection={selection} workspaces={workspaces} activeWorkspaceId={activeWorkspaceId} todayKey={todayKey} stacked={stacked} newRef={newRef} onCreated={focusAdd} />
-            <ChecklistDetail nav={nav} stars={stars} detail={detail} selection={selection} workspaces={workspaces} todayKey={todayKey} addRef={addRef} onShowSession={onShowSession} onBack={escape} />
+            <ChecklistList nav={nav} stars={stars} selection={selection} workspaces={workspaces} activeWorkspaceId={activeWorkspaceId} todayKey={now.slice(0, 10)} stacked={stacked} newRef={newRef} onCreated={focusAdd} />
+            <ChecklistDetail nav={nav} stars={stars} detail={detail} order={order} selection={selection} workspaces={workspaces} now={now} addRef={addRef} onShowSession={onShowSession} onBack={escape} />
         </div>
     )
 }

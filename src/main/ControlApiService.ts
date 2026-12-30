@@ -103,7 +103,8 @@ import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cl
 import { checklistHeadRev, checklistItemRev, checklistRev, loopRev } from './sharedWorkRows'
 import { ITEM_CHANGED_CODE, type OwnerCallResult, type OwnerRequest } from './OwnerCalls'
 import { CHECKLIST_TAGS_UNSUPPORTED, readOwnerChecklist, type ChecklistElsewhere } from './SharedChecklists'
-import { CHECKLIST_STAR_FEATURE, CHECKLIST_STAR_UNSUPPORTED, CHECKLIST_TAGS_FEATURE, isChecklistStarOnly, type ChecklistRevs } from '../shared/sharedChecklists'
+import { isItemDuePast, localMinute } from '../shared/itemDue'
+import { carriesItemDue, CHECKLIST_ITEM_DUE_FEATURE, CHECKLIST_ITEM_DUE_UNSUPPORTED, CHECKLIST_STAR_FEATURE, CHECKLIST_STAR_UNSUPPORTED, CHECKLIST_TAGS_FEATURE, hasFeature, isChecklistStarOnly, type ChecklistRevs } from '../shared/sharedChecklists'
 import { LoopLaunchError, type LoopLauncher } from './LoopLauncher'
 import type { ReadRequest } from '../shared/sharedInbox'
 import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
@@ -270,9 +271,10 @@ function checklistFeatures(method: string, path: string, body?: Buffer): Array<[
     if (method === 'GET' && /^\/v1\/checklists\/?$/.test(route) && new URLSearchParams(query).has('tag')) {
         required.push([CHECKLIST_TAGS_FEATURE, CHECKLIST_TAGS_UNSUPPORTED])
     }
-    if (method === 'POST' && body && /^\/v1\/checklists(?:\/[^/]+)?\/?$/.test(route)) {
+    if (method === 'POST' && body && /^\/v1\/checklists(?:\/[^/]+){0,3}\/?$/.test(route)) {
         try {
             const patch = JSON.parse(body.toString('utf8'))
+            if (carriesItemDue(route, patch)) required.push([CHECKLIST_ITEM_DUE_FEATURE, CHECKLIST_ITEM_DUE_UNSUPPORTED])
             if (patch?.tags !== undefined) required.push([CHECKLIST_TAGS_FEATURE, CHECKLIST_TAGS_UNSUPPORTED])
             if (patch?.starred !== undefined) required.push([CHECKLIST_STAR_FEATURE, CHECKLIST_STAR_UNSUPPORTED])
         } catch {
@@ -731,6 +733,10 @@ export interface ApiChecklistItem {
         | null
     doneMeans: string | null
     wait: string | null
+    /** Local `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`. */
+    due: string | null
+    /** Open, and its deadline has passed on this Mac's clock. */
+    overdue: boolean
     ask: { id: string | null; text: string; replies: string[]; at: string; by: string | null; byName: string | null } | null
     answer: { text: string; at: string; client: string; recordedInSession?: true; wake: ApiItemWake | null } | null
     updatedAt: string | null
@@ -780,6 +786,7 @@ export interface ItemEditInput {
     status?: unknown
     doneMeans?: unknown
     wait?: unknown
+    due?: unknown
     ask?: unknown
 }
 
@@ -4747,9 +4754,10 @@ export class ControlApiService {
 
     /**
      * Text, done, and the work fields of one item: assignee ("bot:<name>" / "session:<id>" / null),
-     * status, doneMeans, wait and ask (needs_you). `caller` is recorded as who asked.
+     * status, doneMeans, wait, due and ask (needs_you). `caller` is recorded as who asked.
      */
-    updateChecklistItem(ref: string, itemRef: unknown, input: ItemEditInput, caller?: string): ApiChecklist {
+    /** `dueSeen`: the deadline the edit was made from, null for none. Another one set meanwhile is not written over. */
+    updateChecklistItem(ref: string, itemRef: unknown, input: ItemEditInput, caller?: string, dueSeen?: string | null): ApiChecklist {
         const target = this.requireChecklist(ref)
         const itemId = this.requireItem(target, itemRef)
         const patch: { text?: string; done?: boolean } = {}
@@ -4770,9 +4778,13 @@ export class ControlApiService {
             throw new ControlApiError(400, 'bad_request', `done: ${patch.done} and status: ${status} say different things — send one.`)
         }
         if (Object.keys(patch).length === 0 && !hasWork) {
-            throw new ControlApiError(400, 'bad_request', 'Send text, done, assignee, status, doneMeans, wait or ask.')
+            throw new ControlApiError(400, 'bad_request', 'Send text, done, assignee, status, doneMeans, wait, due or ask.')
         }
         this.requireAssignee(work.patch.assignee)
+        const due = target.items.find((item) => item.id === itemId)?.due ?? null
+        if (dueSeen !== undefined && due !== dueSeen && due !== work.patch.due) {
+            throw new ControlApiError(409, ITEM_CHANGED_CODE, 'Its deadline was changed meanwhile. What it says now is shown — look, then try again.')
+        }
         const asker = caller && this.hasSession(caller) ? caller : undefined
         const result = this.deps.checklists.setItemWork(target.id, itemId, work.patch, asker, Date.now(), patch)
         if (result === 'missing') throw new ControlApiError(404, 'item_not_found', `No item ${String(itemRef)} in "${target.title}".`)
@@ -4867,10 +4879,16 @@ export class ControlApiService {
         if (request.method === 'DELETE' && there.ref !== there.id && request.path.split('/').length === 4) {
             throw new ControlApiError(409, 'checklist_elsewhere', `No checklist "${ref}" on this Mac; ${there.macName} has one. To delete that one, name it by its id: ${there.id}`)
         }
+        const failed = (answer: Exclude<OwnerCallResult, { ok: true }>): ControlApiError => new ControlApiError(answer.status ?? 502, answer.code ?? `owner_${answer.why}`, answer.message)
+        if (request.method === 'POST' && carriesItemDue(request.path, request.body)) {
+            const health = await this.deps.readOwner(there.macId, '/v1/health')
+            if (!health.ok) throw failed(health)
+            if (!hasFeature(health.body, CHECKLIST_ITEM_DUE_FEATURE)) throw new ControlApiError(409, 'needs_update', CHECKLIST_ITEM_DUE_UNSUPPORTED)
+        }
         const patch = (request.method === 'POST' ? request.body : undefined) as { tags?: unknown; starred?: unknown } | undefined
         if (request.method === 'POST' && request.path.split('/').length === 4 && (patch?.tags !== undefined || patch?.starred !== undefined)) {
             const read = await this.deps.readOwner(there.macId, request.path)
-            if (!read.ok) throw new ControlApiError(read.status ?? 502, read.code ?? `owner_${read.why}`, read.message)
+            if (!read.ok) throw failed(read)
             const body = read.body as { checklist?: unknown; headRev?: unknown } | null
             const checklist = readOwnerChecklist(body?.checklist)
             if (patch.starred !== undefined && checklist?.starred === undefined) throw new ControlApiError(409, 'needs_update', CHECKLIST_STAR_UNSUPPORTED)
@@ -4994,6 +5012,8 @@ export class ControlApiService {
                   : { kind: 'session', id: assignee.id, name: names.sessions.get(assignee.id) ?? null, closed: !names.sessions.has(assignee.id) },
             doneMeans: item.doneMeans ?? null,
             wait: item.wait ?? null,
+            due: item.due ?? null,
+            overdue: !!item.due && !isItemClosed(item) && isItemDuePast(item.due, localMinute()),
             ask: item.ask
                 ? { id: item.ask.id ?? null, text: item.ask.text, replies: item.ask.replies, at: iso(item.ask.at), by: item.ask.by ?? null, byName: item.ask.by ? names.sessions.get(item.ask.by) ?? null : null }
                 : null,

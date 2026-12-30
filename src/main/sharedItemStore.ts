@@ -1,10 +1,12 @@
 import { HOST_CATALOG_PURGE_EVERY_MS, HOST_CATALOG_TOMBSTONE_MS } from '../shared/hostCatalog'
-import { isSharedKind, readSharedItem, readSharedKinds, SHARED_ITEMS_MAX, SHARED_KINDS, type MaskText, type SharedItem, type SharedKind, type SharedRecord } from '../shared/sharedWork'
+import { readStoredItem, SHARED_ITEMS_MAX, SHARED_KINDS, type MaskText, type SharedRecord, type StoredItem, type StoredKind } from '../shared/sharedWork'
 import { isCount, MAC_ID, MAX_CLAIMED_COUNT, MAX_MACS } from './hostCatalogStore'
 
 const ITEM_ID = /^[A-Za-z0-9_-]{1,64}$/
 /** An owner drops its oldest «gone» marks early past this many; another Mac sending more is not believed. */
 const GONE_MARKS_MAX = 2 * SHARED_ITEMS_MAX
+/** What one owner can have here between two pages: all it had before and all it has now, as the marks of the first can come after the second. */
+const LIVE_MAX = 2 * SHARED_ITEMS_MAX
 
 /** How far one owner's items are known. */
 export interface OwnerMark {
@@ -30,7 +32,7 @@ export type HeldUpTo = Record<string, number>
 export interface SharedItemsData {
     owners: Record<string, OwnerMark>
     items: SharedRecord[]
-    kinds: SharedKind[]
+    kinds: StoredKind[]
     purgedAt: number
 }
 
@@ -43,22 +45,24 @@ export interface VersionCounter {
 
 const keyOf = (record: { owner: string; kind: string; id: string }): string => `${record.owner}\n${record.kind}\n${record.id}`
 
-/** Both sides were made by `readSharedItem`, which writes the fields in one order. */
-function sameItem(kept: SharedRecord, item: SharedItem): boolean {
+/** Both sides were made by `readStoredItem`, which writes the fields in one order. */
+function sameItem(kept: SharedRecord, item: StoredItem): boolean {
     const { owner: _o, version: _v, ...rest } = kept
     return JSON.stringify(rest) === JSON.stringify(item)
 }
 
 /** An item another Mac sent — or its «gone» mark — or null when it does not read. */
-export function readSharedRecord(value: unknown, mask?: MaskText): SharedRecord | null {
+export function readSharedRecord(value: unknown, mask?: MaskText, kinds: readonly StoredKind[] = SHARED_KINDS): SharedRecord | null {
     if (!value || typeof value !== 'object') return null
     const raw = value as Record<string, unknown>
+    const kind = kinds.find((known) => known === raw.kind)
+    if (!kind) return null
     if (typeof raw.owner !== 'string' || !MAC_ID.test(raw.owner) || !isCount(raw.version) || raw.version < 1) return null
     if (raw.deleted === true) {
-        if (!isSharedKind(raw.kind) || typeof raw.id !== 'string' || !ITEM_ID.test(raw.id) || !isCount(raw.at)) return null
-        return { owner: raw.owner, kind: raw.kind, id: raw.id, version: raw.version, deleted: true, at: raw.at }
+        if (typeof raw.id !== 'string' || !ITEM_ID.test(raw.id) || !isCount(raw.at)) return null
+        return { owner: raw.owner, kind, id: raw.id, version: raw.version, deleted: true, at: raw.at }
     }
-    const item = readSharedItem(raw, mask)
+    const item = readStoredItem(raw, mask)
     return item ? { ...item, owner: raw.owner, version: raw.version } : null
 }
 
@@ -75,29 +79,31 @@ const isClaim = (value: unknown): value is number => isCount(value) && value <= 
 
 export const readHeldUpTo = (value: unknown): HeldUpTo => readPerMac(value, (raw) => (isClaim(raw) ? raw : null))
 
-export function readSharedBatch(value: unknown, mask?: MaskText): SharedBatch {
+export function readSharedBatch(value: unknown, mask?: MaskText, kinds?: readonly StoredKind[]): SharedBatch {
     const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
     const owners = readPerMac(raw.owners, (entry) => {
         const mark = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>
         return isClaim(mark.upTo) && isClaim(mark.floor) && isClaim(mark.after ?? 0) ? { after: (mark.after as number | undefined) ?? 0, upTo: mark.upTo, floor: mark.floor } : null
     })
     const items = Array.isArray(raw.items) ? raw.items.slice(0, MAX_MACS * SHARED_ITEMS_MAX) : []
-    return { owners, items: items.map((item) => readSharedRecord(item, mask)).filter((item): item is SharedRecord => !!item) }
+    return { owners, items: items.map((item) => readSharedRecord(item, mask, kinds)).filter((item): item is SharedRecord => !!item) }
 }
 
 /** The items' file, or undefined when it is not one. One written before this app knew a kind does not count as holding it. */
-export function readSharedItemsData(value: unknown, mask?: MaskText): SharedItemsData | undefined {
+export function readSharedItemsData(value: unknown, mask?: MaskText, kinds: readonly StoredKind[] = SHARED_KINDS): SharedItemsData | undefined {
     if (!value || typeof value !== 'object') return undefined
     const raw = value as Record<string, unknown>
     if (!raw.owners || !Array.isArray(raw.items)) return undefined
-    return { kinds: readSharedKinds(raw.kinds), purgedAt: isCount(raw.purgedAt) ? raw.purgedAt : 0, ...readSharedBatch(raw, mask) }
+    const held = Array.isArray(raw.kinds) ? raw.kinds : []
+    return { kinds: kinds.filter((kind) => held.includes(kind)), purgedAt: isCount(raw.purgedAt) ? raw.purgedAt : 0, ...readSharedBatch(raw, mask, kinds) }
 }
 
 /**
- * Every Mac's jobs, checklists, loops and inbox requests as this Mac knows them (decision 0034), each versioned by its
- * owner. Session rows are passed on by everyone to everyone; ten Macs that all list each other would send these ten
- * times over (measured: 70 MB at the start). So a Mac asks an owner it reaches for that owner's items, and asks the
- * others only for owners it does not reach — in both cases for what is newer than it holds.
+ * Every Mac's jobs, checklists, loops and inbox requests — or, in one of its own, the deadlines of items — as this Mac knows
+ * them (decision 0034), each versioned by its owner. Session rows are passed on by everyone to everyone; ten Macs that all
+ * list each other would send these ten times over (measured: 70 MB at the start). So a Mac asks an owner it reaches for
+ * that owner's items, and asks the others only for owners it does not reach — in both cases for what is newer than it
+ * holds.
  */
 export class SharedItemStore {
     private readonly owners = new Map<string, OwnerMark>()
@@ -105,10 +111,10 @@ export class SharedItemStore {
     private purgedAt: number
 
     /** `data` undefined: this Mac's own items may have been shared before and are not known any more — none of those lives on. */
-    constructor(private readonly counter: VersionCounter, data?: SharedItemsData) {
+    constructor(private readonly counter: VersionCounter, data?: SharedItemsData, private readonly kinds: readonly StoredKind[] = SHARED_KINDS) {
         this.purgedAt = data?.purgedAt ?? 0
         for (const record of data?.items ?? []) this.items.set(keyOf(record), record)
-        const everyKind = SHARED_KINDS.every((kind) => data?.kinds.includes(kind))
+        const everyKind = kinds.every((kind) => data?.kinds.includes(kind))
         for (const [owner, { upTo, floor }] of Object.entries(data?.owners ?? {})) this.owners.set(owner, { upTo: owner === counter.me.id || everyKind ? upTo : 0, floor })
         if (!data && counter.seq > 0) this.owners.set(counter.me.id, { upTo: counter.seq, floor: counter.seq })
     }
@@ -132,18 +138,18 @@ export class SharedItemStore {
         return held
     }
 
-    live(owner: string): SharedItem[] {
-        const items: SharedItem[] = []
+    live(owner: string): StoredItem[] {
+        const items: StoredItem[] = []
         for (const record of this.items.values()) {
             if (record.owner !== owner || 'deleted' in record) continue
             const { owner: _o, version: _v, ...item } = record
-            items.push(item as SharedItem)
+            items.push(item as StoredItem)
         }
         return items
     }
 
     /** This Mac's own items as they are now: a changed one gets the next version, one that is gone leaves a mark for seven days. */
-    setOwn(current: SharedItem[], now: number): boolean {
+    setOwn(current: StoredItem[], now: number): boolean {
         const owner = this.counter.me.id
         const seen = new Set<string>()
         let changed = false
@@ -191,7 +197,7 @@ export class SharedItemStore {
      * What is newer here than another Mac holds, for the owners it names, of the kinds it reads. At most
      * `SHARED_ITEMS_MAX` items: an owner's go oldest change first, and `upTo` says how far they went.
      */
-    newerThan(held: HeldUpTo, kinds: readonly SharedKind[]): SharedBatch {
+    newerThan(held: HeldUpTo, kinds: readonly StoredKind[]): SharedBatch {
         const batch: SharedBatch = { owners: {}, items: [] }
         // a mark without its items would say they are held
         if (!kinds.length) return batch
@@ -272,7 +278,7 @@ export class SharedItemStore {
             const keptKind = kept && ('deleted' in kept ? 'gone' : 'live')
             const counts = counted(record.owner)
             if (kind !== keptKind) {
-                if (counts[kind] >= (kind === 'live' ? SHARED_ITEMS_MAX : GONE_MARKS_MAX)) continue
+                if (counts[kind] >= (kind === 'live' ? LIVE_MAX : GONE_MARKS_MAX)) continue
                 counts[kind] += 1
                 if (keptKind) counts[keptKind] -= 1
             }
@@ -306,6 +312,6 @@ export class SharedItemStore {
     }
 
     toJSON(): SharedItemsData {
-        return { kinds: [...SHARED_KINDS], purgedAt: this.purgedAt, owners: Object.fromEntries(this.owners), items: [...this.items.values()] }
+        return { kinds: [...this.kinds], purgedAt: this.purgedAt, owners: Object.fromEntries(this.owners), items: [...this.items.values()] }
     }
 }

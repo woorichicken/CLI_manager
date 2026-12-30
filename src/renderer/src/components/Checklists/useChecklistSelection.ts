@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { Checklist } from '../../../../shared/types'
+import type { ChecklistItem } from '../../../../shared/types'
 import { checklistKey, type CurrentChecklist } from '../../hooks/useChecklists'
 
 interface Picks {
@@ -9,10 +9,11 @@ interface Picks {
 
 const empty: Picks = { owner: null, ids: [] }
 
-export function useChecklistSelection(nav: CurrentChecklist, shown: Checklist | null) {
+/** `items`: the picked checklist's, in the order they are on screen. */
+export function useChecklistSelection(nav: CurrentChecklist, items: readonly ChecklistItem[]) {
     const [picked, setPicked] = useState(empty)
     const key = nav.current && checklistKey(nav.current)
-    const itemOrder = shown?.items.map(item => item.id) ?? []
+    const itemOrder = items.map(item => item.id)
     const existing = new Set(picked.owner === null ? nav.all.map(checklistKey) : picked.owner === key ? itemOrder : [])
     const ids = picked.ids.filter(id => existing.has(id))
     if (ids.length !== picked.ids.length) setPicked(ids.length ? { ...picked, ids } : empty)

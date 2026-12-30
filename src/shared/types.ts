@@ -1786,12 +1786,14 @@ export interface ChecklistItem {
     doneMeans?: string
     /** While waiting: what it waits on. One line, at most 200 characters. */
     wait?: string
+    /** Local `YYYY-MM-DD` or `YYYY-MM-DD HH:MM` (src/shared/itemDue.ts). */
+    due?: string
     /** The question set with needs_you. Kept after it is answered, so the answer reads against it. */
     ask?: ChecklistItemAsk
     /** The answer to `ask`; answering moves the item back to working. */
     /** `id` tells one answer from the next (two can share a millisecond); answers saved before it have none. */
     answer?: { id?: string; text: string; at: number; client: string; recordedInSession?: true; wake?: ChecklistAnswerWake }
-    /** Epoch ms of the last work-state change (assignee, status, ask, answer, doneMeans). */
+    /** Epoch ms of the last work-state change (assignee, status, ask, answer, doneMeans, due). */
     updatedAt?: number
 }
 

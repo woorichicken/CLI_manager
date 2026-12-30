@@ -6,10 +6,10 @@ import {
     CHECKLISTS_MAX,
     ChecklistStore,
     checkChecklistInput,
-    checkItemTexts,
-    isDueDate
+    checkItemTexts
 } from '../../src/main/ChecklistStore'
 import { daysBetween, describeDue } from '../../src/renderer/src/utils/dueDate'
+import { isDueDate } from '../../src/shared/itemDue'
 import type { Checklist } from '../../src/shared/types'
 
 /**

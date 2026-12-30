@@ -10,6 +10,8 @@ import { assignDrafts, ItemAssignForm } from './ItemAssignForm'
 import { answerKey } from '../../utils/answerDrafts'
 import { Button } from '../ui/Button'
 import { AnswerDelivery } from './AnswerDelivery'
+import { DueEditor } from './DueEditor'
+import { useDueSaves } from './useDueSaves'
 
 interface ChecklistItemRowProps {
     /** The Mac the checklist is on, when that is another. */
@@ -18,6 +20,10 @@ interface ChecklistItemRowProps {
     onEscape?: () => void
     checklistId: string
     item: ChecklistItem
+    /** `localMinute()`. */
+    now: string
+    /** Someone else changed the item while its deadline was edited. */
+    onDueRefused: () => void
     selected: boolean
     onSelect: (range: boolean) => void
     ops: ChecklistOps
@@ -42,7 +48,7 @@ interface ChecklistItemRowProps {
  * keeps its place and is struck through — the order is the plan. Every change goes to
  * main, which sends the new list back; the row keeps no copy of its own.
  */
-export function ChecklistItemRow({ owner, onEscape, checklistId, item, selected, onSelect, ops, readOnly = false, busy = false, whole = true, here, assignable, assigneeName, sessionNames, onShowSession }: ChecklistItemRowProps) {
+export function ChecklistItemRow({ owner, onEscape, checklistId, item, now, onDueRefused, selected, onSelect, ops, readOnly = false, busy = false, whole = true, here, assignable, assigneeName, sessionNames, onShowSession }: ChecklistItemRowProps) {
     const done = item.doneAt !== undefined
     const state = itemState(item)
     const [editing, setEditing] = useState(false)
@@ -55,6 +61,7 @@ export function ChecklistItemRow({ owner, onEscape, checklistId, item, selected,
     const seenRef = useRef<{ text: string; rev: string | undefined }>({ text: item.text, rev: undefined })
     const assignSeenRef = useRef<string | undefined>(undefined)
     const locked = readOnly || busy
+    const dueSaves = useDueSaves(draftKey, () => ops.itemDueSeen(item), (due, seen) => ops.setItemDue(item.id, due, seen), onDueRefused)
     const [reopenError, setReopenError] = useState<string>()
     const reopen = async (): Promise<void> => {
         if (!item.answer?.id) return
@@ -121,7 +128,7 @@ export function ChecklistItemRow({ owner, onEscape, checklistId, item, selected,
             }}
             className={`group px-3 py-1 ${selected ? 'bg-ds-selected' : 'hover:bg-white/5'}`}
         >
-            <div className="flex items-start gap-2">
+            <div className="flex flex-wrap items-start gap-x-2 gap-y-1">
                 <input
                     type="checkbox"
                     data-testid="checklist-item-check"
@@ -173,6 +180,11 @@ export function ChecklistItemRow({ owner, onEscape, checklistId, item, selected,
                         {item.text}
                     </span>
                 )}
+                <DueEditor key={dueSaves.refusals} item={item.text} due={item.due} now={now} complete={done || state === 'canceled'} readOnly={readOnly} disabled={busy || !whole} onStart={() => {
+                    if (!ops.startItemDue()) return false
+                    dueSaves.start()
+                    return true
+                }} onSave={dueSaves.save} />
                 {!locked && <><button
                     data-testid="checklist-item-assign-open"
                     onClick={() => openAssign(!assigning)}

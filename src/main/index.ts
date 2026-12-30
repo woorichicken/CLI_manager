@@ -47,7 +47,7 @@ import { aliasMac, idNow, liveRows, readGroupShown, type GroupTold } from '../sh
 import { askOverSsh, openOverSsh, tellOverSsh } from './group/groupOverSsh'
 import { ToldFolder } from './group/toldFolder'
 import { NoticeShare } from './NoticeShare'
-import { OWNER_CALLS_CLIENT, OwnerCalls, type OwnerCallsDeps } from './OwnerCalls'
+import { ITEM_CHANGED_CODE, OWNER_CALLS_CLIENT, OwnerCalls, type OwnerCallsDeps } from './OwnerCalls'
 import { SharedChecklists } from './SharedChecklists'
 import { SharedCrons } from './SharedCrons'
 import { SharedLoops } from './SharedLoops'
@@ -6647,12 +6647,12 @@ app.whenReady().then(async () => {
         return noticeViews()
     })
     ipcMain.handle('get-notice-macs', () => (noticeShare?.macs() ?? []).flatMap((mac) => (mac.id && !mac.outside ? [{ id: mac.id, name: mac.name }] : [])))
-    const noticeCall = (work: () => unknown): { ok: true } | { ok: false; message: string } => {
+    const noticeCall = (work: () => unknown): { ok: true } | { ok: false; message: string; changed?: true } => {
         try {
             work()
             return { ok: true }
         } catch (error) {
-            return { ok: false, message: error instanceof ControlApiError ? error.message : String(error) }
+            return error instanceof ControlApiError ? { ok: false, message: error.message, ...(error.code === ITEM_CHANGED_CODE ? { changed: true as const } : {}) } : { ok: false, message: String(error) }
         }
     }
     const noticeBody = (draft: unknown): Record<string, unknown> => {
@@ -6737,8 +6737,9 @@ app.whenReady().then(async () => {
     // session that exists, limits) whether the panel or an agent sends them.
     ipcMain.handle('set-checklist-item-work', (_e, id: unknown, itemId: unknown, patch: unknown) => {
         const input = (patch && typeof patch === 'object' ? patch : {}) as Record<string, unknown>
+        const dueSeen = typeof input.dueSeen === 'string' || input.dueSeen === null ? input.dueSeen : undefined
         return noticeCall(() =>
-            controlApiService.updateChecklistItem(String(id), String(itemId), { assignee: input.assignee, status: input.status })
+            controlApiService.updateChecklistItem(String(id), String(itemId), { assignee: input.assignee, status: input.status, due: input.due }, undefined, dueSeen)
         )
     })
     ipcMain.handle('answer-checklist-item', (_e, id: unknown, itemId: unknown, text: unknown, askId: unknown, anyway: unknown) => {
