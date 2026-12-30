@@ -2214,7 +2214,9 @@ export class ControlApiService {
             throw new ControlApiError(409, 'not_started', 'The terminal for this session is not running.')
         }
         if (this.deps.mirror.hasExited(sessionId)) {
-            throw new ControlApiError(409, 'exited', 'The shell in this session has exited. Close it and open a new one.')
+            throw new ControlApiError(409, 'exited', this.deps.terminals.awaitsNewShell(sessionId)
+                ? 'This session lost its shell, or its connection to the Mac it runs on. Do not close it: press Enter in its terminal to bring it back.'
+                : 'The shell in this session has exited. Close it and open a new one.')
         }
         this.refuseRemote(sessionId, written)
         const refuseQuestion = (): void => {

@@ -635,7 +635,7 @@ export class TerminalManager {
             client = this.remoteClientFactory!(target)
             const made = client
             made.onConnection = (connected) => {
-                for (const [id, host] of this.remotePtys) if (host === target) this.onRemoteConnection?.(id, connected)
+                for (const [id, host] of this.remotePtys) if (!connected && host === target && this.isAlive(id)) this.onRemoteConnection?.(id, false)
             }
             this.remoteDaemons.set(target, made)
         }
@@ -2283,6 +2283,7 @@ export class TerminalManager {
                 this.events.emit('resized', id, hostCols, hostRows, true)
                 this.tellHostSize(id)
             }
+            ;(ptyProcess as DaemonPty).onAvailability = (running) => void (this.remotePtys.has(id) && this.isAlive(id) && this.onRemoteConnection?.(id, running))
             ;(ptyProcess as DaemonPty).onInputLost = () => this.wordsDroppedAt.set(id, performance.now())
             ;(ptyProcess as DaemonPty).onGap = (dropped) => this.events.emit('outputGap', id, dropped)
             // After a gap or a dropped connection the daemon's copy is the whole history again: main's mirror takes it
