@@ -444,6 +444,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 return item.id !== id
             })
         )
+        if (!touch) box.current?.focus()
     }
 
     useImperativeHandle(
@@ -653,8 +654,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     // ---- sending ---------------------------------------------------------------------------
     const ready = attachments.filter((item) => item.state === 'ready' && item.path)
     const attaching = attachments.some((item) => item.state === 'attaching')
+    const failedAttachment = attachments.find((item) => item.state === 'error')
     const typed = [ready.map((item) => fileMention(item.path!)).join(' '), text].filter((part) => part.trim()).join(ready.length > 0 && text ? ' ' : '')
     const over = withQuotes(quotes, typed).length - MAX_CHAT_TEXT_LENGTH
+    const confirmingPick = pendingPick && text.trim() === ''
+    const submitBlocked = attaching || over > 0
     const empty = !typed.trim()
     /** nothing typed and no file at all — a file still attaching or one that failed is not an empty box (send-now) */
     const boxEmpty = isComposerEmpty(text, attachments) && !reply && !comment
@@ -679,7 +683,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
      */
     const send = async (override?: string, options?: ChatSendOptions): Promise<void> => {
         const words = override ?? typed
-        if (!words.trim() || (override === undefined && (attaching || over > 0))) return
+        if (!words.trim() || (override === undefined && (submitBlocked || failedAttachment))) return
         const quoting = reply || comment ? replyMessage(quotes, words, { commands, commandNotice, shortSkills, agentName }) : { text: words }
         if ('refused' in quoting) {
             setNotice({ tone: 'error', text: quoting.refused })
@@ -873,7 +877,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         const enterSends = touch ? preferences.returnSendsOnTouch === true : preferences.enterSends !== false
         const shouldSend = event.key === 'Enter' && !event.shiftKey && (modifier || (enterSends && !event.altKey))
         // a number typed for the card waits: the empty box's Enter confirms it, Escape cancels it
-        if (pendingPick && text.trim() === '') {
+        if (confirmingPick) {
             if (event.key === 'Escape') {
                 event.preventDefault()
                 event.stopPropagation()
@@ -939,7 +943,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             void sendToMac(macTarget)
             return
         }
-        if (pendingPick && text.trim() === '') {
+        if (confirmingPick) {
             onConfirmPick()
             return
         }
@@ -1090,6 +1094,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     onClearAndSend={() => void send(undefined, { clearDraft: busyDraft })}
                     onDismiss={() => setBusyDraft(null)}
                 />
+            )}
+            {failedAttachment && (
+                <p className="chat-composer-note is-error" role="alert" data-testid="chat-composer-note">
+                    <AlertTriangle size={12} aria-hidden="true" /> {(failedAttachment.error || 'Could not attach the file.').replace(/([^.!?…。])$/, '$1.')} Remove the failed file, then reattach it or send without it.
+                </p>
             )}
             {notice && (
                 <p className={`chat-composer-note${notice.tone === 'error' ? ' is-error' : ''}`} role={notice.tone === 'error' ? 'alert' : 'status'} data-testid="chat-composer-note">
@@ -1290,7 +1299,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                             type="button"
                             className="chat-composer-send"
                             data-testid="chat-send"
-                            disabled={attaching || over > 0 || dictation.active || (empty && !pendingPick)}
+                            disabled={submitBlocked || dictation.active || (!confirmingPick && (empty || !!failedAttachment))}
                             onPointerDown={(event) => event.preventDefault()}
                             onClick={submit}
                             title={touch ? 'Send' : preferences.enterSends === false ? 'Send (⌘Enter)' : 'Send (Enter)'}
