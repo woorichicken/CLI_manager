@@ -178,6 +178,7 @@ Any session may append to `## Open` without running a curation skill.
 
 - 스레드의 터미널에서 `/resume` 으로 다른 대화를 열거나 다른 에이전트를 띄워도 예전 갈라진 시각을 적용한다 — 그 시각보다 오래된 턴이 접힌 채 시작한다. 「Show what came before」 한 번이면 다 보인다. `threadOriginsOf` 는 관계만 보고 대화 id 를 안 본다.
 - 앞 대화를 펼치는 순간 새 글이 같은 렌더에 들어오면 그 글 높이만큼 읽던 줄이 밀린다 — `ChatView/index.tsx` `keepPlace` 가 열의 끝에서 잰다. 수식으로만 확인했고 앱에서 재현하지는 않았다.
+- 이전 대화를 불러오면 펼친 묶음이 접힌다 (2026-12-30 창 시험으로 재현) — `Show earlier` 로 앞 턴을 읽으면 펼쳐 둔 「N hidden」 묶음의 첫 줄이 바뀌어 `ChatView/index.tsx` 가 새 묶음으로 그린다. 읽던 답은 다시 펼치면 보인다. 방향: 묶음의 key 를 첫 줄이 아니라 이전 턴이 붙어도 안 바뀌는 것으로 정한다.
 - 관계를 기록한 뒤 CLI 가 부모 대화를 복사하기 전에 부모가 답하면, 그 답은 갈라진 뒤 시각이라 스레드의 말로 보인다(`ControlApiService.ts` `openFork`). 시각을 만들어 확인했고 실제 CLI 에서 재지 않았다.
 - 근거 — `~/briefs/feature-review-1222/report-b.md`(june).
 - 트리거 — 스레드에서 `/resume` 을 쓴 사람이 대화가 짧다고 하거나, 스레드에 그 스레드 것이 아닌 답이 보일 때. 방향: 관계에 갈라진 때의 대화 id 를 같이 적고, 지금 대화가 다르면 접지 않는다.
