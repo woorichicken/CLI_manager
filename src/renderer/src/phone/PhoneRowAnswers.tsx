@@ -6,7 +6,7 @@ import { chatPath, getJson, sendToMac } from './api'
 import { rowAnswerChoices, rowAnswerText } from './rowAnswer'
 import { keptDrafts } from '../utils/keptDrafts'
 import { answersOnCard, questionContext } from '../utils/work'
-import { dropDraft, PhoneWorkDraft, releaseDraft, useHasDraft } from './PhoneWorkDraft'
+import { type DraftSent, dropDraft, forgetProblem, PhoneWorkDraft, releaseDraft, useHasDraft } from './PhoneWorkDraft'
 import { PhoneWorkLine } from './PhoneWorkLine'
 
 /** `listed`: the question the list had when it was read */
@@ -78,17 +78,19 @@ function useAnswers(session: PhoneSession, shown: ReadMenu | null, read: () => P
     const prompt = shown?.menu ?? null
     const isDone = prompt !== null && answered !== null && answered.signature === prompt.signature && shown!.startedAt < answered.at + ANSWER_SETTLE_MS
 
-    /** Whether the Mac took it. */
-    const answer = async (value: AnswerValue): Promise<boolean> => {
-        if (!prompt || answering.get(session.id).status.sending || isDone) return false
+    const answer = async (value: AnswerValue): Promise<DraftSent> => {
+        if (!prompt || answering.get(session.id).status.sending || isDone) return { back: true, isGone: true }
         answering.set(session.id, { status: { sending: value, answered, isUnsure: false } })
         setRefusal(null)
         const result = await sendToMac<PromptAnswerResult>(chatPath(session.id, 'answer'), { answer: { signature: prompt.signature, ...value } }, ['answered'])
         const isTaken = result?.status === 'answered'
         answering.set(session.id, { status: { sending: null, answered: isTaken ? { signature: prompt.signature, at: Date.now() } : null, isUnsure: result === null } })
-        if (result?.status === 'rejected' && listed.current === session.question) setRefusal(result.reason === 'prompt_changed' ? 'The question changed on the Mac — here it is again.' : result.message)
-        if (!isTaken) void read()
-        return isTaken
+        if (isTaken) return { back: false }
+        void read()
+        if (result === null) return { back: true, isGone: true, isUnsure: true, problem: UNSURE }
+        const problem = result.reason === 'prompt_changed' ? 'The question changed on the Mac — here it is again.' : result.message
+        if (listed.current === session.question) setRefusal(problem)
+        return { back: true, isGone: true, problem }
     }
     return { sending, isDone, problem: refusal ?? (isUnsure ? UNSURE : null), answer }
 }
@@ -115,7 +117,7 @@ function Answers({ session, dialog, choices, answers: { sending, isDone, problem
                     aria-busy={isSending(option.index) ? 'true' : undefined}
                     disabled={sending !== null || isDone}
                     title={rowAnswerText(option)}
-                    onClick={() => void answer({ optionIndex: option.index }).then((isTaken) => isTaken && onAnswered?.())}
+                    onClick={() => void answer({ optionIndex: option.index }).then(({ back }) => !back && onAnswered?.())}
                 >
                     {rowAnswerText(option)}
                 </button>
@@ -157,6 +159,10 @@ export function PhoneWorkQuestionLine({ draftKey, session, by, canRead, canAnswe
     // nobody watches a question that is not in the list: the next one may read the same
     useEffect(() => () => releaseDraft(draftKey), [draftKey, session.question])
     const answers = useAnswers(session, shown, read)
+    const pick = (value: AnswerValue): Promise<DraftSent> => {
+        forgetProblem(draftKey)
+        return answers.answer(value)
+    }
     const hasDraft = useHasDraft(draftKey) && canAnswer
     const prompt = shown?.menu ?? null
     const choices = prompt && answersOnCard(prompt) ? rowAnswerChoices(prompt) : []
@@ -171,14 +177,12 @@ export function PhoneWorkQuestionLine({ draftKey, session, by, canRead, canAnswe
             {context.length > 0 && <p className="phone-work-question-context" data-testid="phone-work-question-context">{context.join('\n')}</p>}
             <p className="phone-work-question-text" data-testid="phone-work-question-text">{prompt?.question || listed}</p>
             {prompt && canAnswer && choices.length > 0 && (
-                <Answers session={session} dialog={prompt.dialog} choices={choices} answers={answers} onAnswered={() => dropDraft(draftKey, prompt.dialog)}>
+                <Answers session={session} dialog={prompt.dialog} choices={choices} answers={{ ...answers, answer: pick }} onAnswered={() => dropDraft(draftKey, prompt.dialog)}>
                     {prompt.options.some((option) => option.custom) && (
                         <PhoneWorkDraft
-                            draftKey={draftKey} sessionId={session.id} name={prompt.dialog} noun="question" label="Write an answer" isOff={answers.isDone || answers.sending !== null} testId="phone-work-own"
-                            onSend={async (customText) => {
-                                const isRefused = !(await answers.answer({ customText }))
-                                return { back: isRefused, isGone: isRefused }
-                            }}
+                            draftKey={draftKey} session={session} name={prompt.dialog} noun="question" label="Write an answer" isOff={answers.isDone || answers.sending !== null} testId="phone-work-own"
+                            shownProblem={answers.problem}
+                            onSend={(customText) => answers.answer({ customText })}
                         />
                     )}
                 </Answers>

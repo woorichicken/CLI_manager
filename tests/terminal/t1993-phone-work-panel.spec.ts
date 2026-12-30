@@ -18,6 +18,9 @@ window.fetch = async (url, init) => {
     const body = init?.body ? JSON.parse(init.body) : undefined
     if (init?.method === 'POST') calls.push([url, body])
     const answer = window.answers[url] ?? (String(url).includes('/conversation') ? { prompt: window.menu } : { status: 'sent' })
+    if (answer === 'pending') return new Promise(resolve => {
+        window.finishAnswer = status => resolve(new Response(JSON.stringify({ error: 'unknown_session' }), { status }))
+    })
     if (answer === 'lost') throw new TypeError('Failed to fetch')
     return new Response(JSON.stringify(answer), { status: 200 })
 }
@@ -29,7 +32,7 @@ function Page() {
 createRoot(document.getElementById('root')).render(<Page />)
 `
 
-type Shown = Window & { calls: unknown[][]; menu: unknown; answers: Record<string, unknown>; makePrompt(dialog: string, question: string): unknown; show(next: object): void }
+type Shown = Window & { finishAnswer(status: number): void; calls: unknown[][]; menu: unknown; answers: Record<string, unknown>; makePrompt(dialog: string, question: string): unknown; show(next: object): void }
 
 let view: ComponentPage
 test.beforeAll(async () => {
@@ -102,9 +105,17 @@ test('T1993 words are kept when the answer is lost, the turn leaves or Work is c
     await show({ data: data([]) })
     await expect(at('phone-work-reply-input')).toHaveValue('Friday')
     await expect(at('phone-work-done')).toHaveCount(0)
-    await show({ isOpen: false })
+    await show({ isOpen: false, data: null })
     await show({ isOpen: true })
-    await expect(at('phone-work-reply-input')).toHaveValue('Friday')
+    await expect(view.page.getByText('Reading…')).toBeVisible()
+    await expect(at('phone-work-unavailable-draft')).toHaveCount(0)
+    await show({ data: data([], { sessions: [] }) })
+    await expect(at('phone-work-unavailable-draft').getByTestId('phone-work-reply-input')).toHaveValue('Friday')
+    await expect(at('phone-work-unavailable-draft').getByRole('alert')).toContainText('Look at the chat before you send it again.')
+    await show({ data: data() })
+    await expect(at('phone-work-unavailable-draft')).toHaveCount(0)
+    await expect(at('phone-work-turn-open')).toHaveAttribute('aria-expanded', 'true')
+    await expect(at('phone-work-turn').getByTestId('phone-work-reply-input')).toHaveValue('Friday')
 })
 
 test('T1993 how a reply went is not known: said, nothing is sent twice, the turn stays', async () => {
@@ -157,3 +168,54 @@ test('T1993 a phone that only watches sees it all and can change none of it', as
     await at('phone-work-open').click()
     expect(await calls()).toEqual([['open', 'plan']])
 })
+
+for (const [status, message] of [
+    [404, 'That session is gone from the Mac.'],
+    [502, 'The Mac did not say whether it took your last answer. Look at the chat before you answer again.']
+] as const) {
+    for (const gone of [true, false]) {
+        test(`T1993 question answer ${status} is shown once when the session ${gone ? 'disappears' : 'stays'}`, async () => {
+            const url = '/api/phone/chat/ship/answer'
+            await answer(url, 'pending')
+            await show({ data: data([], { sessions: [session('ship', 'waiting', { question: 'Which first?' })] }) })
+            await at('phone-work-question-open').click()
+            await at('phone-work-own-input').fill('Both')
+            await press('phone-work-own-send')
+            await expect.poll(calls).toHaveLength(1)
+            if (gone) {
+                await show({ data: data([], { sessions: [] }) })
+                await expect(at('phone-work-unavailable-draft').getByRole('status')).toContainText('Waiting for the send result.')
+            }
+            await view.page.evaluate(code => (window as unknown as Shown).finishAnswer(code), status)
+            const row = at(gone ? 'phone-work-unavailable-draft' : 'phone-work-question')
+            await expect(row.getByTestId('phone-work-own-input')).toHaveValue('Both')
+            await expect(row.getByText(message, { exact: true })).toHaveCount(1)
+            if (gone) await expect(row.getByRole('alert')).toHaveText(message)
+        })
+    }
+}
+
+for (const [name, first] of [['refused', { status: 'rejected', reason: 'not_running', message: 'Not now.' }], ['lost', 'lost']] as const) {
+    test(`T1993 an own answer that was ${name} says so until another option is pressed, not beside that one or the next question`, async () => {
+        const url = '/api/phone/chat/ship/answer'
+        const asking = (question: string): object => data([], { sessions: [session('ship', 'waiting', { question })] })
+        const question = at('phone-work-question')
+        const said = name === 'lost' ? /did not say whether it took your last answer/ : /Not now\./
+        await answer(url, first)
+        await show({ data: asking('Which first?') })
+        await at('phone-work-question-open').click()
+        await at('phone-work-own-input').fill('Both')
+        await press('phone-work-own-send')
+        await expect(question.getByText(said)).toHaveCount(1)
+        await answer(url, { status: 'answered' })
+        await view.page.waitForTimeout(550)
+        await at('phone-row-answer').first().click()
+        await expect(at('phone-row-answer-sent')).toHaveText('Answered')
+        await expect(question.getByText(said)).toHaveCount(0)
+        await view.page.evaluate(() => { const w = window as unknown as Shown; w.menu = w.makePrompt('two', 'Which region?') })
+        await show({ data: asking('Which region?') })
+        await expect(at('phone-work-question-text')).toHaveText('Which region?')
+        await expect(at('phone-work-own-input')).toHaveValue('Both')
+        await expect(question.getByText(said)).toHaveCount(0)
+    })
+}
