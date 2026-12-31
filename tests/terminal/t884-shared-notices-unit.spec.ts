@@ -57,7 +57,7 @@ class Net {
                 const to = this.macs.get(other)!
                 return { id: `id-${other}`, name: other, targets: mac.lists.filter((entry) => entry === other), host: { hostId: other, target: other, name: other }, reachable: !to.off && !this.apiOff.has(other), current: to.off && !this.met.has(`${name}>${other}`) ? null : to.app !== 'no-shared-work', apiOff: this.apiOff.has(other) }
             }),
-            apiOn: () => !this.apiOff.has(name), typing: () => mac.delivery?.typing === true,
+            apiOn: () => !this.apiOff.has(name), typing: (id, targets) => mac.delivery?.typing(id, targets) === true,
             call: async (host, path, body) => this.call(host.target, path, body)
         })
         mac.delivery = new NoticeDelivery({
