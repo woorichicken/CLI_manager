@@ -154,8 +154,8 @@ export class CronChangedError extends Error {
 
 export interface CronServiceDeps {
     store: CronStore
-    /** Opens a session the way the Control API does (ControlApiService.openSession). */
     hasFolder?(path: string): boolean
+    /** Opens a session the way the Control API does (ControlApiService.openSession). */
     openSession(input: { path: string; template?: string; command?: string; name: string; prompt: string; hidden?: boolean }): Promise<OpenedSession>
     loops(): LoopState
     /**
