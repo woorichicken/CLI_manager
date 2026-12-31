@@ -1,0 +1,60 @@
+import { test, expect } from '@playwright/test'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { closeApp, launchAppWithWorkspaces, type LaunchResult } from './helpers'
+
+/** T2182 — An address that does not open stays in the Browser's address field and names the tab, so a typo is mended there; the next page that opens takes both. */
+
+const listen = async (server: http.Server): Promise<string> => {
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+}
+
+test('T2182 a closed port, tried again and then mended', async () => {
+    test.setTimeout(120_000)
+    const answer: http.RequestListener = (request, response) => response.setHeader('Content-Type', 'text/html').end(`<title>Page ${request.url}</title>ok`)
+    const server = http.createServer(answer)
+    const open = await listen(server)
+    const other = http.createServer(answer)
+    const shut = await listen(other)
+    await new Promise((done) => other.close(done))
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t2182-'))
+    let ctx: LaunchResult | undefined
+    try {
+        ctx = await launchAppWithWorkspaces([{ id: 'ws', name: 'Project', path: folder, sessions: [{ id: 's', name: 'Shell' }] }], { settings: { showHomeWorkspace: false } })
+        const { page } = ctx
+        await page.setViewportSize({ width: 1280, height: 860 })
+        await page.locator('[data-browser-button]').click()
+        const address = page.locator('[data-browser-address]')
+        const title = page.locator('[data-browser-tab] [data-browser-tab-title]').first()
+        const go = async (to: string): Promise<void> => {
+            await address.fill(to)
+            await address.press('Enter')
+        }
+        await go(`${open}/first`)
+        await expect(title).toHaveText('Page /first', { timeout: 20_000 })
+
+        await go(`${shut}/typo`)
+        await expect(title).toHaveText(`${shut}/typo`)
+        await expect(address).toHaveValue(`${shut}/typo`)
+        await page.waitForTimeout(500)
+        await expect(address).toHaveValue(`${shut}/typo`)
+
+        await new Promise<void>((done) => other.listen(Number(new URL(shut).port), '127.0.0.1', done))
+        await address.press('Enter')
+        await expect(title).toHaveText('Page /typo', { timeout: 20_000 })
+        await expect(address).toHaveValue(`${shut}/typo`)
+
+        await go(`${open}/second`)
+        await expect(title).toHaveText('Page /second', { timeout: 20_000 })
+        await expect(address).toHaveValue(`${open}/second`)
+    } finally {
+        if (ctx) await closeApp(ctx)
+        server.close()
+        other.close()
+        fs.rmSync(folder, { recursive: true, force: true })
+    }
+})
