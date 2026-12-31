@@ -26,6 +26,7 @@ export interface HostCatalogRow {
     from: string | null
     state: 'busy' | 'idle' | 'starting' | 'exited'
     awaitingInput: boolean
+    agentsRun?: true
     /** Masked on the host and again here. '' when none (a host older than the `catalog` view gives none). */
     lastLine: string
     /** When it last printed, ms since epoch; 0 = unknown. */
@@ -164,6 +165,7 @@ export function readHostCatalogRows(value: unknown, mask: (line: string) => stri
             from: text(row.from, 64),
             state,
             awaitingInput: row.awaitingInput === true,
+            ...(row.agentsRun === true ? { agentsRun: true as const } : {}),
             lastLine: line ? mask(line) : '',
             lastOutputAt: at,
             bot: text(row.bot, 64)
@@ -302,9 +304,9 @@ export function refusalLabel(host: Pick<HostReachView, 'refusal' | 'passedOn' | 
     return host.refusal ? "Can't open here" : null
 }
 
-export function catalogRowState(row: Pick<HostCatalogRow, 'state' | 'awaitingInput'>): { state: 'waiting' | 'working' | 'exited' | 'starting' | 'idle'; words: string } {
+export function catalogRowState(row: Pick<HostCatalogRow, 'state' | 'awaitingInput' | 'agentsRun'>): { state: 'waiting' | 'working' | 'exited' | 'starting' | 'idle'; words: string } {
     if (row.awaitingInput) return { state: 'waiting', words: 'Waiting for you' }
-    if (row.state === 'busy') return { state: 'working', words: 'Working' }
+    if (row.state === 'busy' || (row.state === 'idle' && row.agentsRun)) return { state: 'working', words: 'Working' }
     if (row.state === 'exited') return { state: 'exited', words: 'Exited' }
     if (row.state === 'starting') return { state: 'starting', words: 'Starting' }
     return { state: 'idle', words: 'Idle' }

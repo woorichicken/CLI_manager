@@ -18,6 +18,7 @@ import { hookSaysRunning } from './hookRunning'
 
 /** A dot a second late is fine; the Related dialog peeks every 2s. */
 export const SESSION_SCREEN_STATUS_INTERVAL_MS = 1000
+const AGENTS_FRONT_CHECK_MS = 5000
 
 /**
  * xterm parses output asynchronously. A read within this long of the last
@@ -33,6 +34,7 @@ interface ScreenReader {
     snapshotVersion?(id: string): number
     screenStatus(id: string): { busy: boolean; question: string | null; retry?: AgentRetry }
     showsIdleInputBox?(id: string): boolean
+    showsRunningAgents?(id: string): boolean
 }
 
 interface Deps {
@@ -44,6 +46,9 @@ interface Deps {
      * a session neither working nor asking; expected to cost a stat when nothing changed (ApiErrorTails).
      */
     lastTurnError?: (sessionId: string) => string | null
+    claudeInFront?: (sessionId: string) => Promise<boolean>
+    /** The Mac that session runs on says so. */
+    agentsRunThere?: (sessionId: string) => boolean
     publish: (message: SessionScreenStatusMessage) => void
     /**
      * Turns that ended while the person was not looking show as `done` (green), here and on the phone; the phone's
@@ -74,6 +79,8 @@ export class SessionScreenStatusPoller {
      * the shell) and only its `done` mark is dropped (markUnseen's `hasExited`).
      */
     private readonly judged = new Map<string, { state: SessionScreenState; since: number; at: number }>()
+    private readonly fronts = new Map<string, { askedAt: number; claude: boolean }>()
+    private agents: string[] = []
     /**
      * Whether the sidebar shows the dots (Settings › Sidebar 「Show Session Status」). The poller can also run for
      * the Board tab alone (agent visualisation ③); then it judges and sends as usual but says `enabled: false`, so
@@ -126,6 +133,8 @@ export class SessionScreenStatusPoller {
         this.reads.clear()
         this.shown.clear()
         this.judged.clear()
+        this.fronts.clear()
+        this.agents = []
         // a turn that ends while the reader is off is never seen ending: no marks survive a stop
         this.deps.unseenDone?.clear()
         this.deps.publish({ enabled: false, running: false, reset: true, changes: [] })
@@ -133,7 +142,11 @@ export class SessionScreenStatusPoller {
 
     /** What a window that just (re)loaded should show. */
     snapshot(): SessionScreenStatusMessage {
-        return { enabled: this.running && this.sidebarShown, running: this.running, reset: true, changes: [...this.shown.values()] }
+        return { enabled: this.running && this.sidebarShown, running: this.running, reset: true, changes: [...this.shown.values()], ...(this.agents.length > 0 ? { agentsRun: this.agents } : {}) }
+    }
+
+    agentsRun(id: string): boolean {
+        return this.agents.includes(id)
     }
 
     /** One pass over every session. Public for tests; returns what changed. */
@@ -169,13 +182,19 @@ export class SessionScreenStatusPoller {
         for (const id of [...this.reads.keys()]) {
             if (!live.has(id)) this.reads.delete(id)
         }
+        for (const id of [...this.fronts.keys()]) {
+            if (!live.has(id) || this.deps.mirror.hasExited(id)) this.fronts.delete(id)
+        }
         for (const id of [...this.judged.keys()]) {
             if (live.has(id)) continue
             this.judged.delete(id)
             this.deps.unseenDone?.forget(id)
         }
 
-        if (changes.length > 0) this.deps.publish({ enabled: this.sidebarShown, running: true, reset: false, changes })
+        const agentsRun = ids.filter((id) => this.showsAgents(id))
+        const moved = agentsRun.join() !== this.agents.join()
+        this.agents = agentsRun
+        if (changes.length > 0 || moved) this.deps.publish({ enabled: this.sidebarShown, running: true, reset: false, changes, ...(moved ? { agentsRun } : {}) })
         this.deps.onTick?.(performance.now() - started, ids.length)
         return changes
     }
@@ -229,6 +248,23 @@ export class SessionScreenStatusPoller {
             if (error) return { sessionId: id, state: 'error', error }
         }
         return { sessionId: id, state }
+    }
+
+    /**
+     * A killed Claude Code leaves its last screen, and a live one out of focus in a low pane prints nothing while it waits
+     * (2.1.358, recorded): only the program in front tells them apart.
+     */
+    private showsAgents(id: string): boolean {
+        if (this.deps.mirror.hasExited(id) || !this.deps.mirror.showsRunningAgents?.(id)) return false
+        if (this.deps.agentsRunThere?.(id)) return true
+        const front = this.fronts.get(id) ?? { askedAt: -Infinity, claude: false }
+        this.fronts.set(id, front)
+        const now = performance.now()
+        if (now - front.askedAt >= AGENTS_FRONT_CHECK_MS) {
+            front.askedAt = now
+            void (this.deps.claudeInFront?.(id) ?? Promise.resolve(false)).catch(() => false).then((claude) => { front.claude = claude })
+        }
+        return front.claude
     }
 
     private lastTurnError(id: string): string | null {

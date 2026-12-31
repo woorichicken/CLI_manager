@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { SessionPeek, SessionScreenStatus } from '../../../../shared/types'
+import type { SessionPeek } from '../../../../shared/types'
 import { chatAgentOf } from '../../../../shared/conversation'
 import { agentOfCommand } from '../../../../shared/gettingStarted'
 import { AGO_REFRESH_MS } from '../../hooks/useBoardPeeks'
+import { judgedState, type DrawnStatus } from '../../hooks/useSessionScreenStatus'
 import type { BotFaces } from '../../hooks/useBotFaces'
 import { isAgentSession, useAgentPendingVersion } from '../../utils/agentSession'
 import { formatAgo } from '../../utils/board'
@@ -13,7 +14,7 @@ import type { BoardCardModel } from './BoardCard'
 interface BoardCardsInput {
     active: boolean
     entries: readonly BotSessionEntry[]
-    statuses: ReadonlyMap<string, SessionScreenStatus>
+    statuses: ReadonlyMap<string, DrawnStatus>
     peeks: ReadonlyMap<string, SessionPeek>
     marks: YourTurnMarks
     /** session id → the lead it sits under */
@@ -51,6 +52,7 @@ export function useBoardCards({ active, entries, statuses, peeks, marks, leads, 
                 name: botFaces.titleOf(session),
                 bot: botFaces.faceOf(session),
                 state,
+                under: status?.under,
                 ...line,
                 ago: formatAgo(peek?.lastOutputAt, now),
                 agent: chatAgentOf(session.cliToolName) ?? session.remote?.conversation?.agent ?? agentOfCommand(session.cliCommand ?? session.initialCommand ?? session.remote?.command),
@@ -60,7 +62,7 @@ export function useBoardCards({ active, entries, statuses, peeks, marks, leads, 
                 chat: isAgentSession(session),
                 conversationId: session.remote?.conversation?.id ?? session.cliSessionId,
                 turnEndedAt: marks[session.id]?.at,
-                quietSince: state === 'working' ? undefined : peek?.lastOutputAt,
+                quietSince: judgedState(status) === 'working' ? undefined : peek?.lastOutputAt,
                 templateId: session.templateId,
                 leadName: lead ? botFaces.titleOf(lead) : null,
                 tags: session.tags ?? [],
@@ -79,7 +81,7 @@ export function useBoardCards({ active, entries, statuses, peeks, marks, leads, 
 }
 
 function sameCard(a: BoardCardModel, b: BoardCardModel): boolean {
-    return a.name === b.name && a.state === b.state && a.line === b.line && a.lineKind === b.lineKind && a.ago === b.ago
+    return a.name === b.name && a.state === b.state && a.under === b.under && a.line === b.line && a.lineKind === b.lineKind && a.ago === b.ago
         && a.agent === b.agent && a.talk === b.talk && a.seenFollowUp === b.seenFollowUp && a.checkedThrough === b.checkedThrough && a.chat === b.chat && a.conversationId === b.conversationId && a.quietSince === b.quietSince && a.turnEndedAt === b.turnEndedAt && a.templateId === b.templateId
         && a.leadName === b.leadName && a.workspaceName === b.workspaceName
         && a.remoteHost === b.remoteHost && a.remoteCwd === b.remoteCwd && a.exited === b.exited && a.bot?.name === b.bot?.name && a.bot?.picture === b.bot?.picture && a.bot?.displayName === b.bot?.displayName && a.bot?.hostId === b.bot?.hostId

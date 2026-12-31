@@ -1,0 +1,36 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/fixture/work
+
+
+❯ fixture-START run three local fixture tasks
+
+⏺ 3 background agents launched (↓ to manage)
+   ├ fixture child A
+   ├ fixture child B
+   └ fixture child C
+
+⏺ fixture 하위 작업을 보냈습니다. 결과를 기다립니다.
+
+✻ Waiting for 3 background agents to finish
+
+
+
+
+
+
+
+
+
+
+                                                                                                    ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ accept edits on (shift+tab to cycle) · ← for agents · ↓ to manage
+
+  ⏺ main
+  ◯ general-purpose  fixture child A                                                                                  1s
+  ◯ general-purpose  fixture child B                                                                                  1s
+  ◯ general-purpose  fixture child C                                                                                  1s

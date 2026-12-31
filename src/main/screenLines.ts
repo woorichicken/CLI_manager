@@ -204,12 +204,12 @@ export function listsAgyTasks(rows: readonly string[]): boolean {
  * The last two rules with a prompt row (`❯` Claude · `>` agy · `›` Codex) between them, any further rows indented
  * (a wrapped draft). agy's echoed prompt sits under a rule too, but what follows it is the turn, not indented.
  */
-function promptBox(rows: readonly string[]): { top: number; bottom: number; first: string } | null {
+function promptBox(rows: readonly string[], prompt = /^\s*[❯>›]/): { top: number; bottom: number; first: string } | null {
     const rules = inputBoxRules(rows)
     if (rules.length < 2) return null
     const [bottom, top] = rules
     const [first, ...rest] = rows.slice(top + 1, bottom).filter((row) => row.trim() !== '')
-    if (first === undefined || !/^\s*[❯>›]/.test(first) || rest.some((row) => !/^\s/.test(row))) return null
+    if (first === undefined || !prompt.test(first) || rest.some((row) => !/^\s/.test(row))) return null
     return { top, bottom, first: first.trimStart() }
 }
 
@@ -369,6 +369,31 @@ export function screenBackground(rows: string[]): { shells: number; agents: numb
         agents = Math.max(agents, Number(BACKGROUND_AGENTS.exec(row)?.[1] ?? 0))
     }
     return shells > 0 || agents > 0 ? { shells, agents } : null
+}
+
+/**
+ * Claude Code's row over its input box while its turn rests and its subagents run (2.1.345, 2.1.358, recorded). At 40
+ * columns it wraps before its last word. A pane of 14 rows or fewer leaves the subagents out of the panel below.
+ */
+const WAITING_FOR_AGENTS = /^✻ Waiting for [1-9]\d* background agents? to finish$/
+/**
+ * A running subagent in the panel under the box: its row ends in the time it has run. One that was stopped
+ * (`stopped · 12s`) and a resting teammate (`idle`) stay listed (2.1.358, recorded).
+ */
+const RUNNING_AGENT_ROW = /^. ◯ \S.* {2,}\d+[smhd](?: \d+[smhd])*(?: · ↓ \S+ tokens)?$/
+/** What Claude Code sets at the right edge between its last row and the box: `◐ medium · /effort`, a key hint. */
+const RIGHT_EDGE_HINT = /^ {8,}\S/
+const CLAUDE_BOX_PROMPT = /^[❯!]/
+
+/** Claude Code's turn is over and subagents it started still run in the background. A killed one leaves the same screen. */
+export function screenShowsRunningAgents(rows: readonly string[]): boolean {
+    const box = promptBox(rows, CLAUDE_BOX_PROMPT)
+    if (!box) return false
+    const clear = rows.map((row) => (row.slice(0, 1) + row.slice(1).replace(SNOW_GLYPHS, ' ')).replace(SNOW_AT_ROW_START, ' ').trimEnd())
+    if (clear.slice(box.bottom + 1).some((row) => RUNNING_AGENT_ROW.test(row))) return true
+    const above = clear.slice(0, box.top).filter((row) => row !== '' && !RIGHT_EDGE_HINT.test(row))
+    const [last = '', before = ''] = above.slice(-2).reverse()
+    return WAITING_FOR_AGENTS.test(last) || WAITING_FOR_AGENTS.test(`${before} ${last.slice(1).trimStart()}`)
 }
 
 /** Long enough for a sentence; the dialog truncates further to fit. */

@@ -47,7 +47,7 @@ export interface Pair {
 }
 
 /** `seeds`: more of each Mac's config.json, of the MacBook's settings, of each one's environment, and files put in the Mini's userData before it starts. */
-export async function withTwoMacs(miniAppRoot: string | undefined, run: (pair: Pair) => Promise<void>, seeds: { mini?: Record<string, unknown>; mac?: Record<string, unknown>; macSettings?: Record<string, unknown>; miniEnv?: Record<string, string>; macEnv?: Record<string, string>; miniBeforeLaunch?: (userDataDir: string) => Promise<void> } = {}): Promise<void> {
+export async function withTwoMacs(miniAppRoot: string | undefined, run: (pair: Pair) => Promise<void>, seeds: { mini?: Record<string, unknown>; mac?: Record<string, unknown>; macSettings?: Record<string, unknown>; miniEnv?: Record<string, string>; macEnv?: Record<string, string>; miniBeforeLaunch?: (userDataDir: string) => Promise<void>; macAppRoot?: string } = {}): Promise<void> {
     const apps: LaunchResult[] = []
     const temps: string[] = []
     let daemonPid = 0
@@ -85,7 +85,8 @@ export async function withTwoMacs(miniAppRoot: string | undefined, run: (pair: P
                 CLIMANAGER_TEST_REMOTE_BRIDGE: `HOME=${q(box.home)} ELECTRON_RUN_AS_NODE=1 exec ${q(electronBinary)} ${q(bridgeEntry)} --user-data ${q(mini.userDataDir)}`
             },
             // one Mac under two names, as an alias and an address would be
-            config: { ...seeds.mac, remoteHosts: [{ id: 'h-mini', name: 'Mini', ...entry }, { id: 'h-mini2', name: 'Mini by address', ...entry, target: 'mini-address' }] }
+            config: { ...seeds.mac, remoteHosts: [{ id: 'h-mini', name: 'Mini', ...entry }, { id: 'h-mini2', name: 'Mini by address', ...entry, target: 'mini-address' }] },
+            ...(seeds.macAppRoot ? { appRoot: seeds.macAppRoot } : {})
         })
         apps.push(mac)
         await resizeMainWindow(mac.app, 1200, 800)

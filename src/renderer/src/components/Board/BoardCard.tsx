@@ -80,6 +80,7 @@ export interface BoardCardModel {
     /** a remote session's host and folder there: the sidebar's host mark on the name's line (fb-1205 2081d033) */
     remoteHost?: string
     remoteCwd?: string
+    under?: SessionScreenState
     /** the session's shell has exited (its peek): said on the card, whatever its last state */
     exited?: boolean
     bot?: BotFaceInfo

@@ -543,6 +543,16 @@ export class HostCatalog {
         return { to, ...(looked.every((entry) => entry.hasAnswered) ? {} : { unsure: true as const }) }
     }
 
+    /** What the Mac a session runs on says, while it answers: false once a look at it failed, though its rows stay. Reads no settings. */
+    agentsRun(sessionId: string): boolean {
+        return this.sent.hosts.some((host) => {
+            const id = this.leadsTo(host)
+            const entry = this.entries.get(host.hostId)
+            return id !== null && id !== this.store.me.id && entry?.catalog === 'ok' && !this.unreachable(entry)
+                && this.store.liveRows(id).some((row) => row.id === sessionId && row.agentsRun)
+        })
+    }
+
     nameOf(macId: string): string | undefined {
         return this.displayName(macId, this.hostsOf(macId))
     }

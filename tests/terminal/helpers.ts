@@ -386,6 +386,11 @@ export async function openMapAround(page: Page, sessionId: string, via: 'auto' |
     await map.locator('[data-related-list]').waitFor()
 }
 
+/** The sessions this Mac draws at work because their background agents still run (T2132). */
+export function sessionsWithAgents(page: Page): Promise<string[]> {
+    return page.evaluate(async () => (await (window as unknown as { api: { getSessionScreenStatuses(): Promise<{ agentsRun?: string[] }> } }).api.getSessionScreenStatuses()).agentsRun ?? [])
+}
+
 /** Click a session in the sidebar to make it the active (visible) terminal. */
 export async function activateSession(page: Page, name: string): Promise<void> {
     await page.getByText(name, { exact: true }).first().click()

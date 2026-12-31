@@ -1406,6 +1406,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     resources: () => resourceHistory,
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
     hostCatalogExchange: (body) => hostCatalog.answer(body),
+    agentsRun: (id) => sessionScreenStatus.agentsRun(id),
     botCopies: () => hostCatalog.bots.list(),
     pendingAgent: (id) => (codexAwaitingFirstMessage.has(id) ? 'codex' : undefined),
     aliasesReady: () => ensureShellAliases(),
@@ -2869,6 +2870,8 @@ if (process.env.CLIMANGER_TEST_USERDATA) (globalThis as { __yourTurn?: YourTurnS
 let phoneFollowsStatus: ((changes: SessionScreenStatusMessage['changes']) => void) | null = null
 const sessionScreenStatus = new SessionScreenStatusPoller({
     mirror: terminalMirror,
+    claudeInFront: (id) => terminalManager.claudeInFront(id),
+    agentsRunThere: (id) => hostCatalog.agentsRun(id),
     hookStatus: shownHookStatus,
     lastTurnError: lastTurnApiError,
     lastTurnDone: (id) => conversationService.lastTurnDone(id),
@@ -7440,6 +7443,7 @@ app.whenReady().then(async () => {
         },
         screenStatus: {
             states: () => sessionScreenStatus.snapshot().changes,
+            agentsRun: (id) => sessionScreenStatus.agentsRun(id),
             follow: (onChange) => {
                 if (sessionScreenStatus.running) onChange(sessionScreenStatus.snapshot().changes)
                 phoneFollowsStatus = onChange

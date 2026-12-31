@@ -58,7 +58,7 @@ export function samePeeks(previous: ReadonlyMap<string, SessionPeek>, next: read
     if (previous.size !== next.length) return false
     return next.every(peek => {
         const before = previous.get(peek.sessionId)
-        return before !== undefined && before.state === peek.state && before.awaitingInput === peek.awaitingInput
+        return before !== undefined && before.state === peek.state && before.agentsRun === peek.agentsRun && before.awaitingInput === peek.awaitingInput
             && before.lastLine === peek.lastLine && before.lastLineIsRecap === peek.lastLineIsRecap && before.lastOutputAt === peek.lastOutputAt
     })
 }

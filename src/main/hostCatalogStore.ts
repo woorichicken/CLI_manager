@@ -99,7 +99,7 @@ export function readCatalogRecord(value: unknown, mask?: (line: string) => strin
 function sameRow(a: HostCatalogRow, b: HostCatalogRow): boolean {
     return a.name === b.name && a.workspaceName === b.workspaceName && a.sessionFolder === b.sessionFolder && a.role === b.role &&
         a.tags.join('\n') === b.tags.join('\n') && a.openedBy === b.openedBy && a.from === b.from && a.state === b.state &&
-        a.awaitingInput === b.awaitingInput && a.lastLine === b.lastLine && a.lastOutputAt === b.lastOutputAt && a.bot === b.bot
+        a.awaitingInput === b.awaitingInput && a.agentsRun === b.agentsRun && a.lastLine === b.lastLine && a.lastOutputAt === b.lastOutputAt && a.bot === b.bot
 }
 
 const key = (owner: string, id: string): string => `${owner}\n${id}`

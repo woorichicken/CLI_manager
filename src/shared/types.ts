@@ -1058,6 +1058,11 @@ export interface SessionScreenStatus {
     noReply?: true
 }
 
+/** For drawing and its counts only: turn ends, «Your turn» and alerts go by the state itself. */
+export function drawnState<State extends string>(state: State, agentsRun: boolean | undefined): State | 'working' {
+    return agentsRun && (state === 'idle' || state === 'done') ? 'working' : state
+}
+
 /** One message on SESSION_SCREEN_STATUS_CHANNEL. `reset` replaces everything the renderer holds. */
 export interface SessionScreenStatusMessage {
     /** The sidebar shows the dots (Settings › Sidebar 「Show Session Status」); false = rows keep their old badges. */
@@ -1069,6 +1074,8 @@ export interface SessionScreenStatusMessage {
     running?: boolean
     reset: boolean
     changes: SessionScreenStatus[]
+    /** Every session whose subagents run; missing when that did not change (none after a reset). */
+    agentsRun?: string[]
 }
 
 /**
@@ -1527,6 +1534,7 @@ export interface SessionPeek {
     state: 'busy' | 'idle' | 'starting' | 'exited'
     /** A question or permission prompt is waiting for someone. */
     awaitingInput: boolean
+    agentsRun?: true
     /**
      * One line about the session, or '' when there is none. With an agent input box on screen it is
      * the agent's recap (`※ recap: …`) or nothing; otherwise the last row worth reading.

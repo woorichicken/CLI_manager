@@ -1,0 +1,14 @@
+
+
+⏺ Agent "Slow job 16" finished · 16s
+
+⏺ NOTED
+
+✻ Waiting for 2 background agents to finish
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯  
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · /tasks to see subagents · ↓ to manage
+
+  ⏺ main
