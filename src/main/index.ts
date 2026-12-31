@@ -134,6 +134,7 @@ import { CronService, CRON_MADE_IN_WINDOW, LOOP_TYPE_NOTES } from './CronService
 import { BotService, botHomeWorkspaceFinder, botItemCounter, botSessionsIn, samePlace } from './BotService'
 import type { ShrinkPng } from './botProfile'
 import { namedFiles } from './namedFiles'
+import { FolderReads } from './FolderReads'
 import { botsRoot } from './botHomes'
 import { BotWebhooks } from './BotWebhooks'
 import { BOT_FILE_CHANGED_CODE, botResumeCommand, wakeUnconfirmed, type BotDetails, type BotSaveResult } from '../shared/bots'
@@ -3030,6 +3031,7 @@ const workspaceReads = new WorkspaceReads(
     testNumber('CLIMANAGER_TEST_FOLDER_KILL_MS'),
     probeFolder
 )
+const folderReads = new FolderReads({ entry: path.join(__dirname, 'folderHelper.js') })
 
 let checkedHome: { folder: string; exists: boolean } | undefined
 
@@ -5507,6 +5509,7 @@ app.whenReady().then(async () => {
     }
     const currentBranches = new CurrentBranches({
         reads: workspaceReads,
+        fromFiles: (folder, signal) => folderReads.branch(folder, signal),
         askGit: currentGitBranch,
         onError: (e) => console.error('Git current branch error:', e)
     })
