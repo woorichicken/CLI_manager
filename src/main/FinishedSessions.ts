@@ -47,8 +47,10 @@ export interface FinishedSessionsDeps {
     queued?(id: string): boolean
     /** Certainly only its shell is left, by a look taken after `changedAt`. */
     agentGone?(id: string, changedAt: number): Promise<boolean>
-    /** `taskRuns`: a command it started in the background has not ended. */
-    lastWords(id: string, since: number): Promise<{ text: string; error?: boolean; taskRuns?: boolean }>
+    /** The one its agent is on now. */
+    conversation?(id: string): string | undefined
+    /** `givenIn`: the conversation it had when the work was given, when known. `taskRuns`: a command it started in the background has not ended. */
+    lastWords(id: string, since: number, givenIn?: string): Promise<{ text: string; error?: boolean; taskRuns?: boolean }>
     attempt(sessionId: string, text: string, quietMs: number, allowedBeforeWrite: () => boolean): Promise<NoticeAttempt>
     onTyped(parent: string, text: string, children: string[], at: number): void
     tickMs?: number
@@ -68,6 +70,8 @@ export class FinishedSessions {
     private readonly restored: Set<string>
     private readonly startedAt: number
     private timer: NodeJS.Timeout | null = null
+    /** Not kept over a restart: the line then reads as it always did. */
+    private readonly givenIn = new WeakMap<FinishedRequest, string>()
     private readonly answers = new Map<string, { changedAt: number; since: number; text: string; error?: boolean; taskRuns?: boolean }>()
     private running = false
     private stopped = false
@@ -95,7 +99,10 @@ export class FinishedSessions {
         if (!parent?.agent || !parent.local || !child?.local) return
         this.restored.delete(target)
         const others = this.requests.filter((request) => request.parent !== caller || request.child !== target)
-        this.save([...others, { parent: caller, child: target, at }].slice(-MAX_REQUESTS))
+        const request: FinishedRequest = { parent: caller, child: target, at }
+        const conversation = this.deps.conversation?.(target)
+        if (conversation) this.givenIn.set(request, conversation)
+        this.save([...others, request].slice(-MAX_REQUESTS))
         this.poke()
     }
 
@@ -207,7 +214,7 @@ export class FinishedSessions {
         const told = requests.slice(0, MAX_TOGETHER)
         const finished: Finished[] = []
         for (const request of told) {
-            const words = await this.wordsOf(request.child, request.at)
+            const words = await this.wordsOf(request.child, request.at, this.givenIn.get(request))
             if (words !== null) finished.push({ request, name: this.deps.session(request.child)?.name ?? '', words })
         }
         const still = finished.filter(({ request }) => this.requests.includes(request))
@@ -228,13 +235,13 @@ export class FinishedSessions {
     }
 
     /** Null: it is at work after all. */
-    private async wordsOf(child: string, since: number): Promise<string | null> {
+    private async wordsOf(child: string, since: number, givenIn?: string): Promise<string | null> {
         const { state, changedAt } = this.deps.activity(child)
         let last = this.answers.get(child)
         if (last?.changedAt !== changedAt || last.since !== since) {
             last = { changedAt, since, text: '' }
             try {
-                last = { changedAt, since, ...(await this.deps.lastWords(child, since)) }
+                last = { changedAt, since, ...(await this.deps.lastWords(child, since, givenIn)) }
             } catch (error) {
                 console.warn('[finished-sessions] could not read the last answer of', child, error)
             }
@@ -302,12 +309,16 @@ const UNKNOWN_COMMAND = /^Unknown command: (\/[^\s.]+)/m
 
 /** Ignore silent notices, then use the same last assistant text as a session with no notice.
  * Stops and Codex failures can leave a user row after that text. They still finish the request. */
-export function finishedAnswer(turns: ConversationTurn[], since: number): { text: string; error?: boolean } | undefined {
+export function finishedAnswer(turns: ConversationTurn[], since: number, moved = false): { text: string; error?: boolean } | undefined {
     const silent = { text: 'Finished with no reply.' }
     const recent = turns.filter((turn) => !(Date.parse(turn.end_ts ?? turn.ts ?? '') < since))
     const dropped = recent.flatMap((turn) => turn.parts).map((part) => part.kind === 'notice' && part.source === 'informational' && UNKNOWN_COMMAND.exec(part.text)?.[1]).find(Boolean)
     if (dropped && !recent.some((turn) => turn.role === 'assistant' || turn.parts.some((part) => part.kind === 'text'))) {
         return { text: `Unknown command ${dropped}, so the whole message was dropped.`, error: true }
+    }
+    // agy writes whole seconds
+    if (moved && !turns.some((turn) => turn.role === 'assistant' && !(Date.parse(turn.end_ts ?? turn.ts ?? '') < since - 1000))) {
+        return { text: 'Its conversation was changed after the work was given, and the one open now has no answer to it.' }
     }
     let index = turns.length - 1
     while (index >= 0 && turns[index].done?.noReply) {

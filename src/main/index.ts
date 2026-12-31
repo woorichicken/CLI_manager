@@ -2587,6 +2587,7 @@ noticeDelivery = new NoticeDelivery({
 const FINISHED_ANSWER_TURNS = 20
 /** How often a line that waits for the one above may list the processes again. */
 const SHELLS_LOOK_MS = 30_000
+const openConversation = (id: string): string | undefined => liveClaudeConversation(id) ?? sessionById(id)?.cliSessionId
 const finishedActivity = (id: string): FinishedActivity => {
     if (terminalMirror.hasExited(id)) return 'exited'
     if (!terminalManager.hasTerminal(id) || agentStarts.awaitsFirstPrompt(id)) return 'starting'
@@ -2616,9 +2617,11 @@ finishedSessions = new FinishedSessions({
     waitsForAgents: (id) => terminalMirror.showsRunningAgents(id),
     queued: (id) => conversationService.hasQueuedWork(id),
     agentGone: async (id, changedAt) => (await terminalManager.shellsLeft(Math.min(SHELLS_LOOK_MS, Date.now() - changedAt))).has(id),
-    lastWords: async (id, since) => {
+    conversation: openConversation,
+    lastWords: async (id, since, givenIn) => {
         const { turns } = await conversationService.getConversation(id, FINISHED_ANSWER_TURNS)
-        const answer = finishedAnswer(turns, since)
+        const open = openConversation(id)
+        const answer = finishedAnswer(turns, since, !!givenIn && !!open && open !== givenIn)
         const said = maskSecretLines([firstAnswerLine(answer?.text ?? '')], { homeDir: os.homedir(), username: currentUsername() }).lines.join(' ')
         const taskRuns = sessionById(id)?.cliToolName === 'agy' && listsAgyTasks(terminalMirror.screen(id))
         return { text: said, ...(answer?.error ? { error: true } : {}), ...(taskRuns ? { taskRuns } : {}) }

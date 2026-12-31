@@ -14,7 +14,7 @@ const IDLE = fixture('agy-1.5.16-idle.ansi')
 const RUNS = 'A command it started still runs in the background. Last answer: The server is up.'
 
 const index = fs.readFileSync(path.resolve(__dirname, '../../src/main/index.ts'), 'utf8')
-const lastWords = /^ {4}lastWords: (async \(id, since\) => \{[\s\S]*?^ {4}\}),$/m.exec(index)?.[1]
+const lastWords = /^ {4}lastWords: (async \(id, since[^)]*\) => \{[\s\S]*?^ {4}\}),$/m.exec(index)?.[1]
 if (!lastWords) throw new Error('Could not find lastWords in index.ts')
 
 const worlds: { teller: FinishedSessions; mirror: TerminalMirror }[] = []
@@ -25,7 +25,7 @@ function world(agent = 'agy') {
     const answer: ConversationTurn = { role: 'assistant', ts: new Date(Date.UTC(2027, 0, 1)).toISOString(), parts: [{ kind: 'text', text: 'The server is up.' }] }
     const given = {
         FINISHED_ANSWER_TURNS: 20, finishedAnswer, firstAnswerLine, listsAgyTasks: screenLines.listsAgyTasks, terminalMirror: mirror,
-        conversationService: { getConversation: async () => ({ turns: [answer] }) }, conversationNow: () => undefined,
+        conversationService: { getConversation: async () => ({ turns: [answer] }) }, openConversation: () => undefined,
         maskSecretLines: (lines: string[]) => ({ lines }), os: { homedir: () => '/' }, currentUsername: () => 'x', sessionById: () => ({ cliToolName: agent })
     }
     const w = {
