@@ -2,6 +2,7 @@ import { test, expect, type CDPSession, type ElectronApplication, type Page } fr
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { rowsStandStill } from './fixtures/phone-rows'
 import { chooseSidebarView, closeApp, launchAppWithWorkspaces, type LaunchResult, resizeMainWindow } from './helpers'
 
 /**
@@ -185,6 +186,7 @@ test('T265 app: ⋯ → Pin to Top / Unpin and Move to Folder follow on the Mac 
     await shot(page, 'mac-pinned-1280')
 
     // —— Unpin ——
+    await rowsStandStill(phone)
     await tap(cdp, phone, more(PIN))
     await expect(phone.getByTestId('phone-row-menu-pin')).toHaveText('Unpin')
     await tap(cdp, phone, '[data-testid="phone-row-menu-pin"]')
@@ -195,6 +197,7 @@ test('T265 app: ⋯ → Pin to Top / Unpin and Move to Folder follow on the Mac 
     expect((await phoneOrder(phone))[0]).not.toBe(PIN)
 
     // —— Move to Folder ▸ Alpha (empty until now) ——
+    await rowsStandStill(phone)
     await tap(cdp, phone, more(MOVE))
     await tap(cdp, phone, '[data-testid="phone-row-menu-move"]')
     const folders = phone.getByTestId('phone-row-menu-folders')
@@ -212,6 +215,7 @@ test('T265 app: ⋯ → Pin to Top / Unpin and Move to Folder follow on the Mac 
     await shot(page, 'mac-moved-1280')
 
     // —— and out again: ⋯ shows where it is, and No folder ——
+    await rowsStandStill(phone)
     await tap(cdp, phone, more(MOVE))
     await tap(cdp, phone, '[data-testid="phone-row-menu-move"]')
     await expect(folders.getByRole('menuitemradio')).toHaveText(['No folder', 'Alpha', 'Beta'])
@@ -240,6 +244,7 @@ test('T265 app: ⋯ → Pin to Top / Unpin and Move to Folder follow on the Mac 
     // —— a row low on the screen: its folders stay on the screen, under a finger ——
     const last = LOW[LOW.length - 1]
     await phone.locator(row(last)).scrollIntoViewIfNeeded()
+    await rowsStandStill(phone)
     await tap(cdp, phone, more(last))
     await tap(cdp, phone, '[data-testid="phone-row-menu-move"]')
     await expect(phone.locator(folderItem(BETA))).toBeVisible()

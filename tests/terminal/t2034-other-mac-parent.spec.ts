@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { withTwoMacs } from './fixtures/two-macs'
 import { APP_ROOT, chooseSidebarView, openMapAround, resizeMainWindow } from './helpers'
 import { openPhone, tailscaleStatus } from './opencode-gold/phone'
+import { rowsStandStill } from './fixtures/phone-rows'
 
 test('T2034 the owner alone knows the parent in Tree, All, Around and Related', async () => {
     const server = createServer()
@@ -101,6 +102,7 @@ test('T2034 the owner alone knows the parent in Tree, All, Around and Related', 
             await expect(phone.getByTestId('phone-tab-tree')).toHaveAttribute('aria-current', 'page')
             await capture(phone, 'phone-tree')
             expect.soft(await item.evaluate(el => el.closest('[data-tree-depth]')?.getAttribute('data-tree-depth')), 'Phone Tree').toBe('1')
+            await rowsStandStill(phone)
             await tap(item)
             await expect(phone.getByTestId('phone-session')).toHaveAttribute('data-session-id', child)
             await tap(phone.getByTestId('phone-tab-map'))

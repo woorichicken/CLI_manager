@@ -15,6 +15,7 @@ export interface PhoneChatSettings {
     alerts: boolean
     /** a waiting question's choices under its row in the list. On by default. */
     rowAnswers: boolean
+    showAsleepBots: boolean
 }
 
 const KEY = 'phone-chat-settings'
@@ -31,10 +32,11 @@ function read(): PhoneChatSettings {
             quickReplies: choice(parsed.quickRepliesChoice) ?? (parsed.quickReplies === true ? true : null),
             pinLastMessage: choice(parsed.pinLastMessage),
             alerts: parsed.alerts !== false,
-            rowAnswers: parsed.rowAnswers !== false
+            rowAnswers: parsed.rowAnswers !== false,
+            showAsleepBots: parsed.showAsleepBots === true
         }
     } catch {
-        return { returnSends: false, quickReplies: null, pinLastMessage: null, alerts: true, rowAnswers: true }
+        return { returnSends: false, quickReplies: null, pinLastMessage: null, alerts: true, rowAnswers: true, showAsleepBots: false }
     }
 }
 

@@ -40,6 +40,7 @@ export function OtherMacRow({ session, mac, underOwnHeading, badge }: { session:
         <button
             type="button"
             className="phone-row phone-other-row"
+            data-acts="open"
             data-testid="phone-other-row"
             data-session-id={session.id}
             data-state={session.state}

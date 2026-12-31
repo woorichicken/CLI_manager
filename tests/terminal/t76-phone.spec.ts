@@ -3,6 +3,7 @@ import fs from 'fs'
 import http from 'http'
 import os from 'os'
 import path from 'path'
+import { rowsStandStill } from './fixtures/phone-rows'
 import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainWindow, termText, waitForBufferText, writeToTerminal, toggleSidebarView } from './helpers'
 
 /**
@@ -359,6 +360,7 @@ test('T76 phone: off by default, access, pairing, list, Chat, card, Terminal + k
 
     // the shell: type from the phone's input line and key bar
     await phone.getByTestId('phone-menu-button').click()
+    await rowsStandStill(phone)
     await phone.locator(`[data-testid="phone-session-row"][data-session-id="${SHELL}"]`).click()
     await expect(phone.getByTestId('phone-session')).toHaveAttribute('data-lens', 'terminal')
     await expect(phone.getByTestId('phone-lens-chat')).toHaveCount(0)

@@ -1847,6 +1847,11 @@ body.phone-body #root {
     max-height: calc(100dvh - 72px - env(safe-area-inset-top));
     overflow-y: auto;
 }
+.phone-settings-menu {
+    max-height: calc(var(--app-height, 100dvh) - 72px - env(safe-area-inset-top) - var(--phone-tabbar-space, 0px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
 .phone-session-more {
     position: relative;
 }

@@ -5,6 +5,7 @@ import path from 'path'
 import { closeApp, launchAppWithWorkspaces, type LaunchResult, resizeMainWindow } from './helpers'
 import { listLines, NO_FOLDER_PART, searchLines, type ListLine } from '../../src/renderer/src/phone/sessionListLines'
 import type { PhoneSession, PhoneSessionsResponse } from '../../src/shared/phone'
+import { rowsStandStill } from './fixtures/phone-rows'
 
 /**
  * T173 — fb-1125 b61af757: the phone's session drawer folds its session folders, as the Mac sidebar does
@@ -194,6 +195,7 @@ test('T173 phone: a tap on a folder heading folds its sessions, kept over a relo
     await tap(cdp, phone, '[data-testid="phone-list-folder"][data-folder-id="sf-a"]')
     await expect(heading('Alpha')).toHaveAttribute('data-state', 'expanded')
     await expect(rows()).toHaveCount(3)
+    await rowsStandStill(phone)
     await tap(cdp, phone, '[data-testid="phone-session-row"][data-session-id="t173-a1-0000-4000-8000-000000000001"]')
     await expect(phone.getByTestId('phone-session-title')).toHaveText('T173 alpha one')
     expect(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scroll').toBe(true)
