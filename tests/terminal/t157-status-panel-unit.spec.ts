@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test'
+import fs from 'fs'
+import os from 'os'
 import path from 'path'
-import { parseStatusReport, runStatusCommand } from '../../src/main/statusCommand'
+import { createStatusService, parseStatusReport, runStatusCommand } from '../../src/main/statusCommand'
 
 /**
  * T157 — Status panel, without Electron (fb-1120b queues).
@@ -86,4 +88,49 @@ test.describe('T157 status report — run', () => {
         const result = await runStatusCommand('sleep 5', 500)
         expect(result).toMatchObject({ configured: true, ok: false, error: 'timed out after 1s' })
     })
+})
+
+test('T2131 a command changed while the old one runs is run itself, and equal ones still share a run', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 't2131-'))
+    const file = (name: string): string => path.join(dir, name)
+    /** Notes its run, then reports `id` once `<id>.go` is there. */
+    const held = (id: string): string => `echo run >> '${file(id)}.runs'; until [ -e '${file(id)}.go' ]; do sleep 0.05; done; echo '{"version":1,"sources":[{"id":"${id}","state":"ok"}]}'`
+    const runs = (id: string): number => (fs.existsSync(file(`${id}.runs`)) ? fs.readFileSync(file(`${id}.runs`), 'utf8').trim().split('\n').length : 0)
+    const go = (id: string): void => fs.writeFileSync(file(`${id}.go`), '')
+    let command = held('old')
+    const service = createStatusService(() => ({ command }))
+    const asked: ReturnType<typeof service.report>[] = []
+    const report = (): ReturnType<typeof service.report> => {
+        const run = service.report()
+        asked.push(run)
+        return run
+    }
+    const ids = async (run: ReturnType<typeof service.report>): Promise<string[]> => {
+        const result = await run
+        return result.configured && result.ok ? result.report.sources.map((source) => source.id) : []
+    }
+    try {
+        const old = [report(), report()]
+        await expect.poll(() => runs('old')).toBe(1)
+        command = held('new')
+        const first = report()
+        await expect.poll(() => runs('new')).toBe(1)
+
+        // the old one ending does not take the new one's run away from the next caller
+        go('old')
+        expect(await Promise.all(old.map(ids))).toEqual([['old'], ['old']])
+        const second = report()
+        go('new')
+        expect(await Promise.all([ids(first), ids(second)])).toEqual([['new'], ['new']])
+        expect([runs('old'), runs('new')]).toEqual([1, 1])
+
+        await report()
+        expect(runs('new'), 'a finished run is not kept').toBe(2)
+    } finally {
+        go('old')
+        go('new')
+        // a shell still waiting for its file would wait on after the folder went
+        await Promise.allSettled(asked)
+        fs.rmSync(dir, { recursive: true, force: true })
+    }
 })
