@@ -275,6 +275,84 @@ test.describe('T166 autocron background sessions', () => {
         expect(h.log).toEqual(['reveal stray', 'reveal s1'])
     })
 
+    const add = (h: ReturnType<typeof harness>, name: string) => {
+        const made = h.cron.create({ name, schedule: '0 8 * * *', agent: 'claude', cwd: '/w', prompt: 'go' }, 'app')
+        if (!made.ok) throw new Error(made.message)
+        return made.cron
+    }
+
+    for (const wait of ['the last turn is read', 'the program in front is asked']) {
+        async function sweepWhile(h: ReturnType<typeof harness>, during: () => unknown): Promise<void> {
+            let first = true
+            const pause = async () => {
+                if (first) { first = false; await during() }
+            }
+            if (wait === 'the last turn is read') h.deps.background!.recentTurns = async () => { await pause(); return [] }
+            else {
+                h.deps.background!.hasDelegatedWork = (id) => id === 's1'
+                h.deps.background!.agentLeft = async () => { await pause(); return false }
+            }
+            await h.cron.tick()
+            expect(first).toBe(false)
+        }
+
+        test(`a run that finishes starting while ${wait} for another session keeps its session hidden`, async () => {
+            const h = harness()
+            await h.cron.runNow(h.job().id)
+            h.states.set('s1', { kind: 'idle', since: h.now() })
+            h.advance(CRON_IDLE_CLOSE_MS)
+            const other = add(h, 'other')
+            let started: () => void = () => {}
+            h.deps.openSession = async () => {
+                h.hidden.add('s2')
+                h.states.set('s2', { kind: 'working' })
+                await new Promise<void>((resolve) => { started = resolve })
+                return { sessionId: 's2', terminalStarted: true, promptSent: true }
+            }
+            const starting = h.cron.runNow(other.id)
+            await expect.poll(() => h.hidden.has('s2')).toBe(true)
+            await sweepWhile(h, () => { started(); return starting })
+            expect(h.log).toEqual(['close s1'])
+            expect([...h.hidden]).toEqual(['s2'])
+            h.states.set('s2', { kind: 'idle', since: h.now() })
+            h.advance(CRON_IDLE_CLOSE_MS)
+            await h.cron.tick()
+            expect(h.log).toEqual(['close s1', 'close s2'])
+        })
+
+        for (const [what, change, log, hidden] of [
+            ['its job is removed', (h) => h.cron.remove('other'), ['close s1', 'reveal s2'], []],
+            ['its record is cut', (h) => {
+                const store = h.deps.store
+                const runs = store.runs.bind(store)
+                store.runs = (id?: string) => runs(id).filter((run) => run.sessionId !== 's2')
+            }, ['close s1', 'reveal s2'], []],
+            ['a person opens it', (h) => h.hidden.delete('s2'), ['close s1'], []],
+            ['a session is hidden after the pass began', (h) => h.hidden.add('s3'), ['close s1', 'close s2'], ['s3']]
+        ] as Array<[string, (h: ReturnType<typeof harness>) => unknown, string[], string[]]>) {
+            test(`while ${wait}, ${what}: the next session is read as it is then`, async () => {
+                const h = harness()
+                await h.cron.runNow(h.job().id)
+                await h.cron.runNow(add(h, 'other').id)
+                for (const id of ['s1', 's2']) h.states.set(id, { kind: 'idle', since: h.now() })
+                h.advance(CRON_IDLE_CLOSE_MS)
+                await sweepWhile(h, () => change(h))
+                expect(h.log).toEqual(log)
+                expect([...h.hidden]).toEqual(hidden)
+            })
+        }
+    }
+
+    test('a hidden session with no run is shown after another session was closed in the same pass', async () => {
+        const h = harness()
+        await h.cron.runNow(h.job().id)
+        h.states.set('s1', { kind: 'idle', since: h.now() })
+        h.hidden.add('stray')
+        h.advance(CRON_IDLE_CLOSE_MS)
+        await h.cron.tick()
+        expect(h.log).toEqual(['close s1', 'reveal stray'])
+    })
+
     test('a session still starting (opened, run not recorded yet) is not taken for an orphan', async () => {
         const h = harness()
         let tickedWhileStarting = false

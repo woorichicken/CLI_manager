@@ -591,16 +591,19 @@ export class CronService {
     private async sweepBackground(now: number): Promise<void> {
         const background = this.deps.background
         if (!background) return
-        const hidden = new Set(background.hiddenSessionIds())
+        let hidden = new Set(background.hiddenSessionIds())
         for (const id of this.asked.keys()) if (!hidden.has(id)) this.asked.delete(id)
         if (hidden.size === 0) return
-        const owned = new Map<string, { run: CronRun; job: CronJob }>()
-        for (const run of this.deps.store.runs()) {
-            if (!run.sessionId || !hidden.has(run.sessionId) || owned.has(run.sessionId)) continue
-            const job = this.deps.store.get(run.cronId)
-            if (run.status === 'started' && run.closedAt === undefined && job?.mode === 'new') owned.set(run.sessionId, { run, job })
-        }
-        for (const sessionId of hidden) {
+        let owned = this.ownedRuns(hidden)
+        let waited = false
+        for (const sessionId of [...hidden]) {
+            if (waited) {
+                // meanwhile a run may have finished starting, a session been opened or closed, a job removed
+                hidden = new Set(background.hiddenSessionIds())
+                owned = this.ownedRuns(hidden)
+                waited = false
+            }
+            if (!hidden.has(sessionId)) continue
             const entry = owned.get(sessionId)
             if (!entry) {
                 // a run still starting has opened its session but not recorded it: not an orphan yet
@@ -620,6 +623,7 @@ export class CronService {
             if (state.kind !== 'idle' || state.since <= 0) continue
             if (now - state.since < (this.deps.timing?.idleCloseMs ?? CRON_IDLE_CLOSE_MS)) continue
             const newest = [...owned.values()].find(({ job }) => job.id === entry.job.id)
+            waited = true
             if (newest === entry && background.hasDelegatedWork?.(sessionId)
                 && (await background.agentLeft?.(sessionId).catch(() => true)) !== false) continue
             const turns = await background.recentTurns?.(sessionId).catch(() => undefined)
@@ -635,6 +639,17 @@ export class CronService {
             // nothing to resume it from (no conversation id yet, another program), or an unsent draft: show it rather than lose it
             else background.reveal(sessionId)
         }
+    }
+
+    /** The live «new» run each hidden session belongs to, newest first. */
+    private ownedRuns(hidden: ReadonlySet<string>): Map<string, { run: CronRun; job: CronJob }> {
+        const owned = new Map<string, { run: CronRun; job: CronJob }>()
+        for (const run of this.deps.store.runs()) {
+            if (!run.sessionId || !hidden.has(run.sessionId) || owned.has(run.sessionId)) continue
+            const job = this.deps.store.get(run.cronId)
+            if (run.status === 'started' && run.closedAt === undefined && job?.mode === 'new') owned.set(run.sessionId, { run, job })
+        }
+        return owned
     }
 
     private oneAtATime<T>(terminalId: string, work: () => Promise<T>): Promise<T> {
