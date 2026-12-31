@@ -2279,6 +2279,7 @@ export class ConversationService {
         if (mirror.asksQuestion ? mirror.asksQuestion(sessionId) : mirror.showsAwaitingInput(sessionId)) return { status: 'empty' }
         const box = mirror.inputBox(sessionId)
         if (!box || (!box.typed.trim() && !box.clipped)) return { status: 'empty' }
+        if (box.hiddenAbove) return { status: 'left', reason: 'several_lines' }
         const allowed = sender ? () => sender.allowed() : undefined
         // Stop's prompt back in the box (f49af50a r2): a long one wraps over rows, a pasted one shows as «[Pasted text
         // #1 +N lines]» — neither is a one-row draft, so it stayed in the terminal. The chat knows the words it sent:
@@ -2286,7 +2287,8 @@ export class ConversationService {
         // a thread's first message came back with its brief (fb-1204 a71d6af7): the words alone go to the chat box
         const bot = this.deps.session(sessionId)?.bot
         const returnedWith = returned?.trim() ? [returned, withThreadBrief(returned), ...(bot ? [withBotPreamble(bot, returned)] : [])] : []
-        if (returnedWith.some((words) => holdsReturnedPrompt(box, words))) {
+        // Claude Code draws decomposed letters (a Mac file name's) composed
+        if (returnedWith.some((words) => holdsReturnedPrompt(box, words) || holdsReturnedPrompt(box, words.normalize('NFC')))) {
             if (sender && !sender.allowed()) return { status: 'left', reason: 'kept' }
             // counted before the first key: a round clears one row, and stopping short of the last one would lose words
             const rounds = Math.max(RETURNED_CLEAR_ROUNDS, box.boxRows ?? 0)
