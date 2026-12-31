@@ -327,7 +327,9 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
             // Ignore errors saving loop config
         })
         onSave?.({ ...settingsNowRef.current, ...also, loopDetection: loopNowRef.current })
-        if (!(await claudeAccount.save())) {
+        const accountSaved = await claudeAccount.save()
+        if (staysOpen?.current) return
+        if (!accountSaved) {
             setActiveCategory('agents')
             claudeAccount.reveal()
             return

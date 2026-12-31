@@ -24,7 +24,7 @@ const api = {
     setLoopConfig: async () => ({ success: true }),
     getLoopConfig: async () => ({ success: true, data: { countMode: 'start', patterns: [] } }),
     getLocalClaudeAccount: async () => ({ mode: 'none' }),
-    setLocalClaudeAccount: async (account) => ({ ok: true, view: account }),
+    setLocalClaudeAccount: async (account) => world.accountRefused ? { ok: false } : { ok: true, view: account },
     getWorkspaces: async () => [{ id: 'w', name: 'Work', path: '/w', createdAt: 1, sessions: [] }],
     getFolders: async () => [],
     getTemplates: async () => world.templates,
@@ -165,23 +165,44 @@ test('T2080 Settings’ own Save, pressed on another tab: what is on that tab is
     expect(isSaving, 'the form says that it saves').toBe(true)
 })
 
-test('T2080 a save of Settings that ends while a hook is saved does not close it', async () => {
-    const { page } = view
-    await page.getByTestId('text-hook-back').click()
-    await page.evaluate(() => { (window as any).world.slow = true })
-    await footer('Save').click()
-    await page.getByTestId('text-hook-new').click()
-    await page.getByTestId('text-hook-name').fill('Later')
-    await page.getByTestId('text-hook-add-for').selectOption('all:all')
-    await page.getByTestId('text-hook-text').fill(WORDS)
-    await saveHook()
-    await expect.poll(async () => (await asked()).length).toBe(1)
-    await page.evaluate(() => { const { world } = window as any; world.slow = false; world.written() })
-    await page.waitForTimeout(200)
-    await answer({ ok: false, message: REFUSED })
-    await expect(page.getByTestId('text-hook-problem')).toHaveText(REFUSED)
-    await expect(page.getByTestId('text-hook-text')).toHaveValue(WORDS)
-})
+const SAVES_BEGUN_BEFORE: Record<string, () => Promise<void>> = {
+    'Save': () => footer('Save').click(),
+    'Show Again, which plays the intro': async () => {
+        await view.page.getByTestId('settings-category-general').click()
+        await view.page.getByRole('button', { name: 'Show Again' }).click()
+    },
+    'Save, with a Claude account that is refused': async () => {
+        const { page } = view
+        await page.evaluate(() => { (window as any).world.accountRefused = true })
+        await page.getByTestId('settings-category-agents').click()
+        await page.getByTestId('local-claude-account-mode').selectOption('fixed')
+        await page.getByTestId('local-claude-account-name').fill('work')
+        await footer('Save').click()
+    }
+}
+for (const [which, begin] of Object.entries(SAVES_BEGUN_BEFORE)) {
+    test(`T2080 a save of Settings that ends while a hook is saved opens and closes nothing: ${which}`, async () => {
+        const { page } = view
+        await page.getByTestId('text-hook-back').click()
+        await page.evaluate(() => { (window as any).world.slow = true })
+        await begin()
+        await page.getByTestId('settings-category-hooks').click()
+        await page.getByTestId('text-hook-new').click()
+        await page.getByTestId('text-hook-add-for').selectOption('all:all')
+        await page.getByTestId('text-hook-text').fill(WORDS)
+        await page.getByTestId('text-hook-name').fill('Later')
+        await page.getByTestId('text-hook-name').press('Enter')
+        await expect.poll(async () => (await asked()).length).toBe(1)
+        await page.evaluate(() => { const { world } = window as any; world.slow = false; world.written() })
+        await page.waitForTimeout(200)
+        await expect(page.locator('[data-intro-film]')).toHaveCount(0)
+        await answer({ ok: false, message: REFUSED })
+        await expect(page.getByTestId('text-hook-problem')).toHaveText(REFUSED)
+        await expect(page.getByTestId('text-hook-problem')).toBeVisible()
+        await expect(page.getByTestId('text-hook-text')).toHaveValue(WORDS)
+        await expect(page.getByTestId('text-hook-name')).toBeFocused()
+    })
+}
 
 test('T2080 the other tabs are back once a hook is saved, on the tab it was saved from when the rest is refused', async () => {
     const { page } = view

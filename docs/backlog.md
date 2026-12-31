@@ -15,6 +15,7 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+- **Settings 가 열린 채 밖에서 다른 칸을 열라는 요청이 오면 저장 안 한 템플릿이 되돌아감** (2026-12-31, T2080 검토에서 코드로 확인) — 전부터 있던 일. `src/renderer/src/components/Settings.tsx` 의 `[isOpen, initialCategory]` 효과가 칸만 옮기지 않고 `readSaved` 로 모두 다시 읽고, 저장 실패 글도 지운다. Settings 가 창을 덮어 사람이 그 순서를 만들기는 어렵다. 방향: 다시 읽기는 열릴 때만, 칸이 바뀔 때는 칸만. 트리거: Settings 가 열린 채 칸을 여는 길을 더할 때.
 - **Codex 한도 메뉴 카드를 실제 Codex 에서 못 눌러 봄** (2026-12-31, T2079) — 화면은 0.171 실제 화면의 글과 공개 소스의 80칸 스냅숏으로, 더 좁은 모양과 키(↑↓ · Enter · Esc)는 공개 소스 0.178 로만 확인했다. `src/main/promptScreen.ts` `readCodexLimitMenu` 는 글 · 자리 · 보기 셋이 다 맞을 때만 카드를 띄운다. 트리거: 이 메뉴가 실제로 떴을 때 카드로 답해 보고, 카드가 없으면 그 화면을 시험에 더한다.
 - **봇 파일 열기와 미리보기의 Open in Editor 가 거절되면 아무 말이 없음** (2026-12-31, T2080 검토) — 전부터 있던 일. 자리: `src/renderer/src/components/Bots/BotsPage.tsx` 의 `openChatPath` · `src/renderer/src/components/ChatFilePreview.tsx` 의 에디터 열기. 방향: 다른 열기처럼 `src/renderer/src/utils/openOutside.ts` 의 알림으로 까닭을 보인다. 트리거: 둘 가운데 하나를 고칠 때.
 - **앱 안 HTML 미리보기와 폰의 파일 읽기가 앱의 파일 일꾼을 묶을 수 있음** (2026-12-31, T2080 검토에서 잼) — 전부터 있던 일. macOS 허용 창이 `open()` 을 붙잡으면 Node 의 파일 일꾼 하나가 그동안 선다. 넷이면 브랜치 이름처럼 앱이 비동기로 읽는 것이 모두 멈춘다(앱 전체는 아니다). 자리: `src/main/docPreview.ts` 의 `open` 둘 · `src/main/phone/phoneFiles.ts` 의 `open` 하나. 방향: `src/main/namedFiles.ts` 의 도우미에서 연다. 둘 다 큰 파일을 흘려 보내므로 한 번에 읽는 지금의 `read` 로는 안 되고, 조각으로 받는 길이 먼저 필요하다. 트리거: 작업 폴더 읽기를 도우미로 옮기는 다음 PR.
