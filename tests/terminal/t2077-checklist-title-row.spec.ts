@@ -5,7 +5,7 @@ import { openComponentPage, type ComponentPage } from './fixtures/component-page
 
 /**
  * T2077 — Hide done and Delete are up at the checklist's title, after Copy for agent, and «Add an item…» is the last thing.
- * At every width the title keeps 120 px, Delete is not beside nor under Copy for agent, all three can be pressed, the question of Delete
+ * The title keeps 120 px from a side of 240 px on; at every width Delete is not beside nor under Copy for agent, all three can be pressed, the question of Delete
  * and the number of hidden items are words on screen, and nothing that is said moves a button or an item. In the real Checklists tab, on this Mac's lists and on Studio's «Workshop». T2077_TABLE=<file> keeps what was measured.
  */
 
@@ -100,8 +100,8 @@ const sweep = (from: number, to: number): Promise<Look[]> => view.page.evaluate(
         if (said.text !== (asked ? 'Click again' : 'Delete') || !said.whole) faults.push(`Delete says «${said.text}»${said.whole ? '' : ', cut off'}`)
         if (!(find('hide-done').getAttribute('aria-pressed') === 'true' ? /^\d+ hidden$/ : /^Hide done$/).test(count.text) || !count.whole) faults.push(`Hide done says «${count.text}»${count.whole ? '' : ', cut off'}`)
         const row = width - 48
-        // under 156 there is no room for 120 beside the star
-        if (name.width < Math.min(120, row - 36) - 0.1 || name.height > 28) faults.push(`the title has ${name.width} by ${name.height}`)
+        // under 252 Copy for agent is beside it
+        if (name.width < (row < 252 ? Math.min(120, row - 72) : 120) - 0.1 || name.height > 28) faults.push(`the title has ${name.width} by ${name.height}`)
         const [aside, over] = [Math.max(remove.left - copy.right, copy.left - remove.right), Math.min(copy.bottom, remove.bottom) - Math.max(copy.top, remove.top)]
         if (over > 0 ? aside < 44 : aside < -0.1) faults.push(over > 0 ? `Delete is ${aside} beside Copy for agent` : `Delete is under Copy for agent by ${-aside}`)
         const tools = [copy, hide, remove]
@@ -113,7 +113,7 @@ const sweep = (from: number, to: number): Promise<Look[]> => view.page.evaluate(
             if (left < room.left + 23.9 || right > room.right - 23.9) faults.push(`${id} runs out`)
             if (!find(id).contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))) faults.push(`${id} cannot be pressed`)
         }
-        const lines = row >= 518 ? 1 : row >= 252 ? 2 : row >= 144 ? 3 : 4
+        const lines = row >= 518 ? 1 : row >= 188 ? 2 : 3
         const drawn = new Set([star, ...tools].map((box) => Math.round(box.top))).size
         if (drawn !== lines) faults.push(`${drawn} lines, not ${lines}`)
         for (const button of Array.from(detail.querySelectorAll('button'))) if (add && !button.closest('ul') && button.getBoundingClientRect().bottom > add.bottom + 0.5) faults.push('something is under «Add an item…»')
@@ -147,7 +147,7 @@ for (const [title, hidden] of LISTS) {
             ...faults, ...(JSON.stringify(at) === JSON.stringify(looks.plain[i].at) ? [] : ['a button moved'])
         ].map((fault) => `${state} at ${width}: ${fault}`)))
         if (process.env.T2077_TABLE) {
-            const shape = ({ width, at: [, copy, hide, remove] }: Look): string => `${new Set([copy[1], hide[1], remove[1]]).size + (width < 566 ? 1 : 0)}\t${copy[2] > 28 ? 'words' : 'picture'}`
+            const shape = ({ width, at: [, copy, hide, remove] }: Look): string => `${new Set([copy[1], hide[1], remove[1]]).size + (width >= 300 && width < 566 ? 1 : 0)}\t${copy[2] > 28 ? 'words' : 'picture'}`
             const changes = looks.plain.filter((look, i, all) => i === 0 || shape(look) !== shape(all[i - 1]))
             fs.appendFileSync(process.env.T2077_TABLE, `# ${title}, ${hidden} hidden: ${wrong.length} faults in ${Object.values(looks).flat().length} looks\nfrom\tlines\tcopy\ttitle\n${changes.map((look) => `${look.width}\t${shape(look)}\t${look.at[0][2].toFixed(0)}`).join('\n')}\n`)
         }

@@ -61,7 +61,7 @@ export function ChecklistTags({ tags, lists, workspaces, ops, disabled }: Checkl
     return (
         <div
             data-testid="checklist-tags"
-            className="m-2 p-1 scroll-p-1 max-h-[45%] overflow-y-auto shrink-0"
+            className="m-2 p-1 scroll-p-1 max-h-[48%] overflow-y-auto shrink-0"
             onKeyDown={(event) => {
                 if (!editing || event.key !== 'Escape' || event.nativeEvent.isComposing) return
                 event.stopPropagation()

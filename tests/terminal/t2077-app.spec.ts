@@ -16,6 +16,62 @@ const checklists = [
     { id: 'shed', title: 'Paint the shed', items: [] }
 ].map((list, i) => ({ client: 'app', createdAt: i + 1, updatedAt: 1, workspaceId: 'studio', ...list }))
 
+/** A window's width and height, and how many whole items it showed when Hide done and Delete were a row under them (9df4a8f5b). */
+const LOW = [
+    [480, 500, 0], [480, 600, 0], [480, 800, 0], [520, 500, 0], [520, 600, 0], [520, 800, 1], [600, 500, 0], [600, 600, 0], [600, 800, 4],
+    [760, 500, 0], [760, 600, 1], [760, 800, 6], [900, 500, 4], [900, 600, 8], [900, 800, 10], [1200, 500, 5], [1200, 600, 8], [1200, 800, 10]
+]
+
+test('T2077 the items stay on screen in a narrow and low window of the app, and «Add an item…» too', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 't2077-low-'))
+    const ctx = await launchAppWithWorkspaces([{ id: 'studio', name: 'Studio', path: home, sessions: [{ id: 'desk', name: 'Sketches' }] }], {
+        settings: { showHomeWorkspace: false, portMonitorEnabled: false }, config: { checklists }, env: { CLIMANAGER_HOME: home, CODEX_HOME: path.join(home, 'codex') }
+    })
+    try {
+        const { app, page } = ctx
+        await activateSession(page, 'Sketches')
+        await page.getByTestId('checklist-chip').click()
+        await expect(page.getByTestId('checklist-title')).toHaveText('Winter fair')
+        const table: string[] = []
+        for (const [width, height, before] of LOW) {
+            await resizeMainWindow(app, width, height)
+            await expect.poll(() => page.evaluate(() => [window.innerWidth, window.innerHeight])).toEqual([width, height])
+            await page.waitForTimeout(150)
+            if (process.env.T2077_SHOTS && (width === 480 && height === 800 || width === 520 && height === 500)) await page.screenshot({ path: path.join(process.env.T2077_SHOTS, `low-${width}x${height}-${process.env.T2077_LABEL ?? 'after'}.png`) })
+            const { side, whole, field, scrolls } = await page.evaluate(() => {
+                const find = (id: string): HTMLElement => document.querySelector<HTMLElement>(`[data-testid="checklist-${id}"]`)!
+                const detail = find('detail').getBoundingClientRect()
+                const field = find('add-input').closest('form')!
+                const at = field.getBoundingClientRect()
+                const end = Math.min(find('items').getBoundingClientRect().bottom, at.top, detail.bottom)
+                const scroller = document.querySelector('[data-testid="checklist-scroller"]')
+                return {
+                    side: detail.width,
+                    whole: Array.from(document.querySelectorAll('[data-checklist-item]')).filter((row) => row.getBoundingClientRect().bottom <= end + 0.1).length,
+                    field: at.bottom <= detail.bottom && [at.top + 2, at.bottom - 2].every((y) => field.contains(document.elementFromPoint(at.left + 20, y))),
+                    scrolls: !!scroller && scroller.scrollHeight > scroller.clientHeight
+                }
+            })
+            table.push([`${width}x${height}`, side, whole, field ? 'whole' : 'cut', scrolls ? 'scrolls' : ''].join('\t'))
+            if (process.env.T2077_BEFORE) continue
+            expect.soft(field, `the field at ${width} by ${height}`).toBe(true)
+            expect.soft(whole, `items at ${width} by ${height}`).toBeGreaterThanOrEqual(before)
+            if (width >= 900 && height === 800) expect.soft(scrolls, `no scrolling at ${width} by ${height}`).toBe(false)
+        }
+        if (process.env.T2077_LOW) fs.writeFileSync(process.env.T2077_LOW, table.join('\n') + '\n')
+        if (process.env.T2077_BEFORE) return
+        await resizeMainWindow(app, 520, 500)
+        const last = page.locator('[data-checklist-item="s9"]')
+        await last.getByRole('checkbox').scrollIntoViewIfNeeded()
+        await last.getByRole('checkbox').click({ timeout: 3_000 })
+        await expect(last).toHaveAttribute('data-item-done', 'true')
+        await expect(page.getByTestId('checklist-add-input')).toBeInViewport({ ratio: 1 })
+    } finally {
+        await closeApp(ctx)
+        fs.rmSync(home, { recursive: true, force: true })
+    }
+})
+
 test('T2077 both screens in the app', async () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 't2077-'))
     const ctx = await launchAppWithWorkspaces([{ id: 'studio', name: 'Studio', path: home, sessions: [{ id: 'desk', name: 'Sketches' }, { id: 'plan', name: 'Harbour plan', role: 'lead' }] }], {
@@ -62,10 +118,10 @@ test('T2077 both screens in the app', async () => {
         await expect(by('checklist-title')).toHaveText('Winter fair')
         await each('checklist', async (width) => {
             const [title, copy, hide, remove, add, detail] = await Promise.all(['title', 'copy-agent', 'hide-done', 'delete', 'add-input', 'detail'].map((id) => box(`[data-testid="checklist-${id}"]`)))
-            expect(title.width, `the title at ${width}`).toBeGreaterThanOrEqual(width === 520 ? 110 : 120)
-            const [aside, over] = [remove.x - copy.x - copy.width, Math.min(copy.y + copy.height, remove.y + remove.height) - Math.max(copy.y, remove.y)]
+            expect(title.width, `the title at ${width}`).toBeGreaterThanOrEqual(width === 520 ? 84 : 120)
+            const [aside, over] = [Math.max(remove.x - copy.x - copy.width, copy.x - remove.x - remove.width), Math.min(copy.y + copy.height, remove.y + remove.height) - Math.max(copy.y, remove.y)]
             expect.soft(aside, `Delete is ${over > 0 ? 'beside' : 'in another line than'} Copy for agent at ${width}`).toBeGreaterThanOrEqual(over > 0 ? 44 : 0)
-            expect.soft(copy.y > title.y + title.height, `under the title at ${width}`).toBe(width < 1200)
+            expect.soft(copy.y > title.y + title.height, `under the title at ${width}`).toBe(width === 1100 || width === 900)
             for (const id of ['copy-agent', 'hide-done', 'delete']) {
                 const { x, y, width: w, height: h } = await box(`[data-testid="checklist-${id}"]`)
                 expect.soft(x + w, `${id} at ${width}`).toBeLessThanOrEqual(detail.x + detail.width - 23.9)

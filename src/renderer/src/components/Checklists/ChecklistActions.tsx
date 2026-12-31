@@ -5,6 +5,8 @@ import type { Checklist } from '../../../../shared/types'
 import type { ItemOrder } from './useItemOrder'
 
 const DELETE_CONFIRM_MS = 3000
+/** Both in one line, short of Copy for agent over its end, from 188 px on. */
+const NARROW = '[@container(max-width:251.98px)]:min-w-[76px] [@container(max-width:251.98px)]:!px-1'
 
 interface ChecklistActionsProps {
     checklist: Checklist
@@ -45,12 +47,12 @@ export function ChecklistActions({ checklist, order, locked, askDelete, onAsked,
                 onClick={order.toggleHideDone}
                 aria-pressed={order.hideDone}
                 title={order.hideDone ? 'Show the done items again' : 'Hide the done items — on this Mac, in every checklist'}
-                className={`min-w-[108px] ${order.hideDone ? 'bg-ds-selected !border-blue-400/40 !text-blue-200' : ''}`}
+                className={`min-w-[108px] ${NARROW} [@container(max-width:251.98px)]:[&_svg]:hidden ${order.hideDone ? 'bg-ds-selected !border-blue-400/40 !text-blue-200' : ''}`}
             >
                 {order.hideDone ? <><Eye /> {order.hidden} hidden</> : <><EyeOff /> Hide done</>}
             </Button>
-            {/* at the far end of its line, and not under Copy for agent when that line is another one */}
-            <div className="ml-auto pl-4">
+            {/* at the far end of its line; in the narrowest column Copy for agent is at that end of the line above, and this at the other */}
+            <div className="ml-auto pl-4 [@container(max-width:251.98px)]:ml-0 [@container(max-width:251.98px)]:pl-0 [@container(max-width:187.98px)]:w-full">
                 <Button
                     ref={deleteButton}
                     data-testid="checklist-delete"
@@ -70,7 +72,7 @@ export function ChecklistActions({ checklist, order, locked, askDelete, onAsked,
                     variant="danger"
                     confirming={confirming !== null}
                     title={confirming ? 'Click again to delete' : 'Delete this checklist'}
-                    className="min-w-[84px] !px-2"
+                    className={`min-w-[84px] !px-2 ${NARROW}`}
                 >
                     {confirming ? <span>Click again<span className="sr-only"> to delete</span></span> : <><Trash2 /> Delete</>}
                 </Button>
