@@ -8,7 +8,7 @@ import { RuleDialog } from './RuleDialog'
 import { HiddenMessages } from './HiddenMessages'
 import { groupRows, messageRows, type MessageRow } from './messageRows'
 import { ChatTurn } from './ChatTurn'
-import { endedOnAnswer } from './workBlocks'
+import { endedOnAnswer, turnIsOver } from './workBlocks'
 import { appendDraft, Composer, type ComposerHandle } from './Composer'
 import { cutQuote, REPLY_HEAD_MAX, REPLY_PICK_MAX, splitReply, type ReplyTo } from '../../../../shared/replyTo'
 import { MessageWords } from './ReplyCard'
@@ -770,7 +770,12 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 if (stopLook.current !== null) window.clearTimeout(stopLook.current)
                 stopLook.current = window.setTimeout(look, STOP_DRAFT_LOOKS[0])
             }
-            return result.status === 'stopped' ? null : result.message
+            if (result.status === 'stopped') return null
+            if (result.reason === 'not_working') {
+                const now = await transport.getConversation(sessionId).catch(() => null)
+                if (now && !now.working && turnIsOver(now.turns)) return null
+            }
+            return result.message
         } catch (error) {
             return error instanceof Error ? error.message : String(error)
         }
