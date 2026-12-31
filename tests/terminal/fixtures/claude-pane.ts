@@ -84,7 +84,7 @@ export async function claudePane(over: Partial<ControlApiDeps> = {}, cols = 40, 
             hasChildProcess: async () => ps.out !== PROCESSES.shellLeft, foregroundProgram: async () => (ps.out === PROCESSES.shellLeft ? null : '200'), personTypedSince: () => false,
             writeInput: (_id: string, text: string) => { written.push(text); return true },
             killTerminal: (id: string) => killed.push(id), forgetSession() {},
-            claudeInFront: (id: string) => manager.claudeInFront(id)
+            claudeInFront: (id: string) => manager.claudeInFront(id), inputMark: (id: string) => manager.inputMark(id)
         },
         ...over
     } as unknown as ControlApiDeps)

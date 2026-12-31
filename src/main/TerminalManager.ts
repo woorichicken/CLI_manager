@@ -1132,7 +1132,7 @@ export class TerminalManager {
             }
         }
         this.wipeGuards.get(id)?.guard.input(data)
-        if (!TERMINAL_ANSWER.test(data)) this.typed.set(id, (this.typed.get(id) ?? 0) + 1)
+        if (source === 'control' || !TERMINAL_ANSWER.test(data)) this.typed.set(id, (this.typed.get(id) ?? 0) + 1)
         if (isTyped) {
             if (ENDS_THE_LINE.test(data)) this.lineOpen.delete(id)
             else this.lineOpen.add(id)

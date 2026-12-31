@@ -1205,12 +1205,12 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'close_session',
         description:
-            'Remove a session from CLI Manager. Stops the job unless another Mac opened or owns the session. In that case only this view is detached and the job keeps running. Works on any session, so only close one you did not open when the user asked for it. Pass hand_to when another session takes this one\'s place: its Related pairs are copied to that session first. Refuses to close over an unsent draft, or messages of its Chat that have not gone. Use force only if the user explicitly agreed to discard them.',
+            'Remove a session from CLI Manager. Stops the job unless another Mac opened or owns the session. In that case only this view is detached and the job keeps running. Works on any session, so only close one you did not open when the user asked for it. Pass hand_to when another session takes this one\'s place: its Related pairs are copied to that session first. Refuses to close over an unsent draft, over messages of its Chat that have not gone, while the screen shows that subagents of a Claude Code of this Mac still run (not in tmux, and when the process list is read in time), or while it shows that Antigravity runs a background command. A background shell or a monitor does not stop it. Use force only if the user explicitly agreed to lose what it refused over.',
         inputSchema: {
             type: 'object',
             properties: {
                 ...sessionIdProperty,
-                force: { type: 'boolean', description: 'Discard an unsent draft with the user\'s explicit permission.' },
+                force: { type: 'boolean', description: 'Close over an unsent draft or work that still runs, with the user\'s explicit permission.' },
                 hand_to: { type: 'string', description: 'Id of the session that takes over this session\'s Related pairs. Refused (nothing closed) when it does not exist.' }
             },
             required: ['session_id']

@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ fixture-START
+
+⏺ Monitor(watch 0)
+  ⎿  Monitor started · task blkzmeaiy · timeout 1m
+
+⏺ LAUNCHED
+
+✻ Worked for 0s · done 8:19 AM · 1 monitor still running
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ accept edits on · 1 monitor · ↓ to manage
