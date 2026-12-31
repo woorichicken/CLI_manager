@@ -240,7 +240,7 @@ export function ChecklistItemRow({ owner, onEscape, checklistId, item, details, 
                     ? <ItemAskBox owner={owner} onEscape={onEscape} reading={!whole} onAnswer={(text) => ops.answer(item.id, text, item.ask?.id)} checklistId={checklistId} itemId={item.id} ask={item.ask} askedBy={item.ask.by ? sessionNames.get(item.ask.by) : undefined} />
                     : <ItemKeptAnswer owner={owner} checklistId={checklistId} itemId={item.id} saved={state === 'needs_you' ? undefined : item.answer?.text} />}
                 {assigning && (
-                    <ItemAssignForm draftKey={draftKey} onAssign={assign} current={item.assignee} sessionNames={assignable ?? sessionNames} onDone={() => openAssign(false)} />
+                    <ItemAssignForm draftKey={draftKey} onAssign={assign} current={item.assignee} sessionNames={assignable ?? sessionNames} here={here} onDone={() => openAssign(false)} />
                 )}
             </div>
         </li>
