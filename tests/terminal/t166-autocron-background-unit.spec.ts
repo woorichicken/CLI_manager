@@ -228,6 +228,20 @@ test.describe('T166 autocron background sessions', () => {
         })
     }
 
+    test('T2213 a hidden lead stays while the look at its workers says one is at work', async () => {
+        const h = harness()
+        let atWork = true
+        h.deps.background!.hasDelegatedWork = async () => atWork
+        await h.cron.runNow(h.job().id)
+        h.states.set('s1', { kind: 'idle', since: h.now() })
+        h.advance(CRON_IDLE_CLOSE_MS)
+        await h.cron.tick()
+        expect(h.log).toEqual([])
+        atWork = false
+        await h.cron.tick()
+        expect(h.log).toEqual(['close s1'])
+    })
+
     test('a question: the inbox once per question, never closed', async () => {
         const h = harness()
         await h.cron.runNow(h.job().id)

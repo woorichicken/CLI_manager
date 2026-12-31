@@ -2262,6 +2262,7 @@ const closableCronSession = (sessionId: string): { found: TerminalSession; agent
     if (!found?.cliSessionId || (agent !== 'claude' && agent !== 'codex') || !CONVERSATION_ID.test(found.cliSessionId)) return null
     return controlApiService.hasDraft(sessionId, agent) ? null : { found, agent, id: found.cliSessionId }
 }
+const OPENED_SHELL_LOOK_MS = 5000
 const cronService: CronService = new CronService({
     store: cronStore,
     bots: {
@@ -2297,8 +2298,12 @@ const cronService: CronService = new CronService({
         },
         discard: async (sessionId) => conversationService.hasConversation(sessionId) !== true && controlApiService.closeIfUntouched(sessionId),
         reveal: (sessionId) => void controlApiService.revealSession(sessionId),
-        hasDelegatedWork: (sessionId) => !!closableCronSession(sessionId) && !terminalMirror.hasExited(sessionId)
-            && finishedSessions?.hasDelegatedWork(sessionId) === true,
+        hasDelegatedWork: async (sessionId) => {
+            if (!finishedSessions || !closableCronSession(sessionId) || terminalMirror.hasExited(sessionId)) return false
+            const opened = sessionRelations.list().filter((r) => r.from === sessionId && r.kind === 'opened' && !r.anchor && !r.fromReplyThread && !r.standIn)
+            return finishedSessions.hasDelegatedWork(sessionId) || finishedSessions.openedWorkGoesOn(opened.map((r) => r.to), (id) =>
+                Promise.race([controlApiService.onlyShellLeft(id), delay(OPENED_SHELL_LOOK_MS, false, { ref: false })]))
+        },
         agentLeft: async (sessionId) => (await terminalManager.foregroundKind(sessionId)).kind !== 'shell',
         close: (sessionId) => {
             const closable = closableCronSession(sessionId)

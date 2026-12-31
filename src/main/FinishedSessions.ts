@@ -163,6 +163,16 @@ export class FinishedSessions {
         return this.requests.some((request) => request.parent === id && this.runsAgent(request.child) && this.deps.related(id, request.child))
     }
 
+    /** One of these is at work or on a question, also when it wrote to its parent midway (which ends `hasDelegatedWork`). */
+    async openedWorkGoesOn(opened: string[], agentLeft: (id: string) => Promise<boolean>): Promise<boolean> {
+        for (const id of opened) {
+            if (!this.runsAgent(id) || !this.deps.session(id)?.local) continue
+            const { state } = this.deps.activity(id)
+            if ((state === 'busy' || state === 'asking') && !(await agentLeft(id))) return true
+        }
+        return false
+    }
+
     /** A plain terminal is never «at rest»: a command that prints nothing looks the same as a prompt. */
     private runsAgent(id: string): boolean {
         return this.deps.session(id)?.agent === true

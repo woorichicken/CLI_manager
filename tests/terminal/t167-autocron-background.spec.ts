@@ -203,6 +203,44 @@ test.describe('T167 autocron background sessions', () => {
         return loop
     }
 
+    test('T2213 a hidden lead stays while a session it opened works on after writing to it, and not for one whose agent left', async () => {
+        const idleMs = 8000
+        const { api, sessionId: parent, ctx: c, childAgent } = await launch(idleMs, true, true)
+        const lead = () => sessionsIn(c.userDataDir).find(s => s.id === parent)
+        const run = () => runsIn(c.userDataDir).find(r => r.sessionId === parent)
+        const output = async (id: string) => (await api('GET', `/v1/sessions/${id}/output?mode=tail&lines=100`)).json.lines?.join('\n') ?? ''
+        const working = (id: string) => c.page.evaluate(async (session) => (await window.api.getConversation(session))?.working, id)
+        const open = async (name: string) => {
+            const opened = await api('POST', '/v1/sessions', { workspaceId: 'ws-1', name, command: childAgent }, parent)
+            expect(opened.status).toBe(200)
+            const id = opened.json.session.id as string
+            await expect.poll(() => output(id), { timeout: 15000 }).toContain('Claude Code (mock)')
+            return id
+        }
+        await expect.poll(() => lead()?.cliSessionId).toBeTruthy()
+        const left = await open('Left')
+        await writeToTerminal(c.page, left, '\x03')
+        await writeToTerminal(c.page, left, '\x03')
+        // the agent that is ending can still take the first keys
+        await expect.poll(async () => {
+            await writeToTerminal(c.page, left, 'echo gone-$((40+2))\r')
+            return output(left)
+        }, { timeout: 15_000, intervals: [1000] }).toContain('gone-42')
+
+        const child = await open('Cron child')
+        expect((await api('POST', `/v1/sessions/${child}/input`, { text: 'do the work' }, parent)).status).toBe(200)
+        await expect.poll(() => working(child)).toBe(true)
+        expect((await api('POST', `/v1/sessions/${parent}/input`, { text: 'A or B?' }, child)).status).toBe(200)
+        await expect.poll(() => output(parent)).toContain('A or B?')
+        await c.page.waitForTimeout(idleMs + 2000)
+        expect(await working(child)).toBe(true)
+        expect(run()?.closedAt, 'closed while its worker is at work').toBeUndefined()
+        expect(lead()?.hidden).toBe(true)
+        await expect.poll(() => working(child), { timeout: 20000 }).toBe(false)
+        await expect.poll(() => run()?.closedAt, { timeout: idleMs + 8000 }).toEqual(expect.any(Number))
+        expect(lead()).toBeUndefined()
+    })
+
     test('a run opens hidden — no sidebar row — and «Open session» brings it into the list', async () => {
         test.setTimeout(180_000)
         const { api, sessionId, ctx: c } = await launch(600_000)
