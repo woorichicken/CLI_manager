@@ -22,7 +22,7 @@ test.beforeEach(() => {
     home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 't2080-app-')))
 })
 test.afterEach(async () => {
-    const release = spawn('/bin/sh', ['-c', 'for pipe in "$@"; do (: > "$pipe") & done; wait', 'sh', ...pipes], { stdio: 'ignore' })
+    const release = spawn('/bin/sh', ['-c', 'for pipe in "$@"; do sleep 0.5 <> "$pipe" & done; wait', 'sh', ...pipes], { stdio: 'ignore' })
     if (ctx) await closeApp(ctx)
     release.kill('SIGKILL')
     ctx = null

@@ -95,7 +95,7 @@ test('T2080 while a bot picture is held, the API answers others; it is then refu
         expect(ms).toBeGreaterThan(WAIT_MS - 50)
         expect(ms).toBeLessThan(WAIT_MS + QUICK_MS)
 
-        const writer = spawn('/bin/sh', ['-c', 'cat "$1" > "$2"', 'sh', HELD, face])
+        const writer = spawn('/bin/sh', ['-c', 'exec cat "$1" > "$2"', 'sh', HELD, face])
         helpers.push(writer)
         await new Promise((resolve) => setTimeout(resolve, 400))
         expect(writer.exitCode, 'nobody opens the other end any more').toBeNull()

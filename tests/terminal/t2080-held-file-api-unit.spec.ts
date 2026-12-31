@@ -41,7 +41,7 @@ async function served(pipes: string[], work: (served: Served) => Promise<void>):
     const service = new ControlApiService({ store, bots: () => bots, broadcast: () => undefined, terminals: { events: new EventEmitter() } } as never)
     const server = new ControlApiServer({ service, store, appVersion: 't2080', homeDir: path.join(root, 'api') } as never)
     expect(await server.apply({ ...DEFAULT_CONTROL_API, enabled: true, port: 0 })).toMatchObject({ running: true })
-    const release = spawn('/bin/sh', ['-c', `sleep ${HELD_MS / 1000}; for pipe in "$@"; do (: > "$pipe") & done; wait`, 'sh', ...held], { stdio: 'ignore' })
+    const release = spawn('/bin/sh', ['-c', `sleep ${HELD_MS / 1000}; for pipe in "$@"; do sleep 0.5 <> "$pipe" & done; wait`, 'sh', ...held], { stdio: 'ignore' })
     try {
         const { url, token } = JSON.parse(fs.readFileSync(path.join(root, 'api/control-api.json'), 'utf-8')) as { url: string; token: string }
         const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
