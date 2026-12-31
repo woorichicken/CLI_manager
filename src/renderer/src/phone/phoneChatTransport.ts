@@ -2,7 +2,7 @@ import type { AttachResult, BackgroundTaskList, ChatCommand, ChatForkResult, Cha
 import { MAX_ATTACH_BYTES } from '../../../shared/conversation'
 import { PHONE_API } from '../../../shared/phone'
 import type { PluginMentionGroup } from '../../../shared/plugins'
-import { chatPath, getJson, PhoneApiError, postJson, socketUrl } from './api'
+import { chatPath, getJson, MAY_HAVE_ARRIVED, PhoneApiError, postJson, socketUrl } from './api'
 import { reconnectDelay } from './usePhoneTerminal'
 
 /**
@@ -22,11 +22,14 @@ const READ_RETRY_MS = 3_000
 const READ_RETRIES = 5
 
 export function createPhoneChatTransport(onViewOnly?: (message: string) => void, onOpenFile?: (sessionId: string, path: string, line?: number, remote?: boolean) => void): ChatTransport {
+    // a 5xx of the Mac's own names its error; without a name (`api.ts` says «error») a gateway answered in the Mac's place
     const refuse = (error: unknown): ChatSendResult => {
-        const message = error instanceof Error ? error.message : String(error)
+        const message = error instanceof PhoneApiError && !(error.status >= 500 && error.code === 'error') ? error.message : MAY_HAVE_ARRIVED
         if (/view_only|only watch/i.test(message)) onViewOnly?.(message)
         return { status: 'rejected', reason: 'not_running', message }
     }
+    // cut short, or a gateway's JSON with a `status` of its own
+    const sentOr = (result: ChatSendResult | null): ChatSendResult => (result && ['sent', 'queued', 'rejected'].includes(result.status) ? result : refuse(null))
     let pluginTriggers: string[] = []
     // the chips' listeners, told by the chat socket `subscribe` opened for the same session — one socket per chat
     const threadListeners = new Map<string, Set<() => void>>()
@@ -127,7 +130,7 @@ export function createPhoneChatTransport(onViewOnly?: (message: string) => void,
                 socket?.close()
             }
         },
-        send: (sessionId, text, options) => postJson<ChatSendResult>(chatPath(sessionId, 'send'), { ...options, text }).catch(refuse),
+        send: (sessionId, text, options) => postJson<ChatSendResult | null>(chatPath(sessionId, 'send'), { ...options, text }).then(sentOr, refuse),
         cancelQueued: async (sessionId) => {
             await postJson(chatPath(sessionId, 'cancel-queued'), {}).catch(() => undefined)
         },
@@ -136,7 +139,7 @@ export function createPhoneChatTransport(onViewOnly?: (message: string) => void,
             const result = await postJson<{ discarded?: boolean }>(chatPath(sessionId, 'discard-queued'), { id })
             return result.discarded === true
         },
-        sendQueuedNow: (sessionId, id) => postJson<ChatSendResult>(chatPath(sessionId, 'send-queued-now'), { id }).catch(refuse),
+        sendQueuedNow: (sessionId, id) => postJson<ChatSendResult | null>(chatPath(sessionId, 'send-queued-now'), { id }).then(sentOr, refuse),
         // a failed request moves nothing: the text stays where it was
         placeDraftInTerminal: (sessionId, text) =>
             postJson<DraftToTerminalResult>(chatPath(sessionId, 'draft-to-terminal'), { text }).catch((): DraftToTerminalResult => ({ status: 'refused', reason: 'not_running' })),

@@ -4,7 +4,7 @@ import type { ChatSendResult } from '../../../shared/conversation'
 import type { PhoneDocTarget } from '../../../shared/phone'
 import { PHONE_MAX_COMMENT_CHARS } from '../../../shared/phone'
 import { InputBusyNote } from '../components/ChatView/InputBusyNote'
-import { chatPath, getSessions, PhoneApiError, postJson } from './api'
+import { chatPath, getSessions, MAY_HAVE_ARRIVED, PhoneApiError, postJson } from './api'
 import { commentTooLong, routeRefusal, sendOutcome, type SendOutcome } from './docMessages'
 
 /**
@@ -109,7 +109,7 @@ export function DocSendSheet({ text, target: initial, onCancel, onDone, onOpenCh
                 outcome = sendOutcome(result, target)
             } catch (error) {
                 // the server's own gates (view only, the phone switched off) say so; without an answer it may be there already
-                outcome = error instanceof PhoneApiError && !GATEWAY_STATUSES.has(error.status) ? routeRefusal(error.code, error.message) : { kind: 'refused', message: 'No answer from the Mac — this may have arrived. Look at the chat before you send it again.', retry: true, pick: false, openChat: true }
+                outcome = error instanceof PhoneApiError && !GATEWAY_STATUSES.has(error.status) ? routeRefusal(error.code, error.message) : { kind: 'refused', message: MAY_HAVE_ARRIVED, retry: true, pick: false, openChat: true }
                 // Send must not stay aimed at a session that is gone
                 if (error instanceof PhoneApiError && error.code === 'unknown_session') setTarget(null)
             }

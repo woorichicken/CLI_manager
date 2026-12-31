@@ -34,6 +34,8 @@ const posted = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'Co
 
 export const postJson = <T>(path: string, body: unknown, init?: RequestInit): Promise<T> => request<T>(path, { ...init, ...posted(body) })
 
+export const MAY_HAVE_ARRIVED = 'No answer from the Mac — this may have arrived. Look at the chat before you send it again.'
+
 /** What the Mac did with what was sent. Null: not known — no answer, one cut short, or none of its own. */
 export async function sendToMac<T extends { status: string }>(path: string, body: unknown, taken: ReadonlyArray<T['status']>): Promise<T | { status: 'rejected'; reason: 'not_running'; message: string } | null> {
     const sent = await Promise.resolve().then(() => exchange(path, { ...posted(body), signal: writeLimit() })).catch(() => null)
