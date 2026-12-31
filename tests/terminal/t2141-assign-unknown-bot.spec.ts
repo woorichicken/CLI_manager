@@ -10,7 +10,7 @@ import { ItemAssignForm } from '@r/components/Checklists/ItemAssignForm'
 const query = new URLSearchParams(location.search)
 const names = (query.get('bots') ?? '').split(',').filter(Boolean)
 const assigned = []
-Object.assign(window, { assigned, api: { listBots: async () => { if (query.has('unread')) throw new Error('no answer'); return { root: '/bots', bots: names.map(name => ({ name })), incomplete: [] } } } })
+Object.assign(window, { assigned, names, api: { listBots: async () => { if (query.has('unread')) throw new Error('no answer'); return { root: '/bots', bots: names.map(name => ({ name })), incomplete: [] } } } })
 createRoot(document.getElementById('root')).render(
     <ItemAssignForm draftKey="k" here={!query.has('elsewhere')} sessionNames={new Map([['s', 'Session']])} onDone={() => {}} onAssign={async who => { assigned.push(who); return { ok: true } }} />
 )
@@ -51,6 +51,19 @@ test('T2141 many bots are not all listed, and none are said to be none', async (
     await expect(unknown()).toHaveText('No bot named “z” on this Mac.')
     await view.page.getByTestId('checklist-item-assign-save').click()
     await expect.poll(assigned).toEqual(['bot:z'])
+})
+
+test('T2141 a bot made while the form is open is known, one taken away is not', async () => {
+    await open('?bots=keeper')
+    await name().fill('scou')
+    await expect(unknown()).toHaveText('No bot named “scou” on this Mac — it has keeper.')
+    await view.page.evaluate(() => (window as unknown as { names: string[] }).names.splice(0, 1, 'scout'))
+    await name().fill('scout')
+    await expect(unknown()).toHaveCount(0)
+    await name().fill('keeper')
+    await expect(unknown()).toHaveText('No bot named “keeper” on this Mac — it has scout.')
+    await name().fill('')
+    await expect(unknown()).toHaveCount(0)
 })
 
 for (const [why, query] of [['the checklist is on another Mac', '?bots=keeper&elsewhere'], ['the bots could not be read', '?bots=keeper&unread']]) {

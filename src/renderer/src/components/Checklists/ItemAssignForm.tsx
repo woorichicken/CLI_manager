@@ -35,14 +35,16 @@ export function ItemAssignForm({ draftKey, onAssign, current, sessionNames, here
     const [error, setError] = useState<string | null>(null)
     const botTyped = botName.trim() !== ''
     const botValid = !botTyped || isBotName(botName.trim())
-    const [knownBots, setKnownBots] = useState<string[] | null>(null)
+    const askedBot = here && botTyped && botValid ? botName.trim() : null
+    const [noSuchBot, setNoSuchBot] = useState<string | null>(null)
     useEffect(() => {
-        if (!here) return
+        if (askedBot === null) return
         let alive = true
-        readBotNames().then((names) => { if (alive) setKnownBots(names) }).catch(() => {})
+        readBotNames()
+            .then((names) => (names.includes(askedBot) ? null : unknownBotWords(askedBot, names)), () => null)
+            .then((words) => { if (alive) setNoSuchBot(words) })
         return () => { alive = false }
-    }, [here])
-    const unknownBot = botTyped && botValid && knownBots !== null && !knownBots.includes(botName.trim())
+    }, [askedBot])
 
     const keep = (change: { botName?: string; session?: string }): void => void assignDrafts.set(draftKey, { botName, session, ...change })
 
@@ -102,7 +104,7 @@ export function ItemAssignForm({ draftKey, onAssign, current, sessionNames, here
                 </select>
             </label>
             {!botValid && <p className="text-[10px] text-red-300">Lowercase letters, digits and dashes, at most 32.</p>}
-            {unknownBot && <p data-testid="checklist-item-assign-unknown" role="status" className="text-ds-meta text-ds-warning">{unknownBotWords(botName.trim(), knownBots)}</p>}
+            {askedBot !== null && noSuchBot && <p data-testid="checklist-item-assign-unknown" role="status" className="text-ds-meta text-ds-warning">{noSuchBot}</p>}
             {error && <p className="text-[10px] text-red-300">{error}</p>}
             <div className="flex items-center justify-end gap-2">
                 {current && (
