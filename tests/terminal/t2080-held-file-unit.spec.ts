@@ -152,13 +152,14 @@ test('T2080 helpers the system does not end: four at most, the next file is refu
 function filesWithSlow(slow: string): { named: NamedFiles; letGo: () => void } {
     const named = files()
     const read = named.read.bind(named)
-    let open = (): void => undefined
+    let letGo = (): void => undefined
+    const isLetGo = new Promise<void>((resolve) => (letGo = resolve))
     named.read = async (options) => {
         const file = await read(options)
-        if (options.path === slow) await new Promise<void>((resolve) => (open = resolve))
+        if (options.path === slow) await isLetGo
         return file
     }
-    return { named, letGo: () => open() }
+    return { named, letGo }
 }
 
 test('T2080 a slow picture asked for first does not undo what was asked for after it', async () => {
