@@ -109,6 +109,8 @@ const RECOVER_ATTEMPTS = 5
 const RECOVER_RETRY_MS = 500
 /** `ps` reports elapsed time in whole seconds. */
 const START_TIME_TOLERANCE_MS = 3_000
+/** On a busy Mac a daemon can note its start this long after its process began. */
+const LATE_START_MS = 60_000
 /** How long a running daemon whose socket name is gone has to put it back before it is ended (QA-02 race). */
 const RECLAIM_WAIT_MS = 3_000
 /** How long a daemon told to end (SIGTERM) has before it is killed. */
@@ -671,26 +673,33 @@ export class PtyDaemonClient {
      * counts as ours — the sessions it may hold are kept rather than started twice.
      */
     daemonAlive(): boolean {
+        return this.daemonIs() !== null
+    }
+
+    /** Only one that is surely `ours` may be ended. `late`: ours by its command, noted a while after it began. `unanswered`: `ps` did not tell. */
+    private daemonIs(): 'ours' | 'late' | 'unanswered' | null {
         let pid: number
         let identity: { pid?: unknown; protocol?: unknown; startedAtMs?: unknown }
         try {
             pid = Number(fs.readFileSync(path.join(this.paths.dir, 'daemon.pid'), 'utf8').split('\n')[0])
             identity = JSON.parse(fs.readFileSync(path.join(this.paths.dir, 'daemon.identity'), 'utf8'))
         } catch {
-            return false
+            return null
         }
         const startedAtMs = Number(identity?.startedAtMs)
-        if (!Number.isInteger(pid) || pid <= 0 || identity.pid !== pid) return false
-        if (identity.protocol !== PTY_DAEMON_PROTOCOL || !Number.isFinite(startedAtMs)) return false
+        if (!Number.isInteger(pid) || pid <= 0 || identity.pid !== pid) return null
+        if (identity.protocol !== PTY_DAEMON_PROTOCOL || !Number.isFinite(startedAtMs)) return null
         try {
             process.kill(pid, 0)
         } catch {
             // ESRCH: gone. EPERM: another user's process, not a daemon this user started.
-            return false
+            return null
         }
         const running = processIdentity(pid)
-        if (!running) return true
-        return running.command.includes(this.launch.entry) && Math.abs(running.startedAtMs - startedAtMs) <= START_TIME_TOLERANCE_MS
+        if (!running) return 'unanswered'
+        const notedAfterMs = startedAtMs - running.startedAtMs
+        if (!running.command.includes(this.launch.entry) || notedAfterMs < -START_TIME_TOLERANCE_MS || notedAfterMs > LATE_START_MS) return null
+        return notedAfterMs <= START_TIME_TOLERANCE_MS ? 'ours' : 'late'
     }
 
     /** As `list`, of a daemon that listens now: none is started, waited for or ended for it. Null when it does not answer. */
@@ -1021,9 +1030,10 @@ export class PtyDaemonClient {
         try {
             await this.connectExisting()
         } catch (e) {
-            if (!daemonGone(e) || !this.daemonAlive()) throw e
+            const is = daemonGone(e) ? this.daemonIs() : null
+            if (!is) throw e
             if (!this.reclaiming) {
-                this.reclaiming = this.reclaim().finally(() => {
+                this.reclaiming = this.reclaim(is).finally(() => {
                     this.reclaiming = null
                 })
             }
@@ -1037,7 +1047,7 @@ export class PtyDaemonClient {
      * terminals with it — so the daemon that starts next is the only one (Orca ends a stale daemon it identified by its
      * pid file: launch/daemon-stale-kill.ts:91-145, daemon-replacement-preflight.ts:229-231). True when it is back.
      */
-    private async reclaim(): Promise<boolean> {
+    private async reclaim(is: 'ours' | 'late' | 'unanswered' = 'ours'): Promise<boolean> {
         let pid: number
         let relisten: unknown
         try {
@@ -1046,8 +1056,9 @@ export class PtyDaemonClient {
         } catch {
             return false
         }
-        // A daemon from before it understood the signal would take it as «terminate»: it is only waited for.
-        if (relisten === 'SIGUSR1') {
+        // A daemon from before it understood the signal would take it as «terminate»: it is only waited for. So is a
+        // process that is not surely ours: another program may have the pid since a restart of the Mac.
+        if (relisten === 'SIGUSR1' && is === 'ours') {
             try {
                 process.kill(pid, 'SIGUSR1')
             } catch { /* gone meanwhile */ }
@@ -1057,6 +1068,8 @@ export class PtyDaemonClient {
             if (!pidAlive(pid)) return false
             await new Promise((resolve) => setTimeout(resolve, CONNECT_RETRY_MS))
         }
+        if (pidAlive(pid) && (is === 'unanswered' || this.daemonIs() === 'unanswered')) throw new PtyDaemonHostStuckError(pid)
+        if (is !== 'ours') return false
         // Its terminals' process groups, read now: SIGKILL ends the daemon without ending them, and a shell that
         // ignores the hangup would stay outside every app.
         const groups = childProcessGroups(pid)
@@ -1067,7 +1080,7 @@ export class PtyDaemonClient {
         } catch { /* gone */ }
         await waitForExit(pid, RECLAIM_END_WAIT_MS)
         // As Orca (daemon-stale-kill.ts:112-139): identity again before SIGKILL, so a reused pid is never hit.
-        if (pidAlive(pid) && this.daemonAlive()) {
+        if (pidAlive(pid) && this.daemonIs() === 'ours') {
             try {
                 process.kill(pid, 'SIGKILL')
             } catch { /* gone */ }
