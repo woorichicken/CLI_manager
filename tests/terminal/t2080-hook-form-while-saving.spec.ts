@@ -196,6 +196,7 @@ for (const [which, begin] of Object.entries(SAVES_BEGUN_BEFORE)) {
         await page.evaluate(() => { const { world } = window as any; world.slow = false; world.written() })
         await page.waitForTimeout(200)
         await expect(page.locator('[data-intro-film]')).toHaveCount(0)
+        if (which.includes('refused')) await expect(page.getByTestId('settings-save-note')).toHaveText(/Claude account could not be saved/)
         await answer({ ok: false, message: REFUSED })
         await expect(page.getByTestId('text-hook-problem')).toHaveText(REFUSED)
         await expect(page.getByTestId('text-hook-problem')).toBeVisible()
@@ -203,6 +204,24 @@ for (const [which, begin] of Object.entries(SAVES_BEGUN_BEFORE)) {
         await expect(page.getByTestId('text-hook-name')).toBeFocused()
     })
 }
+
+test('T2080 the foot of Settings says that the Claude account was refused only while that is so', async () => {
+    const { page } = view
+    const note = page.getByTestId('settings-save-note')
+    await page.getByTestId('text-hook-back').click()
+    await SAVES_BEGUN_BEFORE['Save, with a Claude account that is refused']()
+    await expect(page.getByTestId('local-claude-account-error')).toBeVisible()
+    await expect(note, 'Agents says it itself').toHaveCount(0)
+    await page.getByTestId('settings-category-general').click()
+    await expect(note).toHaveText('The Claude account could not be saved. See Agents.')
+
+    await page.evaluate(() => { (window as any).world.accountRefused = false })
+    await page.getByTestId('settings-category-agents').click()
+    await page.getByTestId('local-claude-account-name').press('Enter')
+    await expect(page.getByTestId('local-claude-account-error')).toHaveCount(0)
+    await page.getByTestId('settings-category-general').click()
+    await expect(note).toHaveCount(0)
+})
 
 test('T2080 the other tabs are back once a hook is saved, on the tab it was saved from when the rest is refused', async () => {
     const { page } = view

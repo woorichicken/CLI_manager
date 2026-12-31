@@ -299,6 +299,9 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
     const loopNowRef = useRef(loopConfig)
     loopNowRef.current = loopConfig
 
+    // the account says it itself on Agents
+    const failureSaid = saveFailed ?? (claudeAccount.error && activeCategory !== 'agents' ? 'claude-account' : null)
+
     /** Save, with `also` set; onSaved runs once everything is saved, just before Settings closes. */
     const handleSave = async (also: Partial<UserSettings> = {}, onSaved?: () => void) => {
         if (saveHeld) return
@@ -2096,7 +2099,7 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
                     <div className="flex items-center justify-end gap-2 p-4 border-t border-white/10">
                         {saveHeld
                             ? <SettingsSaveNote key={saveHeld} held={saveHeld} onRetry={() => readSaved(SAVED_PARTS.filter(part => readParts[part] === 'failed'))} />
-                            : saveFailed && <SettingsSaveNote failed={saveFailed} />}
+                            : failureSaid && <SettingsSaveNote failed={failureSaid} />}
                         <Button
                             onClick={onClose}
                         >
@@ -2105,7 +2108,7 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
                         <Button variant="primary"
                             onClick={() => void handleSave()}
                             disabled={saveHeld !== null}
-                            aria-describedby={saveHeld || saveFailed ? 'settings-save-note' : undefined}
+                            aria-describedby={saveHeld || failureSaid ? 'settings-save-note' : undefined}
                         >
                             Save
                         </Button>
