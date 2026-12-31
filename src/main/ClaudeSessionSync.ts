@@ -36,6 +36,8 @@ const MAX_DEPTH = 3
 /** A program shows itself this soon after the line that starts it, a launcher that signs in first included. */
 const STARTS_WITHIN_MS = 60_000
 const LOOK_AGAIN_MS = 20_000
+/** `ps` tells a start in whole seconds. */
+const START_SLACK_MS = 3_000
 
 interface RegistryEntry {
     pid: number
@@ -104,6 +106,7 @@ export interface ClaudeSessionSyncDeps {
 export interface ProcessRow {
     ppid: number
     argv: string
+    startedAt?: number
 }
 
 export class ClaudeSessionSync {
@@ -218,7 +221,7 @@ export class ClaudeSessionSync {
             for (const entry of unplaced) {
                 // no words of it in this table
                 if (entry.home && !processes.has(entry.pid)) continue
-                this.placements.set(placementKey(entry), place(entry.pid, processes, ptyPids))
+                this.placements.set(placementKey(entry), isLeftOver(entry, processes.get(entry.pid)) ? null : place(entry.pid, processes, ptyPids))
             }
         }
 
@@ -393,6 +396,11 @@ function placementKey(entry: RegistryEntry): string {
     return `${entry.pid}:${entry.startedAt}`
 }
 
+/** The program that has the pid is no Claude and began after the file was written: its Claude is gone. */
+function isLeftOver(entry: RegistryEntry, row: ProcessRow | undefined): boolean {
+    return row?.startedAt !== undefined && entry.startedAt > 0 && row.startedAt > entry.startedAt + START_SLACK_MS && agentOf(row) !== 'claude'
+}
+
 function isAlive(pid: number): boolean {
     try {
         process.kill(pid, 0)
@@ -433,15 +441,15 @@ function agentOf(row: ProcessRow): 'codex' | 'claude' | null {
 
 function readProcesses(): Promise<Map<number, ProcessRow>> {
     return new Promise((resolve) => {
-        execFile('ps', ['-axww', '-o', 'pid=,ppid=,args='], { maxBuffer: 32 * 1024 * 1024, env: PS_ENV, ...COMMAND_LIMIT }, (error, stdout) => {
+        execFile('ps', ['-axww', '-o', 'pid=,ppid=,lstart=,args='], { maxBuffer: 32 * 1024 * 1024, env: PS_ENV, ...COMMAND_LIMIT }, (error, stdout) => {
             const processes = new Map<number, ProcessRow>()
             if (error) {
                 resolve(processes)
                 return
             }
             for (const line of stdout.split('\n')) {
-                const match = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line)
-                if (match) processes.set(Number(match[1]), { ppid: Number(match[2]), argv: match[3].trim() })
+                const match = /^\s*(\d+)\s+(\d+)\s+(?:(\w{3} \w{3} [ \d]\d [\d:]{8} \d{4})\s+)?(.+)$/.exec(line)
+                if (match) processes.set(Number(match[1]), { ppid: Number(match[2]), argv: match[4].trim(), ...(match[3] ? { startedAt: Date.parse(match[3]) } : {}) })
             }
             resolve(processes)
         })
