@@ -3059,8 +3059,8 @@ export class ControlApiService {
         let output: ApiOutput
         try {
             output = await this.readOutput(sessionId, {
-                // seen while its subagents ran: that is not having read how the work ended
-                lines: input.lines, mode: 'screen', client: input.client, caller: agentsRun ? undefined : input.caller, controlledOnly: true
+                // only a wait that saw the end has read how the work ended
+                lines: input.lines, mode: 'screen', client: input.client, caller: timedOut || input.signal?.aborted ? undefined : input.caller, controlledOnly: true
             })
         } finally {
             checkWait()

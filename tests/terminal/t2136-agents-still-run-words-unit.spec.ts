@@ -96,7 +96,7 @@ async function world(relations: [string, string][], panes: Record<string, [numbe
         give: (from: string, to: string): void => teller.noteInput(to, from, now),
         read: (from: string, to: string): void => noteSessionRead(to, from),
         /** `from` waits on `to` through the real service, for real seconds. */
-        wait: async (from: string, to: string, timeoutMs: number) => {
+        wait: async (from: string, to: string, timeoutMs: number, more: { quietMs?: number; signal?: AbortSignal } = {}) => {
             const service = new ControlApiService({
                 store: new Map([['workspaces', [{ id: 'w', name: 'w', path: '/tmp', sessions: ids.map((id) => ({ id, name: id, cliToolName: 'claude' })) }]]]),
                 mirror, broadcast() {}, hookStatus: () => null, relations: { list: () => [], forget() {} }, noteSessionRead: (id: string, caller?: string) => noteSessionRead(id, caller),
@@ -104,7 +104,7 @@ async function world(relations: [string, string][], panes: Record<string, [numbe
             } as unknown as ControlApiDeps)
             const [began, before] = [realNow(), now]
             Date.now = () => before + realNow() - began
-            const { timedOut, session: { state } } = await service.waitForIdle(to, { timeoutMs, caller: from })
+            const { timedOut, session: { state } } = await service.waitForIdle(to, { timeoutMs, caller: from, ...more })
             // whole seconds again: `pass` looks every third one
             now = Math.ceil(Date.now() / 1000) * 1000
             Date.now = () => now
@@ -337,4 +337,41 @@ test('T2136 a wait that saw the end is the word on it: no line after', async () 
     expect(await w.wait('lead', 'worker', 2500)).toEqual({ timedOut: false, state: 'idle' })
     await w.pass(60)
     expect(w.lines).toEqual([])
+})
+
+for (const [name, timeoutMs, quietMs] of [['a wait shorter than a pause', 1000, undefined], ['a wait that asks for a longer pause than its time', 2500, 5000]] as const) {
+    test(`T2136 ${name} times out over running subagents: the line still comes, once`, async () => {
+        const w = await given([120, 40])
+        await w.show('worker', WAITS_120, 2, true)
+        expect((await w.wait('lead', 'worker', timeoutMs, { quietMs })).timedOut).toBe(true)
+        await w.show('worker', FINISHED, 60)
+        expect(w.lines).toHaveLength(1)
+        await w.pass(120)
+        expect(w.lines).toHaveLength(1)
+    })
+}
+
+test('T2136 a wait too short to see that the work is over leaves the line, and one that saw it takes it', async () => {
+    const w = await given()
+    await w.show('worker', FINISHED, 1)
+    expect((await w.wait('lead', 'worker', 1000)).timedOut).toBe(true)
+    await w.pass(60)
+    expect(w.lines).toHaveLength(1)
+
+    const seen = await given()
+    await seen.show('worker', FINISHED, 1)
+    expect((await seen.wait('lead', 'worker', 1000)).timedOut).toBe(true)
+    expect((await seen.wait('lead', 'worker', 2500)).timedOut).toBe(false)
+    await seen.pass(60)
+    expect(seen.lines).toEqual([])
+})
+
+test('T2136 a wait whose caller left got no answer: the line still comes', async () => {
+    const w = await given([120, 40])
+    await w.show('worker', WAITS_120, 3, true)
+    const caller = new AbortController()
+    setTimeout(() => caller.abort(), 1200)
+    await w.wait('lead', 'worker', 2500, { signal: caller.signal })
+    await w.show('worker', FINISHED, 60)
+    expect(w.lines).toHaveLength(1)
 })
