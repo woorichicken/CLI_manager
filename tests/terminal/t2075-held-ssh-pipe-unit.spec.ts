@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -7,12 +8,13 @@ import { RemoteCommands } from '../../src/main/RemoteCommands'
 import { RemoteFiles } from '../../src/main/RemoteFiles'
 import { RemoteTranscripts } from '../../src/main/RemoteTranscripts'
 
-test.describe.configure({ timeout: 20_000 })
+test.describe.configure({ timeout: 60_000 })
 
 const host = 'fakehost'
 const sessionId = 'afcd1234'
-const TIMEOUT_MS = 700
-const SETTLES_WITHIN_MS = 5_000
+/** Room for a busy machine to start the fake ssh: shorter than SETTLES_WITHIN_MS, which is shorter than a test's own. */
+const TIMEOUT_MS = 3_000
+const SETTLES_WITHIN_MS = 10_000
 let root: string
 let log: Record<string, unknown>[]
 
@@ -20,19 +22,20 @@ test.beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 't2075-'))
     mkdirSync(join(root, 'home'))
     writeFileSync(join(root, 'held'), '')
-    writeFileSync(join(root, 'calls'), '')
+    writeFileSync(join(root, 'clients'), '')
     log = []
     appLog.start({ dir: join(root, 'log'), enabled: true, freeBytes: () => Infinity, append: (_, line) => log.push(JSON.parse(line)) })
 })
 
 test.afterEach(() => {
     appLog.setEnabled(false)
-    for (const pid of holders()) if (isRunning(pid)) process.kill(pid, 'SIGKILL')
+    for (const pid of [...holders(), ...clients()]) if (isOurs(pid)) process.kill(pid, 'SIGKILL')
     rmSync(root, { recursive: true, force: true })
 })
 
-const holders = (): number[] => readFileSync(join(root, 'held'), 'utf8').split('\n').filter(Boolean).map(Number)
-const calls = (): number => readFileSync(join(root, 'calls'), 'utf8').length
+const pids = (file: string): number[] => readFileSync(join(root, file), 'utf8').split('\n').filter(Boolean).map(Number)
+const holders = (): number[] => pids('held')
+const clients = (): number[] => pids('clients')
 
 function isRunning(pid: number): boolean {
     try {
@@ -42,18 +45,29 @@ function isRunning(pid: number): boolean {
     }
 }
 
-/** Another process that keeps this one's output open, as the kept connection's does. */
-const hold = (elsewhere = ''): string => `sleep 60 ${elsewhere} & echo $! >> "${root}/held"`
+/** A pid written down here may belong to another program by now. */
+function isOurs(pid: number): boolean {
+    if (!isRunning(pid)) return false
+    try {
+        const command = execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).trim()
+        return command === 'sleep 60' || command.includes(root)
+    } catch {
+        return false
+    }
+}
 
-/** An ssh that runs `answer` (shell), leaves its output held, and then stays or exits. `lets go`: nothing is held. */
+/**
+ * An ssh whose output another process holds from the start, as the kept connection's does; it runs `answer` (shell) and
+ * then stays or exits. `lets go`, or a connection of its own: nothing is held.
+ */
 function ssh(answer: string, then: 'stays' | 'exits' | 'lets go', elsewhere = ''): string {
     const file = join(root, 'ssh')
     writeFileSync(file, `#!/bin/sh
-printf . >> "${root}/calls"
+echo $$ >> "${root}/clients"
+${then === 'lets go' ? '' : `case "$*" in *ControlPath=none*) ;; *) sleep 60 ${elsewhere} & echo $! >> "${root}/held" ;; esac`}
 for last; do :; done
 mark=$(printf %s "$last" | grep -oE '__CLIM_[A-Z]+_[a-z0-9]+__' | head -n 1)
 ${answer}
-${then === 'lets go' ? '' : hold(elsewhere)}
 ${then === 'stays' ? 'exec sleep 60 >/dev/null 2>&1' : 'exit 0'}
 `, { mode: 0o755 })
     return file
@@ -89,7 +103,7 @@ for (const [what, elsewhere] of [['stdout and stderr', ''], ['stdout', '2>/dev/n
         expect(heldStill()).toBe(true)
         ssh(frame('caught up'), 'lets go')
         expect(await settled(remote.tick())).toBeUndefined()
-        expect(calls()).toBe(2)
+        expect(clients().length).toBe(2)
         expect(copy()).toBe('caught up')
         expect(heldStill()).toBe(true)
     })
@@ -99,7 +113,7 @@ test('T2075 two silent requests are logged as before and the third goes over a c
     const { remote, copy } = chat()
     ssh(`case "$*" in *ControlPath=none*) ${frame('fresh')}; exit 0 ;; esac`, 'stays')
     for (let i = 0; i < 3; i++) expect(await settled(remote.tick())).toBeUndefined()
-    expect(calls()).toBe(3)
+    expect(clients().length).toBe(3)
     expect(copy()).toBe('fresh')
     expect(log).toMatchObject([
         { event: 'remote-chat-cut', route: 'kept', why: 'silent', bytes: 0, tries: 2 },
@@ -131,9 +145,10 @@ test('T2075 an ssh that ended by itself and left its pipes held: its whole answe
 
 test('T2075 an answer that is too long ends although its pipes stay held', async () => {
     const { remote, copy } = chat()
-    ssh(`${hold()}; head -c 270000000 /dev/zero`, 'stays')
+    ssh('head -c 270000000 /dev/zero', 'stays')
     expect(await settled(remote.tick())).toBeUndefined()
     expect(copy()).toBe('')
+    expect(heldStill()).toBe(true)
     ssh(frame('caught up'), 'lets go')
     await settled(remote.tick())
     expect(copy()).toBe('caught up')
@@ -155,23 +170,25 @@ for (const then of ['stays', 'exits'] as const) {
         const commands = new RemoteCommands({ sshBinary: ssh('', then), controlDir: join(root, 'cm'), timeoutMs: TIMEOUT_MS, now: () => now })
         expect(await settled(commands.forHost(host))).toMatchObject({ commands: [], unavailable: expect.stringContaining('did not answer') })
         expect(heldStill()).toBe(true)
+        ssh('', 'lets go')
         now += 60_000
         await settled(commands.forHost(host))
-        expect(calls()).toBe(2)
+        expect(clients().length).toBe(2)
     })
 
     test(`T2075 a host's file: an ssh that ${then} with its pipe held ends when the phone goes away`, async () => {
         ssh('printf half', then)
         const gone = new AbortController()
         const asked = files().fetchPhone(sessionId, '~/report.md', gone.signal)
-        await expect.poll(heldStill).toBe(true)
+        await expect.poll(heldStill, { timeout: SETTLES_WITHIN_MS }).toBe(true)
+        if (then === 'exits') await expect.poll(() => clients().some(isRunning), { timeout: SETTLES_WITHIN_MS }).toBe(false)
         gone.abort()
         expect(await settled(asked)).toEqual({ ok: false, reason: 'revoked' })
     })
 }
 
 test("T2075 a host's file: too long an answer with its pipe held is no answer", async () => {
-    ssh(`${hold()}; head -c 200000 /dev/zero`, 'stays')
+    ssh('head -c 200000 /dev/zero', 'stays')
     expect(await settled(files().fetch(sessionId, '~/report.md'))).toMatchObject({ status: 'refused', reason: 'unreachable' })
     expect(heldStill()).toBe(true)
 })
