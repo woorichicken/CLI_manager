@@ -155,6 +155,7 @@ export class CronChangedError extends Error {
 export interface CronServiceDeps {
     store: CronStore
     /** Opens a session the way the Control API does (ControlApiService.openSession). */
+    hasFolder?(path: string): boolean
     openSession(input: { path: string; template?: string; command?: string; name: string; prompt: string; hidden?: boolean }): Promise<OpenedSession>
     loops(): LoopState
     /**
@@ -661,7 +662,16 @@ export class CronService {
         return { crons: this.views(runs), runs: runs.slice(0, 100) }
     }
 
+    private missingFolder(input: CronInput, before?: CronJob): string | null {
+        const folder = typeof input.cwd === 'string' ? input.cwd.trim() : ''
+        const mode = input.mode ?? before?.mode ?? 'new'
+        if (!folder || mode !== 'new' || folder === before?.cwd || !this.deps.hasFolder || this.deps.hasFolder(folder)) return null
+        return `cwd: there is no folder ${folder} on this Mac`
+    }
+
     create(input: CronInput, createdBy: string): Checked<{ cron: CronView }> {
+        const missing = this.missingFolder(input)
+        if (missing) return { ok: false, message: missing }
         const made = this.deps.store.create(input, createdBy, this.now())
         return made.ok ? { ok: true, cron: this.view(made.job) } : made
     }
@@ -675,6 +685,8 @@ export class CronService {
         if (!job) return { ok: false, message: 'no such job' }
         const edited = seen && this.deps.store.edited(job, input, this.now())
         if (edited?.ok && putsOverAChange(seen!, job, edited.job)) return { ok: false, message: 'the job was changed meanwhile', changed: this.view(job) }
+        const missing = this.missingFolder(input, job)
+        if (missing) return { ok: false, message: missing }
         const updated = this.deps.store.update(job.id, input, this.now())
         if (updated.ok) this.cancelTidyWaits('changed', job.id)
         return updated.ok ? { ok: true, cron: this.view(updated.job) } : updated
