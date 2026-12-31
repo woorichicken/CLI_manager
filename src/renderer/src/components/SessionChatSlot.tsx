@@ -2,6 +2,7 @@ import { MessageSquareText, X } from 'lucide-react'
 import type { ChatPreferences, ThreadOrigin } from '../../../shared/conversation'
 import { useEffect, useRef } from 'react'
 import { forgetReturnedPrompt } from './ChatView'
+import { forgetAttachments } from './ChatView/attachmentStore'
 import { ThreadSessionChat } from './ChatView/ThreadSessionChat'
 import { setSessionPeek, setSessionViewMode, useSessionPeek, useSessionViewMode } from '../hooks/useSessionViewMode'
 import { electronChatTransport } from '../utils/electronChatTransport'
@@ -52,7 +53,10 @@ export function SessionChatSlot({
     isThread?: boolean
 }) {
     // this slot lives as long as the session: its Stop latch goes with it (review r2 #8)
-    useEffect(() => () => forgetReturnedPrompt(sessionId), [sessionId])
+    useEffect(() => () => {
+        forgetReturnedPrompt(sessionId)
+        forgetAttachments(sessionId)
+    }, [sessionId])
     const mode = useSessionViewMode(sessionId)
     const peek = useSessionPeek(sessionId)
     // a switch from its terminal while it is on screen is the person's, whoever put it there
