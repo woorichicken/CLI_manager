@@ -172,15 +172,40 @@ export function isInputBoxRule(trimmed: string): boolean {
     return INPUT_BOX_RULE.test(trimmed) || BOX_LABELED_RULE.test(trimmed)
 }
 
+/** agy's row for a command it runs in the background: `● [15:53:48] sleep 70 … running` (1.6.5, recorded). */
+const AGY_TASK_ROW = /^\s+\S \[\d\d:\d\d:\d\d\] /
+
+/**
+ * The bottom and top rule of the input box, looked for from the last row up. agy lists its background commands between
+ * the box and one more rule: that rule is not the box's. The box's own edge starts at the first column; a rule pasted
+ * into a draft is indented. With the box's top edge out of view, the last two rules are returned as they are.
+ */
+export function inputBoxRules(rows: readonly string[]): number[] {
+    const rules: number[] = []
+    let underTasks: number | undefined
+    for (let row = rows.length - 1; row >= 0 && rules.length < 2; row--) {
+        if (!isInputBoxRule(rows[row].trim())) continue
+        const pasted = /^\s/.test(rows[row])
+        if (underTasks !== undefined && pasted) continue
+        if (rules.length === 1 && underTasks === undefined && row + 1 < rules[0] && !pasted
+            && rows.slice(row + 1, rules[0]).every((line) => AGY_TASK_ROW.test(line))) underTasks = rules.pop()
+        rules.push(row)
+    }
+    return underTasks !== undefined && rules.length === 1 ? [underTasks, ...rules] : rules
+}
+
+/** agy lists a background command it still runs under its input box. */
+export function listsAgyTasks(rows: readonly string[]): boolean {
+    const last = rows.findLastIndex((row) => isInputBoxRule(row.trim()))
+    return last > 0 && AGY_TASK_ROW.test(rows[last - 1])
+}
+
 /**
  * The last two rules with a prompt row (`❯` Claude · `>` agy · `›` Codex) between them, any further rows indented
  * (a wrapped draft). agy's echoed prompt sits under a rule too, but what follows it is the turn, not indented.
  */
 function promptBox(rows: readonly string[]): { top: number; bottom: number; first: string } | null {
-    const rules: number[] = []
-    for (let row = rows.length - 1; row >= 0 && rules.length < 2; row--) {
-        if (isInputBoxRule(rows[row].trim())) rules.push(row)
-    }
+    const rules = inputBoxRules(rows)
     if (rules.length < 2) return null
     const [bottom, top] = rules
     const [first, ...rest] = rows.slice(top + 1, bottom).filter((row) => row.trim() !== '')
@@ -354,10 +379,7 @@ const NOTHING_TO_READ = /^[\s─-╿▀-▟·•…⎿⏺❯>|]*$/
 
 /** Where an agent's input box starts (its top rule), or -1 when the screen has none. */
 function inputBoxTop(rows: string[]): number {
-    const rules: number[] = []
-    for (let row = rows.length - 1; row >= 0 && rules.length < 2; row--) {
-        if (isInputBoxRule(rows[row].trim())) rules.push(row)
-    }
+    const rules = inputBoxRules(rows)
     return rules.length === 2 ? rules[1] : -1
 }
 

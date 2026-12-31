@@ -71,7 +71,7 @@ import {
     WorkspaceFolder
 } from '../shared/types'
 import { TerminalManager } from './TerminalManager'
-import { isInputBoxRule } from './screenLines'
+import { isInputBoxRule, listsAgyTasks } from './screenLines'
 import { holdsOnly, holdsWords, MIN_QUIET_MS, showsTailOf, TerminalMirror } from './TerminalMirror'
 import { SessionRelations } from './SessionRelations'
 import { SessionFolders, SESSION_FOLDERS_CHANNEL } from './SessionFolders'
@@ -3740,9 +3740,12 @@ export class ControlApiService {
         const caughtUp = (await this.deps.mirror.flush(sessionId)) !== false
         const agent = this.agentOf(sessionId)
         const mayHoldDraft = caughtUp ? this.hasDraft(sessionId, agent) : !!agent && !this.deps.mirror.hasExited(sessionId)
-        const draft = mayHoldDraft && !(await this.onlyShellLeft(sessionId))
+        const taskRuns = caughtUp && agent === 'agy' && !this.deps.mirror.hasExited(sessionId) && listsAgyTasks(this.deps.mirror.screen(sessionId))
+        const agentLeft = (mayHoldDraft || taskRuns) && !(await this.onlyShellLeft(sessionId))
+        const draft = mayHoldDraft && agentLeft
         if (draft && !caughtUp) throw new ControlApiError(409, SCREEN_BEHIND_CODE, SCREEN_BEHIND_KEEPS_SESSION)
         if (draft || this.deps.terminals.personTypedSince(sessionId, closeSince)) throw inputBusy(DRAFT_KEEPS_SESSION)
+        if (taskRuns && agentLeft) throw inputBusy(TASK_KEEPS_SESSION)
         return this.closeSession(sessionId, handTo)
     }
 
@@ -5671,6 +5674,8 @@ const SCREEN_BEHIND_KEEPS_SESSION = "This app's copy of the screen has not caugh
     + 'Look at the terminal itself. To close it all the same, only if the user agreed: force: true (MCP), --force (clim), or no refuseDraft (REST).'
 const DRAFT_KEEPS_SESSION = 'The input box has text someone was typing, so the session was not closed. Send or clear it first. '
     + 'To discard it, only if the user agreed: force: true (MCP), --force (clim), or no refuseDraft (REST).'
+const TASK_KEEPS_SESSION = 'Antigravity is still running a command in the background, so the session was not closed. Wait for it to finish. '
+    + 'To stop it, only if the user agreed: force: true (MCP), --force (clim), or no refuseDraft (REST).'
 
 /** A key that adds to the line in the input, or completes it. */
 const EDITS_THE_LINE = /^[\t\p{L}\p{N}\p{P}\p{S} ]$/u
