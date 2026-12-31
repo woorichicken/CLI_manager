@@ -1513,6 +1513,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     onWorkspaceRemoving: (id) => endedSessions.finishWhere((_session, workspaceId) => workspaceId === id),
     closedMemos,
     memoStarred: (sessionId, stars) => broadcast('memo-starred', { sessionId, stars }),
+    hasDelegatedWork: (sessionId) => finishedSessions?.hasDelegatedWork(sessionId) === true,
     onSessionForgotten: (sessionId, handTo) => {
         closedMemos.keep(sessionById(sessionId), workspaceNameOf(sessionId))
         noteStarsOfClosing(sessionId)

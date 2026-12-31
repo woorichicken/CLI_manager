@@ -317,3 +317,21 @@ test('T2208 a checklist question with no answer yet keeps the session its answer
         expect(await it.plain((await asked()).id)).toBe('closed')
     } finally { await it.stop() }
 })
+
+test('T2209 a work session waiting for work it gave stays until the result is in', async ({}, info) => {
+    const it = await served(info.outputPath('home'))
+    try {
+        const id = await it.open()
+        it.live.delegated = true
+        expect(await it.close(id)).toBe('unsafe_close delegated_work')
+        it.live.delegated = false
+        expect(await it.close(id)).toBe('closed')
+
+        const ended = await it.open()
+        Object.assign(it.live, { delegated: true, agentLeft: true })
+        expect(await it.close(ended)).toBe('closed')
+        it.live.agentLeft = false
+        expect(await it.plain(await it.open())).toBe('closed')
+        expect(await it.unlessDraft(await it.open())).toBe('closed')
+    } finally { await it.stop() }
+})

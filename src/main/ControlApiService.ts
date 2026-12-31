@@ -880,6 +880,8 @@ export interface ControlApiDeps {
     askOwner?: (macId: string, request: OwnerRequest) => Promise<OwnerCallResult>
     conversations?: () => AgentConversations
     onSessionForgotten?: (sessionId: string, handTo?: string) => void
+    /** Work it gave another session has not come back (decision 0037). */
+    hasDelegatedWork?: (sessionId: string) => boolean
     /** A session of the workspace was ended and still waits for Undo (decision 0036): its ephemeral workspace stays. */
     holdsWorkspace?: (workspaceId: string) => boolean
     checkingHome?: () => boolean
@@ -3719,9 +3721,9 @@ export class ControlApiService {
         this.clearAiControl(sessionId)
     }
 
-    /** Certainly only a shell is in front, here or on its Mac: what the ended agent left on screen is nobody's draft. */
+    /** Certainly only a shell is in front, here or on its Mac: what the ended agent left on screen is nobody's draft, and no result reaches it. */
     async agentLeft(sessionId: string): Promise<boolean> {
-        if (!this.hasDraft(sessionId, this.agentOf(sessionId))) return false
+        if (!this.hasDraft(sessionId, this.agentOf(sessionId)) && !this.deps.hasDelegatedWork?.(sessionId)) return false
         return this.findSession(sessionId)?.session.remote
             ? (await this.deps.remoteForegroundReader?.(sessionId, FOREGROUND_READ_MS).catch(() => null)) === 'shell'
             : this.onlyShellLeft(sessionId)
@@ -3761,6 +3763,9 @@ export class ControlApiService {
         if (question) refuse('question_open', `Item #${question.n} of checklist "${question.checklist.title}" still needs an answer that goes to this session. Have it answered, assign the item to yourself, or cancel it if it is no longer needed.`)
         if (!agentLeft && this.hasDraft(sessionId, this.agentOf(sessionId))) {
             refuse('draft', 'The input box holds text, and whose it is is not known. Read the screen: send or clear it only if you typed it, otherwise leave the session open and say so.')
+        }
+        if (!agentLeft && this.deps.hasDelegatedWork?.(sessionId)) {
+            refuse('delegated_work', 'It waits for a result of work it gave to another session. Close it once that result has reached it.')
         }
         this.closeSession(sessionId)
         return { ok: true }
