@@ -879,7 +879,7 @@ export interface ControlApiDeps {
     /** Asks the Mac that owns something to change it, once. */
     askOwner?: (macId: string, request: OwnerRequest) => Promise<OwnerCallResult>
     conversations?: () => AgentConversations
-    onSessionForgotten?: (sessionId: string) => void
+    onSessionForgotten?: (sessionId: string, handTo?: string) => void
     /** A session of the workspace was ended and still waits for Undo (decision 0036): its ephemeral workspace stays. */
     holdsWorkspace?: (workspaceId: string) => boolean
     checkingHome?: () => boolean
@@ -3779,7 +3779,7 @@ export class ControlApiService {
         this.deps.terminals.killTerminal(sessionId)
         this.deps.mirror.detach(sessionId)
         this.hostFileFolders.delete(sessionId)
-        this.deps.onSessionForgotten?.(sessionId)
+        this.deps.onSessionForgotten?.(sessionId, handTo)
         this.deps.terminals.forgetSession(sessionId)
         this.lastEscapeAt.delete(sessionId)
         this.commandAt.delete(sessionId)

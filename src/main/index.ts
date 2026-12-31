@@ -1513,7 +1513,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     onWorkspaceRemoving: (id) => endedSessions.finishWhere((_session, workspaceId) => workspaceId === id),
     closedMemos,
     memoStarred: (sessionId, stars) => broadcast('memo-starred', { sessionId, stars }),
-    onSessionForgotten: (sessionId) => {
+    onSessionForgotten: (sessionId, handTo) => {
         closedMemos.keep(sessionById(sessionId), workspaceNameOf(sessionId))
         noteStarsOfClosing(sessionId)
         approvalAlerts.forget(sessionId)
@@ -1544,7 +1544,7 @@ const controlApiService: ControlApiService = new ControlApiService({
         terminalEventLog.forget(sessionId)
         recentSessions.forget(sessionId)
         sessionTabs.forget(sessionId)
-        inbox.forget(sessionId)
+        inbox.forget(sessionId, handTo)
         notices.forget(sessionId)
         conversationService.forget(sessionId)
         apiInputs.forget(sessionId)
