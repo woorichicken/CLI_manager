@@ -133,7 +133,7 @@ last-reviewed: 2026-12-05
     },
     "ci-green": {
       "where": "manual",
-      "desc": "이 커밋의 PR CI 두 작업이 모두 초록 — `checks`(Ubuntu: 시크릿·위생·loop-counter·typecheck)와 `verify`(macOS: build·audit critical·ci.yml 의 터미널 시험·pnpm test:perf), `gh pr checks <PR>`. 하나만 초록이면 초록이 아니다. 취소(25분 시간 초과)는 초록이 아니다. PR 이 없거나 Actions 를 못 쓰면 로컬 CI 로 갈음한다 — 다른 macOS 기계(맥미니)에서 깨끗이 clone 한 이 커밋으로 ci.yml 단계를 같은 순서·같은 판(Node 22 · pnpm 10)으로 전부 돌리고(두 작업의 단계 전부 — ci.yml 의 시험 목록과 pnpm test:perf 포함, 하나라도 빠지면 미증명), main 을 머지한 커밋이어야 한다. record note 에 「local CI」·기계·단계별 종료코드·로그 경로"
+      "desc": "이 커밋의 PR CI 두 작업이 모두 초록 — `checks`(Ubuntu: 시크릿·위생·loop-counter·typecheck)와 `verify`(macOS: build·audit critical·ci.yml 의 터미널 시험·pnpm test:perf), `gh pr checks <PR>`. 하나만 초록이면 초록이 아니다. 취소(25분 시간 초과)는 초록이 아니다. PR 이 없거나 Actions 를 못 쓰면 로컬 CI 로 갈음한다 — 다른 macOS 기계(맥미니)에서 깨끗이 clone 한 이 커밋으로 ci.yml 단계를 같은 순서·같은 판(Node 22 · pnpm 10)으로 전부 돌리고(두 작업의 단계 전부 — ci.yml 의 시험 목록과 pnpm test:perf 포함, 하나라도 빠지면 미증명), main 을 머지한 커밋이어야 한다. record note 에 「local CI」·기계·단계별 종료코드·로그 경로. **PR 의 검사(`pull_request`)와 main 자기 검사(`push`)는 따로 보고 둘 다 적는다.** 돈 단계가 0 인 작업은 안 돈 것이다(맥을 못 받음) — 초록도 빨강도 아니라 미증명. 다른 맥이 대신 돌렸으면 어느 커밋을, 무엇을 돌렸고 무엇을 안 돌렸는지 적는다"
     },
     "e2e-changed": {
       "where": "manual",
@@ -240,3 +240,4 @@ last-reviewed: 2026-12-05
 | 2026-12-03 | `ci-green` 을 로컬 CI(맥미니에서 ci.yml 단계 전부)로도 채울 수 있게 함 — 기준은 낮추지 않음: 단계·판·시험 9종이 같아야 하고 main 머지본이어야 한다 | 사용자 결정 「맥미니 CI 인정」 — PR 전이나 GitHub Actions 를 못 쓸 때도 판정하려고. 12-03 맥미니 시험 실행에서 ci.yml 단계가 SSH 로 그대로 돌았다(T31 Electron 포함) |
 | 2026-12-05 | `e2e-changed` 가 무엇을 돌리는지를 기능 지도(`docs/verification/`)의 「증명」 칸으로 이음 — 관문을 빼거나 확신 단계를 내리지 않음, 지도 없는 영역은 예전대로 AGENTS.md 표 | 사람 요청 「CLI Manager 에도 검증 체계」(verify-system 적용) — 어느 스펙이 그 기능을 증명하는지 세션마다 다시 찾지 않게 |
 | 2026-12-27 | `ci-green` 이 보는 것을 두 작업(`checks` Ubuntu · `verify` macOS)으로 — 단계는 그대로고 기준을 낮추지 않음, 둘 다 초록이어야 한다 | 맥을 못 받는 날에도 타입·시크릿·위생 오류를 바로 알고, 맥이 하는 일을 줄이려고(사람 결정 12-26 「성능·검사 개선 넷 전부」) |
+| 2026-12-31 | `ci-green` 에 셋을 적음: PR 검사와 main 검사를 따로 보기 · 돈 단계 0 은 안 돈 것 · 대신 돌린 맥은 커밋과 안 돌린 것까지 적기 — 기준은 낮추지 않음 | 맥을 못 받은 작업을 초록처럼 읽거나, 대신 돌린 것이 어디까지였는지 남지 않는 일이 있었다 |
