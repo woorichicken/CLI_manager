@@ -373,6 +373,7 @@ declare global {
             releaseAiSession: (sessionId: string) => Promise<boolean>
             onControlApiSession: (callback: (event: ControlApiSessionEvent) => void) => () => void
             getSessionScreenStatuses: () => Promise<SessionScreenStatusMessage>
+            reportChatDrafts: (sessionIds: string[]) => void
             setOnScreenSessions: (sessionIds: string[]) => void
             /** A Board or Map tab is open in the main window (the status poller runs for it — agent visualisation ③ ④). */
             setAppPageTabOpen: (tab: AppPageTabWithStatus, open: boolean) => void

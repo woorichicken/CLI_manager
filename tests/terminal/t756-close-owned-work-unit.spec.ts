@@ -335,3 +335,25 @@ test('T2209 a work session waiting for work it gave stays until the result is in
         expect(await it.unlessDraft(await it.open())).toBe('closed')
     } finally { await it.stop() }
 })
+
+test('T2210 a draft in Chat keeps the session while its Chat can be opened', async ({}, info) => {
+    const it = await served(info.outputPath('home'))
+    try {
+        const id = await it.open()
+        it.live.chatDraft = true
+        expect(await it.close(id)).toBe('unsafe_close chat_draft')
+        expect(await it.unlessDraft(id)).toBe('input_busy')
+        expect(it.killed).toEqual([])
+        it.live.chatDraft = false
+        expect(await it.close(id)).toBe('closed')
+
+        it.live.chatDraft = true
+        expect(await it.close(await it.open({ cliToolName: undefined }))).toBe('closed')
+        expect(await it.unlessDraft(await it.open({ cliToolName: undefined }))).toBe('closed')
+        const exited = await it.open()
+        it.live.exited = exited
+        expect(await it.unlessDraft(exited)).toBe('closed')
+        it.live.exited = ''
+        expect(await it.plain(await it.open())).toBe('closed')
+    } finally { await it.stop() }
+})

@@ -19,6 +19,16 @@ function readStrings(key: string): Record<string, string> {
 const drafts = readStrings(DRAFTS_KEY)
 const targets = readStrings(TARGETS_KEY)
 
+let reported: string | undefined
+/** So that no agent closes a session over a draft. A phone page has no `api`. */
+function reportDrafts(): void {
+    const ids = Object.keys(drafts).filter((id) => String(drafts[id]).trim())
+    if (ids.join() === reported) return
+    reported = ids.join()
+    globalThis.window?.api?.reportChatDrafts?.(ids)
+}
+reportDrafts()
+
 export function readDraftTarget(sessionId: string): string | undefined {
     return drafts[sessionId] ? targets[sessionId] : undefined
 }
@@ -59,6 +69,7 @@ export function saveDraft(sessionId: string, text: string, from?: Listener, targ
     } catch {
         // storage blocked: the draft still lives in memory
     }
+    reportDrafts()
     if (!from) return
     for (const listener of listeners.get(sessionId) ?? []) if (listener !== from) listener(text)
 }

@@ -36,7 +36,7 @@ import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION
 import { AgentConversations, AgentConversationError } from './agentConversations'
 import { CronChangedError, LOOP_TYPE_NOTES, type CronRunExpectation, type LoopTypeResult } from './CronService'
 import type { AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationList, ChatForkRequest, ChatForkResult, ConversationAgent, ConversationSnapshot, ConversationTurn } from '../shared/conversation'
-import { SCREEN_BEHIND_CODE, SUBMISSION_COVERED } from '../shared/conversation'
+import { chatAgentOf, SCREEN_BEHIND_CODE, SUBMISSION_COVERED } from '../shared/conversation'
 import { appUsageForPhone } from './phone/phoneUsage'
 import { firstPromptAgent, type AgentStarts, type FirstPromptOutcome } from './firstPrompt'
 import { AGENT_STARTING_CODE, REMOTE_AGENT_STARTING } from './remoteResume'
@@ -882,6 +882,8 @@ export interface ControlApiDeps {
     onSessionForgotten?: (sessionId: string, handTo?: string) => void
     /** Work it gave another session has not come back (decision 0037). */
     hasDelegatedWork?: (sessionId: string) => boolean
+    /** Its Chat box in the main window holds something not sent. */
+    hasChatDraft?: (sessionId: string) => boolean
     /** A session of the workspace was ended and still waits for Undo (decision 0036): its ephemeral workspace stays. */
     holdsWorkspace?: (workspaceId: string) => boolean
     checkingHome?: () => boolean
@@ -3729,6 +3731,13 @@ export class ControlApiService {
             : this.onlyShellLeft(sessionId)
     }
 
+    /** Only where the person can still open that Chat to send or clear it. */
+    private holdsChatDraft(sessionId: string): boolean {
+        const session = this.findSession(sessionId)?.session
+        return this.deps.hasChatDraft?.(sessionId) === true && !this.deps.mirror.hasExited(sessionId)
+            && !!(chatAgentOf(session?.cliToolName) ?? session?.remote?.conversation ?? this.deps.pendingAgent?.(sessionId))
+    }
+
     closeOwnedWork(sessionId: string, caller?: string, agentLeft = false): { ok: true } {
         function refuse(reason: string, message: string): never {
             throw new ControlApiError(409, 'unsafe_close', message, { reason })
@@ -3764,6 +3773,7 @@ export class ControlApiService {
         if (!agentLeft && this.hasDraft(sessionId, this.agentOf(sessionId))) {
             refuse('draft', 'The input box holds text, and whose it is is not known. Read the screen: send or clear it only if you typed it, otherwise leave the session open and say so.')
         }
+        if (this.holdsChatDraft(sessionId)) refuse('chat_draft', CHAT_DRAFT_KEEPS_SESSION)
         if (!agentLeft && this.deps.hasDelegatedWork?.(sessionId)) {
             refuse('delegated_work', 'It waits for a result of work it gave to another session. Close it once that result has reached it.')
         }
@@ -3773,6 +3783,7 @@ export class ControlApiService {
 
     async closeSessionUnlessDraft(sessionId: string, handTo?: string): Promise<{ handedOver: number; detached?: true }> {
         this.requireSession(sessionId)
+        if (this.holdsChatDraft(sessionId)) throw inputBusy(CHAT_DRAFT_KEEPS_SESSION)
         const closeSince = performance.now()
         const caughtUp = (await this.deps.mirror.flush(sessionId)) !== false
         const agent = this.agentOf(sessionId)
@@ -5718,6 +5729,7 @@ const SCREEN_BEHIND_KEEPS_SESSION = "This app's copy of the screen has not caugh
     + 'Look at the terminal itself. To close it all the same, only if the user agreed: force: true (MCP), --force (clim), or no refuseDraft (REST).'
 const DRAFT_KEEPS_SESSION = 'The input box has text someone was typing, so the session was not closed. Send or clear it first. '
     + 'To discard it, only if the user agreed: force: true (MCP), --force (clim), or no refuseDraft (REST).'
+const CHAT_DRAFT_KEEPS_SESSION = 'Its Chat box holds a draft that was not sent, so the session was not closed. Ask the person to send or clear it first.'
 const TASK_KEEPS_SESSION = 'Antigravity is still running a command in the background, so the session was not closed. Wait for it to finish. '
     + 'To stop it, only if the user agreed: force: true (MCP), --force (clim), or no refuseDraft (REST).'
 

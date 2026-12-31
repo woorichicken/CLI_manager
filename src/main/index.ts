@@ -1403,6 +1403,8 @@ const agentStarts: AgentStarts = new AgentStarts({
 })
 /** Set while a Mac is being taken out: the ends that are sent to it then. */
 let endsGoing: Array<Promise<void>> | null = null
+/** Sessions whose Chat box holds a draft, as the main window last told: a closed window keeps its saved drafts. */
+let chatDrafts = new Set<unknown>()
 const controlApiService: ControlApiService = new ControlApiService({
     browser: () => browserService,
     resources: () => resourceHistory,
@@ -1514,6 +1516,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     closedMemos,
     memoStarred: (sessionId, stars) => broadcast('memo-starred', { sessionId, stars }),
     hasDelegatedWork: (sessionId) => finishedSessions?.hasDelegatedWork(sessionId) === true,
+    hasChatDraft: (sessionId) => chatDrafts.has(sessionId),
     onSessionForgotten: (sessionId, handTo) => {
         closedMemos.keep(sessionById(sessionId), workspaceNameOf(sessionId))
         noteStarsOfClosing(sessionId)
@@ -5144,6 +5147,9 @@ app.whenReady().then(async () => {
         const onScreen = Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []
         unseenDone.setOnScreen(onScreen)
         sessionScreenStatus.nudge()
+    })
+    ipcMain.on('chat-drafts', (event, ids: unknown) => {
+        if (mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents && Array.isArray(ids)) chatDrafts = new Set(ids)
     })
     // The main window says which of its status-drawing page tabs are open (Board, Map) — sent on mount too, so a reload
     // with no tab turns it off. Other windows render the App as well and never count.
