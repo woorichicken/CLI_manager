@@ -361,6 +361,8 @@ interface Watched {
     snapshotVersion?: number
     /** what views show in place of the fields here, from a screen only a reconnect brought */
     reshown?: ShownState
+    /** the conversation's length and last turn at the last read: a record can grow without either changing */
+    lastTurn?: string
     /** whose plan file that read could take */
     liveConversation?: string | null
     /** the last read was of a screen older than the terminal's */
@@ -700,7 +702,7 @@ export class ConversationService {
         const before = typeof readOptions === 'number' ? readOptions : undefined
         const options = typeof readOptions === 'object' ? readOptions : undefined
         const entry = this.entry(sessionId)
-        await this.refreshScreen(sessionId, entry)
+        const screenChanged = await this.refreshScreen(sessionId, entry)
         const shown = entry.reshown ?? entry
         const info = this.deps.session(sessionId)
         const forWork = options?.work === true
@@ -749,10 +751,10 @@ export class ConversationService {
                 if (!result) return { ...base, agent, conversationId: info.cliSessionId, unavailable: 'not-found', turns: [], totalTurns: 0, truncated: false }
                 return { ...base, agent, conversationId: info.cliSessionId, ...result, turns: result.turns.slice(-Math.max(1, limit)) }
             }
-            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
+            const read = this.readRecord(sessionId, agent, info.cliSessionId, info.cwd, newTurn => !screenChanged && (forWork || newTurn))
             this.dropIfIdle(sessionId, entry)
+            base.revision = entry.revision
             if (read === null) return { ...base, agent, conversationId: info.cliSessionId, unavailable: 'not-found', turns: [], totalTurns: 0, truncated: false }
-            if (forWork && read.changed) this.bump(sessionId, entry)
             const all = await this.markedTurns(sessionId, info, agent, read.turns)
             if (base.sentFromQueue) {
                 const recent = all.slice(-CHAT_TURN_LIMIT)
@@ -794,9 +796,8 @@ export class ConversationService {
         if (!info?.cliSessionId || agent === null || info.cliSessionId !== conversationId) return null
         const entry = this.entry(sessionId)
         try {
-            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
+            const read = this.readRecord(sessionId, agent, info.cliSessionId, info.cwd)
             if (!read) return null
-            if (read.changed) this.bump(sessionId, entry)
             const marked = this.deps.markApiTurns?.(sessionId, read.turns, agent) ?? read.turns
             const turns = this.turnsAsShown(sessionId, info, marked)
             return { agent, read: { turns, totalTurns: turns.length, truncated: read.truncated } }
@@ -824,10 +825,8 @@ export class ConversationService {
         if (!info?.cliSessionId || agent === null) return ''
         const entry = this.entry(sessionId)
         try {
-            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
+            const read = this.readRecord(sessionId, agent, info.cliSessionId, info.cwd)
             if (!read) return ''
-            // this read took the new records: the next poll will see nothing new, so whoever watches is told here
-            if (read.changed) this.bump(sessionId, entry)
             const reply = replyForThread({ turns: read.turns, totalTurns: read.turns.length, agent, truncated: read.truncated }, anchor)
             return reply ? replyQuote(reply) : ''
         } catch (error) {
@@ -850,10 +849,8 @@ export class ConversationService {
         if (!info?.cliSessionId || agent === null) return undefined
         const entry = this.entry(sessionId)
         try {
-            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
+            const read = this.readRecord(sessionId, agent, info.cliSessionId, info.cwd)
             if (!read) return undefined
-            // this read took the new records: an open Chat's poll will see nothing new, so it is told here
-            if (read.changed) this.bump(sessionId, entry)
             return read.turns.some((turn) => turn.role === 'user')
         } catch (error) {
             console.warn('[conversation] getting-started read failed', sessionId, error)
@@ -875,10 +872,8 @@ export class ConversationService {
         if (!info.cliSessionId) return 0
         const entry = this.entry(childId)
         try {
-            const read = this.deps.reader.read(childId, agent, info.cliSessionId, info.cwd)
+            const read = this.readRecord(childId, agent, info.cliSessionId, info.cwd)
             if (!read) return undefined
-            // this read took the new records: an open thread panel's poll will see nothing new, so it is told here
-            if (read.changed) this.bump(childId, entry)
             // what the thread panel shows: not the prompts Stop ended before an answer (609a81ef)
             // the API's messages marked as the panel's snapshot marks them (they are never a stopped prompt there)
             const marked = this.deps.markApiTurns ? this.deps.markApiTurns(childId, read.turns, agent) : read.turns
@@ -906,7 +901,7 @@ export class ConversationService {
         if (!info || !agent) return false
         if (!info.cliSessionId) return true
         try {
-            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
+            const read = this.readRecord(sessionId, agent, info.cliSessionId, info.cwd, newTurn => newTurn)
             return !read || !turnsAfterFork(read.turns, forkedAt).some(holdsOwnWords)
         } catch (error) {
             console.warn('[conversation] thread brief read failed', sessionId, error)
@@ -921,8 +916,7 @@ export class ConversationService {
         if (!info?.cliSessionId || !agent) return false
         const entry = this.entry(sessionId)
         try {
-            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
-            if (read?.changed) this.bump(sessionId, entry)
+            const read = this.readRecord(sessionId, agent, info.cliSessionId, info.cwd)
             return Boolean(read?.turns.some((turn) => holdsOwnWords(turn) && turn.ts !== null && Date.parse(turn.ts) >= since))
         } catch (error) {
             console.warn('[conversation] first prompt read failed', sessionId, error)
@@ -939,8 +933,7 @@ export class ConversationService {
         if (!info?.cliSessionId || !agent) return false
         const entry = this.entry(sessionId)
         try {
-            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
-            if (read?.changed) this.bump(sessionId, entry)
+            const read = this.readRecord(sessionId, agent, info.cliSessionId, info.cwd)
             return Boolean(read && read.turns.some(holdsOwnWords))
         } catch (error) {
             console.warn('[conversation] person words read failed', sessionId, error)
@@ -1006,7 +999,7 @@ export class ConversationService {
         let turns
         let transcriptMode: string | null = null
         try {
-            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
+            const read = this.readRecord(sessionId, agent, info.cliSessionId, info.cwd, newTurn => newTurn)
             turns = read?.turns ?? null
             const recorded = read?.meta?.mode
             transcriptMode = recorded === null ? CLAUDE_DEFAULT_MODE : recorded ?? null
@@ -1735,9 +1728,8 @@ export class ConversationService {
         if (!info?.remoteHost || !info.cliSessionId || !agent) return new Set()
         const entry = this.entry(sessionId)
         try {
-            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
+            const read = this.readRecord(sessionId, agent, info.cliSessionId, info.cwd)
             if (!read) return new Set()
-            if (read.changed) this.bump(sessionId, entry)
             const paths = mentionedPaths(read.turns, remoteCwd, REMOTE_CHAT_HOME)
             // OpenCode rewrites a result under the same ref: what was read whole may no longer be in the chat
             if (agent !== 'opencode') this.addWholeOutputPaths(paths, sessionId, read.turns, remoteCwd, REMOTE_CHAT_HOME)
@@ -1758,10 +1750,8 @@ export class ConversationService {
         if (!info?.cliSessionId || !agent || info.remoteHost) return none
         const entry = this.entry(sessionId)
         try {
-            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
+            const read = this.readRecord(sessionId, agent, info.cliSessionId, info.cwd)
             if (!read) return none
-            // this read took the new records: the next poll will see nothing new, so whoever watches is told here
-            if (read.changed) this.bump(sessionId, entry)
             const paths = mentionedPaths(read.turns, info.cwd, this.deps.home)
             this.addWholeOutputPaths(paths, sessionId, read.turns, info.cwd, this.deps.home)
             return { ...none, paths }
@@ -1852,7 +1842,7 @@ export class ConversationService {
         if (!info?.cliSessionId || !agent) return null
         const entry = this.entry(sessionId)
         try {
-            this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
+            this.readRecord(sessionId, agent, info.cliSessionId, info.cwd, newTurn => newTurn)
             return await find()
         } catch (error) {
             console.error('[conversation] record lookup failed', sessionId, error)
@@ -2387,6 +2377,18 @@ export class ConversationService {
         return entry.subscribers === 0 && entry.queue.length === 0 && !entry.sending
     }
 
+    /** Every read of the record goes through here: it takes the new lines, so the next poll sees nothing new and an open Chat is told now. `tells`: only for some of them. */
+    private readRecord(sessionId: string, agent: ChatAgent, id: string, cwd?: string, tells?: (newTurn: boolean) => boolean) {
+        const read = this.deps.reader.read(sessionId, agent, id, cwd)
+        const entry = this.watched.get(sessionId)
+        if (read && entry && (read.changed || tells)) {
+            const lastTurn = `${read.turns.length}:${JSON.stringify(read.turns.at(-1))}`
+            if (read.changed && (tells?.(lastTurn !== entry.lastTurn) ?? true)) this.bump(sessionId, entry)
+            entry.lastTurn = lastTurn
+        }
+        return read
+    }
+
     private bump(sessionId: string, entry: Watched): void {
         entry.revision += 1
         if (entry.subscribers > 0 && this.isCurrent(sessionId, entry)) this.deps.onChange(sessionId, entry.revision)
@@ -2403,7 +2405,7 @@ export class ConversationService {
      * output time it was flushed up to counts as read — a screen read before it is drawn would be
      * kept until the next output (a question card staying after its answer, or never showing).
      */
-    private async refreshScreen(sessionId: string, entry: Watched, force = false): Promise<void> {
+    private async refreshScreen(sessionId: string, entry: Watched, force = false): Promise<boolean> {
         // read before the flush, so a chunk that comes after counts as new. A count, not the time: the
         // agent closing a menu in two writes within one millisecond left the card up until more output came
         // (chat-gap-r3-1109, T113 — the screen was read between the two)
@@ -2413,7 +2415,7 @@ export class ConversationService {
         const live = this.deps.liveConversation?.(sessionId)
         const snapshotVersion = mirror.snapshotVersion?.(sessionId)
         if (!force && !entry.behind && outputAt === entry.lastScreenAt && exited === entry.exited && live === entry.liveConversation) {
-            if (snapshotVersion === entry.snapshotVersion || (await mirror.flush(sessionId)) === false) return
+            if (snapshotVersion === entry.snapshotVersion || (await mirror.flush(sessionId)) === false) return false
             entry.snapshotVersion = snapshotVersion
             entry.reshown = this.readShown(sessionId, exited)
             return this.noteState(sessionId, entry)
@@ -2437,7 +2439,7 @@ export class ConversationService {
         // any read can be the one a view gets (getConversation reads too): a change it sees is announced
         // here, or the next poll compares two equal states and the view keeps a card already answered
         // (chat-gap-r3-1109, T113: main said no prompt at rev 7 while the card it had sent at rev 7 stayed)
-        this.noteState(sessionId, entry)
+        return this.noteState(sessionId, entry)
     }
 
     private readShown(sessionId: string, exited: Watched['exited'], screen = this.deps.mirror.screen(sessionId)): ShownState {
@@ -2466,7 +2468,7 @@ export class ConversationService {
     }
 
     /** Bumps the revision when what views show (conversation id, working, mode, menu, suggestion, queue) changed. */
-    private noteState(sessionId: string, entry: Watched): void {
+    private noteState(sessionId: string, entry: Watched): boolean {
         const unsent = (this.unsent.get(sessionId) ?? []).map((row) => `${row.id}:${row.message}`)
         const catchingUp = this.deps.catchingUpWith?.(sessionId)
         if (!catchingUp && entry.sentFromQueue?.length) {
@@ -2480,9 +2482,10 @@ export class ConversationService {
         const info = this.deps.session(sessionId)
         const shown = entry.reshown ?? entry
         const key = JSON.stringify([entry.catchingUpWith ?? null, entry.sentFromQueue?.length ?? 0, info?.cliSessionId ?? null, this.commandsKey(sessionId, info) ?? null, shown.working, shown.inputShown === true, entry.exited ?? null, shown.retry ?? null, shown.screenMode ?? null, shown.background ?? null, shown.prompt?.signature ?? null, shown.prompt?.answerable ?? null, shown.prompt?.deleteCommandCut === true, shown.suggestion ?? null, entry.queue.map((message) => message.id), unsent, entry.queue.length > 0 ? (entry.queueHeld?.reason ?? null) : null])
-        if (key === entry.lastKey) return
+        if (key === entry.lastKey) return false
         entry.lastKey = key
         this.bump(sessionId, entry)
+        return true
     }
 
     private ensureTimer(): void {
@@ -2517,17 +2520,15 @@ export class ConversationService {
     private async pollSession(sessionId: string, entry: Watched): Promise<void> {
         await this.refreshScreen(sessionId, entry)
         if (!this.isCurrent(sessionId, entry)) return
-        let transcriptChanged = false
         const info = this.deps.session(sessionId)
         const agent = agentOf(info)
         if (entry.subscribers > 0 && info?.cliSessionId && agent) {
             try {
-                transcriptChanged = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)?.changed ?? false
+                this.readRecord(sessionId, agent, info.cliSessionId, info.cwd)
             } catch (error) {
                 console.error('[conversation] poll read failed', sessionId, error)
             }
         }
-        if (transcriptChanged) this.bump(sessionId, entry)
         this.noteState(sessionId, entry)
         await this.drainQueue(sessionId, entry)
     }
