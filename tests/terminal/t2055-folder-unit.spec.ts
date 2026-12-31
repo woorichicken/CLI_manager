@@ -9,6 +9,7 @@ import { remoteCodeCreate, remoteCodeResultProbe } from '../../src/main/RemoteCo
 import { remoteCodeCommand } from '../../src/shared/remoteCodeRun'
 import { readerScript, readForeground } from '../../src/main/shellPrompt'
 import { remoteInnerScript, remoteCodeFolder, shQuote } from '../../src/shared/remoteSession'
+import { removeFolder } from './fixtures/remove-folder'
 
 const code = { id: randomUUID(), owner: randomUUID(), commit: 'a'.repeat(40), excluded: [] }
 const file = (path: string, text: string, executable = false) => ({ path, executable, oid: 'a'.repeat(40), size: Buffer.byteLength(text), text })
@@ -25,7 +26,7 @@ test.beforeEach(() => {
     root = join(home, '.climanager', 'work', code.id)
     project = join(root, 'project')
 })
-test.afterEach(() => rmSync(home, { recursive: true, force: true }))
+test.afterEach(() => removeFolder(home))
 
 function shell(command: string, input?: Buffer) {
     return spawnSync('/bin/sh', ['-c', command], { cwd: home, input, encoding: 'utf8', timeout: 15_000, env: { HOME: home, TMUX_TMPDIR: home, PATH: '/usr/bin:/bin' } })
