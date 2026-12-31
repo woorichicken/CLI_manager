@@ -776,7 +776,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
             if (result.status === 'stopped') return null
             if (result.reason === 'not_working') {
                 const now = await transport.getConversation(sessionId).catch(() => null)
-                const isMessageOnItsWay = queuedBefore.length > 0 || !!now?.queued.length || waitingRef.current.length > 0
+                const isMessageOnItsWay = queuedBefore.length > 0 || !!now?.queued.length || !!now?.sentFromQueue?.length || waitingRef.current.length > 0
                 if (now && !now.working && turnIsOver(now.turns) && !isMessageOnItsWay) return null
             }
             return result.message

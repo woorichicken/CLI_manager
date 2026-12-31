@@ -24,17 +24,19 @@ const ENDS = {
     next: [user, answer({ done: { at: '2027-01-01T00:00:02Z' } }, { phase: 'final_answer' }), { ...user, ts: '2027-01-01T00:00:03Z' }],
     again: [user, answer({}, { phase: 'final_answer' })]
 }
-ENDS.waits = ENDS.left = ENDS.unsent = ENDS.answered
+ENDS.waits = ENDS.left = ENDS.elsewhere = ENDS.unsent = ENDS.answered
 const message = { id: 'q', text: 'And then this' }
 const queued = () => (then === 'waits' || (then === 'left' && !stops) ? [message] : [])
 let working = true
 let stops = 0
+let readsAfterStop = 0
 let changed = () => {}
 const transport = {
     getConversation: async () => {
         if (stops && then === 'unread') throw new Error('gone')
+        if (stops && then === 'elsewhere' && ++readsAfterStop === 1) await new Promise((done) => setTimeout(done, 1_000))
         const turns = (stops && ENDS[then]) || [user]
-        return { sessionId: 's', agent: 'claude', turns, totalTurns: turns.length, truncated: false, working, inputShown: true, prompt: null, queued: queued(), unsent: then === 'unsent' ? [{ ...message, reason: 'failed', message: 'It did not go.' }] : [], meta: null, revision: stops + 1 }
+        return { sessionId: 's', agent: 'claude', turns, totalTurns: turns.length, truncated: false, working, inputShown: true, prompt: null, queued: queued(), ...(then === 'elsewhere' && stops ? { sentFromQueue: [{ ...message, at: Date.now() }] } : {}), unsent: then === 'unsent' ? [{ ...message, reason: 'failed', message: 'It did not go.' }] : [], meta: null, revision: stops + 1 }
     },
     subscribe: (_, onChange) => { changed = onChange; return () => {} },
     listCommands: async () => [], searchFiles: async () => [], listBackgroundTasks: async () => ({ tasks: [], moreRunning: 0, serverTime: 1 }),
@@ -68,7 +70,7 @@ for (const how of ['answered', 'timed', 'silent', 'unsent']) {
     })
 }
 
-for (const how of ['streaming', 'midway', 'next', 'again', 'unread', 'waits', 'left']) {
+for (const how of ['streaming', 'midway', 'next', 'again', 'unread', 'waits', 'left', 'elsewhere']) {
     test(`T2144 a Stop that reached nothing while the turn goes on says so (${how})`, async () => {
         await stop('not_working', how)
         await expect(view.page.getByTestId('chat-composer-note')).toContainText('Refused: not_working')

@@ -36,13 +36,13 @@ export function ItemAssignForm({ draftKey, onAssign, current, sessionNames, here
     const botTyped = botName.trim() !== ''
     const botValid = !botTyped || isBotName(botName.trim())
     const askedBot = here && botTyped && botValid ? botName.trim() : null
-    const [noSuchBot, setNoSuchBot] = useState<string | null>(null)
+    const [noSuchBot, setNoSuchBot] = useState<{ name: string; words: string } | null>(null)
     useEffect(() => {
         if (askedBot === null) return
         let alive = true
         readBotNames()
-            .then((names) => (names.includes(askedBot) ? null : unknownBotWords(askedBot, names)), () => null)
-            .then((words) => { if (alive) setNoSuchBot(words) })
+            .then((names) => (names.includes(askedBot) ? null : { name: askedBot, words: unknownBotWords(askedBot, names) }), () => null)
+            .then((answer) => { if (alive) setNoSuchBot(answer) })
         return () => { alive = false }
     }, [askedBot])
 
@@ -104,7 +104,7 @@ export function ItemAssignForm({ draftKey, onAssign, current, sessionNames, here
                 </select>
             </label>
             {!botValid && <p className="text-[10px] text-red-300">Lowercase letters, digits and dashes, at most 32.</p>}
-            {askedBot !== null && noSuchBot && <p data-testid="checklist-item-assign-unknown" role="status" className="text-ds-meta text-ds-warning">{noSuchBot}</p>}
+            {noSuchBot && noSuchBot.name === askedBot && <p data-testid="checklist-item-assign-unknown" role="status" className="text-ds-meta text-ds-warning">{noSuchBot.words}</p>}
             {error && <p className="text-[10px] text-red-300">{error}</p>}
             <div className="flex items-center justify-end gap-2">
                 {current && (

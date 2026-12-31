@@ -10,7 +10,7 @@ import { ItemAssignForm } from '@r/components/Checklists/ItemAssignForm'
 const query = new URLSearchParams(location.search)
 const names = (query.get('bots') ?? '').split(',').filter(Boolean)
 const assigned = []
-Object.assign(window, { assigned, names, api: { listBots: async () => { if (query.has('unread')) throw new Error('no answer'); return { root: '/bots', bots: names.map(name => ({ name })), incomplete: [] } } } })
+Object.assign(window, { assigned, names, api: { listBots: async () => { if (query.has('unread')) throw new Error('no answer'); await window.slow; return { root: '/bots', bots: names.map(name => ({ name })), incomplete: [] } } } })
 createRoot(document.getElementById('root')).render(
     <ItemAssignForm draftKey="k" here={!query.has('elsewhere')} sessionNames={new Map([['s', 'Session']])} onDone={() => {}} onAssign={async who => { assigned.push(who); return { ok: true } }} />
 )
@@ -64,6 +64,22 @@ test('T2141 a bot made while the form is open is known, one taken away is not', 
     await expect(unknown()).toHaveText('No bot named “keeper” on this Mac — it has scout.')
     await name().fill('')
     await expect(unknown()).toHaveCount(0)
+})
+
+test('T2141 what is said of one name is not left under the next one while the bots are asked for', async () => {
+    await open('?bots=keeper')
+    await name().fill('zzz')
+    await expect(unknown()).toHaveText('No bot named “zzz” on this Mac — it has keeper.')
+    await view.page.evaluate(() => {
+        const page = window as unknown as { slow?: Promise<void>; answer: () => void }
+        page.slow = new Promise((done) => { page.answer = done })
+    })
+    await name().fill('keeper')
+    await expect(unknown()).toHaveCount(0)
+    await name().fill('kee')
+    await expect(unknown()).toHaveCount(0)
+    await view.page.evaluate(() => (window as unknown as { answer: () => void }).answer())
+    await expect(unknown()).toHaveText('No bot named “kee” on this Mac — it has keeper.')
 })
 
 for (const [why, query] of [['the checklist is on another Mac', '?bots=keeper&elsewhere'], ['the bots could not be read', '?bots=keeper&unread']]) {
