@@ -201,6 +201,30 @@ test('T2148 what the terminal itself reports in the silence still gets there, in
     expect(await screen()).not.toContain('LATE')
 })
 
+const POINTER = {
+    SGR: { moves: ['\x1b[<35;7;9M', '\x1b[<39;7;9M', '\x1b[<63;7;9M'], presses: ['\x1b[<0;7;9M', '\x1b[<0;7;9m', '\x1b[<32;7;9M', '\x1b[<64;7;9M'] },
+    'first X11': { moves: ["\x1b[MC')", "\x1b[MG')", "\x1b[M_')", '\x1b[MC\u0145)'], presses: ["\x1b[M ')", "\x1b[M#')", "\x1b[M@')", "\x1b[M`')"] },
+    urxvt: { moves: ['\x1b[67;7;9M', '\x1b[71;7;9M', '\x1b[95;7;9M'], presses: ['\x1b[32;7;9M', '\x1b[35;7;9M', '\x1b[64;7;9M', '\x1b[96;7;9M'] }
+}
+for (const [shape, { moves, presses }] of Object.entries(POINTER)) {
+    test(`T2148 a pointer that only moves over a silent Mac says nothing and is reported there; a press, a drag and the wheel are not (${shape})`, async () => {
+        const { network, verdict, type, screen, askUnanswered } = await shownFromAnotherMac()
+        type('cat -v\r')
+        await expect.poll(screen).toContain('cat -v')
+        network.stop()
+        await askUnanswered()
+        verdict.isUnreachable = true
+        for (const move of moves) expect(type(move), JSON.stringify(move)).toBe(true)
+        expect(await screen()).not.toMatch(NOT_SENT)
+        for (const press of presses) expect(type(press), JSON.stringify(press)).toBe(false)
+        expect((await screen()).match(NOT_SENT)).toHaveLength(1)
+        expect(type('\x1b[1;1R')).toBe(true)
+        network.resume()
+        const shown = (report: string): string => report.replaceAll('\x1b', '^[')
+        await expect.poll(async () => (await screen()).replaceAll('\n', '')).toContain(moves.map(shown).join('') + '^[[1;1R')
+    })
+}
+
 test('T2148 its own start command still waits for a silent Mac', async () => {
     const { network, verdict, type, screen, askUnanswered } = await shownFromAnotherMac()
     network.stop()

@@ -61,6 +61,7 @@ interface HeldInput {
 const FOCUS_REPORTS = new Set(['\x1b[I', '\x1b[O'])
 /** One SGR report of the pointer moving with no button held (35, plus Shift 4, Alt 8, Ctrl 16): Codex 0.178.0 turns ?1003 on. No key sends these bytes. */
 const POINTER_MOVE_REPORT = /^\x1b\[<(?:35|39|43|47|51|55|59|63);\d+;\d+M$/
+const POINTER_MOVE_OLD_SHAPES = /^\x1b\[(?:M[CGKOSW[_][\s\S]{2}|(?:67|71|75|79|83|87|91|95);\d+;\d+M)$/u
 /** Any report of the mouse, in the encodings xterm sends: SGR, its default, and urxvt's. No key sends these bytes. */
 const MOUSE = /\x1b\[(?:<\d+;\d+;\d+[Mm]|M[^]{3}|\d+;\d+;\d+M)/
 const MOUSE_REPORT = new RegExp('^' + MOUSE.source + '$')
@@ -1112,7 +1113,7 @@ export class TerminalManager {
         const ptyProcess = this.terminals.get(id)
         if (!ptyProcess) return this.queueDaemonStartInput(id, data, source)
         const isTyped = Boolean(data) && !TERMINAL_ANSWER.test(data) && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)
-        const isTypedInSilence = isTyped && source === 'direct' && this.hostAnswersNothing(id)
+        const isTypedInSilence = isTyped && source === 'direct' && this.hostAnswersNothing(id) && !POINTER_MOVE_OLD_SHAPES.test(data)
         if (isTypedInSilence || this.refusesKeys(id, ptyProcess)) {
             if (isTyped) this.wordsDroppedAt.set(id, performance.now())
             if (isTypedInSilence) this.sayKeysRefused(id)
