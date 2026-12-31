@@ -181,6 +181,19 @@ const CODEX_ASK_PROGRESS = /^Question (\d+)\/(\d+)\b/
 const CODEX_ASK_CUSTOM = /^None of the above$/i
 
 /**
+ * Codex's offer of a cheaper model near the usage limit (0.171 recorded; the same words in its public source at 0.171,
+ * 0.178 and 0.180, `open_rate_limit_switch_prompt`): always these three rows. ↑/↓ move, Enter picks, Esc closes it and
+ * changes nothing. The last row names the keys the person has set, so other keys there are another menu to this reader.
+ * Its cursor is in the pane's first column; words Codex quotes in an answer are indented.
+ */
+const CODEX_LIMIT_TITLE = '  Approaching rate limits'
+const CODEX_LIMIT_QUESTION = /^Switch to (\S+) for lower credit usage\?$/
+const CODEX_LIMIT_KEYS = '  enter select · esc back'
+const CODEX_LIMIT_OPTION = /^([› ]) ([1-9])\. (\S.*?)(?:( {2,})(\S.*))?$/
+const CODEX_LIMIT_LABEL_COLUMN = 5
+const codexLimitLabels = (model: string): string[] => [`Switch to ${model}`, 'Keep current model', 'Keep current model (never show again)']
+
+/**
  * Claude Code's MCP elicitation with no fields (2.1.319, fb 58814f80): «MCP server "x" requests your input»
  * (a narrow pane wraps it), the server's words, `❯ Accept    Decline` on one row. Measured with a test
  * server: Enter sends the highlighted one, ↑/↓ go round the two, Esc cancels.
@@ -369,6 +382,10 @@ function kindOf(dialog: { question: string; hint: string }, options: PromptOptio
  * top to bottom (TerminalMirror.screen).
  */
 export function readPrompt(screen: string[], agent: ConversationAgent): PromptMenu | null {
+    if (agent === 'codex') {
+        const limit = readCodexLimitMenu(screen)
+        if (limit) return limit === 'unsure' ? null : limit
+    }
     // Codex draws no input box of rules and no preview: lines that look like either are its command's
     const below = agent === 'codex' ? screen : belowInputBox(screen)
     // the agent's input box on screen and a spinner over it: a turn runs, whatever dialog words are around
@@ -791,6 +808,49 @@ function readMcpConfirm(rows: string[]): PromptMenu | null {
         dialog,
         signature: hashOf([dialog, selected])
     }
+}
+
+/**
+ * Codex's usage-limit menu, 'unsure' when it is on screen but not drawn whole as known, null when it is not there.
+ * Esc has no row of its own: offered as an option that presses it, like the MCP dialog's.
+ */
+function readCodexLimitMenu(screen: string[]): PromptMenu | 'unsure' | null {
+    const rows = screen.map((line) => line.trimEnd()).filter(Boolean)
+    if (rows.at(-1) !== CODEX_LIMIT_KEYS) return null
+    const title = rows.lastIndexOf(CODEX_LIMIT_TITLE)
+    if (title < 0) return null
+    const drawn = rows.slice(title + 1, -1)
+    const firstOption = drawn.findIndex((row) => CODEX_LIMIT_OPTION.test(row))
+    const question = drawn.slice(0, Math.max(0, firstOption)).map((row) => row.trim()).join(' ')
+    const model = CODEX_LIMIT_QUESTION.exec(question)?.[1]
+    if (!model) return 'unsure'
+
+    const options: PromptOption[] = []
+    let descriptionColumn = -1
+    for (const row of drawn.slice(firstOption)) {
+        const match = CODEX_LIMIT_OPTION.exec(row)
+        if (match) {
+            const [, cursor, number, label, gap, description] = match
+            if (description) descriptionColumn = CODEX_LIMIT_LABEL_COLUMN + label.length + gap.length
+            options.push({ index: options.length, number: Number(number), label, selected: cursor === '›', ...(description ? { description } : {}) })
+            continue
+        }
+        // a row wrapped by the pane goes on in its own column: the description's, or the label's when none is drawn
+        const last = options[options.length - 1]
+        const column = row.search(/\S/)
+        if (last.description && column === descriptionColumn) last.description += ` ${row.trim()}`
+        else if (descriptionColumn < 0 && column === CODEX_LIMIT_LABEL_COLUMN) last.label += ` ${row.trim()}`
+        else return 'unsure'
+    }
+    const labels = codexLimitLabels(model)
+    const known = options.length === labels.length && options.every((option, index) => option.number === index + 1 && option.label === labels[index])
+    if (!known || options.filter((option) => option.selected).length !== 1) return 'unsure'
+
+    const selected = options.findIndex((option) => option.selected)
+    options.push({ index: options.length, number: null, label: 'Cancel', selected: false, escape: true })
+    const context = [CODEX_LIMIT_TITLE.trim()]
+    const dialog = hashOf(['codex', 'limit', context, question, options.map((option) => option.label)])
+    return { agent: 'codex', kind: 'menu', question, context, options, multi: false, answerable: true, dialog, signature: hashOf([dialog, selected]) }
 }
 
 /** The question tabs a narrow pane wrapped over a few rows, as the one row a wide pane draws (`TAB_BAR_ASK`). */

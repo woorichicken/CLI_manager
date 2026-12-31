@@ -136,8 +136,8 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
   글이 같은 별개의 UUID 는 각각 읽는다.
 - **화면 쪽**: 「일하는 중」(`esc to interrupt`)과 질문 메뉴는 기록이 아니라 살아 있는 화면(미러)에서 `promptScreen.readPrompt` 로 읽는다 —
   보기·강조된 보기·설명·「Type something.」. 카드 답은 화살표 + Enter(직접 입력은 그 줄로 가서 글 + Enter). **보내기 직전 화면을 다시 읽어
-  같은 메뉴(질문·보기·강조 위치·맥락 = `signature`)가 아니면 보내지 않는다**(`prompt_changed`). Codex 메뉴·다중 선택은 실제 화면 사본이 없어
-  「Answer in Terminal」만. 「일하는 중」은 **대화 상자 자기 줄(위 경계부터 아래)에서만** 본다 — 상자 위 대화 글이 `(esc to interrupt)` 를 말하거나 스피너처럼
+  같은 메뉴(질문·보기·강조 위치·맥락 = `signature`)가 아니면 보내지 않는다**(`prompt_changed`). Codex 는 승인·질문과 사용량 한도 메뉴
+  (`readCodexLimitMenu` — 제목·물음·보기 셋·꼬리 `enter select · esc back` 이 아는 그대로일 때만, 「Cancel」은 Esc)에 카드로 답하고, `/model`·추론·업데이트 메뉴는 Terminal 에서 답한다. 「일하는 중」은 **대화 상자 자기 줄(위 경계부터 아래)에서만** 본다 — 상자 위 대화 글이 `(esc to interrupt)` 를 말하거나 스피너처럼
   읽혀도 맨 아래 그려진 대화 상자가 이긴다(fb-1123 f7bff999, 전엔 카드 없이 「working」). 미리 보기가 붙은 질문은 강조된 보기의 미리 보기 상자 줄을
   카드 아래에 그대로 보이고(`PromptMenu.preview`, 폰은 줄마다 가림), 질문 탭은 「k of m answered」(지금 탭은 색으로만 그려져 글에 없다)
 - **보내기**: Control API 의 입력 경로(`ControlApiService.typeForChat` = `typeAndSubmit`, AI 표시 없음) — 질문 대기면 거부, 터미널 입력줄(입력 상자)에
@@ -171,7 +171,7 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
   - 단축키: `toggleChatView` ⌘⇧M · `focusChatInput` ⌘⇧I · `scrollPaneUp/Down` ⌘⇧PgUp/PgDn(그룹 「Chat View」). 입력칸 안에서도 먹도록 입력 칸 건너뛰기
     앞에서 맞춘다. 저장된 키와 겹치는 새 기본값은 `effectiveShortcuts` 가 비운다
 - 아직 안 하는 것: 수식·Mermaid, 하위 에이전트 상세·BG, 가상 목록, Claude 회색 제안(Tab), 취소된 보내기 되돌리기, 답 댓글, 터미널 선택 인용,
-  Codex·다중 선택 카드 버튼(실제 화면 사본이 없다) — 이유와 크기는 `gap.md` 「다음 판」
+  Codex 의 `/model`·추론·업데이트 메뉴 카드 — 이유와 크기는 `gap.md` 「다음 판」
 - 회귀: `t73-chat-view-unit.spec.ts`(해석·리더·메뉴 판정, Electron 없이) · `t74-chat-view.spec.ts`(앱 — `scripts/mock-cli/chat-mock.cjs` 가 화면과
   기록 파일을 함께 만든다)
 - **받아쓰기**(마이크, macOS · 사람 결정 11-08 Orca형 — 받아 적기만, 보내기는 사람): `src/main/Dictation.ts` 가 Swift 헬퍼
