@@ -7,7 +7,7 @@ import { BoardSample, BotsSample, KeepSessionsSample, MapHideSample, MapSample, 
 
 export type WhatsNewPlace =
     | { kind: 'page'; tabId: string; tabName: string }
-    | { kind: 'settings'; tab: RequestableSettingsTab }
+    | { kind: 'settings'; tab: RequestableSettingsTab; setting?: string }
     /** A section of the sidebar's Folders view: Show me opens the sidebar there. */
     | { kind: 'sidebar'; section: 'bots' }
 
@@ -73,7 +73,7 @@ export const WHATS_NEW_ITEMS: readonly WhatsNewItem[] = [
         tip: 'Turn it on and your shells and agents keep running while CLI Manager installs an update.',
         body: 'Under Settings › Terminal, turn on Keep Sessions Across Restarts. New sessions then run in a small host beside the app, so installing an update no longer ends them — the app reattaches to the same shells when it comes back. When you quit, CLI Manager also offers to keep them running (Quit, Keep Sessions Running); Terminate All & Quit ends them. Sessions already open before you turn it on are not moved over.',
         Sample: KeepSessionsSample,
-        place: { kind: 'settings', tab: 'terminal' },
+        place: { kind: 'settings', tab: 'terminal', setting: 'Keep Sessions Across Restarts' },
         path: 'Settings › Terminal › Keep Sessions Across Restarts',
         preview: PREVIEW_SETTINGS.has('keepSessionsAcrossRestarts')
     },

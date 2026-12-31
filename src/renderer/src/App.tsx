@@ -123,7 +123,7 @@ import { GettingStartedCard } from './components/GettingStarted/GettingStartedCa
 import { builtinTemplateOf } from '../../shared/gettingStarted'
 import { pluginsKeptAfterFailedRestart, pluginsWithPanel } from '../../shared/plugins'
 import { useGettingStarted } from './hooks/useGettingStarted'
-import { OPEN_SETTINGS_EVENT, isRequestableSettingsTab, type RequestableSettingsTab } from './utils/openSettings'
+import { OPEN_SETTINGS_EVENT, readSettingsRequest, type RequestableSettingsTab } from './utils/openSettings'
 
 /** Let the window settle before spending anything on a network check. */
 const UPDATE_CHECK_STARTUP_DELAY_MS = 2000
@@ -2344,6 +2344,7 @@ function App() {
     }
 
     const [settingsCategory, setSettingsCategory] = useState<any>('general')
+    const [settingsReveal, setSettingsReveal] = useState<string | null>(null)
 
     const logPortAction = async (action: 'kill' | 'ignore-port' | 'ignore-process', target: string, port?: number, details?: string) => {
         const newLog: PortActionLog = {
@@ -2477,16 +2478,17 @@ function App() {
         })
     }, [])
 
-    const handleOpenSettings = (category: 'general' | 'port-monitoring' | RequestableSettingsTab) => {
+    const handleOpenSettings = (category: 'general' | 'port-monitoring' | RequestableSettingsTab, setting: string | null = null) => {
         setSettingsCategory(category)
+        setSettingsReveal(setting)
         setSettingsOpen(true)
     }
 
     // A part of the window far from App asks for a Settings tab (New session's «Add a remote host…», 0021; the Getting started and What's new cards)
     useEffect(() => {
         const onOpen = (event: Event): void => {
-            const category = (event as CustomEvent<unknown>).detail
-            if (isRequestableSettingsTab(category)) handleOpenSettings(category)
+            const request = readSettingsRequest((event as CustomEvent<unknown>).detail)
+            if (request) handleOpenSettings(request.category, request.setting)
         }
         window.addEventListener(OPEN_SETTINGS_EVENT, onOpen)
         return () => window.removeEventListener(OPEN_SETTINGS_EVENT, onOpen)
@@ -3457,6 +3459,7 @@ function App() {
                 onOpenPluginsTab={() => pluginTabs.open(PLUGINS_TAB_ID, 'Plugins')}
                 staysOpen={settingsStaysOpen}
                 initialCategory={settingsCategory}
+                initialSetting={settingsReveal}
                 onResetOnboarding={() => {
                     setShowOnboarding(true)
                     setSettings(prev => ({ ...prev, hasCompletedOnboarding: false }))

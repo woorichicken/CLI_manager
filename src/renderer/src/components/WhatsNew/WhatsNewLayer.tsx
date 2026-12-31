@@ -44,7 +44,7 @@ export function WhatsNewLayer({ onboarding, onOnboarding, screen, activePageId, 
             requestAppPageTab(item.place.tabId, item.place.tabName)
             setFocusRequest((n) => n + 1)
         } else if (item.place.kind === 'sidebar') requestSidebarBots()
-        else requestSettingsTab(item.place.tab)
+        else requestSettingsTab(item.place.tab, item.place.setting)
     }
     const isShown = (item: WhatsNewItem): boolean => item.place.kind === 'page' && item.place.tabId === activePageId
 
