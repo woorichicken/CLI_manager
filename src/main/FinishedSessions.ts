@@ -49,14 +49,23 @@ export interface FinishedSessionsDeps {
     agentGone?(id: string, changedAt: number): Promise<boolean>
     /** The one its agent is on now. */
     conversation?(id: string): string | undefined
-    /** `givenIn`: the conversation it had when the work was given, when known. `taskRuns`: a command it started in the background has not ended. */
-    lastWords(id: string, since: number, givenIn?: string): Promise<{ text: string; error?: boolean; taskRuns?: boolean }>
+    /** `givenIn`: the conversation it had when the work was given, when known. */
+    lastWords(id: string, since: number, givenIn?: string): Promise<LastWords>
     attempt(sessionId: string, text: string, quietMs: number, allowedBeforeWrite: () => boolean): Promise<NoticeAttempt>
     onTyped(parent: string, text: string, children: string[], at: number): void
     tickMs?: number
     quietMs?: number
     restoreGraceMs?: number
     now?: () => number
+}
+
+interface LastWords {
+    text: string
+    error?: boolean
+    /** The app's words about the work, not the agent's answer. */
+    byApp?: boolean
+    /** A command it started in the background has not ended. */
+    taskRuns?: boolean
 }
 
 interface Finished {
@@ -72,7 +81,7 @@ export class FinishedSessions {
     private timer: NodeJS.Timeout | null = null
     /** Not kept over a restart: the line then reads as it always did. */
     private readonly givenIn = new WeakMap<FinishedRequest, string>()
-    private readonly answers = new Map<string, { changedAt: number; since: number; text: string; error?: boolean; taskRuns?: boolean }>()
+    private readonly answers = new Map<string, LastWords & { changedAt: number; since: number }>()
     private running = false
     private stopped = false
     /** On performance.now(): agents that slept with the Mac have been quiet for no time yet. */
@@ -248,13 +257,14 @@ export class FinishedSessions {
             this.answers.set(child, last)
         }
         const said = oneLine(last?.text ?? '')
-        if (state === 'exited') return said ? `Its program ended. Last answer: ${said}` : 'Its program ended.'
-        if (!this.restored.has(child) && (await this.deps.agentGone?.(child, changedAt))) return `Its agent is no longer running, only its shell is left.${said ? ` Last answer: ${said}` : ''}`
+        const then = !said ? '' : last?.byApp ? ` ${said}` : ` Last answer: ${said}`
+        if (state === 'exited') return `Its program ended.${then}`
+        if (!this.restored.has(child) && (await this.deps.agentGone?.(child, changedAt))) return `Its agent is no longer running, only its shell is left.${then}`
         if (state === 'busy' || state === 'asking' || this.hasPendingWork(child)) return null
-        if (last?.taskRuns) return `A command it started still runs in the background.${said ? ` Last answer: ${said}` : ''}`
+        if (last?.taskRuns) return `A command it started still runs in the background.${then}`
         if (last?.error) return `Its last turn failed: ${said}`
         if (this.deps.waitsForAgents?.(child)) return `Its subagents may still run: wait or read it again for the final answer.${said ? ` So far: ${said}` : ''}`
-        if (this.restored.has(child)) return said ? `Idle since CLI Manager restarted. Last answer: ${said}` : 'Idle since CLI Manager restarted.'
+        if (this.restored.has(child)) return `Idle since CLI Manager restarted.${then}`
         return said
     }
 
@@ -309,16 +319,16 @@ const UNKNOWN_COMMAND = /^Unknown command: (\/[^\s.]+)/m
 
 /** Ignore silent notices, then use the same last assistant text as a session with no notice.
  * Stops and Codex failures can leave a user row after that text. They still finish the request. */
-export function finishedAnswer(turns: ConversationTurn[], since: number, moved = false): { text: string; error?: boolean } | undefined {
-    const silent = { text: 'Finished with no reply.' }
+export function finishedAnswer(turns: ConversationTurn[], since: number, moved = false): Omit<LastWords, 'taskRuns'> | undefined {
+    const silent = { text: 'Finished with no reply.', byApp: true }
     const recent = turns.filter((turn) => !(Date.parse(turn.end_ts ?? turn.ts ?? '') < since))
     const dropped = recent.flatMap((turn) => turn.parts).map((part) => part.kind === 'notice' && part.source === 'informational' && UNKNOWN_COMMAND.exec(part.text)?.[1]).find(Boolean)
     if (dropped && !recent.some((turn) => turn.role === 'assistant' || turn.parts.some((part) => part.kind === 'text'))) {
-        return { text: `Unknown command ${dropped}, so the whole message was dropped.`, error: true }
+        return { text: `Unknown command ${dropped}, so the whole message was dropped.`, error: true, byApp: true }
     }
     // agy writes whole seconds
     if (moved && !turns.some((turn) => turn.role === 'assistant' && !(Date.parse(turn.end_ts ?? turn.ts ?? '') < since - 1000))) {
-        return { text: 'Its conversation was changed after the work was given, and the one open now has no answer to it.' }
+        return { text: 'Its conversation was changed after the work was given, and the one open now has no answer to it.', byApp: true }
     }
     let index = turns.length - 1
     while (index >= 0 && turns[index].done?.noReply) {

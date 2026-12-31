@@ -2622,9 +2622,9 @@ finishedSessions = new FinishedSessions({
         const { turns } = await conversationService.getConversation(id, FINISHED_ANSWER_TURNS)
         const open = openConversation(id)
         const answer = finishedAnswer(turns, since, !!givenIn && !!open && open !== givenIn)
-        const said = maskSecretLines([firstAnswerLine(answer?.text ?? '')], { homeDir: os.homedir(), username: currentUsername() }).lines.join(' ')
+        const said = maskSecretLines([answer?.byApp ? answer.text : firstAnswerLine(answer?.text ?? '')], { homeDir: os.homedir(), username: currentUsername() }).lines.join(' ')
         const taskRuns = sessionById(id)?.cliToolName === 'agy' && listsAgyTasks(terminalMirror.screen(id))
-        return { text: said, ...(answer?.error ? { error: true } : {}), ...(taskRuns ? { taskRuns } : {}) }
+        return { text: said, ...(answer?.error ? { error: true } : {}), ...(answer?.byApp ? { byApp: true } : {}), ...(taskRuns ? { taskRuns } : {}) }
     },
     attempt: (sessionId, text, quietMs, allowedBeforeWrite) => conversationService.deliverNotice(sessionId, text, quietMs, { appLine: true, allowedBeforeWrite }),
     onTyped: (parent, text, children, at) => {
