@@ -161,3 +161,57 @@ test('T930 the age limit does not hold the process open after ps answers', async
         for (const timer of timers) clearTimeout(timer)
     }
 })
+
+const claude = (over: object = {}): ReturnType<typeof parseAgentProcesses> => {
+    const row = { pid: 100, ppid: 1, pgid: 100, tpgid: 101, startedAt: 1, command: '-zsh', argv: '-zsh' }
+    return [row, { ...row, pid: 101, ppid: 100, pgid: 101, command: 'claude', argv: 'claude', ...over }]
+}
+const lookingAt = (rows: ReturnType<typeof parseAgentProcesses> | null, remote: string[] = []) => {
+    const tm = new TerminalManager()
+    Object.assign(tm, { terminals: new Map([['s', { pid: 100 }]]), remotePtys: new Map(remote.map((id) => [id, {}])), frontLook: { at: performance.now(), rows: Promise.resolve(rows) } })
+    return tm
+}
+
+test('T2132 Claude Code in front is told from another program, a job behind the shell, another Mac\'s session and a failed ps', async () => {
+    expect(await lookingAt(claude()).claudeInFront('s')).toBe(true)
+    expect(await lookingAt(claude({ command: 'codex', argv: 'codex' })).claudeInFront('s')).toBe(false)
+    expect(await lookingAt(claude({ tpgid: 100 })!.map((row) => ({ ...row, tpgid: 100 }))).claudeInFront('s')).toBe(false)
+    expect(await lookingAt(claude(), ['s']).claudeInFront('s')).toBe(false)
+    expect(await lookingAt(null).claudeInFront('s')).toBe(false)
+    expect(await lookingAt(claude()).claudeInFront('gone')).toBe(false)
+})
+
+test('T2132 a ps that hangs costs a second and a half once, starts no second one, and keeps nothing from the session list', async () => {
+    const tm = new TerminalManager()
+    Object.assign(tm, { terminals: new Map([['s', { pid: 100 }]]) })
+    stuckFor = 3
+    looksAtPs.started = 0
+    try {
+        const from = performance.now()
+        expect(await Promise.all(Array.from({ length: 30 }, () => tm.claudeInFront('s')))).not.toContain(true)
+        expect(performance.now() - from).toBeLessThan(1_800)
+        const again = performance.now()
+        expect(await tm.claudeInFront('s')).toBe(false)
+        expect(performance.now() - again).toBeLessThan(100)
+        expect(looksAtPs.started).toBe(1)
+        stuckFor = 0
+        const listed = performance.now()
+        await tm.shellsLeft(1_500)
+        expect(performance.now() - listed).toBeLessThan(1_000)
+        await expect.poll(() => looksAtPs.running, { timeout: 6_000 }).toBe(0)
+    } finally { stuckFor = 0 }
+})
+
+test('T2132 askers within a second and a half share one ps', async () => {
+    const tm = new TerminalManager()
+    Object.assign(tm, { terminals: new Map([['s', { pid: 100 }]]) })
+    stuckFor = 0.01
+    looksAtPs.started = 0
+    try {
+        for (let time = 0; time < 20; time++) await tm.claudeInFront('s')
+        expect(looksAtPs.started).toBe(1)
+        await new Promise((resolve) => schedule(resolve, 1_600))
+        await tm.claudeInFront('s')
+        expect(looksAtPs.started).toBe(2)
+    } finally { stuckFor = 0 }
+})

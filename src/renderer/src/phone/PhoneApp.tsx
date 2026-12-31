@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Bell, CalendarClock, Gauge, Layers, MessageSquareWarning, MoreHorizontal, Star } from 'lucide-react'
 import type { PhoneDockItem, PhoneMac, PhoneMe, PhoneSession, PhoneSessionsResponse } from '../../../shared/phone'
 import { getMe, getSessions, PhoneApiError } from './api'
@@ -23,7 +23,7 @@ import { isStarsEntry, PhoneStarredPanel, starOfEntry, STARS_ENTRY } from './Pho
 import { HandoffNoticeToast } from '../components/ChatView/HandoffNoticeToast'
 import { parseSessionLink } from '../utils/sessionLink'
 import { setSessionCatalog } from '../utils/sessionMentions'
-import type { Workspace } from '../../../shared/types'
+import { drawnState, type Workspace } from '../../../shared/types'
 import { usePhoneChatSettings } from './phoneChatSettings'
 import { botsWereListed } from './usePhoneBotPress'
 import type { ChatPreferences } from '../../../shared/conversation'
@@ -151,7 +151,8 @@ export function PhoneApp() {
         const timer = window.setTimeout(() => setConnectSlow(true), SLOW_CONNECT_MS)
         return () => window.clearTimeout(timer)
     }, [connected])
-    const [data, setData] = useState<PhoneSessionsResponse | null>(null)
+    const [list, setData] = useState<PhoneSessionsResponse | null>(null)
+    const data = useMemo(() => list && { ...list, sessions: list.sessions.map((s) => ({ ...s, state: drawnState(s.state, s.agentsRun) })) }, [list])
     // List reads can cross: a poll that left before a pin or a folder move can land after the read that followed it
     // and put the row back where it was for a poll's length. Each read takes a number as it leaves; one that comes
     // back older than the list already shown is dropped (phone-gap ②, independent review).
@@ -222,13 +223,13 @@ export function PhoneApp() {
     // Another session asked or finished a long turn while this page is open. Judged once the list is drawn: a card of
     // Work that has just come up on the screen says it already, one scrolled or searched away does not.
     useLayoutEffect(() => {
-        if (!data) return
+        if (!list) return
         const now = Date.now()
-        const news = dropletFor(seen.current, data.sessions, openIdRef.current, now, isOnWorkCard)
-        seen.current = nextSeen(seen.current, data.sessions, now)
+        const news = dropletFor(seen.current, list.sessions, openIdRef.current, now, isOnWorkCard)
+        seen.current = nextSeen(seen.current, list.sessions, now)
         if (news && alertsRef.current) setDroplet(news)
         else setDroplet((shown) => (shown && isOnWorkCard(shown) ? null : shown))
-    }, [data, boardOpen])
+    }, [list, boardOpen])
 
     useEffect(() => botsWereListed(data?.bots), [data])
 

@@ -12,7 +12,7 @@ import { SerializeAddon } from '@xterm/addon-serialize/lib/addon-serialize.js'
 import { serializeTerminal } from '../shared/terminalSnapshot'
 import { runStyle, sameRunStyle, trimLineEnd, lineText, STYLED_LINE_CELLS, type CellColor, type CellStyle, type StyledLine, type TailLine } from '../shared/terminalStyle'
 import { TerminalManager } from './TerminalManager'
-import { codexWorkingRow, isAgyCancelFooter, isBusyRow, inputBoxRules, isInputBoxRule, rowsWithoutSnow, ScreenSummary, screenRetry, screenShowsBusy, screenShowsIdleInputBox, screenShowsUnusedInputBox, screenSummary } from './screenLines'
+import { codexWorkingRow, isAgyCancelFooter, isBusyRow, inputBoxRules, isInputBoxRule, rowsWithoutSnow, ScreenSummary, screenRetry, screenShowsBusy, screenShowsIdleInputBox, screenShowsRunningAgents, screenShowsUnusedInputBox, screenSummary } from './screenLines'
 import { asksToProceed, readPrompt, readTimedApproval, type TimedApproval } from './promptScreen'
 import type { AgentRetry } from '../shared/conversation'
 import { resizeKeepingBottom } from '../shared/terminalResize'
@@ -214,6 +214,8 @@ interface Mirror {
     lastOutputAt: number
     lastScreenChangeAt: number
     screenText: string
+    /** What `showsRunningAgents` read on this screen; null once the screen was drawn on. */
+    agentsRun: boolean | null
     rowsScrolled: boolean
     /** When the program last went back over its screen; the rows may arrive in a later chunk than the cursor move. */
     lastRepaintAt: number
@@ -344,7 +346,7 @@ export class TerminalMirror {
         const eraseStats = new EraseStatsWindow()
         const mirror: Mirror = {
             term, copy: keepDrawing(term, undefined, this.now), serializer, lastOutputAt: 0, outputCount: 0, parsedCount: 0, stalledAt: null, awaitingSince: null,
-            lastScreenChangeAt: 0, snapshotVersion: 0, screenText: '', rowsScrolled: false, lastRepaintAt: 0, exited: false,
+            lastScreenChangeAt: 0, snapshotVersion: 0, screenText: '', agentsRun: null, rowsScrolled: false, lastRepaintAt: 0, exited: false,
             partial: this.terminals.hasTerminal(id), title: null, eraseStats, seeding: false, adopted: 0
         }
         term.onResize(() => this.refreshScreen(id, mirror))
@@ -610,6 +612,7 @@ export class TerminalMirror {
         const printedRows = mirror.rowsScrolled && !repainting && mirror.term.buffer.active.type === 'normal'
         const changed = printedRows || text !== mirror.screenText
         mirror.screenText = text
+        mirror.agentsRun = null
         mirror.rowsScrolled = false
         return changed
     }
@@ -1105,6 +1108,14 @@ export class TerminalMirror {
     /** The screen ends in Claude's empty input box, no turn in progress. */
     showsIdleInputBox(id: string): boolean {
         return screenShowsIdleInputBox(this.screen(id))
+    }
+
+    /** Claude's turn is over and its background subagents still run. Asked every second: a screen nothing was drawn on is not read again. */
+    showsRunningAgents(id: string): boolean {
+        const mirror = this.mirrors.get(id)
+        if (!mirror) return false
+        if (mirror.seeding || mirror.parsedCount !== mirror.outputCount) return screenShowsRunningAgents(this.screen(id))
+        return (mirror.agentsRun ??= screenShowsRunningAgents(this.screen(id)))
     }
 
     /** Claude's empty input box is on screen and nothing was asked there yet. */

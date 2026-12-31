@@ -1,0 +1,36 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/fixture/work
+
+
+❯ fixture-START run three local fixture tasks
+
+⏺ Monitor(fixture monitor)
+  ⎿  Monitor started · task fixture-monitor · timeout 18s
+
+  Ran 1 shell command
+
+⏺ fixture 하위 작업을 보냈습니다. 결과를 기다립니다.
+
+✻ Sautéed for 1s · done 10:46 PM
+
+⏺ Monitor "fixture monitor" ended without producing output (exit 0)
+
+⏺ fixture 중간 결과 1건을 확인했습니다.
+
+✻ Worked for 0s · done 10:46 PM · 1 shell still running
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ accept edits on · 1 shell · ↓ to manage

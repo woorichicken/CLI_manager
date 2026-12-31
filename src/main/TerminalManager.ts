@@ -50,6 +50,7 @@ const CODEX_LOOK_MS = { first: 250, longest: 10_000, until: 15 * 60_000 }
 const REFUSAL_WAITS_MS = 2_000
 /** `ps` gives a start time in whole seconds. */
 const PS_SECOND_MS = 1_000
+const CLAUDE_IN_FRONT_MAX_AGE_MS = 1_500
 
 /** What is typed while a line that would start an agent waits to hear whether a shell reads it. Written in this order. */
 interface HeldInput {
@@ -258,6 +259,7 @@ const BRIDGE_ANSWERED = /pty daemon refused: (no-daemon|daemon-too-old|protocol|
 
 export class TerminalManager {
     private terminals: Map<string, any> = new Map()
+    private frontLook = { at: -Infinity, rows: Promise.resolve<AgentProcess[] | null>(null) }
     private processes = { at: 0, rows: Promise.resolve<AgentProcess[] | null>(null) }
     // Output buffer for terminal preview (stores last N lines per terminal)
     private outputBuffers: Map<string, string[]> = new Map()
@@ -2027,6 +2029,22 @@ export class TerminalManager {
             return null
         }
         return `${front.pid}:${front.startedAt}`
+    }
+
+    /** Claude Code is the program in front, by a process list at most 1.5 seconds old. False when it is not, or cannot be told within that time (a remote session, a `ps` that hangs). */
+    async claudeInFront(id: string): Promise<boolean> {
+        const pid = this.terminals.get(id)?.pid
+        if (pid === undefined || this.remotePtys.has(id)) return false
+        const now = performance.now()
+        if (now - this.frontLook.at > CLAUDE_IN_FRONT_MAX_AGE_MS) {
+            const look = { at: Infinity, rows: Promise.race([
+                readAgentProcesses().finally(() => { look.at = now }),
+                new Promise<null>((resolve) => setTimeout(resolve, CLAUDE_IN_FRONT_MAX_AGE_MS, null).unref())
+            ]) }
+            this.frontLook = look
+        }
+        const front = selectForegroundAgentProcess(await this.frontLook.rows ?? [], pid)
+        return front !== null && classifyAgentProcess(front) === 'claude'
     }
 
     /** Terminals with nothing but their shell, from one `ps` for all of them that later readers share until it is `maxAgeMs` old. None when it takes longer than that; the next one starts after it ends. */

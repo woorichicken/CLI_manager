@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test'
-import { sendToAgentText, sessionInfoLines } from '../../src/renderer/src/utils/sendToAgent'
+import { relatedForAgent } from '../../src/renderer/src/utils/relatedForAgent'
+import type { RelatedEntry, SessionTree } from '../../src/renderer/src/utils/relatedSessions'
+import { peekWords, sendToAgentText, sessionInfoLines } from '../../src/renderer/src/utils/sendToAgent'
 import type { SessionPeek, TerminalSession } from '../../src/shared/types'
 
 /** T955 — what «Send to agent…» puts in the message (6b9dff6e), without Electron. */
@@ -15,6 +17,24 @@ test.describe('T955 the words of Send to agent', () => {
         ])
         expect(sessionInfoLines(session({ cwd: '/work/shop/api' }), WORKSPACE, peek({ state: 'busy', awaitingInput: true })).slice(1)).toEqual(['Folder: /work/shop/api', 'Now: waiting for an answer'])
         expect(sessionInfoLines(session(), WORKSPACE, undefined)).toHaveLength(2)
+    })
+
+    test('T2132 a session whose subagents still run is said to work wherever the Related list draws it so; a question goes first', () => {
+        const related = (peeked: SessionPeek): string => {
+            const child = { session: session({ name: '결제' }), workspace: WORKSPACE, kind: 'opened' } as unknown as RelatedEntry
+            return relatedForAgent({ id: 'lead', name: 'lead' }, { ancestors: [], descendants: [child], siblings: [], other: [] } as unknown as SessionTree, new Map([[session().id, peeked]]))
+                .split('\n').find((line) => line.startsWith('- '))!.split(' · ').at(-1)!
+        }
+        for (const [extra, word, said] of [
+            [{ agentsRun: true }, 'working', 'working'],
+            [{ agentsRun: true, awaitingInput: true }, 'waiting for you', 'waiting for an answer'],
+            [{ agentsRun: true, state: 'exited' }, 'exited', 'exited'],
+            [{}, 'idle', 'idle']
+        ] as Array<[Partial<SessionPeek>, string, string]>) {
+            expect(peekWords(peek(extra))).toBe(word)
+            expect(related(peek(extra))).toBe(word)
+            expect(sessionInfoLines(session(), WORKSPACE, peek(extra)).at(-1)).toBe(`Now: ${said}`)
+        }
     })
 
     test('a session on another Mac: its folder there, never this Mac\'s workspace folder', () => {

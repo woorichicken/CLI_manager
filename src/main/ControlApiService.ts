@@ -847,6 +847,7 @@ export interface ControlApiDeps {
     reopenMs?: number
     /** Decision 0030 slice 5: another Mac's catalog exchange — what changed here since its `since`, and its own push taken. */
     hostCatalogExchange?: (body: unknown) => unknown
+    agentsRun?: (sessionId: string) => boolean
     store: ControlApiStore
     terminals: TerminalManager
     mirror: TerminalMirror
@@ -5130,6 +5131,7 @@ export class ControlApiService {
                 sessionId,
                 state: this.stateOf(session, DEFAULT_QUIET_MS),
                 awaitingInput: this.awaitingQuestion(sessionId, 'status') || hook?.awaitingInput === true,
+                ...(this.deps.agentsRun?.(sessionId) ? { agentsRun: true as const } : {}),
                 lastLine: summary.text,
                 lastLineIsRecap: summary.isRecap,
                 lastOutputAt: this.deps.mirror.lastOutputAt(sessionId)
@@ -5411,6 +5413,7 @@ export class ControlApiService {
                     from: session.fromOtherMac?.from ?? null,
                     state: listed.state,
                     awaitingInput: listed.awaitingInput,
+                    ...(this.deps.agentsRun?.(session.id) ? { agentsRun: true as const } : {}),
                     lastLine: summary.text ? maskSecretLines([summary.text], { joinLines: false, homeDir: os.homedir(), username: os.userInfo().username }).lines[0] ?? '' : '',
                     lastOutputAt: this.deps.mirror.lastOutputAt(session.id),
                     bot: session.bot ?? null

@@ -128,6 +128,7 @@ test.describe('T250 Board peeks (③)', () => {
         expect(samePeeks(before, [peek('a', 'x')])).toBe(false)
         expect(samePeeks(before, [peek('a', 'x'), peek('c', 'y')])).toBe(false)
         expect(samePeeks(before, [peek('a', 'x'), { ...peek('b', 'y'), state: 'busy' }])).toBe(false)
+        expect(samePeeks(before, [peek('a', 'x'), { ...peek('b', 'y'), agentsRun: true }])).toBe(false)
         expect(samePeeks(new Map(), [])).toBe(true)
     })
 })

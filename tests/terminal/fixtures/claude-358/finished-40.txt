@@ -1,0 +1,9 @@
+
+⏺ fixture 최종 결과 fixture-RESULT-A,
+  fixture-RESULT-B, fixture-RESULT-C.
+
+✻ Brewed for 23s · done 10:45 PM
+
+────────────────────────────────────────
+❯
+────────────────────────────────────────
