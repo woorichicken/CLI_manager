@@ -1517,6 +1517,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     memoStarred: (sessionId, stars) => broadcast('memo-starred', { sessionId, stars }),
     hasDelegatedWork: (sessionId) => finishedSessions?.hasDelegatedWork(sessionId) === true,
     hasChatDraft: (sessionId) => chatDrafts.has(sessionId),
+    chatMessagesLeft: (sessionId) => conversationService.messagesLeft(sessionId),
     onSessionForgotten: (sessionId, handTo) => {
         closedMemos.keep(sessionById(sessionId), workspaceNameOf(sessionId))
         noteStarsOfClosing(sessionId)

@@ -884,6 +884,7 @@ export interface ControlApiDeps {
     hasDelegatedWork?: (sessionId: string) => boolean
     /** Its Chat box in the main window holds something not sent. */
     hasChatDraft?: (sessionId: string) => boolean
+    chatMessagesLeft?: (sessionId: string) => number
     /** A session of the workspace was ended and still waits for Undo (decision 0036): its ephemeral workspace stays. */
     holdsWorkspace?: (workspaceId: string) => boolean
     checkingHome?: () => boolean
@@ -3732,10 +3733,12 @@ export class ControlApiService {
     }
 
     /** Only where the person can still open that Chat to send or clear it. */
-    private holdsChatDraft(sessionId: string): boolean {
+    private keptByChat(sessionId: string): [reason: string, message: string] | null {
         const session = this.findSession(sessionId)?.session
-        return this.deps.hasChatDraft?.(sessionId) === true && !this.deps.mirror.hasExited(sessionId)
-            && !!(chatAgentOf(session?.cliToolName) ?? session?.remote?.conversation ?? this.deps.pendingAgent?.(sessionId))
+        if (!(chatAgentOf(session?.cliToolName) ?? session?.remote?.conversation ?? this.deps.pendingAgent?.(sessionId))) return null
+        if (this.deps.hasChatDraft?.(sessionId) && !this.deps.mirror.hasExited(sessionId)) return ['chat_draft', CHAT_DRAFT_KEEPS_SESSION]
+        const left = this.deps.chatMessagesLeft?.(sessionId)
+        return left ? ['chat_unsent', `Its Chat holds messages that have not gone (${left}), so the session was not closed. Ask the person to send or discard them there.`] : null
     }
 
     closeOwnedWork(sessionId: string, caller?: string, agentLeft = false): { ok: true } {
@@ -3773,7 +3776,8 @@ export class ControlApiService {
         if (!agentLeft && this.hasDraft(sessionId, this.agentOf(sessionId))) {
             refuse('draft', 'The input box holds text, and whose it is is not known. Read the screen: send or clear it only if you typed it, otherwise leave the session open and say so.')
         }
-        if (this.holdsChatDraft(sessionId)) refuse('chat_draft', CHAT_DRAFT_KEEPS_SESSION)
+        const chat = this.keptByChat(sessionId)
+        if (chat) refuse(...chat)
         if (!agentLeft && this.deps.hasDelegatedWork?.(sessionId)) {
             refuse('delegated_work', 'It waits for a result of work it gave to another session. Close it once that result has reached it.')
         }
@@ -3783,7 +3787,11 @@ export class ControlApiService {
 
     async closeSessionUnlessDraft(sessionId: string, handTo?: string): Promise<{ handedOver: number; detached?: true }> {
         this.requireSession(sessionId)
-        if (this.holdsChatDraft(sessionId)) throw inputBusy(CHAT_DRAFT_KEEPS_SESSION)
+        const refuseOverChat = (): void => {
+            const chat = this.keptByChat(sessionId)
+            if (chat) throw inputBusy(chat[1])
+        }
+        refuseOverChat()
         const closeSince = performance.now()
         const caughtUp = (await this.deps.mirror.flush(sessionId)) !== false
         const agent = this.agentOf(sessionId)
@@ -3794,6 +3802,7 @@ export class ControlApiService {
         if (draft && !caughtUp) throw new ControlApiError(409, SCREEN_BEHIND_CODE, SCREEN_BEHIND_KEEPS_SESSION)
         if (draft || this.deps.terminals.personTypedSince(sessionId, closeSince)) throw inputBusy(DRAFT_KEEPS_SESSION)
         if (taskRuns && agentLeft) throw inputBusy(TASK_KEEPS_SESSION)
+        refuseOverChat()
         return this.closeSession(sessionId, handTo)
     }
 

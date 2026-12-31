@@ -579,6 +579,11 @@ export class ConversationService {
         return [...this.watched.values(), ...[...this.unsent.values()].map((queue) => ({ queue }))].reduce((sum, { queue }) => sum + queue.length, 0)
     }
 
+    messagesLeft(sessionId: string): number {
+        const { queue = [], sending = false } = this.watched.get(sessionId) ?? {}
+        return queue.length + Number(sending || [...this.sends].some((send) => send.sessionId === sessionId)) + (this.unsent.get(sessionId)?.length ?? 0)
+    }
+
     /** The session closed: forget it, queued text included. */
     forget(sessionId: string): void {
         this.workMarks.delete(sessionId)
