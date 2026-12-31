@@ -143,6 +143,7 @@ export interface PhoneApiDeps {
      * closed, false for no such session. `by` names the phone for the Mac's notice. Absent: no end route.
      */
     endSession?(sessionId: string, by: string): boolean
+    endLoss?(sessionId: string): Promise<{ draft: boolean | 'unread'; queued: boolean } | null>
     /**
      * Pin to Top / Unpin, as the Mac sidebar's: sets (never toggles — the phone acts on a polled row) and tells
      * the Mac's window. False for no such session. Absent: no pin route (decision 0009 amendment 2026-12-03).
@@ -499,8 +500,25 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
             return
         }
         const sessionId = decodedSegment(endRoute[1])
-        await readJson(req)
+        const body = await readJson(req)
         if (!deps.stillAllowed()) return refuseRevoked(res)
+        if (sessionId !== null && body && 'confirmedLoss' in body && deps.endLoss) {
+            const loss = await deps.endLoss(sessionId)
+            if (!deps.stillAllowed()) return refuseRevoked(res)
+            const items: Record<string, string> = {}
+            if (loss?.draft) items.draft = 'the draft in the Mac’s terminal'
+            if (loss?.queued) items.queue = 'queued Chat messages'
+            const kinds = Object.keys(items)
+            const confirmed = typeof body.confirmedLoss === 'string'
+                ? /^end_loss_(draft|queue|draft_queue)$/.exec(body.confirmedLoss)?.[1].split('_') : undefined
+            if (kinds.some(kind => !confirmed?.includes(kind))) {
+                const message = loss?.draft === 'unread'
+                    ? `The Mac couldn’t check the terminal screen.${loss.queued ? ' Ending may discard queued Chat messages.' : ''}`
+                    : `Ending may discard ${Object.values(items).join(' and ')}.`
+                send(res, 409, { error: 'end_loss_' + kinds.join('_'), message })
+                return
+            }
+        }
         // the Mac says which phone did it (its sidebar notice): the paired name, else the Tailscale login
         const by = deps.access.via === 'device' ? deps.access.deviceLabel ?? 'paired device' : deps.access.login ?? 'Tailscale'
         if (sessionId === null || !deps.endSession(sessionId, by)) {

@@ -67,6 +67,8 @@ same way; nothing is handed over. `drive` devices only (a view-only device has n
 answers 403), the Host/Origin checks as every POST, and a device disconnected while the request was on
 its way is refused (401). Creating a session from the phone stays out.
 
+The open sheet follows the latest list row. For local sessions other than bots, it sends `confirmedLoss: null` and asks again on 409 before discarding queued Chat messages or a terminal draft. A second tap covers the loss kinds already shown. The draft check skips a confirmed shell and reports when the Mac could not check the terminal screen within 2.5 seconds. Older pages omit this field and keep their original End behavior.
+
 Two differences from the Mac's own close, on purpose:
 
 - The Mac asks «Terminate running processes?» when the pty has child processes. The phone cannot see

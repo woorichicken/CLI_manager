@@ -79,6 +79,7 @@ export interface PhoneSetupDeps {
     writeMemo?(sessionId: string, pages: string[]): boolean
     /** the Control API's close (sidebar, store, relations, inbox follow): false for no such session */
     endSession?(sessionId: string, by: string): boolean
+    endLoss?: PhoneServerDeps['endLoss']
     /** Pin to Top / Unpin (ControlApiService.setSessionPinned — the sidebar follows): false for no such session */
     pinSession?(sessionId: string, pinned: boolean): boolean
     /** the Control API's move into a session folder (by id) or out (`null`): the sidebar follows */
@@ -589,7 +590,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         ...(deps.plugins ? { pluginMentions: deps.plugins.mentions, pluginTriggers: deps.plugins.triggers } : {}),
         ...(deps.renameSession ? { renameSession: deps.renameSession } : {}),
         ...(deps.writeMemo ? { writeMemo: deps.writeMemo } : {}),
-        ...(deps.endSession ? { endSession: deps.endSession } : {}),
+        ...(deps.endSession ? { endSession: deps.endSession, endLoss: deps.endLoss } : {}),
         ...(deps.pinSession ? { pinSession: deps.pinSession } : {}),
         ...(deps.moveSessionToFolder ? { moveSessionToFolder: deps.moveSessionToFolder } : {}),
         ...(deps.bots ? { botQuestions, botUpNext, botSentAnswers, openBot, answerBotItem, botPicture } : {}),

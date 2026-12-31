@@ -19,6 +19,7 @@ import { access, lstat, open, realpath } from 'fs/promises'
 import { exec, execFile, execFileSync } from 'child_process'
 import { createHash } from 'crypto'
 import { promisify } from 'util'
+import { setTimeout as delay } from 'node:timers/promises'
 import os from 'os'
 import { rgPath } from '@vscode/ripgrep'
 
@@ -2777,6 +2778,7 @@ function isPhoneRow(sessionId: string): boolean {
 }
 
 // Phone connection (Settings › Phone): a second server, off by default, set up once the app is ready.
+const PHONE_END_SCREEN_MS = 2500
 let phone: PhoneSetup | null = null
 
 // Sidebar status dots read from the screen mirrors (Settings > Sidebar). Off by default;
@@ -7366,6 +7368,21 @@ app.whenReady().then(async () => {
         },
         // decision 0009 amendment 2026-12-02: the phone writes the memo the Mac's pad keeps
         writeMemo: (id, pages) => controlApiService.setSessionMemo(id, pages),
+        endLoss: async (id) => {
+            const session = sessionById(id)
+            if (!session || session.remote || session.fromOtherMac || session.bot || terminalMirror.hasExited(id)) return null
+            const agent = sessionAgentName(session) ?? agentOfCommand(session.initialCommand) ?? undefined
+            const readDraft = async (): Promise<boolean | 'unread'> => {
+                if (await controlApiService.onlyShellLeft(id).catch(() => false)) return false
+                const caughtUp = await terminalMirror.flush(id).catch(() => false)
+                return caughtUp ? controlApiService.hasDraft(id, agent) : 'unread'
+            }
+            const draft = agent ? await Promise.race([
+                readDraft(),
+                delay(PHONE_END_SCREEN_MS, 'unread' as const, { ref: false })
+            ]) : false
+            return { draft, queued: conversationService.hasQueuedWork(id) }
+        },
         // f683eafe r2: the phone's End session is the Control API's close — the sidebar's row, the
         // store, the relations and the inbox go the same way; nothing is handed over
         endSession: (id, by) => {
