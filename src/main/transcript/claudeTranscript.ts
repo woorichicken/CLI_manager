@@ -691,7 +691,10 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
         answer.done = { at: entry.timestamp, ms };
         // Claude can repeat end_turn on multiple fragments of one message. An empty thinking
         // fragment may precede real text. Only turn_duration closes the entire response.
-        if (state.completed && state.canBeSilent && answer === turns.at(-1)) finishWithoutReply(turns, answer.done);
+        const onlyDenied = answer.parts.length > 0 && answer.parts.every((part) =>
+          part.kind === "tool" && part.state === "error" && /^PreToolUse:\S+ hook error:/.test(part.output));
+        if (answer === turns.at(-1) && (onlyDenied || (state.completed && state.canBeSilent))) finishWithoutReply(turns, answer.done);
+        state.completed ||= answer.done.noReply === true;
       }
       return;
     }
