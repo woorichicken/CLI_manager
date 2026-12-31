@@ -11,6 +11,7 @@ import { createPhoneChatTransport } from './phoneChatTransport'
 import { PhoneDocPanel } from './PhoneDocPanel'
 import { PhoneFilePanel, type PhoneFileTarget } from './PhoneFilePanel'
 import { PhoneMemoPanel } from './PhoneMemoPanel'
+import { afterHistoryBack } from './afterHistoryBack'
 import { isMemoEntry, useSessionMemoEntry } from './usePhoneMemoEntry'
 import { PhoneRelatedSheet } from './PhoneRelatedSheet'
 import { PhoneRenameBar } from './PhoneRenameBar'
@@ -23,21 +24,6 @@ import { PhoneTerminal } from './PhoneTerminal'
  */
 
 export type SessionLens = 'chat' | 'terminal'
-
-/** Long enough for a Back to land; a page in the frame can take that Back for its own, and then no popstate comes here. */
-const BACK_SETTLES_MS = 300
-
-export function afterHistoryBack(then: () => void): void {
-    let done = false
-    const once = (): void => {
-        if (done) return
-        done = true
-        window.removeEventListener('popstate', once)
-        then()
-    }
-    window.addEventListener('popstate', once)
-    window.setTimeout(once, BACK_SETTLES_MS)
-}
 
 /** An HTML page opens as itself (decision 0011). A line asked for is a place in its source: the code view. */
 export const opensAsDocument = (target: PhoneFileTarget): boolean => target.line === undefined && /\.html?$/i.test(target.path)
@@ -170,6 +156,7 @@ export function SessionScreen({
     }, [view])
     // the tabs carry what was being written (4b9cb0c2); a view-only phone moves nothing
     const switchLens = (next: SessionLens): void => {
+        if (next === view && memoOpen) return
         if (role === 'drive' && chatAvailable) carryDraft(transport, session.id, view, next)
         if (closeMemo()) afterHistoryBack(() => onLens(next))
         else onLens(next)

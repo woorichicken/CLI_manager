@@ -3,7 +3,7 @@ import { openComponentPage, type ComponentPage } from './fixtures/component-page
 
 /**
  * T2142 — The phone's Back closes an open memo and leaves the screen under it, the session's or the list's. ✕ takes the same step
- * back, so the next Back goes where it went before the memo; another session or view takes the memo away.
+ * back, so the next Back goes where it went before the memo; the session's other view takes its memo away, the same one does not.
  */
 
 const ENTRY = `
@@ -107,13 +107,14 @@ test('T2142 the other view takes the memo away, and Back does not bring the firs
     await expect(rows()).toHaveCount(2)
 })
 
-test('T2142 another session has no memo open, and Back from it comes to the memo that was', async () => {
+test('T2142 a tap on the view that is shown leaves the memo open', async () => {
     await go('?session=a')
     await openMemo()
-    await go('?session=b')
-    await expect(title()).toHaveText('Session b')
-    await expect(memo()).toHaveCount(0)
-    await back()
-    await expect(title()).toHaveText('Session a')
+    await view.page.getByTestId('phone-lens-chat').click()
     await expect(memo()).toContainText('Kept words')
+    await back()
+    await expect(memo()).toHaveCount(0)
+    await expect(title()).toHaveText('Session a')
+    await back()
+    await expect(rows()).toHaveCount(2)
 })

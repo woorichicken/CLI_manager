@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { afterHistoryBack } from './afterHistoryBack'
 
 const ENTRY_PREFIX = 'phone-memo:'
+const ENTRY_TAKEN = 'phone-memo-entry-taken'
 type Place = 'session' | 'list'
 
 function memoOfEntry(place: Place, state: unknown = window.history.state): string | null {
@@ -14,6 +16,18 @@ export const isMemoEntry = (state: unknown): boolean => isListMemoEntry(state) |
 const isAnotherViewsEntry = (state: unknown): boolean => state !== null && !isMemoEntry(state)
 
 type BackIsOnItsWay = boolean
+let isBackOnItsWay: BackIsOnItsWay = false
+
+function goBack(): void {
+    isBackOnItsWay = true
+    afterHistoryBack(() => { isBackOnItsWay = false })
+    window.history.back()
+}
+
+export function afterMemoStep(then: () => void): void {
+    if (isBackOnItsWay) afterHistoryBack(then)
+    else then()
+}
 
 interface OpenMemo {
     id: string
@@ -38,8 +52,13 @@ function usePhoneMemoEntry(place: Place): PhoneMemoEntry {
 
     useEffect(() => {
         const landed = (): void => setMemo((open) => (open && !open.hasEntry ? open : ofEntry()))
+        const taken = (): void => setMemo((open) => (open?.hasEntry ? null : open))
         window.addEventListener('popstate', landed)
-        return () => window.removeEventListener('popstate', landed)
+        window.addEventListener(ENTRY_TAKEN, taken)
+        return () => {
+            window.removeEventListener('popstate', landed)
+            window.removeEventListener(ENTRY_TAKEN, taken)
+        }
     }, [ofEntry])
 
     useEffect(() => {
@@ -52,7 +71,7 @@ function usePhoneMemoEntry(place: Place): PhoneMemoEntry {
         return () => {
             isMounted.current = false
             queueMicrotask(() => {
-                if (!isMounted.current && isOnItsEntry()) window.history.back()
+                if (!isMounted.current && isOnItsEntry()) goBack()
             })
         }
     }, [isOnItsEntry])
@@ -60,15 +79,17 @@ function usePhoneMemoEntry(place: Place): PhoneMemoEntry {
     const openMemo = useCallback((sessionId: string): void => {
         const hasEntry = !isAnotherViewsEntry(window.history.state)
         const entry = `${ENTRY_PREFIX}${place}:${sessionId}`
-        if (isMemoEntry(window.history.state)) window.history.replaceState(entry, '', window.location.href)
-        else if (hasEntry) window.history.pushState(entry, '', window.location.href)
+        if (isMemoEntry(window.history.state)) {
+            window.history.replaceState(entry, '', window.location.href)
+            window.dispatchEvent(new Event(ENTRY_TAKEN))
+        } else if (hasEntry) window.history.pushState(entry, '', window.location.href)
         setMemo({ id: sessionId, hasEntry })
     }, [place])
     const closeMemo = useCallback((): boolean => {
         const goesBack = isOnItsEntry()
         shown.current = null
         setMemo(null)
-        if (goesBack) window.history.back()
+        if (goesBack) goBack()
         return goesBack
     }, [isOnItsEntry])
     return { memoId: memo?.id ?? null, openMemo, closeMemo }
