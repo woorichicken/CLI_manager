@@ -22,6 +22,7 @@ export interface ApiInputEntry {
     literalHash?: string
     claudeHash?: string
     claudeNoTabsHash?: string
+    photoHash?: string
     /** when it was typed (ms) */
     at: number
     /** the session that sent it (X-Caller-Session), and its name then */
@@ -88,6 +89,38 @@ function hashWords(words: string): string {
 
 export function inputHash(text: string): string {
     return hashWords(normaliseWords(text))
+}
+
+export function isInputPhotoPath(value: string): boolean {
+    return /^\/(?!\/)[^\r\n\0<>"]+\.(?:png|jpe?g|gif|webp)$/i.test(value)
+}
+
+export function inputPhotoPathHash(value: string): string | undefined {
+    if (isInputPhotoPath(value)) return hashWords(value.normalize('NFC'))
+}
+
+function photoHash(text: string, recordedPaths: readonly string[] = []): string | undefined {
+    const paths = [...recordedPaths]
+    const remaining = text.split(/\r?\n/).filter(line => {
+        const hash = inputPhotoPathHash(line.trim())
+        if (hash) paths.push(hash)
+        return !hash
+    })
+    if (paths.length === 0) return
+    return hashWords(JSON.stringify([wordForms(remaining.join('\n')).literal, paths]))
+}
+
+function recordedPhotoHash(turn: ConversationTurn): string | undefined {
+    const paths = turn.inputImageHashes
+    if (!paths?.length || turn.parts.some(part => part.kind !== 'image' && part.kind !== 'text')) return
+    const text = turnWords(turn).trimStart()
+    const markers = /^(?:\[Image #\d+\]\s*)+/.exec(text)?.[0]
+    if (markers && markers.match(/\[Image #\d+\]/g)?.length !== paths.length) return
+    return photoHash(markers ? text.slice(markers.length) : text, paths)
+}
+
+function photoRecordedAfter(sent: number, recorded: number): boolean {
+    return sent <= recorded && recorded - sent <= CLOCK_SKEW_MS
 }
 
 const MIN_CLAUDE_CHUNK_BYTES = 1000
@@ -176,15 +209,26 @@ export function markApiTurns(
     // a turn no entry could take is not hashed at all: before the oldest send, or past the newest send's window
     const earliest = pending[0].at - CLOCK_SKEW_MS
     const latest = pending[pending.length - 1].at + MATCH_WINDOW_MS
+    const photos = agent === 'claude' && pending.some(entry => entry.photoHash)
+        ? turns.map(turn => turn.role === 'user' ? recordedPhotoHash(turn) : undefined) : []
     let out: ConversationTurn[] | null = null
     for (let index = 0; index < turns.length; index++) {
         const turn = turns[index]
         if (turn.role !== 'user' || turn.ts === null || used.size === pending.length) continue
         const ts = Date.parse(turn.ts)
         if (!Number.isFinite(ts) || ts < earliest || ts > latest) continue
-        const hashes = hashesForTurn(turn)
+        const photoTurn = agent === 'claude' && (turn.inputImageHashes !== undefined || turn.parts.some(part => part.kind === 'image'))
+        const hashes = photoTurn ? [] : hashesForTurn(turn)
         if (!hashes) continue
         let match: number | undefined
+        if (photoTurn) {
+            const hash = photos[index]
+            if (!hash) continue
+            const eligible = pending.filter(entry => entry.photoHash === hash && photoRecordedAfter(entry.at, ts))
+            if (eligible.length !== 1) continue
+            if (photos.some((other, i) => i !== index && other === hash && photoRecordedAfter(eligible[0].at, Date.parse(turns[i].ts ?? '')))) continue
+            match = pending.indexOf(eligible[0])
+        }
         const candidateFor = (hash: string) => byHash.get(hash)?.find((at) =>
             !used.has(at) && pending[at].at <= ts + CLOCK_SKEW_MS && ts - pending[at].at <= MATCH_WINDOW_MS)
         for (const hash of hashes) {
@@ -197,7 +241,7 @@ export function markApiTurns(
                 match = candidateFor(part.claudeSplitHash)
             }
         }
-        if (match === undefined) continue
+        if (match === undefined || used.has(match)) continue
         used.add(match)
         const entry = pending[match]
         const from = (entry.from && nameOf(entry.from)) || entry.fromName
@@ -214,6 +258,7 @@ export function readApiInputEntries(value: unknown): ApiInputEntry[] {
     return value.filter((entry): entry is ApiInputEntry =>
         typeof entry?.h === 'string' && typeof entry?.at === 'number' && Number.isFinite(entry.at) &&
         optionalText(entry.literalHash) && optionalText(entry.claudeHash) && optionalText(entry.claudeNoTabsHash) &&
+        (entry.photoHash === undefined || (typeof entry.photoHash === 'string' && /^[0-9a-f]{32}$/.test(entry.photoHash))) &&
         optionalText(entry.from) && optionalText(entry.fromName) && optionalText(entry.client)).slice(-MAX_PER_SESSION)
 }
 
@@ -262,9 +307,11 @@ export class ApiInputLog {
         const noTabs = text.includes('\t') && !text.includes('\n')
             ? escapeClaudeTags(normaliseWords(text.replace(/\t/g, '')))
             : claudeWords
+        const pictured = photoHash(text)
         const entry: ApiInputEntry = {
             ...(origin.windowNotice ? { windowNotice: true } : {}),
             h: hashWords(words),
+            ...(pictured ? { photoHash: pictured } : {}),
             ...(words !== literal ? { literalHash: hashWords(literal) } : {}),
             ...(claudeWords !== words ? { claudeHash: hashWords(claudeWords) } : {}),
             ...(noTabs !== claudeWords && noTabs !== words ? { claudeNoTabsHash: hashWords(noTabs) } : {}),

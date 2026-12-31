@@ -1,7 +1,7 @@
 // From ovis (https://github.com/devswha/ovis, 3e51902) — MIT, Copyright (c) 2026 devswha. Modified.
 // Source: server/claude-transcript.ts — near verbatim (kept in ovis formatting so its fixes can be re-applied file by file).
 // Changes: imports point at this folder and src/shared/conversation; OmoTaskResult is TaskResult.
-import { claudeSplitHash } from "../ApiInputLog";
+import { claudeSplitHash, inputPhotoPathHash } from "../ApiInputLog";
 import { isTextHookCommand } from "../../shared/textHooks";
 import { cutText } from "../../shared/cutText";
 import type { ConversationPart, ConversationTurn, TaskResult as OmoTaskResult } from "../../shared/conversation";
@@ -524,7 +524,7 @@ interface ClaudeParseState {
   completed: boolean;
   canBeSilent?: boolean;
   noticed: Set<string>;
-  lastPrompt: { turn: ConversationTurn; parent: string | null | undefined; answered: boolean } | null;
+  lastPrompt: { turn: ConversationTurn; parent: string | null | undefined; answered: boolean; imageParent?: string } | null;
   peersSeen: Set<string>;
   /** Messages taken out of Claude's queue whose own records have not come yet. */
   dequeued: number;
@@ -601,7 +601,7 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
     }
     state.promptSinceDequeue = true;
     turns.push(turn);
-    state.lastPrompt = { turn, parent: entry.parentUuid, answered: false };
+    state.lastPrompt = { turn, parent: entry.parentUuid, answered: false, ...(turn.parts.some(part => part.kind === "image") ? { imageParent: entry.uuid } : {}) };
   };
   const markPromptAnswered = (): void => {
     if (state.lastPrompt !== null) state.lastPrompt.answered = true;
@@ -616,7 +616,24 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
       turns.push({ role: "user", ts: entry.timestamp ?? null, parts: [peer] });
       return;
     }
-    if (entry.isMeta) return;
+    // Claude timestamps the source metadata with the prompt, while intermediate attachments can differ.
+    const last = state.lastPrompt;
+    const sameImagePrompt = last?.imageParent !== undefined && !last.answered &&
+      entry.parentUuid === last.imageParent;
+    if (last && sameImagePrompt && entry.type === "attachment") last.imageParent = entry.uuid;
+    if (entry.isMeta) {
+      const content = entry.message?.content;
+      if (last && sameImagePrompt && entry.timestamp === last.turn.ts && entry.type === "user" && Array.isArray(content)) {
+        const hashes = content.map(part => {
+          const source = part?.type === "text" && typeof part.text === "string"
+            ? /^\[Image: source: ([^\r\n]+)\]$/.exec(part.text)?.[1] : undefined;
+          return source === undefined ? undefined : inputPhotoPathHash(source);
+        });
+        if (hashes.length === last.turn.parts.filter(part => part.kind === "image").length &&
+          hashes.every(hash => hash !== undefined)) last.turn.inputImageHashes = hashes;
+      }
+      return;
+    }
     if (isContextClear(entry, "claude-transcript")) { turns.length = 0; pending.clear(); calls.clear(); state.lastPrompt = null; return; }
     const content = entry.message?.content;
     // a compaction's summary marks where the conversation was folded, readable on request

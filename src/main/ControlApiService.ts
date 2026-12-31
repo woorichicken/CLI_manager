@@ -100,7 +100,7 @@ import { REACHED_MAX,
 import type { TextHooks, TextHookWho } from './TextHooks'
 import type { HookRequest, TextHookResult, TextHooksState, TextHookView } from '../shared/textHooks'
 import type { NoticeSessionView, Notice, NoticeMacs, NoticeTarget, NoticeView } from '../shared/types'
-import { isApiMessage, readApiInputEntries, readSharedApiInput, type ApiInputEntry } from './ApiInputLog'
+import { isApiMessage, isInputPhotoPath, readApiInputEntries, readSharedApiInput, type ApiInputEntry } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, sameAnswer, type AnswerRef, type ItemFilter } from './ChecklistStore'
 import { checklistHeadRev, checklistItemRev, checklistRev, loopRev } from './sharedWorkRows'
 import { ITEM_CHANGED_CODE, type OwnerCallResult, type OwnerRequest } from './OwnerCalls'
@@ -2824,6 +2824,7 @@ export class ControlApiService {
         const kind = agent ?? this.findSession(sessionId)?.session.cliToolName ?? this.deps.pendingAgent?.(sessionId)
         // the stored tool name outlives the agent: with only the shell left in front, a command is a shell command
         const boxRead = (kind === 'claude' || kind === 'codex') && (await this.frontIsShell(sessionId)) !== true
+        const pictureInPrompt = boxRead && kind === 'claude' && isInputPhotoPath(text.trim().split(/\r?\n/)[0].trim())
         let started = placeholdersBefore !== null
         const slashMenu = () => boxRead && started && head.startsWith('/')
         const input = async (): Promise<ReturnType<TerminalMirror['inputBox']>> => {
@@ -2865,10 +2866,12 @@ export class ControlApiService {
             workStarted = idleDraft && boxRead && !box.clipped && !box.hiddenAbove && !box.typed.trim() &&
                 this.deps.mirror.screenStatus(sessionId).busy
             const tail = showsTailOf(box, text)
+            const picture = pictureInPrompt && /\[Image #\d+\]/.test(box.typed)
+            // A photo marker can be someone else's draft and cannot justify another Enter.
             // A collapsed paste (including one with a trailing newline swallowed by Codex)
             // still occupies the box. Its character count cannot prove whose text is there.
-            retryUnsafe ||= tail || (kind === 'codex' && box.typed.includes('[Pasted Content '))
-            return tail ? 'unread' : holds(box) ? 'in' : 'gone'
+            retryUnsafe ||= picture || tail || (kind === 'codex' && box.typed.includes('[Pasted Content '))
+            return picture || tail ? 'unread' : holds(box) ? 'in' : 'gone'
         }
         const goneTwice = async (): Promise<boolean> => {
             if ((await readBox()) !== 'gone') return false
@@ -3182,9 +3185,10 @@ export class ControlApiService {
         const host = this.metadataHost(remote.host)
         const macId = this.deps.macRunning?.()
         if (!host || !macId) return
+        const { photoHash: _localPhotoHash, ...sharedEntry } = entry
         await this.forwardToHost(host.hostId, {
             method: 'POST', path: '/v1/sessions/' + encodeURIComponent(sessionId) + '/api-inputs',
-            body: Buffer.from(JSON.stringify({ macId, entry })), contentType: 'application/json',
+            body: Buffer.from(JSON.stringify({ macId, entry: sharedEntry })), contentType: 'application/json',
             client: 'host-sessions', ownApiInput: true
         }).catch(() => undefined)
     }
