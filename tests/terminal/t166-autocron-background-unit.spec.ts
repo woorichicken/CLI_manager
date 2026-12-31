@@ -357,6 +357,30 @@ test.describe('T166 autocron background sessions', () => {
         }
     }
 
+    test('a run that finishes starting while another session is kept for its subagents keeps its session hidden', async () => {
+        const h = harness()
+        await h.cron.runNow(h.job().id)
+        h.states.set('s1', { kind: 'idle', since: h.now() })
+        h.advance(CRON_IDLE_CLOSE_MS)
+        const other = add(h, 'other')
+        let started: () => void = () => {}
+        h.deps.openSession = async () => {
+            h.hidden.add('s2')
+            h.states.set('s2', { kind: 'working' })
+            await new Promise<void>((resolve) => { started = resolve })
+            return { sessionId: 's2', terminalStarted: true, promptSent: true }
+        }
+        const starting = h.cron.runNow(other.id)
+        await expect.poll(() => h.hidden.has('s2')).toBe(true)
+        h.deps.background!.agentsRun = async (id) => {
+            if (id === 's1') { started(); await starting }
+            return id === 's1'
+        }
+        await h.cron.tick()
+        expect(h.log).toEqual([])
+        expect([...h.hidden]).toEqual(['s1', 's2'])
+    })
+
     test('a hidden session with no run is shown after another session was closed in the same pass', async () => {
         const h = harness()
         await h.cron.runNow(h.job().id)

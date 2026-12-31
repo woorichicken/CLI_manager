@@ -94,6 +94,8 @@ export interface CronBackgroundDeps {
     /** Sessions carrying the hidden flag now. */
     hiddenSessionIds(): string[]
     state(sessionId: string): CronBackgroundState
+    /** Subagents still run after its turn, which its screen can show as rest. */
+    agentsRun?(sessionId: string): Promise<boolean>
     hasDelegatedWork?(sessionId: string): boolean | Promise<boolean>
     /** False: only its shell is in front, so no completion notice can reach it. True when that cannot be told. Reads the process list. */
     agentStillThere?(sessionId: string): Promise<boolean>
@@ -624,8 +626,9 @@ export class CronService {
             // since 0: no output yet (a restored session whose terminal has not drawn) — not idle, just not started
             if (state.kind !== 'idle' || state.since <= 0) continue
             if (now - state.since < (this.deps.timing?.idleCloseMs ?? CRON_IDLE_CLOSE_MS)) continue
-            const newest = [...owned.values()].find(({ job }) => job.id === entry.job.id)
             waited = true
+            if (await background.agentsRun?.(sessionId)) continue
+            const newest = [...owned.values()].find(({ job }) => job.id === entry.job.id)
             if (newest === entry && await background.hasDelegatedWork?.(sessionId)
                 && (await background.agentStillThere?.(sessionId).catch(() => true)) !== false) continue
             const turns = await background.recentTurns?.(sessionId).catch(() => undefined)
