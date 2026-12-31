@@ -13,6 +13,8 @@ const READ_QUIET_MS = 1000
 const PARENT_QUIET_MS = 2000
 const REQUEST_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 const MAX_REQUESTS = 500
+/** A look this much later than planned: the Mac slept, or this process did not run. */
+const SLEPT_WHEN_LATE_BY_MS = 5000
 const MAX_NAME = 60
 const MAX_WORDS_ALONE = 200
 const MAX_WORDS_TOGETHER = 100
@@ -66,6 +68,10 @@ export class FinishedSessions {
     private readonly answers = new Map<string, { changedAt: number; since: number; text: string; error?: boolean }>()
     private running = false
     private stopped = false
+    /** On performance.now(): agents that slept with the Mac have been quiet for no time yet. */
+    private wokeAt = -Infinity
+    /** No second wake counts before a look at the requests: on a Mac whose timers all come late, nothing would ever be told. */
+    private lookedSinceWake = true
 
     constructor(private readonly deps: FinishedSessionsDeps) {
         this.requests = readRequests(deps.store.get(FINISHED_REQUESTS_KEY))
@@ -139,6 +145,8 @@ export class FinishedSessions {
     }
 
     private async finishedRequests(): Promise<FinishedRequest[]> {
+        if (performance.now() - this.wokeAt < (this.deps.quietMs ?? FINISHED_QUIET_MS)) return []
+        this.lookedSinceWake = true
         const finished: FinishedRequest[] = []
         for (const child of new Set(this.requests.map((request) => request.child))) {
             if ((await this.deps.settle(child)) === false) continue
@@ -254,7 +262,13 @@ export class FinishedSessions {
     }
 
     private schedule(): void {
+        const wait = this.deps.tickMs ?? FINISHED_TICK_MS
+        const due = this.now() + wait
         this.timer = setTimeout(async () => {
+            if (this.now() - due >= SLEPT_WHEN_LATE_BY_MS && this.lookedSinceWake) {
+                this.wokeAt = performance.now()
+                this.lookedSinceWake = false
+            }
             try {
                 await this.tick()
             } catch (error) {
@@ -262,7 +276,7 @@ export class FinishedSessions {
             }
             this.timer = null
             this.poke()
-        }, this.deps.tickMs ?? FINISHED_TICK_MS)
+        }, wait)
         this.timer.unref?.()
     }
 
