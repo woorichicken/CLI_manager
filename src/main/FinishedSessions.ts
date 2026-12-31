@@ -301,10 +301,18 @@ export function finishedLine(sessions: { id: string; name: string; words: string
     return [`[${sessions.length} sessions finished]`, each.join(' — '), tail].join(' ')
 }
 
+// Claude Code 2.1.358 drops a whole message that starts with a `/name` it does not have: this notice is all it records.
+const UNKNOWN_COMMAND = /^Unknown command: (\/[^\s.]+)/m
+
 /** Ignore silent notices, then use the same last assistant text as a session with no notice.
  * Stops and Codex failures can leave a user row after that text. They still finish the request. */
 export function finishedAnswer(turns: ConversationTurn[], since: number): { text: string; error?: boolean } | undefined {
     const silent = { text: 'Finished with no reply.' }
+    const recent = turns.filter((turn) => !(Date.parse(turn.end_ts ?? turn.ts ?? '') < since))
+    const dropped = recent.flatMap((turn) => turn.parts).map((part) => part.kind === 'notice' && part.source === 'informational' && UNKNOWN_COMMAND.exec(part.text)?.[1]).find(Boolean)
+    if (dropped && !recent.some((turn) => turn.role === 'assistant' || turn.parts.some((part) => part.kind === 'text'))) {
+        return { text: `Unknown command ${dropped}, so the whole message was dropped.`, error: true }
+    }
     let index = turns.length - 1
     while (index >= 0 && turns[index].done?.noReply) {
         if (turns[index].role === 'assistant') index--
