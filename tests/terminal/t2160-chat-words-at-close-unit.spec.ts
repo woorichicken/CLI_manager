@@ -1,9 +1,15 @@
 import { test, expect } from '@playwright/test'
 import { EventEmitter } from 'node:events'
+import fs from 'node:fs'
+import path from 'node:path'
+import ts from 'typescript'
 import { ChecklistStore } from '../../src/main/ChecklistStore'
 import { ControlApiError, ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { ConversationService } from '../../src/main/ConversationService'
+import { CRON_IDLE_CLOSE_MS, CronService, type CronServiceDeps } from '../../src/main/CronService'
+import { CronStore } from '../../src/main/CronStore'
 import { TranscriptReader } from '../../src/main/TranscriptReader'
+import type { CronRunConversation } from '../../src/shared/autocron'
 import type { TerminalSession, Workspace } from '../../src/shared/types'
 
 /** What a person wrote in a session's Chat, when something other than the person closes that session. */
@@ -197,5 +203,111 @@ test.describe('T2160 a message in Chat that has not gone', () => {
         const begun = await desk()
         begun.duringFlush(() => { begun.live.chatDraft = true })
         expect(await begun.unlessDraft()).toBe('input_busy')
+    })
+})
+
+type Closable = (id: string) => { found: TerminalSession; agent: CronRunConversation['agent']; id: string } | null
+
+/** The app's own rule for which hidden session may be closed, from src/main/index.ts. */
+function closableRule(it: Desk): Closable {
+    const source = fs.readFileSync(path.resolve(__dirname, '../../src/main/index.ts'), 'utf8')
+    const pattern = source.match(/^const CONVERSATION_ID = .*$/m)![0]
+    const from = source.indexOf('const closableCronSession = ')
+    const rule = source.slice(from, source.indexOf('\n}\n', from) + 3)
+    const code = ts.transpile(`${pattern}\n${rule}\nreturn closableCronSession`, { target: ts.ScriptTarget.ES2022 })
+    return new Function('store', 'controlApiService', code)(it.store, it.service) as Closable
+}
+
+/** One run of a job whose hidden session is the desk's, at rest for longer than Autocron waits. */
+async function resting(it: Desk) {
+    const log: string[] = []
+    const closable = closableRule(it)
+    let now = Date.now()
+    it.patch({ hidden: true })
+    const cron = new CronService({
+        store: new CronStore(it.store as never),
+        openSession: async () => ({ sessionId: it.id, terminalStarted: true, promptSent: true }),
+        loops: () => ({ projects: [], sessions: [] }), typeIntoLoop: async () => 'submitted', hasTerminal: () => false,
+        attachedPty: () => 'pty', loopRefusal: async () => null, ensureMainWindow: async () => undefined,
+        apiOn: () => true, notify: () => undefined, focusSession: () => true,
+        background: {
+            hiddenSessionIds: () => it.service.hiddenSessionIds(),
+            state: () => ({ kind: 'idle', since: 1 }),
+            reveal: (id) => { if (it.service.revealSession(id)) log.push('shown') },
+            close: (id) => {
+                const session = closable(id)
+                if (!session) return null
+                it.service.closeSession(id)
+                log.push('closed')
+                return { agent: session.agent, id: session.id, cwd: session.found.cwd, name: session.found.name }
+            },
+            discard: async () => false, resume: async () => 'resumed', askPerson: () => undefined
+        },
+        now: () => now
+    } as CronServiceDeps)
+    const made = cron.create({ name: 'job', schedule: '0 8 * * *', agent: 'claude', cwd: '/w', prompt: 'go' }, 'app')
+    if (!made.ok) throw new Error(made.message)
+    await cron.runNow(made.cron.id)
+    now += CRON_IDLE_CLOSE_MS * 2
+    return { log, tick: () => cron.tick() }
+}
+
+const ask = (it: Desk, patch: Record<string, unknown> = {}): string => {
+    const list = it.service.createChecklist({ title: 'Colours', items: ['Pick'], client: 'test' }).checklist.id
+    it.service.updateChecklistItem(list, 1, { status: 'needs_you', ask: { text: 'Red or blue?' }, assignee: `session:${it.id}`, ...patch }, it.id)
+    return list
+}
+
+/** What waits on the person in a hidden session, and how that ends. */
+const WAITS: Record<string, { begin: (it: Desk) => unknown; end: (it: Desk) => unknown }> = {
+    'a draft in its Chat box': { begin: (it) => { it.live.chatDraft = true }, end: (it) => { it.live.chatDraft = false } },
+    'a draft in its Chat box, its shell gone': {
+        begin: (it) => Object.assign(it.live, { chatDraft: true, exited: true }), end: (it) => { it.live.chatDraft = false }
+    },
+    'a message that waits for its turn': { begin: (it) => it.queue(), end: (it) => it.discardAll() },
+    'a message that was not sent': { begin: LEFT['was for another conversation'], end: (it) => it.discardAll() },
+    'a checklist question with no answer yet': {
+        begin: (it) => ask(it), end: (it) => it.service.updateChecklistItem('Colours', 1, { status: 'canceled' })
+    }
+}
+
+test.describe('T2161 a hidden Autocron session that rests', () => {
+    for (const [what, { begin, end }] of Object.entries(WAITS)) {
+        test(`is shown once instead of closed: ${what}`, async () => {
+            const it = await desk()
+            await begin(it)
+            const { log, tick } = await resting(it)
+            await tick()
+            expect(log).toEqual(['shown'])
+            expect(it.session()).toBeTruthy()
+            expect(it.session()!.hidden).toBeUndefined()
+            await tick()
+            await end(it)
+            await tick()
+            expect(log, 'neither again nor closed later').toEqual(['shown'])
+            expect(await it.plain()).toBe('closed')
+        })
+
+        test(`is closed when that ended before: ${what}`, async () => {
+            const it = await desk()
+            await begin(it)
+            await end(it)
+            const { log, tick } = await resting(it)
+            await tick()
+            expect(log).toEqual(['closed'])
+            expect(it.session()).toBeUndefined()
+        })
+    }
+
+    test('is closed as before with nothing of the person in it', async () => {
+        const plain = await desk()
+        const first = await resting(plain)
+        await first.tick()
+        expect(first.log).toEqual(['closed'])
+        const elsewhere = await desk()
+        ask(elsewhere, { assignee: 'session:lead' })
+        const second = await resting(elsewhere)
+        await second.tick()
+        expect(second.log).toEqual(['closed'])
     })
 })

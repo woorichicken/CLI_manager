@@ -2255,13 +2255,13 @@ const botWebhooks = new BotWebhooks({
     wake: async (bot, text, stillWanted) => (await botService.wake(bot, text, 'webhook', { client: 'webhook' }, { stillWanted })).promptSent,
     changed: () => broadcast('bot-webhooks-changed', null)
 })
-/** A hidden Autocron session that can be closed: its conversation can be resumed, and its input holds no unsent words. */
+/** A hidden Autocron session that can be closed: its conversation can be resumed, and nothing in it waits on the person. */
 const closableCronSession = (sessionId: string): { found: TerminalSession; agent: CronRunConversation['agent']; id: string } | null => {
     const found = ((store.get('workspaces') as Workspace[] | undefined) ?? [])
         .flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
     const agent = found?.cliToolName
     if (!found?.cliSessionId || (agent !== 'claude' && agent !== 'codex') || !CONVERSATION_ID.test(found.cliSessionId)) return null
-    return controlApiService.hasDraft(sessionId, agent) ? null : { found, agent, id: found.cliSessionId }
+    return controlApiService.hasDraft(sessionId, agent) || controlApiService.waitsOnPerson(sessionId) ? null : { found, agent, id: found.cliSessionId }
 }
 const OPENED_SHELL_LOOK_MS = 5000
 const cronService: CronService = new CronService({
