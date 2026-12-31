@@ -133,6 +133,7 @@ import { CronStore } from './CronStore'
 import { CronService, CRON_MADE_IN_WINDOW, LOOP_TYPE_NOTES } from './CronService'
 import { BotService, botHomeWorkspaceFinder, botItemCounter, botSessionsIn, samePlace } from './BotService'
 import type { ShrinkPng } from './botProfile'
+import { namedFiles } from './namedFiles'
 import { botsRoot } from './botHomes'
 import { BotWebhooks } from './BotWebhooks'
 import { BOT_FILE_CHANGED_CODE, botResumeCommand, wakeUnconfirmed, type BotDetails, type BotSaveResult } from '../shared/bots'
@@ -6223,6 +6224,8 @@ app.whenReady().then(async () => {
         }
     })
 
+    const isThere = async (target: string): Promise<boolean> => (await namedFiles.kind(target)) !== 'missing'
+
     // Read file content for preview
     ipcMain.handle('read-file-content', async (
         _,
@@ -6230,19 +6233,13 @@ app.whenReady().then(async () => {
         maxSize: number = 500000  // 500KB limit
     ): Promise<{ success: boolean; content?: string; error?: string; size?: number }> => {
         try {
-            if (!existsSync(filePath)) {
-                return { success: false, error: 'File not found' }
-            }
-
-            const stats = statSync(filePath)
-            if (stats.size > maxSize) {
-                return { success: false, error: `File too large (${Math.round(stats.size / 1024)}KB)`, size: stats.size }
-            }
-
-            const content = readFileSync(filePath, 'utf-8')
-            return { success: true, content, size: stats.size }
-        } catch (e: any) {
-            return { success: false, error: e.message }
+            if (!(await isThere(filePath))) return { success: false, error: 'File not found' }
+            const file = await namedFiles.read({ path: filePath, most: maxSize, links: true })
+            if (file.kind === 'other') return { success: false, error: 'Not a file' }
+            if (file.kind === 'too_large') return { success: false, error: `File too large (${Math.round(file.size / 1024)}KB)`, size: file.size }
+            return { success: true, content: file.bytes.toString('utf-8'), size: file.size }
+        } catch (error) {
+            return { success: false, error: (error as Error).message }
         }
     })
 
@@ -6253,14 +6250,10 @@ app.whenReady().then(async () => {
         maxSize: number = 10000000  // 10MB limit for images
     ): Promise<{ success: boolean; data?: string; mimeType?: string; error?: string; size?: number }> => {
         try {
-            if (!existsSync(filePath)) {
-                return { success: false, error: 'File not found' }
-            }
-
-            const stats = statSync(filePath)
-            if (stats.size > maxSize) {
-                return { success: false, error: `Image too large (${Math.round(stats.size / 1024 / 1024)}MB)`, size: stats.size }
-            }
+            if (!(await isThere(filePath))) return { success: false, error: 'File not found' }
+            const file = await namedFiles.read({ path: filePath, most: maxSize, links: true })
+            if (file.kind === 'other') return { success: false, error: 'Not a file' }
+            if (file.kind === 'too_large') return { success: false, error: `Image too large (${Math.round(file.size / 1024 / 1024)}MB)`, size: file.size }
 
             // Determine MIME type from extension
             const ext = path.extname(filePath).toLowerCase().slice(1)
@@ -6276,41 +6269,32 @@ app.whenReady().then(async () => {
             }
             const mimeType = mimeTypes[ext] || 'image/png'
 
-            const buffer = readFileSync(filePath)
-            const base64 = buffer.toString('base64')
-
-            return { success: true, data: base64, mimeType, size: stats.size }
-        } catch (e: any) {
-            return { success: false, error: e.message }
+            return { success: true, data: file.bytes.toString('base64'), mimeType, size: file.size }
+        } catch (error) {
+            return { success: false, error: (error as Error).message }
         }
     })
 
     /** A path as a terminal or a tool prints it: `~/…`, absolute, project-root (`/src/x.ts` under the workspace) or relative. */
-    function resolveOpenTarget(filePath: string, baseCwd: string): string | null {
+    async function resolveOpenTarget(filePath: string, baseCwd: string): Promise<string | null> {
         let target = filePath
         if (target.startsWith('~/')) target = path.join(os.homedir(), target.slice(2))
         else if (target === '~') target = os.homedir()
         if (!path.isAbsolute(target)) {
             const relative = path.resolve(baseCwd, target)
-            return existsSync(relative) ? relative : null
+            return (await isThere(relative)) ? relative : null
         }
-        if (existsSync(target)) return target
+        if (await isThere(target)) return target
         const underProject = path.join(baseCwd, target)
-        return existsSync(underProject) ? underProject : null
+        return (await isThere(underProject)) ? underProject : null
     }
 
     /** The file or folder to hand to the Mac's own app, or null when it is not what its name says (a link or an alias leads anywhere). */
     async function fileItself(target: string): Promise<string | null> {
-        const real = realpathSync(target)
+        const real = await namedFiles.realpath(target)
         if (!isWhatItsNameSays(target, real)) return null
-        if (!statSync(real).isFile()) return real
-        const file = await open(real)
-        try {
-            const { buffer, bytesRead } = await file.read(Buffer.alloc(FINDER_ALIAS_HEAD_BYTES), 0, FINDER_ALIAS_HEAD_BYTES, 0)
-            return isFinderAlias(buffer.subarray(0, bytesRead)) ? null : real
-        } finally {
-            await file.close()
-        }
+        const head = await namedFiles.read({ path: real, most: FINDER_ALIAS_HEAD_BYTES, links: false, headOnly: true })
+        return head.kind === 'file' && isFinderAlias(head.bytes) ? null : real
     }
 
     /** ⌘-click on a path in the terminal: pictures and documents in the Mac's own app, everything else in the editor. */
@@ -6327,11 +6311,11 @@ app.whenReady().then(async () => {
         if (lineNumber !== undefined || !opensInOwnApp(filePath)) {
             return openFileInEditor(filePath, baseCwd, lineNumber, columnNumber)
         }
-        const target = resolveOpenTarget(filePath, baseCwd)
-        if (!target) return { success: false, error: `File not found: ${filePath}` }
         let itself: string | null
         try {
-            if (!statSync(target).isFile()) return { success: false, error: `Not a file: ${filePath}` }
+            const target = await resolveOpenTarget(filePath, baseCwd)
+            if (!target) return { success: false, error: `File not found: ${filePath}` }
+            if ((await namedFiles.kind(target)) !== 'file') return { success: false, error: `Not a file: ${filePath}` }
             itself = await fileItself(target)
         } catch (e) {
             return { success: false, error: (e as Error).message }
@@ -6355,7 +6339,7 @@ app.whenReady().then(async () => {
             const settings = store.get('settings') as UserSettings
             const editor = settings?.defaultEditor || 'vscode'
 
-            const absolutePath = resolveOpenTarget(filePath, baseCwd)
+            const absolutePath = await resolveOpenTarget(filePath, baseCwd)
             if (!absolutePath) {
                 console.log('[open-file-in-editor] ✗ File not found!')
                 return { success: false, error: `File not found: ${filePath}` }
@@ -6744,7 +6728,7 @@ app.whenReady().then(async () => {
     ipcMain.handle('stop-notice-here', (_e, id: unknown) => changeNotice(String(id), 'release', { here: true }))
     ipcMain.handle('remove-notice', (_e, id: unknown) => changeNotice(String(id), 'remove'))
     // Text hooks (decision 0040): Settings › Hooks edits here, the Control API the same store
-    ipcMain.handle('get-text-hooks', (): TextHooksState => textHooks.state())
+    ipcMain.handle('get-text-hooks', (): Promise<TextHooksState> => textHooks.stateWithFiles())
     ipcMain.handle('get-other-mac-text-hooks', (_e, macId: unknown): Promise<OtherMacTextHooksAnswer> => otherMacTextHooks.list(String(macId)))
     const invalidHook = (): TextHookResult => ({ ok: false, message: 'Invalid hook request.' })
     const validHookId = (value: unknown): value is string => typeof value === 'string' && !!value
@@ -6767,7 +6751,7 @@ app.whenReady().then(async () => {
         typeof receiving === 'boolean' ? hookShare.change({ change: 'receive', input: { receiving } }, { via: 'app' }) : invalidHook())
     ipcMain.handle('recover-text-hooks', (_e, token: unknown) =>
         validHookId(token) ? hookShare.change({ change: 'recover', input: { token } }, { via: 'app' }) : invalidHook())
-    ipcMain.handle('suggest-text-hook-files', (_e, typed: unknown): string[] => textHooks.suggestFiles(String(typed)))
+    ipcMain.handle('suggest-text-hook-files', (_e, typed: unknown): Promise<string[]> => textHooks.suggestFiles(String(typed)))
     ipcMain.handle('pick-text-hook-file', async (event): Promise<string | null> => {
         const window = BrowserWindow.fromWebContents(event.sender)
         const options: Electron.OpenDialogOptions = { properties: ['openFile', 'showHiddenFiles'], defaultPath: os.homedir() }
@@ -7275,7 +7259,12 @@ app.whenReady().then(async () => {
     )
     // A file the chat names that the preview cannot show (a PDF, a video): the Mac's own app for it.
     ipcMain.handle('chat-open-path', async (_e, target: unknown, sessionId?: unknown): Promise<{ success: boolean; error?: string }> => {
-        if (typeof target !== 'string' || !path.isAbsolute(target) || !existsSync(target)) return { success: false, error: 'File not found' }
+        if (typeof target !== 'string' || !path.isAbsolute(target)) return { success: false, error: 'File not found' }
+        try {
+            if (!(await isThere(target))) return { success: false, error: 'File not found' }
+        } catch (error) {
+            return { success: false, error: (error as Error).message }
+        }
         // A web page goes through Artifact Dock when it is there: Chrome's new tab would be closed as a duplicate (fc98b340).
         const extension = path.extname(target).slice(1).toLowerCase()
         if (BROWSER_PAGE_EXTENSIONS.has(extension)) {
@@ -7285,8 +7274,8 @@ app.whenReady().then(async () => {
         let itself: string | null
         try {
             itself = await fileItself(target)
-        } catch (e) {
-            return { success: false, error: (e as Error).message }
+        } catch (error) {
+            return { success: false, error: (error as Error).message }
         }
         if (!itself) {
             shell.showItemInFolder(target)

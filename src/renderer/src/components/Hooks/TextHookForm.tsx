@@ -83,11 +83,13 @@ interface TextHookFormProps {
     macGroup?: TextHooksState['group']
     refresh: () => void
     onDone: () => void
+    /** A save waits for the hook's files: Settings is held as it is until the answer. */
+    onSaving?: (saving: boolean) => void
     open?: React.MutableRefObject<OpenTextHookForm | null>
 }
 
 /** One hook, new or being changed. */
-export function TextHookForm({ hook, latest, macGroup, refresh, onDone, open }: TextHookFormProps): React.ReactElement {
+export function TextHookForm({ hook, latest, macGroup, refresh, onDone, onSaving, open }: TextHookFormProps): React.ReactElement {
     const [base, setBase] = useState(hook)
     const initialGroup = useRef(macGroup?.id)
     const [macs, setMacs] = useState<TextHookMacs>(hook?.macs ?? (!hook && macGroup ? 'group' : 'local'))
@@ -184,11 +186,13 @@ export function TextHookForm({ hook, latest, macGroup, refresh, onDone, open }: 
     const save = async (): Promise<boolean> => {
         if (busy || changed || blocked) return false
         setBusy(true)
+        onSaving?.(true)
         setProblem(null)
         const input = base ? changedOnly() : { name, when, for: targetOf(chips), text, macs }
         const result = await window.api.saveTextHook(base?.id ?? null, input, base?.ownerId, shared ? base?.rev : undefined)
             .catch((): TextHookResult => ({ ok: false, message: 'It could not be saved.' }))
         setBusy(false)
+        onSaving?.(false)
         if (result.ok) onDone()
         else {
             setProblem(result.message)
@@ -351,7 +355,7 @@ export function TextHookForm({ hook, latest, macGroup, refresh, onDone, open }: 
                 <span className="text-ds-ink-2">{TEXT_HOOK_MAX_CHARACTERS.toLocaleString('en-US')} characters at most, files included</span>
                 <span className="flex gap-2">
                     <Button onClick={onDone}>Cancel</Button>
-                    <Button type="submit" variant="primary" disabled={busy || changed || !!blocked || !name.trim() || !text.trim() || when.length === 0 || chips.length === 0} data-testid="text-hook-save">{hook ? 'Save hook' : 'Add hook'}</Button>
+                    <Button type="submit" variant="primary" disabled={changed || !!blocked || !name.trim() || !text.trim() || when.length === 0 || chips.length === 0} data-testid="text-hook-save">{busy ? 'Saving…' : hook ? 'Save hook' : 'Add hook'}</Button>
                 </span>
             </div>
         </form>

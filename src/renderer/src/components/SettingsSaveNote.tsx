@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 export const SAVED_PARTS = ['settings', 'templates', 'loop'] as const
 export type SavedPart = (typeof SAVED_PARTS)[number]
 export type ReadParts = Partial<Record<SavedPart, 'read' | 'failed'>>
-export type SaveFailure = 'settings' | 'settings-after-hook' | 'templates'
+export type SaveFailure = 'settings' | 'settings-after-hook' | 'templates' | 'claude-account'
 
 /** Why Save must wait, or null: what was not read would be written over with the defaults drawn in its place. */
 export function saveHeldBecause(parts: ReadParts): 'reading' | 'failed' | null {
@@ -16,7 +16,8 @@ const WORDS = { reading: 'Reading your saved settings…', failed: 'Your saved s
 const FAILURE_WORDS: Record<SaveFailure, string> = {
     settings: 'Your settings could not be saved. Try again.',
     'settings-after-hook': 'Your hook was saved, but settings could not be saved. Try again.',
-    templates: 'Your settings were saved, but templates could not be saved. Try again.'
+    templates: 'Your settings were saved, but templates could not be saved. Try again.',
+    'claude-account': 'The Claude account could not be saved. See Agents.'
 }
 /** Reading takes a few milliseconds: no word about it before this. */
 const SAY_READING_AFTER_MS = 400

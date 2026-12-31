@@ -80,9 +80,9 @@ function make(initial?: Partial<UserSettings>): Fixture {
     return { service, saved, commits }
 }
 
-function refusal(run: () => unknown): { status: number; code: string; message: string; details?: Record<string, unknown> } {
+async function refusal(run: () => Promise<unknown>): Promise<{ status: number; code: string; message: string; details?: Record<string, unknown> }> {
     try {
-        run()
+        await run()
     } catch (error) {
         const e = error as { status: number; code: string; message: string; details?: Record<string, unknown> }
         return { status: e.status, code: e.code, message: e.message, details: e.details }
@@ -218,9 +218,9 @@ test.describe('T488 settings API — a patch', () => {
 })
 
 test.describe('T488 settings API — service, REST and MCP', () => {
-    test('GET lists values, access and the routes elsewhere; PATCH commits once; nothing written when refused', () => {
+    test('GET lists values, access and the routes elsewhere; PATCH commits once; nothing written when refused', async () => {
         const { service, saved, commits } = make({ portMonitorEnabled: true, statusCommand: 'queues status --json' })
-        const view = service.getSettings()
+        const view = await service.getSettings()
         expect(Object.keys(view.settings).sort()).toEqual([...SETTING_KEYS].sort())
         expect(view.settings.statusCommand).toBe('queues status --json')
         expect(view.settings.theme).toBeNull()
@@ -228,15 +228,15 @@ test.describe('T488 settings API — service, REST and MCP', () => {
         expect(view.elsewhere.map((entry) => entry.path)).toEqual(SETTINGS_ELSEWHERE.map((entry) => entry.path))
         expect(view.elsewhere.find((entry) => entry.name === 'sessionsFromOtherMacs')?.value).toEqual({ enabled: true })
 
-        expect(refusal(() => service.updateSettings({ portMonitorEnabled: false, phone: { enabled: true } }))).toMatchObject({ status: 403, code: 'setting_locked' })
+        expect(await refusal(() => service.updateSettings({ portMonitorEnabled: false, phone: { enabled: true } }))).toMatchObject({ status: 403, code: 'setting_locked' })
         expect(commits).toHaveLength(0)
         expect(saved.settings?.portMonitorEnabled).toBe(true)
 
-        const done = service.updateSettings({ portMonitorEnabled: false, keepSessionsAcrossRestarts: true })
+        const done = await service.updateSettings({ portMonitorEnabled: false, keepSessionsAcrossRestarts: true })
         expect(done.changed.sort()).toEqual(['keepSessionsAcrossRestarts', 'portMonitorEnabled'])
         expect(done.settings.keepSessionsAcrossRestarts).toBe(true)
         expect(commits).toHaveLength(1)
-        service.updateSettings({ portMonitorEnabled: false })
+        await service.updateSettings({ portMonitorEnabled: false })
         expect(commits, 'no change, no commit').toHaveLength(1)
     })
 

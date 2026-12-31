@@ -204,6 +204,7 @@ function App() {
         return window.api.onRemoteHostsChanged(read)
     }, [])
     const [settingsOpen, setSettingsOpen] = useState(false)
+    const settingsStaysOpen = useRef(false)
     useEffect(() => {
         if (settingsOpen) noteScreenChoice()
     }, [settingsOpen])
@@ -2020,7 +2021,7 @@ function App() {
             setIsSidebarOpen(true)
             requestSidebarSearch()
         },
-        onToggleSettings: () => setSettingsOpen(prev => !prev),
+        onToggleSettings: () => setSettingsOpen(prev => !prev || settingsStaysOpen.current),
         onToggleRelated: toggleMapAround,
         onToggleChecklists: toggleChecklists,
         onAddSession: (workspaceId, template) => {
@@ -2338,6 +2339,7 @@ function App() {
         const result = await window.api.openFileInEditor(filePath, activeWorkspace.path, line).catch(() => null)
         if (!result?.success) showHandoffNotice('', result?.error?.startsWith('File not found')
             ? 'File not found. It may have been moved or deleted.'
+            : result?.error?.startsWith('The file ') ? result.error
             : 'Could not open the file. Check the editor in Settings.')
     }
 
@@ -3446,11 +3448,13 @@ function App() {
                 isOpen={settingsOpen}
                 homeWorkspace={workspaces.find(w => w.isHome)}
                 onClose={() => {
+                    if (settingsStaysOpen.current) return
                     setSettingsOpen(false)
                     void syncLiveSettingsFromMain()
                 }}
                 onSave={handleSaveSettings}
                 onOpenPluginsTab={() => pluginTabs.open(PLUGINS_TAB_ID, 'Plugins')}
+                staysOpen={settingsStaysOpen}
                 initialCategory={settingsCategory}
                 onResetOnboarding={() => {
                     setShowOnboarding(true)

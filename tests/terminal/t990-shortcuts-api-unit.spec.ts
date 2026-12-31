@@ -65,6 +65,11 @@ function refusal(run: () => unknown): { status: number; code: string; message: s
     throw new Error('the call did not refuse')
 }
 
+async function refusalLater(run: () => Promise<unknown>): Promise<ReturnType<typeof refusal>> {
+    const error = await run().then(() => null, (reason: unknown) => reason)
+    return refusal(() => { if (error) throw error })
+}
+
 const texts = (service: ControlApiService): string[] => service.quickReplies().quickReplies.map((reply) => reply.text)
 
 test.describe('T990 quick replies', () => {
@@ -149,7 +154,7 @@ test.describe('T990 PATCH /v1/settings chat', () => {
         expect(applySettingsPatch(current, { chat: { quickReplies: Array.from({ length: 9 }, (_, i) => `r${i}`) } })).toMatchObject({ ok: false, status: 400 })
     })
 
-    test('every other field of Settings › Chat stays locked, and one in the patch refuses all of it', () => {
+    test('every other field of Settings › Chat stays locked, and one in the patch refuses all of it', async () => {
         const source = fs.readFileSync(path.join(__dirname, '../../src/shared/conversation.ts'), 'utf8')
         const body = /export interface ChatPreferences \{([\s\S]*?)\n\}/.exec(source)![1]
         const fields = [...body.matchAll(/^ {4}([A-Za-z]+)\??:/gm)].map((match) => match[1])
@@ -158,13 +163,13 @@ test.describe('T990 PATCH /v1/settings chat', () => {
         const open = ['showQuickReplies', 'quickReplies', 'quickReplyColors', 'messageVisibility', 'hideRules']
         for (const field of fields.filter((name) => !open.includes(name))) {
             for (const value of [true, null, 'dim']) {
-                const said = refusal(() => service.updateSettings({ portMonitorEnabled: false, chat: { quickReplies: ['x'], [field]: value } }))
+                const said = await refusalLater(() => service.updateSettings({ portMonitorEnabled: false, chat: { quickReplies: ['x'], [field]: value } }))
                 expect(said, `${field} ${value}`).toMatchObject({ status: 403, code: 'setting_locked', details: { key: `chat.${field}` } })
             }
         }
-        expect(refusal(() => service.updateSettings({ chat: null }))).toMatchObject({ status: 403, code: 'setting_locked' })
+        expect(await refusalLater(() => service.updateSettings({ chat: null }))).toMatchObject({ status: 403, code: 'setting_locked' })
         expect(commits).toEqual([])
-        const view = service.getSettings()
+        const view = await service.getSettings()
         expect(view.settings.chat, 'the switch, as before — never what was heard').toEqual({ dictationLog: false })
         expect(Object.keys(view.keys.chat.lockedFields ?? {}).sort()).toEqual(fields.filter((name) => !open.includes(name)).sort())
     })
@@ -207,12 +212,12 @@ test.describe('T990 keyboard shortcuts', () => {
         expect(back.message).toContain('Close Other Tabs')
     })
 
-    test('one PATCH swaps two actions; a clash inside it, or with an action beside it, writes nothing', () => {
+    test('one PATCH swaps two actions; a clash inside it, or with an action beside it, writes nothing', async () => {
         const swap = applySettingsPatch(undefined, { keyboard: { shortcuts: { toggleSidebar: chord(['mod'], 'j'), toggleMemo: chord(['mod'], 'b') } } })
         expect(swap.ok && effectiveShortcuts(swap.next.keyboard?.shortcuts)).toMatchObject({ toggleSidebar: { code: 'j' }, toggleMemo: { code: 'b' } })
         const { service, commits } = make()
         for (const shortcuts of [{ toggleSidebar: chord(['mod'], 'u'), toggleMemo: chord(['mod'], 'u') }, { toggleSidebar: chord(['mod'], 'u'), closeAllTabs: chord(['mod'], 't') }, { nope: null }]) {
-            expect(refusal(() => service.updateSettings({ keyboard: { shortcuts } })), JSON.stringify(shortcuts)).toMatchObject({ status: 400, code: 'bad_setting', details: { key: 'keyboard' } })
+            expect(await refusalLater(() => service.updateSettings({ keyboard: { shortcuts } })), JSON.stringify(shortcuts)).toMatchObject({ status: 400, code: 'bad_setting', details: { key: 'keyboard' } })
         }
         expect(commits).toEqual([])
     })

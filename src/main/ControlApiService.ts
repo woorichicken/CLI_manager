@@ -4061,18 +4061,23 @@ export class ControlApiService {
     }
 
     /** `GET /v1/settings`: each setting's saved value (null: the default applies), whether the API may change it, and the settings with routes of their own. */
-    getSettings(forwarded = false): ApiSettingsView {
+    async getSettings(forwarded = false): Promise<ApiSettingsView> {
         const store = this.settingsStore()
-        return { settings: settingValues(store.get()), keys: settingKeysView(), elsewhere: this.settingsElsewhere(forwarded) }
+        return { settings: settingValues(store.get()), keys: settingKeysView(), elsewhere: await this.settingsElsewhere(forwarded) }
     }
 
     /** `PATCH /v1/settings`: only the keys sent; all or nothing. Saved and applied as Settings › Save does, and the open windows follow. */
-    updateSettings(body: unknown, forwarded = false): ApiSettingsView & { changed: string[] } {
+    async updateSettings(body: unknown, forwarded = false): Promise<ApiSettingsView & { changed: string[] }> {
+        const changed = this.applySettings(body)
+        return { ...(await this.getSettings(forwarded)), changed }
+    }
+
+    private applySettings(body: unknown): string[] {
         const store = this.settingsStore()
         const result = applySettingsPatch(store.get(), body)
         if (!result.ok) throw new ControlApiError(result.status, result.code, result.message, result.details)
         if (result.changed.length > 0) store.commit(result.next, result.changed, result.previous)
-        return { ...this.getSettings(forwarded), changed: result.changed }
+        return result.changed
     }
 
     chatVisibility(kind?: string) {
@@ -4086,7 +4091,7 @@ export class ControlApiService {
         if (!isMessageKind(kind)) throw new ControlApiError(404, 'unknown_message_kind', 'Read /v1/chat-visibility for the available kinds.')
         if (Object.keys(body).length !== 1 || !['show', 'dim', 'hide'].some(action => action === body.action))
             throw new ControlApiError(400, 'bad_request', 'Send action: show, dim or hide.')
-        this.updateSettings({ chat: { messageVisibility: { [kind]: body.action } } })
+        this.applySettings({ chat: { messageVisibility: { [kind]: body.action } } })
         return this.chatVisibility(kind)
     }
 
@@ -4108,7 +4113,7 @@ export class ControlApiService {
     changeHideRule(operation: 'add' | 'update' | 'remove', id: string | undefined, body: Record<string, unknown>) {
         const result = changeHideRule(this.settingsStore().get()?.chat?.hideRules ?? [], operation, id, body)
         if (!result.ok) throw new ControlApiError(result.status, result.code, result.message)
-        if (result.created !== false) this.updateSettings({ chat: { hideRules: result.rules } })
+        if (result.created !== false) this.applySettings({ chat: { hideRules: result.rules } })
         const rules = result.rules.map(ruleRow)
         return { rules, ...(result.created !== undefined ? { created: result.created } : {}), ...(result.id ? { rule: rules.find(row => row.id === result.id) } : {}) }
     }
@@ -4153,13 +4158,13 @@ export class ControlApiService {
     removeQuickReply(ref: string): ApiQuickReplies {
         const change = removeQuickReply(this.ownQuickReplies(), ref)
         if (!change.ok) throw new ControlApiError(change.status, change.code, change.message)
-        this.updateSettings({ chat: change.patch })
+        this.applySettings({ chat: change.patch })
         return this.quickReplies()
     }
 
     private saveQuickReplies(change: QuickReplyChange): ApiQuickReplies & { quickReply: ApiQuickReply } {
         if (!change.ok) throw new ControlApiError(change.status, change.code, change.message)
-        this.updateSettings({ chat: change.patch })
+        this.applySettings({ chat: change.patch })
         const view = this.quickReplies()
         return { quickReply: view.quickReplies.find((reply) => reply.id === change.id)!, ...view }
     }
@@ -4180,7 +4185,7 @@ export class ControlApiService {
         const saved = this.settingsStore().get()?.keyboard?.shortcuts as Record<string, unknown> | undefined
         const change = changeShortcuts(saved, { [action]: binding })
         if (!change.ok) throw new ControlApiError(change.status, change.code, change.message, { action, ...(change.usedBy ? { usedBy: change.usedBy } : {}) })
-        if (binding !== null || saved?.[action] !== undefined) this.updateSettings({ keyboard: { shortcuts: { [action]: binding } } })
+        if (binding !== null || saved?.[action] !== undefined) this.applySettings({ keyboard: { shortcuts: { [action]: binding } } })
         return this.keyboardShortcut(action)
     }
 
@@ -4189,7 +4194,7 @@ export class ControlApiService {
         return this.deps.settings
     }
 
-    private settingsElsewhere(forwarded: boolean): ApiSettingElsewhere[] {
+    private settingsElsewhere(forwarded: boolean): Promise<ApiSettingElsewhere[]> {
         const valueOf: Record<string, () => unknown> = {
             sessionsFromOtherMacs: () => this.sessionsFromOtherMacs(),
             claudeAccountOnThisMac: () => this.localClaudeAccount(),
@@ -4197,15 +4202,15 @@ export class ControlApiService {
             textHooks: () => this.listTextHooks(forwarded),
             remoteHosts: () => this.listRemoteHosts()
         }
-        return SETTINGS_ELSEWHERE.map((entry) => {
+        return Promise.all(SETTINGS_ELSEWHERE.map(async (entry) => {
             let value: unknown = null
             try {
-                value = valueOf[entry.name]?.() ?? null
+                value = (await valueOf[entry.name]?.()) ?? null
             } catch {
                 value = null
             }
             return { ...entry, value }
-        })
+        }))
     }
 
     /** `GET /v1/claude-account`: the account new local sessions start with — its name and whether its file is there. */
@@ -4320,8 +4325,8 @@ export class ControlApiService {
         return this.deps.textHooks
     }
 
-    listTextHooks(forwarded = false): TextHooksState & { removed: TextHookView[] } {
-        const { hooks, problem, group, receiving, recovery } = this.textHookStore().state()
+    async listTextHooks(forwarded = false): Promise<TextHooksState & { removed: TextHookView[] }> {
+        const { hooks, problem, group, receiving, recovery } = await this.textHookStore().stateWithFiles()
         const visible = forwarded ? hooks.filter(localHook).map(forwardedHook) : hooks.map(withHookScope)
         return {
             hooks: visible.filter((hook) => hook.change.what !== 'removed'),
@@ -4360,18 +4365,18 @@ export class ControlApiService {
         }
         const who: TextHookWho = { via: 'api', by: (caller && this.listSessionsForHooks().get(caller)) || client }
         const request = { change, id, ownerId: owner, rev, input }
-        const result = this.deps.changeTextHook && !forwarded ? await this.deps.changeTextHook(request, who) : store.change(request, who)
+        const result = this.deps.changeTextHook && !forwarded ? await this.deps.changeTextHook(request, who) : await store.changeWithFiles(request, who)
         if (!result.ok) {
             const status = result.status ?? 400
             const code = status === 409 ? ITEM_CHANGED_CODE : status === 404 ? 'unknown_hook' : status === 403 ? 'forbidden' : status >= 500 ? 'unavailable' : 'bad_request'
             throw new ControlApiError(status, code, result.message)
         }
-        const { hooks, problem, receiving } = store.state()
+        const { hook } = (await store.resultWithFiles(result)) as { hook?: TextHookView }
+        const { problem, receiving } = store.state()
         const warning = problem ? { problem } : {}
         if (change === 'receive') return { receiving: receiving ?? true, ...warning }
         if (change === 'recover') return { recovered: true, ...warning }
-        if (result.scope && !result.hook && !forwarded) return { hook: result.scope, ...warning }
-        const hook = hooks.find((one) => one.id === result.id && (!owner || one.ownerId === owner)) ?? result.hook
+        if (result.scope && !hook && !forwarded) return { hook: result.scope, ...warning }
         if (!hook) throw new ControlApiError(502, 'unavailable', 'Read the hook list before making another change.')
         if (forwarded && !localHook(hook)) throw denied
         return { hook: forwarded ? forwardedHook(hook) : withHookScope(hook), ...warning }

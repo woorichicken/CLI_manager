@@ -212,7 +212,7 @@ test.describe('T793 bot edits (unit)', () => {
         fs.writeFileSync(at('bot.json'), kept)
         const { commandRevision, commandFixed, command } = shown()
         expect(code(() => saveBotCommand(home, { command: 'codex', revision: commandRevision ?? 'none' }))).toBe('not_editable')
-        expect(code(() => saveBotProfile(home, { displayName: 'Scout' }, () => null))).toBe('not_editable')
+        expect(code(() => saveBotProfile(home, { displayName: 'Scout' }))).toBe('not_editable')
         expect(fs.readFileSync(at('bot.json')).equals(kept)).toBe(true)
         expect({ commandFixed, command }, 'it still says what a wake starts').toEqual({ commandFixed: 'bad_config', command: 'claude' })
     })
