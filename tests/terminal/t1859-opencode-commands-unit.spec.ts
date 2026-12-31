@@ -68,7 +68,7 @@ for (const remote of [false, true]) {
                 remoteCommands: { waitMs: REMOTE_COMMANDS_TIMEOUT_MS, read: () => host.forHost('fakehost', { cwd }), cached: () => host.peek('fakehost', { cwd }) },
                 mirror: {}
             } as never)
-            if (remote) expect(service.listCommands('s').map(item => item.name).sort()).toEqual(builtins)
+            if (remote) expect((await service.listCommands('s')).map(item => item.name).sort()).toEqual(builtins)
             const items = await service.commandsFor('s')
             checkChoices(items)
             expect(items.filter(item => item.source === 'builtin').map(item => item.name).sort()).toEqual(builtins)
@@ -76,7 +76,7 @@ for (const remote of [false, true]) {
                 .toEqual(['goldreview', 'homecmd', 'homeplural', 'near', 'personal', 'plural', 'tools/deep'])
             expect(items.filter(item => item.name === 'goldreview' && !item.trigger).map(item => item.description)).toEqual(['project'])
             expect(items.find(item => item.name === 'personal')?.description).toBe('home command')
-            const cached = service.listCommands('s')
+            const cached = await service.listCommands('s')
             checkChoices(cached)
             expect(cached.filter(item => item.name.startsWith('home') && !item.trigger).map(item => item.description).sort())
                 .toEqual(['home plural', 'home singular'])

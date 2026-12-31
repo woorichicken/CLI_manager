@@ -525,8 +525,8 @@ const api = {
     getFilePath: (file: File): string => webUtils.getPathForFile(file),
 
     // File Search
-    searchFiles: (workspacePath: string, searchQuery: string): Promise<{ success: boolean; files: Array<{ path: string; relativePath: string; name: string }>; error?: string }> =>
-        ipcRenderer.invoke('search-files', workspacePath, searchQuery),
+    searchFiles: (workspacePath: string, searchQuery: string, from?: 'chat'): Promise<{ success: boolean; files: Array<{ path: string; relativePath: string; name: string }>; error?: string }> =>
+        ipcRenderer.invoke('search-files', workspacePath, searchQuery, from),
     searchContent: (workspacePath: string, searchQuery: string): Promise<{
         success: boolean;
         results: Array<{

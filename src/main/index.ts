@@ -2457,7 +2457,7 @@ const conversationService: ConversationService = new ConversationService({
         return null
     },
     reader: new TranscriptReader({ claudeConfigDir: claudeConfigDirFor, codexHome, agyHome, opencodeStore, pinnedFile: (id, key) => remoteTranscripts.fileFor(id, key) }),
-    listCommands: createChatCommandLister({ home: os.homedir(), xdgConfigHome: process.env.XDG_CONFIG_HOME, claudeConfigDir, codexHome, agyHome }),
+    listCommands: createChatCommandLister({ home: os.homedir(), xdgConfigHome: process.env.XDG_CONFIG_HOME, claudeConfigDir, codexHome, agyHome }, (asked) => folderReads.commands(asked)),
     remoteCommands: {
         read: (id) => {
             const host = sessionById(id)?.remote?.host
@@ -5894,66 +5894,18 @@ app.whenReady().then(async () => {
         }
     })
 
-    // Search files in workspace
-    ipcMain.handle('search-files', async (_, workspacePath: string, searchQuery: string) => {
+    // A newer search takes the place of the one before it, in the search box and in a Chat's box apart.
+    const fileSearches = { box: new WindowSearches(), chat: new WindowSearches() }
+    ipcMain.handle('search-files', async (event, workspacePath: string, searchQuery: string, from?: 'chat') => {
+        const searches = from === 'chat' ? fileSearches.chat : fileSearches.box
+        const signal = searches.start(event.sender)
         try {
-            const maxResults = 100
-            const excludeDirs = ['.git', 'node_modules', '.next', 'dist', 'build', '.turbo', '.cache', 'coverage']
-            const files: Array<{ path: string; relativePath: string; name: string }> = []
-
-            const searchRecursive = (dir: string, basePath: string) => {
-                if (files.length >= maxResults) return
-
-                try {
-                    const items = readdirSync(dir)
-
-                    for (const item of items) {
-                        if (files.length >= maxResults) break
-
-                        const fullPath = path.join(dir, item)
-                        const relativePath = path.relative(basePath, fullPath)
-
-                        try {
-                            const stat = statSync(fullPath)
-
-                            if (stat.isDirectory()) {
-                                // Skip excluded directories
-                                if (!excludeDirs.includes(item) && !item.startsWith('.')) {
-                                    searchRecursive(fullPath, basePath)
-                                }
-                            } else if (stat.isFile()) {
-                                // Match against filename or relative path
-                                const lowerQuery = searchQuery.toLowerCase()
-                                const fileName = item.toLowerCase()
-                                const relPath = relativePath.toLowerCase()
-
-                                if (fileName.includes(lowerQuery) || relPath.includes(lowerQuery)) {
-                                    files.push({
-                                        path: fullPath,
-                                        relativePath: relativePath,
-                                        name: item
-                                    })
-                                }
-                            }
-                        } catch (e) {
-                            // Skip files we can't access
-                            continue
-                        }
-                    }
-                } catch (e) {
-                    // Skip directories we can't read
-                    return
-                }
-            }
-
-            if (searchQuery) {
-                searchRecursive(workspacePath, workspacePath)
-            }
-
-            return { success: true, files }
+            return { success: true, files: await folderReads.filesNamed(workspacePath, searchQuery, signal) }
         } catch (error: any) {
-            console.error('[searchFiles] Error:', error)
+            if (!signal.aborted) console.error('[searchFiles] Error:', error)
             return { success: false, error: error.message, files: [] }
+        } finally {
+            searches.finish(event.sender, signal)
         }
     })
 
@@ -6538,19 +6490,10 @@ app.whenReady().then(async () => {
 
             const files = parseDiffSummary(numstat, nameStatus)
 
-            for (const file of untracked) {
-                if (files.some((f) => f.path === file)) continue
-                let additions = 0
-                let binary = false
-                try {
-                    const content = readFileSync(join(workspace.path, file))
-                    binary = content.includes(0)
-                    additions = binary ? 0 : content.toString('utf-8').split('\n').length
-                } catch {
-                    // Unreadable (permissions, vanished mid-scan): still list it.
-                }
-                files.push({ path: file, status: 'added', additions, deletions: 0, binary })
-            }
+            const added = untracked.filter((file) => !files.some((f) => f.path === file))
+            // Unreadable (permissions, vanished mid-scan, not opening): still list it.
+            const lines = await folderReads.newFileLines(workspace.path, added).catch(() => [])
+            added.forEach((file, at) => files.push({ path: file, status: 'added', deletions: 0, ...(lines[at] ?? { additions: 0, binary: false }) }))
 
             files.sort((a, b) => a.path.localeCompare(b.path))
 

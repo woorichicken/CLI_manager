@@ -149,7 +149,7 @@ export const electronChatTransport: ChatTransport = {
     async searchFiles(sessionId, query) {
         const cwd = cwdBySession.get(sessionId)
         if (!cwd) return []
-        const result = await window.api.searchFiles(cwd, query)
+        const result = await window.api.searchFiles(cwd, query, 'chat')
         return result.success ? result.files.slice(0, SEARCH_RESULTS).map((file) => file.relativePath) : []
     },
     async listSessionMentions(sessionId, query) {

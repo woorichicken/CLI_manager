@@ -1,8 +1,15 @@
+import { listChatCommands, type CommandPlaces } from './chatCommands'
+import { filesNamed } from './fileNames'
+import { newFileLines } from './newFileLines'
 import { branchFromFiles } from './repositoryFiles'
 
 /** What the app has done in a process of its own (`FolderReads`): each reads folders of the person's. */
 const work = {
-    branch: ({ folder }: { folder: string }) => branchFromFiles(folder)
+    branch: ({ folder }: { folder: string }) => branchFromFiles(folder),
+    newFileLines,
+    // these two stop the helper they run in until they are done
+    commands: async (asked: CommandPlaces) => listChatCommands(asked),
+    filesNamed: async (asked: { folder: string; query: string }) => filesNamed(asked)
 }
 
 export type FolderWork = typeof work

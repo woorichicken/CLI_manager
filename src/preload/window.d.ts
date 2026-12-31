@@ -293,7 +293,7 @@ declare global {
             getFilePath: (file: File) => string
 
             // File Search
-            searchFiles: (workspacePath: string, searchQuery: string) => Promise<{ success: boolean; files: Array<{ path: string; relativePath: string; name: string }>; error?: string }>
+            searchFiles: (workspacePath: string, searchQuery: string, from?: 'chat') => Promise<{ success: boolean; files: Array<{ path: string; relativePath: string; name: string }>; error?: string }>
             searchContent: (workspacePath: string, searchQuery: string) => Promise<{
                 success: boolean;
                 results: Array<{
