@@ -139,6 +139,24 @@ test.describe('T166 autocron background sessions', () => {
         expect(h.log).toEqual(['close s1'])
     })
 
+    test('T2200 only the newest run of a job waits for the work it delegated', async () => {
+        const h = harness()
+        h.deps.background!.hasDelegatedWork = () => true
+        const job = h.job()
+        await h.cron.runNow(job.id)
+        await h.cron.runNow(job.id)
+        h.states.set('s1', { kind: 'idle', since: h.now() })
+        h.states.set('s2', { kind: 'idle', since: h.now() })
+        h.advance(CRON_IDLE_CLOSE_MS)
+        await h.cron.tick()
+        expect(h.log).toEqual(['close s1'])
+        expect([...h.hidden]).toEqual(['s2'])
+
+        h.deps.background!.hasDelegatedWork = () => false
+        await h.cron.tick()
+        expect(h.log).toEqual(['close s1', 'close s2'])
+    })
+
     test('a question: the inbox once per question, never closed', async () => {
         const h = harness()
         await h.cron.runNow(h.job().id)

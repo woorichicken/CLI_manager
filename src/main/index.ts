@@ -2249,6 +2249,14 @@ const botWebhooks = new BotWebhooks({
     wake: async (bot, text, stillWanted) => (await botService.wake(bot, text, 'webhook', { client: 'webhook' }, { stillWanted })).promptSent,
     changed: () => broadcast('bot-webhooks-changed', null)
 })
+/** A hidden Autocron session that can be closed: its conversation can be resumed, and its input holds no unsent words. */
+const closableCronSession = (sessionId: string): { found: TerminalSession; agent: CronRunConversation['agent']; id: string } | null => {
+    const found = ((store.get('workspaces') as Workspace[] | undefined) ?? [])
+        .flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
+    const agent = found?.cliToolName
+    if (!found?.cliSessionId || (agent !== 'claude' && agent !== 'codex') || !CONVERSATION_ID.test(found.cliSessionId)) return null
+    return controlApiService.hasDraft(sessionId, agent) ? null : { found, agent, id: found.cliSessionId }
+}
 const cronService: CronService = new CronService({
     store: cronStore,
     bots: {
@@ -2283,14 +2291,14 @@ const cronService: CronService = new CronService({
         },
         discard: async (sessionId) => conversationService.hasConversation(sessionId) !== true && controlApiService.closeIfUntouched(sessionId),
         reveal: (sessionId) => void controlApiService.revealSession(sessionId),
+        hasDelegatedWork: (sessionId) => !!closableCronSession(sessionId) && !terminalMirror.hasExited(sessionId)
+            && finishedSessions?.hasDelegatedWork(sessionId) === true,
         close: (sessionId) => {
-            const found = ((store.get('workspaces') as Workspace[] | undefined) ?? [])
-                .flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
-            const agent = found?.cliToolName
-            if (!found?.cliSessionId || (agent !== 'claude' && agent !== 'codex') || !CONVERSATION_ID.test(found.cliSessionId)) return null
-            if (controlApiService.hasDraft(sessionId, agent)) return null
+            const closable = closableCronSession(sessionId)
+            if (!closable) return null
+            const { found, agent, id } = closable
             const conversation: CronRunConversation = {
-                agent, id: found.cliSessionId, cwd: found.cwd, name: found.name,
+                agent, id, cwd: found.cwd, name: found.name,
                 ...(found.cliCommand ? { command: savedCommandOf(found) ?? found.cliCommand } : {}),
                 ...(claudeHomeOf(found) ? { claudeConfigDir: claudeHomeOf(found) } : {})
             }

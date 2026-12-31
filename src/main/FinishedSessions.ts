@@ -156,7 +156,10 @@ export class FinishedSessions {
 
     /** A quiet screen can still have work waiting to start or delegated to another session. */
     private hasPendingWork(id: string): boolean {
-        if (this.deps.queued?.(id)) return true
+        return !!this.deps.queued?.(id) || this.hasDelegatedWork(id)
+    }
+
+    hasDelegatedWork(id: string): boolean {
         return this.requests.some((request) => request.parent === id && this.runsAgent(request.child) && this.deps.related(id, request.child))
     }
 

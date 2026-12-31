@@ -79,6 +79,7 @@ export interface CronBackgroundDeps {
     /** Sessions carrying the hidden flag now. */
     hiddenSessionIds(): string[]
     state(sessionId: string): CronBackgroundState
+    hasDelegatedWork?(sessionId: string): boolean
     /** Clears the hidden flag: the session joins the lists, and is never closed by Autocron again. */
     reveal(sessionId: string): void
     /**
@@ -602,6 +603,8 @@ export class CronService {
             // since 0: no output yet (a restored session whose terminal has not drawn) — not idle, just not started
             if (state.kind !== 'idle' || state.since <= 0) continue
             if (now - state.since < (this.deps.timing?.idleCloseMs ?? CRON_IDLE_CLOSE_MS)) continue
+            const newest = [...owned.values()].find(({ job }) => job.id === entry.job.id)
+            if (newest === entry && background.hasDelegatedWork?.(sessionId)) continue
             const conversation = background.close(sessionId)
             if (conversation) this.deps.store.updateRun(entry.run.id, { closedAt: now, conversation })
             // nothing to resume it from (no conversation id yet, another program), or an unsent draft: show it rather than lose it

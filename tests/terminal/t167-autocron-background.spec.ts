@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { REPO_ROOT, LaunchResult, closeApp, expectFakeAgents, fakeAgentShell, launchAppWithWorkspaces, openLoopTab, toggleSidebarView } from './helpers'
+import { REPO_ROOT, LaunchResult, closeApp, expectFakeAgents, fakeAgentShell, launchAppWithWorkspaces, openLoopTab, toggleSidebarView, writeToTerminal } from './helpers'
 
 /**
  * T167 — Autocron's background sessions in the app (2026-11-24):
@@ -26,10 +26,10 @@ interface Discovery { url: string; token: string }
 
 function apiFor(home: string) {
     const discovery = JSON.parse(fs.readFileSync(path.join(home, 'control-api.json'), 'utf-8')) as Discovery
-    return async <T = any>(method: string, route: string, body?: unknown): Promise<{ status: number; json: T }> => {
+    return async <T = any>(method: string, route: string, body?: unknown, caller?: string): Promise<{ status: number; json: T }> => {
         const res = await fetch(discovery.url + route, {
             method,
-            headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't167' },
+            headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't167', ...(caller ? { 'X-Caller-Session': caller } : {}) },
             body: body === undefined ? undefined : JSON.stringify(body)
         })
         const text = await res.text()
@@ -67,7 +67,7 @@ test.describe('T167 autocron background sessions', () => {
         for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
     })
 
-    async function launch(idleCloseMs: number, seeded = true) {
+    async function launch(idleCloseMs: number, seeded = true, delegate = false) {
         const home = tempDir('climanger-t167-home-')
         const jobFolder = tempDir('climanger-t167-job-')
         const claudeDir = tempDir('climanger-t167-claude-')
@@ -77,9 +77,16 @@ test.describe('T167 autocron background sessions', () => {
         const agent = path.join(bin, 'claude')
         fs.writeFileSync(agent, `#!/bin/sh\nexec node ${MOCK} --transcript ${path.join(transcripts, 'seed.jsonl')} --copy-transcript --show-args --work-ms 500 "$@"\n`, { mode: 0o755 })
         const fake = fakeAgentShell(tempDir('climanger-t167-fake-'))
+        const childAgent = path.join(fake.bin, 'claude')
+        if (delegate) {
+            fs.writeFileSync(childAgent, `#!/bin/sh\nexec '${process.execPath}' '${MOCK}' --transcript '${transcripts}/child.jsonl' --copy-transcript --registry --work-ms 16000 "$@"\n`)
+        }
         ctx = await launchAppWithWorkspaces([{ id: 'ws-1', name: 'T167WS', path: jobFolder, sessions: seeded ? [{ id: SEEDED, name: 'Person' }] : [] }], {
-            settings: { controlApi: { enabled: true, port: 0 } },
-            env: { CLIMANAGER_HOME: home, CLAUDE_CONFIG_DIR: claudeDir, CLIMANAGER_TEST_CRON_TIMING: `1000,${idleCloseMs}`, ...fake.env }
+            settings: { controlApi: { enabled: true, port: 0 }, tellParentWhenDone: delegate },
+            env: {
+                ...fake.env, HOME: home, CODEX_HOME: path.join(home, 'codex'), CLIMANAGER_HOME: home, CLAUDE_CONFIG_DIR: claudeDir,
+                CLIMANAGER_TEST_CRON_TIMING: `1000,${idleCloseMs}`, CLIMANAGER_TEST_FINISHED_TICK_MS: '400'
+            }
         })
         await expect.poll(() => fs.existsSync(path.join(home, 'control-api.json')), { timeout: 15_000 }).toBe(true)
         const api = apiFor(home)
@@ -89,8 +96,96 @@ test.describe('T167 autocron background sessions', () => {
         expect(made.json.run).toMatchObject({ status: 'started' })
         const sessionId = made.json.run.sessionId as string
         await toggleSidebarView(ctx.page)
-        return { api, agent, sessionId, ctx }
+        return { api, agent, sessionId, ctx, childAgent }
     }
+
+    test('T2200 a hidden lead stays until the child reports, answers the report and closes after resting', async () => {
+        const idleMs = 8000
+        const { api, sessionId: parent, ctx: c, childAgent } = await launch(idleMs, true, true)
+        const config = () => JSON.parse(fs.readFileSync(path.join(c.userDataDir, 'config.json'), 'utf8'))
+        const lead = () => sessionsIn(c.userDataDir).find(s => s.id === parent)
+        const run = () => runsIn(c.userDataDir).find(r => r.sessionId === parent)
+        const opened = await api('POST', '/v1/sessions', { workspaceId: 'ws-1', name: 'Cron child', command: childAgent })
+        expect(opened.status).toBe(200)
+        const child = opened.json.session.id as string
+        const output = async (id: string) => (await api('GET', '/v1/sessions/' + id + '/output?mode=tail&lines=100')).json.lines?.join('\n') ?? ''
+        await expect.poll(() => output(child), { timeout: 15000 }).toContain('Claude Code (mock)')
+        expect((await api('POST', '/v1/sessions/' + parent + '/relations', { child })).status).toBe(201)
+        const request = await api('POST', '/v1/sessions/' + child + '/input', { text: 'do the work' }, parent)
+        expect(request.status).toBe(200)
+        const pending = () => config().finishedRequests?.some((r: { parent: string; child: string }) => r.parent === parent && r.child === child) ?? false
+        await expect.poll(pending).toBe(true)
+        const working = () => c.page.evaluate(async id => (await window.api.getConversation(id))?.working, child)
+        await expect.poll(working).toBe(true)
+        await c.page.waitForTimeout(idleMs + 2000)
+        expect(await working()).toBe(true)
+        expect(run()?.closedAt).toBeUndefined()
+        expect(lead()?.hidden).toBe(true)
+        expect(pending()).toBe(true)
+        await expect(sidebarRow(c.page, parent)).toHaveCount(0)
+        await expect.poll(() => output(parent), { timeout: 25000 }).toMatch(/ANSWER\[\d+\]: \[Session finished · Cron child/)
+        expect(pending()).toBe(false)
+        expect(lead()?.hidden).toBe(true)
+        await expect.poll(() => run()?.closedAt, { timeout: 20000 }).toEqual(expect.any(Number))
+        expect(run()?.conversation?.id).toBeTruthy()
+        expect(lead()).toBeUndefined()
+    })
+
+    test('T2200 closes an exited hidden parent even while delegated work is pending', async () => {
+        const idleMs = 11000
+        const { api, sessionId: parent, ctx: c, childAgent } = await launch(idleMs, true, true)
+        const lead = () => sessionsIn(c.userDataDir).find(s => s.id === parent)
+        const run = () => runsIn(c.userDataDir).find(r => r.sessionId === parent)
+        const output = async (id: string) => (await api('GET', `/v1/sessions/${id}/output?mode=tail&lines=100`)).json.lines?.join('\n') ?? ''
+        await expect.poll(() => output(parent)).toContain('ANSWER[1]: hello background')
+        await expect.poll(() => lead()?.cliSessionId).toBeTruthy()
+        expect(lead()?.hidden).toBe(true)
+
+        const opened = await api('POST', '/v1/sessions', { workspaceId: 'ws-1', name: 'Cron child', command: childAgent })
+        expect(opened.status).toBe(200)
+        const child = opened.json.session.id as string
+        await expect.poll(() => output(child), { timeout: 15000 }).toContain('Claude Code (mock)')
+        expect((await api('POST', `/v1/sessions/${parent}/relations`, { child })).status).toBe(201)
+        expect((await api('POST', `/v1/sessions/${child}/input`, { text: 'do the work' }, parent)).status).toBe(200)
+        const pending = () => {
+            const config = JSON.parse(fs.readFileSync(path.join(c.userDataDir, 'config.json'), 'utf8'))
+            return config.finishedRequests?.some((request: { parent: string; child: string }) => request.parent === parent && request.child === child) ?? false
+        }
+        expect(pending()).toBe(true)
+        await writeToTerminal(c.page, parent, '\x03')
+        await expect.poll(() => c.page.evaluate(async id => (await window.api.getConversation(id))?.working, parent)).toBe(false)
+        await writeToTerminal(c.page, parent, 'exit\r')
+        await expect.poll(async () => (await api('GET', `/v1/sessions/${parent}`)).json.state).toBe('exited')
+        expect(pending()).toBe(true)
+
+        await expect.poll(() => run()?.closedAt, { timeout: idleMs + 4000 }).toEqual(expect.any(Number))
+        expect(run()?.conversation?.id).toBeTruthy()
+        expect(lead()).toBeUndefined()
+        expect(pending()).toBe(false)
+    })
+
+    test('T2200 shows a hidden parent whose unsent words keep the report of its delegated work out', async () => {
+        const idleMs = 8000
+        const { api, sessionId: parent, ctx: c, childAgent } = await launch(idleMs, true, true)
+        const lead = () => sessionsIn(c.userDataDir).find(s => s.id === parent)
+        const output = async (id: string) => (await api('GET', `/v1/sessions/${id}/output?mode=tail&lines=100`)).json.lines?.join('\n') ?? ''
+        await expect.poll(() => output(parent)).toContain('ANSWER[1]: hello background')
+        await expect.poll(() => lead()?.cliSessionId).toBeTruthy()
+
+        const opened = await api('POST', '/v1/sessions', { workspaceId: 'ws-1', name: 'Cron child', command: childAgent })
+        const child = opened.json.session.id as string
+        await expect.poll(() => output(child), { timeout: 15000 }).toContain('Claude Code (mock)')
+        expect((await api('POST', `/v1/sessions/${parent}/relations`, { child })).status).toBe(201)
+        expect((await api('POST', `/v1/sessions/${child}/input`, { text: 'do the work' }, parent)).status).toBe(200)
+        await writeToTerminal(c.page, parent, 'words nobody sent')
+        await expect.poll(() => output(parent)).toContain('words nobody sent')
+        expect(lead()?.hidden).toBe(true)
+
+        await expect.poll(() => lead()?.hidden, { timeout: idleMs + 5000 }).toBeFalsy()
+        expect(lead()).toBeDefined()
+        expect(await output(parent)).toContain('words nobody sent')
+        await expect(sidebarRow(c.page, parent)).toHaveCount(1)
+    })
 
     async function openJob(c: LaunchResult): Promise<Page> {
         const loop = await openLoopTab(c.page)
