@@ -43,6 +43,16 @@ test('T2083 nearby pictures with different sources or words keep their author', 
     expect(inputLog(brief, at + 500).mark('work', [exact], undefined, 'claude')[0].via).toBeUndefined()
 })
 
+test('T2083 the same pictures and words sent by the person later stay theirs', () => {
+    const [turn] = parseClaudeTranscript(claudeFixture)
+    const via = (...recorded: number[]) => inputLog(brief)
+        .mark('work', recorded.map(ms => ({ ...turn, ts: new Date(at + ms).toISOString() })), undefined, 'claude').map(marked => marked.via?.from)
+    expect(via(400)).toEqual(['Lead'])
+    expect(via(2_500)).toEqual([undefined])
+    expect(via(300_000)).toEqual([undefined])
+    expect(via(400, 300_000)).toEqual(['Lead', undefined])
+})
+
 function codexPicture(file: string, original: boolean) {
     const content = original
         ? [{ type: 'local_image', path: file }, { type: 'input_text', text: '[Image #1]' }]
