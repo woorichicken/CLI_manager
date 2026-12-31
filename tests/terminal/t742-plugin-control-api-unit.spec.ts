@@ -208,6 +208,45 @@ test('restart · disable · enable answer the plugin, and an unknown id is 404',
     }
 })
 
+test('T2129 restarting a plugin that is off is refused: it stays off and keeps its log', async () => {
+    const root = tmp()
+    let asked: PluginInstallPreview | null = null
+    const manager = await makeManager(root, (preview) => {
+        asked = preview
+        return true
+    })
+    await manager.requestInstall({ folder: copyFixture(path.join(root, 'hello-todos')) })
+    expect(await manager.approve(asked!.token)).toEqual({ status: 'ok' })
+    const api = await serve(makeService(manager))
+    const state = async () => (await manager.statusById('hello-todos'))!
+    try {
+        // turned off by the app: its server stopped four times within a minute
+        await expect.poll(async () => {
+            await manager.call('hello-todos', 'crash', null)
+            return (await state()).state
+        }, { timeout: 15_000 }).toBe('crashed')
+        const crashed = await state()
+        expect(crashed.reason).toContain('Turned off')
+        const own = await api.post('/v1/plugins/hello-todos/restart')
+        expect(own.status).toBe(409)
+        expect(own.json.error).toMatchObject({ code: 'plugin_refused', message: 'This plugin is off — turn it on first' })
+        expect(await state()).toEqual(crashed)
+
+        expect((await api.post('/v1/plugins/hello-todos/enable')).status).toBe(200)
+        await expect.poll(async () => (await state()).state).toBe('running')
+        expect((await api.post('/v1/plugins/hello-todos/restart')).status).toBe(200)
+
+        await manager.setGlobal(false)
+        const global = await api.post('/v1/plugins/hello-todos/restart')
+        expect(global.status).toBe(409)
+        expect(global.json.error).toMatchObject({ code: 'plugin_refused', message: 'Plugins are off — turn them on in Settings › Plugins first' })
+        expect(await state()).toMatchObject({ enabled: true, state: 'off' })
+    } finally {
+        manager.stopAll(true)
+        await api.stop()
+    }
+})
+
 test('MCP plugin_install · plugin_restart · plugin_set_enabled match REST', async () => {
     const root = tmp()
     const asked: PluginInstallPreview[] = []

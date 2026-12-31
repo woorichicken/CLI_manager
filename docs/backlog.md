@@ -1097,12 +1097,12 @@ Any session may append to `## Open` without running a curation skill.
 - **근거**: 2026-12-06 harsh-critic 독립 검토(GO, BLOCKER·MAJOR 0) · `pluginPanel.ts` 다리 mousemove · `PluginFeedbackStore.ts` `CAPTURE_MAX_BYTES`·`remove`.
 - **트리거**: 피드백을 쓰는 플러그인에서 지목이 버벅인다는 제보, 또는 손으로 고친 피드백 파일이 지워지지 않는다는 제보.
 
-### 플러그인을 API 로 다시 시작하면 열린 화면은 옛것이고, 꺼진 플러그인도 됐다고 답한다
-- Discovered: 2026-12-25 #354 를 지금 main 과 견주며. 다시 시작하는 길 자체(`POST /v1/plugins/:id/restart` · MCP `plugin_restart`)는 #428 로 들어갔고, #354 의 이 두 가지만 남았다.
-- Evidence(코드로 확인, 앱에서 재현 안 함): ① 페이지를 새로 읽는 것은 화면의 Restart 버튼뿐이다 — `PluginTabPage.tsx`·`PluginSplitPane.tsx` 의 `restartPlugin` 이 답을 받고 제 `reloadKey` 를 올린다. API 는 `ControlApiService.restartPlugin` → `PluginManager.restart` 로 가고 창에 「다시 시작했다」고 알리는 것이 없어, 열린 탭과 분할 칸은 고치기 전 HTML 을 보인다(#354 의 T440 이 옛 코드에서 그렇게 실패했다) ② `PluginManager.restart` 는 플러그인이나 전역 스위치가 꺼져 있으면 아무것도 안 띄우고 `ok` 를 돌려준다.
-- Why deferred: #354 는 일곱 파일이 부딪히고 대부분이 이미 들어온 내용이다.
-- Trigger: 에이전트가 플러그인을 고친 뒤 화면이 그대로라는 제보, 또는 `PluginManager.restart`·`PluginPanelView` 를 다시 만질 때.
-- Fix direction: `restart` 가 성공하면 창에 알리고 탭·분할 칸이 그 알림 하나로 다시 읽는다(버튼도 같은 길). 꺼진 플러그인은 켜지 않고 409 로 거절한다. #354 의 T436·T440 을 가져다 쓴다.
+### 플러그인을 API 로 다시 시작하면 열린 화면은 옛것이다
+- Discovered: 2026-12-25 #354 를 지금 main 과 견주며. 함께 적었던 「꺼진 플러그인도 됐다고 답한다」는 고쳤다(T2129).
+- Evidence(코드로 확인, 앱에서 재현 안 함): 페이지를 새로 읽는 것은 화면의 Reload · Restart 버튼뿐이다 — `PluginTabPage.tsx`·`PluginSplitPane.tsx` 가 제 `reloadKey` 를 올린다. API 는 `ControlApiService.restartPlugin` → `PluginManager.restart` 로 가고 창에 알리는 것이 없어, 열린 탭과 분할 칸은 고치기 전 HTML 을 보인다.
+- Why deferred: 알림을 받아 저절로 다시 읽으면 사람이 그 페이지에 치던 글과, 그 위에 쓰던 피드백 한 줄(T1450 이 지키는 것)이 사라진다. `reloadKey` 가 오르면 iframe 이 새로 서고 `usePluginFeedback` 이 `reset()` 한다. 지금은 사람이 버튼을 누를 때만 그렇다.
+- Trigger: 에이전트가 플러그인을 고친 뒤 화면이 그대로라는 제보, 또는 `PluginPanelView` 를 다시 만질 때.
+- Fix direction: 저절로 읽지 말고 「다시 시작됨 — Reload 하면 새 화면」 을 Reload 버튼에 보이거나, 페이지에 쓰던 글이 없을 때만 읽는다(HTML 문서의 `dirty` 같은 알림이 플러그인 다리에는 없다).
 - Owner: 없음
 
 ### 플러그인 그룹 설치의 다음 조각

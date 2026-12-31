@@ -436,7 +436,7 @@ const TOOLS: ToolDefinition[] = [
     },
     {
         name: 'plugin_restart',
-        description: 'Stop and start an installed plugin again — a folder plugin picks up its edits. Answers the plugin as list_plugins shows it; an error when it could not start (its reason).',
+        description: 'Stop and start an installed plugin again — a folder plugin picks up its edits. Answers the plugin as list_plugins shows it; an error when it or the global Plugins switch is off (nothing is turned on), or when it could not start (its reason).',
         inputSchema: { type: 'object', properties: { plugin_id: { type: 'string', description: 'Plugin id from list_plugins.' } }, required: ['plugin_id'] }
     },
     {
