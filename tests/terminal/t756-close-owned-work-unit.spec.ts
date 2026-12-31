@@ -286,3 +286,34 @@ test('T2207 words left in the input box keep a work session, a frame above a bar
         expect(await it.plain(byPerson)).toBe('closed')
     } finally { await it.stop() }
 })
+
+test('T2208 a checklist question with no answer yet keeps the session its answer goes to', async ({}, info) => {
+    const it = await served(info.outputPath('home'))
+    try {
+        const asked = async (patch: Record<string, unknown> = {}) => {
+            const id = await it.open()
+            const list = it.service.createChecklist({ title: `for ${id}`, items: ['Pick'], client: 'test' }).checklist.id
+            it.service.updateChecklistItem(list, 1, { status: 'needs_you', ask: { text: 'Red or blue?' }, assignee: `session:${id}`, ...patch }, id)
+            return { id, list }
+        }
+        const assigned = await asked()
+        const asker = await asked({ assignee: null })
+        const elsewhere = await asked({ assignee: 'session:other' })
+        expect(await it.close(assigned.id)).toBe('unsafe_close question_open')
+        expect(await it.close(asker.id)).toBe('unsafe_close question_open')
+        expect(await it.close(elsewhere.id)).toBe('closed')
+
+        it.service.updateChecklistItem(assigned.list, 1, { status: 'canceled' })
+        expect(await it.close(assigned.id)).toBe('closed')
+        it.service.updateChecklistItem(asker.list, 1, { assignee: 'session:lead' })
+        expect(await it.close(asker.id)).toBe('closed')
+
+        const removed = await asked()
+        it.service.removeChecklist(removed.list)
+        expect(await it.close(removed.id)).toBe('closed')
+        const done = await asked()
+        it.service.updateChecklistItem(done.list, 1, { done: true })
+        expect(await it.close(done.id)).toBe('closed')
+        expect(await it.plain((await asked()).id)).toBe('closed')
+    } finally { await it.stop() }
+})

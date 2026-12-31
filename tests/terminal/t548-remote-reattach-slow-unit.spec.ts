@@ -413,7 +413,7 @@ test.describe('T548 a slow host does not end a remote daemon session', () => {
         }
         const service = new ControlApiService({
             store: { get: (key: string) => data[key], set: (key: string, value: unknown) => { data[key] = value } },
-            terminals: tm, mirror, hookStatus: () => null, broadcast() {}, relations: { recordOpened() {}, forget() {} },
+            terminals: tm, mirror, hookStatus: () => null, broadcast() {}, relations: { recordOpened() {}, forget() {} }, checklists: { items: () => [] },
             remoteInputRefusal: (id: string) => (where === 'remote' ? remotes.inputRefusal(id, true) : null)
         } as unknown as ControlApiDeps)
         for (const id of ['lead', 'work']) await (tm as any).attachView(id, os.tmpdir(), 90, 24)

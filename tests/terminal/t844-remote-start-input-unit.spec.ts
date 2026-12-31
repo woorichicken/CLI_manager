@@ -220,7 +220,7 @@ function app(kind: Kind, own?: string) {
         remoteStarts: Map<string, remoteResume.RemoteStart>
     }
     const service = new ControlApiService({
-        store, terminals: tm, mirror, hookStatus: () => null, relations: { forget() {}, recordOpened() {} }, broadcast() {}, remoteInputRefusal: remoteRefusal,
+        store, terminals: tm, mirror, hookStatus: () => null, relations: { forget() {}, recordOpened() {} }, checklists: { items: () => [] }, broadcast() {}, remoteInputRefusal: remoteRefusal,
         remoteConnection: (id: string) => remoteSessions.infos()[id]
     } as unknown as ControlApiDeps)
     let now = Date.now()

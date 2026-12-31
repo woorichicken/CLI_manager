@@ -3756,6 +3756,9 @@ export class ControlApiService {
         if (this.typingLanes.has(sessionId)) refuse('typing', 'Only idle work can be closed. Input is still pending.')
         if (this.deps.hasOtherApiInput?.(sessionId, caller)) refuse('other_input', 'Input came from another or unknown caller.')
         if (this.openedBy.get(sessionId)?.intervened) refuse('intervened', 'The session received outside input or was released.')
+        const question = this.deps.checklists.items({ states: ['needs_you'] }).find(({ item }) =>
+            sameAssignee(answerGoesTo(item) ?? undefined, { kind: 'session', id: sessionId }))
+        if (question) refuse('question_open', `Item #${question.n} of checklist "${question.checklist.title}" still needs an answer that goes to this session. Have it answered, assign the item to yourself, or cancel it if it is no longer needed.`)
         if (!agentLeft && this.hasDraft(sessionId, this.agentOf(sessionId))) {
             refuse('draft', 'The input box holds text, and whose it is is not known. Read the screen: send or clear it only if you typed it, otherwise leave the session open and say so.')
         }
