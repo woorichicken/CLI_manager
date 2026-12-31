@@ -4,6 +4,7 @@ import path from 'path'
 import { simpleGit } from 'simple-git'
 import { currentGitBranch } from '../../src/main/workspaceReads'
 import { CurrentBranches } from '../../src/main/currentBranch'
+import { branchFromFiles } from '../../src/main/repositoryFiles'
 import { git, makeShapes, newRepo, newRoot } from './fixtures/git-shapes'
 
 /**
@@ -28,6 +29,7 @@ test.beforeEach(() => {
     errors = []
     clock = 0
     branches = new CurrentBranches({
+        fromFiles: branchFromFiles,
         askGit: (folder, signal) => {
             asked.push(folder)
             return currentGitBranch(folder, signal)
@@ -115,6 +117,7 @@ test('a ref that moves while git is asked is seen at the next read', async () =>
     git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
     git(repo, 'checkout', '-q', 'origin/main')
     const moving = new CurrentBranches({
+        fromFiles: branchFromFiles,
         askGit: async (folder) => {
             const answer = await askGit(folder)
             git(repo, 'update-ref', 'refs/remotes/origin/main', second)

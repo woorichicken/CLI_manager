@@ -14,6 +14,8 @@ const quit = () => {
 dialog.showMessageBox = async (...args) => {
     const { buttons, cancelId } = args[args.length - 1]
     const index = buttons.findIndex((label) => label.startsWith('Quit, Keep'))
+    // the terminal host has none of the sessions yet: called off, and pressed again as a person would
+    if (index < 0) setTimeout(() => app.quit(), 20)
     return { response: index < 0 ? cancelId : index, checkboxChecked: false }
 }
 const handle = ipcMain.handle.bind(ipcMain)

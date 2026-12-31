@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import fs from 'fs'
 import path from 'path'
 import { CurrentBranches } from '../../src/main/currentBranch'
+import { branchFromFiles } from '../../src/main/repositoryFiles'
 import { WorkspaceReads } from '../../src/main/workspaceReads'
 import { git, newRepo, newRoot } from './fixtures/git-shapes'
 
@@ -90,6 +91,7 @@ test('ordinary branch reads probe each folder once across minutes, but a worktre
     })
     const branches = new CurrentBranches({
         reads,
+        fromFiles: branchFromFiles,
         askGit: async () => { throw new Error('Unexpected branch query') },
         onError: error => { throw error }
     })

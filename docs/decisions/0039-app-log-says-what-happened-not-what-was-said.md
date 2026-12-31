@@ -46,6 +46,8 @@ recognise a conversation. The person chose on 2026-12-24: a log on this Mac, on 
   `input-into-shell` — input that went in is not logged. `not-tidied-at-start` names what could
   not be saved before the first window (`step`), once a start. `notice-poll-late` carries only `lateMs`, how late a look
   at a notice's input box ran, from 250 ms.
+  `workspace-read-late` says a workspace folder has not answered in 4 seconds: what was asked of it (`kind`), whether git was still
+  being asked if the folder answers at all (`probing`), and how many folders are late (`late`). No folder is named.
   `dictation-recognition-error` records a Speech error that triggers a retry or ends recognition. It carries `domain`
   (`kAFAssistantErrorDomain`, `kLSRErrorDomain`, or `other`), the numeric `code`, and `restarts` already started in the run.
   Repeats are grouped by domain and number. Silence and an ordinary stop produce no event. The error message,

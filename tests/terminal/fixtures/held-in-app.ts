@@ -8,5 +8,5 @@ export const holdInHelpers = (app: ElectronApplication): Promise<void> => app.ev
     const processes = process.getBuiltinModule('child_process')
     const { spawn } = processes
     processes.spawn = ((file: string, args: string[], options: object) =>
-        spawn(file, args[0] === '-e' ? ['--require', held, ...args] : args, options)) as typeof spawn
+        spawn(file, args[0] === '-e' || args[0]?.endsWith('folderHelper.js') ? ['--require', held, ...args] : args, options)) as typeof spawn
 }, HELD)

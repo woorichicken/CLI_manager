@@ -510,8 +510,8 @@ test.describe('T73 r2 ConversationService: stop, queued messages one by one, com
         conversations.cancelQueued('s')
     })
 
-    test('the command list comes from the lister for the session’s agent', () => {
-        expect(service(IDLE).conversations.listCommands('s').map((command) => command.name)).toEqual(['config'])
+    test('the command list comes from the lister for the session’s agent', async () => {
+        expect((await service(IDLE).conversations.listCommands('s')).map((command) => command.name)).toEqual(['config'])
     })
 })
 

@@ -313,7 +313,7 @@ export interface ConversationServiceDeps {
     /** ConversationSnapshot.catchingUpWith */
     catchingUpWith?(id: string): string | undefined
     /** The `/` commands an agent offers in a folder (chatCommands.ts). */
-    listCommands?(agent: CommandAgent, cwd: string | undefined, claudeHome?: string): ChatCommand[]
+    listCommands?(agent: CommandAgent, cwd: string | undefined, claudeHome?: string): ChatCommand[] | Promise<ChatCommand[]>
     /**
      * A remote session's host skills and command files (RemoteCommands): read there over ssh, kept 10 minutes;
      * `unavailable` when the host did not answer. `cached` is what was read last, without asking (null: never).
@@ -1377,8 +1377,8 @@ export class ConversationService {
         return result
     }
 
-    private noteQueuedSend(sessionId: string, entry: Watched, message: QueueItem): void {
-        const command = terminalCommand(message.text, this.listCommands(sessionId))
+    private async noteQueuedSend(sessionId: string, entry: Watched, message: QueueItem): Promise<void> {
+        const command = /^\s*\//.test(message.text) ? terminalCommand(message.text, await this.listCommands(sessionId)) : null
         if (command) entry.terminalOpened = { id: message.id, command }
         else if (this.deps.session(sessionId)?.remoteHost && !/^\s*[/!]/.test(message.text)) {
             const conversation = this.deps.session(sessionId)?.cliSessionId
@@ -1533,7 +1533,7 @@ export class ConversationService {
             const result = await this.typeQueued(sessionId, entry, message, received, allowed)
             if (result.status !== 'sent') return result
             for (const waiting of entry.queue) waiting.paused = false
-            this.noteQueuedSend(sessionId, entry, message)
+            await this.noteQueuedSend(sessionId, entry, message)
             return { status: 'sent' }
         } catch (error) {
             // a remote session dropped mid-send (decision 0018): its text may already be in the host's box —
@@ -1788,7 +1788,7 @@ export class ConversationService {
      * The `/` commands the session's agent offers in its folder, from what is known now (no ssh): for a remote
      * session, the host list read last. The menu asks `commandsFor`, which reads the host when it must.
      */
-    listCommands(sessionId: string): ChatCommand[] {
+    async listCommands(sessionId: string): Promise<ChatCommand[]> {
         const info = this.deps.session(sessionId)
         const agent = commandAgentOf(info)
         if (!agent || !this.deps.listCommands) return []
@@ -1796,7 +1796,7 @@ export class ConversationService {
         if (info?.remoteHost && agent === 'agy') return []
         if (info?.remoteHost && agent === 'opencode') return withBuiltins(this.deps.remoteCommands?.cached(sessionId) ?? [], openCodeBuiltins())
         // this Mac's skills and command files are not the host's: the host's own, and the agent's built-ins
-        if (info?.remoteHost) return withBuiltins(this.deps.remoteCommands?.cached(sessionId) ?? [], this.deps.listCommands(agent, undefined))
+        if (info?.remoteHost) return withBuiltins(this.deps.remoteCommands?.cached(sessionId) ?? [], await this.deps.listCommands(agent, undefined))
         return this.deps.listCommands(agent, info?.cwd, info?.claudeConfigDir)
     }
 
@@ -1810,7 +1810,7 @@ export class ConversationService {
         const key = this.commandsKey(sessionId, info)
         const agent = commandAgentOf(info)
         if (!info?.remoteHost || !agent || agent === 'agy' || !this.deps.listCommands || !this.deps.remoteCommands) return this.listCommands(sessionId)
-        const all = agent === 'opencode' ? openCodeBuiltins() : this.deps.listCommands(agent, undefined)
+        const own = agent === 'opencode' ? openCodeBuiltins() : this.deps.listCommands(agent, undefined)
         const reading = this.deps.remoteCommands.read(sessionId).catch(() => ({ commands: [], unavailable: 'Host skills unavailable.' }))
         // A cold host takes seconds (macmini 5.7 s: the login shell alone 4 s): the menu does not stay blank for
         // that. Past the wait it shows the built-ins (and any list kept from before) with a line saying the host's
@@ -1823,6 +1823,7 @@ export class ConversationService {
         clearTimeout(timer)
         // the session went on to another conversation meanwhile: this answer is about the one before
         if (this.commandsKey(sessionId, this.deps.session(sessionId)) !== key) return this.commandsFor(sessionId)
+        const all = await own
         if (!host) {
             const line = `Reading skills on ${remoteHostLabel(info.remoteHost)}…`
             return [{ name: '', description: line, source: 'notice' }, ...withBuiltins(this.deps.remoteCommands.cached(sessionId), all)]
@@ -2591,7 +2592,7 @@ export class ConversationService {
             try {
                 // left in the terminal's box: not queued again (typing it twice) — a «Not sent» row says where it is
                 const result = await this.typeQueued(sessionId, entry, message, received, () => this.isCurrent(sessionId, entry) && (message.allowed?.() ?? true))
-                if (this.isCurrent(sessionId, entry) && result.status === 'sent') this.noteQueuedSend(sessionId, entry, message)
+                if (this.isCurrent(sessionId, entry) && result.status === 'sent') await this.noteQueuedSend(sessionId, entry, message)
             } catch (error) {
                 if (!this.isCurrent(sessionId, entry)) return
                 // A question or a draft appeared between the check and the typing, the agent is not up yet, or the terminal was replaced: put it back and wait.

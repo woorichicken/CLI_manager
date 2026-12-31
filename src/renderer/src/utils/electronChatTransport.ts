@@ -27,6 +27,8 @@ const empty = (sessionId: string): ConversationSnapshot => ({
     revision: 0
 })
 
+let fileSearches = 0
+
 /** The folder each session's last snapshot named, for the file search (`searchFiles`). */
 const cwdBySession = new Map<string, string>()
 
@@ -146,10 +148,12 @@ export const electronChatTransport: ChatTransport = {
     getToolOutput: (sessionId, ref) => window.api.getChatToolOutput(sessionId, ref),
     listCommands: (sessionId) => window.api.listChatCommands(sessionId),
     listBackgroundTasks: (sessionId) => window.api.listChatBackgroundTasks(sessionId),
-    async searchFiles(sessionId, query) {
+    async searchFiles(sessionId, query, ended) {
         const cwd = cwdBySession.get(sessionId)
         if (!cwd) return []
-        const result = await window.api.searchFiles(cwd, query)
+        const name = `chat-${++fileSearches}`
+        ended?.addEventListener('abort', () => window.api.cancelFileSearch(name), { once: true })
+        const result = await window.api.searchFiles(cwd, query, name)
         return result.success ? result.files.slice(0, SEARCH_RESULTS).map((file) => file.relativePath) : []
     },
     async listSessionMentions(sessionId, query) {

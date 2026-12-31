@@ -39,7 +39,9 @@ export default defineConfig({
           ptyDaemon: resolve(__dirname, 'src/main/ptyDaemon/ptyDaemonEntry.ts'),
           // Another Mac runs it here over ssh to reach this Mac's daemon (decision 0024).
           ptyDaemonBridge: resolve(__dirname, 'src/main/ptyDaemon/ptyDaemonBridge.ts'),
-          browserCookieHint: resolve(__dirname, 'src/main/browser/cookieHintWorker.ts')
+          browserCookieHint: resolve(__dirname, 'src/main/browser/cookieHintWorker.ts'),
+          // The person's folders are read in it: a file macOS holds open stops it, not the app.
+          folderHelper: resolve(__dirname, 'src/main/folderHelper.ts')
         }
       }
     }

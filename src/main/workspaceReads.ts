@@ -2,6 +2,7 @@ import { execFile } from 'child_process'
 import { realpath } from 'fs/promises'
 import { basename, dirname, isAbsolute, join, resolve } from 'path'
 import { promisify } from 'util'
+import { appLog } from './appLog'
 
 const runGit = promisify(execFile)
 const FOLDER_TIMEOUT_MS = 4_000
@@ -77,6 +78,7 @@ export class WorkspaceReads {
             const controller = new AbortController()
             const { signal } = controller
             let timer: NodeJS.Timeout
+            let isProbing = false
             const delay = () => {
                 this.delayed.add(key)
                 this.reachable.delete(key)
@@ -89,6 +91,7 @@ export class WorkspaceReads {
             const deadline = new Promise<undefined>(done => {
                 timer = setTimeout(() => {
                     delay()
+                    appLog.event('workspace-read-late', { kind: check, probing: isProbing, late: this.delayed.size })
                     done(undefined)
                 }, this.timeoutMs)
             })
@@ -98,7 +101,9 @@ export class WorkspaceReads {
                 // A folder that answered once stays reachable until a read stalls.
                 // Only a recent positive repository answer can replace one list's rev-parse.
                 if (this.probe && check !== 'worktrees' && (probeFirst || this.warned.has(key)) && !this.reachable.has(key)) {
+                    isProbing = true
                     const inside = await this.probe(folder, signal)
+                    isProbing = false
                     signal.throwIfAborted()
                     if (!this.delayed.has(key)) {
                         this.reachable.add(key)

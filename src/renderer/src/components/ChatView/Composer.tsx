@@ -551,15 +551,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const fileQuery = trigger?.kind === 'file' ? trigger.query : null
     useEffect(() => {
         if (fileQuery === null) return
-        let live = true
+        const ended = new AbortController()
         const timer = window.setTimeout(() => {
             void transport
-                .searchFiles(sessionId, fileQuery)
-                .then((found) => live && setFiles(found))
-                .catch(() => live && setFiles([]))
+                .searchFiles(sessionId, fileQuery, ended.signal)
+                .then((found) => !ended.signal.aborted && setFiles(found))
+                .catch(() => !ended.signal.aborted && setFiles([]))
         }, FILE_SEARCH_DELAY_MS)
         return () => {
-            live = false
+            ended.abort()
             window.clearTimeout(timer)
         }
     }, [fileQuery, sessionId, transport])
