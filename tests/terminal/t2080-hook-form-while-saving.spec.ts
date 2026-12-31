@@ -13,18 +13,21 @@ import App from '@r/App'
 
 document.hasFocus = () => true
 const settings = { hasCompletedOnboarding: true, theme: 'dark', fontSize: 14, defaultShell: 'zsh', defaultEditor: 'vscode' }
-const world = { asked: [], hooks: [] }
+const world = { asked: [], hooks: [], templates: [{ id: 't', name: 'Mine', icon: 'terminal', description: '', command: 'claude' }] }
 const api = {
     getSettings: async () => settings,
-    saveSettings: async () => undefined,
-    saveTemplates: async () => undefined,
+    saveSettings: async () => {
+        if (world.refuse) throw new Error('disk full')
+        if (world.slow) await new Promise((resolve) => { world.written = resolve })
+    },
+    saveTemplates: async (templates) => { world.templates = templates },
     setLoopConfig: async () => ({ success: true }),
     getLoopConfig: async () => ({ success: true, data: { countMode: 'start', patterns: [] } }),
     getLocalClaudeAccount: async () => ({ mode: 'none' }),
     setLocalClaudeAccount: async (account) => ({ ok: true, view: account }),
     getWorkspaces: async () => [{ id: 'w', name: 'Work', path: '/w', createdAt: 1, sessions: [] }],
     getFolders: async () => [],
-    getTemplates: async () => [],
+    getTemplates: async () => world.templates,
     getSessionTabs: async () => ({ ids: [], activeId: null, previewIds: [] }),
     getSessionRelations: async () => [],
     getRecentSessions: async () => [],
@@ -94,9 +97,18 @@ const WAYS_OUT: Record<string, () => Promise<void>> = {
     'Settings’ Cancel': press('Settings’ Cancel'),
     'the key that opens Settings': () => view.page.keyboard.press(`${MOD}+,`),
     'another tab and Close Settings': async () => {
-        await view.page.getByTestId('settings-category-general').click()
+        await view.page.getByTestId('settings-category-general').click({ force: true })
         await press('Close Settings')()
-        await view.page.getByTestId('settings-category-hooks').click()
+    },
+    'another tab, found in the search': async () => {
+        await view.page.keyboard.press(`${MOD}+f`)
+        await view.page.keyboard.type('theme')
+        await view.page.keyboard.press('Enter')
+    },
+    'another tab, asked for elsewhere in the window': async () => {
+        await view.page.evaluate(() => void window.dispatchEvent(new CustomEvent('climanager:open-settings', { detail: 'phone' })))
+        // drawn before the refusal comes
+        await view.page.waitForTimeout(100)
     },
     '⌘W': () => view.page.keyboard.press(`${MOD}+w`)
 }
@@ -108,6 +120,7 @@ for (const [way, leave] of Object.entries(WAYS_OUT)) {
         await leave()
         await answer({ ok: false, message: REFUSED })
         await expect(view.page.getByTestId('text-hook-problem')).toHaveText(REFUSED)
+        await expect(view.page.getByTestId('text-hook-problem')).toBeVisible()
         await expect(view.page.getByTestId('text-hook-text')).toHaveValue(WORDS)
         // and then it can be left again
         await view.page.getByTestId('text-hook-text').click()
@@ -132,6 +145,57 @@ test('T2080 Settings’ own Save waits for the hook in the same way', async () =
     await expect(view.page.locator('[data-settings-dialog]')).toHaveCount(0)
 })
 
+test('T2080 Settings’ own Save, pressed on another tab: what is on that tab is not changed under it', async () => {
+    const { page } = view
+    const remove = page.locator('[data-settings-dialog]').getByRole('button', { name: 'Delete', exact: true })
+    await page.getByTestId('settings-category-templates').click()
+    await expect(remove).toBeVisible()
+    await footer('Save').click()
+    await expect.poll(async () => (await asked()).length).toBe(1)
+    const shown = await remove.isVisible()
+    if (shown) await remove.click()
+    if (process.env.T2080_SHOTS) {
+        await page.waitForTimeout(700)
+        await page.screenshot({ path: `${process.env.T2080_SHOTS}/hook-form-saving-list-off.png` })
+    }
+    const isSaving = await page.getByTestId('text-hook-save').isVisible()
+    await answer({ ok: true, id: 'h' })
+    await expect(page.locator('[data-settings-dialog]')).toHaveCount(0)
+    expect(await page.evaluate(() => (window as any).world.templates.length), 'as it was last on the screen').toBe(shown ? 0 : 1)
+    expect(isSaving, 'the form says that it saves').toBe(true)
+})
+
+test('T2080 a save of Settings that ends while a hook is saved does not close it', async () => {
+    const { page } = view
+    await page.getByTestId('text-hook-back').click()
+    await page.evaluate(() => { (window as any).world.slow = true })
+    await footer('Save').click()
+    await page.getByTestId('text-hook-new').click()
+    await page.getByTestId('text-hook-name').fill('Later')
+    await page.getByTestId('text-hook-add-for').selectOption('all:all')
+    await page.getByTestId('text-hook-text').fill(WORDS)
+    await saveHook()
+    await expect.poll(async () => (await asked()).length).toBe(1)
+    await page.evaluate(() => { const { world } = window as any; world.slow = false; world.written() })
+    await page.waitForTimeout(200)
+    await answer({ ok: false, message: REFUSED })
+    await expect(page.getByTestId('text-hook-problem')).toHaveText(REFUSED)
+    await expect(page.getByTestId('text-hook-text')).toHaveValue(WORDS)
+})
+
+test('T2080 the other tabs are back once a hook is saved, on the tab it was saved from when the rest is refused', async () => {
+    const { page } = view
+    await page.evaluate(() => { (window as any).world.refuse = true })
+    await page.getByTestId('settings-category-templates').click()
+    await footer('Save').click()
+    await expect.poll(async () => (await asked()).length).toBe(1)
+    await answer({ ok: true, id: 'h' })
+    await expect(page.getByTestId('settings-save-note')).toBeVisible()
+    await expect(page.locator('[data-settings-dialog]').getByRole('button', { name: 'Delete', exact: true })).toBeVisible()
+    await page.getByTestId('settings-category-hooks').click()
+    await expect(page.getByTestId('text-hooks-settings')).toBeVisible()
+})
+
 test('T2080 while a hook is saved nothing more is written in it, and it is saved once', async () => {
     const { page } = view
     const text = page.getByTestId('text-hook-text')
@@ -142,7 +206,7 @@ test('T2080 while a hook is saved nothing more is written in it, and it is saved
     await text.click({ force: true })
     await page.keyboard.type('lost?')
     await page.getByTestId('text-hook-save').click({ force: true })
-    await footer('Save').click()
+    await footer('Save').click({ force: true })
     await page.keyboard.press('Enter')
     await expect(text).toHaveValue(WORDS)
     expect(await asked()).toHaveLength(1)

@@ -4,7 +4,7 @@ import { MemoPaperSetting } from './MemoPaperSetting'
 import { KeptSessionsNote } from './KeptSessionsNote'
 import { PreviewMark } from './PreviewMark'
 import { PREVIEW_SETTINGS } from '../../../shared/preview'
-import React, { useState, useEffect, useRef } from 'react'
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { SAVED_PARTS, saveHeldBecause, SettingsSaveNote, type ReadParts, type SavedPart, type SaveFailure } from './SettingsSaveNote'
 import { UserSettings, EditorType, TerminalTemplate, HooksSettings, LoopDetectionConfig, LoopCountMode, DEFAULT_LOOP_DETECTION, DEFAULT_PHONE, effectiveShortcuts, mergeChangedFields, withChangedSettings, homeWorkspaceShown, type Workspace, playgroundShown, sessionStatusShown } from '../../../shared/types'
 import { BotMessageSquare, CornerDownRight, Smartphone, PanelLeft, MessageSquare, Puzzle, Server, BookOpen } from 'lucide-react'
@@ -65,7 +65,7 @@ interface SettingsProps {
     onResetOnboarding?: () => void
     /** Plugins › «Open in a tab» (fb-1203 49215849): the App opens the Plugins tab */
     onOpenPluginsTab?: () => void
-    /** Set while Settings must stay open: a hook written in it is being saved. */
+    /** Set while onClose is refused: a hook written in Settings is being saved. */
     staysOpen?: React.MutableRefObject<boolean>
 }
 
@@ -114,14 +114,27 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
     const [githubCheckStatus, setGithubCheckStatus] = useState<'checking' | 'success' | 'error' | null>(null)
     const [templates, setTemplates] = useState<TerminalTemplate[]>([])
     const [editingTemplate, setEditingTemplate] = useState<TerminalTemplate | null>(null)
-    const [activeCategory, setActiveCategory] = useState<SettingsCategory>(initialCategory)
+    const [isSavingHook, setIsSavingHook] = useState(false)
+    const [chosenCategory, setActiveCategory] = useState<SettingsCategory>(initialCategory)
+    // a refusal is said in the hook's form
+    const activeCategory = isSavingHook ? 'hooks' : chosenCategory
     const claudeAccount = useLocalClaudeAccountDraft(isOpen)
     const openHookForm = useRef<OpenTextHookForm | null>(null)
     const [hasHookForm, setHasHookForm] = useState(false)
-    const [isSavingHook, setIsSavingHook] = useState(false)
-    useEffect(() => {
-        if (staysOpen) staysOpen.current = isSavingHook
-    }, [staysOpen, isSavingHook])
+    const frameRef = useRef<HTMLDivElement>(null)
+    const focusedBefore = useRef<Element | null>(null)
+    const holdForHook = (saving: boolean) => {
+        if (staysOpen) staysOpen.current = saving
+        if (saving) focusedBefore.current = document.activeElement
+        setIsSavingHook(saving)
+    }
+    // held: the whole window is off (inert below), and the frame around it has the keyboard until the answer
+    useLayoutEffect(() => {
+        if (isSavingHook) return frameRef.current?.focus()
+        const before = focusedBefore.current
+        focusedBefore.current = null
+        if (before instanceof HTMLElement && !document.activeElement?.closest('[aria-modal="true"]')) before.focus()
+    }, [isSavingHook])
     /** the setting the search opened (74c893e6): its tab scrolls to it once drawn */
     const [revealTitle, setRevealTitle] = useState<{ title: string; at: number } | null>(null)
     const contentRef = useRef<HTMLDivElement>(null)
@@ -218,7 +231,7 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
         saveAttemptRef.current += 1
         setSaveFailed(null)
         if (isOpen) {
-            setActiveCategory(initialCategory)
+            if (!isSavingHook) setActiveCategory(initialCategory)
             readSaved(SAVED_PARTS)
 
             // Automatically check git config when settings open
@@ -411,7 +424,7 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
         onEscape: () => {
             if (editingTemplate) setEditingTemplate(null)
             else if (showUpdateHelp) setShowUpdateHelp(false)
-            else if (!isSavingHook) onClose()
+            else onClose()
         },
     })
 
@@ -480,15 +493,14 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
 
     return (
         <div ref={layerRef} className="contents" data-settings-layer>
-            <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/60 backdrop-blur-sm">
-                <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1} data-settings-dialog
-                    className="bg-ds-surface border border-white/10 rounded-lg w-[800px] h-[600px] overflow-hidden shadow-2xl flex flex-col outline-none">
+            <div ref={frameRef} tabIndex={-1} className="fixed inset-0 z-[300] flex items-center justify-center bg-black/60 backdrop-blur-sm outline-none">
+                <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1} data-settings-dialog inert={isSavingHook}
+                    className={`bg-ds-surface border border-white/10 rounded-lg w-[800px] h-[600px] overflow-hidden shadow-2xl flex flex-col outline-none ${isSavingHook ? '[&>*]:opacity-60 [&>*]:transition-opacity [&>*]:delay-300' : ''}`}>
                     {/* Header */}
                     <div className="flex items-center justify-between p-4 border-b border-white/10">
                         <h2 className="text-lg font-semibold text-white">Settings</h2>
                         <Button iconOnly
                             onClick={onClose}
-                            disabled={isSavingHook}
                             title="Close Settings"
                             aria-label="Close Settings"
                             data-testid="settings-close"
@@ -1401,7 +1413,7 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
                             {activeCategory === 'bots' && <BotWebhookSettings />}
                             {(activeCategory === 'hooks' || hasHookForm) && (
                                 <div className={activeCategory === 'hooks' ? undefined : 'hidden'}>
-                                    <TextHooksSettings openForm={openHookForm} onFormOpen={setHasHookForm} onFormSaving={setIsSavingHook} />
+                                    <TextHooksSettings openForm={openHookForm} onFormOpen={setHasHookForm} onFormSaving={holdForHook} />
                                 </div>
                             )}
 
@@ -2085,7 +2097,6 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
                             : saveFailed && <SettingsSaveNote failed={saveFailed} />}
                         <Button
                             onClick={onClose}
-                            disabled={isSavingHook}
                         >
                             Cancel
                         </Button>

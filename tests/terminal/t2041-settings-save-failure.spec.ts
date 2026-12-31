@@ -200,7 +200,7 @@ test('T2041 a press turned away while the hook is being saved does not silence t
     await view.page.getByTestId('text-hook-name').fill('My hook')
     await setModes({ saveHookMode: 'hold', saveSettingsMode: 'disk full' })
     await save().click()
-    await save().click()
+    await save().click({ force: true })
     await view.page.evaluate(() => (window as unknown as { state: TestState }).state.pending.hook.resolve())
     await expect(note()).toContainText(/hook was saved/i)
     expect((await getState()).saves.map(([part]) => part)).toEqual(['settings'])

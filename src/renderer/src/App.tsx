@@ -3448,6 +3448,7 @@ function App() {
                 isOpen={settingsOpen}
                 homeWorkspace={workspaces.find(w => w.isHome)}
                 onClose={() => {
+                    if (settingsStaysOpen.current) return
                     setSettingsOpen(false)
                     void syncLiveSettingsFromMain()
                 }}
