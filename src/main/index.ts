@@ -2588,6 +2588,8 @@ noticeDelivery = new NoticeDelivery({
 })
 
 const FINISHED_ANSWER_TURNS = 20
+/** How often a line that waits for the one above may list the processes again. */
+const SHELLS_LOOK_MS = 30_000
 const finishedActivity = (id: string): FinishedActivity => {
     if (terminalMirror.hasExited(id)) return 'exited'
     if (!terminalManager.hasTerminal(id) || agentStarts.awaitsFirstPrompt(id)) return 'starting'
@@ -2616,6 +2618,7 @@ finishedSessions = new FinishedSessions({
     activity: (id) => ({ state: finishedActivity(id), changedAt: terminalMirror.lastScreenChangeAt(id) ?? terminalMirror.lastOutputAt(id) }),
     waitsForAgents: (id) => terminalMirror.showsRunningAgents(id),
     queued: (id) => conversationService.hasQueuedWork(id),
+    agentGone: async (id, changedAt) => (await terminalManager.shellsLeft(Math.min(SHELLS_LOOK_MS, Date.now() - changedAt))).has(id),
     lastWords: async (id, since) => {
         const { turns } = await conversationService.getConversation(id, FINISHED_ANSWER_TURNS)
         const answer = finishedAnswer(turns, since)

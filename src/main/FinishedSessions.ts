@@ -45,6 +45,8 @@ export interface FinishedSessionsDeps {
     /** Its screen shows Claude Code waiting for its subagents; a dead one leaves the same screen. */
     waitsForAgents?(id: string): boolean
     queued?(id: string): boolean
+    /** Certainly only its shell is left, by a look taken after `changedAt`. */
+    agentGone?(id: string, changedAt: number): Promise<boolean>
     lastWords(id: string, since: number): Promise<{ text: string; error?: boolean }>
     attempt(sessionId: string, text: string, quietMs: number, allowedBeforeWrite: () => boolean): Promise<NoticeAttempt>
     onTyped(parent: string, text: string, children: string[], at: number): void
@@ -249,6 +251,7 @@ export class FinishedSessions {
         }
         const said = oneLine(last?.text ?? '')
         if (state === 'exited') return said ? `Its program ended. Last answer: ${said}` : 'Its program ended.'
+        if (!this.restored.has(child) && (await this.deps.agentGone?.(child, changedAt))) return `Its agent is no longer running, only its shell is left.${said ? ` Last answer: ${said}` : ''}`
         if (last?.error) return `Its last turn failed: ${said}`
         if (this.deps.waitsForAgents?.(child)) return `Its subagents may still run: wait or read it again for the final answer.${said ? ` So far: ${said}` : ''}`
         if (this.restored.has(child)) return said ? `Idle since CLI Manager restarted. Last answer: ${said}` : 'Idle since CLI Manager restarted.'
