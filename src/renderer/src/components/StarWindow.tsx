@@ -8,6 +8,8 @@ import { useModalKeyboard } from '../hooks/useModalKeyboard'
 import { setSessionViewMode } from '../hooks/useSessionViewMode'
 import { goToStar, showStarWindow, useStarWindow, type StarWindow as Shown } from '../utils/starred'
 import { starAuthor } from './Sidebar/SidebarStarred'
+import { Markdown } from './ChatView/markdown/Markdown'
+import './ChatView/chat.css'
 import { shortActivityTime } from './Sidebar/SidebarThreads'
 
 const COPIED_MS = 1500
@@ -93,7 +95,9 @@ function StarDialog({ shown }: { shown: Shown }) {
             data-why={shown.kind === 'kept' ? shown.why : undefined}
         >
             <div className="border-l-2 border-amber-400 pl-2.5 py-0.5">
-                <div className="max-h-[40vh] overflow-y-auto whitespace-pre-wrap break-words select-text" data-testid="star-window-text">{text}</div>
+                <div className={`max-h-[40vh] overflow-y-auto break-words select-text ${star.role === 'assistant' ? 'chat-file-document' : 'whitespace-pre-wrap'}`} data-testid="star-window-text">
+                    {star.role === 'assistant' ? <Markdown>{text}</Markdown> : text}
+                </div>
                 {star.note && <div className="mt-1.5 text-amber-200/90 break-words" data-testid="star-window-note">{star.note}</div>}
                 <StarredWhere star={star} />
             </div>
