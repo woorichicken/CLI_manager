@@ -12,7 +12,7 @@ import { SerializeAddon } from '@xterm/addon-serialize/lib/addon-serialize.js'
 import { serializeTerminal } from '../shared/terminalSnapshot'
 import { runStyle, sameRunStyle, trimLineEnd, lineText, STYLED_LINE_CELLS, type CellColor, type CellStyle, type StyledLine, type TailLine } from '../shared/terminalStyle'
 import { TerminalManager } from './TerminalManager'
-import { codexWorkingRow, isAgyCancelFooter, isBusyRow, isInputBoxRule, rowsWithoutSnow, ScreenSummary, screenRetry, screenShowsBusy, screenShowsIdleInputBox, screenShowsUnusedInputBox, screenSummary } from './screenLines'
+import { codexWorkingRow, isAgyCancelFooter, isBusyRow, inputBoxRules, isInputBoxRule, rowsWithoutSnow, ScreenSummary, screenRetry, screenShowsBusy, screenShowsIdleInputBox, screenShowsUnusedInputBox, screenSummary } from './screenLines'
 import { asksToProceed, readPrompt, readTimedApproval, type TimedApproval } from './promptScreen'
 import type { AgentRetry } from '../shared/conversation'
 import { resizeKeepingBottom } from '../shared/terminalResize'
@@ -812,11 +812,7 @@ export class TerminalMirror {
         const mirror = this.mirrors.get(id)
         if (!mirror) return null
         const buffer = mirror.term.buffer.active
-        const rules: number[] = []
-        for (let row = mirror.term.rows - 1; row >= 0 && rules.length < 2; row--) {
-            const text = buffer.getLine(buffer.viewportY + row)?.translateToString(true).trim() ?? ''
-            if (isInputBoxRule(text)) rules.push(row)
-        }
+        const rules = inputBoxRules(this.screen(id))
         if (rules.length === 0) return null
         if (rules.length === 1) return { typed: '', suggestion: '', clipped: true }
 
@@ -1180,7 +1176,7 @@ export class TerminalMirror {
             while (end + 1 < lines.length && (lines[end + 1].trim() === '' || isOurs([lines[end + 1]]))) end++
             return lines.slice(end + 1)
         }
-        const rules = lines.flatMap((row, at) => (isInputBoxRule(row.trim()) ? [at] : [])).slice(-2)
+        const rules = inputBoxRules(lines).reverse()
         const bottom = rules.at(-1)
         if (bottom === undefined) return null
         // one rule: a draft taller than the screen pushed the upper one off
@@ -1521,10 +1517,7 @@ const PROMPT_LINE = /^[❯>](?!\s*\d+\.\s)/
  * its own rules, but its first row is a heading or a question, not a prompt.
  */
 function linesUnderInputBox(screen: string[]): string[] {
-    const rules: number[] = []
-    for (let row = screen.length - 1; row >= 0 && rules.length < 2; row--) {
-        if (isInputBoxRule(screen[row].trim())) rules.push(row)
-    }
+    const rules = inputBoxRules(screen)
     if (rules.length < 2) return screen
     const [bottom, top] = rules
     const first = screen.slice(top + 1, bottom).find((line) => line.trim() !== '')

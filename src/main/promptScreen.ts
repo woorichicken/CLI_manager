@@ -2,7 +2,7 @@ import { createHash } from 'crypto'
 import type { ConversationAgent, PromptAnswer, PromptKind, PromptMenu, PromptOption, PromptStep } from '../shared/conversation'
 import { cutText } from '../shared/cutText'
 import { isPartOf } from './planFile'
-import { INPUT_BOX_RULE, isBusyRow, isInputBoxRule } from './screenLines'
+import { INPUT_BOX_RULE, isBusyRow, inputBoxRules } from './screenLines'
 
 /**
  * Reading an agent's question menu off its screen, for the Chat view's card.
@@ -233,10 +233,7 @@ function clean(line: string): string {
 
 /** With the agent's input box on screen, only the rows under it count (the footer). */
 function belowInputBox(screen: string[]): string[] {
-    const rules: number[] = []
-    for (let row = screen.length - 1; row >= 0 && rules.length < 2; row--) {
-        if (isInputBoxRule(screen[row].trim())) rules.push(row)
-    }
+    const rules = inputBoxRules(screen)
     if (rules.length < 2) return screen
     const [bottom, top] = rules
     const first = screen.slice(top + 1, bottom).find((line) => line.trim() !== '')

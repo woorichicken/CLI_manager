@@ -327,6 +327,29 @@ for (const [agent, rows, idle, draft] of [
     })
 }
 
+test('T757 agy takes a message while its background command runs, and a draft is still kept', async ({ api }) => {
+    api.mirror.attach('agy', { cols: 104, rows: 36 })
+    api.show('agy', fixture('agy/agy-1.6.5-task-typed.ansi'))
+    expect(await api.request('/agy/input', guarded)).toMatchObject(busy)
+    expect(await api.close('/agy?refuseDraft=1')).toMatchObject(busy)
+    expect(api.writes).toEqual([])
+    api.show('agy', `\x1bc${fixture('agy/agy-1.6.5-task.ansi')}`)
+    expect((await api.request('/agy/input', guarded)).status).toBe(200)
+    expect(api.writes).toEqual([guarded.text, '\r'])
+})
+
+test('T757 close keeps an agy session whose background command runs, and says so', async ({ api }) => {
+    api.mirror.attach('agy', { cols: 104, rows: 36 })
+    api.show('agy', fixture('agy/agy-1.6.5-task-typed.ansi'))
+    expect(JSON.stringify(await api.close('/agy?refuseDraft=1'))).toContain('text someone was typing')
+    api.show('agy', `\x1bc${fixture('agy/agy-1.6.5-task.ansi')}`)
+    const refused = await api.close('/agy?refuseDraft=1')
+    expect(refused).toMatchObject(busy)
+    expect(JSON.stringify(refused)).toContain('running a command in the background')
+    api.show('agy', `\x1bc${['─'.repeat(104), '>', '─'.repeat(104), '? for shortcuts'].join('\r\n')}`)
+    expect((await api.close('/agy?refuseDraft=1')).status).toBe(200)
+})
+
 test('T757 a refused close says how to discard the draft, and a refused input does not', async ({ api }) => {
     api.show('claude', typedClaude)
     const { body } = await api.close('/claude?refuseDraft=1')
