@@ -137,6 +137,7 @@ export function SessionRow({
             type="button"
             className="phone-row"
             data-testid={testId}
+            data-acts="open"
             data-session-id={session.id}
             data-state={session.state}
             aria-current={active ? 'true' : undefined}

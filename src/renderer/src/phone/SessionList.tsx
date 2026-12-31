@@ -15,6 +15,7 @@ import { PhoneBotsGroup } from './PhoneBotsGroup'
 import { botTitle } from '../../../shared/bots'
 import { PhoneBotQuestionsSheet } from './PhoneBotQuestionsSheet'
 import type { ListLayout } from './phoneListLayout'
+import { usePressGuard } from './usePressGuard'
 import type { BotItemsPart } from '../../../shared/botItems'
 
 /**
@@ -203,6 +204,7 @@ export function SessionList({
     const parts = searching || treeShown ? [] : lines.flatMap((line) => (line.kind === 'folder' && line.collapsible ? [line.folderId ?? NO_FOLDER_PART] : []))
     const anyOpen = lines.some((line) => line.kind === 'folder' && line.collapsible && !line.collapsed)
     const list = useRef<HTMLElement>(null)
+    const guard = usePressGuard(list, { onlyAimed: true })
     // before paint: the drawer opens where it was left, not at the top and then jumping
     const hasRows = lines.length > 0
     useLayoutEffect(() => {
@@ -212,6 +214,7 @@ export function SessionList({
     return (
         <nav
             ref={list}
+            {...guard}
             className="phone-list"
             data-testid="phone-session-list"
             aria-label="Sessions"
@@ -351,6 +354,7 @@ export function SessionList({
                     <div
                         key={line.key}
                         className="phone-row-wrap"
+                        data-press={line.session.id}
                         data-tree-depth={line.depth}
                         data-tree-holds-active={branch?.holdsActive ? line.session.id : undefined}
                         style={line.depth ? { paddingLeft: line.depth * TREE_INDENT_PX } : undefined}

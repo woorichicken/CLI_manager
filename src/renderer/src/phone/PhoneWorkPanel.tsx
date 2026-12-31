@@ -219,7 +219,7 @@ export function PhoneWorkPanel({ data, role, onClose, onOpen, onOpenBotSession, 
     const rowProps = model && { model, logos: data?.templateLogos ?? NO_LOGOS, attention, bots, canDrive, onOpen }
     const rows = (sessions: readonly PhoneSession[], withBelow = false): ReactNode => rowProps && sessions.map((session) => {
         const under = withBelow ? rowProps.model.below(session.id) : []
-        return <WorkSessionRow key={session.id} {...rowProps} session={session} words={under.length > 0 ? countWords(under, 'below', rowProps.model.sessions) : undefined} />
+        return <div key={session.id} data-press={session.id}><WorkSessionRow {...rowProps} session={session} words={under.length > 0 ? countWords(under, 'below', rowProps.model.sessions) : undefined} /></div>
     })
     const part = (name: string, title: string, sessions: readonly PhoneSession[], withBelow = false): ReactNode =>
         sessions.length > 0 && section(name, title, sessions.length, rows(sessions, withBelow))
@@ -274,7 +274,7 @@ export function PhoneWorkPanel({ data, role, onClose, onOpen, onOpenBotSession, 
                         {view === 'list' && data && (model.found ? (
                             <>
                                 {part('found', 'Found', model.found, true)}
-                                {model.asleep.length > 0 && <PhoneBotsGroup data={{ ...data, bots: model.asleep, remoteBots: undefined, remoteBotProblems: undefined, remoteBotsApiOff: undefined }} activeId={null} canDrive={canDrive} onOpened={onOpenBotSession} onItems={(bot, at) => setItems({ bot, part: at })} />}
+                                {model.asleep.length > 0 && <PhoneBotsGroup listsAsleep data={{ ...data, bots: model.asleep, remoteBots: undefined, remoteBotProblems: undefined, remoteBotsApiOff: undefined }} activeId={null} canDrive={canDrive} onOpened={onOpenBotSession} onItems={(bot, at) => setItems({ bot, part: at })} />}
                             </>
                         ) : (
                             <>

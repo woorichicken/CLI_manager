@@ -25,6 +25,7 @@ import { parseSessionLink } from '../utils/sessionLink'
 import { setSessionCatalog } from '../utils/sessionMentions'
 import type { Workspace } from '../../../shared/types'
 import { usePhoneChatSettings } from './phoneChatSettings'
+import { botsWereListed } from './usePhoneBotPress'
 import type { ChatPreferences } from '../../../shared/conversation'
 import { phoneFeedbackAvailable } from './feedbackGate'
 import { SessionList } from './SessionList'
@@ -228,6 +229,8 @@ export function PhoneApp() {
         if (news && alertsRef.current) setDroplet(news)
         else setDroplet((shown) => (shown && isOnWorkCard(shown) ? null : shown))
     }, [data, boardOpen])
+
+    useEffect(() => botsWereListed(data?.bots), [data])
 
     const [storedMacs, setStoredMacs] = useState(() => readStoredPhoneMacs(window.localStorage))
     const rememberMacs = useCallback((next: PhoneMe) => {

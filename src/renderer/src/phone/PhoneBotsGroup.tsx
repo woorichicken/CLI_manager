@@ -11,6 +11,7 @@ import { PhoneHostTag } from './SessionRow'
 import { PhoneBotFace } from './PhoneBotFace'
 import './phone-bots.css'
 import { usePhoneBotPress } from './usePhoneBotPress'
+import { usePhoneChatSettings } from './phoneChatSettings'
 
 const STATE_WORDS: Partial<Record<NonNullable<PhoneBot['state']>, string>> = {
     working: 'Working…',
@@ -84,6 +85,8 @@ function RemoteBotRow({ bot, activeId, onOpened, inList }: {
         <button
             type="button"
             className="phone-row phone-bot-row phone-bot-remote"
+            data-press={remoteBotKey(hostId, bot.name)}
+            data-acts="open"
             data-testid="phone-bot-row"
             data-bot={bot.name}
             data-host-id={hostId}
@@ -117,7 +120,8 @@ export function PhoneBotsGroup({
     onItems,
     macName,
     onLead,
-    belowWords
+    belowWords,
+    listsAsleep = false
 }: {
     data: PhoneSessionsResponse
     macName?: string
@@ -131,10 +135,12 @@ export function PhoneBotsGroup({
     onItems: (bot: string, part: BotItemsPart) => void
     /** what is under a bot's session, on its second line (the Work screen) */
     belowWords?: (sessionId: string) => string | null
+    listsAsleep?: boolean
 }) {
     const { view, select } = useBotsView('phone-bots-view')
     const [folded, setFolded] = useState(readFolded)
-    const { opening, problem, press, stayHere } = usePhoneBotPress(canDrive, onOpened)
+    const { opening, problems, woken, press, stayHere } = usePhoneBotPress(canDrive, onOpened)
+    const { showAsleepBots } = usePhoneChatSettings()
 
     const { bots = [], remoteBots = [], remoteBotsApiOff, remoteBotProblems = [], sessions } = data
     const count = bots.length + remoteBots.length
@@ -145,6 +151,9 @@ export function PhoneBotsGroup({
     }) : []
     if (!count && !leads.length && !remoteBotsApiOff && !remoteBotProblems.length) return null
     const showBots = !folded && (!onLead || view === 'bots')
+    const showsAsleep = listsAsleep || showAsleepBots
+    const shownBots = bots.filter(({ name, sessionId, needsYou }) => showsAsleep || sessionId !== null || needsYou > 0 || opening.has(name) || woken.has(name) || problems.has(name))
+    const shownRemoteBots = remoteBots.filter(({ unavailable, needsYou }) => showsAsleep || unavailable !== 'asleep' || needsYou > 0)
     const waiting = [...bots, ...remoteBots].reduce((sum, bot) => sum + bot.needsYou, 0)
     const badges = { bots: waiting, leads: leads.filter(row => row.session.state === 'waiting').length }
     const toggle = (): void => {
@@ -193,21 +202,22 @@ export function PhoneBotsGroup({
             {onLead && !folded && view === 'leads' && (
                 <PhoneLeads rows={leads} activeId={activeId} macName={macName} onOpen={onLead} />
             )}
-            {showBots && bots.map((bot) => {
+            {showBots && shownBots.map((bot) => {
                 const asleep = bot.sessionId === null
-                const waking = opening === bot.name
+                const waking = opening.has(bot.name)
                 const { state } = bot
                 const said = waking ? 'Waking…' : asleep ? (canDrive ? 'Asleep — tap to talk' : 'Asleep') : state ? STATE_WORDS[state] : undefined
                 const words = [said, bot.sessionId && belowWords?.(bot.sessionId)].filter(Boolean).join(' · ')
                 return (
-                    <div key={bot.name} className="phone-row-wrap phone-bot-wrap">
+                    <div key={bot.name} className="phone-row-wrap phone-bot-wrap" data-press={bot.name}>
                         <button
                             type="button"
                             className="phone-row phone-bot-row"
+                            data-acts="open"
                             data-testid="phone-bot-row"
                             data-bot={bot.name}
                             data-asleep={asleep ? 'true' : undefined}
-                            data-state={bot.state ?? 'asleep'}
+                            data-state={bot.state ?? (asleep ? 'asleep' : 'idle')}
                             aria-current={!asleep && bot.sessionId === activeId ? 'true' : undefined}
                             aria-busy={waking || undefined}
                             disabled={waking}
@@ -231,6 +241,7 @@ export function PhoneBotsGroup({
                             <button
                                 type="button"
                                 className="phone-bot-needs"
+                                data-acts="open"
                                 data-testid="phone-bot-needs"
                                 data-count={bot.needsYou}
                                 aria-label={`${bot.needsYou} waiting for you — ${canDrive ? 'answer' : 'read'}`}
@@ -243,6 +254,7 @@ export function PhoneBotsGroup({
                             <button
                                 type="button"
                                 className="phone-bot-needs phone-bot-todo"
+                                data-acts="open"
                                 data-testid="phone-bot-todo"
                                 data-count={bot.todo}
                                 aria-label={`${bot.todo} to do — show`}
@@ -251,15 +263,15 @@ export function PhoneBotsGroup({
                                 <span className="phone-bot-count"><ListTodo size={12} aria-hidden="true" />{bot.todo}</span>
                             </button>
                         )}
-                        {problem?.bot === bot.name && (
+                        {problems.has(bot.name) && (
                             <p className="phone-bot-problem" role="alert" data-testid="phone-bot-problem">
-                                {problem.text}
+                                {problems.get(bot.name)}
                             </p>
                         )}
                     </div>
                 )
             })}
-            {showBots && remoteBots.map((bot) => (
+            {showBots && shownRemoteBots.map((bot) => (
                 <RemoteBotRow
                     key={remoteBotKey(bot.hostId, bot.name)}
                     inList={!!onLead}
@@ -268,6 +280,12 @@ export function PhoneBotsGroup({
                     onOpened={onOpened}
                 />
             ))}
+            {showBots && count > 0 && shownBots.length + shownRemoteBots.length === 0 && (
+                <div className="phone-row phone-row-text" data-testid="phone-bots-all-asleep">
+                    <span className="phone-row-name">All bots here are asleep</span>
+                    <span className="phone-row-meta">Phone settings › Show bots that are asleep</span>
+                </div>
+            )}
             {showBots && remoteBotsApiOff && (
                 <p className="phone-bot-problem">This Mac’s Control API is off, so bots on other Macs are not read.</p>
             )}

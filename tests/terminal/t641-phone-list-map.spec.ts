@@ -4,6 +4,7 @@ import os from 'os'
 import path from 'path'
 import type { SessionRelation } from '../../src/shared/types'
 import { closeApp, launchAppWithWorkspaces, type LaunchResult, REPO_ROOT, resizeMainWindow, termText } from './helpers'
+import { rowsStandStill } from './fixtures/phone-rows'
 
 /**
  * T641 — fb-1218b on a 390×844 touch phone (CDP touch, scale 3, the owner's serve header — T500's way), light theme:
@@ -237,6 +238,7 @@ test('T641 bbc5ac84: Tree rows fold their branch (▸/▾, +N) and the phone kee
 
     // the open session inside a folded branch: the folded row says it holds it (the Mac's holdsActive)
     await tap(cdp, phone, `[data-testid="phone-tree-fold"][data-session-id="${LEAD_A}"]`)
+    await rowsStandStill(phone)
     await tap(cdp, phone, row(WORKER))
     await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${WORKER}"]`)).toBeVisible()
     await tap(cdp, phone, '[data-testid="phone-menu-button"]')

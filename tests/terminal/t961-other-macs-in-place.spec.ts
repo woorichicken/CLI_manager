@@ -6,6 +6,7 @@ import path from 'path'
 import type { SessionRelation } from '../../src/shared/types'
 import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
 import { chooseSidebarView, closeApp, launchAppWithWorkspaces, resizeMainWindow, type LaunchResult } from './helpers'
+import { rowsStandStill } from './fixtures/phone-rows'
 
 /**
  * T961 — the person (2026-12-23): «on another Mac every session under the lead is missing — show them dark rather than
@@ -276,6 +277,7 @@ test.describe.serial('T961 another Mac’s sessions in their places', () => {
         const other = (sessionId: string) => phone.locator(`[data-testid="phone-other-row"][data-session-id="${sessionId}"]`)
         const tap = async (sessionId: string): Promise<void> => {
             await other(sessionId).scrollIntoViewIfNeeded()
+            await rowsStandStill(phone)
             const box = (await other(sessionId).boundingBox())!
             await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + 60, y: box.y + 14 }] })
             await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })

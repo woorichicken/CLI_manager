@@ -144,6 +144,7 @@ export function SessionRowMenu({
             <button
                 type="button"
                 className="phone-row-more"
+                data-acts="open"
                 aria-label={`More for ${session.name}`}
                 aria-haspopup="menu"
                 aria-expanded={open}

@@ -2,6 +2,7 @@ import { test, expect, type CDPSession, type ElectronApplication, type Page } fr
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { rowsStandStill } from './fixtures/phone-rows'
 import { closeApp, launchAppWithWorkspaces, type LaunchResult, resizeMainWindow } from './helpers'
 import { PhoneDevices } from '../../src/main/phone/PhoneDevices'
 import { PhoneServer } from '../../src/main/phone/PhoneServer'
@@ -255,6 +256,7 @@ test('T165 app: ⋯ → End session → a sheet; Cancel keeps it, End closes it 
     await shot(phone, 'after-end-390')
 
     // Already closed elsewhere: End finds it gone (404) — the sheet closes and the row goes, no error.
+    await rowsStandStill(phone)
     await tap(cdp, phone, more(GONE))
     await tap(cdp, phone, '[data-testid="phone-row-menu-end"]')
     await expect(sheet).toBeVisible()
