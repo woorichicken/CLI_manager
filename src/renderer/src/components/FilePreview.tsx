@@ -139,13 +139,16 @@ export function FilePreview({ focusDocument, isOpen, onClose, filePath, relative
     const [imageData, setImageData] = useState<{ data: string; mimeType: string } | null>(null)
     const [loading, setLoading] = useState(false)
     const [error, setError] = useState<string | null>(null)
+    const latestLoad = useRef(0)
 
     const isImage = isImageFile(filePath)
 
     // Load file content (text or image)
     const loadContent = useCallback(async () => {
         // a page reads itself (HtmlDocView): the 500 KB text limit is not the page's
+        const load = ++latestLoad.current
         if (!filePath || webPage) return
+        const isLatest = (): boolean => load === latestLoad.current
 
         setLoading(true)
         setError(null)
@@ -156,6 +159,7 @@ export function FilePreview({ focusDocument, isOpen, onClose, filePath, relative
             if (isImageFile(filePath)) {
                 // Load image as base64
                 const result = await window.api.readImageAsBase64(filePath)
+                if (!isLatest()) return
                 if (result.success && result.data && result.mimeType) {
                     setImageData({ data: result.data, mimeType: result.mimeType })
                 } else {
@@ -164,6 +168,7 @@ export function FilePreview({ focusDocument, isOpen, onClose, filePath, relative
             } else {
                 // Load text content
                 const result = await window.api.readFileContent(filePath)
+                if (!isLatest()) return
                 if (result.success && result.content !== undefined) {
                     setContent(result.content)
                 } else {
@@ -171,9 +176,9 @@ export function FilePreview({ focusDocument, isOpen, onClose, filePath, relative
                 }
             }
         } catch (e: any) {
-            setError(e.message)
+            if (isLatest()) setError(e.message)
         } finally {
-            setLoading(false)
+            if (isLatest()) setLoading(false)
         }
     }, [filePath, webPage])
 

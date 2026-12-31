@@ -448,7 +448,7 @@ const ENTRIES: Record<string, (pair: Pair, hooks: TextHooks) => unknown> = {
     ...Object.fromEntries((['update', 'remove', 'undo'] as const).map((change) => [`change: ${change}`, ({ own }: Pair, hooks: TextHooks) =>
         hooks.change({ change, id: own, input: change === 'update' ? { name: 'Renamed' } : {}, rev: hooks.state().hooks.find((hook) => hook.id === own)!.rev }, person)]))
 }
-const NOTHING_SAVED = ['applying', 'scriptPath', 'shorten', 'suggestFiles']
+const NOTHING_SAVED = ['applying', 'scriptPath', 'shorten']
 
 test('T1884 every entry reads what is saved once, before it does anything', async () => {
     const source = fs.readFileSync(path.resolve(__dirname, '../../src/main/TextHooks.ts'), 'utf8')

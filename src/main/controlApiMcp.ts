@@ -1753,11 +1753,11 @@ async function callTool(
         case 'get_resources_at':
             return JSON.stringify(service.resourcesAt(args), null, 1)
         case 'get_settings':
-            return JSON.stringify(service.getSettings(forwarded), null, 1)
+            return JSON.stringify(await service.getSettings(forwarded), null, 1)
         case 'update_settings': {
             const settings = args.settings
             if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new InvalidParams('settings must be an object of settings to change')
-            return JSON.stringify(service.updateSettings(settings, forwarded), null, 1)
+            return JSON.stringify(await service.updateSettings(settings, forwarded), null, 1)
         }
         case 'get_chat_visibility':
             refuseUnknown(name, args, ['kind'])
@@ -1822,7 +1822,7 @@ async function callTool(
         case 'remove_notice':
             return JSON.stringify(await service.changeNotice(str(args, 'notice_id', true)!, 'remove'), null, 1)
         case 'list_hooks':
-            return JSON.stringify(service.listTextHooks(forwarded), null, 1)
+            return JSON.stringify(await service.listTextHooks(forwarded), null, 1)
         case 'add_hook':
             refuseUnknown(name, args, ['name', 'text', ...Object.keys(HOOK_PROPERTIES)])
             return JSON.stringify(await service.changeTextHook('create', undefined, hookArgs(args), client, caller, forwarded), null, 1)

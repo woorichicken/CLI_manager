@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'crypto'
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { isDeepStrictEqual } from 'util'
 import {
@@ -30,6 +30,7 @@ import {
 import { isProtectedPath } from './phone/phoneFileAccess'
 import type { RelationStore } from './SessionRelations'
 import { textHookScript, TEXT_HOOK_FILE_BYTES } from './textHookScript'
+import { FileNotOpenedError, namedFiles, type NamedFiles } from './namedFiles'
 import { MAC_GROUP_KEY } from './group/MacGroup'
 import { digest, ORIGINAL_KEYS } from './TextHookOriginals'
 import { COPIES_KEY, TextHookGroup, shared, included, shareProblem, type HookReceipt, type HookSnapshot, type HookPeers } from './TextHookGroup'
@@ -68,7 +69,25 @@ export interface TextHooksDeps {
     onChange: () => void
     now?: () => number
     runtimeProblem?: () => string | undefined
+    /** Opens the files a hook names. */
+    files?: NamedFiles
 }
+
+/** A file a hook names, as it was last read. */
+interface ReadFile {
+    problem?: string
+    characters?: number
+    /** What the script prints of a file that is not all UTF-8. */
+    printed?: number
+    lineEndsAtEnd?: number
+}
+
+interface FileWanted {
+    path: string
+    homeOnly: boolean
+}
+
+const fileKey = ({ path, homeOnly }: FileWanted): string => `${homeOnly ? 'shared' : 'local'}:${path}`
 
 interface Added {
     at: number
@@ -110,6 +129,7 @@ export class TextHooks {
     private depth = 0
     private problem: string | undefined
     private readonly folder: string
+    private readonly read = new Map<string, ReadFile>()
 
     constructor(private readonly deps: TextHooksDeps) {
         this.folder = join(deps.root, 'text-hooks')
@@ -222,6 +242,58 @@ export class TextHooks {
                 ...(problem ? { problem } : {})
             }
         })
+    }
+
+    /** `state` with every file the hooks name read now. */
+    async stateWithFiles(): Promise<TextHooksState> {
+        await this.readRows()
+        return this.state()
+    }
+
+    /** `change` once the files it checks have been read. */
+    async changeWithFiles(request: HookRequest, who: TextHookWho): Promise<TextHookResult> {
+        return this.withFiles(this.textToCheck(request), () => this.change(request, who))
+    }
+
+    /** A change's result with its hook's files as they are now: the change itself does not wait for other hooks' files. */
+    async resultWithFiles(result: TextHookResult): Promise<TextHookResult> {
+        if (!result.ok || !result.hook) return result
+        const { id, ownerId, rev } = result.hook
+        await this.readRows()
+        return { ...result, hook: this.state().hooks.find((row) => row.id === id && row.ownerId === ownerId && row.rev === rev) ?? result.hook }
+    }
+
+    /** Runs `work`, which checks this text, once the files the text names have been read. */
+    async withFiles<T>(text: string, work: () => T): Promise<T> {
+        const scopes = this.group.group ? [false, true] : [false]
+        const wanted = textHookFiles(text).flatMap((path) => scopes.map((homeOnly) => ({ path, homeOnly })))
+        if (wanted.length > 0) await this.readFiles(wanted)
+        return work()
+    }
+
+    private textToCheck({ change, id, input }: HookRequest): string {
+        if (change !== 'create' && change !== 'update') return ''
+        const hook = this.hooks.find((one) => one.id === id)
+        if (typeof input.text === 'string' && input.text !== hook?.text) return input.text
+        return hook && (input.macs !== undefined || (shared(hook) && !hook.groupId)) ? hook.text : ''
+    }
+
+    /** Again for a hook that was added while the files were being read. */
+    private async readRows(): Promise<void> {
+        const done = new Set<string>()
+        for (;;) {
+            const wanted = this.fromOutside(() => this.rows())
+                .flatMap(({ hook }) => textHookFiles(hook.text).map((path) => ({ path, homeOnly: shared(hook) })))
+                .filter((file) => !done.has(fileKey(file)))
+            if (wanted.length === 0) return
+            for (const file of wanted) done.add(fileKey(file))
+            await this.readFiles(wanted)
+        }
+    }
+
+    private async readFiles(wanted: FileWanted[]): Promise<void> {
+        const files = new Map(wanted.map((file) => [fileKey(file), file]))
+        await Promise.all([...files].map(async ([key, file]) => this.read.set(key, await this.readFile(file))))
     }
 
     snapshot(id: string): HookSnapshot | null {
@@ -554,56 +626,57 @@ export class TextHooks {
     }
 
     /** Files and folders (ending in `/`) that begin as typed after the `@`; words that are no path are looked for in the home folder. */
-    suggestFiles(typed: string): string[] {
+    async suggestFiles(typed: string): Promise<string[]> {
         const path = typedFilePath(typed)
         const cut = path.lastIndexOf('/') + 1
         const [folder, start] = [path.slice(0, cut), path.slice(cut).normalize('NFC').toLowerCase()]
-        try {
-            return readdirSync(this.expand(folder), { withFileTypes: true })
-                .filter(({ name }) => name.normalize('NFC').toLowerCase().startsWith(start) && (!name.startsWith('.') || start.startsWith('.')))
-                .filter((entry) => !isProtectedPath(join(this.expand(folder), entry.name), [this.deps.home], this.deps.ownFolders()))
-                .map((entry) => `${folder}${entry.name}${entry.isDirectory() ? '/' : ''}`)
-                .sort((a, b) => a.localeCompare(b))
-                .slice(0, SUGGESTIONS_MAX)
-        } catch {
-            return []
-        }
+        const entries = await (this.deps.files ?? namedFiles).list(this.expand(folder)).catch(() => [])
+        return entries
+            .filter(({ name }) => name.normalize('NFC').toLowerCase().startsWith(start) && (!name.startsWith('.') || start.startsWith('.')))
+            .filter((entry) => !isProtectedPath(join(this.expand(folder), entry.name), [this.deps.home], this.deps.ownFolders()))
+            .map((entry) => `${folder}${entry.name}${entry.folder ? '/' : ''}`)
+            .sort((a, b) => a.localeCompare(b))
+            .slice(0, SUGGESTIONS_MAX)
     }
 
     private expand(path: string): string {
         return path.startsWith('~/') ? join(this.deps.home, path.slice(2)) : path
     }
 
-    private readFile(path: string, homeOnly: boolean, live = false): TextHookFile & { text?: string } {
+    private async readFile({ path, homeOnly }: FileWanted): Promise<ReadFile> {
+        const files = this.deps.files ?? namedFiles
         const full = this.expand(path)
         try {
-            const real = realpathSync(full)
+            const real = await files.realpath(full)
             const homes = [this.deps.home, existsSync(this.deps.home) ? realpathSync(this.deps.home) : this.deps.home]
             if ((homeOnly && !real.startsWith(homes[1] + '/')) || isProtectedPath(real, homes, this.deps.ownFolders()) || isProtectedPath(full, homes, this.deps.ownFolders())) {
-                return { path, problem: 'is on the protected list (keys, credentials, the shell\'s secrets)' }
+                return { problem: 'is on the protected list (keys, credentials, the shell\'s secrets)' }
             }
-            const stat = statSync(real)
-            if (!stat.isFile()) return { path, problem: 'is not a file' }
-            if (stat.size > TEXT_HOOK_FILE_BYTES) return { path, characters: stat.size, problem: `is larger than ${TEXT_HOOK_FILE_BYTES / 1000} KB` }
-            const bytes = readFileSync(real)
+            const file = await files.read({ path: real, most: TEXT_HOOK_FILE_BYTES, links: false })
+            if (file.kind === 'other') return { problem: 'is not a file' }
+            if (file.kind === 'too_large') return { characters: file.size, problem: `is larger than ${TEXT_HOOK_FILE_BYTES / 1000} KB` }
             let text: string
             try {
-                text = new TextDecoder('utf-8', { fatal: homeOnly, ignoreBOM: true }).decode(bytes)
+                text = new TextDecoder('utf-8', { fatal: homeOnly, ignoreBOM: true }).decode(file.bytes)
             } catch {
-                return { path, problem: 'is not a UTF-8 text file' }
+                return { problem: 'is not a UTF-8 text file' }
             }
-            if (text.includes('\u0000')) return { path, problem: 'is not a text file' }
-            const characters = live && !homeOnly ? localFileLength(bytes, text) : text.length
-            return { path, characters, text }
+            if (text.includes('\u0000')) return { problem: 'is not a text file' }
+            return { characters: text.length, printed: homeOnly ? text.length : localFileLength(file.bytes, text), lineEndsAtEnd: ('\n' + text).match(/\n+$/)?.[0].length ?? 0 }
         } catch (error) {
-            return { path, problem: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'is not there' : 'cannot be read' }
+            if (error instanceof FileNotOpenedError) return { problem: error.why }
+            return { problem: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'is not there' : 'cannot be read' }
         }
+    }
+
+    private fileOf(path: string, homeOnly: boolean): ReadFile {
+        return this.read.get(fileKey({ path, homeOnly })) ?? { problem: 'has not been read yet' }
     }
 
     /** Why this text cannot be saved. */
     private filesProblem(text: string, homeOnly: boolean): string | null {
         if (hasUnclosedFile(text)) return 'A file after @" has no closing ".'
-        const files = textHookFiles(text).map((path) => this.readFile(path, homeOnly))
+        const files = textHookFiles(text).map((path) => ({ path, ...this.fileOf(path, homeOnly) }))
         const bad = files.find((file) => file.problem)
         if (bad) return `${bad.path} ${bad.problem}.`
         const characters = this.countCharacters(text, files)
@@ -639,11 +712,9 @@ export class TextHooks {
         const lastPart = textHookParts(hook.text).at(-1)
         let trimmed = 0
         const files = textHookFiles(hook.text).map((path): TextHookFile => {
-            const { text, ...file } = this.readFile(path, groupHook, true)
-            if (!groupHook && text !== undefined && lastPart && 'file' in lastPart && lastPart.file === path) {
-                trimmed = ('\n' + text).match(/\n+$/)?.[0].length ?? 0
-            }
-            return file
+            const { problem, characters, printed, lineEndsAtEnd } = this.fileOf(path, groupHook)
+            if (!groupHook && lineEndsAtEnd !== undefined && lastPart && 'file' in lastPart && lastPart.file === path) trimmed = lineEndsAtEnd
+            return { path, ...(characters === undefined ? {} : { characters: printed ?? characters }), ...(problem ? { problem } : {}) }
         })
         const characters = this.countCharacters(hook.text, files) - trimmed
         const last = added.at(-1)

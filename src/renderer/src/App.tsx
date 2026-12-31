@@ -2338,6 +2338,7 @@ function App() {
         const result = await window.api.openFileInEditor(filePath, activeWorkspace.path, line).catch(() => null)
         if (!result?.success) showHandoffNotice('', result?.error?.startsWith('File not found')
             ? 'File not found. It may have been moved or deleted.'
+            : result?.error?.startsWith('The file ') ? result.error
             : 'Could not open the file. Check the editor in Settings.')
     }
 

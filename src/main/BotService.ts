@@ -5,7 +5,8 @@ import { ControlApiError } from './ControlApiService'
 import { botExists, botHome, createBotHome, listBotNames, listIncompleteHomes, readBotNames, readBotCommand, readBotDetails, readBotSession, retireBotSession, writeBotSession } from './botHomes'
 import { botMemoryView, botTidyDraftPrint, botTidyRequest, tidyBotMemory, tidyRunState, undoBotMemoryTidy, type BotTidyInput, type BotTidyResult, type BotUndoResult } from './botMemory'
 import { isBotTextName, saveBotCommand, saveBotText } from './botEdit'
-import { botPictureView, pictureDataUrl, readBotPicture, readBotProfile, saveBotProfile, type BotPictureBytes, type ShrinkPng } from './botProfile'
+import { botPictureView, pictureDataUrl, readBotPicture, checkedBotProfile, readBotProfile, saveBotProfile, type BotPictureBytes, type BotProfileInput, type ShrinkPng } from './botProfile'
+import type { NamedFiles } from './namedFiles'
 import type { BotMemoryView, BotTidyDraftPrint } from '../shared/botMemoryTidy'
 import type { ChecklistAssignee } from '../shared/types'
 import { decideAgentCommand } from '../shared/agentCommand'
@@ -99,6 +100,8 @@ export interface BotServiceDeps {
     now?(): number
     /** A picture too large to keep, made small (Electron's nativeImage). Without it only one already small is taken. */
     shrinkPicture?: ShrinkPng
+    /** Opens the files a caller names. */
+    files?: NamedFiles
     /**
      * What `list()` reads, once for all its bots: the sessions, the item counts and the home workspaces taken from one
      * read of the store. Without it `list()` asks `sessions`, `itemCounts` and `homeWorkspacePaths` per bot.
@@ -166,6 +169,7 @@ const RESUMABLE_AGENTS = new Set(['claude', 'codex'])
 const CONVERSATION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 /** A mark change that found the session's bot changed under it takes the new bot's lane and tries again. */
 const SET_BOT_ATTEMPTS = 5
+const PROFILE_PARTS = ['displayName', 'picture'] as const
 /** A wake that found a session appear while it waited looks again — this many times at most. */
 const WAKE_RECHECKS = 3
 
@@ -183,6 +187,8 @@ const WAKE_RECHECKS = 3
  */
 export class BotService {
     private readonly lanes = new Map<string, Promise<unknown>>()
+    private profilesAsked = 0
+    private readonly profilesSaved = new Map<string, Record<(typeof PROFILE_PARTS)[number], number>>()
 
     constructor(private readonly deps: BotServiceDeps) {}
 
@@ -290,10 +296,23 @@ export class BotService {
         return this.details(bot)
     }
 
-    /** How the bot is shown: `displayName` and its picture, in its home. Its name stays. */
-    async saveProfile(name: unknown, input: { displayName?: unknown; picture?: unknown; picturePath?: unknown }): Promise<BotView> {
+    /**
+     * How the bot is shown: `displayName` and its picture, in its home. Its name stays. The picture's file is read before
+     * the lane is taken, and a change asked for later that was saved meanwhile is not undone by this one.
+     */
+    async saveProfile(name: unknown, input: BotProfileInput): Promise<BotView> {
         const bot = this.requireBot(name)
-        await this.onLane(`${bot}#memory`, async () => saveBotProfile(botHome(this.deps.root(), bot), input, this.deps.shrinkPicture ?? (() => null)))
+        const asked = ++this.profilesAsked
+        const change = await checkedBotProfile(input, this.deps.shrinkPicture ?? (() => null), this.deps.files)
+        await this.onLane(`${bot}#memory`, () => {
+            const saved = this.profilesSaved.get(bot) ?? { displayName: 0, picture: 0 }
+            for (const part of PROFILE_PARTS) if (saved[part] > asked) delete change[part]
+            const parts = PROFILE_PARTS.filter((part) => change[part] !== undefined)
+            if (parts.length === 0) return
+            saveBotProfile(botHome(this.deps.root(), this.requireBot(bot)), change)
+            for (const part of parts) saved[part] = asked
+            this.profilesSaved.set(bot, saved)
+        })
         return this.view(bot)
     }
 

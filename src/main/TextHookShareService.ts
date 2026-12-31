@@ -256,7 +256,7 @@ export class TextHookShareService {
         if (request?.ownerId !== to || !['update', 'undo', 'remove'].includes(request.change)) return null
         if (typeof request.id !== 'string' || !request.id || typeof request.rev !== 'string' || !request.rev) return null
         if (!request.input || typeof request.input !== 'object' || Array.isArray(request.input)) return null
-        const saved = this.deps.hooks.change(request, { via: who.via, by: who.by, macId: from })
+        const saved = await this.deps.hooks.changeWithFiles(request, { via: who.via, by: who.by, macId: from })
         const packet = this.deps.hooks.snapshot(from)
         if (!saved.ok) return { ...base, result: saved, packet }
         const row = saved.hook
@@ -292,7 +292,7 @@ export class TextHookShareService {
         }
         if (!ownerId || ownerId === this.deps.me() || request.change === 'mute' || request.change === 'receive') {
             const wasReceiving = hooks.receiving()
-            const saved = hooks.change({ ...request, ownerId }, who)
+            const saved = await hooks.changeWithFiles({ ...request, ownerId }, who)
             if (saved.ok && request.change === 'recover') this.mismatches.clear()
             if (saved.ok && request.change === 'receive') {
                 if (wasReceiving === hooks.receiving()) return saved
@@ -303,7 +303,7 @@ export class TextHookShareService {
                     }
                 }
             } else if (saved.ok && request.change !== 'mute') this.changed()
-            return saved
+            return hooks.resultWithFiles(saved)
         }
         if (forwarded || request.change === 'create' || !hooks.receiving()) return refused(403, 'Ask the Mac that owns this hook directly.')
         if (!request.rev) return refused(409, 'Read the hook first and include its revision.')
@@ -318,7 +318,7 @@ export class TextHookShareService {
         }
         if (reply.packet) this.accept(ownerId, reply.packet)
         if (!reply.result.ok) return reply.result
-        const hook = hooks.state().hooks.find((row) => row.id === request.id && row.ownerId === ownerId)
+        const hook = (await hooks.stateWithFiles()).hooks.find((row) => row.id === request.id && row.ownerId === ownerId)
         return { ok: true, id: reply.result.id, hook, scope: reply.result.scope }
     }
 }
