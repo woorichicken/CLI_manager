@@ -142,7 +142,7 @@ test.describe('T166 autocron background sessions', () => {
         expect(h.log).toEqual(['close s1'])
     })
 
-    test('T2200 only the newest run of a job waits for the work it delegated', async () => {
+    test('T2200 only the newest still-hidden run of a job waits for the work it delegated', async () => {
         const h = harness()
         h.deps.background!.hasDelegatedWork = () => true
         const job = h.job()
@@ -159,6 +159,74 @@ test.describe('T166 autocron background sessions', () => {
         await h.cron.tick()
         expect(h.log).toEqual(['close s1', 'close s2'])
     })
+
+    test('T2200 a parent whose agent ended and left its shell does not wait for the work it delegated', async () => {
+        const h = harness()
+        h.deps.background!.hasDelegatedWork = () => true
+        let answer: () => Promise<boolean> = async () => true
+        h.deps.background!.agentLeft = () => answer()
+        const run = await h.cron.runNow(h.job().id)
+        h.states.set('s1', { kind: 'idle', since: h.now() })
+        h.advance(CRON_IDLE_CLOSE_MS)
+        await h.cron.tick()
+        answer = async () => { throw new Error('ps') }
+        await h.cron.tick()
+        expect(h.log).toEqual([])
+        answer = async () => false
+        await h.cron.tick()
+        expect(h.log).toEqual(['close s1'])
+        expect(h.cron.runs('job')!.find((r) => r.id === run.id)).toMatchObject({ closedAt: h.now(), conversation: CONVERSATION })
+    })
+
+    test('T2200 the program in front is asked only of the newest rested run with delegated work, once a pass', async () => {
+        const h = harness()
+        const asked: string[] = []
+        let delegated = false
+        h.deps.background!.hasDelegatedWork = () => delegated
+        h.deps.background!.agentLeft = async (id) => { asked.push(id); return true }
+        const job = h.job()
+        await h.cron.runNow(job.id)
+        await h.cron.runNow(job.id)
+        delegated = true
+        for (const id of ['s1', 's2']) h.states.set(id, { kind: 'idle', since: h.now() })
+        h.advance(CRON_IDLE_CLOSE_MS - 1)
+        await h.cron.tick()
+        h.states.set('s2', { kind: 'working' })
+        h.advance(1)
+        await h.cron.tick()
+        expect(asked).toEqual([])
+        expect(h.log).toEqual(['close s1'])
+        h.states.set('s2', { kind: 'idle', since: h.now() - CRON_IDLE_CLOSE_MS })
+        await h.cron.tick()
+        expect(asked).toEqual(['s2'])
+        await h.cron.tick()
+        expect(asked).toEqual(['s2', 's2'])
+        delegated = false
+        await h.cron.tick()
+        expect(asked).toEqual(['s2', 's2'])
+        expect(h.log).toEqual(['close s1', 'close s2'])
+    })
+
+    for (const [what, change] of [
+        ['a new turn starts', (h) => h.states.set('s1', { kind: 'working' })],
+        ['the report arrives and is answered, or the agent is started again', (h) => h.states.set('s1', { kind: 'idle', since: h.now() })],
+        ['a question appears', (h) => h.states.set('s1', { kind: 'question', question: 'Go on?' })],
+        ['a person opens it', (h) => h.hidden.delete('s1')],
+        ['its job is removed', (h) => h.cron.remove('job')]
+    ] as Array<[string, (h: ReturnType<typeof harness>) => unknown]>) {
+        test(`T2200 not closed when, while the program in front is asked, ${what}`, async () => {
+            const h = harness()
+            h.deps.background!.hasDelegatedWork = () => true
+            let looks = 0
+            h.deps.background!.agentLeft = async () => { looks++; change(h); return false }
+            await h.cron.runNow(h.job().id)
+            h.states.set('s1', { kind: 'idle', since: h.now() })
+            h.advance(CRON_IDLE_CLOSE_MS)
+            await h.cron.tick()
+            expect(looks).toBe(1)
+            expect(h.log).toEqual([])
+        })
+    }
 
     test('a question: the inbox once per question, never closed', async () => {
         const h = harness()

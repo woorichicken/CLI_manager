@@ -2295,6 +2295,7 @@ const cronService: CronService = new CronService({
         reveal: (sessionId) => void controlApiService.revealSession(sessionId),
         hasDelegatedWork: (sessionId) => !!closableCronSession(sessionId) && !terminalMirror.hasExited(sessionId)
             && finishedSessions?.hasDelegatedWork(sessionId) === true,
+        agentLeft: async (sessionId) => (await terminalManager.foregroundKind(sessionId)).kind !== 'shell',
         close: (sessionId) => {
             const closable = closableCronSession(sessionId)
             if (!closable) return null

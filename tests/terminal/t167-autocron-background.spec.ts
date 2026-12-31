@@ -131,7 +131,9 @@ test.describe('T167 autocron background sessions', () => {
         expect(lead()).toBeUndefined()
     })
 
-    test('T2200 closes an exited hidden parent even while delegated work is pending', async () => {
+    for (const left of ['exited', 'shell'] as const) test(left === 'exited'
+        ? 'T2200 closes an exited hidden parent even while delegated work is pending'
+        : 'T2200 closes a hidden parent whose agent ended and left its shell while delegated work is pending', async () => {
         const idleMs = 11000
         const { api, sessionId: parent, ctx: c, childAgent } = await launch(idleMs, true, true)
         const lead = () => sessionsIn(c.userDataDir).find(s => s.id === parent)
@@ -154,8 +156,14 @@ test.describe('T167 autocron background sessions', () => {
         expect(pending()).toBe(true)
         await writeToTerminal(c.page, parent, '\x03')
         await expect.poll(() => c.page.evaluate(async id => (await window.api.getConversation(id))?.working, parent)).toBe(false)
-        await writeToTerminal(c.page, parent, 'exit\r')
-        await expect.poll(async () => (await api('GET', `/v1/sessions/${parent}`)).json.state).toBe('exited')
+        if (left === 'exited') {
+            await writeToTerminal(c.page, parent, 'exit\r')
+            await expect.poll(async () => (await api('GET', `/v1/sessions/${parent}`)).json.state).toBe('exited')
+        } else {
+            await writeToTerminal(c.page, parent, 'echo SHELL-$((1+1))\r')
+            await expect.poll(() => output(parent)).toContain('SHELL-2')
+            expect((await api('GET', `/v1/sessions/${parent}`)).json.state).not.toBe('exited')
+        }
         expect(pending()).toBe(true)
 
         await expect.poll(() => run()?.closedAt, { timeout: idleMs + 4000 }).toEqual(expect.any(Number))
