@@ -341,7 +341,8 @@ error until it has a row, and T488 counts the rows against the interface.
   `newSessionView` (`"chat"` · `"terminal"`, Settings › Chat «Open new sessions in»; null: Chat) is open, and
   `showProgressReports` (Settings › Chat «Show progress reports»; null: off) too. `showDocumentsInChat` (Settings › Chat
   «Show documents in the chat») is locked: it runs pages an answer names without a click (0013).
-  The sidebar's sections (2026-12-18, decision 0027): `showPlayground` (null: **off**), `showBots` (null: on) and
+  The sidebar's sections (2026-12-18, decision 0027): `showPlayground` (null: **off**), `showBots` (null: on),
+  `showAsleepBots` (null: off — a bot that is asleep has a row only while something waits or goes on there) and
   `hiddenBots` (bots taken off the Bots section with Remove from Sidebar — a bot name, or `<host id>/<name>` for a bot
   on another Mac (2026-12-22, `isHiddenBotEntry`), at most 64, a bad one `400 bad_setting`) are open. With `showBots` off a bot's home is drawn nowhere in the Folders view (like the
   Playground off), not as an ordinary workspace. `hiddenHeaderButtons` drops the retired `bots` id instead of refusing a list read back

@@ -248,7 +248,7 @@ test.describe('T792 a bot on another Mac: its menu and its bot screen', () => {
         await menu.locator('[data-sidebar-bot-remove]').click()
         await expect(remoteRow).toHaveCount(0)
         await expect.poll(() => readConfig(mac.userDataDir).settings.hiddenBots).toEqual(['h-mini/event'])
-        await expect(page.locator('[data-sidebar-bots-hidden]')).toHaveText('1 hidden —Show')
+        await expect(page.locator('[data-sidebar-bots-hidden]')).toHaveText('1 removed —Show')
         await page.locator('[data-sidebar-bots-show]').click()
         await expect(remoteRow).toHaveCount(1)
         await expect.poll(() => readConfig(mac.userDataDir).settings.hiddenBots).toEqual([])

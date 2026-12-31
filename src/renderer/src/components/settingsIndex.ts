@@ -54,6 +54,7 @@ const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'sidebar', title: 'Show Worktrees', keywords: 'worktree git branch' },
     { category: 'sidebar', title: 'Show Home Workspace', keywords: 'home folder directory' },
     { category: 'sidebar', title: 'Show Bots', keywords: 'bot bots section sidebar hidden remove show' },
+    { category: 'sidebar', title: 'Show bots that are asleep', keywords: 'bot bots asleep sleeping sleep awake moon' },
     { category: 'sidebar', title: 'Show Playground', keywords: 'playground' },
     { category: 'sidebar', title: 'Show Session Tabs', keywords: 'tabs tab row' },
     { category: 'sidebar', title: 'Open Sessions as Preview Tabs', keywords: 'preview italic tab' },

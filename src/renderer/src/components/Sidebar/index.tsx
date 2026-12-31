@@ -209,6 +209,7 @@ interface SidebarProps {
     showPlayground?: boolean  // Show the Playground section below the workspace list
     /** The Bots section above the Playground (decision 0027). Off: no section, and a bot's home is an ordinary workspace. */
     showBots?: boolean
+    showAsleepBots?: boolean
     /** Bots taken off the section (Remove from Sidebar). */
     hiddenBots?: readonly string[]
     onHideBots?: (names: string[], hide: boolean) => Promise<string | null>
@@ -285,6 +286,7 @@ export function Sidebar({
     showWorktrees = true,
     showPlayground = SHOW_PLAYGROUND_DEFAULT,
     showBots = SHOW_BOTS_DEFAULT,
+    showAsleepBots = false,
     hiddenBots = NO_HIDDEN_BOTS,
     onHideBots,
     showSessionTree = true,
@@ -2035,6 +2037,7 @@ export function Sidebar({
                         workspaces={listedWorkspaces}
                         allWorkspaces={workspaces}
                         hiddenBots={hiddenBots}
+                        showAsleepBots={showAsleepBots}
                         onHideBots={onHideBots}
                         openRequest={botOpenRequest}
                         onOpenRequestDone={clearBotOpenRequest}

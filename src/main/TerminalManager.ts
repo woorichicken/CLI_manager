@@ -61,6 +61,7 @@ interface HeldInput {
 const FOCUS_REPORTS = new Set(['\x1b[I', '\x1b[O'])
 /** One SGR report of the pointer moving with no button held (35, plus Shift 4, Alt 8, Ctrl 16): Codex 0.178.0 turns ?1003 on. No key sends these bytes. */
 const POINTER_MOVE_REPORT = /^\x1b\[<(?:35|39|43|47|51|55|59|63);\d+;\d+M$/
+const POINTER_MOVE_OLD_SHAPES = /^\x1b\[(?:M[CGKOSW[_][\s\S]{2}|(?:67|71|75|79|83|87|91|95);\d+;\d+M)$/u
 /** Any report of the mouse, in the encodings xterm sends: SGR, its default, and urxvt's. No key sends these bytes. */
 const MOUSE = /\x1b\[(?:<\d+;\d+;\d+[Mm]|M[^]{3}|\d+;\d+;\d+M)/
 const MOUSE_REPORT = new RegExp('^' + MOUSE.source + '$')
@@ -172,7 +173,7 @@ export interface TerminalEvents {
 
 /** Why a pty is gone: the program ended by itself, or the app closed it. */
 /** Written into a daemon pty's screen when the daemon is lost, so the stop has a reason on screen. */
-const KEYS_REFUSED_LINE = '\r\n\x1b[2m[Not sent — the terminal host is reconnecting. Type again once it is back.]\x1b[0m\r\n'
+const KEYS_REFUSED_LINE = '\r\n\x1b[2m[Not sent — the terminal host is not answering. Type again once it is back.]\x1b[0m\r\n'
 const HOST_LOST_LINE = '\r\n\x1b[2m[Terminal host stopped — this shell ended. Press Enter to start a new shell here.]\x1b[0m\r\n'
 const FOREIGN_GONE_LINE = '\r\n\x1b[2m[This session is no longer running in CLI Manager here — the other Mac ended it.]\x1b[0m\r\n'
 const remoteLostTrackLine = (host: string): string =>
@@ -309,6 +310,7 @@ export class TerminalManager {
     /** Sessions in another Mac's daemon (decision 0024): which host, and its client (one per host). */
     private remoteRoute: ((id: string) => RemoteDaemonRoute | null) | null = null
     private remoteClientFactory: ((target: string) => PtyDaemonClient) | null = null
+    private hostUnreachable?: (target: string) => boolean
     private readonly remoteDaemons = new Map<string, PtyDaemonClient>()
     private readonly remotePtys = new Map<string, string>()
     /** Remote sessions that did not start (a refusal): Enter tries again; nothing runs on this Mac for them. */
@@ -572,8 +574,9 @@ export class TerminalManager {
     }
 
     /** Remote sessions that run in another Mac's daemon: `route` says which, `client` makes one per host. */
-    setRemoteDaemons(options: { route: (id: string) => RemoteDaemonRoute | null; client: (target: string) => PtyDaemonClient }): void {
+    setRemoteDaemons(options: { route: (id: string) => RemoteDaemonRoute | null; client: (target: string) => PtyDaemonClient; unreachable?: (target: string) => boolean }): void {
         this.remoteRoute = options.route
+        this.hostUnreachable = options.unreachable
         this.remoteClientFactory = options.client
     }
 
@@ -638,6 +641,9 @@ export class TerminalManager {
             const made = client
             made.onConnection = (connected) => {
                 for (const [id, host] of this.remotePtys) if (!connected && host === target && this.isAlive(id)) this.onRemoteConnection?.(id, false)
+            }
+            made.onHeardAgain = () => {
+                for (const [id, host] of this.remotePtys) if (host === target && this.keysRefusedTold.has(id)) void made.reattach(this.terminals.get(id) as DaemonPty)
             }
             this.remoteDaemons.set(target, made)
         }
@@ -1106,8 +1112,11 @@ export class TerminalManager {
         }
         const ptyProcess = this.terminals.get(id)
         if (!ptyProcess) return this.queueDaemonStartInput(id, data, source)
-        if (this.refusesKeys(id, ptyProcess)) {
-            if (data && !TERMINAL_ANSWER.test(data) && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) this.wordsDroppedAt.set(id, performance.now())
+        const isTyped = Boolean(data) && !TERMINAL_ANSWER.test(data) && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)
+        const isTypedInSilence = isTyped && source === 'direct' && this.hostAnswersNothing(id) && !POINTER_MOVE_OLD_SHAPES.test(data)
+        if (isTypedInSilence || this.refusesKeys(id, ptyProcess)) {
+            if (isTyped) this.wordsDroppedAt.set(id, performance.now())
+            if (isTypedInSilence) this.sayKeysRefused(id)
             return false
         }
         if (source !== 'control' && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) {
@@ -1121,7 +1130,7 @@ export class TerminalManager {
         }
         this.wipeGuards.get(id)?.guard.input(data)
         if (!TERMINAL_ANSWER.test(data)) this.typed.set(id, (this.typed.get(id) ?? 0) + 1)
-        if (data && !TERMINAL_ANSWER.test(data) && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) {
+        if (isTyped) {
             if (ENDS_THE_LINE.test(data)) this.lineOpen.delete(id)
             else this.lineOpen.add(id)
         }
@@ -1147,11 +1156,19 @@ export class TerminalManager {
     /** The daemon's connection is down: its client is already reconnecting, and the redraw once it is back clears the line said here. */
     private refusesKeys(id: string, ptyProcess: unknown): boolean {
         if ((ptyProcess as { owner?: string }).owner !== 'daemon' || (ptyProcess as DaemonPty).writable) return false
-        if (!this.keysRefusedTold.has(id)) {
-            this.keysRefusedTold.add(id)
-            this.deliverOutput(id, KEYS_REFUSED_LINE)
-        }
+        this.sayKeysRefused(id)
         return true
+    }
+
+    private hostAnswersNothing(id: string): boolean {
+        const host = this.remotePtys.get(id)
+        return host !== undefined && this.remoteDaemons.get(host)?.leavesUnanswered === true && this.hostUnreachable?.(host) === true
+    }
+
+    private sayKeysRefused(id: string): void {
+        if (this.keysRefusedTold.has(id)) return
+        this.keysRefusedTold.add(id)
+        this.deliverOutput(id, KEYS_REFUSED_LINE)
     }
 
     private writePty(id: string, ptyProcess: HeldInput['pty'], data: string): void {

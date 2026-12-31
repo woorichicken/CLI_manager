@@ -15,8 +15,9 @@ import App from '@r/App'
 document.hasFocus = () => true
 const bot = (name) => ({ name, home: '/bots/' + name, sessionId: null, openItems: 0, needsYou: 0, memory: null })
 const session = (id, more = {}) => ({ id, name: id, cwd: '/w', type: 'regular', notificationStatus: 'none', createdAt: 1, ...more })
-let settings = { hasCompletedOnboarding: true, showSessionTabs: true, previewSessionTabs: false, showBots: true, newSessionView: 'chat' }
+let settings = { hasCompletedOnboarding: true, showSessionTabs: true, previewSessionTabs: false, showBots: true, showAsleepBots: true, newSessionView: 'chat' }
 const opening = {}
+let opsSession = null
 const open = (name) => new Promise((resolve) => { opening[name] = resolve })
 let started = () => {}
 const listeners = []
@@ -38,7 +39,9 @@ const api = {
     listBots: async () => ({ root: '/bots', bots: [bot('keeper'), bot('scout')] }),
     botDetails: async () => ({ ok: false, message: 'Not read here.' }),
     openBot: open,
-    listRemoteBots: async () => [{ hostId: 'h', hostName: 'Mini', host: 'mini', problem: null, bots: [bot('ops')] }],
+    wakeBot: async () => ({ ok: false, message: 'It is asking something.' }),
+    listRemoteBots: async () => [{ hostId: 'h', hostName: 'Mini', host: 'mini', problem: null, bots: [{ ...bot('ops'), sessionId: opsSession }] }],
+    wakeRemoteBot: async () => ({ ok: false, message: 'The line is not confirmed as sent — look at its session before you send it again.' }),
     remoteBotDetails: async () => ({ memory: null, details: null, crons: [], webhooks: null, problems: {}, readAt: 1 }),
     openRemoteBot: (hostId, name) => open(name),
     listRemoteBotItems: async () => ({ items: [], problem: null }),
@@ -65,13 +68,16 @@ Object.assign(window, {
         opening[name]({ ok: true, sessionId: 's-' + name, status: 'opened' })
         tell({ type: 'opened', workspaceId: 'k', session: session('s-' + name, { bot: name, cwd: '/bots/' + name, cliToolName: 'claude' }) })
     },
+    otherMacSaysAwake: () => { opsSession = 's-ops' },
+    botIsDown: (name) => tell({ type: 'closed', workspaceId: 'k', sessionId: 's-' + name }),
+    botComesUp: (name) => tell({ type: 'opened', workspaceId: 'k', session: session('s-' + name, { bot: name, cwd: '/bots/' + name, cliToolName: 'claude' }) }),
     sessionStarts: (works) => started(works ? { success: true, data: session('fresh') } : { success: false, error: 'No shell.' }),
     openedByTheApi: () => tell({ type: 'opened', workspaceId: 'w', session: session('by-api') })
 })
 createRoot(document.getElementById('root')).render(<App />)
 `
 
-type Shown = Window & { onScreen(): string; everShown(id: string): boolean; botIsUp(name: string): void; sessionStarts(works: boolean): void; openedByTheApi(): void }
+type Shown = Window & { onScreen(): string; everShown(id: string): boolean; botIsUp(name: string): void; botIsDown(name: string): void; otherMacSaysAwake(): void; botComesUp(name: string): void; sessionStarts(works: boolean): void; openedByTheApi(): void }
 
 const SETTLED_MS = 250
 let view: ComponentPage
@@ -262,4 +268,68 @@ test('T1532 Talk, then the same bot pressed in the list: it is shown', async () 
     await view.page.locator('[data-bots-page-row="keeper"]').click()
     await botIsUp('keeper')
     expect(await onScreen()).toBe('s-keeper')
+})
+
+test('T2137 why a bot was not woken leaves its row after a minute, the sidebar folded for some of it, and stays in the Bots tab and in its Wake box', async () => {
+    const REFUSED = 'It is asking something.'
+    const why = view.page.locator('[data-sidebar-bot="keeper"] [data-sidebar-bot-message]')
+    const openWake = async (bot: string): Promise<void> => {
+        await view.page.locator(`[data-sidebar-bot="${bot}"] [data-sidebar-bot-row]`).click({ button: 'right' })
+        await view.page.locator('[data-sidebar-bot-wake]').click()
+    }
+    const foldOrOpen = async (): Promise<void> => {
+        await view.page.locator('button[title^="Close Sidebar"], button[title^="Open Sidebar"]').click()
+        await settle()
+    }
+    await view.page.clock.install()
+    await openWake('keeper')
+    await view.page.locator('[data-sidebar-bot-wake-input]').fill('look at the queue')
+    await view.page.keyboard.press('Enter')
+    await openWake('scout')
+    await foldOrOpen()
+    await view.page.evaluate(() => (window as unknown as Shown).botComesUp('keeper'))
+    await view.page.clock.fastForward(30_000)
+    await foldOrOpen()
+    await expect(why).toHaveText(REFUSED)
+    await view.page.evaluate(() => (window as unknown as Shown).botIsDown('keeper'))
+    await view.page.clock.fastForward(31_000)
+    await expect(why).toHaveCount(0)
+
+    await openBotScreen()
+    await view.page.locator('[data-bots-page-row="keeper"]').click()
+    await expect(view.page.locator('[data-bot-detail-message]')).toHaveText(REFUSED)
+    await expect(view.page.locator('[data-bot-wake-input]')).toHaveValue('look at the queue')
+    await openWake('keeper')
+    await expect(view.page.locator('[data-sidebar-bot-wake-input]')).toHaveValue('look at the queue')
+    await expect(why).toHaveText(REFUSED)
+})
+
+for (const listComesAfter of [12_000, 20_000]) test(`T2137 another Mac's bot, woken in the Bots tab, the line not confirmed: its list says awake ${listComesAfter / 1000} s later, and the reason and the line stay in the tab`, async () => {
+    const LINE_NOT_CONFIRMED = 'The line is not confirmed as sent — look at its session before you send it again.'
+    const LIST_READ_WITHIN_MS = 21_000
+    const row = view.page.locator('[data-sidebar-remote-bot="h/ops"]')
+    const inTab = async (): Promise<void> => {
+        await expect(view.page.locator('[data-bot-detail-message]')).toHaveText(LINE_NOT_CONFIRMED)
+        await expect(view.page.locator('[data-bot-wake-input]')).toHaveValue('look at the queue')
+    }
+    await view.page.clock.install()
+    await view.page.reload()
+    await openBotScreen()
+    await view.page.locator('[data-bots-page-row="h/ops"]').click()
+    await expect(row).toHaveAttribute('data-state', 'asleep')
+    await view.page.locator('[data-bot-wake-input]').fill('look at the queue')
+    await view.page.keyboard.press('Enter')
+    await inTab()
+    await expect(row.locator('[data-sidebar-bot-message]')).toHaveText(LINE_NOT_CONFIRMED)
+
+    await view.page.clock.runFor(listComesAfter)
+    await view.page.evaluate(() => (window as unknown as Shown).otherMacSaysAwake())
+    await view.page.clock.runFor(LIST_READ_WITHIN_MS)
+    await expect(row).not.toHaveAttribute('data-state', 'asleep')
+    await expect(row.locator('[data-sidebar-bot-message]')).toHaveText(LINE_NOT_CONFIRMED)
+    await inTab()
+
+    await view.page.clock.runFor(60_000 - listComesAfter - LIST_READ_WITHIN_MS + 1_000)
+    await expect(row.locator('[data-sidebar-bot-message]')).toHaveCount(0)
+    await inTab()
 })

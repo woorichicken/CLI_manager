@@ -308,6 +308,7 @@ export const SETTING_RULES: { [K in keyof Required<UserSettings>]: SettingRule }
     showPlayground: { access: 'open', check: boolean },
     tellParentWhenDone: { access: 'open', check: boolean },
     showBots: { access: 'open', check: boolean },
+    showAsleepBots: { access: 'open', check: boolean },
     hiddenBots: { access: 'open', check: hiddenBots },
     showSourceControl: { access: 'open', check: boolean },
     hiddenHeaderButtons: { access: 'open', check: list(headerButton) },

@@ -1113,7 +1113,8 @@ terminalManager.setRemoteDaemons({
     client: (target) =>
         new PtyDaemonClient(ptyDaemonPaths(path.join(os.tmpdir(), 'climanager-remote-unused')), { execPath: process.execPath, entry: '' }, {
             transport: remoteDaemonBridge ? commandTransport('sh', ['-c', remoteDaemonBridge], target) : sshBridgeTransport(target, remoteSshBinary)
-        })
+        }),
+    unreachable: (target) => hostCatalog.inputRefusal({ host: target, via: 'daemon' }) !== null
 })
 terminalManager.onRemoteConnection = (id, connected, newShell = false) => {
     remoteSessions.noteDaemonConnection(id, connected)

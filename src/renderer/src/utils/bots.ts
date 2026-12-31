@@ -1,4 +1,5 @@
 import type { Checklist, ChecklistItem, TerminalSession, Workspace } from '../../../shared/types'
+import type { RemoteBotView } from '../../../shared/remoteBots'
 import { HIDDEN_BOTS_MAX, isBotName, itemState, OPEN_ITEM_STATES, type BotView, type ItemState } from '../../../shared/bots'
 import { formatAgo } from './board'
 
@@ -214,6 +215,18 @@ export function botPlaceOf(
 /** The bots the sidebar's Bots section draws: all but the ones taken off it, by name. */
 export function sidebarBots<T extends Pick<BotView, 'name'>>(bots: readonly T[], hidden: readonly string[]): T[] {
     return bots.filter((bot) => !hidden.includes(bot.name)).sort((a, b) => a.name.localeCompare(b.name))
+}
+
+export function isBotListed({ isAsleep, needsYou, isHeld }: { isAsleep: boolean; needsYou: number; isHeld: boolean }, showsAsleep: boolean): boolean {
+    return showsAsleep || !isAsleep || needsYou > 0 || isHeld
+}
+
+export type RemoteBotState = 'awake' | 'elsewhere' | 'unknown' | 'asleep'
+
+export function remoteBotState(bot: Pick<RemoteBotView, 'sessionId' | 'copy'>, sessionIdHere: string | null): RemoteBotState {
+    if (sessionIdHere) return 'awake'
+    if (bot.sessionId !== null) return 'elsewhere'
+    return bot.copy ? 'unknown' : 'asleep'
 }
 
 /** `hidden` with `name` taken off the sidebar (`hide`) or put back — once each. */
