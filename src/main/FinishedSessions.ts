@@ -47,7 +47,8 @@ export interface FinishedSessionsDeps {
     queued?(id: string): boolean
     /** Certainly only its shell is left, by a look taken after `changedAt`. */
     agentGone?(id: string, changedAt: number): Promise<boolean>
-    lastWords(id: string, since: number): Promise<{ text: string; error?: boolean }>
+    /** `taskRuns`: a command it started in the background has not ended. */
+    lastWords(id: string, since: number): Promise<{ text: string; error?: boolean; taskRuns?: boolean }>
     attempt(sessionId: string, text: string, quietMs: number, allowedBeforeWrite: () => boolean): Promise<NoticeAttempt>
     onTyped(parent: string, text: string, children: string[], at: number): void
     tickMs?: number
@@ -67,7 +68,7 @@ export class FinishedSessions {
     private readonly restored: Set<string>
     private readonly startedAt: number
     private timer: NodeJS.Timeout | null = null
-    private readonly answers = new Map<string, { changedAt: number; since: number; text: string; error?: boolean }>()
+    private readonly answers = new Map<string, { changedAt: number; since: number; text: string; error?: boolean; taskRuns?: boolean }>()
     private running = false
     private stopped = false
     /** On performance.now(): agents that slept with the Mac have been quiet for no time yet. */
@@ -243,6 +244,7 @@ export class FinishedSessions {
         if (state === 'exited') return said ? `Its program ended. Last answer: ${said}` : 'Its program ended.'
         if (!this.restored.has(child) && (await this.deps.agentGone?.(child, changedAt))) return `Its agent is no longer running, only its shell is left.${said ? ` Last answer: ${said}` : ''}`
         if (state === 'busy' || state === 'asking' || this.hasPendingWork(child)) return null
+        if (last?.taskRuns) return `A command it started still runs in the background.${said ? ` Last answer: ${said}` : ''}`
         if (last?.error) return `Its last turn failed: ${said}`
         if (this.deps.waitsForAgents?.(child)) return `Its subagents may still run: wait or read it again for the final answer.${said ? ` So far: ${said}` : ''}`
         if (this.restored.has(child)) return said ? `Idle since CLI Manager restarted. Last answer: ${said}` : 'Idle since CLI Manager restarted.'

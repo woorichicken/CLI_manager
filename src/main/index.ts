@@ -76,7 +76,7 @@ import { CLISessionTracker } from './CLISessionTracker'
 import { codexResumeFromArgv, CodexSessionLocator, type CodexLink } from './CodexSessionLocator'
 import { AgentConversations, AgentConversationError } from './agentConversations'
 import { agentResumeInput, claudeCommandsOf, decideAgentCommand, inClaudeHome, newSessionOpensInChat, opencodeInitialAfterNew, preferredSessionView, savedClaudeCommand } from '../shared/agentCommand'
-import { screenBackground } from './screenLines'
+import { listsAgyTasks, screenBackground } from './screenLines'
 import type { AgentConversationConnectInput } from '../shared/conversation'
 import { LoopManager } from './LoopManager'
 import { HookInstaller, hookIntegrationAllowed } from './HookInstaller'
@@ -2620,7 +2620,8 @@ finishedSessions = new FinishedSessions({
         const { turns } = await conversationService.getConversation(id, FINISHED_ANSWER_TURNS)
         const answer = finishedAnswer(turns, since)
         const said = maskSecretLines([firstAnswerLine(answer?.text ?? '')], { homeDir: os.homedir(), username: currentUsername() }).lines.join(' ')
-        return { text: said, ...(answer?.error ? { error: true } : {}) }
+        const taskRuns = sessionById(id)?.cliToolName === 'agy' && listsAgyTasks(terminalMirror.screen(id))
+        return { text: said, ...(answer?.error ? { error: true } : {}), ...(taskRuns ? { taskRuns } : {}) }
     },
     attempt: (sessionId, text, quietMs, allowedBeforeWrite) => conversationService.deliverNotice(sessionId, text, quietMs, { appLine: true, allowedBeforeWrite }),
     onTyped: (parent, text, children, at) => {
