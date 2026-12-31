@@ -302,7 +302,8 @@ export function SidebarBots({ leads = [], onSessionContextMenu, bots, root, remo
             />
             <div ref={contentRef} data-sidebar-bots-scroll className="flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable]">
             <div className="px-4 pt-3 pb-3 flex flex-col">
-                <div className="flex flex-wrap items-center gap-1 mb-2 pr-1" data-sidebar-bots-heading>
+                <div className="-mx-4 [container-type:inline-size]">
+                <div className="flex flex-wrap items-center gap-1 mb-2 pl-4 pr-5 [@container(max-width:94px)]:px-0" data-sidebar-bots-heading>
                     <BotsScope view={view} leads={leads} questions={questions} select={(next, event) => {
                         if (view === next) return
                         if (openingRef.current) openingRef.current.follow = false
@@ -322,6 +323,7 @@ export function SidebarBots({ leads = [], onSessionContextMenu, bots, root, remo
                     >
                         <Settings2 size={13} aria-hidden="true" />
                     </button>}
+                </div>
                 </div>
                 {view === 'leads' && (
                     <SidebarLeads leads={leads} onScreen={onScreenSessionIds} onMenu={onSessionContextMenu} fontSize={fontSize}
