@@ -888,6 +888,7 @@ export interface ControlApiDeps {
     watchCodexStart?: (sessionId: string, baseCommand: string) => void
     forkConversation?: (sessionId: string, request: ChatForkRequest, aiClient: string) => Promise<ChatForkResult>
     noteSessionRead?: (sessionId: string, caller?: string) => void
+    lastTurnError?: (sessionId: string) => string | null
     noteApiInput?: (sessionId: string, text: string, origin: { caller?: string; client?: string }, at: number) => void
     hasOtherApiInput?: (sessionId: string, caller: string) => boolean
     apiInputs?: (sessionId: string) => readonly ApiInputEntry[]
@@ -3037,11 +3038,13 @@ export class ControlApiService {
         const elapsed = (): number => Date.now() - started - sleptMs
 
         let timedOut = false
+        let agentsRun = false
         for (;;) {
             const caughtUp = (await this.deps.mirror.flush(sessionId)) !== false
             const state = this.stateOf(checkWait(), quietMs)
-            const settled = (state === 'idle' && caughtUp && elapsed() >= quietMs) || state === 'exited'
-            if (settled) break
+            const quiet = state === 'idle' && caughtUp && elapsed() >= quietMs
+            agentsRun = quiet && !!this.deps.mirror.showsRunningAgents?.(sessionId) && !this.deps.lastTurnError?.(sessionId) && await this.deps.terminals.claudeInFront(sessionId)
+            if ((quiet && !agentsRun) || state === 'exited') break
             if (input.signal?.aborted) break
             if (elapsed() >= timeoutMs) {
                 timedOut = true
@@ -3056,11 +3059,13 @@ export class ControlApiService {
         let output: ApiOutput
         try {
             output = await this.readOutput(sessionId, {
-                lines: input.lines, mode: 'screen', client: input.client, caller: input.caller, controlledOnly: true
+                // seen while its subagents ran: that is not having read how the work ended
+                lines: input.lines, mode: 'screen', client: input.client, caller: agentsRun ? undefined : input.caller, controlledOnly: true
             })
         } finally {
             checkWait()
         }
+        if (timedOut && agentsRun && output.session.state === 'idle') output.session.state = 'busy'
         return { ...output, timedOut, waitedMs: Date.now() - started, sleptMs }
     }
 

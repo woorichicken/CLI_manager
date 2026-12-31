@@ -1497,6 +1497,7 @@ const controlApiService: ControlApiService = new ControlApiService({
         entry.from !== caller && entry.client !== FINISHED_CLIENT &&
         !(caller && entry.client === 'notice' && entry.windowNotice === true && entry.from === undefined)),
     noteSessionRead: (sessionId, caller) => finishedSessions?.noteRead(sessionId, caller),
+    lastTurnError: (sessionId) => lastTurnApiError(sessionId),
     noteApiInput: (sessionId, text, origin, at) => {
         noteApiInput(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at)
         finishedSessions?.noteInput(sessionId, origin.caller, at)
