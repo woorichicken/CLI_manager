@@ -71,7 +71,9 @@ export function runDetail(run: CronRun): string {
         run.trigger === 'manual' ? 'manual' : run.trigger === 'caught-up' ? `late, ran at ${formatWhen(run.at)}` : '',
         run.missedCount > 0 ? `${run.missedCount} earlier folded in` : '',
         run.note ?? '',
-        run.closedAt !== undefined ? `closed when done, ${formatWhen(run.closedAt)} — Resume opens the conversation again` : ''
+        run.closedAt === undefined ? '' : run.status === 'failed'
+            ? `closed, ${formatWhen(run.closedAt)} — Resume reopens the failed conversation`
+            : `closed when done, ${formatWhen(run.closedAt)} — Resume opens the conversation again`
     ].filter(Boolean).join(' · ')
 }
 
@@ -452,9 +454,9 @@ interface DetailProps {
     onShowLoop: (loopProjectId: string) => void
 }
 
-/** The run «Chat» opens on by default: the newest one whose session is still open (any, before the first read). */
-function newestSessionRun(runs: CronRun[], openSessionIds: Set<string> | null): CronRun | undefined {
-    return runs.find((run) => run.status === 'started' && run.sessionId && (!openSessionIds || openSessionIds.has(run.sessionId)))
+/** The run «Chat» opens on by default: the newest one whose session is still open (any, before the first read), a failed one resumed included. */
+export function newestSessionRun(runs: CronRun[], openSessionIds: Set<string> | null): CronRun | undefined {
+    return runs.find((run) => (run.status === 'started' || run.conversation) && run.sessionId && (!openSessionIds || openSessionIds.has(run.sessionId)))
 }
 
 function CronDetail({ cron, runs, onEdit, runOnOpen, onRanOnOpen, onShowLoop }: DetailProps) {

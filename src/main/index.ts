@@ -2276,6 +2276,7 @@ const cronService: CronService = new CronService({
     },
     background: {
         hiddenSessionIds: () => controlApiService.hiddenSessionIds(),
+        recentTurns: async (sessionId) => (await conversationService.getConversation(sessionId, FINISHED_ANSWER_TURNS)).turns,
         state: (sessionId) => {
             if (!terminalMirror.has(sessionId)) return { kind: 'gone' }
             if (terminalMirror.hasExited(sessionId)) return { kind: 'idle', since: terminalMirror.lastOutputAt(sessionId) }

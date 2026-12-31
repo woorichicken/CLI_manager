@@ -1,5 +1,9 @@
 import { CronInput, CronJob, CronOpenTerminal, CronRun, CronRunConversation, CronState, CronView, putsOverAChange } from '../shared/autocron'
 import type { LoopState } from '../shared/types'
+import type { ConversationTurn } from '../shared/conversation'
+import { cutText } from '../shared/cutText'
+import { maskSecretLines } from './maskSecrets'
+import { CODEX_ERROR_SOURCE } from './transcript/codexTranscript'
 import { nextRun, parseCron, planTick } from '../shared/cron'
 import { ControlApiError } from './ControlApiService'
 import { AGENT_STARTING_CODE } from './remoteResume'
@@ -66,6 +70,16 @@ export const LOOP_TYPE_NOTES: Record<Exclude<LoopTypeResult, 'submitted'>, strin
  */
 export const CRON_IDLE_CLOSE_MS = 10 * 60_000
 
+function turnFailure(turns?: ConversationTurn[]): string | undefined {
+    const part = turns?.flatMap(turn => turn.parts).findLast(part =>
+        part.kind !== 'compact' && part.kind !== 'hook' && part.kind !== 'task_result' && (part.kind !== 'notice' || part.source === CODEX_ERROR_SOURCE)
+    )
+    if (part?.kind === 'notice' || (part?.kind === 'text' && part.error)) {
+        const line = part.text.replace(/\s+/g, ' ').trim()
+        return cutText(maskSecretLines([line]).lines[0], 200) || 'The last turn failed.'
+    }
+}
+
 /** What a background session is doing, read from the screen mirror. */
 export type CronBackgroundState =
     | { kind: 'gone' }
@@ -80,6 +94,7 @@ export interface CronBackgroundDeps {
     hiddenSessionIds(): string[]
     state(sessionId: string): CronBackgroundState
     hasDelegatedWork?(sessionId: string): boolean
+    recentTurns?(sessionId: string): Promise<ConversationTurn[]>
     /** Clears the hidden flag: the session joins the lists, and is never closed by Autocron again. */
     reveal(sessionId: string): void
     /**
@@ -296,8 +311,7 @@ export class CronService {
 
     private async runTick(): Promise<void> {
         const now = this.now()
-        this.sweepBackground(now)
-        const work: Promise<unknown>[] = []
+        const work: Promise<unknown>[] = [this.sweepBackground(now)]
         for (const job of this.deps.store.list()) {
             if (!job.enabled) continue
             const parsed = parseCron(job.schedule)
@@ -572,7 +586,7 @@ export class CronService {
      * run points at any more (its job deleted, its record cut at CRON_RUNS_MAX, a failed start) is shown,
      * so no session is ever left where nobody can see it. Reads the screen mirror only for hidden sessions.
      */
-    private sweepBackground(now: number): void {
+    private async sweepBackground(now: number): Promise<void> {
         const background = this.deps.background
         if (!background) return
         const hidden = new Set(background.hiddenSessionIds())
@@ -605,8 +619,16 @@ export class CronService {
             if (now - state.since < (this.deps.timing?.idleCloseMs ?? CRON_IDLE_CLOSE_MS)) continue
             const newest = [...owned.values()].find(({ job }) => job.id === entry.job.id)
             if (newest === entry && background.hasDelegatedWork?.(sessionId)) continue
+            const turns = await background.recentTurns?.(sessionId).catch(() => undefined)
+            const current = background.state(sessionId)
+            if (current.kind !== 'idle' || current.since !== state.since || !background.hiddenSessionIds().includes(sessionId)) continue
+            if (this.deps.store.get(entry.job.id)?.mode !== 'new') continue
+            if (!this.deps.store.runs(entry.job.id).some(r => r.id === entry.run.id && r.sessionId === sessionId && r.closedAt === undefined)) continue
+            const note = turnFailure(turns)
             const conversation = background.close(sessionId)
-            if (conversation) this.deps.store.updateRun(entry.run.id, { closedAt: now, conversation })
+            if (conversation) this.deps.store.updateRun(entry.run.id, {
+                closedAt: now, conversation, ...(note ? { status: 'failed', note } : {})
+            })
             // nothing to resume it from (no conversation id yet, another program), or an unsent draft: show it rather than lose it
             else background.reveal(sessionId)
         }
