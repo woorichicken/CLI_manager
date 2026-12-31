@@ -42,11 +42,12 @@ test('a remote session waiting for its agent reads starting and the wait does no
 
 test('the same wait ends once the agent is there', async () => {
     const { start, wait } = fixture()
-    setTimeout(() => { start.mark = null }, 600)
+    let agentIsThere = false
+    setTimeout(() => { start.mark = null; agentIsThere = true }, 600)
     const result = await wait(5000)
+    expect(agentIsThere).toBe(true)
     expect(result.timedOut).toBe(false)
     expect(result.session.state).toBe('idle')
-    expect(result.waitedMs).toBeGreaterThanOrEqual(600)
 })
 
 for (const [what, shell] of [
