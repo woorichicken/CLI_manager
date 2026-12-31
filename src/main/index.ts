@@ -5,6 +5,7 @@ import { autoUpdater } from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
 import logoIcon from '../../resources/logo-final.png?asset'
 import Store from 'electron-store'
+import { withoutWorkspace } from '../shared/worktreeRows'
 import { validRule, validRules } from '../shared/chatVisibility'
 import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, DEFAULT_PHONE, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL, effectiveShortcuts, DEFAULT_LOOP_DETECTION, SETTINGS_CHANGED_CHANNEL, homeWorkspaceShown, sessionStatusShown, withLiveSettingsKept } from '../shared/types'
 import { CHORD_TIMEOUT_MS, chordDigit, frameShortcutFor, type KeyPress } from '../shared/shortcutKeys'
@@ -3268,7 +3269,7 @@ async function syncWorktreeWorkspaces(onlyFolder?: string, mode: 'saved' | 'relo
                 const paths = new Set(before.map(w => path.resolve(w.path).normalize()))
                 const places = new Map<string, string | null | undefined>()
                 const listed = new Set(items.map(item => item.path.normalize()))
-                const importing = reload && items.some(item => item.branchName && !paths.has(item.path.normalize()))
+                const importing = reload && !parent.branchName && items.some(item => item.branchName && !paths.has(item.path.normalize()))
                 const candidates = before.filter(w => (importing || w.parentWorkspaceId === parent.id)
                     && !listed.has(path.resolve(w.path).normalize())
                     && (w.id === parent.id || !workspaceReads.listing(w.path)))
@@ -4777,7 +4778,7 @@ app.whenReady().then(async () => {
                 if (!session.remote && !session.fromOtherMac) terminalManager.killTerminal(session.id)
                 controlApiService.forgetSession(session.id)
             }
-            store.set('workspaces', storedWorkspaces().filter((w) => w.id !== id))
+            store.set('workspaces', withoutWorkspace(storedWorkspaces(), id))
             checklists.forgetWorkspace(id)
             return kept ?? true
         } finally {
