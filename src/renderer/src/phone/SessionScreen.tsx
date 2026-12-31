@@ -11,6 +11,7 @@ import { createPhoneChatTransport } from './phoneChatTransport'
 import { PhoneDocPanel } from './PhoneDocPanel'
 import { PhoneFilePanel, type PhoneFileTarget } from './PhoneFilePanel'
 import { PhoneMemoPanel } from './PhoneMemoPanel'
+import { isMemoEntry, useSessionMemoEntry } from './usePhoneMemoEntry'
 import { PhoneRelatedSheet } from './PhoneRelatedSheet'
 import { PhoneRenameBar } from './PhoneRenameBar'
 import { PhoneTerminal } from './PhoneTerminal'
@@ -104,7 +105,8 @@ export function SessionScreen({
     const openFile = useCallback((sessionId: string, path: string, line?: number, remote?: boolean) => {
         if (opening.current) return
         opening.current = true
-        window.history.pushState(window.history.state, '', window.location.href)
+        if (isMemoEntry(window.history.state)) window.history.replaceState(null, '', window.location.href)
+        else window.history.pushState(window.history.state, '', window.location.href)
         setFile({ sessionId, path, line, remoteHost: remote ? session.host || 'another Mac' : undefined })
     }, [session.host])
     const closeFile = useCallback(() => window.history.back(), [])
@@ -125,8 +127,7 @@ export function SessionScreen({
     }, [fileOpen])
     // an alert or a session link moved the page on: this session's file does not come back with it
     useEffect(() => setFile(null), [session.id])
-    // the memo pad (84188aa0): over the view, closed when the page moves to another session
-    const [memoOpen, setMemoOpen] = useState(false)
+    const { memoOpen, openMemo, closeMemo } = useSessionMemoEntry(session.id)
     const [moreOpen, setMoreOpen] = useState(false)
     const moreRoot = useRef<HTMLDivElement>(null)
     useEffect(() => {
@@ -140,7 +141,6 @@ export function SessionScreen({
     const [endingId, setEndingId] = useState<string | null>(null)
     const cancelEnd = useCallback(() => setEndingId(null), [])
     useEffect(() => {
-        setMemoOpen(false)
         setMoreOpen(false)
         setEndingId(null)
     }, [session.id])
@@ -171,7 +171,8 @@ export function SessionScreen({
     // the tabs carry what was being written (4b9cb0c2); a view-only phone moves nothing
     const switchLens = (next: SessionLens): void => {
         if (role === 'drive' && chatAvailable) carryDraft(transport, session.id, view, next)
-        onLens(next)
+        if (closeMemo()) afterHistoryBack(() => onLens(next))
+        else onLens(next)
     }
 
     return (
@@ -228,7 +229,7 @@ export function SessionScreen({
                                     aria-label={session.memoPages === undefined ? 'Memo' : `Memo, ${session.memoPages} ${session.memoPages === 1 ? 'page' : 'pages'}`}
                                     aria-pressed={memoOpen}
                                     data-testid="phone-memo-button"
-                                    onClick={() => setMemoOpen((open) => !open)}
+                                    onClick={() => (memoOpen ? closeMemo() : openMemo())}
                                 >
                                     <StickyNote size={16} aria-hidden="true" /> Memo
                                     {session.memoPages !== undefined && <span className="phone-menu-item-count">{session.memoPages}</span>}
@@ -283,7 +284,7 @@ export function SessionScreen({
                         <span className="phone-spinner" aria-hidden="true" /> Refreshing…
                     </div>
                 )}
-                {memoOpen && <PhoneMemoPanel sessionId={session.id} name={shownName} canWrite={role === 'drive'} onClose={() => setMemoOpen(false)} />}
+                {memoOpen && <PhoneMemoPanel sessionId={session.id} name={shownName} canWrite={role === 'drive'} onClose={closeMemo} />}
                 {renaming && (
                     <PhoneRenameBar
                         sessionId={session.id}

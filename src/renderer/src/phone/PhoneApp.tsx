@@ -9,6 +9,7 @@ import { dropletFor, nextSeen, waitingElsewhere, type Droplet, type SeenState } 
 import { PairScreen } from './PairScreen'
 import { isOnWorkCard, PhoneWorkPanel } from './PhoneWorkPanel'
 import { PhoneMapPanel } from './PhoneMapPanel'
+import { isListMemoEntry, isMemoEntry } from './usePhoneMemoEntry'
 import { useForgetEndedAttachments } from './useForgetEndedAttachments'
 import { PhoneInboxPanel } from './PhoneInboxPanel'
 import { isJobsEntry, jobOfEntry, JOBS_ENTRY, PhoneJobsPanel } from './PhoneJobsPanel'
@@ -77,7 +78,7 @@ const isItemEntry = (state: unknown): boolean => jobOfEntry(state) !== null || s
  */
 const RELATED_ENTRY = 'phone-related'
 /** entries one of these views pushed: the next view opened takes its place instead of adding one */
-const isViewEntry = (state: unknown): boolean => state === USAGE_ENTRY || state === BOARD_ENTRY || state === MAP_ENTRY || workPanelOf(state) !== null || state === DOCK_PANEL_ENTRY || state === RELATED_ENTRY
+const isViewEntry = (state: unknown): boolean => state === USAGE_ENTRY || state === BOARD_ENTRY || state === MAP_ENTRY || workPanelOf(state) !== null || state === DOCK_PANEL_ENTRY || state === RELATED_ENTRY || isMemoEntry(state)
 
 function readRoute(): { sessionId: string | null; view: SessionLens | null; dockPanel: boolean } {
     const params = new URLSearchParams(window.location.search)
@@ -168,7 +169,7 @@ export function PhoneApp() {
     }, [data])
     useForgetEndedAttachments(data?.sessions)
     const [route, setRoute] = useState(readRoute)
-    const [drawer, setDrawer] = useState(false)
+    const [drawer, setDrawer] = useState(() => isListMemoEntry(window.history.state))
     /** the usage view (3b4efdfc): over everything but the drawer is closed first */
     const [usageOpen, setUsageOpen] = useState(false)
     const [relatedOpen, setRelatedOpen] = useState(false)
@@ -426,7 +427,7 @@ export function PhoneApp() {
         if (sessionId) params.set('session', sessionId)
         if (sessionId && view) params.set('view', view)
         const url = params.toString() ? `/?${params}` : '/'
-        if (replace) window.history.replaceState(null, '', url)
+        if (replace || isMemoEntry(window.history.state)) window.history.replaceState(null, '', url)
         else window.history.pushState(null, '', url)
         setRoute({ sessionId, view, dockPanel: false })
         setBoardOpen(false)
@@ -438,6 +439,13 @@ export function PhoneApp() {
     /** A view opened over one job or one star takes the place of the panel, which is two entries deep there: the item's comes off first. */
     const overItem = useCallback((show: () => void) => {
         if (!isItemEntry(window.history.state)) return show()
+        afterHistoryBack(show)
+        window.history.back()
+    }, [])
+
+    const overMemo = useCallback((show: () => void) => {
+        if (!isMemoEntry(window.history.state)) return show()
+        window.history.replaceState(null, '', window.location.href)
         afterHistoryBack(show)
         window.history.back()
     }, [])
@@ -496,13 +504,15 @@ export function PhoneApp() {
             setBoardOpen(window.history.state === BOARD_ENTRY)
             setMapOpen(window.history.state === MAP_ENTRY)
             setWorkPanel(workPanelOf(window.history.state))
+            if (isListMemoEntry(window.history.state)) setDrawer(true)
         }
         window.addEventListener('popstate', pop)
         // an alert tapped while this page is open (sw.js posts where to go)
         const fromWorker = (event: MessageEvent): void => {
             const message = event.data as { type?: string; url?: string } | null
             if (message?.type === 'open' && message.url?.startsWith('/')) {
-                window.history.pushState(null, '', message.url)
+                if (isMemoEntry(window.history.state)) window.history.replaceState(null, '', message.url)
+                else window.history.pushState(null, '', message.url)
                 setRoute(readRoute())
                 setBoardOpen(false)
         setMapOpen(false)
@@ -690,7 +700,7 @@ export function PhoneApp() {
         if (lastSessionId.current === id) lastSessionId.current = null
         if (openIdRef.current === id) {
             setDrawer(false)
-            navigate(null, null, true)
+            overMemo(() => navigate(null, null, true))
         }
         setData((current) => (current ? { ...current, sessions: current.sessions.filter((s) => s.id !== id) } : current))
     }

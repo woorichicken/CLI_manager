@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Folder, Search, Server, X } from 'lucide-react'
 import type { PhoneSession, PhoneSessionsResponse } from '../../../shared/phone'
 import { PhoneMemoPanel } from './PhoneMemoPanel'
+import { useListMemoEntry } from './usePhoneMemoEntry'
 import { countStates, foldTreeLines, listedSessions, listLines, NO_FOLDER_PART, searchLines, treeLines, type ListFilter, type TreeBranch } from './sessionListLines'
 import { PhoneStatusSummary } from './PhoneStatusSummary'
 import { SessionRow } from './SessionRow'
@@ -130,7 +131,7 @@ export function SessionList({
     const rowAnswersOn = usePhoneChatSettings().rowAnswers
     // the ⋯ menu that is open (f683eafe), and the memo it opened — over the drawer (written there too: the ⋯ is for drive devices)
     const [menuId, setMenuId] = useState<string | null>(null)
-    const [memoId, setMemoId] = useState<string | null>(null)
+    const { memoId, openMemo, closeMemo } = useListMemoEntry()
     // the session whose End session question is open — as it was when asked: a list read that drops it
     // meanwhile (ended elsewhere) leaves the sheet up, and End then finds it gone (404) and closes
     const [endSession, setEndSession] = useState<PhoneSession | null>(null)
@@ -403,7 +404,7 @@ export function SessionList({
                                 }}
                                 onMemo={() => {
                                     setMenuId(null)
-                                    setMemoId(line.session.id)
+                                    openMemo(line.session.id)
                                 }}
                                 onEnd={() => {
                                     setMenuId(null)
@@ -423,7 +424,7 @@ export function SessionList({
                     sessionId={memoId}
                     name={data?.sessions.find((s) => s.id === memoId)?.name ?? ''}
                     canWrite={canRename}
-                    onClose={() => setMemoId(null)}
+                    onClose={closeMemo}
                 />
             )}
             {botItems && (
