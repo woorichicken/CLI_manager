@@ -57,7 +57,7 @@ last-reviewed: 2026-12-05
 | --- | --- | --- |
 | send · refuse | E2E `t74`(보내기·입력줄 글 있으면 거부·Codex) · 유닛 `t73`·`t88`·`t82` | **CI 에 없다** — 로컬 증명뿐. 이번 회차 미실행 |
 | queue | `t74 r2`(대기·Send now·버리기) · `t164`(Not sent·Retry) · `t160`(Enter 가 첫 대기만) | 이번 회차 미실행 |
-| answer | `t74`(카드)·`t113`(MCP 확인·Codex 질문)·`t164`(탭 넷) · 유닛 `t112` | 실제 Claude 화면은 사본 픽스처 — 새 Claude 판이 화면을 바꾸면 사본부터 다시 뜬다 |
+| answer | `t74`(카드)·`t113`(MCP 확인·Codex 질문)·`t164`(탭 넷)·`t2079-codex-limit-app`(Codex 한도 메뉴) · 유닛 `t112`·`t2079` | 실제 Claude 화면은 사본 픽스처 — 새 Claude 판이 화면을 바꾸면 사본부터 다시 뜬다 |
 | stop | `t74 r2` · `t202`(되돌아온 프롬프트) | 이번 회차 미실행 |
 | 손 증명 | 없음 | 다음 회차 — 하네스로 chat-mock 세션 하나 |
 
