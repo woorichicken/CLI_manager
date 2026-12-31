@@ -81,6 +81,44 @@ test('T2077 the items stay on screen in a narrow and low window of the app, and 
     }
 })
 
+test('T2077 an item that does not go in says so in every narrow and low window of the app', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 't2077-full-'))
+    const items = Array.from({ length: 100 }, (_, i) => ({ id: `full${i}`, text: `Lantern ${i + 1}`, createdAt: 1 }))
+    const ctx = await launchAppWithWorkspaces([{ id: 'studio', name: 'Studio', path: home, sessions: [{ id: 'desk', name: 'Sketches' }] }], {
+        settings: { showHomeWorkspace: false, portMonitorEnabled: false }, config: { checklists: [{ ...checklists[0], items }] }, env: { CLIMANAGER_HOME: home, CODEX_HOME: path.join(home, 'codex') }
+    })
+    try {
+        const { app, page } = ctx
+        await activateSession(page, 'Sketches')
+        await page.getByTestId('checklist-chip').click()
+        await page.getByTestId('checklist-add-input').fill('Bring the ropes')
+        await page.getByTestId('checklist-add-input').press('Enter')
+        const notice = page.getByTestId('checklist-owner-problem')
+        await expect(notice).toContainText('The item was not added')
+        const table: string[] = []
+        for (const [width, height] of LOW) {
+            await resizeMainWindow(app, width, height)
+            await expect.poll(() => page.evaluate(() => [window.innerWidth, window.innerHeight])).toEqual([width, height])
+            await page.waitForTimeout(150)
+            if (process.env.T2077_SHOTS && height === 500 && width <= 600) await page.screenshot({ path: path.join(process.env.T2077_SHOTS, `notice-${width}x${height}-${process.env.T2077_LABEL ?? 'after'}.png`) })
+            const [seen, all] = await notice.evaluate((el) => {
+                const { left, top } = el.getBoundingClientRect()
+                const lines = (el as HTMLElement).offsetHeight - parseFloat(getComputedStyle(el).paddingBottom)
+                return [Array.from({ length: lines }, (_, y) => el.contains(document.elementFromPoint(left + 20, top + y + 0.5))).filter(Boolean).length, lines]
+            })
+            table.push([`${width}x${height}`, seen, all].join('\t'))
+            if (process.env.T2077_BEFORE) continue
+            expect.soft(seen, `the notice at ${width} by ${height}`).toBe(all)
+            await expect.soft(page.getByTestId('checklist-add-input')).toBeInViewport({ ratio: 1 })
+            await expect.soft(page.getByTestId('checklist-add-input')).toHaveValue('Bring the ropes')
+        }
+        if (process.env.T2077_LOW) fs.writeFileSync(`${process.env.T2077_LOW}.notice`, table.join('\n') + '\n')
+    } finally {
+        await closeApp(ctx)
+        fs.rmSync(home, { recursive: true, force: true })
+    }
+})
+
 test('T2077 both screens in the app', async () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 't2077-'))
     const ctx = await launchAppWithWorkspaces([{ id: 'studio', name: 'Studio', path: home, sessions: [{ id: 'desk', name: 'Sketches' }, { id: 'plan', name: 'Harbour plan', role: 'lead' }] }], {

@@ -74,6 +74,19 @@ export function ChecklistDetail({ nav, stars, selection, detail, askDelete, onAs
         if (dueSaves.refusals + itemRefusals > 0 && document.activeElement === document.body) (problemRef.current ?? ref.current)?.focus()
     }, [dueSaves.refusals, itemRefusals])
 
+    // what the keyboard goes to stops beside the notice, not under it
+    useLayoutEffect(() => {
+        const box = scroller.current
+        const notice = problemRef.current
+        if (!box || !notice) return
+        const observer = new ResizeObserver(() => { box.style.scrollPaddingBlock = `${notice.offsetHeight}px` })
+        observer.observe(notice)
+        return () => {
+            observer.disconnect()
+            box.style.scrollPaddingBlock = ''
+        }
+    }, [problem])
+
     const keepArrows = (e: React.KeyboardEvent): void => {
         if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') e.stopPropagation()
     }
@@ -105,7 +118,7 @@ export function ChecklistDetail({ nav, stars, selection, detail, askDelete, onAs
     return (
         <div ref={ref} tabIndex={-1} data-testid="checklist-detail" className={`flex-1 min-w-0 min-h-0 flex flex-col outline-none ${readOnly ? 'pb-2' : 'pb-3'}`}>
             {/* what is over the items scrolls away only where they would get less than their 72 px; «Add an item…» stays. No bar: its width would wrap the buttons anew */}
-            <div ref={scroller} data-testid="checklist-scroller" className="flex-1 min-h-0 flex flex-col px-3 pt-3 overflow-y-auto [scrollbar-width:none]">
+            <div ref={scroller} data-testid="checklist-scroller" className={`flex-1 ${problem ? 'min-h-[120px]' : 'min-h-0'} flex flex-col px-3 pt-3 overflow-y-auto [scrollbar-width:none]`}>
             <div className="flex flex-wrap items-center gap-2 mx-3 [container-type:inline-size]">
                 {picked && <ChecklistStar state={stars(picked)} />}
                 {/* 120 px, renamed or not: with less, the buttons go under it together, and in the narrowest column all but Copy for agent.
@@ -154,7 +167,8 @@ export function ChecklistDetail({ nav, stars, selection, detail, askDelete, onAs
                 ops={ops}
                 disabled={!tagsEditable || asked.has(current.id)}
             />
-            {problem && <p ref={problemRef} tabIndex={-1} onKeyDown={keepArrows} data-testid="checklist-owner-problem" role="alert" className="outline-none mx-3 mb-1.5 text-[11px] leading-4 text-amber-300">{problem}</p>}
+            {/* in place where there is room; scrolled past, it stays at that edge. The bar of the chosen items gives way to it */}
+            {problem && <p ref={problemRef} tabIndex={-1} onKeyDown={keepArrows} data-testid="checklist-owner-problem" role="alert" className="sticky inset-y-0 z-10 shrink-0 max-h-full overflow-y-auto bg-ds-page outline-none px-3 pb-1.5 text-[11px] leading-4 text-amber-300">{problem}</p>}
             <div className="h-[3px] mx-3 mb-1 shrink-0 rounded bg-white/10" title={`${done} of ${total} checked`}>
                 <div className="h-full rounded bg-emerald-500 transition-all" style={{ width: total ? `${(done / total) * 100}%` : 0 }} />
             </div>
@@ -203,7 +217,7 @@ export function ChecklistDetail({ nav, stars, selection, detail, askDelete, onAs
             </ul>
             </div>
             {items.size > 0 && (
-                <div className="px-3 shrink-0">
+                <div className="px-3 min-h-0 overflow-y-auto">
                     <ChecklistSelectionBar
                         key={JSON.stringify([shownKey, ...items])}
                         clear={selection.clear}
