@@ -76,7 +76,7 @@ import { CLISessionTracker } from './CLISessionTracker'
 import { codexResumeFromArgv, CodexSessionLocator, type CodexLink } from './CodexSessionLocator'
 import { AgentConversations, AgentConversationError } from './agentConversations'
 import { agentResumeInput, claudeCommandsOf, decideAgentCommand, inClaudeHome, newSessionOpensInChat, opencodeInitialAfterNew, preferredSessionView, savedClaudeCommand } from '../shared/agentCommand'
-import { listsAgyTasks, screenBackground } from './screenLines'
+import { listsAgyTasks, listsCodexTasks, screenBackground } from './screenLines'
 import type { AgentConversationConnectInput } from '../shared/conversation'
 import { LoopManager } from './LoopManager'
 import { HookInstaller, hookIntegrationAllowed } from './HookInstaller'
@@ -2626,7 +2626,8 @@ finishedSessions = new FinishedSessions({
         const moved = !!givenIn && !!conversationId && conversationId !== givenIn && conversationId === openConversation(id) && !unavailable
         const answer = finishedAnswer(turns, since, moved)
         const said = maskSecretLines([answer?.byApp ? answer.text : firstAnswerLine(answer?.text ?? '')], { homeDir: os.homedir(), username: currentUsername() }).lines.join(' ')
-        const taskRuns = sessionById(id)?.cliToolName === 'agy' && listsAgyTasks(terminalMirror.screen(id))
+        const tool = sessionById(id)?.cliToolName
+        const taskRuns = (tool === 'agy' && listsAgyTasks(terminalMirror.screen(id))) || (tool === 'codex' && listsCodexTasks(terminalMirror.screen(id)))
         return { text: said, ...(answer?.error ? { error: true } : {}), ...(answer?.byApp ? { byApp: true } : {}), ...(taskRuns ? { taskRuns } : {}) }
     },
     attempt: (sessionId, text, quietMs, allowedBeforeWrite) => conversationService.deliverNotice(sessionId, text, quietMs, { appLine: true, allowedBeforeWrite }),

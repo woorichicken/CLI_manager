@@ -200,6 +200,15 @@ export function listsAgyTasks(rows: readonly string[]): boolean {
     return last > 0 && AGY_TASK_ROW.test(rows[last - 1])
 }
 
+/** Codex counts the commands it left running in the row over its input (0.178, recorded): `  1 background terminal running · /ps to view · /stop to close`. */
+const CODEX_TASK_ROW = /^\s+[1-9]\d* background terminals? running\s+·\s+\//
+
+export function listsCodexTasks(rows: readonly string[]): boolean {
+    const composer = codexComposer(rows, promptBox(rows))
+    if (!composer || rows.slice(composer.bottom + 1).some((row) => /^\S/.test(row))) return false
+    return CODEX_TASK_ROW.test(rows.slice(0, composer.top).findLast((row) => !/^\s*(⚠|$)/.test(row)) ?? '')
+}
+
 /**
  * The last two rules with a prompt row (`❯` Claude · `>` agy · `›` Codex) between them, any further rows indented
  * (a wrapped draft). agy's echoed prompt sits under a rule too, but what follows it is the turn, not indented.
