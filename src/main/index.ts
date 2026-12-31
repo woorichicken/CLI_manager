@@ -4753,6 +4753,12 @@ app.whenReady().then(async () => {
                                     ? 'Kept uncommitted changes. Couldn’t check another workspace folder.'
                                     : 'Kept uncommitted changes. Move or discard them, then delete this workspace.' }
                             }
+                            // Git drops the registration even when it cannot delete the whole folder: then it names the folder, the reason, and nothing more.
+                            const said = String((error as Error).message)
+                            const undeleted = `error: failed to delete '${listed.path}'`
+                            if (said.startsWith(undeleted) && /^: [^':]+$/.test(said.slice(undeleted.length).trimEnd())) {
+                                return { error: `Git removed the worktree’s registration but could not delete all of its folder at ${listed.path}. The branch was kept.` }
+                            }
                             return { error: 'Git could not remove the worktree. Its workspace and branch were kept.' }
                         }
                     }
