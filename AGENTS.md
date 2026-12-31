@@ -1520,6 +1520,7 @@ main 이 로드 중 죽고 앱 구동 시험마다 `electron.launch` 가 180초�
 - **언어**: `CLIMANGER_TEST_LANG=ko-KR` 이면 앱 창을 그 언어로 띄운다(Playwright `locale` — `LANG`·`--lang`·`-AppleLanguages` 로는 안 바뀐다, 11-11 실측). 시각·숫자 문구를 검사하는 시험은 기대값을 창 안 `toLocale*` 로 만들고 이 값으로 한 번 더 돌린다(T122 가 v1.32 사전 점검에서 「오전 12:29」로 실패)
 - **격리**: `CLIMANGER_TEST_USERDATA`로 userData를 임시 디렉토리로 분리 — 실사용 설정을 건드리지 않음
   - 에이전트 통합은 추가로 `CLIMANAGER_HOME`(훅 스풀)·`CODEX_HOME`(사용량)·`HOME`(T8)까지 임시 디렉토리로 돌린다.
+  - 진짜 Codex 를 임시 `CODEX_HOME` 으로 띄울 때는 그 `config.toml` 에 `[features]` · `daemon_auto_start = false` 를 둔다 — Codex 0.178 은 기본으로 자기 본체(약 450MB)를 `CODEX_HOME/packages` 에 복사하고 서버 둘을 뒤에 남긴다(끄면 둘 다 없음). 그 서버를 보는 시험만 켜고, 끝나면 그 임시 폴더와 서버를 함께 치운다.
   - `hookIntegrationAllowed()`는 테스트 모드에서 **켤 때의 설치**만 막는다. Settings › Agents 의 훅 스위치는 막지 않으니, 그것을 누르는 시험은 반드시 가짜 `$HOME`으로 띄운다(아니면 실제 `~/.claude`·`~/.codex`를 고친다).
   - `CLIMANAGER_HOME` 없이 띄운 앱은 훅 이벤트(`~/.climanager/events`)를 듣지도 치우지도 않는다(T1543). 훅 이벤트가 필요한 시험은 `CLIMANAGER_HOME`을 준다.
   - **Electron의 `userData`는 `$HOME`을 따르지 않는다**(OS API로 해석). 반면 `os.homedir()`는
