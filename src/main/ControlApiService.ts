@@ -1173,7 +1173,7 @@ export class ControlApiService {
         const generation = this.controlGeneration(sessionId)
         await this.deps.mirror.flush(sessionId)
         const { workspace, session } = options.controlledOnly ? this.controlledSince(sessionId, generation) : initial
-        try { this.deps.noteSessionRead?.(sessionId, options.caller) } catch (error) { console.warn('[control-api] could not record session read', error) }
+        this.noteRead(sessionId, options.caller)
         const mode = options.mode ?? 'screen'
         const lines = clampLines(options.lines)
         const size = this.deps.mirror.size(sessionId)
@@ -1189,6 +1189,10 @@ export class ControlApiService {
             lines: screen,
             suggestion: box && !box.typed && box.suggestion ? box.suggestion : null
         }
+    }
+
+    private noteRead(sessionId: string, caller?: string): void {
+        try { this.deps.noteSessionRead?.(sessionId, caller) } catch (error) { console.warn('[control-api] could not record session read', error) }
     }
 
     async readTurns(sessionId: string, options: { limit?: number; before?: number; client?: string; caller?: string; controlledOnly?: boolean } = {}): Promise<ApiTurns> {
@@ -3058,14 +3062,13 @@ export class ControlApiService {
 
         let output: ApiOutput
         try {
-            output = await this.readOutput(sessionId, {
-                // only a wait that saw the end has read how the work ended
-                lines: input.lines, mode: 'screen', client: input.client, caller: timedOut || input.signal?.aborted ? undefined : input.caller, controlledOnly: true
-            })
+            output = await this.readOutput(sessionId, { lines: input.lines, mode: 'screen', client: input.client, controlledOnly: true })
         } finally {
             checkWait()
         }
         if (timedOut && agentsRun && output.session.state === 'idle') output.session.state = 'busy'
+        // only a wait that saw the end, and whose caller is there for the answer, has read how the work ended
+        if (!timedOut && !input.signal?.aborted) this.noteRead(sessionId, input.caller)
         return { ...output, timedOut, waitedMs: Date.now() - started, sleptMs }
     }
 

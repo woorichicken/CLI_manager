@@ -96,15 +96,17 @@ async function world(relations: [string, string][], panes: Record<string, [numbe
         give: (from: string, to: string): void => teller.noteInput(to, from, now),
         read: (from: string, to: string): void => noteSessionRead(to, from),
         /** `from` waits on `to` through the real service, for real seconds. */
-        wait: async (from: string, to: string, timeoutMs: number, more: { quietMs?: number; signal?: AbortSignal } = {}) => {
+        wait: async (from: string, to: string, timeoutMs: number, { leaves, ...more }: { quietMs?: number; signal?: AbortSignal; leaves?: AbortController } = {}) => {
             const service = new ControlApiService({
                 store: new Map([['workspaces', [{ id: 'w', name: 'w', path: '/tmp', sessions: ids.map((id) => ({ id, name: id, cliToolName: 'claude' })) }]]]),
                 mirror, broadcast() {}, hookStatus: () => null, relations: { list: () => [], forget() {} }, noteSessionRead: (id: string, caller?: string) => noteSessionRead(id, caller),
                 terminals: { events: new EventEmitter(), hasTerminal: () => true, awaitsNewShell: () => false, showsLiveScreen: () => true, claudeInFront: async () => true }
             } as unknown as ControlApiDeps)
+            const read = service.readOutput.bind(service)
+            if (leaves) service.readOutput = (...args) => { const answer = read(...args); leaves.abort(); return answer }
             const [began, before] = [realNow(), now]
             Date.now = () => before + realNow() - began
-            const { timedOut, session: { state } } = await service.waitForIdle(to, { timeoutMs, caller: from, ...more })
+            const { timedOut, session: { state } } = await service.waitForIdle(to, { timeoutMs, caller: from, signal: leaves?.signal, ...more })
             // whole seconds again: `pass` looks every third one
             now = Math.ceil(Date.now() / 1000) * 1000
             Date.now = () => now
@@ -374,4 +376,10 @@ test('T2136 a wait whose caller left got no answer: the line still comes', async
     await w.wait('lead', 'worker', 2500, { signal: caller.signal })
     await w.show('worker', FINISHED, 60)
     expect(w.lines).toHaveLength(1)
+
+    const late = await given()
+    await late.show('worker', FINISHED, 2)
+    expect(await late.wait('lead', 'worker', 2500, { leaves: new AbortController() }), 'it left while the answer was made').toEqual({ timedOut: false, state: 'idle' })
+    await late.pass(60)
+    expect(late.lines).toHaveLength(1)
 })
