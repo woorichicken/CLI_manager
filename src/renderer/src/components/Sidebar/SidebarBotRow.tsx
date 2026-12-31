@@ -5,7 +5,7 @@ import { botTitle, type BotView } from '../../../../shared/bots'
 import { useSessionScreenStatus } from '../../hooks/useSessionScreenStatus'
 import { BotFace, botFaceTitle } from '../BotFace'
 import { SidebarBotWakeForm } from './SidebarBotWakeForm'
-import { useWakeDraft, type BotMessage } from '../../utils/wakeDrafts'
+import { forgetRefusal, refusedLately, useWakeDraft } from '../../utils/wakeDrafts'
 import { SCREEN_STATUS_COLORS, screenStatusTitle } from './SessionItem'
 
 interface SidebarBotRowProps {
@@ -33,8 +33,7 @@ interface SidebarBotRowProps {
     waking: boolean
     onWakeDone: () => void
     fontSize: number
-    /** Why the last thing asked of the row was refused (an open that failed, Remove from Sidebar over the cap). */
-    problem?: string | null
+    onWoken?: () => void
 }
 
 /**
@@ -137,15 +136,14 @@ export function BotItemsCount({ rowRef, needsYou, openItems, pressed, onPress, w
  * that session in Chat, opening it in the bot's home when the bot is asleep. Right-click for its menu. Its counts say
  * what it asks and what it has to do; a press on one opens the bot's items list beside the row.
  */
-export function SidebarBotRow({ bot, sessionId, active, opening, revealed, onOpen, needsYou, openItems, itemsOpen, onItems, onSettings, onContextMenu, waking, onWakeDone, fontSize, problem }: SidebarBotRowProps): React.ReactElement {
+export function SidebarBotRow({ bot, sessionId, active, opening, revealed, onOpen, needsYou, openItems, itemsOpen, onItems, onSettings, onContextMenu, waking, onWakeDone, fontSize, onWoken }: SidebarBotRowProps): React.ReactElement {
     const rowRef = useRef<HTMLDivElement>(null)
-    /** what its last wake came to; one that did not go is said in the box while that is open */
-    const [message, setMessage] = useState<BotMessage | null>(null)
-    // a line that did not go may have gone since, from the bot's own screen
-    const stillBad = useWakeDraft(bot.name).status.message?.text === message?.text
+    const [note, setNote] = useState<string | null>(null)
+    const { message } = useWakeDraft(bot.name).status
+    const isRefused = refusedLately(message) && !waking
 
     const closeWake = (): void => {
-        setMessage((last) => (last?.bad ? null : last))
+        forgetRefusal(bot.name)
         onWakeDone()
         if (keysAreHere(rowRef.current)) window.requestAnimationFrame(() => rowRef.current?.focus())
     }
@@ -195,16 +193,20 @@ export function SidebarBotRow({ bot, sessionId, active, opening, revealed, onOpe
                     botKey={bot.name}
                     name={bot.name}
                     send={async (prompt) => {
-                        setMessage(null)
+                        setNote(null)
                         const result = await window.api.wakeBot(bot.name, prompt)
-                        if (!result.ok || result.note) setMessage({ text: result.ok ? result.note! : result.message, bad: !result.ok })
+                        if (result.ok) {
+                            onWoken?.()
+                            setNote(result.note ?? null)
+                        }
                         return result
                     }}
                     onClose={closeWake}
                 />
             )}
-            {message && (!message.bad || (stillBad && !waking)) && <p className="ml-6 text-ds-meta text-gray-400" data-sidebar-bot-message>{message.text}</p>}
-            {problem && <p className="ml-6 text-ds-meta text-amber-300" role="alert" data-sidebar-bot-problem>{problem}</p>}
+            {isRefused
+                ? <p className="ml-6 text-ds-meta text-amber-300" role="alert" data-sidebar-bot-message>{message!.text}</p>
+                : note && <p className="ml-6 text-ds-meta text-gray-400" data-sidebar-bot-message>{note}</p>}
         </div>
     )
 }

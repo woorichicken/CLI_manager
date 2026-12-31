@@ -19,7 +19,7 @@ import { GitPanel } from './components/GitPanel'
 import { DiffModal } from './components/DiffModal'
 import { FileSearch } from './components/FileSearch'
 import { ConfirmationModal } from './components/Sidebar/Modals'
-import { aiControlTitle, visibleAiControl, DEFAULT_CONTROL_API, DEFAULT_MEMO_PAPER, DEFAULT_PHONE, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction, APP_PAGE_TABS_WITH_STATUS, withChangedSettings, LIVE_SETTINGS, homeWorkspaceShown, playgroundShown, botsShown, hiddenBotNames } from '../../shared/types'
+import { aiControlTitle, visibleAiControl, DEFAULT_CONTROL_API, DEFAULT_MEMO_PAPER, DEFAULT_PHONE, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction, APP_PAGE_TABS_WITH_STATUS, withChangedSettings, LIVE_SETTINGS, homeWorkspaceShown, playgroundShown, asleepBotsShown, botsShown, hiddenBotNames } from '../../shared/types'
 import { getErrorMessage } from './utils/errorMessages'
 import { requestSidebarSearch } from './utils/sidebarSearchRequest'
 import { SidebarRail } from './components/Sidebar/SidebarRail'
@@ -2611,6 +2611,7 @@ function App() {
                     showWorktrees={settings.showWorktrees ?? true}
                     showPlayground={playgroundShown(settings)}
                     showBots={showBots}
+                    showAsleepBots={asleepBotsShown(settings)}
                     hiddenBots={hiddenBots}
                     onHideBots={handleHideBots}
                     showSessionTree={settings.showSessionTree ?? true}

@@ -347,6 +347,7 @@ export interface UserSettings {
     tellParentWhenDone?: boolean
     /** Show the sidebar's Bots section, above the Playground (decision 0027) — unset reads as on (botsShown). */
     showBots?: boolean
+    showAsleepBots?: boolean
     /** Bots taken off the sidebar (Remove from Sidebar): their row only — the home folder and sessions stay. */
     hiddenBots?: string[]
     /**
@@ -1958,6 +1959,10 @@ export function tellsParentWhenDone(settings: Pick<UserSettings, 'tellParentWhen
 
 export function botsShown(settings: Pick<UserSettings, 'showBots'> | null | undefined): boolean {
     return settings?.showBots ?? SHOW_BOTS_DEFAULT
+}
+
+export function asleepBotsShown(settings: Pick<UserSettings, 'showAsleepBots'> | null | undefined): boolean {
+    return settings?.showAsleepBots ?? false
 }
 
 /** The bots taken off the sidebar — a saved value that is not a list of names reads as none. */

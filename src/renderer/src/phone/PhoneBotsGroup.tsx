@@ -10,6 +10,7 @@ import { usePressGuard } from './usePressGuard'
 import { PhoneHostTag } from './SessionRow'
 import { PhoneBotFace } from './PhoneBotFace'
 import './phone-bots.css'
+import { isBotListed } from '../utils/bots'
 import { usePhoneBotPress } from './usePhoneBotPress'
 import { usePhoneChatSettings } from './phoneChatSettings'
 
@@ -152,8 +153,8 @@ export function PhoneBotsGroup({
     if (!count && !leads.length && !remoteBotsApiOff && !remoteBotProblems.length) return null
     const showBots = !folded && (!onLead || view === 'bots')
     const showsAsleep = listsAsleep || showAsleepBots
-    const shownBots = bots.filter(({ name, sessionId, needsYou }) => showsAsleep || sessionId !== null || needsYou > 0 || opening.has(name) || woken.has(name) || problems.has(name))
-    const shownRemoteBots = remoteBots.filter(({ unavailable, needsYou }) => showsAsleep || unavailable !== 'asleep' || needsYou > 0)
+    const shownBots = bots.filter(({ name, sessionId, needsYou }) => isBotListed({ isAsleep: sessionId === null, needsYou, isHeld: opening.has(name) || woken.has(name) || problems.has(name) }, showsAsleep))
+    const shownRemoteBots = remoteBots.filter(({ unavailable, needsYou }) => isBotListed({ isAsleep: unavailable === 'asleep', needsYou, isHeld: false }, showsAsleep))
     const waiting = [...bots, ...remoteBots].reduce((sum, bot) => sum + bot.needsYou, 0)
     const badges = { bots: waiting, leads: leads.filter(row => row.session.state === 'waiting').length }
     const toggle = (): void => {

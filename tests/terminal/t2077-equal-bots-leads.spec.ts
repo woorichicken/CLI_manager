@@ -28,7 +28,7 @@ function Sidebar() {
             <div className="flex-1" />
             <SidebarBots leads={leads} onSessionContextMenu={nothing} bots={[]} root="/bots" workspaces={[studio]} allWorkspaces={[studio]}
                 remoteHosts={[{ host: 'studio', hostId: 's', hostName: 'Studio', problem: null, bots: names.map((name, i) => ({ name, sessionId: null, needsYou: i ? 0 : questions, openItems: i })) }]}
-                hiddenBots={[]} onHideBots={async () => null} openRequest={null} onOpenRequestDone={nothing} showWorktrees={false}
+                hiddenBots={[]} showAsleepBots onHideBots={async () => null} openRequest={null} onOpenRequestDone={nothing} showWorktrees={false}
                 onReload={nothing} onSelect={nothing} onRemoveSession={nothing} onScreenSessionIds={[]} fontSize={13} />
         </div>
     </div>
