@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom'
 import { endPickingOutside } from './utils/starred'
 import { SendCodeError } from './components/NewSessionDialog'
 import { setRemoteHostNames, type NewRemoteSessionRequest } from '../../shared/remoteSession'
+import { withoutWorkspace } from '../../shared/worktreeRows'
 import { SessionLabelsHost } from './components/Sidebar/SessionLabelsDialog'
 import { StarWindow } from './components/StarWindow'
 import { SendToAgentHost } from './components/SendToAgentDialog'
@@ -1631,7 +1632,7 @@ function App() {
                     }
                     setSessionNotice(removed.notice)
                 }
-                setWorkspaces(prev => prev.filter(w => w.id !== id))
+                setWorkspaces(prev => withoutWorkspace(prev, id))
                 // Remove from workspace order as well
                 setWorkspaceOrder(prev => prev.filter(wid => wid !== id))
                 // Remove from session orders as well
@@ -2437,8 +2438,10 @@ function App() {
             setActiveSession(null)
         }
 
-        if (worktreesNowHidden && activeWorkspace?.parentWorkspaceId) {
-            const parent = workspaces.find(w => w.id === activeWorkspace.parentWorkspaceId)
+        // its row as it is now — or, when that is gone, as it was selected
+        const shownWorkspace = currentActiveWorkspace ?? activeWorkspace
+        if (worktreesNowHidden && shownWorkspace?.parentWorkspaceId) {
+            const parent = workspaces.find(w => w.id === shownWorkspace.parentWorkspaceId)
             const parentSession = parent?.sessions?.[0]
             if (parent && parentSession) {
                 handleSelect(parent, parentSession)

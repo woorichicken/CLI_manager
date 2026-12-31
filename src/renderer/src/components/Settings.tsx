@@ -758,7 +758,7 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
                                             <Switch
                                                 label="Show Worktrees"
                                                 description="Right-click a folder and choose Reload Worktrees to add worktrees from that repository."
-                                                more={"Startup checks saved worktrees only. Turning this off hides worktrees and their menus and skips the check. Sessions keep running."}
+                                                more={"Startup checks saved worktrees only. Turning this off hides worktrees and their menus and skips the check. Sessions keep running. Worktrees of a deleted project still show, each as its own row."}
                                                 checked={settings.showWorktrees ?? true}
                                                 onClick={() => setSettings(prev => ({ ...prev, showWorktrees: !(prev.showWorktrees ?? true) }))}
                                             />
