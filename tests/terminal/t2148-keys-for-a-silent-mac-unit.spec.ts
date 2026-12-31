@@ -17,7 +17,7 @@ import { APP_ROOT } from './helpers'
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const electronBinary = require('electron') as unknown as string
 const HOST = 'other-mac'
-const NOT_SENT = /Not sent — the terminal host is reconnecting/g
+const NOT_SENT = /Not sent — the terminal host is not answering/g
 const REQUEST_TIMEOUT_MS = 10_000
 
 class Network {
@@ -180,13 +180,32 @@ test('T2148 a slow list with output still coming is not silence', async () => {
     await expect.poll(screen, { timeout: 5_000 }).toContain('TYPED-10')
 })
 
-test('T2148 clicking into the terminal of a silent Mac says nothing, and its own start command still waits for it', async () => {
+test('T2148 what the terminal itself reports in the silence still gets there, in order; what is typed between does not', async () => {
+    const { network, verdict, type, screen, askUnanswered } = await shownFromAnotherMac()
+    type('cat -v\r')
+    await expect.poll(screen).toContain('cat -v')
+    network.stop()
+    await askUnanswered()
+    verdict.isUnreachable = true
+    const reports = ['\x1b[I', '\x1b[24;80R', '\x1b[?62;22c', '\x1b[<35;7;9M', '\x1b[?2026;2$y', '\x1b[O']
+    for (const report of reports) expect(type(report), JSON.stringify(report)).toBe(true)
+    expect(await screen()).not.toMatch(NOT_SENT)
+    for (const typed of ['LATE', '\x1b[A', '\x1b[<0;7;9M', '\r']) {
+        expect(type(typed), JSON.stringify(typed)).toBe(false)
+        expect(type('\x1b[1;1R')).toBe(true)
+    }
+    expect((await screen()).match(NOT_SENT)).toHaveLength(1)
+    network.resume()
+    const arrived = [...reports, ...Array(4).fill('\x1b[1;1R')].map((report) => report.replaceAll('\x1b', '^[')).join('')
+    await expect.poll(async () => (await screen()).replaceAll('\n', '')).toContain(arrived)
+    expect(await screen()).not.toContain('LATE')
+})
+
+test('T2148 its own start command still waits for a silent Mac', async () => {
     const { network, verdict, type, screen, askUnanswered } = await shownFromAnotherMac()
     network.stop()
     await askUnanswered()
     verdict.isUnreachable = true
-    expect(type('\x1b[I')).toBe(false)
-    expect(await screen()).not.toMatch(NOT_SENT)
     expect(type('echo STARTED-$((6+6))\r', 'startup')).toBe(true)
     network.resume()
     await expect.poll(screen).toContain('STARTED-12')

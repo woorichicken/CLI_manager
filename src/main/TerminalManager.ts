@@ -172,7 +172,7 @@ export interface TerminalEvents {
 
 /** Why a pty is gone: the program ended by itself, or the app closed it. */
 /** Written into a daemon pty's screen when the daemon is lost, so the stop has a reason on screen. */
-const KEYS_REFUSED_LINE = '\r\n\x1b[2m[Not sent — the terminal host is reconnecting. Type again once it is back.]\x1b[0m\r\n'
+const KEYS_REFUSED_LINE = '\r\n\x1b[2m[Not sent — the terminal host is not answering. Type again once it is back.]\x1b[0m\r\n'
 const HOST_LOST_LINE = '\r\n\x1b[2m[Terminal host stopped — this shell ended. Press Enter to start a new shell here.]\x1b[0m\r\n'
 const FOREIGN_GONE_LINE = '\r\n\x1b[2m[This session is no longer running in CLI Manager here — the other Mac ended it.]\x1b[0m\r\n'
 const remoteLostTrackLine = (host: string): string =>
@@ -1111,12 +1111,11 @@ export class TerminalManager {
         }
         const ptyProcess = this.terminals.get(id)
         if (!ptyProcess) return this.queueDaemonStartInput(id, data, source)
-        const isHostSilent = source === 'direct' && this.hostAnswersNothing(id)
-        if (isHostSilent || this.refusesKeys(id, ptyProcess)) {
-            if (data && !TERMINAL_ANSWER.test(data) && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) {
-                this.wordsDroppedAt.set(id, performance.now())
-                if (isHostSilent) this.sayKeysRefused(id)
-            }
+        const isTyped = Boolean(data) && !TERMINAL_ANSWER.test(data) && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)
+        const isTypedInSilence = isTyped && source === 'direct' && this.hostAnswersNothing(id)
+        if (isTypedInSilence || this.refusesKeys(id, ptyProcess)) {
+            if (isTyped) this.wordsDroppedAt.set(id, performance.now())
+            if (isTypedInSilence) this.sayKeysRefused(id)
             return false
         }
         if (source !== 'control' && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) {
@@ -1130,7 +1129,7 @@ export class TerminalManager {
         }
         this.wipeGuards.get(id)?.guard.input(data)
         if (!TERMINAL_ANSWER.test(data)) this.typed.set(id, (this.typed.get(id) ?? 0) + 1)
-        if (data && !TERMINAL_ANSWER.test(data) && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) {
+        if (isTyped) {
             if (ENDS_THE_LINE.test(data)) this.lineOpen.delete(id)
             else this.lineOpen.add(id)
         }
