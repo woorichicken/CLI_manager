@@ -62,9 +62,9 @@ export function startNode(args: string[]): ChildProcess {
  * ended when one is late: nothing opens afterwards, and nothing piles up.
  */
 export class FileHelpers {
-    private current: Helper | null = null
     private readonly alive = new Set<Helper>()
     private asked = 0
+    private ended = false
 
     constructor(private readonly options: FileHelpersOptions) {}
 
@@ -72,11 +72,17 @@ export class FileHelpers {
         return this.alive.size
     }
 
+    /** The app quits: nothing of it stays, also what stands in open(). */
+    endAll(): void {
+        this.ended = true
+        for (const helper of this.alive) this.end(helper)
+    }
+
     /** `signal` gives up on it before `waitMs`: refused then, and its helper ends the same way. */
     async ask<T>(name: string, input: unknown, signal?: AbortSignal): Promise<T> {
         signal?.throwIfAborted()
         const { waitMs, lateMs } = this.options
-        const helper = this.helper()
+        const helper = this.ended ? null : this.helper()
         if (!helper) throw new FileNotOpenedError('could not be opened: other files are still waiting to open. Look for a permission window on the Mac that has the file, then try again')
         const id = ++this.asked
         clearTimeout(helper.idle)
@@ -120,10 +126,14 @@ export class FileHelpers {
     }
 
     private helper(): Helper | null {
-        const { current } = this
-        const full = !current || current.waiting.size >= (this.options.most ?? HELPER_THREADS)
-        if (full && this.alive.size < MOST_HELPERS) this.current = this.started()
-        return this.current
+        const open = [...this.alive].filter(({ retired }) => !retired)
+        if (!open.some((helper) => this.hasRoom(helper)) && this.alive.size < MOST_HELPERS) return this.started()
+        // of those equally full the newest: what stands in open() is more likely in an old one
+        return open.reduce<Helper | null>((least, helper) => (least && least.waiting.size < helper.waiting.size ? least : helper), null)
+    }
+
+    private hasRoom(helper: Helper): boolean {
+        return !helper.retired && helper.waiting.size < (this.options.most ?? HELPER_THREADS)
     }
 
     private started(): Helper {
@@ -143,13 +153,12 @@ export class FileHelpers {
 
     private retire(helper: Helper): void {
         helper.retired = true
-        if (this.current === helper) this.current = null
     }
 
-    /** It holds nothing: ended now if something in it was late, else after a while. */
+    /** It holds nothing: ended now if something in it was late or another has room, else after a while. */
     private rest(helper: Helper): void {
         clearTimeout(helper.idle)
-        if (helper.retired || this.current !== helper) return this.end(helper)
+        if (helper.retired || [...this.alive].some((other) => other !== helper && this.hasRoom(other))) return this.end(helper)
         helper.idle = setTimeout(() => this.end(helper), IDLE_END_MS)
         helper.idle.unref()
     }

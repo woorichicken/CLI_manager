@@ -80,7 +80,6 @@ export class WorkspaceReads {
             let timer: NodeJS.Timeout
             let isProbing = false
             const delay = () => {
-                if (!this.delayed.has(key)) appLog.event('workspace-read-late', { kind: check, probing: isProbing, late: this.delayed.size + 1 })
                 this.delayed.add(key)
                 this.reachable.delete(key)
                 this.insideUntil.delete(key)
@@ -92,6 +91,7 @@ export class WorkspaceReads {
             const deadline = new Promise<undefined>(done => {
                 timer = setTimeout(() => {
                     delay()
+                    appLog.event('workspace-read-late', { kind: check, probing: isProbing, late: this.delayed.size })
                     done(undefined)
                 }, this.timeoutMs)
             })

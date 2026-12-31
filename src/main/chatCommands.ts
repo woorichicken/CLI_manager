@@ -526,18 +526,26 @@ export function listChatCommands(asked: CommandPlaces): ChatCommand[] {
 
 type CommandLister<List> = (agent: CommandAgent, cwd: string | undefined, claudeHome?: string) => List
 
-/** One list per agent and folder for CACHE_MS. `read`: how it is made — in the app, that is a helper's work (FolderReads). */
+/**
+ * One list per agent and folder for CACHE_MS. `read`: how it is made — in the app, that is a helper's work (FolderReads).
+ * A list that says something is missing is shared only by who asks while it is made.
+ */
 export function createChatCommandLister(dirs: ChatCommandDirs): CommandLister<ChatCommand[]>
-export function createChatCommandLister<List>(dirs: ChatCommandDirs, read: (asked: CommandPlaces) => List): CommandLister<List>
-export function createChatCommandLister(dirs: ChatCommandDirs, read: (asked: CommandPlaces) => unknown = listChatCommands): CommandLister<unknown> {
-    const cache = new Map<string, { at: number; commands: unknown }>()
+export function createChatCommandLister(dirs: ChatCommandDirs, read: (asked: CommandPlaces) => Promise<ChatCommand[]>): CommandLister<Promise<ChatCommand[]>>
+export function createChatCommandLister(dirs: ChatCommandDirs, read: (asked: CommandPlaces) => ChatCommand[] | Promise<ChatCommand[]> = listChatCommands): CommandLister<ChatCommand[] | Promise<ChatCommand[]>> {
+    const cache = new Map<string, { at: number; commands: ChatCommand[] | Promise<ChatCommand[]> }>()
     return (agent, cwd, claudeHome) => {
         const config = claudeHome ?? dirs.claudeConfigDir()
         const key = `${agent}\0${cwd ?? ''}\0${config}`
         const hit = cache.get(key)
         if (hit && Date.now() - hit.at < CACHE_MS) return hit.commands
         const commands = read({ agent, cwd, home: dirs.home, config, codexHome: dirs.codexHome(), agyHome: dirs.agyHome?.(), xdgConfigHome: dirs.xdgConfigHome })
-        cache.set(key, { at: Date.now(), commands })
+        const made = { at: Date.now(), commands }
+        cache.set(key, made)
+        if (commands instanceof Promise) {
+            const forget = (): void => void (cache.get(key) === made && cache.delete(key))
+            commands.then((list) => list.some(({ source }) => source === 'notice') && forget(), forget)
+        }
         return commands
     }
 }

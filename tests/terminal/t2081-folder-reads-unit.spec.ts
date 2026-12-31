@@ -1,9 +1,12 @@
 import { test, expect } from '@playwright/test'
-import { execFileSync } from 'child_process'
+import { execFileSync, type ChildProcess } from 'child_process'
+import { EventEmitter } from 'events'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { builtinCommands, createChatCommandLister, listChatCommands } from '../../src/main/chatCommands'
+import { WindowSearches } from '../../src/main/contentSearch'
+import { FileHelpers } from '../../src/main/fileHelpers'
 import { FolderReads } from '../../src/main/FolderReads'
 import { filesNamed } from '../../src/main/fileNames'
 import { newFileLines } from '../../src/main/newFileLines'
@@ -195,4 +198,97 @@ test('T2081 a repository inside the folder is one new entry without lines', asyn
     const untracked = git(outer, 'ls-files', '--others', '--exclude-standard', '-z').split('\0').filter(Boolean)
     expect(untracked).toEqual(['inner/'])
     expect(await reads().newFileLines(outer, untracked)).toEqual([linesAsBefore(at('outer/inner/'))])
+})
+
+test('T2081 what the app ends when it quits: every helper, also one that stands in open(), and none starts after', async () => {
+    const places = home()
+    pipe('project/.claude/commands/slow.held.md')
+    const folders = reads()
+    void folders.commands({ ...places, agent: 'claude', cwd: at('project') })
+    await folders.branch(newRepo(at('repo')))
+    expect(folders.helpers).toBe(2)
+    folders.end()
+    await expect.poll(() => folders.helpers, { timeout: 2000 }).toBe(0)
+    await expect(folders.branch(at('repo'))).rejects.toMatchObject({ code: 'file_not_opened' })
+    expect(folders.helpers).toBe(0)
+})
+
+test('T2081 a window\'s searches: one takes the place of its namesake only, and nothing is kept of what ended', () => {
+    const window = Object.assign(new EventEmitter(), { isDestroyed: () => false })
+    const searches = new WindowSearches()
+    const [box, a, b] = [searches.start(window), searches.start(window, 'chat-1'), searches.start(window, 'chat-2')]
+    const newer = searches.start(window)
+    expect([box, a, b, newer].map(({ aborted }) => aborted)).toEqual([true, false, false, false])
+    searches.finish(window, box)
+    searches.cancel(window, 'chat-1')
+    expect([a, b, newer].map(({ aborted }) => aborted)).toEqual([true, false, false])
+    searches.finish(window, newer)
+    window.emit('destroyed')
+    expect(b.aborted).toBe(true)
+    expect([searches.size, window.listenerCount('destroyed')]).toEqual([0, 0])
+})
+
+test('T2081 a list that leaves something out is not kept: once the files open, the next ask has them all, and asking on piles up no helpers', async () => {
+    const places = home()
+    const slow = pipe('project/.claude/commands/slow.held.md')
+    const folders = reads()
+    const list = createChatCommandLister({ home: places.home, claudeConfigDir: () => places.config, codexHome: () => places.codexHome }, (asked) => folders.commands(asked))
+    const ask = () => list('claude', at('project'))
+    let most = 0
+    const looking = setInterval(() => (most = Math.max(most, folders.helpers)), 10)
+    for (let round = 0; round < 4; round++) {
+        const [one, two] = [ask(), ask()]
+        expect(two, 'asked for meanwhile').toBe(one)
+        expect((await one)[0].source).toBe('notice')
+    }
+    clearInterval(looking)
+    expect(most, 'the one that waits, and one that is just ending').toBeLessThanOrEqual(2)
+
+    doors.splice(doors.indexOf(slow), 1)
+    fs.unlinkSync(slow)
+    const whole = await ask()
+    expect(whole.map(({ source }) => source)).not.toContain('notice')
+    expect(whole).toEqual(listChatCommands({ ...places, agent: 'claude', cwd: at('project') }))
+    expect(await ask(), 'and that one is kept').toBe(whole)
+})
+
+test('T2081 a folder named from where the app stands is the same one in the helper', async () => {
+    const places = home()
+    const folders = reads()
+    const stood = process.cwd()
+    process.chdir(root)
+    try {
+        const listed = await folders.commands({ ...places, agent: 'claude', cwd: 'project' })
+        expect(listed.map(({ name }) => name)).toContain('ours')
+        expect(listed).toEqual(listChatCommands({ ...places, agent: 'claude', cwd: 'project' }))
+    } finally {
+        process.chdir(stood)
+    }
+})
+
+test('T2081 with every helper taken, the next one goes where the fewest wait, and one that is free is used again', async () => {
+    const started: Array<EventEmitter & { asked: number[]; answer: () => void }> = []
+    const start = (): ChildProcess => {
+        const asked: number[] = []
+        const child: any = Object.assign(new EventEmitter(), {
+            pid: 1, exitCode: null, signalCode: null, asked, unref: () => undefined,
+            send: ({ id }: { id: number }) => asked.push(id),
+            answer: () => child.emit('message', { id: asked.shift(), value: 'done' }),
+            kill: () => Object.assign(child, { signalCode: 'SIGKILL' }).emit('exit')
+        })
+        started.push(child)
+        return child
+    }
+    const pool = new FileHelpers({ start, waitMs: 5000, most: 1 })
+    const asks = Array.from({ length: 6 }, () => pool.ask('any', {}))
+    expect(started.map(({ asked }) => asked.length)).toEqual([1, 1, 2, 2])
+    started[1].answer()
+    expect(await asks[1]).toBe('done')
+    expect(pool.helpers, 'kept: no other has room').toBe(4)
+    asks.push(pool.ask('any', {}))
+    expect(started.map(({ asked }) => asked.length), 'not behind the others').toEqual([1, 1, 2, 2])
+    for (const child of started) while (child.asked.length) child.answer()
+    expect(await Promise.all(asks)).toEqual(asks.map(() => 'done'))
+    expect(pool.helpers, 'one is enough to rest').toBe(1)
+    pool.endAll()
 })

@@ -93,6 +93,10 @@ export class NamedFiles {
         return this.ask('read', options)
     }
 
+    end(): void {
+        this.pool.endAll()
+    }
+
     get helpers(): number {
         return this.pool.helpers
     }

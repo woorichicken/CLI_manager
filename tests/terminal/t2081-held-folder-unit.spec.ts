@@ -201,7 +201,7 @@ test('T2081 the helper ends with the app that started it, also while a file is h
     expect(isAlive()).toBe(true)
     app.kill('SIGKILL')
     await expect.poll(isAlive, { timeout: 3000 }).toBe(false)
-    expect(isWaitedFor(config)).toBe(false)
+    await expect.poll(() => isWaitedFor(config), { timeout: 3000 }).toBe(false)
 })
 
 test('T2081 in the helper every shape of folder reads as it does in the app', async () => {
@@ -246,12 +246,16 @@ test('T2081 the app log says what was late and how many, and names no folder', a
         const reads = new WorkspaceReads(() => undefined, 50, 50, 100, () => new Promise(() => undefined))
         closing.push(() => reads.close())
         await reads.read('/secret-three', 'place', async () => '')
+        const failing = new WorkspaceReads(() => undefined, 50, 50, 100, () => Promise.reject(new Error('git did not start')))
+        closing.push(() => failing.close())
+        await failing.read('/home', 'home', async () => true)
         appLog.flush()
         const text = fs.readdirSync(folder).map((name) => fs.readFileSync(path.join(folder, name), 'utf-8')).join('')
         const lines = text.trim().split('\n').map((line) => JSON.parse(line)).filter(({ event }) => event === 'workspace-read-late')
         expect(lines[0]).toMatchObject({ kind: 'branch', probing: false, late: 1 })
         expect(lines.at(-1)).toMatchObject({ kind: 'branch', probing: false, late: 2, again: 1 })
         expect(lines).toContainEqual(expect.objectContaining({ kind: 'place', probing: true, late: 1 }))
+        expect(lines.filter(({ kind }) => kind === 'home'), 'a check that failed at once was not late').toEqual([])
         expect(text).not.toMatch(/secret|t2081/)
     } finally {
         appLog.setEnabled(false)

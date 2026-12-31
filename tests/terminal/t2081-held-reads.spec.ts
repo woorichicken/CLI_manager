@@ -32,6 +32,20 @@ test.afterEach(async () => {
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
 })
 
+const helpers = (): Array<{ pid: number; parent: number }> => execFileSync('ps', ['-Ao', 'pid=,ppid=,command='], { encoding: 'utf-8' }).split('\n')
+    .filter((line) => line.includes('folderHelper.js')).map((line) => line.trim().split(/\s+/).map(Number)).map(([pid, parent]) => ({ pid, parent }))
+async function helpersOf(app: LaunchResult['app']): Promise<number[]> {
+    const parent = await app.evaluate(() => process.pid)
+    return helpers().filter((helper) => helper.parent === parent).map(({ pid }) => pid)
+}
+
+const openApp = async (repo: string): Promise<LaunchResult> => {
+    fs.mkdirSync(path.join(root, 'claude'))
+    return launchAppWithWorkspaces([{ id: 'ws', name: 'T2081', path: repo, sessions: [{ id: 's-t2081', name: 'One', cliToolName: 'claude' }] }], {
+        noTerminals: true, settings: { showHomeWorkspace: false }, env: { HOME: root, CLAUDE_CONFIG_DIR: path.join(root, 'claude'), CLIMANAGER_HOME: path.join(root, 'manager') }
+    })
+}
+
 type Ask = 'commands' | 'search' | 'diff'
 
 for (const [what, ask, answer] of [
@@ -43,10 +57,7 @@ for (const [what, ask, answer] of [
         test.setTimeout(90_000)
         const repo = newRepo(path.join(root, 'repo'))
         fs.writeFileSync(path.join(repo, 'fine.txt'), 'one\ntwo\n')
-        fs.mkdirSync(path.join(root, 'claude'))
-        ctx = await launchAppWithWorkspaces([{ id: 'ws', name: 'T2081', path: repo, sessions: [{ id: 's-t2081', name: 'One', cliToolName: 'claude' }] }], {
-            noTerminals: true, settings: { showHomeWorkspace: false }, env: { HOME: root, CLAUDE_CONFIG_DIR: path.join(root, 'claude'), CLIMANAGER_HOME: path.join(root, 'manager') }
-        })
+        ctx = await openApp(repo)
         const { app, page } = ctx
         const place: Record<Ask, string> = { commands: path.join(repo, '.claude/commands/slow.held.md'), search: path.join(repo, 'slow.held/door'), diff: path.join(root, 'elsewhere') }
         const pipe = place[ask]
@@ -56,11 +67,7 @@ for (const [what, ask, answer] of [
         if (ask === 'diff') fs.symlinkSync(pipe, path.join(repo, 'new.held'))
         await holdInHelpers(app)
         // a helper from before that holds nothing: the next ask starts another
-        const appPid = await app.evaluate(() => process.pid)
-        for (const line of execFileSync('ps', ['-Ao', 'pid=,ppid=,command='], { encoding: 'utf-8' }).split('\n')) {
-            const [pid, parent] = line.trim().split(/\s+/)
-            if (Number(parent) === appPid && line.includes('folderHelper.js')) process.kill(Number(pid), 'SIGKILL')
-        }
+        for (const pid of await helpersOf(app)) process.kill(pid, 'SIGKILL')
         await app.evaluate((_electron, held) => { process.getBuiltinModule('module').createRequire(held)(held) }, HELD)
 
         const asking = page.evaluate(([kind, folder]) => {
@@ -81,3 +88,28 @@ for (const [what, ask, answer] of [
         answer(await asking)
     })
 }
+
+test('T2081 the app quits while the `/` menu waits for what does not open: no helper stays', async () => {
+    const repo = newRepo(path.join(root, 'repo'))
+    ctx = await openApp(repo)
+    const { app, page } = ctx
+    const pipe = path.join(repo, '.claude/commands/slow.held.md')
+    fs.mkdirSync(path.dirname(pipe), { recursive: true })
+    execFileSync('mkfifo', [pipe])
+    pipes.push(pipe)
+    await holdInHelpers(app)
+    for (const pid of await helpersOf(app)) process.kill(pid, 'SIGKILL')
+    page.evaluate(() => window.api.listChatCommands('s-t2081')).catch(() => undefined)
+    await page.waitForTimeout(1000)
+    const held = await helpersOf(app)
+    expect(held).toHaveLength(1)
+
+    const gone = new Promise((resolve) => app.process().once('exit', resolve))
+    await app.evaluate(({ app: electron }) => { setTimeout(() => electron.quit(), 0) })
+    await gone
+    try {
+        await expect.poll(() => helpers().filter(({ pid }) => held.includes(pid)), { timeout: 4000 }).toEqual([])
+    } finally {
+        for (const { pid } of helpers()) if (held.includes(pid)) process.kill(pid, 'SIGKILL')
+    }
+})

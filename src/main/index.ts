@@ -5894,18 +5894,18 @@ app.whenReady().then(async () => {
         }
     })
 
-    // A newer search takes the place of the one before it, in the search box and in a Chat's box apart.
-    const fileSearches = { box: new WindowSearches(), chat: new WindowSearches() }
-    ipcMain.handle('search-files', async (event, workspacePath: string, searchQuery: string, from?: 'chat') => {
-        const searches = from === 'chat' ? fileSearches.chat : fileSearches.box
-        const signal = searches.start(event.sender)
+    // The search box has one at a time; each search of a Chat's box has a name of its own and is ended by that box.
+    const fileSearches = new WindowSearches()
+    ipcMain.on('cancel-file-search', (event, name: string) => fileSearches.cancel(event.sender, name))
+    ipcMain.handle('search-files', async (event, workspacePath: string, searchQuery: string, name?: string) => {
+        const signal = fileSearches.start(event.sender, name)
         try {
             return { success: true, files: await folderReads.filesNamed(workspacePath, searchQuery, signal) }
         } catch (error: any) {
             if (!signal.aborted) console.error('[searchFiles] Error:', error)
             return { success: false, error: error.message, files: [] }
         } finally {
-            searches.finish(event.sender, signal)
+            fileSearches.finish(event.sender, signal, name)
         }
     })
 
@@ -7529,6 +7529,9 @@ app.on('window-all-closed', () => {
 // Remove the discovery file so tools do not try a server that is gone.
 app.on('will-quit', () => {
     workspaceReads.close()
+    // one that stands in open() does not hear that the app is gone
+    folderReads.end()
+    namedFiles.end()
     addMac.cancel()
     macGroup.closeDoors()
     approvalAlerts.stop()

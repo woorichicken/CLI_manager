@@ -32,7 +32,7 @@ interface FolderReadsOptions {
  */
 export class FolderReads {
     private readonly pool: FileHelpers
-    /** For work that stops its helper: one at a time in each. */
+    /** For work that stops its helper: one in each, and behind one another only when there are no more helpers to start. */
     private readonly alone: FileHelpers
     private readonly commandsWaitMs: number
 
@@ -58,13 +58,18 @@ export class FolderReads {
     /** What the agent offers, as far as its folders open: without the project's, then without any. */
     async commands(asked: CommandPlaces): Promise<ChatCommand[]> {
         const read = (cwd: string | undefined): Promise<ChatCommand[]> =>
-            this.ask(this.alone, 'commands', { ...asked, cwd }, AbortSignal.timeout(this.commandsWaitMs))
+            this.ask(this.alone, 'commands', { ...asked, cwd: cwd && here(cwd) }, AbortSignal.timeout(this.commandsWaitMs))
         try {
             return await read(asked.cwd)
         } catch {
             const rest = asked.cwd === undefined ? null : await read(undefined).catch(() => null)
             return [{ name: '', description: COMMANDS_LEFT_OUT, source: 'notice' }, ...(rest ?? builtinCommands(asked.agent))]
         }
+    }
+
+    end(): void {
+        this.pool.endAll()
+        this.alone.endAll()
     }
 
     get helpers(): number {

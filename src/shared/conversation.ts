@@ -812,8 +812,8 @@ export interface ChatTransport {
     listCommands(sessionId: string): Promise<ChatCommand[]>
     /** The background commands and subagents the session runs, for the chip's list (ovis BackgroundTasks). */
     listBackgroundTasks(sessionId: string): Promise<BackgroundTaskList>
-    /** Files under the session's folder whose name or path matches, as paths relative to it. */
-    searchFiles(sessionId: string, query: string): Promise<string[]>
+    /** Files under the session's folder whose name or path matches, as paths relative to it. `ended`: nobody waits for them any more. */
+    searchFiles(sessionId: string, query: string, ended?: AbortSignal): Promise<string[]>
     /**
      * The sessions the `@` menu offers, related ones first (89755e23). The phone asks main, which builds the same
      * list from the stored values (phoneMentions.ts). Absent: the menu lists files only.
