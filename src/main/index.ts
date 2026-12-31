@@ -1498,6 +1498,7 @@ const controlApiService: ControlApiService = new ControlApiService({
         entry.from !== caller && entry.client !== FINISHED_CLIENT &&
         !(caller && entry.client === 'notice' && entry.windowNotice === true && entry.from === undefined)),
     noteSessionRead: (sessionId, caller) => finishedSessions?.noteRead(sessionId, caller),
+    lastTurnError: (sessionId) => lastTurnApiError(sessionId),
     noteApiInput: (sessionId, text, origin, at) => {
         noteApiInput(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at)
         finishedSessions?.noteInput(sessionId, origin.caller, at)
@@ -2576,6 +2577,7 @@ finishedSessions = new FinishedSessions({
     related: (parent, child) => sessionRelations.list().some((r) => r.from === parent && r.to === child && !r.anchor && !r.fromReplyThread),
     settle: (id) => terminalMirror.flush(id),
     activity: (id) => ({ state: finishedActivity(id), changedAt: terminalMirror.lastScreenChangeAt(id) ?? terminalMirror.lastOutputAt(id) }),
+    waitsForAgents: (id) => terminalMirror.showsRunningAgents(id),
     queued: (id) => conversationService.hasQueuedWork(id),
     lastWords: async (id, since) => {
         const { turns } = await conversationService.getConversation(id, FINISHED_ANSWER_TURNS)

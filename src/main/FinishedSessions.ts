@@ -38,6 +38,8 @@ export interface FinishedSessionsDeps {
     /** False: its screen is behind its terminal, so what it does is not known. */
     settle(id: string): Promise<boolean | void>
     activity(id: string): { state: FinishedActivity; changedAt: number }
+    /** Its screen shows Claude Code waiting for its subagents; a dead one leaves the same screen. */
+    waitsForAgents?(id: string): boolean
     queued?(id: string): boolean
     lastWords(id: string, since: number): Promise<{ text: string; error?: boolean }>
     attempt(sessionId: string, text: string, quietMs: number): Promise<NoticeAttempt>
@@ -201,6 +203,7 @@ export class FinishedSessions {
         const said = oneLine(last?.text ?? '')
         if (state === 'exited') return said ? `Its program ended. Last answer: ${said}` : 'Its program ended.'
         if (last?.error) return `Its last turn failed: ${said}`
+        if (this.deps.waitsForAgents?.(child)) return `Its subagents may still run: wait or read it again for the final answer.${said ? ` So far: ${said}` : ''}`
         if (this.restored.has(child)) return said ? `Idle since CLI Manager restarted. Last answer: ${said}` : 'Idle since CLI Manager restarted.'
         return said
     }

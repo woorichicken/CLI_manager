@@ -370,6 +370,11 @@ export class CatalogStore {
         return true
     }
 
+    /** An app from before that mark answers there: it keeps a row it reads back without the mark at the version it had, so no newer row takes it away. */
+    dropAgentsRun(owner: string): void {
+        for (const record of this.rows.values()) if (record.owner === owner && !('deleted' in record)) delete record.agentsRun
+    }
+
     private dropPurged(): boolean {
         let changed = false
         for (const [k, record] of [...this.rows]) {

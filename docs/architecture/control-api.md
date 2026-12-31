@@ -488,8 +488,9 @@ target agent session while it rests ([decision 0025](../decisions/0025-session-n
 A session that gave work to a session under it in the Tree (`X-Caller-Session` on `POST /v1/sessions` with a `prompt`, or
 on `…/input` with text) gets one line typed into it when that session is at rest — no route of its own
 ([decision 0037](../decisions/0037-finished-sessions-tell-the-one-above.md), `src/main/FinishedSessions.ts`, T976–T978).
-Not sent when the caller waited (`…/wait`) or read its screen at rest while that session had no work of its own out, or
-when the finished session typed into the caller itself. A submitted input can carry a `note` if its follow-up record could
+Not sent when the caller waited until it settled and was still there for the answer (`…/wait`) or read its screen at
+rest while that session had no work of its own out, or when the finished session typed into the caller itself. A wait
+that timed out, or whose caller left before the answer, does not count: the line still comes. A submitted input can carry a `note` if its follow-up record could
 not be saved. The text has already been submitted. Switch: `tellParentWhenDone` in `/v1/settings`, off by default.
 
 ## Hooks
@@ -1291,7 +1292,7 @@ in place, and no links are copied to an heir.
 | POST | `/v1/plugins/:id/restart` | | the plugin as `GET /v1/plugins` lists it — stops and starts it (a folder plugin picks up its edits; the log starts over). `404 plugin_not_found` · `409 plugin_refused` (it or the global Plugins switch is off — nothing is turned on — or it could not start, with the reason) |
 | POST | `/v1/plugins/:id/enable` · `/v1/plugins/:id/disable` | | the plugin — its own switch on or off (it runs only while the global switch is on too). `404 plugin_not_found` |
 | POST | `/v1/sessions/:id/input` | `text`, `submit` (default true), `keys[]`, `force`, `requireAgent` (default false, see above), `controlledOnly: true` (optional, other values return 400) | session; `submitted: false` when the text is still in the agent's input box after Enter (see below); `restarted: true` when Enter started a new shell (`hostLost`, see [Session state](#session-state)). With `controlledOnly: true`, a session without the AI mark on receipt returns 409 `disconnected` without reconnecting. A release stops every input received before it and not yet sent, with or without the option — see [Input and release](#input-and-release). |
-| POST | `/v1/sessions/:id/wait` | `timeoutMs` (≤600000), `quietMs`, `lines` | output + `{ timedOut, waitedMs, sleptMs }` — time the machine slept is not counted against `timeoutMs` |
+| POST | `/v1/sessions/:id/wait` | `timeoutMs` (≤600000), `quietMs`, `lines` | output + `{ timedOut, waitedMs, sleptMs }` — time the machine slept is not counted against `timeoutMs`. A Claude Code whose turn is over but whose subagents still run has not settled: the wait goes on, or times out with `state: busy` — unless that turn ended on an API error, which ends the wait. It is told by the screen and by Claude Code being the program in front; where that cannot be read (tmux, a session of another Mac, a failed `ps`) a quiet screen ends the wait. A background shell or monitor does not hold it |
 | POST | `/v1/sessions/:id/focus` | | session (the app switches to it; the window is never raised) |
 | POST | `/v1/sessions/:id/rename` | `name` (trimmed, ≤80 chars) | session — renames it in the sidebar; does not set the AI mark |
 | POST | `/v1/sessions/:id/pin` | `pinned` (required boolean) | session with the new local pin. `400 bad_request` for a missing or non-boolean value, `404 not_found` for an unknown session |
