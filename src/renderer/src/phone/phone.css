@@ -89,6 +89,8 @@ body.phone-body #root {
     inset: 0;
     z-index: 55;
     background: var(--ph-bg-0-0-0-045);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
 }
 .phone-sidebar-logo {
     flex-shrink: 0;
