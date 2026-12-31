@@ -87,6 +87,7 @@ const allAsleep = () => view.page.locator('[data-sidebar-bots-all-asleep]')
 const setting = () => view.page.getByRole('switch', { name: 'Show bots that are asleep' })
 const elsewhere = (name: string, more: object = {}): object => ({ name, sessionId: null, needsYou: 0, openItems: 0, ...more })
 const FOCUS_LOOKED_AGAIN_MS = 700
+const FRAME_MS = 16
 const MINUTE_MS = 60_000
 const press = (key: string, options: { button?: 'right' } = {}): Promise<void> => row(key).click(options)
 /** where nothing holds a row: no pointer over the section, no keyboard in it */
@@ -414,9 +415,21 @@ test('T2137 the row whose menu or items list is open, or that has the keyboard, 
 })
 
 const ALL = ['alder', 'birch', 'cedar', 'dogwood']
-const middle = async (selector: string): Promise<[number, number]> => {
+const middleNow = async (selector: string): Promise<[number, number]> => {
     const box = (await view.page.locator(selector).boundingBox())!
     return [box.x + 40, box.y + box.height / 2]
+}
+const READS_ALIKE = 4
+/** Back from Leads the section is as tall as Leads for a moment, and its rows with it: the place is read until it stays. */
+const middle = async (selector: string): Promise<[number, number]> => {
+    let at = await middleNow(selector)
+    for (let alike = 1; alike < READS_ALIKE;) {
+        await view.page.waitForTimeout(FRAME_MS)
+        const now = await middleNow(selector)
+        alike = now.join() === at.join() ? alike + 1 : 1
+        at = now
+    }
+    return at
 }
 
 for (const height of ['as tall as its rows', 'dragged low']) for (const goes of ['alder', 'cedar']) test(`T2137 ${goes} falls asleep with the pointer over the section, ${height}: nothing moves, and a press is for what was there`, async () => {
@@ -437,7 +450,7 @@ for (const height of ['as tall as its rows', 'dragged low']) for (const goes of 
         await view.page.evaluate(() => { (window as unknown as Probe).asked.length = 0 })
         await show({ awake: ALL.filter((name) => name !== goes) })
         await expect(row(goes).locator('..')).toHaveAttribute('data-state', 'asleep')
-        expect(await middle(selector)).toEqual(at)
+        expect(await middleNow(selector)).toEqual(at)
         await view.page.mouse.down()
         await view.page.mouse.up()
         expect(await asked('openBot')).toEqual([['openBot', target]])
