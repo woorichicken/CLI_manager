@@ -14,7 +14,11 @@
 
 ---
 
-![A session in Chat view, with the projects in the sidebar](docs/assets/chat.webp)
+## Demo
+
+![Two agents ask for you, you open the one that wants a review, read its diff and tick it off the release checklist](docs/assets/demo.gif)
+
+---
 
 ## What it does
 
@@ -28,6 +32,8 @@ Features marked *Preview* work, but may still change.
 
 ### Sessions, terminal or chat
 Every session is a real terminal. For Claude Code, Codex, Antigravity (*Preview*) and OpenCode (*Preview*) you can also open the same conversation as a chat, with your messages, the answers and the files it changed. Split the window to see up to four sessions at once.
+
+![A session in Chat view, with the projects in the sidebar](docs/assets/chat.webp)
 
 ### See who is waiting for you
 A dot beside each session shows whether its agent is working, asking you something, finished while you were away, or stopped by an error. The **Work** tab (*Preview*) puts the questions and finished turns from every session in one list, and you can answer there.
