@@ -430,7 +430,12 @@ export function PhoneApp() {
         }
     }, [me, readList])
 
+    const lensUnderListMemo = useRef<{ sessionId: string; view: SessionLens } | null>(null)
+    const forgetLensUnderMemo = useCallback((sessionId: string | null) => {
+        if (lensUnderListMemo.current?.sessionId === sessionId) lensUnderListMemo.current = null
+    }, [])
     const navigate = useCallback((sessionId: string | null, view: SessionLens | null, replace = false) => afterMemoStep(() => {
+        forgetLensUnderMemo(sessionId)
         const url = addressOf(sessionId, view)
         if (replace || isMemoEntry(window.history.state)) window.history.replaceState(null, '', url)
         else window.history.pushState(null, '', url)
@@ -439,9 +444,8 @@ export function PhoneApp() {
         setMapOpen(false)
         setWorkPanel(null)
         setRelatedOpen(false)
-    }), [])
+    }), [forgetLensUnderMemo])
 
-    const lensUnderListMemo = useRef<{ sessionId: string; view: SessionLens } | null>(null)
     const showLens = useCallback((sessionId: string, view: SessionLens) => {
         if (!isListMemoEntry(window.history.state)) return navigate(sessionId, view, true)
         lensUnderListMemo.current = { sessionId, view }
@@ -514,9 +518,9 @@ export function PhoneApp() {
     useEffect(() => {
         const pop = (): void => {
             const switched = lensUnderListMemo.current
-            if (switched && window.history.state === null) {
+            if (switched && window.history.state === null && readRoute().sessionId === switched.sessionId) {
                 lensUnderListMemo.current = null
-                if (readRoute().sessionId === switched.sessionId) window.history.replaceState(null, '', addressOf(switched.sessionId, switched.view))
+                window.history.replaceState(null, '', addressOf(switched.sessionId, switched.view))
             }
             setRoute(readRoute())
             setBoardOpen(window.history.state === BOARD_ENTRY)
@@ -531,6 +535,7 @@ export function PhoneApp() {
             if (message?.type === 'open' && message.url?.startsWith('/')) {
                 if (isMemoEntry(window.history.state)) window.history.replaceState(null, '', message.url)
                 else window.history.pushState(null, '', message.url)
+                forgetLensUnderMemo(readRoute().sessionId)
                 setRoute(readRoute())
                 setBoardOpen(false)
         setMapOpen(false)
@@ -543,7 +548,7 @@ export function PhoneApp() {
             window.removeEventListener('popstate', pop)
             navigator.serviceWorker?.removeEventListener('message', fromWorker)
         }
-    }, [])
+    }, [forgetLensUnderMemo])
 
     const openUsage = useCallback(() => overItem(() => {
         setDrawer(false)

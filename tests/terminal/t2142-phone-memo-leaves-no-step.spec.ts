@@ -206,6 +206,66 @@ for (const [way, close] of [['Back', back], ['✕', () => at('phone-memo-close')
     })
 }
 
+test('T2142 a memo opened beside another view closes too as the next one opens', async () => {
+    await view.page.setViewportSize(TABLET)
+    await openSession('a')
+    await at('phone-list-more').click()
+    await at('phone-usage-entry').click()
+    await rowMemo('b')
+    await at('phone-usage-close').click()
+    await expect(at('phone-usage-panel')).toHaveCount(0)
+    await expect(memo()).toBeVisible()
+    await sessionMemo()
+    await expect(memo()).toHaveCount(1)
+    await expect(at('phone-session').getByTestId('phone-memo-panel')).toHaveCount(1)
+    await back()
+    await isOn('a')
+})
+
+const terminalUnderListMemo = async (): Promise<void> => {
+    await view.page.setViewportSize(TABLET)
+    await openSession('a')
+    await rowMemo('b')
+    await at('phone-lens-terminal').click()
+    await expect(screen()).toHaveAttribute('data-lens', 'terminal')
+}
+const LEAVES = {
+    'the map': () => at('phone-tab-map').click(),
+    'its own memo': sessionMemo
+}
+for (const [way, leave] of Object.entries(LEAVES)) {
+    test(`T2142 the view chosen under a list memo that went to ${way} gives way to one chosen later`, async () => {
+        await terminalUnderListMemo()
+        await leave()
+        if (way === 'its own memo') await openSession('c')
+        await openSession('a')
+        await at('phone-lens-chat').click()
+        await expect(screen()).toHaveAttribute('data-lens', 'chat')
+        await openSession('c')
+        await back()
+        await isOn('a')
+        await expect(screen()).toHaveAttribute('data-lens', 'chat')
+    })
+
+    test(`T2142 the view chosen under a list memo that went to ${way} is there on Back`, async () => {
+        await terminalUnderListMemo()
+        await leave()
+        await back()
+        await isOn('a')
+        await expect(screen()).toHaveAttribute('data-lens', 'terminal')
+    })
+}
+
+test('T2142 an alert of that session forgets it as well', async () => {
+    await terminalUnderListMemo()
+    await probe((page) => page.alert('/?session=a&view=chat'))
+    await expect(screen()).toHaveAttribute('data-lens', 'chat')
+    await openSession('c')
+    await back()
+    await isOn('a')
+    await expect(screen()).toHaveAttribute('data-lens', 'chat')
+})
+
 test('T2142 what was being written in a memo is saved when another one takes its place', async () => {
     await view.page.setViewportSize(TABLET)
     await openSession('a')

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { afterHistoryBack } from './afterHistoryBack'
 
 const ENTRY_PREFIX = 'phone-memo:'
-const ENTRY_TAKEN = 'phone-memo-entry-taken'
+const ANOTHER_OPENS = 'phone-memo-opens'
 type Place = 'session' | 'list'
 
 function memoOfEntry(place: Place, state: unknown = window.history.state): string | null {
@@ -52,12 +52,12 @@ function usePhoneMemoEntry(place: Place): PhoneMemoEntry {
 
     useEffect(() => {
         const landed = (): void => setMemo((open) => (open && !open.hasEntry ? open : ofEntry()))
-        const taken = (): void => setMemo((open) => (open?.hasEntry ? null : open))
+        const makeRoom = (): void => setMemo(null)
         window.addEventListener('popstate', landed)
-        window.addEventListener(ENTRY_TAKEN, taken)
+        window.addEventListener(ANOTHER_OPENS, makeRoom)
         return () => {
             window.removeEventListener('popstate', landed)
-            window.removeEventListener(ENTRY_TAKEN, taken)
+            window.removeEventListener(ANOTHER_OPENS, makeRoom)
         }
     }, [ofEntry])
 
@@ -79,10 +79,9 @@ function usePhoneMemoEntry(place: Place): PhoneMemoEntry {
     const openMemo = useCallback((sessionId: string): void => {
         const hasEntry = !isAnotherViewsEntry(window.history.state)
         const entry = `${ENTRY_PREFIX}${place}:${sessionId}`
-        if (isMemoEntry(window.history.state)) {
-            window.history.replaceState(entry, '', window.location.href)
-            window.dispatchEvent(new Event(ENTRY_TAKEN))
-        } else if (hasEntry) window.history.pushState(entry, '', window.location.href)
+        if (isMemoEntry(window.history.state)) window.history.replaceState(entry, '', window.location.href)
+        else if (hasEntry) window.history.pushState(entry, '', window.location.href)
+        window.dispatchEvent(new Event(ANOTHER_OPENS))
         setMemo({ id: sessionId, hasEntry })
     }, [place])
     const closeMemo = useCallback((): boolean => {
