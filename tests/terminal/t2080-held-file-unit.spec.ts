@@ -8,7 +8,7 @@ import { BotService, type BotServiceDeps } from '../../src/main/BotService'
 import { createBotHome } from '../../src/main/botHomes'
 import { ControlApiServer } from '../../src/main/ControlApiServer'
 import { ControlApiService } from '../../src/main/ControlApiService'
-import { FILE_OPEN_WAIT_MS, NamedFiles } from '../../src/main/namedFiles'
+import { FILE_OPEN_WAIT_MS, NamedFiles, startHelper } from '../../src/main/namedFiles'
 import { REMOTE_API_TIMEOUT_MS } from '../../src/main/RemoteControlApi'
 import { TextHooks } from '../../src/main/TextHooks'
 import { DEFAULT_CONTROL_API } from '../../src/shared/types'
@@ -21,17 +21,12 @@ const QUICK_MS = 700
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
 
 let root: string
-let asked: string | undefined
 const helpers: ChildProcess[] = []
 
 test.beforeEach(() => {
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 't2080-')))
-    asked = process.env.NODE_OPTIONS
-    process.env.NODE_OPTIONS = `--require ${JSON.stringify(HELD)}`
 })
 test.afterEach(() => {
-    if (asked === undefined) delete process.env.NODE_OPTIONS
-    else process.env.NODE_OPTIONS = asked
     for (const helper of helpers.splice(0)) helper.kill('SIGKILL')
     fs.rmSync(root, { recursive: true, force: true })
 })
@@ -41,7 +36,7 @@ const held = (name = 'face'): string => {
     execFileSync('mkfifo', [file])
     return file
 }
-const files = (waitMs = WAIT_MS): NamedFiles => new NamedFiles({ waitMs })
+const files = (waitMs = WAIT_MS): NamedFiles => new NamedFiles({ waitMs, start: () => startHelper(['--require', HELD]) })
 const took = async <T>(work: Promise<T>): Promise<{ ms: number; value: T }> => {
     const from = performance.now()
     const value = await work
@@ -238,7 +233,7 @@ test('T2080 a hook\'s file swapped for a link to a key after it was checked is n
         ownFolders: () => [], sessions: () => [], install: () => ({}), onChange: () => undefined, files: named
     })
     expect(await hooks.changeWithFiles({ change: 'create', input: { name: 'Note', for: { all: true }, text: '@~/note.md' } }, { via: 'app' }))
-        .toMatchObject({ ok: false, message: '~/note.md cannot be read.' })
+        .toMatchObject({ ok: false, message: '~/note.md is not a file.' })
 })
 
 test('T2080 the wait ends well before that of another Mac asking', () => {

@@ -30,14 +30,14 @@ interface Served {
 async function served(pipes: string[], work: (served: Served) => Promise<void>): Promise<void> {
     require(HELD)
     const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 't2080-api-')))
-    const before = process.env.NODE_OPTIONS
-    process.env.NODE_OPTIONS = `--require ${JSON.stringify(HELD)}`
+    const named = await import('../../src/main/namedFiles').catch(() => null)
+    const files = named && new named.NamedFiles({ start: () => named.startHelper(['--require', HELD]) })
     const held = pipes.map((name) => path.join(root, name))
     execFileSync('mkfifo', held)
     createBotHome(root, { name: 'event' })
     const kept = new Map<string, unknown>()
     const store = { get: (key: string) => kept.get(key), set: (key: string, value: unknown) => void kept.set(key, value) }
-    const bots = new BotService({ root: () => root, sessions: () => [], itemCounts: () => ({ open: 0, needsYou: 0 }) } as unknown as BotServiceDeps)
+    const bots = new BotService({ root: () => root, sessions: () => [], itemCounts: () => ({ open: 0, needsYou: 0 }), files } as unknown as BotServiceDeps)
     const service = new ControlApiService({ store, bots: () => bots, broadcast: () => undefined, terminals: { events: new EventEmitter() } } as never)
     const server = new ControlApiServer({ service, store, appVersion: 't2080', homeDir: path.join(root, 'api') } as never)
     expect(await server.apply({ ...DEFAULT_CONTROL_API, enabled: true, port: 0 })).toMatchObject({ running: true })
@@ -50,8 +50,6 @@ async function served(pipes: string[], work: (served: Served) => Promise<void>):
         await work({ root, home: path.join(root, 'event'), call })
     } finally {
         release.kill('SIGKILL')
-        if (before === undefined) delete process.env.NODE_OPTIONS
-        else process.env.NODE_OPTIONS = before
         await server.apply({ ...DEFAULT_CONTROL_API, enabled: false, port: 0 })
         fs.rmSync(root, { recursive: true, force: true })
     }

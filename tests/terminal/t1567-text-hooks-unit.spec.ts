@@ -65,7 +65,7 @@ const message = (result: ReturnType<TextHooks['create']>): string => (result.ok 
 test('words and a file reach the sessions they are for, at the start and after a compaction', async () => {
     fs.writeFileSync(path.join(home, 'rules.md'), 'Merge without asking.\n')
     const app = make()
-    id(await app.hooks.withFiles('@~/rules.md', () => app.hooks.create({ name: 'Before asking', when: ['start', 'compact'], for: { bots: ['cli'] }, text: "Don't stop: `$(touch x)`\n@~/rules.md\nGo on." }, PERSON)))
+    id(await app.hooks.changeWithFiles({ change: 'create', input: { name: 'Before asking', when: ['start', 'compact'], for: { bots: ['cli'] }, text: "Don't stop: `$(touch x)`\n@~/rules.md\nGo on." } }, PERSON))
 
     const added = start(app, 'compact', 'lead-1')
     expect(added).toBe("[CLI Manager hook «Before asking»]\nDon't stop: `$(touch x)`\n~/rules.md:\nMerge without asking.\n\nGo on.\n\n")
@@ -109,7 +109,7 @@ test('a file that went missing, grew or turned into a folder holds nothing up: t
     const file = path.join(home, 'rules.md')
     fs.writeFileSync(file, 'rules')
     const app = make()
-    const hook = id(await app.hooks.withFiles('@~/rules.md', () => app.hooks.create({ name: 'F', for: { all: true }, text: 'before\n@~/rules.md\nafter' }, PERSON)))
+    const hook = id(await app.hooks.changeWithFiles({ change: 'create', input: { name: 'F', for: { all: true }, text: 'before\n@~/rules.md\nafter' } }, PERSON))
     fs.rmSync(file)
     expect(start(app, 'startup', 'lead-1')).toContain(`before\n~/rules.md:\n(${file} could not be read)\nafter`)
     expect((await app.hooks.stateWithFiles()).hooks[0].files).toEqual([{ path: '~/rules.md', problem: 'is not there' }])
@@ -131,7 +131,7 @@ test('what cannot be saved is refused with why', async () => {
     fs.symlinkSync(path.join(home, '.ssh/id_ed25519'), path.join(home, 'innocent.md'))
     fs.writeFileSync(path.join(home, 'big.md'), 'x'.repeat(9000))
     const app = make()
-    const refused = async (input: Record<string, unknown>) => message(await app.hooks.withFiles(String(input.text ?? ''), () => app.hooks.create({ name: 'n', for: { all: true }, text: 'x', ...input }, PERSON)))
+    const refused = async (input: Record<string, unknown>) => message(await app.hooks.changeWithFiles({ change: 'create', input: { name: 'n', for: { all: true }, text: 'x', ...input } }, PERSON))
     expect(await refused({ text: '@~/nope.md' })).toBe('~/nope.md is not there.')
     expect(await refused({ text: '@~/.ssh/id_ed25519' })).toContain('protected list')
     expect(await refused({ text: '@~/innocent.md' }), 'also through a link').toContain('protected list')

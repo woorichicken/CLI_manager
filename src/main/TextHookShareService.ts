@@ -303,7 +303,7 @@ export class TextHookShareService {
                     }
                 }
             } else if (saved.ok && request.change !== 'mute') this.changed()
-            return hooks.resultWithFiles(saved)
+            return saved
         }
         if (forwarded || request.change === 'create' || !hooks.receiving()) return refused(403, 'Ask the Mac that owns this hook directly.')
         if (!request.rev) return refused(409, 'Read the hook first and include its revision.')
@@ -318,7 +318,7 @@ export class TextHookShareService {
         }
         if (reply.packet) this.accept(ownerId, reply.packet)
         if (!reply.result.ok) return reply.result
-        const hook = (await hooks.stateWithFiles()).hooks.find((row) => row.id === request.id && row.ownerId === ownerId)
+        const hook = hooks.state().hooks.find((row) => row.id === request.id && row.ownerId === ownerId)
         return { ok: true, id: reply.result.id, hook, scope: reply.result.scope }
     }
 }

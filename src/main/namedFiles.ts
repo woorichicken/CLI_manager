@@ -1,24 +1,36 @@
 import { spawn, type ChildProcess } from 'child_process'
+import { isAbsolute, resolve } from 'path'
 
 export const FILE_OPEN_WAIT_MS = 10_000
+const WAIT_STEPS = 20
+/** A step that took this much longer was one in which the app was busy: an answer may be here and not taken yet. */
+const STEP_LATE_MS = 100
 const IDLE_END_MS = 30_000
 const HELPER_THREADS = 16
 const MOST_HELPERS = 4
 
-/** Runs in the helper, as Node's `-e`. Kind and size are told from the opened file, so one swapped in after a look is not read. */
+/**
+ * Runs in the helper, as Node's `-e`. What is no file, or too large, is told without opening it (a folder may not be
+ * readable); kind and size are then told again from the opened file, so one swapped in after that look is not read.
+ */
 const HELPER_SCRIPT = `
 const { constants, promises: fs, realpath } = require('fs')
 const { promisify } = require('util')
+const refusal = (stat, { most, headOnly }) =>
+    !stat.isFile() ? { kind: 'other' } : stat.size > most && !headOnly ? { kind: 'too_large', size: stat.size } : null
 const work = {
+    kind: ({ path }) => fs.stat(path).then((stat) => (stat.isFile() ? 'file' : 'other'), () => 'missing'),
     realpath: ({ path }) => promisify(realpath)(path),
     list: async ({ path }) => (await fs.readdir(path, { withFileTypes: true })).map((entry) => ({ name: entry.name, folder: entry.isDirectory() })),
-    read: async ({ path, most, links, headOnly }) => {
-        if (links && !(await fs.stat(path)).isFile()) return { kind: 'other' }
+    read: async (asked) => {
+        const { path, most, links } = asked
+        const refused = refusal(await (links ? fs.stat(path) : fs.lstat(path)), asked)
+        if (refused) return refused
         const file = await fs.open(path, constants.O_RDONLY | constants.O_NONBLOCK | (links ? 0 : constants.O_NOFOLLOW))
         try {
             const stat = await file.stat()
-            if (!stat.isFile()) return { kind: 'other' }
-            if (stat.size > most && !headOnly) return { kind: 'too_large', size: stat.size }
+            const swapped = refusal(stat, asked)
+            if (swapped) return swapped
             const bytes = Buffer.alloc(Math.min(stat.size, most))
             let at = 0
             while (at < bytes.length) {
@@ -82,11 +94,14 @@ interface NamedFilesOptions {
     start?: () => ChildProcess
 }
 
-/** The app's own executable as Node: a Finder launch has no `node` on PATH. */
-function startHelper(): ChildProcess {
-    return spawn(process.execPath, ['-e', HELPER_SCRIPT], {
+/**
+ * The app's own executable as Node: a Finder launch has no `node` on PATH. Nothing of the app's environment goes with
+ * it: Node would run what NODE_OPTIONS names.
+ */
+export function startHelper(nodeOptions: string[] = []): ChildProcess {
+    return spawn(process.execPath, [...nodeOptions, '-e', HELPER_SCRIPT], {
         cwd: '/',
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', UV_THREADPOOL_SIZE: String(HELPER_THREADS) },
+        env: { ELECTRON_RUN_AS_NODE: '1', UV_THREADPOOL_SIZE: String(HELPER_THREADS) },
         stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
         serialization: 'advanced'
     })
@@ -106,6 +121,11 @@ export class NamedFiles {
 
     constructor(private readonly options: NamedFilesOptions = {}) {}
 
+    /** What is there, links followed; it is not opened. */
+    kind(path: string): Promise<'file' | 'other' | 'missing'> {
+        return this.ask('kind', { path })
+    }
+
     realpath(path: string): Promise<string> {
         return this.ask('realpath', { path })
     }
@@ -122,25 +142,35 @@ export class NamedFiles {
         return this.alive.size
     }
 
-    private async ask<T>(name: string, input: object): Promise<T> {
+    private async ask<T>(name: string, asked: { path: string }): Promise<T> {
+        const input = { ...asked, path: isAbsolute(asked.path) ? asked.path : resolve(asked.path) }
         const waitMs = this.options.waitMs ?? FILE_OPEN_WAIT_MS
         const helper = this.helper()
         if (!helper) throw new FileNotOpenedError('could not be opened: other files are still waiting to open. Look for a permission window on the Mac that has the file, then try again')
         const id = ++this.asked
         clearTimeout(helper.idle)
-        return new Promise<T>((resolve, reject) => {
-            const late = setTimeout(() => {
-                this.retire(helper)
-                settle({ error: new FileNotOpenedError(lateBy(waitMs)) })
-            }, waitMs)
+        return new Promise<T>((done, reject) => {
+            const stepMs = waitMs / WAIT_STEPS
+            let steps = 0
+            let step: ReturnType<typeof setTimeout>
+            const wait = (): void => {
+                const from = performance.now()
+                step = setTimeout(() => {
+                    const wasBusy = performance.now() - from > stepMs + STEP_LATE_MS
+                    if (++steps < WAIT_STEPS || wasBusy) return wait()
+                    this.retire(helper)
+                    settle({ error: new FileNotOpenedError(lateBy(waitMs)) })
+                }, stepMs)
+            }
             const settle: Waiting['settle'] = (answer) => {
-                clearTimeout(late)
+                clearTimeout(step)
                 helper.waiting.delete(id)
                 if (helper.waiting.size === 0) this.rest(helper)
                 if ('error' in answer) reject(answer.error)
-                else resolve(answer.value as T)
+                else done(answer.value as T)
             }
             helper.waiting.set(id, { settle })
+            wait()
             helper.child.send({ id, name, input }, (error) => {
                 if (error) this.lost(helper)
             })
@@ -155,7 +185,7 @@ export class NamedFiles {
     }
 
     private started(): Helper {
-        const helper: Helper = { child: (this.options.start ?? startHelper)(), waiting: new Map(), retired: false }
+        const helper: Helper = { child: (this.options.start?.() ?? startHelper()), waiting: new Map(), retired: false }
         this.alive.add(helper)
         helper.child.on('message', (message) => this.answered(helper, message as { id: number; value?: unknown; failure?: { code?: string; message: string } }))
         helper.child.on('error', () => this.lost(helper))

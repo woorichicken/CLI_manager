@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { ChevronRight, Globe, X } from 'lucide-react'
 import type { DocPane } from '../../utils/docPanes'
 import { HtmlDocView, type DocLeaveGuard } from './HtmlDocView'
+import { openOutside } from '../../utils/openOutside'
 
 interface DocSplitPaneProps {
     paneId: string
@@ -83,7 +84,7 @@ export function DocSplitPane({ paneId, pane, isActive, wide, className = '', lea
                     data-testid="doc-pane-browser"
                     onClick={(event) => {
                         event.stopPropagation()
-                        void window.api.openChatPath(pane.path, pane.sessionId)
+                        void openOutside(pane.path, pane.sessionId)
                     }}
                     className="p-1 shrink-0 hover:bg-white/10 rounded transition-colors text-gray-400 hover:text-white"
                     title="Open in browser"

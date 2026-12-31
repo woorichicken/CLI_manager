@@ -133,7 +133,7 @@ import { CronStore } from './CronStore'
 import { CronService, CRON_MADE_IN_WINDOW, LOOP_TYPE_NOTES } from './CronService'
 import { BotService, botHomeWorkspaceFinder, botItemCounter, botSessionsIn, samePlace } from './BotService'
 import type { ShrinkPng } from './botProfile'
-import { FileNotOpenedError, namedFiles } from './namedFiles'
+import { namedFiles } from './namedFiles'
 import { botsRoot } from './botHomes'
 import { BotWebhooks } from './BotWebhooks'
 import { BOT_FILE_CHANGED_CODE, botResumeCommand, wakeUnconfirmed, type BotDetails, type BotSaveResult } from '../shared/bots'
@@ -6224,12 +6224,7 @@ app.whenReady().then(async () => {
         }
     })
 
-    const isMissing = (error: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
-    const unreadWords = (error: unknown): string => (isMissing(error) ? 'File not found' : (error as Error).message)
-    const namedPathExists = (target: string): Promise<boolean> => namedFiles.realpath(target).then(() => true, (error) => {
-        if (error instanceof FileNotOpenedError) throw error
-        return false
-    })
+    const isThere = async (target: string): Promise<boolean> => (await namedFiles.kind(target)) !== 'missing'
 
     // Read file content for preview
     ipcMain.handle('read-file-content', async (
@@ -6238,12 +6233,13 @@ app.whenReady().then(async () => {
         maxSize: number = 500000  // 500KB limit
     ): Promise<{ success: boolean; content?: string; error?: string; size?: number }> => {
         try {
+            if (!(await isThere(filePath))) return { success: false, error: 'File not found' }
             const file = await namedFiles.read({ path: filePath, most: maxSize, links: true })
             if (file.kind === 'other') return { success: false, error: 'Not a file' }
             if (file.kind === 'too_large') return { success: false, error: `File too large (${Math.round(file.size / 1024)}KB)`, size: file.size }
             return { success: true, content: file.bytes.toString('utf-8'), size: file.size }
         } catch (error) {
-            return { success: false, error: unreadWords(error) }
+            return { success: false, error: (error as Error).message }
         }
     })
 
@@ -6254,6 +6250,7 @@ app.whenReady().then(async () => {
         maxSize: number = 10000000  // 10MB limit for images
     ): Promise<{ success: boolean; data?: string; mimeType?: string; error?: string; size?: number }> => {
         try {
+            if (!(await isThere(filePath))) return { success: false, error: 'File not found' }
             const file = await namedFiles.read({ path: filePath, most: maxSize, links: true })
             if (file.kind === 'other') return { success: false, error: 'Not a file' }
             if (file.kind === 'too_large') return { success: false, error: `Image too large (${Math.round(file.size / 1024 / 1024)}MB)`, size: file.size }
@@ -6274,7 +6271,7 @@ app.whenReady().then(async () => {
 
             return { success: true, data: file.bytes.toString('base64'), mimeType, size: file.size }
         } catch (error) {
-            return { success: false, error: unreadWords(error) }
+            return { success: false, error: (error as Error).message }
         }
     })
 
@@ -6285,19 +6282,19 @@ app.whenReady().then(async () => {
         else if (target === '~') target = os.homedir()
         if (!path.isAbsolute(target)) {
             const relative = path.resolve(baseCwd, target)
-            return (await namedPathExists(relative)) ? relative : null
+            return (await isThere(relative)) ? relative : null
         }
-        if (await namedPathExists(target)) return target
+        if (await isThere(target)) return target
         const underProject = path.join(baseCwd, target)
-        return (await namedPathExists(underProject)) ? underProject : null
+        return (await isThere(underProject)) ? underProject : null
     }
 
-    /** The file or folder to hand to the Mac's own app: no `path` when it is not what its name says (a link or an alias leads anywhere). */
-    async function fileItself(target: string): Promise<{ path: string | null; isFile: boolean }> {
+    /** The file or folder to hand to the Mac's own app, or null when it is not what its name says (a link or an alias leads anywhere). */
+    async function fileItself(target: string): Promise<string | null> {
         const real = await namedFiles.realpath(target)
+        if (!isWhatItsNameSays(target, real)) return null
         const head = await namedFiles.read({ path: real, most: FINDER_ALIAS_HEAD_BYTES, links: false, headOnly: true })
-        const itself = isWhatItsNameSays(target, real) && !(head.kind === 'file' && isFinderAlias(head.bytes))
-        return { path: itself ? real : null, isFile: head.kind === 'file' }
+        return head.kind === 'file' && isFinderAlias(head.bytes) ? null : real
     }
 
     /** ⌘-click on a path in the terminal: pictures and documents in the Mac's own app, everything else in the editor. */
@@ -6318,9 +6315,8 @@ app.whenReady().then(async () => {
         try {
             const target = await resolveOpenTarget(filePath, baseCwd)
             if (!target) return { success: false, error: `File not found: ${filePath}` }
-            const found = await fileItself(target)
-            if (!found.isFile) return { success: false, error: `Not a file: ${filePath}` }
-            itself = found.path
+            if ((await namedFiles.kind(target)) !== 'file') return { success: false, error: `Not a file: ${filePath}` }
+            itself = await fileItself(target)
         } catch (e) {
             return { success: false, error: (e as Error).message }
         }
@@ -7264,17 +7260,22 @@ app.whenReady().then(async () => {
     // A file the chat names that the preview cannot show (a PDF, a video): the Mac's own app for it.
     ipcMain.handle('chat-open-path', async (_e, target: unknown, sessionId?: unknown): Promise<{ success: boolean; error?: string }> => {
         if (typeof target !== 'string' || !path.isAbsolute(target)) return { success: false, error: 'File not found' }
-        let itself: string | null
         try {
-            itself = (await fileItself(target)).path
+            if (!(await isThere(target))) return { success: false, error: 'File not found' }
         } catch (error) {
-            return { success: false, error: unreadWords(error) }
+            return { success: false, error: (error as Error).message }
         }
         // A web page goes through Artifact Dock when it is there: Chrome's new tab would be closed as a duplicate (fc98b340).
         const extension = path.extname(target).slice(1).toLowerCase()
         if (BROWSER_PAGE_EXTENSIONS.has(extension)) {
             const { socketPath } = dockLocation(process.env, process.platform, os.homedir())
             if ((await openInDock(socketPath, target, typeof sessionId === 'string' ? sessionId : undefined)) === 'opened') return { success: true }
+        }
+        let itself: string | null
+        try {
+            itself = await fileItself(target)
+        } catch (error) {
+            return { success: false, error: (error as Error).message }
         }
         if (!itself) {
             shell.showItemInFolder(target)

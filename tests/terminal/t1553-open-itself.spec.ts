@@ -40,6 +40,12 @@ test('T1553 pictures and documents open in the Mac\'s own app only when they are
     link('latest.png', 'real.docx')
     link('latest.dmg', 'a.dmg')
     link('here', 'folder')
+    fs.writeFileSync(at('sealed.txt'), 'x', { mode: 0o000 })
+    link('link-sealed.pdf', 'sealed.txt')
+    fs.mkdirSync(at('locked'), { mode: 0o000 })
+    fs.mkdirSync(at('shut'))
+    fs.writeFileSync(at('shut/in.txt'), 'x')
+    fs.chmodSync(at('shut'), 0o000)
 
     const editorLog = at('editor.log')
     fs.writeFileSync(at('editor.sh'), `#!/bin/sh\necho "$2" >> '${editorLog}'\n`, { mode: 0o755 })
@@ -73,4 +79,13 @@ test('T1553 pictures and documents open in the Mac\'s own app only when they are
     // every kind it opened before, it still opens
     const before = { ...itself, 'a.zip': 'open a.zip', 'a.dmg': 'open a.dmg', 'latest.dmg': 'open a.dmg', 'notes.md': 'open notes.md', 'page.html': 'open page.html', folder: 'open folder', here: 'open folder' }
     for (const [name, asked] of Object.entries(before)) expect.soft(await press('openChatPath', name), name).toBe(asked)
+    // what may not be read is told by its name and kind, without being opened
+    expect.soft(await press('openChatPath', 'locked')).toBe('open locked')
+    expect.soft(await press('openChatPath', 'link-sealed.pdf')).toBe('show link-sealed.pdf')
+    expect.soft(await press('openTerminalFileLink', 'link-sealed.pdf')).toBe('edit link-sealed.pdf')
+    const preview = (name: string) => page.evaluate((file) => window.api.readFileContent(file), at(name))
+    expect.soft(await preview('shut/in.txt')).toEqual({ success: false, error: 'File not found' })
+    expect.soft(await preview('none.txt')).toEqual({ success: false, error: 'File not found' })
+    fs.chmodSync(at('shut'), 0o700)
+    fs.chmodSync(at('locked'), 0o700)
 })

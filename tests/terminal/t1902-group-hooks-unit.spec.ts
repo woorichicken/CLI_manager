@@ -53,7 +53,7 @@ test('T1902 legacy hooks stay local until widened, only named group members rece
     expect(a.launch().snapshot('b')?.hooks).toEqual([copy])
     expect(a.hooks.create({ ...all, for: { roles: ['lead'], sessionIds: ['lead'] } }, person).ok).toBe(false)
     expect(a.hooks.create({ ...all, macs: ['x'] }, person).ok).toBe(false)
-    expect((await a.hooks.withFiles('@/etc/hosts', () => a.hooks.create({ ...all, text: '@/etc/hosts' }, person))).ok).toBe(false)
+    expect((await a.hooks.changeWithFiles({ change: 'create', input: { ...all, text: '@/etc/hosts' } }, person)).ok).toBe(false)
     a.group.members = []
     expect(a.hooks.create(all, person).ok).toBe(false)
     expect(a.hooks.snapshot('b')).toBeNull()
@@ -62,7 +62,7 @@ test('T1902 legacy hooks stay local until widened, only named group members rece
 test('T1902 a recipient uses its own files and one matching local session even with no owner app', async () => {
     const a = mac('a'), b = mac('b')
     fs.writeFileSync(path.join(a.home, 'notes.md'), 'origin words')
-    const id = idOf(await a.hooks.withFiles('@~/notes.md', () => a.hooks.create({ ...all, text: 'first\n@~/notes.md\nlast', for: { bots: ['bot'], roles: ['lead'], tags: ['review'] } }, agent)))
+    const id = idOf(await a.hooks.changeWithFiles({ change: 'create', input: { ...all, text: 'first\n@~/notes.md\nlast', for: { bots: ['bot'], roles: ['lead'], tags: ['review'] } } }, agent))
     const packet = a.hooks.snapshot('b')!
     expect(JSON.stringify(packet)).not.toContain('origin words')
     expect(b.hooks.accept('a', packet)).toBe(true)

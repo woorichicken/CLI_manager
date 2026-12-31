@@ -87,7 +87,17 @@ interface FileWanted {
     homeOnly: boolean
 }
 
+type ReadFiles = Map<string, ReadFile>
+
 const fileKey = ({ path, homeOnly }: FileWanted): string => `${homeOnly ? 'shared' : 'local'}:${path}`
+const filesOf = (hook: TextHookContent): FileWanted[] => textHookFiles(hook.text).map((path) => ({ path, homeOnly: shared(hook) }))
+
+/** A change needs these files read first; nothing has been changed. `hook` is the one it is for, as it is now. */
+class FilesUnread extends Error {
+    constructor(readonly files: FileWanted[], readonly hook?: TextHook) {
+        super('The files of this hook have not been read.')
+    }
+}
 
 interface Added {
     at: number
@@ -102,6 +112,13 @@ const isRemoved = (hook: TextHook): boolean => hook.change.what === 'removed'
 
 function contentOf({ name, enabled, when, target, text, macs = 'local', groupId }: TextHookContent): TextHookContent {
     return { name, enabled, when, target, text, macs, ...(groupId ? { groupId } : {}) }
+}
+
+/** Whether a part of the hook that `input` sets is another now than when it was asked. */
+function editedSince(input: Record<string, unknown>, asked: TextHook, now: TextHook): boolean {
+    const [before, after] = [contentOf(asked), contentOf(now)]
+    const parts = { name: 'name', enabled: 'enabled', when: 'when', for: 'target', text: 'text', macs: 'macs' } as const
+    return Object.entries(parts).some(([field, part]) => input[field] !== undefined && !isDeepStrictEqual(before[part], after[part]))
 }
 
 const MAC_ICONV_SUBSTITUTIONS = /(?:\xf4[\x90-\xbf]|[\xf5-\xf7][\x80-\xbf]|\xf8[\x88-\xbf][\x80-\xbf]|[\xf9-\xfb][\x80-\xbf]{2}|\xfc[\x84-\xbf][\x80-\xbf]{2}|\xfd[\x80-\xbf]{3})[\x80-\xbf]{2}/g
@@ -129,7 +146,6 @@ export class TextHooks {
     private depth = 0
     private problem: string | undefined
     private readonly folder: string
-    private readonly read = new Map<string, ReadFile>()
 
     constructor(private readonly deps: TextHooksDeps) {
         this.folder = join(deps.root, 'text-hooks')
@@ -200,7 +216,7 @@ export class TextHooks {
         return [...local, ...others]
     }
 
-    state(): TextHooksState {
+    state(files: ReadFiles = new Map()): TextHooksState {
         return this.fromOutside(() => {
             const added = this.readAdded()
             const sessions = this.deps.sessions()
@@ -211,7 +227,7 @@ export class TextHooks {
             const copies = new Map(this.group.lists.map(list => [list.ownerId, list]))
             const views = this.rows().map(({ hook, owner }): TextHookView => {
                 const id = this.group.executionId(owner, hook.id)
-                const view = this.view(hook, added.filter(row => row.hookId === id), sessions, names)
+                const view = this.view(hook, files, added.filter(row => row.hookId === id), sessions, names)
                 if (owner) view.ownerId = owner
                 if (shared(hook)) {
                     view.muted = this.group.muted(owner, hook.id)
@@ -245,55 +261,54 @@ export class TextHooks {
     }
 
     /** `state` with every file the hooks name read now. */
-    async stateWithFiles(): Promise<TextHooksState> {
-        await this.readRows()
-        return this.state()
+    stateWithFiles(): Promise<TextHooksState> {
+        return this.withFiles([], (files) => this.state(files))
     }
 
-    /** `change` once the files it checks have been read. */
+    /**
+     * `change` with the files it checks read. It may wait for them: what is checked is the hook as it is after that, and
+     * an edit does not write over what was saved meanwhile.
+     */
     async changeWithFiles(request: HookRequest, who: TextHookWho): Promise<TextHookResult> {
-        return this.withFiles(this.textToCheck(request), () => this.change(request, who))
-    }
-
-    /** A change's result with its hook's files as they are now: the change itself does not wait for other hooks' files. */
-    async resultWithFiles(result: TextHookResult): Promise<TextHookResult> {
-        if (!result.ok || !result.hook) return result
-        const { id, ownerId, rev } = result.hook
-        await this.readRows()
-        return { ...result, hook: this.state().hooks.find((row) => row.id === id && row.ownerId === ownerId && row.rev === rev) ?? result.hook }
-    }
-
-    /** Runs `work`, which checks this text, once the files the text names have been read. */
-    async withFiles<T>(text: string, work: () => T): Promise<T> {
-        const scopes = this.group.group ? [false, true] : [false]
-        const wanted = textHookFiles(text).flatMap((path) => scopes.map((homeOnly) => ({ path, homeOnly })))
-        if (wanted.length > 0) await this.readFiles(wanted)
-        return work()
-    }
-
-    private textToCheck({ change, id, input }: HookRequest): string {
-        if (change !== 'create' && change !== 'update') return ''
-        const hook = this.hooks.find((one) => one.id === id)
-        if (typeof input.text === 'string' && input.text !== hook?.text) return input.text
-        return hook && (input.macs !== undefined || (shared(hook) && !hook.groupId)) ? hook.text : ''
-    }
-
-    /** Again for a hook that was added while the files were being read. */
-    private async readRows(): Promise<void> {
-        const done = new Set<string>()
+        const files: ReadFiles = new Map()
+        let asked: TextHook | undefined
         for (;;) {
-            const wanted = this.fromOutside(() => this.rows())
-                .flatMap(({ hook }) => textHookFiles(hook.text).map((path) => ({ path, homeOnly: shared(hook) })))
-                .filter((file) => !done.has(fileKey(file)))
-            if (wanted.length === 0) return
-            for (const file of wanted) done.add(fileKey(file))
-            await this.readFiles(wanted)
+            try {
+                return this.change(request, who, files, asked)
+            } catch (error) {
+                if (!(error instanceof FilesUnread)) throw error
+                asked ??= error.hook
+                await this.readFiles(error.files, files)
+            }
         }
     }
 
-    private async readFiles(wanted: FileWanted[]): Promise<void> {
+    /** A change's result with its hook's files. Every hook's are read: which hooks are left out goes by all their lengths. */
+    async resultWithFiles(result: TextHookResult): Promise<TextHookResult> {
+        if (!result.ok || !result.hook) return result
+        const { hook } = result
+        return this.withFiles([hook], (files) => {
+            const now = this.state(files).hooks.find((row) => row.id === hook.id && row.ownerId === hook.ownerId && row.rev === hook.rev)
+            return { ...result, hook: now ?? { ...hook, ...this.sizeOf(hook, files) } }
+        })
+    }
+
+    /** Says it once the files of every hook, and of `more`, have been read: again for one that came meanwhile. */
+    private async withFiles<T>(more: TextHook[], say: (files: ReadFiles) => T): Promise<T> {
+        const files: ReadFiles = new Map()
+        for (;;) {
+            const step = this.fromOutside(() => {
+                const unread = [...this.rows().map(({ hook }) => hook), ...more].flatMap(filesOf).filter((file) => !files.has(fileKey(file)))
+                return unread.length > 0 ? { unread } : { said: say(files) }
+            })
+            if ('said' in step) return step.said as T
+            await this.readFiles(step.unread, files)
+        }
+    }
+
+    private async readFiles(wanted: FileWanted[], into: ReadFiles): Promise<void> {
         const files = new Map(wanted.map((file) => [fileKey(file), file]))
-        await Promise.all([...files].map(async ([key, file]) => this.read.set(key, await this.readFile(file))))
+        await Promise.all([...files].map(async ([key, file]) => into.set(key, await this.readFile(file))))
     }
 
     snapshot(id: string): HookSnapshot | null {
@@ -353,7 +368,8 @@ export class TextHooks {
         this.deps.onChange()
     }
 
-    change(request: HookRequest, who: TextHookWho): TextHookResult {
+    /** Throws FilesUnread, with nothing changed, when it needs a file that is not in `files`. `asked`: its hook when it was first asked. */
+    change(request: HookRequest, who: TextHookWho, files: ReadFiles = new Map(), asked?: TextHook): TextHookResult {
         return this.fromOutside(() => {
             const { change, id, input, rev, ownerId = this.group.me } = request
             const remote = who.macId !== this.group.me ? who.macId : undefined
@@ -379,11 +395,11 @@ export class TextHooks {
             }
             if (ownerId !== this.group.me) return { ok: false, status: 403, message: 'Ask the Mac that owns this hook.' }
             let result: TextHookResult
-            if (change === 'create') result = this.create(input, who)
+            if (change === 'create') result = this.create(input, who, files)
             else {
                 if (!id || !hook) return { ok: false, status: 404, message: 'No such hook.' }
                 if ((shared(hook) && !rev) || (rev !== undefined && hook.rev !== rev)) return conflict()
-                if (change === 'update') result = this.update(id, input, who, rev)
+                if (change === 'update') result = this.update(id, input, who, rev, files, asked)
                 else if (change === 'remove') result = this.remove(id, who, rev)
                 else if (change === 'undo') result = this.undo(id, who, rev)
                 else return { ok: false, message: 'Unknown hook change.' }
@@ -394,7 +410,7 @@ export class TextHooks {
         })
     }
 
-    private checked(input: Record<string, unknown>, hook?: TextHook) {
+    private checked(input: Record<string, unknown>, files: ReadFiles, hook?: TextHook) {
         const { macs: wanted, ...fields } = input
         const result = checkTextHook(fields, hook)
         if (!result.ok) return result
@@ -411,7 +427,9 @@ export class TextHooks {
             if (problem) return failure(problem)
         }
         if (content.text !== hook?.text || (shared(content) && !hook?.groupId)) {
-            const refused = this.filesProblem(content.text, shared(content))
+            const unread = hasUnclosedFile(content.text) ? [] : filesOf(content).filter((file) => !files.has(fileKey(file)))
+            if (unread.length > 0) throw new FilesUnread(unread, hook)
+            const refused = this.filesProblem(content, files)
             if (refused) return failure(refused)
         }
         return { ok: true as const, value: content }
@@ -422,9 +440,9 @@ export class TextHooks {
         return { via: who.via, ...(who.by ? { by: who.by } : {}), ...(macId ? { macId } : {}) }
     }
 
-    create(input: Record<string, unknown>, who: TextHookWho): TextHookResult {
+    create(input: Record<string, unknown>, who: TextHookWho, files: ReadFiles = new Map()): TextHookResult {
         return this.fromOutside(() => {
-            const content = this.checked(input)
+            const content = this.checked(input, files)
             if (!content.ok) return content
             const live = this.hooks.filter(hook => !isRemoved(hook))
             if (who.via === 'api') {
@@ -438,14 +456,15 @@ export class TextHooks {
         })
     }
 
-    update(id: string, input: Record<string, unknown>, who: TextHookWho, rev?: string): TextHookResult {
+    update(id: string, input: Record<string, unknown>, who: TextHookWho, rev?: string, files: ReadFiles = new Map(), asked?: TextHook): TextHookResult {
         return this.fromOutside(() => {
             const hook = this.live(id)
             if (rev !== undefined && rev !== hook?.rev) return conflict()
             if (!hook) return failure('No such hook. It may have been removed.')
-            const content = this.checked(input, hook)
+            const content = this.checked(input, files, hook)
             if (!content.ok) return content
             if (isDeepStrictEqual(content.value, contentOf(hook))) return { ok: true, id }
+            if (asked && editedSince(input, asked, hook)) return conflict()
             const { groupId: _old, ...current } = hook
             return this.replace({ ...current, ...content.value, before: contentOf(hook), change: { what: 'changed', ...this.author(who), at: this.now() } })
         })
@@ -669,14 +688,11 @@ export class TextHooks {
         }
     }
 
-    private fileOf(path: string, homeOnly: boolean): ReadFile {
-        return this.read.get(fileKey({ path, homeOnly })) ?? { problem: 'has not been read yet' }
-    }
-
     /** Why this text cannot be saved. */
-    private filesProblem(text: string, homeOnly: boolean): string | null {
+    private filesProblem(content: TextHookContent, read: ReadFiles): string | null {
+        const { text } = content
         if (hasUnclosedFile(text)) return 'A file after @" has no closing ".'
-        const files = textHookFiles(text).map((path) => ({ path, ...this.fileOf(path, homeOnly) }))
+        const files = filesOf(content).map((file) => ({ path: file.path, ...read.get(fileKey(file)) }))
         const bad = files.find((file) => file.problem)
         if (bad) return `${bad.path} ${bad.problem}.`
         const characters = this.countCharacters(text, files)
@@ -707,23 +723,27 @@ export class TextHooks {
         return out
     }
 
-    private view(hook: TextHook, added: Added[], sessions: TextHookSession[], names: Map<string, string>): TextHookView {
+    /** The hook's files and how long it is with them, as the script adds it. */
+    private sizeOf(hook: TextHook, read: ReadFiles): Pick<TextHookView, 'files' | 'characters' | 'tooLong'> {
         const groupHook = shared(hook)
         const lastPart = textHookParts(hook.text).at(-1)
         let trimmed = 0
-        const files = textHookFiles(hook.text).map((path): TextHookFile => {
-            const { problem, characters, printed, lineEndsAtEnd } = this.fileOf(path, groupHook)
+        const files = filesOf(hook).map((file): TextHookFile => {
+            const { path } = file
+            const { problem, characters, printed, lineEndsAtEnd } = read.get(fileKey(file)) ?? {}
             if (!groupHook && lineEndsAtEnd !== undefined && lastPart && 'file' in lastPart && lastPart.file === path) trimmed = lineEndsAtEnd
             return { path, ...(characters === undefined ? {} : { characters: printed ?? characters }), ...(problem ? { problem } : {}) }
         })
         const characters = this.countCharacters(hook.text, files) - trimmed
+        return { files, characters, tooLong: (groupHook && characters > TEXT_HOOK_MAX_CHARACTERS) || printedLength({ name: hook.name, characters }) > TEXT_HOOK_SESSION_CHARACTERS }
+    }
+
+    private view(hook: TextHook, files: ReadFiles, added: Added[], sessions: TextHookSession[], names: Map<string, string>): TextHookView {
         const last = added.at(-1)
         const session = last && names.get(last.sessionId)
         return {
             ...hook,
-            files,
-            characters,
-            tooLong: (groupHook && characters > TEXT_HOOK_MAX_CHARACTERS) || printedLength({ name: hook.name, characters }) > TEXT_HOOK_SESSION_CHARACTERS,
+            ...this.sizeOf(hook, files),
             leftOut: 0,
             sessions: sessions.filter((one) => textHookIsFor(hook.target, one)).length,
             added: {

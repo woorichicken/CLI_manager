@@ -24,7 +24,7 @@ function fixture() {
         install: () => ({}), onChange: () => undefined
     })
     const add = async (name: string, text: string, macs?: 'group') => {
-        expect(await hooks.withFiles(text, () => hooks.create({ name, text, ...(macs ? { macs } : {}), for: { all: true } }, { via: 'app' }))).toMatchObject({ ok: true })
+        expect(await hooks.changeWithFiles({ change: 'create', input: { name, text, ...(macs ? { macs } : {}), for: { all: true } } }, { via: 'app' })).toMatchObject({ ok: true })
     }
     const run = (script = hooks.scriptPath, when = 'compact') => {
         const result = spawnSync('/bin/sh', [script, when], {
@@ -134,7 +134,7 @@ test('T1905 invalid UTF-8 in a shared file is refused on save and reported on ea
     const invalid = Buffer.from([0x80, 0xff])
     const { add, compact, hooks } = fixture()
     fs.writeFileSync(file, invalid)
-    const result = await hooks.withFiles('@~/bad.txt', () => hooks.create({ name: 'Rules', text: '@~/bad.txt', for: { all: true }, macs: 'group' }, { via: 'app' }))
+    const result = await hooks.changeWithFiles({ change: 'create', input: { name: 'Rules', text: '@~/bad.txt', for: { all: true }, macs: 'group' } }, { via: 'app' })
     expect(result).toMatchObject({ ok: false, message: '~/bad.txt is not a UTF-8 text file.' })
     expect((await hooks.stateWithFiles()).hooks).toEqual([])
     fs.writeFileSync(file, '유효한 글자 \uFFFD')

@@ -4365,18 +4365,18 @@ export class ControlApiService {
         }
         const who: TextHookWho = { via: 'api', by: (caller && this.listSessionsForHooks().get(caller)) || client }
         const request = { change, id, ownerId: owner, rev, input }
-        const result = this.deps.changeTextHook && !forwarded ? await this.deps.changeTextHook(request, who) : await store.resultWithFiles(await store.changeWithFiles(request, who))
+        const result = this.deps.changeTextHook && !forwarded ? await this.deps.changeTextHook(request, who) : await store.changeWithFiles(request, who)
         if (!result.ok) {
             const status = result.status ?? 400
             const code = status === 409 ? ITEM_CHANGED_CODE : status === 404 ? 'unknown_hook' : status === 403 ? 'forbidden' : status >= 500 ? 'unavailable' : 'bad_request'
             throw new ControlApiError(status, code, result.message)
         }
-        const { hooks, problem, receiving } = store.state()
+        const { hook } = (await store.resultWithFiles(result)) as { hook?: TextHookView }
+        const { problem, receiving } = store.state()
         const warning = problem ? { problem } : {}
         if (change === 'receive') return { receiving: receiving ?? true, ...warning }
         if (change === 'recover') return { recovered: true, ...warning }
-        if (result.scope && !result.hook && !forwarded) return { hook: result.scope, ...warning }
-        const hook = hooks.find((one) => one.id === result.id && (!owner || one.ownerId === owner)) ?? result.hook
+        if (result.scope && !hook && !forwarded) return { hook: result.scope, ...warning }
         if (!hook) throw new ControlApiError(502, 'unavailable', 'Read the hook list before making another change.')
         if (forwarded && !localHook(hook)) throw denied
         return { hook: forwarded ? forwardedHook(hook) : withHookScope(hook), ...warning }

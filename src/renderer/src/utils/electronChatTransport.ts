@@ -5,6 +5,7 @@ import { getSessionCatalog, sessionMentionsFor } from './sessionMentions'
 import { isKnownRemoteBot } from '../hooks/useRemoteBots'
 import { chatStars } from './starred'
 import { openInBrowserTab } from './openInBrowserTab'
+import { openOutside } from './openOutside'
 
 /**
  * The Chat view's transport inside the Electron app: main's ConversationService
@@ -164,7 +165,7 @@ export const electronChatTransport: ChatTransport = {
     onPluginTriggersChanged: (callback) => window.api.onPluginsChanged(callback),
     openFile(sessionId, path, line, mode, hostPath) {
         if (fileOpener) fileOpener(path, line, sessionId, mode, hostPath)
-        else if (mode !== 'local-preview') void window.api.openChatPath(path, sessionId)
+        else if (mode !== 'local-preview') void openOutside(path, sessionId)
     },
     openLink(url) {
         if (/^(https?:|mailto:)/i.test(url)) void window.api.openExternal(url)

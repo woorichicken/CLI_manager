@@ -3,6 +3,7 @@ import { FilePreview } from './FilePreview'
 import { setChatFileOpener } from '../utils/electronChatTransport'
 import { commentInDraft } from './ChatView/draftStore'
 import { BROWSER_PAGE_EXTENSIONS, SYSTEM_TYPES } from '../../../shared/fileKinds'
+import { openOutside } from '../utils/openOutside'
 
 function messageBoxBeside(link: HTMLElement | null): HTMLElement | null {
     const chat = link?.closest('.chat-view')
@@ -33,7 +34,7 @@ export function ChatFilePreview({ openInApp = true, onSideBySide, sideBySideBloc
         setChatFileOpener((path, line, sessionId, mode, hostPath) => {
             const extension = path.split('/').pop()?.split('.').pop()?.toLowerCase() ?? ''
             if (mode !== 'local-preview' && (!openInApp || SYSTEM_TYPES.has(extension) || mode === 'outside')) {
-                void window.api.openChatPath(path, sessionId)
+                void openOutside(path, sessionId)
                 return
             }
             // a line asked for is a place in the source (as the preview opens it)
@@ -73,7 +74,7 @@ export function ChatFilePreview({ openInApp = true, onSideBySide, sideBySideBloc
                 void window.api.openFileInEditor(target.path, '/', target.line)
                 close()
             }}
-            onOpenInBrowser={() => void window.api.openChatPath(target.path, target.sessionId)}
+            onOpenInBrowser={() => void openOutside(target.path, target.sessionId)}
             onSideBySide={webPage && onSideBySide ? (source) => {
                 if (onSideBySide({ path: target.path, line: target.line, source, sessionId: target.sessionId })) close()
             } : undefined}

@@ -3,6 +3,7 @@ import { execFileSync, spawn } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { HELD, holdInHelpers } from './fixtures/held-in-app'
 import { closeApp, launchAppWithWorkspaces, type LaunchResult } from './helpers'
 
 /**
@@ -10,7 +11,6 @@ import { closeApp, launchAppWithWorkspaces, type LaunchResult } from './helpers'
  * and the API go on, and the picture is refused in its time with the threads still held.
  */
 
-const HELD = path.join(__dirname, 'fixtures/held-open.cjs')
 const WAIT_MS = 10_000
 const QUICK_MS = 1500
 
@@ -50,8 +50,8 @@ test('T2080 with the app\'s four file threads held, a held bot picture is refuse
         const state = globalThis as { t2080Free?: boolean }
         for (const name of threads) files.open(name, 'r', (_error, fd) => files.close(fd))
         files.readFile(held, () => (state.t2080Free = true))
-        process.env.NODE_OPTIONS = `--require ${JSON.stringify(held)}`
     }, { threads: pipes.slice(0, 4), held: HELD })
+    await holdInHelpers(app)
 
     const from = Date.now()
     let answer: { status: number; json: { error?: { code: string; message: string } }; ms: number } | null = null

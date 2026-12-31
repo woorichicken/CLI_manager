@@ -8,6 +8,7 @@ import { HtmlDocView, type DocLeaveGuard } from './HtmlDoc/HtmlDocView'
 import './ChatView/chat.css'
 import { PreviewResizeHandles, useResizablePreview } from './FilePreviewResize'
 import { FilePreviewSelection, type FilePick } from './FilePreviewSelection'
+import { openOutside } from '../utils/openOutside'
 
 /** Files drawn as their words with `renderMarkdown` (the phone file panel's list, PhoneFilePanel MARKDOWN_NAME). */
 const MARKDOWN_NAME = /\.(?:md|mdx|markdown)$/i
@@ -134,7 +135,7 @@ export function FilePreview({ focusDocument, isOpen, onClose, filePath, relative
     }, [onClose])
     const openInBrowser = useCallback(() => {
         if (onOpenInBrowser) onOpenInBrowser()
-        else void window.api.openChatPath(filePath)
+        else void openOutside(filePath)
     }, [onOpenInBrowser, filePath])
     const [imageData, setImageData] = useState<{ data: string; mimeType: string } | null>(null)
     const [loading, setLoading] = useState(false)
@@ -147,7 +148,7 @@ export function FilePreview({ focusDocument, isOpen, onClose, filePath, relative
     const loadContent = useCallback(async () => {
         // a page reads itself (HtmlDocView): the 500 KB text limit is not the page's
         const load = ++latestLoad.current
-        if (!filePath || webPage) return
+        if (!filePath || webPage) return setLoading(false)
         const isLatest = (): boolean => load === latestLoad.current
 
         setLoading(true)
