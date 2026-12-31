@@ -5,8 +5,8 @@ import path from 'node:path'
 import { activateSession, closeApp, launchAppWithWorkspaces, resizeMainWindow } from './helpers'
 
 /**
- * T2077 in the app, at 900, 1100, 1200 (the window it opens with), 1220 and 1280: Bots and Leads are as wide as each other, and a checklist's Hide done and Delete are up at its title,
- * their words on screen, with «Add an item…» last. T2077_SHOTS=<dir> (+ T2077_LABEL) keeps pictures, dark and light; T2077_BEFORE=1 only those (an older build).
+ * T2077 in the app, at 520, 900, 1100, 1200 (the window it opens with), 1220 and 1280: Bots and Leads are as wide as each other, and a checklist's Hide done and Delete are up at its title,
+ * their words on screen, Delete neither beside nor under Copy for agent, with «Add an item…» last. T2077_SHOTS=<dir> (+ T2077_LABEL) keeps pictures, dark and light; T2077_BEFORE=1 only those (an older build).
  */
 
 const STEPS = ['Book the hall', 'Ask the neighbours for the long tables', 'Order the flowers', 'Print the programme', 'Rent the lamps', 'Call the baker about the bread', 'Choose the songs', 'Write the welcome', 'Collect the keys', 'Set out the chairs']
@@ -28,13 +28,13 @@ test('T2077 both screens in the app', async () => {
         const box = async (selector: string) => (await page.locator(selector).boundingBox())!
         const idle = new Map<number, unknown>()
         const each = async (name: string, check: (width: number) => Promise<void>, before?: () => Promise<void>): Promise<void> => {
-            for (const width of [1280, 1220, 1200, 1100, 900]) {
+            for (const width of [1280, 1220, 1200, 1100, 900, 520]) {
                 await resizeMainWindow(app, width, 800)
                 await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width)
                 await page.mouse.move(width / 2, 795)
                 await page.waitForTimeout(250)
                 await before?.()
-                for (const theme of process.env.T2077_SHOTS && [1280, 1200, 900].includes(width) ? ['light', 'dark'] : []) {
+                for (const theme of process.env.T2077_SHOTS && [1200, 900, 520].includes(width) ? ['light', 'dark'] : []) {
                     await page.evaluate((to) => { document.documentElement.classList.remove('dark', 'light'); document.documentElement.classList.add(to) }, theme)
                     await page.waitForTimeout(350)
                     await page.screenshot({ path: path.join(process.env.T2077_SHOTS!, `${name}-${theme}-${width}-${process.env.T2077_LABEL ?? 'after'}.png`) })
@@ -62,17 +62,23 @@ test('T2077 both screens in the app', async () => {
         await expect(by('checklist-title')).toHaveText('Winter fair')
         await each('checklist', async (width) => {
             const [title, copy, hide, remove, add, detail] = await Promise.all(['title', 'copy-agent', 'hide-done', 'delete', 'add-input', 'detail'].map((id) => box(`[data-testid="checklist-${id}"]`)))
-            expect(title.width, `the title at ${width}`).toBeGreaterThanOrEqual(120)
-            expect(Math.abs(copy.y + copy.height / 2 - title.y - title.height / 2), `at ${width}`).toBeLessThanOrEqual(1)
-            expect(hide.y, `at ${width}`).toBe(remove.y)
-            expect.soft(hide.y - copy.y, `the lines at ${width}`).toBe(width === 900 ? 36 : 0)
-            expect(remove.x - hide.x - hide.width, `Delete is apart at ${width}`).toBeCloseTo(24, 1)
-            expect(remove.x + remove.width, `at ${width}`).toBeLessThanOrEqual(detail.x + detail.width - 23.9)
+            expect(title.width, `the title at ${width}`).toBeGreaterThanOrEqual(width === 520 ? 110 : 120)
+            const [aside, over] = [remove.x - copy.x - copy.width, Math.min(copy.y + copy.height, remove.y + remove.height) - Math.max(copy.y, remove.y)]
+            expect.soft(aside, `Delete is ${over > 0 ? 'beside' : 'in another line than'} Copy for agent at ${width}`).toBeGreaterThanOrEqual(over > 0 ? 44 : 0)
+            expect.soft(copy.y > title.y + title.height, `under the title at ${width}`).toBe(width < 1200)
+            for (const id of ['copy-agent', 'hide-done', 'delete']) {
+                const { x, y, width: w, height: h } = await box(`[data-testid="checklist-${id}"]`)
+                expect.soft(x + w, `${id} at ${width}`).toBeLessThanOrEqual(detail.x + detail.width - 23.9)
+                expect.soft(await by(`checklist-${id}`).evaluate((el, at) => el.contains(document.elementFromPoint(at[0], at[1])), [x + w / 2, y + h / 2]), `${id} can be pressed at ${width}`).toBe(true)
+            }
             expect(detail.y + detail.height - add.y - add.height, `under the last field at ${width}`).toBeLessThanOrEqual(24)
-            idle.set(width, [copy, hide, remove])
+            const { x, y } = await box('[data-testid="checklist-items"]')
+            idle.set(width, [copy, hide, remove, [x, y]])
         })
         const same = async (width: number): Promise<void> => {
-            expect(await Promise.all(['copy-agent', 'hide-done', 'delete'].map((id) => box(`[data-testid="checklist-${id}"]`))), `nothing moved at ${width}`).toEqual(idle.get(width))
+            const { x, y } = await box('[data-testid="checklist-items"]')
+            const buttons = await Promise.all(['copy-agent', 'hide-done', 'delete'].map((id) => box(`[data-testid="checklist-${id}"]`)))
+            expect([...buttons, [x, y]], `nothing moved at ${width}`).toEqual(idle.get(width))
         }
         /** What is drawn of the button's words; the part for screen readers is a pixel wide. */
         const seen = (id: string): Promise<string> => by(id).evaluate((el) => {

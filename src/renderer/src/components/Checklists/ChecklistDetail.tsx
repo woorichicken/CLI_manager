@@ -104,12 +104,14 @@ export function ChecklistDetail({ nav, stars, selection, detail, askDelete, onAs
         <div ref={ref} tabIndex={-1} data-testid="checklist-detail" className="flex-1 min-w-0 min-h-0 flex flex-col p-3 outline-none">
             <div className="flex flex-wrap items-center gap-2 mx-3 [container-type:inline-size]">
                 {picked && <ChecklistStar state={stars(picked)} />}
-                {/* 120 px, renamed or not: with less, the last two buttons go to a line of their own */}
-                <div className="flex min-w-0 grow basis-[120px]">
+                {/* 120 px, renamed or not: with less, the buttons go under it together. Beside them it takes the room that is left */}
+                <div className="flex min-w-0 grow-[9999] basis-[120px]">
                     <ChecklistTitle key={shownKey} title={current.title} locked={readOnly || !titleWhole} ops={ops} />
                 </div>
-                <ChecklistCopyAgent key={`copy/${shownKey}`} checklist={current} project={project} names={names} />
-                <ChecklistActions key={`actions/${shownKey}`} checklist={current} order={order} locked={readOnly || asked.has(current.id)} askDelete={askDelete} onAsked={onAsked} seen={ops.seen()} onRemove={(seen) => void ops.remove(seen)} />
+                <div className="flex min-w-0 grow flex-wrap items-center gap-2">
+                    <ChecklistCopyAgent key={`copy/${shownKey}`} checklist={current} project={project} names={names} />
+                    <ChecklistActions key={`actions/${shownKey}`} checklist={current} order={order} locked={readOnly || asked.has(current.id)} askDelete={askDelete} onAsked={onAsked} seen={ops.seen()} onRemove={(seen) => void ops.remove(seen)} />
+                </div>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 px-3 pt-1.5 pb-2 text-[11px] text-gray-400">
                 {other && <OwnerMacMark mac={other.mac} />}

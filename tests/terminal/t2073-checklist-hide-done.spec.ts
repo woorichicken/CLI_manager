@@ -465,7 +465,7 @@ test('T2073 on another Mac: an item found in the masked copy stays when the orig
     expect(await shown()).toEqual(['chairs', 'notes', 'tables'])
 })
 
-test('T2073 a long title is one line beside the button, and every button can be pressed at any width', async () => {
+test('T2073 a long title is one line beside the buttons or over them, and every button can be pressed at any width', async () => {
     await pickChecklist(view.page, 'Ever')
     const title = by('checklist-title')
     await expect(title).toHaveText(LONG)
@@ -480,7 +480,7 @@ test('T2073 a long title is one line beside the button, and every button can be 
                 const { left, right, top, bottom } = find(id).getBoundingClientRect()
                 return find(id).scrollWidth <= find(id).clientWidth + 1 && [[left + 3, top + 3], [right - 3, bottom - 3]].every(([x, y]) => find(id).contains(document.elementFromPoint(x, y)))
             })
-            return { oneLine: name.height <= 28, apart: name.right <= copy.left, pressable }
+            return { oneLine: name.height <= 28, apart: name.right <= copy.left || name.bottom <= copy.top, pressable }
         }), `at ${width}`).toEqual({ oneLine: true, apart: true, pressable: ['checklist-copy-agent', 'checklist-hide-done', 'checklist-delete'] })
     }
 })

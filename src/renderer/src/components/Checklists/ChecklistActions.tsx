@@ -39,7 +39,7 @@ export function ChecklistActions({ checklist, order, locked, askDelete, onAsked,
 
     return (
         // each has room for the longest it says («100 hidden», «Click again»): asking and hiding move nothing
-        <div className="ml-auto flex shrink-0 items-center gap-2">
+        <>
             <Button
                 data-testid="checklist-hide-done"
                 onClick={order.toggleHideDone}
@@ -49,29 +49,32 @@ export function ChecklistActions({ checklist, order, locked, askDelete, onAsked,
             >
                 {order.hideDone ? <><Eye /> {order.hidden} hidden</> : <><EyeOff /> Hide done</>}
             </Button>
-            <Button
-                ref={deleteButton}
-                data-testid="checklist-delete"
-                data-state={confirming ? 'confirm' : 'idle'}
-                onClick={(e) => {
-                    // the button can come under the pointer that is on the menu: a double press there is one
-                    if (confirming?.from === 'menu' && e.detail > 1) return
-                    setConfirming(confirming ? null : { from: 'here', seen })
-                    if (confirming) onRemove(confirming.seen)
-                }}
-                onBlur={() => setConfirming(null)}
-                onKeyDown={(e) => {
-                    // still held from the row's menu, Enter is not the second press
-                    if (e.repeat) e.preventDefault()
-                }}
-                disabled={locked}
-                variant="danger"
-                confirming={confirming !== null}
-                title={confirming ? 'Click again to delete' : 'Delete this checklist'}
-                className="ml-4 min-w-[88px]"
-            >
-                {confirming ? <span>Click again<span className="sr-only"> to delete</span></span> : <><Trash2 /> Delete</>}
-            </Button>
-        </div>
+            {/* at the far end of its line, and not under Copy for agent when that line is another one */}
+            <div className="ml-auto pl-4">
+                <Button
+                    ref={deleteButton}
+                    data-testid="checklist-delete"
+                    data-state={confirming ? 'confirm' : 'idle'}
+                    onClick={(e) => {
+                        // the button can come under the pointer that is on the menu: a double press there is one
+                        if (confirming?.from === 'menu' && e.detail > 1) return
+                        setConfirming(confirming ? null : { from: 'here', seen })
+                        if (confirming) onRemove(confirming.seen)
+                    }}
+                    onBlur={() => setConfirming(null)}
+                    onKeyDown={(e) => {
+                        // still held from the row's menu, Enter is not the second press
+                        if (e.repeat) e.preventDefault()
+                    }}
+                    disabled={locked}
+                    variant="danger"
+                    confirming={confirming !== null}
+                    title={confirming ? 'Click again to delete' : 'Delete this checklist'}
+                    className="min-w-[84px] !px-2"
+                >
+                    {confirming ? <span>Click again<span className="sr-only"> to delete</span></span> : <><Trash2 /> Delete</>}
+                </Button>
+            </div>
+        </>
     )
 }
