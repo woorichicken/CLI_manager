@@ -343,7 +343,7 @@ button.chat-composer-send { background: #2563eb; }
  */
 .chat-composer-status {
     display: flex; align-items: center; gap: 4px; min-width: 0; flex-wrap: nowrap;
-    overflow-x: auto; overflow-y: hidden; padding: 2px; margin: -2px; scrollbar-width: thin;
+    overflow-x: auto; overflow-y: hidden; padding: 2px; margin: -2px; scrollbar-width: thin; scrollbar-color: var(--chat-line) transparent;
     /* its chips' width must not widen the chat (min-content up the flex chain): the row takes the width it is given */
     contain: inline-size;
 }
