@@ -82,7 +82,6 @@ export function BotTextEditor({ botKey, name, file, empty, offWhy, onSave, rerea
                 </span>
                 {children}
             </div>
-            {editing && edit.changed && <ChangedBanner file={fileName} edit={edit} />}
             {editing ? (
                 <>
                     <TextArea
@@ -100,6 +99,7 @@ export function BotTextEditor({ botKey, name, file, empty, offWhy, onSave, rerea
                         data-bot-edit-text={name}
                         className="h-72 min-h-[120px] !resize-y font-mono !text-[11.5px] !leading-relaxed"
                     />
+                    {edit.changed && <ChangedBanner file={fileName} edit={edit} />}
                     <div className="flex flex-wrap items-center gap-2 text-ds-meta text-gray-500">
                         <Button variant="primary" disabled={edit.saving || edit.changed || edit.lockedTouched || !edit.dirty} onClick={() => void edit.save()} data-bot-edit-save>
                             {edit.saving ? 'Saving…' : `Save (${SAVE_KEYS})`}
