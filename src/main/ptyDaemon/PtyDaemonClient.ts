@@ -540,6 +540,20 @@ export class PtyDaemonClient {
     onConnection?: (connected: boolean) => void
     /** The connection dropped (the daemon died): every pty it held is gone. */
     onLost?: () => void
+    onHeardAgain?: () => void
+    private heard = 0
+    private unanswered = false
+
+    get leavesUnanswered(): boolean {
+        return this.unanswered
+    }
+
+    private noteHeard(): void {
+        this.heard++
+        if (!this.unanswered) return
+        this.unanswered = false
+        this.onHeardAgain?.()
+    }
 
     constructor(
         readonly paths: PtyDaemonPaths,
@@ -864,9 +878,11 @@ export class PtyDaemonClient {
 
     private request(message: ClientMessage & { rid: number }): Promise<Extract<DaemonMessage, { t: 'reply' }>> {
         const rid = this.nextRid++
+        const heardBefore = this.heard
         return new Promise((resolve) => {
             const timer = setTimeout(() => {
                 this.pending.delete(rid)
+                if (this.connected && this.heard === heardBefore) this.unanswered = true
                 resolve({ t: 'reply', rid, ok: false, error: 'timeout' })
             }, REQUEST_TIMEOUT_MS)
             this.pending.set(rid, { resolve, timer })
@@ -1130,6 +1146,7 @@ export class PtyDaemonClient {
                         this.daemon = { pid: m.pid, generation: m.generation }
                         this.features = Array.isArray(m.features) ? m.features.filter((f): f is string => typeof f === 'string') : []
                         this.closed = false
+                        this.unanswered = false
                         if (this.failure?.unreached) this.failure = null
                         this.onConnection?.(true)
                         this.sendUnsentKills()
@@ -1139,6 +1156,7 @@ export class PtyDaemonClient {
                     }
                     this.dispatch(m)
                 })
+                if (this.socket === socket) this.noteHeard()
             })
             socket.on('close', () => {
                 clearTimeout(timer)

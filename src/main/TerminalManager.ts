@@ -309,6 +309,7 @@ export class TerminalManager {
     /** Sessions in another Mac's daemon (decision 0024): which host, and its client (one per host). */
     private remoteRoute: ((id: string) => RemoteDaemonRoute | null) | null = null
     private remoteClientFactory: ((target: string) => PtyDaemonClient) | null = null
+    private hostUnreachable?: (target: string) => boolean
     private readonly remoteDaemons = new Map<string, PtyDaemonClient>()
     private readonly remotePtys = new Map<string, string>()
     /** Remote sessions that did not start (a refusal): Enter tries again; nothing runs on this Mac for them. */
@@ -572,8 +573,9 @@ export class TerminalManager {
     }
 
     /** Remote sessions that run in another Mac's daemon: `route` says which, `client` makes one per host. */
-    setRemoteDaemons(options: { route: (id: string) => RemoteDaemonRoute | null; client: (target: string) => PtyDaemonClient }): void {
+    setRemoteDaemons(options: { route: (id: string) => RemoteDaemonRoute | null; client: (target: string) => PtyDaemonClient; unreachable?: (target: string) => boolean }): void {
         this.remoteRoute = options.route
+        this.hostUnreachable = options.unreachable
         this.remoteClientFactory = options.client
     }
 
@@ -638,6 +640,9 @@ export class TerminalManager {
             const made = client
             made.onConnection = (connected) => {
                 for (const [id, host] of this.remotePtys) if (!connected && host === target && this.isAlive(id)) this.onRemoteConnection?.(id, false)
+            }
+            made.onHeardAgain = () => {
+                for (const [id, host] of this.remotePtys) if (host === target && this.keysRefusedTold.has(id)) void made.reattach(this.terminals.get(id) as DaemonPty)
             }
             this.remoteDaemons.set(target, made)
         }
@@ -1106,8 +1111,12 @@ export class TerminalManager {
         }
         const ptyProcess = this.terminals.get(id)
         if (!ptyProcess) return this.queueDaemonStartInput(id, data, source)
-        if (this.refusesKeys(id, ptyProcess)) {
-            if (data && !TERMINAL_ANSWER.test(data) && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) this.wordsDroppedAt.set(id, performance.now())
+        const isHostSilent = source === 'direct' && this.hostAnswersNothing(id)
+        if (isHostSilent || this.refusesKeys(id, ptyProcess)) {
+            if (data && !TERMINAL_ANSWER.test(data) && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) {
+                this.wordsDroppedAt.set(id, performance.now())
+                if (isHostSilent) this.sayKeysRefused(id)
+            }
             return false
         }
         if (source !== 'control' && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) {
@@ -1147,11 +1156,19 @@ export class TerminalManager {
     /** The daemon's connection is down: its client is already reconnecting, and the redraw once it is back clears the line said here. */
     private refusesKeys(id: string, ptyProcess: unknown): boolean {
         if ((ptyProcess as { owner?: string }).owner !== 'daemon' || (ptyProcess as DaemonPty).writable) return false
-        if (!this.keysRefusedTold.has(id)) {
-            this.keysRefusedTold.add(id)
-            this.deliverOutput(id, KEYS_REFUSED_LINE)
-        }
+        this.sayKeysRefused(id)
         return true
+    }
+
+    private hostAnswersNothing(id: string): boolean {
+        const host = this.remotePtys.get(id)
+        return host !== undefined && this.remoteDaemons.get(host)?.leavesUnanswered === true && this.hostUnreachable?.(host) === true
+    }
+
+    private sayKeysRefused(id: string): void {
+        if (this.keysRefusedTold.has(id)) return
+        this.keysRefusedTold.add(id)
+        this.deliverOutput(id, KEYS_REFUSED_LINE)
     }
 
     private writePty(id: string, ptyProcess: HeldInput['pty'], data: string): void {
