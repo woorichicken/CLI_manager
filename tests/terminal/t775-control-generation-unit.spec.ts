@@ -218,7 +218,7 @@ test('T775 a session removed while waiting still reports not found', async () =>
     })
 })
 
-const interruptedWait = 'disconnected: The user disconnected this session while you were waiting, or its terminal was replaced by a new one. Stop working in it. The input may already be in the terminal. Do not send it again unless the user asks.'
+const interruptedWait = 'disconnected: This session was released while you were waiting, or its terminal was replaced by a new one. Stop working in it. The input may already be in the terminal. Do not send it again unless the user asks.'
 
 for (const { name, input, attempts, refused, mcpRelease } of [
     { name: 'refused key', input: { keys: ['enter'] }, attempts: ['\r'], refused: true },
@@ -690,5 +690,19 @@ for (const start of ['question', 'not ready', 'no terminal'] as const) {
             expect(f.opened).toHaveLength(errors.length)
             expect(f.writes).toEqual([])
         } finally { fs.rmSync(root, { recursive: true, force: true }) }
+    })
+}
+
+for (const [how, end] of [
+    ['another session releases it', (f: ReturnType<typeof fixture>) => f.service.releaseSession('s')],
+    ['its terminal is replaced', (f: ReturnType<typeof fixture>) => f.service.endControlGeneration('s')]
+] as const) {
+    test(`T2217 ${how}: the one that waits is not told that the person did it`, async () => {
+        const f = fixture()
+        const wait = f.service.waitForIdle('s', { timeoutMs: 60_000, quietMs: 60_000 })
+        end(f)
+        const refused = await wait.catch((error) => error)
+        expect(refused).toMatchObject({ status: 409, code: 'disconnected', message: expect.stringMatching(/^This session was released while you were waiting, or its terminal was replaced by a new one\. Stop working in it/) })
+        expect(refused.message).not.toMatch(/The user disconnected/)
     })
 }

@@ -3045,7 +3045,7 @@ export class ControlApiService {
                 throw new ControlApiError(
                     409,
                     'disconnected',
-                    `The user disconnected this session while you were waiting, or its terminal was replaced by a new one. ${advice}`
+                    `This session was released while you were waiting, or its terminal was replaced by a new one. ${advice}`
                 )
             }
             return session
