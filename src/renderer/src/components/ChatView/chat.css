@@ -281,7 +281,7 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
 .chat-prompt-number { color: var(--chat-faint); min-width: 1.2em; }
 .chat-prompt-description { display: block; color: var(--chat-dim); font-size: 0.85em; }
 .chat-prompt-custom { display: flex; align-items: center; gap: 8px; }
-.chat-prompt-own { display: flex; gap: 8px; margin: 0; padding: 0 10px; color: var(--chat-dim); font-size: 0.9em; }
+.chat-prompt-own { display: flex; gap: 8px; margin: 0; padding: 0 10px; color: var(--chat-dim); }
 .chat-prompt-error { position: sticky; bottom: -10px; background: var(--chat-pinned-bg); color: var(--hl-deleted); font-size: 0.85em; padding: 4px 8px; border-radius: 6px; overflow-wrap: anywhere; }
 .chat-prompt-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .chat-prompt-why { color: var(--chat-faint); font-size: 0.82em; }
