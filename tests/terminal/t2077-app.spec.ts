@@ -33,33 +33,42 @@ test('T2077 the items stay on screen in a narrow and low window of the app, and 
         await page.getByTestId('checklist-chip').click()
         await expect(page.getByTestId('checklist-title')).toHaveText('Winter fair')
         const table: string[] = []
-        for (const [width, height, before] of LOW) {
+        for (const chosen of [0, 2]) for (const [width, height, before] of LOW) {
+            if (chosen && !(await page.getByRole('toolbar', { name: 'Selected items' }).count())) {
+                await resizeMainWindow(app, 1200, 800)
+                for (const i of [0, 1]) await page.getByTestId('checklist-item-text').nth(i).click({ modifiers: ['ControlOrMeta'] })
+            }
             await resizeMainWindow(app, width, height)
             await expect.poll(() => page.evaluate(() => [window.innerWidth, window.innerHeight])).toEqual([width, height])
             await page.waitForTimeout(150)
-            if (process.env.T2077_SHOTS && (width === 480 && height === 800 || width === 520 && height === 500)) await page.screenshot({ path: path.join(process.env.T2077_SHOTS, `low-${width}x${height}-${process.env.T2077_LABEL ?? 'after'}.png`) })
-            const { side, whole, field, scrolls } = await page.evaluate(() => {
+            if (process.env.T2077_SHOTS && (chosen ? width === 520 && height === 800 || width === 900 && height === 800 : width === 480 && height === 800 || width === 520 && height === 500)) await page.screenshot({ path: path.join(process.env.T2077_SHOTS, `low-${width}x${height}${chosen ? '-chosen' : ''}-${process.env.T2077_LABEL ?? 'after'}.png`) })
+            const { side, whole, field, scrolls, bar } = await page.evaluate(() => {
                 const find = (id: string): HTMLElement => document.querySelector<HTMLElement>(`[data-testid="checklist-${id}"]`)!
                 const detail = find('detail').getBoundingClientRect()
                 const field = find('add-input').closest('form')!
                 const at = field.getBoundingClientRect()
-                const end = Math.min(find('items').getBoundingClientRect().bottom, at.top, detail.bottom)
+                const bar = document.querySelector('[role="toolbar"][aria-label="Selected items"]')?.getBoundingClientRect()
+                const end = Math.min(find('items').getBoundingClientRect().bottom, bar?.top ?? at.top, at.top, detail.bottom)
                 const scroller = document.querySelector('[data-testid="checklist-scroller"]')
                 return {
                     side: detail.width,
                     whole: Array.from(document.querySelectorAll('[data-checklist-item]')).filter((row) => row.getBoundingClientRect().bottom <= end + 0.1).length,
                     field: at.bottom <= detail.bottom && [at.top + 2, at.bottom - 2].every((y) => field.contains(document.elementFromPoint(at.left + 20, y))),
-                    scrolls: !!scroller && scroller.scrollHeight > scroller.clientHeight
+                    scrolls: !!scroller && scroller.scrollHeight > scroller.clientHeight,
+                    bar: bar ? [bar.left - detail.left, bar.bottom <= at.top] : null
                 }
             })
-            table.push([`${width}x${height}`, side, whole, field ? 'whole' : 'cut', scrolls ? 'scrolls' : ''].join('\t'))
+            table.push([`${width}x${height}`, chosen, side, whole, field ? 'whole' : 'cut', scrolls ? 'scrolls' : ''].join('\t'))
             if (process.env.T2077_BEFORE) continue
             expect.soft(field, `the field at ${width} by ${height}`).toBe(true)
+            expect.soft(bar, `the bar of the chosen items at ${width} by ${height}`).toEqual(chosen ? [16, true] : null)
+            if (chosen) continue
             expect.soft(whole, `items at ${width} by ${height}`).toBeGreaterThanOrEqual(before)
             if (width >= 900 && height === 800) expect.soft(scrolls, `no scrolling at ${width} by ${height}`).toBe(false)
         }
         if (process.env.T2077_LOW) fs.writeFileSync(process.env.T2077_LOW, table.join('\n') + '\n')
         if (process.env.T2077_BEFORE) return
+        await page.getByRole('button', { name: 'Clear selection' }).click()
         await resizeMainWindow(app, 520, 500)
         const last = page.locator('[data-checklist-item="s9"]')
         await last.getByRole('checkbox').scrollIntoViewIfNeeded()

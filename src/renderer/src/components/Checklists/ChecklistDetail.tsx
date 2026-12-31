@@ -203,15 +203,17 @@ export function ChecklistDetail({ nav, stars, selection, detail, askDelete, onAs
             </ul>
             </div>
             {items.size > 0 && (
-                <ChecklistSelectionBar
-                    key={JSON.stringify([shownKey, ...items])}
-                    clear={selection.clear}
-                    selection={{
-                        items,
-                        text: agent => agent ? checklistForAgent(current, project, names, items, order.items) : checklistText(current, items, order.items),
-                        problem: other && !whole ? `Could not read “${current.title}” on ${ownerMacName(other.mac)}.` : undefined
-                    }}
-                />
+                <div className="px-3 shrink-0">
+                    <ChecklistSelectionBar
+                        key={JSON.stringify([shownKey, ...items])}
+                        clear={selection.clear}
+                        selection={{
+                            items,
+                            text: agent => agent ? checklistForAgent(current, project, names, items, order.items) : checklistText(current, items, order.items),
+                            problem: other && !whole ? `Could not read “${current.title}” on ${ownerMacName(other.mac)}.` : undefined
+                        }}
+                    />
+                </div>
             )}
             {!readOnly && (
                 <form onSubmit={addItem} className="flex items-center gap-1.5 mx-3 px-3 h-8 shrink-0 rounded bg-white/5">

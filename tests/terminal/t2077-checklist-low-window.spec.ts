@@ -26,6 +26,8 @@ Object.assign(window, { world, api: {
     onSharedWork: (run) => { listeners.add(run); return () => listeners.delete(run) },
     getOwnerChecklist: async () => ({ ok: true, value: { checklist: list('shop', 'Workshop', 6, ['wood', 'tools']), revs: { rev: 'head', headRev: 'head', itemRevs: {} } } })
 } })
+// the calendar would take the keys that are meant for the field
+HTMLInputElement.prototype.showPicker = () => { throw new Error('no calendar') }
 document.body.style.cssText = 'margin:0;background:#121216'
 createRoot(document.getElementById('root')).render(<HeaderAndTab />)
 `
@@ -66,7 +68,8 @@ const measure = (heights: number[]): Promise<Room[]> => view.page.evaluate((all)
             const room = detail.getBoundingClientRect()
             const box = list.getBoundingClientRect()
             const add = find('add-input')?.closest('form')
-            const end = Math.min(box.bottom, scroller ? scroller.getBoundingClientRect().bottom : room.bottom, add ? add.getBoundingClientRect().top : room.bottom)
+            const bar = detail.querySelector('[role="toolbar"]')?.getBoundingClientRect()
+            const end = Math.min(box.bottom, scroller ? scroller.getBoundingClientRect().bottom : room.bottom, bar?.top ?? room.bottom, add ? add.getBoundingClientRect().top : room.bottom)
             const whole = Array.from(list.querySelectorAll('[data-checklist-item]')).filter((row) => row.getBoundingClientRect().bottom <= end + 0.1).length
             const faults: string[] = []
             if (add) {
@@ -74,12 +77,14 @@ const measure = (heights: number[]): Promise<Room[]> => view.page.evaluate((all)
                 if (top < room.top || bottom > room.bottom || left < room.left || right > room.right || !add.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))) faults.push('«Add an item…» is not whole')
             }
             if (scroller && scroller.scrollWidth > scroller.clientWidth) faults.push('it scrolls sideways')
+            if (bar && (Math.abs(bar.left - room.left - 16) > 0.1 || bar.right > room.right - 15.9)) faults.push(`the bar stands from ${bar.left - room.left} to ${bar.right - room.left}`)
+            if (bar && add && bar.bottom > add.getBoundingClientRect().top) faults.push('the bar is over «Add an item…»')
             const scrolls = !!scroller && scroller.scrollHeight > scroller.clientHeight
-            if (scrolls !== (list.clientHeight === 72 && end < box.bottom - 0.1)) faults.push(scrolls ? 'it scrolls with room to spare' : 'it does not scroll')
+            if (scrolls !== (list.clientHeight === 72 && scroller!.getBoundingClientRect().bottom < box.bottom - 0.1)) faults.push(scrolls ? 'it scrolls with room to spare' : 'it does not scroll')
             // a title line of 28 with 12 over it, and under the items 4, the field's 32, and 8, 28 (or 64: the two did not fit one line) and 8
             const over = find('tags')!.previousElementSibling!.getBoundingClientRect().top
             const rest = box.top - over
-            const after = add ? 36 : 0
+            const after = (add ? 36 : 0) + (bar ? bar.height + 8 : 0)
             looks.push({ width, height, items: Math.max(0, end - box.top), whole, before: Math.max(0, height - 40 - rest - after - 16 - (width - 48 < 188.26 ? 64 : 28)), faults })
         }
     }
@@ -87,16 +92,21 @@ const measure = (heights: number[]): Promise<Room[]> => view.page.evaluate((all)
     return looks
 }, heights)
 
-for (const [title, off] of [['Winter fair', false], ['Roof garden', false], ['Paint the shed', false], ['Workshop', false], ['Workshop', true]] as const) {
-    test(`T2077 narrow and low, ${title}${off ? ' on a Mac that cannot be reached' : ''}: the items have the room they had, and the field stays`, async () => {
+for (const [title, off, chosen] of [
+    ['Winter fair', false, 0], ['Roof garden', false, 0], ['Paint the shed', false, 0], ['Workshop', false, 0], ['Workshop', true, 0],
+    ['Winter fair', false, 2], ['Workshop', false, 2], ['Workshop', true, 2]
+] as const) {
+    test(`T2077 narrow and low, ${title}${off ? ' on a Mac that cannot be reached' : ''}${chosen ? ', two items chosen' : ''}: the items have the room they had, and the field stays`, async () => {
         await pickChecklist(view.page, title)
         await expect(by('checklist-title')).toHaveText(title)
         if (off) {
             await view.page.evaluate('world.reachable = false; world.changed()')
             await expect(by('checklist-add-input')).toHaveCount(0)
         }
+        for (let i = 0; i < chosen; i++) await by('checklist-item-text').nth(i).click({ modifiers: ['ControlOrMeta'] })
+        await expect(by('checklist-detail').getByRole('toolbar')).toHaveCount(chosen ? 1 : 0)
         const looks = await measure([200, 250, 300, 350, 420, 640])
-        if (process.env.T2077_LOW) fs.appendFileSync(process.env.T2077_LOW, looks.map((look) => [title, off, look.height, look.width, look.items.toFixed(1), look.whole, look.before.toFixed(1)].join('\t')).join('\n') + '\n')
+        if (process.env.T2077_LOW) fs.appendFileSync(process.env.T2077_LOW, looks.map((look) => [title, `${off} ${chosen}`, look.height, look.width, look.items.toFixed(1), look.whole, look.before.toFixed(1), look.faults.join('; ')].join('\t')).join('\n') + '\n')
         const wrong = looks.flatMap(({ width, height, items, before, faults }) => [...faults, ...(items < before - 0.6 ? [`${items} for the items, ${before} before`] : [])].map((fault) => `${width} by ${height}: ${fault}`))
         expect(wrong.length, wrong.slice(0, 12).join('\n')).toBe(0)
     })
@@ -128,7 +138,7 @@ test('T2077 where nothing is left for them, scrolling reaches every item, with t
     }
 })
 
-test('T2077 the keyboard brings its row into view there, another checklist starts at its title, and a tag can be found', async () => {
+test('T2077 the keyboard brings its row into view there, another checklist starts at its title, and a tag and a deadline can be given', async () => {
     await pickChecklist(view.page, 'Winter fair')
     await by('checklist-detail').evaluate((el) => { el.style.cssText = 'flex: none; width: 206px; height: 190px' })
     await view.page.locator('[data-checklist-item="fair10"]').getByRole('checkbox').focus()
@@ -142,4 +152,8 @@ test('T2077 the keyboard brings its row into view there, another checklist start
     const field = view.page.getByRole('textbox', { name: 'Find or create a tag' })
     await expect(field).toBeFocused()
     await expect(field).toBeInViewport({ ratio: 1 })
+    await by('checklist-detail').getByText('Set due').first().click()
+    const day = by('checklist-detail').locator('input[type="date"]').first()
+    await expect(day).toBeFocused()
+    await expect(day).toBeInViewport({ ratio: 1 })
 })
