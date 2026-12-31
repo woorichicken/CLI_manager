@@ -149,6 +149,7 @@ test('T140 Mac Chat: a web page goes to Artifact Dock, not to a Chrome tab the D
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 't140-app-'))
     dock = await fakeDock(dir, () => JSON.stringify({ ok: true, reused: true }))
     const { page, report, opened } = await launch(dir)
+    await holdInHelpers(result!.app)
     const link = chat(page).getByRole('button', { name: 'report.html', exact: true }).first()
     await link.click()
     // the page is drawn in the app first (T147); nothing asked the Dock or the browser yet
@@ -166,7 +167,6 @@ test('T140 Mac Chat: a web page goes to Artifact Dock, not to a Chrome tab the D
     expect(await page.evaluate((file) => window.api.openChatPath(file, 's'), report)).toEqual({ success: true })
     expect(dock.lines.length).toBe(3)
     // and one whose open() does not come back
-    await holdInHelpers(result!.app)
     const held = path.join(dir, 'page.held.html')
     execFileSync('mkfifo', [held])
     const asked = Date.now()
