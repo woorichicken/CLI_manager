@@ -3745,6 +3745,11 @@ export class ControlApiService {
             : this.onlyShellLeft(sessionId)
     }
 
+    /** Subagents of a Claude Code of this Mac still run after its turn. A narrow or low pane shows no clock of theirs, so it reads as rest. */
+    async agentsRun(sessionId: string): Promise<boolean> {
+        return !!this.deps.mirror.showsRunningAgents?.(sessionId) && this.deps.terminals.claudeInFront(sessionId)
+    }
+
     /** Only where the person can still open that Chat to send or clear it. */
     private keptByChat(sessionId: string): [reason: string, message: string] | null {
         const session = this.findSession(sessionId)?.session
@@ -3764,7 +3769,7 @@ export class ControlApiService {
         return !!(this.deps.hasChatDraft?.(sessionId) || this.deps.chatMessagesLeft?.(sessionId) || this.openQuestion(sessionId))
     }
 
-    closeOwnedWork(sessionId: string, caller?: string, agentsLeft: ReadonlySet<string> = new Set()): { ok: true } {
+    closeOwnedWork(sessionId: string, caller?: string, agentsLeft: ReadonlySet<string> = new Set(), agentsRun = false): { ok: true } {
         function refuse(reason: string, message: string): never {
             throw new ControlApiError(409, 'unsafe_close', message, { reason })
         }
@@ -3783,6 +3788,7 @@ export class ControlApiService {
         if (current.bot !== null) refuse('bot', 'The session belongs to a bot.')
         if (this.deps.remoteInputRefusal?.(sessionId)) refuse('host_unavailable', 'The host is not ready for input.')
         if (current.state !== 'idle') refuse('not_idle', `The session is ${current.state}.`)
+        if (agentsRun && this.deps.mirror.showsRunningAgents?.(sessionId)) refuse('not_idle', 'Its subagents still run.')
         if (this.deps.mirror.isBehind?.(sessionId) || !this.deps.terminals.showsLiveScreen(sessionId)) {
             refuse('screen_behind', 'The terminal screen is not current.')
         }
