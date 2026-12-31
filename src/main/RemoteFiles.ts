@@ -1,4 +1,5 @@
 import { groupSshArgs, sshControlPath } from './group/groupFiles'
+import { endSsh } from './endSsh'
 import { spawn, type ChildProcessByStdio } from 'child_process'
 import type { Readable, Writable } from 'stream'
 import { createHash, randomBytes } from 'crypto'
@@ -228,6 +229,7 @@ export class RemoteFiles {
         return new Promise((resolve) => {
             const chunks: Buffer[] = []
             let size = 0
+            let stopped = false
             const child = spawn(this.deps.sshBinary ?? 'ssh', [
                 ...groupSshArgs(host),
                 '-o', 'BatchMode=yes',
@@ -243,8 +245,9 @@ export class RemoteFiles {
                 child.stdin.end(Buffer.from(input.buffer, input.byteOffset, input.byteLength))
             }
             const stop = (): void => {
+                stopped = true
                 chunks.length = 0
-                child.kill('SIGKILL')
+                endSsh(child)
             }
             signal?.addEventListener('abort', stop, { once: true })
             const timer = setTimeout(stop, timeoutMs)
@@ -264,7 +267,7 @@ export class RemoteFiles {
             child.on('close', (code) => {
                 signal?.removeEventListener('abort', stop)
                 clearTimeout(timer)
-                resolve(code === 0 && size <= maxBytes ? Buffer.concat(chunks) : null)
+                resolve(code === 0 && !stopped ? Buffer.concat(chunks) : null)
             })
         })
     }
