@@ -28,12 +28,12 @@ export function ChecklistCopyAgent({ checklist, project, names }: { checklist: C
             data-testid="checklist-copy-agent"
             aria-label="Copy for agent"
             onClick={copy}
-            // narrower than this its words would leave the title less than 120 px
-            className="[@container(max-width:291px)]:w-7 [@container(max-width:291px)]:px-0"
+            // beside the two pictures of ChecklistActions; narrower than this its words would leave the title less than 120 px
+            className="[@container(max-width:383px)]:w-7 [@container(max-width:383px)]:px-0"
             title="Copy this checklist with how an agent checks items off — paste it to an agent"
         >
             {result === 'Copied' ? <Check /> : result ? <CircleAlert /> : <Copy />}
-            <span role="status" className="[@container(max-width:291px)]:sr-only">{result ?? 'Copy for agent'}</span>
+            <span role="status" className="[@container(max-width:383px)]:sr-only">{result ?? 'Copy for agent'}</span>
         </Button>
     )
 }

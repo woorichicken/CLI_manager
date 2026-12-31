@@ -12,8 +12,8 @@ import { useItemDraft } from '../../utils/itemDrafts'
 import { OwnerMacMark } from '../LoopDashboard/OwnerCrons'
 import { Button, ScopeButton, ScopeSwitch } from '../ui'
 import { ChecklistTags } from './ChecklistTags'
+import { ChecklistActions } from './ChecklistActions'
 import { ChecklistCopyAgent } from './ChecklistCopyAgent'
-import { ChecklistFooter } from './ChecklistFooter'
 import { ChecklistItemRow } from './ChecklistItemRow'
 import { ChecklistStar, type ChecklistStars } from './ChecklistStar'
 import { ChecklistTitle } from './ChecklistTitle'
@@ -101,11 +101,12 @@ export function ChecklistDetail({ nav, stars, selection, detail, askDelete, onAs
     const project = other ? other.project ?? undefined : workspaces.find((w) => w.id === current.workspaceId)?.name
 
     return (
-        <div ref={ref} tabIndex={-1} data-testid="checklist-detail" className="flex-1 min-w-0 min-h-0 flex flex-col px-3 pt-3 outline-none">
+        <div ref={ref} tabIndex={-1} data-testid="checklist-detail" className="flex-1 min-w-0 min-h-0 flex flex-col p-3 outline-none">
             <div className="flex items-center gap-2 mx-3 [container-type:inline-size]">
                 {picked && <ChecklistStar state={stars(picked)} />}
                 <ChecklistTitle key={shownKey} title={current.title} locked={readOnly || !titleWhole} ops={ops} />
                 <ChecklistCopyAgent key={`copy/${shownKey}`} checklist={current} project={project} names={names} />
+                <ChecklistActions key={`actions/${shownKey}`} checklist={current} order={order} locked={readOnly || asked.has(current.id)} askDelete={askDelete} onAsked={onAsked} seen={ops.seen()} onRemove={(seen) => void ops.remove(seen)} />
             </div>
             <div className="flex flex-wrap items-center gap-1.5 px-3 pt-1.5 pb-2 text-[11px] text-gray-400">
                 {other && <OwnerMacMark mac={other.mac} />}
@@ -225,7 +226,6 @@ export function ChecklistDetail({ nav, stars, selection, detail, askDelete, onAs
                     </button>
                 </form>
             )}
-            <ChecklistFooter key={shownKey} checklist={current} order={order} locked={readOnly || asked.has(current.id)} askDelete={askDelete} onAsked={onAsked} seen={ops.seen()} onRemove={(seen) => void ops.remove(seen)} />
         </div>
     )
 }

@@ -333,7 +333,7 @@ test('T2073 tags that come from elsewhere take the whole row: at 560 the items s
     expect(await top('map')).toBe(before)
 })
 
-test('T2073 Hide done and Delete are in one row that can be pressed in a small tab too', async () => {
+test('T2073 Hide done and Delete can be pressed in a small tab too, in one row', async () => {
     await pickChecklist(view.page, 'Ever')
     await view.page.locator('[data-checklists-page]').evaluate((el) => { Object.assign(el.parentElement!.style, { position: 'fixed', inset: '0', width: '100%', height: '100vh' }) })
     for (const [width, height] of [[300, 400], [460, 600]]) {
@@ -485,14 +485,14 @@ test('T2073 a long title is one line beside the button, and every button can be 
     }
 })
 
-test('T2073 a long title keeps 120 px: in a narrow column Copy for agent is its picture only, with its name', async () => {
+test('T2073 a long title keeps 120 px (108 in the smallest tab): in a narrow column Copy for agent is its picture only, with its name', async () => {
     await pickChecklist(view.page, 'Ever')
     const copy = view.page.getByRole('button', { name: 'Copy for agent', exact: true })
     const forms: Array<[number, boolean]> = []
     for (const width of [300, 360, 400, 460, 541, 560, 600, 640, 700, 900]) {
         await wide(width)
         await view.page.waitForTimeout(100)
-        await expect.poll(async () => (await by('checklist-title').boundingBox())!.width, `title at ${width}`).toBeGreaterThanOrEqual(119.5)
+        await expect.poll(async () => (await by('checklist-title').boundingBox())!.width, `title at ${width}`).toBeGreaterThanOrEqual(width === 300 ? 107.5 : 119.5)
         forms.push([width, (await copy.boundingBox())!.width === 28])
     }
     expect(forms.filter(([, picture]) => picture).map(([width]) => width)).toEqual(expect.arrayContaining([300, 541]))

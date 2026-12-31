@@ -5,8 +5,11 @@ import type { Checklist } from '../../../../shared/types'
 import type { ItemOrder } from './useItemOrder'
 
 const DELETE_CONFIRM_MS = 3000
+/** In a title row narrower than this the words would leave the title less than 120 px: the pictures only, their names unseen. */
+const PICTURE = '[@container(max-width:539px)]:w-7 [@container(max-width:539px)]:px-0'
+const WORDS = '[@container(max-width:539px)]:sr-only'
 
-interface ChecklistFooterProps {
+interface ChecklistActionsProps {
     checklist: Checklist
     order: ItemOrder
     locked: boolean
@@ -18,7 +21,7 @@ interface ChecklistFooterProps {
     onRemove: (seen: string | undefined) => void
 }
 
-export function ChecklistFooter({ checklist, order, locked, askDelete, onAsked, seen, onRemove }: ChecklistFooterProps): React.ReactElement {
+export function ChecklistActions({ checklist, order, locked, askDelete, onAsked, seen, onRemove }: ChecklistActionsProps): React.ReactElement {
     const [confirming, setConfirming] = useState<{ from: 'here' | 'menu'; seen: string | undefined } | null>(null)
     const deleteButton = useRef<HTMLButtonElement>(null)
     // before the next: the checklist it is asked about may be another one
@@ -38,15 +41,16 @@ export function ChecklistFooter({ checklist, order, locked, askDelete, onAsked, 
     }, [confirming])
 
     return (
-        <div className="flex items-center justify-between gap-2 flex-wrap px-3 py-2 shrink-0 text-ds-ink-2">
+        <>
             <Button
                 data-testid="checklist-hide-done"
                 onClick={order.toggleHideDone}
                 aria-pressed={order.hideDone}
-                title={order.hideDone ? 'Show the done items again' : 'Hide the done items — on this Mac, in every checklist'}
-                className={order.hideDone ? 'bg-ds-selected !border-blue-400/40 !text-blue-200' : ''}
+                title={order.hideDone ? `${order.hidden} hidden — show the done items again` : 'Hide the done items — on this Mac, in every checklist'}
+                className={`${PICTURE} [@container(min-width:540px)]:min-w-[104px] ${order.hideDone ? 'bg-ds-selected !border-blue-400/40 !text-blue-200' : ''}`}
             >
-                {order.hideDone ? <><Eye /> {order.hidden} hidden</> : <><EyeOff /> Hide done</>}
+                {order.hideDone ? <Eye /> : <EyeOff />}
+                <span className={WORDS}>{order.hideDone ? `${order.hidden} hidden` : 'Hide done'}</span>
             </Button>
             <Button
                 ref={deleteButton}
@@ -66,11 +70,12 @@ export function ChecklistFooter({ checklist, order, locked, askDelete, onAsked, 
                 disabled={locked}
                 variant="danger"
                 confirming={confirming !== null}
-                title="Delete this checklist"
+                title={confirming ? 'Click again to delete' : 'Delete this checklist'}
+                className={`${PICTURE} [@container(min-width:280px)]:ml-4 [@container(min-width:540px)]:min-w-28`}
             >
-                <Trash2 size={11} />
-                {confirming ? 'Click again to delete' : 'Delete'}
+                <Trash2 />
+                <span className={WORDS}>{confirming ? <>Click again<span className="sr-only"> to delete</span></> : 'Delete'}</span>
             </Button>
-        </div>
+        </>
     )
 }
