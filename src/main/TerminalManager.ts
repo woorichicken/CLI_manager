@@ -1350,7 +1350,7 @@ export class TerminalManager {
         const host = this.remotePtys.get(id)
         if (this.foreignPtys.has(id) && this.daemon) this.daemon.detach(ptyProcess as DaemonPty)
         else if (this.attachOnlyPtys.has(id) && host) this.remoteClient(host).detach(ptyProcess as DaemonPty)
-        else ptyProcess.kill()
+        else this.endPty(ptyProcess)
         this.terminals.delete(id)
         if ((ptyProcess as { owner?: string }).owner === 'daemon') this.releaseIdleDaemon()
         this.sizes.delete(id)
@@ -1378,6 +1378,14 @@ export class TerminalManager {
         this.lineWrittenAt.delete(id)
         this.codexTypedAhead.delete(id)
         this.events.emit('exited', id, { by: 'app' })
+    }
+
+    /**
+     * node-pty signals the number the shell had, also after it ended — another program's by then, perhaps. The daemon is
+     * asked by id instead, and always: a lost connection counts as an exit here while the shell runs on there.
+     */
+    private endPty(ptyProcess: any): void {
+        if ((ptyProcess as Partial<DaemonPty>).owner === 'daemon' || !this.exitedPtys.has(ptyProcess)) ptyProcess.kill()
     }
 
     /** When a line last went into the terminal, by `performance.now()`. */
@@ -2224,7 +2232,7 @@ export class TerminalManager {
             // Another Mac's session shown here (decision 0024) runs on after this app quits; a remote one is let go.
             if (this.foreignPtys.has(id) || this.remotePtys.has(id)) continue
             try {
-                ptyProcess.kill()
+                this.endPty(ptyProcess)
                 console.log(`Killed terminal: ${id}`)
             } catch (e) {
                 console.error(`Failed to kill terminal ${id}:`, e)
