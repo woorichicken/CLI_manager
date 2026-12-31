@@ -19,15 +19,23 @@ function readStrings(key: string): Record<string, string> {
 const drafts = readStrings(DRAFTS_KEY)
 const targets = readStrings(TARGETS_KEY)
 
+const sessionsWithFiles = new Set<string>()
 let reported: string | undefined
 /** So that no agent closes a session over a draft. A phone page has no `api`. */
 function reportDrafts(): void {
-    const ids = Object.keys(drafts).filter((id) => String(drafts[id]).trim())
+    const ids = [...new Set([...Object.keys(drafts).filter((id) => String(drafts[id]).trim()), ...sessionsWithFiles])]
     if (ids.join() === reported) return
     reported = ids.join()
     globalThis.window?.api?.reportChatDrafts?.(ids)
 }
 reportDrafts()
+
+/** Files wait in that session's box, on screen or not. */
+export function noteDraftFiles(sessionId: string, held: boolean): void {
+    if (held) sessionsWithFiles.add(sessionId)
+    else sessionsWithFiles.delete(sessionId)
+    reportDrafts()
+}
 
 export function readDraftTarget(sessionId: string): string | undefined {
     return drafts[sessionId] ? targets[sessionId] : undefined

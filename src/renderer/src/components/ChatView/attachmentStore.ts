@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { noteDraftFiles } from './draftStore'
 
 export interface Attachment {
     id: number
@@ -20,6 +21,7 @@ export function readAttachments(sessionId: string): readonly Attachment[] {
 
 export function updateAttachments(sessionId: string, change: (current: readonly Attachment[]) => readonly Attachment[]): void {
     const next = change(readAttachments(sessionId))
+    noteDraftFiles(sessionId, next.some((item) => item.state !== 'error'))
     if (next.length > 0) bySession.set(sessionId, next)
     else if (!bySession.delete(sessionId)) return
     for (const listener of listeners) listener()

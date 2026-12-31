@@ -110,3 +110,43 @@ for (const sender of ['window', 'lead', 'another', 'unknown']) {
         expect(ids.includes(middle)).toBe(!allowed)
     })
 }
+
+test('T2214 what is written or attached and not sent keeps the work session, and nothing holds it once that is gone', async () => {
+    const { page, call, middle } = await openWorker()
+    const close = async (): Promise<string> => {
+        const answer = await call(`/v1/sessions/${middle}/close-owned-work`, {}, 'lead')
+        return answer.ok ? 'closed' : answer.error.reason
+    }
+    const show = async (id: string, chat = false): Promise<void> => {
+        await page.locator(`[data-session-item="${id}"]`).first().click()
+        if (chat) await page.getByTestId('view-toggle-chat').click()
+    }
+    const input = (body: object) => call(`/v1/sessions/${middle}/input`, body, 'lead')
+    await expect.poll(() => call(`/v1/sessions/${middle}`, undefined, 'lead'), { timeout: 10_000 }).toMatchObject({ state: 'idle' })
+
+    await input({ text: 'left in the box', submit: false })
+    await expect.poll(close).toBe('draft')
+    await input({ keys: ['ctrl-u'] })
+
+    await show(middle, true)
+    const composer = page.getByTestId('chat-composer').filter({ visible: true })
+    await composer.fill('half a thought')
+    await expect.poll(close).toBe('chat_draft')
+    await show('lead')
+    expect(await close(), 'its Chat is off screen').toBe('chat_draft')
+    await page.reload()
+    await page.locator(`[data-session-item="${middle}"]`).first().waitFor()
+    expect(await close(), 'the window was loaded again').toBe('chat_draft')
+
+    await show(middle, true)
+    await expect(composer).toHaveValue('half a thought')
+    await page.locator('.chat-view input[type="file"]').filter({ visible: false }).last().setInputFiles({ name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') })
+    await expect(page.getByTestId('chat-attachment')).toHaveAttribute('data-state', 'ready')
+    await composer.fill('')
+    expect(await close(), 'only a file').toBe('chat_draft')
+    await show('lead')
+    expect(await close(), 'only a file, off screen').toBe('chat_draft')
+    await page.reload()
+    await page.locator(`[data-session-item="${middle}"]`).first().waitFor()
+    await expect.poll(close, { message: 'files do not outlive the window' }).toBe('closed')
+})
