@@ -1,8 +1,9 @@
 import { test, expect } from '@playwright/test'
+import { spawn } from 'child_process'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
-import { NamedFiles } from '../../src/main/namedFiles'
+import { FileNotOpenedError, NamedFiles } from '../../src/main/namedFiles'
 import { TextHooks } from '../../src/main/TextHooks'
 
 /** T2080 — opening named files in a helper takes time: what is answered and saved stays what it was when it took none. */
@@ -169,5 +170,24 @@ for (const [size, bytes] of [['small', 5], ['8 MB', 8 * 1024 * 1024]] as const) 
         await new Promise((resolve) => setImmediate(resolve))
         busyFor(1500)
         expect(await late).toMatchObject({ kind: 'file', size: bytes })
+    })
+}
+
+for (const block of [0, 260, 1000]) {
+    test(`T2080 a file that never opens is refused while the app is busy for ${block} ms at a time`, async () => {
+        const silent = () => spawn(process.execPath, ['-e', 'process.on("message", () => {})'], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], serialization: 'advanced' })
+        const named = new NamedFiles({ waitMs: 1000, start: silent })
+        const from = performance.now()
+        const busy = block ? setInterval(() => busyFor(block), 5) : undefined
+        try {
+            const answer = await Promise.race([named.realpath('/note.md').catch((error) => error), new Promise((resolve) => setTimeout(resolve, 6000, 'no answer'))])
+            const took = performance.now() - from
+            console.log(`[t2080] busy ${block} ms at a time: ${Math.round(took)} ms`)
+            expect(answer).toBeInstanceOf(FileNotOpenedError)
+            // twice the wait, and the two blocks that the last looks may come after
+            expect(took).toBeLessThan(2000 + 2 * block + 500)
+        } finally {
+            clearInterval(busy)
+        }
     })
 }

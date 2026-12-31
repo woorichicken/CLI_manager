@@ -2,9 +2,8 @@ import { spawn, type ChildProcess } from 'child_process'
 import { isAbsolute, resolve } from 'path'
 
 export const FILE_OPEN_WAIT_MS = 10_000
-const WAIT_STEPS = 20
-/** A step that took this much longer was one in which the app was busy: an answer may be here and not taken yet. */
-const STEP_LATE_MS = 100
+/** A timer this late means the app was busy: an answer may be here and not taken yet. */
+const TIMER_LATE_MS = 100
 const IDLE_END_MS = 30_000
 const HELPER_THREADS = 16
 const MOST_HELPERS = 4
@@ -150,27 +149,30 @@ export class NamedFiles {
         const id = ++this.asked
         clearTimeout(helper.idle)
         return new Promise<T>((done, reject) => {
-            const stepMs = waitMs / WAIT_STEPS
-            let steps = 0
-            let step: ReturnType<typeof setTimeout>
-            const wait = (): void => {
-                const from = performance.now()
-                step = setTimeout(() => {
-                    const wasBusy = performance.now() - from > stepMs + STEP_LATE_MS
-                    if (++steps < WAIT_STEPS || wasBusy) return wait()
+            const end = performance.now() + waitMs * 1.5
+            let isLastLook = false
+            let look: ReturnType<typeof setTimeout>
+            const refuseIn = (ms: number): void => {
+                const due = performance.now() + ms
+                look = setTimeout(() => {
+                    const now = performance.now()
+                    if (now > due + TIMER_LATE_MS && !isLastLook) {
+                        isLastLook = now > end
+                        return refuseIn(waitMs / 4)
+                    }
                     this.retire(helper)
                     settle({ error: new FileNotOpenedError(lateBy(waitMs)) })
-                }, stepMs)
+                }, ms)
             }
             const settle: Waiting['settle'] = (answer) => {
-                clearTimeout(step)
+                clearTimeout(look)
                 helper.waiting.delete(id)
                 if (helper.waiting.size === 0) this.rest(helper)
                 if ('error' in answer) reject(answer.error)
                 else done(answer.value as T)
             }
             helper.waiting.set(id, { settle })
-            wait()
+            refuseIn(waitMs)
             helper.child.send({ id, name, input }, (error) => {
                 if (error) this.lost(helper)
             })
