@@ -144,6 +144,19 @@ test('T2170 a wait of five seconds asks `ps` at most three times', async () => {
     expect(looks).toBeLessThanOrEqual(3)
 })
 
+test('T2170 a wait whose time is up before its pause says so too', async () => {
+    const s = await session(WAITS_40)
+    await later(2000)
+    for (const input of [{ timeoutMs: 0 }, { timeoutMs: 300 }, { timeoutMs: 600, quietMs: 10_000 }]) {
+        const { timedOut, session: { state } } = await s.service.waitForIdle('s', input)
+        expect.soft({ timedOut, state }, JSON.stringify(input)).toEqual({ timedOut: true, state: 'busy' })
+    }
+    expect(looks).toBeLessThanOrEqual(3)
+    await s.show(FINISHED)
+    await later(2000)
+    expect(await s.wait(0)).toMatchObject({ timedOut: true, state: 'idle' })
+})
+
 test('T2170 a full pane whose clock moves waits by its clock, and asks no `ps`', async () => {
     const rows = recorded('agents-wait-120')
     const s = await session(rows, 120, 40)

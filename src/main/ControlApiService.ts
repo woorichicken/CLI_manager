@@ -3047,10 +3047,12 @@ export class ControlApiService {
             const caughtUp = (await this.deps.mirror.flush(sessionId)) !== false
             const state = this.stateOf(checkWait(), quietMs)
             const quiet = state === 'idle' && caughtUp && elapsed() >= quietMs
-            agentsRun = quiet && !!this.deps.mirror.showsRunningAgents?.(sessionId) && !this.deps.lastTurnError?.(sessionId) && await this.deps.terminals.claudeInFront(sessionId)
+            const late = elapsed() >= timeoutMs
+            const atRest = quiet || (late && this.stateOf(checkWait(), DEFAULT_QUIET_MS) === 'idle')
+            agentsRun = atRest && !!this.deps.mirror.showsRunningAgents?.(sessionId) && !this.deps.lastTurnError?.(sessionId) && await this.deps.terminals.claudeInFront(sessionId)
             if ((quiet && !agentsRun) || state === 'exited') break
             if (input.signal?.aborted) break
-            if (elapsed() >= timeoutMs) {
+            if (late) {
                 timedOut = true
                 break
             }
