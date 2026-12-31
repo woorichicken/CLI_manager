@@ -118,6 +118,7 @@ import type { BotService } from './BotService'
 import type { BotTidyResult, BotUndoResult } from './botMemory'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { hookSaysRunning } from './hookRunning'
+import { readPrompt } from './promptScreen'
 import { briefSkips } from './threadBrief'
 import { BrowserError, type BrowserService } from './browser/BrowserService'
 import { openerLabel, type BrowserHolder, type BrowserOpener, type BrowserTab } from '../shared/browser'
@@ -3052,8 +3053,16 @@ export class ControlApiService {
         const started = Date.now()
         let sleptMs = 0
         const elapsed = (): number => Date.now() - started - sleptMs
-
         let timedOut = false
+        const read = async (): Promise<ApiOutput> => {
+            try {
+                return await this.readOutput(sessionId, { lines: input.lines, mode: 'screen', client: input.client, controlledOnly: true })
+            } finally {
+                checkWait()
+            }
+        }
+
+        let open: { dialog: string; since: number } | undefined
         let agentsRun = false
         for (;;) {
             const caughtUp = (await this.deps.mirror.flush(sessionId)) !== false
@@ -3068,22 +3077,33 @@ export class ControlApiService {
                 timedOut = true
                 break
             }
+            // the row over a question can go on blinking, which reads as work
+            const dialog = state === 'busy' && caughtUp ? this.openDialog(sessionId) : undefined
+            if (dialog !== open?.dialog) open = dialog ? { dialog, since: performance.now() } : undefined
+            else if (open && performance.now() - open.since >= quietMs) {
+                const output = await read()
+                if (output.session.awaitingInput && this.openDialog(sessionId) === open.dialog) return { ...output, timedOut, waitedMs: Date.now() - started, sleptMs }
+                open = undefined
+            }
             const before = Date.now()
             await sleep(WAIT_POLL_MS)
             const gap = Date.now() - before - WAIT_POLL_MS
             if (gap >= SLEPT_WHEN_POLL_LATE_BY_MS) sleptMs += gap
         }
 
-        let output: ApiOutput
-        try {
-            output = await this.readOutput(sessionId, { lines: input.lines, mode: 'screen', client: input.client, controlledOnly: true })
-        } finally {
-            checkWait()
-        }
+        const output = await read()
         if (timedOut && agentsRun && output.session.state === 'idle') output.session.state = 'busy'
         // only a wait that saw the end, and whose caller is there for the answer, has read how the work ended
         if (!timedOut && !input.signal?.aborted) this.noteRead(sessionId, input.caller)
         return { ...output, timedOut, waitedMs: Date.now() - started, sleptMs }
+    }
+
+    /** The question the agent has open and that can be answered now, by all its words. */
+    private openDialog(sessionId: string): string | undefined {
+        const agent = this.agentOf(sessionId)
+        if ((agent !== 'claude' && agent !== 'codex') || this.deps.mirror.isBehind?.(sessionId)) return undefined
+        const prompt = readPrompt(this.deps.mirror.screen(sessionId), agent)
+        return prompt?.answerable ? [prompt.dialog, ...prompt.options.map((option) => option.description ?? '')].join('\n') : undefined
     }
 
     /** `asked`: internal, never from the API. */

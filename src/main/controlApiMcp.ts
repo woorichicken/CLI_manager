@@ -238,7 +238,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'wait_for_idle',
         description:
-            'Wait until a session settles — no output for a moment, no "esc to interrupt" on screen — then return its screen. It also waits for the subagents a Claude Code turn left running, except in tmux, on another Mac or after a turn that failed: there the screen can still show them. Returns the screen with timedOut: true if it is still busy at the deadline; call again to keep waiting.',
+            'Wait until a session settles — no output for a moment, no "esc to interrupt" on screen — then return its screen. It also waits for the subagents a Claude Code turn left running, except in tmux, on another Mac or after a turn that failed: there the screen can still show them. A question that Claude Code or Codex has open ends the wait too once the session says awaitingInput: true. Returns the screen with timedOut: true if it is still busy at the deadline; call again to keep waiting.',
         inputSchema: {
             type: 'object',
             properties: {
