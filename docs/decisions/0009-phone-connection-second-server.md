@@ -67,7 +67,7 @@ same way; nothing is handed over. `drive` devices only (a view-only device has n
 answers 403), the Host/Origin checks as every POST, and a device disconnected while the request was on
 its way is refused (401). Creating a session from the phone stays out.
 
-The open sheet follows the latest list row. For local sessions other than bots, it sends `confirmedLoss: null` and asks again on 409 before discarding queued Chat messages or a terminal draft. A second tap covers the loss kinds already shown. The draft check skips a confirmed shell and reports when the Mac could not check the terminal screen within 2.5 seconds. Older pages omit this field and keep their original End behavior.
+The open sheet follows the latest list row. For every session it sends `confirmedLoss`: `null` first, then the loss kinds already shown. The Mac decides which sessions to check: not a bot's, one that runs on another Mac, one another Mac opened here, or one whose terminal has ended. For the rest it answers 409 before discarding queued Chat messages or a terminal draft, and the sheet asks again. A second tap covers the loss kinds already shown. The draft check skips a confirmed shell and reports when the Mac could not check the terminal screen within 2.5 seconds. Older pages omit this field and keep their original End behavior.
 
 Two differences from the Mac's own close, on purpose:
 
