@@ -1,4 +1,5 @@
 import { groupSshArgs, sshControlPath } from './group/groupFiles'
+import { endSsh } from './endSsh'
 import { spawn } from 'child_process'
 import { createHash } from 'crypto'
 import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync } from 'fs'
@@ -381,11 +382,11 @@ export class RemoteCommands {
             ], { stdio: ['ignore', 'pipe', 'ignore'] })
             const timer = setTimeout(() => {
                 timedOut = true
-                child.kill('SIGKILL')
+                endSsh(child)
             }, this.deps.timeoutMs ?? REMOTE_COMMANDS_TIMEOUT_MS)
             child.stdout.on('data', (chunk: Buffer) => {
                 size += chunk.length
-                if (size > MAX_ANSWER_BYTES) child.kill('SIGKILL')
+                if (size > MAX_ANSWER_BYTES) endSsh(child)
                 else chunks.push(chunk)
             })
             child.on('error', () => {

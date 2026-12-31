@@ -1,5 +1,6 @@
 import { remoteCodeResultProbe } from './RemoteCodeFolder'
 import { groupSshArgs, sshControlPath } from './group/groupFiles'
+import { endSsh } from './endSsh'
 import { type AskedTerminal, type ForegroundReader, readerScript, readForeground } from './shellPrompt'
 import { spawn } from 'child_process'
 import { accessSync, constants, statSync, chmodSync, closeSync, existsSync, fstatSync, ftruncateSync, mkdirSync, openSync, readSync, rmSync, writeSync } from 'fs'
@@ -215,6 +216,7 @@ export interface RemoteTranscriptsDeps {
     /** ssh's ControlPath folder: short (a unix socket path is at most 104 bytes) and private. */
     controlDir: string
     tickMs?: number
+    timeoutMs?: number
 }
 
 type CopyState = 'empty' | 'ready' | 'first-bytes'
@@ -712,8 +714,8 @@ export class RemoteTranscripts {
             })
             const timer = setTimeout(() => {
                 silent = true
-                child.kill('SIGKILL')
-            }, withinMs ?? REMOTE_SYNC_TIMEOUT_MS)
+                endSsh(child)
+            }, withinMs ?? this.deps.timeoutMs ?? REMOTE_SYNC_TIMEOUT_MS)
             child.stdout?.on('data', (chunk: Buffer) => {
                 size += chunk.length
                 last = Date.now()
@@ -722,7 +724,7 @@ export class RemoteTranscripts {
                 // more than every session's chunk plus headers is not an answer to this script
                 if (size > REMOTE_SYNC_CHUNK_BYTES * 64) {
                     flood = true
-                    child.kill('SIGKILL')
+                    endSsh(child)
                 } else chunks.push(chunk)
             })
             child.on('error', () => {

@@ -3,7 +3,7 @@ description: When finding a remote Chat conversation, copying a Codex or agy log
 authority: How a terminal on a host selects one conversation and what its Chat may copy
 status: active
 owner: maintainer
-last-reviewed: 2026-12-26
+last-reviewed: 2026-12-31
 ---
 
 # 0028. Copy one conversation from the host
@@ -54,6 +54,11 @@ After two consecutive empty failures on a host's usual connection, send the **ne
 Allow one fresh request per host at a time across polls and snapshots. If it also fails without a byte, wait
 15 seconds before polling that host again. Resume on the usual route. Any stdout breaks the empty streak.
 Start over after sleep or disconnect. Foreground checks use the usual route and their own deadlines throughout.
+
+On 2026-12-31 every copy from one host stood still for nine minutes. A request had been given up, but the kept
+connection's process still held the output pipe that the ended ssh had handed to it, so the request never finished and
+no other was sent. Giving a request up now closes this Mac's ends of its pipes as well, after reading what is already in
+them. An ssh that ends by itself and leaves its pipes held is given up at the same limit, and its answer still counts.
 
 For 2, 5 or 10 connected hosts, a poll round still makes 2, 5 or 10 SSH calls respectively, with up to
 32, 80 or 160 MiB of log payload at the maximum budget. A fresh login replaces one call and adds only the
