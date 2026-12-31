@@ -8,13 +8,15 @@ import { BotFace, botFaceTitle } from '../BotFace'
 import { RemoteHostMark } from '../RemoteHostMark'
 import { BotItemsCount, BotSettingsButton, BotState, keysAreHere } from './SidebarBotRow'
 import { SidebarBotWakeForm } from './SidebarBotWakeForm'
-import { useWakeDraft, type BotMessage } from '../../utils/wakeDrafts'
+import { forgetRefusal, refusedLately, useWakeDraft } from '../../utils/wakeDrafts'
+import type { RemoteBotState } from '../../utils/bots'
 
 interface SidebarRemoteBotRowProps {
     host: RemoteBotHost
     bot: RemoteBotView
     /** Its session, when slice 3b shows it here; null asleep, or awake there but not shown here yet. */
     sessionId: string | null
+    state: RemoteBotState
     active: boolean
     opening: boolean
     /** Marked for a moment: Go to Folder brought the row into view. */
@@ -26,7 +28,7 @@ interface SidebarRemoteBotRowProps {
     /** The bot's own screen (the menu's «Bot settings…»). */
     onSettings: () => void
     fontSize: number
-    problem?: string | null
+    onWoken?: () => void
     /** Right-click: the bot menu, through that Mac's Control API (SidebarRemoteBotMenu). */
     onContextMenu: (event: React.MouseEvent) => void
     /** Wake…'s one-line box under the row (from the right-click menu). */
@@ -40,14 +42,14 @@ interface SidebarRemoteBotRowProps {
  * are that Mac's, reached through its Control API (2026-12-22: the row had no menu); its counts open the bot's items
  * list, read from that Mac and answered there.
  */
-export function SidebarRemoteBotRow({ host, bot, sessionId, active, opening, revealed, onOpen, itemsOpen, onItems, onSettings, fontSize, problem, onContextMenu, waking, onWakeDone }: SidebarRemoteBotRowProps): React.ReactElement {
+export function SidebarRemoteBotRow({ host, bot, sessionId, state, active, opening, revealed, onOpen, itemsOpen, onItems, onSettings, fontSize, onWoken, onContextMenu, waking, onWakeDone }: SidebarRemoteBotRowProps): React.ReactElement {
     const rowRef = useRef<HTMLDivElement>(null)
-    const [message, setMessage] = useState<BotMessage | null>(null)
-    // a line that did not go may have gone since, from the bot's own screen
-    const stillBad = useWakeDraft(remoteBotKey(host.hostId, bot.name)).status.message?.text === message?.text
+    const key = remoteBotKey(host.hostId, bot.name)
+    const [note, setNote] = useState<string | null>(null)
+    const { message } = useWakeDraft(key).status
+    const isRefused = refusedLately(message) && !waking
     const connection = useRemoteBotConnection(host, sessionId)
-    const elsewhere = !sessionId && bot.sessionId !== null
-    const state = sessionId ? 'awake' : elsewhere ? 'elsewhere' : bot.copy ? 'unknown' : 'asleep'
+    const elsewhere = state === 'elsewhere'
     const named = botFaceTitle(bot)
     const shown = botFaceTitle({ ...bot, hostName: host.hostName })
     const title = sessionId
@@ -58,7 +60,7 @@ export function SidebarRemoteBotRow({ host, bot, sessionId, active, opening, rev
                 ? `${named} on ${host.hostName}, which can't be read now — its notes here are a copy (Bot settings)`
                 : `${named} is asleep on ${host.hostName} — click to talk`
     return (
-        <div data-sidebar-remote-bot={remoteBotKey(host.hostId, bot.name)} data-sidebar-bot-host={host.host} data-state={state}>
+        <div data-sidebar-remote-bot={key} data-sidebar-bot-host={host.host} data-state={state}>
             <div
                 ref={rowRef}
                 role="button"
@@ -96,24 +98,28 @@ export function SidebarRemoteBotRow({ host, bot, sessionId, active, opening, rev
             </div>
             {waking && (
                 <SidebarBotWakeForm
-                    botKey={remoteBotKey(host.hostId, bot.name)}
+                    botKey={key}
                     name={bot.name}
                     where={`on ${host.hostName}`}
                     send={async (prompt) => {
-                        setMessage(null)
+                        setNote(null)
                         const result = await window.api.wakeRemoteBot(host.hostId, bot.name, prompt)
-                        if (result.message) setMessage({ text: result.message, bad: !result.ok })
+                        if (result.ok) {
+                            onWoken?.()
+                            setNote(result.message ?? null)
+                        }
                         return result.ok ? { ok: true } : result
                     }}
                     onClose={() => {
-                        setMessage((last) => (last?.bad ? null : last))
+                        forgetRefusal(key)
                         onWakeDone()
                         if (keysAreHere(rowRef.current)) window.requestAnimationFrame(() => rowRef.current?.focus())
                     }}
                 />
             )}
-            {message && (!message.bad || (stillBad && !waking)) && <p className="ml-6 text-ds-meta text-gray-400" data-sidebar-bot-message>{message.text}</p>}
-            {problem && <p className="ml-6 text-ds-meta text-amber-300" role="alert" data-sidebar-bot-problem>{problem}</p>}
+            {isRefused
+                ? <p className="ml-6 text-ds-meta text-amber-300" role="alert" data-sidebar-bot-message>{message!.text}</p>
+                : note && <p className="ml-6 text-ds-meta text-gray-400" data-sidebar-bot-message>{note}</p>}
         </div>
     )
 }
