@@ -37,6 +37,8 @@ test('T2175 an answer has its table and its bold words, no marks', async () => {
     await expect(text().locator('strong')).toHaveText('41 passed')
     await expect(text()).not.toContainText('**')
     await expect(text()).not.toContainText('|---|')
+    const [table, box] = await Promise.all([text().locator('table').boundingBox(), text().boundingBox()])
+    expect(table!.x - box!.x).toBeLessThan(4)
 })
 
 test('T2175 a person\'s words stay as typed', async () => {
