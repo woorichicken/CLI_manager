@@ -305,11 +305,12 @@ export class BotService {
         const asked = ++this.profilesAsked
         const change = await checkedBotProfile(input, this.deps.shrinkPicture ?? (() => null), this.deps.files)
         await this.onLane(`${bot}#memory`, () => {
+            const home = botHome(this.deps.root(), this.requireBot(bot))
             const saved = this.profilesSaved.get(bot) ?? { displayName: 0, picture: 0 }
             for (const part of PROFILE_PARTS) if (saved[part] > asked) delete change[part]
             const parts = PROFILE_PARTS.filter((part) => change[part] !== undefined)
             if (parts.length === 0) return
-            saveBotProfile(botHome(this.deps.root(), this.requireBot(bot)), change)
+            saveBotProfile(home, change)
             for (const part of parts) saved[part] = asked
             this.profilesSaved.set(bot, saved)
         })

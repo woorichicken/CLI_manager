@@ -148,26 +148,45 @@ test('T2080 helpers the system does not end: four at most, the next file is refu
     expect(stuck, 'a fifth, in the place of the one that ended').toHaveLength(5)
 })
 
-test('T2080 a slow picture asked for first does not undo what was asked for after it', async () => {
-    const slow = path.join(root, 'slow.png')
-    const quick = path.join(root, 'quick.png')
-    fs.writeFileSync(slow, PNG)
-    fs.writeFileSync(quick, Buffer.concat([PNG, Buffer.from('later')]))
-    let open = (): void => undefined
+/** Files of which this one is handed over only when `letGo` is called. */
+function filesWithSlow(slow: string): { named: NamedFiles; letGo: () => void } {
     const named = files()
     const read = named.read.bind(named)
+    let open = (): void => undefined
     named.read = async (options) => {
         const file = await read(options)
         if (options.path === slow) await new Promise<void>((resolve) => (open = resolve))
         return file
     }
+    return { named, letGo: () => open() }
+}
+
+test('T2080 a slow picture asked for first does not undo what was asked for after it', async () => {
+    const slow = path.join(root, 'slow.png')
+    const quick = path.join(root, 'quick.png')
+    fs.writeFileSync(slow, PNG)
+    fs.writeFileSync(quick, Buffer.concat([PNG, Buffer.from('later')]))
+    const { named, letGo } = filesWithSlow(slow)
     const { service, home } = bots(named)
     const first = service.saveProfile('event', { displayName: 'First', picturePath: slow })
     await service.saveProfile('event', { picturePath: quick })
-    open()
+    letGo()
     await first
     expect(fs.readFileSync(path.join(home, 'avatar.png')).equals(fs.readFileSync(quick))).toBe(true)
     expect(JSON.parse(fs.readFileSync(path.join(home, 'bot.json'), 'utf-8')).displayName, 'what nobody changed after it is saved').toBe('First')
+})
+
+test('T2080 a slow picture that was asked for again and whose bot is gone since: there is no such bot', async () => {
+    const [slow, quick] = ['slow.png', 'quick.png'].map((name) => path.join(root, name))
+    for (const file of [slow, quick]) fs.writeFileSync(file, PNG)
+    const { named, letGo } = filesWithSlow(slow)
+    const { service, home } = bots(named)
+    const first = codeOf(service.saveProfile('event', { picturePath: slow }))
+    await service.saveProfile('event', { picturePath: quick })
+    fs.rmSync(home, { recursive: true })
+    letGo()
+    expect(await first).toBe('bot_not_found')
+    expect(fs.existsSync(home)).toBe(false)
 })
 
 test('T2080 what a picture\'s file may be is told from the opened file: links, folders, pipes, too large and missing are refused as before', async () => {

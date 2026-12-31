@@ -204,6 +204,7 @@ function App() {
         return window.api.onRemoteHostsChanged(read)
     }, [])
     const [settingsOpen, setSettingsOpen] = useState(false)
+    const settingsStaysOpen = useRef(false)
     useEffect(() => {
         if (settingsOpen) noteScreenChoice()
     }, [settingsOpen])
@@ -2020,7 +2021,7 @@ function App() {
             setIsSidebarOpen(true)
             requestSidebarSearch()
         },
-        onToggleSettings: () => setSettingsOpen(prev => !prev),
+        onToggleSettings: () => setSettingsOpen(prev => !prev || settingsStaysOpen.current),
         onToggleRelated: toggleMapAround,
         onToggleChecklists: toggleChecklists,
         onAddSession: (workspaceId, template) => {
@@ -3452,6 +3453,7 @@ function App() {
                 }}
                 onSave={handleSaveSettings}
                 onOpenPluginsTab={() => pluginTabs.open(PLUGINS_TAB_ID, 'Plugins')}
+                staysOpen={settingsStaysOpen}
                 initialCategory={settingsCategory}
                 onResetOnboarding={() => {
                     setShowOnboarding(true)

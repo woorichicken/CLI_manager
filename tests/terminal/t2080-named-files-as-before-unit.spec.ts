@@ -128,14 +128,18 @@ test('T2080 the answer to an edit tells of its own files, also when the hook was
 test('T2080 a folder that may not be read is told apart from a file, and a file too large to add before it is opened', async () => {
     test.skip(process.getuid?.() === 0, 'root reads everything')
     fs.mkdirSync(path.join(root, 'locked'), { mode: 0o000 })
-    write('sealed.md', 'x'.repeat(50_000))
-    fs.chmodSync(path.join(root, 'sealed.md'), 0o000)
-    const { change } = hooksWith()
-    const refused = async (text: string) => (await change({ change: 'create', input: { name: 'n', for: { all: true }, text } })) as { message?: string }
-    expect((await refused('@~/locked')).message).toBe('~/locked is not a file.')
-    expect((await refused('@~/sealed.md')).message).toBe('~/sealed.md is larger than 40 KB.')
-    const named = new NamedFiles()
-    expect(await named.read({ path: path.join(root, 'locked'), most: 12, links: false, headOnly: true })).toEqual({ kind: 'other' })
+    try {
+        write('sealed.md', 'x'.repeat(50_000))
+        fs.chmodSync(path.join(root, 'sealed.md'), 0o000)
+        const { change } = hooksWith()
+        const refused = async (text: string) => (await change({ change: 'create', input: { name: 'n', for: { all: true }, text } })) as { message?: string }
+        expect((await refused('@~/locked')).message).toBe('~/locked is not a file.')
+        expect((await refused('@~/sealed.md')).message).toBe('~/sealed.md is larger than 40 KB.')
+        const named = new NamedFiles()
+        expect(await named.read({ path: path.join(root, 'locked'), most: 12, links: false, headOnly: true })).toEqual({ kind: 'other' })
+    } finally {
+        fs.chmodSync(path.join(root, 'locked'), 0o700)
+    }
 })
 
 test('T2080 what this app was started with does not reach the helper', async () => {

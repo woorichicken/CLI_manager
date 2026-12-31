@@ -65,6 +65,8 @@ interface SettingsProps {
     onResetOnboarding?: () => void
     /** Plugins › «Open in a tab» (fb-1203 49215849): the App opens the Plugins tab */
     onOpenPluginsTab?: () => void
+    /** Set while Settings must stay open: a hook written in it is being saved. */
+    staysOpen?: React.MutableRefObject<boolean>
 }
 
 /** How long the search keeps looking for a found setting's title while its tab draws (some load their parts). */
@@ -76,7 +78,7 @@ function comparableSettings(value: UserSettings): string {
     return JSON.stringify({ ...value, github: undefined })
 }
 
-export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCategory = 'general', onResetOnboarding, onOpenPluginsTab }: SettingsProps) {
+export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCategory = 'general', onResetOnboarding, onOpenPluginsTab, staysOpen }: SettingsProps) {
     /** What was loaded on open, to tell whether «Open in a tab» may close the window without dropping an edit. */
     const loadedRef = useRef<{ settings?: string; templates?: string; loop?: string }>({})
     const [settings, setSettings] = useState<UserSettings>({
@@ -116,6 +118,10 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
     const claudeAccount = useLocalClaudeAccountDraft(isOpen)
     const openHookForm = useRef<OpenTextHookForm | null>(null)
     const [hasHookForm, setHasHookForm] = useState(false)
+    const [isSavingHook, setIsSavingHook] = useState(false)
+    useEffect(() => {
+        if (staysOpen) staysOpen.current = isSavingHook
+    }, [staysOpen, isSavingHook])
     /** the setting the search opened (74c893e6): its tab scrolls to it once drawn */
     const [revealTitle, setRevealTitle] = useState<{ title: string; at: number } | null>(null)
     const contentRef = useRef<HTMLDivElement>(null)
@@ -405,7 +411,7 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
         onEscape: () => {
             if (editingTemplate) setEditingTemplate(null)
             else if (showUpdateHelp) setShowUpdateHelp(false)
-            else onClose()
+            else if (!isSavingHook) onClose()
         },
     })
 
@@ -482,6 +488,7 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
                         <h2 className="text-lg font-semibold text-white">Settings</h2>
                         <Button iconOnly
                             onClick={onClose}
+                            disabled={isSavingHook}
                             title="Close Settings"
                             aria-label="Close Settings"
                             data-testid="settings-close"
@@ -1394,7 +1401,7 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
                             {activeCategory === 'bots' && <BotWebhookSettings />}
                             {(activeCategory === 'hooks' || hasHookForm) && (
                                 <div className={activeCategory === 'hooks' ? undefined : 'hidden'}>
-                                    <TextHooksSettings openForm={openHookForm} onFormOpen={setHasHookForm} />
+                                    <TextHooksSettings openForm={openHookForm} onFormOpen={setHasHookForm} onFormSaving={setIsSavingHook} />
                                 </div>
                             )}
 
@@ -2078,6 +2085,7 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
                             : saveFailed && <SettingsSaveNote failed={saveFailed} />}
                         <Button
                             onClick={onClose}
+                            disabled={isSavingHook}
                         >
                             Cancel
                         </Button>

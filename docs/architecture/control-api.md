@@ -532,6 +532,7 @@ toward that budget. The session limit of 9,000 UTF-16 units includes headings an
 `?ownerId=<id>&rev=<rev>` on changes (also accepted in a POST or PATCH body). DELETE takes no body.
 MCP uses `hook_id`, `owner_id` and `rev`. Use the owner id to resolve `409 ambiguous_hook`.
 Updating, removing or undoing a shared hook requires the revision. A mismatch gives `409 changed_since`.
+An edit of a local hook gives it without a revision too, when a field it sets was changed while its files were being read.
 An edit goes to the owner once. If the answer is lost, read the list before deciding whether to send a new edit.
 If an edit drops this Mac from the selection, the returned `hook` holds only `id`, `ownerId`, `macs` and `rev` when available.
 A generic call through `/v1/hosts/:host/api` is limited to local hooks and omits prior content, including in `/v1/settings`.
