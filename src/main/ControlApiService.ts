@@ -647,6 +647,8 @@ export interface SendInputInput {
     requireForeground?: boolean | 'not-shell'
     /** Internal (bots): asked right before the text is typed; false → 409 superseded and nothing is typed. */
     stillWanted?: () => boolean
+    /** A notice's current target or setting, checked only before the first write. */
+    allowedBeforeWrite?: () => boolean
     /** Nothing goes into a shell the agent left. `known`: nor where the session's Mac does not say, this time, what is in front. */
     holdFromShell?: 'sure' | 'known'
     /** Internal: with `known`, when the answer is due, however long the input waited before it was asked. */
@@ -2090,14 +2092,14 @@ export class ControlApiService {
         return this.firstPrompts.has(sessionId) || this.separatePrompts.has(sessionId) || !!this.deps.starts?.awaitsFirstPrompt(sessionId, NOTICE_STARTUP_WAIT_MS)
     }
 
-    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean; noticeSince?: number; noticeDraft?: NoticeDraft; received?: Received } = {}): Promise<boolean> {
+    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean; noticeSince?: number; noticeDraft?: NoticeDraft; received?: Received; allowedBeforeWrite?: () => boolean } = {}): Promise<boolean> {
         if (options.noticeSince !== undefined && this.firstPromptUnderway(sessionId)) {
             throw inputStopped(AGENT_STARTING_CODE, 'Waiting for the first prompt.', false)
         }
         return this.typeAndSubmit(
             sessionId,
             {
-                text, submit: true, pty: options.pty, received: options.received, holdFromShell: 'sure',
+                text, submit: true, pty: options.pty, received: options.received, holdFromShell: 'sure', allowedBeforeWrite: options.allowedBeforeWrite,
                 ...(options.noticeSince !== undefined ? { noticeSince: options.noticeSince, noticeDraft: options.noticeDraft, refuseDraft: true } : {}),
                 ...(options.appLine ? { appLine: true, requireForeground: 'not-shell' as const } : { reopenWaitMs: REOPEN_REQUEST_MS }),
                 ...(options.botPreamble ? { botPreamble: true, ...(options.otherwise !== undefined ? { otherwise: options.otherwise } : {}) } : {})
@@ -2304,6 +2306,7 @@ export class ControlApiService {
 
         const write = (data: string): void => {
             stillAllowed()
+            if (!written) this.refuseUnwanted(sessionId, { stillWanted: input.allowedBeforeWrite }, agent)
             if (!this.write(sessionId, data, written)) {
                 if (input.checkCronTarget) throw new CronChangedError('refused')
                 throw inputStopped('not_started', 'The terminal for this session is not running.', written)

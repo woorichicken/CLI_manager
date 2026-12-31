@@ -42,7 +42,7 @@ export interface FinishedSessionsDeps {
     waitsForAgents?(id: string): boolean
     queued?(id: string): boolean
     lastWords(id: string, since: number): Promise<{ text: string; error?: boolean }>
-    attempt(sessionId: string, text: string, quietMs: number): Promise<NoticeAttempt>
+    attempt(sessionId: string, text: string, quietMs: number, allowedBeforeWrite: () => boolean): Promise<NoticeAttempt>
     onTyped(parent: string, text: string, children: string[], at: number): void
     tickMs?: number
     quietMs?: number
@@ -176,7 +176,7 @@ export class FinishedSessions {
         const line = finishedLine(still.map(({ request, name, words }) => ({ id: request.child, name, words })))
         let result: NoticeAttempt
         try {
-            result = await this.deps.attempt(parent, line, Math.min(PARENT_QUIET_MS, this.deps.quietMs ?? PARENT_QUIET_MS))
+            result = await this.deps.attempt(parent, line, Math.min(PARENT_QUIET_MS, this.deps.quietMs ?? PARENT_QUIET_MS), () => this.deps.enabled())
         } catch (error) {
             console.warn('[finished-sessions] could not tell', parent, error)
             return false

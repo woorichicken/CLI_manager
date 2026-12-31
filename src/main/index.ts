@@ -2502,6 +2502,7 @@ const conversationService: ConversationService = new ConversationService({
         const remote = sessionById(id)?.remote
         const owed = remote?.hostOwned ? remoteBots.owedPreamble(remote.host, id) : null
         if (!owed) return controlApiService.typeForChat(id, text, allowed, agent, options)
+        if (options?.allowedBeforeWrite?.() === false) throw new ControlApiError(409, 'superseded', 'This notice no longer applies.')
         if (allowed && !allowed()) throw new ControlApiError(401, 'revoked', 'This device was disconnected from the Mac.')
         try {
             return await remoteBots.sendOwed(owed, id, text)
@@ -2536,7 +2537,7 @@ noticeDelivery = new NoticeDelivery({
     store: notices,
     sessions: noticeSessionInfos,
     macs: () => noticeShare?.macs() ?? [],
-    attempt: (sessionId, text, quietMs) => conversationService.deliverNotice(sessionId, text, quietMs),
+    attempt: (sessionId, text, quietMs, allowedBeforeWrite) => conversationService.deliverNotice(sessionId, text, quietMs, { allowedBeforeWrite }),
     holding: () => quitPhase === 'ending' || quitPhase === 'ended',
     // the Chat shows the line as a notice, not as something the person typed there
     onTyped: (sessionId, text, at, notice) => {
@@ -2585,7 +2586,7 @@ finishedSessions = new FinishedSessions({
         const said = maskSecretLines([firstAnswerLine(answer?.text ?? '')], { homeDir: os.homedir(), username: currentUsername() }).lines.join(' ')
         return { text: said, ...(answer?.error ? { error: true } : {}) }
     },
-    attempt: (sessionId, text, quietMs) => conversationService.deliverNotice(sessionId, text, quietMs, { appLine: true }),
+    attempt: (sessionId, text, quietMs, allowedBeforeWrite) => conversationService.deliverNotice(sessionId, text, quietMs, { appLine: true, allowedBeforeWrite }),
     onTyped: (parent, text, children, at) => {
         const only = children.length === 1 ? children[0] : undefined
         noteApiInput(parent, text, { ...(only ? { callerId: only, callerName: sessionNameOf(only) } : {}), client: FINISHED_CLIENT }, at)
