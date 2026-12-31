@@ -3,6 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { closeApp, launchAppWithWorkspaces, type LaunchResult, resizeMainWindow } from './helpers'
+import { rowsStandStill } from './fixtures/phone-rows'
 
 /**
  * T248 — phone-gap-1202: the phone's session list head, as the Mac sidebar's toolbar (T192 · 09aa3d01).
@@ -233,6 +234,7 @@ test('T248 phone list: List · Tree tabs, fold every folder at once, kept over a
     await shot(phone, 'menu-no-tree-390')
 
     // with a session open the list is the drawer (86vw): the head still fits, a three-digit count and all; the line too
+    await rowsStandStill(phone)
     await tap(cdp, phone, `[data-testid="phone-session-row"][data-session-id="${LOOSE}"]`)
     await expect(phone.getByTestId('phone-session-title')).toHaveText('T248 loose one')
     await tap(cdp, phone, '[data-testid="phone-menu-button"]')
