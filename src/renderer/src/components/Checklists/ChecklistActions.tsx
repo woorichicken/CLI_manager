@@ -5,9 +5,6 @@ import type { Checklist } from '../../../../shared/types'
 import type { ItemOrder } from './useItemOrder'
 
 const DELETE_CONFIRM_MS = 3000
-/** In a title row narrower than this the words would leave the title less than 120 px: the pictures only, their names unseen. */
-const PICTURE = '[@container(max-width:539px)]:w-7 [@container(max-width:539px)]:px-0'
-const WORDS = '[@container(max-width:539px)]:sr-only'
 
 interface ChecklistActionsProps {
     checklist: Checklist
@@ -41,16 +38,16 @@ export function ChecklistActions({ checklist, order, locked, askDelete, onAsked,
     }, [confirming])
 
     return (
-        <>
+        // each has room for the longest it says («100 hidden», «Click again»): asking and hiding move nothing
+        <div className="ml-auto flex shrink-0 items-center gap-2">
             <Button
                 data-testid="checklist-hide-done"
                 onClick={order.toggleHideDone}
                 aria-pressed={order.hideDone}
-                title={order.hideDone ? `${order.hidden} hidden — show the done items again` : 'Hide the done items — on this Mac, in every checklist'}
-                className={`${PICTURE} [@container(min-width:540px)]:min-w-[104px] ${order.hideDone ? 'bg-ds-selected !border-blue-400/40 !text-blue-200' : ''}`}
+                title={order.hideDone ? 'Show the done items again' : 'Hide the done items — on this Mac, in every checklist'}
+                className={`min-w-[108px] ${order.hideDone ? 'bg-ds-selected !border-blue-400/40 !text-blue-200' : ''}`}
             >
-                {order.hideDone ? <Eye /> : <EyeOff />}
-                <span className={WORDS}>{order.hideDone ? `${order.hidden} hidden` : 'Hide done'}</span>
+                {order.hideDone ? <><Eye /> {order.hidden} hidden</> : <><EyeOff /> Hide done</>}
             </Button>
             <Button
                 ref={deleteButton}
@@ -71,11 +68,10 @@ export function ChecklistActions({ checklist, order, locked, askDelete, onAsked,
                 variant="danger"
                 confirming={confirming !== null}
                 title={confirming ? 'Click again to delete' : 'Delete this checklist'}
-                className={`${PICTURE} [@container(min-width:280px)]:ml-4 [@container(min-width:540px)]:min-w-28`}
+                className="ml-4 min-w-[88px]"
             >
-                <Trash2 />
-                <span className={WORDS}>{confirming ? <>Click again<span className="sr-only"> to delete</span></> : 'Delete'}</span>
+                {confirming ? <span>Click again<span className="sr-only"> to delete</span></span> : <><Trash2 /> Delete</>}
             </Button>
-        </>
+        </div>
     )
 }

@@ -1,10 +1,12 @@
 import { expect, test } from '@playwright/test'
+import fs from 'node:fs'
 import { CHECKLISTS_VIEW, pickChecklist } from './fixtures/checklists-view'
 import { openComponentPage, type ComponentPage } from './fixtures/component-page'
 
 /**
- * T2077 — Hide done and Delete are in the checklist's title row, after Copy for agent, and «Add an item…» is the last thing.
- * Delete is never beside Copy for agent, and asking moves nothing. In the real Checklists tab, on this Mac's lists and on Studio's «Workshop».
+ * T2077 — Hide done and Delete are up at the checklist's title, after Copy for agent, and «Add an item…» is the last thing.
+ * At every width the title keeps 120 px, the question of Delete and the number of hidden items are words on screen, and neither moves
+ * a button. In the real Checklists tab, on this Mac's lists and on Studio's «Workshop». T2077_TABLE=<file> keeps what was measured.
  */
 
 const LONG = 'Everything that has to be ready before the ferry leaves, from the tickets to the neighbour who waters the ferns'
@@ -18,7 +20,8 @@ const own = [
     list('trip', 'Trip', 1, Array.from({ length: 40 }, (_, i) => item('t' + i, 'Step ' + i, i % 3 ? {} : { doneAt: 5 }))),
     list('ever', ${JSON.stringify(LONG)}, 2, [item('one', 'Book the ferry', { doneAt: 5 }), item('two', 'Pack')]),
     list('empty', 'Nothing yet', 3, []),
-    list('open', 'Garden', 4, [item('dig', 'Dig the beds'), item('sow', 'Sow basil')])
+    list('open', 'Garden', 4, [item('dig', 'Dig the beds'), item('sow', 'Sow basil')]),
+    list('hundred', '바다로 떠나기 전에 모두 함께 챙겨야 하는 준비물과 서류와 연락처를 하나도 빠짐없이 적어 둔 목록', 5, Array.from({ length: 101 }, (_, i) => item('h' + i, 'Thing ' + i, i ? { doneAt: 5 } : {})))
 ]
 const shop = [item('chairs', 'Set out the chairs'), item('notes', 'Print the notes', { doneAt: 4 })]
 const listeners = new Set()
@@ -28,10 +31,10 @@ Object.assign(window, { world, api: {
     getChecklists: async () => own, onChecklists: () => () => {}, onHostCatalog: () => () => {},
     removeChecklist: async (id) => { world.removed.push(id); return true },
     getSharedWork: async (kind) => ({ macs: [{ id: 'studio', name: 'Studio', hostIds: ['s'], direct: true, reachable: world.reachable, older: false, asOf: null }], items: kind === 'checklist'
-        ? [{ owner: 'studio', item: { id: 'shop', title: 'Workshop', project: null, createdAt: 5, createdBy: 'app', due: null, rev: 'head' } }]
+        ? [{ owner: 'studio', item: { id: 'shop', title: 'Workshop', project: null, createdAt: 6, createdBy: 'app', due: null, rev: 'head' } }]
         : shop.map((one, i) => ({ owner: 'studio', item: { ...one, n: i + 1, checklistId: 'shop', status: one.doneAt ? 'done' : 'planned', doneAt: one.doneAt ?? null, assignee: null, wait: null, ask: null, answer: null, due: null, rev: one.id } })) }),
     onSharedWork: (run) => { listeners.add(run); return () => listeners.delete(run) },
-    getOwnerChecklist: async () => ({ ok: true, value: { checklist: list('shop', 'Workshop', 5, shop), revs: { rev: 'head', headRev: 'head', itemRevs: { chairs: 'chairs', notes: 'notes' } } } })
+    getOwnerChecklist: async () => ({ ok: true, value: { checklist: list('shop', 'Workshop', 6, shop), revs: { rev: 'head', headRev: 'head', itemRevs: { chairs: 'chairs', notes: 'notes' } } } })
 } })
 document.body.style.cssText = 'margin:0;background:#121216'
 createRoot(document.getElementById('root')).render(<HeaderAndTab />)
@@ -59,30 +62,89 @@ test.beforeEach(async () => {
     await by('checklist-chip').click()
 })
 
-test('T2077 «Add an item…» is the last thing, and the title row holds the three buttons whole, in one line, Delete away from Copy', async () => {
-    for (const title of ['Trip', 'Everything', 'Nothing yet', 'Garden', 'Workshop']) {
+interface Look {
+    width: number
+    /** Of the title, Copy for agent, Hide done and Delete: left, top, width. */
+    at: number[][]
+    faults: string[]
+}
+
+/** The checklist's side made this wide, one after the other and in halves of a pixel, as it is now: chosen, hidden, asked. */
+const sweep = (from: number, to: number): Promise<Look[]> => view.page.evaluate(([first, last]) => {
+    const find = (id: string): HTMLElement => document.querySelector<HTMLElement>(`[data-testid="checklist-${id}"]`)!
+    const detail = find('detail')
+    const kept = detail.style.cssText
+    const words = (button: HTMLElement): { text: string; whole: boolean } => {
+        const outer = button.getBoundingClientRect()
+        const seen = document.createTreeWalker(button, NodeFilter.SHOW_TEXT)
+        let [text, whole] = ['', true]
+        while (seen.nextNode()) {
+            if (seen.currentNode.parentElement!.closest('.sr-only') && seen.currentNode.parentElement!.getBoundingClientRect().width <= 1) continue
+            const range = document.createRange()
+            range.selectNodeContents(seen.currentNode)
+            const box = range.getBoundingClientRect()
+            text += seen.currentNode.textContent
+            // a space that is not drawn has no place
+            if (box.width) whole &&= box.left >= outer.left + 4 && box.right <= outer.right - 4 && box.height < 20
+        }
+        return { text: text.trim(), whole }
+    }
+    const looks = []
+    for (let width = first; width <= last; width += 0.5) {
+        detail.style.cssText = `flex: none; width: ${width}px; height: 700px`
+        const room = detail.getBoundingClientRect()
+        const [name, copy, hide, remove, add] = ['title', 'copy-agent', 'hide-done', 'delete', 'add-input'].map((id) => find(id)?.getBoundingClientRect())
+        const faults: string[] = []
+        const asked = find('delete').dataset.state === 'confirm'
+        const [said, count] = [words(find('delete')), words(find('hide-done'))]
+        if (said.text !== (asked ? 'Click again' : 'Delete') || !said.whole) faults.push(`Delete says «${said.text}»${said.whole ? '' : ', cut off'}`)
+        if (!(find('hide-done').getAttribute('aria-pressed') === 'true' ? /^\d+ hidden$/ : /^Hide done$/).test(count.text) || !count.whole) faults.push(`Hide done says «${count.text}»${count.whole ? '' : ', cut off'}`)
+        if (name.width < 120 || name.height > 28) faults.push(`the title has ${name.width} by ${name.height}`)
+        const middle = (box: DOMRect): number => box.y + box.height / 2
+        if (Math.abs(middle(name) - middle(copy)) > 1 || name.right > copy.left) faults.push('Copy for agent is not beside the title')
+        if (Math.abs(middle(hide) - middle(remove)) > 1 || hide.right + 24 > remove.left + 0.1) faults.push('Hide done and Delete are not in a line, apart')
+        const under = hide.top >= copy.bottom
+        if (!under && (Math.abs(middle(copy) - middle(hide)) > 1 || copy.right + 8 > hide.left + 0.1)) faults.push('Hide done is neither beside Copy for agent nor under it')
+        if (find('title').parentElement!.parentElement!.getBoundingClientRect().height > (under ? 64 : 28)) faults.push('more lines than two')
+        for (const box of [copy, remove]) if (box.right > room.right - 23.9) faults.push('a button runs out')
+        if (hide.left < room.left + 23.9) faults.push('Hide done runs out')
+        for (const button of Array.from(detail.querySelectorAll('button'))) if (add && !button.closest('ul') && button.getBoundingClientRect().bottom > add.bottom + 0.5) faults.push('something is under «Add an item…»')
+        looks.push({ width, at: [name, copy, hide, remove].map((box) => [box.left - room.left, box.top - room.top, box.width]), faults })
+    }
+    detail.style.cssText = kept
+    return looks
+}, [from, to])
+
+/** The smallest tab that is tried, 300 px, leaves the checklist 300; its side beside the list is never under 314. */
+const NARROWEST = 270
+const LISTS: Array<[title: string, hidden: number]> = [['Trip', 14], ['Everything', 1], ['Nothing yet', 0], ['Garden', 0], ['바다로', 100], ['Workshop', 1]]
+
+for (const [title, hidden] of LISTS) {
+    test(`T2077 at every width, also between two pixels: ${title}, ${hidden} hidden — whole, in words, and nothing moves`, async () => {
+        await wide(1280)
         await pickChecklist(view.page, title)
         await expect(by('checklist-title')).toHaveText(new RegExp(`^${title}`))
-        for (const width of [300, 400, 541, 600, 700, 760, 820, 880, 900, 1000, 1280]) {
-            await wide(width)
-            await expect.poll(() => view.page.evaluate((ids) => {
-                const find = (id: string): HTMLElement => document.querySelector<HTMLElement>(`[data-testid="${id}"]`)!
-                const box = (id: string): DOMRect => find(id).getBoundingClientRect()
-                const [name, copy, hide, remove, detail, add] = ['checklist-title', ...ids, 'checklist-detail', 'checklist-add-input'].map(box)
-                const middle = (r: DOMRect): number => Math.round(r.y + r.height / 2)
-                const last = Math.max(...Array.from(find('checklist-detail').querySelectorAll('button, input, select')).filter((el) => !el.closest('ul')).map((el) => el.getBoundingClientRect().bottom))
-                return {
-                    inOneLine: [copy, hide, remove].every((r) => Math.abs(middle(r) - middle(name)) <= 1 && r.height === 28) && name.height <= 28,
-                    inOrder: name.right <= copy.left && copy.right + 8 <= hide.left && hide.right + 8 <= remove.left && remove.right <= detail.right,
-                    away: remove.left - copy.right >= 44,
-                    cut: ids.filter((id) => find(id).scrollWidth > find(id).clientWidth + 1),
-                    addIsLast: add.bottom >= last - 1 && detail.bottom - add.bottom <= 24,
-                    title: name.width >= 100
-                }
-            }, TOOLS), `${title} at ${width}`).toEqual({ inOneLine: true, inOrder: true, away: true, cut: [], addIsLast: true, title: true })
+        await expect(by('checklist-delete')).toBeEnabled()
+        const looks: Record<string, Look[]> = {}
+        for (const hide of [false, true]) {
+            if (hide) await by('checklist-hide-done').click()
+            await expect(by('checklist-hide-done')).toHaveText(hide ? `${hidden} hidden` : 'Hide done')
+            looks[hide ? 'hidden' : 'plain'] = await sweep(NARROWEST, 900)
+            await by('checklist-delete').click()
+            looks[hide ? 'hidden, asked' : 'asked'] = await sweep(NARROWEST, 900)
+            await expect(by('checklist-delete'), 'the question outlasts the measuring').toHaveAttribute('data-state', 'confirm')
+            await view.page.keyboard.press('Shift+Tab')
         }
-    }
-})
+        const wrong = Object.entries(looks).flatMap(([state, all]) => all.flatMap(({ width, at, faults }, i) => [
+            ...faults, ...(JSON.stringify(at) === JSON.stringify(looks.plain[i].at) ? [] : ['a button moved'])
+        ].map((fault) => `${state} at ${width}: ${fault}`)))
+        if (process.env.T2077_TABLE) {
+            const row = ({ width, at }: Look): string => `${width}\t${at[0][2].toFixed(0)}\t${at[1][2] > 28 ? 'words' : 'picture'}\t${at[2][1] > at[1][1] + 28 ? 2 : 1}`
+            fs.appendFileSync(process.env.T2077_TABLE, `# ${title}, ${hidden} hidden: ${wrong.length} faults in ${Object.values(looks).flat().length} looks\nside\ttitle\tcopy\tlines\n${looks.plain.filter((look, i, all) => i === 0 || i === all.length - 1 || row(look).split('\t').slice(2).join() !== row(all[i - 1]).split('\t').slice(2).join()).map(row).join('\n')}\n`)
+        }
+        expect(wrong.length, wrong.slice(0, 12).join('\n')).toBe(0)
+    })
+}
 
 test('T2077 asking to delete and hiding move no button, at any width, and the question goes after a while', async () => {
     await pickChecklist(view.page, 'Everything')
@@ -109,11 +171,11 @@ test('T2077 asking to delete and hiding move no button, at any width, and the qu
     await expect.poll(() => view.page.evaluate('world.removed')).toEqual(['ever'])
 })
 
-test('T2077 Tab goes the way they stand, and each keeps its name where only its picture is drawn', async () => {
+test('T2077 Tab goes the way they stand, and Copy for agent keeps its name where only its picture is drawn', async () => {
     await pickChecklist(view.page, 'Trip')
-    for (const [width, pictures] of [[600, 3], [800, 2], [1280, 0]]) {
+    for (const [width, words] of [[541, false], [600, true], [800, false], [1280, true]] as const) {
         await wide(width)
-        await expect.poll(async () => (await places(TOOLS)).filter((box) => box[2] === 28).length, `pictures at ${width}`).toBe(pictures)
+        await expect.poll(async () => (await places(TOOLS))[0][2] > 28, `words on Copy for agent at ${width}`).toBe(words)
         await by('checklist-star').last().focus()
         for (const name of ['Copy for agent', 'Hide done', 'Delete']) {
             await view.page.keyboard.press('Tab')
@@ -123,6 +185,39 @@ test('T2077 Tab goes the way they stand, and each keeps its name where only its 
         await expect(by('checklist-delete')).toHaveAttribute('data-state', 'confirm')
         await view.page.keyboard.press('Tab')
         await expect(by('checklist-delete')).toHaveAttribute('data-state', 'idle')
+    }
+})
+
+test('T2077 what Copy for agent answers keeps Hide done and Delete where they are, at every width', async () => {
+    await pickChecklist(view.page, 'Trip')
+    await wide(1280)
+    const before = await sweep(NARROWEST, 900)
+    for (const answer of ['Copied', 'Could not copy']) {
+        await view.page.evaluate((to) => { navigator.clipboard.writeText = async () => { if (to !== 'Copied') throw new Error(to) } }, answer)
+        await expect(by('checklist-copy-agent')).toHaveText('Copy for agent')
+        await by('checklist-copy-agent').click()
+        await expect(by('checklist-copy-agent')).toHaveText(answer)
+        const after = await sweep(NARROWEST, 900)
+        await expect(by('checklist-copy-agent')).toHaveText(answer, { timeout: 1 })
+        expect(after.filter(({ at }, i) => JSON.stringify(at.slice(2)) !== JSON.stringify(before[i].at.slice(2))).map(({ width }) => width), answer).toEqual([])
+    }
+})
+
+test('T2077 a screen reader hears how many are hidden once', async () => {
+    await pickChecklist(view.page, 'Trip')
+    await by('checklist-hide-done').click()
+    await expect(by('checklist-detail').getByRole('button', { name: '14 hidden', exact: true })).toHaveAccessibleDescription('Show the done items again')
+})
+
+test('T2077 renaming keeps the buttons where they are, also where they have a line of their own', async () => {
+    await pickChecklist(view.page, 'Trip')
+    for (const width of [600, 700, 1200]) {
+        await wide(width)
+        const before = await places(TOOLS)
+        await by('checklist-title').dblclick()
+        await expect(by('checklist-title-input')).toBeFocused()
+        expect(await places(TOOLS), `at ${width}`).toEqual(before)
+        await view.page.keyboard.press('Escape')
     }
 })
 

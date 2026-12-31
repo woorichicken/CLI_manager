@@ -102,9 +102,12 @@ export function ChecklistDetail({ nav, stars, selection, detail, askDelete, onAs
 
     return (
         <div ref={ref} tabIndex={-1} data-testid="checklist-detail" className="flex-1 min-w-0 min-h-0 flex flex-col p-3 outline-none">
-            <div className="flex items-center gap-2 mx-3 [container-type:inline-size]">
+            <div className="flex flex-wrap items-center gap-2 mx-3 [container-type:inline-size]">
                 {picked && <ChecklistStar state={stars(picked)} />}
-                <ChecklistTitle key={shownKey} title={current.title} locked={readOnly || !titleWhole} ops={ops} />
+                {/* 120 px, renamed or not: with less, the last two buttons go to a line of their own */}
+                <div className="flex min-w-0 grow basis-[120px]">
+                    <ChecklistTitle key={shownKey} title={current.title} locked={readOnly || !titleWhole} ops={ops} />
+                </div>
                 <ChecklistCopyAgent key={`copy/${shownKey}`} checklist={current} project={project} names={names} />
                 <ChecklistActions key={`actions/${shownKey}`} checklist={current} order={order} locked={readOnly || asked.has(current.id)} askDelete={askDelete} onAsked={onAsked} seen={ops.seen()} onRemove={(seen) => void ops.remove(seen)} />
             </div>

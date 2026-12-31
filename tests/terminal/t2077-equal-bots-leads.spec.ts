@@ -109,3 +109,24 @@ test('T2077 a count that grows from one digit to three keeps the two alike, and 
         await expect(view.page.getByRole('button', { name: 'Leads 1 waiting', exact: true })).toBeVisible()
     }
 })
+
+test('T2077 dragged all the way down, the section still has its heading, one whole row and the room under it', async () => {
+    const handle = view.page.locator('[data-sidebar-bots-resize]')
+    for (const [width, key, lowest] of [[256, 'bots', 95], [256, 'leads', 99], [160, 'bots', null], [160, 'leads', null]] as const) {
+        await draw(width, 38, 1)
+        await view.page.locator(`[data-bots-view="${key}"]`).evaluate((el) => (el as HTMLElement).click())
+        await expect(view.page.locator(`[data-bots-view="${key}"]`)).toHaveAttribute('aria-pressed', 'true')
+        await handle.press('End')
+        const section = view.page.locator('[data-sidebar-bots]')
+        await expect(section).toHaveAttribute('data-resized', 'true')
+        const { height, needed } = await section.evaluate((el) => {
+            const top = el.getBoundingClientRect().top
+            const row = el.querySelector('[data-sidebar-bot-row], [data-sidebar-lead]')!.getBoundingClientRect()
+            return { height: el.getBoundingClientRect().height, needed: Math.ceil(row.bottom - top + 12) }
+        })
+        expect(height, `${key} at ${width}`).toBe(needed)
+        if (lowest) expect(height, `${key} at ${width}`).toBe(lowest)
+        await expect(handle).toHaveAttribute('aria-valuemin', String(height))
+        await handle.dblclick({ position: { x: 5, y: 3 } })
+    }
+})
