@@ -515,12 +515,12 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
                     <div data-session-memo-panel={sessionId} data-memo-paper={paper} className="absolute top-1 right-1 z-[46] w-72">
                     <div className="memo-pad rounded-[3px] shadow-2xl flex flex-col overflow-hidden">
                         {/* Header */}
-                        <div className="flex items-center justify-between px-3 py-2 border-b border-[var(--memo-line)]">
+                        <div className="flex items-center justify-between pl-3 pr-1 h-8 border-b border-[var(--memo-line)]" data-testid="session-memo-head">
                             <span className="text-xs font-medium">Memo</span>
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center">
                                 {/* Header buttons keep the textarea focused (mousedown is cancelled): a blur would switch it to the reading view. */}
                                 {pages.length > 1 && (
-                                    <div className="flex items-center gap-0.5" data-testid="session-memo-pager">
+                                    <div className="flex items-center" data-testid="session-memo-pager">
                                         <button
                                             data-testid="session-memo-prev"
                                             onClick={() => turnPage(-1)}
