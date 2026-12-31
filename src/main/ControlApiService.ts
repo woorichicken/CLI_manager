@@ -5,7 +5,7 @@ import { readAtRequest, readHistoryRequest } from './resources/requests'
 import type { ResourceHistoryView, ResourcesAtView, ResourcesNow } from '../shared/resources'
 import os from 'os'
 import { RemoteCodeError } from './RemoteCode'
-import { remoteCodeLog, type SshFailure, SSH_FAILURE_MESSAGE, normalizeRemoteTarget, REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT, type RemoteClaudeAccount, type RemoteConnectionInfo, type RemoteConnectionState, type RemoteTarget } from '../shared/remoteSession'
+import { remoteCodeLog, type SshFailure, SSH_FAILURE_MESSAGE, normalizeRemoteTarget, REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT, type RemoteClaudeAccount, type RemoteConnectionInfo, type RemoteConnectionState, type RemoteTarget, remoteHostLabel } from '../shared/remoteSession'
 import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
 import {
     findRemoteHost,
@@ -387,7 +387,7 @@ export interface ApiSession {
     command: string | null
     state: SessionState
     agentGone?: true // On a busy row: the agent program is gone from the terminal. Its work may go on (Codex's shared server, a command it started). No close, wait or event looks at it.
-    /** `state` is `exited` because the terminal host stopped, not the program: Enter alone starts a new shell. */
+    /** `state` is `exited` because the terminal host stopped, not the program: Enter alone starts a new shell; with `remote`, only Enter in its terminal. */
     hostLost: boolean
     awaitingInput: boolean
     aiControlled: boolean
@@ -2007,7 +2007,7 @@ export class ControlApiService {
 
     async sendInput(sessionId: string, input: SendInputInput): Promise<ApiSession & { submitted?: boolean; agentConfirmed?: false; restarted?: true; note?: string }> {
         const { session: target } = input.controlledOnly ? this.controlled(sessionId, { written: false }) : this.markAiControlled(sessionId, input.client)
-        if (input.mayStartShell && this.lostItsShell(target)) return this.startLostShell(target, input)
+        if (input.mayStartShell && !target.remote && this.lostItsShell(target)) return this.startLostShell(target, input)
         if (this.swallowsPendingPrompt(sessionId, input)) {
             const { workspace, session } = this.requireSession(sessionId)
             return { ...this.describe(workspace, session), submitted: true, note: PROMPT_ALREADY_GIVEN }
@@ -2029,9 +2029,9 @@ export class ControlApiService {
         return { ...this.describe(workspace, session), ...(submitted ? {} : { submitted: false as const }), ...(unconfirmed ? { agentConfirmed: false as const } : {}), ...(notes.length ? { note: notes.join(' ') } : {}) }
     }
 
-    /** The terminal host went down with the shell; its program did not end. A session of another Mac is that Mac's to start. */
+    /** The terminal host went down with the shell, or this Mac lost the one on another Mac; its program was not seen to end. */
     private lostItsShell(session: TerminalSession): boolean {
-        return !session.remote && !session.fromOtherMac && this.deps.mirror.hasExited(session.id) && this.deps.terminals.awaitsNewShell(session.id)
+        return (!session.remote || session.remote.via === 'daemon') && !session.fromOtherMac && this.deps.mirror.hasExited(session.id) && this.deps.terminals.awaitsNewShell(session.id)
     }
 
     /** Sessions with a new shell where their agent was, until an agent is seen in front: words are for the agent, not for the shell. */
@@ -2273,8 +2273,11 @@ export class ControlApiService {
             throw new ControlApiError(409, 'not_started', 'The terminal for this session is not running.')
         }
         if (this.deps.mirror.hasExited(sessionId)) {
+            const { remote } = this.requireSession(sessionId).session
             throw new ControlApiError(409, 'exited', this.deps.terminals.awaitsNewShell(sessionId)
-                ? 'This session lost its shell, or its connection to the Mac it runs on. Do not close it: press Enter in its terminal to bring it back.'
+                ? remote?.hostOwned
+                    ? `This session belongs to ${remoteHostLabel(remote.host)}, and this Mac lost its shell there. Do not close it: press Enter in its terminal here to reconnect. If its shell ended, start it again on that Mac first.`
+                    : 'This session lost its shell, or its connection to the Mac it runs on. Do not close it: press Enter in its terminal to bring it back.'
                 : 'The shell in this session has exited. Close it and open a new one.')
         }
         this.refuseRemote(sessionId, written)
