@@ -125,6 +125,11 @@ export function endedOnAnswer(turn: ConversationTurn): boolean {
     return end?.kind === 'text' && end.phase === 'final_answer'
 }
 
+export function turnIsOver(turns: readonly ConversationTurn[]): boolean {
+    const last = turns.at(-1)
+    return last?.done !== undefined || (last?.role === 'assistant' && endedOnAnswer(last))
+}
+
 /** The last assistant turn is the one running while the agent works (unless it already ended on its answer). */
 export function isLiveWorkTurn(turn: ConversationTurn, last: boolean, working: boolean): boolean {
     if (working && endedOnAnswer(turn)) return false

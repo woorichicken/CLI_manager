@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import type { ChecklistAssignee } from '../../../../shared/types'
 import { assigneeKey, isBotName } from '../../../../shared/bots'
 import type { ChecklistOpResult } from '../../utils/checklistOps'
@@ -10,21 +10,41 @@ interface ItemAssignFormProps {
     onAssign: (assignee: string | null) => Promise<ChecklistOpResult>
     current?: ChecklistAssignee
     sessionNames: Map<string, string>
+    here?: boolean
     onDone: () => void
 }
 
 const BOT_PREFIX = 'bot:'
+const BOTS_NAMED = 5
+
+const readBotNames = async (): Promise<string[]> => (await window.api.listBots()).bots.map((bot) => bot.name)
+
+function unknownBotWords(name: string, known: readonly string[]): string {
+    const named = known.slice(0, BOTS_NAMED).join(', ')
+    const others = known.length > BOTS_NAMED ? ` and ${known.length - BOTS_NAMED} more` : ''
+    return `No bot named “${name}” on this Mac${named ? ` — it has ${named}${others}` : ''}.`
+}
 
 /**
  * Assign…: a bot by name or one of the open sessions, or nobody. The same checks as the Control API
  * run in main; a refusal shows under the form.
  */
-export function ItemAssignForm({ draftKey, onAssign, current, sessionNames, onDone }: ItemAssignFormProps) {
+export function ItemAssignForm({ draftKey, onAssign, current, sessionNames, here = false, onDone }: ItemAssignFormProps) {
     const [botName, setBotName] = useState(assignDrafts.get(draftKey)?.botName ?? (current?.kind === 'bot' ? current.name : ''))
     const [session, setSession] = useState(assignDrafts.get(draftKey)?.session ?? (current?.kind === 'session' ? current.id : ''))
     const [error, setError] = useState<string | null>(null)
     const botTyped = botName.trim() !== ''
     const botValid = !botTyped || isBotName(botName.trim())
+    const askedBot = here && botTyped && botValid ? botName.trim() : null
+    const [noSuchBot, setNoSuchBot] = useState<{ name: string; words: string } | null>(null)
+    useEffect(() => {
+        if (askedBot === null) return
+        let alive = true
+        readBotNames()
+            .then((names) => (names.includes(askedBot) ? null : { name: askedBot, words: unknownBotWords(askedBot, names) }), () => null)
+            .then((answer) => { if (alive) setNoSuchBot(answer) })
+        return () => { alive = false }
+    }, [askedBot])
 
     const keep = (change: { botName?: string; session?: string }): void => void assignDrafts.set(draftKey, { botName, session, ...change })
 
@@ -84,6 +104,7 @@ export function ItemAssignForm({ draftKey, onAssign, current, sessionNames, onDo
                 </select>
             </label>
             {!botValid && <p className="text-[10px] text-red-300">Lowercase letters, digits and dashes, at most 32.</p>}
+            {noSuchBot && noSuchBot.name === askedBot && <p data-testid="checklist-item-assign-unknown" role="status" className="text-ds-meta text-ds-warning">{noSuchBot.words}</p>}
             {error && <p className="text-[10px] text-red-300">{error}</p>}
             <div className="flex items-center justify-end gap-2">
                 {current && (

@@ -39,6 +39,7 @@ export function AgentTemplateRows({ customTemplates, onPick, rowClassName, iconS
             {builtinTemplatesFor(customTemplates, mainAgent).map(({ agent, ...template }) => {
                 const missing = statuses[agent] === 'missing'
                 const main = agent === mainAgent
+                const mainMark = main && <span className="shrink-0 text-[10px] font-semibold text-purple-300" title="Your main agent (set up on first run)">main</span>
                 return (
                     <button
                         key={template.id}
@@ -53,12 +54,12 @@ export function AgentTemplateRows({ customTemplates, onPick, rowClassName, iconS
                     >
                         <AgentLogo agent={agent} size={iconSize} className={`shrink-0${MONO_MARK.has(agent) ? ' text-gray-100' : ''}`} />
                         {PREVIEW_AGENTS.has(agent)
-                            ? <PreviewMark><span className="block truncate">{template.name}</span></PreviewMark>
+                            ? <PreviewMark><span className="block max-w-full truncate">{template.name}</span></PreviewMark>
                             : <span className="truncate">{template.name}</span>}
-                        {main && <span className="shrink-0 text-[10px] font-semibold text-purple-300" title="Your main agent (set up on first run)">main</span>}
-                        {missing
-                            ? <span className="ml-auto shrink-0 text-[10px] text-gray-500">Not installed</span>
-                            : <span className="ml-auto shrink-0 text-[10px] text-gray-500 font-mono">{template.command}</span>}
+                        {!missing && mainMark}
+                        <span className={`ml-auto shrink-0 text-[10px] text-gray-500 ${missing ? 'flex flex-col items-end leading-tight' : 'font-mono'}`}>
+                            {missing ? <>{mainMark}<span>Not installed</span></> : template.command}
+                        </span>
                     </button>
                 )
             })}

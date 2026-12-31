@@ -95,7 +95,7 @@
   "components/SessionViewToggle.tsx": {"font":1},
   "components/Settings.tsx": {"font":1,"dialog":1},
   "components/ShellLineInput.tsx": {"field":1},
-  "components/Sidebar/AgentTemplateRows.tsx": {"font":3},
+  "components/Sidebar/AgentTemplateRows.tsx": {"font":2},
   "components/Sidebar/AllSessionsToolbar.tsx": {"font":1},
   "components/Sidebar/ConnectConversationDialog.tsx": {"background":1,"dialog":1},
   "components/Sidebar/ContextMenus.tsx": {"background":6,"font":9,"copy":10},

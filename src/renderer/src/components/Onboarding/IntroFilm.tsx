@@ -9,6 +9,7 @@ interface IntroFilmProps {
 export function IntroFilm({ onDone }: IntroFilmProps) {
     const videoRef = useRef<HTMLVideoElement>(null)
     const skipRef = useRef<HTMLButtonElement>(null)
+    const soundRef = useRef<HTMLButtonElement>(null)
     const [muted, setMuted] = useState(true)
     const [progress, setProgress] = useState(0)
     const done = useRef(false)
@@ -29,6 +30,13 @@ export function IntroFilm({ onDone }: IntroFilmProps) {
     useEffect(() => {
         skipRef.current?.focus()
         const onKey = (event: KeyboardEvent): void => {
+            if (event.key === 'Tab') {
+                event.preventDefault()
+                event.stopPropagation()
+                const next = document.activeElement === skipRef.current ? soundRef : skipRef
+                next.current?.focus()
+                return
+            }
             if (event.key !== 'Escape' && event.key !== 'Enter') return
             if (event.key === 'Enter' && document.activeElement?.closest('[data-intro-sound]')) return
             event.preventDefault()
@@ -60,16 +68,17 @@ export function IntroFilm({ onDone }: IntroFilmProps) {
                 ref={skipRef}
                 type="button"
                 onClick={end}
-                className="absolute right-9 top-7 flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 py-1.5 text-[13px] text-gray-100 hover:bg-white/20"
+                className="absolute right-9 top-7 flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 py-1.5 text-[13px] text-gray-100 ds-focus hover:bg-white/20"
                 data-intro-skip
             >
                 Skip intro
                 <kbd className="rounded border border-white/20 px-1 font-sans text-[11px] text-gray-400">esc</kbd>
             </button>
             <button
+                ref={soundRef}
                 type="button"
                 onClick={() => setMuted((value) => !value)}
-                className="absolute left-9 bottom-5 flex items-center gap-1.5 rounded px-2 py-1 text-xs text-gray-400 hover:text-white hover:bg-white/10"
+                className="absolute left-9 bottom-5 flex items-center gap-1.5 rounded px-2 py-1 text-xs text-gray-400 ds-focus hover:text-white hover:bg-white/10"
                 aria-pressed={!muted}
                 data-intro-sound={muted ? 'off' : 'on'}
             >

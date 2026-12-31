@@ -2720,7 +2720,7 @@ function App() {
                         {/* Terminal | Chat — first on the right, where the button row never covers it (found-defects:
                             at 390 the row pushes into the left group). Read the live session: cliToolName arrives
                             after the CLI starts. */}
-                        {!splitLayout && activeSession && isAgentSession(activeLiveSession) && showHeaderButton('viewToggle') && (
+                        {!splitLayout && !pluginTabs.activeId && activeSession && isAgentSession(activeLiveSession) && showHeaderButton('viewToggle') && (
                             <SessionViewToggle sessionId={activeSession.id} />
                         )}
                         {/* Checklists belong to no session, so they stay in split view too. Hidden (d5efaf86), the

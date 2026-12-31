@@ -444,7 +444,8 @@ export function MapPage(props: MapPageProps): React.ReactElement {
             // a menu, dialog or popover over the Map (the pill's session menu, Settings, the inbox) has the keyboard:
             // ⌫ must not move the map behind it, ⌘F must not pull the focus out of it (#278 review 1)
             if (otherLayerOpen(page)) return
-            if (target?.closest?.('[data-map-focus]')) return
+            const inFocusControl = target?.closest?.('[data-map-focus]')
+            if (inFocusControl && (event.key === 'Backspace' || page.querySelector('[data-map-focus-menu]'))) return
             if (event.key === 'Backspace') {
                 // a held ⌫ is one press, not one centre back per repeat (#278 review 2)
                 if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return

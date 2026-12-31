@@ -8,7 +8,7 @@ import { RuleDialog } from './RuleDialog'
 import { HiddenMessages } from './HiddenMessages'
 import { groupRows, messageRows, type MessageRow } from './messageRows'
 import { ChatTurn } from './ChatTurn'
-import { endedOnAnswer } from './workBlocks'
+import { endedOnAnswer, turnIsOver } from './workBlocks'
 import { appendDraft, Composer, type ComposerHandle } from './Composer'
 import { cutQuote, REPLY_HEAD_MAX, REPLY_PICK_MAX, splitReply, type ReplyTo } from '../../../../shared/replyTo'
 import { MessageWords } from './ReplyCard'
@@ -576,6 +576,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const waiting = snapshot?.sentFromQueue?.length
         ? [...sent, ...snapshot.sentFromQueue].sort((a, b) => a.at - b.at)
         : sent
+    const waitingRef = useRef(waiting)
+    waitingRef.current = waiting
     useEffect(() => {
         if (waiting.length === 0) return
         const timer = window.setInterval(() => setNow(Date.now()), 1000)
@@ -742,6 +744,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         stopLook.current = null
     }, [sessionId])
     const interrupt = useCallback(async (): Promise<string | null> => {
+        const queuedBefore = snapshotRef.current?.queued ?? []
         try {
             const result = await transport.interrupt(sessionId)
             refresh()
@@ -770,7 +773,13 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 if (stopLook.current !== null) window.clearTimeout(stopLook.current)
                 stopLook.current = window.setTimeout(look, STOP_DRAFT_LOOKS[0])
             }
-            return result.status === 'stopped' ? null : result.message
+            if (result.status === 'stopped') return null
+            if (result.reason === 'not_working') {
+                const now = await transport.getConversation(sessionId).catch(() => null)
+                const isMessageOnItsWay = queuedBefore.length > 0 || !!now?.queued.length || !!now?.sentFromQueue?.length || waitingRef.current.length > 0
+                if (now && !now.working && turnIsOver(now.turns) && !isMessageOnItsWay) return null
+            }
+            return result.message
         } catch (error) {
             return error instanceof Error ? error.message : String(error)
         }
