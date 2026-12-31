@@ -166,7 +166,7 @@ export function InboxList({ requests, sessions, picked, pick, find, query, setQu
                     </div>
                 )}
                 {!unread.length && (!visible.length || (!needle && !filter)) && <p className="p-3">{needle || filter ? 'No matching requests.' :
-                    <>{requests.length ? 'No unread requests.' : 'No requests.'} When a session needs you — a sign-in, a review, a question — it shows up here.</>}</p>}
+                    <>{requests.length ? 'No unread requests.' : 'No requests.'} An agent that needs you — a sign-in, a review, a decision — sends its request here. A session that asks on its own screen waits under Work.</>}</p>}
                 {open && read.length > 0 && <ul data-testid="inbox-read-list">{rows(read)}</ul>}
             </div>
         </>
