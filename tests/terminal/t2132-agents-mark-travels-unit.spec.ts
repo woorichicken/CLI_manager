@@ -7,7 +7,7 @@ import path from 'path'
 import type { PhoneApiDeps } from '../../src/main/phone/phoneApi'
 import { PHONE_API, type PhoneSessionsResponse } from '../../src/shared/phone'
 import { catalogRowState, readHostCatalogRows, type HostCatalogRow } from '../../src/shared/hostCatalog'
-import type { HostCatalog } from '../../src/main/HostCatalog'
+import { HostCatalog } from '../../src/main/HostCatalog'
 import { CatalogNet, sessionRows } from './fixtures/host-catalog-net'
 
 /** T2132 — «its subagents run» on its way to another Mac and to a phone, beside a state that stays as it was judged. */
@@ -74,6 +74,62 @@ for (const [how, away] of [['cannot be reached', { down: true }], ['only runs it
         net.close()
     })
 }
+
+test('T2132 a Mac that went back to an older app is not taken at its last word, until it runs this one again', async () => {
+    const { net, b, resting, say } = await twoMacs()
+    const says = (): boolean => catalogOf(net, 'A').agentsRun(resting.id)
+    await say([{ ...resting, agentsRun: true }])
+    expect(says()).toBe(true)
+    // an older app knows the list of sessions only, and nothing of agents
+    Object.defineProperty(b.catalog, 'answer', { value: undefined, configurable: true })
+    for (let look = 0; look < 6; look++) {
+        await say([resting])
+        expect(says()).toBe(false)
+        expect(catalogRowState(rowOf(net, 'A', resting.id)!).state).toBe('idle')
+    }
+    Reflect.deleteProperty(b.catalog, 'answer')
+    await say([{ ...resting, agentsRun: true }])
+    expect(says()).toBe(true)
+    await say([resting])
+    expect(says()).toBe(false)
+    net.close()
+})
+
+/** 1.72.0 answers the same exchange, knows nothing of agents, and keeps a row it reads back without the mark at the version it had. */
+class Version172 extends HostCatalog {
+    answer(body: unknown): ReturnType<HostCatalog['answer']> {
+        const { tellsAgents: _, ...answer } = super.answer(body) as ReturnType<HostCatalog['answer']> & { tellsAgents?: true }
+        return answer
+    }
+}
+
+test('T2132 a Mac put back to 1.72.0 is not taken at its last word, though its session stays as it was', async () => {
+    const { net, b, resting, say } = await twoMacs()
+    const marked = [{ ...resting, agentsRun: true as const }]
+    const shown = (): unknown[] => [catalogOf(net, 'A').agentsRun(resting.id), catalogRowState(rowOf(net, 'A', resting.id)!).state]
+    await say(marked)
+    await say(marked)
+    expect(shown()).toEqual([true, 'working'])
+
+    b.source = Version172
+    b.rows = [resting]
+    net.restart('B')
+    net.restart('B', { restore: net.snapshot('B').replaceAll(/,"agentsRun":true/g, '') })
+    for (let look = 0; look < 4; look++) {
+        await say([resting])
+        expect(shown()).toEqual([false, 'idle'])
+    }
+    net.restart('A')
+    await say([resting])
+    expect(shown(), 'nor after this Mac started again').toEqual([false, 'idle'])
+
+    b.source = undefined
+    b.rows = marked
+    net.restart('B')
+    await say(marked)
+    expect(shown(), 'this version again').toEqual([true, 'working'])
+    net.close()
+})
 
 test('T2132 a Mac does not take its own rows for another Mac\'s word', async () => {
     const { net, resting, say } = await twoMacs()

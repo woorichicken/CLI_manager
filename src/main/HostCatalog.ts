@@ -187,6 +187,8 @@ interface ExchangeAnswer {
     hooks?: unknown
     /** For `BotCopies` to read (decision 0041). */
     bots?: unknown
+    /** Its rows say whether subagents run; absent from 1.72.0 and before. */
+    tellsAgents?: true
 }
 
 /**
@@ -543,12 +545,12 @@ export class HostCatalog {
         return { to, ...(looked.every((entry) => entry.hasAnswered) ? {} : { unsure: true as const }) }
     }
 
-    /** What the Mac a session runs on says, while it answers: false once a look at it failed, though its rows stay. Reads no settings. */
+    /** What the Mac a session runs on says, while it answers: false once a look at it failed or an older app answers there, though its rows stay. Reads no settings. */
     agentsRun(sessionId: string): boolean {
         return this.sent.hosts.some((host) => {
             const id = this.leadsTo(host)
             const entry = this.entries.get(host.hostId)
-            return id !== null && id !== this.store.me.id && entry?.catalog === 'ok' && !this.unreachable(entry)
+            return id !== null && id !== this.store.me.id && entry?.catalog === 'ok' && !entry.legacy && !this.unreachable(entry)
                 && this.store.liveRows(id).some((row) => row.id === sessionId && row.agentsRun)
         })
     }
@@ -831,6 +833,7 @@ export class HostCatalog {
         entry.macTarget = host.target
         const result = this.store.merge({ macs: parsed.macs, rows: parsed.rows, whole: parsed.whole }, parsed.mac.id, now)
         this.noteMerge(result, now)
+        if (!parsed.tellsAgents) this.store.dropAgentsRun(parsed.mac.id)
         const mac = this.store.mac(parsed.mac.id)
         // the same Mac under a new id: it says nothing of the old one, which the other Macs would pass on for a month. Its
         // name and address do not tell: the address can lead to another Mac of that name by now, while this one sleeps. A
@@ -947,7 +950,7 @@ export class HostCatalog {
         const shared: SharedPart = member ? { checklistTags: true, checklistStars: true, ...(theirs.dues && { dues: this.duesFor(peer, { [this.store.me.id]: 0, ...theirs.dues.holds }, false) }), kinds: SHARED_KINDS, holds: this.holdsFor(peer, theirs.kinds, false, theirs.checklistTags, theirs.checklistStars), ...items, away: this.awayHere() } : this.nothingShared()
         const group = this.deps.group ? { group: { mark: this.deps.group.mark() } } : {}
         const hooks = peer && this.deps.hookMark ? { hooks: this.deps.hookMark(peer) } : {}
-        const lists = { mac: { id: this.store.me.id, name: this.store.me.name }, seq: this.store.seq, full, yourPulse, resend, macs: out.macs, rows: out.rows, whole: out.whole ?? [], shared, ...group, ...hooks }
+        const lists = { mac: { id: this.store.me.id, name: this.store.me.name }, seq: this.store.seq, full, yourPulse, resend, macs: out.macs, rows: out.rows, whole: out.whole ?? [], shared, tellsAgents: true as const, ...group, ...hooks }
         return { ...lists, ...this.withBots((bots) => bots.answer(raw.bots, peer, this.store.me.id, lists)) }
     }
 
@@ -1131,6 +1134,7 @@ function readExchangeAnswer(value: unknown): ExchangeAnswer | null {
         shared: readSharedPart(raw.shared),
         bots: raw.bots,
         hooks: raw.hooks,
+        ...(raw.tellsAgents === true ? { tellsAgents: true as const } : {}),
         ...(typeof group?.mark === 'string' && GROUP_MARK.test(group.mark) ? { group: { mark: group.mark } } : {})
     }
 }
