@@ -3,7 +3,8 @@ import { openComponentPage, type ComponentPage } from './fixtures/component-page
 
 /**
  * T2144 — Stop pressed as the turn ends has nothing left to stop: no error stays over the box. A Stop that failed still says why,
- * also one refused while an answer streams in and the screen shows no sign of work: the turn goes on.
+ * also one refused while an answer streams in and the screen shows no sign of work: the turn goes on. So does one with a message
+ * still to go to the agent: the next turn is about to start.
  */
 
 const ENTRY = `
@@ -23,6 +24,9 @@ const ENDS = {
     next: [user, answer({ done: { at: '2027-01-01T00:00:02Z' } }, { phase: 'final_answer' }), { ...user, ts: '2027-01-01T00:00:03Z' }],
     again: [user, answer({}, { phase: 'final_answer' })]
 }
+ENDS.waits = ENDS.left = ENDS.unsent = ENDS.answered
+const message = { id: 'q', text: 'And then this' }
+const queued = () => (then === 'waits' || (then === 'left' && !stops) ? [message] : [])
 let working = true
 let stops = 0
 let changed = () => {}
@@ -30,7 +34,7 @@ const transport = {
     getConversation: async () => {
         if (stops && then === 'unread') throw new Error('gone')
         const turns = (stops && ENDS[then]) || [user]
-        return { sessionId: 's', agent: 'claude', turns, totalTurns: turns.length, truncated: false, working, inputShown: true, prompt: null, queued: [], meta: null, revision: stops + 1 }
+        return { sessionId: 's', agent: 'claude', turns, totalTurns: turns.length, truncated: false, working, inputShown: true, prompt: null, queued: queued(), unsent: then === 'unsent' ? [{ ...message, reason: 'failed', message: 'It did not go.' }] : [], meta: null, revision: stops + 1 }
     },
     subscribe: (_, onChange) => { changed = onChange; return () => {} },
     listCommands: async () => [], searchFiles: async () => [], listBackgroundTasks: async () => ({ tasks: [], moreRunning: 0, serverTime: 1 }),
@@ -55,7 +59,7 @@ const stop = async (reason: string, then = ''): Promise<void> => {
     await expect.poll(() => view.page.evaluate(() => (window as unknown as { stops: () => number }).stops())).toBe(1)
 }
 
-for (const how of ['answered', 'timed', 'silent']) {
+for (const how of ['answered', 'timed', 'silent', 'unsent']) {
     test(`T2144 a turn already over (${how}) leaves no error`, async () => {
         await stop('not_working', how)
         await expect(view.page.getByTestId('chat-stop')).toHaveCount(0)
@@ -64,7 +68,7 @@ for (const how of ['answered', 'timed', 'silent']) {
     })
 }
 
-for (const how of ['streaming', 'midway', 'next', 'again', 'unread']) {
+for (const how of ['streaming', 'midway', 'next', 'again', 'unread', 'waits', 'left']) {
     test(`T2144 a Stop that reached nothing while the turn goes on says so (${how})`, async () => {
         await stop('not_working', how)
         await expect(view.page.getByTestId('chat-composer-note')).toContainText('Refused: not_working')

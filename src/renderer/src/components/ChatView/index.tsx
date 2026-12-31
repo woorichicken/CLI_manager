@@ -576,6 +576,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const waiting = snapshot?.sentFromQueue?.length
         ? [...sent, ...snapshot.sentFromQueue].sort((a, b) => a.at - b.at)
         : sent
+    const waitingRef = useRef(waiting)
+    waitingRef.current = waiting
     useEffect(() => {
         if (waiting.length === 0) return
         const timer = window.setInterval(() => setNow(Date.now()), 1000)
@@ -742,6 +744,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         stopLook.current = null
     }, [sessionId])
     const interrupt = useCallback(async (): Promise<string | null> => {
+        const queuedBefore = snapshotRef.current?.queued ?? []
         try {
             const result = await transport.interrupt(sessionId)
             refresh()
@@ -773,7 +776,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
             if (result.status === 'stopped') return null
             if (result.reason === 'not_working') {
                 const now = await transport.getConversation(sessionId).catch(() => null)
-                if (now && !now.working && turnIsOver(now.turns)) return null
+                const isMessageOnItsWay = queuedBefore.length > 0 || !!now?.queued.length || waitingRef.current.length > 0
+                if (now && !now.working && turnIsOver(now.turns) && !isMessageOnItsWay) return null
             }
             return result.message
         } catch (error) {
