@@ -57,11 +57,11 @@ export function endSessionPrompt(name: string, below: readonly string[], running
     const hiddenLine = hiddenBelow === 0 ? null : hiddenBelow === 1 ? '1 hidden session under it keeps running.' : `${hiddenBelow} hidden sessions under it keep running.`
     if (below.length === 0) {
         if (!running && !kept) return null
-        const detail = [hiddenLine, kept].filter(Boolean).join('\n\n')
+        const detail = [running && 'What runs in it is stopped, and it leaves the list.', hiddenLine, kept].filter(Boolean).join('\n\n')
         return {
             type: 'warning',
             title: running ? 'Terminate Session' : 'End Session',
-            message: running ? 'Do you want to terminate running processes?' : `End “${name}”?`,
+            message: `End “${name}”?`,
             ...(detail ? { detail } : {}),
             buttons: ['Cancel', running ? 'Terminate' : 'End Session'],
             defaultId: 1,
