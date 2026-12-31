@@ -9,6 +9,7 @@ import { dropletFor, nextSeen, waitingElsewhere, type Droplet, type SeenState } 
 import { PairScreen } from './PairScreen'
 import { isOnWorkCard, PhoneWorkPanel } from './PhoneWorkPanel'
 import { PhoneMapPanel } from './PhoneMapPanel'
+import { useForgetEndedAttachments } from './useForgetEndedAttachments'
 import { PhoneInboxPanel } from './PhoneInboxPanel'
 import { isJobsEntry, jobOfEntry, JOBS_ENTRY, PhoneJobsPanel } from './PhoneJobsPanel'
 import { PhoneTabBar, type PhoneTab } from './PhoneTabBar'
@@ -165,6 +166,7 @@ export function PhoneApp() {
         // mentionNameFor reads only the sessions' ids and names
         setSessionCatalog({ workspaces: [{ sessions } as unknown as Workspace], relations: [] })
     }, [data])
+    useForgetEndedAttachments(data?.sessions)
     const [route, setRoute] = useState(readRoute)
     const [drawer, setDrawer] = useState(false)
     /** the usage view (3b4efdfc): over everything but the drawer is closed first */
