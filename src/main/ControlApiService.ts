@@ -3719,7 +3719,15 @@ export class ControlApiService {
         this.clearAiControl(sessionId)
     }
 
-    closeOwnedWork(sessionId: string, caller?: string): { ok: true } {
+    /** Certainly only a shell is in front, here or on its Mac: what the ended agent left on screen is nobody's draft. */
+    async agentLeft(sessionId: string): Promise<boolean> {
+        if (!this.hasDraft(sessionId, this.agentOf(sessionId))) return false
+        return this.findSession(sessionId)?.session.remote
+            ? (await this.deps.remoteForegroundReader?.(sessionId, FOREGROUND_READ_MS).catch(() => null)) === 'shell'
+            : this.onlyShellLeft(sessionId)
+    }
+
+    closeOwnedWork(sessionId: string, caller?: string, agentLeft = false): { ok: true } {
         function refuse(reason: string, message: string): never {
             throw new ControlApiError(409, 'unsafe_close', message, { reason })
         }
@@ -3748,6 +3756,9 @@ export class ControlApiService {
         if (this.typingLanes.has(sessionId)) refuse('typing', 'Only idle work can be closed. Input is still pending.')
         if (this.deps.hasOtherApiInput?.(sessionId, caller)) refuse('other_input', 'Input came from another or unknown caller.')
         if (this.openedBy.get(sessionId)?.intervened) refuse('intervened', 'The session received outside input or was released.')
+        if (!agentLeft && this.hasDraft(sessionId, this.agentOf(sessionId))) {
+            refuse('draft', 'The input box holds text, and whose it is is not known. Read the screen: send or clear it only if you typed it, otherwise leave the session open and say so.')
+        }
         this.closeSession(sessionId)
         return { ok: true }
     }

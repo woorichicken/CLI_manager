@@ -3,6 +3,7 @@ import { EventEmitter } from 'events'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { ChecklistStore } from '../../src/main/ChecklistStore'
 import { ControlApiServer } from '../../src/main/ControlApiServer'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { DEFAULT_CONTROL_API, type TerminalSession, type Workspace } from '../../src/shared/types'
@@ -14,20 +15,21 @@ function fixture(home: string) {
     const store = { get: (key: string) => data[key], set: (key: string, value: unknown) => { data[key] = value } }
     const sessions = () => (data.workspaces as Workspace[])[0].sessions
     const killed: string[] = []
-    const live = { turns: 0, absent: '', exited: '', behind: '', refused: '', busy: false, question: false, guardOnly: false, hookQuestion: false, otherInput: false }
+    const live = { turns: 0, absent: '', exited: '', behind: '', refused: '', busy: false, question: false, guardOnly: false, hookQuestion: false, otherInput: false, typed: '', agentLeft: false, remoteFront: null as string | null, delegated: false, chatDraft: false }
     let onFlush = () => {}
     const start = (events = new EventEmitter()) => new ControlApiService({
         store,
         terminals: {
             events,
             hasTerminal: (id: string) => id !== live.absent, awaitsNewShell: () => false,
+            hasChildProcess: async () => !live.agentLeft, foregroundProgram: async () => live.agentLeft ? null : '42', personTypedSince: () => false,
             showsLiveScreen: (id: string) => id !== live.behind,
             writeInput: () => true,
             killTerminal: (id: string) => killed.push(id),
             forgetSession: () => undefined
         },
         mirror: {
-            attach() {}, detach() {}, flush: () => onFlush(), size: () => null, screen: () => ['test'], inputBox: () => null, bracketedPaste: () => false,
+            attach() {}, detach() {}, flush: () => onFlush(), size: () => null, screen: () => ['test'], inputBox: () => live.typed ? { typed: live.typed } : null, bracketedPaste: () => false,
             hasExited: (id: string) => id === live.exited,
             lastOutputAt: () => 0,
             lastScreenChangeAt: () => 0,
@@ -39,6 +41,10 @@ function fixture(home: string) {
         },
         hookStatus: () => live.hookQuestion ? { awaitingInput: true } : null,
         hasOtherApiInput: () => live.otherInput,
+        hasDelegatedWork: () => live.delegated,
+        hasChatDraft: () => live.chatDraft,
+        remoteForegroundReader: async () => live.remoteFront,
+        checklists: new ChecklistStore(store),
         conversationSnapshot: async (id: string, limit: number, before?: number) => {
             const end = before ?? live.turns
             const turns = Array.from({ length: live.turns }, (_, i) => ({ role: 'assistant', ts: null, parts: [{ kind: 'text', text: String(i) }] }))
@@ -220,4 +226,63 @@ test('T1945 closing a view reports a detach only when another Mac owns the work'
         expect(service.closeSession(session.id)).toEqual(patch.fromOtherMac || patch.remote?.hostOwned
             ? { handedOver: 0, detached: true } : { handedOver: 0 })
     }
+})
+
+async function served(home: string) {
+    const f = fixture(home)
+    const service = f.start()
+    const before = process.env.CLIMANAGER_HOME
+    process.env.CLIMANAGER_HOME = home
+    const server = new ControlApiServer({ service, store: f.store, appVersion: 't756', homeDir: home })
+    const state = await server.apply({ ...DEFAULT_CONTROL_API, enabled: true, port: 0 })
+    const call = async (id: string, method: string, tail = '') => {
+        const response = await fetch(`${state.url}/v1/sessions/${id}${tail}`, { method, headers: { Authorization: `Bearer ${state.token}`, 'X-Caller-Session': 'lead' } })
+        const { error } = await response.json()
+        return response.status === 200 ? 'closed' : `${error.code} ${error.reason ?? ''}`.trim()
+    }
+    return {
+        ...f, service,
+        open: async (patch: Partial<TerminalSession> = {}) => {
+            const { id } = (await service.openSession({ workspaceId: 'ws', client: 'test', caller: 'lead', role: 'work' })).session
+            Object.assign(f.sessions().find(s => s.id === id)!, { cliToolName: 'claude', ...patch })
+            return id
+        },
+        close: (id: string) => call(id, 'POST', '/close-owned-work'),
+        unlessDraft: (id: string) => call(id, 'DELETE', '?refuseDraft=1'),
+        plain: (id: string) => call(id, 'DELETE'),
+        stop: async () => {
+            await server.stop()
+            if (before === undefined) delete process.env.CLIMANAGER_HOME
+            else process.env.CLIMANAGER_HOME = before
+        }
+    }
+}
+
+test('T2207 words left in the input box keep a work session, a frame above a bare shell does not', async ({}, info) => {
+    const it = await served(info.outputPath('home'))
+    try {
+        const id = await it.open()
+        it.live.typed = 'half a sentence'
+        expect(await it.close(id)).toBe('unsafe_close draft')
+        expect(it.killed).toEqual([])
+        it.live.typed = ''
+        expect(await it.close(id)).toBe('closed')
+
+        const ended = await it.open()
+        Object.assign(it.live, { typed: 'left on the screen', agentLeft: true })
+        expect(await it.close(ended)).toBe('closed')
+
+        const remote = await it.open({ remote: { host: 'example.invalid', via: 'daemon' } })
+        for (const front of [null, 'agent']) {
+            it.live.remoteFront = front
+            it.live.agentLeft = false
+            expect(await it.close(remote), String(front)).toBe('unsafe_close draft')
+        }
+        it.live.remoteFront = 'shell'
+        expect(await it.close(remote)).toBe('closed')
+
+        const byPerson = await it.open()
+        it.live.agentLeft = false
+        expect(await it.plain(byPerson)).toBe('closed')
+    } finally { await it.stop() }
 })
