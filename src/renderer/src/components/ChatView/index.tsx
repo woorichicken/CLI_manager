@@ -870,6 +870,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                   }
               }
             : undefined
+    const ownAnswerNumber = prompt?.answerable && !prompt.multi ? prompt.options.find((option) => option.custom)?.number ?? null : null
+    const ownAnswerField = useRef<HTMLInputElement>(null)
     // Keep the number for this signature, but neither the card nor Enter can confirm it while blocked.
     const activePick = prompt?.answerable && !prompt.multi ? picked : null
     const promptOptions = !prompt ? null
@@ -1288,6 +1290,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                                 readOnly={readOnly}
                                 quickApprovals={!touch && !phone}
                                 customInComposer={typedAnswer !== undefined}
+                                customField={ownAnswerField}
                             />
                         )}
                         {(snapshot?.exited || readOnly) && <ZoomBadge zoom={zoom} onReset={resetZoomKeepingFocus} />}
@@ -1329,6 +1332,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                             promptOptions={promptOptions}
                             pendingPick={activePick !== null}
                             onTypedAnswer={typedAnswer}
+                            ownAnswer={ownAnswerNumber === null ? undefined : { number: ownAnswerNumber, ...(typedAnswer ? {} : { focus: () => ownAnswerField.current?.focus() }) }}
                             onPick={setPicked}
                             onConfirmPick={() => void confirmPick()}
                             onCancelPick={() => setPicked(null)}

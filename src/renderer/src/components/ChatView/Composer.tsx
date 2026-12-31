@@ -137,6 +137,7 @@ export interface ComposerProps {
     pendingPick: boolean
     /** on a phone, words typed while a question is up go to the card's own «type your answer» (mobile-ux-1217 M3): the reason it refused, or null */
     onTypedAnswer?: (text: string) => Promise<string | null>
+    ownAnswer?: { number: number; focus?: () => void }
     onPick(number: number): void
     onConfirmPick(): void
     onCancelPick(): void
@@ -179,7 +180,7 @@ export interface ComposerProps {
  * Stop (and Esc) while the agent works, one-tap replies, the length limit, and the card's numbers.
  */
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-    { sessionId, transport, agentName, codex, openCode = false, openCodeSnapshot, builtinsAtStartOnly = false, shortSkills = false, working, promptOptions, promptDialog, readingConversation, draftTarget, commandsKey, pendingPick, onTypedAnswer, onPick, onConfirmPick, onCancelPick, preferences, touch = false, autoFocus = true, escapeStops = true, placeholder: messagePlaceholder, onSend, onInterrupt, onOpenTerminal, onShowSession, status, suggestion = null, queuedCount = 0, onSendQueuedNow, onEmptyChange },
+    { sessionId, transport, agentName, codex, openCode = false, openCodeSnapshot, builtinsAtStartOnly = false, shortSkills = false, working, promptOptions, promptDialog, readingConversation, draftTarget, commandsKey, pendingPick, onTypedAnswer, ownAnswer, onPick, onConfirmPick, onCancelPick, preferences, touch = false, autoFocus = true, escapeStops = true, placeholder: messagePlaceholder, onSend, onInterrupt, onOpenTerminal, onShowSession, status, suggestion = null, queuedCount = 0, onSendQueuedNow, onEmptyChange },
     ref
 ) {
     const [text, setText] = useState(() => splitReply(readDraft(sessionId)).words)
@@ -950,14 +951,21 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 return
             }
             const number = /^\s*(\d{1,2})\s*$/.exec(text)?.[1]
+            const isOwnAnswerNumber = ownAnswer !== undefined && Number(number) === ownAnswer.number
+            if (isOwnAnswerNumber && ownAnswer.focus) {
+                setDraft('')
+                setNotice(null)
+                ownAnswer.focus()
+                return
+            }
             const pick = number && promptOptions.includes(Number(number))
             if (pick || (onTypedAnswer && text.trim())) {
                 const original = readAnswerDialog(sessionId) === promptDialog && readDraftTarget(sessionId) === draftTarget
                 const retry = retryAnswer.current
-                const confirmed = retry ? retry.dialog === promptDialog && retry.target === draftTarget && retry.words === text : original
+                const confirmed = retry ? retry.dialog === promptDialog && retry.target === draftTarget && retry.words === text : original && !isOwnAnswerNumber
                 if (!confirmed) {
                     retryAnswer.current = { dialog: promptDialog, target: draftTarget, words: text }
-                    setNotice({ tone: 'error', text: pick ? 'Send again to pick this option for the current question.' : 'Send again to answer the current question.' })
+                    setNotice({ tone: 'error', text: pick ? 'Send again to pick this option for the current question.' : isOwnAnswerNumber && original ? `Type your answer here, or send again to answer “${number}”.` : 'Send again to answer the current question.' })
                     return
                 }
                 retryAnswer.current = null

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { Check, ChevronDown, ChevronUp, ClipboardList, HelpCircle, ShieldQuestion, Terminal as TerminalIcon, X } from 'lucide-react'
 import type { ChatTransport, PromptAnswer, PromptMenu, PromptOption } from '../../../../shared/conversation'
 import { Button, Input } from '../ui'
@@ -30,6 +30,7 @@ export function PromptCard({
     onAnswered,
     quickApprovals,
     customInComposer = false,
+    customField,
     picked = null,
     pickProblem = null,
     onConfirmPick,
@@ -43,6 +44,7 @@ export function PromptCard({
     onAnswered: () => void
     /** the chat box below takes the typed answer (a phone's question): the card leaves its own field out */
     customInComposer?: boolean
+    customField?: Ref<HTMLInputElement>
     quickApprovals: boolean
     /** an option number typed in the composer, waiting for Enter (ovis "type its number") */
     picked?: number | null
@@ -240,6 +242,11 @@ export function PromptCard({
                             </pre>
                         </figure>
                     )}
+                    {custom?.number && !multi && prompt.answerable && customInComposer && (
+                        <p className="chat-prompt-own" data-testid="chat-prompt-own">
+                            <span className="chat-prompt-number">{custom.number}</span> Type your own answer below
+                        </p>
+                    )}
                     {custom && prompt.answerable && !customInComposer && (
                         <form
                             className="chat-prompt-custom"
@@ -256,7 +263,9 @@ export function PromptCard({
                                 else if (customText.trim()) void answer({ signature: prompt.signature, customText })
                             }}
                         >
+                            {custom.number && !multi && <span className="chat-prompt-number" data-testid="chat-prompt-own-number">{custom.number}</span>}
                             <Input
+                                ref={customField}
                                 value={customText}
                                 onChange={(event) => setCustomText(event.target.value)}
                                 placeholder={prompt.kind === 'plan' ? 'Tell Claude what to change…' : multi ? 'Add your own answer (optional)…' : 'Type your own answer…'}
