@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { existsSync } from 'node:fs'
 import { CronService, type CronServiceDeps } from '../../src/main/CronService'
 import { CronStore } from '../../src/main/CronStore'
 
@@ -31,6 +32,13 @@ test('T2176 an edit is refused only for a new folder that is not there', () => {
     expect(crons.update('Morning', { cwd: '/other', prompt: 'go on' }).ok).toBe(true)
     expect(crons.update('Morning', { enabled: false }).ok).toBe(true)
     folders.add('/other')
+})
+
+test('T2176 a folder that is not a whole path is refused, even one found from where the app runs', () => {
+    const crons = service({ hasFolder: (path) => existsSync(path) })
+    for (const cwd of ['src', './src', '~/src']) expect(crons.create({ ...JOB, cwd }, 'app'), cwd).toEqual({ ok: false, message: `cwd: there is no folder ${cwd} on this Mac` })
+    expect(crons.create({ ...JOB, cwd: process.cwd() }, 'app').ok).toBe(true)
+    expect(crons.update('Morning', { cwd: 'src' }).ok).toBe(false)
 })
 
 test('T2176 jobs that open no folder do not ask for one', () => {

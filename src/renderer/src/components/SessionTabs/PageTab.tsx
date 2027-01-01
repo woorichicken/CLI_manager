@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Bell, Bot, Globe, ListChecks, ListTree, LockKeyhole, Megaphone, Monitor, Puzzle, Repeat, Share2, StickyNote, X, type LucideIcon } from 'lucide-react'
 import { BOARD_TAB_ID, BOTS_TAB_ID, CHECKLISTS_TAB_ID, INBOX_TAB_ID, isAppPageTab, LOOP_TAB_ID, MAP_TAB_ID, MEMOS_TAB_ID, MONITOR_TAB_ID, NOTICES_TAB_ID, PLUGINS_TAB_ID } from '../../hooks/usePluginTabs'
-import { openerLabel, type BrowserTab } from '../../../../shared/browser'
+import { browserTabAddress, openerLabel, type BrowserTab } from '../../../../shared/browser'
 import { TabNameInput } from './SessionTabBar'
 
 /** Same width rule as a session tab (SessionTabBar's TAB_WIDTH). */
@@ -104,7 +104,7 @@ function BrowserPageTab({ id, title, browser, active, onSelect, onClose, onDragS
             data-active={active ? 'true' : undefined}
             role="tab"
             aria-selected={active}
-            title={browser.isPrivate ? 'Private tab' : `${title}\n${browser.url}\n${meta}${inUse ? `\nIn use by ${inUse.label}${inUse.cdp ? ' (CDP)' : ''}` : ''}\nDouble-click to rename`}
+            title={browser.isPrivate ? 'Private tab' : `${title}\n${browserTabAddress(browser)}\n${meta}${inUse ? `\nIn use by ${inUse.label}${inUse.cdp ? ' (CDP)' : ''}` : ''}\nDouble-click to rename`}
             draggable={Boolean(onDragStart) && !renaming}
             onDragStart={onDragStart}
             onDragOver={onDragOver}
@@ -169,7 +169,7 @@ function BrowserPageTab({ id, title, browser, active, onSelect, onClose, onDragS
                     onClose={() => setMenu(null)}
                     items={[
                         ...(browser.isPrivate ? [] : [{ label: 'Rename…', run: () => setRenaming(true) }]),
-                        { label: 'Copy address', run: () => void navigator.clipboard.writeText(browser.url).catch(() => undefined) },
+                        { label: 'Copy address', run: () => void navigator.clipboard.writeText(browserTabAddress(browser)).catch(() => undefined) },
                         { label: 'Reload', run: () => void window.api.browser.history(browser.id, 'reload') },
                         ...(inUse ? [{ label: `Take it back from ${inUse.label}`, run: () => void window.api.browser.release(browser.id) }] : []),
                         { label: 'Close tab', run: () => onClose(id) }

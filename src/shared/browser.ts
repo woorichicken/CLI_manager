@@ -217,6 +217,10 @@ export function cleanBrowserName(raw: unknown): string | null {
     return name || null
 }
 
+export function browserTabAddress(tab: Pick<BrowserTab, 'url' | 'failedUrl'>): string {
+    return tab.failedUrl ?? tab.url
+}
+
 /** What the tab row calls a tab: its name, else the page title, else the address. */
 export function browserTabLabel(tab: Pick<BrowserTab, 'name' | 'title' | 'url' | 'failedUrl' | 'isPrivate'>): string {
     if (tab.isPrivate) return 'Private tab'

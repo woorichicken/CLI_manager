@@ -18,6 +18,7 @@ const turns = [
 const labels = ['Short', 'Long', 'Type something.', 'Chat about this']
 const prompt = {
     agent: 'claude', kind: 'question', question: 'How long should the report be?', context: [], multi: query.has('multi'), answerable: true, signature: 's', dialog: 'd',
+    ...(query.has('steps') ? { steps: [{ label: 'Length', answered: false }, { label: 'Tone', answered: false }] } : {}),
     ...(query.has('multi') ? { submitRow: { label: 'Submit', index: 4 } } : {}),
     options: labels.map((label, index) => ({ label, index, number: index + 1, selected: !index, custom: index === 2, ...(query.has('multi') ? { checked: false } : {}) }))
 }
@@ -29,7 +30,7 @@ const transport = {
         meta: { model: 'claude-sonnet', effort: 'high', mode: 'plan', context: { used: 90000, limit: 200000 } } }),
     subscribe: () => () => {},
     send: async (_, text) => { sent.push(text); return { status: 'sent' } },
-    answerPrompt: async (_, answer) => { sent.push(answer); return { status: 'answered' } },
+    answerPrompt: async (_, answer) => { sent.push(answer); return query.has('slow') ? new Promise(() => {}) : { status: 'answered' } },
     listCommands: async () => [], listBackgroundTasks: async () => ({ tasks: [] }), searchFiles: async () => [], getThreads: async () => [], subscribeThreads: () => () => {}
 }
 const chat = <ChatView sessionId="sample" transport={transport} preferences={{}} fontSize={phone ? 15 : 14} phone={phone} touch={phone} onOpenThreadSession={phone ? () => {} : undefined} onOpenTerminal={() => {}} />

@@ -1,3 +1,4 @@
+import { isAbsolute } from 'path'
 import { CronInput, CronJob, CronOpenTerminal, CronRun, CronRunConversation, CronState, CronView, putsOverAChange } from '../shared/autocron'
 import type { LoopState } from '../shared/types'
 import { nextRun, parseCron, planTick } from '../shared/cron'
@@ -665,7 +666,7 @@ export class CronService {
     private missingFolder(input: CronInput, before?: CronJob): string | null {
         const folder = typeof input.cwd === 'string' ? input.cwd.trim() : ''
         const mode = input.mode ?? before?.mode ?? 'new'
-        if (!folder || mode !== 'new' || folder === before?.cwd || !this.deps.hasFolder || this.deps.hasFolder(folder)) return null
+        if (!folder || mode !== 'new' || folder === before?.cwd || !this.deps.hasFolder || (isAbsolute(folder) && this.deps.hasFolder(folder))) return null
         return `cwd: there is no folder ${folder} on this Mac`
     }
 

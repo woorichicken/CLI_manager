@@ -40,6 +40,16 @@ test('T2182 a closed port, tried again and then mended', async () => {
         await go(`${shut}/typo`)
         await expect(title).toHaveText(`${shut}/typo`)
         await expect(address).toHaveValue(`${shut}/typo`)
+        const tab = page.locator('[data-browser-tab]').first()
+        await expect(tab).not.toHaveAttribute('title', /first/)
+        await page.evaluate(() => {
+            const copied: string[] = []
+            Object.assign(window, { copied })
+            navigator.clipboard.writeText = async (text) => void copied.push(text)
+        })
+        await tab.click({ button: 'right' })
+        await page.getByRole('menuitem', { name: 'Copy address' }).click()
+        expect(await page.evaluate(() => (window as unknown as { copied: string[] }).copied)).toEqual([`${shut}/typo`])
         await page.waitForTimeout(500)
         await expect(address).toHaveValue(`${shut}/typo`)
 

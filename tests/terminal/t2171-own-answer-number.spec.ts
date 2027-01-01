@@ -37,6 +37,29 @@ test('T2171 the Mac: its number stands before the field, and typed in the box it
     await expect.poll(sent).toEqual([{ signature: 's', customText: 'Two pages' }])
 })
 
+for (const [name, query] of [['the Mac', '?place=mac&question'], ['a phone whose card has the field', '?place=phone&question&steps']]) {
+    test(`T2171 ${name}: folded, the card opens and the number goes to its field`, async () => {
+        await open(query)
+        await view.page.getByTestId('chat-prompt-collapse').click()
+        await expect(view.page.getByTestId('chat-prompt-custom-input')).toHaveCount(0)
+        await type('3')
+        await expect(view.page.getByTestId('chat-prompt-custom-input')).toBeFocused()
+        await expect(box()).toHaveValue('')
+        await view.page.keyboard.type('Two pages')
+        await view.page.keyboard.press('Enter')
+        await expect.poll(sent).toEqual([{ signature: 's', customText: 'Two pages' }])
+    })
+}
+
+test('T2171 while an answer is on its way its field takes no words: the number stays in the box and the reason is said', async () => {
+    await open('?place=mac&question&slow')
+    await view.page.getByTestId('chat-prompt-option').first().click()
+    await expect(view.page.getByTestId('chat-prompt-custom-input')).toBeDisabled()
+    await type('3')
+    await expect(box()).toHaveValue('3')
+    await expect(view.page.getByTestId('chat-composer-note')).toContainText('Answer the question above first')
+})
+
 test('T2171 the other numbers pick their option as before, one that is not there is refused', async () => {
     await open('?place=mac&question')
     await type('2')

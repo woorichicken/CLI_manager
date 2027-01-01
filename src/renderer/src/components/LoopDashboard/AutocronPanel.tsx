@@ -23,6 +23,12 @@ import { ownerCronKey, useSharedCrons } from '../../hooks/useSharedCrons'
  * or type into a promoted /loop. Same jobs as the Control API `/v1/crons`.
  */
 
+function inFormWords(error: string, macName: string): string {
+    return error
+        .replace(/^cwd: there is no folder (.*) on this Mac$/s, (_, folder: string) => `Folder: there is no ${folder} on ${macName || 'this Mac'}`)
+        .replace('needs cwd (the folder to open the session in)', 'needs a folder to open the session in')
+}
+
 const PRESETS: Array<{ label: string; schedule: string }> = [
     { label: 'Every day 08:00', schedule: '0 8 * * *' },
     { label: 'Weekdays 09:00', schedule: '0 9 * * 1-5' },
@@ -409,7 +415,7 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
                     </div>
                 </div>
 
-                {error && <p className="text-xs text-ds-danger" data-testid="autocron-error">{error}</p>}
+                {error && <p className="text-xs text-ds-danger" data-testid="autocron-error">{inFormWords(error, pickedName)}</p>}
                 <div className="flex flex-wrap gap-2">
                     {/* A new job is saved and run once by default, so the person sees it work before
                         the first scheduled time. Editing is not a reason to run again — Save only. */}

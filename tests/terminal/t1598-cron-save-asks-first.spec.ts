@@ -22,6 +22,7 @@ Object.assign(window, {
     api: {
         listBots: async () => ({ bots: [], root: '' }),
         updateCron: async (id, input, seen) => {
+            if (input.cwd !== job.cwd) return { success: false, error: 'cwd: there is no folder ' + input.cwd + ' on this Mac' }
             if (seen && putsOverAChange(seen, job, { ...job, ...input })) return { success: false, error: 'the job was changed meanwhile', changed: job }
             job = { ...job, ...input }
             did.push(input.name + ' at ' + input.schedule)
@@ -131,4 +132,11 @@ test('a job only paused meanwhile, or not changed at all, is saved at once', asy
     await change({ enabled: false })
     await save().click()
     await expect(saved()).toHaveText('j1')
+})
+
+test('a folder that is not there is named as the field is', async () => {
+    await view.page.getByTestId('autocron-cwd').fill('/no/such')
+    await save().click()
+    await expect(error()).toHaveText('Folder: there is no /no/such on this Mac')
+    expect(await did()).toEqual([])
 })

@@ -2345,6 +2345,7 @@ function App() {
 
     const [settingsCategory, setSettingsCategory] = useState<any>('general')
     const [settingsReveal, setSettingsReveal] = useState<string | null>(null)
+    useEffect(() => { if (!settingsOpen) setSettingsReveal(null) }, [settingsOpen])
 
     const logPortAction = async (action: 'kill' | 'ignore-port' | 'ignore-process', target: string, port?: number, details?: string) => {
         const newLog: PortActionLog = {

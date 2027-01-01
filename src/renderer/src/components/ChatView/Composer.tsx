@@ -137,7 +137,7 @@ export interface ComposerProps {
     pendingPick: boolean
     /** on a phone, words typed while a question is up go to the card's own «type your answer» (mobile-ux-1217 M3): the reason it refused, or null */
     onTypedAnswer?: (text: string) => Promise<string | null>
-    ownAnswer?: { number: number; focus?: () => void }
+    ownAnswer?: { number: number; focus?: () => boolean }
     onPick(number: number): void
     onConfirmPick(): void
     onCancelPick(): void
@@ -952,10 +952,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             }
             const number = /^\s*(\d{1,2})\s*$/.exec(text)?.[1]
             const isOwnAnswerNumber = ownAnswer !== undefined && Number(number) === ownAnswer.number
-            if (isOwnAnswerNumber && ownAnswer.focus) {
+            if (isOwnAnswerNumber && ownAnswer.focus?.()) {
                 setDraft('')
                 setNotice(null)
-                ownAnswer.focus()
                 return
             }
             const pick = number && promptOptions.includes(Number(number))

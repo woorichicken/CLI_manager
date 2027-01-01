@@ -227,7 +227,7 @@ export function PhoneInboxPanel({ role, bots = NO_BOTS, pushKey, isHere, onClose
                 )}
                 {nothing && (
                     <p className="phone-inbox-note" data-testid="phone-inbox-empty">
-                        No requests. An agent that needs you — a sign-in, a review, a decision — sends its request here. A session that asks on its own screen waits under Work.
+                        {done.length ? 'No unread requests.' : 'No requests.'} An agent that needs you — a sign-in, a review, a decision — sends its request here. A session that asks on its own screen waits under Work.
                     </p>
                 )}
                 {done.length > 0 && (
