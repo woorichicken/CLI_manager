@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ResourceAnswer, ResourceHistoryView, ResourceRange, ResourcesAtView, ResourcesNow } from '../../../../shared/resources'
 import { ownerMacName, type OwnerMac } from '../../../../shared/sharedCrons'
 
@@ -18,12 +18,19 @@ export interface MacChoice {
     name: string
     reachable: boolean
     asOf: number | null
+    /** The CLI Manager it runs, or ran when it last said so. Absent: not known in this run. */
+    appVersion?: string
+    /** It said `appVersion` when it was last asked. Apart from its numbers: an app too old to give those still says which it is. */
+    saysVersion: boolean
 }
+
+type ListedMac = Omit<MacChoice, 'appVersion' | 'saysVersion'>
 
 interface Kept<T> { value: T; readAt: number }
 /** The last answers of each Mac this run, for one that stops answering. */
 const keptNow = new Map<string, Kept<ResourcesNow>>()
 const keptHistory = new Map<string, Kept<ResourceHistoryView>>()
+const keptVersion = new Map<string, string>()
 const keyOf = (macId: string | null, rest = ''): string => `${macId ?? 'here'} ${rest}`
 
 export interface Shown<T> {
@@ -47,13 +54,14 @@ const failed = (error: unknown): { ok: false; message: string } => ({ ok: false,
 
 /** This Mac and the others of its group, and how each one is. */
 export function useMacs(refreshKey: number): { macs: MacChoice[]; now: Record<string, Shown<ResourcesNow>> } {
-    const [macs, setMacs] = useState<MacChoice[]>([])
+    const [macs, setMacs] = useState<ListedMac[]>([])
     const [now, setNow] = useState<Record<string, Shown<ResourcesNow>>>({})
+    const [saying, setSaying] = useState<Record<string, boolean>>({})
     useEffect(() => {
         let alive = true
-        const readList = async (): Promise<MacChoice[]> => {
+        const readList = async (): Promise<ListedMac[]> => {
             const { here, others } = await window.api.getResourceMacs()
-            const list: MacChoice[] = [{ id: null, name: here, reachable: true, asOf: null }, ...others.map((mac: OwnerMac) => ({ id: mac.id, name: ownerMacName(mac) || 'Another Mac', reachable: mac.reachable, asOf: mac.asOf }))]
+            const list = [{ id: null, name: here, reachable: true, asOf: null }, ...others.map((mac: OwnerMac) => ({ id: mac.id, name: ownerMacName(mac) || 'Another Mac', reachable: mac.reachable, asOf: mac.asOf }))]
             if (alive) setMacs(list)
             return list
         }
@@ -62,10 +70,20 @@ export function useMacs(refreshKey: number): { macs: MacChoice[]; now: Record<st
             if (alive) setNow((all) => ({ ...all, [keyOf(macId)]: shownOf(answer, keptNow, keyOf(macId)) }))
             return answer
         }
+        const readVersion = async (macId: string | null): Promise<void> => {
+            const version = await window.api.getMacAppVersion(macId).catch((error) => {
+                console.warn('[resources] the version of CLI Manager could not be read:', error)
+                return null
+            })
+            if (!alive) return
+            if (version) keptVersion.set(keyOf(macId), version)
+            setSaying((all) => ({ ...all, [keyOf(macId)]: version !== null }))
+        }
         // each as it answers: a slow Mac does not hold the others back
         const readOthers = async (): Promise<void> => {
             const list = await readList()
-            await Promise.all(list.filter((mac) => mac.id !== null).map((mac) => readOne(mac.id)))
+            if (!alive) return
+            await Promise.all(list.filter((mac) => mac.id !== null).flatMap((mac) => [readOne(mac.id), readVersion(mac.id)]))
         }
         let next: ReturnType<typeof setTimeout> | undefined
         const readHere = async (): Promise<void> => {
@@ -76,6 +94,7 @@ export function useMacs(refreshKey: number): { macs: MacChoice[]; now: Record<st
         const run = (): void => void readOthers().catch((error) => console.warn('[resources] the Macs could not be read:', error))
         run()
         void readHere()
+        void readVersion(null)
         const timer = setInterval(run, OTHER_MACS_MS)
         const off = window.api.onHostCatalog(() => void readList().catch(() => undefined))
         return () => {
@@ -85,7 +104,7 @@ export function useMacs(refreshKey: number): { macs: MacChoice[]; now: Record<st
             off()
         }
     }, [refreshKey])
-    return { macs, now }
+    return { macs: useMemo(() => macs.map((mac) => ({ ...mac, appVersion: keptVersion.get(keyOf(mac.id)), saysVersion: mac.reachable && saying[keyOf(mac.id)] === true })), [macs, saying]), now }
 }
 
 export const nowOf = (all: Record<string, Shown<ResourcesNow>>, macId: string | null): Shown<ResourcesNow> => all[keyOf(macId)] ?? NOTHING
