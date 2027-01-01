@@ -25,24 +25,27 @@ const mac = (id, name) => ({ id, name, hostIds: [id], direct: true, reachable: t
 const world = window.world = {
     versions: { here: '1.73.0', mini: '1.72.0', studio: '1.73.0', quiet: null },
     others: [mac('mini', 'Mini'), mac('studio', 'The studio Mac with a rather long name'), mac('quiet', 'Quiet')],
-    asked: [], changed: () => {}
+    asked: [], changed: () => {}, noNumbers: [], holdVersion: null, holdList: null
 }
 window.api = {
-    getResourceMacs: async () => ({ here: 'Desk', others: world.others }),
-    getResourcesNow: async (id) => (world.others.find((one) => one.id === id)?.reachable === false ? { ok: false, message: 'Mini can not be reached.' } : { ok: true, value: now(id ?? 'Desk') }),
-    getMacAppVersion: async (id) => { world.asked.push(id); return world.others.find((one) => one.id === id)?.reachable === false ? null : world.versions[id ?? 'here'] },
+    getResourceMacs: async () => { await world.holdList; return { here: 'Desk', others: world.others } },
+    getResourcesNow: async (id) => (world.noNumbers.includes(id) || world.others.find((one) => one.id === id)?.reachable === false ? { ok: false, message: 'Mini can not be reached.' } : { ok: true, value: now(id ?? 'Desk') }),
+    getMacAppVersion: async (id) => { world.asked.push(id); if (id === 'mini' && world.holdVersion) { const old = world.holdVersion; world.holdVersion = null; await old; return '1.60.0' } return world.others.find((one) => one.id === id)?.reachable === false ? null : world.versions[id ?? 'here'] },
     getResourceHistory: async () => ({ ok: false, message: 'none' }),
     getResourcesAt: async () => ({ ok: false, message: 'none' }),
     getSystemInfo: async () => null,
     getStatusReport: async () => ({ configured: false }),
     onHostCatalog: (fn) => { world.changed = fn; return () => {} }
 }
-createRoot(document.getElementById('root')).render(
+const root = createRoot(document.getElementById('root'))
+world.close = () => root.render(null)
+world.open = () => root.render(
     <div className="bg-ds-page" style={{ position: 'fixed', inset: 0 }}><SystemMonitorPage active onBack={() => {}} openSessions={new Set()} onShowSession={() => {}} /></div>
 )
+world.open()
 `
 
-interface World { versions: Record<string, string | null>; others: Array<{ id: string; reachable: boolean; asOf: number | null }>; asked: unknown[]; changed: () => void }
+interface World { versions: Record<string, string | null>; others: Array<{ id: string; reachable: boolean; asOf: number | null }>; asked: unknown[]; changed: () => void; noNumbers: string[]; holdVersion: Promise<void> | null; holdList: Promise<void> | null; close: () => void; open: () => void }
 
 test('T2252 each Mac shows its version, the one behind says so, and one that never said shows none', async () => {
     const view = await openComponentPage(ENTRY, { appStyles: true })
@@ -91,6 +94,67 @@ test('T2252 each Mac shows its version, the one behind says so, and one that nev
         await refresh()
         await expect(version('mini')).toHaveText('v1.73.1')
         await expect(version('here'), 'this Mac can be the one behind').toHaveText('v1.73.0 · older')
+    } finally {
+        await view.close()
+    }
+})
+
+test('T2252 an app too old to give its numbers still says it is older; one that does not say its version is not compared', async () => {
+    const view = await openComponentPage(ENTRY, { appStyles: true })
+    try {
+        const { page } = view
+        const row = (id: string) => page.locator(`[data-resource-mac="${id}"]`)
+        const version = (id: string) => row(id).locator('[data-mac-version]')
+        const change = (edit: (world: World) => void) => page.evaluate(`(${edit})(window.world)`)
+        const refresh = () => page.locator('[data-system-monitor-refresh]').click()
+        await expect(version('mini')).toHaveText('v1.72.0 · older')
+        await change((world) => { world.noNumbers = ['mini']; world.versions.mini = '1.62.0' })
+        await refresh()
+        await expect(row('mini')).toContainText('no answer')
+        await expect(version('mini')).toHaveText('v1.62.0 · older')
+        await expect(row('mini')).toHaveAttribute('title', /CLI Manager 1\.62\.0 — another Mac here runs 1\.73\.0/)
+
+        // its numbers come, its version does not: the newest one is not known to be running any more
+        await change((world) => { world.noNumbers = []; world.versions = { here: '1.73.0', mini: '1.74.0', studio: '1.73.0', quiet: null } })
+        await refresh()
+        await expect(version('here')).toHaveText('v1.73.0 · older')
+        await change((world) => { world.versions.mini = null })
+        await refresh()
+        await expect(version('here')).toHaveText('v1.73.0')
+        await expect(version('mini')).toHaveText('v1.74.0')
+        await expect(row('mini')).toHaveAttribute('title', /1\.74\.0 when it last answered/)
+    } finally {
+        await view.close()
+    }
+})
+
+test('T2252 an answer that comes after the page closed is dropped, and a closed page asks nothing more', async () => {
+    const view = await openComponentPage(ENTRY, { appStyles: true })
+    try {
+        const { page } = view
+        const version = page.locator('[data-resource-mac="mini"] [data-mac-version]')
+        const change = (edit: (world: World) => void) => page.evaluate(`(${edit})(window.world)`)
+        await expect(version).toHaveText('v1.72.0 · older')
+        await change((world) => { world.holdVersion = new Promise((done) => { Object.assign(window, { letVersion: done }) }) })
+        await page.locator('[data-system-monitor-refresh]').click()
+        await expect.poll(() => page.evaluate('window.world.holdVersion === null')).toBe(true)
+        await change((world) => { world.close(); world.versions.mini = '1.73.0' })
+        await expect(version).toHaveCount(0)
+        await change((world) => world.open())
+        await expect(version).toHaveText('v1.73.0')
+        await page.evaluate('window.world.close()')
+        await page.evaluate('window.letVersion()')
+        await page.evaluate("window.world.versions.mini = null; window.world.open()")
+        await expect(version, 'not the old answer').toHaveText('v1.73.0')
+
+        await change((world) => { world.holdList = new Promise((done) => { Object.assign(window, { letList: done }) }); world.close() })
+        await page.evaluate('window.world.open()')
+        await page.evaluate('new Promise(requestAnimationFrame)')
+        await page.evaluate('window.world.close()')
+        await page.evaluate('new Promise(requestAnimationFrame)')
+        await page.evaluate('window.world.asked.length = 0; window.letList()')
+        await page.waitForTimeout(200)
+        expect(await page.evaluate('window.world.asked')).toEqual([])
     } finally {
         await view.close()
     }

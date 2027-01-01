@@ -90,8 +90,8 @@ or moved to disk is not in rss, so counting rss loses half of a Mac in trouble â
 - **A macOS memory report (JetsamEvent) says what its reason says.** `per-process-limit` is one program over the limit set for that
   program, not the Mac running out. Both reports seen on 2026-12-23 and 24 were that. Only a shortage reason is worded as one.
 - **Another Mac is asked, not copied**: `GET /v1/resourcesâ€¦` over the road of 0005, only by a page in front. It asks each listed
-  Mac once a minute how it is (under 1 KB) and the chosen one for its history and users too (about 65 KB). With 2, 5 and 10 Macs
-  that is 3, 6 and 11 calls a minute at most, and none when no page is open.
+  Mac once a minute how it is and which version it runs (under 1 KB each, `/v1/health` for the version) and the chosen one for its history and users too (about 65 KB). With 2, 5 and 10 Macs
+  that is 4, 10 and 20 calls a minute at most, and none when no page is open.
 
 SQLite over a file of lines: finding one moment in a week took 0.02 ms against 4.3 ms, and dropping old rows does not rewrite
 the file.
