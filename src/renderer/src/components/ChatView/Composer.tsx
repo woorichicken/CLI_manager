@@ -392,6 +392,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     name: file.name || 'pasted image',
                     size: file.size,
                     previewUrl: null,
+                    draftTarget,
                     state: 'attaching'
                 }
             }))
@@ -423,7 +424,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             }
             box.current?.focus()
         },
-        [sessionId, transport]
+        [sessionId, transport, draftTarget]
     )
 
     const removeQuote = (kind: keyof Quotes): void => {
@@ -687,14 +688,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         const outgoing = quoting.text
         const origin = readDraftTarget(sessionId)
         const target = draftTarget ?? null
+        const elsewhere = [origin, ...(override === undefined ? attachments : []).map((item) => item.draftTarget)].find((of) => of && of !== target)
         const confirmed = retryHere.current?.target === target && retryHere.current.message === outgoing
-        if (origin && origin !== target && !confirmed) {
+        if (elsewhere && !confirmed) {
             retryHere.current = { target, message: outgoing }
             setNotice({ tone: 'error', text: target ? DRAFT_TARGET_CHANGED : 'Conversation unknown. Send again to send here.' })
             return
         }
         retryHere.current = null
-        const taken = override === undefined ? { text, attachments } : null
+        const taken = override === undefined ? { text, attachments: attachments.map((item) => ({ ...item, draftTarget: draftTarget ?? item.draftTarget })) } : null
         const takenQuotes = quotes
         showQuotes({})
         if (taken) lastBoxSendAt.current = Date.now()

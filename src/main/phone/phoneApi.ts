@@ -103,7 +103,7 @@ export interface PhoneApiDeps {
     /** the Artifact Dock list; absent, this Mac has none as far as the phone can tell */
     dock?: Pick<PhoneDock, 'installed' | 'read' | 'docFor'>
     conversation: PhoneConversation
-    saveAttachment(name: string, bytes: Uint8Array): AttachResult
+    saveAttachment(sessionId: string, name: string, bytes: Uint8Array): AttachResult
     /** screen text leaving the Mac goes through maskSecrets */
     maskLine(text: string): string
     /** lines masked together, so a private key's body is hidden with its BEGIN line (the memo's pages) */
@@ -830,7 +830,7 @@ async function handleChat(
             return
         }
         const name = url.searchParams.get('name') || 'phone-photo'
-        const result = deps.saveAttachment(name, new Uint8Array(bytes))
+        const result = deps.saveAttachment(sessionId, name, new Uint8Array(bytes))
         if (result.status === 'attached') deps.recordPhoneInput(sessionId, 'attached a file')
         send(res, 200, result)
         return

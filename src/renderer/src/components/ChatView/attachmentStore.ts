@@ -8,6 +8,7 @@ export interface Attachment {
     previewUrl: string | null
     state: 'attaching' | 'ready' | 'error'
     path?: string
+    draftTarget?: string
     error?: string
 }
 
