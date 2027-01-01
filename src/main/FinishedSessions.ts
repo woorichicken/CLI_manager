@@ -71,6 +71,7 @@ interface LastWords {
 interface Finished {
     request: FinishedRequest
     name: string
+    appSays?: string
     words: string
 }
 
@@ -235,11 +236,11 @@ export class FinishedSessions {
         const told = requests.slice(0, MAX_TOGETHER)
         const finished: Finished[] = []
         for (const request of told) {
-            finished.push({ request, name: this.deps.session(request.child)?.name ?? '', words: await this.wordsOf(request.child, request.at, this.givenIn.get(request)) })
+            finished.push({ request, name: this.deps.session(request.child)?.name ?? '', ...(await this.wordsOf(request.child, request.at, this.givenIn.get(request))) })
         }
         const still = finished.filter(({ request }) => this.requests.includes(request))
         if (still.length === 0) return false
-        const line = finishedLine(still.map(({ request, name, words }) => ({ id: request.child, name, words })))
+        const line = finishedLine(still.map(({ request, ...one }) => ({ id: request.child, ...one })))
         let result: NoticeAttempt
         try {
             result = await this.deps.attempt(parent, line, Math.min(PARENT_QUIET_MS, this.deps.quietMs ?? PARENT_QUIET_MS), () => this.deps.enabled())
@@ -254,7 +255,7 @@ export class FinishedSessions {
         return true
     }
 
-    private async wordsOf(child: string, since: number, givenIn?: string): Promise<string> {
+    private async wordsOf(child: string, since: number, givenIn?: string): Promise<Pick<Finished, 'appSays' | 'words'>> {
         const { state, changedAt } = this.deps.activity(child)
         let last = this.answers.get(child)
         if (last?.changedAt !== changedAt || last.since !== since) {
@@ -267,14 +268,14 @@ export class FinishedSessions {
             this.answers.set(child, last)
         }
         const said = oneLine(last?.text ?? '')
-        const then = !said ? '' : last?.byApp ? ` ${said}` : last?.error ? ` Its last turn failed: ${said}` : ` Last answer: ${said}`
-        if (state === 'exited') return `Its program ended.${then}`
-        if (!this.restored.has(child) && (await this.deps.agentGone?.(child, changedAt))) return `No agent is left in its terminal, only its shell.${then}`
-        if (last?.taskRuns) return `A command it started still runs in the background.${then}`
-        if (last?.error) return `Its last turn failed: ${said}`
-        if (this.deps.waitsForAgents?.(child)) return `Its subagents may still run: wait or read it again for the final answer.${said ? ` So far: ${said}` : ''}`
-        if (this.restored.has(child)) return `Idle since CLI Manager restarted.${then}`
-        return said
+        const after = (app: string) => ({ appSays: !said || last?.byApp ? app : `${app} ${last?.error ? 'Its last turn failed' : 'Last answer'}:`, words: said })
+        if (state === 'exited') return after('Its program ended.')
+        if (!this.restored.has(child) && (await this.deps.agentGone?.(child, changedAt))) return after('No agent is left in its terminal, only its shell.')
+        if (last?.taskRuns) return after('A command it started still runs in the background.')
+        if (last?.error) return { appSays: 'Its last turn failed:', words: said }
+        if (this.deps.waitsForAgents?.(child)) return { appSays: `Its subagents may still run: wait or read it again for the final answer.${said ? ' So far:' : ''}`, words: said }
+        if (this.restored.has(child)) return after('Idle since CLI Manager restarted.')
+        return { words: said }
     }
 
     private drop(matches: (request: FinishedRequest) => boolean): void {
@@ -312,15 +313,14 @@ export class FinishedSessions {
     }
 }
 
-export function finishedLine(sessions: { id: string; name: string; words: string }[]): string {
+export function finishedLine(sessions: { id: string; name: string; appSays?: string; words: string }[]): string {
     const tail = '(Sent by CLI Manager, not the person: you gave this work, and the session is at rest now. No reply needed.)'
     const label = (session: { id: string; name: string }): string => `${clip(inertInShell(oneLine(session.name)), MAX_NAME)} · climanager://session/${session.id.slice(0, 8)}`
-    if (sessions.length === 1) {
-        const [only] = sessions
-        return [`[Session finished · ${label(only)}]`, clip(inertInShell(only.words), MAX_WORDS_ALONE), tail].filter(Boolean).join(' ')
-    }
-    const each = sessions.map((session) => [`[${label(session)}]`, clip(inertInShell(session.words), MAX_WORDS_TOGETHER)].filter(Boolean).join(' '))
-    return [`[${sessions.length} sessions finished]`, each.join(' — '), tail].join(' ')
+    const alone = sessions.length === 1
+    const each = sessions.map((session) =>
+        [`[${alone ? 'Session finished · ' : ''}${label(session)}]`, session.appSays, clip(inertInShell(session.words), alone ? MAX_WORDS_ALONE : MAX_WORDS_TOGETHER)].filter(Boolean).join(' ')
+    )
+    return [alone ? '' : `[${sessions.length} sessions finished]`, each.join(' — '), tail].filter(Boolean).join(' ')
 }
 
 // Claude Code 2.1.358 drops a whole message that starts with a `/name` it does not have: this notice is all it records.

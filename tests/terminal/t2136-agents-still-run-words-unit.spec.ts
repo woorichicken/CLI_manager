@@ -263,8 +263,7 @@ test('T2136 no answer yet, and a long one', async () => {
     long.says('worker', answer('word '.repeat(100)))
     await long.show('worker', WAITS_40, 3)
     const [words] = await wordsAfter(long)
-    expect(words.startsWith(`${STILL_RUN} So far: word word `)).toBe(true)
-    expect([...words]).toHaveLength(200)
+    expect(words).toBe(`${STILL_RUN} So far: ${'word '.repeat(100).slice(0, 199)}…`)
 })
 
 test('T2136 two at once: only the one that waits says so, and its link stays', async () => {
@@ -275,9 +274,8 @@ test('T2136 two at once: only the one that waits says so, and its link stays', a
     w.says('two', answer('The login bug is fixed.'))
     await w.show('one', WAITS_40, 0)
     await w.show('two', FINISHED, 60)
-    const one = `${[...`${STILL_RUN} So far: I started three jobs.`].slice(0, 99).join('')}…`
     expect(w.lines.map(({ text }) => text)).toEqual([
-        `[2 sessions finished] [one · climanager://session/one] ${one} — [two · climanager://session/two] The login bug is fixed. ${TAIL}`
+        `[2 sessions finished] [one · climanager://session/one] ${STILL_RUN} So far: I started three jobs. — [two · climanager://session/two] The login bug is fixed. ${TAIL}`
     ])
 })
 
