@@ -27,7 +27,7 @@ export function finishedWorld(turns: ConversationTurn[] = [], tool = 'claude') {
     }
     const given = {
         FINISHED_ANSWER_TURNS: 20, finishedAnswer, firstAnswerLine, ...screenLines, terminalMirror: { screen: () => w.screen },
-        conversationService: { getConversation: async () => ({ turns: w.turns }) }, openConversation: () => w.conversation,
+        conversationService: { getConversation: async () => ({ turns: w.turns, conversationId: w.conversation }) }, openConversation: () => w.conversation,
         maskSecretLines: (lines: string[]) => ({ lines }), os: { homedir: () => '/' }, currentUsername: () => 'x', sessionById: () => ({ cliToolName: w.tool })
     }
     const start = (): FinishedSessions => new FinishedSessions({

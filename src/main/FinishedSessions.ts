@@ -326,7 +326,7 @@ const UNKNOWN_COMMAND = /^Unknown command: (\/[^\s.]+)/m
 export function finishedAnswer(turns: ConversationTurn[], since: number, moved = false): Omit<LastWords, 'taskRuns'> | undefined {
     const silent = { text: 'Finished with no reply.', byApp: true }
     const recent = turns.filter((turn) => !(Date.parse(turn.end_ts ?? turn.ts ?? '') < since))
-    const dropped = recent.flatMap((turn) => turn.parts).map((part) => part.kind === 'notice' && part.source === 'informational' && UNKNOWN_COMMAND.exec(part.text)?.[1]).find(Boolean)
+    const dropped = !moved && recent.filter((turn) => turn.end_ts ?? turn.ts).flatMap((turn) => turn.parts).map((part) => part.kind === 'notice' && part.source === 'informational' && UNKNOWN_COMMAND.exec(part.text)?.[1]).find(Boolean)
     if (dropped && !recent.some((turn) => turn.role === 'assistant' || turn.parts.some((part) => part.kind === 'text'))) {
         return { text: `Unknown command ${dropped}, so the whole message was dropped.`, error: true, byApp: true }
     }

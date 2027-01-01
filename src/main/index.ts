@@ -2619,9 +2619,9 @@ finishedSessions = new FinishedSessions({
     agentGone: async (id, changedAt) => (await terminalManager.shellsLeft(Math.min(SHELLS_LOOK_MS, Date.now() - changedAt))).has(id),
     conversation: openConversation,
     lastWords: async (id, since, givenIn) => {
-        const { turns } = await conversationService.getConversation(id, FINISHED_ANSWER_TURNS)
-        const open = openConversation(id)
-        const answer = finishedAnswer(turns, since, !!givenIn && !!open && open !== givenIn)
+        const { turns, conversationId, unavailable } = await conversationService.getConversation(id, FINISHED_ANSWER_TURNS)
+        const moved = !!givenIn && !!conversationId && conversationId !== givenIn && conversationId === openConversation(id) && !unavailable
+        const answer = finishedAnswer(turns, since, moved)
         const said = maskSecretLines([answer?.byApp ? answer.text : firstAnswerLine(answer?.text ?? '')], { homeDir: os.homedir(), username: currentUsername() }).lines.join(' ')
         const taskRuns = sessionById(id)?.cliToolName === 'agy' && listsAgyTasks(terminalMirror.screen(id))
         return { text: said, ...(answer?.error ? { error: true } : {}), ...(answer?.byApp ? { byApp: true } : {}), ...(taskRuns ? { taskRuns } : {}) }

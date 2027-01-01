@@ -20,7 +20,7 @@ const tellers: FinishedSessions[] = []
 /** `live`: what the running agent's own file names; `saved`: what the app has stored for the session, which it learns up to 10 s later. */
 function world() {
     const w = {
-        now: START, changedAt: START, live: null as string | null, saved: 'one' as string | undefined, told: [] as string[], leadBusy: false,
+        now: START, changedAt: START, live: null as string | null, saved: 'one' as string | undefined, told: [] as string[], leadBusy: false, unreadable: false,
         turns: { one: [...OLD], two: [] } as Record<string, ConversationTurn[]>,
         look: (ms: number) => ((w.now += ms), w.teller.tick()),
         touch: () => void (w.changedAt = w.now),
@@ -36,7 +36,7 @@ function world() {
     const store = new Map<string, unknown>()
     const given = {
         FINISHED_ANSWER_TURNS: 20, finishedAnswer, firstAnswerLine, listsAgyTasks: () => false, terminalMirror: { screen: () => [] },
-        conversationService: { getConversation: async () => ({ turns: w.turns[w.saved ?? ''] ?? [] }) }, liveClaudeConversation: () => w.live,
+        conversationService: { getConversation: async () => (w.unreadable ? { turns: [], conversationId: w.saved, unavailable: 'read-failed' } : { turns: w.turns[w.saved ?? ''] ?? [], conversationId: w.saved }) }, liveClaudeConversation: () => w.live,
         maskSecretLines: (lines: string[]) => ({ lines }), os: { homedir: () => '/' }, currentUsername: () => 'x', sessionById: () => ({ cliSessionId: w.saved })
     }
     const deps = new Function(...Object.keys(given), `${wired}\nreturn { conversation, lastWords }`)(...Object.values(given)) as Pick<FinishedSessionsDeps, 'conversation' | 'lastWords'>
@@ -58,11 +58,34 @@ test.describe('T2169 an older answer of another conversation is told as the resu
         }
     })
 
-    test('the app has not learned of the new conversation yet: an older answer is no result either', async () => {
+    test('the record read is not that of the open conversation, or cannot be read: nothing is said about an answer there', async () => {
+        const unread = world()
+        unread.live = 'two'
+        unread.turns.two = [said('user', 2, 'Fix the login'), said('assistant', 4, 'Login fixed.')]
+        expect(await unread.look(5000)).toBe(1)
+        expect.soft(unread.told).toEqual([expect.stringContaining('Menu fixed.')])
+        const failed = world()
+        failed.saved = 'two'
+        failed.unreadable = true
+        expect(await failed.look(5000)).toBe(1)
+        expect.soft(failed.told).toEqual([expect.not.stringContaining(CHANGED)])
+    })
+
+    test('a name mistyped in the new conversation does not say that the work was dropped', async () => {
+        const mistyped = (second: number): ConversationTurn => ({ role: 'system', ts: new Date(START + second * 1000).toISOString(), parts: [{ kind: 'notice', source: 'informational', text: 'Unknown command: /oops' }] }) as unknown as ConversationTurn
         const w = world()
-        w.live = 'two'
+        w.saved = 'two'
+        w.turns.two = [mistyped(3)]
         expect(await w.look(5000)).toBe(1)
-        expect(w.told).toEqual([expect.stringContaining(CHANGED)])
+        expect.soft(w.told).toEqual([expect.stringContaining(CHANGED)])
+        const same = world()
+        same.turns.one.push(mistyped(3))
+        expect(await same.look(5000)).toBe(1)
+        expect.soft(same.told).toEqual([expect.stringContaining('Unknown command /oops')])
+        const undated = world()
+        undated.turns.one.push({ ...mistyped(0), ts: undefined } as unknown as ConversationTurn)
+        expect(await undated.look(5000)).toBe(1)
+        expect.soft(undated.told).toEqual([expect.stringContaining('Menu fixed.')])
     })
 
     test('work done before the change, or in the new conversation, is told as it is', async () => {
