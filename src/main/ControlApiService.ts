@@ -2128,7 +2128,7 @@ export class ControlApiService {
             {
                 text, submit: true, pty: options.pty, received: options.received, holdFromShell: 'sure', allowedBeforeWrite: options.allowedBeforeWrite,
                 ...(options.noticeSince !== undefined ? { noticeSince: options.noticeSince, noticeDraft: options.noticeDraft, refuseDraft: true } : {}),
-                ...(options.appLine ? { appLine: true, requireForeground: 'not-shell' as const } : { reopenWaitMs: REOPEN_REQUEST_MS }),
+                ...(options.appLine ? { appLine: true, refuseDraft: agent !== 'agy', requireForeground: 'not-shell' as const } : { reopenWaitMs: REOPEN_REQUEST_MS }),
                 ...(options.botPreamble ? { botPreamble: true, ...(options.otherwise !== undefined ? { otherwise: options.otherwise } : {}) } : {})
             },
             allowed,
@@ -2330,8 +2330,8 @@ export class ControlApiService {
         const hadQuestion = asks(sessionId)
         const hadWindow = (input.force || input.text === undefined) && this.showsWindow(sessionId, agent)
         const hadDraft = this.holdsDraft(sessionId, agent)
-        // OpenCode had no input yet when this was sent: whatever is in it was typed since
-        if (opening && hadDraft && input.text && (agent ?? this.agentOf(sessionId)) === 'opencode') throw inputBusy(DRAFT_WOULD_MIX)
+        // the app's own line is for an empty box, and OpenCode had no input yet when this was sent: whatever is in it was typed since
+        if (hadDraft && input.text && (input.appLine || (opening && (agent ?? this.agentOf(sessionId)) === 'opencode'))) throw inputBusy(DRAFT_WOULD_MIX)
         this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent)
 
         const write = (data: string): void => {
@@ -2425,7 +2425,7 @@ export class ControlApiService {
             if (!written) isUnderQuote = quotesPass && this.deps.mirror.showsAwaitingInput(sessionId)
         }
         const mixed = (text: string): boolean =>
-            !!finalCheck.refuseDraft && input.noticeSince === undefined && typedSince !== undefined &&
+            !!finalCheck.refuseDraft && !input.appLine && input.noticeSince === undefined && typedSince !== undefined &&
             this.deps.terminals.personTypedSince?.(sessionId, typedSince) &&
             hasExtraWords(this.promptBox(sessionId, agent ?? this.agentOf(sessionId)), text)
         let unsent = ''
@@ -2453,7 +2453,7 @@ export class ControlApiService {
                     refuseNewQuestion(text)
                     stillAllowed()
                     this.refuseUnwanted(sessionId, finalCheck, agent)
-                    if (interrupted()) throw inputBusy(DRAFT_WOULD_MIX)
+                    if (interrupted() || (input.appLine && this.deps.terminals.noticeInterruptedSince(sessionId, received.at))) throw inputBusy(DRAFT_WOULD_MIX)
                     if (notice && noticeBox(this.promptBox(sessionId, kind), text, kind) !== 'empty') throw screenBehind(false)
                     const shell = kind === 'opencode' && !/[\r\n]/.test(text) && text.startsWith('!')
                     if (shell) {
