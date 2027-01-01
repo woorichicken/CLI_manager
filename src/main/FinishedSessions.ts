@@ -230,13 +230,17 @@ export class FinishedSessions {
         if (still.length === 0) return false
         const line = finishedLine(still.map(({ request, name, words }) => ({ id: request.child, name, words })))
         let result: NoticeAttempt
+        let wentOn = false
         try {
-            result = await this.deps.attempt(parent, line, Math.min(PARENT_QUIET_MS, this.deps.quietMs ?? PARENT_QUIET_MS), () => this.deps.enabled())
+            result = await this.deps.attempt(parent, line, Math.min(PARENT_QUIET_MS, this.deps.quietMs ?? PARENT_QUIET_MS), () => {
+                wentOn = still.some(({ request: { child } }) => this.deps.activity(child).changedAt !== this.answers.get(child)?.changedAt)
+                return !wentOn && this.deps.enabled()
+            })
         } catch (error) {
             console.warn('[finished-sessions] could not tell', parent, error)
             return false
         }
-        if (result.status === 'waiting') return false
+        if (result.status === 'waiting' || wentOn) return false
         this.drop((request) => still.some((one) => one.request === request))
         if (result.status === 'gone') return false
         this.deps.onTyped(parent, line, still.map(({ request }) => request.child), this.now())
