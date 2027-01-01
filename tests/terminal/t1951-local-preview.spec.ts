@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import fs from 'fs'
-import { join } from 'path'
+import { dirname, join } from 'path'
 import { sandbox } from './fixtures/fake-ssh-host'
 import { closeApp, launchAppWithWorkspaces, REPO_ROOT, resizeMainWindow } from './helpers'
 import { shQuote } from '../../src/shared/remoteSession'
@@ -62,7 +62,7 @@ test('T1951 a missing host document waits for Open and checks the local file aga
                 fs.writeFileSync(join(folder, '.env'), 'private')
                 fs.symlinkSync(join(folder, '.env'), report)
                 await open.click()
-                await expect(notice).toHaveText(`${report} is not on studio.×`)
+                await expect(notice).toHaveText(`${report} is not on studio. This Mac has nothing to show there either.×`)
                 await expect(preview).toHaveCount(0)
                 fs.unlinkSync(report)
                 fs.writeFileSync(report, html)
@@ -98,6 +98,98 @@ test('T1951 a missing host document waits for Open and checks the local file aga
         await expect(preview).toHaveCount(0)
         await expect(composer).toHaveValue('Draft in progress')
         await expect(composer).toBeFocused()
+    } finally {
+        await closeApp(ctx)
+    }
+})
+
+/** `T1951_SHOTS=<folder>` keeps the notices (`T1951_LABEL`, default «after»); `T1951_BEFORE=1` only takes them, of an older build. */
+test('T1951 a ~/ document copied to this Mac\'s home is offered under the name the chat gives it', async () => {
+    const box = sandbox()
+    const id = 't1951-home'
+    const conversation = '00000000-0000-4000-8000-000000011951'
+    const viewerHome = join(box.root, 'viewer-home')
+    const named = '~/Downloads/garden-press/spring-catalogue/review/index.html'
+    const local = join(viewerHome, named.slice(2))
+    const absent = '~/Downloads/garden-press/spring-catalogue/review/notes.md'
+    fs.mkdirSync(dirname(local), { recursive: true })
+    fs.writeFileSync(local, '<!doctype html><title>Review</title><p>The copy for the reader</p>')
+    fs.mkdirSync(join(box.home, 'proj'))
+    const agent = join(box.home, 'agent.sh')
+    fs.writeFileSync(agent, [
+        '#!/bin/sh',
+        `ID=${conversation}`,
+        'P="$HOME/.claude/projects/-h-proj"; mkdir -p "$P" "$HOME/.claude/sessions"',
+        'printf \'{"pid":%s,"sessionId":"%s"}\' $$ "$ID" > "$HOME/.claude/sessions/$$.json"',
+        `exec ${shQuote(process.execPath)} ${shQuote(join(REPO_ROOT, 'scripts/mock-cli/chat-mock.cjs'))} --transcript "$P/$ID.jsonl" --says ${shQuote(`The review is at \`${named}\`, my notes at \`${absent}\`.`)}`,
+        ''
+    ].join('\n'), { mode: 0o755 })
+    const ctx = await launchAppWithWorkspaces(
+        [{ id: 'ws-t1951', name: 'Review', path: viewerHome, sessions: [{ id, name: 'Document review', remote: { host: 'studio', cwd: '~/proj', command: agent } }] }],
+        { settings: { showHomeWorkspace: false }, env: { HOME: viewerHome, CLIMANAGER_TEST_SSH: join(box.bin, 'ssh'), CLIMANAGER_HOME: join(box.root, 'climanager') } }
+    )
+    try {
+        const { app, page, userDataDir } = ctx
+        await expect.poll(() => fs.readFileSync(join(userDataDir, 'config.json'), 'utf8').includes(conversation), { timeout: 25_000 }).toBe(true)
+        await page.locator(`[data-session-item="${id}"]`).first().click()
+        await page.getByTestId('view-toggle-chat').click()
+        const view = page.locator(`[data-testid="chat-view"][data-session-id="${id}"]:visible`)
+        await view.getByTestId('chat-composer').fill('Where can I read the review?')
+        await view.getByTestId('chat-composer').press('Enter')
+        const link = (name: string) => view.getByTestId('chat-answer').getByRole('button', { name })
+        await expect(link('index.html')).toBeVisible({ timeout: 20_000 })
+        const notice = view.locator('[data-remote-file-notice]')
+        const open = notice.getByRole('button', { name: 'Open', exact: true })
+        const preview = page.getByTestId('chat-file-preview')
+        const before = !!process.env.T1951_BEFORE
+        const shot = async (name: string): Promise<void> => {
+            const dir = process.env.T1951_SHOTS
+            if (dir) await page.screenshot({
+                path: join(dir, `${name}-${process.env.T1951_LABEL ?? 'after'}.png`), scale: 'css',
+                mask: [page.getByText('Active Ports:', { exact: true }).locator('../..')], maskColor: '#1e1e20'
+            })
+        }
+        const inSight = async () => {
+            const box = (await notice.boundingBox())!
+            const { width, height } = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
+            expect(box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height).toBe(true)
+            expect(await notice.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+        }
+        for (const [width, height] of [[1200, 800], [900, 500]]) {
+            await resizeMainWindow(app, width, height)
+            await expect.poll(() => page.evaluate(() => `${innerWidth}x${innerHeight}`)).toBe(`${width}x${height}`)
+            await link('notes.md').click()
+            await expect(notice).toContainText('notes.md is not on studio.', { timeout: 10_000 })
+            await shot(`nowhere-${width}x${height}`)
+            if (!before) {
+                await expect(notice).toHaveText(`${absent} is not on studio. This Mac has nothing to show there either.×`)
+                await expect(open).toHaveCount(0)
+                await inSight()
+            }
+            await link('index.html').click()
+            await expect(notice).toContainText('index.html is not on studio.', { timeout: 10_000 })
+            await shot(`offer-${width}x${height}`)
+            if (!before) {
+                await expect(notice).toContainText(`${named} is not on studio. It is on this Mac.`)
+                await expect(notice).not.toContainText(viewerHome)
+                await expect(open).toBeVisible()
+                await inSight()
+            }
+            await expect(preview).toHaveCount(0)
+        }
+        if (before) return
+        await open.click()
+        await expect(preview).toHaveAttribute('data-path', local)
+        await expect(preview.frameLocator('iframe').locator('p')).toHaveText('The copy for the reader')
+        await page.keyboard.press('Escape')
+        await expect(preview).toHaveCount(0)
+
+        await link('index.html').click()
+        await expect(open).toBeVisible()
+        fs.unlinkSync(local)
+        await open.click()
+        await expect(notice).toHaveText(`${named} is not on studio. This Mac has nothing to show there either.×`)
+        await expect(preview).toHaveCount(0)
     } finally {
         await closeApp(ctx)
     }

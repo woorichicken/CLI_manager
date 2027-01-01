@@ -62,6 +62,12 @@ export function tidyHostPath(path: string): string {
     return path === '/~' || path.startsWith('/~/') ? path.slice(1) : path
 }
 
+/** Where a full path written in the chat would be on this Mac, its own home for `~/`; null for one that is not plain. */
+function placeOnThisMac(path: string): string | null {
+    const place = path.startsWith('~/') ? `${homedir().replace(/\/+$/, '')}/${path.slice(2)}` : path
+    return usablePath(place) === place ? place : null
+}
+
 export type PhoneHostFile =
     | { ok: true; bytes: Buffer; requested: string; name: string; extension: string; modifiedAt: string }
     | { ok: false; reason: PhoneFileRefusal }
@@ -138,11 +144,13 @@ export class RemoteFiles {
         if (!probe) return refuse('unreachable', `Could not reach ${remoteHostLabel(session.host)}.`)
         const lines = afterSentinel(probe, sentinel)?.toString('utf-8').split('\n') ?? []
         if (lines.length === 2 && lines[0] === 'missing' && lines[1] === '') {
-            if (preview && raw === path && usablePath(raw) === raw && await this.canPreviewHere(sessionId, raw, preview)) {
-                if (!stillCurrent()) return changed()
-                return { status: 'refused', reason: 'missing', localAvailable: true, message: `${basename(raw)} is not on ${remoteHostLabel(session.host)}. It is on this Mac.` }
-            }
-            return refuse('missing', `${raw} is not on ${remoteHostLabel(session.host)}.`)
+            const notOnHost = (name: string): string => `${name} is not on ${remoteHostLabel(session.host)}.`
+            const localPath = preview && raw === path ? placeOnThisMac(raw) : null
+            if (!preview || !localPath || !(await this.deps.mentioned(sessionId, undefined)).has(raw)) return refuse('missing', notOnHost(raw))
+            const canPreview = await this.canPreviewHere(localPath, preview)
+            if (!stillCurrent()) return changed()
+            if (!canPreview) return refuse('missing', `${notOnHost(raw)} This Mac has nothing to show there either.`)
+            return { status: 'refused', reason: 'missing', localPath, message: `${notOnHost(raw === localPath ? basename(raw) : raw)} It is on this Mac.` }
         }
         if (lines[0] === 'unreadable') return refuse('unreadable', `${remoteHostLabel(session.host)} could not open ${raw}.`)
         if (lines[0] === 'notfile') return refuse('not_file', `${raw} is not a file.`)
@@ -170,9 +178,8 @@ export class RemoteFiles {
         return { status: 'ok', path: local, hostPath: session.hostOwned ? raw : real, host: session.host }
     }
 
-    private async canPreviewHere(sessionId: string, path: string, mode: LocalPreview): Promise<boolean> {
+    private async canPreviewHere(path: string, mode: LocalPreview): Promise<boolean> {
         try {
-            if (!(await this.deps.mentioned(sessionId, undefined)).has(path)) return false
             const extension = fileExtension(path)
             if (SYSTEM_TYPES.has(extension)) return false
             const { homes, places } = await protectedPlaces(homedir(), [dirname(this.deps.dir)])
