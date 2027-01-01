@@ -302,8 +302,8 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                 icon = 'logo'
                 templateLogos[session.templateId] = logo
             } else if (visibleAiControl(session)) icon = 'ai'
-            const hasEndedTmux = state === 'exited' && session.remote?.tmux !== undefined
-            const runsOn = hasEndedTmux ? null : runsOnAfterEnd(session)
+            const isTmuxOutOfReach = session.remote?.tmux !== undefined && (state === 'exited' || hostState !== 'connected')
+            const runsOn = isTmuxOutOfReach ? null : runsOnAfterEnd(session)
             const bot = botOf(session)
             const picture = session.bot ? homes.find((home) => home.name === session.bot)?.picture : undefined
             return {

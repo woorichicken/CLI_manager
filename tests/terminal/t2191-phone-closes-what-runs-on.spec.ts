@@ -29,7 +29,7 @@ const SESSIONS = [
     { id: 'owned', remote: { host: 'studio', via: 'daemon', hostOwned: true } },
     { id: 'theirs', fromOtherMac: { from: 'Laptop' } },
     { id: 'tmux', remote: { host: 'me@server', tmux: { socket: 'default', name: 'main' } } },
-    { id: 'over', remote: { host: 'me@server', tmux: { socket: 'default', name: 'old' } } }
+    ...['over', 'waiting', 'failing', 'unopened'].map((id) => ({ id, remote: { host: 'me@server', tmux: { socket: 'default', name: id } } }))
 ].map((one) => ({ name: one.id, cwd: '/shop', type: 'regular', createdAt: 1, ...one }))
 
 async function listed(): Promise<PhoneSession[]> {
@@ -43,7 +43,7 @@ async function listed(): Promise<PhoneSession[]> {
             mask: {}, broadcast: () => undefined, recentSessions: () => [], sidebarSessionOrder: () => null,
             sessionRelations: () => [], toldByApprovalAlerts: () => false, screenStatus: { states: () => [], follow: () => () => undefined },
             terminals: { hasTerminal: () => true }, mirror: { hasExited: (id: string) => id === 'over' }, eventLog: {}, conversation: { onQueueChange: () => undefined },
-            remoteState: () => 'connected'
+            remoteState: (id: string) => id === 'unopened' ? undefined : id === 'waiting' || id === 'failing' ? id : 'connected'
         } as never)
         let body = ''
         const res = { writeHead: () => undefined, setHeader: () => undefined, end: (value: unknown) => { body = String(value) } }
@@ -63,7 +63,14 @@ root.render(<p>ready</p>)
 window.show = (session) => root.render(<PhoneEndSheet key={session.id} session={session} onCancel={() => {}} onEnded={() => {}} />)
 `
 
-test('T2191 what the list says, and the sheet drawn from it', async () => {
+test('T2191 the list says what goes on, a tmux of the person only while its host is connected', async () => {
+    expect(Object.fromEntries((await listed()).map((row) => [row.id, row.runsOn]))).toEqual({
+        plain: undefined, ours: undefined, owned: 'on studio', theirs: 'for Laptop', tmux: 'in tmux on server',
+        over: undefined, waiting: undefined, failing: undefined, unopened: undefined
+    })
+})
+
+test('T2191 the End sheet of each of them', async () => {
     const rows = await listed()
     const view = await openComponentPage(ENTRY)
     try {
@@ -78,7 +85,7 @@ test('T2191 what the list says, and the sheet drawn from it', async () => {
         const stops = (name: string): string[] => [`End ${name}?`, 'The terminal closes and the session leaves the list.', 'Claude is still working — it will be stopped.', 'End']
         const goesOn = (name: string, where: string): string[] => [`Close ${name}?`, `The session leaves this Mac’s list and keeps running ${where}.`, 'Claude is still working.', 'Close']
         expect(seen).toEqual({
-            plain: stops('plain'), ours: stops('ours'), over: stops('over'), older: goesOn('older', 'on studio'),
+            plain: stops('plain'), ours: stops('ours'), over: stops('over'), waiting: stops('waiting'), failing: stops('failing'), unopened: stops('unopened'), older: goesOn('older', 'on studio'),
             owned: goesOn('owned', 'on studio'), theirs: goesOn('theirs', 'for Laptop'), tmux: goesOn('tmux', 'in tmux on server')
         })
     } finally {

@@ -7,7 +7,8 @@ import { SMALL_CHAT } from './fixtures/small-chat-page'
 
 /**
  * T2190 — Words begun for one question do not answer the next by themselves: they stay in the card's field, and the first
- * press there only says that the question changed, each time it is come to. Questions are told apart by what the card shows. Back at their own question, or when only the highlight, the ticks or the
+ * press there only says that the question changed, each time it is come to. Questions are told apart by the question, its
+ * text and the options with their descriptions. Back at their own question, or when only the highlight, the ticks or the
  * line breaks of it changed, they go at once; a plan whose table is drawn in another shape may be asked about once. The card
  * keeps them as long as it is drawn, no longer.
  */
