@@ -98,7 +98,8 @@ test.describe('T312 sessions below · end prompt', () => {
         expect(endSessionPrompt('a', [], false)).toBeNull()
         const running = endSessionPrompt('a', [], true)!
         expect(running.buttons).toEqual(['Cancel', 'Terminate'])
-        expect(running.message).toBe('Do you want to terminate running processes?')
+        expect(running.message).toBe('End “a”?')
+        expect(running.detail).toBe('What runs in it is stopped, and it leaves the list.')
         expect(endChoice(running, 0)).toBe('cancel')
         expect(endChoice(running, 1)).toBe('this')
     })

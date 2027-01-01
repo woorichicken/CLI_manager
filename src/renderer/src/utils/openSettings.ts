@@ -12,6 +12,18 @@ export function isRequestableSettingsTab(value: unknown): value is RequestableSe
     return typeof value === 'string' && REQUESTABLE.has(value)
 }
 
-export function requestSettingsTab(category: RequestableSettingsTab): void {
-    window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: category }))
+export interface SettingsRequest {
+    category: RequestableSettingsTab
+    setting?: string
+}
+
+export function readSettingsRequest(detail: unknown): SettingsRequest | null {
+    if (isRequestableSettingsTab(detail)) return { category: detail }
+    if (typeof detail !== 'object' || detail === null) return null
+    const { category, setting } = detail as Record<string, unknown>
+    return isRequestableSettingsTab(category) ? { category, ...(typeof setting === 'string' ? { setting } : {}) } : null
+}
+
+export function requestSettingsTab(category: RequestableSettingsTab, setting?: string): void {
+    window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: setting ? { category, setting } : category }))
 }

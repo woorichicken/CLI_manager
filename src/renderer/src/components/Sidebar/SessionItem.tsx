@@ -682,9 +682,9 @@ export function SessionItem({
                     ) : workspaceLabel && workspaceLabelFromEnd ? (
                         <NameWithPath name={title} path={workspaceLabel} fontSize={fontSize} />
                     ) : (
-                        <span className={workspaceLabel ? 'truncate min-w-0' : 'truncate flex-1'} style={{ fontSize: `${fontSize}px` }}>{title}</span>
+                        <span className={workspaceLabel ? 'truncate min-w-0' : 'truncate flex-auto min-w-0'} style={{ fontSize: `${fontSize}px` }}>{title}</span>
                     )}
-                    {session.remote && !isRenaming && <RemoteHostMark host={session.remote.host} sessionId={session.id} cwd={session.remote.cwd} />}
+                    {session.remote && !isRenaming && <RemoteHostMark host={session.remote.host} sessionId={session.id} cwd={session.remote.cwd} yields />}
                     {botFace && !isRenaming && (
                         <span title={`Bot: ${botFace.name}${botFace.hostName ? ` on ${botFace.hostName}` : ''}`} data-session-bot={botFace.name} data-session-bot-host={botFace.hostName} className="shrink-0">
                             <BotMessageSquare size={10} className="text-violet-400" />

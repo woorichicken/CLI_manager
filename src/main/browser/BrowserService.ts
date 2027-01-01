@@ -387,6 +387,7 @@ export class BrowserService {
         }
         if (this.guests.get(id) === contents) return true
         this.guests.set(id, contents)
+        tab.failedUrl = undefined
         this.watch(tab.id, contents)
         if (id === this.activeId) this.applyZoom(id)
         // the page may have set its title before the window could report the guest
@@ -424,7 +425,7 @@ export class BrowserService {
             canGoForward: contents.navigationHistory.canGoForward()
         })
         contents.on('did-navigate', (_event, url) => {
-            update({ url, ...history() })
+            update({ url, failedUrl: undefined, ...history() })
             if (id === this.activeId) this.applyZoom(id)
         })
         contents.on('dom-ready', installInputListeners)
@@ -465,7 +466,10 @@ export class BrowserService {
             this.applyZoom(id)
             this.changed()
         })
-        contents.on('did-navigate-in-page', (_event, url, isMainFrame) => { if (isMainFrame) update({ url, ...history() }) })
+        contents.on('did-navigate-in-page', (_event, url, isMainFrame) => { if (isMainFrame) update({ url, failedUrl: undefined, ...history() }) })
+        contents.on('did-fail-load', (_event, code, _description, url, isMainFrame) => {
+            if (isMainFrame && code !== NAVIGATION_ABORTED && code !== NAVIGATION_STOPPED) update({ failedUrl: url })
+        })
         contents.on('did-start-loading', () => update({ loading: true }))
         contents.on('did-stop-loading', () => update({ loading: false, ...history() }))
         contents.on('will-navigate', (event) => { if (!isAllowedBrowserUrl(event.url)) event.preventDefault() })

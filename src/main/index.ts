@@ -2260,6 +2260,13 @@ const closableCronSession = (sessionId: string): { found: TerminalSession; agent
 }
 const cronService: CronService = new CronService({
     store: cronStore,
+    hasFolder: (folder) => {
+        try {
+            return statSync(folder, { throwIfNoEntry: false })?.isDirectory() === true
+        } catch {
+            return true
+        }
+    },
     bots: {
         wake: (name, prompt) => botService.wake(name, prompt, 'autocron', { client: 'autocron' }),
         exists: (name) => botService.exists(name),

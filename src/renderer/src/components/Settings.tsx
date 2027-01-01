@@ -62,6 +62,7 @@ interface SettingsProps {
     onClose: () => void
     onSave?: (settings: UserSettings) => void
     initialCategory?: SettingsCategory
+    initialSetting?: string | null
     onResetOnboarding?: () => void
     /** Plugins › «Open in a tab» (fb-1203 49215849): the App opens the Plugins tab */
     onOpenPluginsTab?: () => void
@@ -78,7 +79,7 @@ function comparableSettings(value: UserSettings): string {
     return JSON.stringify({ ...value, github: undefined })
 }
 
-export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCategory = 'general', onResetOnboarding, onOpenPluginsTab, staysOpen }: SettingsProps) {
+export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCategory = 'general', initialSetting = null, onResetOnboarding, onOpenPluginsTab, staysOpen }: SettingsProps) {
     /** What was loaded on open, to tell whether «Open in a tab» may close the window without dropping an edit. */
     const loadedRef = useRef<{ settings?: string; templates?: string; loop?: string }>({})
     const [settings, setSettings] = useState<UserSettings>({
@@ -231,7 +232,10 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
         saveAttemptRef.current += 1
         setSaveFailed(null)
         if (isOpen) {
-            if (!isSavingHook) setActiveCategory(initialCategory)
+            if (!isSavingHook) {
+                setActiveCategory(initialCategory)
+                setRevealTitle(initialSetting ? { title: initialSetting, at: Date.now() } : null)
+            }
             readSaved(SAVED_PARTS)
 
             // Automatically check git config when settings open
@@ -241,7 +245,7 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
             window.api.getAppVersion().then(setAppVersion)
             window.api.ptyDaemonRunning().then(setDaemon).catch(() => setDaemon(null))
         }
-    }, [isOpen, initialCategory])
+    }, [isOpen, initialCategory, initialSetting])
 
     const isOpenRef = useRef(isOpen)
     isOpenRef.current = isOpen
@@ -1441,6 +1445,7 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
                                     onShow={(item) => {
                                         if (item.place.kind === 'settings') {
                                             setActiveCategory(item.place.tab)
+                                            if (item.place.setting) setRevealTitle({ title: item.place.setting, at: Date.now() })
                                             return
                                         }
                                         if (item.place.kind === 'sidebar') requestSidebarBots()

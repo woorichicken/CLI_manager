@@ -30,6 +30,7 @@ export interface SetupWizardProps {
 }
 
 type Step = 0 | 1 | 2 | 3
+const FOLDER_STEP: Step = 1
 
 const STEPS: { title: string; note: string }[] = [
     { title: 'Your main agent', note: "We'll set things up for it" },
@@ -53,7 +54,7 @@ function StepList({ step, notes }: { step: Step; notes: (string | null)[] }) {
                         </span>
                         <span className="min-w-0">
                             {entry.title}
-                            <small className="block truncate text-[11px] font-normal text-gray-500">{(done && notes[index]) || entry.note}</small>
+                            <small className={`block truncate text-[11px] font-normal text-gray-500 ${done && index === FOLDER_STEP && notes[index] ? 'text-left [direction:rtl]' : ''}`}><bdi dir="ltr">{(done && notes[index]) || entry.note}</bdi></small>
                         </span>
                     </li>
                 )

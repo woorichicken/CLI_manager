@@ -34,6 +34,24 @@ export function countHiddenBelow(relations: SessionRelation[], sessionId: string
     return sessionsBelow(relations, sessionId, entries).filter(row => row.session.putAway).length
 }
 
+type EndingSession = Pick<TerminalSession, 'name' | 'remote' | 'fromOtherMac'>
+
+/** Where a session goes on after it is ended here: on the Mac that owns it, for the Mac that opened it, or in the person's own tmux. */
+export function runsOnAfterEnd({ remote, fromOtherMac }: Omit<EndingSession, 'name'>): string | null {
+    if (fromOtherMac) return `for ${fromOtherMac.from}`
+    if (remote?.hostOwned) return `on ${remoteHostLabel(remote.host)}`
+    if (remote?.tmux?.socket === 'default') return `in tmux on ${remoteHostLabel(remote.host)}`
+    return null
+}
+
+function endAllLine(below: readonly EndingSession[], count: number): string {
+    const [it, all] = count === 1 ? ['it', 'it'] : ['them', 'they']
+    const going = below.filter((session) => runsOnAfterEnd(session) !== null).length
+    if (going === 0) return `End All stops whatever runs in ${it} too.`
+    if (going === count) return `End All takes ${it} off the list too; ${all} ${count === 1 ? 'keeps' : 'keep'} running.`
+    return `End All stops whatever runs in them too, but ${going} of them only ${going === 1 ? 'leaves the list and keeps' : 'leave the list and keep'} running.`
+}
+
 function keptProjects(sessions: readonly Pick<TerminalSession, 'name' | 'remote'>[]): string {
     const projects = sessions.flatMap(({ name, remote }) => {
         if (!remote?.code) return []
@@ -52,18 +70,20 @@ function keptProjects(sessions: readonly Pick<TerminalSession, 'name' | 'remote'
  * running check skipped, as ⌘W skips it). `below` are the ones «End All» ends. `hiddenBelow` go on whatever is pressed:
  * a dialog says so, but they are no reason to ask.
  */
-export function endSessionPrompt(name: string, below: readonly string[], running: boolean, hiddenBelow = 0, sessions: readonly Pick<TerminalSession, 'name' | 'remote'>[] = []): EndPrompt | null {
+export function endSessionPrompt(name: string, below: readonly string[], running: boolean, hiddenBelow = 0, sessions: readonly EndingSession[] = []): EndPrompt | null {
+    const ended = sessions.length > below.length ? sessions[0] : undefined
+    const runsOn = ended ? runsOnAfterEnd(ended) : null
     const kept = keptProjects(sessions)
     const hiddenLine = hiddenBelow === 0 ? null : hiddenBelow === 1 ? '1 hidden session under it keeps running.' : `${hiddenBelow} hidden sessions under it keep running.`
     if (below.length === 0) {
         if (!running && !kept) return null
-        const detail = [hiddenLine, kept].filter(Boolean).join('\n\n')
+        const detail = [running && (runsOn ? `It leaves this list and keeps running ${runsOn}.` : 'What runs in it is stopped, and it leaves the list.'), hiddenLine, kept].filter(Boolean).join('\n\n')
         return {
             type: 'warning',
-            title: running ? 'Terminate Session' : 'End Session',
-            message: running ? 'Do you want to terminate running processes?' : `End “${name}”?`,
+            title: runsOn ? 'Close Session' : running ? 'Terminate Session' : 'End Session',
+            message: `${runsOn ? 'Close' : 'End'} “${name}”?`,
             ...(detail ? { detail } : {}),
-            buttons: ['Cancel', running ? 'Terminate' : 'End Session'],
+            buttons: ['Cancel', runsOn ? 'Close' : running ? 'Terminate' : 'End Session'],
             defaultId: 1,
             cancelId: 0
         }
@@ -77,9 +97,9 @@ export function endSessionPrompt(name: string, below: readonly string[], running
         '',
         `End This Only leaves ${count === 1 ? 'it' : 'them'} running.`,
         // End All does not ask again about what runs in them (PR #291 review 3): said here instead
-        `End All stops whatever runs in ${count === 1 ? 'it' : 'them'} too.`
+        endAllLine(sessions.slice(sessions.length - count), count)
     ]
-    if (running) lines.push('Its running processes will be terminated.')
+    if (running) lines.push(runsOn ? `It leaves this list and keeps running ${runsOn}.` : 'Its running processes will be terminated.')
     // last: «Its» above would be read as the hidden session's
     if (hiddenLine) lines.push(hiddenLine)
     if (kept) lines.push('', kept)
