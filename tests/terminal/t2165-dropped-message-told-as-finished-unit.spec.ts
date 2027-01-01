@@ -55,6 +55,8 @@ test.describe('T2165 a message the agent dropped is told as finished', () => {
         expect.soft(await told([...EARLIER, ...dropped(11)], { clock: 3_600_000 }), 'the clock went ahead').toEqual([DROPPED])
         expect.soft(await told([says(11, 'Unknown command: /todo. Did you mean /todos?')]))
             .toEqual(['Its last turn failed: Unknown command /todo, so the whole message was dropped.'])
+        expect.soft(await told([says(11, 'Unknown command: /todo.list. Did you mean /todos?')]), 'a name with a dot')
+            .toEqual(['Its last turn failed: Unknown command /todo.list, so the whole message was dropped.'])
     })
 
     test('work given again, or a name mistyped before or after it, keeps the answer', async () => {
