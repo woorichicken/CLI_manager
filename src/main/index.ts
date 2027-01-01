@@ -2770,15 +2770,17 @@ const starredMessages = new StarredMessages({
         const command = await conversationResumeCommand(star.agent, star.conversationId, star.command, claudeHomeOf(star))
         if (!command || !star.cwd) throw new Error('This conversation cannot be resumed.')
         endedSessions.finishWhere((session) => session.cliSessionId === star.conversationId)
-        const { session, terminalStarted } = await controlApiService.openSession({
-            path: star.cwd,
+        const { cwd } = star
+        const { session, terminalStarted } = await closedMemos.openWith(star, (memo) => controlApiService.openSession({
+            path: cwd,
             command,
+            memo,
             name: star.sessionName,
             focus: true,
             aiMark: false,
             byPerson: true,
             client: 'app'
-        })
+        }))
         if (!terminalStarted) throw new Error('The session was added, but its terminal did not start.')
         // its resume command is typed: linked now, the Chat reads the conversation without waiting for the agent to be seen
         persistDetectedSession({ terminalId: session.id, cliSessionId: star.conversationId, cliToolName: star.agent, baseCommand: star.command ?? star.agent, claudeConfigDir: claudeHomeOf(star) })

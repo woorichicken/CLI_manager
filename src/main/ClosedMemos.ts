@@ -1,4 +1,5 @@
 import type { ClosedMemo } from '../shared/closedMemos'
+import { conversationOf, isSameConversation, type ConversationPlace } from '../shared/stars'
 import { isMemoPages, memoPagesIn, mergeMemos, sameMemo, starredPagesIn, type HostMemo } from '../shared/hostMemo'
 import { findPage, moveStars, NEW_PAGE, readMemoStars, setStar, type MemoEdit, type MemoStars } from '../shared/memoStars'
 
@@ -13,6 +14,8 @@ interface MemoSession {
     memoPages?: string[]
     memoStars?: MemoStars
     hostMemo?: HostMemo
+    cliSessionId?: string
+    remote?: { host: string; conversation?: { id: string } }
 }
 
 interface ClosedMemosDeps {
@@ -28,19 +31,27 @@ function keptWith(pages: readonly unknown[], at: readonly number[]): { pages: st
     return { pages: written(pages), ...(starred.length > 0 ? { starred } : {}) }
 }
 
+function readConversation(value: unknown): ConversationPlace | null {
+    const { conversationId, remoteHost } = (value && typeof value === 'object' ? value : {}) as Partial<ConversationPlace>
+    if (typeof conversationId !== 'string' || !conversationId) return null
+    return { conversationId, ...(typeof remoteHost === 'string' ? { remoteHost } : {}) }
+}
+
 function readClosedMemo(value: unknown): ClosedMemo | null {
     if (!value || typeof value !== 'object') return null
-    const { sessionId, name, folder, pages, closedAt, base, starred } = value as Partial<ClosedMemo>
+    const { sessionId, name, folder, pages, closedAt, base, starred, conversation } = value as Partial<ClosedMemo>
     if (typeof sessionId !== 'string' || !sessionId || !Array.isArray(pages)) return null
     const kept = keptWith(pages, readMemoStars({ pages, at: starred })?.at ?? [])
     if (kept.pages.length === 0) return null
+    const place = readConversation(conversation)
     return {
         sessionId,
         name: typeof name === 'string' ? name : '',
         folder: typeof folder === 'string' ? folder : '',
         ...kept,
         closedAt: typeof closedAt === 'number' && Number.isFinite(closedAt) ? closedAt : 0,
-        ...(isMemoPages(base) ? { base } : {})
+        ...(isMemoPages(base) ? { base } : {}),
+        ...(place ? { conversation: place } : {})
     }
 }
 
@@ -62,7 +73,8 @@ export class ClosedMemos {
         const shared = session.hostMemo && 'base' in session.hostMemo ? session.hostMemo : null
         // nothing unsent: whatever is kept here is what that Mac had, so its memo wins when the session shows again
         const base = shared ? (shared.unsent || !sameMemo(pages, shared.base) ? shared.base : written(pages)) : []
-        const about = { sessionId: session.id, name: session.name, folder, closedAt: (this.deps.now ?? Date.now)(), ...(base.length > 0 ? { base } : {}) }
+        const conversation = conversationOf(session)
+        const about = { sessionId: session.id, name: session.name, folder, closedAt: (this.deps.now ?? Date.now)(), ...(base.length > 0 ? { base } : {}), ...(conversation ? { conversation } : {}) }
         this.latelyClosed.delete(session.id)
         this.latelyClosed.set(session.id, { about, whole: { pages, at: starredPagesIn(session) } })
         if (this.latelyClosed.size > LATELY_CLOSED_MAX) this.latelyClosed.delete(this.latelyClosed.keys().next().value!)
@@ -119,6 +131,20 @@ export class ClosedMemos {
         if (left.length === memos.length) return false
         this.save(left)
         return true
+    }
+
+    /** Opens a conversation again with the memo it was closed with. The closed one goes only when the session is there and holds it. */
+    async openWith<Opened extends { terminalStarted: boolean }>(place: ConversationPlace, open: (memo?: ClosedMemo) => Promise<Opened>): Promise<Opened> {
+        const memo = this.list().find(({ conversation }) => conversation && isSameConversation(conversation, place))
+        const opened = await open(memo)
+        if (memo && opened.terminalStarted && JSON.stringify(this.of(memo.sessionId)) === JSON.stringify(memo)) this.handOver(memo)
+        return opened
+    }
+
+    /** Unlike `remove`: words typed into it that are still on their way make it a closed memo again. */
+    private handOver({ pages, starred, ...about }: ClosedMemo): void {
+        if (!this.latelyClosed.has(about.sessionId)) this.latelyClosed.set(about.sessionId, { about, whole: { pages, at: starred ?? [] } })
+        this.save(this.list().filter((memo) => memo.sessionId !== about.sessionId))
     }
 
     private put(about: Omit<ClosedMemo, 'pages' | 'starred'>, pages: readonly string[], at: readonly number[]): void {
