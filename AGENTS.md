@@ -894,7 +894,7 @@ main 이 로드 중 죽고 앱 구동 시험마다 `electron.launch` 가 180초�
   - T2177 What's new(부품 창) — 「Hide in Map」 그림의 알약이 안 겹침 · 설정을 가리키는 Show me 는 그 설정까지 스크롤하고 비춤(표의 `place.setting`, `requestSettingsTab(탭, 설정 이름)`), 탭만 청하거나 닫았다 다시 열면 맨 위. 전의 코드에서 3건 모두 실패
   - T2180 첫 실행의 폴더 경로(부품 창) — 길면 끝(폴더 이름)이 보임. 전의 코드에서 2건 중 1건 실패
   - T2181 고치는 사이 바뀐 봇 파일(부품 창) — 경고와 두 단추가 글과 Save 사이. 전의 코드에서 실패
-  - T2182 Browser 의 못 연 주소(앱) — 주소 칸·탭 이름·툴팁·Copy address 에 남고(`BrowserTab.failedUrl`), Enter 로 다시 가며, 다시 가거나 다른 주소로 가다 멈춰도 남고, 다음에 열린 페이지(Back 도)가 대신함
+  - T2182 Browser 의 못 연 주소(앱) — 주소 칸·탭 이름·툴팁·Copy address 에 남고(`BrowserTab.failedUrl`), Enter 로 다시 가며, 다시 가거나 다른 주소로 가다 멈춰도 남고, 다음에 열린 페이지(Back 도)가 대신함 · 새 탭으로 바로 연 주소가 안 열려도 Enter 로 다시 감 · 창이 다시 읽히면 그 탭에 뜬 페이지의 주소
   - T2183 사이드바의 다른 맥 세션(부품 창, Folders·List) — 이름이 먼저이고 호스트 표지가 자리를 내줌. 전의 코드에서 2건 모두 실패. `T2183_SHOTS`
   - T2184 끝내도 계속 도는 세션의 물음 유닛 — 다른 맥이 가진 세션 · 다른 맥이 이 맥에 연 세션 · 내 tmux 에 붙은 세션은 「Close … keeps running …」, 나머지는 「stopped」 · 아래 세션이 있으면 제목과 단추는 전처럼 End 이고 글의 줄마다 제 세션에 맞는 말(`runsOnAfterEnd`). 전의 코드에서 3건 모두 실패
   - T2185 폰 Inbox 에 읽은 요청만 있을 때(부품 창) — 「No unread requests.」, 하나도 없으면 「No requests.」. 전의 코드에서 실패

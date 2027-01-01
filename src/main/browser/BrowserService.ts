@@ -387,6 +387,7 @@ export class BrowserService {
         }
         if (this.guests.get(id) === contents) return true
         this.guests.set(id, contents)
+        tab.failedUrl = undefined
         this.watch(tab.id, contents)
         if (id === this.activeId) this.applyZoom(id)
         // the page may have set its title before the window could report the guest

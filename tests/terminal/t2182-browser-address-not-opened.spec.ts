@@ -87,3 +87,46 @@ test('T2182 a closed port, tried again and then mended', async () => {
         fs.rmSync(folder, { recursive: true, force: true })
     }
 })
+
+test('T2182 a closed port opened straight in a new tab is tried again by Enter; the window read again shows the page it has', async () => {
+    test.setTimeout(120_000)
+    const answer: http.RequestListener = (request, response) => response.setHeader('Content-Type', 'text/html').end(`<title>Page ${request.url}</title>ok`)
+    const server = http.createServer(answer)
+    const url = `${await listen(server)}/dev`
+    await new Promise((done) => server.close(done))
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t2182-'))
+    let ctx: LaunchResult | undefined
+    try {
+        ctx = await launchAppWithWorkspaces([{ id: 'ws', name: 'Project', path: folder, sessions: [{ id: 's', name: 'Shell' }] }], { settings: { showHomeWorkspace: false } })
+        const { page } = ctx
+        await page.setViewportSize({ width: 1280, height: 860 })
+        await page.locator('[data-browser-button]').click()
+        const address = page.locator('[data-browser-address]')
+        const title = page.locator('[data-browser-tab][data-active] [data-browser-tab-title]')
+        await page.evaluate((to) => window.api.browser.open(to), url)
+        await expect(address).toHaveValue(url)
+        await expect(page.locator('[data-browser-stop]')).toHaveCount(0)
+        await address.click()
+        await page.keyboard.press('Enter')
+        await page.waitForTimeout(500)
+        await expect(address).not.toHaveAttribute('aria-invalid', 'true')
+        await expect(address).toHaveValue(url)
+
+        await new Promise<void>((done) => server.listen(Number(new URL(url).port), '127.0.0.1', done))
+        await address.click()
+        await page.keyboard.press('Enter')
+        await expect(title).toHaveText('Page /dev', { timeout: 20_000 })
+
+        await address.fill('http://127.0.0.1:9/gone')
+        await address.press('Enter')
+        await expect(title).toHaveText('http://127.0.0.1:9/gone')
+        await page.reload()
+        await page.locator('[data-browser-button]').click()
+        await expect(address).toHaveValue(url, { timeout: 20_000 })
+        await expect(title).toHaveText('Page /dev')
+    } finally {
+        if (ctx) await closeApp(ctx)
+        server.close()
+        fs.rmSync(folder, { recursive: true, force: true })
+    }
+})

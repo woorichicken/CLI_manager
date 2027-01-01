@@ -264,7 +264,8 @@ function BrowserToolbar({ active, loginButton, tab, picking, sessions, onPick, o
     }, [heldBy])
     const listed = suggesting && suggestions.rows.length > 0
     const picked = listed && pickedUrl !== null ? suggestions.rows.findIndex((row) => row.url === pickedUrl) : -1
-    const go = async (address = draft ?? tab?.failedUrl ?? ''): Promise<void> => {
+    const shown = draft ?? tab?.failedUrl ?? (blank ? '' : tab?.url ?? '')
+    const go = async (address = shown): Promise<void> => {
         if (heldBy) return
         setSuggesting(false)
         const typed = address
@@ -310,7 +311,7 @@ function BrowserToolbar({ active, loginButton, tab, picking, sessions, onPick, o
                     <input
                         ref={field}
                         data-browser-address
-                        value={draft ?? tab?.failedUrl ?? (blank ? '' : tab?.url ?? '')}
+                        value={shown}
                         readOnly={Boolean(heldBy)}
                         spellCheck={false}
                         placeholder="Type an address — localhost:5173, https://…"
