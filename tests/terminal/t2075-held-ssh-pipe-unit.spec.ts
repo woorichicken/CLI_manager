@@ -73,8 +73,9 @@ ${then === 'stays' ? 'exec sleep 60 >/dev/null 2>&1' : 'exit 0'}
     return file
 }
 
+/** As Python answers, with the file's version: the plain shell's answer, without one, is compared at its end first. */
 function frame(text: string, at = 0, size = at + text.length): string {
-    return `printf '%s\\n@@ ${sessionId} claude 00000000-1111-2222-3333-444444444444 ${size} ${at} ${text.length}\\n%s' "$mark" '${text}'`
+    return `printf '%s\\n@@ ${sessionId} claude 00000000-1111-2222-3333-444444444444 ${size} ${at} ${text.length} 1\\n%s' "$mark" '${text}'`
 }
 
 function chat(): { remote: RemoteTranscripts; copy: () => string } {

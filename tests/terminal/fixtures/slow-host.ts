@@ -1,6 +1,6 @@
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import { RemoteTranscripts, type RemoteTranscriptSession } from '../../../src/main/RemoteTranscripts'
+import { RemoteTranscripts, type RemoteTranscriptsDeps, type RemoteTranscriptSession } from '../../../src/main/RemoteTranscripts'
 import { sandbox, type Sandbox } from './fake-ssh-host'
 import { removeFolder } from './remove-folder'
 
@@ -92,14 +92,14 @@ export function slowHost(count: number, bytesEach: number, python: boolean) {
 
     const { ssh, speed, receivedBytes } = slowSsh(box)
     const sessions = (watched?: string): RemoteTranscriptSession[] => ids.map((sessionId, n) => ({ sessionId, pid: 1000 + n, target: { host: 'fakehost' }, watched: sessionId === watched }))
-    const start = (watched?: string, connected = () => sessions(watched)): RemoteTranscripts => new RemoteTranscripts({
+    const start = (watched?: string, connected = () => sessions(watched), onConversation: RemoteTranscriptsDeps['onConversation'] = () => undefined): RemoteTranscripts => new RemoteTranscripts({
         sessions: connected,
-        onConversation: () => undefined,
+        onConversation,
         dir: join(box.root, 'copies'), controlDir: join(box.root, 'cm'), sshBinary: ssh, tickMs: 200
     })
     const read = (file: string): string => { try { return readFileSync(file, 'utf8') } catch { return '' } }
     return {
-        box, sessions, start, speed, transcript, conversation, ids,
+        box, registry, sessions, start, speed, transcript, conversation, ids,
         same: (remote: RemoteTranscripts, n: number): boolean => read(remote.copyPath(ids[n])) === read(transcript(n)),
         copied: (remote: RemoteTranscripts): number => ids.reduce((sum, id) => { try { return sum + statSync(remote.copyPath(id)).size } catch { return sum } }, 0),
         receivedBytes,
