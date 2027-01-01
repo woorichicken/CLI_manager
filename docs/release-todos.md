@@ -29,6 +29,12 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **`clim cron new|edit --summary`** (the `climanager-session` skill)
+  - **Waits for**: the release that carries it: `GET /v1/health` `features` has `cron-summary`.
+  - **Do**: add `--summary "<one line>"` to `clim cron new` and `clim cron edit` (empty takes it off), check the feature first as `--owner-bot` does, and print `about` in `clim cron`. Then let `climCronNew` in `src/renderer/src/utils/cronForAgent.ts` write the option: until then «Copy for agent» gives only the API call for a job that has a summary.
+  - **Do**: give the jobs that run a script a summary, since their row says nothing until someone writes one.
+  - **Not before**: an older app drops the field and answers `200`.
+
 - **`clim checklist` and a question marked read** (decision 0027 — the `climanager-session` skill)
   - **Waits for**: the release that carries it: an item of `GET /v1/checklist-items` that asks has `ask.readAt` (`null` while unread).
   - **Do**: show «read» beside a question that was read, in the lists that show `needs_you`. Say in the bots' instructions that

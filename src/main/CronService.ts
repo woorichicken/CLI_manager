@@ -8,6 +8,7 @@ import { CODEX_ERROR_SOURCE } from './transcript/codexTranscript'
 import { nextRun, parseCron, planTick } from '../shared/cron'
 import { ControlApiError } from './ControlApiService'
 import { AGENT_STARTING_CODE } from './remoteResume'
+import { cronAbout } from './cronAbout'
 import { Checked, CronStore } from './CronStore'
 import type { BotWakeResult } from '../shared/bots'
 import {
@@ -684,6 +685,7 @@ export class CronService {
         }
         return {
             ...job,
+            ...cronAbout(job),
             nextRunAt: parsed.ok && job.enabled && !apiOff ? nextRun(parsed.schedule, this.now()) : null,
             lastRun,
             ...(problem ? { problem } : {}),

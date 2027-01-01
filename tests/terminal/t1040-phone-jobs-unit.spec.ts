@@ -133,7 +133,7 @@ test.describe('T1040 phone server: Autocron', () => {
         const { jobs: rows } = JSON.parse(text) as PhoneJobsResponse
         expect(rows.map((job) => [job.mac?.name ?? null, job.id])).toEqual([[null, 'own-1'], ['Mini', 'far-1'], ['Mini', 'far-odd']])
         expect(rows[0]).toEqual({
-            id: 'own-1', mac: null, name: 'Morning [REDACTED]', enabled: true, schedule: '0 8 * * *', mode: 'new', runs: 'claude --x [REDACTED]', tidy: false, nextRunAt: 9_000, problem: null,
+            id: 'own-1', mac: null, name: 'Morning [REDACTED]', about: null, enabled: true, schedule: '0 8 * * *', mode: 'new', runs: 'claude --x [REDACTED]', tidy: false, nextRunAt: 9_000, problem: null,
             lastRun: { id: 'r2', at: 1_000, status: 'failed', trigger: 'scheduled', note: 'no [REDACTED]', session: { id: 'live', where: 'here' } }
         })
         expect(rows[1].mac).toEqual({ id: 'mini', name: 'Mini', reachable: true, url: 'https://mini.tail1.ts.net/', readOnly: null })

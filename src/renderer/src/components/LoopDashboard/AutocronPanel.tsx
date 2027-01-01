@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CalendarClock, Play, Pause, Plus, Trash2, Pencil, ExternalLink, FolderOpen, MessageSquareText, PanelLeft, Repeat } from 'lucide-react'
 import { botOfCron, changedCronWords, type CronInput, type CronRun, type CronSaveResult, type CronState, type CronView } from '../../../../shared/autocron'
+import { aboutCron, CRON_SUMMARY_MAX } from '../../../../shared/cronSummary'
 import { DEFAULT_MISSED, MissedPolicy, nextRun, parseCron, WITHIN_MINUTES_MAX } from '../../../../shared/cron'
 import type { LoopProject } from '../../../../shared/types'
 import { AutocronChat, useOpenSessionIds } from './AutocronChat'
@@ -14,7 +15,7 @@ import { AutocronBotField } from './AutocronBotField'
 import { AutocronOwnerBotField, ownerBotWords } from './AutocronOwnerBotField'
 import { CronAgentCommand } from './CronAgentCommand'
 import { ownerMacName, type OwnerCronChoices, type OwnerCronDetail, type OwnerMac } from '../../../../shared/sharedCrons'
-import { Button, FindField, ListRow } from '../ui'
+import { Button, FindField, Input, ListRow } from '../ui'
 import { OwnerCronDetailView, OwnerCronRow, OwnerMacFilter } from './OwnerCrons'
 import { ownerCronKey, useSharedCrons } from '../../hooks/useSharedCrons'
 
@@ -24,7 +25,7 @@ import { ownerCronKey, useSharedCrons } from '../../hooks/useSharedCrons'
  */
 
 const FORM_LABELS = new Map(Object.entries({
-    name: 'Name', prompt: 'Prompt', schedule: 'When', agent: 'Agent', template: 'Template', cwd: 'Folder', loopProjectId: 'Loop', bot: 'Bot', ownerBot: 'Belongs to'
+    name: 'Name', summary: 'Summary', prompt: 'Prompt', schedule: 'When', agent: 'Agent', template: 'Template', cwd: 'Folder', loopProjectId: 'Loop', bot: 'Bot', ownerBot: 'Belongs to'
 }))
 
 const FORM_NEEDS = new Map([
@@ -133,6 +134,8 @@ interface FormProps {
     owner?: { mac: Pick<OwnerMac, 'id' | 'name' | 'displayName'>; rev?: string }
 }
 
+const asIs = (line: string): string => line
+
 /** CronStore's own words for a job that is not there. */
 const NO_SUCH_JOB = 'no such job'
 
@@ -161,6 +164,8 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
     }, [])
     const loopProjects: Array<Pick<LoopProject, 'id' | 'name'>> = macId ? there?.loops ?? [] : ownLoops
     const [name, setName] = useState(initial?.name ?? defaults?.name ?? '')
+    const [summary, setSummary] = useState(initial?.summary ?? '')
+    const [summaryWhenOpened] = useState(initial?.summary ?? '')
     const [mode, setMode] = useState(initial?.mode ?? defaults?.mode ?? 'new')
     const [agentKind, setAgentKind] = useState<'command' | 'template'>(initial?.template ? 'template' : 'command')
     const [agent, setAgent] = useState(initial?.agent ?? 'claude')
@@ -226,7 +231,8 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
         ...(mode === 'new'
             ? { cwd, ...(agentKind === 'template' ? { template, agent: '' } : { agent, template: '' }) }
             : mode === 'attach' ? { loopProjectId } : { bot, task }),
-        // sent only when it was changed here: the job's digest does not cover it, so an untouched one must not go over another's
+        // sent only when changed here: the job's digest does not cover these, so an untouched one must not go over another's
+        ...(summary.trim() !== summaryWhenOpened ? { summary: summary.trim() || null } : {}),
         ...(mode !== 'bot' && ownerBot !== ownerBotWhenOpened ? { ownerBot: ownerBot || null } : {})
     }
 
@@ -297,6 +303,10 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
                 <div>
                     <span className={label}>Name</span>
                     <input className={field} value={name} onChange={(e) => setName(e.target.value)} placeholder="Morning plan" data-testid="autocron-name" />
+                </div>
+                <div>
+                    <span className={label}>Summary</span>
+                    <Input className="!h-auto py-1.5 text-sm" value={summary} maxLength={CRON_SUMMARY_MAX} aria-label="Summary" onChange={(e) => setSummary(e.target.value)} placeholder={aboutCron({ mode, agent, prompt, ...(mode === 'bot' && task === 'tidy' ? { task } : {}), ...(agentKind === 'template' && template ? { template } : {}) }, asIs) || 'What this job does, in one line'} data-testid="autocron-summary" />
                 </div>
 
                 <div>
@@ -537,6 +547,7 @@ function CronDetail({ cron, runs, onEdit, runOnOpen, onRanOnOpen, onShowLoop }: 
             <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
                 <div className="min-w-0 max-w-full">
                     <h2 className="text-ds-detail-title font-semibold text-ds-ink truncate">{cron.name}</h2>
+                    {cron.summary && <p className="text-ds-control text-ds-ink mt-0.5 break-words" data-testid="autocron-about">{cron.about}</p>}
                     <p className="text-ds-control text-ds-ink-2 mt-0.5 truncate">{what}</p>
                 </div>
                 <div className="flex flex-wrap gap-2 max-w-full">
@@ -662,9 +673,9 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop, requestedJob }
         return () => { cancelled = true }
     }, [active, searchable])
     const ownShown = onMac === null || onMac === 'this'
-        ? crons.filter(c => !words || jobMatches(words, c.name, c.prompt, botOfCron(c), `This Mac ${here}`)) : []
+        ? crons.filter(c => !words || jobMatches(words, c.name, c.prompt, botOfCron(c), `This Mac ${here}`, c.about)) : []
     const othersShown = others.crons.filter(({ mac, copy }) => (onMac === null || mac.id === onMac)
-        && (!words || jobMatches(words, copy.name, copy.prompt, copy.mode === 'bot' ? copy.runs : copy.ownerBot, ownerMacName(mac))))
+        && (!words || jobMatches(words, copy.name, copy.prompt, copy.mode === 'bot' ? copy.runs : copy.ownerBot, ownerMacName(mac), copy.about)))
     const shown = ownShown.length + othersShown.length
     const [selectedId, setSelectedId] = useState<string | null>(null)
     const [editing, setEditing] = useState<'new' | string | null>(null)
@@ -781,6 +792,7 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop, requestedJob }
                         key={c.id}
                         onClick={() => pick(c.id)}
                         selected={c.id === selectedId && editing === null}
+                        title={c.about}
                         data-testid="autocron-item"
                         secondary={<>
                             <span className={`truncate ${c.enabled && c.apiOff ? 'text-ds-warning' : ''}`}>

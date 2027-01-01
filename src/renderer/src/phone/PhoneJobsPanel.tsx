@@ -28,10 +28,11 @@ function JobRow({ job, onOpen }: { job: PhoneJob; onOpen: (key: string) => void 
     const trouble = needsLook(job) ? job.problem ?? last?.note ?? null : null
     const ran = last ? `${runWord(last)} ${whenWords(last.at)}` : 'Never ran'
     return (
-        <button type="button" className="phone-board-row phone-job-row" data-testid="phone-job-row" data-job-id={job.id} data-enabled={job.enabled} data-trouble={needsLook(job) ? 'true' : undefined} onClick={() => onOpen(jobKeyOf(job))}>
+        <button type="button" className="phone-job-row" data-testid="phone-job-row" data-job-id={job.id} data-enabled={job.enabled} data-trouble={needsLook(job) ? 'true' : undefined} onClick={() => onOpen(jobKeyOf(job))}>
             <span className={`phone-dot phone-dot-${dotOf(job)}`} aria-hidden="true" />
             <span className="phone-row-text">
                 <span className="phone-job-name">{job.name}</span>
+                {job.about && <span className="phone-job-about" data-testid="phone-job-about">{job.about}</span>}
                 <span className="phone-job-meta" data-testid="phone-job-schedule">{describeSchedule(job.schedule)}</span>
                 <span className="phone-job-meta">
                     <span data-testid="phone-job-next">{nextWords(job)}</span> · <span data-testid="phone-job-last" data-status={last?.status}>{ran}</span>
@@ -78,9 +79,9 @@ export function PhoneJobsPanel({ role, macName, onClose, onOpenSession }: { role
             </header>
             {failed !== null && !opened && <div className="phone-offline" role="status">{jobs ? 'Reconnecting to the Mac…' : 'Could not read the jobs. Trying again…'}</div>}
             <div className="phone-dock-list" data-testid="phone-jobs-list" inert={opened !== null}>
-                {!jobs && failed === null && <p className="phone-board-note">Reading…</p>}
+                {!jobs && failed === null && <p className="phone-job-empty">Reading…</p>}
                 {jobs?.length === 0 && (
-                    <p className="phone-board-note" data-testid="phone-jobs-empty">
+                    <p className="phone-job-empty" data-testid="phone-jobs-empty">
                         No scheduled jobs yet. Make one on the Mac: Loop › Autocron.
                     </p>
                 )}

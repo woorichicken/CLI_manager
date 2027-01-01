@@ -4,6 +4,7 @@
  * again on arrival.
  */
 import { MAX_TAG_LENGTH, MAX_TAGS_PER_SESSION, normalizeTags } from './sessionLabels'
+import { aboutCron, CRON_SUMMARY_MAX } from './cronSummary'
 import { cutText } from './cutText'
 import { isItemDue } from './itemDue'
 
@@ -47,6 +48,8 @@ export interface SharedCron extends SharedBase {
     folder: string | null
     tidy: boolean
     prompt: string
+    /** `CronView.about`; made from the prompt here when its Mac's app does not say it. */
+    about?: string
     createdBy: string
     nextRunAt: number | null
     lastRun: SharedCronRun | null
@@ -257,15 +260,22 @@ const READERS: { [K in SharedKind]: (f: Fields) => Body<K> | null } = {
             : null
         if (run?.cut) f.cut = true
         const ownerBot = f.text('ownerBot', SHORT_MAX)
+        const mode = f.text('mode', SHORT_MAX) ?? 'new'
+        const runs = f.text('runs', SHARED_NAME_MAX) ?? ''
+        const tidy = f.on('tidy')
+        const prompt = f.text('prompt') ?? ''
+        const about = f.text('about', CRON_SUMMARY_MAX)
+            ?? aboutCron({ mode: mode === 'bot' || mode === 'attach' ? mode : 'new', agent: runs, prompt, ...(tidy ? { task: 'tidy' } : {}) }, (line) => line)
         return {
             name,
             enabled: f.on('enabled'),
             schedule,
-            mode: f.text('mode', SHORT_MAX) ?? 'new',
-            runs: f.text('runs', SHARED_NAME_MAX) ?? '',
+            mode,
+            runs,
             folder: f.text('folder', SHARED_NAME_MAX),
-            tidy: f.on('tidy'),
-            prompt: f.text('prompt') ?? '',
+            tidy,
+            prompt,
+            ...(about ? { about } : {}),
             createdBy: f.text('createdBy', SHORT_MAX) ?? '',
             nextRunAt: f.time('nextRunAt'),
             lastRun,

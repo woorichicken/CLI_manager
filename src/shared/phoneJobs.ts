@@ -29,6 +29,8 @@ export interface PhoneJob {
     id: string
     mac: PhoneJobMac | null
     name: string
+    /** What it does, in one line (`CronView.about`); null when nothing says it. */
+    about: string | null
     enabled: boolean
     schedule: string
     mode: CronMode
@@ -50,6 +52,8 @@ export interface PhoneJobsResponse {
 export interface PhoneJobDetail {
     job: PhoneJob
     prompt: string
+    /** `job.about` is a summary someone wrote, not the start of the prompt. */
+    summarized: boolean
     /** Newest first. Null: the runs were not read. */
     history: PhoneJobRun[] | null
     /** Sent back with an action: refused when the job changed since. */

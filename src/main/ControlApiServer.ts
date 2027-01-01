@@ -14,6 +14,7 @@ import { CRON_MADE_IN_WINDOW, CronChangedError, type CronRunExpectation, type Cr
 import type { StatusService } from './statusCommand'
 import { CHECKLIST_ITEM_DUE_FEATURE, CHECKLIST_STAR_FEATURE, CHECKLIST_TAGS_FEATURE } from '../shared/sharedChecklists'
 import { CRON_OWNER_BOT_FEATURE, type CronInput } from '../shared/autocron'
+import { CRON_SUMMARY_FEATURE } from '../shared/cronSummary'
 import { handleMcpBody } from './controlApiMcp'
 import { FORWARDED_HEADER } from './RemoteControlApi'
 import { ITEM_CHANGED_CODE } from './OwnerCalls'
@@ -501,7 +502,7 @@ export class ControlApiServer {
         const itemNow = ({ checklist, item }: Record<string, string>): string => service.checklistItemRev(checklist, item)
         return [
             route('GET', '/v1/health', () => ({
-                ok: true, app: 'CLI Manager', version: this.options.appVersion, terminalHostLogin: this.options.terminalHostLogin?.() ?? 'unknown', features: ['cron-run-expect', CHECKLIST_TAGS_FEATURE, CHECKLIST_STAR_FEATURE, CHECKLIST_ITEM_DUE_FEATURE, CRON_OWNER_BOT_FEATURE, 'input-require-agent', NOTICE_REPLY_FEATURE, ...FIRST_PROMPT_FEATURES]
+                ok: true, app: 'CLI Manager', version: this.options.appVersion, terminalHostLogin: this.options.terminalHostLogin?.() ?? 'unknown', features: ['cron-run-expect', CHECKLIST_TAGS_FEATURE, CHECKLIST_STAR_FEATURE, CHECKLIST_ITEM_DUE_FEATURE, CRON_OWNER_BOT_FEATURE, CRON_SUMMARY_FEATURE, 'input-require-agent', NOTICE_REPLY_FEATURE, ...FIRST_PROMPT_FEATURES]
             })),
             route('POST', HOST_CATALOG_ROUTE, ({ body }) => service.exchangeHostCatalog(body)),
             route('GET', '/v1/workspaces', ({ query }) => service.listWorkspaces(query.get('query') ?? undefined)),
@@ -934,7 +935,7 @@ export class ControlApiServer {
         }
         const jobNow = ({ cron }: Record<string, string>): string => cronRev(job(cron))
         const input = (body: Record<string, unknown>): CronInput => ({
-            name: body.name, schedule: body.schedule, mode: body.mode, agent: body.agent, template: body.template,
+            name: body.name, summary: body.summary, schedule: body.schedule, mode: body.mode, agent: body.agent, template: body.template,
             cwd: body.cwd, loopProjectId: body.loopProjectId, bot: body.bot, ownerBot: body.ownerBot, task: body.task, prompt: body.prompt, missed: body.missed, enabled: body.enabled
         })
         return [

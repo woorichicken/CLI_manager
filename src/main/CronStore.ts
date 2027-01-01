@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto'
 import { CronBotTask, CronInput, CronJob, CronMissed, CronMode, CronRun } from '../shared/autocron'
 import { DEFAULT_MISSED, MISSED_POLICIES, MissedPolicy, parseCron, WITHIN_MINUTES_MAX } from '../shared/cron'
+import { CRON_SUMMARY_MAX } from '../shared/cronSummary'
 import { isBotName } from '../shared/bots'
 
 export const CRONS_KEY = 'autocrons'
@@ -61,6 +62,10 @@ export function checkCronInput(input: CronInput, base?: CronJob): Checked<{ job:
 
     const name = text(pick('name'), 'name', CRON_NAME_MAX, creating)
     if (!name.ok) return name
+    const summary = input.summary === undefined
+        ? ({ ok: true, value: base?.summary } as const)
+        : text(typeof input.summary === 'string' ? input.summary.replace(/\s+/g, ' ') : input.summary, 'summary', CRON_SUMMARY_MAX, false)
+    if (!summary.ok) return summary
 
     let task: CronBotTask | undefined = base?.task
     if (input.task !== undefined) {
@@ -143,6 +148,7 @@ export function checkCronInput(input: CronInput, base?: CronJob): Checked<{ job:
         ok: true,
         job: {
             name: name.value ?? base!.name,
+            ...(summary.value ? { summary: summary.value } : {}),
             enabled,
             schedule: schedule!,
             mode,
@@ -213,6 +219,7 @@ export class CronStore {
         // Only a new name is checked: pausing one of two old same-name jobs must still work.
         if (!sameName(checked.job.name, before.name) && this.nameTaken(checked.job.name, before.id)) return { ok: false, message: `a job named "${checked.job.name}" already exists` }
         const job: CronJob = { ...before, ...checked.job, updatedAt: Math.max(now, before.updatedAt + 1) }
+        if (!checked.job.summary) delete job.summary
         if (!checked.job.task) delete job.task
         if (!checked.job.ownerBot) delete job.ownerBot
         if (job.enabled) delete job.stoppedReason

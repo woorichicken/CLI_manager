@@ -63,6 +63,8 @@ export interface RemoteBotHost {
 export interface BotCronView {
     id: string
     name: string
+    summary?: string
+    about?: string
     enabled: boolean
     schedule: string
     /** `new` and `attach`: put under the bot (`ownerBot`); it is not woken. */
