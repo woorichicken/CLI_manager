@@ -3,6 +3,7 @@ import { Bot, Check, CheckCheck, ChevronDown, ChevronRight, ExternalLink, Trash2
 import { PHONE_API, type PhoneBot, type PhoneRole } from '../../../shared/phone'
 import type { PhoneInboxReadRequest, PhoneInboxRequest, PhoneInboxResponse, PhoneSentAnswer } from '../../../shared/phoneInbox'
 import { botTitle } from '../../../shared/bots'
+import { isAboutMac } from '../../../shared/sharedInbox'
 import { formatInboxAge, INBOX_KIND_META, shortLink } from '../components/Inbox/inboxFormat'
 import { AlertsMenu } from './AlertsMenu'
 import { getJson, PhoneApiError, postJson } from './api'
@@ -47,6 +48,7 @@ function RequestRow({ request, busy, isHere, onOpenSession, onRead }: {
 
     const open = async (): Promise<void> => {
         if (isHere) return onOpenSession(request.sessionId)
+        if (isAboutMac(request)) return
         if (said) return setSaid(null)
         if (!mac) return setSaid(NOT_LISTED)
         if (!mac.url) return setSaid(mac.why ?? `This phone cannot open sessions on ${mac.name}.`)
@@ -60,7 +62,7 @@ function RequestRow({ request, busy, isHere, onOpenSession, onRead }: {
 
     return (
         <article className="phone-inbox-row" data-testid="phone-inbox-row" data-request-id={request.id} data-kind={request.kind} data-read={request.readAt ? 'true' : undefined}>
-            <button type="button" className="phone-inbox-open" data-testid="phone-inbox-open" disabled={asking} {...(!isHere ? { 'aria-expanded': said !== null } : {})} onClick={() => void open()}>
+            <button type="button" className="phone-inbox-open" data-testid="phone-inbox-open" disabled={asking} {...(!isHere && !isAboutMac(request) ? { 'aria-expanded': said !== null } : {})} onClick={() => void open()}>
                 <Icon size={16} className="phone-inbox-kind-icon" aria-hidden="true" />
                 <span className="phone-inbox-text">
                     <span className="phone-inbox-who">

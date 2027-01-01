@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto'
 import { INBOX_KINDS, InboxKind, InboxRequest } from '../shared/types'
 import { cutText } from '../shared/cutText'
-import type { ReadRequest } from '../shared/sharedInbox'
+import { isAboutMac, type ReadRequest } from '../shared/sharedInbox'
 import type { RelationStore } from './SessionRelations'
 
 export const INBOX_KEY = 'inbox'
@@ -95,7 +95,7 @@ export class InboxStore {
      * repeat itself — it moves to the top with the new time and the newest link.
      */
     add(
-        input: { sessionId: string; kind: InboxKind; text: string; url?: string; client: string },
+        input: { sessionId: string; macName?: string; kind: InboxKind; text: string; url?: string; client: string },
         now = Date.now()
     ): { request: InboxRequest; created: boolean } {
         const all = this.all()
@@ -111,6 +111,7 @@ export class InboxStore {
         const request: InboxRequest = {
             id: randomUUID(),
             sessionId: input.sessionId,
+            ...(input.macName ? { macName: input.macName } : {}),
             kind: input.kind,
             text: input.text,
             ...(input.url ? { url: input.url } : {}),
@@ -175,7 +176,7 @@ export class InboxStore {
     prune(existingSessionIds: Set<string>, now = Date.now()): void {
         const all = this.all()
         const next = all.filter(
-            (r) => existingSessionIds.has(r.sessionId) && !(r.readAt && now - r.readAt > INBOX_READ_RETENTION_MS)
+            (r) => (existingSessionIds.has(r.sessionId) || isAboutMac(r)) && !(r.readAt && now - r.readAt > INBOX_READ_RETENTION_MS)
         )
         if (next.length !== all.length) this.save(next)
     }

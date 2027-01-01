@@ -78,7 +78,7 @@ export function phoneInbox(parts: PhoneInboxParts): PhoneInboxDeps {
             return {
                 requests: rows.map((row): PhoneInboxRequest => ({
                     id: row.id, mac: row.owner ? phoneOwnerMac(row.owner, hosts, macs) : null, sessionId: row.sessionId,
-                    sessionName: names.get(row.sessionId) ?? row.sessionName ?? null, kind: row.kind, text: row.text,
+                    sessionName: names.get(row.sessionId) ?? row.macName ?? row.sessionName ?? null, kind: row.kind, text: row.text,
                     ...(row.url ? { url: row.url } : {}), ...(row.linkHidden ? { linkHidden: true as const } : {}), at: row.at, ...(row.readAt ? { readAt: row.readAt } : {})
                 })),
                 undelivered: answers.filter((row) => row.state === 'undelivered').map(withoutState),

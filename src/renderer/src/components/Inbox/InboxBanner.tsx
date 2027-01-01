@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Check, ExternalLink } from 'lucide-react'
 import type { TerminalSession } from '../../../../shared/types'
-import type { InboxRow } from '../../../../shared/sharedInbox'
+import { isAboutMac, type InboxRow } from '../../../../shared/sharedInbox'
 import { ownerMacName } from '../../../../shared/sharedCrons'
 import { isAgentSession } from '../../utils/agentSession'
 import { isLinkAllowed } from '../../utils/terminalLinks'
@@ -64,7 +64,7 @@ export function InboxBanner({ request, session, linkSchemes, editing, onClose, a
             </div>
             {editing && <InboxReplyBox requestId={id} sessionId={sessionId} disabledReason={disabled}
                 conversationId={session?.remote?.conversation?.id ?? session?.cliSessionId} onClose={onClose} onDiscard={onClose} />}
-            {!session && <div className="mt-3 space-y-2 text-ds-ink-2">
+            {!session && !isAboutMac(request) && <div className="mt-3 space-y-2 text-ds-ink-2">
                 <p>{disabled}</p>
                 {owner && <Button onClick={open} disabled={attempt?.pending}>Open it here</Button>}
                 {attempt && <p role="status" data-testid="inbox-owner-problem"

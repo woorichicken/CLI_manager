@@ -6,6 +6,7 @@ import { readSharedItem, SHARED_ITEMS_MAX, type MaskText, type SharedItem, type 
 import type { Checklist, ChecklistItem, InboxRequest, LoopProject, LoopState } from '../shared/types'
 import type { CronJob } from '../shared/autocron'
 import { normalizeTags } from '../shared/sessionLabels'
+import { ABOUT_THIS_MAC, isAboutMac } from '../shared/sharedInbox'
 import { isComplete } from './ChecklistStore'
 
 /** Rows are made again when their source says it changed, and at least this often (names, a job's problem, its next run). */
@@ -114,7 +115,7 @@ function loopRows(state: LoopState, { loopRunning: running, loopProblem, homeDir
 function inboxRow(request: InboxRequest, names: Names): Record<string, unknown> {
     return {
         kind: 'inbox', id: request.id, rev: revOf([request.text, request.url]), sessionId: request.sessionId,
-        sessionName: names.sessions.get(request.sessionId), wants: request.kind, text: request.text, url: request.url, at: request.at, readAt: request.readAt
+        sessionName: names.sessions.get(request.sessionId) ?? request.macName, wants: request.kind, text: request.text, url: request.url, at: request.at, readAt: request.readAt
     }
 }
 
@@ -153,7 +154,7 @@ export class SharedWorkRows {
         switch (kind) {
             case 'cron': return this.sources.crons().map((job) => cronRow(job, this.sources.homeDir))
             case 'loop': return loopRows(this.sources.loops(), this.sources)
-            case 'inbox': return this.sources.inbox().map((request) => inboxRow(request, names))
+            case 'inbox': return this.sources.inbox().filter((request) => !isAboutMac(request) || request.sessionId === ABOUT_THIS_MAC).map((request) => inboxRow(request, names))
             case 'checklist': {
                 const all = this.sources.checklists()
                 return [...all.filter((c) => !isComplete(c)), ...all.filter(isComplete)].flatMap((c) => checklistRows(c, names))

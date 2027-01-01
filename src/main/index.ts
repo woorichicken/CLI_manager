@@ -28,6 +28,7 @@ import { startAppLog } from './appLogSetup'
 import { tidyAtStart } from './tidyAtStart'
 import { TerminalManager, processAgeSeconds, type QuitWatch } from './TerminalManager'
 import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
+import { StoppedMacs } from './stoppedMacs'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
 import { FOREIGN_SESSIONS_FOLDER, ForeignSessions, SESSIONS_FROM_OTHER_MACS_CHANNEL } from './ForeignSessions'
 import { HostSessions, hostSessionsHosts, type HostSessionsHost } from './HostSessions'
@@ -55,7 +56,7 @@ import { SharedChecklists } from './SharedChecklists'
 import { SharedCrons } from './SharedCrons'
 import { SharedLoops } from './SharedLoops'
 import { SharedInbox } from './SharedInbox'
-import type { InboxRow, ReadRequest } from '../shared/sharedInbox'
+import { aboutMac, type InboxRow, type ReadRequest } from '../shared/sharedInbox'
 import type { OwnerAnswer } from '../shared/sharedCrons'
 import type { InboxRequest, WorktreeChanges } from '../shared/types'
 import { LoopLauncher } from './LoopLauncher'
@@ -170,7 +171,7 @@ import { fileFormat } from './phone/phoneFiles'
 import { EndedSessions } from './EndedSessions'
 import { ENDED_SESSIONS_CHANNEL, SESSION_RESTORED_CHANNEL, UNDO_END_MS } from '../shared/endedSessions'
 import { workspacesInLoadOrder } from './workspaceLoadOrder'
-import { tellsParentWhenDone, type SessionScreenStatusMessage, type ControlApiSessionEvent, type FeedbackRelayRequest, type NoticeDraft, type NoticeView } from '../shared/types'
+import { tellsParentWhenDone, tellsWhenMacStops, type SessionScreenStatusMessage, type ControlApiSessionEvent, type FeedbackRelayRequest, type NoticeDraft, type NoticeView } from '../shared/types'
 import { net } from 'electron'
 import { DictationService } from './Dictation'
 import { DictationLog } from './DictationLog'
@@ -1695,6 +1696,12 @@ const sharedWorkRows = new SharedWorkRows({
 const botCopyRows = new BotCopyRows(() => localBotsRoot())
 // Decision 0030: the last session list of each of those hosts, kept when it stops answering — its sessions stay in
 // view (dimmed, «Can't reach … · as of …»), and the ones the daemon cannot give show as read-only list rows.
+const stoppedMacs = new StoppedMacs({
+    enabled: () => tellsWhenMacStops(store.get('settings') as UserSettings | undefined),
+    tell: ({ id, name }, text) => void inbox.add({ sessionId: aboutMac(id), macName: name, kind: 'other', text, client: 'app' }),
+    takeBack: (id) => inbox.forget(aboutMac(id)),
+    stoppedForMs: testNumber('CLIMANAGER_TEST_MAC_STOPPED_MS')
+})
 const hostCatalog: HostCatalog = new HostCatalog({
     dir: path.join(app.getPath('userData'), 'host-catalog'),
     hosts: () => hostSessionsHosts(remoteHostStore.list()),
@@ -1724,6 +1731,7 @@ const hostCatalog: HostCatalog = new HostCatalog({
         hookShare.seen(id, mark)
         if (quickReplySource.from?.id === id) void quickReplySource.look()
     },
+    onAppLook: (mac, look) => (look === 'gone' ? stoppedMacs.forget(mac.id) : stoppedMacs.saw(mac, look)),
     group: { shares: (macId) => macGroup.shares(macId), members: () => macGroup.members(), mark: () => macGroup.mark(), isAt: (macId, target) => macGroup.isAt(macId, target) },
     onOutside: () => dropNoticesOutside(),
     onLooked: () => {

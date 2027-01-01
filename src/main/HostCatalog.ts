@@ -27,6 +27,7 @@ import { DUE_KINDS, readSharedKinds, SHARED_KINDS, type SharedItem, type SharedI
 import type { OwnerMac } from '../shared/sharedCrons'
 import { CatalogStore, MAX_CLAIMED_COUNT, readCatalogBatch, readCatalogStoreData, type CatalogStoreData, type MergeResult } from './hostCatalogStore'
 import type { HostSessionsHost } from './HostSessions'
+import type { AppLook } from './stoppedMacs'
 import { readHeldUpTo, readSharedBatch, readSharedItemsData, SharedItemStore, type HeldUpTo, type SharedBatch, type SharedItemsData } from './sharedItemStore'
 
 /** A host on a build before slice 5 has no exchange: its list is read whole, as in slice 1, and not passed on. */
@@ -107,6 +108,8 @@ export interface HostCatalogDeps {
     ownBots?: BotCopiesDeps['ownBots']
     /** This Mac's name, as the others show it. */
     macName(): string
+    /** How the app on a Mac that is known took an exchange. `gone`: that Mac is not in the list any more. */
+    onAppLook?(mac: { id: string; name: string }, look: AppLook | 'gone'): void
     dismissed(target: string): string[]
     /** The person's group (decision 0035): whom decision 0034's things are shared with, and the mark this Mac gives with every answer. */
     group?: { shares(macId: string): boolean; members(): string[]; mark(): string } & BotCopiesDeps['group']
@@ -788,8 +791,9 @@ export class HostCatalog {
         let answer: { status: number; body: Buffer }
         try {
             answer = await this.deps.call(host, { method: 'POST', path: HOST_CATALOG_EXCHANGE_PATH, body }, HOST_CATALOG_CLIENT)
-        } catch {
+        } catch (error) {
             failed()
+            if (macId) this.deps.onAppLook?.({ id: macId, name: host.name }, (error as { appStopped?: boolean } | null)?.appStopped ? 'stopped' : 'unknown')
             return
         }
         if (answer.status === 404) return this.readLegacy(host, entry)
@@ -863,6 +867,7 @@ export class HostCatalog {
         entry.catalog = 'ok'
         entry.catalogAt = now
         this.dirty = true
+        this.deps.onAppLook?.({ id: entry.macId, name: host.name }, 'answers')
         if (this.deps.group?.isAt?.(entry.macId, host.target)) this.deps.hooksSeen?.(entry.macId, parsed.hooks)
     }
 
@@ -1008,6 +1013,7 @@ export class HostCatalog {
             const macId = this.entries.get(hostId)!.macId
             this.entries.delete(hostId)
             if (macId) this.away.delete(macId)
+            if (macId && ![...this.entries.values()].some((entry) => entry.macId === macId)) this.deps.onAppLook?.({ id: macId, name: '' }, 'gone')
             if (macId && this.store.forgetMac(macId)) this.markDirty(true)
             this.dirty = true
         }

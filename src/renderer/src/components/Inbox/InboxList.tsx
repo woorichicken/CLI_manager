@@ -30,7 +30,7 @@ interface Props {
 export function InboxList({ requests, sessions, picked, pick, find, query, setQuery }: Props) {
     const [mac, setMac] = useState('')
     const macs = new Map(requests.flatMap(r => r.owner ? [[r.owner.id, r.owner] as const] : []))
-    const name = (r: InboxRow) => sessions.get(r.sessionId)?.name ?? (r.owner ? r.sessionName ?? 'A session' : 'Closed session')
+    const name = (r: InboxRow) => sessions.get(r.sessionId)?.name ?? r.macName ?? (r.owner ? r.sessionName ?? 'A session' : 'Closed session')
     const filter = mac === 'this' || macs.has(mac) ? mac : ''
     useEffect(() => { if (!macs.size || !filter) setMac('') }, [macs.size, filter])
     const needle = query.trim()

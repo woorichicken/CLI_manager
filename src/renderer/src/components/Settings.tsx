@@ -24,6 +24,7 @@ import { ControlApiSettings } from './ControlApiSettings'
 import { PluginSettings } from './Plugins/PluginSettings'
 import { PhoneSettings } from './PhoneSettings'
 import { RemoteHostsSettings } from './RemoteHosts/RemoteHostsSettings'
+import { StoppedMacsSetting } from './RemoteHosts/StoppedMacsSetting'
 import { CHANGELOG_URL } from '../constants/links'
 import { FeedbackModeSetting } from './Feedback/FeedbackModeSetting'
 import { AppLogSetting } from './AppLogSetting'
@@ -1437,6 +1438,7 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
                                 />
                             )}
                             {activeCategory === 'remote-hosts' && <RemoteHostsSettings />}
+                            {activeCategory === 'remote-hosts' && <StoppedMacsSetting settings={settings} setSettings={setSettings} />}
 
                             {activeCategory === 'guide' && (
                                 <GuideSettings

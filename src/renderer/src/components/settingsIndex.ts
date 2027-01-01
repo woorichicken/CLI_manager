@@ -100,6 +100,7 @@ const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'phone', title: 'Phone', keywords: 'phone mobile tailscale pair device qr remote' },
     { category: 'remote-hosts', title: 'Remote hosts', keywords: 'remote host hosts ssh server machine mac mini linux tmux where connect' },
     { category: 'remote-hosts', title: 'Sessions from other Macs', keywords: 'main server fallback other mac macbook off phone daemon host keep running from other macs' },
+    { category: 'remote-hosts', title: 'Tell me when CLI Manager stops on another Mac', keywords: 'notify alert inbox app stopped crashed closed gone other mac down' },
     { category: 'remote-hosts', title: 'My Macs', keywords: 'group mac macs share shared together register add remove member' },
     { category: 'remote-hosts', title: 'Other servers', keywords: 'hosts add host edit turn off disable delete check tmux claude login' },
     { category: 'remote-hosts', title: 'Claude account', keywords: 'claude account token setup-token aswap agent-swap login oauth work personal' },

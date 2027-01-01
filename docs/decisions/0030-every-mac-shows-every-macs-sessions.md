@@ -186,6 +186,22 @@ held the MacBook's 48 sessions, **one** of them with an opener; the phone on Jun
 Left out: a session of the MacBook's that runs on this Mac and was moved by hand on the MacBook keeps the place its
 opener gives it here (the catalog lists only what runs on its own Mac).
 
+## An app that went away is said once (2027-01-01)
+
+`src/main/stoppedMacs.ts` puts one line in this Mac's Inbox when CLI Manager on a listed Mac stopped without being quit,
+and takes it away when that app answers again. Settings › Remote hosts «Tell me when CLI Manager stops on another Mac»
+(`tellWhenMacStops`).
+
+- **What counts**: ssh gets through, `control-api.json` is still there, and nothing listens at its port, for four minutes.
+  Quitting removes that file, so an app somebody quit, or whose Control API was turned off, is not reported.
+- **A Mac that is asleep, off or out of the network cannot be told apart** and gets no line: «Can't reach» in the sidebar
+  stays all that is said of it.
+- **On by default**, because of those two: it speaks only of a crash, a kill, a lost login or a restart nobody logged in
+  after. Each Mac watches for itself, so the line is not shared (0034), or three Macs would each show it three times.
+- Only of an app that answered since this one started. Two names for one Mac make one line.
+
+T2231.
+
 ## Reversal
 
 - Wrong if the person wants another Mac's sessions usable (not only visible) while their Mac is off — that needs the
