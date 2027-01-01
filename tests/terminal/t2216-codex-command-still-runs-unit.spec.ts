@@ -34,6 +34,24 @@ test.describe('T2216 Codex is told as finished while a command it started still 
         }
     })
 
+    test('told together with another, an answer of 100 characters stays whole behind what the app says of it', async () => {
+        const says = (text: string): ConversationTurn[] => [{ ...answer[0], parts: [{ kind: 'text', text }] }]
+        const ahead: Record<string, (w: ReturnType<typeof codex>) => unknown> = {
+            'A command it started still runs in the background. ': () => undefined,
+            'No agent is left in its terminal, only its shell. ': (w) => (w.gone = true),
+            'Idle since CLI Manager restarted. ': (w) => ((w.screen = RESTS), w.restart()),
+            '': (w) => (w.screen = RESTS)
+        }
+        for (const [app, set] of Object.entries(ahead)) for (const [text, shown] of [['a'.repeat(100), 'a'.repeat(100)], ['a'.repeat(101), `${'a'.repeat(99)}…`]]) {
+            const w = Object.assign(codex(DRAWN), { turns: says(text) })
+            w.teller.noteInput('other', 'lead', GIVEN_AT)
+            set(w)
+            expect(await w.look(61_000)).toBe(1)
+            const said = `${app}${app && 'Last answer: '}${shown}`
+            expect.soft(w.told[0], app).toContain(`[2 sessions finished] [worker · climanager://session/worker] ${said} — [other · climanager://session/other] ${said} (Sent by`)
+        }
+    })
+
     test('nothing runs, the words are only quoted, or another agent draws them: the answer alone', async () => {
         const screens: Record<string, string[]> = {
             'nothing left': RESTS,
