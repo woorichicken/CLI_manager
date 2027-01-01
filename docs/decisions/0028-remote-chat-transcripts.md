@@ -83,9 +83,9 @@ did tell it, were taken for another file's and dropped, and were asked for again
 every request, so the others got nothing. A copy now keeps the version Python last told and whether its last bytes came
 from the shell. When the shell and Python take turns, the first answer with something new is left unused and asked for
 again with the copy's end, which is compared as after a restart. The end counts only when all of it comes in one answer.
-Those to compare are asked for first, after an open Chat; where that Chat leaves less than 4 KiB of a request time after
-time, which takes a slow line and answers of almost the same size, the copies behind it wait longer than before. An
-answer with nothing new changes nothing. Two
+Those to compare are asked for first, after an open Chat; where that Chat leaves about 4 KiB of a request or less time
+after time, which takes answers of almost the size of the request each time, the copies behind it wait longer than
+before. An answer with nothing new changes nothing. Two
 known versions that differ are two files even if their ends are the same. A file that got the inode number of one
 deleted before, as Linux gives them out again, has its version, and is told from it by the end alone, as before. Bytes
 that do not go on from a copy, or would leave a hole in the file on disk, make it start over.
@@ -99,7 +99,8 @@ measured and left out: with 80 sessions at 200 KB/s the ends alone filled every 
 
 The same restart had emptied every copy, because for a moment the host said that no conversation ran there. That answer,
 or a missing file, still empties what the Chat shows, but the bytes are set aside in a file beside the copy. When the
-same conversation comes back and the whole end comes in one answer, they are compared in the same way and gone on from. Another conversation or the end of the
+same conversation comes back they are compared in the same way: gone on from if the whole end comes in one answer and is
+the same, and anew if it differs. Another conversation or the end of the
 session removes them, and so does the next start of this app. An OpenCode snapshot comes anew, and so does a copy whose
 last bytes came from the shell: it may hold two files, which coming anew puts right.
 
