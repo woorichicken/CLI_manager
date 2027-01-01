@@ -90,7 +90,7 @@ export async function claudePane(over: Partial<ControlApiDeps> = {}, cols = 40, 
     } as unknown as ControlApiDeps)
     const clock = mirror as unknown as { now: () => number }
     return {
-        service, store, mirror, manager, killed, written, home,
+        service, store, manager, killed, written, home,
         session: (id: string): TerminalSession | undefined => (data.workspaces as Workspace[])[0].sessions.find((s) => s.id === id),
         patch: (id: string, change: Partial<TerminalSession>): void => {
             data.workspaces = (data.workspaces as Workspace[]).map((w) => ({ ...w, sessions: w.sessions.map((s) => (s.id === id ? { ...s, ...change } : s)) }))

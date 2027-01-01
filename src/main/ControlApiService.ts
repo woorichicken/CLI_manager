@@ -3769,7 +3769,22 @@ export class ControlApiService {
         return !!(this.deps.hasChatDraft?.(sessionId) || this.deps.chatMessagesLeft?.(sessionId) || this.openQuestion(sessionId))
     }
 
+    async closeOwnedWorkAtRest(sessionId: string, caller?: string): Promise<{ ok: true }> {
+        const agentsLeft = await this.agentsLeft(sessionId)
+        if (!this.deps.mirror.showsRunningAgents?.(sessionId)) return this.closeOwnedWork(sessionId, caller, agentsLeft)
+        this.checkOwnedWork(sessionId, caller, agentsLeft)
+        const agentsRun = await this.agentsRun(sessionId)
+        const leftSince = await this.agentsLeft(sessionId)
+        return this.closeOwnedWork(sessionId, caller, leftSince, agentsRun && !leftSince.has(sessionId))
+    }
+
     closeOwnedWork(sessionId: string, caller?: string, agentsLeft: ReadonlySet<string> = new Set(), agentsRun = false): { ok: true } {
+        this.checkOwnedWork(sessionId, caller, agentsLeft, agentsRun)
+        this.closeSession(sessionId)
+        return { ok: true }
+    }
+
+    private checkOwnedWork(sessionId: string, caller: string | undefined, agentsLeft: ReadonlySet<string>, agentsRun = false): void {
         function refuse(reason: string, message: string): never {
             throw new ControlApiError(409, 'unsafe_close', message, { reason })
         }
@@ -3811,8 +3826,6 @@ export class ControlApiService {
         if (awaited) {
             refuse('delegated_work', `It waits for the result of work it gave to session "${this.findSession(awaited)?.session.name ?? ''}" (${awaited}). Try again once that session has finished.`)
         }
-        this.closeSession(sessionId)
-        return { ok: true }
     }
 
     async closeSessionUnlessDraft(sessionId: string, handTo?: string): Promise<{ handedOver: number; detached?: true }> {

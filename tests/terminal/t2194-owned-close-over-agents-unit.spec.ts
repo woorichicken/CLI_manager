@@ -104,6 +104,27 @@ for (const [what, happens, answer] of MEANWHILE) {
     })
 }
 
+test('T2194 kept when the waiting row has just come and `ps` hangs', async () => {
+    const s = await work(FINISHED)
+    await s.show(s.id, WAITS_40, 'now')
+    const { release } = holdPs()
+    expect(await s.close()).toMatch(/^unsafe_close not_idle: The session is busy/)
+    release()
+})
+
+test('T2194 kept when its agents start to run while the sessions it gave work to are looked at', async () => {
+    let asked = (): void => undefined
+    let answer = (_: string[]): void => undefined
+    const look = new Promise<void>((resolve) => { asked = resolve })
+    const ended = new Promise<string[]>((resolve) => { answer = resolve })
+    const s = await work(FINISHED, { over: { delegatedTo: () => ['lead'], delegatedToEnded: () => { asked(); return ended } } })
+    const closing = s.close()
+    await look
+    await s.show(s.id, WAITS_40)
+    answer(['lead'])
+    expect(await closing).toBe(REFUSED)
+})
+
 test('T2194 the agents end during that look: closed', async () => {
     const s = await work(WAITS_40)
     const look = holdPs()
