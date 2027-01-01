@@ -7,6 +7,8 @@ export const FINISHED_CLIENT = 'finished'
 export const FINISHED_TICK_MS = 3000
 export const FINISHED_QUIET_MS = 5000
 export const FINISHED_RESTORE_GRACE_MS = 60_000
+/** An agent at work moves its screen every second. One whose start script alone was killed works on behind the shell. */
+const FROZEN_MS = 30_000
 const READ_QUIET_MS = 1000
 const PARENT_QUIET_MS = 2000
 const REQUEST_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
@@ -170,14 +172,13 @@ export class FinishedSessions {
     }
 
     /**
-     * Those of them that will never say they finished: still shown at work, or holding work back, over an agent that ended.
-     * One at rest or exited is told of within moments, and one that is starting has no agent yet.
+     * Those of them that will never say they finished: a working screen that stands still over an agent that ended.
+     * One at rest or on a question stands still with its agent there too, so it is waited for.
      */
     async delegatedToEnded(id: string, agentLeft: (id: string) => Promise<boolean>): Promise<string[]> {
         const ended = await Promise.all(this.delegatedTo(id).map(async (child) => {
             const { state, changedAt } = this.deps.activity(child)
-            const stuck = state === 'busy' || state === 'asking' || (state === 'resting' && this.hasPendingWork(child))
-            return stuck && await agentLeft(child) ? [{ child, changedAt }] : []
+            return state === 'busy' && this.now() - changedAt >= FROZEN_MS && await agentLeft(child) ? [{ child, changedAt }] : []
         }))
         // started again while the others were looked at
         return ended.flat().filter(({ child, changedAt }) => this.deps.activity(child).changedAt === changedAt).map(({ child }) => child)

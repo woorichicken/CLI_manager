@@ -67,7 +67,7 @@ test.describe('T167 autocron background sessions', () => {
         for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
     })
 
-    async function launch(idleCloseMs: number, seeded = true, delegate = false) {
+    async function launch(idleCloseMs: number, seeded = true, delegate = false, wrapped = false) {
         const home = tempDir('climanger-t167-home-')
         const jobFolder = tempDir('climanger-t167-job-')
         const claudeDir = tempDir('climanger-t167-claude-')
@@ -79,7 +79,7 @@ test.describe('T167 autocron background sessions', () => {
         const fake = fakeAgentShell(tempDir('climanger-t167-fake-'))
         const childAgent = path.join(fake.bin, 'claude')
         if (delegate) {
-            fs.writeFileSync(childAgent, `#!/bin/sh\necho $$ > '${fake.bin}/'"$CLIMANAGER_SESSION_ID"\nexec '${process.execPath}' '${MOCK}' --transcript '${transcripts}/child.jsonl' --copy-transcript --registry --work-ms 16000 "$@"\n`)
+            fs.writeFileSync(childAgent, `#!/bin/sh\necho $$ > '${fake.bin}/'"$CLIMANAGER_SESSION_ID"\n${wrapped ? '' : 'exec '}'${process.execPath}' '${MOCK}' --transcript '${transcripts}/child.jsonl' --copy-transcript --registry --work-ms 16000 "$@"\n${wrapped ? 'exit $?\n' : ''}`)
         }
         ctx = await launchAppWithWorkspaces([{ id: 'ws-1', name: 'T167WS', path: jobFolder, sessions: seeded ? [{ id: SEEDED, name: 'Person' }] : [] }], {
             settings: { controlApi: { enabled: true, port: 0 }, tellParentWhenDone: delegate },
@@ -98,6 +98,23 @@ test.describe('T167 autocron background sessions', () => {
         await toggleSidebarView(ctx.page)
         const killAgent = (session: string) => process.kill(Number(fs.readFileSync(path.join(fake.bin, session), 'utf8')), 'SIGKILL')
         return { api, agent, sessionId, ctx, childAgent, killAgent }
+    }
+
+    const workSessions = (api: ReturnType<typeof apiFor>, command: string) => {
+        const open = async (name: string, caller: string) => {
+            const opened = await api('POST', '/v1/sessions', { workspaceId: 'ws-1', name, command, role: 'work' }, caller)
+            expect(opened.status).toBe(200)
+            const id = opened.json.session.id as string
+            await expect.poll(async () => (await api('GET', `/v1/sessions/${id}/output?mode=tail&lines=100`)).json.lines?.join('\n') ?? '', { timeout: 15000 })
+                .toContain('Claude Code (mock)')
+            return id
+        }
+        const state = async (id: string) => (await api('GET', `/v1/sessions/${id}`)).json.state
+        const give = async (to: string, from: string) => {
+            expect((await api('POST', `/v1/sessions/${to}/input`, { text: 'do the work' }, from)).status).toBe(200)
+            await expect.poll(() => state(to)).toBe('busy')
+        }
+        return { open, state, give }
     }
 
     test('T2200 a hidden lead stays until the child reports, answers the report and closes after resting', async () => {
@@ -242,22 +259,11 @@ test.describe('T167 autocron background sessions', () => {
         expect(lead()).toBeUndefined()
     })
 
-    test('T2209 work given to a session whose agent was killed in the middle holds neither a hidden lead nor a work session', async () => {
+    test('T2209 work given to a session whose agent was killed in the middle holds neither a hidden lead nor a work session once its screen stood still', async () => {
+        test.setTimeout(150_000)
         const idleMs = 8000
         const { api, sessionId: parent, ctx: c, childAgent, killAgent } = await launch(idleMs, true, true)
-        const open = async (name: string, caller: string) => {
-            const opened = await api('POST', '/v1/sessions', { workspaceId: 'ws-1', name, command: childAgent, role: 'work' }, caller)
-            expect(opened.status).toBe(200)
-            const id = opened.json.session.id as string
-            await expect.poll(async () => (await api('GET', `/v1/sessions/${id}/output?mode=tail&lines=100`)).json.lines?.join('\n') ?? '', { timeout: 15000 })
-                .toContain('Claude Code (mock)')
-            return id
-        }
-        const state = async (id: string) => (await api('GET', `/v1/sessions/${id}`)).json.state
-        const give = async (to: string, from: string) => {
-            expect((await api('POST', `/v1/sessions/${to}/input`, { text: 'do the work' }, from)).status).toBe(200)
-            await expect.poll(() => state(to)).toBe('busy')
-        }
+        const { open, state, give } = workSessions(api, childAgent)
         const [child, work] = await Promise.all([open('Cron child', parent), open('Work', SEEDED)])
         const helper = await open('Helper', work)
         await give(child, parent)
@@ -267,10 +273,33 @@ test.describe('T167 autocron background sessions', () => {
         const close = () => api('POST', `/v1/sessions/${work}/close-owned-work`, undefined, SEEDED)
         expect((await close()).json.error).toMatchObject({ reason: 'delegated_work', message: expect.stringContaining(`"Helper" (${helper})`) })
         killAgent(helper)
-        await expect.poll(async () => (await close()).status, { timeout: 5000 }).toBe(200)
+        await expect.poll(async () => (await close()).status, { timeout: 45_000 }).toBe(200)
         expect(await state(helper), 'its last screen still shows it at work').toBe('busy')
-        await expect.poll(() => runsIn(c.userDataDir).find(r => r.sessionId === parent)?.closedAt, { timeout: idleMs + 10_000 }).toEqual(expect.any(Number))
+        await expect.poll(() => runsIn(c.userDataDir).find(r => r.sessionId === parent)?.closedAt, { timeout: idleMs + 45_000 }).toEqual(expect.any(Number))
         expect(await state(child)).toBe('busy')
+    })
+
+    test('T2209 a lead stays for the result of a session in which only the script that started the agent was killed', async () => {
+        test.setTimeout(150_000)
+        const { api, sessionId: parent, ctx: c, childAgent, killAgent } = await launch(3000, true, true, true)
+        const { open, state, give } = workSessions(api, childAgent)
+        const [child, work] = await Promise.all([open('Cron child', parent), open('Work', SEEDED)])
+        const helper = await open('Helper', work)
+        await give(child, parent)
+        await expect.poll(() => state(work), { timeout: 15000 }).toBe('idle')
+        await give(helper, work)
+        killAgent(child)
+        killAgent(helper)
+        const output = async (id: string) => (await api('GET', `/v1/sessions/${id}/output?mode=tail&lines=100`)).json.lines?.join('\n') ?? ''
+        const close = () => api('POST', `/v1/sessions/${work}/close-owned-work`, undefined, SEEDED)
+        const closedAt = () => runsIn(c.userDataDir).find(r => r.sessionId === parent)?.closedAt
+        await c.page.waitForTimeout(8000)
+        expect(await state(child)).toBe('busy')
+        expect((await close()).json.error).toMatchObject({ reason: 'delegated_work' })
+        expect(closedAt()).toBeUndefined()
+        await expect.poll(() => output(parent), { timeout: 25_000, intervals: [200] }).toContain('[Session finished · Cron child')
+        await expect.poll(() => output(work), { timeout: 25_000, intervals: [200] }).toContain('[Session finished · Helper')
+        await expect.poll(closedAt, { timeout: 20_000 }).toEqual(expect.any(Number))
     })
 
     test('a run opens hidden — no sidebar row — and «Open session» brings it into the list', async () => {

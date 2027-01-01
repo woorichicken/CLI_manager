@@ -352,17 +352,18 @@ test('T2209 a session it gave work to is waited for until its agent certainly en
     const states: Record<string, FinishedActivity> = {}
     const gone = new Set<string>()
     const looked: string[] = []
+    let now = 30_000
     let changedAt = 0
     let onLook = (): void => undefined
     const teller = new FinishedSessions({
         store: { get: () => undefined, set: () => undefined }, enabled: () => true, related: (parent: string, child: string) => parent === 'work' || child === 'three',
         session: (id: string) => ({ name: id, agent: true, local: true }), settle: async () => undefined,
-        activity: (id: string) => ({ state: states[id], changedAt: id === 'one' ? changedAt : 0 })
+        now: () => now, activity: (id: string) => ({ state: states[id], changedAt: id === 'one' ? changedAt : 0 })
     } as unknown as FinishedSessionsDeps)
     const ended = () => teller.delegatedToEnded('work', async (id) => { looked.push(id); onLook(); return gone.has(id) })
     try {
         for (const id of ['one', 'two']) teller.noteInput(id, 'work', 0)
-        Object.assign(states, { one: 'busy', two: 'asking' })
+        Object.assign(states, { one: 'busy', two: 'busy' })
         expect(await ended()).toEqual([])
         gone.add('one')
         expect(await ended()).toEqual(['one'])
@@ -373,14 +374,21 @@ test('T2209 a session it gave work to is waited for until its agent certainly en
         onLook = () => undefined
 
         looked.length = 0
-        Object.assign(states, { one: 'resting', two: 'starting' })
-        expect(await ended(), 'its result is about to come, and that one has no agent yet').toEqual([])
-        states.two = 'exited'
-        expect(await ended()).toEqual([])
-        expect(looked).toEqual([])
+        now += changedAt - 1
+        expect(await ended(), 'its screen moved less than 30 s ago').toEqual(['two'])
+        expect(looked).toEqual(['two'])
+        now += 1
+        expect(await ended()).toEqual(['one', 'two'])
 
-        teller.noteInput('three', 'one', 0)
-        expect(await ended(), 'what it waits for itself keeps its own result back').toEqual(['one'])
+        looked.length = 0
+        for (const state of ['resting', 'starting', 'asking', 'exited'] as const) {
+            Object.assign(states, { one: state, two: state })
+            expect(await ended(), state).toEqual([])
+        }
+        states.one = 'resting'
+        teller.noteInput('three', 'one', now)
+        expect(await ended(), 'at rest until work of its own is done').toEqual([])
+        expect(looked).toEqual([])
     } finally { teller.stop() }
 })
 
