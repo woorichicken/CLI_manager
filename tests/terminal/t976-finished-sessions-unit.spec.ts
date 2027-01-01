@@ -431,6 +431,45 @@ test('T2200 only outstanding work for a related agent keeps a hidden parent wait
     }
 })
 
+test('T2213 a parent waits for an agent that was started again while the ones it opened were looked at', async () => {
+    const w = world(['lead', 'one', 'two', 'three'], [['lead', 'one'], ['lead', 'two'], ['lead', 'three']])
+    const teller = w.make()
+    let onLook = (_id: string): void => undefined
+    const waits = () => teller.openedWorkGoesOn(['one', 'two', 'three'], async (id) => {
+        onLook(id)
+        return true
+    })
+    try {
+        w.busy('one')
+        w.busy('two')
+        w.rest('three')
+        w.now += 29_999
+        expect(await waits(), 'the screens moved less than 30 s ago').toBe(true)
+        w.now += 1
+        expect(await waits(), 'both agents left the terminal').toBe(false)
+        for (const [again, during] of [['one', 'two'], ['one', 'one'], ['three', 'two']]) {
+            onLook = (id) => {
+                w.now += 1000
+                if (id === during) w.busy(again)
+            }
+            expect(await waits(), `${again} at work again during the look at ${during}`).toBe(true)
+            onLook = () => undefined
+            w.rest('three')
+            w.now += 30_000
+            expect(await waits(), 'nothing moved since').toBe(false)
+        }
+        for (const state of ['busy', 'asking'] as const) {
+            const { changedAt } = w.states.three
+            onLook = () => { w.states.three = { state, changedAt } }
+            expect(await waits(), `${state} before the screen moved`).toBe(true)
+            w.rest('three')
+            w.now += 30_000
+        }
+    } finally {
+        teller.stop()
+    }
+})
+
 test('T2213 a parent waits for an agent it opened that is at work or on a question, whatever was reported midway', async () => {
     const w = world(['lead', 'child'], [['lead', 'child']])
     const teller = w.make()
@@ -443,7 +482,12 @@ test('T2213 a parent waits for an agent it opened that is at work or on a questi
         expect(teller.hasDelegatedWork('lead')).toBe(false)
         expect(await waits()).toBe(true)
         left = true
+        expect(await waits(), 'only its shell is in front, but its screen still moves').toBe(true)
+        w.now += 30_000
         expect(await waits(), 'its agent left the terminal').toBe(false)
+        w.states.child = { state: 'asking', changedAt: w.now - 30_000 }
+        expect(await waits(), 'a question stands still with its agent there too').toBe(true)
+        w.busy('child')
         left = false
         w.on = false
         expect(await waits(), 'notices off').toBe(true)

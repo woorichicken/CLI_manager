@@ -7,7 +7,7 @@ export const FINISHED_CLIENT = 'finished'
 export const FINISHED_TICK_MS = 3000
 export const FINISHED_QUIET_MS = 5000
 export const FINISHED_RESTORE_GRACE_MS = 60_000
-/** An agent at work moves its screen every second. One whose start script alone was killed works on behind the shell. */
+/** An agent in its turn moves its screen every second. One whose start script alone was killed works on behind the shell. */
 const FROZEN_MS = 30_000
 const READ_QUIET_MS = 1000
 const PARENT_QUIET_MS = 2000
@@ -194,12 +194,15 @@ export class FinishedSessions {
 
     /** One of these is at work or on a question, also when it wrote to its parent midway (which ends `hasDelegatedWork`). */
     async openedWorkGoesOn(opened: string[], agentLeft: (id: string) => Promise<boolean>): Promise<boolean> {
-        for (const id of opened) {
-            if (!this.runsAgent(id) || !this.deps.session(id)?.local) continue
-            const { state } = this.deps.activity(id)
-            if ((state === 'busy' || state === 'asking') && !(await agentLeft(id))) return true
+        const seen = opened.filter((id) => this.runsAgent(id) && this.deps.session(id)?.local).map((id) => ({ id, ...this.deps.activity(id) }))
+        for (const { id, state, changedAt } of seen) {
+            if (state === 'asking' || (state === 'busy' && !(this.now() - changedAt >= FROZEN_MS && await agentLeft(id)))) return true
         }
-        return false
+        // started again while the others were looked at; a new turn can be known before the screen moves
+        return seen.some(({ id, state, changedAt }) => {
+            const now = this.deps.activity(id)
+            return now.changedAt !== changedAt || (now.state !== state && (now.state === 'busy' || now.state === 'asking'))
+        })
     }
 
     /** A plain terminal is never «at rest»: a command that prints nothing looks the same as a prompt. */
