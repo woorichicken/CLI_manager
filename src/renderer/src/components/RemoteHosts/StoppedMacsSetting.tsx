@@ -10,7 +10,7 @@ export function StoppedMacsSetting({ settings, setSettings }: { settings: UserSe
             <Switch heading
                 label={TITLE}
                 description="One line in this Mac's Inbox, gone again when it answers."
-                more="Said a few minutes after CLI Manager went away on a Mac listed here without being quit, while the Mac itself still answers. Not for one you quit, and not for a Mac that is asleep or cannot be reached: the sidebar shows that."
+                more="Said some minutes after CLI Manager went away without being quit on a Mac whose entry here says that CLI Manager runs there, while the Mac itself still answers; later while no window of this app shows. Not for one you quit, and not for a Mac that is asleep or cannot be reached: the sidebar shows that."
                 checked={tellsWhenMacStops(settings)}
                 aria-label={TITLE}
                 data-testid="tell-when-mac-stops-switch"

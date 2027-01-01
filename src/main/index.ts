@@ -28,7 +28,7 @@ import { startAppLog } from './appLogSetup'
 import { tidyAtStart } from './tidyAtStart'
 import { TerminalManager, processAgeSeconds, type QuitWatch } from './TerminalManager'
 import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
-import { reopenDialogFor, TerminalHostLogin } from './terminalHostLogin'
+import { endAllAndReopen, HOST_STAYED_DIALOG, reopenDialogFor, TerminalHostLogin } from './terminalHostLogin'
 import { StoppedMacs } from './stoppedMacs'
 import { HOST_LOGIN_CHANNEL, hostLoginEndedInbox, type HostLoginEnded } from '../shared/terminalHostLogin'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
@@ -504,7 +504,7 @@ function loopTerminalName(id: string): string | undefined {
 }
 const resourceSessions = new SessionsByPid({
     shells: () => terminalManager.listPtyPids(),
-    hosted: () => terminalManager.hostedShells(),
+    hosted: async () => (await terminalManager.hostedShells()) ?? [],
     workspaces: () => storedWorkspaces(),
     nameOf: loopTerminalName
 })
@@ -741,23 +741,27 @@ const terminalHostLogin = new TerminalHostLogin({
     whoInHost: () => ptyDaemon.outputOf(...whoAmI),
     whoHere: async () => (await execFileAsync(...whoAmI, { timeout: 10_000 })).stdout.trim(),
     onChange: (state) => {
+        void hostLoginEnded().then((ended) => broadcast(HOST_LOGIN_CHANNEL, ended))
         if (state === 'ended') {
             appLog.event('terminal-host-login-ended')
-            // seen on the other Macs too: nobody may be at this one
             inbox.add({ sessionId: ABOUT_THIS_MAC, macName: thisMacName(), kind: 'other', text: hostLoginEndedInbox(thisMacName()), client: 'app' })
-        } else if (state === 'ok') inbox.forget(ABOUT_THIS_MAC)
-        void hostLoginEnded().then((ended) => broadcast(HOST_LOGIN_CHANNEL, ended))
+        } else inbox.forget(ABOUT_THIS_MAC)
     }
 })
-ptyDaemon.onConnection = (up) => void terminalHostLogin.connected(up)
+ptyDaemon.onConnection = (up) => void terminalHostLogin.connected(up).catch((error) => console.warn('[terminal-host-login]', error))
 terminalManager.setPtyDaemon(ptyDaemon, { spawnNew: keepSessionsAtStart })
 
 /** What the terminal host of an ended login holds; null while it is of this login, or that is not known. */
 async function hostLoginEnded(): Promise<HostLoginEnded | null> {
     if (terminalHostLogin.state !== 'ended') return null
     const hosted = await terminalManager.hostedShells()
-    const ids = new Set(hosted.map(({ id }) => id))
-    return { sessions: hosted.length, working: sessionActivityHere(terminalMirror, shownHookStatus, ids).working, fromOtherMacs: hosted.filter(({ from }) => from).length }
+    if (terminalHostLogin.state !== 'ended') return null
+    if (!hosted) return { ending: null }
+    // a remote session's tmux runs on at its host
+    const inApp = terminalManager.sessionsInApp().filter((id) => !sessionById(id)?.remote)
+    const ids = new Set([...hosted.map(({ id }) => id), ...inApp].filter((id) => !endedSessions.holds(id)))
+    const { working, unseen } = sessionActivityHere(terminalMirror, shownHookStatus, ids)
+    return { ending: { sessions: ids.size, working, unseen, fromOtherMacs: hosted.filter(({ from }) => from).length } }
 }
 
 /** os.userInfo() throws when the account has no passwd entry; a report must still go out. */
@@ -834,19 +838,18 @@ async function quitAndKeep(watch: QuitWatch, messagesTold: number): Promise<void
     app.quit()
 }
 
-/** Runs once, however often a quit is asked meanwhile. `reopen`: other Macs' sessions here end too, so that no terminal host is left. */
-async function endAllAndQuit({ reopen = false } = {}): Promise<void> {
+/** Runs once, however often a quit is asked meanwhile. */
+async function endAllAndQuit(): Promise<void> {
     if (quitPhase === 'ending') return
     quitPhase = 'ending'
     try {
         await saveHistoryBeforeQuit()
         terminalManager.startsNoMore = true
-        await terminalManager.killAll({ endForeign: reopen })
+        await terminalManager.killAll()
     } catch (error) {
         console.error('[quit] could not finish before quitting', error)
     }
     quitPhase = 'ended'
-    if (reopen) app.relaunch()
     app.quit()
 }
 
@@ -855,12 +858,36 @@ async function askThenReopen(): Promise<void> {
     if (!ended || quitPhase !== 'open') return
     quitPhase = 'asking'
     const dialogIcon = nativeImage.createFromPath(logoIcon)
-    const { response } = await dialog.showMessageBox({
-        type: 'question', title: 'Reopen CLI Manager', ...reopenDialogFor(ended, conversationService.messagesHeld()), icon: dialogIcon.isEmpty() ? undefined : dialogIcon
-    }).catch(() => ({ response: 0 }))
-    if (quitPhase !== 'asking') return
-    quitPhase = 'open'
-    if (response === 1) await endAllAndQuit({ reopen: true })
+    const look = { title: 'Reopen CLI Manager', icon: dialogIcon.isEmpty() ? undefined : dialogIcon }
+    const { response } = await dialog.showMessageBox({ type: 'question', ...look, ...reopenDialogFor(ended.ending, conversationService.messagesHeld()) }).catch(() => ({ response: 0 }))
+    if (response === 1) {
+        await endAllAndReopen({
+            stillEnded: async () => (await terminalHostLogin.stillEnded()) && quitPhase === 'asking',
+            saveHistory: () => {
+                quitPhase = 'ending'
+                terminalManager.startsNoMore = true
+                return saveHistoryBeforeQuit()
+            },
+            endHost: () => terminalManager.endHost(),
+            stay: () => {
+                quitPhase = 'asking'
+                terminalManager.startsNoMore = false
+                void dialog.showMessageBox({ type: 'warning', ...look, ...HOST_STAYED_DIALOG })
+            },
+            endRest: () => terminalManager.killAll().catch((error) => console.error('[reopen] could not end all', error)),
+            open: () => {
+                quitPhase = 'ended'
+                // Squirrel puts the update in when the app goes, and opens it; relaunch() would open the old one under it.
+                if (updateReady) {
+                    sendUpdateStatus('installing')
+                    return autoUpdater.quitAndInstall()
+                }
+                app.relaunch()
+                app.quit()
+            }
+        })
+    }
+    if (quitPhase === 'asking') quitPhase = 'open'
 }
 
 async function saveHistoryBeforeQuit(): Promise<void> {
@@ -1770,7 +1797,8 @@ const hostCatalog: HostCatalog = new HostCatalog({
         hookShare.seen(id, mark)
         if (quickReplySource.from?.id === id) void quickReplySource.look()
     },
-    onAppLook: (mac, look) => (look === 'gone' ? stoppedMacs.forget(mac.id) : stoppedMacs.saw(mac, look)),
+    onAppLook: (mac, look) => stoppedMacs.saw(mac, look),
+    onMacsListed: (ids) => stoppedMacs.only(ids),
     group: { shares: (macId) => macGroup.shares(macId), members: () => macGroup.members(), mark: () => macGroup.mark(), isAt: (macId, target) => macGroup.isAt(macId, target) },
     onOutside: () => dropNoticesOutside(),
     onLooked: () => {
@@ -7382,11 +7410,7 @@ app.whenReady().then(async () => {
     tidyAtStart('relations', () => sessionRelations.prune(existingSessionIds))
     tidyAtStart('recent-sessions', () => recentSessions.prune(existingSessionIds))
     tidyAtStart('tabs', () => sessionTabs.prune(existingSessionIds))
-    tidyAtStart('inbox', () => {
-        // said again if it still holds
-        inbox.forget(ABOUT_THIS_MAC)
-        inbox.prune(existingSessionIds)
-    })
+    tidyAtStart('inbox', () => inbox.prune(existingSessionIds))
     tidyAtStart('notices', () => notices.prune(existingSessionIds))
     noticeDelivery?.poke()
     tidyAtStart('finished', () => finishedSessions?.prune(existingSessionIds))
@@ -7860,6 +7884,8 @@ function sendUpdateStatus(status: string, data?: any) {
     })
 }
 
+let updateReady = false
+
 autoUpdater.on('checking-for-update', () => {
     console.log('Checking for update...')
     sendUpdateStatus('checking')
@@ -7882,11 +7908,13 @@ autoUpdater.on('download-progress', (progress) => {
 
 autoUpdater.on('update-downloaded', (info) => {
     console.log('Update downloaded:', info.version)
+    updateReady = true
     sendUpdateStatus('ready', { version: info.version })
 })
 
 autoUpdater.on('error', (err) => {
     console.error('Update error:', err)
+    updateReady = false
     sendUpdateStatus('error', { message: err.message })
 })
 

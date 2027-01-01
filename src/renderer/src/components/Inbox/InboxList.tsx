@@ -3,7 +3,8 @@ import { Check, CheckCheck, ChevronDown, ChevronRight, Trash2 } from 'lucide-rea
 import clsx from 'clsx'
 import type { TerminalSession } from '../../../../shared/types'
 import { ownerMacName } from '../../../../shared/sharedCrons'
-import type { InboxRow } from '../../../../shared/sharedInbox'
+import { ABOUT_THIS_MAC, type InboxRow } from '../../../../shared/sharedInbox'
+import { showHostLoginEnded } from '../../utils/showHostLoginEnded'
 import { jobMatches } from '../LoopDashboard/jobSearch'
 import { OwnerMacMark } from '../LoopDashboard/OwnerCrons'
 import { useElementWidth } from '../SystemMonitor/useElementWidth'
@@ -75,7 +76,10 @@ export function InboxList({ requests, sessions, picked, pick, find, query, setQu
         return (
             <li key={r.id} className="relative">
                 <ListRow data-inbox-request={r.id} data-read={!!r.readAt} selected={r.id === picked}
-                    title={`${label} — ${r.text}\n${time}`} onClick={() => pick(r.id)}
+                    title={`${label} — ${r.text}\n${time}`} onClick={() => {
+                        pick(r.id)
+                        if (r.sessionId === ABOUT_THIS_MAC) showHostLoginEnded()
+                    }}
                     className={clsx('!h-auto !items-start rounded-md py-2', stacked ? 'flex-col !gap-3 !px-1' : 'px-3', !stacked && !r.readAt && '!pr-10', r.readAt && r.id !== picked && 'opacity-60')}
                     leading={<Icon size={14} aria-label={label} className={clsx('mt-1 shrink-0', color)} />}>
                     <span className="min-w-0 w-full flex-1">

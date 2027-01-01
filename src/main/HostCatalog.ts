@@ -108,8 +108,10 @@ export interface HostCatalogDeps {
     ownBots?: BotCopiesDeps['ownBots']
     /** This Mac's name, as the others show it. */
     macName(): string
-    /** How the app on a Mac that is known took an exchange. `gone`: that Mac is not in the list any more. */
-    onAppLook?(mac: { id: string; name: string }, look: AppLook | 'gone'): void
+    /** How the app on a Mac that is known took an exchange. */
+    onAppLook?(mac: { id: string; name: string }, look: AppLook): void
+    /** The Macs the listed addresses are known to lead to. */
+    onMacsListed?(ids: ReadonlySet<string>): void
     dismissed(target: string): string[]
     /** The person's group (decision 0035): whom decision 0034's things are shared with, and the mark this Mac gives with every answer. */
     group?: { shares(macId: string): boolean; members(): string[]; mark(): string } & BotCopiesDeps['group']
@@ -370,6 +372,7 @@ export class HostCatalog {
     private async look(force: boolean): Promise<void> {
         const hosts = this.deps.hosts()
         this.forgetGone(new Set(hosts.map((host) => host.hostId)))
+        this.deps.onMacsListed?.(new Set(hosts.map((host) => this.leadsTo(host)).filter((id) => id !== null)))
         const now = this.now()
         if (this.store.forget(now)) this.markDirty(true)
         const looking = force || this.looking(now)
@@ -796,6 +799,7 @@ export class HostCatalog {
             if (macId) this.deps.onAppLook?.({ id: macId, name: host.name }, (error as { appStopped?: boolean } | null)?.appStopped ? 'stopped' : 'unknown')
             return
         }
+        if (macId) this.deps.onAppLook?.({ id: macId, name: host.name }, 'answers')
         if (answer.status === 404) return this.readLegacy(host, entry)
         if (answer.status !== 200) {
             failed()
@@ -867,7 +871,7 @@ export class HostCatalog {
         entry.catalog = 'ok'
         entry.catalogAt = now
         this.dirty = true
-        this.deps.onAppLook?.({ id: entry.macId, name: host.name }, 'answers')
+        if (entry.macId !== macId) this.deps.onAppLook?.({ id: entry.macId, name: host.name }, 'answers')
         if (this.deps.group?.isAt?.(entry.macId, host.target)) this.deps.hooksSeen?.(entry.macId, parsed.hooks)
     }
 
@@ -1013,7 +1017,6 @@ export class HostCatalog {
             const macId = this.entries.get(hostId)!.macId
             this.entries.delete(hostId)
             if (macId) this.away.delete(macId)
-            if (macId && ![...this.entries.values()].some((entry) => entry.macId === macId)) this.deps.onAppLook?.({ id: macId, name: '' }, 'gone')
             if (macId && this.store.forgetMac(macId)) this.markDirty(true)
             this.dirty = true
         }

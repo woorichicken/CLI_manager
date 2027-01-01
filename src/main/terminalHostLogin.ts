@@ -1,4 +1,4 @@
-import type { HostLoginEnded, TerminalHostLoginState } from '../shared/terminalHostLogin'
+import { workingNow, type SessionsToEnd, type TerminalHostLoginState } from '../shared/terminalHostLogin'
 
 /** Read again after this long before it is believed: a login that is still coming up answers a moment later. */
 const SURE_AFTER_MS = 3_000
@@ -49,12 +49,25 @@ export class TerminalHostLogin {
         for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
             if (attempt > 0) await wait(SURE_AFTER_MS)
             if (asked !== this.asking) return
-            const [inHost, here] = await Promise.all([this.deps.whoInHost(), this.deps.whoHere()].map((name) => name.catch(() => null)))
+            const seen = await this.look()
             if (asked !== this.asking) return
-            const seen = judgeHostLogin(inHost, here, this.deps.uid)
             if (seen === 'ok' || (seen === 'ended' && endedBefore)) return this.set(seen)
             endedBefore = seen === 'ended'
         }
+    }
+
+    /** Asked once more right before all is ended for it: another host may be there by now, or none that answers. */
+    async stillEnded(): Promise<boolean> {
+        const asked = this.asking
+        const seen = await this.look()
+        if (asked !== this.asking) return false
+        if (seen !== 'ended') this.set(seen)
+        return this.current === 'ended'
+    }
+
+    private async look(): Promise<TerminalHostLoginState> {
+        const [inHost, here] = await Promise.all([this.deps.whoInHost(), this.deps.whoHere()].map((name) => name.catch(() => null)))
+        return judgeHostLogin(inHost, here, this.deps.uid)
     }
 
     private set(state: TerminalHostLoginState): void {
@@ -64,13 +77,38 @@ export class TerminalHostLogin {
     }
 }
 
+export interface ReopenSteps {
+    stillEnded(): Promise<boolean>
+    saveHistory(): Promise<void>
+    endHost(): Promise<boolean>
+    /** The host did not go: opened again, the app would be back in it. */
+    stay(): void
+    endRest(): Promise<void>
+    open(): void
+}
+
+export async function endAllAndReopen(steps: ReopenSteps): Promise<void> {
+    if (!(await steps.stillEnded())) return
+    await steps.saveHistory()
+    if (!(await steps.endHost())) return steps.stay()
+    await steps.endRest()
+    steps.open()
+}
+
 const count = (n: number, one: string, more: string): string => `${n} ${n === 1 ? one : more}`
 
-export function reopenDialogFor({ sessions, working, fromOtherMacs }: HostLoginEnded, messagesHeld: number): { message: string; detail: string; buttons: string[]; defaultId: number; cancelId: number } {
+export function reopenDialogFor(ending: SessionsToEnd | null, messagesHeld: number): { message: string; detail: string; buttons: string[]; defaultId: number; cancelId: number } {
     const detail = [
-        `${count(sessions, 'session ends', 'sessions end')}${working > 0 ? `, ${working} of them working now` : ''}. CLI Manager opens again by itself: agents go on with their conversation, and every other terminal starts a new shell.`
+        ending ? `${count(ending.sessions, 'session ends', 'sessions end')}. ${workingNow(ending)}` : 'Every session ends. How many there are, and whether they are working, is not known: the background process that runs them did not say.',
+        'CLI Manager then opens again by itself. Agents with a saved conversation pick it up; every other terminal starts a new shell.'
     ]
-    if (fromOtherMacs > 0) detail.push(`${count(fromOtherMacs, 'session', 'sessions')} that other Macs opened here ${fromOtherMacs === 1 ? 'ends' : 'end'} too. Press Enter in ${fromOtherMacs === 1 ? 'it' : 'them'} there to start again.`)
+    if (ending?.fromOtherMacs) detail.push(`${count(ending.fromOtherMacs, 'of them was', 'of them were')} opened here by other Macs.`)
     if (messagesHeld > 0) detail.push(`${count(messagesHeld, 'message in Chat has', 'messages in Chat have')} not been sent and will be lost.`)
     return { message: 'End all sessions and reopen CLI Manager?', detail: detail.join('\n\n'), buttons: ['Cancel', 'End All and Reopen'], defaultId: 0, cancelId: 0 }
+}
+
+export const HOST_STAYED_DIALOG = {
+    message: 'CLI Manager was not reopened',
+    detail: 'The background process that runs your sessions did not end, and opening again would lead back to it. What still runs in it is not known. Try again, or restart this Mac.',
+    buttons: ['OK']
 }

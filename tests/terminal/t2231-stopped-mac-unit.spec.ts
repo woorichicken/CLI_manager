@@ -24,7 +24,6 @@ function watch({ enabled = true } = {}) {
 test('T2231 said once after some minutes, taken back by the next answer, and said again the next time', () => {
     const { macs, said, after } = watch()
     macs.saw(MINI, 'answers')
-    said.length = 0
     macs.saw(MINI, 'stopped')
     after(STOPPED_FOR_MS - 1)
     macs.saw(MINI, 'stopped')
@@ -49,7 +48,23 @@ test('T2231 not for a Mac that cannot be reached, one that restarted, one never 
         asleep.after(60_000)
         asleep.macs.saw(MINI, 'unknown')
     }
-    expect(asleep.said).toEqual(['-mac-mini'])
+    expect(asleep.said).toEqual([])
+
+    const between = watch()
+    for (const look of ['answers', 'stopped', 'unknown', 'stopped'] as const) {
+        between.macs.saw(MINI, look)
+        between.after(STOPPED_FOR_MS - 1)
+    }
+    between.macs.saw(MINI, 'stopped')
+    expect(between.said, 'what it did while out of reach does not count').toEqual([])
+    between.after(1)
+    between.macs.saw(MINI, 'stopped')
+    expect(between.said).toEqual(['+Mini'])
+    between.macs.only(new Set(['mac-mini']))
+    expect(between.said).toEqual(['+Mini'])
+    between.macs.only(new Set(['another-mac']))
+    between.macs.only(new Set())
+    expect(between.said, 'its address leads elsewhere, or it was removed').toEqual(['+Mini', '-mac-mini'])
 
     const restarted = watch()
     restarted.macs.saw(MINI, 'answers')
@@ -58,7 +73,7 @@ test('T2231 not for a Mac that cannot be reached, one that restarted, one never 
     restarted.macs.saw(MINI, 'answers')
     restarted.after(STOPPED_FOR_MS)
     restarted.macs.saw(MINI, 'stopped')
-    expect(restarted.said).toEqual(['-mac-mini'])
+    expect(restarted.said).toEqual([])
 
     for (const quiet of [watch(), watch({ enabled: false })]) {
         quiet.macs.saw(MINI, 'stopped')
@@ -71,7 +86,7 @@ test('T2231 not for a Mac that cannot be reached, one that restarted, one never 
     off.macs.saw(MINI, 'stopped')
     off.after(STOPPED_FOR_MS)
     off.macs.saw(MINI, 'stopped')
-    expect(off.said).toEqual(['-mac-mini'])
+    expect(off.said).toEqual([])
 })
 
 test('T2231 over ssh: an app that went away is told from one that was quit and from a Mac that does not answer', async () => {
@@ -101,7 +116,8 @@ test('T2231 over ssh: an app that went away is told from one that was quit and f
 test('T2231 the look at the other Macs tells which Mac, and a Mac taken out of the list goes', async () => {
     const macs = new CatalogNet()
     const looks: string[] = []
-    macs.extras = (mac) => (mac.name === 'book' ? { onAppLook: ({ id }, look) => looks.push(`${id} ${look}`) } : {})
+    let listed: string[] = []
+    macs.extras = (mac) => (mac.name === 'book' ? { onAppLook: ({ id }, look) => looks.push(`${id} ${look}`), onMacsListed: (ids) => { listed = [...ids] } } : {})
     const book = macs.add('book')
     const mini = macs.add('mini')
     macs.link('book', 'mini')
@@ -119,24 +135,27 @@ test('T2231 the look at the other Macs tells which Mac, and a Mac taken out of t
     expect(await look(null)).toEqual([`${id} answers`])
     expect(await look(new RemoteApiError(409, 'remote_api_off', 'gone', undefined, false, true))).toEqual([`${id} stopped`])
     expect(await look(new RemoteApiError(502, 'ssh_failed', 'asleep'))).toEqual([`${id} unknown`])
+    expect(listed).toEqual([id])
+    macs.add('other')
+    book.hosts[0] = { ...book.hosts[0], target: 'other' }
+    await look(null)
+    expect(listed, 'the entry leads to another Mac').toEqual([])
     book.hosts = []
-    expect(await look(null)).toEqual([`${id} gone`])
+    await look(null)
+    expect(listed).toEqual([])
 })
 
-test('T2231 a request about a Mac has no session, survives a start, and only the one about this Mac goes to the others', () => {
+test('T2231 a request about a Mac is of this run and of this Mac: a start drops it, and no other Mac is given it', () => {
     const kept = new Map<string, unknown>()
     const inbox = new InboxStore({ get: (key: string) => kept.get(key), set: (key: string, value: unknown) => void kept.set(key, value) } as never)
-    inbox.add({ sessionId: aboutMac('mac-mini'), macName: 'Mini', kind: 'other', text: 'Mini stopped', client: 'app' }, 1)
-    inbox.add({ sessionId: ABOUT_THIS_MAC, macName: 'Book', kind: 'other', text: 'Book was logged out', client: 'app' }, 2)
-    inbox.add({ sessionId: 's-gone', kind: 'review', text: 'Look', client: 'clim' }, 3)
-    inbox.prune(new Set(), 4)
-    expect(inbox.list().map((r) => r.macName)).toEqual(['Book', 'Mini'])
+    inbox.add({ sessionId: 's-1', kind: 'review', text: 'Look', client: 'clim' }, 1)
+    inbox.add({ sessionId: aboutMac('mac-mini'), macName: 'Mini', kind: 'other', text: 'Mini stopped', client: 'app' }, 2)
+    inbox.add({ sessionId: ABOUT_THIS_MAC, macName: 'Book', kind: 'other', text: 'Book was logged out', client: 'app' }, 3)
 
     const none = { workspaces: new Map(), sessions: new Map() }
-    const sources: SharedWorkSources = { crons: () => [], checklists: () => [], loops: () => ({ projects: [], sessions: [] }) as never, loopRunning: () => false, inbox: () => inbox.list(), names: () => none, homeDir: '/Users/me', mask: (text) => text } as SharedWorkSources
-    const shared = new SharedWorkRows(sources).rows(5).filter((item) => item.kind === 'inbox')
-    expect(shared).toMatchObject([{ sessionId: ABOUT_THIS_MAC, sessionName: 'Book', text: 'Book was logged out' }])
+    const sources = { crons: () => [], checklists: () => [], loops: () => ({ projects: [], sessions: [] }) as never, loopRunning: () => false, inbox: () => inbox.list(), names: () => none, homeDir: '/Users/me', mask: (text: string) => text } as SharedWorkSources
+    expect(new SharedWorkRows(sources).rows(5).map((item) => (item as { text?: string }).text)).toEqual(['Look'])
 
-    inbox.forget(aboutMac('mac-mini'))
-    expect(inbox.list().map((r) => r.macName)).toEqual(['Book'])
+    inbox.prune(new Set(['s-1']), 4)
+    expect(inbox.list().map((r) => r.text)).toEqual(['Look'])
 })

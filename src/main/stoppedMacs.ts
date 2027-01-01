@@ -32,12 +32,11 @@ export class StoppedMacs {
         const { id, name } = mac
         if (look === 'answers') {
             this.since.delete(id)
-            // the first answer also takes back what an earlier run of this app said
-            const mayBeTold = this.told.delete(id) || !this.answered.has(id)
             this.answered.add(id)
-            if (mayBeTold) this.deps.takeBack(id)
+            if (this.told.delete(id)) this.deps.takeBack(id)
             return
         }
+        if (look === 'unknown') this.since.delete(id)
         if (look === 'unknown' || !this.answered.has(id) || this.told.has(id)) return
         const now = (this.deps.now ?? Date.now)()
         const since = this.since.get(id)
@@ -50,10 +49,12 @@ export class StoppedMacs {
         this.deps.tell(mac, stoppedText(name))
     }
 
-    /** That Mac is in the list no more. */
-    forget(id: string): void {
-        this.since.delete(id)
-        this.told.delete(id)
-        if (this.answered.delete(id)) this.deps.takeBack(id)
+    /** The Macs the list leads to now: of another one nothing would take the line back. */
+    only(ids: ReadonlySet<string>): void {
+        for (const id of [...this.answered].filter((known) => !ids.has(known))) {
+            this.answered.delete(id)
+            this.since.delete(id)
+            if (this.told.delete(id)) this.deps.takeBack(id)
+        }
     }
 }

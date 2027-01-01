@@ -601,6 +601,16 @@ export class PtyDaemonClient {
         // Fresh spawns only: an attach still goes to the daemon that holds the session (Orca degraded routing).
         if (this.failure && Date.now() < this.failure.until) throw this.failure.error
         await this.ensure()
+        try {
+            return await this.start(request)
+        } catch (refused) {
+            // Connected but silent: the next new terminals do not wait for it either.
+            if (refused instanceof PtyDaemonSpawnError && refused.reason === 'timeout') this.failure = { error: refused, until: Date.now() + RETRY_AFTER_FAILURE_MS, unreached: false }
+            throw refused
+        }
+    }
+
+    private async start(request: Omit<Extract<ClientMessage, { t: 'spawn' }>, 't' | 'rid'>): Promise<DaemonPty> {
         // Registered before asking, under its own incarnation: the first output can arrive in the same read as the reply,
         // and whatever an earlier pty under this id still has in flight is not this one's.
         const gen = randomBytes(8).toString('hex')
@@ -613,10 +623,7 @@ export class PtyDaemonClient {
             // itself (R8). The kill names this incarnation, so it ends that one and never another app's pty under the
             // same id (second review #4; Orca fenced termination). Messages keep their order: it lands after the spawn.
             if (reply.error === 'timeout') this.send({ t: 'kill', id: request.id, gen })
-            const refused = new PtyDaemonSpawnError(request.id, reply.error)
-            // Connected but silent: the next new terminals do not wait for it either.
-            if (reply.error === 'timeout') this.failure = { error: refused, until: Date.now() + RETRY_AFTER_FAILURE_MS, unreached: false }
-            throw refused
+            throw new PtyDaemonSpawnError(request.id, reply.error)
         }
         ;(p as { pid: number }).pid = reply.pid!
         return p
@@ -625,7 +632,8 @@ export class PtyDaemonClient {
     /** What a program prints when this daemon runs it, trimmed; null when it is not connected or gives no answer in time. */
     async outputOf(file: string, args: string[]): Promise<string | null> {
         if (!this.connected) return null
-        const pty = await this.spawn({ id: ASK_ID_PREFIX + randomBytes(8).toString('hex'), file, args, cwd: '/', cols: 80, rows: 24, env: { PATH: '/usr/bin:/bin' } })
+        const pty = await this.start({ id: ASK_ID_PREFIX + randomBytes(8).toString('hex'), file, args, cwd: '/', cols: 80, rows: 24, env: { PATH: '/usr/bin:/bin' } }).catch(() => null)
+        if (!pty) return null
         return new Promise((resolve) => {
             let said = ''
             const timer = setTimeout(() => {
@@ -794,12 +802,23 @@ export class PtyDaemonClient {
         ])
     }
 
-    /** The app is going away; the daemon and its ptys stay. */
+    /** As `shutdown`, other Macs' ptys too. False when the daemon's process is still there some seconds later, or was not known. */
+    async end(): Promise<boolean> {
+        const pid = this.daemon?.pid
+        if (!pid) return false
+        await this.shutdown()
+        await waitForExit(pid, SHUTDOWN_WAIT_MS)
+        return !pidAlive(pid)
+    }
+
+    /** The app is going away, or lets go of a daemon that runs nothing for it; the daemon and its ptys stay. */
     disconnect(): void {
+        const wasConnected = this.connected
         this.closed = true
         this.socket?.end()
         this.socket = null
         this.daemon = null
+        if (wasConnected && !this.options.transport) this.onConnection?.(false)
     }
 
     /** @internal */
@@ -1199,7 +1218,10 @@ export class PtyDaemonClient {
                     answer({ t: 'reply', rid: 0, ok: false, error: 'disconnected' })
                 }
                 this.pending.clear()
-                const lost = [...this.ptys.values()]
+                const held = [...this.ptys.values()]
+                const isAsk = (p: DaemonPty): boolean => p.id.startsWith(ASK_ID_PREFIX)
+                for (const ask of held.filter(isAsk)) ask.emitExit({ exitCode: -1 })
+                const lost = held.filter((p) => !isAsk(p))
                 for (const p of lost) p.away = true
                 this.ptys.clear()
                 void this.recover(lost, generation)

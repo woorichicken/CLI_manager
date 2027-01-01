@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { judgeHostLogin, reopenDialogFor, TerminalHostLogin } from '../../src/main/terminalHostLogin'
+import { endAllAndReopen, judgeHostLogin, reopenDialogFor, TerminalHostLogin } from '../../src/main/terminalHostLogin'
 import { workingNow } from '../../src/shared/terminalHostLogin'
 
 /** T2230 — the terminal host outlived a log-out of the Mac: when that is said, and when it is not. No Electron. */
@@ -65,18 +65,54 @@ test('T2230 an answer about a host that is not connected any more is dropped', a
     expect(login.state).toBe('unknown')
 })
 
-test('T2230 the words before anything ends say how many, and how many of them work', () => {
-    expect(workingNow({ sessions: 12, working: 3 })).toBe('3 of 12 are working now.')
-    expect(workingNow({ sessions: 12, working: 1 })).toBe('1 of 12 is working now.')
-    expect(workingNow({ sessions: 12, working: 0 })).toBe('None of them is working now.')
+test('T2230 right before all is ended the host is asked again: only one that is still of the ended login goes', async () => {
+    const same = watch(['501'])
+    await same.login.connected(true)
+    expect(await same.login.stillEnded()).toBe(true)
+    expect(same.told).toEqual(['ended'])
 
-    const busy = reopenDialogFor({ sessions: 12, working: 3, fromOtherMacs: 2 }, 1)
-    expect(busy.detail).toContain('12 sessions end, 3 of them working now.')
-    expect(busy.detail).toContain('2 sessions that other Macs opened here end too.')
+    for (const [now, state] of [['sam', 'ok'], [null, 'unknown']] as const) {
+        const other = watch(['501', '501', now])
+        await other.login.connected(true)
+        expect(await other.login.stillEnded()).toBe(false)
+        expect(other.told).toEqual(['ended', state])
+    }
+
+    const letGo = watch(['501'])
+    await letGo.login.connected(true)
+    const asked = letGo.login.stillEnded()
+    await letGo.login.connected(false)
+    expect(await asked).toBe(false)
+})
+
+test('T2230 the app opens again only after the host is gone, and nothing ends when it is another one', async () => {
+    const run = async (stillEnded: boolean, hostEnds: boolean): Promise<string[]> => {
+        const done: string[] = []
+        const step = (name: string) => async () => void done.push(name)
+        await endAllAndReopen({
+            stillEnded: async () => stillEnded, saveHistory: step('save'), endHost: async () => { done.push('end host'); return hostEnds },
+            stay: () => done.push('stay'), endRest: step('end rest'), open: () => done.push('open')
+        })
+        return done
+    }
+    expect(await run(true, true)).toEqual(['save', 'end host', 'end rest', 'open'])
+    expect(await run(true, false)).toEqual(['save', 'end host', 'stay'])
+    expect(await run(false, true)).toEqual([])
+})
+
+test('T2230 the words before anything ends say what is known, and no number where there is none', () => {
+    expect(workingNow({ sessions: 12, working: 3, unseen: 0 })).toBe('3 of 12 working now.')
+    expect(workingNow({ sessions: 12, working: 0, unseen: 0 })).toBe('None is working now.')
+    expect(workingNow({ sessions: 12, working: 2, unseen: 1 })).toBe('2 working now, 1 cannot be told.')
+    expect(workingNow({ sessions: 1, working: 0, unseen: 1 })).toBe('0 working now, 1 cannot be told.')
+
+    const busy = reopenDialogFor({ sessions: 12, working: 3, unseen: 0, fromOtherMacs: 2 }, 1)
+    expect(busy.detail).toContain('12 sessions end. 3 of 12 working now.')
+    expect(busy.detail).toContain('2 of them were opened here by other Macs.')
     expect(busy.detail).toContain('1 message in Chat has not been sent and will be lost.')
-    expect(busy.buttons[busy.defaultId]).toBe('Cancel')
-    expect(busy.buttons[busy.cancelId]).toBe('Cancel')
+    expect([busy.buttons[busy.defaultId], busy.buttons[busy.cancelId]]).toEqual(['Cancel', 'Cancel'])
 
-    const quiet = reopenDialogFor({ sessions: 1, working: 0, fromOtherMacs: 0 }, 0)
-    expect(quiet.detail).toBe('1 session ends. CLI Manager opens again by itself: agents go on with their conversation, and every other terminal starts a new shell.')
+    const silent = reopenDialogFor(null, 0)
+    expect(silent.detail).toContain('is not known')
+    expect(silent.detail).not.toMatch(/\d/)
 })

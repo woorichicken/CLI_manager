@@ -297,11 +297,20 @@ keychain, new shells included. Only ending the host helps. `src/main/terminalHos
 - **Asked whenever the app connects to a host**, which is when it can have changed: a login never ends under a running app.
   It goes through an ordinary `spawn`, so a host from before this release — the one that outlived the update — is asked too.
 - **Anything else says nothing**: no answer, another answer, an app that gets no name either.
-- **Said in** a band in the main window, the phone's list, `terminalHostLogin` in `GET /v1/health`, and one Inbox line that
-  the other Macs show as well, as nobody may be sitting at this one.
-- **«End all and reopen…»** asks first, with how many sessions end and how many of them work. It ends other Macs' sessions
-  here too: left running they would keep the broken host. Then the app opens by itself (`app.relaunch`). Only on the Mac:
-  the phone says where to press.
+- **Asking harms no session**: the question is in no list of sessions, is not attached to again after a dropped
+  connection, and one that gets no answer does not send new sessions into the app, as a spawn that timed out does.
+- **Said in** a band in the main window, the phone's list, `terminalHostLogin` in `GET /v1/health`, and a line in this
+  Mac's Inbox, which also brings back a band that was hidden. All of it goes when the host is let go of or replaced. The
+  other Macs are not given the line: an app from before this release would offer to open a session that does not exist.
+- **«End all and reopen…»** first says how many sessions end, the app's own shells included, how many of them work, and of
+  how many that cannot be told (no screen is read here). A host that does not list them: no number. It ends other Macs'
+  sessions here too: left running they would keep the broken host.
+- **Then the host is asked once more**, and nothing ends unless it is still one of an ended login.
+- **The app opens again only after the host's process is gone.** One that stays is said, and the app stays open: started
+  again it would be back in it.
+- **An update that is ready** opens the app instead (`quitAndInstall`). Read in electron-updater and not run on an installed
+  app: with `autoInstallOnAppQuit` Squirrel waits for the app to go, and `app.relaunch()` would open the old one under it.
+- Only on the Mac: the phone says where to press.
 
 T2230.
 

@@ -62,7 +62,7 @@ async function startHost(userData: string, loginEnded: boolean): Promise<void> {
     client.disconnect()
 }
 
-async function launch(loginEnded: boolean): Promise<{ c: LaunchResult; home: string; daemonPid: number; othersPid: number }> {
+async function launch(loginEnded: boolean, keepSessions = true): Promise<{ c: LaunchResult; home: string; daemonPid: number; othersPid: number }> {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t2230-'))
     dirs.push(home)
     const tailscale = path.join(home, 'tailscale-status.json')
@@ -70,7 +70,7 @@ async function launch(loginEnded: boolean): Promise<{ c: LaunchResult; home: str
     ctx = await launchAppWithWorkspaces(
         [{ id: 'w-t2230', name: 'Shop', path: home, sessions: [{ id: 's-t2230-build', name: 'Checkout build' }, { id: 's-t2230-plan', name: 'Plan' }] }],
         {
-            settings: { keepSessionsAcrossRestarts: true, controlApi: { enabled: true, port: 0 }, phone: { enabled: true, port: 0 }, showHomeWorkspace: false },
+            settings: { keepSessionsAcrossRestarts: keepSessions, controlApi: { enabled: true, port: 0 }, phone: { enabled: true, port: 0 }, showHomeWorkspace: false },
             env: { CLIMANAGER_HOME: path.join(home, 'clim'), CLIMANAGER_PHONE_TAILSCALE_STATUS: tailscale },
             beforeLaunch: (userData) => startHost(userData, loginEnded)
         }
@@ -79,11 +79,14 @@ async function launch(loginEnded: boolean): Promise<{ c: LaunchResult; home: str
     return { c: ctx, home, daemonPid: pids[0], othersPid: pids[2] }
 }
 
-async function hostLoginInHealth(home: string): Promise<string> {
+async function api(home: string, method: string, route: string): Promise<Response> {
     const { url, token } = JSON.parse(fs.readFileSync(path.join(home, 'clim/control-api.json'), 'utf8')) as { url: string; token: string }
-    const answer = await fetch(`${url}/v1/health`, { headers: { Authorization: `Bearer ${token}` } })
-    return (await answer.json()).terminalHostLogin
+    return fetch(url + route, { method, headers: { Authorization: `Bearer ${token}` } })
 }
+
+const hostLoginInHealth = async (home: string): Promise<string> => (await (await api(home, 'GET', '/v1/health')).json()).terminalHostLogin
+
+const told = (c: LaunchResult) => c.page.evaluate(() => window.api.getInbox().then((rows) => rows.map((row) => [row.sessionId, row.text])))
 
 async function openPhone(c: LaunchResult): Promise<Page> {
     await expect.poll(() => c.page.evaluate(() => window.api.getPhoneState().then((s) => s.running)), { timeout: 15_000 }).toBe(true)
@@ -118,15 +121,23 @@ test('T2230 app: a terminal host of an ended login is named, and «End all and r
         return shot(await openPhone(c), 'phone-390')
     }
     await expect(band).toBeVisible({ timeout: 30_000 })
-    await expect(c.page.getByTestId('host-login-working')).toHaveText('None of them is working now.')
+    await expect(c.page.getByTestId('host-login-working')).toHaveText('0 working now, 1 cannot be told.')
     expect(await hostLoginInHealth(home)).toBe('ended')
     await shot(c.page, 'mac-1200')
-    const told = () => c.page.evaluate(() => window.api.getInbox().then((rows) => rows.map((row) => [row.sessionId, row.text])))
-    expect(await told()).toEqual([['about-mac_this', expect.stringContaining('was logged out while its sessions kept running')]])
+    expect(await told(c)).toEqual([['about-mac_this', expect.stringContaining('was logged out while its sessions kept running')]])
     const phone = await openPhone(c)
     await expect(phone.getByTestId('phone-host-login-ended')).toBeVisible()
     await shot(phone, 'phone-390')
+    await phone.getByTestId('phone-inbox-button').click()
+    await expect(phone.getByTestId('phone-inbox-about-mac')).toContainText('was logged out')
+    await expect(phone.getByTestId('phone-inbox-open')).toHaveCount(0)
     await phone.close()
+
+    await band.getByRole('button', { name: 'Hide' }).click()
+    await expect(band).toHaveCount(0)
+    await c.page.getByTestId('inbox-button').first().click()
+    await c.page.locator('[data-inbox-request]').click()
+    await expect(band, 'its line in the Inbox brings it back').toBeVisible()
 
     const reopened = path.join(home, 'reopened')
     await c.app.evaluate(({ app, dialog }, file) => {
@@ -143,8 +154,8 @@ test('T2230 app: a terminal host of an ended login is named, and «End all and r
     await c.page.getByTestId('host-login-reopen').click()
     await expect.poll(() => c.app.evaluate(() => (globalThis as unknown as { __asked: string[] }).__asked)).toHaveLength(1)
     const [said] = await c.app.evaluate(() => (globalThis as unknown as { __asked: string[] }).__asked)
-    expect(said).toContain('3 sessions end.')
-    expect(said).toContain('1 session that other Macs opened here ends too.')
+    expect(said).toContain('3 sessions end. 0 working now, 1 cannot be told.')
+    expect(said).toContain('1 of them was opened here by other Macs.')
     expect(alive(daemonPid) && alive(othersPid), 'Cancel ends nothing').toBe(true)
 
     const gone = new Promise((resolve) => c.app.process().once('exit', resolve))
@@ -153,6 +164,41 @@ test('T2230 app: a terminal host of an ended login is named, and «End all and r
     await gone
     expect(fs.existsSync(reopened)).toBe(true)
     await expect.poll(() => alive(daemonPid) || alive(othersPid), { timeout: 15_000 }).toBe(false)
+})
+
+test('T2230 app: with the switch off the app\'s own shells are counted too, and letting the host go takes the words back', async () => {
+    test.skip(BEFORE_ONLY)
+    test.setTimeout(90_000)
+    const { c, home } = await launch(true, false)
+    await expect(c.page.getByTestId('host-login-ended')).toBeVisible({ timeout: 30_000 })
+    await expect.poll(() => c.page.evaluate(() => window.api.getTerminalHostLoginEnded())).toMatchObject({ ending: { sessions: 3, unseen: 1, fromOtherMacs: 1 } })
+    expect((await api(home, 'DELETE', '/v1/sessions/s-t2230-build')).status).toBe(200)
+    await expect(c.page.getByTestId('host-login-ended')).toHaveCount(0, { timeout: 15_000 })
+    expect(await hostLoginInHealth(home)).toBe('unknown')
+    expect(await told(c)).toEqual([])
+})
+
+test('T2230 a host that is slow to say keeps its sessions, and one that does not go is not taken for gone', async () => {
+    test.skip(BEFORE_ONLY)
+    test.setTimeout(90_000)
+    const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t2230-slow-'))
+    dirs.push(userData)
+    await startHost(userData, false)
+    const client = new PtyDaemonClient(ptyDaemonPaths(userData), { execPath: electronBinary, entry: path.join(APP_ROOT, 'out/main/ptyDaemon.js') })
+    await client.ensure()
+    const daemon = client.daemon!.pid
+    process.kill(daemon, 'SIGSTOP')
+    expect(await client.outputOf('/bin/echo', ['hi'])).toBeNull()
+    process.kill(daemon, 'SIGCONT')
+    const next = await client.spawn({ id: 's-next', file: '/bin/sh', args: ['-c', 'exec sleep 600'], cwd: '/', cols: 80, rows: 24, env: { PATH: '/usr/bin:/bin' } })
+    expect(alive(next.pid), 'the next session starts in the host').toBe(true)
+
+    process.kill(daemon, 'SIGSTOP')
+    expect(await client.end()).toBe(false)
+    process.kill(daemon, 'SIGCONT')
+    await expect.poll(() => alive(daemon), { timeout: 10_000 }).toBe(false)
+    expect(await client.end(), 'not known any more').toBe(false)
+    client.disconnect()
 })
 
 test('T2230 what the host is asked is no session, while it runs too', async () => {
@@ -169,8 +215,9 @@ test('T2230 what the host is asked is no session, while it runs too', async () =
     }
     expect(await asked).toBe('heard')
     expect(await client.outputOf('/bin/sh', ['-c', 'echo no; exit 3'])).toBeNull()
-    client.disconnect()
+    expect(await client.end()).toBe(true)
     expect(await client.outputOf('/bin/sh', ['-c', 'echo late'])).toBeNull()
+    client.disconnect()
 })
 
 test('T2230 app: a terminal host of this login says nothing', async () => {

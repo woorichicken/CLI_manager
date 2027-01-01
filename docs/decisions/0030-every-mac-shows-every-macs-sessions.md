@@ -192,13 +192,17 @@ opener gives it here (the catalog lists only what runs on its own Mac).
 and takes it away when that app answers again. Settings › Remote hosts «Tell me when CLI Manager stops on another Mac»
 (`tellWhenMacStops`).
 
-- **What counts**: ssh gets through, `control-api.json` is still there, and nothing listens at its port, for four minutes.
-  Quitting removes that file, so an app somebody quit, or whose Control API was turned off, is not reported.
+- **What counts**: ssh gets through, `control-api.json` is still there, and nothing listens at its port, at every look for
+  four minutes. A look that does not get through starts the count anew. Quitting removes that file, so an app somebody
+  quit, or whose Control API was turned off, is not reported.
+- **Looks come every ten seconds while a window shows, else every five minutes**: then it takes up to ten.
+- **Only Macs whose entry says that CLI Manager runs there**, as for the rest of this record.
 - **A Mac that is asleep, off or out of the network cannot be told apart** and gets no line: «Can't reach» in the sidebar
   stays all that is said of it.
-- **On by default**, because of those two: it speaks only of a crash, a kill, a lost login or a restart nobody logged in
-  after. Each Mac watches for itself, so the line is not shared (0034), or three Macs would each show it three times.
+- **On by default**, because of those: it speaks only of a crash, a kill, a lost login or a restart nobody logged in after.
+  Each Mac watches for itself, so the line is not shared (0034), or three Macs would each show it three times.
 - Only of an app that answered since this one started. Two names for one Mac make one line.
+- **The line goes** when that app answers, when no entry leads to that Mac any more, and when this app starts.
 
 T2231.
 

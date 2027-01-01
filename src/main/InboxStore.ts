@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto'
 import { INBOX_KINDS, InboxKind, InboxRequest } from '../shared/types'
 import { cutText } from '../shared/cutText'
-import { isAboutMac, type ReadRequest } from '../shared/sharedInbox'
+import type { ReadRequest } from '../shared/sharedInbox'
 import type { RelationStore } from './SessionRelations'
 
 export const INBOX_KEY = 'inbox'
@@ -176,7 +176,7 @@ export class InboxStore {
     prune(existingSessionIds: Set<string>, now = Date.now()): void {
         const all = this.all()
         const next = all.filter(
-            (r) => (existingSessionIds.has(r.sessionId) || isAboutMac(r)) && !(r.readAt && now - r.readAt > INBOX_READ_RETENTION_MS)
+            (r) => existingSessionIds.has(r.sessionId) && !(r.readAt && now - r.readAt > INBOX_READ_RETENTION_MS)
         )
         if (next.length !== all.length) this.save(next)
     }

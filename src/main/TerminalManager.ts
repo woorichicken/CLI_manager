@@ -1682,10 +1682,15 @@ export class TerminalManager {
         return [...this.daemonStartInput.keys(), ...[...ids].filter((id) => this.ptyOwner(id) === 'daemon')]
     }
 
-    /** Shells the terminal host runs now, also the ones no view here took over; [] when it is not connected (it is not started for this). */
-    async hostedShells(): Promise<Array<{ id: string; pid: number; name?: string; from?: string }>> {
-        if (!this.daemon?.connected) return []
-        return ((await this.daemon.list()) ?? []).filter((t) => !t.exited).map((t) => ({ id: t.id, pid: t.pid, name: t.meta?.name, from: t.meta?.from }))
+    /** Shells the terminal host runs now, also the ones no view here took over; null when it is not connected (it is not started for this) or gives no answer. */
+    async hostedShells(): Promise<Array<{ id: string; pid: number; name?: string; from?: string }> | null> {
+        if (!this.daemon?.connected) return null
+        return (await this.daemon.list())?.filter((t) => !t.exited).map((t) => ({ id: t.id, pid: t.pid, name: t.meta?.name, from: t.meta?.from })) ?? null
+    }
+
+    /** Ends the terminal host and all it runs, other Macs' sessions too; false when it is still there after that. */
+    async endHost(): Promise<boolean> {
+        return (await this.daemon?.end()) ?? false
     }
 
     /**
@@ -2225,7 +2230,7 @@ export class TerminalManager {
      * Kill all terminal processes
      */
     /** Resolves once the daemon confirmed it ended its ptys too (bounded) — quit after it, not before. */
-    killAll(options: { keepDaemonPtys?: boolean; endForeign?: boolean } = {}): Promise<void> {
+    killAll(options: { keepDaemonPtys?: boolean } = {}): Promise<void> {
         for (const [id, ptyProcess] of this.terminals) {
             // Updating the app: the daemon's ptys are the point of it (decision 0023) — let go of them, do not end them.
             if (options.keepDaemonPtys && (ptyProcess as Partial<DaemonPty>).owner === 'daemon') continue
@@ -2240,7 +2245,7 @@ export class TerminalManager {
         }
         let daemonEnded: Promise<void> = Promise.resolve()
         if (options.keepDaemonPtys) this.daemon?.disconnect()
-        else if (this.daemon) daemonEnded = this.daemon.shutdown({ keepForeign: !options.endForeign })
+        else if (this.daemon) daemonEnded = this.daemon.shutdown({ keepForeign: true })
         for (const client of this.remoteDaemons.values()) client.disconnect()
         for (const id of [...this.holds.keys()]) {
             this.clearHolds(id)
