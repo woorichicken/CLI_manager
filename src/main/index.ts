@@ -584,7 +584,8 @@ const listTerminals = (): TerminalLookupEntry[] => {
     )
 }
 
-const agentStatusResolver = new AgentStatusResolver(listTerminals)
+let isDetachedClaude = (_terminalId: string, _conversation: string): boolean => false
+const agentStatusResolver = new AgentStatusResolver(listTerminals, (id, conversation) => isDetachedClaude(id, conversation))
 
 const getHookSettings = (): HookIntegrationSettings => {
     const settings = store.get('settings') as UserSettings | undefined
@@ -4372,6 +4373,7 @@ app.whenReady().then(async () => {
     }
     firstPromptFiles.clear()
     liveClaudeConversation = (id) => claudeSessionSync.conversationOf(id)
+    isDetachedClaude = (id, conversation) => claudeSessionSync.isDetachedFrom(id, conversation)
     knownClaudeHomes = () => claudeSessionSync.knownHomes()
     claudeSessionSync.start()
     agySessionSync.start()

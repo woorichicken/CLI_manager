@@ -118,6 +118,8 @@ export class ClaudeSessionSync {
     /** registry file → mtime of the last read, so unchanged files are not parsed again. */
     private readonly seen = new Map<string, number>()
     private readonly entries = new Map<string, RegistryEntry>()
+    /** Conversations of `claude --bg` jobs, which run in no terminal. Kept after the job: its last hook comes later than its file goes. */
+    private readonly detached = new Set<string>()
     /** `${pid}:${startedAt}` → where that process sits, or null when not under any terminal. */
     private readonly placements = new Map<string, Placement | null>()
     /** Last id reported per terminal, so a steady state reports nothing. */
@@ -149,7 +151,18 @@ export class ClaudeSessionSync {
     /** The conversation of the Claude running in `terminalId` now, or null: none is known, or more than one. */
     conversationOf(terminalId: string): string | null {
         const entry = this.inTerminals.get(terminalId)
-        return entry && isAlive(entry.pid) ? entry.sessionId : null
+        if (!entry || !isAlive(entry.pid)) return null
+        // /clear and /resume rewrite its file between two passes
+        const now = parseEntry(path.join(entry.home ?? this.deps.configDir(), 'sessions', `${entry.pid}.json`))
+        return now?.startedAt === entry.startedAt ? now.sessionId : entry.sessionId
+    }
+
+    /** Whether `conversation` is a background job's, and not the one of the Claude that runs in the terminal. */
+    isDetachedFrom(terminalId: string, conversation: string): boolean {
+        const own = this.conversationOf(terminalId)
+        if (!own || own === conversation) return false
+        try { this.readRegistry() } catch { return false }
+        return this.detached.has(conversation)
     }
 
     /** The configuration folders known to hold a Claude of this Mac, the app's own first. */
@@ -328,7 +341,7 @@ export class ClaudeSessionSync {
             if (this.seen.get(file) === mtime) continue
             this.seen.set(file, mtime)
 
-            const entry = parseEntry(file)
+            const entry = parseEntry(file, (job) => this.detached.add(job))
             if (!entry) {
                 this.entries.delete(file)
                 continue
@@ -354,7 +367,7 @@ export function linkedClaudeHome(file: string, depth: 2 | 3): string | undefined
     }
 }
 
-function parseEntry(file: string): RegistryEntry | null {
+function parseEntry(file: string, onJob?: (conversation: string) => void): RegistryEntry | null {
     try {
         const raw = JSON.parse(readFileSync(file, 'utf8')) as {
             pid?: unknown
@@ -363,6 +376,7 @@ function parseEntry(file: string): RegistryEntry | null {
             kind?: unknown
             entrypoint?: unknown
         }
+        if (raw.kind === 'bg' && typeof raw.sessionId === 'string') onJob?.(raw.sessionId)
         if (raw.kind !== undefined && raw.kind !== 'interactive') return null
         // Claude Code 2.1.355 registers a one-shot `claude -p` as kind "interactive" too; only its entrypoint
         // ("sdk-cli" against "cli") tells it apart (measured 2026-12-22).

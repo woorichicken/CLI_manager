@@ -53,6 +53,8 @@ interface ResolvedStatus {
     detail?: string
     awaitingInput: boolean
     at: number
+    /** The conversation whose hook said so. */
+    conversation?: string
 }
 
 /** Minimal shape the resolver needs in order to find a terminal. */
@@ -76,8 +78,9 @@ export class AgentStatusResolver extends EventEmitter {
      * @param lookup Supplies the current terminal list. Injected as a callback
      *               rather than a snapshot because sessions are created and
      *               destroyed while the resolver is alive.
+     * @param isDetached The conversation is known to run outside that terminal.
      */
-    constructor(private readonly lookup: () => TerminalLookupEntry[]) {
+    constructor(private readonly lookup: () => TerminalLookupEntry[], private readonly isDetached?: (terminalId: string, conversation: string) => boolean) {
         super()
     }
 
@@ -103,15 +106,19 @@ export class AgentStatusResolver extends EventEmitter {
         if (!event.cwd) return null
 
         const inCwd = entries.filter((e) => e.cwd === event.cwd)
-        if (inCwd.length === 0) return null
-        if (inCwd.length === 1) return inCwd[0].terminalId
-
-        const byTool = inCwd.filter((e) => e.cliToolName === event.tool)
-        if (byTool.length === 1) return byTool[0].terminalId
+        const candidates = inCwd.length === 1 ? inCwd : inCwd.filter((e) => e.cliToolName === event.tool)
 
         // Several candidate terminals and nothing to separate them. Reporting
         // the wrong session's status is worse than reporting none.
-        return null
+        if (candidates.length !== 1 || this.isOfAnother(event, candidates[0].terminalId)) return null
+        return candidates[0].terminalId
+    }
+
+    /** Matched by folder only. A turn that was taken for the terminal's before this was known still ends there. */
+    private isOfAnother({ tool, kind, cliSessionId }: AgentEvent, terminalId: string): boolean {
+        if (tool !== 'claude' || !cliSessionId) return false
+        if ((kind === 'turn-end' || kind === 'session-end') && this.statuses.get(terminalId)?.conversation === cliSessionId) return false
+        return this.isDetached?.(terminalId, cliSessionId) === true
     }
 
     /** Records a lifecycle event from an official CLI hook. */
@@ -127,7 +134,7 @@ export class AgentStatusResolver extends EventEmitter {
         const alreadyAsked = this.statuses.get(terminalId)?.awaitingInput === true
         const awaitingInput = AWAITING_INPUT_EVENTS.includes(event.kind)
 
-        this.commit(terminalId, { status, source: 'hook', detail: event.detail, awaitingInput, at: event.at })
+        this.commit(terminalId, { status, source: 'hook', detail: event.detail, awaitingInput, at: event.at, conversation: event.cliSessionId })
         if (event.kind === 'permission' || (awaitingInput && !alreadyAsked)) this.emit('ask', { terminalId, detail: event.detail })
     }
 
