@@ -313,7 +313,6 @@ export class TerminalManager {
     /** Sessions in another Mac's daemon (decision 0024): which host, and its client (one per host). */
     private remoteRoute: ((id: string) => RemoteDaemonRoute | null) | null = null
     private remoteClientFactory: ((target: string) => PtyDaemonClient) | null = null
-    private hostUnreachable?: (target: string) => boolean
     private readonly remoteDaemons = new Map<string, PtyDaemonClient>()
     private readonly remotePtys = new Map<string, string>()
     /** Remote sessions that did not start (a refusal): Enter tries again; nothing runs on this Mac for them. */
@@ -577,9 +576,8 @@ export class TerminalManager {
     }
 
     /** Remote sessions that run in another Mac's daemon: `route` says which, `client` makes one per host. */
-    setRemoteDaemons(options: { route: (id: string) => RemoteDaemonRoute | null; client: (target: string) => PtyDaemonClient; unreachable?: (target: string) => boolean }): void {
+    setRemoteDaemons(options: { route: (id: string) => RemoteDaemonRoute | null; client: (target: string) => PtyDaemonClient }): void {
         this.remoteRoute = options.route
-        this.hostUnreachable = options.unreachable
         this.remoteClientFactory = options.client
     }
 
@@ -1163,9 +1161,10 @@ export class TerminalManager {
         return true
     }
 
-    private hostAnswersNothing(id: string): boolean {
+    /** The connection its terminal is on, whatever another one to that Mac brings back. */
+    hostAnswersNothing(id: string): boolean {
         const host = this.remotePtys.get(id)
-        return host !== undefined && this.remoteDaemons.get(host)?.leavesUnanswered === true && this.hostUnreachable?.(host) === true
+        return host !== undefined && this.remoteDaemons.get(host)?.leavesUnanswered === true
     }
 
     /** Whether what was just written to a session in another Mac's daemon got there; null for one that is not in such a daemon. */

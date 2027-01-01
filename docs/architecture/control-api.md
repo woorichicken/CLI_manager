@@ -1374,6 +1374,9 @@ replaced after the input was received and before it was sent — see [Input and 
   idle before Enter and then an empty composer with a new working indicator confirms submission.
   The app can also verify the exact text of a fresh user turn in the same local conversation after
   Enter. It cannot use a remote clock for this check.
+- A session in another Mac's terminal host whose connection brought nothing for 10 seconds after a question is refused:
+  `409 remote_disconnected`, also while another ssh to that Mac answers. `written` is `true` when the text was already
+  typed and only its Enter was held back. It ends as soon as anything is heard on it again, or a new connection is up.
 - A session in another Mac's terminal host: behind text and its Enter that host is asked, and has 3 seconds to answer
   (not for `keys` alone, nor over ssh and tmux, where there is none to ask). Without an answer, or when the connection
   dropped meanwhile, the answer is `409 outcome_unknown` with `written: true` and no other Enter is pressed: the unchanged
