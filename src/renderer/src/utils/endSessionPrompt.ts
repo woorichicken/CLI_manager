@@ -34,7 +34,7 @@ export function countHiddenBelow(relations: SessionRelation[], sessionId: string
     return sessionsBelow(relations, sessionId, entries).filter(row => row.session.putAway).length
 }
 
-type EndingSession = Pick<TerminalSession, 'name' | 'remote' | 'fromOtherMac'>
+type EndingSession = Pick<TerminalSession, 'name' | 'remote' | 'fromOtherMac'> & { hostAway?: boolean }
 
 /** Where a session goes on after it is ended here: on the Mac that owns it, for the Mac that opened it, or in the person's own tmux. */
 export function runsOnAfterEnd({ remote, fromOtherMac }: Omit<EndingSession, 'name'>): string | null {
@@ -46,11 +46,22 @@ export function runsOnAfterEnd({ remote, fromOtherMac }: Omit<EndingSession, 'na
 
 const countGoingOn = (sessions: readonly EndingSession[]): number => sessions.filter((session) => runsOnAfterEnd(session) !== null).length
 const leaveUnstopped = (going: number): string => `${going} of them ${going === 1 ? 'leaves the list and is' : 'leave the list and are'} not stopped`
+const awayHost = (session: EndingSession | undefined): string | null => session?.remote && session.hostAway && !runsOnAfterEnd(session) ? remoteHostLabel(session.remote.host) : null
+function mayRunOn(sessions: readonly EndingSession[]): string[] {
+    const hosts = sessions.map(awayHost)
+    return [...new Set(hosts)].flatMap((host) => host ? [`${hosts.filter((one) => one === host).length} of them may keep running on ${host}`] : [])
+}
 
 function endAllLine(all: string, endedGoesOn: boolean, below: readonly EndingSession[], count: number): string {
     const [it, they] = count === 1 ? ['it', 'it'] : ['them', 'they']
     const going = countGoingOn(below)
     const too = endedGoesOn ? '' : ' too'
+    const away = mayRunOn(below)
+    if (count === 1 && away.length) return `${all} takes it off the list too; it may keep running on ${awayHost(below[0])}.`
+    if (away.length) {
+        const rest = [...(going ? [leaveUnstopped(going)] : []), ...away].join(', and ')
+        return below.every((one) => awayHost(one) || runsOnAfterEnd(one)) ? `${all} takes them off the list too; ${rest}.` : `${all} stops whatever runs in them${too}, but ${rest}.`
+    }
     if (going === 0) return `${all} stops whatever runs in ${it}${too}.`
     if (going === count) return `${all} takes ${it} off the list too; ${they} ${count === 1 ? 'is' : 'are'} not stopped.`
     return `${all} stops whatever runs in them${too}, but ${leaveUnstopped(going)}.`
@@ -69,6 +80,7 @@ export function terminateAllPrompt(sessions: readonly (EndingSession & Pick<Term
             running && 'Some terminals have running processes.',
             'Are you sure you want to terminate all?',
             hiddenLine,
+            ...mayRunOn(sessions).map((line) => `${line}.`),
             going > 0 && `${leaveUnstopped(going)}.`
         ].filter(Boolean).join(' ')
     }
@@ -99,7 +111,7 @@ export function endSessionPrompt(name: string, below: readonly string[], running
     const hiddenLine = hiddenBelow === 0 ? null : hiddenBelow === 1 ? '1 hidden session under it keeps running.' : `${hiddenBelow} hidden sessions under it keep running.`
     if (below.length === 0) {
         if (!running && !kept) return null
-        const detail = [runsOn ? `It leaves this list and keeps running ${runsOn}.` : running && 'What runs in it is stopped, and it leaves the list.', hiddenLine, kept].filter(Boolean).join('\n\n')
+        const detail = [runsOn ? `It leaves this list and keeps running ${runsOn}.` : running && (awayHost(ended) ? `It leaves this list and may keep running on ${awayHost(ended)}.` : 'What runs in it is stopped, and it leaves the list.'), hiddenLine, kept].filter(Boolean).join('\n\n')
         return {
             type: 'warning',
             title: runsOn ? 'Close Session' : running ? 'Terminate Session' : 'End Session',
@@ -125,6 +137,7 @@ export function endSessionPrompt(name: string, below: readonly string[], running
         endAllLine(all, runsOn !== null, under, count)
     ]
     if (runsOn && (running || !ended?.remote?.tmux)) lines.push(`“${name}” leaves this list and keeps running ${runsOn}.`)
+    else if (awayHost(ended)) lines.push(`“${name}” may keep running on ${awayHost(ended)}.`)
     else if (running) lines.push('Its running processes will be terminated.')
     // last: «Its» above would be read as the hidden session's
     if (hiddenLine) lines.push(hiddenLine)

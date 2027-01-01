@@ -28,6 +28,7 @@ import { useShortcutHint } from '../../utils/shortcutHints'
 import { SIDEBAR_SEARCH_REQUEST_EVENT, takeSidebarSearchRequest } from '../../utils/sidebarSearchRequest'
 import { SIDEBAR_VIEW_REQUEST_EVENT, takeSidebarViewRequest } from '../../utils/sidebarViewRequest'
 import { useBots } from '../../hooks/useBots'
+import { withHostAway } from '../../hooks/useRemoteSessionStates'
 import { terminateAllPrompt } from '../../utils/endSessionPrompt'
 import { botHomePaths, botPlaceOf, inBotHome, isBotHomeWorkspace } from '../../utils/bots'
 import { sidebarLeads } from '../../utils/sidebarLeads'
@@ -1262,7 +1263,7 @@ export function Sidebar({
                             const hidden = workspace.sessions.some(s => s.putAway && !s.remote?.hostOwned && !s.fromOtherMac)
 
                             if (hasRunning || hidden) {
-                                const { title, message } = terminateAllPrompt(workspace.sessions, hasRunning)
+                                const { title, message } = terminateAllPrompt(workspace.sessions.map(withHostAway), hasRunning)
                                 const confirmed = await showConfirm(title, message)
                                 if (!confirmed) return
                             }

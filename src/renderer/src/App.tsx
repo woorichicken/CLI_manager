@@ -38,7 +38,7 @@ import { SessionChatSlot } from './components/SessionChatSlot'
 import { RemoteConnectionBar } from './components/RemoteConnectionBar'
 import { ChatFilePreview } from './components/ChatFilePreview'
 import { isAgentSession, setAgentPending, useAgentPendingVersion } from './utils/agentSession'
-import { startRemoteSessionStates } from './hooks/useRemoteSessionStates'
+import { startRemoteSessionStates, withHostAway } from './hooks/useRemoteSessionStates'
 import { startHostCatalog } from './hooks/useHostCatalog'
 import { applyOpenInChat, applyRemoteChatDefaults, syncVisibleRemoteViews, watchOpenInChatStart, getSessionViewMode, setSessionViewMode } from './hooks/useSessionViewMode'
 import { focusTerminalInput, showSessionTerminal, TERMINAL_FOCUS_TRIES } from './utils/showSessionTerminal'
@@ -2170,7 +2170,7 @@ function App() {
         const running = skipConfirm ? false : await window.api.hasRunningProcess(sessionId)
         const current = sessionOwnerById.get(sessionId)?.session
         const sessions = below.map(entry => entry.session)
-        const prompt = endSessionPrompt(current?.name ?? 'this session', sessions.map(session => session.name), running, hiddenBelow, current ? [current, ...sessions] : sessions)
+        const prompt = endSessionPrompt(current?.name ?? 'this session', sessions.map(session => session.name), running, hiddenBelow, (current ? [current, ...sessions] : sessions).map(withHostAway))
         let ids = [sessionId]
         if (prompt) {
             const { response } = await window.api.showMessageBox(prompt)

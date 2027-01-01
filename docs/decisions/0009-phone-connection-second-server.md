@@ -75,7 +75,8 @@ Two differences from the Mac's own close, on purpose:
   the process list; it has the list's state instead, and the sheet adds one line when the session is
   at work («Claude is still working — it will be stopped.») or waiting for an answer («… is waiting
   for your answer — ending drops the question.»). An idle shell with a background job ends without
-  that line.
+  that line. While the session's host is not connected, both lines say «it may keep running on <host>»
+  instead, and so does the Mac's own question (T2243): the end may never reach the host.
 - The row leaves the Mac's sidebar with no click at the Mac, so the sidebar shows a line at its
   bottom, «Ended from phone (<device>): <session>» — the paired device's name, or the Tailscale login
   it came in with. It says «Closed from phone» of a session that only left this Mac's list and goes on, not of one whose program had ended. With the sidebar closed there is no line (the session is gone either way).

@@ -15,13 +15,15 @@ import { useSheetDrag } from './useSheetDrag'
  */
 
 /** What ending interrupts, from the state the list shows; null when nothing is going on. */
-export function endWarning(session: Pick<PhoneSession, 'agent' | 'state' | 'hostOwned' | 'runsOn'>): string | null {
+export function endWarning(session: Pick<PhoneSession, 'agent' | 'state' | 'host' | 'hostState' | 'hostOwned' | 'runsOn'>): string | null {
     const who = session.agent ? CHAT_AGENT_NAMES[session.agent] : null
     if (session.runsOn || session.hostOwned) {
         if (session.state === 'waiting') return `${who ?? 'The session'} is waiting for your answer.`
         if (session.state === 'working') return `${who ?? 'The session'} is still working.`
         return null
     }
+    if (session.hostState && session.hostState !== 'connected' && (session.state === 'waiting' || session.state === 'working'))
+        return `${who ?? 'The session'} is ${session.state === 'waiting' ? 'waiting for your answer' : 'still working'} — it may keep running on ${session.host}.`
     if (session.state === 'waiting') return `${who ?? 'The session'} is waiting for your answer — ending drops the question.`
     if (session.state === 'working') return who ? `${who} is still working — it will be stopped.` : 'Something is still running — it will be stopped.'
     return null

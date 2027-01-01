@@ -83,9 +83,10 @@ test('T2191 the End sheet of each of them', async () => {
             seen[row.id] = await Promise.all(['#phone-end-title', '#phone-end-note', '[data-testid="phone-end-warning"]', '[data-testid="phone-end-confirm"]'].map((part) => view.page.locator(part).innerText()))
         }
         const stops = (name: string): string[] => [`End ${name}?`, 'The terminal closes and the session leaves the list.', 'Claude is still working — it will be stopped.', 'End']
+        const outOfReach = (name: string): string[] => stops(name).map((line) => line.replace('it will be stopped', 'it may keep running on server'))
         const goesOn = (name: string, where: string): string[] => [`Close ${name}?`, `The session leaves this Mac’s list and keeps running ${where}.`, 'Claude is still working.', 'Close']
         expect(seen).toEqual({
-            plain: stops('plain'), ours: stops('ours'), over: stops('over'), waiting: stops('waiting'), failing: stops('failing'), unopened: stops('unopened'), older: goesOn('older', 'on studio'),
+            plain: stops('plain'), ours: stops('ours'), over: stops('over'), waiting: outOfReach('waiting'), failing: outOfReach('failing'), unopened: stops('unopened'), older: goesOn('older', 'on studio'),
             owned: goesOn('owned', 'on studio'), theirs: goesOn('theirs', 'for Laptop'), tmux: goesOn('tmux', 'in tmux on server')
         })
     } finally {

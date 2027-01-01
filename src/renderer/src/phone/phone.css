@@ -1579,6 +1579,7 @@ body.phone-body #root {
     color: var(--text-secondary);
 }
 .phone-end-warning {
+    overflow-wrap: anywhere;
     margin: 0;
     font-size: 13px;
     color: var(--ph-fg-fcd34d);
