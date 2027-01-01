@@ -13,9 +13,11 @@ const there = { ...opened, name: 'Renamed there', summary: 'Written there' }
 const here = location.search === '?here'
 let told = false
 const sent = window.sent = []
+const saves = window.saves = []
+const reads = window.reads = []
 window.api = {
     getOwnerCronChoices: async () => ({ ok: true, value: { folders: [], bots: [], loops: [] } }),
-    getOwnerCron: async () => ({ ok: true, value: { cron: there, rev: 'r' } }),
+    getOwnerCron: async () => reads.shift() ?? ({ ok: true, value: { cron: there, rev: 'r' } }),
     listBots: async () => ({ bots: [], root: '' }),
     updateCron: async (id, input, seen) => {
         sent.push({ summary: input.summary })
@@ -24,6 +26,7 @@ window.api = {
     },
     saveOwnerCron: async (mac, id, input) => {
         sent.push({ summary: input.summary, summarySeen: input.summarySeen })
+        if (saves.length) return saves.shift()
         const stale = input.name !== 'Plan' && location.hash === '#none' && !told
         told = true
         return stale || ('summary' in input && input.summarySeen !== there.summary) ? { ok: false, changed: true, message: 'changed' } : { ok: true, value: { cron: { ...there, ...input }, rev: 'r' } }
@@ -113,4 +116,63 @@ test('T2253 a job of this Mac: emptied again after its own summary was refused t
     } finally {
         await view.close()
     }
+})
+
+const STORY = { id: 'j1', name: 'Plan', mode: 'new', agent: 'claude', cwd: '/w', prompt: 'plan', schedule: '0 8 * * *', enabled: true, missed: { policy: 'once', withinMinutes: 360 }, createdAt: 1, updatedAt: 1 }
+const CHANGED = { ok: false, changed: true, message: 'It was changed on Mini meanwhile.' }
+const GOT = (summary: string | undefined, name = 'Plan') => ({ ok: true, value: { cron: { ...STORY, name, summary }, rev: 'r' } })
+const TAKEN = GOT(undefined)
+
+/** What each save, and each read after a refusal, is answered with on the other Mac. */
+async function answered(saves: unknown[], reads: unknown[], steps: (form: { write: (text: string, name?: string) => Promise<void>; save: () => Promise<void>; error: (text: string) => Promise<void> }) => Promise<void>): Promise<unknown[]> {
+    const view = await openComponentPage(ENTRY)
+    try {
+        const { page } = view
+        await page.evaluate(() => { location.hash = '#none' })
+        await page.reload()
+        await page.evaluate(([s, r]) => {
+            const world = window as unknown as { saves: unknown[]; reads: unknown[] }
+            world.saves.push(...s)
+            world.reads.push(...r)
+        }, [saves, reads])
+        await steps({
+            write: async (text, name) => {
+                await page.getByTestId('autocron-summary').fill(text)
+                if (name) await page.getByTestId('autocron-name').fill(name)
+            },
+            save: () => page.getByTestId('autocron-save').click(),
+            error: (text) => expect(page.getByTestId('autocron-error')).toContainText(text)
+        })
+        await expect.poll(() => page.title()).toBe('saved')
+        return page.evaluate(() => (window as unknown as { sent: unknown[] }).sent)
+    } finally {
+        await view.close()
+    }
+}
+
+test('T2253 refused, and the job could not be read again: emptied, theirs is still taken off', async () => {
+    const sent = await answered([CHANGED, CHANGED, TAKEN], [GOT('Written there', 'Theirs'), { ok: false, message: 'Mini did not answer.' }], async ({ write, save, error }) => {
+        await write('', 'Mine')
+        await save()
+        await error('name, summary were changed')
+        await write('My own')
+        await save()
+        await error('It was changed on Mini meanwhile.')
+        await write('')
+        await save()
+    })
+    expect(sent).toEqual([{}, { summary: 'My own', summarySeen: 'Written there' }, { summary: null, summarySeen: 'Written there' }])
+})
+
+test('T2253 kept there and the answer lost: emptied, it is taken off', async () => {
+    const sent = await answered([{ ok: false, unknown: true, message: 'No answer came back from Mini.' }, CHANGED, TAKEN], [GOT('My own')], async ({ write, save, error }) => {
+        await write('My own')
+        await save()
+        await error('No answer came back')
+        await write('')
+        await save()
+        await error('its summary was changed')
+        await save()
+    })
+    expect(sent).toEqual([{ summary: 'My own', summarySeen: null }, { summary: null, summarySeen: null }, { summary: null, summarySeen: 'My own' }])
 })

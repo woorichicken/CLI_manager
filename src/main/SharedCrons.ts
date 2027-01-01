@@ -103,7 +103,9 @@ export class SharedCrons {
     async save(macId: unknown, cronId: unknown, input: unknown, rev: unknown): Promise<OwnerAnswer<OwnerCronDetail>> {
         const ids = this.ids(macId, cronId === null ? 'new' : cronId)
         if (!ids) return NOT_A_JOB
-        const sent = CARRIED_BY_NEWER_APPS.filter(({ field }) => (field === 'summary' ? record(input).summary !== undefined : record(input)[field]))
+        const { ownerBot, summary, summarySeen = cronId === null ? null : undefined } = record(input)
+        const carried = { ownerBot: !!ownerBot, summary: summary !== undefined && summary !== summarySeen }
+        const sent = CARRIED_BY_NEWER_APPS.filter(({ field }) => carried[field])
         if (sent.length) {
             const health = await this.deps.read(ids.macId, '/v1/health')
             if (!health.ok) return { ok: false, message: health.message }

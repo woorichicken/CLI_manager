@@ -70,7 +70,10 @@ test('T2253 another Mac keeps it; one whose app would drop it is not sent it', a
         hostOf: () => ({ host: { target: 'mini', hostId: 'h-mini', name: 'Mini' }, reachable: true, older: false }), nameOf: () => 'Mini', apiOn: () => true, readAgain: async () => true,
         call: async (host, request) => {
             if (request.method === 'POST') posts.push(request.path)
-            const answer = await api.forward(host.target, host.name, { ...request, contentType: 'application/json', client: 'shared' })
+            // an app from before the field reads only the ones it knows
+            const { summary, summarySeen, ...known } = JSON.parse(request.body?.toString('utf8') ?? '{}') as Record<string, unknown>
+            const body = older && request.body ? { body: Buffer.from(JSON.stringify(known)) } : {}
+            const answer = await api.forward(host.target, host.name, { ...request, ...body, contentType: 'application/json', client: 'shared' })
             if (!older || !request.path.startsWith('/v1/health')) return answer
             const health = JSON.parse(answer.body.toString('utf8')) as { features: string[] }
             return { ...answer, body: Buffer.from(JSON.stringify({ ...health, features: health.features.filter((name) => name !== 'cron-summary') })) }
@@ -100,6 +103,13 @@ test('T2253 another Mac keeps it; one whose app would drop it is not sent it', a
         expect(await shared.save('m', id, { summary: null }, made.value.rev), 'taking it off would be dropped too').toMatchObject({ ok: false, message: expect.stringMatching(/Nothing was saved.*without changing «Summary»/) })
         expect(posts).toEqual([])
         expect(await shared.save('m', id, { name: 'plan 2' }, made.value.rev)).toMatchObject({ ok: true })
+        for (const [name, summary] of [['plan 3', null], ['plan 4', 'Written again']] as const) {
+            expect(await shared.save('m', id, { name, summary, summarySeen: summary }, undefined), 'put back as it was: nothing to lose').toMatchObject({ ok: true })
+            expect(mini.crons.list()[0]).toMatchObject({ name, summary: 'Written again' })
+        }
+        expect(await shared.save('m', null, { ...job, name: 'new one', summary: null }, undefined)).toMatchObject({ ok: true })
+        expect(mini.crons.list().map((one) => one.name)).toEqual(['plan 4', 'new one'])
+        expect(await shared.save('m', null, { ...job, name: 'another', summary: 'Mail' }, undefined)).toMatchObject({ ok: false, message: expect.stringMatching(/older CLI Manager/) })
         older = false
         expect(await shared.save('m', id, { summary: null }, undefined)).toMatchObject({ ok: true, value: { cron: { about: 'Read the list of orders.' } } })
     } finally {
