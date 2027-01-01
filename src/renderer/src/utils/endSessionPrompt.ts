@@ -58,16 +58,17 @@ function endAllLine(all: string, endedGoesOn: boolean, below: readonly EndingSes
 
 export function terminateAllPrompt(sessions: readonly (EndingSession & Pick<TerminalSession, 'putAway'>)[], running: boolean): { title: string; message: string } {
     const going = countGoingOn(sessions)
-    const hidden = sessions.filter((session) => session.putAway && runsOnAfterEnd(session) === null).length
+    const hidden = sessions.filter(({ putAway, remote, fromOtherMac }) => putAway && !remote?.hostOwned && !fromOtherMac).length
+    const hiddenLine = hidden > 0 && `${hidden} of them ${hidden === 1 ? 'is' : 'are'} hidden.`
     if (sessions.length > 0 && going === sessions.length) {
-        return { title: 'Close All', message: `Close all ${going}? ${going === 1 ? 'It leaves' : 'They leave'} this list and ${going === 1 ? 'keeps' : 'keep'} running.` }
+        return { title: 'Close All', message: [`Close all ${going}? ${going === 1 ? 'It leaves' : 'They leave'} this list and ${going === 1 ? 'keeps' : 'keep'} running.`, hiddenLine].filter(Boolean).join(' ') }
     }
     return {
         title: 'Terminate All Terminals',
         message: [
             running && 'Some terminals have running processes.',
             'Are you sure you want to terminate all?',
-            hidden > 0 && `${hidden} of them ${hidden === 1 ? 'is' : 'are'} hidden.`,
+            hiddenLine,
             going > 0 && `${leaveAndGoOn(going)}.`
         ].filter(Boolean).join(' ')
     }

@@ -155,7 +155,7 @@ test('T2108 Terminate All excludes hidden sessions that only detach from this wi
     expect(questions).toEqual([`${ASK} 1 of them is hidden. 2 of them leave the list and keep running.`])
     sessions.splice(0, sessions.length, { id: 'tmux', putAway: 'tmux', remote: { host: 'studio', tmux: { socket: 'default', name: 'main' } } }, { id: 'shell' })
     await terminate()
-    expect(questions.at(-1)).toBe(`${ASK} 1 of them leaves the list and keeps running.`)
+    expect(questions.at(-1)).toBe(`${ASK} 1 of them is hidden. 1 of them leaves the list and keeps running.`)
     expect(removed).toEqual([peer.id])
 })
 

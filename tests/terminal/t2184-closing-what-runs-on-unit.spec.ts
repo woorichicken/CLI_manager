@@ -48,7 +48,7 @@ test('T2184 with sessions under it, one that runs on is closed too: «End» is o
     expect([0, 1, 2].map((button) => endChoice(prompt, button))).toEqual(['cancel', 'this', 'all'])
 })
 
-test('T2184 a tmux that is not running is not said to go on', () => {
+test('T2184 a tmux with no connection up gets no line of its own: whether it still runs there is not known', () => {
     const detail = (own: typeof plain): string => endSessionPrompt(own.name, ['Shell'], false, 0, [own, plain])!.detail!
     expect(detail(tmux)).not.toContain('“Logs”')
     expect(detail(owned)).toContain('“Review” leaves this list and keeps running on studio.')
@@ -60,6 +60,6 @@ test('T2184 Terminate All of a workspace says which ones leave the list and go o
     expect(terminateAllPrompt([plain, ours], true)).toEqual({ title: 'Terminate All Terminals', message: asks })
     expect(terminateAllPrompt([hidden(plain), hidden(owned)], true)).toEqual({ title: 'Terminate All Terminals', message: `${asks} 1 of them is hidden. 1 of them leaves the list and keeps running.` })
     expect(terminateAllPrompt([plain, owned, theirs], true).message).toBe(`${asks} 2 of them leave the list and keep running.`)
-    expect(terminateAllPrompt([owned, theirs, hidden(tmux)], true)).toEqual({ title: 'Close All', message: 'Close all 3? They leave this list and keep running.' })
+    expect(terminateAllPrompt([owned, theirs, hidden(tmux)], true)).toEqual({ title: 'Close All', message: 'Close all 3? They leave this list and keep running. 1 of them is hidden.' })
     expect(terminateAllPrompt([theirs], true).message).toBe('Close all 1? It leaves this list and keeps running.')
 })
