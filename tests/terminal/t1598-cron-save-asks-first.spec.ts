@@ -28,6 +28,7 @@ Object.assign(window, {
         saveOwnerCron: async () => ({ ok: false, message: window.refusal }),
         listBots: async () => ({ bots: [], root: '' }),
         updateCron: async (id, input, seen) => {
+            if (!input.cwd.startsWith('/')) return { success: false, error: 'cwd: ' + input.cwd + ' is not a whole path — give one that starts with /' }
             if (input.cwd !== job.cwd) return { success: false, error: 'cwd: there is no folder ' + input.cwd + ' on this Mac' }
             if (seen && putsOverAChange(seen, job, { ...job, ...input })) return { success: false, error: 'the job was changed meanwhile', changed: job }
             job = { ...job, ...input }
@@ -146,6 +147,9 @@ test('a folder that is not there is named as the field is', async () => {
     await view.page.getByTestId('autocron-cwd').fill('/no/such')
     await save().click()
     await expect(error()).toHaveText('Folder: there is no /no/such on this Mac')
+    await view.page.getByTestId('autocron-cwd').fill('~/src')
+    await save().click()
+    await expect(error()).toHaveText('Folder: ~/src is not a whole path — give one that starts with /')
     expect(await did()).toEqual([])
 })
 
@@ -170,6 +174,7 @@ test("another Mac's refusal says the folder as the field does, and that Mac once
         await view.page.getByTestId('autocron-prompt').fill('plan')
         for (const [cwd, before, shown] of [
             ['/no/such', 'studio: cwd: there is no folder /no/such on this Mac', 'Folder: there is no /no/such on studio'],
+            ['~/src', 'studio: cwd: ~/src is not a whole path — give one that starts with /', 'Folder: ~/src is not a whole path — give one that starts with /'],
             ['', 'studio: a "new" job needs cwd (the folder to open the session in)', 'studio: a "new" job needs a folder to open the session in']
         ]) {
             const answer = await calls.ask('mac-studio', { method: 'POST', path: '/v1/crons', body: { ...job, cwd } })

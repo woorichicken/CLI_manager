@@ -666,8 +666,9 @@ export class CronService {
     private missingFolder(input: CronInput, before?: CronJob): string | null {
         const folder = typeof input.cwd === 'string' ? input.cwd.trim() : ''
         const mode = input.mode ?? before?.mode ?? 'new'
-        if (!folder || mode !== 'new' || folder === before?.cwd || !this.deps.hasFolder || (isAbsolute(folder) && this.deps.hasFolder(folder))) return null
-        return `cwd: there is no folder ${folder} on this Mac`
+        if (!folder || mode !== 'new' || folder === before?.cwd || !this.deps.hasFolder) return null
+        if (!isAbsolute(folder)) return `cwd: ${folder} is not a whole path — give one that starts with /`
+        return this.deps.hasFolder(folder) ? null : `cwd: there is no folder ${folder} on this Mac`
     }
 
     create(input: CronInput, createdBy: string): Checked<{ cron: CronView }> {

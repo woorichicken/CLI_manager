@@ -466,10 +466,6 @@ export class BrowserService {
             this.changed()
         })
         contents.on('did-navigate-in-page', (_event, url, isMainFrame) => { if (isMainFrame) update({ url, ...history() }) })
-        contents.on('did-start-navigation', (details) => {
-            const tab = this.tabs.find((entry) => entry.id === id)
-            if (details.isMainFrame && !details.isSameDocument && tab?.failedUrl) update({ failedUrl: undefined })
-        })
         contents.on('did-fail-load', (_event, code, _description, url, isMainFrame) => {
             if (isMainFrame && code !== NAVIGATION_ABORTED && code !== NAVIGATION_STOPPED) update({ failedUrl: url })
         })

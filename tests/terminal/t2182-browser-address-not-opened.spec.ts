@@ -15,7 +15,8 @@ const listen = async (server: http.Server): Promise<string> => {
 
 test('T2182 a closed port, tried again and then mended', async () => {
     test.setTimeout(120_000)
-    const answer: http.RequestListener = (request, response) => response.setHeader('Content-Type', 'text/html').end(`<title>Page ${request.url}</title>ok`)
+    let hold = false
+    const answer: http.RequestListener = (request, response) => hold ? undefined : response.setHeader('Content-Type', 'text/html').end(`<title>Page ${request.url}</title>ok`)
     const server = http.createServer(answer)
     const open = await listen(server)
     const other = http.createServer(answer)
@@ -54,11 +55,29 @@ test('T2182 a closed port, tried again and then mended', async () => {
         await expect(address).toHaveValue(`${shut}/typo`)
 
         await new Promise<void>((done) => other.listen(Number(new URL(shut).port), '127.0.0.1', done))
+        hold = true
+        const stop = page.locator('[data-browser-stop]')
+        for (const to of [`${shut}/typo`, `${open}/elsewhere`]) {
+            await go(to)
+            await expect(stop).toBeVisible()
+            await expect(address).toHaveValue(`${shut}/typo`)
+            await stop.click()
+            await expect(stop).toHaveCount(0)
+            await expect(address).toHaveValue(`${shut}/typo`)
+            await expect(title).toHaveText(`${shut}/typo`)
+        }
+        hold = false
         await address.press('Enter')
         await expect(title).toHaveText('Page /typo', { timeout: 20_000 })
         await expect(address).toHaveValue(`${shut}/typo`)
 
         await go(`${open}/second`)
+        await expect(title).toHaveText('Page /second', { timeout: 20_000 })
+        await expect(address).toHaveValue(`${open}/second`)
+
+        await go('http://127.0.0.1:9/typo')
+        await expect(title).toHaveText('http://127.0.0.1:9/typo')
+        await page.getByRole('button', { name: 'Back', exact: true }).click()
         await expect(title).toHaveText('Page /second', { timeout: 20_000 })
         await expect(address).toHaveValue(`${open}/second`)
     } finally {

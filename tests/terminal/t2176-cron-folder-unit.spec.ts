@@ -34,9 +34,9 @@ test('T2176 an edit is refused only for a new folder that is not there', () => {
     folders.add('/other')
 })
 
-test('T2176 a folder that is not a whole path is refused, even one found from where the app runs', () => {
+test('T2176 a folder that is not a whole path is refused for that, not as one that is not there', () => {
     const crons = service({ hasFolder: (path) => existsSync(path) })
-    for (const cwd of ['src', './src', '~/src']) expect(crons.create({ ...JOB, cwd }, 'app'), cwd).toEqual({ ok: false, message: `cwd: there is no folder ${cwd} on this Mac` })
+    for (const cwd of ['src', './src', '~/src']) expect(crons.create({ ...JOB, cwd }, 'app'), cwd).toEqual({ ok: false, message: `cwd: ${cwd} is not a whole path — give one that starts with /` })
     expect(crons.create({ ...JOB, cwd: process.cwd() }, 'app').ok).toBe(true)
     expect(crons.update('Morning', { cwd: 'src' }).ok).toBe(false)
 })
