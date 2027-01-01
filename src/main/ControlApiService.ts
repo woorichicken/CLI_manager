@@ -1922,7 +1922,7 @@ export class ControlApiService {
         }
         try {
             const typedAt = Date.now()
-            result.messageSent = await this.typeAndSubmit(session.id, { text: input.prompt, submit: true, generation }, input.allowed, (id) => this.deps.mirror.asksQuestion(id))
+            result.messageSent = await this.typeAndSubmit(session.id, { text: input.prompt, submit: true, generation, holdFromShell: 'sure' }, input.allowed, (id) => this.deps.mirror.asksQuestion(id))
             delete result.messageUnsent
             if (input.aiClient && result.messageSent) result.note = this.noteSubmittedInput(session.id, input.prompt, { client: input.aiClient }, typedAt)
             if (!result.messageSent) result.note = 'The first message is in the new session\'s input box but was not submitted. Look there: answer a question first if one is open, then press Enter.'

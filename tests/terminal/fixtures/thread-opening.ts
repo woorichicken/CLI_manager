@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { ControlApiService, type ControlApiDeps } from '../../../src/main/ControlApiService'
+import type { ForegroundReader } from '../../../src/main/shellPrompt'
 import type { ForkOpenResult } from '../../../src/main/ConversationService'
 
 export const FIRST_WORDS = 'look at the queue'
@@ -24,6 +25,10 @@ export interface Opening {
     /** runs while the agent is starting */
     meanwhile?: (service: ControlApiService, id: string) => void
     screenStopsAfterEnter?: boolean
+    /** what reads the new terminal, look by look (the last one stays); without it, it cannot be told */
+    readers?: (ForegroundReader | null | 'fails')[]
+    /** since when only a shell is in front, when the shell is what reads it */
+    shellSince?: number
 }
 
 /** Opens a thread with a first message through the real ControlApiService, in a stand-in terminal. */
@@ -32,12 +37,18 @@ export async function openThread(how: Opening = {}): Promise<{ result: ForkOpenR
     const writes: string[] = []
     let child = ''
     let ready = false
+    let reader: ForegroundReader | null | 'fails' = null
     const service = new ControlApiService({
         store: { get: (key: string) => structuredClone(state[key]), set: (key: string, value: unknown) => { state[key] = structuredClone(value) } },
         broadcast() {}, hookStatus: () => null, relations: { recordOpened() {} },
         ...(how.agentStarts ? { starts: how.agentStarts } : how.given ? { starts: { offer() {}, forget() {}, awaitsFirstPrompt: () => false, agentHasPrompt: () => true, landed: async () => false, outcome: async () => { how.meanwhile?.(service, child); return { kind: how.given, handedAt: 1 } } } } : {}),
         terminals: {
-            events: new EventEmitter(), hasTerminal: () => true, awaitsNewShell: () => false, attachedPty: () => 'pty', hasChildProcess: async () => true, foregroundProgram: async () => '42', foregroundBotProcess: async () => '42:10',
+            events: new EventEmitter(), hasTerminal: () => true, awaitsNewShell: () => false, attachedPty: () => 'pty', hasChildProcess: async () => true, foregroundProgram: async () => '42', foregroundBotProcess: async () => (reader === 'shell' ? { shellSince: how.shellSince ?? 1 } : '42:10'),
+            foregroundReader: async () => {
+                reader = (how.readers?.length ?? 0) > 1 ? how.readers!.shift()! : how.readers?.[0] ?? null
+                if (reader === 'fails') throw new Error('ps failed')
+                return reader
+            },
             writeInput(_id: string, value: string) {
                 if (writes.length + 1 >= (how.refusesFrom ?? Infinity)) return false
                 writes.push(value)
