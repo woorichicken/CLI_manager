@@ -87,9 +87,9 @@ The same day the person asked that a remote session's Chat open the files it nam
 **A file on this Mac (2026-12-28, `~/` since 2027-01-01).** When the person clicks an absolute or `~/` path written in
 the conversation and the host confirms it is missing, the desktop offers **Open** if this Mac can preview the same path;
 for `~/` that is the same place in this Mac's own home. It was left out at first because homes differ, but files for the
-person to read are in fact copied to the same place on their Mac and named with `~/`. The files may differ, so the
-notice names the path as the chat wrote it and only a press opens the local preview, after checking the host, the
-conversation and this Mac's file again. Both the requested and real paths must pass the protected list, and the file must
+person to read are in fact copied to the same place on their Mac and named with `~/`. The files may differ, so only a
+press opens the local preview, after checking the host, the conversation and this Mac's file again. The offer names a
+`~/` path as the chat wrote it, and a file with an absolute path by its name. Both the requested and real paths must pass the protected list, and the file must
 be regular and within the preview's type and size limits. For every file that this Mac does not open, one that is not
 there included, the notice says the same: this Mac has nothing to show there either. A refusal, a timeout or a failed
 connection gives no offer. A relative path, or one with `..`, does not identify a file here. Inline documents and phones
