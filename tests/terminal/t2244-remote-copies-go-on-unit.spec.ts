@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { RemoteTranscripts } from '../../src/main/RemoteTranscripts'
 import { line, slowHost } from './fixtures/slow-host'
@@ -62,13 +62,87 @@ test('T2244 a copy the plain shell began is gone on with by python, and the othe
 
         host.answers(false)
         appendFileSync(host.transcript(0), line(0, 9_001, 300))
-        await remote.tick()
-        expect(host.same(remote, 0), 'the shell after python').toBe(true)
+        expect(await ticks(remote, () => host.same(remote, 0), 2), 'the shell after python').toBe(true)
         host.answers(true)
         appendFileSync(host.transcript(0), line(0, 9_002, 300))
         await remote.tick()
         expect(host.same(remote, 0), 'python again').toBe(true)
         expect(host.receivedBytes() - host.size(0)).toBeLessThan(OVERHEAD)
+    } finally {
+        await host.remove()
+    }
+})
+
+for (const python of [true, false]) {
+    test(`T2244 a file replaced by a longer one under a copy the shell began: never two in one copy (then ${python ? 'python' : 'the shell again'})`, async () => {
+        const host = setup(1, 3 * MB, false)
+        const remote = host.open()
+        try {
+            await remote.tick()
+            const first = readFileSync(host.transcript(0), 'utf8')
+            expect(host.text(remote, 0).length).toBeGreaterThan(0)
+            expect(host.text(remote, 0).length).toBeLessThan(first.length)
+            const second = Array.from({ length: 500 }, (_, i) => line(7, i + 3, 8192)).join('')
+            writeFileSync(`${host.transcript(0)}.next`, second)
+            renameSync(`${host.transcript(0)}.next`, host.transcript(0))
+            host.answers(python)
+            for (let n = 0; n < 12 && !host.same(remote, 0); n++) {
+                await remote.tick()
+                const text = host.text(remote, 0)
+                expect(first.startsWith(text) || second.startsWith(text), `request ${n}`).toBe(true)
+            }
+            expect(host.same(remote, 0)).toBe(true)
+        } finally {
+            await host.remove()
+        }
+    })
+}
+
+test('T2244 another file with the same end is not taken for the one that was set aside', async () => {
+    const host = setup(1, MB / 2)
+    const remote = host.open()
+    try {
+        expect(await ticks(remote, () => host.same(remote, 0))).toBe(true)
+        const first = readFileSync(host.transcript(0), 'utf8')
+        renameSync(host.transcript(0), join(host.box.root, 'kept-so-its-inode-is-not-used-again'))
+        await remote.tick()
+        writeFileSync(host.transcript(0), '#'.repeat(first.length - 8192) + first.slice(-8192) + line(0, 9_001, 300))
+        expect(await ticks(remote, () => host.same(remote, 0), 4)).toBe(true)
+    } finally {
+        await host.remove()
+    }
+})
+
+for (const more of [true, false]) {
+    test(`T2244 a copy that is gone from the disk comes anew, with no hole before what is new (${more ? 'new lines' : 'nothing new'})`, async () => {
+        const host = setup(1, MB / 2)
+        const remote = host.open()
+        try {
+            expect(await ticks(remote, () => host.same(remote, 0))).toBe(true)
+            // as when the disk was full: moved aside, and no empty file could be made in its place
+            renameSync(remote.copyPath('s0'), `${remote.copyPath('s0')}.aside`)
+            if (more) appendFileSync(host.transcript(0), line(0, 9_001, 300))
+            expect(await ticks(remote, () => existsSync(remote.copyPath('s0')) && host.same(remote, 0), 4)).toBe(true)
+            expect(host.files()).toEqual(['s0.jsonl'])
+        } finally {
+            await host.remove()
+        }
+    })
+}
+
+test('T2244 a short copy is gone on with too, and a host with only the shell does not write it again and again', async () => {
+    const host = setup(1, 1, false)
+    writeFileSync(host.transcript(0), line(0, 0, 200))
+    const remote = host.open()
+    try {
+        expect(await ticks(remote, () => existsSync(remote.copyPath('s0')) && host.same(remote, 0))).toBe(true)
+        const { ino, mtimeMs } = statSync(remote.copyPath('s0'))
+        await remote.tick()
+        await remote.tick()
+        expect(statSync(remote.copyPath('s0'))).toMatchObject({ ino, mtimeMs })
+        appendFileSync(host.transcript(0), line(0, 1, 200))
+        await remote.tick()
+        expect(host.same(remote, 0)).toBe(true)
     } finally {
         await host.remove()
     }
@@ -261,8 +335,10 @@ test('T2244 what waits goes with its session, and with a restart of this app', a
         expect(host.files()).toHaveLength(4)
         remote.forget('s0')
         expect(host.files().filter((name) => name.startsWith('s0'))).toEqual([])
-        host.connected.now = host.sessions().slice(1)
-        await host.open().tick()
+        host.connected.now = []
+        const again = host.open()
+        again.start()
+        again.stop()
         expect(host.files()).toEqual(['s1.jsonl'])
     } finally {
         await host.remove()

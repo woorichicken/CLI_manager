@@ -3,7 +3,7 @@ import { groupSshArgs, sshControlPath } from './group/groupFiles'
 import { endSsh } from './endSsh'
 import { type AskedTerminal, type ForegroundReader, readerScript, readForeground } from './shellPrompt'
 import { spawn } from 'child_process'
-import { accessSync, constants, statSync, chmodSync, closeSync, existsSync, fstatSync, ftruncateSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeSync } from 'fs'
+import { accessSync, constants, statSync, chmodSync, closeSync, existsSync, fstatSync, ftruncateSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync, writeSync } from 'fs'
 import { join } from 'path'
 import type { TerminalSession, Workspace, NewSessionView } from '../shared/types'
 import type { RemoteConversationChange, RemoteConversation, RemoteTarget, RemoteTmuxRef } from '../shared/remoteSession'
@@ -38,6 +38,7 @@ const SSH_ERROR_BYTES = 4096
 const LAG_TO_LOG_MS = 60_000
 /** How much of a copy's end is asked for again after a restart, to see that the host's file still goes on from it. */
 const RESUME_OVERLAP_BYTES = 4 * 1024
+const ASIDE = '.aside'
 /** A copy known to miss bytes of its log is «behind» after this long: a usual answer is taken in within a request or two. */
 export const REMOTE_BEHIND_AFTER_MS = 4_000
 /**
@@ -289,7 +290,7 @@ interface Copy {
     offset: number
     /** Bytes the host's file held beyond what was brought. */
     left?: number
-    /** A copy from before, not compared yet with the host's file: its end, which starts at `offset`. */
+    /** To be compared with the host's file before more is added: the copy's end, which starts at `offset`. */
     end?: Buffer
     /** The host said that nothing runs there, or that the file is gone: what was brought until then, out of sight. */
     aside?: Copy
@@ -335,6 +336,10 @@ interface HostCuts {
     logged: Set<SshRoute>
 }
 
+function fileSize(path: string): number {
+    return statSync(path, { throwIfNoEntry: false })?.size ?? 0
+}
+
 /** Copies remote transcripts to this Mac, one tick at a time (decision 0028). */
 export class RemoteTranscripts {
     private readonly copies = new Map<string, Copy>()
@@ -378,6 +383,8 @@ export class RemoteTranscripts {
 
     start(): void {
         if (this.timer) return
+        const { dir } = this.deps
+        for (const name of existsSync(dir) ? readdirSync(dir) : []) if (name.endsWith(ASIDE)) rmSync(join(dir, name), { force: true })
         this.timer = setInterval(() => void this.tick(), this.deps.tickMs ?? REMOTE_SYNC_TICK_MS)
         this.timer.unref?.()
     }
@@ -584,8 +591,8 @@ export class RemoteTranscripts {
     }
 
     private apply(frame: RemoteSyncFrame): void {
-        const { sessionId, conversation, agent } = frame
-        let { offset, bytes, version } = frame
+        const { sessionId, conversation, agent, version } = frame
+        let { offset, bytes } = frame
         const previous = this.copies.get(sessionId)
         const empty = conversation === null || (frame.size === 0 && conversation === (previous?.conversation ?? this.held.get(sessionId)?.id))
         if (empty && this.deps.keeps?.(sessionId)) return this.noteLeft(sessionId, 0)
@@ -594,29 +601,31 @@ export class RemoteTranscripts {
         const asked = previous?.aside ?? previous
         if (offset) {
             if (!asked) return
-            // the plain shell on the host cannot tell the file's version
-            const isSameFile = asked.end || !asked.version || !version || asked.version === version
-            if (asked.conversation !== conversation || asked.agent !== agent || asked.offset !== offset || !isSameFile) return this.startOver(frame)
-            if (asked.end) {
-                const { end } = asked
+            const { end } = asked
+            const isAnother = asked.version && version && asked.version !== version
+            const onDisk = fileSize(previous?.aside ? this.asidePath(sessionId) : this.copyPath(sessionId))
+            if (asked.conversation !== conversation || asked.agent !== agent || asked.offset !== offset || isAnother
+                || onDisk < offset + (end?.length ?? 0)) return this.startOver(frame)
+            if (end) {
                 if (bytes.length < end.length && offset + bytes.length < frame.size) return this.noteLeft(sessionId, frame.size - offset - end.length)
                 if (!bytes.subarray(0, end.length).equals(end)) return this.startOver(frame)
                 offset += end.length
                 bytes = bytes.subarray(end.length)
+            } else if (!version) {
+                // the plain shell on the host cannot tell which file it read: asked once more, with the end to compare
+                this.copies.set(sessionId, { ...asked, ...this.endOf(sessionId), left: frame.size - offset })
+                return this.noteLeft(sessionId, frame.size - offset)
             }
-            if (previous?.aside) {
-                if (!existsSync(this.asidePath(sessionId))) return this.startOver(frame)
-                renameSync(this.asidePath(sessionId), this.copyPath(sessionId))
-            }
-            version ??= asked.version
+            if (previous?.aside) renameSync(this.asidePath(sessionId), this.copyPath(sessionId))
         }
         const isGone = frame.size === 0 && (conversation === null || (conversation === asked?.conversation && agent === asked.agent))
         const aside = isGone ? previous?.aside ?? this.setAside(sessionId, previous) : undefined
-        if (!aside && !offset && (!previous || previous.aside)) rmSync(this.asidePath(sessionId), { force: true })
-        if (changed || bytes.length > 0 || (previous && previous.offset !== offset)) this.write(sessionId, offset, bytes)
+        if (!aside && !offset && (changed || previous?.aside)) rmSync(this.asidePath(sessionId), { force: true })
+        if (bytes.length > 0 || (!offset && (changed || previous?.offset))) this.write(sessionId, offset, bytes)
         const copied = offset + bytes.length
         const left = frame.size - copied
-        this.copies.set(sessionId, { conversation, agent, version, offset: copied, left, aside })
+        const copy = { conversation, agent, version: version ?? (offset ? asked?.version : undefined), offset: copied, left, aside }
+        this.copies.set(sessionId, version || !copied ? copy : { ...copy, ...this.endOf(sessionId) })
         this.noteLeft(sessionId, left)
         const firstBytes = !previous?.offset && copied > 0
         if (changed || firstBytes) {
@@ -639,33 +648,37 @@ export class RemoteTranscripts {
      * Chat shows none then, as for one that ended; the bytes wait beside it for the same conversation to come back.
      */
     private setAside(sessionId: string, copy: Copy | undefined): Copy | undefined {
-        if (!copy?.conversation || !copy.agent || !copy.offset) return undefined
-        const kept = this.resumable(sessionId, { agent: copy.agent, id: copy.conversation })
-        if (kept) renameSync(this.copyPath(sessionId), this.asidePath(sessionId))
-        return kept
-    }
-
-    /** The copy an earlier run of the app left of the conversation the session holds. */
-    private leftCopy(sessionId: string): Copy | undefined {
-        const held = this.held.get(sessionId)
-        const copy = held && this.resumable(sessionId, held)
-        if (copy) this.copies.set(sessionId, copy)
-        return copy
+        if (!copy?.conversation || !copy.offset || copy.agent === 'opencode') return undefined
+        const end = this.endOf(sessionId)
+        if (!end) return undefined
+        renameSync(this.copyPath(sessionId), this.asidePath(sessionId))
+        return { ...copy, ...end }
     }
 
     /**
-     * The copy on disk, to be taken up at its end once that is compared with the host's file. A database snapshot
-     * (OpenCode) is not a log that grows: it comes anew.
+     * The copy an earlier run of the app left of the conversation the session holds, taken up at its end. A database
+     * snapshot (OpenCode) is not a log that grows: it comes anew.
      */
-    private resumable(sessionId: string, { agent, id }: RemoteConversation): Copy | undefined {
-        if (agent === 'opencode' || !existsSync(this.copyPath(sessionId))) return undefined
+    private leftCopy(sessionId: string): Copy | undefined {
+        const held = this.held.get(sessionId)
+        const end = held && held.agent !== 'opencode' ? this.endOf(sessionId) : undefined
+        if (!held || !end) return undefined
+        const copy = { conversation: held.id, agent: held.agent, ...end }
+        this.copies.set(sessionId, copy)
+        return copy
+    }
+
+    /** The end of the copy on disk. It never starts at 0: from there the host's answer is a new copy. */
+    private endOf(sessionId: string): { offset: number; end: Buffer } | undefined {
+        if (!existsSync(this.copyPath(sessionId))) return undefined
         const fd = openSync(this.copyPath(sessionId), 'r')
         try {
-            const offset = fstatSync(fd).size - RESUME_OVERLAP_BYTES
-            if (offset <= 0) return undefined
-            const end = Buffer.alloc(RESUME_OVERLAP_BYTES)
+            const { size } = fstatSync(fd)
+            if (!size) return undefined
+            const offset = Math.max(1, size - RESUME_OVERLAP_BYTES)
+            const end = Buffer.alloc(size - offset)
             if (readSync(fd, end, 0, end.length, offset) !== end.length) return undefined
-            return { conversation: id, agent, offset, end }
+            return { offset, end }
         } finally {
             closeSync(fd)
         }
@@ -703,7 +716,7 @@ export class RemoteTranscripts {
     }
 
     private asidePath(sessionId: string): string {
-        return `${this.copyPath(sessionId)}.aside`
+        return this.copyPath(sessionId) + ASIDE
     }
 
     /**

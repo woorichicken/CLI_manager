@@ -71,7 +71,7 @@
     "t1561-sync-time-limit": 50,
     "t1020-restart-input": 43,
     "t760-input-controlled-only": 41,
-    "t2244-remote-copies-go-on": 43,
+    "t2244-remote-copies-go-on": 46,
     "t1884-hooks-across-restart": 33,
     "t1573-bot-copies-orders": 26,
     "t1010-remote-sync-slow-line": 24,
