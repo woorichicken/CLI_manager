@@ -170,13 +170,15 @@ test('T2253 refused, and the job could not be read again: emptied, theirs is sti
 })
 
 test('T2253 kept there and the answer lost: emptied, it is taken off', async () => {
-    const sent = await answered([LOST, CHANGED, TAKEN], [GOT('My own')], async ({ write, save, error }) => {
+    const sent = await answered([LOST, CHANGED, TAKEN], [GOT('My own')], async ({ write, save, error, shows }) => {
         await write('My own')
         await save()
         await error('No answer came back')
         await write('')
         await save()
         await error('its summary was changed')
+        await shows('My own')
+        await write('')
         await save()
     })
     expect(sent).toEqual([{ summary: 'My own', summarySeen: null }, { summary: null, summarySeen: null }, { summary: null, summarySeen: 'My own' }])
@@ -218,7 +220,8 @@ test('T2253 refused, and not read again: put back as it was opened, it is sent a
         await write('As opened')
         await save()
         await error('its summary was changed')
-        await shows('As opened')
+        await shows('Written there')
+        await write('As opened')
         await save()
     }, 'As opened')
     expect(sent).toEqual([{ summary: 'My own', summarySeen: 'As opened' }, { summary: 'As opened', summarySeen: 'As opened' }, { summary: 'As opened', summarySeen: 'Written there' }])
@@ -249,10 +252,50 @@ test('T2253 a job of this Mac half written: put back as it was opened, what was 
         await summary.fill('As opened')
         await save.click()
         await expect(error).toContainText('summary were changed')
-        await expect(summary).toHaveValue('As opened')
+        await expect(summary).toHaveValue('Written there')
+        await summary.fill('As opened')
         await save.click()
         await expect.poll(() => page.title()).toBe('saved')
         expect(await page.evaluate(() => (window as unknown as { sent: unknown[] }).sent)).toEqual([{ summary: 'My own' }, { summary: 'As opened' }, { summary: 'As opened' }])
+    } finally {
+        await view.close()
+    }
+})
+
+test('T2253 put back after a save that failed, and written there meanwhile: theirs is shown, and stays', async () => {
+    const sent = await answered([LOST, CHANGED, TAKEN], [GOT('Written there')], async ({ write, save, error, shows }) => {
+        await write('My own')
+        await save()
+        await error('No answer came back')
+        await write('')
+        await save()
+        await error('its summary was changed')
+        await shows('Written there')
+        await save()
+    })
+    expect(sent).toEqual([{ summary: 'My own', summarySeen: null }, { summary: null, summarySeen: null }, {}])
+})
+
+test('T2253 the same with a job of this Mac', async () => {
+    const view = await openComponentPage(ENTRY)
+    try {
+        const { page } = view
+        await page.evaluate(() => location.assign(`${location.pathname}?here#none`))
+        await page.waitForURL((url) => url.search === '?here')
+        await page.evaluate(() => (window as unknown as { saves: unknown[] }).saves.push({ success: false, error: 'name is required' }))
+        const [name, summary, save, error] = ['autocron-name', 'autocron-summary', 'autocron-save', 'autocron-error'].map((id) => page.getByTestId(id))
+        await summary.fill('My own')
+        await name.fill('')
+        await save.click()
+        await expect(error).toContainText('is required')
+        await name.fill('Plan')
+        await summary.fill('')
+        await save.click()
+        await expect(error).toContainText('summary were changed')
+        await expect(summary).toHaveValue('Written there')
+        await save.click()
+        await expect.poll(() => page.title()).toBe('saved')
+        expect(await page.evaluate(() => (window as unknown as { sent: unknown[] }).sent), 'this Mac').toEqual([{ summary: 'My own' }, { summary: null }, {}])
     } finally {
         await view.close()
     }

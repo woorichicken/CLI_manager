@@ -237,11 +237,11 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
         ...(mode !== 'bot' && ownerBot !== ownerBotWhenOpened ? { ownerBot: ownerBot || null } : {})
     }
 
-    /** The job as it is by now. A summary this save did not carry was not changed here: the one there is shown. */
+    /** The job as it is by now. A summary that still says what was last read was not changed here: the one there is shown. */
     const readAgain = (now: CronView) => {
         setBase(now)
         setSummaryUnread(false)
-        if (!('summary' in input)) setSummary((typed) => (typed === summary ? now.summary ?? '' : typed))
+        if (summary.trim() === (base?.summary ?? '')) setSummary((typed) => (typed === summary ? now.summary ?? '' : typed))
     }
 
     const save = async (runNow: boolean) => {
