@@ -140,7 +140,7 @@ export function ItemAskBox({ owner, checklistId, itemId, ask, askedBy, onAnswer,
                 <div className="flex flex-wrap gap-1 mt-2">
                     {ask.replies.map((reply) => (
                         <button
-                            key={reply}
+                            key={`${ask.id} ${reply}`}
                             data-testid="checklist-item-reply"
                             disabled={sending || reading}
                             {...oncePerPress(() => void answerWith(reply))}
