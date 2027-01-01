@@ -28,6 +28,7 @@ import { useShortcutHint } from '../../utils/shortcutHints'
 import { SIDEBAR_SEARCH_REQUEST_EVENT, takeSidebarSearchRequest } from '../../utils/sidebarSearchRequest'
 import { SIDEBAR_VIEW_REQUEST_EVENT, takeSidebarViewRequest } from '../../utils/sidebarViewRequest'
 import { useBots } from '../../hooks/useBots'
+import { terminateAllPrompt } from '../../utils/endSessionPrompt'
 import { botHomePaths, botPlaceOf, inBotHome, isBotHomeWorkspace } from '../../utils/bots'
 import { sidebarLeads } from '../../utils/sidebarLeads'
 import { SidebarBots } from './SidebarBots'
@@ -1258,15 +1259,11 @@ export function Sidebar({
                             )
                             const hasRunning = runningChecks.some(c => c.running)
 
-                            const hidden = workspace.sessions.filter(s => s.putAway && !s.remote?.hostOwned && !s.fromOtherMac).length
+                            const hidden = workspace.sessions.some(s => s.putAway && !s.remote?.hostOwned && !s.fromOtherMac)
 
-                            if (hasRunning || hidden > 0) {
-                                const confirmed = await showConfirm(
-                                    'Terminate All Terminals',
-                                    (hasRunning ? 'Some terminals have running processes. ' : '') +
-                                    'Are you sure you want to terminate all?' +
-                                    (hidden > 0 ? ` ${hidden} of them ${hidden === 1 ? 'is' : 'are'} hidden.` : '')
-                                )
+                            if (hasRunning || hidden) {
+                                const { title, message } = terminateAllPrompt(workspace.sessions, hasRunning)
+                                const confirmed = await showConfirm(title, message)
                                 if (!confirmed) return
                             }
 

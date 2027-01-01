@@ -1,6 +1,7 @@
 import { test, expect, type Locator } from '@playwright/test'
 import fs from 'fs'
 import path from 'path'
+import { terminateAllPrompt } from '../../src/renderer/src/utils/endSessionPrompt'
 import { openComponentPage, type ComponentPage } from './fixtures/component-page'
 
 /**
@@ -133,11 +134,12 @@ test('T2108 Terminate All excludes hidden sessions that only detach from this wi
     const source = fs.readFileSync(path.resolve(__dirname, '../../src/renderer/src/components/Sidebar/index.tsx'), 'utf8')
     const start = source.indexOf('onTerminateAll={async () => {')
     const callback = source.slice(start + 'onTerminateAll={'.length, source.lastIndexOf('}', source.indexOf('onOpenSettings=', start)))
-    const peer = { id: 'peer', putAway: 'peer', remote: { hostOwned: true } }
-    const sessions: { id: string; putAway: string; fromOtherMac?: { from: string } }[] = [peer]
+    const peer = { id: 'peer', putAway: 'peer', remote: { host: 'studio', hostOwned: true } }
+    const sessions: { id: string; putAway?: string; fromOtherMac?: { from: string }; remote?: object }[] = [peer]
     const removed: string[] = []
     const questions: string[] = []
     const given = {
+        terminateAllPrompt,
         workspace: { sessions },
         window: { api: { hasRunningProcess: async () => false } },
         showConfirm: async (_title: string, message: string) => { questions.push(message); return false },
@@ -150,7 +152,11 @@ test('T2108 Terminate All excludes hidden sessions that only detach from this wi
     expect(removed).toEqual([peer.id])
     sessions.push({ id: 'foreign', putAway: 'foreign', fromOtherMac: { from: 'peer' } }, { id: 'local', putAway: 'local' })
     await terminate()
-    expect(questions).toEqual([`${ASK} 1 of them is hidden.`])
+    expect(questions).toEqual([`${ASK} 1 of them is hidden. 2 of them leave the list and are not stopped.`])
+    sessions.splice(0, sessions.length, { id: 'tmux', putAway: 'tmux', remote: { host: 'studio', tmux: { socket: 'default', name: 'main' } } }, { id: 'shell' })
+    await terminate()
+    expect(questions.at(-1)).toBe(`${ASK} 1 of them is hidden. 1 of them leaves the list and is not stopped.`)
+    expect(removed).toEqual([peer.id])
 })
 
 test('T2108 Terminate All with hidden terminals and nothing running asks, and says how many are hidden', async () => {

@@ -432,7 +432,7 @@ export function SessionList({
             )}
             {endSession && (
                 <PhoneEndSheet
-                    session={data?.sessions.find((row) => row.id === endSession.id) ?? endSession}
+                    session={data?.sessions.find((row) => row.id === endSession.id) ?? { ...endSession, runsOn: undefined }}
                     onCancel={closeEnd}
                     onEnded={(id) => {
                         setEndSession(null)
