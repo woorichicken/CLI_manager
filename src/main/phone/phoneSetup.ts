@@ -21,6 +21,7 @@ import { chatAgentOf, DEFAULT_QUICK_REPLIES, keepQuickReplyColors, type ChatThre
 // sessions List exactly because it is computed by the same code, not a copy of it.
 import { groupBySessionFolder, orderForAllSessions, type SessionEntry } from '../../renderer/src/utils/sessionNavigation'
 import { unlistedSessionIds } from '../../renderer/src/utils/relatedSessions'
+import { runsOnAfterEnd } from '../../renderer/src/utils/endSessionPrompt'
 import { sidebarLeads } from '../../renderer/src/utils/sidebarLeads'
 import { mergedForest } from '../../renderer/src/utils/otherMacs'
 import type { HostReachView } from '../../shared/hostCatalog'
@@ -301,6 +302,8 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                 icon = 'logo'
                 templateLogos[session.templateId] = logo
             } else if (visibleAiControl(session)) icon = 'ai'
+            const hasEndedTmux = state === 'exited' && session.remote?.tmux !== undefined
+            const runsOn = hasEndedTmux ? null : runsOnAfterEnd(session)
             const bot = botOf(session)
             const picture = session.bot ? homes.find((home) => home.name === session.bot)?.picture : undefined
             return {
@@ -319,6 +322,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                 ...(folderId ? { sessionFolderId: folderId } : {}),
                 ...(session.remote ? { host: remoteHostLabel(session.remote.host), ...(hostState ? { hostState } : {}) } : {}),
                 ...(session.remote?.hostOwned ? { hostOwned: true as const } : {}),
+                ...(runsOn ? { runsOn: maskLine(runsOn) } : {}),
                 ...(session.isPinned ? { pinned: true } : {}),
                 ...(session.tags?.length ? { tags: session.tags.map(maskLine) } : {}),
                 ...(filledMemoPages(session) > 0 ? { memoPages: filledMemoPages(session) } : {}),

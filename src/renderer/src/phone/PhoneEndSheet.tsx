@@ -15,9 +15,9 @@ import { useSheetDrag } from './useSheetDrag'
  */
 
 /** What ending interrupts, from the state the list shows; null when nothing is going on. */
-export function endWarning(session: Pick<PhoneSession, 'agent' | 'state' | 'hostOwned'>): string | null {
+export function endWarning(session: Pick<PhoneSession, 'agent' | 'state' | 'hostOwned' | 'runsOn'>): string | null {
     const who = session.agent ? CHAT_AGENT_NAMES[session.agent] : null
-    if (session.hostOwned) {
+    if (session.runsOn || session.hostOwned) {
         if (session.state === 'waiting') return `${who ?? 'The session'} is waiting for your answer.`
         if (session.state === 'working') return `${who ?? 'The session'} is still working.`
         return null
@@ -52,7 +52,8 @@ export function PhoneEndSheet({
     const [error, setError] = useState<string | null>(null)
     const [loss, setLoss] = useState<PhoneApiError | null>(null)
     const warning = endWarning(session)
-    useEffect(() => { if (loss && (session.host || session.hostOwned)) setLoss(null) }, [loss, session.host, session.hostOwned])
+    const runsOn = session.runsOn ?? (session.hostOwned ? `on ${session.host || 'the other Mac'}` : null)
+    useEffect(() => { if (loss && (session.host || runsOn)) setLoss(null) }, [loss, session.host, runsOn])
 
     useEffect(() => {
         cancel.current?.focus()
@@ -103,11 +104,11 @@ export function PhoneEndSheet({
                 <div className="phone-sheet-grab phone-end-grab" data-testid="phone-end-grab" {...grab}>
                     <div className="phone-sheet-handle" aria-hidden="true" />
                     <h2 id="phone-end-title" className="phone-end-title">
-                        {session.hostOwned ? 'Close' : 'End'} <strong>{session.name}</strong>?
+                        {runsOn ? 'Close' : 'End'} <strong>{session.name}</strong>?
                     </h2>
                     <p id="phone-end-note" className="phone-end-note">
-                        {session.hostOwned
-                            ? `The session leaves this Mac’s list and keeps running on ${session.host || 'the other Mac'}.`
+                        {runsOn
+                            ? `The session leaves this Mac’s list and keeps running ${runsOn}.`
                             : 'The terminal closes and the session leaves the list.'}
                     </p>
                 </div>
@@ -127,7 +128,7 @@ export function PhoneEndSheet({
                         Cancel
                     </button>
                     <button type="button" className="phone-end-button is-danger" data-testid="phone-end-confirm" disabled={ending} onClick={() => void end()}>
-                        {session.hostOwned ? (ending ? 'Closing…' : 'Close') : (ending ? 'Ending…' : loss ? 'End anyway' : 'End')}
+                        {runsOn ? (ending ? 'Closing…' : 'Close') : (ending ? 'Ending…' : loss ? 'End anyway' : 'End')}
                     </button>
                 </footer>
             </section>

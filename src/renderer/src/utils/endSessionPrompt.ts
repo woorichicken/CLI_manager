@@ -44,12 +44,33 @@ export function runsOnAfterEnd({ remote, fromOtherMac }: Omit<EndingSession, 'na
     return null
 }
 
-function endAllLine(below: readonly EndingSession[], count: number): string {
-    const [it, all] = count === 1 ? ['it', 'it'] : ['them', 'they']
-    const going = below.filter((session) => runsOnAfterEnd(session) !== null).length
-    if (going === 0) return `End All stops whatever runs in ${it} too.`
-    if (going === count) return `End All takes ${it} off the list too; ${all} ${count === 1 ? 'keeps' : 'keep'} running.`
-    return `End All stops whatever runs in them too, but ${going} of them only ${going === 1 ? 'leaves the list and keeps' : 'leave the list and keep'} running.`
+const countGoingOn = (sessions: readonly EndingSession[]): number => sessions.filter((session) => runsOnAfterEnd(session) !== null).length
+const leaveAndGoOn = (going: number): string => `${going} of them ${going === 1 ? 'leaves the list and keeps' : 'leave the list and keep'} running`
+
+function endAllLine(all: string, endedGoesOn: boolean, below: readonly EndingSession[], count: number): string {
+    const [it, they] = count === 1 ? ['it', 'it'] : ['them', 'they']
+    const going = countGoingOn(below)
+    const too = endedGoesOn ? '' : ' too'
+    if (going === 0) return `${all} stops whatever runs in ${it}${too}.`
+    if (going === count) return `${all} takes ${it} off the list too; ${they} ${count === 1 ? 'keeps' : 'keep'} running.`
+    return `${all} stops whatever runs in them${too}, but ${leaveAndGoOn(going)}.`
+}
+
+export function terminateAllPrompt(sessions: readonly (EndingSession & Pick<TerminalSession, 'putAway'>)[], running: boolean): { title: string; message: string } {
+    const going = countGoingOn(sessions)
+    const hidden = sessions.filter((session) => session.putAway && runsOnAfterEnd(session) === null).length
+    if (sessions.length > 0 && going === sessions.length) {
+        return { title: 'Close All', message: `Close all ${going}? ${going === 1 ? 'It leaves' : 'They leave'} this list and ${going === 1 ? 'keeps' : 'keep'} running.` }
+    }
+    return {
+        title: 'Terminate All Terminals',
+        message: [
+            running && 'Some terminals have running processes.',
+            'Are you sure you want to terminate all?',
+            hidden > 0 && `${hidden} of them ${hidden === 1 ? 'is' : 'are'} hidden.`,
+            going > 0 && `${leaveAndGoOn(going)}.`
+        ].filter(Boolean).join(' ')
+    }
 }
 
 function keptProjects(sessions: readonly Pick<TerminalSession, 'name' | 'remote'>[]): string {
@@ -77,7 +98,7 @@ export function endSessionPrompt(name: string, below: readonly string[], running
     const hiddenLine = hiddenBelow === 0 ? null : hiddenBelow === 1 ? '1 hidden session under it keeps running.' : `${hiddenBelow} hidden sessions under it keep running.`
     if (below.length === 0) {
         if (!running && !kept) return null
-        const detail = [running && (runsOn ? `It leaves this list and keeps running ${runsOn}.` : 'What runs in it is stopped, and it leaves the list.'), hiddenLine, kept].filter(Boolean).join('\n\n')
+        const detail = [runsOn ? `It leaves this list and keeps running ${runsOn}.` : running && 'What runs in it is stopped, and it leaves the list.', hiddenLine, kept].filter(Boolean).join('\n\n')
         return {
             type: 'warning',
             title: runsOn ? 'Close Session' : running ? 'Terminate Session' : 'End Session',
@@ -89,26 +110,30 @@ export function endSessionPrompt(name: string, below: readonly string[], running
         }
     }
     const count = below.length
+    const under = sessions.slice(sessions.length - count)
+    const end = runsOn ? 'Close' : 'End'
+    const all = runsOn && countGoingOn(under) === count ? 'Close All' : 'End All'
     const shown = below.slice(0, END_PROMPT_NAMES).map(entry => `• ${entry}`)
     if (count > END_PROMPT_NAMES) shown.push(`…and ${count - END_PROMPT_NAMES} more`)
     const lines = [
         `${count === 1 ? '1 session sits' : `${count} sessions sit`} under it:`,
         ...shown,
         '',
-        `End This Only leaves ${count === 1 ? 'it' : 'them'} running.`,
+        `${end} This Only leaves ${count === 1 ? 'it' : 'them'} running.`,
         // End All does not ask again about what runs in them (PR #291 review 3): said here instead
-        endAllLine(sessions.slice(sessions.length - count), count)
+        endAllLine(all, runsOn !== null, under, count)
     ]
-    if (running) lines.push(runsOn ? `It leaves this list and keeps running ${runsOn}.` : 'Its running processes will be terminated.')
+    if (runsOn && (running || !ended?.remote?.tmux)) lines.push(`“${name}” leaves this list and keeps running ${runsOn}.`)
+    else if (running) lines.push('Its running processes will be terminated.')
     // last: «Its» above would be read as the hidden session's
     if (hiddenLine) lines.push(hiddenLine)
     if (kept) lines.push('', kept)
     return {
         type: 'warning',
-        title: 'End Session',
-        message: `End “${name}”?`,
+        title: `${end} Session`,
+        message: `${end} “${name}”?`,
         detail: lines.join('\n'),
-        buttons: ['Cancel', 'End This Only', `End All ${count + 1}`],
+        buttons: ['Cancel', `${end} This Only`, `${all} ${count + 1}`],
         defaultId: 1,
         cancelId: 0
     }

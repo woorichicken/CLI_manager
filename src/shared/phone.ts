@@ -95,6 +95,7 @@ export interface PhoneSession {
      */
     host?: string
     hostOwned?: true
+    runsOn?: string
     hostState?: RemoteConnectionState
     pinned?: boolean
     tags?: string[]
