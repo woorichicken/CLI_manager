@@ -25,7 +25,7 @@ const theirs = new Set<() => void>()
 const save = (next: any[]) => { lists = next; own.forEach((tell) => tell(next)) }
 const calls: any[] = []
 const attic = { knows: true, refuses: null as string | null, slow: null as null | (() => void), reverts: false, holds: false, held: [] as (() => void)[], asks: [{ id: 'r1', readAt: null as number | null }] }
-const atticItem = ({ id, readAt }: any, i: number) => ({ checklistId: 'far', checklistTitle: 'Harvest', itemId: 'f' + i, n: i + 1, text: 'Crates', state: 'needs_you', wait: null, answer: null, closedAt: null, ask: { ...ask(id, 'How many crates?', 1), ...(attic.knows ? { readAt } : {}) } })
+const atticItem = ({ id, readAt }: any, i: number) => ({ checklistId: 'far', checklistTitle: 'Harvest', itemId: 'f' + (Number(id.slice(1)) - 1), n: i + 1, text: 'Crates', state: 'needs_you', wait: null, answer: null, closedAt: null, ask: { ...ask(id, 'How many crates?', 1), ...(attic.knows ? { readAt } : {}) } })
 const mac = { id: 'attic', name: 'Attic', hostIds: ['h'], direct: true, reachable: true, older: false, asOf: null }
 let copyRead = false
 // reverts: another screen takes the mark back before this one reads again
@@ -48,6 +48,10 @@ Object.assign(window, {
             const answer = { items: attic.asks.map(atticItem), problem: null, readAt: 1 }
             if (attic.holds) await new Promise<void>((resolve) => attic.held.push(resolve))
             return answer
+        },
+        answerRemoteBotItem: async (...args: any[]) => {
+            attic.asks = attic.asks.filter((one) => one.id !== args[5])
+            return { ok: true }
         },
         markRemoteBotQuestionRead: async (...args: any[]) => {
             calls.push(['there', ...args])
@@ -89,7 +93,7 @@ createRoot(document.getElementById('root')!).render(<Page />)
 
 interface Probe {
     calls: unknown[][]
-    attic: { knows: boolean; refuses: string | null; slow: (() => void) | null; reverts: boolean; holds: boolean; held: (() => void)[] }
+    attic: { knows: boolean; refuses: string | null; slow: (() => void) | null; reverts: boolean; holds: boolean; held: (() => void)[]; asks: { id: string; readAt: number | null }[] }
     api: { markChecklistQuestionRead: (list: string, item: string, read: boolean, ask: string) => unknown }
     askAgain: (text: string) => void
     readCopy: (read: boolean) => void
@@ -226,15 +230,19 @@ test('T2248 taken on another Mac it shows at once and can be taken back, while i
     expect((await calls()).map((call) => call[4])).toEqual([true, false, true])
 })
 
-test('T2248 a list of another Mac asked for before the press and answered after it does not take the mark back', async () => {
+test('T2248 one answered on another Mac goes when its list comes, also with another marked read meanwhile', async () => {
+    await probe((page) => { page.attic.asks = [{ id: 'r1', readAt: null }, { id: 'r2', readAt: null }] })
     await needs('h/picker').click()
-    await expect(mark()).toBeVisible()
-    await probe((page) => { page.attic.holds = true; window.dispatchEvent(new Event('focus')) })
+    await expect(mark(1)).toBeVisible()
+    await probe((page) => { page.attic.holds = true })
+    await card().getByTestId('checklist-item-reply').first().click()
     await expect.poll(() => probe((page) => page.attic.held.length)).toBe(1)
-    await mark().click()
+    await mark(1).click()
+    await expect(mark(1)).toHaveAccessibleName('Mark as unread')
+    await probe((page) => page.attic.held[0]())
+    await expect(list().getByTestId('checklist-item-ask')).toHaveCount(1)
+    await probe((page) => page.attic.held[1]())
     await expect(mark()).toHaveAccessibleName('Mark as unread')
-    await probe((page) => { page.attic.held[0](); return new Promise((done) => setTimeout(done, 100)) })
-    expect(await mark().getAttribute('aria-label')).toBe('Mark as unread')
 })
 
 test('T2248 the keyboard on a bot\'s count stays there when the last question is read elsewhere', async () => {

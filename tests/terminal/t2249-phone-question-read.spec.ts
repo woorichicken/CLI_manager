@@ -42,6 +42,10 @@ window.fetch = (async (url: string, init?: RequestInit) => {
     posts.push([new URL(url, 'http://phone').pathname, body])
     if (state.silent === body.itemId) return never()
     if (state.refuses) return json({ error: 'ask_changed', message: 'The question changed since you read it — read the new one first.' }, 409)
+    if (body.text) {
+        questions = questions.filter((one) => one.itemId !== body.itemId)
+        return json({ status: 'answered' })
+    }
     questions = questions.map(({ read, ...one }) => ({ ...one, ...((one.itemId === body.itemId ? body.read : read) ? { read: true } : {}) }))
     return json({ status: 'marked' })
 }) as never
@@ -155,16 +159,20 @@ test('T2249 one that gets no answer says so and can be pressed again; the others
     expect((await posts()).map(([, body]) => Object.values(body as object).slice(1, 3))).toEqual([['a', true], ['b', true], ['a', true], ['a', false]])
 })
 
-test('T2249 a list asked for before the second press and answered after it does not take that mark back', async () => {
+test('T2249 one answered goes when the list comes, also with another marked read meanwhile', async () => {
+    const held = (): Promise<number> => view.page.evaluate(() => (window as unknown as Probe).state.held.length)
+    const release = (i: number): Promise<void> => view.page.evaluate((at) => (window as unknown as Probe).state.held[at](), i)
     await needs().click()
-    await expect(mark('a')).toBeVisible()
+    await expect(mark('b')).toBeVisible()
     await view.page.evaluate(() => { (window as unknown as Probe).state.holds = true })
-    await mark('a').click()
-    await expect.poll(() => view.page.evaluate(() => (window as unknown as Probe).state.held.length)).toBe(1)
+    await card('a').getByTestId('phone-bot-reply').first().click()
+    await expect.poll(held).toBe(1)
     await mark('b').click()
     await expect(mark('b')).toHaveAccessibleName('Mark as unread')
-    await view.page.evaluate(() => { (window as unknown as Probe).state.held[0](); return new Promise((done) => setTimeout(done, 100)) })
-    expect(await mark('b').getAttribute('aria-label')).toBe('Mark as unread')
+    await release(0)
+    await expect(card('a')).toHaveCount(0)
+    await release(1)
+    await expect(mark('b')).toHaveAccessibleName('Mark as unread')
 })
 
 test('T2249 pressed while writing, the keyboard stays in the box', async () => {

@@ -33,10 +33,9 @@ export function useRemoteBotItems(target: { hostId: string; name: string } | nul
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [key])
 
-    /** As its Mac took it; a list asked for before that does not take it back. */
+    /** As its Mac took it, until the list is read again. */
     const markRead = useCallback((item: BotItemView, read: boolean) => {
         if (keyRef.current !== key) return
-        reads.current.shown = ++reads.current.asked
         setList((shown) => shown && {
             ...shown,
             items: shown.items.map((one) => (one.checklistId === item.checklistId && one.itemId === item.itemId && one.ask && one.ask.id === item.ask?.id ? { ...one, ask: { ...one.ask, readAt: read ? Date.now() : null } } : one))

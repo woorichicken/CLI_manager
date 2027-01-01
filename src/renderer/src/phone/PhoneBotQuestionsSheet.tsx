@@ -163,8 +163,6 @@ export function PhoneBotQuestionsSheet({
                 read: !question.read,
                 ...(question.askId ? { askId: question.askId } : {})
             }, { signal: writeLimit() })
-            // a list asked for before this does not take it back
-            reads.current.shown = ++reads.current.asked
             setQuestions((shown) => shown && shown.map((one) => (questionKey(one) === key ? { ...one, read: question.read ? undefined : true } : one)))
             onAnswered()
         } catch (failure) {
