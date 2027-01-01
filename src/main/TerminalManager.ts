@@ -1168,6 +1168,11 @@ export class TerminalManager {
         return host !== undefined && this.remoteDaemons.get(host)?.leavesUnanswered === true && this.hostUnreachable?.(host) === true
     }
 
+    /** Whether what was just written to a session in another Mac's daemon got there; null for one that is not in such a daemon. */
+    arrivedAtHost(id: string): Promise<boolean> | null {
+        return this.remoteDaemons.get(this.remotePtys.get(id) ?? '')?.arrived() ?? null
+    }
+
     private sayKeysRefused(id: string): void {
         if (this.keysRefusedTold.has(id)) return
         this.keysRefusedTold.add(id)

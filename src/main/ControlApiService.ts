@@ -318,6 +318,15 @@ const screenBehind = (written: boolean): ControlApiError =>
 const submissionUnknown = (message = "The text was typed and Enter pressed, but this app's copy of the screen stopped following the terminal, so whether it went in is not known. Look at the terminal itself."): ControlApiError =>
     inputStopped(OUTCOME_UNKNOWN_CODE, message, true)
 
+type OpenCodeAtEnter = { at: number; undo: boolean }
+
+/** The Mac the session runs on was not heard behind the Enter: the text may be in, or go in once that Mac is back. */
+class HostUnheardError extends ControlApiError {
+    constructor() {
+        super(409, OUTCOME_UNKNOWN_CODE, 'The text was typed and Enter pressed, but the terminal host did not answer, so whether it went in is not known. It may still go in, and the screen here may be from before it: do not send it again. If that Mac is back and the text is still in the input box, press Enter only.', { written: true })
+    }
+}
+
 const windowOpen = (): ControlApiError =>
     new ControlApiError(409, 'awaiting_input', `${OPENCODE_WINDOW_OPEN} To answer the window itself, send keys.`, { written: false, windowOpen: true })
 const terminalUsed = (): ControlApiError =>
@@ -1816,6 +1825,7 @@ export class ControlApiService {
             } else {
                 const typedAt = Date.now()
                 let submitted = false
+                let mayBeIn = false
                 try {
                     submitted = await this.typeAndSubmit(session.id, {
                         text: input.prompt, submit: true, generation, caller,
@@ -1827,8 +1837,9 @@ export class ControlApiService {
                 } catch (error) {
                     if (!(error instanceof ControlApiError)) throw error
                     refuse(error)
+                    mayBeIn = error instanceof HostUnheardError
                 }
-                if (submitted && !input.byPerson && !input.promptGuard?.personWords) addNote(this.noteSubmittedInput(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt))
+                if ((submitted || mayBeIn) && !input.byPerson && !input.promptGuard?.personWords) addNote(this.noteSubmittedInput(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt))
                 result.promptSent = submitted
                 if (!submitted && !result.promptRefused) {
                     result.promptTyped = true
@@ -1915,7 +1926,9 @@ export class ControlApiService {
         } catch (error) {
             if (error instanceof ControlApiError && error.code === 'revoked') throw error
             const written = error instanceof ControlApiError && error.details?.written === true
-            result.note = `${written ? 'The first message did not go in whole' : 'The first message was not sent'}: ${error instanceof Error ? error.message : String(error)}`
+            const said = error instanceof ControlApiError && error.code === OUTCOME_UNKNOWN_CODE ? ''
+                : written ? 'The first message did not go in whole: ' : 'The first message was not sent: '
+            result.note = `${said}${error instanceof Error ? error.message : String(error)}`
         }
         return result
     }
@@ -2015,16 +2028,19 @@ export class ControlApiService {
         const typedAt = Date.now()
         let unconfirmed = false
         const pending = this.separatePrompts.get(sessionId)
+        const note = (sent: boolean): string | undefined => isApiMessage(input, sent) && input.text && !input.personWords
+            ? this.noteSubmittedInput(sessionId, input.text, { caller: input.caller, client: input.client }, typedAt) : undefined
         let submitted: boolean
         try {
             submitted = await this.typeAndSubmit(sessionId, { ...input, reopenWaitMs: REOPEN_REQUEST_MS, askedBy: typedAt + ASKED_BY_MS, onUnaskable: () => (unconfirmed = true) })
+        } catch (error) {
+            if (error instanceof HostUnheardError) note(true)
+            throw error
         } finally {
             if (pending && input.text?.trim() && input.submit !== false && input.client === pending.client && input.caller === pending.caller &&
                 this.separatePrompts.get(sessionId) === pending) this.separatePrompts.delete(sessionId)
         }
-        const unsaved = isApiMessage(input, submitted) && input.text && !input.personWords
-            ? this.noteSubmittedInput(sessionId, input.text, { caller: input.caller, client: input.client }, typedAt) : undefined
-        const notes = [unconfirmed && AGENT_UNASKABLE, unsaved].filter(Boolean)
+        const notes = [unconfirmed && AGENT_UNASKABLE, note(submitted)].filter(Boolean)
         const { workspace, session } = this.requireSession(sessionId)
         return { ...this.describe(workspace, session), ...(submitted ? {} : { submitted: false as const }), ...(unconfirmed ? { agentConfirmed: false as const } : {}), ...(notes.length ? { note: notes.join(' ') } : {}) }
     }
@@ -2457,7 +2473,19 @@ export class ControlApiService {
                 }
                 let idleDraft = false
                 let enterAt = 0
+                let atEnter: OpenCodeAtEnter | undefined
+                /** Over a dropped link the screen stays as it was, which reads like an input that was taken. */
+                const requireHeard = async (): Promise<void> => {
+                    const asked = own.remote && text.trim() ? this.deps.terminals.arrivedAtHost?.(sessionId) : null
+                    if (!asked) return
+                    let heard = false
+                    void asked.then((arrived) => { heard = arrived })
+                    const until = Date.now() + SUBMIT_CONFIRM_MS
+                    while (!heard && Date.now() < until) await sleep(SUBMIT_GONE_POLL_MS)
+                    if (!heard || this.deps.remoteInputRefusal?.(sessionId)) throw new HostUnheardError()
+                }
                 const pressEnter = async (retry = false, completed?: string, guard?: () => boolean): Promise<boolean> => {
+                    if (retry && (notice || kind === 'opencode')) await requireHeard()
                     if (notice) {
                         const front = await this.lookBeforeWrite(sessionId, async () => guard
                             ? await this.deps.terminals.foregroundProgram(sessionId) === input.noticeDraft?.program
@@ -2483,6 +2511,8 @@ export class ControlApiService {
                     if (!retry) enterAt = Date.now()
                     write('\r')
                     if (!text || text.startsWith('/')) this.commandAt.set(sessionId, performance.now())
+                    if (!retry && kind === 'opencode') atEnter = this.openCodeAtEnter(sessionId, text)
+                    await requireHeard()
                     return true
                 }
                 if (submit) {
@@ -2506,7 +2536,7 @@ export class ControlApiService {
                         submitted = await pressEnter()
                         if (submitted && text.length > 0) {
                             try {
-                                submitted = await this.confirmSubmitted(sessionId, text, pressEnter, placeholdersBefore, kind, { idleDraft })
+                                submitted = await this.confirmSubmitted(sessionId, text, pressEnter, placeholdersBefore, kind, { idleDraft, requireHeard, atEnter })
                             } catch (error) {
                                 if (!(error instanceof ControlApiError) || error.code !== OUTCOME_UNKNOWN_CODE || !conversation ||
                                     !await this.recordedAfterEnter(sessionId, conversation, kind, recordedText, enterAt)) throw error
@@ -2824,7 +2854,7 @@ export class ControlApiService {
     private async confirmSubmitted(
         sessionId: string, text: string, pressEnter: (retry: boolean, completed?: string) => Promise<boolean | void>,
         placeholdersBefore: number | null = 0, agent?: string,
-        { plainLoop, idleDraft = false }: { plainLoop?: string[]; idleDraft?: boolean } = {}
+        { plainLoop, idleDraft = false, requireHeard, atEnter }: { plainLoop?: string[]; idleDraft?: boolean; requireHeard?: () => Promise<void>; atEnter?: OpenCodeAtEnter } = {}
     ): Promise<boolean> {
         const head = text.replace(/\s+/g, ' ').trim().slice(0, SUBMIT_HEAD_CHARS)
         if (!head) return true
@@ -2856,7 +2886,7 @@ export class ControlApiService {
         const holds = (box: ReturnType<TerminalMirror['inputBox']>): boolean =>
             box !== null && (holdsWords(box, head) || countPastePlaceholders(box.typed) > (placeholdersBefore ?? 0))
         if (kind === 'opencode') {
-            return this.confirmOpencodeSubmitted(sessionId, text, input, holds, pressAgain)
+            return this.confirmOpencodeSubmitted(sessionId, text, input, holds, pressAgain, atEnter)
         }
         let retryUnsafe = false
         let workStarted = false
@@ -2899,12 +2929,22 @@ export class ControlApiService {
                 await sleep(SUBMIT_CONFIRM_POLL_MS)
             }
             if (attempt === SUBMIT_RETRIES) break
+            await requireHeard?.()
             // read again: the screen may have gone unread or asked since the last look
             if ((await readBox()) !== 'in' || retryUnsafe) continue
             console.warn(`[control-api] prompt still in the input box of ${sessionId}; pressing Enter again`)
             if ((await pressAgain()) === false) return false
         }
         return goneTwice()
+    }
+
+    private openCodeAtEnter(sessionId: string, text: string): OpenCodeAtEnter {
+        return { at: performance.now(), undo: text === '/undo' && !this.openCodeRevertShown(sessionId) }
+    }
+
+    private openCodeRevertShown(sessionId: string): boolean {
+        return this.deps.mirror.screen(sessionId).some((line, index, rows) =>
+            /^\s*┃\s+\d+ messages? reverted\s*$/.test(line) && /^\s*┃\s+ctrl\+x r or \/redo to restore\s*$/.test(rows[index + 1] ?? ''))
     }
 
     /**
@@ -2918,7 +2958,8 @@ export class ControlApiService {
         sessionId: string, text: string,
         input: () => Promise<ReturnType<TerminalMirror['inputBox']>>,
         holds: (box: ReturnType<TerminalMirror['inputBox']>) => boolean,
-        pressEnter: (completed?: string) => Promise<boolean | void>
+        pressEnter: (completed?: string) => Promise<boolean | void>,
+        atEnter = this.openCodeAtEnter(sessionId, text)
     ): Promise<boolean> {
         const command = /^\/\S+$/.test(text)
         const ours = text.replace(/\s/g, '')
@@ -2928,13 +2969,9 @@ export class ControlApiService {
             return plain && !holds(box) && !ours.includes(shown) && !shown.includes(ours.slice(-SUBMIT_HEAD_CHARS))
         }
         const started = Date.now()
-        const typedSince = performance.now()
-        const undoShown = () => this.deps.mirror.screen(sessionId).some((line, index, rows) =>
-            /^\s*┃\s+\d+ messages? reverted\s*$/.test(line) && /^\s*┃\s+ctrl\+x r or \/redo to restore\s*$/.test(rows[index + 1] ?? ''))
-        const undo = text === '/undo' && !undoShown()
         const read = async () => {
             const box = await input()
-            if (command && this.deps.terminals.noticeInterruptedSince?.(sessionId, typedSince)) throw submissionUnknown()
+            if (command && this.deps.terminals.noticeInterruptedSince?.(sessionId, atEnter.at)) throw submissionUnknown()
             return box
         }
         attempts: for (let attempt = 0; attempt <= SUBMIT_RETRIES; attempt++) {
@@ -2955,7 +2992,7 @@ export class ControlApiService {
                     } else {
                         // A different draft alone could be another completion. Require
                         // OpenCode's new revert notice and never resubmit a restored command.
-                        if (undo && undoShown()) {
+                        if (atEnter.undo && this.openCodeRevertShown(sessionId)) {
                             if (box.typed.startsWith('/')) throw submissionUnknown()
                             return true
                         }
@@ -3703,8 +3740,13 @@ export class ControlApiService {
                 if (!this.hasSession(sessionId)) {
                     wake = { status: 'failed', sessionId, note: 'The assignee session is closed.', resend: true, at: Date.now() }
                 } else {
-                    const submitted = await this.typeAndSubmit(sessionId, { text: line, submit: true, caller, refuseDraft: true, stillWanted, holdFromShell: 'sure' })
-                    if (submitted) this.noteSubmittedInput(sessionId, line, { caller, client }, Date.now())
+                    const typedAt = Date.now()
+                    const note = (): void => void this.noteSubmittedInput(sessionId, line, { caller, client }, typedAt)
+                    const submitted = await this.typeAndSubmit(sessionId, { text: line, submit: true, caller, refuseDraft: true, stillWanted, holdFromShell: 'sure' }).catch((error: unknown) => {
+                        if (error instanceof HostUnheardError) note()
+                        throw error
+                    })
+                    if (submitted) note()
                     wake = submitted
                         ? { status: 'typed', sessionId, at: Date.now() }
                         : { status: 'failed', sessionId, note: 'The line is in the input box but was not submitted.', at: Date.now() }

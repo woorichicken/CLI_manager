@@ -905,6 +905,11 @@ export class PtyDaemonClient {
         })
     }
 
+    /** Whether what was sent just before got there: input has no answer, a question asked behind it has one. */
+    async arrived(): Promise<boolean> {
+        return (await this.request({ t: 'list', rid: 0 })).ok
+    }
+
     private sendUnsentKills(): void {
         for (const [id, gen] of this.unsentKills) {
             if (!this.send({ t: 'kill', id, gen })) return

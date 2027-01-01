@@ -7,7 +7,7 @@ import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlAp
 const TEXT = 'look at the queue'
 
 /** Opens a thread in a terminal that takes `takes` writes and then no more. */
-async function fork(takes: number): Promise<{ messageSent: boolean; note?: string; writes: string[] }> {
+async function fork(takes: number, readsAfterEnter = true): Promise<{ messageSent: boolean; note?: string; writes: string[] }> {
     const state: Record<string, unknown> = { workspaces: [{ id: 'ws', name: 'ws', path: '/', sessions: [{ id: 's', name: 's', initialCommand: 'claude', cliToolName: 'claude' }] }] }
     const writes: string[] = []
     const service = new ControlApiService({
@@ -22,7 +22,7 @@ async function fork(takes: number): Promise<{ messageSent: boolean; note?: strin
             }
         },
         mirror: new Proxy({
-            attach() {}, flush: async () => {}, lastOutputAt: () => 0, screen: () => [], screenStatus: () => ({ busy: false, question: null }),
+            attach() {}, flush: async () => readsAfterEnter || writes.at(-1) !== '\r', lastOutputAt: () => 0, screen: () => [], screenStatus: () => ({ busy: false, question: null }),
             inputBox: () => ({ typed: writes.at(-1) === '\r' ? '' : writes.join('') })
         } as Record<string, unknown>, { get: (known, name: string) => known[name] ?? (() => false) })
     } as unknown as ControlApiDeps)
@@ -45,4 +45,11 @@ test('T1405 nothing went in: «not sent»; all of it: no note', async () => {
     const whole = await fork(Infinity)
     expect(whole).toMatchObject({ messageSent: true, writes: [TEXT, '\r'] })
     expect(whole.note).toBeUndefined()
+})
+
+test('T1405 all of it was typed and Enter pressed, and what came of it is not known: said as that alone', async () => {
+    const { messageSent, note, writes } = await fork(Infinity, false)
+    expect(writes).toEqual([TEXT, '\r'])
+    expect(messageSent).toBe(false)
+    expect(note).toMatch(/^The text was typed and Enter pressed, .* is not known/)
 })

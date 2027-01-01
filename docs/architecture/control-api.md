@@ -910,7 +910,8 @@ Coverage: T1566.
 After Enter, `send_input`/`POST …/input` reads the agent's input box: the text's first words still there — or one
 `[Pasted text #n +L lines]` placeholder more than before it was typed (Claude Code folds a long or multi-line paste
 into one) — means it did not go. Enter is pressed again, at most twice, 3 s apart; "left the box" is believed only on
-two reads 0.25 s apart (a read can land mid-redraw), so every submit takes about 0.25 s longer than before. Still there
+two reads 0.25 s apart (a read can land mid-redraw), so every submit takes about 0.25 s longer than before. In a session
+in another Mac's terminal host it is pressed again only when that host answers ([Input semantics](#input-semantics)). Still there
 after that: the response says `submitted: false` (MCP: `"submitted": false` and a note). **The text is in the box —
 do not send it again**: press Enter with `keys: ["enter"]`, or clear it. A program without such a box (a shell,
 Codex's `›` line) is taken as submitted, as before.
@@ -1373,6 +1374,12 @@ replaced after the input was received and before it was sent — see [Input and 
   idle before Enter and then an empty composer with a new working indicator confirms submission.
   The app can also verify the exact text of a fresh user turn in the same local conversation after
   Enter. It cannot use a remote clock for this check.
+- A session in another Mac's terminal host: behind text and its Enter that host is asked, and has 3 seconds to answer
+  (not for `keys` alone, nor over ssh and tmux, where there is none to ask). Without an answer, or when the connection
+  dropped meanwhile, the answer is `409 outcome_unknown` with `written: true` and no other Enter is pressed: the unchanged
+  screen does not say whether the text got there. Over a link that takes more than 3 seconds there and back, text that
+  went in is answered this way too. Do not send it again: it may go in once that Mac is back, and it is on record as
+  sent by its caller. If that Mac is back and the text is still in the input box, press Enter only.
 - Anything sent within 600ms of an `escape` key waits out the rest: a terminal reads ESC plus a
   quick character as Alt+character, and the text vanished. Two `escape`s in a row stay fast.
 - Multi-line text becomes one bracketed paste when the program enabled bracketed paste (Claude

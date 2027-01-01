@@ -23,7 +23,7 @@ const menus = {
 type Agent = keyof typeof menus
 
 /** The terminal keeps its draft. A question can cover it after the first Enter, before submission is confirmed. */
-function session(agent: Agent, frame: (look: number, composer: (text: string) => string[]) => string[], record?: () => object, direct?: { look: number; data: string }) {
+function session(agent: Agent, frame: (look: number, composer: (text: string) => string[]) => string[], record?: () => object, direct?: { look: number; data: string }, onAnotherMac?: { shows: () => string[]; person?: string }) {
     const events = new EventEmitter()
     const mirror = new TerminalMirror({ events, getSize: () => null, hasTerminal: () => true } as never)
     events.emit('created', ID, 160, 48)
@@ -59,7 +59,7 @@ function session(agent: Agent, frame: (look: number, composer: (text: string) =>
         return true
     }
     const quiet = new Proxy({}, { get: () => () => false })
-    const session = { id: ID, name: 'S', cliToolName: agent, cliSessionId: 'current' }
+    const session = { id: ID, name: 'S', cliToolName: agent, cliSessionId: 'current', ...(onAnotherMac ? { remote: { host: 'mini', command: agent, via: 'daemon' } } : {}) }
     const api = new ControlApiService({
         store: { get: (key: string) => key === 'workspaces' ? [{ id: 'w', name: 'W', path: '/w', sessions: [session] }] : undefined, set: () => {} },
         terminals: {
@@ -67,7 +67,13 @@ function session(agent: Agent, frame: (look: number, composer: (text: string) =>
             personTypedSince: manager.personTypedSince.bind(manager),
             noticeInterruptedSince: manager.noticeInterruptedSince.bind(manager),
             mouseButtonSince: manager.mouseButtonSince.bind(manager),
-            foregroundBotProcess: async () => '42', foregroundProgram: async () => '42', foregroundReader: async () => 'program'
+            foregroundBotProcess: async () => '42', foregroundProgram: async () => '42', foregroundReader: async () => 'program',
+            arrivedAtHost: () => onAnotherMac ? (async () => {
+                show(onAnotherMac.shows())
+                await flush(ID)
+                if (onAnotherMac.person) expect(manager.writeInput(ID, onAnotherMac.person)).toBe(true)
+                return true
+            })() : null
         },
         conversationSnapshot: record, mirror, broadcast: () => {}, hookStatus: () => null, relations: quiet, sessionFolders: { list: () => [] }, inbox: quiet, checklists: quiet
     } as unknown as ControlApiDeps)
@@ -322,6 +328,16 @@ const undoFrame = () => recorded('screen-und', 'after').flatMap(row => row.inclu
 for (const person of [false, true]) {
     test('T1878 /undo with a recorded revert and person input ' + person, async () => {
         const run = session('opencode', undoFrame, undefined, person ? { look: 1, data: 'x' } : undefined)
+        const result = run.api.typeForChat(ID, '/undo')
+        if (person) await expect(result).rejects.toMatchObject(unknown)
+        else expect(await result).toBe(true)
+        expect(run.writes).toEqual(['/undo', '\r'])
+    })
+}
+
+for (const person of [undefined, 'x']) {
+    test('T1878 /undo on another Mac, reverted there before that Mac answers, and person input ' + !!person, async () => {
+        const run = session('opencode', undoFrame, undefined, undefined, { shows: undoFrame, person })
         const result = run.api.typeForChat(ID, '/undo')
         if (person) await expect(result).rejects.toMatchObject(unknown)
         else expect(await result).toBe(true)
