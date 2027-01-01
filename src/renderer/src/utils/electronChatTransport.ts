@@ -125,7 +125,9 @@ export const electronChatTransport: ChatTransport = {
         }
     },
     answerPrompt: (sessionId, answer) => window.api.answerPrompt(sessionId, answer),
-    async attachFile(_sessionId, file): Promise<AttachResult> {
+    async attachFile(sessionId, file): Promise<AttachResult> {
+        const session = getSessionCatalog().workspaces.flatMap((workspace) => workspace.sessions ?? []).find((one) => one.id === sessionId)
+        if (session?.remote) return electronChatTransport.uploadRemoteAttachment!(sessionId, file)
         // A picked or dropped file is already on this Mac: the agent reads it where it is.
         let own = ''
         try {

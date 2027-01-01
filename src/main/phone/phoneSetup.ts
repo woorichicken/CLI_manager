@@ -214,10 +214,10 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
     const tailscale = new TailscaleStatus()
 
     const workspaces = (): Workspace[] => (deps.store.get('workspaces') as Workspace[] | undefined) ?? []
-    const findSession = (id: string): { name: string; agent: boolean } | null => {
+    const findSession = (id: string): { name: string; agent: boolean; host?: string } | null => {
         for (const workspace of workspaces()) {
             const session = workspace.sessions?.find((s) => s.id === id)
-            if (session) return { name: session.name, agent: chatAgentOf(session.cliToolName) !== null || Boolean(session.remote?.conversation) }
+            if (session) return { name: session.name, agent: chatAgentOf(session.cliToolName) !== null || Boolean(session.remote?.conversation), host: session.remote?.host }
         }
         return null
     }
@@ -617,7 +617,12 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         ...(workTurns ? { work: readWork, finishTurns } : {}),
         dock,
         conversation: deps.conversation,
-        saveAttachment: (name, bytes) => saveChatAttachment(join(os.tmpdir(), 'climanager-chat'), name, bytes),
+        saveAttachment: (id, name, bytes) => {
+            const host = findSession(id)?.host
+            return host
+                ? { status: 'rejected', reason: 'unreadable', message: `Attachments are saved on this Mac, where the agent on ${remoteHostLabel(host)} cannot read them.` }
+                : saveChatAttachment(join(os.tmpdir(), 'climanager-chat'), name, bytes)
+        },
         maskLine,
         // a memo page is masked whole, as a file is (0010): a private key's body goes with its BEGIN line
         maskLines: (lines: string[]) => maskSecretLines(lines, { ...deps.mask, joinLines: false }).lines,
