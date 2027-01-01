@@ -22,6 +22,7 @@ import { macNames, type GroupInfo, type GroupRemovePlan, type MacGroupView } fro
 import type { GroupAnswer, JoinAnswer } from './group/MacGroup'
 import type { SizeAnswer, SizeHandover } from './sizeHandover'
 import type { ClosedMemos } from './ClosedMemos'
+import type { ClosedMemo } from '../shared/closedMemos'
 import { HostMemos, MEMO_PAGES_MAX, MEMO_SEND_MAX_BYTES } from './HostMemos'
 import { isMemoPages, memoPagesIn, putMemoPages, putStarredPages, sameMemo } from '../shared/hostMemo'
 import type { MemoEdit, MemoStars } from '../shared/memoStars'
@@ -593,6 +594,8 @@ export interface OpenSessionInput {
     caller?: string
     /** Internal (never from the API): the session takes this id — another Mac's pty in this Mac's daemon (decision 0024). */
     fixedId?: string
+    /** Internal: the memo its conversation was closed with, read as the session is stored. */
+    readMemo?: () => Pick<ClosedMemo, 'pages' | 'starred'> | undefined
     pinned?: boolean
     /** Internal: false leaves off the AI mark (the app itself opened it, not an AI). */
     aiMark?: boolean
@@ -1703,11 +1706,12 @@ export class ControlApiService {
             ...(input.bot && input.botPreamble ? { botPreamble: true } : {})
         }
         applySessionLabels(session, { role, tags: input.tags })
-        const keptMemo = input.fixedId ? this.deps.closedMemos?.of(input.fixedId) : null
+        const closedHere = input.fixedId ? this.deps.closedMemos?.of(input.fixedId) : null
+        const keptMemo = closedHere ?? input.readMemo?.()
         if (keptMemo) {
             putMemoPages(session, keptMemo.pages)
             putStarredPages(session, keptMemo.starred ?? [])
-            if (keptMemo.base) session.hostMemo = { base: keptMemo.base, ...(sameMemo(keptMemo.base, keptMemo.pages) ? {} : { unsent: true }) }
+            if (closedHere?.base) session.hostMemo = { base: closedHere.base, ...(sameMemo(closedHere.base, closedHere.pages) ? {} : { unsent: true }) }
         }
         if (madeSessionFolder) this.deps.broadcast(SESSION_FOLDERS_CHANNEL, this.deps.sessionFolders.list())
         const caller = input.caller && this.hasSession(input.caller) ? input.caller : undefined
@@ -1731,7 +1735,7 @@ export class ControlApiService {
         if (newFolder) this.deps.store.set('folders', [...this.folders(), newFolder])
         this.deps.store.set('workspaces', workspaces)
         if (keptMemo) {
-            this.deps.closedMemos?.remove(session.id)
+            if (closedHere) this.deps.closedMemos?.remove(session.id)
             this.deps.memoStarred?.(session.id, { pages: keptMemo.pages, at: keptMemo.starred ?? [] })
         }
 

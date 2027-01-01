@@ -514,7 +514,7 @@ export function remoteSshCommand(target: RemoteTarget, sessionId: string): strin
 export function remoteLauncherScript(target: RemoteTarget, sessionId: string, sshBinary = 'ssh', sshArgs: readonly string[] = []): string {
     // config.json can be edited by hand: an id with a newline would be a command line in this script (review)
     if (!isValidRemoteSessionId(sessionId)) throw new Error('Not a valid session id')
-    const notice = `[CLI Manager] Connection to ${remoteHostLabel(target.host).replace(/[%\\]/g, '')} lost. Reconnecting in %ss (Ctrl-C stops).`
+    const notice = `[CLI Manager] Connection to ${remoteHostLabel(target.host).replace(/[%\\\p{Cc}]/gu, '')} lost. Reconnecting in %ss (Ctrl-C stops).`
     const ssh = [
         sshBinary === 'ssh' ? 'ssh' : shQuote(sshBinary), ...sshArgs.map(shQuote), '-t',
         '-o', `ServerAliveInterval=${REMOTE_KEEPALIVE_SECONDS}`, '-o', `ServerAliveCountMax=${REMOTE_KEEPALIVE_COUNT}`,
@@ -568,20 +568,43 @@ export function remoteKillCommand(sessionId: string, target?: RemoteTarget): str
     return `exec "$SHELL" -lc ${shQuote(kill)}`
 }
 
-const memberNames = new Map<string, string>()
-/** The entries' names, by ssh destination: a member the app made an entry for has no name of its own in it (decision 0035). */
+const MADE_BY_APP = /^climanager-[A-Za-z0-9-]{8,}$/
+const hostNames = new Map<string, string>()
+const nameListeners = new Set<() => void>()
+let namesRead = 0
+/** The names in Settings › Remote hosts, by ssh destination; the first entry of one counts, as where its sessions are listed. */
 export function setRemoteHostNames(entries: ReadonlyArray<{ target: string; name: string }>): void {
-    memberNames.clear()
-    for (const { target, name } of entries) if (target.startsWith('climanager-')) memberNames.set(target, name)
+    hostNames.clear()
+    for (const { target, name } of entries) if (!hostNames.has(target)) hostNames.set(target, name)
+    namesRead += 1
+    for (const listener of nameListeners) listener()
+}
+export const remoteHostNamesRead = (): number => namesRead
+export function onRemoteHostNames(listener: () => void): () => void {
+    nameListeners.add(listener)
+    return () => void nameListeners.delete(listener)
 }
 
-/** The short label the sidebar and tabs show: the alias, without a `user@` (or an `ssh://…:port` URI's host). */
+/** What every list, tab and message calls a host: its name in Settings › Remote hosts, or else the alias without a `user@` (or an `ssh://…:port` URI's host). */
 export function remoteHostLabel(host: string): string {
-    if (/^climanager-[A-Za-z0-9-]{8,}$/.test(host)) return memberNames.get(host) ?? 'another Mac'
+    const name = hostNames.get(host)
+    if (name) return name
+    return MADE_BY_APP.test(host) ? 'another Mac' : remoteHostAlias(host)
+}
+
+/** The host whatever it is called, and without the user it is signed in to as. */
+export function remoteHostAlias(host: string): string {
     const uri = parseSshUri(host)
     if (uri) return uri.host
     const at = host.lastIndexOf('@')
     return at >= 0 ? host.slice(at + 1) : host
+}
+
+/** For a tooltip: the name with the ssh alias it stands for, when the person gave one. */
+export function remoteHostInFull(host: string): string {
+    if (MADE_BY_APP.test(host)) return remoteHostLabel(host)
+    const name = hostNames.get(host)
+    return name && name !== host ? `${name} (${host})` : host
 }
 
 /**

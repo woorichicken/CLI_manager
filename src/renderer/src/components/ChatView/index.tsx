@@ -10,6 +10,7 @@ import { groupRows, messageRows, type MessageRow } from './messageRows'
 import { ChatTurn } from './ChatTurn'
 import { endedOnAnswer, turnIsOver } from './workBlocks'
 import { appendDraft, Composer, type ComposerHandle } from './Composer'
+import { remoteHostLabel } from '../../../../shared/remoteSession'
 import { cutQuote, REPLY_HEAD_MAX, REPLY_PICK_MAX, splitReply, type ReplyTo } from '../../../../shared/replyTo'
 import { MessageWords } from './ReplyCard'
 import { ReplyToSelection } from './ReplyToSelection'
@@ -649,12 +650,12 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                     const request = ++fileRequest.current
                     const origin = document.activeElement instanceof HTMLElement ? document.activeElement : null
                     const read = async (local: boolean): Promise<void> => {
-                        setChatNotice(local ? 'Checking the file…' : `Copying ${path} from ${remoteHost}…`)
+                        setChatNotice(local ? 'Checking the file…' : `Copying ${path} from ${remoteHostLabel(remoteHost)}…`)
                         try {
                             const result = await fetchFile(sessionId, path, line ?? undefined)
                             if (request !== fileRequest.current) return
                             if (result.status === 'ok') {
-                                if (local) return setChatNotice(`The file is now on ${remoteHost}. Open the link again.`)
+                                if (local) return setChatNotice(`The file is now on ${remoteHostLabel(remoteHost)}. Open the link again.`)
                                 setChatNotice(null)
                                 transport.openFile(sessionId, result.path, line ?? undefined, mode, path)
                             } else if (!result.localAvailable) {
@@ -670,7 +671,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                                 setChatNotice({ message: result.message, open: () => void read(true) })
                             }
                         } catch {
-                            if (request === fileRequest.current) setChatNotice(`Could not copy ${path} from ${remoteHost}.`)
+                            if (request === fileRequest.current) setChatNotice(`Could not copy ${path} from ${remoteHostLabel(remoteHost)}.`)
                         }
                     }
                     void read(false)

@@ -996,7 +996,7 @@ export class ConversationService {
         const sender = senderOf(from)
         const info = this.deps.session(sessionId)
         if (!info) return { status: 'rejected', reason: 'unknown_session', message: 'This session no longer exists.' }
-        if (info.remoteHost) return { status: 'rejected', reason: 'no_conversation', message: `Reply in thread is not available for a session on ${info.remoteHost} yet: the thread would start on this Mac.` }
+        if (info.remoteHost) return { status: 'rejected', reason: 'no_conversation', message: `Reply in thread is not available for a session on ${remoteHostLabel(info.remoteHost)} yet: the thread would start on this Mac.` }
         if (agentOf(info) === 'agy') return { status: 'rejected', reason: 'no_conversation', message: 'Antigravity conversations cannot be forked from the chat yet.' }
         if (agentOf(info) === 'opencode') return { status: 'rejected', reason: 'no_conversation', message: 'OpenCode conversations cannot be forked from the chat yet.' }
         const agent = drivenAgentOf(info)

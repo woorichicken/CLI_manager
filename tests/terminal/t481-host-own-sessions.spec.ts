@@ -198,7 +198,7 @@ test.describe('T481 the MacBook shows the Mini\'s own sessions', () => {
         fs.writeFileSync(path.join(box.root, 'fail-hosts'), 'mini-host\n')
         // the Mini does not answer: the memo stays, an edit waits and says so; the Mini's own words meanwhile are kept too
         await memoBox(mac.page).fill('written while the Mini was away')
-        await expect(note).toHaveText('Not on mini-host yet. It goes there when mini-host answers.', { timeout: 10_000 })
+        await expect(note).toHaveText('Not on Mini yet. It goes there when Mini answers.', { timeout: 10_000 })
         if (process.env.T481_SHOTS) await mac.page.screenshot({ path: path.join(process.env.T481_SHOTS, 'memo-unsent.png') })
         await memoBox(mini.page).fill('the Mini wrote meanwhile')
         await expect.poll(() => memoOf(mini)).toEqual(['the Mini wrote meanwhile'])

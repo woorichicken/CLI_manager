@@ -72,7 +72,7 @@ function workBots(data: PhoneSessionsResponse, sessions: readonly PhoneSession[]
     }))
     const elsewhere = sessions.flatMap((session): WorkBot[] => {
         if (!session.bot || !others.has(session.id)) return []
-        const hostId = session.host ?? ''
+        const hostId = session.hostAlias ?? session.host ?? ''
         return [{ key: `${hostId}/${session.bot.name}`, face: { name: session.bot.name, displayName: session.name, hostId }, sessionId: session.id, toDo: 0 }]
     })
     return [...own, ...elsewhere].sort((a, b) => Number(b.sessionId !== null) - Number(a.sessionId !== null))

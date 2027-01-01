@@ -90,10 +90,12 @@ export interface PhoneSession {
     /** the All sessions folder it sits in */
     sessionFolderId?: string
     /**
-     * Runs on another machine over ssh (decision 0018): the host's alias, shown as a tag beside the
+     * Runs on another machine over ssh (decision 0018): the host's name, shown as a tag beside the
      * workspace as on the Mac's row, and how its connection stands (`waiting` = 대기, it reconnects).
      */
     host?: string
+    /** the same host under any name, for what the phone remembers by it; missing from an older Mac */
+    hostAlias?: string
     hostOwned?: true
     runsOn?: string
     hostState?: RemoteConnectionState

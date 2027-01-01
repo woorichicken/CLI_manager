@@ -15,7 +15,7 @@ import type { PhoneBot, PhoneBotAnswerResponse, PhoneBotOpenResponse, PhoneBotQu
 import type { AppConfig, Checklist, PhoneSettings, PhoneState, SessionFolder, SessionRelation, SessionScreenStatus, TerminalSession, TerminalTemplate, UserSettings, Workspace, WorkspaceFolder } from '../../shared/types'
 import { visibleAiControl, botsShown, DEFAULT_PHONE, drawnState, hiddenBotNames } from '../../shared/types'
 import { remoteBotKey, type RemoteBotHost } from '../../shared/remoteBots'
-import { remoteHostLabel, type RemoteConnectionState } from '../../shared/remoteSession'
+import { remoteHostAlias, remoteHostLabel, type RemoteConnectionState } from '../../shared/remoteSession'
 import { chatAgentOf, DEFAULT_QUICK_REPLIES, keepQuickReplyColors, type ChatThread } from '../../shared/conversation'
 // The sidebar's own ordering functions (pure, types only): the phone's list is the Mac's All
 // sessions List exactly because it is computed by the same code, not a copy of it.
@@ -321,7 +321,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                 ...(state === 'error' && dot?.error ? { error: maskLine(dot.error) } : {}),
                 ...(state === 'working' && dot?.retry ? { retry: maskLine(dot.retry) } : {}),
                 ...(folderId ? { sessionFolderId: folderId } : {}),
-                ...(session.remote ? { host: remoteHostLabel(session.remote.host), ...(hostState ? { hostState } : {}) } : {}),
+                ...(session.remote ? { host: remoteHostLabel(session.remote.host), hostAlias: remoteHostAlias(session.remote.host), ...(hostState ? { hostState } : {}) } : {}),
                 ...(session.remote?.hostOwned ? { hostOwned: true as const } : {}),
                 ...(runsOn ? { runsOn: maskLine(runsOn) } : {}),
                 ...(session.isPinned ? { pinned: true } : {}),

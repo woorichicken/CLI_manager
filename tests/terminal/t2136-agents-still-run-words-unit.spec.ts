@@ -54,10 +54,10 @@ async function world(relations: [string, string][], panes: Record<string, [numbe
     const turns = new Map<string, ConversationTurn[]>()
     const names = {
         FinishedSessions: finished.FinishedSessions, finishedAnswer: finished.finishedAnswer, firstAnswerLine: finished.firstAnswerLine, FINISHED_CLIENT: finished.FINISHED_CLIENT,
-        terminalMirror: mirror, terminalManager: { hasTerminal: (id: string) => live.has(id) },
+        terminalMirror: mirror, terminalManager: { hasTerminal: (id: string) => live.has(id), shellsLeft: async () => new Set<string>() },
         agentStarts: { awaitsFirstPrompt: () => false }, shownHookStatus: () => null, hookSaysRunning, screenBackground, tellsParentWhenDone, chatAgentOf, maskSecretLines, os,
         store: { get: (key: string) => (key === 'settings' ? { tellParentWhenDone: true } : saved.get(key)), set: (key: string, value: unknown) => void saved.set(key, structuredClone(value)) },
-        sessionById: (id: string) => ({ name: id }), sessionAgentName: () => 'claude', sessionNameOf: (id: string) => id, currentUsername: () => 'someone', noteApiInput() {},
+        sessionById: (id: string) => ({ name: id }), liveClaudeConversation: () => null, sessionAgentName: () => 'claude', sessionNameOf: (id: string) => id, currentUsername: () => 'someone', noteApiInput() {},
         sessionRelations: { list: () => relations.map(([from, to]) => ({ from, to })) },
         conversationService: {
             hasQueuedWork: () => false, getConversation: async (id: string) => ({ turns: turns.get(id) ?? answer('I started three jobs.') }),
