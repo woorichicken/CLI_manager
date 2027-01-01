@@ -101,7 +101,7 @@ interface Seen {
 const WITHOUT_DUES = Symbol('no item deadlines there')
 type Said = string | typeof WITHOUT_DUES
 
-function there(list: HeaderChecklist, seen: Seen, say: (problem: Said | null) => void, wait: (key: string, on: boolean) => void, refresh: () => void): ChecklistOps {
+function there(list: HeaderChecklist, seen: Seen, say: (problem: Said | null) => void, wait: (key: string, on: boolean) => void, refresh: () => void, marked: (itemId: string, askId: string | undefined, read: boolean) => void): ChecklistOps {
     const { mac } = list.other!
     const ask = async (edit: ChecklistEdit, rev?: string): Promise<ChecklistOpResult> => {
         say(null)
@@ -138,6 +138,7 @@ function there(list: HeaderChecklist, seen: Seen, say: (problem: Said | null) =>
         setItemDue: (itemId, due, from = seen.itemRevs[itemId]) => guarded({ kind: 'item', itemId, due }, from),
         markRead: async (itemId, read, askId) => {
             const result = await window.api.editOwnerChecklist(mac.id, list.id, { kind: 'read', itemId, read, askId })
+            if (result.ok) marked(itemId, askId, read)
             refresh()
             return result.ok ? { ok: true } : result
         },
@@ -228,7 +229,12 @@ export function useChecklistOps(list: HeaderChecklist | null): ChecklistInPanel 
         return there(
             list, view.seen, say,
             (what, on) => alive.current && setAsked((kept) => new Set(on ? [...kept, `${of} ${what}`] : [...kept].filter((entry) => entry !== `${of} ${what}`))),
-            () => alive.current && setAgain((n) => n + 1)
+            () => alive.current && setAgain((n) => n + 1),
+            // as its Mac took it, until the whole one is read again
+            (itemId, askId, read) => alive.current && setRead((kept) => kept && {
+                ...kept,
+                whole: { ...kept.whole, checklist: { ...kept.whole.checklist, items: kept.whole.checklist.items.map((item) => (item.id === itemId && item.ask && item.ask.id === askId ? { ...item, ask: { ...item.ask, readAt: read ? Date.now() : null } } : item)) } }
+            })
         )
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [id, of, view])

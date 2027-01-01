@@ -129,8 +129,9 @@ export function BotItemsCount({ rowRef, needsYou, unread, openItems, pressed, on
     )
     return (
         <span className="shrink-0 inline-flex items-center gap-1">
-            {unread > 0 && count('needs-you', unread, `${unread} waiting for you${at}${needsYou > unread ? ` · ${needsYou - unread} more read` : ''} — show items`, 'bg-amber-400/20 text-amber-300 hover:bg-amber-400/35')}
-            {unread <= 0 && needsYou > 0 && count('needs-you', needsYou, `${needsYou} read, not answered${at} — show items`, 'bg-white/10 text-gray-300 hover:bg-white/20 hover:text-gray-100')}
+            {needsYou > 0 && (unread > 0
+                ? count('needs-you', unread, `${unread} waiting for you${at}${needsYou > unread ? ` · ${needsYou - unread} more read` : ''} — show items`, 'bg-amber-400/20 text-amber-300 hover:bg-amber-400/35')
+                : count('needs-you', needsYou, `${needsYou} read, not answered${at} — show items`, 'bg-white/10 text-gray-300 hover:bg-white/20 hover:text-gray-100'))}
             {count('up-next', todo, `${todo} to do${at} — show items`, todo > 0 ? 'bg-white/10 text-gray-300 hover:bg-white/20 hover:text-gray-100' : 'bg-white/5 text-gray-500 hover:bg-white/15 hover:text-gray-300', <ListTodo size={10} aria-hidden="true" />)}
         </span>
     )

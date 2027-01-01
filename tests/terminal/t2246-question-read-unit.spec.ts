@@ -192,6 +192,18 @@ test('T2246 a bot on another Mac: marked there, and never said to be when it may
     })
     expect(await bots.markQuestionRead('h', 'list', 'one', true, 'q1')).toEqual({ ok: true })
     expect(calls).toEqual([{ path: '/v1/checklists/list/items/one/read', body: { read: true, itemId: 'one', askId: 'q1' } }])
+
+    // a read on its way was asked before the mark: what is read after it does not wait for that one's answer
+    const ok = async () => ({ status: 200, body: Buffer.from('{}') })
+    let late = (): void => {}
+    answer = () => new Promise((resolve) => { late = () => void ok().then(resolve) })
+    void bots.items('h', 'scout')
+    answer = ok
+    expect(await bots.markQuestionRead('h', 'list', 'one', true, 'q1')).toEqual({ ok: true })
+    calls.length = 0
+    void bots.items('h', 'scout')
+    expect(calls.map((call) => call.path)).toEqual(['/v1/checklist-items?assignee=bot%3Ascout'])
+    late()
     const refusal = (status: number, code: string, message: string) => async () => ({ status, body: Buffer.from(JSON.stringify({ error: { code, message } })) })
     answer = refusal(404, 'no_route', 'No route.')
     expect(await bots.markQuestionRead('h', 'list', 'one', true, 'q1')).toMatchObject({ ok: false, message: expect.stringContaining('Update CLI Manager') })

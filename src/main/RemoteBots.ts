@@ -388,7 +388,9 @@ export class RemoteBots {
         }
         const running = this.itemReads.get(key)
         if (running) return running
-        const read = this.readItems(host, name, key).finally(() => this.itemReads.delete(key))
+        const read = this.readItems(host, name, key).finally(() => {
+            if (this.itemReads.get(key) === read) this.itemReads.delete(key)
+        })
         this.itemReads.set(key, read)
         return read
     }
@@ -452,7 +454,11 @@ export class RemoteBots {
         const path = `/v1/checklists/${encodeURIComponent(checklistId)}/items/${encodeURIComponent(itemId)}/read`
         try {
             const answer = await this.deps.call(host, { method: 'POST', path, body: { read: read === true, itemId, ...(typeof askId === 'string' ? { askId } : {}) } })
-            if (answer.status === 200) return { ok: true }
+            if (answer.status === 200) {
+                // a read on its way was asked before this: the next one is not to join it
+                for (const key of this.itemReads.keys()) if (key.startsWith(`${host.target}\n`)) this.itemReads.delete(key)
+                return { ok: true }
+            }
             const error = remoteAnswerError(answer.body, answer.status)
             return { ok: false, message: isOlderForRead(path, error) ? CHECKLIST_READ_UNSUPPORTED : `${host.name}: ${error.message}` }
         } catch (error) {

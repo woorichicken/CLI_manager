@@ -12,18 +12,22 @@ function windowInFront(): boolean {
  * bots are (every 20 s, only while the window is in front, and on focus). A closed list asks nothing; main keeps the
  * last answer when a read fails and says why. `reload` leaves an answer `wanted` turns down to the next regular read.
  */
-export function useRemoteBotItems(target: { hostId: string; name: string } | null): { list: RemoteBotItems | null; reload: (wanted?: (list: RemoteBotItems) => boolean) => void } {
+export function useRemoteBotItems(target: { hostId: string; name: string } | null): { list: RemoteBotItems | null; reload: (wanted?: (list: RemoteBotItems) => boolean) => Promise<void> } {
     const [list, setList] = useState<RemoteBotItems | null>(null)
     const key = target ? `${target.hostId}/${target.name}` : null
     const keyRef = useRef(key)
     keyRef.current = key
+    const reads = useRef({ asked: 0, shown: 0 })
 
-    const reload = useCallback((wanted?: (list: RemoteBotItems) => boolean) => {
+    const reload = useCallback(async (wanted?: (list: RemoteBotItems) => boolean) => {
         if (!target) return
+        const turn = ++reads.current.asked
         const asked = `${target.hostId}/${target.name}`
-        void window.api.listRemoteBotItems(target.hostId, target.name)
+        await window.api.listRemoteBotItems(target.hostId, target.name)
             .then((answer) => {
-                if (keyRef.current === asked && (!wanted || wanted(answer))) setList(answer)
+                if (keyRef.current !== asked || turn < reads.current.shown || (wanted && !wanted(answer))) return
+                reads.current.shown = turn
+                setList(answer)
             })
             .catch(() => {})
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -32,9 +36,9 @@ export function useRemoteBotItems(target: { hostId: string; name: string } | nul
     useEffect(() => {
         setList(null)
         if (!key) return
-        reload()
-        const timer = setInterval(() => { if (windowInFront()) reload() }, REMOTE_BOTS_REFRESH_MS)
-        const onFocus = (): void => reload()
+        void reload()
+        const timer = setInterval(() => { if (windowInFront()) void reload() }, REMOTE_BOTS_REFRESH_MS)
+        const onFocus = (): void => void reload()
         window.addEventListener('focus', onFocus)
         return () => {
             clearInterval(timer)

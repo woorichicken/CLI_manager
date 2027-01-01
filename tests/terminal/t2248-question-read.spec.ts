@@ -24,14 +24,16 @@ const own = new Set<(all: any[]) => void>()
 const theirs = new Set<() => void>()
 const save = (next: any[]) => { lists = next; own.forEach((tell) => tell(next)) }
 const calls: any[] = []
-const attic = { knows: true, refuses: null as string | null, slow: null as null | (() => void), asks: [{ id: 'r1', readAt: null as number | null }] }
+const attic = { knows: true, refuses: null as string | null, slow: null as null | (() => void), reverts: false, asks: [{ id: 'r1', readAt: null as number | null }] }
 const atticItem = ({ id, readAt }: any, i: number) => ({ checklistId: 'far', checklistTitle: 'Harvest', itemId: 'f' + i, n: i + 1, text: 'Crates', state: 'needs_you', wait: null, answer: null, closedAt: null, ask: { ...ask(id, 'How many crates?', 1), ...(attic.knows ? { readAt } : {}) } })
 const mac = { id: 'attic', name: 'Attic', hostIds: ['h'], direct: true, reachable: true, older: false, asOf: null }
 let copyRead = false
+// reverts: another screen takes the mark back before this one reads again
+const markThere = (read: boolean) => { attic.asks = attic.asks.map((one) => ({ ...one, readAt: read && !attic.reverts ? 50 : null })) }
 Object.assign(window, {
     calls, attic,
     askAgain: (text: string) => save(lists.map((list) => ({ ...list, items: list.items.map((item: any) => (item.id === 'i1' ? { ...item, ask: ask('q1b', text, 9) } : item)) }))),
-    readCopy: (read: boolean) => { copyRead = read; theirs.forEach((tell) => tell()) },
+    readCopy: (read: boolean) => { copyRead = read; markThere(read); theirs.forEach((tell) => tell()) },
     api: new Proxy({
         getChecklists: async () => lists,
         onChecklists: (tell: any) => { own.add(tell); return () => own.delete(tell) },
@@ -47,8 +49,17 @@ Object.assign(window, {
             calls.push(['there', ...args])
             if (attic.slow) await new Promise<void>((resolve) => { attic.slow = resolve })
             if (attic.refuses) return { ok: false, message: attic.refuses }
-            attic.asks = attic.asks.map((one) => ({ ...one, readAt: args[3] ? 50 : null }))
+            markThere(args[3])
             return { ok: true }
+        },
+        getOwnerChecklist: async () => {
+            const { itemId, text, state, ask } = atticItem(attic.asks[0], 0)
+            return { ok: true, value: { checklist: { id: 'far', title: 'Harvest', tags: [], client: 'app', createdAt: 1, updatedAt: 1, items: [{ id: itemId, text, createdAt: 0, status: state, ask }] }, revs: { rev: 'r1', headRev: 'r1', itemRevs: { f0: 'i1' } } } }
+        },
+        editOwnerChecklist: async (_mac: string, list: string, edit: any) => {
+            calls.push(['edit', list, edit.kind, edit.itemId, edit.read, edit.askId])
+            markThere(edit.read)
+            return { ok: true, value: null }
         },
         getSharedWork: async (kind: string) => ({ macs: [mac], items: kind === 'checklist'
             ? [{ owner: 'attic', item: { kind, id: 'far', title: 'Harvest', project: null, createdAt: 1, createdBy: 'app', due: null, rev: 'r1', starred: false, tags: [] } }]
@@ -74,7 +85,8 @@ createRoot(document.getElementById('root')!).render(<Page />)
 
 interface Probe {
     calls: unknown[][]
-    attic: { knows: boolean; refuses: string | null; slow: (() => void) | null }
+    attic: { knows: boolean; refuses: string | null; slow: (() => void) | null; reverts: boolean }
+    api: { markChecklistQuestionRead: (list: string, item: string, read: boolean, ask: string) => unknown }
     askAgain: (text: string) => void
     readCopy: (read: boolean) => void
     bots: (bots: object[]) => void
@@ -184,6 +196,46 @@ test('T2248 a bot on another Mac: that Mac is asked once, the card says so when 
     await probe((page) => page.bots([{ name: 'picker', sessionId: null, needsYou: 1, needsYouRead: 1, openItems: 1 }]))
     await expect(needs('h/picker')).toHaveText('1')
     expect(await isYellow(needs('h/picker'))).toBe(false)
+})
+
+test('T2248 taken back on another screen before the answer came: it is unread here too, and the next press marks it', async () => {
+    await needs('h/picker').click()
+    await probe((page) => { page.attic.slow = () => undefined })
+    await mark().click()
+    await probe((page) => { page.attic.reverts = true; page.attic.slow!() })
+    await expect(mark()).not.toHaveAttribute('aria-busy')
+    await expect(mark()).toHaveAccessibleName('Mark as read')
+    await probe((page) => { page.attic.reverts = false; page.attic.slow = null })
+    await mark().click()
+    await expect(mark()).toHaveAccessibleName('Mark as unread')
+    expect((await calls()).map((call) => call[4])).toEqual([true, true])
+})
+
+test('T2248 the keyboard on a bot\'s count stays there when the last question is read elsewhere', async () => {
+    await needs('scout').focus()
+    await probe((page) => { page.api.markChecklistQuestionRead('c1', 'i1', true, 'q1'); page.api.markChecklistQuestionRead('c1', 'i2', true, 'q2') })
+    await expect(needs('scout')).toHaveAttribute('title', '2 read, not answered — show items')
+    await expect(needs('scout')).toBeFocused()
+    await needs('h/picker').focus()
+    await probe((page) => page.bots([{ name: 'picker', sessionId: null, needsYou: 1, needsYouRead: 1, openItems: 1 }]))
+    await expect(needs('h/picker')).toHaveAttribute('title', /^1 read, not answered/)
+    await expect(needs('h/picker')).toBeFocused()
+})
+
+test('T2248 another Mac\'s card in the Checklists tab: read elsewhere it follows, and a press here shows at once', async () => {
+    await view.page.getByTestId('checklist-chip').click()
+    await checklistRow(view.page, 'Harvest').click()
+    const there = view.page.locator('[data-checklists-page]').getByTestId('checklist-item-ask-read')
+    await expect(there).toHaveAccessibleName('Mark as read')
+    await probe((page) => page.readCopy(true))
+    await expect(there).toHaveAccessibleName('Mark as unread')
+    await there.click()
+    await expect(there).toHaveAccessibleName('Mark as read')
+    expect(await calls()).toEqual([['edit', 'far', 'read', 'f0', false, 'r1']])
+    await probe((page) => { page.attic.reverts = true })
+    await there.click()
+    await expect.poll(async () => (await calls()).length).toBe(2)
+    await expect(there, 'taken back meanwhile').toHaveAccessibleName('Mark as read')
 })
 
 test('T2248 refused there, it is not marked and says why; an older app there gets no button', async () => {

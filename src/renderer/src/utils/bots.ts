@@ -98,11 +98,11 @@ function sameMemory(a: BotView['memory'] | undefined, b: BotView['memory'] | und
     )
 }
 
-/** Same bots, homes, sessions and memory — a refresh that brings nothing new keeps the old list (no render). */
+/** Same bots, homes, sessions, counts and memory — a refresh that brings nothing new keeps the old list (no render). */
 export function sameBots(a: readonly BotView[], b: readonly BotView[]): boolean {
     return (
         a.length === b.length &&
-        a.every((bot, i) => bot.name === b[i].name && bot.displayName === b[i].displayName && bot.picture === b[i].picture && bot.home === b[i].home && bot.sessionId === b[i].sessionId && sameMemory(bot.memory, b[i].memory))
+        a.every((bot, i) => bot.name === b[i].name && bot.displayName === b[i].displayName && bot.picture === b[i].picture && bot.home === b[i].home && bot.sessionId === b[i].sessionId && bot.openItems === b[i].openItems && bot.needsYou === b[i].needsYou && bot.needsYouRead === b[i].needsYouRead && sameMemory(bot.memory, b[i].memory))
     )
 }
 

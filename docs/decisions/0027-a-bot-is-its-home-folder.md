@@ -300,12 +300,15 @@ person to do within a month. It had been read, there was nothing to answer yet, 
   changes. The item stays `needs_you`, the question can be answered, and the bot is told nothing.
 - **It is kept on the question** (`ask.readAt`), on the Mac the checklist is on. So every Mac shows it, and a question asked
   again is a new one that nobody has looked at, in the same words too.
-- **Yellow is for what nobody looked at.** With some read the count is of the rest. With all read it stays, grey, with how many
-  there are: they still wait for an answer. Words (the bot's menu, the Bots tab's line) say all of them.
-- **The same rule** holds for every yellow count of questions: the bot's row, «Bots» over the section, the closed sidebar,
-  the Bots tab's list, the header's dot, the Checklists tab's rows, the phone's Bots. Work's «Waiting for you» does not
-  follow: it is the list to answer from, its number is how many cards are under it, and a card read there stays in its place.
+- **Yellow is for what nobody looked at.** With some read a row's count is of the rest. With all read it stays there, grey,
+  with how many there are: they still wait for an answer. The sums and the header's dot have nothing to say then and go. Words (the bot's menu, the Bots tab's line) say all of them.
+- **Which count the unread.** Rows, which turn grey: the bot's, in the sidebar, the Bots tab and on the phone, and the
+  Checklists tab's. Sums, which go: «Bots» over the section, here and on the phone, the closed sidebar, the header's dot.
+- **Which count the cards under them,** read or not: «Needs you (N)» in a bot's items list, yellow while one of them is
+  unread, and Work's «Waiting for you». They are lists to answer from, and a card read there stays in its place.
 - **A bot that is asleep stays listed** while a question of it is not answered, read or not. Marking one read would
   otherwise take the row away.
 - **An older app on the bot's Mac** does not say `readAt`, and no button is drawn. Asked all the same, it has no such route,
-  and the person is told that nothing was changed.
+  and the person is told that nothing was changed. A Mac that hears of the bot's only through an older app does not get the
+  mark, nor its being taken off, and updating that app does not bring it: the next press on the bot's Mac, or the next
+  question, does.

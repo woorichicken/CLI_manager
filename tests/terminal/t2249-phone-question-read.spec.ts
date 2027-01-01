@@ -24,14 +24,19 @@ let questions: any[] = [
     { checklistId: 'c', checklistTitle: 'Poster', itemId: 'b', n: 2, text: 'Print day', question: 'The printer is closed on Friday. Is Thursday fine?', replies: ['Thursday', 'Next week'], askedAt: 2, askId: 'q2' }
 ]
 const posts: any[] = []
-const state = { refuses: false }
+const state = { refuses: false, silent: '' }
+// the page's own limit, forty times sooner
+const limit = AbortSignal.timeout.bind(AbortSignal)
+AbortSignal.timeout = (ms) => limit(ms / 40)
 let draw = () => {}
 Object.assign(window, { posts, state })
 window.fetch = (async (url: string, init?: RequestInit) => {
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
-    if (init?.method !== 'POST') return json({ questions, upNext: [] })
+    const never = () => new Promise<never>((_, no) => init?.signal?.addEventListener('abort', () => no(init.signal!.reason)))
+    if (init?.method !== 'POST') return state.silent === 'GET' ? never() : json({ questions, upNext: [] })
     const body = JSON.parse(String(init.body))
     posts.push([new URL(url, 'http://phone').pathname, body])
+    if (state.silent === body.itemId) return never()
     if (state.refuses) return json({ error: 'ask_changed', message: 'The question changed since you read it — read the new one first.' }, 409)
     questions = questions.map(({ read, ...one }) => ({ ...one, ...((one.itemId === body.itemId ? body.read : read) ? { read: true } : {}) }))
     return json({ status: 'marked' })
@@ -50,7 +55,7 @@ createRoot(document.getElementById('root')!).render(<Page />)
 `
 
 const SHOTS = process.env.T2249_SHOTS
-interface Probe { posts: unknown[][]; state: { refuses: boolean } }
+interface Probe { posts: unknown[][]; state: { refuses: boolean; silent: string } }
 let view: ComponentPage
 test.beforeAll(async () => {
     view = await openComponentPage(ENTRY, { appStyles: true })
@@ -127,4 +132,36 @@ test('T2249 refused, it says why and stays unread; a device that only watches ha
     await needs().click()
     await expect(card('a')).toBeVisible()
     await expect(mark('a')).toHaveCount(0)
+})
+
+test('T2249 one that gets no answer says so and can be pressed again; the others are not held up by it', async () => {
+    const silent = (what: string): Promise<void> => view.page.evaluate((value) => { (window as unknown as Probe).state.silent = value }, what)
+    await needs().click()
+    await silent('a')
+    await mark('a').click()
+    await mark('b').click()
+    await expect(mark('b')).toHaveAccessibleName('Mark as unread')
+    await expect(view.page.getByTestId('phone-bot-answer-problem')).toContainText('the Mac did not answer')
+    await expect(mark('a')).toHaveAccessibleName('Mark as read')
+    await silent('GET')
+    await mark('a').click()
+    await expect(mark('a'), 'the list is not read again').toHaveAccessibleName('Mark as unread')
+    await mark('a').click()
+    await expect(mark('a')).toHaveAccessibleName('Mark as read')
+    expect((await posts()).map(([, body]) => Object.values(body as object).slice(1, 3))).toEqual([['a', true], ['b', true], ['a', true], ['a', false]])
+})
+
+test('T2249 pressed while writing, the keyboard stays in the box', async () => {
+    await needs().click()
+    const box = card('a').getByTestId('phone-bot-answer-input')
+    await box.fill('the harbour one')
+    const { x, y, width, height } = (await mark('a').boundingBox())!
+    const device = await view.page.context().newCDPSession(view.page)
+    await device.send('Input.synthesizeTapGesture', { x: x + width / 2, y: y + height / 2, gestureSourceType: 'touch' })
+    await expect(mark('a')).toHaveAccessibleName('Mark as unread')
+    await expect(box).toBeFocused()
+    await mark('a').click()
+    await expect(mark('a')).toHaveAccessibleName('Mark as read')
+    await expect(box).toBeFocused()
+    await expect(box).toHaveValue('the harbour one')
 })

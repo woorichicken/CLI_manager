@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useRef, useState } from 'react'
 import clsx from 'clsx'
 import { Check, Send } from 'lucide-react'
 import { Button } from '../ui'
@@ -17,7 +17,7 @@ interface ItemAskBoxProps {
     askedBy?: string
     /** Where the answer goes; this Mac's checklist when not given (a bot on another Mac answers on that Mac). */
     onAnswer?: (text: string) => Promise<Answered>
-    /** Marks the question read, or unread again. Not given for another Mac's: its app does not know of it, and no button is drawn. */
+    /** Marks the question read, or unread again; `ask` says so by the time it answers. Not given for another Mac's: its app does not know of it, and no button is drawn. */
     onRead?: (read: boolean) => Promise<{ ok: true } | { ok: false; message: string }>
     /** The question is not here whole yet: nobody answers one they have read half of. */
     reading?: boolean
@@ -25,16 +25,12 @@ interface ItemAskBoxProps {
     onEscape?: () => void
 }
 
-/** `said`: what its Mac took, until the question here says so too. */
 function useAskRead(ask: ChecklistItemAsk, mark: ItemAskBoxProps['onRead']) {
     const question: QuestionId = ask.id ?? ask.at
-    const saved = !!ask.readAt
-    const [said, setSaid] = useState<{ question: QuestionId; read: boolean } | null>(null)
+    const read = !!ask.readAt
     const [problem, setProblem] = useState<{ question: QuestionId; text: string } | null>(null)
     const [asking, setAsking] = useState(false)
     const isAsking = useRef(false)
-    useEffect(() => setSaid(null), [saved])
-    const read = said?.question === question ? said.read : saved
     const toggle = async (): Promise<void> => {
         if (!mark || isAsking.current) return
         isAsking.current = true
@@ -43,8 +39,7 @@ function useAskRead(ask: ChecklistItemAsk, mark: ItemAskBoxProps['onRead']) {
         const result = await mark(!read).catch(() => ({ ok: false as const, message: 'Could not mark it.' }))
         isAsking.current = false
         setAsking(false)
-        if (result.ok) setSaid({ question, read: !read })
-        else setProblem({ question, text: result.message })
+        if (!result.ok) setProblem({ question, text: result.message })
     }
     return { read, asking, toggle, problem: problem?.question === question ? problem.text : null }
 }

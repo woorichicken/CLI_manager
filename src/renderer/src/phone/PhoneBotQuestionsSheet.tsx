@@ -6,7 +6,7 @@ import { ITEM_WORK_LIMITS, type ItemState } from '../../../shared/bots'
 import { BOT_ITEMS_QUESTIONS_SHOWN, type BotItemsPart } from '../../../shared/botItems'
 import { useFoldedBotItems } from '../hooks/useFoldedBotItems'
 import type { PhoneSentAnswer } from '../../../shared/phoneInbox'
-import { getJson, PhoneApiError, postJson } from './api'
+import { getJson, PhoneApiError, postJson, writeLimit } from './api'
 import { PhoneAnswerDelivery } from './PhoneAnswerDelivery'
 import { readAnswerDraft, saveAnswerDraft } from './answerDrafts'
 import { useSheetDrag } from './useSheetDrag'
@@ -76,9 +76,13 @@ export function PhoneBotQuestionsSheet({
         return () => window.removeEventListener('popstate', pop)
     }, [onClose])
 
+    const reads = useRef({ asked: 0, shown: 0 })
     const load = useCallback(async (): Promise<void> => {
+        const turn = ++reads.current.asked
         try {
             const answer = await getJson<PhoneBotQuestionsResponse>(`${PHONE_API.bots}/${encodeURIComponent(bot)}/questions`)
+            if (turn < reads.current.shown) return
+            reads.current.shown = turn
             setQuestions(answer.questions)
             setUpNext(answer.upNext)
             setSent(answer.sent ?? [])
@@ -146,10 +150,11 @@ export function PhoneBotQuestionsSheet({
         }
     }
 
-    const marking = useRef(false)
+    const marking = useRef(new Set<string>())
     const markRead = async (question: PhoneBotQuestion): Promise<void> => {
-        if (marking.current) return
-        marking.current = true
+        const key = questionKey(question)
+        if (marking.current.has(key)) return
+        marking.current.add(key)
         setNotice(null)
         try {
             await postJson<PhoneBotReadResponse>(PHONE_API.botRead, {
@@ -157,13 +162,14 @@ export function PhoneBotQuestionsSheet({
                 itemId: question.itemId,
                 read: !question.read,
                 ...(question.askId ? { askId: question.askId } : {})
-            })
+            }, { signal: writeLimit() })
+            setQuestions((shown) => shown && shown.map((one) => (questionKey(one) === key ? { ...one, read: question.read ? undefined : true } : one)))
             onAnswered()
         } catch (failure) {
             setNotice(failure instanceof PhoneApiError ? failure.message : "Couldn't mark it — the Mac did not answer.")
         } finally {
-            await load()
-            marking.current = false
+            marking.current.delete(key)
+            void load()
         }
     }
 
@@ -216,6 +222,7 @@ export function PhoneBotQuestionsSheet({
                                                     className="phone-bot-ask-read"
                                                     data-testid="phone-bot-question-read"
                                                     aria-label={question.read ? 'Mark as unread' : 'Mark as read'}
+                                                    onMouseDown={(event) => event.preventDefault()}
                                                     onClick={(event) => {
                                                         if (event.detail < 2) void markRead(question)
                                                     }}
