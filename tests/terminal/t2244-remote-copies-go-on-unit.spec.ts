@@ -1,0 +1,313 @@
+import { test, expect } from '@playwright/test'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import { RemoteTranscripts } from '../../src/main/RemoteTranscripts'
+import { line, slowHost } from './fixtures/slow-host'
+
+/**
+ * T2244 — after a host restarted, copies of its conversations stood still while the same bytes came again and again
+ * (2027-01-01: 12 MB a second for two hours). Real RemoteTranscripts and the scripts it sends, a fake ssh. Electron-less.
+ */
+
+const MB = 1024 * 1024
+/** Requests' own words, and the ends that are compared: what may come beside a file's new bytes. */
+const OVERHEAD = 64 * 1024
+const OTHER = 'a50b5e3c-7000-4000-8000-0000000000ff'
+
+function setup(count: number, bytesEach: number, python = true) {
+    const host = slowHost(count, bytesEach, true)
+    const blocked = join(host.box.bin, 'python3')
+    const answers = (withPython: boolean): void => {
+        if (withPython) rmSync(blocked, { force: true })
+        else writeFileSync(blocked, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    }
+    answers(python)
+    host.speed({ bytesPerSecond: 500 * MB })
+    const seen: (string | null)[] = []
+    const connected = { now: host.sessions() }
+    const open = (): RemoteTranscripts => {
+        const remote = host.start(undefined, () => connected.now, (sessionId, conversation) => {
+            seen.push(conversation && conversation.id)
+            remote.remember(sessionId, conversation)
+        })
+        return remote
+    }
+    const entry = (n: number): string => join(host.registry, `${1000 + n}.json`)
+    return {
+        ...host, answers, seen, connected, open,
+        runs: (n: number, id: string): void => writeFileSync(entry(n), JSON.stringify({ sessionId: id, entrypoint: 'cli' })),
+        runsNothing: (n: number): void => rmSync(entry(n)),
+        text: (remote: RemoteTranscripts, n: number): string => readFileSync(remote.copyPath(host.ids[n]), 'utf8'),
+        size: (n: number): number => readFileSync(host.transcript(n)).length,
+        files: (): string[] => readdirSync(join(host.box.root, 'copies'))
+    }
+}
+
+async function ticks(remote: RemoteTranscripts, done: () => boolean, most = 15): Promise<boolean> {
+    for (let n = 0; n < most && !done(); n++) await remote.tick()
+    return done()
+}
+
+test('T2244 a copy the plain shell began is gone on with by python, and the other way round, every byte once', async () => {
+    const host = setup(1, 6 * MB, false)
+    const remote = host.open()
+    try {
+        await remote.tick()
+        const begun = host.copied(remote)
+        expect(begun).toBeGreaterThan(0)
+        expect(begun).toBeLessThan(host.size(0))
+        host.answers(true)
+        expect(await ticks(remote, () => host.same(remote, 0)), 'python after the shell').toBe(true)
+        expect(host.receivedBytes() - host.size(0)).toBeLessThan(OVERHEAD)
+
+        host.answers(false)
+        appendFileSync(host.transcript(0), line(0, 9_001, 300))
+        await remote.tick()
+        expect(host.same(remote, 0), 'the shell after python').toBe(true)
+        host.answers(true)
+        appendFileSync(host.transcript(0), line(0, 9_002, 300))
+        await remote.tick()
+        expect(host.same(remote, 0), 'python again').toBe(true)
+        expect(host.receivedBytes() - host.size(0)).toBeLessThan(OVERHEAD)
+    } finally {
+        await host.remove()
+    }
+})
+
+test('T2244 a file replaced while only the shell answered is copied anew once python tells', async () => {
+    const host = setup(1, MB / 2)
+    const remote = host.open()
+    try {
+        expect(await ticks(remote, () => host.same(remote, 0))).toBe(true)
+        const next = `${host.transcript(0)}.next`
+        writeFileSync(next, Array.from({ length: 90 }, (_, i) => line(7, i + 3, 8192)).join(''))
+        renameSync(next, host.transcript(0))
+        host.answers(false)
+        await remote.tick()
+        host.answers(true)
+        expect(await ticks(remote, () => host.same(remote, 0))).toBe(true)
+    } finally {
+        await host.remove()
+    }
+})
+
+test('T2244 bytes that do not go on from the copy are not asked for again in the same way: it begins anew', async () => {
+    const host = setup(1, MB / 2)
+    const ssh = join(host.box.bin, 'ssh')
+    const once = join(host.box.root, 'another-version')
+    renameSync(ssh, `${ssh}-real`)
+    writeFileSync(ssh, `#!/bin/sh
+[ -f '${once}' ] || exec '${ssh}-real' "$@"
+rm '${once}'
+'${ssh}-real' "$@" | sed -E 's/^(@@ s0 claude [^ ]+ [0-9]+ [0-9]+ [0-9]+) [0-9]+$/\\1 abc/'
+`, { mode: 0o755 })
+    const remote = host.open()
+    try {
+        expect(await ticks(remote, () => host.same(remote, 0))).toBe(true)
+        const copied = host.text(remote, 0)
+        const before = host.receivedBytes()
+        appendFileSync(host.transcript(0), line(0, 9_001, 300))
+        writeFileSync(once, '')
+        await remote.tick()
+        expect(existsSync(once)).toBe(false)
+        expect(host.text(remote, 0), 'not written').toBe(copied)
+        await remote.tick()
+        expect(host.same(remote, 0)).toBe(true)
+        expect(host.receivedBytes() - before, 'from its start').toBeGreaterThan(copied.length)
+    } finally {
+        await host.remove()
+    }
+})
+
+test('T2244 four copies the shell began do not keep a fifth, longer one from coming', async () => {
+    test.setTimeout(90_000)
+    const host = setup(5, 10 * MB, false)
+    appendFileSync(host.transcript(4), Array.from({ length: 256 }, (_, i) => line(4, 5_000 + i, 8192)).join(''))
+    const remote = host.open()
+    try {
+        for (let n = 0; n < 4; n++) {
+            host.connected.now = host.sessions(host.ids[n]).slice(0, 4)
+            await remote.tick()
+        }
+        for (let n = 0; n < 4; n++) {
+            expect(host.text(remote, n).length, `copy ${n} begun`).toBeGreaterThan(0)
+            expect(host.same(remote, n), `copy ${n} not whole`).toBe(false)
+        }
+        host.connected.now = host.sessions()
+        host.answers(true)
+        expect(await ticks(remote, () => host.same(remote, 4))).toBe(true)
+        expect(host.ids.map((_, n) => host.same(remote, n))).toEqual([true, true, true, true, true])
+        expect(host.receivedBytes() - host.ids.reduce((sum, _, n) => sum + host.size(n), 0)).toBeLessThan(OVERHEAD)
+    } finally {
+        await host.remove()
+    }
+})
+
+for (const python of [true, false]) {
+    const how = python ? 'python' : 'no python on the host'
+
+    test(`T2244 a host that says «none» while it starts: the same conversation goes on from what was brought (${how})`, async () => {
+        const host = setup(1, 2 * MB, python)
+        const { id } = host.conversation(0)
+        const remote = host.open()
+        try {
+            expect(await ticks(remote, () => host.same(remote, 0))).toBe(true)
+            const before = host.receivedBytes()
+            host.runsNothing(0)
+            await remote.tick()
+            await remote.tick()
+            expect(host.seen).toEqual([id, null])
+            expect(remote.fileFor(id, 's0'), 'the Chat has none meanwhile').toBeUndefined()
+            expect(remote.hasReadableCopy('s0')).toBe(false)
+            expect(host.text(remote, 0)).toBe('')
+
+            appendFileSync(host.transcript(0), line(0, 9_001, 300))
+            host.runs(0, id)
+            await remote.tick()
+            expect(host.same(remote, 0)).toBe(true)
+            expect(host.seen).toEqual([id, null, id])
+            expect(remote.fileFor(id, 's0')).toBe(remote.copyPath('s0'))
+            expect(host.receivedBytes() - before, 'only the end and the new line came').toBeLessThan(OVERHEAD)
+
+            appendFileSync(host.transcript(0), line(0, 9_002, 300))
+            await remote.tick()
+            expect(host.same(remote, 0), 'and on').toBe(true)
+            expect(host.files()).toEqual(['s0.jsonl'])
+        } finally {
+            await host.remove()
+        }
+    })
+
+    test(`T2244 a file that is not there for a moment, also after a «none», is gone on with (${how})`, async () => {
+        const host = setup(1, 2 * MB, python)
+        const { id } = host.conversation(0)
+        const away = join(host.box.root, 'away.jsonl')
+        const remote = host.open()
+        try {
+            expect(await ticks(remote, () => host.same(remote, 0))).toBe(true)
+            const before = host.receivedBytes()
+            renameSync(host.transcript(0), away)
+            await remote.tick()
+            expect(host.text(remote, 0), 'empty, as the host says').toBe('')
+            expect(host.seen).toEqual([id])
+            host.runsNothing(0)
+            await remote.tick()
+            host.runs(0, id)
+            await remote.tick()
+            expect(host.text(remote, 0)).toBe('')
+            renameSync(away, host.transcript(0))
+            await remote.tick()
+            expect(host.same(remote, 0)).toBe(true)
+            expect(host.receivedBytes() - before).toBeLessThan(OVERHEAD)
+        } finally {
+            await host.remove()
+        }
+    })
+
+    test(`T2244 a file written anew meanwhile is copied from its start, never two in one copy (${how})`, async () => {
+        const host = setup(1, MB, python)
+        const remote = host.open()
+        try {
+            for (const lines of [200, 128, 40, 1]) {
+                expect(await ticks(remote, () => host.same(remote, 0))).toBe(true)
+                host.runsNothing(0)
+                await remote.tick()
+                const anew = Array.from({ length: lines }, (_, i) => line(7, i + lines, 8192)).join('')
+                writeFileSync(host.transcript(0), anew)
+                host.runs(0, host.conversation(0).id)
+                for (let n = 0; n < 8 && !host.same(remote, 0); n++) {
+                    await remote.tick()
+                    expect(anew.startsWith(host.text(remote, 0)), `${lines} lines`).toBe(true)
+                }
+            }
+            expect(await ticks(remote, () => host.same(remote, 0))).toBe(true)
+            expect(host.files()).toEqual(['s0.jsonl'])
+        } finally {
+            await host.remove()
+        }
+    })
+
+    test(`T2244 another conversation after the «none» holds nothing of the first (${how})`, async () => {
+        const host = setup(1, MB / 2, python)
+        const { id } = host.conversation(0)
+        const second = host.transcript(0).replace(id, OTHER)
+        const remote = host.open()
+        try {
+            expect(await ticks(remote, () => host.same(remote, 0))).toBe(true)
+            writeFileSync(second, line(8, 0, 200))
+            host.runsNothing(0)
+            await remote.tick()
+            host.runs(0, OTHER)
+            await remote.tick()
+            expect(host.text(remote, 0)).toBe(readFileSync(second, 'utf8'))
+            expect(host.files(), 'the first one is let go').toEqual(['s0.jsonl'])
+            host.runs(0, id)
+            expect(await ticks(remote, () => host.same(remote, 0))).toBe(true)
+            expect(host.seen).toEqual([id, null, OTHER, id])
+        } finally {
+            await host.remove()
+        }
+    })
+}
+
+test('T2244 what waits goes with its session, and with a restart of this app', async () => {
+    const host = setup(2, MB / 2)
+    const remote = host.open()
+    try {
+        expect(await ticks(remote, () => host.same(remote, 0) && host.same(remote, 1))).toBe(true)
+        host.runsNothing(0)
+        host.runsNothing(1)
+        await remote.tick()
+        expect(host.files()).toHaveLength(4)
+        remote.forget('s0')
+        expect(host.files().filter((name) => name.startsWith('s0'))).toEqual([])
+        host.connected.now = host.sessions().slice(1)
+        await host.open().tick()
+        expect(host.files()).toEqual(['s1.jsonl'])
+    } finally {
+        await host.remove()
+    }
+})
+
+test('T2244 what waited was deleted from the disk: the conversation comes from its start', async () => {
+    const host = setup(1, MB / 2)
+    const remote = host.open()
+    try {
+        expect(await ticks(remote, () => host.same(remote, 0))).toBe(true)
+        host.runsNothing(0)
+        await remote.tick()
+        for (const name of host.files()) rmSync(join(host.box.root, 'copies', name))
+        host.runs(0, host.conversation(0).id)
+        expect(await ticks(remote, () => existsSync(remote.copyPath('s0')) && host.same(remote, 0))).toBe(true)
+    } finally {
+        await host.remove()
+    }
+})
+
+test('T2244 a Codex log the plain shell cannot tell of is gone on with when python answers again', async () => {
+    const host = setup(1, 1)
+    const { id } = host.conversation(0)
+    const folder = join(host.box.home, '.codex/sessions/2027/01/01')
+    const log = join(folder, `rollout-2027-01-01T15-02-00-${id}.jsonl`)
+    const remote = host.open()
+    try {
+        host.runsNothing(0)
+        mkdirSync(folder, { recursive: true })
+        writeFileSync(log, JSON.stringify({ type: 'session_meta', payload: { id, source: 'cli', originator: 'codex-tui' } }) + '\n' + Array.from({ length: 200 }, (_, i) => line(0, i, 8192)).join(''))
+        writeFileSync(join(host.box.bin, 'ps'), '#!/bin/sh\ncase "$*" in *args=*) echo "1000 1 1000 1000 codex" ;; *) echo "1000 1" ;; esac\n', { mode: 0o755 })
+        writeFileSync(join(host.box.bin, 'lsof'), `#!/bin/sh\nprintf 'p1000\\nf8\\nn${log}\\n'\n`, { mode: 0o755 })
+        const whole = (): boolean => existsSync(remote.copyPath('s0')) && host.text(remote, 0) === readFileSync(log, 'utf8')
+        expect(await ticks(remote, whole)).toBe(true)
+        const before = host.receivedBytes()
+        host.answers(false)
+        await remote.tick()
+        expect(host.seen).toEqual([id, null])
+        host.answers(true)
+        await remote.tick()
+        expect(whole()).toBe(true)
+        expect(host.seen).toEqual([id, null, id])
+        expect(host.receivedBytes() - before).toBeLessThan(OVERHEAD)
+    } finally {
+        await host.remove()
+    }
+})

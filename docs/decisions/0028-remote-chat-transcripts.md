@@ -3,7 +3,7 @@ description: When finding a remote Chat conversation, copying a Codex or agy log
 authority: How a terminal on a host selects one conversation and what its Chat may copy
 status: active
 owner: maintainer
-last-reviewed: 2026-12-31
+last-reviewed: 2027-01-01
 ---
 
 # 0028. Copy one conversation from the host
@@ -76,6 +76,18 @@ second. A phone reads the same snapshot and shows the same line.
 After a restart a log's copy is taken up at its end. The last 4 KiB are asked for again and compared with the copy, so
 the host needs no hashing tool. If they differ, the host's file was written anew and the copy starts over. An OpenCode
 snapshot is fetched whole after a restart.
+
+On 2027-01-01 a host restarted, and eight copies then stood still for two hours while 12 MB a second came for them. While
+it started, its plain shell had answered instead of Python and could not tell a file's version. Python's next answers
+did tell it, were taken for another file's and dropped, and were asked for again in the same way. Four such copies used up
+every request, so the others got nothing. An unknown version on either side is now no difference: the copy goes on and
+keeps the version that is known, so a file replaced meanwhile shows at Python's next answer. Bytes that still do not go
+on from a copy make it start over; they are never just dropped.
+
+The same restart had emptied every copy, because for a moment the host said that no conversation ran there. That answer,
+or a missing file, still empties what the Chat shows, but the bytes are set aside in a file beside the copy. When the
+same conversation comes back they are compared at their end, as after a restart, and gone on from. Another conversation,
+the end of the session or a restart of this app removes them. A copy of 4 KiB or less and an OpenCode snapshot come anew.
 An OpenCode frame with zero size signals a changed snapshot. Fetch these snapshots
 in one separate SSH request per host at a time so a slow transfer or timeout
 cannot hold up the next poll for Claude, Codex or agy. Keep the previous copy until the transfer succeeds.
