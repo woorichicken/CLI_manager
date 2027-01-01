@@ -118,7 +118,6 @@ import type { BotService } from './BotService'
 import type { BotTidyResult, BotUndoResult } from './botMemory'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { hookSaysRunning } from './hookRunning'
-import { readDialog } from './promptScreen'
 import { briefSkips } from './threadBrief'
 import { BrowserError, type BrowserService } from './browser/BrowserService'
 import { openerLabel, type BrowserHolder, type BrowserOpener, type BrowserTab } from '../shared/browser'
@@ -1022,8 +1021,6 @@ export class ControlApiService {
     private readonly commandAt = new Map<string, number>()
     private readonly typingLanes = new Map<string, Promise<void>>()
     private readonly firstPrompts = new Set<string>()
-    /** The questions that were open when the last input was typed: until it is redrawn, the screen still shows them. */
-    private readonly answered = new Map<string, Set<string>>()
     private readonly separatePrompts = new Map<string, { client: string; caller?: string; until: number }>()
     /** Read with controlGeneration, raised with endControlGeneration; never lowered or dropped, since an id can come back. */
     private readonly controlGenerations = new Map<string, number>()
@@ -1042,7 +1039,6 @@ export class ControlApiService {
     /** A release, a close, a removal and another terminal in the session's place: input received before it is not typed any more. */
     endControlGeneration(sessionId: string): void {
         this.separatePrompts.delete(sessionId)
-        this.answered.delete(sessionId)
         this.controlGenerations.set(sessionId, this.controlGeneration(sessionId) + 1)
     }
 
@@ -2317,9 +2313,6 @@ export class ControlApiService {
         const write = (data: string): void => {
             stillAllowed()
             if (!written) this.refuseUnwanted(sessionId, { stillWanted: input.allowedBeforeWrite }, agent)
-            if (!written) this.answered.delete(sessionId)
-            const answering = hadQuestion ? this.openDialog(sessionId) : undefined
-            if (answering) this.answered.set(sessionId, new Set([...this.answered.get(sessionId) ?? [], answering]))
             if (!this.write(sessionId, data, written)) {
                 if (input.checkCronTarget) throw new CronChangedError('refused')
                 throw inputStopped('not_started', 'The terminal for this session is not running.', written)
@@ -3059,16 +3052,8 @@ export class ControlApiService {
         const started = Date.now()
         let sleptMs = 0
         const elapsed = (): number => Date.now() - started - sleptMs
-        let timedOut = false
-        const read = async (): Promise<ApiOutput> => {
-            try {
-                return await this.readOutput(sessionId, { lines: input.lines, mode: 'screen', client: input.client, controlledOnly: true })
-            } finally {
-                checkWait()
-            }
-        }
 
-        let open: { dialog: string; since: number } | undefined
+        let timedOut = false
         let agentsRun = false
         for (;;) {
             const caughtUp = (await this.deps.mirror.flush(sessionId)) !== false
@@ -3083,34 +3068,22 @@ export class ControlApiService {
                 timedOut = true
                 break
             }
-            // the row over a question can go on blinking, which reads as work
-            const shown = state === 'busy' && caughtUp ? this.openDialog(sessionId) : undefined
-            const dialog = shown && !this.answered.get(sessionId)?.has(shown) ? shown : undefined
-            if (dialog !== open?.dialog) open = dialog ? { dialog, since: performance.now() } : undefined
-            else if (open && performance.now() - open.since >= quietMs) {
-                const output = await read()
-                if (output.session.awaitingInput && this.openDialog(sessionId) === open.dialog) return { ...output, timedOut, waitedMs: Date.now() - started, sleptMs }
-                open = undefined
-            }
             const before = Date.now()
             await sleep(WAIT_POLL_MS)
             const gap = Date.now() - before - WAIT_POLL_MS
             if (gap >= SLEPT_WHEN_POLL_LATE_BY_MS) sleptMs += gap
         }
 
-        const output = await read()
+        let output: ApiOutput
+        try {
+            output = await this.readOutput(sessionId, { lines: input.lines, mode: 'screen', client: input.client, controlledOnly: true })
+        } finally {
+            checkWait()
+        }
         if (timedOut && agentsRun && output.session.state === 'idle') output.session.state = 'busy'
         // only a wait that saw the end, and whose caller is there for the answer, has read how the work ended
         if (!timedOut && !input.signal?.aborted) this.noteRead(sessionId, input.caller)
         return { ...output, timedOut, waitedMs: Date.now() - started, sleptMs }
-    }
-
-    /** The question the agent has open and that can be answered now, by all its words. */
-    private openDialog(sessionId: string): string | undefined {
-        const agent = this.agentOf(sessionId)
-        if ((agent !== 'claude' && agent !== 'codex') || this.deps.mirror.isBehind?.(sessionId)) return undefined
-        const read = readDialog(this.deps.mirror.screen(sessionId), agent)
-        return read?.menu.answerable ? [read.menu.dialog, read.over, ...read.menu.options.map((option) => option.description ?? '')].join('\n') : undefined
     }
 
     /** `asked`: internal, never from the API. */
