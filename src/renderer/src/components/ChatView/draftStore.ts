@@ -8,13 +8,21 @@ import { joinMessages, splitReply, withQuotes, type FileComment } from '../../..
  */
 const DRAFTS_KEY = 'chat-drafts'
 const TARGETS_KEY = 'chat-draft-targets'
-function readStrings(key: string): Record<string, string> {
+function readStrings(key: string, ifBroken: Record<string, string> = {}): Record<string, string> {
     try {
         const parsed = JSON.parse(localStorage.getItem(key) ?? '{}') as unknown
-        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, string>) : {}
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return ifBroken
+        const entries = Object.entries(parsed).map(([id, value]) => [id, typeof value === 'string' ? value : ifBroken[id]] as const)
+        return Object.fromEntries(entries.filter((entry): entry is [string, string] => entry[1] !== undefined))
     } catch {
-        return {}
+        return ifBroken
     }
+}
+const unsaved = new Set<string>()
+function store(key: string, held: Record<string, string>): void {
+    const mine = Object.fromEntries([...unsaved].map((id) => [id, held[id]]))
+    const next = JSON.stringify({ ...readStrings(key, held), ...mine })
+    if (next !== localStorage.getItem(key)) localStorage.setItem(key, next)
 }
 const drafts = readStrings(DRAFTS_KEY)
 const targets = readStrings(TARGETS_KEY)
@@ -63,7 +71,6 @@ export function readDraft(sessionId: string): string {
 export function saveDraft(sessionId: string, text: string, from?: Listener, target?: string, dialog?: string | null): void {
     if (!text || !from || dialog === null) answerDialogs.delete(sessionId)
     else if (!drafts[sessionId] && dialog) answerDialogs.set(sessionId, dialog)
-    const before = targets[sessionId]
     if (text) {
         if (target && !readDraftTarget(sessionId)) targets[sessionId] = target
         drafts[sessionId] = text
@@ -71,9 +78,11 @@ export function saveDraft(sessionId: string, text: string, from?: Listener, targ
         delete drafts[sessionId]
         delete targets[sessionId]
     }
+    unsaved.add(sessionId)
     try {
-        localStorage.setItem(DRAFTS_KEY, JSON.stringify(drafts))
-        if (before !== targets[sessionId]) localStorage.setItem(TARGETS_KEY, JSON.stringify(targets))
+        store(DRAFTS_KEY, drafts)
+        store(TARGETS_KEY, targets)
+        unsaved.clear()
     } catch {
         // storage blocked: the draft still lives in memory
     }
