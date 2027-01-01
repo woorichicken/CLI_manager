@@ -29,6 +29,7 @@ import {
     PHONE_MEMO_MAX_PAGE_CHARS,
     PHONE_MEMO_MAX_PAGES,
     type PhoneBotAnswerResponse,
+    type PhoneBotReadResponse,
     type PhoneBotOpenResponse,
     type PhoneBotQuestion, PhoneBotTodo,
     type PhoneBotQuestionsResponse,
@@ -171,6 +172,8 @@ export interface PhoneApiDeps {
      */
     openBot?(name: string): Promise<PhoneBotOpenResponse | PhoneRefusal>
     /** The Mac Checklists tab's answer to a bot's needs_you item, and the bot told of it. Absent: no answer route. */
+    /** Marks a bot's question read, or unread again. Absent: no such route. */
+    markBotQuestionRead?(input: { checklistId: string; itemId: string; askId?: string; read: boolean }): PhoneBotReadResponse | PhoneRefusal
     answerBotItem?(input: { checklistId: string; itemId: string; askId?: string; text: string }): PhoneBotAnswered | PhoneRefusal
     /** A person writes into this session from the phone: one Autocron opened in the background is theirs from here on. */
     personWrites?(sessionId: string): void
@@ -667,6 +670,25 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
         else console.log(`[phone] ${detail}`)
         const reply: PhoneBotAnswerResponse = { status: answered.status }
         send(res, 200, reply)
+        return
+    }
+
+    if (path === PHONE_API.botRead && method === 'POST' && deps.markBotQuestionRead) {
+        if (deps.access.role !== 'drive') {
+            send(res, 403, { error: 'view_only', message: 'This device can only watch. Pair it again with "Can type" to mark a question as read.' })
+            return
+        }
+        const body = await readJson(req)
+        if (!deps.stillAllowed()) return refuseRevoked(res)
+        const { checklistId, itemId, askId, read } = body ?? {}
+        const isText = (value: unknown): value is string => typeof value === 'string' && value !== ''
+        if (!isText(checklistId) || !isText(itemId) || typeof read !== 'boolean' || (askId !== undefined && !isText(askId))) {
+            send(res, 400, { error: 'bad_request', message: 'Send checklistId, itemId and read (and askId, when the question had one).' })
+            return
+        }
+        const marked = deps.markBotQuestionRead({ checklistId, itemId, read, ...(askId ? { askId } : {}) })
+        if ('refused' in marked) send(res, marked.refused.status, { error: marked.refused.code, message: marked.refused.message })
+        else send(res, 200, marked)
         return
     }
 

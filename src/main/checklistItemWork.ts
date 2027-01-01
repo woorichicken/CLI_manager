@@ -151,6 +151,22 @@ export function applyItemWork(item: ChecklistItem, patch: ItemWorkPatch, now: nu
     return { ok: true }
 }
 
+/**
+ * Marks the question of a needs_you item read, or unread again. The item stays needs_you and nobody is told. Marked again,
+ * it keeps its first time.
+ */
+export function applyAskRead(item: ChecklistItem, read: boolean, now: number, expectedAskId?: string): WorkCheck<object> {
+    if (itemState(item) !== 'needs_you' || !item.ask) {
+        return { ok: false, code: 'not_needs_you', message: 'This item has no question waiting (its status is not needs_you).' }
+    }
+    if (expectedAskId !== undefined && item.ask.id !== expectedAskId) {
+        return { ok: false, code: 'ask_changed', message: 'The question changed since you read it — read the new one first.' }
+    }
+    const { readAt, ...ask } = item.ask
+    item.ask = read ? { ...ask, readAt: readAt ?? now } : ask
+    return { ok: true }
+}
+
 export function checkAnswer(value: unknown): WorkCheck<{ text: string }> {
     if (typeof value !== 'string' || !value.trim()) return bad('text is required')
     const text = value.trim()

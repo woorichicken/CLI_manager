@@ -47,7 +47,10 @@ interface ChecklistRowProps {
 
 export function ChecklistRow({ list, words, foundItem, star, selection, picked, project, todayKey, rowRef, onPick, onMenu }: ChecklistRowProps): React.ReactElement {
     const { done, total, complete } = checklistProgress(list.items)
-    const waiting = list.items.filter((item) => itemState(item) === 'needs_you').length
+    const asking = list.items.filter((item) => itemState(item) === 'needs_you')
+    const unread = asking.filter((item) => !item.ask?.readAt).length
+    const waiting = unread || asking.length
+    const waitingWords = unread ? `${unread} waiting for your answer` : `${waiting} read, not answered`
     const due = list.due && !complete ? describeDueInList(list.due, todayKey) : null
     const key = checklistKey(list)
     const selected = selection.lists.has(key)
@@ -108,7 +111,7 @@ export function ChecklistRow({ list, words, foundItem, star, selection, picked, 
             >
                 <span className={`flex items-center gap-2 ${active ? 'pl-6' : 'group-hover:pl-6 group-focus-within:pl-6'}`}>
                     <span title={list.title} className={`flex-1 min-w-0 truncate ${complete ? 'text-ds-ink-2' : ''}`}><Marked text={list.title} words={words} /></span>
-                    {waiting > 0 && <span data-testid="checklist-row-needs-you" title={`${waiting} waiting for your answer`} aria-label={`${waiting} waiting for your answer`} className="shrink-0 text-ds-meta text-ds-warning tabular-nums">{waiting}</span>}
+                    {waiting > 0 && <span data-testid="checklist-row-needs-you" title={waitingWords} aria-label={waitingWords} className={`shrink-0 text-ds-meta tabular-nums ${unread ? 'text-ds-warning' : 'text-ds-ink-2'}`}>{waiting}</span>}
                     <span data-testid="checklist-row-progress" className="shrink-0 text-ds-meta text-ds-ink-2 tabular-nums">{done}/{total}</span>
                 </span>
                 <span className="absolute bottom-1 left-3 right-3 h-0.5 rounded bg-white/10">

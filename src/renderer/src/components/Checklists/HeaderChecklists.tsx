@@ -39,7 +39,9 @@ export function HeaderChecklists({ inFront, onToggle, compact, hidden = false, a
     const todayKey = useLocalMinute().slice(0, 10)
     const { done, total } = checklistProgress(current?.items ?? [])
     // Any checklist, not only the one shown: a question waiting on the user is not to be missed.
-    const needsYou = nav.all.reduce((n, c) => n + c.items.filter((i) => itemState(i) === 'needs_you').length, 0)
+    const asking = nav.all.flatMap((c) => c.items.filter((i) => itemState(i) === 'needs_you'))
+    const needsYou = asking.length
+    const unread = asking.filter((i) => !i.ask?.readAt).length
     const due = current?.due ? describeDue(current.due, todayKey) : null
 
     // The key comes from Settings › Keyboard, like every other button's tooltip (386b0c76).
@@ -91,11 +93,11 @@ export function HeaderChecklists({ inFront, onToggle, compact, hidden = false, a
                     )}
                 </>
             )}
-            {needsYou > 0 && (
+            {unread > 0 && (
                 <span
                     data-testid="checklist-chip-needs-you"
-                    data-count={needsYou}
-                    aria-label={`${needsYou} waiting for you`}
+                    data-count={unread}
+                    aria-label={`${unread} waiting for you`}
                     className="w-1.5 h-1.5 rounded-full shrink-0 bg-amber-400"
                 />
             )}

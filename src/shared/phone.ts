@@ -155,6 +155,8 @@ export interface PhoneBot {
     state?: PhoneSessionState
     /** its checklist items waiting on the person (needs_you) */
     needsYou: number
+    /** of those, the questions marked read: they do not count as waiting for a look */
+    needsYouRead?: number
     /** its other open items: working, waiting, planned */
     todo: number
 }
@@ -180,6 +182,8 @@ export interface PhoneBotQuestion {
     askedAt: number
     /** the answer is sent for this ask; a newer one is refused with 409 */
     askId?: string
+    /** marked read: it waits for an answer, not for a look */
+    read?: true
 }
 
 /** One item a bot has to do — the Mac list's «Up next», read only on the phone. */
@@ -211,6 +215,11 @@ export interface PhoneBotOpenResponse {
 /** POST /api/phone/checklist-items/answer — answered; its bot hears of it in the background */
 export interface PhoneBotAnswerResponse {
     status: 'answered'
+}
+
+/** POST /api/phone/checklist-items/read { checklistId, itemId, askId?, read } — the question is read, or unread again */
+export interface PhoneBotReadResponse {
+    status: 'marked'
 }
 
 /** POST /api/phone/end/<sessionId> — the session was closed on the Mac */
@@ -647,7 +656,9 @@ export const PHONE_API = {
     /** GET: the starred messages · GET `/api/phone/stars/<id>`: the kept words of one. Nothing here is written */
     stars: '/api/phone/stars',
     /** POST `{ checklistId, itemId, askId?, text }`: answer a bot's question (drive devices) */
-    botAnswer: '/api/phone/checklist-items/answer'
+    botAnswer: '/api/phone/checklist-items/answer',
+    /** POST `{ checklistId, itemId, askId?, read }`: a bot's question is read, or unread again (drive devices) */
+    botRead: '/api/phone/checklist-items/read'
 } as const
 
 export type PhoneUsageResponse = import('./usageList').UsageList

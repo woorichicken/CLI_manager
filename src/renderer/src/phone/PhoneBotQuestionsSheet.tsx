@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDown, ChevronRight, Send, X } from 'lucide-react'
-import { PHONE_API, type PhoneBotAnswerResponse, type PhoneBotQuestion, type PhoneBotQuestionsResponse, type PhoneBotTodo } from '../../../shared/phone'
+import { Check, ChevronDown, ChevronRight, Send, X } from 'lucide-react'
+import { PHONE_API, type PhoneBotAnswerResponse, type PhoneBotQuestion, type PhoneBotQuestionsResponse, type PhoneBotReadResponse, type PhoneBotTodo } from '../../../shared/phone'
 import { ITEM_WORK_LIMITS, type ItemState } from '../../../shared/bots'
 import { BOT_ITEMS_QUESTIONS_SHOWN, type BotItemsPart } from '../../../shared/botItems'
 import { useFoldedBotItems } from '../hooks/useFoldedBotItems'
@@ -146,6 +146,27 @@ export function PhoneBotQuestionsSheet({
         }
     }
 
+    const marking = useRef(false)
+    const markRead = async (question: PhoneBotQuestion): Promise<void> => {
+        if (marking.current) return
+        marking.current = true
+        setNotice(null)
+        try {
+            await postJson<PhoneBotReadResponse>(PHONE_API.botRead, {
+                checklistId: question.checklistId,
+                itemId: question.itemId,
+                read: !question.read,
+                ...(question.askId ? { askId: question.askId } : {})
+            })
+            onAnswered()
+        } catch (failure) {
+            setNotice(failure instanceof PhoneApiError ? failure.message : "Couldn't mark it — the Mac did not answer.")
+        } finally {
+            await load()
+            marking.current = false
+        }
+    }
+
     return createPortal(
         <div className="phone-end-layer phone-bot-layer">
             <div ref={scrim} className="phone-end-scrim" aria-hidden="true" onClick={dismiss} />
@@ -184,10 +205,25 @@ export function PhoneBotQuestionsSheet({
                                 const draft = drafts[key] ?? readAnswerDraft(key)
                                 const busy = sending !== null
                                 return (
-                                    <article key={key} className="phone-bot-ask" data-testid="phone-bot-question" data-item-id={question.itemId}>
-                                        <p className="phone-bot-ask-item">
-                                            {question.checklistTitle} · #{question.n} {question.text}
-                                        </p>
+                                    <article key={key} className="phone-bot-ask" data-testid="phone-bot-question" data-item-id={question.itemId} data-read={question.read}>
+                                        <div className="phone-bot-ask-head">
+                                            <p className="phone-bot-ask-item">
+                                                {question.checklistTitle} · #{question.n} {question.text}
+                                            </p>
+                                            {canAnswer && (
+                                                <button
+                                                    type="button"
+                                                    className="phone-bot-ask-read"
+                                                    data-testid="phone-bot-question-read"
+                                                    aria-label={question.read ? 'Mark as unread' : 'Mark as read'}
+                                                    onClick={(event) => {
+                                                        if (event.detail < 2) void markRead(question)
+                                                    }}
+                                                >
+                                                    <Check size={16} aria-hidden="true" />
+                                                </button>
+                                            )}
+                                        </div>
                                         <p className="phone-bot-ask-text" data-testid="phone-bot-question-text">
                                             {question.question}
                                         </p>

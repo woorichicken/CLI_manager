@@ -54,7 +54,7 @@ test.describe('T740 bot items list (unit)', () => {
         } as Checklist]
         const items = botItemsOf(checklists, 'scout')
         expect(items.map((i) => [i.itemId, i.n, i.state, i.closedAt])).toEqual([['i2', 2, 'needs_you', null], ['i4', 4, 'done', 70], ['i5', 5, 'canceled', 80]])
-        expect(items[0].ask).toEqual({ id: 'q1', text: 'Which?', replies: ['A', 'B'], at: 50 })
+        expect(items[0].ask).toEqual({ id: 'q1', text: 'Which?', replies: ['A', 'B'], at: 50, readAt: null })
     })
 
     test('another Mac\'s answer is checked again here: assignee, ids, states, lengths, counts', () => {

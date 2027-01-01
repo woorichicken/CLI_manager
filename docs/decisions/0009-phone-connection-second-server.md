@@ -3,7 +3,7 @@ description: When changing how a phone reaches the app (Settings › Phone), who
 authority: Rationale for the phone connection's separate server, its access rule, and the Mac-size terminal
 status: active
 owner: maintainer
-last-reviewed: 2026-12-29
+last-reviewed: 2027-01-01
 ---
 
 # 0009. A phone reaches the app through a second, opt-in server — never the Control API
@@ -181,6 +181,10 @@ The person, 2026-12-18: 「모바일에서 bot 사용이 어려운데 관련 개
   only; an item not assigned to a bot the phone shows is 404 `not_a_bot_question`; a question answered or changed
   meanwhile is the service's 409, shown on the sheet in a line. The event log records «answered <bot>'s question» on
   the bot's session. The sheet is a history entry: Back closes it.
+- **Marking a question read (2027-01-01, 19a6e1b7).** `POST /api/phone/checklist-items/read`
+  `{ checklistId, itemId, askId?, read }` is the Mac's «Mark as read» (0027): only what counts as waiting for a look changes,
+  nothing is typed anywhere. `drive` only, for the same bots, with an answer's checks. The questions say `read`, the rows
+  `needsYouRead`; both device roles see them. Other Macs' bots have their count here, and are marked on a Mac.
 - **What it has to do (2026-12-23, 9d5a3314).** The row carries a second count, `todo`, and the same `questions` answer an
   `upNext` list — the items' words, checklist, state and what they wait on, masked line by line. Read only, for the same
   bots and devices as the questions.

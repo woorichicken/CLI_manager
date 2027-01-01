@@ -50,6 +50,8 @@ interface SidebarBotItemsProps {
     /** Why the last read failed — the last items are kept. */
     problem: string | null
     onAnswer: BotAnswer
+    /** On another Mac: marks the question read there. */
+    onRead?: (item: BotItemView, read: boolean) => Promise<{ ok: true } | { ok: false; message: string }>
     /** This Mac's items open in the Checklists tab; another Mac's checklists are not here. */
     onOpenChecklist?: (checklistId: string) => void
     onClose: () => void
@@ -84,7 +86,7 @@ function ItemLine({ item, onOpenChecklist, now }: { item: BotItemView; onOpenChe
 
 const PART_LABEL: Record<BotItemsPart, string> = { 'needs-you': 'Needs you', 'up-next': 'Up next', done: 'Recently done' }
 
-function Part({ name, count, folded, onToggle, children }: { name: BotItemsPart; count: number; folded: boolean; onToggle: (part: BotItemsPart) => void; children: React.ReactNode }): React.ReactElement {
+function Part({ name, count, waits = false, folded, onToggle, children }: { name: BotItemsPart; count: number; waits?: boolean; folded: boolean; onToggle: (part: BotItemsPart) => void; children: React.ReactNode }): React.ReactElement {
     const Chevron = folded ? ChevronRight : ChevronDown
     return (
         <section data-bot-items-section={name} data-folded={folded ? 'true' : undefined}>
@@ -96,7 +98,7 @@ function Part({ name, count, folded, onToggle, children }: { name: BotItemsPart;
                 className="mt-1.5 mb-0.5 w-full flex items-center gap-1 px-1 py-0.5 rounded text-left text-ds-meta font-semibold uppercase tracking-wide text-gray-500 hover:bg-white/5 hover:text-gray-300"
             >
                 <Chevron size={11} className="shrink-0" aria-hidden="true" />
-                <span>{PART_LABEL[name]} <span className={clsx('tabular-nums font-normal', name === 'needs-you' && 'text-amber-300')}>({count})</span></span>
+                <span>{PART_LABEL[name]} <span className={clsx('tabular-nums font-normal', waits && 'text-amber-300')}>({count})</span></span>
             </button>
             {!folded && children}
         </section>
@@ -110,7 +112,7 @@ function Part({ name, count, folded, onToggle, children }: { name: BotItemsPart;
  * rest wait behind «Show all», so what is up next stays on the list. Opened from a count on the bot's row, beside the
  * row; the row's press still talks to the bot. For a bot on another Mac the items and the answers are that Mac's.
  */
-export function SidebarBotItems({ anchor, bot, host, openedAt, items, problem, onAnswer, onOpenChecklist, onClose }: SidebarBotItemsProps): React.ReactElement {
+export function SidebarBotItems({ anchor, bot, host, openedAt, items, problem, onAnswer, onRead, onOpenChecklist, onClose }: SidebarBotItemsProps): React.ReactElement {
     const ref = useCloseOnOutside(onClose)
     const sections = useMemo(() => botItemSections(items ?? []), [items])
     const { isFolded, toggle } = useFoldedBotItems(openedAt ?? null)
@@ -182,7 +184,7 @@ export function SidebarBotItems({ anchor, bot, host, openedAt, items, problem, o
             {problem && <p className="mt-1 px-1 text-ds-meta text-amber-300" role="alert" data-bot-items-problem>{items && items.length > 0 ? `Last list shown — ${problem}` : problem}</p>}
             {items === null && !problem && <p className="mt-2 px-1 text-ds-meta text-gray-500" data-bot-items-loading>Reading {host ? `${host.hostName}'s` : 'the'} checklists…</p>}
             {sections.needsYou.length > 0 && (
-                <Part name="needs-you" count={sections.needsYou.length} folded={isFolded('needs-you')} onToggle={toggle}>
+                <Part name="needs-you" count={sections.needsYou.length} waits={sections.needsYou.some((item) => !item.ask?.readAt)} folded={isFolded('needs-you')} onToggle={toggle}>
                     {questions.map((item) => (
                         <div key={`${item.checklistId}:${item.itemId}`} className="mb-1.5">
                             <ItemLine item={item} onOpenChecklist={onOpenChecklist} now={now} />
@@ -191,8 +193,9 @@ export function SidebarBotItems({ anchor, bot, host, openedAt, items, problem, o
                                     owner={host?.hostId}
                                     checklistId={item.checklistId}
                                     itemId={item.itemId}
-                                    ask={{ id: item.ask.id ?? undefined, text: item.ask.text, replies: item.ask.replies, at: item.ask.at }}
+                                    ask={{ id: item.ask.id ?? undefined, text: item.ask.text, replies: item.ask.replies, at: item.ask.at, readAt: item.ask.readAt }}
                                     onAnswer={(text) => onAnswer(item, text, keepsBoxOf(item))}
+                                    onRead={onRead && item.ask.readAt !== undefined ? (read) => onRead(item, read) : undefined}
                                 />
                             )}
                         </div>

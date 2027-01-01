@@ -16,6 +16,8 @@ export interface BotItemRef {
     n: number
     text: string
     state: ItemState
+    /** It asks, and the person marked the question read. */
+    read: boolean
     bot: string
 }
 
@@ -34,6 +36,7 @@ export function botItems(checklists: readonly Checklist[]): BotItemRef[] {
     for (const checklist of checklists) {
         checklist.items.forEach((item, index) => {
             if (item.assignee?.kind !== 'bot') return
+            const state = itemState(item)
             rows.push({
                 key: `${checklist.id}:${item.id}`,
                 checklistId: checklist.id,
@@ -41,7 +44,8 @@ export function botItems(checklists: readonly Checklist[]): BotItemRef[] {
                 itemId: item.id,
                 n: index + 1,
                 text: item.text,
-                state: itemState(item),
+                state,
+                read: state === 'needs_you' && !!item.ask?.readAt,
                 bot: item.assignee.name
             })
         })
@@ -121,6 +125,14 @@ export function botNameProblem(name: string, taken: readonly string[]): string |
 export function needsYouCount(items: readonly BotItemRef[], bot: string): number {
     return items.filter((row) => row.bot === bot && row.state === 'needs_you').length
 }
+
+/** Of those, the ones not marked read: what a yellow count is for. */
+export function unreadCount(items: readonly BotItemRef[], bot: string): number {
+    return items.filter((row) => row.bot === bot && row.state === 'needs_you' && !row.read).length
+}
+
+/** The same of a bot as another Mac, or the bots list, counts it. */
+export const unreadOf = ({ needsYou, needsYouRead = 0 }: { needsYou: number; needsYouRead?: number }): number => Math.max(0, needsYou - needsYouRead)
 
 /** The checklist holding the bot's first needs_you question (asked longest ago), or null. */
 export function firstNeedsYouChecklist(checklists: readonly Checklist[], bot: string): string | null {

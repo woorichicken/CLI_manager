@@ -237,7 +237,7 @@ export function ChecklistItemRow({ owner, onEscape, checklistId, item, details, 
                 {here && <AnswerDelivery item={item} onSendAgain={(anyway) => window.api.answerChecklistItem(checklistId, item.id, item.answer?.text ?? '', item.ask?.id, anyway)} />}
                 {state === 'needs_you' && item.ask && readOnly && <p className="mt-1 text-[11px] leading-4 text-amber-100/80 whitespace-pre-wrap break-words">{item.ask.text}</p>}
                 {state === 'needs_you' && item.ask && !readOnly
-                    ? <ItemAskBox owner={owner} onEscape={onEscape} reading={!whole} onAnswer={(text) => ops.answer(item.id, text, item.ask?.id)} checklistId={checklistId} itemId={item.id} ask={item.ask} askedBy={item.ask.by ? sessionNames.get(item.ask.by) : undefined} />
+                    ? <ItemAskBox owner={owner} onEscape={onEscape} reading={!whole} onAnswer={(text) => ops.answer(item.id, text, item.ask?.id)} onRead={here || item.ask.readAt !== undefined ? (read) => ops.markRead(item.id, read, item.ask?.id) : undefined} checklistId={checklistId} itemId={item.id} ask={item.ask} askedBy={item.ask.by ? sessionNames.get(item.ask.by) : undefined} />
                     : <ItemKeptAnswer owner={owner} checklistId={checklistId} itemId={item.id} saved={state === 'needs_you' ? undefined : item.answer?.text} />}
                 {assigning && (
                     <ItemAssignForm draftKey={draftKey} onAssign={assign} current={item.assignee} sessionNames={assignable ?? sessionNames} here={here} onDone={() => openAssign(false)} />

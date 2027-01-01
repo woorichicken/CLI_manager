@@ -6899,6 +6899,9 @@ app.whenReady().then(async () => {
         }
         return answered
     })
+    ipcMain.handle('mark-checklist-question-read', (_e, id: unknown, itemId: unknown, read: unknown, askId: unknown) =>
+        noticeCall(() => controlApiService.markChecklistQuestionRead(String(id), String(itemId), { read, itemId: String(itemId), ...(typeof askId === 'string' && askId ? { askId } : {}) }))
+    )
     ipcMain.handle('reopen-checklist-question', (_e, id: string, itemId: string, answerId: string) => noticeCall(() => {
         if (!checklists.reopenQuestion(id, itemId, answerId)) throw new Error('This question is no longer marked as answered in session.')
     }))
@@ -6908,6 +6911,9 @@ app.whenReady().then(async () => {
     ipcMain.handle('list-remote-bot-items', (_e, hostId: unknown, name: unknown) => remoteBots.items(hostId, name))
     ipcMain.handle('answer-remote-bot-item', (_e, hostId: unknown, name: unknown, checklistId: unknown, itemId: unknown, text: unknown, askId: unknown) =>
         remoteBots.answer(hostId, name, checklistId, itemId, text, askId)
+    )
+    ipcMain.handle('mark-remote-bot-question-read', (_e, hostId: unknown, checklistId: unknown, itemId: unknown, read: unknown, askId: unknown) =>
+        remoteBots.markQuestionRead(hostId, checklistId, itemId, read, askId)
     )
     // The bot screen (app tab app:bots): another Mac's bot read there, and Wake… · Undo · a job's Run now / Pause / Resume there.
     ipcMain.handle('remote-bot-details', (_e, hostId: unknown, name: unknown) => remoteBots.details(hostId, name))
@@ -7541,6 +7547,15 @@ app.whenReady().then(async () => {
                 try {
                     const opened = await controlApiService.openBot(name, { client: 'phone' })
                     return { sessionId: opened.sessionId, status: opened.status }
+                } catch (error) {
+                    if (error instanceof ControlApiError) return { refused: { status: error.status, code: error.code, message: error.message } }
+                    throw error
+                }
+            },
+            markRead: ({ checklistId, itemId, askId, read }) => {
+                try {
+                    controlApiService.markChecklistQuestionRead(checklistId, itemId, { read, itemId, ...(askId ? { askId } : {}) })
+                    return { status: 'marked' }
                 } catch (error) {
                     if (error instanceof ControlApiError) return { refused: { status: error.status, code: error.code, message: error.message } }
                     throw error

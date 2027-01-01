@@ -76,6 +76,12 @@
 .phone-bot-todo {
     color: var(--text-secondary);
 }
+.phone-bot-needs[data-read],
+.phone-bot-remote .phone-bot-count[data-read] {
+    color: var(--text-secondary);
+}
+.phone-bot-needs[data-read] .phone-bot-count,
+.phone-bot-count[data-read],
 .phone-bot-todo .phone-bot-count {
     background: var(--ph-bg-255-255-255-012);
 }
@@ -140,6 +146,32 @@
     border: 1px solid var(--ph-vpillborder-251-191-36-045);
     border-radius: 10px;
     background: var(--ph-vpillbg-251-191-36-01);
+}
+.phone-bot-ask[data-read] {
+    border-color: var(--ph-ln-255-255-255-018);
+    background: none;
+}
+.phone-bot-ask-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+}
+.phone-bot-ask-read {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    margin: -6px -8px -4px 0;
+    border: 1px solid var(--ph-ln-255-255-255-018);
+    border-radius: 10px;
+    background: none;
+    color: var(--text-secondary);
+}
+.phone-bot-ask[data-read] .phone-bot-ask-read {
+    background: var(--ph-bg-255-255-255-012);
 }
 .phone-bot-ask-item {
     margin: 0;

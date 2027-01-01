@@ -12,6 +12,8 @@ export interface RemoteBotView extends BotProfile {
     /** Its session on that Mac — shown here under the same id by slice 3b when it runs in that Mac's terminal host. */
     sessionId: string | null
     needsYou: number
+    /** Of those, the ones marked read there; absent: none, or its app does not know of it. */
+    needsYouRead?: number
     openItems: number
     /** Its session there is a new conversation owing the bot preamble (BotView.preambleOwed). */
     preambleOwed?: true

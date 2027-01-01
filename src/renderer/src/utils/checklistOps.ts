@@ -24,6 +24,8 @@ export interface ChecklistOps {
     assign(itemId: string, assignee: string | null, seen?: string): Promise<ChecklistOpResult>
     setItemDue(itemId: string, due: string | null, seen?: string): Promise<ChecklistOpResult>
     answer(itemId: string, text: string, askId?: string): Promise<ChecklistOpResult>
+    /** The question is read, or unread again. It changes nothing of the item, so it is compared with the question alone. */
+    markRead(itemId: string, read: boolean, askId?: string): Promise<ChecklistOpResult>
     /** The revisions as they are on screen now; undefined on this Mac, where a change is in at once. */
     seen(): string | undefined
     headSeen(): string | undefined
@@ -77,6 +79,7 @@ function here(id: string, say: (problem: string | null) => void): ChecklistOps {
             return answer.ok ? { ok: true, rev: due ?? '' } : answer
         },
         answer: (itemId, text, askId) => window.api.answerChecklistItem(id, itemId, text, askId),
+        markRead: (itemId, read, askId) => window.api.markChecklistQuestionRead(id, itemId, read, askId),
         seen: () => undefined,
         headSeen: () => undefined,
         itemSeen: () => undefined,
@@ -133,6 +136,11 @@ function there(list: HeaderChecklist, seen: Seen, say: (problem: Said | null) =>
         removeItem: (itemId) => guarded({ kind: 'remove-item', itemId }, seen.itemRevs[itemId]),
         assign: (itemId, assignee, from = seen.itemRevs[itemId]) => guarded({ kind: 'item', itemId, assignee }, from),
         setItemDue: (itemId, due, from = seen.itemRevs[itemId]) => guarded({ kind: 'item', itemId, due }, from),
+        markRead: async (itemId, read, askId) => {
+            const result = await window.api.editOwnerChecklist(mac.id, list.id, { kind: 'read', itemId, read, askId })
+            refresh()
+            return result.ok ? { ok: true } : result
+        },
         answer: (itemId, text, askId) => guarded({ kind: 'answer', itemId, text, askId }, seen.itemRevs[itemId]),
         seen: () => seen.rev,
         headSeen: () => seen.headRev,
@@ -160,8 +168,8 @@ export function useChecklistOps(list: HeaderChecklist | null): ChecklistInPanel 
     const mac = list?.other?.mac
     const askable = !!mac?.direct && mac.reachable && !mac.older
     const of = mac && list ? `${mac.id}/${list.id}` : null
-    // the copy as it is now: the whole one is read again when any part of it changed
-    const key = list?.other ? JSON.stringify([of, list.other.rev, list.other.itemRevs, again]) : null
+    // the copy as it is now: the whole one is read again when any part of it changed — a question marked read changes no revision
+    const key = list?.other ? JSON.stringify([of, list.other.rev, list.other.itemRevs, list.items.filter((item) => item.ask?.readAt).map((item) => item.id), again]) : null
     const alive = useRef(true)
     useEffect(() => {
         alive.current = true

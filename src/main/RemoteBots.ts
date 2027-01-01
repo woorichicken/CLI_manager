@@ -4,6 +4,7 @@ import type { KeptBotCopy } from './botCopyApi'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { parseRemoteBotItems, type RemoteBotAnswerResult, type RemoteBotItems } from '../shared/botItems'
 import { REMOTE_BOTS_REFRESH_MS, type BotCronRunView, type BotCronView, type RemoteBotActionResult, type RemoteBotDetails, type RemoteBotHost, type RemoteBotOpenResult, type RemoteBotView } from '../shared/remoteBots'
+import { CHECKLIST_READ_UNSUPPORTED, isOlderForRead } from '../shared/sharedChecklists'
 import type { BotWebhook, BotWebhookList } from '../shared/botWebhooks'
 import type { HostSessionsHost } from './HostSessions'
 import { remoteAnswerError, RemoteApiError } from './RemoteControlApi'
@@ -90,11 +91,14 @@ export function parseRemoteBots(body: unknown): RemoteBotView[] {
         const bot = entry as Record<string, unknown>
         if (!isBotName(bot.name) || seen.has(bot.name)) continue
         seen.add(bot.name)
+        const needsYou = count(bot.needsYou)
+        const needsYouRead = Math.min(count(bot.needsYouRead), needsYou)
         bots.push({
             name: bot.name,
             ...readableBotProfile(bot),
             sessionId: typeof bot.sessionId === 'string' && SESSION_ID.test(bot.sessionId) ? bot.sessionId : null,
-            needsYou: count(bot.needsYou),
+            needsYou,
+            ...(needsYouRead ? { needsYouRead } : {}),
             openItems: count(bot.openItems),
             ...(bot.preambleOwed === true && typeof bot.sessionId === 'string' ? { preambleOwed: true as const } : {})
         })
@@ -436,6 +440,24 @@ export class RemoteBots {
         if (answer.status >= 500) return unknown()
         if (answer.status !== 200) return { ok: false, refused: true, message: `${host.name}: ${remoteAnswerError(answer.body, answer.status).message}` }
         return { ok: true }
+    }
+
+    /** Marks a bot's question read or unread on its own Mac. Sent again it does the same, so a lost answer only says so. */
+    async markQuestionRead(hostId: unknown, checklistId: unknown, itemId: unknown, read: unknown, askId: unknown): Promise<RemoteBotActionResult> {
+        const host = this.hostOf(hostId)
+        if (!host) return { ok: false, message: NO_HOST }
+        if (typeof checklistId !== 'string' || !ITEM_ID.test(checklistId) || typeof itemId !== 'string' || !ITEM_ID.test(itemId)) return { ok: false, message: 'Not an item.' }
+        if (askId !== undefined && askId !== null && (typeof askId !== 'string' || !ITEM_ID.test(askId))) return { ok: false, message: 'Not a question id.' }
+        if (!this.deps.apiOn()) return { ok: false, message: API_OFF }
+        const path = `/v1/checklists/${encodeURIComponent(checklistId)}/items/${encodeURIComponent(itemId)}/read`
+        try {
+            const answer = await this.deps.call(host, { method: 'POST', path, body: { read: read === true, itemId, ...(typeof askId === 'string' ? { askId } : {}) } })
+            if (answer.status === 200) return { ok: true }
+            const error = remoteAnswerError(answer.body, answer.status)
+            return { ok: false, message: isOlderForRead(path, error) ? CHECKLIST_READ_UNSUPPORTED : `${host.name}: ${error.message}` }
+        } catch (error) {
+            return { ok: false, message: mayHaveReached(error) ? `No answer came back from ${host.name} — press again if it does not change.` : errorText(error) }
+        }
     }
 
     /**

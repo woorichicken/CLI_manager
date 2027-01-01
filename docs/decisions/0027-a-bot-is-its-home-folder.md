@@ -3,7 +3,7 @@ description: When changing what a bot is, where bots show in the app (the sideba
 authority: Rationale for bots as home folders — the folder on the machine it lives on is the source of truth, the app keeps only which session is a bot's
 status: proposed
 owner: maintainer
-last-reviewed: 2026-12-27
+last-reviewed: 2027-01-01
 ---
 
 # 0027. A bot is its home folder; the app keeps only which session is a bot's
@@ -290,3 +290,22 @@ other Macs' alike.
 - A sleeping bot is reached from the Bots tab (View ▾ › Bots), every Mac's. Work's find has this Mac's only.
 
 If people keep turning the switch on, make it the default again.
+
+## Amendment 2027-01-01 — a question can be marked read (19a6e1b7)
+
+The person, at the yellow count on a bot's row: 「확인했음 버튼이 있으면 좋을듯함.」 What the bot asked was something for the
+person to do within a month. It had been read, there was nothing to answer yet, and the count stayed yellow.
+
+- **A check on each question**, the inbox's, at the card's top right: read, and unread again on a second press. Only the count
+  changes. The item stays `needs_you`, the question can be answered, and the bot is told nothing.
+- **It is kept on the question** (`ask.readAt`), on the Mac the checklist is on. So every Mac shows it, and a question asked
+  again is a new one that nobody has looked at, in the same words too.
+- **Yellow is for what nobody looked at.** With some read the count is of the rest. With all read it stays, grey, with how many
+  there are: they still wait for an answer. Words (the bot's menu, the Bots tab's line) say all of them.
+- **The same rule** holds for every yellow count of questions: the bot's row, «Bots» over the section, the closed sidebar,
+  the Bots tab's list, the header's dot, the Checklists tab's rows, the phone's Bots. Work's «Waiting for you» does not
+  follow: it is the list to answer from, its number is how many cards are under it, and a card read there stays in its place.
+- **A bot that is asleep stays listed** while a question of it is not answered, read or not. Marking one read would
+  otherwise take the row away.
+- **An older app on the bot's Mac** does not say `readAt`, and no button is drawn. Asked all the same, it has no such route,
+  and the person is told that nothing was changed.

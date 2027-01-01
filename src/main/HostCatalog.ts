@@ -23,7 +23,7 @@ import {
 } from '../shared/hostCatalog'
 import type { RemoteTarget } from '../shared/remoteSession'
 import type { GroupOwnLogins } from '../shared/macGroup'
-import { DUE_KINDS, readSharedKinds, SHARED_KINDS, type SharedItem, type SharedItemDue, type SharedKind } from '../shared/sharedWork'
+import { askMark, BESIDE_KINDS, readSharedKinds, SHARED_KINDS, type SharedBeside, type SharedItem, type SharedKind } from '../shared/sharedWork'
 import type { OwnerMac } from '../shared/sharedCrons'
 import { CatalogStore, MAX_CLAIMED_COUNT, readCatalogBatch, readCatalogStoreData, type CatalogStoreData, type MergeResult } from './hostCatalogStore'
 import type { HostSessionsHost } from './HostSessions'
@@ -150,7 +150,7 @@ const isCount = (value: unknown): value is number => typeof value === 'number' &
 interface SharedPart extends SharedBatch {
     checklistTags?: boolean
     checklistStars?: boolean
-    /** The deadlines of items (`SharedItemDue`), asked for and counted apart. Absent: the sender does not know them. */
+    /** What goes beside the items (`SharedBeside`: deadlines, questions marked read), asked for and counted apart. Absent: the sender does not know them. */
     dues?: SharedBatch & { holds: HeldUpTo }
     kinds: readonly SharedKind[]
     /** What the sender holds, for the owners it asks about: it wants what is newer. */
@@ -167,7 +167,7 @@ const GROUP_MARK = /^[A-Za-z0-9_-]{1,32}$/
 
 const readDues = (value: unknown): SharedPart['dues'] => {
     if (!value || typeof value !== 'object') return undefined
-    return { holds: readHeldUpTo((value as { holds?: unknown }).holds), ...readSharedBatch(value, undefined, DUE_KINDS) }
+    return { holds: readHeldUpTo((value as { holds?: unknown }).holds), ...readSharedBatch(value, undefined, BESIDE_KINDS) }
 }
 
 function readSharedPart(value: unknown): SharedPart {
@@ -235,7 +235,7 @@ export class HostCatalog {
     constructor(private readonly deps: HostCatalogDeps) {
         this.store = this.freshStore()
         this.shared = new SharedItemStore(this.store)
-        this.dues = new SharedItemStore(this.store, undefined, DUE_KINDS)
+        this.dues = new SharedItemStore(this.store, undefined, BESIDE_KINDS)
         this.bots = new BotCopies(deps, (value) => this.writeFile(BOT_COPIES_FILE, value))
     }
 
@@ -302,7 +302,7 @@ export class HostCatalog {
                 this.store = new CatalogStore(data, { restarted: true })
                 const items = this.loadItems()
                 this.shared = new SharedItemStore(this.store, items?.items)
-                this.dues = new SharedItemStore(this.store, items?.dues, DUE_KINDS)
+                this.dues = new SharedItemStore(this.store, items?.dues, BESIDE_KINDS)
                 this.itemsDirty = !items?.dues
             }
             const peers = raw.peers && typeof raw.peers === 'object' ? (raw.peers as Record<string, Record<string, unknown>>) : {}
@@ -329,7 +329,7 @@ export class HostCatalog {
             const kept = JSON.parse(fs.readFileSync(path.join(this.deps.dir, ITEMS_FILE), 'utf8'))
             const items = readSharedItemsData(kept, maskLine)
             // an app that does not know the deadlines writes the file without them: they are asked for again
-            return { items, dues: items && readSharedItemsData(kept.dues, undefined, DUE_KINDS) }
+            return { items, dues: items && readSharedItemsData(kept.dues, undefined, BESIDE_KINDS) }
         } catch {
             return undefined
         }
@@ -470,10 +470,13 @@ export class HostCatalog {
     items<K extends SharedKind>(kind: K): Array<{ owner: string; ownerName: string; own: boolean; item: Extract<SharedItem, { kind: K }> }> {
         const macs = [this.store.me.id, ...this.store.macIds().filter((id) => id !== this.store.me.id && this.inRange(id))]
         return macs.flatMap((owner) => {
-            const dues = new Map(kind === 'checklist-item' ? this.dues.live(owner).map((entry) => [entry.id, (entry as SharedItemDue).due]) : [])
+            const beside = kind === 'checklist-item' ? (this.dues.live(owner) as SharedBeside[]) : []
+            const dues = new Map(beside.flatMap((entry) => (entry.kind === 'checklist-item-due' ? [[entry.id, entry.due] as const] : [])))
+            const reads = new Map(beside.flatMap((entry) => (entry.kind === 'checklist-item-read' ? [[entry.id, entry.ask] as const] : [])))
+            const isRead = (item: SharedItem): boolean => item.kind === 'checklist-item' && !!item.ask && reads.get(item.id) === askMark(item.ask)
             return this.shared.live(owner)
                 .filter((item): item is Extract<SharedItem, { kind: K }> => item.kind === kind)
-                .map((item) => ({ owner, ownerName: this.store.mac(owner)?.name ?? '', own: owner === this.store.me.id, item: dues.has(item.id) ? { ...item, due: dues.get(item.id) } : item }))
+                .map((item) => ({ owner, ownerName: this.store.mac(owner)?.name ?? '', own: owner === this.store.me.id, item: dues.has(item.id) || isRead(item) ? { ...item, ...(dues.has(item.id) && { due: dues.get(item.id) }), ...(isRead(item) && { askRead: true as const }) } : item }))
         })
     }
 
@@ -648,7 +651,7 @@ export class HostCatalog {
      */
     private duesFor(peer: string | null, theirs: HeldUpTo | undefined, asking: boolean): SharedPart['dues'] {
         const holds = Object.fromEntries(this.askedFor(peer, !!theirs, asking, (entry) => entry.catalog === 'ok' && !!entry.dueHolds).map((id) => [id, this.dues.upTo(id)]))
-        return { holds, ...this.dues.newerThan(theirs ?? {}, DUE_KINDS) }
+        return { holds, ...this.dues.newerThan(theirs ?? {}, BESIDE_KINDS) }
     }
 
     /** Whom the windows were last told cannot be asked now: their app does not answer, or their address was changed. */
@@ -700,8 +703,11 @@ export class HostCatalog {
         try {
             const items = this.deps.ownItems?.()
             if (!items) return
-            const rows = items.map((item) => (item.kind === 'checklist-item' ? { ...item, due: undefined } : item))
-            const dues = items.flatMap((item): SharedItemDue[] => (item.kind === 'checklist-item' && item.due ? [{ kind: 'checklist-item-due', id: item.id, due: item.due }] : []))
+            const rows = items.map((item) => (item.kind === 'checklist-item' ? { ...item, due: undefined, askRead: undefined } : item))
+            const dues = items.flatMap((item): SharedBeside[] => (item.kind !== 'checklist-item' ? [] : [
+                ...(item.due ? [{ kind: 'checklist-item-due', id: item.id, due: item.due } as const] : []),
+                ...(item.askRead && item.ask ? [{ kind: 'checklist-item-read', id: item.id, ask: askMark(item.ask) } as const] : [])
+            ]))
             const changed = [this.shared.setOwn(rows, now), this.dues.setOwn(dues, now)]
             if (!changed.includes(true)) return
             this.noteItems()

@@ -68,7 +68,7 @@ export interface BotServiceDeps {
     root(): string
     sessions(): BotSessionInfo[]
     /** Open items and needs_you items assigned to `bot:<name>`. */
-    itemCounts(name: string): { open: number; needsYou: number }
+    itemCounts(name: string): { open: number; needsYou: number; read?: number }
     /**
      * Types a line and presses Enter the Control API's way, with the preamble in front while the session owes it.
      * Its refusals are thrown: a question on screen (awaiting_input), text someone left in the input box
@@ -112,7 +112,7 @@ export interface BotServiceDeps {
 /** One `list()` call's reads, shared by its bots and dropped when it returns. */
 export interface BotListing {
     sessions: BotSessionInfo[]
-    itemCounts(name: string): { open: number; needsYou: number }
+    itemCounts(name: string): { open: number; needsYou: number; read?: number }
     homeWorkspacePaths(home: string): string[]
 }
 
@@ -146,8 +146,8 @@ export function botHomeWorkspaceFinder(workspaces: ReadonlyArray<BotWorkspaceInf
  * Open items and needs_you items per bot from one pass over the items (ChecklistStore.items), read when the first bot
  * is asked — a list with no bots reads no checklists. An item counts for a bot when its assignee is that bot (sameAssignee's key).
  */
-export function botItemCounter(readItems: () => ReadonlyArray<{ item: { assignee?: ChecklistAssignee; status?: string } }>): (name: string) => { open: number; needsYou: number } {
-    let counts: Map<string, { open: number; needsYou: number }> | null = null
+export function botItemCounter(readItems: () => ReadonlyArray<{ item: { assignee?: ChecklistAssignee; status?: string; ask?: { readAt?: number | null } } }>): (name: string) => { open: number; needsYou: number; read?: number } {
+    let counts: Map<string, { open: number; needsYou: number; read?: number }> | null = null
     return (name) => {
         if (!counts) {
             counts = new Map()
@@ -156,7 +156,10 @@ export function botItemCounter(readItems: () => ReadonlyArray<{ item: { assignee
                 const key = assigneeKey(item.assignee)
                 const count = counts.get(key) ?? { open: 0, needsYou: 0 }
                 count.open += 1
-                if (item.status === 'needs_you') count.needsYou += 1
+                if (item.status === 'needs_you') {
+                    count.needsYou += 1
+                    if (item.ask?.readAt) count.read = (count.read ?? 0) + 1
+                }
                 counts.set(key, count)
             }
         }
@@ -238,6 +241,7 @@ export class BotService {
             ...(own?.botPreamble ? { preambleOwed: true as const } : {}),
             openItems: counts.open,
             needsYou: counts.needsYou,
+            needsYouRead: counts.read ?? 0,
             memory: this.memoryOrNull(home)
         }
     }
