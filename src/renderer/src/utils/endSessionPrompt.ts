@@ -45,15 +45,15 @@ export function runsOnAfterEnd({ remote, fromOtherMac }: Omit<EndingSession, 'na
 }
 
 const countGoingOn = (sessions: readonly EndingSession[]): number => sessions.filter((session) => runsOnAfterEnd(session) !== null).length
-const leaveAndGoOn = (going: number): string => `${going} of them ${going === 1 ? 'leaves the list and keeps' : 'leave the list and keep'} running`
+const leaveUnstopped = (going: number): string => `${going} of them ${going === 1 ? 'leaves the list and is' : 'leave the list and are'} not stopped`
 
 function endAllLine(all: string, endedGoesOn: boolean, below: readonly EndingSession[], count: number): string {
     const [it, they] = count === 1 ? ['it', 'it'] : ['them', 'they']
     const going = countGoingOn(below)
     const too = endedGoesOn ? '' : ' too'
     if (going === 0) return `${all} stops whatever runs in ${it}${too}.`
-    if (going === count) return `${all} takes ${it} off the list too; ${they} ${count === 1 ? 'keeps' : 'keep'} running.`
-    return `${all} stops whatever runs in them${too}, but ${leaveAndGoOn(going)}.`
+    if (going === count) return `${all} takes ${it} off the list too; ${they} ${count === 1 ? 'is' : 'are'} not stopped.`
+    return `${all} stops whatever runs in them${too}, but ${leaveUnstopped(going)}.`
 }
 
 export function terminateAllPrompt(sessions: readonly (EndingSession & Pick<TerminalSession, 'putAway'>)[], running: boolean): { title: string; message: string } {
@@ -61,7 +61,7 @@ export function terminateAllPrompt(sessions: readonly (EndingSession & Pick<Term
     const hidden = sessions.filter(({ putAway, remote, fromOtherMac }) => putAway && !remote?.hostOwned && !fromOtherMac).length
     const hiddenLine = hidden > 0 && `${hidden} of them ${hidden === 1 ? 'is' : 'are'} hidden.`
     if (sessions.length > 0 && going === sessions.length) {
-        return { title: 'Close All', message: [`Close all ${going}? ${going === 1 ? 'It leaves' : 'They leave'} this list and ${going === 1 ? 'keeps' : 'keep'} running.`, hiddenLine].filter(Boolean).join(' ') }
+        return { title: 'Close All', message: [`Close all ${going}? ${going === 1 ? 'It leaves' : 'They leave'} this list and ${going === 1 ? 'is' : 'are'} not stopped.`, hiddenLine].filter(Boolean).join(' ') }
     }
     return {
         title: 'Terminate All Terminals',
@@ -69,7 +69,7 @@ export function terminateAllPrompt(sessions: readonly (EndingSession & Pick<Term
             running && 'Some terminals have running processes.',
             'Are you sure you want to terminate all?',
             hiddenLine,
-            going > 0 && `${leaveAndGoOn(going)}.`
+            going > 0 && `${leaveUnstopped(going)}.`
         ].filter(Boolean).join(' ')
     }
 }

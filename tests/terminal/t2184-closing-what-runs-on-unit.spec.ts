@@ -29,11 +29,11 @@ test('T2184 with sessions under it, each line is true of the ones it is about', 
     const stopped = 'Its running processes will be terminated.'
     expect(lines(plain, plain)).toEqual(['End All stops whatever runs in it too.', stopped])
     expect(lines(owned, plain)).toEqual(['End All stops whatever runs in it.', '“Review” leaves this list and keeps running on studio.'])
-    expect(lines(owned, plain, tmux)[0]).toBe('End All stops whatever runs in them, but 1 of them leaves the list and keeps running.')
-    expect(lines(plain, owned)).toEqual(['End All takes it off the list too; it keeps running.', stopped])
-    expect(lines(plain, owned, tmux)).toEqual(['End All takes them off the list too; they keep running.', stopped])
-    expect(lines(plain, owned, plain)).toEqual(['End All stops whatever runs in them too, but 1 of them leaves the list and keeps running.', stopped])
-    expect(lines(plain, owned, theirs, plain)).toEqual(['End All stops whatever runs in them too, but 2 of them leave the list and keep running.', stopped])
+    expect(lines(owned, plain, tmux)[0]).toBe('End All stops whatever runs in them, but 1 of them leaves the list and is not stopped.')
+    expect(lines(plain, owned)).toEqual(['End All takes it off the list too; it is not stopped.', stopped])
+    expect(lines(plain, owned, tmux)).toEqual(['End All takes them off the list too; they are not stopped.', stopped])
+    expect(lines(plain, owned, plain)).toEqual(['End All stops whatever runs in them too, but 1 of them leaves the list and is not stopped.', stopped])
+    expect(lines(plain, owned, theirs, plain)).toEqual(['End All stops whatever runs in them too, but 2 of them leave the list and are not stopped.', stopped])
 })
 
 test('T2184 with sessions under it, one that runs on is closed too: «End» is only of what stops', () => {
@@ -41,7 +41,7 @@ test('T2184 with sessions under it, one that runs on is closed too: «End» is o
     for (const running of [true, false]) {
         expect(ask(running, owned, plain)).toMatchObject({ title: 'Close Session', message: 'Close “Review”?', buttons: ['Cancel', 'Close This Only', 'End All 2'] })
         expect(ask(running, owned, theirs, tmux)).toMatchObject({ title: 'Close Session', buttons: ['Cancel', 'Close This Only', 'Close All 3'] })
-        expect(ask(running, owned, theirs)!.detail!.split('\n').slice(-3)).toEqual(['Close This Only leaves it running.', 'Close All takes it off the list too; it keeps running.', '“Review” leaves this list and keeps running on studio.'])
+        expect(ask(running, owned, theirs)!.detail!.split('\n').slice(-3)).toEqual(['Close This Only leaves it running.', 'Close All takes it off the list too; it is not stopped.', '“Review” leaves this list and keeps running on studio.'])
         expect(ask(running, plain, owned)).toMatchObject({ title: 'End Session', message: 'End “Shell”?', buttons: ['Cancel', 'End This Only', 'End All 2'] })
     }
     const prompt = ask(true, owned, theirs)!
@@ -58,8 +58,8 @@ test('T2184 Terminate All of a workspace says which ones leave the list and go o
     const asks = 'Some terminals have running processes. Are you sure you want to terminate all?'
     const hidden = <T extends object>(session: T): T & { putAway: string } => ({ ...session, putAway: 'x' })
     expect(terminateAllPrompt([plain, ours], true)).toEqual({ title: 'Terminate All Terminals', message: asks })
-    expect(terminateAllPrompt([hidden(plain), hidden(owned)], true)).toEqual({ title: 'Terminate All Terminals', message: `${asks} 1 of them is hidden. 1 of them leaves the list and keeps running.` })
-    expect(terminateAllPrompt([plain, owned, theirs], true).message).toBe(`${asks} 2 of them leave the list and keep running.`)
-    expect(terminateAllPrompt([owned, theirs, hidden(tmux)], true)).toEqual({ title: 'Close All', message: 'Close all 3? They leave this list and keep running. 1 of them is hidden.' })
-    expect(terminateAllPrompt([theirs], true).message).toBe('Close all 1? It leaves this list and keeps running.')
+    expect(terminateAllPrompt([hidden(plain), hidden(owned)], true)).toEqual({ title: 'Terminate All Terminals', message: `${asks} 1 of them is hidden. 1 of them leaves the list and is not stopped.` })
+    expect(terminateAllPrompt([plain, owned, theirs], true).message).toBe(`${asks} 2 of them leave the list and are not stopped.`)
+    expect(terminateAllPrompt([owned, theirs, hidden(tmux)], true)).toEqual({ title: 'Close All', message: 'Close all 3? They leave this list and are not stopped. 1 of them is hidden.' })
+    expect(terminateAllPrompt([theirs], true).message).toBe('Close all 1? It leaves this list and is not stopped.')
 })
