@@ -698,8 +698,9 @@ export class ControlApiServer {
                 return { ok: true }
             }),
             route('POST', '/v1/sessions/:id/close-owned-work', async ({ params, caller }) => {
+                const agentsRun = await service.agentsRun(params.id)
                 const agentsLeft = await service.agentsLeft(params.id)
-                return service.closeOwnedWork(params.id, caller, agentsLeft, !agentsLeft.has(params.id) && await service.agentsRun(params.id))
+                return service.closeOwnedWork(params.id, caller, agentsLeft, agentsRun && !agentsLeft.has(params.id))
             }),
             route('DELETE', '/v1/sessions/:id', async ({ params, query }) => {
                 const handTo = query.get('handTo') ?? undefined

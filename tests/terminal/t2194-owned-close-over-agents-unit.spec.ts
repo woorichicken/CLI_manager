@@ -114,22 +114,22 @@ test('T2194 the agents end during that look: closed', async () => {
     expect(await closing).toBe('closed')
 })
 
-test('T2194 only its shell is left: closed on that look, with no second one for new work to come in', async () => {
-    const s = await work(FINISHED, { over: { delegatedTo: () => ['lead'] } })
+test('T2194 only its shell is left by the last look: closed', async () => {
+    const s = await work(WAITS_40, { over: { delegatedTo: () => ['lead'] } })
     s.service.onlyShellLeft = async () => true
-    let looks = 0
-    s.service.agentsRun = async () => { looks++; return false }
     expect(await s.close()).toBe('closed')
-    expect(looks).toBe(0)
 })
 
-test('T2194 its agents start while the close looks whether only a shell is left: kept', async () => {
-    let waits = true
-    const s = await work(FINISHED, { over: { delegatedTo: () => (waits ? ['lead'] : []) } })
-    s.service.onlyShellLeft = async () => {
-        waits = false
-        await s.show(s.id, WAITS_40)
-        return false
-    }
-    expect(await s.close()).toBe(REFUSED)
+test('T2194 a session it gave work to starts on it again during that look: kept', async () => {
+    let atWork = false
+    const s = await work(WAITS_40, { over: { delegatedTo: () => ['lead'], delegatedToEnded: async () => (atWork ? [] : ['lead']) } })
+    ps.out = PROCESSES.tmux
+    const look = holdPs()
+    const closing = s.close()
+    await look.asked()
+    atWork = true
+    look.release()
+    expect(await closing).toMatch(/^unsafe_close delegated_work:/)
+    atWork = false
+    expect(await s.close()).toBe('closed')
 })

@@ -381,6 +381,26 @@ test.describe('T166 autocron background sessions', () => {
         expect([...h.hidden]).toEqual(['s1', 's2'])
     })
 
+    const DURING_THE_LOOK: Record<string, { runs: number; happens: (h: ReturnType<typeof harness>, id: string) => unknown }> = {
+        'a person opens the run after it': { runs: 2, happens: (h) => h.hidden.delete('s2') },
+        'the next run starts': { runs: 1, happens: (h, id) => h.cron.runNow(id) }
+    }
+    for (const [what, { runs, happens }] of Object.entries(DURING_THE_LOOK)) {
+        test(`a hidden run stays for the work it gave when ${what} during the look at its subagents`, async () => {
+            const h = harness()
+            const { id } = h.job()
+            for (let i = 0; i < runs; i++) await h.cron.runNow(id)
+            h.states.set('s1', { kind: 'idle', since: h.now() })
+            h.states.set('s2', { kind: 'working' })
+            h.advance(CRON_IDLE_CLOSE_MS)
+            h.deps.background!.hasDelegatedWork = (session) => session === 's1'
+            h.deps.background!.agentsRun = async (session) => { if (session === 's1') await happens(h, id); return false }
+            await h.cron.tick()
+            expect(h.log).toEqual([])
+            expect(h.hidden.has('s1')).toBe(true)
+        })
+    }
+
     test('a hidden session with no run is shown after another session was closed in the same pass', async () => {
         const h = harness()
         await h.cron.runNow(h.job().id)

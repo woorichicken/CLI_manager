@@ -626,10 +626,12 @@ export class CronService {
             // since 0: no output yet (a restored session whose terminal has not drawn) — not idle, just not started
             if (state.kind !== 'idle' || state.since <= 0) continue
             if (now - state.since < (this.deps.timing?.idleCloseMs ?? CRON_IDLE_CLOSE_MS)) continue
+            const isNewest = (): boolean =>
+                [...this.ownedRuns(new Set(background.hiddenSessionIds())).values()].find(({ job }) => job.id === entry.job.id)?.run.id === entry.run.id
+            const wasNewest = isNewest()
             waited = true
             if (await background.agentsRun?.(sessionId)) continue
-            const newest = [...owned.values()].find(({ job }) => job.id === entry.job.id)
-            if (newest === entry && await background.hasDelegatedWork?.(sessionId)
+            if ((wasNewest || isNewest()) && await background.hasDelegatedWork?.(sessionId)
                 && (await background.agentStillThere?.(sessionId).catch(() => true)) !== false) continue
             const turns = await background.recentTurns?.(sessionId).catch(() => undefined)
             const current = background.state(sessionId)
