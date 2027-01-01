@@ -128,6 +128,9 @@ again under the id it says. One that says it left under any of them is out, unle
 this Mac too, by a row from after this Mac last left one: it was added again since, under an id not heard here yet. An
 older row is of a group this Mac is out of, and does not bring the two together. «Done» is said only when it is out, also when it is
 in a group of its own with others that were taken out.
+A Mac whose own id changed (its list was lost or put back) is the same member. What the person did to it under an old id,
+on a Mac that had not heard of the new one, is done to the one it has now: taken out, it stays out, and added again since,
+it is in. Its versions count on under the new id. An id that another Mac has by now (a copied disk) is told apart (`again`).
 An entry whose address the person changed leads to nobody known until somebody answers there: it stays when the old Mac is
 taken out, whoever answers there is first asked as a Mac never seen, and what waits for it (requests read here) is kept.
 

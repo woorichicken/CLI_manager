@@ -263,7 +263,8 @@ export class MacGroup {
         // a group that only ends here (it was never taken elsewhere) leaves the entries; a Mac taken out does not
         this.dropMacs(group ? goneFrom(this.kept.group, group) : [])
         // taken in again, on whichever Mac: the word that it is out is not told any more
-        for (const row of liveRows(group)) delete this.kept.leaving[row.id]
+        const members = new Set(liveRows(group).map((row) => row.id))
+        for (const id of Object.keys(this.kept.leaving)) if (members.has(id) || members.has(idNow(group?.rows ?? [], id))) delete this.kept.leaving[id]
         this.kept.group = group
         this.kept.me = me
         this.save()
@@ -511,14 +512,17 @@ export class MacGroup {
         const othersIds = said.flatMap((info) => (info.group && info.group.id !== group.id && joining.some((id) => liveRows(info.group).some((row) => row.id === id)) ? [info.group.id] : []))
         // the highest version any word about that Mac may still have: of a Mac that did not hear it was out, of what it was
         // to be told, and of the groups the Mac itself says it left
-        const old = [...said.map((info) => info.group), ...Object.values(this.kept.leaving).map((left) => left.group)].flatMap((from) => from?.rows ?? [])
-        const heardOf = (id: string): number => Math.max(0, ...old.filter((row) => row.id === id).map((row) => row.version),
+        const old = [...said.map((info) => info.group), ...Object.values(this.kept.leaving).map((left) => left.group)].flatMap((from) => (from?.rows ?? []).map((row) => ({ row, id: idNow(from!.rows, row.id) })))
+        const heardOf = (id: string): number => Math.max(0, ...old.filter((word) => word.id === id || word.row.id === id).map(({ row }) => row.version),
             ...(id === me.id ? [this.kept.left] : [this.kept.seen[id]?.info.left, id === added?.id ? added.said?.left : undefined]).flatMap((left) => Object.values(left ?? {})))
         const put = (id: string, name: string, hasLogin?: GroupRow['hasLogin']): GroupRow => {
-            const had = Math.max(group.rows.find((row) => row.id === id)?.version ?? 0, heardOf(id))
+            // above every taking out known here: one of them may be of this Mac, under an id it had
+            const out = [...group.rows, ...old.map(({ row }) => row)].filter((row) => row.removed).map((row) => row.version)
+            const known = group.rows.find((row) => row.id === id)
+            const had = Math.max(known?.version ?? 0, heardOf(id), ...out)
             return {
                 id, name: groupMacName(name) || id.slice(0, 8), version: Math.min(had + 1, GROUP_VERSION_MAX), at, by: me.id,
-                ...(hasLogin ? { hasLogin: { ...hasLogin, ...(!byCall && over.length ? { over } : {}) } } : {}), ...(byCall ? { noLogins: true as const } : {})
+                ...(hasLogin ? { hasLogin: { ...hasLogin, ...(!byCall && over.length ? { over } : {}) } } : {}), ...(byCall ? { noLogins: true as const } : {}), ...(known?.now || known?.again ? { again: true as const } : {})
             }
         }
         const all = [me.id, ...this.others(), ...adding]
@@ -712,12 +716,12 @@ export class MacGroup {
         const row = liveRows(group).find((entry) => entry.id === macId)
         if (!group || !row || macId === me) return { ok: false, message: 'It is not one of your Macs any more.' }
         const mac = this.deps.macs().find((entry) => entry.id === macId)
-        const rows = mergeRows(group.rows, [{ id: row.id, name: row.name, version: Math.min(row.version + 1, GROUP_VERSION_MAX), removed: true, at: this.now(), by: me }])
+        const rows = mergeRows(group.rows, [{ id: row.id, name: row.name, version: Math.min(row.version + 1, GROUP_VERSION_MAX), removed: true, at: this.now(), by: me, ...(row.again ? { again: true as const } : {}) }])
         const next = groupOf(group.id, rows, group.cards)
         this.kept.leaving = {
             ...this.kept.leaving,
             [macId]: {
-                name: mac?.name ?? row.name, destination: mac?.host.target ?? this.kept.doors[macId]?.destination ?? null,
+                name: mac?.name ?? row.name, destination: mac?.host.target ?? this.kept.addresses[macId] ?? this.kept.doors[macId]?.destination ?? null,
                 card: appLogin(group, me, macId) ? group.cards?.[macId] ?? null : null, door: this.kept.doors[macId] ?? null, group: next, ids: this.idsOf(group), told: false, done: false
             }
         }
@@ -758,7 +762,8 @@ export class MacGroup {
                     left.done = await this.saysItIsOut(host, id, left)
                     if (!left.told) this.leavingTried.delete(left)
                 } else {
-                    await this.deps.tell(host, { ...left.group, from: this.deps.me().id, to: id })
+                    // as the id this Mac had then: a group of two ended here with it
+                    await this.deps.tell(host, { ...left.group, from: left.group.rows.find((row) => row.id === id)?.by ?? this.deps.me().id, to: id })
                     left.told = true
                     this.leavingTried.set(left, { at: this.now(), times: 1 })
                 }
@@ -840,11 +845,14 @@ export class MacGroup {
 
     /** Another Mac told this one of the group. Only a group this Mac is meant to be in, and never over one of its own. */
     take(told: GroupTold): void {
+        this.followOwnId()
         const me = this.deps.me().id
-        if (told.to !== me || told.from === me) return
+        // the one that tells may know this Mac by an id it had
+        const isMe = (id: string): boolean => id === me || idNow(this.kept.group?.rows ?? [], id) === me
+        if (!isMe(told.to) || isMe(told.from)) return
         const theirs: GroupData = groupOf(told.id, told.rows, told.cards)
         const heard = { entries: told.entries, seen: told.seen }
-        const myRow = theirs.rows.find((row) => row.id === me)
+        const myRow = theirs.rows.find((row) => row.id === me) ?? theirs.rows.find((row) => isMe(row.id))
         if (!myRow || !liveRows(theirs).some((row) => row.id === told.from)) return
         if (this.kept.group) {
             // the group may have been heard of already from a member that was asked: what else was said still counts
@@ -928,12 +936,16 @@ export class MacGroup {
         }
         if (!info || info.mac.id !== mac.id) return
         this.kept.seen[mac.id] = { mark: mac.mark, info }
-        if (this.saysItLeft(mac.id, info)) return
-        // a member asked directly is heard too: the Mac a change was confirmed on may have no way to this one
         const members = new Set(this.members())
-        const member = members.has(mac.id) || (mac.was !== null && members.has(mac.was))
-        if (member) this.noteAddress(mac.id, mac.host.target)
-        if (!(member && info.group && liveRows(info.group).some((row) => row.id === mac.id) && this.mergeWith(info.group, mac.id))) this.save()
+        // the member that was heard at this address, if the one there says that it is that one under a new id, or that it left
+        const before = members.has(mac.id) ? undefined : [...members].find((id) => this.kept.addresses[id] === mac.host.target)
+        if (this.saysItLeft(before && !info.group ? before : mac.id, info)) return
+        // a member asked directly is heard too: the Mac a change was confirmed on may have no way to this one
+        const member = members.has(mac.id) || (mac.was !== null && members.has(mac.was)) || (!!before && idNow(info.group?.rows ?? [], before) === mac.id)
+        if (member && info.group && liveRows(info.group).some((row) => row.id === mac.id)) this.mergeWith(info.group, mac.id)
+        // not before it is one under this id: the address is what tells that it is the one known by the id before
+        if (this.members().includes(mac.id)) this.noteAddress(mac.id, mac.host.target)
+        this.save()
     }
 
     /** A member that is out by its own word: the Mac that took it out may be gone before this one heard of it. */
@@ -1000,11 +1012,13 @@ export class MacGroup {
         if (!group || !was || was === me.id) return
         const old = group.rows.find((row) => row.id === was)
         if (!old || old.removed) return
-        const version = Math.min(old.version + 1, GROUP_VERSION_MAX)
+        // no word of the person's: whoever takes this Mac out meanwhile is above it. An id it had before is above its old row
+        const before = group.rows.find((row) => row.id === me.id)
+        const version = Math.min(Math.max(old.version, before ? before.version + 1 : 0), GROUP_VERSION_MAX)
         const card = group.cards?.[was]
         this.setGroup(groupOf(group.id, mergeRows(group.rows, [
             { ...old, version, removed: true, now: me.id, at: this.now(), by: me.id },
-            { id: me.id, name: groupMacName(me.name) || old.name, version, at: this.now(), by: me.id, ...(old.hasLogin ? { hasLogin: old.hasLogin } : {}), ...(old.noLogins ? { noLogins: true as const } : {}) }
+            { id: me.id, name: groupMacName(me.name) || old.name, version, at: this.now(), by: me.id, ...(old.hasLogin ? { hasLogin: old.hasLogin } : {}), ...(old.noLogins ? { noLogins: true as const } : {}), ...(before ? { again: true as const } : {}) }
         ]), group.cards, card ? { [me.id]: card } : undefined), me.id)
     }
 

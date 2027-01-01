@@ -31,6 +31,8 @@ export interface GroupRow {
     noLogins?: true
     /** The same Mac under the id it has now (removed rows only). */
     now?: string
+    /** Said of this id after a Mac went on from it under another one: a Mac that has it now (a copied disk, an id that came back). */
+    again?: true
 }
 
 /** How one Mac is reached, as it says itself: names, its ssh host key, and the key it signs in to the others with. */
@@ -147,7 +149,8 @@ function readRow(value: unknown): GroupRow | null {
         id: raw.id, name: groupMacName(raw.name) || raw.id.slice(0, 8), version: raw.version, ...(raw.removed === true ? { removed: true as const } : {}), at: raw.at, by: raw.by,
         ...(login ? { hasLogin: { to: readIds(login.to), from: readIds(login.from), ...(readIds(login.own).length ? { own: readIds(login.own) } : {}), ...(readIds(login.over).length ? { over: readIds(login.over) } : {}) } } : {}),
         ...(raw.noLogins === true ? { noLogins: true as const } : {}),
-        ...(raw.removed === true && typeof raw.now === 'string' && GROUP_MAC_ID.test(raw.now) ? { now: raw.now } : {})
+        ...(raw.removed === true && typeof raw.now === 'string' && GROUP_MAC_ID.test(raw.now) ? { now: raw.now } : {}),
+        ...(raw.again === true ? { again: true as const } : {})
     }
 }
 
@@ -331,22 +334,52 @@ export function newerRow(a: GroupRow, b: GroupRow): GroupRow {
     if (a.by !== b.by || a.at !== b.at) return kept
     // the same change, and one of the two may have come by a build that drops these: they are still true
     const over = [...new Set([...(a.hasLogin?.over ?? []), ...(b.hasLogin?.over ?? [])])].sort()
-    return { ...kept, ...(kept.hasLogin && over.length ? { hasLogin: { ...kept.hasLogin, over } } : {}), ...(a.noLogins || b.noLogins ? { noLogins: true as const } : {}) }
+    return { ...kept, ...(kept.hasLogin && over.length ? { hasLogin: { ...kept.hasLogin, over } } : {}), ...(a.noLogins || b.noLogins ? { noLogins: true as const } : {}), ...(a.again || b.again ? { again: true as const } : {}) }
 }
 
+/** Old id to new, from every row that says so. Where they lead in a circle (an id came back) the oldest word gives way. */
+function newIds(rows: readonly GroupRow[]): Map<string, GroupRow> {
+    const next = new Map<string, GroupRow>()
+    const end = (id: string): string => {
+        while (next.has(id)) id = next.get(id)!.now!
+        return id
+    }
+    const key = (row: GroupRow): string => `${row.id}\n${row.now}\n${row.by}\n${row.at}`
+    for (const row of rows.filter((entry) => entry.removed && entry.now).sort((x, y) => y.version - x.version || (key(x) < key(y) ? -1 : 1))) {
+        if (!next.has(row.id) && end(row.now!) !== row.id) next.set(row.id, row)
+    }
+    return next
+}
+
+/**
+ * Rows by id, the newer one of each. A Mac counts its versions on under a new id, so what the person did to it under an
+ * old one, without knowing of the new, is done to the one it has now: taken out, it stays out, and added since, it is in.
+ */
 export function mergeRows(a: readonly GroupRow[], b: readonly GroupRow[]): GroupRow[] {
-    const rows = new Map(a.map((row) => [row.id, row]))
-    for (const row of b) rows.set(row.id, rows.has(row.id) ? newerRow(rows.get(row.id)!, row) : row)
+    const said = [...a, ...b]
+    const moved = newIds(said)
+    const rows = new Map<string, GroupRow>()
+    const put = (row: GroupRow): void => void rows.set(row.id, rows.has(row.id) ? newerRow(rows.get(row.id)!, row) : row)
+    for (let row of said) {
+        let move = row.now ? undefined : moved.get(row.id)
+        while (move && !(row.again && !move.again) && (row.removed ? row.version >= move.version : row.version > move.version)) {
+            put({ ...move, version: row.version, at: row.at, by: row.by })
+            const { again: _ofThatId, ...word } = row
+            row = { ...word, id: move.now! }
+            move = moved.get(row.id)
+        }
+        put(row)
+    }
     const all = [...rows.values()]
     const removed = all.filter((row) => row.removed).sort((x, y) => y.at - x.at || (x.id < y.id ? -1 : 1))
     const live = all.filter((row) => !row.removed)
     return [...live, ...removed.slice(0, Math.max(0, GROUP_ROWS_MAX - live.length))].sort((x, y) => (x.id < y.id ? -1 : 1))
 }
 
-/** Macs that were members in `before` and are not in `after`; one under a new id is still one. */
+/** Macs that were members in `before` and are not in `after`, by every id it went by there; one under a new id is still one. */
 export function goneFrom(before: GroupData | null, after: GroupData | null): string[] {
     const now = new Set(liveRows(after).map((row) => row.id))
-    return liveRows(before).filter((row) => !now.has(idNow(after?.rows ?? [], row.id))).map((row) => row.id)
+    return [...new Set(liveRows(before).map((row) => [row.id, idNow(after?.rows ?? [], row.id)]).filter(([, id]) => !now.has(id)).flat())]
 }
 
 /** What `rows` say that `known` does not. */

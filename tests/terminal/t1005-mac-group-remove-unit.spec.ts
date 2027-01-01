@@ -557,7 +557,7 @@ test.describe('T1005 taking a Mac out', () => {
         const before = group(row('a'), row('b'), row('x'))
         const moved = row('x', { removed: true, now: 'y', version: 2 })
         expect(goneFrom(before, group(row('a'), row('b'), moved, row('y')))).toEqual([])
-        expect(goneFrom(before, group(row('a'), row('b'), moved, row('y', { removed: true, version: 2 })))).toEqual(['x'])
+        expect(goneFrom(before, group(row('a'), row('b'), moved, row('y', { removed: true, version: 2 })))).toEqual(['x', 'y'])
     })
 
     test('a run that was reading this Mac\'s own state does not put the entry back', async () => {
