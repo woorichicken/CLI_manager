@@ -4,10 +4,9 @@ import path from 'path'
 import { remoteChatPath, sameRemoteFile, type RemoteFiles } from '../RemoteFiles'
 import { PHONE_API, PHONE_DOC_PREFIX, PHONE_MAX_DOC_BYTES, type PhoneDocOpened, type PhoneSessionsResponse } from '../../shared/phone'
 import type { PhoneAccess } from './phoneAccess'
-import { askedByThePage } from './phoneApi'
 import { bridgeOffset, docContentSecurityPolicy, documentBridge as bridge, DOCUMENT_EXTENSIONS, documentCharset, documentTitle, refuseDocument, TITLE_SCAN_BYTES, tokenBase } from './phoneDoc'
 import { describeFile, fileFormat, setRawHeaders, type FileDetails, type PhoneFilesDeps } from './phoneFiles'
-import { readJson, send } from './PhoneServer'
+import { askedByThePage, isRemoteFrame, readJson, REMOTE_FRAME_ROUTE as FRAME, send } from './phoneHttp'
 
 const TTL = 30 * 60 * 1000
 const MAX_FILES = 8
@@ -20,11 +19,8 @@ const LIMITS = {
     preview: { total: 4, perOwner: 2 }
 }
 const RAW = PHONE_API.remoteFile + '/raw'
-const FRAME = /^\/doc\/(r-[\w-]{43})\//
 
-export function isRemoteFrame(route: string): boolean {
-    return FRAME.test(route)
-}
+export { isRemoteFrame }
 
 export function isRemoteFileRoute(route: string): boolean {
     return route === PHONE_API.remoteFile || route === RAW || isRemoteFrame(route)

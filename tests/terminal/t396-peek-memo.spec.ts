@@ -8,7 +8,7 @@ import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainW
  * T396 — fb-1206 d8a0006b · 770ed2c3 「여기에도 해당 세션에 대한 메모가 필요하지 않을까」: the Board's and the Map's
  * session panel holds that session's memo, as a thread card holds the thread's (T296).
  *
- *  - Map pill → panel: the session's memo button is in the panel's title row (clear of the name, ✕ and «Go to
+ *  - Map pill → panel: the session's memo button is in the panel's action row (clear of the name, ✕ and «Go to
  *    session»); it opens the session's one pad inside the panel, and what is typed there is that session's
  *    config.json `memo`. A few seconds of page refresh do not take the keyboard or the caret out of the pad.
  *  - Escape in the pad closes the pad, not the panel; ⌘J with the keyboard in the panel opens and closes that memo.
@@ -74,7 +74,7 @@ async function openView(page: Page, view: 'map' | 'board'): Promise<void> {
     await page.getByTestId('sidebar-view-menu-list').locator(`[data-view-tab="${view}"]`).click()
 }
 
-/** The memo button sits in the panel's title row, clear of the name, ✕ and «Go to session». */
+/** The memo button sits in the panel's action row, clear of the name, ✕ and «Go to session». */
 async function checkButtonPlace(panel: Locator, id: string, label: string): Promise<void> {
     const button = panel.locator(`[data-session-memo-toggle="${id}"]`)
     await expect.soft(button, `${label}: the memo button is in the panel`).toBeVisible({ timeout: 5000 })
@@ -82,9 +82,9 @@ async function checkButtonPlace(panel: Locator, id: string, label: string): Prom
     await expect.soft(button).toHaveAttribute('data-memo-place', 'peek')
     const mine = (await button.boundingBox())!
     const header = (await panel.locator('.chat-thread-panel-header').boundingBox())!
-    const title = (await panel.locator('.chat-thread-panel-title').boundingBox())!
+    const go = (await panel.getByTestId('chat-thread-open-session').boundingBox())!
     expect.soft(inside(mine, header), `${label}: button ${JSON.stringify(mine)} in the header ${JSON.stringify(header)}`).toBe(true)
-    expect.soft(mine.y < title.y + title.height && mine.y + mine.height > title.y, `${label}: on the title row ${JSON.stringify(title)}`).toBe(true)
+    expect.soft(mine.y === go.y && mine.x + mine.width < go.x, `${label}: before Go to session ${JSON.stringify(go)}`).toBe(true)
     for (const [what, locator] of [
         ['close', panel.getByTestId('chat-thread-panel-close')],
         ['go to session', panel.getByTestId('chat-thread-open-session')],

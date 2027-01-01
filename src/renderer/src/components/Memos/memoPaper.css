@@ -38,6 +38,13 @@
     color: var(--memo-ink-2);
     border-radius: 3px;
 }
+.memo-pad .memo-tool {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+}
 .memo-pad .memo-tool:hover,
 .memo-card .memo-tool:hover,
 .memo-card .memo-tool:focus-visible {

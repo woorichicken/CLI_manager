@@ -34,15 +34,17 @@ test('T1540 the hidden sessions under it are counted, at any depth and in any pr
     expect(count('gone')).toBe(0)
 })
 
+const STOPPED = 'What runs in it is stopped, and it leaves the list.'
+
 test('T1540 only hidden sessions under it and nothing running: no question, as before', () => {
     for (const hidden of [0, 1, 3]) expect(endSessionPrompt('Lead', [], false, hidden), `${hidden}`).toBeNull()
 })
 
 test('T1540 the line joins the questions there were; «End All» does not count the hidden ones', () => {
     const running = endSessionPrompt('Lead', [], true, 2)!
-    expect(running).toMatchObject({ message: 'Do you want to terminate running processes?', detail: '2 hidden sessions under it keep running.', buttons: ['Cancel', 'Terminate'] })
+    expect(running).toMatchObject({ message: 'End “Lead”?', detail: `${STOPPED}\n\n2 hidden sessions under it keep running.`, buttons: ['Cancel', 'Terminate'] })
     expect([endChoice(running, 0), endChoice(running, 1)]).toEqual(['cancel', 'this'])
-    expect(endSessionPrompt('Lead', [], true, 1)!.detail).toBe('1 hidden session under it keeps running.')
+    expect(endSessionPrompt('Lead', [], true, 1)!.detail).toBe(`${STOPPED}\n\n1 hidden session under it keeps running.`)
 
     const below = endSessionPrompt('Lead', ['Worker', 'Helper'], true, 2)!
     expect(below.buttons).toEqual(['Cancel', 'End This Only', 'End All 3'])

@@ -1,11 +1,14 @@
 import type { MouseEvent } from 'react'
 import { ListTree } from 'lucide-react'
 import { useScreenStatusCounts } from '../../hooks/useSessionScreenStatus'
-import { waitingBadges, type BotsView, type LeadEntry } from '../../utils/sidebarLeads'
+import type { BotsView, LeadEntry } from '../../utils/sidebarLeads'
 import { RemoteHostMark } from '../RemoteHostMark'
 import { ListRow, ScopeButton, ScopeSwitch, WaitingCount } from '../ui'
 import { BotState } from './SidebarBotRow'
 import { SessionRoleIcon } from './SessionRoleIcon'
+
+const VIEWS = [{ key: 'bots', name: 'Bots' }, { key: 'leads', name: 'Leads' }] as const
+const LABEL = 'col-start-1 row-start-1 flex flex-wrap items-center justify-center gap-x-1.5'
 
 export function BotsScope({ view, select, leads, questions }: {
     view: BotsView
@@ -14,16 +17,26 @@ export function BotsScope({ view, select, leads, questions }: {
     questions: number
 }) {
     const counts = useScreenStatusCounts(leads.map(({ session }) => session.id))
-    const badges = waitingBadges(view, questions, counts.waiting)
+    const badges = { bots: questions, leads: counts.waiting }
     return (
-        <ScopeSwitch label="Show bots or leads">
-            {(['bots', 'leads'] as const).map(key => (
-                <ScopeButton key={key} selected={view === key} data-bots-view={key} onClick={event => select(key, event)}>
-                    {key === 'bots' ? 'Bots' : 'Leads'}
-                    {badges[key] > 0 && <WaitingCount aria-label={`${badges[key]} waiting`}>{badges[key]}</WaitingCount>}
-                </ScopeButton>
-            ))}
-        </ScopeSwitch>
+        <div className="[&>div]:flex-wrap [&_button]:grid [&_button]:h-auto [&_button]:min-h-[26px] [&_button]:flex-auto [@container(max-width:94px)]:[&_button]:px-0.5">
+            <ScopeSwitch label="Show bots or leads">
+                {VIEWS.map(({ key, name }) => (
+                    <ScopeButton key={key} title={name} selected={view === key} data-bots-view={key} onClick={event => select(key, event)}>
+                        <span className={LABEL}>
+                            <span className="whitespace-nowrap">{name}</span>
+                            {badges[key] > 0 && <WaitingCount aria-label={`${badges[key]} waiting`}>{badges[key]}</WaitingCount>}
+                        </span>
+                        {/* both labels, unseen, in both buttons: the longer one is the width of each */}
+                        {VIEWS.map(label => (
+                            <span key={label.key} aria-hidden data-label={label.name} className={`${LABEL} invisible h-0 overflow-hidden before:content-[attr(data-label)]`}>
+                                {badges[label.key] > 0 && <WaitingCount><span data-count={badges[label.key]} className="before:content-[attr(data-count)]" /></WaitingCount>}
+                            </span>
+                        ))}
+                    </ScopeButton>
+                ))}
+            </ScopeSwitch>
+        </div>
     )
 }
 

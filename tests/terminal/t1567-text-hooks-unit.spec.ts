@@ -62,10 +62,10 @@ const id = (result: ReturnType<TextHooks['create']>): string => {
 }
 const message = (result: ReturnType<TextHooks['create']>): string => (result.ok ? '' : result.message)
 
-test('words and a file reach the sessions they are for, at the start and after a compaction', () => {
+test('words and a file reach the sessions they are for, at the start and after a compaction', async () => {
     fs.writeFileSync(path.join(home, 'rules.md'), 'Merge without asking.\n')
     const app = make()
-    id(app.hooks.create({ name: 'Before asking', when: ['start', 'compact'], for: { bots: ['cli'] }, text: "Don't stop: `$(touch x)`\n@~/rules.md\nGo on." }, PERSON))
+    id(await app.hooks.changeWithFiles({ change: 'create', input: { name: 'Before asking', when: ['start', 'compact'], for: { bots: ['cli'] }, text: "Don't stop: `$(touch x)`\n@~/rules.md\nGo on." } }, PERSON))
 
     const added = start(app, 'compact', 'lead-1')
     expect(added).toBe("[CLI Manager hook «Before asking»]\nDon't stop: `$(touch x)`\n~/rules.md:\nMerge without asking.\n\nGo on.\n\n")
@@ -78,7 +78,7 @@ test('words and a file reach the sessions they are for, at the start and after a
     const later = start(app, 'compact', 'lead-1')
     expect(later, 'the file is read when it is added, not when the hook was saved').toContain('Merge, then tell.')
     const words = later.slice(later.indexOf('\n') + 1, -2)
-    expect(app.hooks.state().hooks[0]).toMatchObject({ sessions: 1, characters: words.length, added: { week: 3, last: { when: 'compact', session: 'cli lead' } } })
+    expect((await app.hooks.stateWithFiles()).hooks[0]).toMatchObject({ sessions: 1, characters: words.length, added: { week: 3, last: { when: 'compact', session: 'cli lead' } } })
 })
 
 test('a Claude outside the app, and a claude -p run inside a session, get nothing', () => {
@@ -105,43 +105,43 @@ test('who it is for: tags whatever their case, roles, one session, and what a se
     expect(start(app, 'startup', 'work-1')).toBe('')
 })
 
-test('a file that went missing, grew or turned into a folder holds nothing up: the rest is added', () => {
+test('a file that went missing, grew or turned into a folder holds nothing up: the rest is added', async () => {
     const file = path.join(home, 'rules.md')
     fs.writeFileSync(file, 'rules')
     const app = make()
-    const hook = id(app.hooks.create({ name: 'F', for: { all: true }, text: 'before\n@~/rules.md\nafter' }, PERSON))
+    const hook = id(await app.hooks.changeWithFiles({ change: 'create', input: { name: 'F', for: { all: true }, text: 'before\n@~/rules.md\nafter' } }, PERSON))
     fs.rmSync(file)
     expect(start(app, 'startup', 'lead-1')).toContain(`before\n~/rules.md:\n(${file} could not be read)\nafter`)
-    expect(app.hooks.state().hooks[0].files).toEqual([{ path: '~/rules.md', problem: 'is not there' }])
+    expect((await app.hooks.stateWithFiles()).hooks[0].files).toEqual([{ path: '~/rules.md', problem: 'is not there' }])
     fs.mkdirSync(file)
     expect(start(app, 'startup', 'lead-1')).toContain('could not be read)\nafter')
     fs.rmdirSync(file)
     fs.writeFileSync(file, 'long '.repeat(200_000))
     expect(start(app, 'startup', 'lead-1')).toBe('[CLI Manager] No room for these hooks, so they were left out: «F»\n')
-    expect(app.hooks.state().hooks[0]).toMatchObject({ tooLong: true, leftOut: 2, files: [{ problem: 'is larger than 40 KB' }] })
+    expect((await app.hooks.stateWithFiles()).hooks[0]).toMatchObject({ tooLong: true, leftOut: 2, files: [{ problem: 'is larger than 40 KB' }] })
     fs.rmSync(file)
     spawnSync('mkfifo', [file])
     expect(start(app, 'startup', 'lead-1'), 'a pipe nobody writes to is not opened').toContain('after')
     expect(app.hooks.update(hook, { enabled: false }, PERSON).ok, 'and the hook can still be turned off').toBe(true)
 })
 
-test('what cannot be saved is refused with why', () => {
+test('what cannot be saved is refused with why', async () => {
     fs.mkdirSync(path.join(home, '.ssh'))
     fs.writeFileSync(path.join(home, '.ssh/id_ed25519'), 'KEY')
     fs.symlinkSync(path.join(home, '.ssh/id_ed25519'), path.join(home, 'innocent.md'))
     fs.writeFileSync(path.join(home, 'big.md'), 'x'.repeat(9000))
     const app = make()
-    const refused = (input: Record<string, unknown>) => message(app.hooks.create({ name: 'n', for: { all: true }, text: 'x', ...input }, PERSON))
-    expect(refused({ text: '@~/nope.md' })).toBe('~/nope.md is not there.')
-    expect(refused({ text: '@~/.ssh/id_ed25519' })).toContain('protected list')
-    expect(refused({ text: '@~/innocent.md' }), 'also through a link').toContain('protected list')
-    expect(refused({ text: '@~/big.md' })).toContain('at most 8,000 fit')
-    expect(refused({ text: 'x'.repeat(8001) })).toContain('8000 characters')
-    expect(refused({ name: ' ' })).toBe('name is required')
-    expect(refused({ when: ['later'] })).toContain('when must be')
-    expect(refused({ for: {} })).toContain('Say who it is for')
-    expect(refused({ for: { roles: ['boss'] } })).toContain('"boss" is not a role')
-    expect(refused({ command: 'rm -rf /' })).toContain('Unknown field "command"')
+    const refused = async (input: Record<string, unknown>) => message(await app.hooks.changeWithFiles({ change: 'create', input: { name: 'n', for: { all: true }, text: 'x', ...input } }, PERSON))
+    expect(await refused({ text: '@~/nope.md' })).toBe('~/nope.md is not there.')
+    expect(await refused({ text: '@~/.ssh/id_ed25519' })).toContain('protected list')
+    expect(await refused({ text: '@~/innocent.md' }), 'also through a link').toContain('protected list')
+    expect(await refused({ text: '@~/big.md' })).toContain('at most 8,000 fit')
+    expect(await refused({ text: 'x'.repeat(8001) })).toContain('8000 characters')
+    expect(await refused({ name: ' ' })).toBe('name is required')
+    expect(await refused({ when: ['later'] })).toContain('when must be')
+    expect(await refused({ for: {} })).toContain('Say who it is for')
+    expect(await refused({ for: { roles: ['boss'] } })).toContain('"boss" is not a role')
+    expect(await refused({ command: 'rm -rf /' })).toContain('Unknown field "command"')
     expect(app.kept.size).toBe(0)
     expect(fs.existsSync(app.settingsPath)).toBe(false)
 })
@@ -460,15 +460,15 @@ test('files in the text: only a path after a space or at the start is one', () =
     expect(checkTextHook({ name: 'n', for: { all: true }, text: 'a' })).toMatchObject({ ok: true, value: { when: ['start', 'compact'], enabled: true } })
 })
 
-test('the @ menu: home by default, folders with a slash, no secrets', () => {
+test('the @ menu: home by default, folders with a slash, no secrets', async () => {
     for (const folder of ['notes', '.ssh', '.config']) fs.mkdirSync(path.join(home, folder))
     fs.writeFileSync(path.join(home, 'notes/rules.md'), '')
     fs.writeFileSync(path.join(home, 'note.md'), '')
     const { hooks } = make()
-    expect(hooks.suggestFiles('no')).toEqual(['~/note.md', '~/notes/'])
-    expect(hooks.suggestFiles('~/notes/R')).toEqual(['~/notes/rules.md'])
-    expect(hooks.suggestFiles('~/.')).not.toContain('~/.ssh/')
-    expect(hooks.suggestFiles('~/nowhere/x')).toEqual([])
+    expect(await hooks.suggestFiles('no')).toEqual(['~/note.md', '~/notes/'])
+    expect(await hooks.suggestFiles('~/notes/R')).toEqual(['~/notes/rules.md'])
+    expect(await hooks.suggestFiles('~/.')).not.toContain('~/.ssh/')
+    expect(await hooks.suggestFiles('~/nowhere/x')).toEqual([])
     expect(hooks.shorten(path.join(home, 'note.md'))).toBe('~/note.md')
 })
 

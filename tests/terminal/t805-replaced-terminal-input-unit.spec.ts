@@ -152,7 +152,7 @@ function app(kind: Kind, host: Host, sessions: Partial<TerminalSession>[] = [{ i
     const state: Record<string, unknown> = { workspaces: [{ id: 'w', name: 'w', path: folder, sessions }] }
     const service = new ControlApiService({
         store: { get: (key: string) => structuredClone(state[key]), set: (key: string, value: unknown) => { state[key] = value } },
-        terminals: tm, mirror, hookStatus: () => null, relations: { forget() {}, recordOpened() {} },
+        terminals: tm, mirror, hookStatus: () => null, relations: { forget() {}, recordOpened() {} }, checklists: { items: () => [] },
         broadcast(_channel: string, event: { type?: string; sessionId?: string }) {
             if (event.type === 'opened' && event.sessionId) void tm.attachView(event.sessionId, os.tmpdir(), 80, 24)
         },

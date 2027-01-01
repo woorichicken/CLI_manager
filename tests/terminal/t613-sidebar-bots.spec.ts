@@ -16,7 +16,7 @@ import { REPO_ROOT, LaunchResult, chooseSidebarView, closeApp, launchAppWithWork
  * triage's items list, whose row opens the Checklists tab on that checklist. Right-click: the info lines, Items…, Wake…, End session while awake, Home folder, Open
  * MEMORY.md, Undo (off, with its reason), Remove from Sidebar — no New session or Go to session. Wake… with one line →
  * triage awake. Plain sessions made in triage's home (the API) are drawn nowhere in the folders. Remove from Sidebar →
- * no row, `hiddenBots` saved → «1 hidden — Show» brings it back. No header button; View ▾ has a Bots row (the bot
+ * no row, `hiddenBots` saved → «1 removed — Show» brings it back. No header button; View ▾ has a Bots row (the bot
  * screen, 2026-12-22 — T791), and a request for a page this build does not draw opens no blank tab. Settings › Sidebar «Show Bots» off → no section, and the home is still
  * in no folder (like the Playground off); `PATCH /v1/settings {showBots:false}` the same; `{showPlayground:true}` then
  * `null` → the Playground comes and goes. All sessions draws the section too (T660). 390 wide: a bot row's name still
@@ -293,12 +293,12 @@ test.describe('T613 sidebar Bots section', () => {
         await section.locator('[data-bots-new-form]').getByRole('button', { name: 'Cancel' }).click()
         await expect(section.locator('[data-bots-new-form]')).toHaveCount(0)
 
-        // Remove from Sidebar → «1 hidden — Show» → back
+        // Remove from Sidebar → «1 removed — Show» → back
         await row('helper').locator('[data-sidebar-bot-row]').click({ button: 'right' })
         await page.locator('[data-sidebar-bot-menu="helper"] [data-sidebar-bot-remove]').click()
         await expect(row('helper')).toHaveCount(0)
         await expect.poll(() => readConfig(c.userDataDir).settings.hiddenBots).toEqual(['helper'])
-        await expect(section.locator('[data-sidebar-bots-hidden]')).toHaveText('1 hidden —Show')
+        await expect(section.locator('[data-sidebar-bots-hidden]')).toHaveText('1 removed —Show')
         expect(fs.existsSync(path.join(home, 'bots', 'helper', 'SOUL.md'))).toBe(true)
         await section.locator('[data-sidebar-bots-show]').click()
         await expect(row('helper')).toBeVisible()
@@ -407,7 +407,7 @@ test.describe('T613 sidebar Bots section', () => {
         // its words say what off does now: the homes go with the section, the sessions stay in All sessions
         const bots = page.getByTestId('settings-sidebar-bots')
         await expect(bots).toContainText('Hidden bots keep running.')
-        const more = bots.locator('[data-setting-more]')
+        const more = bots.locator('[data-setting-more]').first()
         await expect(more).toHaveAttribute('title', /stay in All sessions/)
         await expect(more).not.toHaveAttribute('title', /among your folders/)
         await expect(more).toHaveAttribute('aria-label', (await more.getAttribute('title'))!)

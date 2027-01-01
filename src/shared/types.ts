@@ -347,6 +347,7 @@ export interface UserSettings {
     tellParentWhenDone?: boolean
     /** Show the sidebar's Bots section, above the Playground (decision 0027) — unset reads as on (botsShown). */
     showBots?: boolean
+    showAsleepBots?: boolean
     /** Bots taken off the sidebar (Remove from Sidebar): their row only — the home folder and sessions stay. */
     hiddenBots?: string[]
     /**
@@ -1058,6 +1059,11 @@ export interface SessionScreenStatus {
     noReply?: true
 }
 
+/** For drawing and its counts only: turn ends, «Your turn» and alerts go by the state itself. */
+export function drawnState<State extends string>(state: State, agentsRun: boolean | undefined): State | 'working' {
+    return agentsRun && (state === 'idle' || state === 'done') ? 'working' : state
+}
+
 /** One message on SESSION_SCREEN_STATUS_CHANNEL. `reset` replaces everything the renderer holds. */
 export interface SessionScreenStatusMessage {
     /** The sidebar shows the dots (Settings › Sidebar 「Show Session Status」); false = rows keep their old badges. */
@@ -1069,6 +1075,8 @@ export interface SessionScreenStatusMessage {
     running?: boolean
     reset: boolean
     changes: SessionScreenStatus[]
+    /** Every session whose subagents run; missing when that did not change (none after a reset). */
+    agentsRun?: string[]
 }
 
 /**
@@ -1527,6 +1535,7 @@ export interface SessionPeek {
     state: 'busy' | 'idle' | 'starting' | 'exited'
     /** A question or permission prompt is waiting for someone. */
     awaitingInput: boolean
+    agentsRun?: true
     /**
      * One line about the session, or '' when there is none. With an agent input box on screen it is
      * the agent's recap (`※ recap: …`) or nothing; otherwise the last row worth reading.
@@ -1786,12 +1795,14 @@ export interface ChecklistItem {
     doneMeans?: string
     /** While waiting: what it waits on. One line, at most 200 characters. */
     wait?: string
+    /** Local `YYYY-MM-DD` or `YYYY-MM-DD HH:MM` (src/shared/itemDue.ts). */
+    due?: string
     /** The question set with needs_you. Kept after it is answered, so the answer reads against it. */
     ask?: ChecklistItemAsk
     /** The answer to `ask`; answering moves the item back to working. */
     /** `id` tells one answer from the next (two can share a millisecond); answers saved before it have none. */
     answer?: { id?: string; text: string; at: number; client: string; recordedInSession?: true; wake?: ChecklistAnswerWake }
-    /** Epoch ms of the last work-state change (assignee, status, ask, answer, doneMeans). */
+    /** Epoch ms of the last work-state change (assignee, status, ask, answer, doneMeans, due). */
     updatedAt?: number
 }
 
@@ -1948,6 +1959,10 @@ export function tellsParentWhenDone(settings: Pick<UserSettings, 'tellParentWhen
 
 export function botsShown(settings: Pick<UserSettings, 'showBots'> | null | undefined): boolean {
     return settings?.showBots ?? SHOW_BOTS_DEFAULT
+}
+
+export function asleepBotsShown(settings: Pick<UserSettings, 'showAsleepBots'> | null | undefined): boolean {
+    return settings?.showAsleepBots ?? false
 }
 
 /** The bots taken off the sidebar — a saved value that is not a list of names reads as none. */

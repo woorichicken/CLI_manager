@@ -214,6 +214,7 @@ export async function launchAppWithWorkspaces(workspaces: SeedWorkspace[], optio
             newSessionView: 'terminal',
             showSessionStatus: false,
             tellParentWhenDone: false,
+            showAsleepBots: true,
             hooks: {
                 enabled: true,
                 claudeCode: {
@@ -384,6 +385,11 @@ export async function openMapAround(page: Page, sessionId: string, via: 'auto' |
     const listOption = map.locator('[data-map-view-option="list"]')
     if (await listOption.getAttribute('aria-pressed') !== 'true') await listOption.click()
     await map.locator('[data-related-list]').waitFor()
+}
+
+/** The sessions this Mac draws at work because their background agents still run (T2132). */
+export function sessionsWithAgents(page: Page): Promise<string[]> {
+    return page.evaluate(async () => (await (window as unknown as { api: { getSessionScreenStatuses(): Promise<{ agentsRun?: string[] }> } }).api.getSessionScreenStatuses()).agentsRun ?? [])
 }
 
 /** Click a session in the sidebar to make it the active (visible) terminal. */
@@ -622,6 +628,7 @@ export async function launchAppForLoop(opts: LoopLaunchOptions): Promise<LaunchR
             newSessionView: 'terminal',
             showSessionStatus: false,
             tellParentWhenDone: false,
+            showAsleepBots: true,
             loopDetection,
             hooks: {
                 enabled: true,

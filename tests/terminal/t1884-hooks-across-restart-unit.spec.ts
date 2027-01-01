@@ -437,6 +437,9 @@ const ENTRIES: Record<string, (pair: Pair, hooks: TextHooks) => unknown> = {
     rangeChanged: (_pair, hooks) => hooks.rangeChanged(),
     setMuted: ({ received }, hooks) => hooks.setMuted(STUDIO, received, true),
     create: (_pair, hooks) => hooks.create(forGroup('Made'), person),
+    stateWithFiles: (_pair, hooks) => hooks.stateWithFiles(),
+    changeWithFiles: (_pair, hooks) => hooks.changeWithFiles({ change: 'create', input: { ...forGroup('Made'), text: '@~/notes.md' } }, person),
+    resultWithFiles: ({ first, own }, hooks) => hooks.resultWithFiles({ ok: true, id: own, hook: first.hooks.state().hooks.find((hook) => hook.id === own)! }),
     update: ({ own }, hooks) => hooks.update(own, { name: 'Renamed' }, person),
     remove: ({ own }, hooks) => hooks.remove(own, person),
     undo: ({ own }, hooks) => hooks.undo(own, person),
@@ -453,7 +456,7 @@ const NOTHING_SAVED = ['applying', 'scriptPath', 'shorten', 'suggestFiles']
 test('T1884 every entry reads what is saved once, before it does anything', async () => {
     const source = fs.readFileSync(path.resolve(__dirname, '../../src/main/TextHooks.ts'), 'utf8')
     const body = source.slice(source.indexOf('export class TextHooks {'))
-    const open = [...body.matchAll(/^ {4}(?:get )?(\w+)(?:<\w+>)?\(.*\{(?:.*\})?$/gm)].map((match) => match[1]).filter((name) => name !== 'constructor')
+    const open = [...body.matchAll(/^ {4}(?:async |get )?(\w+)(?:<\w+>)?\(.*\{(?:.*\})?$/gm)].map((match) => match[1]).filter((name) => name !== 'constructor')
     expect(new Set([...Object.keys(ENTRIES).map((name) => name.split(':')[0]), 'load', ...NOTHING_SAVED])).toEqual(new Set(open))
     for (const [name, call] of Object.entries(ENTRIES)) {
         const pair = await withThreeHooks()
@@ -462,10 +465,32 @@ test('T1884 every entry reads what is saved once, before it does anything', asyn
         expect(first.hooks.update(own, { text: 'Read them twice.' }, person).ok).toBe(true)
         first.opens('late')
         const before = second.reads()
-        call(pair, second.hooks)
+        const said = call(pair, second.hooks)
         expect(second.reads() - before, name).toBe(name.startsWith('change: ') && ['update', 'remove', 'undo'].includes(name.slice(8)) ? 2 : 1)
+        await said
         for (const name of ['Book', 'studio-catalog', 'Studio']) fs.rmSync(path.join(root, name), { recursive: true, force: true })
     }
+})
+
+test('T1884 a hook another app on this disk added is refused for the same reason with a file in it as without', async () => {
+    for (const text of ['words', '@~/notes.md']) {
+        const { book, first } = await withThreeHooks()
+        const second = started(book)
+        fs.writeFileSync(path.join(root, 'Book', 'notes.md'), 'words')
+        const id = idFrom(await first.hooks.changeWithFiles({ change: 'create', input: { ...forGroup('Late'), macs: 'local', text } }, person))
+        expect(await second.hooks.changeWithFiles({ change: 'update', id, input: { macs: 'group' } }, person), text)
+            .toMatchObject({ ok: false, message: 'The saved hook list changed outside the app. Reopen the app to review it.' })
+        for (const name of ['Book', 'studio-catalog', 'Studio']) fs.rmSync(path.join(root, name), { recursive: true, force: true })
+    }
+})
+
+test('T1884 a hook with a file can be shared as soon as this Mac is in a group', async () => {
+    const book = mac('Book')
+    const { hooks, catalog } = started(book)
+    expect(hooks.state().group).toBeUndefined()
+    book.setMembers([catalog.me.id, STUDIO])
+    fs.writeFileSync(path.join(root, 'Book', 'notes.md'), 'words')
+    expect(await hooks.changeWithFiles({ change: 'create', input: { ...forGroup('Late'), text: '@~/notes.md' } }, person)).toMatchObject({ ok: true })
 })
 
 test('T1884 what another app saved is what is said, to a person and to the other Macs', async () => {

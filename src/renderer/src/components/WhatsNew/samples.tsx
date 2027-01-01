@@ -100,7 +100,7 @@ export function MapHideSample() {
             <span className={`${PILL} left-3 top-[34px]`}><i className={`${DOT} bg-gray-400`} />lead</span>
             <span className={`${PILL} left-[150px] top-[10px]`}><i className={`${DOT} bg-blue-400`} />api · working</span>
             <span className={`${PILL} left-[150px] top-[58px] border-dashed opacity-40 line-through`}><i className={`${DOT} bg-gray-500`} />work · hidden</span>
-            <span className="absolute right-2 top-2 rounded-full bg-white/10 px-2 py-0.5 text-[9.5px] text-gray-300">1 hidden · Show all</span>
+            <span className="absolute right-2 top-[36px] rounded-full bg-white/10 px-2 py-0.5 text-[9.5px] text-gray-300">1 hidden · Show all</span>
         </div>
     )
 }

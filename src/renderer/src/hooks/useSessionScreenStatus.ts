@@ -1,5 +1,5 @@
 import { useMemo, useRef, useSyncExternalStore } from 'react'
-import { SessionScreenState, SessionScreenStatus, SessionScreenStatusMessage } from '../../../shared/types'
+import { drawnState, SessionScreenState, SessionScreenStatus, SessionScreenStatusMessage } from '../../../shared/types'
 import { questionsOver } from '../utils/questionDrafts'
 import { startYourTurn } from './useYourTurn'
 
@@ -17,10 +17,17 @@ import { startYourTurn } from './useYourTurn'
  * Board, the rows still see DISABLED and keep their old badges.
  */
 
+export interface DrawnStatus extends SessionScreenStatus {
+    /** the state main judged, when it is drawn as another (`drawnState`) */
+    under?: SessionScreenState
+}
+
+export const judgedState = (status: Pick<DrawnStatus, 'state' | 'under'> | undefined): SessionScreenState => status?.under ?? status?.state ?? 'idle'
+
 /** What a row reads: `enabled` false means the setting is off and the row falls back to its old badge rules. */
 export interface RowScreenStatus {
     enabled: boolean
-    status: SessionScreenStatus | null
+    status: DrawnStatus | null
 }
 
 const DISABLED: RowScreenStatus = { enabled: false, status: null }
@@ -38,13 +45,15 @@ export interface ScreenStatusOptions {
 }
 let options: ScreenStatusOptions = { markUnseenDone: true, statusSummary: true, summarizeBranches: true }
 const rows = new Map<string, RowScreenStatus>()
+let agentsRun: readonly string[] = []
+let drawn = new Map<string, RowScreenStatus>()
 const listeners = new Set<() => void>()
 let unsubscribeIpc: (() => void) | null = null
 
 /** Everything at once, for the Board. A new object on every message, so a subscriber re-renders only then. */
 export interface AllScreenStatuses {
     running: boolean
-    statuses: ReadonlyMap<string, SessionScreenStatus>
+    statuses: ReadonlyMap<string, DrawnStatus>
 }
 let all: AllScreenStatuses = { running: false, statuses: new Map() }
 
@@ -55,8 +64,17 @@ function apply(message: SessionScreenStatusMessage): void {
         if (change.state === 'idle') rows.delete(change.sessionId)
         else rows.set(change.sessionId, { enabled: true, status: change })
     }
-    const statuses = new Map<string, SessionScreenStatus>()
-    for (const [id, row] of rows) if (row.status) statuses.set(id, row.status)
+    agentsRun = message.agentsRun ?? (message.reset ? [] : agentsRun)
+    const next = new Map(rows)
+    for (const sessionId of agentsRun) {
+        const under = judgedState(rows.get(sessionId)?.status ?? undefined)
+        const state = drawnState(under, true)
+        const before = drawn.get(sessionId)
+        if (state !== under) next.set(sessionId, before?.status?.under === under ? before : { enabled: true, status: { sessionId, state, under } })
+    }
+    drawn = next
+    const statuses = new Map<string, DrawnStatus>()
+    for (const [id, row] of drawn) if (row.status) statuses.set(id, row.status)
     all = { running: message.running ?? message.enabled, statuses }
     questionsOver(id => statuses.get(id)?.state === 'waiting')
     notify()
@@ -81,7 +99,7 @@ export function useScreenStatusOptions(): ScreenStatusOptions {
 /** A row as shown: `done` drops out while the setting for it is off. */
 function shownRow(sessionId: string): RowScreenStatus {
     if (!enabled) return DISABLED
-    const row = rows.get(sessionId)
+    const row = drawn.get(sessionId)
     if (!row) return IDLE
     return row.status?.state === 'done' && !options.markUnseenDone ? IDLE : row
 }

@@ -51,10 +51,6 @@
 }
 /* a dragged width (fb-1117 9a135707), never squeezing the chat below 360px when the window narrows */
 .chat-thread-panel[data-resized] { flex: 0 0 clamp(300px, var(--chat-thread-panel-width), calc(100% - 360px - 18px)); max-width: none; min-width: 300px; }
-/* A thread is a session of its own (fb-1204 7d23416f): with the card open, the parent's memo is drawn in the chat
-   left of the card (.chat-main, its top right) and the card holds the thread's memo, in its title row left of the
-   close button (SessionMemo: top 8px, right 56px of the card — the title keeps 84px clear). The Board's and the Map's
-   session panel holds its session's memo in the same spot (fb-1206 d8a0006b). components/memoHosts.ts */
 .chat-thread-panel-resize {
     /* in the gap left of the card (its 8px inside the 10px gap), above the embedded child chat (z-45 inside the panel) */
     position: absolute; top: 0; bottom: 0; left: -9px; width: 8px; z-index: 50; cursor: col-resize; touch-action: none; outline: none;
@@ -84,7 +80,7 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
 .session-peek-row { position: relative; display: flex; flex-direction: row; gap: 10px; container-type: inline-size; container-name: chat-layout; color: var(--chat-fg); }
 .session-peek-row > .chat-thread-panel { z-index: 5; }
 .session-peek-row > .chat-thread-panel[data-fill] { position: relative; flex: 1; min-width: 0; max-width: none; margin: 0; }
-.chat-thread-panel[data-fill] .chat-thread-panel-title { padding-right: 48px; }
+.chat-thread-panel[data-session-peek] .chat-thread-panel-title { padding-right: 48px; }
 .chat-thread-panel[data-fill] .chat-composer-status { flex-wrap: wrap; }
 .chat-thread-panel[data-fill] .chat-composer textarea::placeholder { white-space: nowrap; text-overflow: ellipsis; }
 .session-peek-shell { position: absolute; inset: 0; display: flex; flex-direction: column; }
@@ -280,13 +276,21 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
 .chat-prompt-option > span:last-child { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: normal; }
 .chat-prompt-option:hover:not(:disabled) { border-color: rgba(96, 165, 250, 0.6); background: rgba(96, 165, 250, 0.1); }
 .chat-prompt-option:disabled { cursor: default; opacity: 0.75; }
+.chat-view .chat-prompt[data-answerable='false'] .chat-prompt-option:disabled { background: none; border: 1px dashed var(--chat-line); }
 .chat-prompt-option.is-selected { border-color: rgba(96, 165, 250, 0.45); }
 .chat-prompt-number { color: var(--chat-faint); min-width: 1.2em; }
 .chat-prompt-description { display: block; color: var(--chat-dim); font-size: 0.85em; }
-.chat-prompt-custom { display: flex; gap: 8px; }
+.chat-prompt-custom { display: flex; align-items: center; gap: 8px; }
+.chat-prompt-own { display: flex; gap: 8px; margin: 0; padding: 0 10px; color: var(--chat-dim); }
 .chat-prompt-error { position: sticky; bottom: -10px; background: var(--chat-pinned-bg); color: var(--hl-deleted); font-size: 0.85em; padding: 4px 8px; border-radius: 6px; overflow-wrap: anywhere; }
 .chat-prompt-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .chat-prompt-why { color: var(--chat-faint); font-size: 0.82em; }
+@supports (reading-flow: flex-visual) {
+    .chat-prompt[data-answerable='false']:has(.chat-prompt-why) { reading-flow: flex-visual; }
+    .chat-prompt[data-answerable='false']:has(.chat-prompt-why) > .chat-prompt-head { order: -2; }
+    .chat-prompt[data-answerable='false'] > .chat-prompt-foot:has(.chat-prompt-why) { order: -1; }
+}
+.chat-prompt[data-answerable='false'] .chat-prompt-why { color: var(--chat-dim); }
 
 /* Composer */
 .chat-composer { position: relative; display: flex; flex-direction: column; gap: 6px; }
@@ -339,7 +343,7 @@ button.chat-composer-send { background: #2563eb; }
  */
 .chat-composer-status {
     display: flex; align-items: center; gap: 4px; min-width: 0; flex-wrap: nowrap;
-    overflow-x: auto; overflow-y: hidden; padding: 2px; margin: -2px; scrollbar-width: thin;
+    overflow-x: auto; overflow-y: hidden; padding: 2px; margin: -2px; scrollbar-width: thin; scrollbar-color: var(--chat-line) transparent;
     /* its chips' width must not widen the chat (min-content up the flex chain): the row takes the width it is given */
     contain: inline-size;
 }
@@ -417,6 +421,7 @@ button.chat-composer-send { background: #2563eb; }
 .chat-attachment.is-error { border-color: rgba(248, 113, 113, 0.5); }
 .chat-attachment button { color: var(--chat-faint); padding: 1px; }
 .chat-attachment button:hover { color: var(--chat-fg); }
+.chat-view[data-touch] .chat-attachment button { padding: 8px; }
 .chat-drop-hint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; border-radius: 12px; background: rgba(37, 99, 235, 0.12); color: #93c5fd; pointer-events: none; font-size: 0.9em; }
 /* one line, scrolled sideways — no scrollbar; the faded end says chips are past it (29993485, QuickReplyRow) */
 .chat-quick { display: flex; gap: 6px; flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; padding-block: 2px; }
@@ -551,6 +556,12 @@ button.chat-reply-selection:hover { background: #1d4ed8; }
 /* a picture the person attached, in their bubble (1c521ddd): whole, not cropped, on its own line */
 .chat-image-thumb.chat-attachment-thumb { display: flex; width: auto; height: auto; max-width: min(320px, 100%); margin: 2px 0 6px; background: transparent; cursor: zoom-in; }
 .chat-attachment-thumb img { width: auto; height: auto; max-width: 100%; max-height: 240px; object-fit: contain; }
+.chat-image-thumb.chat-remote-picture { display: inline-flex; vertical-align: middle; max-width: 100%; cursor: zoom-in; }
+.chat-remote-picture img { object-fit: contain; }
+/* Keep the original file mention in a text selection without painting it beside the thumbnail. */
+.chat-picture-words { font-size: 0; }
+.chat-upload-link { display: inline-block; max-width: 100%; vertical-align: top; }
+.chat-upload-link > span.chat-file-link { display: inline; }
 .chat-image-missing { color: var(--chat-faint); font-size: 0.75em; padding: 4px; text-align: center; }
 .chat-image-loading { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--chat-line); border-top-color: #60a5fa; animation: chat-spin 0.8s linear infinite; }
 @keyframes chat-spin { to { transform: rotate(360deg); } }

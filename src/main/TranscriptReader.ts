@@ -59,6 +59,10 @@ const MAX_RECORD_BYTES = 64 * 1024 * 1024
 /** Whole tool output handed back at most (the rest is in the file). */
 const MAX_TOOL_OUTPUT_CHARS = 2_000_000
 
+export function displayedToolOutput(text: string): string {
+    return text.length > MAX_TOOL_OUTPUT_CHARS ? `${text.slice(0, MAX_TOOL_OUTPUT_CHARS)}\n… (${text.length.toLocaleString()} characters in all)` : text
+}
+
 export interface TranscriptReaderDeps {
     /** by the `key` a conversation is read under: its session may keep it in a folder of its own */
     claudeConfigDir: (key?: string) => string
@@ -180,6 +184,14 @@ export class TranscriptReader {
         const pinned = this.deps.pinnedFile?.(id, key)
         if (pinned !== undefined) return existsSync(pinned) ? [pinned] : []
         return this.localFiles(agent, id, cwd, key)
+    }
+
+    /** The conversation's file in its own project folder, asked of the disk now: no scan, nothing remembered. */
+    claudeFileAt(id: string, cwd: string, key?: string): string | undefined {
+        const pinned = this.deps.pinnedFile?.(id, key)
+        if (!pinned && !UUID_LIKE.test(id)) return undefined
+        const file = pinned ?? join(this.deps.claudeConfigDir(key), 'projects', claudeProjectSlug(cwd), `${id}.jsonl`)
+        return existsSync(file) ? file : undefined
     }
 
     workVersion(key: string, agent: ChatAgent, id: string, cwd?: string, ancestors: string[] = []): string | undefined {
@@ -380,7 +392,7 @@ export class TranscriptReader {
                 text = block?.type === 'tool' ? opencodeToolText(block) : null
             } else text = opencodeToolOutput(this.deps.opencodeStore?.() ?? null, opencode.id, ref)
             if (text === null) return null
-            return text.length > MAX_TOOL_OUTPUT_CHARS ? `${text.slice(0, MAX_TOOL_OUTPUT_CHARS)}\n… (${text.length.toLocaleString()} characters in all)` : text
+            return displayedToolOutput(text)
         }
         const state = this.states.get(key)
         if (!state || !/^[\w.:-]{1,200}$/.test(ref)) return null
@@ -410,7 +422,7 @@ export class TranscriptReader {
             text = typeof output === 'string' || Array.isArray(output) ? codexOutputText(output) : null
         }
         if (text === null) return null
-        return text.length > MAX_TOOL_OUTPUT_CHARS ? `${text.slice(0, MAX_TOOL_OUTPUT_CHARS)}\n… (${text.length.toLocaleString()} characters in all)` : text
+        return displayedToolOutput(text)
     }
 
     /**

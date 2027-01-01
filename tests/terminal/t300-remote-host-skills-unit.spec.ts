@@ -186,7 +186,7 @@ test.describe('T300 the menu\'s list for a remote session', () => {
         const s = service(async () => ({ commands: host }), host)
         expect((await s.commandsFor('remote')).map((c) => `${c.source}:${c.name}`)).toEqual(['skill:alpha', 'command:deploy', 'builtin:clear'])
         // what main asks without the menu (a queued command): the list read last, no ssh
-        expect(s.listCommands('remote').map((c) => c.name)).toEqual(['alpha', 'deploy', 'clear'])
+        expect((await s.listCommands('remote')).map((c) => c.name)).toEqual(['alpha', 'deploy', 'clear'])
         // a local session is as before
         expect((await s.commandsFor('local')).map((c) => c.name)).toEqual(['mac-only', 'clear', 'alpha'])
     })

@@ -7,6 +7,8 @@ export const FINISHED_CLIENT = 'finished'
 export const FINISHED_TICK_MS = 3000
 export const FINISHED_QUIET_MS = 5000
 export const FINISHED_RESTORE_GRACE_MS = 60_000
+/** An agent at work moves its screen every second. One whose start script alone was killed works on behind the shell. */
+const FROZEN_MS = 30_000
 const READ_QUIET_MS = 1000
 const PARENT_QUIET_MS = 2000
 const REQUEST_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
@@ -38,9 +40,11 @@ export interface FinishedSessionsDeps {
     /** False: its screen is behind its terminal, so what it does is not known. */
     settle(id: string): Promise<boolean | void>
     activity(id: string): { state: FinishedActivity; changedAt: number }
+    /** Its screen shows Claude Code waiting for its subagents; a dead one leaves the same screen. */
+    waitsForAgents?(id: string): boolean
     queued?(id: string): boolean
     lastWords(id: string, since: number): Promise<{ text: string; error?: boolean }>
-    attempt(sessionId: string, text: string, quietMs: number): Promise<NoticeAttempt>
+    attempt(sessionId: string, text: string, quietMs: number, allowedBeforeWrite: () => boolean): Promise<NoticeAttempt>
     onTyped(parent: string, text: string, children: string[], at: number): void
     tickMs?: number
     quietMs?: number
@@ -154,8 +158,40 @@ export class FinishedSessions {
 
     /** A quiet screen can still have work waiting to start or delegated to another session. */
     private hasPendingWork(id: string): boolean {
-        if (this.deps.queued?.(id)) return true
-        return this.requests.some((request) => request.parent === id && this.runsAgent(request.child) && this.deps.related(id, request.child))
+        return !!this.deps.queued?.(id) || this.hasDelegatedWork(id)
+    }
+
+    hasDelegatedWork(id: string): boolean {
+        return this.delegatedTo(id).length > 0
+    }
+
+    /** The sessions whose result it waits for. */
+    delegatedTo(id: string): string[] {
+        return this.requests.filter((request) => request.parent === id && this.runsAgent(request.child) && this.deps.related(id, request.child))
+            .map((request) => request.child)
+    }
+
+    /**
+     * Those of them that will never say they finished: a working screen that stands still over an agent that ended.
+     * One at rest or on a question stands still with its agent there too, so it is waited for.
+     */
+    async delegatedToEnded(id: string, agentLeft: (id: string) => Promise<boolean>): Promise<string[]> {
+        const ended = await Promise.all(this.delegatedTo(id).map(async (child) => {
+            const { state, changedAt } = this.deps.activity(child)
+            return state === 'busy' && this.now() - changedAt >= FROZEN_MS && await agentLeft(child) ? [{ child, changedAt }] : []
+        }))
+        // started again while the others were looked at
+        return ended.flat().filter(({ child, changedAt }) => this.deps.activity(child).changedAt === changedAt).map(({ child }) => child)
+    }
+
+    /** One of these is at work or on a question, also when it wrote to its parent midway (which ends `hasDelegatedWork`). */
+    async openedWorkGoesOn(opened: string[], agentLeft: (id: string) => Promise<boolean>): Promise<boolean> {
+        for (const id of opened) {
+            if (!this.runsAgent(id) || !this.deps.session(id)?.local) continue
+            const { state } = this.deps.activity(id)
+            if ((state === 'busy' || state === 'asking') && !(await agentLeft(id))) return true
+        }
+        return false
     }
 
     /** A plain terminal is never «at rest»: a command that prints nothing looks the same as a prompt. */
@@ -174,7 +210,7 @@ export class FinishedSessions {
         const line = finishedLine(still.map(({ request, name, words }) => ({ id: request.child, name, words })))
         let result: NoticeAttempt
         try {
-            result = await this.deps.attempt(parent, line, Math.min(PARENT_QUIET_MS, this.deps.quietMs ?? PARENT_QUIET_MS))
+            result = await this.deps.attempt(parent, line, Math.min(PARENT_QUIET_MS, this.deps.quietMs ?? PARENT_QUIET_MS), () => this.deps.enabled())
         } catch (error) {
             console.warn('[finished-sessions] could not tell', parent, error)
             return false
@@ -201,6 +237,7 @@ export class FinishedSessions {
         const said = oneLine(last?.text ?? '')
         if (state === 'exited') return said ? `Its program ended. Last answer: ${said}` : 'Its program ended.'
         if (last?.error) return `Its last turn failed: ${said}`
+        if (this.deps.waitsForAgents?.(child)) return `Its subagents may still run: wait or read it again for the final answer.${said ? ` So far: ${said}` : ''}`
         if (this.restored.has(child)) return said ? `Idle since CLI Manager restarted. Last answer: ${said}` : 'Idle since CLI Manager restarted.'
         return said
     }

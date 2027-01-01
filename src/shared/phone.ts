@@ -78,6 +78,7 @@ export interface PhoneSession {
     /** Agent whose conversation the Chat reads (Claude Code, Codex, Antigravity, OpenCode): opens in Chat */
     agent: ChatAgent | null
     state: PhoneSessionState
+    agentsRun?: true
     /** Suppress completion alerts only for a confirmed silent session notice. */
     noReply?: true
     /** the question on screen when `waiting` — masked like a feedback report's lines */
@@ -94,6 +95,7 @@ export interface PhoneSession {
      */
     host?: string
     hostOwned?: true
+    runsOn?: string
     hostState?: RemoteConnectionState
     pinned?: boolean
     tags?: string[]

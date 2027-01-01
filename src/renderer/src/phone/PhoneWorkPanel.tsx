@@ -179,6 +179,8 @@ export function PhoneWorkPanel({ data, role, onClose, onOpen, onOpenBotSession, 
     const isFinding = (query ?? '').trim() !== ''
     const model = useMemo(() => (data ? phoneWorkModel(data, { view, scope: savedScope, query: query ?? '' }) : null), [data, view, savedScope, query])
     const drafts = useWorkDrafts()
+    const unavailableDraftKeys = model && canDrive ? [...drafts].flatMap(([key, { text, status, context }]) =>
+        context && (text.trim() || status.state === 'sending') && !model.sessions.has(context.sessionId) ? [key] : []) : []
     const openLine = useOpenLine((key) => !model || drafts.has(key) || model.questions.some((question) => question.key === key) || model.turns.some((turn) => turn.key === key))
     // the times are as old as the list they came with
     const now = useMemo(() => Date.now(), [data])
@@ -217,12 +219,12 @@ export function PhoneWorkPanel({ data, role, onClose, onOpen, onOpenBotSession, 
     const rowProps = model && { model, logos: data?.templateLogos ?? NO_LOGOS, attention, bots, canDrive, onOpen }
     const rows = (sessions: readonly PhoneSession[], withBelow = false): ReactNode => rowProps && sessions.map((session) => {
         const under = withBelow ? rowProps.model.below(session.id) : []
-        return <WorkSessionRow key={session.id} {...rowProps} session={session} words={under.length > 0 ? countWords(under, 'below', rowProps.model.sessions) : undefined} />
+        return <div key={session.id} data-press={session.id}><WorkSessionRow {...rowProps} session={session} words={under.length > 0 ? countWords(under, 'below', rowProps.model.sessions) : undefined} /></div>
     })
     const part = (name: string, title: string, sessions: readonly PhoneSession[], withBelow = false): ReactNode =>
         sessions.length > 0 && section(name, title, sessions.length, rows(sessions, withBelow))
     const askedBot = items && data?.bots?.find((bot) => bot.name === items.bot)
-    const isNothing = model !== null && model.pinned.length + model.questions.length + model.turns.length + model.finished.length + model.leads.length + model.loose.length
+    const isNothing = model !== null && unavailableDraftKeys.length === 0 && model.pinned.length + model.questions.length + model.turns.length + model.finished.length + model.leads.length + model.loose.length
         + (model.found?.length ?? 0) + model.asleep.length + model.forest.length === 0 && (isFinding || view !== 'list' || !model.hasBots)
 
     return (
@@ -266,13 +268,13 @@ export function PhoneWorkPanel({ data, role, onClose, onOpen, onOpenBotSession, 
                     <>
                         {part('pinned', 'Pinned', model.pinned)}
                         <Questions questions={model.questions} canDrive={canDrive} open={openLine} onOpen={onOpen} onItems={(bot) => setItems({ bot, part: 'needs-you' })} />
-                        <PhoneYourTurn turns={model.turns} sessions={model.sessions} leadOf={model.leadOf} now={now} canDrive={canDrive} canFinish={!model.isOlderMac} run={data?.work?.run} open={openLine} onOpen={onOpen} onChanged={changed} section={section} />
+                        <PhoneYourTurn turns={model.turns} unavailableDraftKeys={unavailableDraftKeys} sessions={model.sessions} leadOf={model.leadOf} now={now} canDrive={canDrive} canFinish={!model.isOlderMac} run={data?.work?.run} open={openLine} onOpen={onOpen} onChanged={changed} section={section} />
                         {model.checking !== 0 && <p className="phone-work-empty" role="status" data-testid="phone-work-checking">Checking finished turns…</p>}
                         <PhoneFinished turns={model.finished} sessions={model.sessions} now={now} canDrive={canDrive} onOpen={onOpen} onChanged={changed} />
                         {view === 'list' && data && (model.found ? (
                             <>
                                 {part('found', 'Found', model.found, true)}
-                                {model.asleep.length > 0 && <PhoneBotsGroup data={{ ...data, bots: model.asleep, remoteBots: undefined, remoteBotProblems: undefined, remoteBotsApiOff: undefined }} activeId={null} canDrive={canDrive} onOpened={onOpenBotSession} onItems={(bot, at) => setItems({ bot, part: at })} />}
+                                {model.asleep.length > 0 && <PhoneBotsGroup listsAsleep data={{ ...data, bots: model.asleep, remoteBots: undefined, remoteBotProblems: undefined, remoteBotsApiOff: undefined }} activeId={null} canDrive={canDrive} onOpened={onOpenBotSession} onItems={(bot, at) => setItems({ bot, part: at })} />}
                             </>
                         ) : (
                             <>

@@ -83,8 +83,8 @@ const AS_LETTERS_EVERYWHERE = ['--fixed-strings', ...AS_THE_SLOWER_SEARCH]
  * (`.id`). When those letters are nowhere, what the pattern found is the answer (`const|let`). When they could not be looked
  * for everywhere, there is no answer: the pattern's would hide that.
  */
-export async function ripgrepJson(rgPath: string, folder: string, query: string, leftOut: readonly string[]): Promise<string> {
-    const find = (how: readonly string[]): Promise<string> => search(rgPath, folder, query, leftOut, how)
+export async function ripgrepJson(rgPath: string, folder: string, query: string, leftOut: readonly string[], signal?: AbortSignal): Promise<string> {
+    const find = (how: readonly string[]): Promise<string> => search(rgPath, folder, query, leftOut, how, signal)
     const findLetters = async (): Promise<string> => (await find(AS_LETTERS)) || find(AS_LETTERS_EVERYWHERE)
 
     if (PIECE_OF_TEXT.test(query)) return findLetters()
@@ -93,7 +93,7 @@ export async function ripgrepJson(rgPath: string, folder: string, query: string,
         pattern = await find(AS_PATTERN)
     } catch (ended) {
         // `||` is found between all letters: a line's answer is so long that too few lines are read, as with one that was cut
-        const letters = saidTooMuch(ended as ExecFileException) && PATTERN_SIGN.test(query) ? await findLetters() : ''
+        const letters = !signal?.aborted && saidTooMuch(ended as ExecFileException) && PATTERN_SIGN.test(query) ? await findLetters() : ''
         if (!letters) throw ended
         return letters
     }
@@ -102,7 +102,7 @@ export async function ripgrepJson(rgPath: string, folder: string, query: string,
     return (await findLetters()) || pattern
 }
 
-async function search(rgPath: string, folder: string, query: string, leftOut: readonly string[], how: readonly string[]): Promise<string> {
+async function search(rgPath: string, folder: string, query: string, leftOut: readonly string[], how: readonly string[], signal?: AbortSignal): Promise<string> {
     const ask = (which: readonly string[]): Promise<string> => execFileAsync(rgPath, [
         '--json',
         '--sort', 'path',
@@ -116,10 +116,10 @@ async function search(rgPath: string, folder: string, query: string, leftOut: re
         ...leftOut.map((name) => `--glob=!${name}/`),
         '-e', query,
         '--', '.'
-    ], { cwd: folder }).then(({ stdout }) => stdout, answerOf)
+    ], { cwd: folder, signal }).then(({ stdout }) => stdout, answerOf)
 
     const answer = await ask(how).catch(async (ended: ExecFileException) => {
-        if (!saidTooMuch(ended) || how.includes(SMALL_FILES)) throw ended
+        if (signal?.aborted || !saidTooMuch(ended) || how.includes(SMALL_FILES)) throw ended
         // of --smart-case and --ignore-case the last one counts
         const ofSmallFiles = await ask([...how, ...AS_THE_SLOWER_SEARCH])
         // read whole or not, the large files hold more

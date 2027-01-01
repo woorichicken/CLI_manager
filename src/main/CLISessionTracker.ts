@@ -47,6 +47,7 @@ export interface CLIToolConfig {
     resumeFlag: string
     skipIfFlags: string[]
     nonInteractiveSubcommands: string[]
+    typedSubcommands: string[]
 }
 
 export interface CLISessionInfo {
@@ -152,7 +153,8 @@ const DEFAULT_CLI_TOOLS: CLIToolConfig[] = [
             'mcp',
             'doctor',
             'api-key'
-        ]
+        ],
+        typedSubcommands: ['attach', 'agents', 'logs', 'respawn', 'rm', 'stop', 'kill']
     }
 ]
 
@@ -619,7 +621,9 @@ export class CLISessionTracker {
         const claude = this.rewriteCommand(commandLine)
         if (!claude) {
             write(enter)
-            this.onCodexStarted?.(terminalId, commandLine)
+            const [program = '', word] = this.programWords(commandLine)
+            const managesClaude = this.cliTools.some((tool) => tool.commands.includes(program.split('/').pop() ?? '') && tool.typedSubcommands.includes(word))
+            if (!managesClaude) this.onCodexStarted?.(terminalId, commandLine)
             return
         }
         write('\x15')
@@ -749,6 +753,7 @@ export class CLISessionTracker {
             ) {
                 return null
             }
+            if (subcommand === tokens[1] && config.typedSubcommands.includes(subcommand)) return null
         }
 
         // Check for skip flags anywhere in the command

@@ -50,6 +50,7 @@ const CODEX_LOOK_MS = { first: 250, longest: 10_000, until: 15 * 60_000 }
 const REFUSAL_WAITS_MS = 2_000
 /** `ps` gives a start time in whole seconds. */
 const PS_SECOND_MS = 1_000
+const CLAUDE_IN_FRONT_MAX_AGE_MS = 1_500
 
 /** What is typed while a line that would start an agent waits to hear whether a shell reads it. Written in this order. */
 interface HeldInput {
@@ -60,6 +61,7 @@ interface HeldInput {
 const FOCUS_REPORTS = new Set(['\x1b[I', '\x1b[O'])
 /** One SGR report of the pointer moving with no button held (35, plus Shift 4, Alt 8, Ctrl 16): Codex 0.178.0 turns ?1003 on. No key sends these bytes. */
 const POINTER_MOVE_REPORT = /^\x1b\[<(?:35|39|43|47|51|55|59|63);\d+;\d+M$/
+const POINTER_MOVE_OLD_SHAPES = /^\x1b\[(?:M[CGKOSW[_][\s\S]{2}|(?:67|71|75|79|83|87|91|95);\d+;\d+M)$/u
 /** Any report of the mouse, in the encodings xterm sends: SGR, its default, and urxvt's. No key sends these bytes. */
 const MOUSE = /\x1b\[(?:<\d+;\d+;\d+[Mm]|M[^]{3}|\d+;\d+;\d+M)/
 const MOUSE_REPORT = new RegExp('^' + MOUSE.source + '$')
@@ -171,7 +173,7 @@ export interface TerminalEvents {
 
 /** Why a pty is gone: the program ended by itself, or the app closed it. */
 /** Written into a daemon pty's screen when the daemon is lost, so the stop has a reason on screen. */
-const KEYS_REFUSED_LINE = '\r\n\x1b[2m[Not sent — the terminal host is reconnecting. Type again once it is back.]\x1b[0m\r\n'
+const KEYS_REFUSED_LINE = '\r\n\x1b[2m[Not sent — the terminal host is not answering. Type again once it is back.]\x1b[0m\r\n'
 const HOST_LOST_LINE = '\r\n\x1b[2m[Terminal host stopped — this shell ended. Press Enter to start a new shell here.]\x1b[0m\r\n'
 const FOREIGN_GONE_LINE = '\r\n\x1b[2m[This session is no longer running in CLI Manager here — the other Mac ended it.]\x1b[0m\r\n'
 const remoteLostTrackLine = (host: string): string =>
@@ -258,6 +260,7 @@ const BRIDGE_ANSWERED = /pty daemon refused: (no-daemon|daemon-too-old|protocol|
 
 export class TerminalManager {
     private terminals: Map<string, any> = new Map()
+    private frontLook = { at: -Infinity, rows: Promise.resolve<AgentProcess[] | null>(null) }
     private processes = { at: 0, rows: Promise.resolve<AgentProcess[] | null>(null) }
     // Output buffer for terminal preview (stores last N lines per terminal)
     private outputBuffers: Map<string, string[]> = new Map()
@@ -307,6 +310,7 @@ export class TerminalManager {
     /** Sessions in another Mac's daemon (decision 0024): which host, and its client (one per host). */
     private remoteRoute: ((id: string) => RemoteDaemonRoute | null) | null = null
     private remoteClientFactory: ((target: string) => PtyDaemonClient) | null = null
+    private hostUnreachable?: (target: string) => boolean
     private readonly remoteDaemons = new Map<string, PtyDaemonClient>()
     private readonly remotePtys = new Map<string, string>()
     /** Remote sessions that did not start (a refusal): Enter tries again; nothing runs on this Mac for them. */
@@ -570,8 +574,9 @@ export class TerminalManager {
     }
 
     /** Remote sessions that run in another Mac's daemon: `route` says which, `client` makes one per host. */
-    setRemoteDaemons(options: { route: (id: string) => RemoteDaemonRoute | null; client: (target: string) => PtyDaemonClient }): void {
+    setRemoteDaemons(options: { route: (id: string) => RemoteDaemonRoute | null; client: (target: string) => PtyDaemonClient; unreachable?: (target: string) => boolean }): void {
         this.remoteRoute = options.route
+        this.hostUnreachable = options.unreachable
         this.remoteClientFactory = options.client
     }
 
@@ -635,7 +640,10 @@ export class TerminalManager {
             client = this.remoteClientFactory!(target)
             const made = client
             made.onConnection = (connected) => {
-                for (const [id, host] of this.remotePtys) if (host === target) this.onRemoteConnection?.(id, connected)
+                for (const [id, host] of this.remotePtys) if (!connected && host === target && this.isAlive(id)) this.onRemoteConnection?.(id, false)
+            }
+            made.onHeardAgain = () => {
+                for (const [id, host] of this.remotePtys) if (host === target && this.keysRefusedTold.has(id)) void made.reattach(this.terminals.get(id) as DaemonPty)
             }
             this.remoteDaemons.set(target, made)
         }
@@ -1104,8 +1112,11 @@ export class TerminalManager {
         }
         const ptyProcess = this.terminals.get(id)
         if (!ptyProcess) return this.queueDaemonStartInput(id, data, source)
-        if (this.refusesKeys(id, ptyProcess)) {
-            if (data && !TERMINAL_ANSWER.test(data) && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) this.wordsDroppedAt.set(id, performance.now())
+        const isTyped = Boolean(data) && !TERMINAL_ANSWER.test(data) && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)
+        const isTypedInSilence = isTyped && source === 'direct' && this.hostAnswersNothing(id) && !POINTER_MOVE_OLD_SHAPES.test(data)
+        if (isTypedInSilence || this.refusesKeys(id, ptyProcess)) {
+            if (isTyped) this.wordsDroppedAt.set(id, performance.now())
+            if (isTypedInSilence) this.sayKeysRefused(id)
             return false
         }
         if (source !== 'control' && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) {
@@ -1119,7 +1130,7 @@ export class TerminalManager {
         }
         this.wipeGuards.get(id)?.guard.input(data)
         if (!TERMINAL_ANSWER.test(data)) this.typed.set(id, (this.typed.get(id) ?? 0) + 1)
-        if (data && !TERMINAL_ANSWER.test(data) && !FOCUS_REPORTS.has(data) && !POINTER_MOVE_REPORT.test(data)) {
+        if (isTyped) {
             if (ENDS_THE_LINE.test(data)) this.lineOpen.delete(id)
             else this.lineOpen.add(id)
         }
@@ -1145,11 +1156,19 @@ export class TerminalManager {
     /** The daemon's connection is down: its client is already reconnecting, and the redraw once it is back clears the line said here. */
     private refusesKeys(id: string, ptyProcess: unknown): boolean {
         if ((ptyProcess as { owner?: string }).owner !== 'daemon' || (ptyProcess as DaemonPty).writable) return false
-        if (!this.keysRefusedTold.has(id)) {
-            this.keysRefusedTold.add(id)
-            this.deliverOutput(id, KEYS_REFUSED_LINE)
-        }
+        this.sayKeysRefused(id)
         return true
+    }
+
+    private hostAnswersNothing(id: string): boolean {
+        const host = this.remotePtys.get(id)
+        return host !== undefined && this.remoteDaemons.get(host)?.leavesUnanswered === true && this.hostUnreachable?.(host) === true
+    }
+
+    private sayKeysRefused(id: string): void {
+        if (this.keysRefusedTold.has(id)) return
+        this.keysRefusedTold.add(id)
+        this.deliverOutput(id, KEYS_REFUSED_LINE)
     }
 
     private writePty(id: string, ptyProcess: HeldInput['pty'], data: string): void {
@@ -1331,7 +1350,7 @@ export class TerminalManager {
         const host = this.remotePtys.get(id)
         if (this.foreignPtys.has(id) && this.daemon) this.daemon.detach(ptyProcess as DaemonPty)
         else if (this.attachOnlyPtys.has(id) && host) this.remoteClient(host).detach(ptyProcess as DaemonPty)
-        else ptyProcess.kill()
+        else this.endPty(ptyProcess)
         this.terminals.delete(id)
         if ((ptyProcess as { owner?: string }).owner === 'daemon') this.releaseIdleDaemon()
         this.sizes.delete(id)
@@ -1359,6 +1378,14 @@ export class TerminalManager {
         this.lineWrittenAt.delete(id)
         this.codexTypedAhead.delete(id)
         this.events.emit('exited', id, { by: 'app' })
+    }
+
+    /**
+     * node-pty signals the number the shell had, also after it ended — another program's by then, perhaps. The daemon is
+     * asked by id instead, and always: a lost connection counts as an exit here while the shell runs on there.
+     */
+    private endPty(ptyProcess: any): void {
+        if ((ptyProcess as Partial<DaemonPty>).owner === 'daemon' || !this.exitedPtys.has(ptyProcess)) ptyProcess.kill()
     }
 
     /** When a line last went into the terminal, by `performance.now()`. */
@@ -2006,7 +2033,9 @@ export class TerminalManager {
         if (!pty || this.remotePtys.has(id)) return null
         const rows = await readAgentProcesses()
         if (!rows || this.terminals.get(id) !== pty) return null
-        const front = selectForegroundAgentProcess(rows, pty.pid)
+        // a program of the bot's own choosing is matched by its name, whatever agent it runs
+        const versions = expectedAgent !== null
+        const front = selectForegroundAgentProcess(rows, pty.pid, versions)
         if (!front) return null
         const name = basename(front.command).replace(/^-/, '')
         const expected = basename(command?.trim().split(/\s+/)[0] ?? '')
@@ -2016,7 +2045,7 @@ export class TerminalManager {
             if (hasCompany(front, pty.pid, rows) && await this.foregroundReader(id) === 'program') return null
             return { shellSince: front.startedAt }
         }
-        const agent = classifyAgentProcess(front)
+        const agent = classifyAgentProcess(front, versions)
         // Conditional runs supply an agent or null for a custom executable. Webhooks omit the expectation.
         if (expectedAgent !== undefined && agent !== expectedAgent) return null
         if (expected === 'claude' || expected === 'codex') {
@@ -2027,9 +2056,26 @@ export class TerminalManager {
         return `${front.pid}:${front.startedAt}`
     }
 
-    /** Terminals with nothing but their shell, from one `ps` for all of them that later readers share until it is `maxAgeMs` old. */
+    /** Claude Code is the program in front, by a process list at most 1.5 seconds old. False when it is not, or cannot be told within that time (a remote session, a `ps` that hangs). */
+    async claudeInFront(id: string): Promise<boolean> {
+        const pid = this.terminals.get(id)?.pid
+        if (pid === undefined || this.remotePtys.has(id)) return false
+        const now = performance.now()
+        if (now - this.frontLook.at > CLAUDE_IN_FRONT_MAX_AGE_MS) {
+            const look = { at: Infinity, rows: Promise.race([
+                readAgentProcesses().finally(() => { look.at = now }),
+                new Promise<null>((resolve) => setTimeout(resolve, CLAUDE_IN_FRONT_MAX_AGE_MS, null).unref())
+            ]) }
+            this.frontLook = look
+        }
+        const front = selectForegroundAgentProcess(await this.frontLook.rows ?? [], pid)
+        return front !== null && classifyAgentProcess(front) === 'claude'
+    }
+
+    /** Terminals with nothing but their shell, from one `ps` for all of them that later readers share until it is `maxAgeMs` old. None when it takes longer than that; the next one starts after it ends. */
     async shellsLeft(maxAgeMs: number): Promise<Set<string>> {
-        if (Date.now() - this.processes.at > maxAgeMs) this.processes = { at: Date.now(), rows: readAgentProcesses() }
+        const now = Date.now()
+        if (now - this.processes.at > maxAgeMs) this.processes = { at: Infinity, rows: Promise.race([readAgentProcesses().finally(() => { this.processes.at = now }), new Promise<null>((resolve) => setTimeout(resolve, maxAgeMs, null).unref())]) }
         const rows = await this.processes.rows ?? [], parents = new Set(rows.map(({ ppid }) => ppid))
         return new Set([...this.terminals].flatMap(([id, { pid }]) => !this.remotePtys.has(id) && !parents.has(pid) && rows.some((row) => row.pid === pid && row.tpgid === pid && isShellInput(row, pid, rows)) ? [id] : []))
     }
@@ -2186,7 +2232,7 @@ export class TerminalManager {
             // Another Mac's session shown here (decision 0024) runs on after this app quits; a remote one is let go.
             if (this.foreignPtys.has(id) || this.remotePtys.has(id)) continue
             try {
-                ptyProcess.kill()
+                this.endPty(ptyProcess)
                 console.log(`Killed terminal: ${id}`)
             } catch (e) {
                 console.error(`Failed to kill terminal ${id}:`, e)
@@ -2283,6 +2329,7 @@ export class TerminalManager {
                 this.events.emit('resized', id, hostCols, hostRows, true)
                 this.tellHostSize(id)
             }
+            ;(ptyProcess as DaemonPty).onAvailability = (running) => void (this.remotePtys.has(id) && this.isAlive(id) && this.onRemoteConnection?.(id, running))
             ;(ptyProcess as DaemonPty).onInputLost = () => this.wordsDroppedAt.set(id, performance.now())
             ;(ptyProcess as DaemonPty).onGap = (dropped) => this.events.emit('outputGap', id, dropped)
             // After a gap or a dropped connection the daemon's copy is the whole history again: main's mirror takes it

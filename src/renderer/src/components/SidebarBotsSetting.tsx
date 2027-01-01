@@ -1,6 +1,6 @@
 import { Button, Switch } from './ui'
 import React from 'react'
-import { botsShown, hiddenBotNames, type UserSettings } from '../../../shared/types'
+import { asleepBotsShown, botsShown, hiddenBotNames, type UserSettings } from '../../../shared/types'
 import { PREVIEW_SIDEBAR_SECTIONS } from '../../../shared/preview'
 import { withHiddenBot } from '../utils/bots'
 import { PreviewMark } from './PreviewMark'
@@ -27,6 +27,16 @@ export function SidebarBotsSetting({ settings, setSettings }: SidebarBotsSetting
                 aria-label="Show Bots"
                 data-testid="settings-show-bots"
                 onClick={() => setSettings((prev) => ({ ...prev, showBots: !botsShown(prev) }))}
+            />
+            <Switch
+                label="Show bots that are asleep"
+                description="Off: a sleeping bot is listed only while something is going on with it."
+                more="A question that waits for you, a wake on its way or refused, a bot just made. Every bot is always in the Bots tab (View menu), where it can be woken. A bot you removed from the sidebar stays removed either way."
+                checked={asleepBotsShown(settings)}
+                disabled={!on}
+                aria-label="Show bots that are asleep"
+                data-testid="settings-show-asleep-bots"
+                onClick={() => setSettings((prev) => ({ ...prev, showAsleepBots: !asleepBotsShown(prev) }))}
             />
             {hidden.length > 0 && (
                 <div className="pl-3 border-l border-ds-line space-y-1" data-testid="settings-hidden-bots">

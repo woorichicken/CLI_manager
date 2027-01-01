@@ -1,13 +1,13 @@
-import { memo, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, BookOpen, ChevronDown, ChevronRight, CornerDownRight, FileText, Image as ImageIcon, Layers, OctagonX, Terminal as TerminalIcon } from 'lucide-react'
 import { ATTACHMENT_IMAGE_REF, type ConversationPart, type TaskResult } from '../../../../shared/conversation'
 import { textHookNamesIn } from '../../../../shared/textHooks'
 import { splitReply } from '../../../../shared/replyTo'
-import { LinkedText, Markdown } from './markdown/Markdown'
+import { ChatLink, LinkedText, Markdown } from './markdown/Markdown'
 import { AttachmentThumb, ChatImageStrip } from './ChatImages'
-import { chatOpenMode, foldUserMessage, INTERRUPTED_TEXT, splitAppAttachments, type AppAttachmentMention } from './chatLib'
+import { chatOpenMode, foldUserMessage, INTERRUPTED_TEXT, isUploadedPicture, splitAppAttachments, type AppAttachmentMention } from './chatLib'
 import { CommentQuote, ReplyQuote } from './ReplyCard'
-import { useChatActions, type GalleryImage } from './chatContext'
+import { useChatActions, type ChatActions, type GalleryImage } from './chatContext'
 import { isMac } from '../../utils/platform'
 
 /** What the person's seat holds: their words, a `!` command, a notice, a subagent's result. */
@@ -89,7 +89,15 @@ function UserText({ text: message }: { text: string }) {
     const fold = foldUserMessage(text)
     const [open, setOpen] = useState(false)
     const shown = fold && !open ? fold.head : text
+    const actions = useChatActions()
     const parts = splitAppAttachments(shown)
+    const picture = actions?.remoteAttachmentUrl
+        ? (path: string, index: number) => {
+            if (!isUploadedPicture(path)) return null
+            const key = `${index}:${actions.sessionId}:${actions.remoteHost}:${path}`
+            return <PicturePreview key={key} actions={actions} path={path} />
+        }
+        : undefined
     // the pictures in this message, stepped through together in the lightbox
     const gallery = parts.flatMap((part) => (typeof part !== 'string' && part.image && DRAWN_TYPES[part.extension] ? [{ ref: `${ATTACHMENT_IMAGE_REF}${part.path}`, media_type: DRAWN_TYPES[part.extension] }] : []))
     return (
@@ -98,7 +106,7 @@ function UserText({ text: message }: { text: string }) {
             {comment && <CommentQuote comment={comment} />}
             <div data-chat-message-words>
                 {parts.map((part, index) =>
-                    typeof part === 'string' ? <LinkedText key={index} text={part} /> : <Attachment key={index} attachment={part} gallery={gallery} />
+                    typeof part === 'string' ? <LinkedText key={index} text={part} picture={picture} /> : <Attachment key={index} attachment={part} gallery={gallery} />
                 )}
             </div>
             {fold && (
@@ -107,6 +115,49 @@ function UserText({ text: message }: { text: string }) {
                 </button>
             )}
         </div>
+    )
+}
+
+function PicturePreview({ actions, path }: { actions: ChatActions; path: string }) {
+    const { remoteAttachmentUrl: read, openTitle, openPath } = actions
+    const target = useRef<HTMLSpanElement>(null)
+    const [url, setUrl] = useState<string | null>()
+    useEffect(() => {
+        const element = target.current
+        if (!element || !read) return
+        let pending: AbortController | undefined
+        const observer = new IntersectionObserver(async entries => {
+            if (!entries.at(-1)?.isIntersecting) {
+                pending?.abort()
+                pending = undefined
+                return
+            }
+            if (pending || element.querySelector('img')) return
+            const controller = new AbortController()
+            pending = controller
+            const image = await read(path, controller.signal)
+            if (!controller.signal.aborted) {
+                pending = undefined
+                setUrl(image)
+            }
+        })
+        observer.observe(element)
+        return () => {
+            observer.disconnect()
+            pending?.abort()
+        }
+    }, [read, path])
+    // Keep the same focusable link when a failed read changes the picture back to words.
+    const failed = url === null
+    return (
+        <span ref={target} data-picture-fallback={failed || undefined} className={failed ? 'chat-upload-link' : undefined}>
+            {failed ? '@' : <span className="chat-picture-words" aria-hidden="true">@{path}</span>}
+            <ChatLink className={failed ? 'chat-file-link' : 'chat-image-thumb chat-remote-picture'}
+                testId={failed ? 'chat-file-link' : 'chat-attachment-image'} title={openTitle(path)} onOpen={mode => openPath(path, mode)}>
+                {failed ? path : url ? <img src={url} alt="Attached image" draggable={false} onError={() => setUrl(null)} />
+                    : <span className="chat-image-loading" aria-label="Loading image" />}
+            </ChatLink>
+        </span>
     )
 }
 
@@ -121,7 +172,7 @@ function Attachment({ attachment, gallery }: { attachment: AppAttachmentMention;
     const actions = useChatActions()
     const chip = <AttachmentChip attachment={attachment} />
     const index = gallery.findIndex((image) => image.ref === `${ATTACHMENT_IMAGE_REF}${attachment.path}`)
-    if (!actions?.canOpenPaths || index < 0) return chip
+    if (!actions?.canOpenPaths || actions.remoteHost || index < 0) return chip
     return <AttachmentThumb image={gallery[index]} onOpen={() => actions.openGallery(gallery, index)} fallback={chip} />
 }
 

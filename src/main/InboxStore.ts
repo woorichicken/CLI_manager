@@ -164,11 +164,11 @@ export class InboxStore {
         return all.length - next.length
     }
 
-    /** A session closed or was deleted: its requests have nowhere to lead. */
-    forget(sessionId: string): void {
+    /** A session closed or was deleted: its requests have nowhere to lead. Handed over, the unread ones lead to `handTo`. */
+    forget(sessionId: string, handTo?: string): void {
         const all = this.all()
-        const next = all.filter((r) => r.sessionId !== sessionId)
-        if (next.length !== all.length) this.save(next)
+        if (!all.some((r) => r.sessionId === sessionId)) return
+        this.save(all.flatMap((r) => r.sessionId !== sessionId ? [r] : handTo && !r.readAt ? [{ ...r, sessionId: handTo }] : []))
     }
 
     /** Startup: drops requests of sessions that no longer exist, and read ones past the retention. */

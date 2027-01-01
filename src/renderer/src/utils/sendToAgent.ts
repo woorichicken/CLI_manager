@@ -1,5 +1,5 @@
 import type { ChatAgent } from '../../../shared/conversation'
-import type { SessionPeek, TerminalSession, Workspace } from '../../../shared/types'
+import { drawnState, type SessionPeek, type TerminalSession, type Workspace } from '../../../shared/types'
 import { remoteHostLabel } from '../../../shared/remoteSession'
 import { SKILL_CHARS_MAX, SKILL_LINES_MAX } from '../../../shared/replyTo'
 import { sessionMentionText } from './sessionMentions'
@@ -8,7 +8,7 @@ import { sessionMentionText } from './sessionMentions'
 export function peekWords(peek: SessionPeek | undefined): string {
     if (!peek) return ''
     if (peek.awaitingInput) return 'waiting for you'
-    return { busy: 'working', idle: 'idle', starting: 'starting', exited: 'exited' }[peek.state]
+    return drawnState({ busy: 'working', idle: 'idle', starting: 'starting', exited: 'exited' }[peek.state], peek.agentsRun)
 }
 
 /** The lines about the session that go with the message, one fact each. */

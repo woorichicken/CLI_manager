@@ -136,8 +136,8 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
   글이 같은 별개의 UUID 는 각각 읽는다.
 - **화면 쪽**: 「일하는 중」(`esc to interrupt`)과 질문 메뉴는 기록이 아니라 살아 있는 화면(미러)에서 `promptScreen.readPrompt` 로 읽는다 —
   보기·강조된 보기·설명·「Type something.」. 카드 답은 화살표 + Enter(직접 입력은 그 줄로 가서 글 + Enter). **보내기 직전 화면을 다시 읽어
-  같은 메뉴(질문·보기·강조 위치·맥락 = `signature`)가 아니면 보내지 않는다**(`prompt_changed`). Codex 메뉴·다중 선택은 실제 화면 사본이 없어
-  「Answer in Terminal」만. 「일하는 중」은 **대화 상자 자기 줄(위 경계부터 아래)에서만** 본다 — 상자 위 대화 글이 `(esc to interrupt)` 를 말하거나 스피너처럼
+  같은 메뉴(질문·보기·강조 위치·맥락 = `signature`)가 아니면 보내지 않는다**(`prompt_changed`). Codex 는 승인·질문과 사용량 한도 메뉴
+  (`readCodexLimitMenu` — 제목·물음·보기 셋·꼬리 `enter select · esc back` 이 아는 그대로일 때만, 「Cancel」은 Esc)에 카드로 답하고, `/model`·추론·업데이트 메뉴는 Terminal 에서 답한다. 「일하는 중」은 **대화 상자 자기 줄(위 경계부터 아래)에서만** 본다 — 상자 위 대화 글이 `(esc to interrupt)` 를 말하거나 스피너처럼
   읽혀도 맨 아래 그려진 대화 상자가 이긴다(fb-1123 f7bff999, 전엔 카드 없이 「working」). 미리 보기가 붙은 질문은 강조된 보기의 미리 보기 상자 줄을
   카드 아래에 그대로 보이고(`PromptMenu.preview`, 폰은 줄마다 가림), 질문 탭은 「k of m answered」(지금 탭은 색으로만 그려져 글에 없다)
 - **보내기**: Control API 의 입력 경로(`ControlApiService.typeForChat` = `typeAndSubmit`, AI 표시 없음) — 질문 대기면 거부, 터미널 입력줄(입력 상자)에
@@ -171,7 +171,7 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
   - 단축키: `toggleChatView` ⌘⇧M · `focusChatInput` ⌘⇧I · `scrollPaneUp/Down` ⌘⇧PgUp/PgDn(그룹 「Chat View」). 입력칸 안에서도 먹도록 입력 칸 건너뛰기
     앞에서 맞춘다. 저장된 키와 겹치는 새 기본값은 `effectiveShortcuts` 가 비운다
 - 아직 안 하는 것: 수식·Mermaid, 하위 에이전트 상세·BG, 가상 목록, Claude 회색 제안(Tab), 취소된 보내기 되돌리기, 답 댓글, 터미널 선택 인용,
-  Codex·다중 선택 카드 버튼(실제 화면 사본이 없다) — 이유와 크기는 `gap.md` 「다음 판」
+  Codex 의 `/model`·추론·업데이트 메뉴 카드 — 이유와 크기는 `gap.md` 「다음 판」
 - 회귀: `t73-chat-view-unit.spec.ts`(해석·리더·메뉴 판정, Electron 없이) · `t74-chat-view.spec.ts`(앱 — `scripts/mock-cli/chat-mock.cjs` 가 화면과
   기록 파일을 함께 만든다)
 - **받아쓰기**(마이크, macOS · 사람 결정 11-08 Orca형 — 받아 적기만, 보내기는 사람): `src/main/Dictation.ts` 가 Swift 헬퍼
@@ -401,7 +401,7 @@ User Action (Renderer)
   ],                                // ≤200 · read ones dropped after 7 days (startup) · a closed session takes its own
   checklists?: [                    // Header checklists — belong to no session (ChecklistStore), header order
     { id: string, title: string, starred?: boolean, tags?: string[], workspaceId?: string, due?: 'YYYY-MM-DD',
-      items: [{ id: string, text: string, doneAt?: number, createdAt: number }],
+      items: [{ id: string, text: string, doneAt?: number, due?: 'YYYY-MM-DD' | 'YYYY-MM-DD HH:MM', createdAt: number }],
       createdAt: number, updatedAt: number, client: string, createdBy?: string }
   ]                                 // ≤100 checklists × ≤100 items, refused beyond · removed only by hand · a removed workspace drops only workspaceId
 }
@@ -425,7 +425,7 @@ User Action (Renderer)
 - `remove-workspace` — 줄을 지울 때 그 줄의 로컬 터미널도 종료한다. 숨은 예약 세션도 포함한다. T1939 · T1940
   - 작업 트리를 만들거나 처음 가져올 때 `.git` 파일의 inode와 생성 시각을 `worktreeFileId`에 저장한다. 읽지 못하면 `null`이다. 동기화는 아래 조건으로 확인한 구버전 줄에만 식별자를 채운다. 이미 저장한 값은 `null`도 바꾸지 않는다.
   - 실제 경로, Git 목록, 식별자를 대조한다. 브랜치가 있으면 저장된 브랜치와 줄 이름도 일치해야 한다. 식별자 필드가 없는 구버전 줄은 브랜치가 맞고 `.git` 변경 시각이 등록보다 앞서야 한다. 확인하지 못하거나 다른 줄도 쓰는 폴더는 줄만 지우고 `{ notice }`로 알린다.
-  - 다른 줄의 경로는 총 4초까지 확인한다. 모두 확인한 뒤에만 강제 삭제를 허용한다. 위 조건을 만족한 구버전 줄이거나 식별자와 브랜치가 일치하고 Git이 사용 가능하다고 한 트리여야 한다. Git이 삭제를 거절하면 줄·브랜치·세션을 유지하고 `{ error }`를 돌려준다.
+  - 다른 줄의 경로는 총 4초까지 확인한다. 모두 확인한 뒤에만 강제 삭제를 허용한다. 위 조건을 만족한 구버전 줄이거나 식별자와 브랜치가 일치하고 Git이 사용 가능하다고 한 트리여야 한다. Git이 삭제를 거절하면 줄·브랜치·세션을 유지하고 `{ error }`를 돌려준다. Git은 폴더를 다 못 지워 실패해도 워크트리 등록은 지운다. Git이 그 폴더와 까닭 하나만 말하면 `{ error }`가 등록은 지워졌고 폴더를 다 지우지 못했다고 하며 경로를 알린다. 등록 폴더까지 못 지워 두 번 말하거나, 말이 번역되어 읽지 못하면 전과 같은 말이다. T2125
 - `add-session`: 터미널 세션 추가
 - `remove-session`: 터미널 세션 삭제
 - `end-session-with-undo(workspaceId, sessionId)` → `true` 면 15초 기다림(0036), `false` 면 렌더러가 평소대로 끝냄 · `undo-session-end(sessionId)` · `get-ended-sessions` · `ended-sessions-changed`·`session-restored`(main → renderer). 저장 키 `endedSessions`
@@ -514,7 +514,8 @@ User Action (Renderer)
 #### Checklists
 - `get-checklists` → `Checklist[]`(Open과 Done 각각 별표 먼저, 그 안에서 Open은 마감 순, Done은 최근 완료 순) · `checklists` (main → renderer): 바뀔 때마다 전체 목록
 - `create-checklist(title, workspaceId?)` → 새 id 또는 `null` · `update-checklist(id, { title?, starred?: boolean, tags?: string[], due?: string|null, workspaceId?: string|null })` · `remove-checklist(id)` · `add-checklist-item(id, text)` · `update-checklist-item(id, itemId, { text?, done? })` · `remove-checklist-item(id, itemId)` → `boolean`. 검사는 API 와 같은 `checkChecklistInput`·`checkItemTexts`
-- 헤더가 보여 줄 체크리스트(마지막에 본 것)는 렌더러 localStorage `checklists-last-viewed` — 세션을 바꿔도 그대로
+- 항목의 담당과 마감은 `set-checklist-item-work(id, itemId, { assignee?, status?, due?: string|null, dueSeen?: string|null })` — API 와 같은 검사. `dueSeen` 은 칸을 연 때의 마감이고, 그새 다른 마감이 됐으면 저장하지 않고 `changed: true`
+- 헤더가 보여 줄 체크리스트(마지막에 본 것)는 렌더러 localStorage `checklists-last-viewed` — 세션을 바꿔도 그대로 · 마감순으로 보는 목록들은 `checklists-by-due`
 - 코드: `src/main/ChecklistStore.ts` · `ControlApiService.*Checklist*` · `hooks/useChecklists.ts` · `components/Checklists/`(칩·탭의 목록과 상세·항목 줄·마감 편집) · `utils/dueDate.ts`(마감 표시). 계약은 [`control-api.md`](control-api.md) 「Checklists」
 
 #### Chat view
@@ -535,7 +536,7 @@ User Action (Renderer)
   `chat-image(sessionId, ref)` → data: URL | null · `chat-tool-output(sessionId, ref)` → string | null · `chat-commands(sessionId)` → `ChatCommand[]` ·
   `chat-save-attachment(name, bytes)` → `AttachResult`(32MB) · `chat-open-path(path)` → `shell.openPath`. `@` 파일 찾기는 기존 `search-files` 를 쓴다
 - 설정(`settings.chat`, Settings › Chat): `messageVisibility`·`hideRules`([종류와 규칙](control-api.md#chat-message-visibility-and-text-rules)) · `enterSends` · `showQuickReplies`·`quickReplies`·`quickReplyColors`(문구 → 정해진 색 7개 중 하나, 목록 옆에 따로 — `quickReplies` 는 그대로 문자열 목록이라 옛 앱·폰이 그대로 읽는다, `/me` 도 같이 보낸다, 모르는 색 값은 무색 칩) · `pinLastMessage`(기본 끔 — 내 마지막 말이 화면 밖으로 나가면 위에 고정) · `openFilesInApp`(기본 켬, 끄면 `chat-open-path`). 입력칸의 명령 글자는 textarea 를 투명하게 두고 그 아래 같은 글을 그려 칠한다(`commandPieces`). 모드 칩(`ConversationMeta.mode`)은 화면의 입력 상자 아래 줄 → 없으면 마지막 프롬프트의 `permissionMode`(Codex: `turn_context` 의 collaboration·sandbox) 순이고, 기본 모드는 칩이 없다
-- 폰(☰ ⚙, 브라우저 저장 `phone-chat-settings`): Return 으로 보내기 · 빠른 답(Mac 에 직접 넣은 문구가 있으면 기본 켬 — `/me` 의 `quickRepliesSet`, 폰에서 끈 것은 유지) · 내 마지막 말(Mac 설정을 따르다 폰에서 고르면 그대로 — `/me` 의 `pinLastMessage`) · 다른 세션 알림(띠와 ☰ 숫자, 끄면 상태 점만) · 떠 있는 폰도 Mac 쪽 변경을 따라온다: 3초마다 읽는 세션 목록의 `chatSettingsRev` 가 `/me` 것과 다르면 `/me` 를 다시 읽는다(2026-12-23)
+- 폰(☰ ⚙, 브라우저 저장 `phone-chat-settings`): Return 으로 보내기 · 빠른 답(Mac 에 직접 넣은 문구가 있으면 기본 켬 — `/me` 의 `quickRepliesSet`, 폰에서 끈 것은 유지) · 내 마지막 말(Mac 설정을 따르다 폰에서 고르면 그대로 — `/me` 의 `pinLastMessage`) · 다른 세션 알림(띠와 ☰ 숫자, 끄면 상태 점만) · 쉬는 봇 보이기(기본 끔, 보기 전용 폰에도 있음) · 떠 있는 폰도 Mac 쪽 변경을 따라온다: 3초마다 읽는 세션 목록의 `chatSettingsRev` 가 `/me` 것과 다르면 `/me` 를 다시 읽는다(2026-12-23)
 - 받아쓰기: `dictation-status` · `dictation-start(context: { agent })` · `dictation-stop(id)` · `dictation-cancel(id, 'cancelled'|'discarded')` · 이벤트 `dictation-event`.
   기록: `dictation-report(id, { type: 'sent', text } | { type: 'edited-away' })`(기록이 꺼져 있으면 main 이 버린다) · `dictation-log-open-folder` → `'opened'|'missing'|오류` ·
   `dictation-log-delete-all`. 설정 `settings.chat.dictationLog` · `dictationLogAudio`(둘 다 기본 끔)

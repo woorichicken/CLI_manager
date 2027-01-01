@@ -26,7 +26,8 @@ const STATE_DOTS: Record<PeekState, string> = {
 
 function peekState(peek: SessionPeek | undefined): PeekState | null {
     if (!peek) return null
-    return peek.awaitingInput ? 'awaiting' : peek.state
+    if (peek.awaitingInput) return 'awaiting'
+    return peek.agentsRun && peek.state === 'idle' ? 'busy' : peek.state
 }
 
 /** A row of the relation tree; `kind` is left out for rows that have no relation of their own. */

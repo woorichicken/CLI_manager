@@ -1,4 +1,6 @@
+import { remoteCodeResultProbe } from './RemoteCodeFolder'
 import { groupSshArgs, sshControlPath } from './group/groupFiles'
+import { endSsh } from './endSsh'
 import { type AskedTerminal, type ForegroundReader, readerScript, readForeground } from './shellPrompt'
 import { spawn } from 'child_process'
 import { accessSync, constants, statSync, chmodSync, closeSync, existsSync, fstatSync, ftruncateSync, mkdirSync, openSync, readSync, rmSync, writeSync } from 'fs'
@@ -51,6 +53,7 @@ const SESSION_ID = /^[A-Za-z0-9-]{1,64}$/
 export interface RemoteSyncRow {
     sessionId: string
     tmux: RemoteTmuxRef
+    code?: { id: string; owner: string }
     agent?: Agent
     version?: string
     title?: string
@@ -72,6 +75,7 @@ export interface RemoteSyncFrame {
     size: number
     offset: number
     bytes: Buffer
+    exitCode?: number
     /** The CODEX_HOME its log is in: the process may have one of its own. */
     codexHome?: string
     /** No conversation was found: the command lines in front there. Not to be kept or logged. */
@@ -80,10 +84,11 @@ export interface RemoteSyncFrame {
 
 export function remoteSyncScript(rows: RemoteSyncRow[], sentinel: string, chunk = REMOTE_SYNC_CHUNK_BYTES, budget = REMOTE_SYNC_BUDGET.max): string {
     const request = shQuote(JSON.stringify([rows, chunk, budget]))
+    const probe = rows.some(row => row.code) ? remoteCodeResultProbe + remoteTranscriptProbe : remoteTranscriptProbe
     const lines = [
         `printf '%s\\n' ${shQuote(sentinel)}`,
         FIND_PYTHON,
-        `if [ -n "$py" ]; then "$py" -I -c ${shQuote(remoteTranscriptProbe)} ${request} && exit 0; fi`,
+        `if [ -n "$py" ]; then "$py" -I -c ${shQuote(probe)} ${request} && exit 0; fi`,
         `left=${budget}`,
         'procs=$(ps -A -o pid= -o ppid= 2>/dev/null) || exit 1',
         'conv_of() {',
@@ -155,9 +160,9 @@ export function parseRemoteSync(output: Buffer, sentinel: string, wanted?: Reado
     while (at < output.length) {
         const newline = output.indexOf(0x0a, at)
         if (newline < 0) break
-        const header = /^@@ (\S+) (?:(claude|codex|agy|opencode|-) )?(\S+) (\d+) (\d+) (\d+)(?: ([a-f0-9]{1,64}|-))?(?: ((?:[a-f0-9]{2})+))?$/.exec(output.subarray(at, newline).toString('utf8'))
+        const header = /^@@ (\S+) (?:(claude|codex|agy|opencode|-) )?(\S+) (\d+) (\d+) (\d+)(?: ([a-f0-9]{1,64}|-))?(?: ((?:[a-f0-9]{2})+))?(?: exit=(\d{1,3}))?$/.exec(output.subarray(at, newline).toString('utf8'))
         if (!header) break
-        const [, sessionId, kind, id, total, startAt, length, version, home] = header
+        const [, sessionId, kind, id, total, startAt, length, version, home, exit] = header
         const size = Number(total)
         const offset = Number(startAt)
         const count = Number(length)
@@ -175,6 +180,7 @@ export function parseRemoteSync(output: Buffer, sentinel: string, wanted?: Reado
         const bytes = output.subarray(newline + 1, end)
         if (conversation) frames.push({ sessionId, agent, conversation, version, size, offset, bytes, ...(home ? { codexHome: Buffer.from(home, 'hex').toString('utf8') } : {}) })
         else frames.push({ sessionId, agent, conversation, version, size: 0, offset, bytes: Buffer.alloc(0), front: bytes.toString('utf8').split('\n') })
+        if (exit !== undefined && Number(exit) <= 255) frames[frames.length - 1].exitCode = Number(exit)
         if (wanted && frames.length === wanted.size) break
     }
     return frames
@@ -198,6 +204,7 @@ export interface RemoteTranscriptsDeps {
     sessions: () => RemoteTranscriptSession[]
     /** The agent conversation in that session changed (null: none runs there now). */
     onConversation: (sessionId: string, conversation: RemoteConversation | null, copy: CopyState) => void
+    onExitCode?: (sessionId: string, exitCode: number) => void
     /** What was seen in front: an agent with its conversation, or, without one, the command lines (`front`). */
     onAgent?: (sessionId: string, front?: string[]) => void
     /** The saved conversation is being opened again in this session: «none runs there», or its file missing, is not believed yet. */
@@ -209,6 +216,7 @@ export interface RemoteTranscriptsDeps {
     /** ssh's ControlPath folder: short (a unix socket path is at most 104 bytes) and private. */
     controlDir: string
     tickMs?: number
+    timeoutMs?: number
 }
 
 type CopyState = 'empty' | 'ready' | 'first-bytes'
@@ -546,7 +554,9 @@ export class RemoteTranscripts {
             standing.opencodeHome = session.title === 'OpenCode' && (session.opencodeHome || standing.opencodeHome)
             this.standings.set(session.sessionId, standing)
             const copy = this.copies.get(session.sessionId) ?? this.leftCopy(session.sessionId)
+            const code = session.target.code
             rows.push({
+                ...(code && session.target.command && code.exitCode === undefined ? { code: { id: code.id, owner: code.owner } } : {}),
                 sessionId: session.sessionId, tmux, pid: session.pid, pty: session.pty,
                 title: session.title?.startsWith('OC | ') ? session.title.slice(0, 128) : undefined,
                 opencodeHome: standing.opencodeHome || undefined,
@@ -556,6 +566,7 @@ export class RemoteTranscripts {
         }
         const changed = new Set<string>()
         for (const frame of await this.request(host, rows, this.pendingProbes)) {
+            if (frame.exitCode !== undefined) this.deps.onExitCode?.(frame.sessionId, frame.exitCode)
             this.deps.onAgent?.(frame.sessionId, frame.front)
             if (frame.codexHome) this.codexHomes.set(frame.sessionId, frame.codexHome)
             if (frame.agent === 'opencode' && frame.size === 0) {
@@ -703,8 +714,8 @@ export class RemoteTranscripts {
             })
             const timer = setTimeout(() => {
                 silent = true
-                child.kill('SIGKILL')
-            }, withinMs ?? REMOTE_SYNC_TIMEOUT_MS)
+                endSsh(child)
+            }, withinMs ?? this.deps.timeoutMs ?? REMOTE_SYNC_TIMEOUT_MS)
             child.stdout?.on('data', (chunk: Buffer) => {
                 size += chunk.length
                 last = Date.now()
@@ -713,7 +724,7 @@ export class RemoteTranscripts {
                 // more than every session's chunk plus headers is not an answer to this script
                 if (size > REMOTE_SYNC_CHUNK_BYTES * 64) {
                     flood = true
-                    child.kill('SIGKILL')
+                    endSsh(child)
                 } else chunks.push(chunk)
             })
             child.on('error', () => {

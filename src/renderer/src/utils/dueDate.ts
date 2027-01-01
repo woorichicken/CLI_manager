@@ -3,6 +3,8 @@
  * calendar date (YYYY-MM-DD, `Checklist.due`), compared with today's local date.
  */
 
+import { isItemDuePast } from '../../../shared/itemDue'
+
 export type DueTone = 'overdue' | 'today' | 'soon' | 'later'
 
 /** Within this many days a deadline shows its weekday ("Fri") instead of the date. */
@@ -39,6 +41,14 @@ export function describeDue(due: string, todayKey = localDateKey()): { label: st
     const sameYear = y === partsOf(todayKey)[0]
     const label = date.toLocaleDateString('en-US', sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' })
     return { label, tone: 'later' }
+}
+
+/** An item's deadline (`localMinute()` now): one with a time is overdue once that time has come. */
+export function describeItemDue(due: string, now: string): { label: string; tone: DueTone } {
+    const [day, time] = due.split(' ')
+    const described = describeDue(day, now.slice(0, 10))
+    if (!time || described.tone === 'overdue') return described
+    return isItemDuePast(due, now) ? { label: `Overdue ${time}`, tone: 'overdue' } : { label: `${described.label} ${time}`, tone: described.tone }
 }
 
 export const DUE_TONE_CLASSES: Record<DueTone, string> = {

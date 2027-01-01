@@ -319,25 +319,34 @@ function agySkillsIn(root: string, budget: Budget): { name: string; description:
     return found
 }
 
+const builtin = (name: string, description: string, always: ReadonlySet<string>, bare: ReadonlySet<string>): ChatCommand => ({
+    name,
+    description,
+    source: 'builtin',
+    ...(always.has(name) ? { terminal: 'always' as const } : bare.has(name) ? { terminal: 'bare' as const } : {})
+})
+
+/** What an agent offers in any folder: read off no disk. */
+export function builtinCommands(agent: CommandAgent): ChatCommand[] {
+    if (agent === 'opencode') return openCodeBuiltins()
+    if (agent === 'agy') return AGY_BUILTINS.map(([name, description]) => builtin(name, description, AGY_TERMINAL, AGY_TERMINAL_BARE))
+    if (agent === 'claude') return CLAUDE_REFERENCE.map((name) => builtin(name, CLAUDE_DESCRIPTIONS[name] ?? `Run /${name}`, CLAUDE_TERMINAL, CLAUDE_TERMINAL_BARE))
+    return CODEX_BUILTINS.map((name) => builtin(name, CODEX_DESCRIPTIONS[name] ?? `Run /${name}`, CODEX_TERMINAL, CODEX_TERMINAL_BARE))
+}
+
 /** agy's `/` menu: its built-ins, then the project's, ~/.gemini/config's, ~/.agents' and its own bundled skills. */
-function agyCommands(dirs: ChatCommandDirs, ancestors: string[]): ChatCommand[] {
+function agyCommands({ home, agyHome }: CommandPlaces, ancestors: string[]): ChatCommand[] {
     const budget: Budget = { folders: AGY_MAX_FOLDERS }
-    const all: ChatCommand[] = AGY_BUILTINS.map(([name, description]) => ({
-        name,
-        description,
-        source: 'builtin' as const,
-        ...(AGY_TERMINAL.has(name) ? { terminal: 'always' as const } : AGY_TERMINAL_BARE.has(name) ? { terminal: 'bare' as const } : {})
-    }))
+    const all = builtinCommands('agy')
     // a project skill shadows a global one of the same name (measured); ~/.gemini wins over ~/.agents (agy's changelog)
     for (const directory of ancestors) {
         for (const prefix of AGY_PROJECT_ROOTS) {
             for (const skill of agySkillsIn(join(directory, prefix, 'skills'), budget)) all.push({ ...skill, source: 'project' })
         }
     }
-    for (const root of [join(dirs.home, '.gemini', 'config', 'skills'), join(dirs.home, '.agents', 'skills')]) {
+    for (const root of [join(home, '.gemini', 'config', 'skills'), join(home, '.agents', 'skills')]) {
         for (const skill of agySkillsIn(root, budget)) all.push({ ...skill, source: 'skill' })
     }
-    const agyHome = dirs.agyHome?.()
     if (agyHome) {
         for (const skill of agySkillsIn(join(agyHome, 'builtin', 'skills'), budget)) {
             if (AGY_BUNDLED_ON_MENU.has(skill.name)) all.push({ ...skill, source: 'skill' })
@@ -421,107 +430,122 @@ export interface ChatCommandDirs {
     xdgConfigHome?: string
 }
 
+export interface CommandPlaces {
+    agent: CommandAgent
+    cwd: string | undefined
+    home: string
+    /** Claude's configuration folder */
+    config: string
+    codexHome: string
+    agyHome?: string
+    xdgConfigHome?: string
+}
+
 /**
  * The `/` commands (and Codex `$` skills) an agent offers in a folder: its built-ins, then personal
  * and project skills and command files. `terminal` marks the ones whose screen only the terminal can
  * show — the chat switches to the terminal after sending one.
  */
-export function createChatCommandLister(dirs: ChatCommandDirs): (agent: CommandAgent, cwd: string | undefined, claudeHome?: string) => ChatCommand[] {
-    const cache = new Map<string, { at: number; commands: ChatCommand[] }>()
+export function listChatCommands(asked: CommandPlaces): ChatCommand[] {
+    const { agent, cwd, home, config, codexHome, xdgConfigHome } = asked
+    const budget: Budget = { folders: MAX_FOLDERS }
+    const ancestors = cwd ? ancestorsToRepoRoot(cwd, home) : []
+    const all: ChatCommand[] = []
+    if (agent === 'opencode') {
+        const configRoot = join(xdgConfigHome || join(home, '.config'), 'opencode')
+        // A command file can replace a built-in. Skills keep a separate @ name even when both match.
+        const personal = [configRoot, join(home, '.opencode')]
+        for (const root of new Set([...ancestors.map(path => join(path, '.opencode')), ...personal])) {
+            for (const dir of ['command', 'commands']) {
+                for (const command of commandsIn(join(root, dir), budget, '/')) {
+                    if (/^[^\s\x00-\x1f\x7f]{1,100}$/.test(command.name)) all.push({ ...command, source: personal.includes(root) ? 'command' : 'project' })
+                }
+            }
+        }
+        all.push(...openCodeBuiltins())
+        // /skills in 2.5.1 lists both native and compatibility folders. A skill
+        // is mentioned with @ even though the composer's picker opens on /.
+        const add = (root: string, source: 'project' | 'skill') => {
+            for (const skill of skillsIn(join(root, 'skills'), budget)) {
+                if (/^[^\s\x00-\x1f\x7f]{1,100}$/.test(skill.name)) all.push({ ...skill, source, trigger: '@' })
+            }
+        }
+        for (const directory of ancestors) {
+            for (const folder of ['.opencode', '.agents', '.claude']) add(join(directory, folder), 'project')
+        }
+        add(configRoot, 'skill')
+        for (const folder of ['.opencode', '.agents', '.claude']) add(join(home, folder), 'skill')
+    } else if (agent === 'agy') {
+        all.push(...agyCommands(asked, ancestors))
+    } else if (agent === 'claude') {
+        for (const skill of skillsIn(join(config, 'skills'), budget)) all.push({ name: skill.name, description: skill.description, source: 'skill' })
+        for (const directory of ancestors) {
+            for (const skill of skillsIn(join(directory, '.claude', 'skills'), budget)) all.push({ name: skill.name, description: skill.description, source: 'project' })
+        }
+        for (const command of commandsIn(join(config, 'commands'), budget)) all.push({ name: command.name, description: command.description, source: 'command' })
+        for (const directory of ancestors) {
+            for (const command of commandsIn(join(directory, '.claude', 'commands'), budget)) all.push({ name: command.name, description: command.description, source: 'project' })
+        }
+        all.push(...claudePluginCommands(config, budget))
+        all.push(...builtinCommands('claude'))
+    } else {
+        all.push(...builtinCommands('codex'))
+        // Codex runs a skill by `$name` (ovis guide.md:313). The roots and their order are ovis
+        // server/skills/codex.ts:207-213: each project folder's .agents then .codex, ~/.agents, CODEX_HOME,
+        // then the bundled .system folder (a dot folder, so the CODEX_HOME walk skips it — loaded on its own)
+        const roots = [
+            ...ancestors.flatMap((directory) => [join(directory, '.agents', 'skills'), join(directory, '.codex', 'skills')]),
+            join(home, '.agents', 'skills'),
+            join(codexHome, 'skills'),
+            join(codexHome, 'skills', '.system')
+        ]
+        for (const root of roots) {
+            for (const skill of skillsIn(root, budget, 6, true)) {
+                if (skill.description) all.push({ name: skill.name, description: skill.description, source: 'skill', trigger: '$' })
+            }
+        }
+    }
+    // the first of a name wins: Claude's skills come before its built-ins (a skill hides a built-in of its name),
+    // agy's built-ins before its skills (a built-in hides the skill)
+    const seen = new Set<string>()
+    const commands = all.filter((command) => {
+        const key = `${command.trigger ?? '/'}${command.name}`
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+    })
+    if (agent === 'claude') {
+        const usage = claudeSkillUsage({ home, claudeConfigDir: () => config })
+        for (const command of commands) {
+            const uses = usage[command.name]
+            if (uses) command.uses = uses
+        }
+    }
+    return commands
+}
+
+type CommandLister<List> = (agent: CommandAgent, cwd: string | undefined, claudeHome?: string) => List
+
+/**
+ * One list per agent and folder for CACHE_MS. `read`: how it is made — in the app, that is a helper's work (FolderReads).
+ * A list that says something is missing is shared only by who asks while it is made.
+ */
+export function createChatCommandLister(dirs: ChatCommandDirs): CommandLister<ChatCommand[]>
+export function createChatCommandLister(dirs: ChatCommandDirs, read: (asked: CommandPlaces) => Promise<ChatCommand[]>): CommandLister<Promise<ChatCommand[]>>
+export function createChatCommandLister(dirs: ChatCommandDirs, read: (asked: CommandPlaces) => ChatCommand[] | Promise<ChatCommand[]> = listChatCommands): CommandLister<ChatCommand[] | Promise<ChatCommand[]>> {
+    const cache = new Map<string, { at: number; commands: ChatCommand[] | Promise<ChatCommand[]> }>()
     return (agent, cwd, claudeHome) => {
         const config = claudeHome ?? dirs.claudeConfigDir()
         const key = `${agent}\0${cwd ?? ''}\0${config}`
         const hit = cache.get(key)
         if (hit && Date.now() - hit.at < CACHE_MS) return hit.commands
-        const budget: Budget = { folders: MAX_FOLDERS }
-        const ancestors = cwd ? ancestorsToRepoRoot(cwd, dirs.home) : []
-        const all: ChatCommand[] = []
-        if (agent === 'opencode') {
-            const configRoot = join(dirs.xdgConfigHome || join(dirs.home, '.config'), 'opencode')
-            // A command file can replace a built-in. Skills keep a separate @ name even when both match.
-            const personal = [configRoot, join(dirs.home, '.opencode')]
-            for (const root of new Set([...ancestors.map(path => join(path, '.opencode')), ...personal])) {
-                for (const dir of ['command', 'commands']) {
-                    for (const command of commandsIn(join(root, dir), budget, '/')) {
-                        if (/^[^\s\x00-\x1f\x7f]{1,100}$/.test(command.name)) all.push({ ...command, source: personal.includes(root) ? 'command' : 'project' })
-                    }
-                }
-            }
-            all.push(...openCodeBuiltins())
-            // /skills in 2.5.1 lists both native and compatibility folders. A skill
-            // is mentioned with @ even though the composer's picker opens on /.
-            const add = (root: string, source: 'project' | 'skill') => {
-                for (const skill of skillsIn(join(root, 'skills'), budget)) {
-                    if (/^[^\s\x00-\x1f\x7f]{1,100}$/.test(skill.name)) all.push({ ...skill, source, trigger: '@' })
-                }
-            }
-            for (const directory of ancestors) {
-                for (const folder of ['.opencode', '.agents', '.claude']) add(join(directory, folder), 'project')
-            }
-            add(configRoot, 'skill')
-            for (const folder of ['.opencode', '.agents', '.claude']) add(join(dirs.home, folder), 'skill')
-        } else if (agent === 'agy') {
-            all.push(...agyCommands(dirs, ancestors))
-        } else if (agent === 'claude') {
-            for (const skill of skillsIn(join(config, 'skills'), budget)) all.push({ name: skill.name, description: skill.description, source: 'skill' })
-            for (const directory of ancestors) {
-                for (const skill of skillsIn(join(directory, '.claude', 'skills'), budget)) all.push({ name: skill.name, description: skill.description, source: 'project' })
-            }
-            for (const command of commandsIn(join(config, 'commands'), budget)) all.push({ name: command.name, description: command.description, source: 'command' })
-            for (const directory of ancestors) {
-                for (const command of commandsIn(join(directory, '.claude', 'commands'), budget)) all.push({ name: command.name, description: command.description, source: 'project' })
-            }
-            all.push(...claudePluginCommands(config, budget))
-            for (const name of CLAUDE_REFERENCE) {
-                all.push({
-                    name,
-                    description: CLAUDE_DESCRIPTIONS[name] ?? `Run /${name}`,
-                    source: 'builtin',
-                    ...(CLAUDE_TERMINAL.has(name) ? { terminal: 'always' as const } : CLAUDE_TERMINAL_BARE.has(name) ? { terminal: 'bare' as const } : {})
-                })
-            }
-        } else {
-            const codexHome = dirs.codexHome()
-            for (const name of CODEX_BUILTINS) {
-                all.push({
-                    name,
-                    description: CODEX_DESCRIPTIONS[name] ?? `Run /${name}`,
-                    source: 'builtin',
-                    ...(CODEX_TERMINAL.has(name) ? { terminal: 'always' as const } : CODEX_TERMINAL_BARE.has(name) ? { terminal: 'bare' as const } : {})
-                })
-            }
-            // Codex runs a skill by `$name` (ovis guide.md:313). The roots and their order are ovis
-            // server/skills/codex.ts:207-213: each project folder's .agents then .codex, ~/.agents, CODEX_HOME,
-            // then the bundled .system folder (a dot folder, so the CODEX_HOME walk skips it — loaded on its own)
-            const roots = [
-                ...ancestors.flatMap((directory) => [join(directory, '.agents', 'skills'), join(directory, '.codex', 'skills')]),
-                join(dirs.home, '.agents', 'skills'),
-                join(codexHome, 'skills'),
-                join(codexHome, 'skills', '.system')
-            ]
-            for (const root of roots) {
-                for (const skill of skillsIn(root, budget, 6, true)) {
-                    if (skill.description) all.push({ name: skill.name, description: skill.description, source: 'skill', trigger: '$' })
-                }
-            }
+        const commands = read({ agent, cwd, home: dirs.home, config, codexHome: dirs.codexHome(), agyHome: dirs.agyHome?.(), xdgConfigHome: dirs.xdgConfigHome })
+        const made = { at: Date.now(), commands }
+        cache.set(key, made)
+        if (commands instanceof Promise) {
+            const forget = (): void => void (cache.get(key) === made && cache.delete(key))
+            commands.then((list) => list.some(({ source }) => source === 'notice') && forget(), forget)
         }
-        // the first of a name wins: Claude's skills come before its built-ins (a skill hides a built-in of its name),
-        // agy's built-ins before its skills (a built-in hides the skill)
-        const seen = new Set<string>()
-        const commands = all.filter((command) => {
-            const key = `${command.trigger ?? '/'}${command.name}`
-            if (seen.has(key)) return false
-            seen.add(key)
-            return true
-        })
-        if (agent === 'claude') {
-            const usage = claudeSkillUsage({ home: dirs.home, claudeConfigDir: () => config })
-            for (const command of commands) {
-                const uses = usage[command.name]
-                if (uses) command.uses = uses
-            }
-        }
-        cache.set(key, { at: Date.now(), commands })
         return commands
     }
 }

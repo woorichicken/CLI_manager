@@ -398,13 +398,14 @@ test('T1516 a memo or the checklists closed give the keyboard back to what is on
     await closeTab.click()
     await expect.poll(() => keyboardAt(page), { message: 'the checklists closed over a terminal' }).toBe(`terminal:${A}`)
 
-    // the Chat came over that terminal while the checklists were open
-    await press('J', 'meta', 'shift')
-    await expect(checklists).toBeVisible()
-    await page.getByTestId('view-toggle-chat').first().click()
+    // the Chat came over that terminal, and has not had the keyboard yet
+    await page.getByTestId('view-toggle-chat').click()
     await expect(page.getByTestId('view-toggle')).toHaveAttribute('data-mode', 'chat')
     await page.waitForTimeout(400)
+    expect(await keyboardAt(page)).not.toBe(`chat:${A}`)
+    await press('J', 'meta', 'shift')
+    await expect(checklists).toBeVisible()
     await closeTab.click()
-    await typedIntoChat('list-view', 'the checklists, when the view changed under them')
+    await typedIntoChat('list-view', 'the checklists, when the terminal under the Chat had the keyboard last')
     expect(ctx!.pageErrors).toEqual([])
 })

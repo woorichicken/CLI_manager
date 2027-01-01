@@ -21,6 +21,7 @@ import { BotProfileHeader } from './BotProfileHeader'
 import { BotTextEditor } from './BotTextEditor'
 import { BotHooksSection, OtherMacBotHooks } from './BotHooksSection'
 import { BotWebhookSection } from './BotWebhookSection'
+import './botDetail.css'
 
 /** One bot as the screen shows it — this Mac's or another Mac's, read the same way. */
 export interface BotScreenBot {
@@ -248,7 +249,7 @@ export function BotDetail({ bot, active, actions, section, cronMessage }: { bot:
                     </Button>
                 </form>
                 {message && <p className={`text-ds-control ${message.bad ? 'text-amber-300' : 'text-gray-400'}`} role="status" data-bot-detail-message>{message.text}</p>}
-                <dl className="grid grid-cols-[80px_minmax(0,1fr)] gap-x-4 gap-y-3 text-ds-control">
+                <dl className="grid grid-cols-[80px_minmax(0,1fr)] gap-x-4 gap-y-3 text-ds-control" data-bot-detail-fields>
                     <dt className="text-gray-500">Wake starts</dt>
                     <dd className="min-w-0">
                         <BotCommandEditor

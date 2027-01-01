@@ -9,6 +9,7 @@ import { matchesWorkId, workHighlights } from '../../utils/workSearch'
 import { hasPrimaryModifier } from '../../utils/platform'
 import { pressAction } from '../../utils/sessionPeek'
 import { useLastWords } from '../../hooks/useLastWords'
+import { judgedState } from '../../hooks/useSessionScreenStatus'
 import type { BotFaceInfo } from '../../hooks/useBotFaces'
 import { BotFace, botFaceTitle } from '../BotFace'
 import { Button } from '../ui'
@@ -46,7 +47,7 @@ const AGO = 'w-8 shrink-0 text-right tabular-nums text-gray-500'
 /** Icons of a lead's sessions drawn on its row; the count beside them covers the rest. */
 const DOTS_SHOWN = 8
 
-export const cardTurn = (card: BoardCardModel): string => `${card.conversationId ?? ''}:${card.turnEndedAt ?? card.state}${card.seenFollowUp ? ':seen' : ''}`
+export const cardTurn = (card: BoardCardModel): string => `${card.conversationId ?? ''}:${card.turnEndedAt ?? judgedState(card)}${card.seenFollowUp ? ':seen' : ''}`
 
 interface CardWords {
     text: string
@@ -59,7 +60,8 @@ interface CardWords {
 /** What a session's row says: its question or error, else the agent's last words, else the last line on screen. */
 export function useCardWords(card: BoardCardModel, finished = false): CardWords {
     const { display, live } = useWork()
-    const quiet = card.state === 'idle' || card.state === 'done'
+    const state = judgedState(card)
+    const quiet = state === 'idle' || state === 'done'
     const hasTurn = card.turnEndedAt !== undefined || card.quietSince !== undefined
     const turn = cardTurn(card)
     const version = live && display.lastLine && quiet && card.chat && hasTurn ? `${turn}:${card.quietSince ?? ''}` : null

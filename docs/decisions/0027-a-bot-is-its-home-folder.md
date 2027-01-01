@@ -61,7 +61,7 @@ The person, after seeing the app's screens (2026-12-18 00:12): 「지금 보면 
 |---|---|
 | The Bots section | In the sidebar's Folders view, under the workspaces and above the Playground — and since 2026-12-18 (bots-list-1218) in All sessions too (List and Tree, under the list), the same rows, kept in a search and with Threads on as Folders keeps it in a search — a row per bot (PR 7: the row is its session — below; PR 6 opened it to a list of sessions): its state (a moon while asleep, else its session's status dot), a count of its items that opens its items list (below, 2026-12-20 — it opened the header checklist panel before), and «+ New bot». The bots folder is read while the Folders view is on screen, the section on or not, or while the section is on (every 5 s and on window focus), and for a search or a session's menu; not otherwise — All sessions with `showBots` off reads none |
 | A bot's home | A workspace at a bot's home, with its worktrees, is drawn in that section only — not in a workspace folder, the pinned rows, the list or a search's projects — and nowhere while the section is off or the bot is taken off it (All sessions still lists its sessions), as the Playground is. The Home workspace is never a bot's home: a bot living there leaves it Home and lists only its own sessions. A wake no longer files a home in a «Bots» folder; a drag of the list keeps a home's place in the saved order. ⌘⇧[ ] walks the Folders view as drawn: the list, the homes by bot name, the Playground; ⌘[ ] in a bot's row walks the row as drawn (a bot's own session opened in another workspace walks that workspace's list). Go to Folder opens the bot's row; it is not offered while the bot is not drawn. All sessions and the phone list are as before: All sessions keeps a bot's session as a row of its own too (2026-12-18, the person: 「List 등에도 나오는게 좋지 않을까」) — drawn twice while the section is on, kept because that row is the only place its session menu is (Clear bot, Copy Session ID, Role, Pin, a session folder, Go to Folder), its Tree children hang under it, and ⌘[ ], the pick and the status summary count it; its bot mark (`data-session-bot`) says it is the bot's |
-| A row's menu | Its open and needs-you counts and its memory line, Wake…, End session while awake (PR 7 — Go to session and New session went), Home folder, Open MEMORY.md, Undo last tidy-up, Remove from Sidebar — the row only (`hiddenBots`); the home and its sessions stay, «N hidden — Show» and Settings › Sidebar put it back |
+| A row's menu | Its open and needs-you counts and its memory line, Wake…, End session while awake (PR 7 — Go to session and New session went), Home folder, Open MEMORY.md, Undo last tidy-up, Remove from Sidebar — the row only (`hiddenBots`); the home and its sessions stay, «N removed — Show» and Settings › Sidebar put it back |
 | Settings | `showBots` (unset: on) and `hiddenBots` (bot names, at most 64) — both open to `PATCH /v1/settings`. `showPlayground` unset now reads as **off**; a saved value is kept. With `showBots` off there is no section and a home is drawn nowhere in the folders. Remove from Sidebar holds the same 64 and no repeats; over it the row says why |
 | Its height (2026-12-20, fb-1220 b72e10db) | As tall as its rows up to 40% of the sidebar; its top edge drags it from its heading and one row up to 70%, the list above giving way, both scrolling inside. Never more than the room the sidebar's other fixed parts (the Playground, the footer) leave, and never taller than its rows when bots went. Kept in the window (`sidebar-bots-height`), a double-click gives back the default, ↑ ↓ on the focused edge |
 | The Map (2026-12-20, fb-1220 d703e9e8) | Map › All sessions draws the bot sessions in a «Bots» band of their own, by name, between the trees and «Not in a tree». A bot is never a child there: the pair into it is left out, what it opened follows it, the tree it was in just has one child less. A bot asleep has no session and no pill. Hide in Map reads the tree on screen: in All a branch, its «+N» and a hidden session's bridge leave the bots apart; in Around (drawn as before) the bot hangs under who opened it; a saved Focus branch resolves on whichever is shown. Other Macs' bots are read while the Map is in front too, on the same timer as the sidebar's section. Around, the sidebar and the Board are as before |
@@ -153,7 +153,7 @@ a menu. The PR 3 tab's code is not in the history (#404 was squashed), so the ta
 | Its jobs | The bot jobs (`mode: bot`) for that bot, and since 2026-12-24 the jobs put under it (`ownerBot`; the person: 「각 봇 안에 귀속되게 하는게 좋지 않을까」) — a script that looks first and wakes the bot only when there is something new was on no bot's screen. Those are marked `script`, `session` or `loop` with the command; the label wakes nothing and changes no run. Of each: the schedule in words (`describeSchedule` — «Weekdays at 09:00», else «Cron <expression>»), the next run or paused, the last run with its note (why it failed), the job's own stop reason. Run now · Pause / Resume · Edit (the Loop tab's Autocron form), and **New job that wakes it** (a prompt filled in: look at your open items) or **New tidy-up job**. Agents make most of them (the person, round 2), so under a new job's form stands the same job as a `clim cron new` line, with Copy for agent (that line and the `POST /v1/crons` body). Read every 5 s while the tab is in front and after each action — main sends `cron-state` to the Loop tab only |
 | Another Mac's bot | Read there when it is picked (and Refresh): `GET /v1/bots/:name` (new: the row and the home's text, masked there) and `GET /v1/crons`, down to that bot's jobs, and `GET /v1/bots/:name/webhooks` (no address: that Mac's port is not in the answer), each field checked again here. An older app there has no `GET /v1/bots/:name`: the memory summary from `GET /v1/bots/:name/memory`, «update it to see this here». Wake…, Undo and a job's Run now · Pause · Resume are that Mac's routes; Edit and New are off («made and edited there»). MEMORY.md, SOUL.md and the command are saved through that Mac's `POST /v1/bots/:name/files/:file` and `/command`, with its checks; Open in editor is off (the file is there) |
 | Another Mac's row menu | The row swallowed the right-click (`SidebarRemoteBotRow`). Now the same menu as this Mac's, through that Mac's API: Items…, Wake… (its one-line box under the row), Bot settings…, Go to session (the row's press), View memory… (the tab, read only), Undo last tidy-up (off with the reason until that Mac's memory summary — read as the menu opens — says it can) and Remove from Sidebar. With this Mac's Control API off, Wake… and Go to session are off and say why |
-| Remove from Sidebar there | `hiddenBots` also takes `<host id>/<name>` (`isHiddenBotEntry`): the same name can live on both Macs, hiding one leaves the other. «N hidden — Show» and Settings › Sidebar count and put back both |
+| Remove from Sidebar there | `hiddenBots` also takes `<host id>/<name>` (`isHiddenBotEntry`): the same name can live on both Macs, hiding one leaves the other. «N removed — Show» and Settings › Sidebar count and put back both |
 
 ## A bot's shown name and picture (2026-12-23, report 55b297f1)
 
@@ -258,10 +258,35 @@ the session has no visible row. Revealing a bot returns to Bots and switching vi
 Switching views stops a pending sidebar wake from taking the screen. Its error still appears under
 the bot and a Talk started on the Bots tab still opens.
 
-The unselected button counts waiting leads or questions for visible bots. A folded phone group shows
-both counts. Show Session Status controls the Mac’s dots and waiting lead count. Bot questions
+Each button counts what waits on its side: questions for visible bots, waiting leads. Both counts
+show whichever side is chosen. Show Session Status controls the Mac’s dots and waiting lead count. Bot questions
 always count. The phone keeps its own dots and counts regardless of the Mac’s status settings.
 Opening a lead in Chat focuses the composer on the Mac and leaves the phone keyboard down.
 The phone uses the existing sessions response for lead IDs and descendant counts, even with Tree
 turned off. In the phone List, a bot’s second line starts with its Mac’s name when known. Neither
 view starts a poll or grants new actions (T2053).
+
+## Amendment 2027-01-01 — bots that are asleep are not listed in the sidebar (20b031bb)
+
+The person, pointing at a row with a moon: 「sleep 으로 들어가면 여기선 안보이는게 좋을듯함.」 The section keeps to
+the bots that are awake or wait for the person, as the phone's list has since 2026-12-31. One rule decides for both
+(`isBotListed`): a bot is left out while it is asleep, asks nothing and nothing goes on in its row. This Mac's bots and
+other Macs' alike.
+
+- A bot whose state is not known (`unknown`, `elsewhere`) is not taken for asleep. One whose Mac stopped answering keeps
+  what the last list said. The phone, which draws it «Offline», lists it.
+- Asleep and still listed: being woken, while its row says why something was refused, just made, for the moment Go to Folder
+  points at it, its menu or items list open, or the keyboard in its row, which would go with it.
+- A row does not go from under the pointer: a bot that falls asleep keeps it until the pointer leaves the section, so
+  nothing slides under a press. One that wakes comes in at once. That is some 55 times a day with 19 jobs that wake
+  bots, one press in thousands even if each took a quarter of a second to see.
+- Why a bot was not woken or opened, from either place, is kept where both Wake boxes keep their line (`wakeDrafts`). The
+  row says it for a minute (`ROW_SAYS_MS`) and is held that long, whatever the bot does meanwhile: the lists tell of a
+  bot's state later than the answer comes, so the state cannot say when a reason is over. The Bots tab and the row's
+  Wake box say it until the person does something about it: Escape in the box, a press on the row, another try, a word
+  typed. The line itself stays. «Write what the bot should do first.» is no refusal.
+- «Show bots that are asleep» is a switch under Show Bots (`showAsleepBots`, unset: off, open to `PATCH /v1/settings`).
+  With every bot asleep one line says so and names it. Bots taken off the section are «N removed», no longer «N hidden».
+- A sleeping bot is reached from the Bots tab (View ▾ › Bots), every Mac's. Work's find has this Mac's only.
+
+If people keep turning the switch on, make it the default again.

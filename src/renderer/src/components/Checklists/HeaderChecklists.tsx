@@ -1,7 +1,8 @@
 import React from 'react'
 import { ListChecks } from 'lucide-react'
 import { checklistKey, useCurrentChecklist } from '../../hooks/useChecklists'
-import { describeDue, localDateKey, type DueTone } from '../../utils/dueDate'
+import { describeDue, type DueTone } from '../../utils/dueDate'
+import { useLocalMinute } from '../../hooks/useLocalMinute'
 import { shortcutDescription, useShortcutHint } from '../../utils/shortcutHints'
 import { checklistProgress, itemState } from '../../../../shared/bots'
 
@@ -35,7 +36,7 @@ export function HeaderChecklists({ inFront, onToggle, compact, hidden = false, a
             ?? nav.checklists.find(list => !checklistProgress(list.items).complete) ?? null
         : nav.current
 
-    const todayKey = localDateKey()
+    const todayKey = useLocalMinute().slice(0, 10)
     const { done, total } = checklistProgress(current?.items ?? [])
     // Any checklist, not only the one shown: a question waiting on the user is not to be missed.
     const needsYou = nav.all.reduce((n, c) => n + c.items.filter((i) => itemState(i) === 'needs_you').length, 0)

@@ -272,7 +272,7 @@ export class DaemonPty {
     /** Output and an exit that came before TerminalManager listened — kept, not dropped. */
     private early: string[] = []
     private earlyExit: DaemonPtyExit | null = null
-    private exited = false
+    private exitState: 'running' | 'pending' | 'delivered' = 'running'
     /** The daemon's screen-wipe guard moved a wiped screen into the scrollback (rendering invariant 8). */
     onScreenSaved?: (rows: number) => void
     /** This client stalled on the pty and the daemon dropped `dropped` bytes of its output (keep-tail). */
@@ -302,6 +302,17 @@ export class DaemonPty {
     killed = false
     /** @internal Let go of by this app (`detach`): a recovery does not attach to it again either. */
     detached = false
+    /** @internal The connection dropped and the daemon has not said since that this pty runs: what is written may reach no one. */
+    away = false
+    onAvailability?: (running: boolean) => void
+    /** @internal */
+    noteRunning(running: boolean): void {
+        if (this.exitState !== 'running') return
+        if (!running) this.exitState = 'pending'
+        if (this.away === !running) return
+        this.away = !running
+        this.onAvailability?.(running)
+    }
     readonly owner = 'daemon' as const
 
     constructor(
@@ -339,7 +350,7 @@ export class DaemonPty {
      * daemon-pty-session-input.ts:21-63 — refused and said, not replayed).
      */
     get writable(): boolean {
-        return this.client.connected
+        return this.client.connected && !this.away
     }
 
     get attached(): boolean {
@@ -413,8 +424,8 @@ export class DaemonPty {
     /** @internal */
     emitExit(exit: DaemonPtyExit): void {
         // Once: the daemon may also answer a later message for this id with an exit (G12).
-        if (this.exited) return
-        this.exited = true
+        if (this.exitState === 'delivered') return
+        this.exitState = 'delivered'
         if (this.exitListeners.length === 0) this.earlyExit = exit
         for (const listener of this.exitListeners) listener(exit)
     }
@@ -529,6 +540,20 @@ export class PtyDaemonClient {
     onConnection?: (connected: boolean) => void
     /** The connection dropped (the daemon died): every pty it held is gone. */
     onLost?: () => void
+    onHeardAgain?: () => void
+    private heard = 0
+    private unanswered = false
+
+    get leavesUnanswered(): boolean {
+        return this.unanswered
+    }
+
+    private noteHeard(): void {
+        this.heard++
+        if (!this.unanswered) return
+        this.unanswered = false
+        this.onHeardAgain?.()
+    }
 
     constructor(
         readonly paths: PtyDaemonPaths,
@@ -546,7 +571,8 @@ export class PtyDaemonClient {
                         this.failure = null
                     },
                     (e: unknown) => {
-                        this.failure = { error: e, until: Date.now() + RETRY_AFTER_FAILURE_MS }
+                        const silent = this.failure && !this.failure.unreached && Date.now() < this.failure.until
+                        this.failure = { error: e, until: Date.now() + RETRY_AFTER_FAILURE_MS, unreached: !silent }
                         throw e
                     }
                 )
@@ -557,7 +583,8 @@ export class PtyDaemonClient {
         return this.connecting
     }
 
-    private failure: { error: unknown; until: number } | null = null
+    /** `unreached`: it could not be connected to, so its next answer ends this. Else it was connected and silent. */
+    private failure: { error: unknown; until: number; unreached: boolean } | null = null
 
     get connected(): boolean {
         return Boolean(this.socket && !this.socket.destroyed && this.daemon)
@@ -581,7 +608,7 @@ export class PtyDaemonClient {
             if (reply.error === 'timeout') this.send({ t: 'kill', id: request.id, gen })
             const refused = new PtyDaemonSpawnError(request.id, reply.error)
             // Connected but silent: the next new terminals do not wait for it either.
-            if (reply.error === 'timeout') this.failure = { error: refused, until: Date.now() + RETRY_AFTER_FAILURE_MS }
+            if (reply.error === 'timeout') this.failure = { error: refused, until: Date.now() + RETRY_AFTER_FAILURE_MS, unreached: false }
             throw refused
         }
         ;(p as { pid: number }).pid = reply.pid!
@@ -851,9 +878,11 @@ export class PtyDaemonClient {
 
     private request(message: ClientMessage & { rid: number }): Promise<Extract<DaemonMessage, { t: 'reply' }>> {
         const rid = this.nextRid++
+        const heardBefore = this.heard
         return new Promise((resolve) => {
             const timer = setTimeout(() => {
                 this.pending.delete(rid)
+                if (this.connected && this.heard === heardBefore) this.unanswered = true
                 resolve({ t: 'reply', rid, ok: false, error: 'timeout' })
             }, REQUEST_TIMEOUT_MS)
             this.pending.set(rid, { resolve, timer })
@@ -1042,6 +1071,7 @@ export class PtyDaemonClient {
     }
 
     private greeting: Promise<void> | null = null
+    private wakeRecovery?: () => void
 
     /** One connection attempt at a time: terminals attach all at once at startup. */
     private connectExisting(): Promise<void> {
@@ -1116,13 +1146,17 @@ export class PtyDaemonClient {
                         this.daemon = { pid: m.pid, generation: m.generation }
                         this.features = Array.isArray(m.features) ? m.features.filter((f): f is string => typeof f === 'string') : []
                         this.closed = false
+                        this.unanswered = false
+                        if (this.failure?.unreached) this.failure = null
                         this.onConnection?.(true)
                         this.sendUnsentKills()
+                        this.wakeRecovery?.()
                         resolve()
                         return
                     }
                     this.dispatch(m)
                 })
+                if (this.socket === socket) this.noteHeard()
             })
             socket.on('close', () => {
                 clearTimeout(timer)
@@ -1141,6 +1175,7 @@ export class PtyDaemonClient {
                 }
                 this.pending.clear()
                 const lost = [...this.ptys.values()]
+                for (const p of lost) p.away = true
                 this.ptys.clear()
                 void this.recover(lost, generation)
             })
@@ -1164,7 +1199,7 @@ export class PtyDaemonClient {
             for (let attempt = 0; (remote || attempt < RECOVER_ATTEMPTS) && !back && !this.closed; attempt++) {
                 if (attempt > 0) {
                     const wait = remote ? Math.min(TRANSPORT_RETRY_MAX_MS, 1_000 * 2 ** Math.min(attempt - 1, 5)) : RECOVER_RETRY_MS * attempt
-                    await new Promise((resolve) => setTimeout(resolve, wait))
+                    await new Promise<void>((resolve) => setTimeout((this.wakeRecovery = resolve), wait))
                 }
                 if (this.closed) return
                 try {
@@ -1185,6 +1220,8 @@ export class PtyDaemonClient {
             this.onLost?.()
             return
         }
+        // Asked before the screens: all of them over a slow link take longer than a request waits, again and again.
+        void this.request({ t: 'list', rid: 0 })
         for (const p of lost) {
             if (p.killed || p.detached) continue
             if (this.ptys.has(p.id)) {
@@ -1228,6 +1265,7 @@ export class PtyDaemonClient {
                     p.emitExit({ exitCode: -1 })
                     return
                 }
+                p.noteRunning(!reply.attach.exited)
                 p.resizedSinceAttach = false
                 if (p.onReattached) await p.onReattached(this.attachFromDaemon(reply.attach))
                 else p.confirmAttached()
@@ -1260,6 +1298,8 @@ export class PtyDaemonClient {
     private dispatch(m: DaemonMessage): void {
         switch (m.t) {
             case 'reply': {
+                // Any list tells which run, also one that came too late for who asked.
+                if (m.ok) for (const t of m.terminals ?? []) if (!t.exited) this.ptyFor(t)?.noteRunning(true)
                 const waiting = this.pending.get(m.rid)
                 if (!waiting) return
                 clearTimeout(waiting.timer)

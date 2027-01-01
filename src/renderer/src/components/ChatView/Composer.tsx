@@ -10,6 +10,7 @@ import { activeTrigger, composerPieces, fileMention, mayNameCommand, isComposerE
 import { CommentCard, ReplyCard } from './ReplyCard'
 import { QuickReplyRow } from './QuickReplyRow'
 import { appendDraft, onDraftReplaced, readAnswerDialog, readDraft, readDraftTarget, replaceDraft, returnToDraft, saveDraft } from './draftStore'
+import { readAttachments, updateAttachments, useAttachments, type Attachment } from './attachmentStore'
 import { DictationButton } from './DictationButton'
 import { useChatZoom } from './chatZoom'
 import { useDictation } from './useDictation'
@@ -59,15 +60,6 @@ const MAX_PREVIEW_BYTES = 8 * 1024 * 1024
 /** The "characters left" hint shows past this share of the limit. */
 const NEAR_LIMIT = 0.9
 
-interface Attachment {
-    id: number
-    name: string
-    size: number
-    previewUrl: string | null
-    state: 'attaching' | 'ready' | 'error'
-    path?: string
-    error?: string
-}
 let attachmentSequence = 0
 
 const RELATION_LABEL: Record<NonNullable<SessionMention['relation']>, string> = {
@@ -135,7 +127,7 @@ export interface ComposerProps {
     shortSkills?: boolean
     working: boolean
     /** a question card is on screen: its option numbers can be typed here */
-    promptOptions: number[] | null
+    promptOptions: number[] | 'terminal' | null
     promptDialog?: string | null
     readingConversation?: boolean
     draftTarget?: string
@@ -145,6 +137,7 @@ export interface ComposerProps {
     pendingPick: boolean
     /** on a phone, words typed while a question is up go to the card's own «type your answer» (mobile-ux-1217 M3): the reason it refused, or null */
     onTypedAnswer?: (text: string) => Promise<string | null>
+    ownAnswer?: { number: number; focus?: () => boolean }
     onPick(number: number): void
     onConfirmPick(): void
     onCancelPick(): void
@@ -187,7 +180,7 @@ export interface ComposerProps {
  * Stop (and Esc) while the agent works, one-tap replies, the length limit, and the card's numbers.
  */
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-    { sessionId, transport, agentName, codex, openCode = false, openCodeSnapshot, builtinsAtStartOnly = false, shortSkills = false, working, promptOptions, promptDialog, readingConversation, draftTarget, commandsKey, pendingPick, onTypedAnswer, onPick, onConfirmPick, onCancelPick, preferences, touch = false, autoFocus = true, escapeStops = true, placeholder: messagePlaceholder, onSend, onInterrupt, onOpenTerminal, onShowSession, status, suggestion = null, queuedCount = 0, onSendQueuedNow, onEmptyChange },
+    { sessionId, transport, agentName, codex, openCode = false, openCodeSnapshot, builtinsAtStartOnly = false, shortSkills = false, working, promptOptions, promptDialog, readingConversation, draftTarget, commandsKey, pendingPick, onTypedAnswer, ownAnswer, onPick, onConfirmPick, onCancelPick, preferences, touch = false, autoFocus = true, escapeStops = true, placeholder: messagePlaceholder, onSend, onInterrupt, onOpenTerminal, onShowSession, status, suggestion = null, queuedCount = 0, onSendQueuedNow, onEmptyChange },
     ref
 ) {
     const [text, setText] = useState(() => splitReply(readDraft(sessionId)).words)
@@ -211,7 +204,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     /** when the box last sent, and when an IME composition last ended: the send key right after is not «send now» */
     const lastBoxSendAt = useRef(0)
     const compositionEndAt = useRef(0)
-    const [notice, setNotice] = useState<{ tone: 'info' | 'error'; text: string; queued?: true; openTerminal?: true; showSession?: string; covered?: CoveredSubmission } | null>(null)
+    const terminalDialog = promptOptions === 'terminal' ? promptDialog ?? null : undefined
+    const [notice, setNotice] = useState<{ tone: 'info' | 'error'; text: string; queued?: true; terminalOnly?: true; openTerminal?: true; showSession?: string; covered?: CoveredSubmission } | null>(null)
+    useEffect(() => {
+        setNotice(current => current?.terminalOnly ? null : current)
+    }, [terminalDialog])
     useEffect(() => {
         if (notice?.covered && openCodeSnapshot && recordedQuestion(notice.covered, openCodeSnapshot)) {
             setNotice(current => current === notice ? null : current)
@@ -225,7 +222,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     }, [notice, queuedCount, working])
     /** a send refused for text left in the terminal's input box, which main can clear (C-1) */
     const [busyDraft, setBusyDraft] = useState<string | null>(null)
-    const [attachments, setAttachments] = useState<Attachment[]>([])
+    const attachments = useAttachments(sessionId)
     const [commands, setCommands] = useState<ChatCommand[] | null>(null)
     const [commandNotice, setCommandNotice] = useState<string | null>(null)
     // bumped to ask for the list again while it keeps the old one on screen (a notice row: the host may answer now)
@@ -242,8 +239,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const box = useRef<HTMLTextAreaElement>(null)
     const backdrop = useRef<HTMLDivElement>(null)
     const picker = useRef<HTMLInputElement>(null)
-    const attachmentsRef = useRef<Attachment[]>([])
-    attachmentsRef.current = attachments
     const retryAnswer = useRef<{ dialog: string; target?: string; words: string } | null>(null)
     const [waiting, setWaiting] = useState<{ session: string; message: string; typed: string; until: number } | null>(null)
     const retryHere = useRef<{ target: string | null; message: string } | null>(null)
@@ -270,7 +265,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         setBusyDraft(null)
         setCommands(null)
         setCommandNotice(null)
-        setAttachments([])
         // The terminal under the chat may still hold focus: keys would go to it unseen.
         // Take focus only from it (or from nothing), never from another input.
         // A touch screen: focus raises the soft keyboard over the chat the user came to read — leave it.
@@ -401,14 +395,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     state: 'attaching'
                 }
             }))
-            setAttachments((current) => [...current, ...added.map(({ item }) => item)])
+            updateAttachments(sessionId, (current) => [...current, ...added.map(({ item }) => item)])
             for (const { item, file } of added) {
                 // a thumbnail as a data: URL — the app's page allows no blob: pictures (CSP img-src 'self' data:)
                 if (file.type.startsWith('image/') && file.size <= MAX_PREVIEW_BYTES) {
                     const reader = new FileReader()
                     reader.onload = () => {
                         const url = typeof reader.result === 'string' ? reader.result : null
-                        if (url) setAttachments((current) => current.map((entry) => (entry.id === item.id ? { ...entry, previewUrl: url } : entry)))
+                        if (url) updateAttachments(sessionId, (current) => current.map((entry) => (entry.id === item.id ? { ...entry, previewUrl: url } : entry)))
                     }
                     reader.readAsDataURL(file)
                 }
@@ -416,7 +410,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     .attachFile(sessionId, file)
                     .catch((error: unknown) => ({ status: 'rejected' as const, reason: 'unreadable' as const, message: error instanceof Error ? error.message : String(error) }))
                     .then((result) => {
-                        setAttachments((current) =>
+                        updateAttachments(sessionId, (current) =>
                             current.map((entry) =>
                                 entry.id !== item.id
                                     ? entry
@@ -439,11 +433,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     }
 
     const removeAttachment = (id: number): void => {
-        setAttachments((current) =>
+        updateAttachments(sessionId, (current) =>
             current.filter((item) => {
                 return item.id !== id
             })
         )
+        if (!touch) box.current?.focus()
     }
 
     useImperativeHandle(
@@ -542,15 +537,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const fileQuery = trigger?.kind === 'file' ? trigger.query : null
     useEffect(() => {
         if (fileQuery === null) return
-        let live = true
+        const ended = new AbortController()
         const timer = window.setTimeout(() => {
             void transport
-                .searchFiles(sessionId, fileQuery)
-                .then((found) => live && setFiles(found))
-                .catch(() => live && setFiles([]))
+                .searchFiles(sessionId, fileQuery, ended.signal)
+                .then((found) => !ended.signal.aborted && setFiles(found))
+                .catch(() => !ended.signal.aborted && setFiles([]))
         }, FILE_SEARCH_DELAY_MS)
         return () => {
-            live = false
+            ended.abort()
             window.clearTimeout(timer)
         }
     }, [fileQuery, sessionId, transport])
@@ -653,8 +648,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     // ---- sending ---------------------------------------------------------------------------
     const ready = attachments.filter((item) => item.state === 'ready' && item.path)
     const attaching = attachments.some((item) => item.state === 'attaching')
+    const failedAttachment = attachments.find((item) => item.state === 'error')
     const typed = [ready.map((item) => fileMention(item.path!)).join(' '), text].filter((part) => part.trim()).join(ready.length > 0 && text ? ' ' : '')
     const over = withQuotes(quotes, typed).length - MAX_CHAT_TEXT_LENGTH
+    const confirmingPick = pendingPick && text.trim() === ''
+    const submitBlocked = attaching || over > 0
     const empty = !typed.trim()
     /** nothing typed and no file at all — a file still attaching or one that failed is not an empty box (send-now) */
     const boxEmpty = isComposerEmpty(text, attachments) && !reply && !comment
@@ -679,7 +677,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
      */
     const send = async (override?: string, options?: ChatSendOptions): Promise<void> => {
         const words = override ?? typed
-        if (!words.trim() || (override === undefined && (attaching || over > 0))) return
+        if (!words.trim() || (override === undefined && (submitBlocked || failedAttachment))) return
         const quoting = reply || comment ? replyMessage(quotes, words, { commands, commandNotice, shortSkills, agentName }) : { text: words }
         if ('refused' in quoting) {
             setNotice({ tone: 'error', text: quoting.refused })
@@ -704,7 +702,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         const dictated = taken ? dictation.takeForSend() : []
         if (taken) {
             setDraft('')
-            setAttachments([])
+            updateAttachments(sessionId, () => [])
         } else if (takenQuotes.reply || takenQuotes.comment) {
             setDraft(textRef.current)
         }
@@ -731,15 +729,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             }
             if (result.reason === 'input_busy' && result.draft !== undefined) setBusyDraft(result.draft)
             else setNotice({ tone: 'error', text: result.message, ...(result.reason === 'no_input_line' ? { openTerminal: true as const } : {}) })
-            if (taken && boxMessage() === '' && attachmentsRef.current.length === 0) {
+            if (taken && boxMessage() === '' && readAttachments(sessionId).length === 0) {
                 dictation.restore(dictated)
                 showQuotes(takenQuotes)
                 setDraft(taken.text, taken.text.length)
-                setAttachments(taken.attachments)
+                updateAttachments(sessionId, () => taken.attachments)
             } else if (taken) {
                 // the box holds what was typed since: both stay, the refused words first (the log counts them discarded)
                 setMessage(joinMessages(withQuotes(takenQuotes, taken.text), boxMessage(), '\n\n'))
-                setAttachments([...taken.attachments, ...attachmentsRef.current])
+                updateAttachments(sessionId, (current) => [...taken.attachments, ...current])
             } else if (takenQuotes.reply || takenQuotes.comment) {
                 showQuotes(quotesUnder(quotesRef.current, takenQuotes))
                 setDraft(textRef.current)
@@ -873,7 +871,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         const enterSends = touch ? preferences.returnSendsOnTouch === true : preferences.enterSends !== false
         const shouldSend = event.key === 'Enter' && !event.shiftKey && (modifier || (enterSends && !event.altKey))
         // a number typed for the card waits: the empty box's Enter confirms it, Escape cancels it
-        if (pendingPick && text.trim() === '') {
+        if (confirmingPick) {
             if (event.key === 'Escape') {
                 event.preventDefault()
                 event.stopPropagation()
@@ -939,7 +937,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             void sendToMac(macTarget)
             return
         }
-        if (pendingPick && text.trim() === '') {
+        if (promptOptions === 'terminal') {
+            setNotice({ tone: 'error', text: 'Answer in the terminal.', terminalOnly: true })
+            return
+        }
+        if (confirmingPick) {
             onConfirmPick()
             return
         }
@@ -949,14 +951,20 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 return
             }
             const number = /^\s*(\d{1,2})\s*$/.exec(text)?.[1]
+            const isOwnAnswerNumber = ownAnswer !== undefined && Number(number) === ownAnswer.number
+            if (isOwnAnswerNumber && ownAnswer.focus?.()) {
+                setDraft('')
+                setNotice(null)
+                return
+            }
             const pick = number && promptOptions.includes(Number(number))
             if (pick || (onTypedAnswer && text.trim())) {
                 const original = readAnswerDialog(sessionId) === promptDialog && readDraftTarget(sessionId) === draftTarget
                 const retry = retryAnswer.current
-                const confirmed = retry ? retry.dialog === promptDialog && retry.target === draftTarget && retry.words === text : original
+                const confirmed = retry ? retry.dialog === promptDialog && retry.target === draftTarget && retry.words === text : original && !isOwnAnswerNumber
                 if (!confirmed) {
                     retryAnswer.current = { dialog: promptDialog, target: draftTarget, words: text }
-                    setNotice({ tone: 'error', text: pick ? 'Send again to pick this option for the current question.' : 'Send again to answer the current question.' })
+                    setNotice({ tone: 'error', text: pick ? 'Send again to pick this option for the current question.' : isOwnAnswerNumber && original ? `Type your answer here, or send again to answer “${number}”.` : 'Send again to answer the current question.' })
                     return
                 }
                 retryAnswer.current = null
@@ -975,7 +983,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 })
                 return
             }
-            setNotice({ tone: 'error', text: 'Answer the question above first — click an option or type its number.' })
+            setNotice({ tone: 'error', text: isOwnAnswerNumber ? 'The card was sending an answer just then and took nothing. Your number is still here.' : 'Answer the question above first — click an option or type its number.' })
             return
         }
         void send()
@@ -1028,6 +1036,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 : null
     const placeholder = dictation.active
         ? 'Listening… Enter keeps the words · Esc discards them'
+        : promptOptions === 'terminal'
+        ? 'Answer in the terminal'
         : pendingPick
         ? 'Enter confirms the option above · Esc cancels'
         : promptOptions
@@ -1090,6 +1100,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     onClearAndSend={() => void send(undefined, { clearDraft: busyDraft })}
                     onDismiss={() => setBusyDraft(null)}
                 />
+            )}
+            {failedAttachment && (
+                <p className="chat-composer-note is-error" role="alert" data-testid="chat-composer-note">
+                    <AlertTriangle size={12} aria-hidden="true" /> {(failedAttachment.error || 'Could not attach the file.').replace(/([^.!?…。])$/, '$1.')} Remove the failed file, then reattach it or send without it.
+                </p>
             )}
             {notice && (
                 <p className={`chat-composer-note${notice.tone === 'error' ? ' is-error' : ''}`} role={notice.tone === 'error' ? 'alert' : 'status'} data-testid="chat-composer-note">
@@ -1290,7 +1305,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                             type="button"
                             className="chat-composer-send"
                             data-testid="chat-send"
-                            disabled={attaching || over > 0 || dictation.active || (empty && !pendingPick)}
+                            disabled={submitBlocked || dictation.active || (!confirmingPick && (empty || !!failedAttachment))}
                             onPointerDown={(event) => event.preventDefault()}
                             onClick={submit}
                             title={touch ? 'Send' : preferences.enterSends === false ? 'Send (⌘Enter)' : 'Send (Enter)'}

@@ -2,7 +2,8 @@ import { test, expect, type CDPSession, type ElectronApplication, type Page } fr
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { closeApp, launchAppWithWorkspaces, type LaunchResult, resizeMainWindow } from './helpers'
+import { rowsStandStill } from './fixtures/phone-rows'
+import { closeApp, fakeAgentShell, REPO_ROOT, writeToTerminal, launchAppWithWorkspaces, type LaunchResult, resizeMainWindow } from './helpers'
 import { PhoneDevices } from '../../src/main/phone/PhoneDevices'
 import { PhoneServer } from '../../src/main/phone/PhoneServer'
 import { endWarning } from '../../src/renderer/src/phone/PhoneEndSheet'
@@ -40,8 +41,8 @@ test.describe('T165 phone server: POST /api/phone/end/<id>', () => {
         if ('error' in paired) throw new Error(paired.error)
         return { cookie: `climanager_phone=${paired.token}`, id: paired.device.id }
     }
-    const end = (id: string, cookie?: string) =>
-        fetch(`${base}/api/phone/end/${id}`, { method: 'POST', headers: { ...(cookie ? { cookie } : {}), origin: base, 'content-type': 'application/json' }, body: '{}' })
+    const end = (id: string, cookie?: string, body: object = {}) =>
+        fetch(`${base}/api/phone/end/${id}`, { method: 'POST', headers: { ...(cookie ? { cookie } : {}), origin: base, 'content-type': 'application/json' }, body: JSON.stringify(body) })
 
     test.beforeAll(async () => {
         const data = fs.mkdtempSync(path.join(os.tmpdir(), 't165-server-'))
@@ -54,15 +55,19 @@ test.describe('T165 phone server: POST /api/phone/end/<id>', () => {
             onStateChange: () => undefined,
             statusPoller: { start: () => undefined, stop: () => undefined },
             listSessions: () => ({ sessions: [] }) as never,
-            sessionExists: (id: string) => id === 's1',
+            sessionExists: (id: string) => id === 's1' || id === 'unread',
             conversation: {} as never,
             saveAttachment: () => ({ status: 'attached', path: '/tmp/x' }) as never,
             maskLine: (text: string) => text,
             recordPhoneInput: () => undefined,
             terminals: {} as never,
             subscribeConversation: () => () => undefined,
+            endLoss: async (id: string) => {
+                if (id === 'unread') return { draft: 'unread', queued: true }
+                return id === 's1' ? { draft: true, queued: true } : null
+            },
             endSession: (id: string, by: string) => {
-                if (id !== 's1') return false
+                if (id !== 's1' && id !== 'unread') return false
                 ended.push(id)
                 endedBy.push(by)
                 return true
@@ -97,6 +102,31 @@ test.describe('T165 phone server: POST /api/phone/end/<id>', () => {
         expect(await ok.json()).toEqual({ status: 'ended' })
         expect(ended).toEqual(['s1'])
         expect(endedBy).toEqual(['Phone'])
+    })
+
+    test('T2199 only the reported loss is confirmed, and older pages can still end', async () => {
+        const phone = pairAs('drive', 'T2199 phone')
+        const before = ended.length
+        const check = await end('s1', phone.cookie, { confirmedLoss: null })
+        expect(check.status).toBe(409)
+        const loss = await check.json()
+        expect(loss.message).toMatch(/draft.*queued/)
+        expect((await end('s1', phone.cookie, { confirmedLoss: 'end_loss_draft' })).status).toBe(409)
+        expect(ended).toHaveLength(before)
+        expect((await end('s1', phone.cookie, { confirmedLoss: loss.error })).status).toBe(200)
+        expect((await end('s1', phone.cookie)).status).toBe(200)
+        expect(ended).toHaveLength(before + 2)
+    })
+
+    test('T2199 an unchecked terminal screen is explained alongside queued Chat messages', async () => {
+        const phone = pairAs('drive', 'T2199 unchecked screen')
+        const reply = await end('unread', phone.cookie, { confirmedLoss: 'end_loss_queue' })
+        expect(reply.status).toBe(409)
+        expect(await reply.json()).toEqual({
+            error: 'end_loss_draft_queue',
+            message: 'The Mac couldn’t check the terminal screen. Ending may discard queued Chat messages.'
+        })
+        expect((await end('unread', phone.cookie, { confirmedLoss: 'end_loss_draft_queue' })).status).toBe(200)
     })
 
     test('a device disconnected while its request is still sending the body ends nothing (401)', async () => {
@@ -255,6 +285,7 @@ test('T165 app: ⋯ → End session → a sheet; Cancel keeps it, End closes it 
     await shot(phone, 'after-end-390')
 
     // Already closed elsewhere: End finds it gone (404) — the sheet closes and the row goes, no error.
+    await rowsStandStill(phone)
     await tap(cdp, phone, more(GONE))
     await tap(cdp, phone, '[data-testid="phone-row-menu-end"]')
     await expect(sheet).toBeVisible()
@@ -390,3 +421,108 @@ test('T1784 app: end from Chat, cancel, rejected request, replace history and wa
     await expect(phone).toHaveURL(base)
     await expect(phone.getByTestId('phone-session')).toHaveCount(0)
 })
+
+for (const scenario of ['working', 'queued', 'draft', 'less loss', 'shell left'] as const) {
+    test(`T2199 End checks the current session before closing: ${scenario}`, async () => {
+        const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 't2199-')))
+        tempDirs.push(home)
+        const fake = fakeAgentShell(home)
+        const manager = path.join(home, 'manager')
+        const project = path.join(home, 'project')
+        const claude = path.join(home, 'claude')
+        const transcripts = path.join(claude, 'projects', project.replace(/[^A-Za-z0-9]/g, '-'))
+        fs.mkdirSync(project)
+        fs.mkdirSync(transcripts, { recursive: true })
+        const agent = path.join(fake.bin, 'claude')
+        const mock = path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock.cjs')
+        fs.writeFileSync(agent, `#!/bin/sh\nexec '${process.execPath}' '${mock}' --transcript '${transcripts}/seed.jsonl' --copy-transcript --registry --work-ms 60000 "$@"\n`)
+        const tailscale = path.join(home, 'tailscale.json')
+        fs.writeFileSync(tailscale, JSON.stringify({
+            BackendState: 'Running', Self: { UserID: 42, DNSName: 'fake.tail1234.ts.net.', TailscaleIPs: ['100.100.1.1'] },
+            User: { '42': { LoginName: OWNER } }
+        }))
+        result = await launchAppWithWorkspaces([{ id: 'ws', name: 'T2199', path: project, sessions: [{ id: KEPT, name: 'Keep' }] }], {
+            settings: { newSessionView: 'chat', showHomeWorkspace: false, showSessionStatus: true, phone: { enabled: true, port: 0 }, controlApi: { enabled: true, port: 0 } },
+            env: { ...fake.env, HOME: home, CODEX_HOME: path.join(home, 'codex'), CLAUDE_CONFIG_DIR: claude, CLIMANAGER_HOME: manager, CLIMANAGER_PHONE_TAILSCALE_STATUS: tailscale }
+        })
+        const { app, page, userDataDir } = result
+        const discovery = path.join(manager, 'control-api.json')
+        await expect.poll(() => fs.existsSync(discovery)).toBe(true)
+        const { url, token, pid } = JSON.parse(fs.readFileSync(discovery, 'utf8'))
+        expect(pid).toBe(app.process().pid)
+        const api = async (route: string, body?: object) => {
+            const response = await fetch(url + '/v1/sessions' + route, {
+                method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            })
+            expect(response.status).toBe(200)
+            return response.json()
+        }
+        const id: string = (await api('', { workspaceId: 'ws', name: 'T2199 target', command: agent, focus: true })).session.id
+        const output = async () => (await api('/' + id + '/output?mode=tail&lines=100')).lines.join('\n')
+        await expect.poll(output, { timeout: 15000 }).toContain('Claude Code (mock)')
+        const port = (await page.evaluate(() => window.api.getPhoneState())).port
+        const { phone, cdp } = await openPhone(app, 'http://127.0.0.1:' + port)
+        const touch = async (selector: string) => {
+            await expect(phone.locator(selector)).toBeVisible()
+            await tap(cdp, phone, selector)
+        }
+        const more = `[data-testid="phone-row-more"][data-session-id="${id}"]`
+        const openSheet = async () => {
+            await touch(more)
+            await touch('[data-testid="phone-row-menu-end"]')
+            await expect(phone.getByTestId('phone-end-sheet')).toContainText('T2199 target')
+        }
+        const end = async () => {
+            const reply = phone.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/api/phone/end/' + id))
+            await touch('[data-testid="phone-end-confirm"]')
+            return reply
+        }
+        await openSheet()
+        const warning = phone.getByTestId('phone-end-warning')
+        await expect(warning).toHaveCount(0)
+        const words = 'T2199-private-words'
+        if (scenario === 'draft' || scenario === 'shell left') {
+            await writeToTerminal(page, id, words)
+            await expect.poll(output).toContain(words)
+        } else {
+            await api('/' + id + '/input', { text: 'start work' })
+            await expect(phone.locator(`[data-testid="phone-session-row"][data-session-id="${id}"]`)).toHaveAttribute('data-state', 'working', { timeout: 12000 })
+            if (scenario === 'working') await expect(warning).toHaveAttribute('data-state', 'working')
+            else {
+                const reply = await page.evaluate(([id, words]) => window.api.sendChatMessage(id, words), [id, words])
+                expect(reply.status).toBe('queued')
+                if (scenario === 'less loss') {
+                    const draft = 'T2199-terminal-draft'
+                    await writeToTerminal(page, id, draft)
+                    await expect.poll(output).toContain(draft)
+                }
+            }
+        }
+        if (scenario === 'shell left') {
+            await writeToTerminal(page, id, '\x03')
+            await writeToTerminal(page, id, "printf '\\nT2199-shell-%s\\n' alive\r")
+            await expect.poll(output, { timeout: 10000 }).toContain('T2199-shell-alive')
+        } else if (scenario === 'less loss') {
+            const first = await end()
+            expect(first.status()).toBe(409)
+            expect(await first.json()).toMatchObject({ error: 'end_loss_draft_queue' })
+            await expect(phone.getByTestId('phone-end-confirm')).toHaveText('End anyway')
+            await page.evaluate(id => window.api.cancelQueuedChat(id), id)
+        } else if (scenario !== 'working') {
+            const first = await end()
+            expect(first.status()).toBe(409)
+            expect(await first.text()).not.toContain(words)
+            await expect(phone.getByTestId('phone-end-sheet')).toContainText(scenario === 'draft' ? /draft/i : /queued/i)
+            expect(storedIds(userDataDir)).toContain(id)
+            await shot(phone, 't2199-' + scenario)
+            await touch('[data-testid="phone-end-cancel"]')
+            await openSheet()
+            expect((await end()).status()).toBe(409)
+            await expect(phone.getByTestId('phone-end-confirm')).toHaveText('End anyway')
+        }
+        expect((await end()).status()).toBe(200)
+        await expect(phone.getByTestId('phone-end-sheet')).toHaveCount(0)
+        await expect.poll(() => storedIds(userDataDir)).toEqual([KEPT])
+    })
+}

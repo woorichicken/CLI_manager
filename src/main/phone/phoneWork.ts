@@ -188,7 +188,8 @@ export class PhoneWorkTurns {
         if (snapshot.unavailable === 'read-failed') return undefined
         if (snapshot.unavailable) return NOTHING
         const tail = snapshot.turns.at(-1)
-        const isBehind = tail?.role === 'user' && !tail.done?.noReply && tail.via?.client !== 'notice'
+        const compacted = snapshot.agent === 'codex' && !!tail?.parts.every((part) => part.kind === 'compact')
+        const isBehind = tail?.role === 'user' && !compacted && !tail.done?.noReply && tail.via?.client !== 'notice'
         if (isBehind) return null
         // masked whole: the line is cut, and a key cut short reads as words
         const text = closingLine(maskText(shownAnswer(snapshot, visibility), this.deps.maskLines))

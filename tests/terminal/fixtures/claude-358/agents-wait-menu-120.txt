@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /tmp/fixture/work
+
+
+❯ fixture-START                                                                                                           
+
+⏺ 2 background agents launched (↓ to manage)
+   ├ Slow job 70
+   └ Slow job 75
+
+⏺ LAUNCHED
+
+✻ Waiting for 2 background agents to finish
+
+
+
+
+
+
+
+
+
+
+
+
+  ❯ /usage (cost)               Show session cost, plan usage, and activity stats
+    /context                    Show what fills the context
+    /resume                     Resume a previous session
+    /doctor                     Health-check your setup and fix issues: installation, unused extensions, duplicated or
+                                bloated memory files, slow hooks, updates, permissions
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ /cost 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+
+  ⏺ main
+  ◯ general-purpose  Slow job 70                                                                                   10s
+  ◯ general-purpose  Slow job 75                                                                                   10s

@@ -598,7 +598,7 @@ test.describe('10: keys typed while the connection is down are refused and the t
         ;(app as any).socket.destroy()
         expect(tm.writeInput('k', 'echo LOST-ONE\r'), 'refused').toBe(false)
         expect(tm.writeInput('k', 'echo LOST-TWO\r'), 'refused').toBe(false)
-        expect(shown.join('').match(/Not sent — the terminal host is reconnecting/g)?.length, 'told once').toBe(1)
+        expect(shown.join('').match(/Not sent — the terminal host is not answering/g)?.length, 'told once').toBe(1)
         await waitFor(() => app.isAttached((tm as any).terminals.get('k')), (c) => c === true, 15_000)
         expect(alive(app.daemon!.pid) && app.daemon!.pid === host, 'the same host').toBe(true)
         tm.writeInput('k', 'echo BACK-$((4+4))\r')

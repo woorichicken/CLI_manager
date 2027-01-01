@@ -5,12 +5,12 @@ import { parseSessionWorkRole } from '../../../../shared/sessionLabels'
 import { useHostCatalogHosts } from '../../hooks/useHostCatalog'
 import { withHostParents } from '../../utils/otherMacs'
 import { useSessionRelations } from '../../hooks/useSessionRelations'
-import { useAllSessionScreenStatuses } from '../../hooks/useSessionScreenStatus'
+import { judgedState, useAllSessionScreenStatuses } from '../../hooks/useSessionScreenStatus'
 import { useBoardPeeks } from '../../hooks/useBoardPeeks'
 import { useBotFaces } from '../../hooks/useBotFaces'
 import { useInbox } from '../../hooks/useInbox'
 import { useYourTurn } from '../../hooks/useYourTurn'
-import { usePageTabFocus } from '../../hooks/usePageTabFocus'
+import { PageTabCovered, usePageTabFocus } from '../../hooks/usePageTabFocus'
 import { sessionForestFor, unlistedSessionIds, withoutThreadSessions } from '../../utils/relatedSessions'
 import { orderForAllSessions, sessionsInSidebarOrder } from '../../utils/sessionNavigation'
 import {
@@ -115,6 +115,7 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
     const { view, onView, scroll } = useWorkView(openedId, running)
     const root = useRef<HTMLDivElement>(null)
     usePageTabFocus(root, active)
+    const covered = React.useContext(PageTabCovered)
 
     const setScope = (next: WorkScope): void => {
         setSavedScope(next)
@@ -157,7 +158,7 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
         setOpenedId(null)
         return openedId !== null
     }
-    const { peekId, show, close, goTo, panelNow } = useBoardPeek({ active, root, find, clearFind, isListed, hasSession: id => sessionById.has(id), onShowSession, onPeekChange, onStepBack: stepBack })
+    const { peekId, show, close, goTo, panelNow } = useBoardPeek({ active, covered, root, find, clearFind, isListed, hasSession: id => sessionById.has(id), onShowSession, onPeekChange, onStepBack: stepBack })
     useBotPanel(active, bots, peekId, cards, show)
     const { turnCards, teamNodes } = useWorkLayout(view, nodes, cards, unlinked, isBot, isLead)
     const openTree = useCallback((id: string, go: boolean) => {
@@ -199,7 +200,7 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
         })
         return [...waiting.filter(question => question.kind === 'screen' && isBot(question.card.id)), ...items, ...waiting.filter(question => question.kind === 'screen' && !isBot(question.card.id))]
     }, [opened, openedCard, itemQuestions, scoped, stateOf, isBot, since, cards])
-    const turns = useMemo(() => workTurns({ ids: scoped, requests, marks, stateOf, isBot, since, now }), [scoped, requests, marks, stateOf, isBot, since, now])
+    const turns = useMemo(() => workTurns({ ids: scoped, requests, marks, stateOf: id => judgedState(statuses.get(id)), isBot, since, now }), [scoped, requests, marks, statuses, isBot, since, now])
 
     const filtered = isFilterActive(filter)
     const counts = useMemo(() => countStates(scoped, stateOf), [scoped, stateOf])

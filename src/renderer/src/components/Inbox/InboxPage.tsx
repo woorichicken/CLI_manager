@@ -199,7 +199,7 @@ function InboxBody({ workspaces, opening, linkSchemes, selection, ...panel }: Bo
                             exited={peek?.state === 'exited'} lastOutputAt={peek?.lastOutputAt} />
                     </div>
                 )}
-                {!selected && narrow && <p className="text-ds-control text-ds-ink-2">No requests. When a session needs you — a sign-in, a review, a question — it shows up here.</p>}
+                {!selected && narrow && <p className="text-ds-control text-ds-ink-2">No requests. An agent that needs you — a sign-in, a review, a decision — sends its request here. A session that asks on its own screen waits under Work.</p>}
             </div>
         </div>
     )

@@ -13,7 +13,7 @@ import type { TerminalManager } from '../TerminalManager'
 import type { TerminalMirror } from '../TerminalMirror'
 import type { PhoneBot, PhoneBotAnswerResponse, PhoneBotOpenResponse, PhoneBotQuestion, PhoneBotTodo, PhoneRemoteBot, PhoneSession, PhoneSessionsResponse, PhoneSessionState, PhoneUsageResponse } from '../../shared/phone'
 import type { AppConfig, Checklist, PhoneSettings, PhoneState, SessionFolder, SessionRelation, SessionScreenStatus, TerminalSession, TerminalTemplate, UserSettings, Workspace, WorkspaceFolder } from '../../shared/types'
-import { visibleAiControl, botsShown, DEFAULT_PHONE, hiddenBotNames } from '../../shared/types'
+import { visibleAiControl, botsShown, DEFAULT_PHONE, drawnState, hiddenBotNames } from '../../shared/types'
 import { remoteBotKey, type RemoteBotHost } from '../../shared/remoteBots'
 import { remoteHostLabel, type RemoteConnectionState } from '../../shared/remoteSession'
 import { chatAgentOf, DEFAULT_QUICK_REPLIES, keepQuickReplyColors, type ChatThread } from '../../shared/conversation'
@@ -21,6 +21,7 @@ import { chatAgentOf, DEFAULT_QUICK_REPLIES, keepQuickReplyColors, type ChatThre
 // sessions List exactly because it is computed by the same code, not a copy of it.
 import { groupBySessionFolder, orderForAllSessions, type SessionEntry } from '../../renderer/src/utils/sessionNavigation'
 import { unlistedSessionIds } from '../../renderer/src/utils/relatedSessions'
+import { runsOnAfterEnd } from '../../renderer/src/utils/endSessionPrompt'
 import { sidebarLeads } from '../../renderer/src/utils/sidebarLeads'
 import { mergedForest } from '../../renderer/src/utils/otherMacs'
 import type { HostReachView } from '../../shared/hostCatalog'
@@ -79,6 +80,7 @@ export interface PhoneSetupDeps {
     writeMemo?(sessionId: string, pages: string[]): boolean
     /** the Control API's close (sidebar, store, relations, inbox follow): false for no such session */
     endSession?(sessionId: string, by: string): boolean
+    endLoss?: PhoneServerDeps['endLoss']
     /** Pin to Top / Unpin (ControlApiService.setSessionPinned — the sidebar follows): false for no such session */
     pinSession?(sessionId: string, pinned: boolean): boolean
     /** the Control API's move into a session folder (by id) or out (`null`): the sidebar follows */
@@ -87,7 +89,7 @@ export interface PhoneSetupDeps {
      * The Mac's reader of session states, the one that also feeds «Your turn»: the ones that are not idle now, and every
      * change for as long as it is followed, beginning with those.
      */
-    screenStatus: { states(): SessionScreenStatus[]; follow(onChange: (changes: SessionScreenStatus[]) => void): () => void }
+    screenStatus: { states(): SessionScreenStatus[]; agentsRun?(sessionId: string): boolean; follow(onChange: (changes: SessionScreenStatus[]) => void): () => void }
     /** The Mac's «Your turn» marks. Absent: no Work on the phone but the list */
     yourTurn?: Pick<YourTurnStore, 'list' | 'check'>
     broadcast(channel: string, payload: unknown): void
@@ -182,7 +184,7 @@ function phoneRemoteBots(hosts: RemoteBotHost[], hidden: string[], ordered: Sess
             if (host.problem || row?.hostState === 'waiting' || row?.hostState === 'failing') {
                 remoteBots.push({ ...item, sessionId: null, unavailable: 'offline' })
             } else if (row) {
-                remoteBots.push({ ...item, sessionId: row.id, state: row.state })
+                remoteBots.push({ ...item, sessionId: row.id, state: drawnState(row.state, row.agentsRun) })
             } else {
                 remoteBots.push({ ...item, sessionId: null, unavailable: sessionId ? 'not_shown' : 'asleep' })
             }
@@ -300,6 +302,8 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                 icon = 'logo'
                 templateLogos[session.templateId] = logo
             } else if (visibleAiControl(session)) icon = 'ai'
+            const isTmuxOutOfReach = session.remote?.tmux !== undefined && (state === 'exited' || hostState !== 'connected')
+            const runsOn = isTmuxOutOfReach ? null : runsOnAfterEnd(session)
             const bot = botOf(session)
             const picture = session.bot ? homes.find((home) => home.name === session.bot)?.picture : undefined
             return {
@@ -310,6 +314,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                 workspaceName: workspace.name,
                 agent,
                 state,
+                ...(deps.screenStatus.agentsRun?.(session.id) ? { agentsRun: true as const } : {}),
                 ...((state === 'idle' || state === 'done') && dot?.noReply ? { noReply: true } : {}),
                 ...(state === 'waiting' && dot?.question ? { question: maskLine(dot.question) } : {}),
                 ...(state === 'error' && dot?.error ? { error: maskLine(dot.error) } : {}),
@@ -317,6 +322,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                 ...(folderId ? { sessionFolderId: folderId } : {}),
                 ...(session.remote ? { host: remoteHostLabel(session.remote.host), ...(hostState ? { hostState } : {}) } : {}),
                 ...(session.remote?.hostOwned ? { hostOwned: true as const } : {}),
+                ...(runsOn ? { runsOn: maskLine(runsOn) } : {}),
                 ...(session.isPinned ? { pinned: true } : {}),
                 ...(session.tags?.length ? { tags: session.tags.map(maskLine) } : {}),
                 ...(filledMemoPages(session) > 0 ? { memoPages: filledMemoPages(session) } : {}),
@@ -348,7 +354,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                 const todo = openItemCount(items, bot.name) - needsYou
                 if (!own) return { ...shown, sessionId: null, needsYou, todo }
                 const state = phoneSessionState(deps.terminals.hasTerminal(own.session.id), deps.mirror.hasExited(own.session.id), dots.get(own.session.id))
-                return { ...shown, sessionId: own.session.id, state, needsYou, todo }
+                return { ...shown, sessionId: own.session.id, state: drawnState(state, deps.screenStatus.agentsRun?.(own.session.id)), needsYou, todo }
             })
         }
         return {
@@ -588,7 +594,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         ...(deps.plugins ? { pluginMentions: deps.plugins.mentions, pluginTriggers: deps.plugins.triggers } : {}),
         ...(deps.renameSession ? { renameSession: deps.renameSession } : {}),
         ...(deps.writeMemo ? { writeMemo: deps.writeMemo } : {}),
-        ...(deps.endSession ? { endSession: deps.endSession } : {}),
+        ...(deps.endSession ? { endSession: deps.endSession, endLoss: deps.endLoss } : {}),
         ...(deps.pinSession ? { pinSession: deps.pinSession } : {}),
         ...(deps.moveSessionToFolder ? { moveSessionToFolder: deps.moveSessionToFolder } : {}),
         ...(deps.bots ? { botQuestions, botUpNext, botSentAnswers, openBot, answerBotItem, botPicture } : {}),

@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /tmp/fixture/work
+
+
+❯ fixture-START                                                                                                           
+
+⏺ 2 background agents launched (↓ to manage)
+   ├ Slow job 70
+   └ Slow job 75
+
+⏺ LAUNCHED
+
+✻ Waiting for 2 background agents to finish
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+!  
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ! for shell mode
+
+  ⏺ main
+  ◯ general-purpose  Slow job 70                                                                                   10s
+  ◯ general-purpose  Slow job 75                                                                                   10s

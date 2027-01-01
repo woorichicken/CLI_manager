@@ -3,6 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { closeApp, launchAppWithWorkspaces, type LaunchResult, REPO_ROOT, resizeMainWindow, setMainWindowSeen, termText, writeToTerminal } from './helpers'
+import { rowsStandStill } from './fixtures/phone-rows'
 
 /**
  * T243 — the phone list's status summary (agent visualisation ②, the backlog's phone gap), in the app.
@@ -187,6 +188,7 @@ test('T243 app: the phone list\'s status line counts, filters, keeps its filter 
     // the filter stays when a tap on a row closes the drawer and the ☰ opens it again (page memory, not stored)
     await tap(cdp, phone, pillSel('waiting'))
     await expect.poll(() => rowIds(phone)).toEqual([ASK_A, ASK_N])
+    await rowsStandStill(phone)
     await tap(cdp, phone, row(ASK_N))
     await expect(phone.getByTestId('phone-session')).toHaveAttribute('data-session-id', ASK_N, { timeout: 10_000 })
     await tap(cdp, phone, '[data-testid="phone-menu-button"]')

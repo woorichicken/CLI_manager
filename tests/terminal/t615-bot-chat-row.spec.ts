@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { execFileSync } from 'child_process'
+import { execFileSync, spawn } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -250,6 +250,7 @@ test.describe('T615 a bot is one row you talk to', () => {
             return file ? path.join(projectDir('fresh'), file) : ''
         }
         await expect.poll(() => userTexts(freshRecord()), { timeout: 15_000 }).toEqual([withBotPreamble('fresh', 'first words')])
+        expect((await screenOf(freshSession.id)).replace(/\s/g, '')).toContain(`--session-id${path.basename(freshRecord(), '.jsonl')}`)
         await expect.poll(() => botSession('fresh')?.botPreamble ?? null).toBeNull()
         const mark = freshChat.getByTestId('chat-bot-preamble-mark')
         await expect(mark).toHaveCount(1, { timeout: 20_000 })
@@ -636,4 +637,16 @@ test.describe('T615 a bot is one row you talk to', () => {
         await shot(page, 'narrow-390')
         expect(ctx.pageErrors).toEqual([])
     })
+})
+
+test('T615 the stand-in agent takes no option of its own from the words after `--`', async () => {
+    const mock = path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock.cjs')
+    const child = spawn('python3', [path.join(REPO_ROOT, 'tests/terminal/fixtures/shell-pty.py'), process.execPath, mock, '--', '--agent', 'codex'])
+    let shown = ''
+    child.stdout.on('data', (data) => { shown += String(data) })
+    try {
+        await expect.poll(() => /\w+ \w+ \(mock\)/.exec(shown)?.[0]).toBe('Claude Code (mock)')
+    } finally {
+        child.stdin.end()
+    }
 })

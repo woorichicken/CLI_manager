@@ -69,6 +69,22 @@ checklist a lead made on one Mac is not in another's header.
    **Reading an inbox request is the one edit that is repeated:** it counts here at once and is told to its Mac until that
    Mac's copy says read (`inboxReadsElsewhere`), with the time the request had when it was seen instead of `rev`. Marking
    twice changes nothing, and a Mac that was off must not ring again for what the person has dealt with.
+   The check beside an unread request calls the same `markInboxRead` as Mark as read. The request moves
+   straight to Read without changing the selection or draft. Below 150px of usable width the checks disappear
+   and the person can open a request and choose Mark as read. On the Mac, Clear read sits to the right of
+   Read (n) or wraps below it. The first press shows Click again without moving the button or the rows
+   below it. The tooltip and accessible name say Click again to clear. The second click of a double-click
+   and repeating Enter do not count. After three seconds a press starts a new confirmation even if the
+   timer is late. Confirmation also ends on blur or when this window receives a change to the read list.
+   The main process batches updates from other Macs for 50 ms. A separate press within three seconds
+   uses the existing Clear read action, which removes every request marked read when the main process
+   handles it, including those hidden by a filter or not yet shown as read in this window.
+   Like opening a row or checking it on a phone, a click as
+   the list shifts acts on the request now under the pointer, and a checked request stays in Read (n).
+   A mouse check keeps input focus and only the first click of that double-click counts.
+   A keyboard check focuses the list. Pressing Enter again does nothing, even if the save failed.
+   Down goes to the row at the checked position or the last visible row if that position is gone.
+   Up goes to the last visible row.
 6. **Notices are the exception: every Mac delivers, each into its own sessions.**
    - The Mac that makes a notice sends it to each chosen Mac **directly**, under one notice id. It is never passed on by
      a third Mac: a notice is typed into an agent's input, and anyone holding a token can put a row of another owner
@@ -94,6 +110,33 @@ checklist a lead made on one Mac is not in another's header.
 ## Checklist stars across versions
 
 The owner stores `starred`. A star changes only `rev`, so an open title, tag or deadline edit keeps its `headRev`. A star alone needs no revision. A mixed edit still checks `headRev`. An unstarred list keeps its previous revision format. If a relay drops the field, keep the last value with `starPending` until an owner advertising `shared.checklistStars` can restore it at the same version and revision, including `false`. Check support separately from tags and refuse the whole edit on older owners.
+
+## Item deadlines across versions
+
+An item's `due` is in its item revision only when it has one, so items without keep theirs. An older app sends only the
+fields it changes, so its edits leave a deadline alone. It drops one it is sent and still answers OK, so the owner's
+`checklist-item-due` feature is read before each write of one.
+
+**Between Macs a deadline travels beside its item, not on it.** An older app passes an item on without the field and with
+its version, which then counts as held: no later exchange brings the field. Asking the owner again from before the first
+gap, as tags and stars do, does not end when that gap is more than one exchange away, and never reaches a Mac behind a
+relay. So `shared.dues` is an exchange of its own: `{ kind: 'checklist-item-due', id, due }` for each item that has one,
+versioned by the owner's counter, with its own `holds`, pages, «gone» marks and limits — a second `SharedItemStore`.
+
+- An older app neither reads nor sends `dues`, so nothing is ever counted as held through it. Items pass through it as
+  before. Once it is updated, what it lacks is asked for and passed on; the owner changes nothing.
+- A deadline taken off is a «gone» mark, as a removed item is. One that does not read is left out, never «taken off».
+- They are kept in `shared-items.json` under `dues`. An older app that writes that file drops them: they are asked for
+  again, and an owner's own start over above its counter, so no old one comes back.
+- An owner that went back to an older app says nothing of its deadlines, itself or in its whole answer: they are asked of
+  the other Macs, though its items are read from it, and the copy's stay on screen. Only `null` takes one off.
+  No deadline is edited on such an answer: pressing one says the owner's app is older and reads the owner again.
+- What is shown is the last deadline heard of. Another Mac's item is edited only as its Mac gave it whole, never from the
+  copy, so no revision is needed on the deadline.
+- On this Mac the field sends the deadline it was opened on, and main refuses when the item has another one by then.
+
+A page can bring new items before the marks of those they replaced. One owner may have twice `SHARED_ITEMS_MAX` live here
+until the next page; with the limit itself, the new ones were dropped and counted as held.
 
 ## 2026-12-28 · Checklist tags across versions
 

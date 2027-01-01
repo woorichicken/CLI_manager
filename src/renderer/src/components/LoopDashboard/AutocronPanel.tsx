@@ -23,6 +23,29 @@ import { ownerCronKey, useSharedCrons } from '../../hooks/useSharedCrons'
  * or type into a promoted /loop. Same jobs as the Control API `/v1/crons`.
  */
 
+const FORM_LABELS = new Map(Object.entries({
+    name: 'Name', prompt: 'Prompt', schedule: 'When', agent: 'Agent', template: 'Template', cwd: 'Folder', loopProjectId: 'Loop', bot: 'Bot', ownerBot: 'Belongs to'
+}))
+
+const FORM_NEEDS = new Map([
+    ['a "new" job needs agent (e.g. "claude") or template', 'A new session needs an agent, like claude, or a template'],
+    ['a "new" job needs cwd (the folder to open the session in)', 'A new session needs a folder to open in'],
+    ['an "attach" job needs loopProjectId (a project in the Loop Dashboard)', 'Pick the loop to type into'],
+    ['a "bot" job needs bot (a bot\'s name: lowercase letters, digits and dashes)', 'Pick the bot to wake']
+])
+
+function inFormWords(error: string, macName: string): string {
+    const fromMac = macName && error.startsWith(`${macName}: `) ? `${macName}: ` : ''
+    const refusal = error.slice(fromMac.length)
+    const needs = FORM_NEEDS.get(refusal)
+    if (needs) return fromMac + needs
+    const missing = /^cwd: there is no folder (.*) on this Mac$/s.exec(refusal)
+    if (missing) return `Folder: there is no ${missing[1]} on ${macName || 'this Mac'}`
+    const field = /^(\w+)(?=: | is required(?:$| \()| is limited to \d+ characters$)/.exec(refusal)?.[1] ?? ''
+    const label = FORM_LABELS.get(field)
+    return label ? fromMac + label + refusal.slice(field.length) : error
+}
+
 const PRESETS: Array<{ label: string; schedule: string }> = [
     { label: 'Every day 08:00', schedule: '0 8 * * *' },
     { label: 'Weekdays 09:00', schedule: '0 9 * * 1-5' },
@@ -71,7 +94,9 @@ export function runDetail(run: CronRun): string {
         run.trigger === 'manual' ? 'manual' : run.trigger === 'caught-up' ? `late, ran at ${formatWhen(run.at)}` : '',
         run.missedCount > 0 ? `${run.missedCount} earlier folded in` : '',
         run.note ?? '',
-        run.closedAt !== undefined ? `closed when done, ${formatWhen(run.closedAt)} — Resume opens the conversation again` : ''
+        run.closedAt === undefined ? '' : run.status === 'failed'
+            ? `closed, ${formatWhen(run.closedAt)} — Resume reopens the failed conversation`
+            : `closed when done, ${formatWhen(run.closedAt)} — Resume opens the conversation again`
     ].filter(Boolean).join(' · ')
 }
 
@@ -409,7 +434,7 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
                     </div>
                 </div>
 
-                {error && <p className="text-xs text-ds-danger" data-testid="autocron-error">{error}</p>}
+                {error && <p className="text-xs text-ds-danger" data-testid="autocron-error">{inFormWords(error, pickedName)}</p>}
                 <div className="flex flex-wrap gap-2">
                     {/* A new job is saved and run once by default, so the person sees it work before
                         the first scheduled time. Editing is not a reason to run again — Save only. */}
@@ -452,9 +477,9 @@ interface DetailProps {
     onShowLoop: (loopProjectId: string) => void
 }
 
-/** The run «Chat» opens on by default: the newest one whose session is still open (any, before the first read). */
-function newestSessionRun(runs: CronRun[], openSessionIds: Set<string> | null): CronRun | undefined {
-    return runs.find((run) => run.status === 'started' && run.sessionId && (!openSessionIds || openSessionIds.has(run.sessionId)))
+/** The run «Chat» opens on by default: the newest one whose session is still open (any, before the first read), a failed one resumed included. */
+export function newestSessionRun(runs: CronRun[], openSessionIds: Set<string> | null): CronRun | undefined {
+    return runs.find((run) => (run.status === 'started' || run.conversation) && run.sessionId && (!openSessionIds || openSessionIds.has(run.sessionId)))
 }
 
 function CronDetail({ cron, runs, onEdit, runOnOpen, onRanOnOpen, onShowLoop }: DetailProps) {

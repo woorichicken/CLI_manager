@@ -71,11 +71,12 @@ interface LookedAt {
     key: string | null
     onMac: string | null
     tag: string | null
+    query: string
 }
 
 let lookedAt: LookedAt | null = null
 const lookedAtListeners = new Set<() => void>()
-const readLookedAt = (): LookedAt => (lookedAt ??= { key: readLastViewed(), onMac: null, tag: null })
+const readLookedAt = (): LookedAt => (lookedAt ??= { key: readLastViewed(), onMac: null, tag: null, query: '' })
 
 function changeLookedAt(change: Partial<LookedAt>): void {
     lookedAt = { ...readLookedAt(), ...change }
@@ -90,6 +91,7 @@ function subscribeLookedAt(listener: () => void): () => void {
 
 const selectChecklist = (key: string): void => changeLookedAt({ key })
 const showTag = (tag: string | null): void => changeLookedAt({ tag })
+const showFound = (query: string): void => changeLookedAt({ query })
 const showMac = (onMac: string | null): void => changeLookedAt({ onMac })
 
 export function openChecklistsTab(): void {
@@ -97,7 +99,7 @@ export function openChecklistsTab(): void {
 }
 
 export function requestShowChecklist(id: string): void {
-    changeLookedAt({ key: id, onMac: null, tag: null })
+    changeLookedAt({ key: id, onMac: null, tag: null, query: '' })
     openChecklistsTab()
 }
 
@@ -120,7 +122,7 @@ function itemOfCopy(copy: SharedChecklistItem): ChecklistItem {
         id: copy.id, text: copy.text, createdAt: 0,
         ...(copy.doneAt !== null ? { doneAt: copy.doneAt } : {}), ...(status ? { status } : {}),
         ...(copy.assignee ? { assignee: copy.assignee.kind === 'bot' ? { kind: 'bot', name: copy.assignee.id } as const : { kind: 'session', id: copy.assignee.id } as const } : {}),
-        ...(copy.wait ? { wait: copy.wait } : {}), ...(copy.ask ? { ask: { ...(copy.ask.id ? { id: copy.ask.id } : {}), text: copy.ask.text, replies: copy.ask.replies, at: copy.ask.at } } : {}),
+        ...(copy.wait ? { wait: copy.wait } : {}), ...(copy.due ? { due: copy.due } : {}), ...(copy.ask ? { ask: { ...(copy.ask.id ? { id: copy.ask.id } : {}), text: copy.ask.text, replies: copy.ask.replies, at: copy.ask.at } } : {}),
         ...(copy.answer ? { answer: { text: copy.answer, at: 0, client: '', recordedInSession: copy.recordedInSession } } : {})
     }
 }
@@ -187,6 +189,9 @@ export interface CurrentChecklist {
     onMac: string | null
     tag: string | null
     setTag: (tag: string | null) => void
+    /** Typed in the tab's find field, which narrows its list: neither `checklists` nor `current`. */
+    query: string
+    setQuery: (query: string) => void
     setOnMac: (macId: string | null) => void
     /** Position of `current` from 0, -1 when there is none. */
     index: number
@@ -204,7 +209,7 @@ export interface CurrentChecklist {
 export function useCurrentChecklist(viewedWorkspaceId?: string): CurrentChecklist {
     const own = useChecklists()
     const elsewhere = useSyncExternalStore(subscribeOthers, () => others)
-    const { key: lastViewed, onMac: pickedMac, tag } = useSyncExternalStore(subscribeLookedAt, readLookedAt)
+    const { key: lastViewed, onMac: pickedMac, tag, query } = useSyncExternalStore(subscribeLookedAt, readLookedAt)
     // a Mac that left the list takes its filter along
     const onMac = pickedMac === 'this' && elsewhere.macs.length > 0 ? 'this' : elsewhere.macs.some((mac) => mac.id === pickedMac) ? pickedMac : null
     const all = useMemo<HeaderChecklist[]>(() => inListOrder([...own, ...elsewhere.checklists]), [own, elsewhere])
@@ -243,5 +248,5 @@ export function useCurrentChecklist(viewedWorkspaceId?: string): CurrentChecklis
         [checklists, index]
     )
 
-    return { checklists, all, current: index >= 0 ? checklists[index] : null, index, page, select: selectChecklist, macs: elsewhere.macs, onMac, setOnMac: showMac, tag, setTag: showTag }
+    return { checklists, all, current: index >= 0 ? checklists[index] : null, index, page, select: selectChecklist, macs: elsewhere.macs, onMac, setOnMac: showMac, tag, setTag: showTag, query, setQuery: showFound }
 }

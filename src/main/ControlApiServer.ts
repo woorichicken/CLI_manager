@@ -12,7 +12,7 @@ import { ControlApiError, ControlApiService, ControlApiStore } from './ControlAp
 import { AGENT_STARTING_CODE } from './remoteResume'
 import { CRON_MADE_IN_WINDOW, CronChangedError, type CronRunExpectation, type CronService } from './CronService'
 import type { StatusService } from './statusCommand'
-import { CHECKLIST_STAR_FEATURE, CHECKLIST_TAGS_FEATURE } from '../shared/sharedChecklists'
+import { CHECKLIST_ITEM_DUE_FEATURE, CHECKLIST_STAR_FEATURE, CHECKLIST_TAGS_FEATURE } from '../shared/sharedChecklists'
 import { CRON_OWNER_BOT_FEATURE, type CronInput } from '../shared/autocron'
 import { handleMcpBody } from './controlApiMcp'
 import { FORWARDED_HEADER } from './RemoteControlApi'
@@ -486,18 +486,20 @@ export class ControlApiServer {
         const checklistNow = ({ checklist }: Record<string, string>): string => service.checklistRev(checklist)
         // a checklist of another Mac: the same call there, once
         const orOwner = (handler: JsonHandler): JsonHandler => async (ctx) => {
+            // an empty revision is none, on the Mac that has it and on the one that passes the call on
+            ctx.query.delete('rev', '')
             const method = ctx.method as 'GET' | 'POST' | 'DELETE'
             const rest = (ctx.path ?? '').split('/').slice(4).join('/')
             const there = await service.onChecklistOwner(ctx.params.checklist, (id) => ({
                 method, client: ctx.client, path: `/v1/checklists/${id}${rest ? `/${rest}` : ''}`,
-                ...(method === 'POST' ? { body: ctx.body.ask && ctx.caller ? { ...ctx.body, ...service.askerHere(ctx.caller) } : ctx.body } : {}), ...(ctx.query.get('rev') ? { rev: ctx.query.get('rev')! } : {})
+                ...(method === 'POST' ? { body: ctx.body.ask && ctx.caller ? { ...ctx.body, ...service.askerHere(ctx.caller) } : ctx.body } : {}), ...(ctx.query.has('rev') ? { rev: ctx.query.get('rev')! } : {})
             }), ctx.forwarded)
             return there ? there.body : handler(ctx)
         }
         const itemNow = ({ checklist, item }: Record<string, string>): string => service.checklistItemRev(checklist, item)
         return [
             route('GET', '/v1/health', () => ({
-                ok: true, app: 'CLI Manager', version: this.options.appVersion, features: ['cron-run-expect', CHECKLIST_TAGS_FEATURE, CHECKLIST_STAR_FEATURE, CRON_OWNER_BOT_FEATURE, 'input-require-agent', NOTICE_REPLY_FEATURE, ...FIRST_PROMPT_FEATURES]
+                ok: true, app: 'CLI Manager', version: this.options.appVersion, features: ['cron-run-expect', CHECKLIST_TAGS_FEATURE, CHECKLIST_STAR_FEATURE, CHECKLIST_ITEM_DUE_FEATURE, CRON_OWNER_BOT_FEATURE, 'input-require-agent', NOTICE_REPLY_FEATURE, ...FIRST_PROMPT_FEATURES]
             })),
             route('POST', HOST_CATALOG_ROUTE, ({ body }) => service.exchangeHostCatalog(body)),
             route('GET', '/v1/workspaces', ({ query }) => service.listWorkspaces(query.get('query') ?? undefined)),
@@ -521,7 +523,7 @@ export class ControlApiServer {
                     tag: query.get('tag') || undefined
                 }))
             }),
-            route('POST', '/v1/sessions', ({ body, client, caller }) =>
+            route('POST', '/v1/sessions', ({ body, client, caller, signal }) =>
                 service.openSession({
                     path: optionalString(body, 'path'),
                     workspaceId: optionalString(body, 'workspaceId'),
@@ -539,6 +541,8 @@ export class ControlApiServer {
                     tags: body.tags,
                     host: optionalString(body, 'host'),
                     remoteCwd: optionalString(body, 'remoteCwd'),
+                    sendCode: optionalBoolean(body, 'sendCode'),
+                    signal,
                     client,
                     caller
                 })
@@ -691,7 +695,7 @@ export class ControlApiServer {
                 service.releaseSession(params.id)
                 return { ok: true }
             }),
-            route('POST', '/v1/sessions/:id/close-owned-work', ({ params, caller }) => service.closeOwnedWork(params.id, caller)),
+            route('POST', '/v1/sessions/:id/close-owned-work', async ({ params, caller }) => service.closeOwnedWork(params.id, caller, await service.agentsLeft(params.id))),
             route('DELETE', '/v1/sessions/:id', async ({ params, query }) => {
                 const handTo = query.get('handTo') ?? undefined
                 const result = query.get('refuseDraft') === '1'
@@ -869,17 +873,18 @@ export class ControlApiServer {
                 route('POST', '/v1/checklists/:checklist/items', ({ params, body }) =>
                     service.addChecklistItems(
                         params.checklist,
-                        body.items ?? (typeof body.text === 'string' ? { text: body.text, assignee: body.assignee, doneMeans: body.doneMeans } : body.text)
+                        body.items ?? (typeof body.text === 'string' ? { text: body.text, assignee: body.assignee, doneMeans: body.doneMeans, due: body.due } : body.text)
                     )
                 ),
-                route('POST', '/v1/checklists/:checklist/items/:item', onRev(itemNow, ({ params, body, caller, forwarded }) => ({
-                    checklist: service.updateChecklistItem(
+                route('POST', '/v1/checklists/:checklist/items/:item', onRev(itemNow, ({ params, body, caller, forwarded }) => {
+                    const checklist = service.updateChecklistItem(
                         params.checklist,
                         params.item,
-                        { text: body.text, done: body.done, assignee: body.assignee, status: body.status, doneMeans: body.doneMeans, wait: body.wait, ask: body.ask },
+                        { text: body.text, done: body.done, assignee: body.assignee, status: body.status, doneMeans: body.doneMeans, wait: body.wait, due: body.due, ask: body.ask },
                         forwarded ? service.askerElsewhere(body.askedBy, body.askedOn) : caller
                     )
-                }))),
+                    return { checklist, itemRev: service.checklistItemRev(checklist.id, params.item) }
+                })),
                 route('POST', '/v1/checklists/:checklist/items/:item/answer', onRev(itemNow, ({ params, body, client, caller }) => {
                     service.answerChecklistItem(params.checklist, params.item, body.text, client, { itemId: body.itemId, askId: body.askId })
                     const { wake } = service.startWakeAfterAnswer(params.checklist, typeof body.itemId === 'string' ? body.itemId : params.item, client, caller)

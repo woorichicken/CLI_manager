@@ -8,6 +8,7 @@ import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainW
  * T92 — phone-fixes round 2 (11-05): what a person reported using the phone, against the real app.
  * Touch phone (CDP 390×844, scale 3), let in as the owner the way `tailscale serve` does it.
  *
+ *  - def19b41 what the drawer covers is frosted
  *  - ede4906a the drawer is opaque · b85fc49b it opens where it was scrolled
  *  - 2be8b580 a wide table scrolls sideways instead of squeezing words to letters
  *  - 4030a994 a skill typed in the box reads blue · d50fe2b7 the `/` menu puts Claude's most used first
@@ -141,6 +142,8 @@ test('T92 the drawer is opaque and opens where it was scrolled (ede4906a · b85f
     await shot(phone, 't92-drawer-390')
     const background = await phone.getByTestId('phone-sidebar').evaluate((el) => getComputedStyle(el).backgroundColor)
     expect(background, 'no see-through drawer').toBe('rgb(252, 252, 252)')
+    const cover = await phone.getByTestId('phone-scrim').evaluate((el) => getComputedStyle(el).backdropFilter)
+    expect(cover, 'the session behind the drawer is frosted (def19b41)').toMatch(/^blur\([1-9]\d*px\)$/)
 
     // close (the scrim) and open again: the same place, not the top
     await tapScrim(cdp, phone)

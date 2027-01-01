@@ -182,6 +182,54 @@ needs ssh access and, to survive a dropped connection, tmux.
   pulsing dot while it waits to reconnect (대기, the session keeps running there), red when ssh never got through. The Control API takes `host` /
   `remoteCwd` on open (MCP `host` / `remote_cwd`) and reports `remote` on every session.
 
+### Send this project's code (2026-12-30)
+
+For a **new ssh + tmux session** the person can send the Git workspace's current commit. New session
+shows the commit, the number of uncommitted files left behind, the destination and the exclusions
+before Create. The full exclusion list scrolls by keyboard. After a failed transfer a fresh
+preview names a new folder. A different HEAD requires the person to select the commit again. The sender streams the original Git blobs
+over ssh. The host needs Python 3 and tmux. It needs no repository account.
+Cancel closes the dialog and stops only its upload. A disconnected REST or MCP caller
+also cancels its pending transfer. Neither cancellation nor failure creates a
+session. The sender stops after 60 seconds without progress. Compressed writes and the host's
+progress reports while unpacking both restart the clock.
+
+This copy has **no Git history**. The host receives the committed bytes and executable flags,
+including archives, media and Git LFS pointer files. The app creates relative links that stay in
+the project after writing all files. Submodules, absolute links and links leaving the tree stay behind.
+Only the file's own name is checked. The app excludes `.env` and `.env.*` except names ending in
+`.example`, `.sample` or `.template`. It also excludes `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`,
+`*.pem`, `*.p12`, `*.pfx` and `*.key`. Above 128 MiB in total before compression the switch shows
+the size and refuses the transfer. There is no individual file limit.
+
+Content checks silently dropped working source files. Review the commit and command before sending
+them to a trusted host. The app does not scan their contents for secrets.
+
+The host resolves its home directory once and creates `~/.climanager/work/<id>/project`
+exclusively. It refuses links in the directory chain under home. After all links are present
+it checks their resolved destinations on the host file system. A name collision or a link out of
+the project stops the transfer and the app names the entry. The owner marker is written last.
+A failed transfer may leave a folder but starts no command.
+
+The launcher checks the marker before entering tmux and again in the pane. It claims the
+command once and runs it directly on the pane's terminal so job control, window size and
+input handling work like other remote sessions. `tmux pipe-pane` copies the output into a
+new `run.log` (0600) beside `project`. The writer checks the file identity before appending.
+The launcher records the exit code and prints `Finished`. It waits up to ten seconds for
+that line in the log before closing the pipe and leaving a shell. The app never fetches the log.
+If a new pane finds a previous start, it reports the result or says there is none and leaves
+a shell. The command never runs again. A plain shell has no command log or exit code.
+
+Sending to 2, 5 or 10 hosts takes 2, 5 or 10 uploads of the compressed snapshot, one per creation.
+Pending results add the folder and marker ids to the existing transcript poll and at most
+` exit=255` per reply row, with zero extra ssh calls per round. The Mac saves the first result in
+`remote.code` and stops asking. Ordinary sessions omit this field.
+
+Closing ends tmux as usual and **leaves the folder and log**. A clean Git status would miss ignored
+test results and render output. Revisit deletion only with an explicit choice and a way to verify
+ownership and preserve work. To disable transfers, remove the creation option and keep the marker
+check for existing sessions so reconnecting cannot run their commands again.
+
 ## Consequences
 
 - Works today against any machine the person can ssh to, Mac or Linux, with no install of ours. The Mac mini needed only
@@ -211,6 +259,8 @@ Reverting the merge removes the feature; nothing outside this machine's app data
 
 ## Verification
 
+- `tests/terminal/t2055-*.spec.ts` covers the dialog, committed files, interrupted transfers, ownership,
+  reconnecting, full output, exit codes and keeping results through REST and MCP.
 - `tests/terminal/t238-remote-session-phone.spec.ts` — a phone (CDP 390, touch): the host tag on the row and header,
   the remote conversation in the phone's Chat (sent, answered), and the tag turning to waiting when the connection drops.
 

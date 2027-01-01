@@ -107,8 +107,13 @@ function WebLink({ href, className, children }: { href: string; className?: stri
     )
 }
 
+interface LinkedTextProps {
+    text: string
+    picture?: (path: string, index: number) => ReactNode
+}
+
 /** `text` with the file paths and session links in it as links (`saved to docs/demo.mp4`). Plain where nothing can open one. */
-export function LinkedText({ text }: { text: string }) {
+export function LinkedText({ text, picture }: LinkedTextProps) {
     const actions = useChatActions()
     const openSession = actions?.openSessionLink
     if (openSession && text.includes('climanager://')) {
@@ -117,28 +122,37 @@ export function LinkedText({ text }: { text: string }) {
             return (
                 <>
                     {parts.map((part, index) =>
-                        typeof part === 'string' ? <FilePathText key={index} text={part} /> : <SessionLinkButton key={index} uri={part.sessionLink} code={false} open={openSession} />
+                        typeof part === 'string' ? <FilePathText key={index} text={part} picture={picture} afterSession={index > 0} /> : <SessionLinkButton key={index} uri={part.sessionLink} code={false} open={openSession} />
                     )}
                 </>
             )
         }
     }
-    return <FilePathText text={text} />
+    return <FilePathText text={text} picture={picture} />
 }
 
-function FilePathText({ text }: { text: string }) {
+function FilePathText({ text, picture, afterSession }: LinkedTextProps & { afterSession?: boolean }) {
     const actions = useChatActions()
     if (!actions?.canOpenPaths || text.length > FILE_LINK_LIMIT) return <>{text}</>
     const parts = splitFilePaths(text)
     if (parts.length === 1 && typeof parts[0] === 'string') return <>{text}</>
     if (parts.filter((part) => typeof part !== 'string').length > FILE_LINK_COUNT) return <>{text}</>
-    return (
-        <>
-            {parts.map((part, index) =>
-                typeof part === 'string' ? <span key={index}>{part}</span> : <FilePathLink key={index} path={part.path} code={false} open={actions.openPath} title={actions.openTitle(part.path)} />
-            )}
-        </>
-    )
+    const nodes: ReactNode[] = []
+    parts.forEach((part, index) => {
+        if (typeof part === 'string') {
+            nodes.push(<span key={index}>{part}</span>)
+            return
+        }
+        const link = <FilePathLink key={index} path={part.path} code={false} open={actions.openPath} title={actions.openTitle(part.path)} />
+        const previous = parts[index - 1]
+        const marked = typeof previous === 'string' && previous.endsWith('@')
+        // Keep an upload's @ beside its wrapping link, outside the click target.
+        if (marked) nodes[index - 1] = <span key={index - 1}>{previous.slice(0, -1)}</span>
+        const fallback = marked ? <span key={index} className="chat-upload-link">@{link}</span> : link
+        const upload = marked && (/\s@$/.test(previous) || (!afterSession && index === 1 && previous === '@'))
+        nodes.push(upload ? picture?.(part.path, index) ?? fallback : fallback)
+    })
+    return <>{nodes}</>
 }
 
 /** `interactive` is false inside a link label: nothing clickable nests in another. */

@@ -47,7 +47,7 @@ function BranchRow({ row, words, ...props }: WorkRowProps & { row: Branch; words
     const { bot } = row
     if (!bot) return null
     const { name, displayName, picture } = bot.face
-    const isWaking = bots.opening === name
+    const isWaking = bots.opening.has(name)
     return (
         <>
             <button type="button" className="phone-row phone-bot-row" data-testid="phone-work-asleep" data-bot={name} disabled={isWaking} onClick={() => void bots.press({ name, sessionId: null })}>
@@ -58,7 +58,7 @@ function BranchRow({ row, words, ...props }: WorkRowProps & { row: Branch; words
                     <span className="phone-row-meta phone-bot-sub">{isWaking ? 'Waking…' : canDrive ? 'Asleep — tap to talk' : 'Asleep'}{bot.toDo > 0 ? ` · ${bot.toDo} to do` : ''}</span>
                 </span>
             </button>
-            {bots.problem?.bot === name && <p className="phone-bot-problem" role="alert">{bots.problem.text}</p>}
+            {bots.problems.has(name) && <p className="phone-bot-problem" role="alert">{bots.problems.get(name)}</p>}
         </>
     )
 }

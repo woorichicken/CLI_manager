@@ -15,5 +15,5 @@ export function ScopeButton({ selected, children, ...props }: ComponentProps<'bu
 }
 
 export function WaitingCount(props: ComponentProps<'span'>) {
-    return <span {...props} className="grid h-[18px] min-w-[18px] place-items-center rounded-full bg-amber-400 px-1 font-semibold tabular-nums text-stone-900" />
+    return <span {...props} className="grid h-[18px] min-w-[18px] shrink-0 place-items-center rounded-full bg-amber-400 px-1 font-semibold tabular-nums text-stone-900" />
 }

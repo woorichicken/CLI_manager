@@ -7,7 +7,8 @@
  * thing as before.
  */
 
-import type { SessionRelation, Workspace, WorkspaceFolder } from '../../../shared/types'
+import { remoteCodeFolder, remoteCodeLog, remoteHostLabel } from '../../../shared/remoteSession'
+import type { SessionRelation, TerminalSession, Workspace, WorkspaceFolder } from '../../../shared/types'
 import { sessionsBelow, unlistedSessionIds } from './relatedSessions'
 import { sessionsInSidebarOrder } from './sessionNavigation'
 
@@ -33,45 +34,107 @@ export function countHiddenBelow(relations: SessionRelation[], sessionId: string
     return sessionsBelow(relations, sessionId, entries).filter(row => row.session.putAway).length
 }
 
+type EndingSession = Pick<TerminalSession, 'name' | 'remote' | 'fromOtherMac'>
+
+/** Where a session goes on after it is ended here: on the Mac that owns it, for the Mac that opened it, or in the person's own tmux. */
+export function runsOnAfterEnd({ remote, fromOtherMac }: Omit<EndingSession, 'name'>): string | null {
+    if (fromOtherMac) return `for ${fromOtherMac.from}`
+    if (remote?.hostOwned) return `on ${remoteHostLabel(remote.host)}`
+    if (remote?.tmux?.socket === 'default') return `in tmux on ${remoteHostLabel(remote.host)}`
+    return null
+}
+
+const countGoingOn = (sessions: readonly EndingSession[]): number => sessions.filter((session) => runsOnAfterEnd(session) !== null).length
+const leaveUnstopped = (going: number): string => `${going} of them ${going === 1 ? 'leaves the list and is' : 'leave the list and are'} not stopped`
+
+function endAllLine(all: string, endedGoesOn: boolean, below: readonly EndingSession[], count: number): string {
+    const [it, they] = count === 1 ? ['it', 'it'] : ['them', 'they']
+    const going = countGoingOn(below)
+    const too = endedGoesOn ? '' : ' too'
+    if (going === 0) return `${all} stops whatever runs in ${it}${too}.`
+    if (going === count) return `${all} takes ${it} off the list too; ${they} ${count === 1 ? 'is' : 'are'} not stopped.`
+    return `${all} stops whatever runs in them${too}, but ${leaveUnstopped(going)}.`
+}
+
+export function terminateAllPrompt(sessions: readonly (EndingSession & Pick<TerminalSession, 'putAway'>)[], running: boolean): { title: string; message: string } {
+    const going = countGoingOn(sessions)
+    const hidden = sessions.filter(({ putAway, remote, fromOtherMac }) => putAway && !remote?.hostOwned && !fromOtherMac).length
+    const hiddenLine = hidden > 0 && `${hidden} of them ${hidden === 1 ? 'is' : 'are'} hidden.`
+    if (sessions.length > 0 && going === sessions.length) {
+        return { title: 'Close All', message: [`Close all ${going}? ${going === 1 ? 'It leaves' : 'They leave'} this list and ${going === 1 ? 'is' : 'are'} not stopped.`, hiddenLine].filter(Boolean).join(' ') }
+    }
+    return {
+        title: 'Terminate All Terminals',
+        message: [
+            running && 'Some terminals have running processes.',
+            'Are you sure you want to terminate all?',
+            hiddenLine,
+            going > 0 && `${leaveUnstopped(going)}.`
+        ].filter(Boolean).join(' ')
+    }
+}
+
+function keptProjects(sessions: readonly Pick<TerminalSession, 'name' | 'remote'>[]): string {
+    const projects = sessions.flatMap(({ name, remote }) => {
+        if (!remote?.code) return []
+        const { id } = remote.code
+        const log = remote.command ? `\nLog · ${remoteCodeLog(id)}` : ''
+        return [`${name} · ${remoteHostLabel(remote.host)}\n${remoteCodeFolder(id)}${log}`]
+    })
+    if (!projects.length) return ''
+    const shown = projects.slice(0, END_PROMPT_NAMES)
+    if (shown.length < projects.length) shown.push(`…and ${projects.length - shown.length} more`)
+    return [projects.length === 1 ? 'The project stays on the host after the session ends.' : 'Projects stay on their hosts after sessions end.', ...shown].join('\n')
+}
+
 /**
- * The dialog for ending `name`, or null when nothing needs asking: no session under it and nothing running (or the
+ * The dialog for ending `name`, or null when nothing needs asking: no project sent, no session under it and nothing running (or the
  * running check skipped, as ⌘W skips it). `below` are the ones «End All» ends. `hiddenBelow` go on whatever is pressed:
  * a dialog says so, but they are no reason to ask.
  */
-export function endSessionPrompt(name: string, below: readonly string[], running: boolean, hiddenBelow = 0): EndPrompt | null {
+export function endSessionPrompt(name: string, below: readonly string[], running: boolean, hiddenBelow = 0, sessions: readonly EndingSession[] = []): EndPrompt | null {
+    const ended = sessions.length > below.length ? sessions[0] : undefined
+    const runsOn = ended ? runsOnAfterEnd(ended) : null
+    const kept = keptProjects(sessions)
     const hiddenLine = hiddenBelow === 0 ? null : hiddenBelow === 1 ? '1 hidden session under it keeps running.' : `${hiddenBelow} hidden sessions under it keep running.`
     if (below.length === 0) {
-        if (!running) return null
+        if (!running && !kept) return null
+        const detail = [runsOn ? `It leaves this list and keeps running ${runsOn}.` : running && 'What runs in it is stopped, and it leaves the list.', hiddenLine, kept].filter(Boolean).join('\n\n')
         return {
             type: 'warning',
-            title: 'Terminate Session',
-            message: 'Do you want to terminate running processes?',
-            ...(hiddenLine ? { detail: hiddenLine } : {}),
-            buttons: ['Cancel', 'Terminate'],
+            title: runsOn ? 'Close Session' : running ? 'Terminate Session' : 'End Session',
+            message: `${runsOn ? 'Close' : 'End'} “${name}”?`,
+            ...(detail ? { detail } : {}),
+            buttons: ['Cancel', runsOn ? 'Close' : running ? 'Terminate' : 'End Session'],
             defaultId: 1,
             cancelId: 0
         }
     }
     const count = below.length
+    const under = sessions.slice(sessions.length - count)
+    const end = runsOn ? 'Close' : 'End'
+    const all = runsOn && countGoingOn(under) === count ? 'Close All' : 'End All'
     const shown = below.slice(0, END_PROMPT_NAMES).map(entry => `• ${entry}`)
     if (count > END_PROMPT_NAMES) shown.push(`…and ${count - END_PROMPT_NAMES} more`)
     const lines = [
         `${count === 1 ? '1 session sits' : `${count} sessions sit`} under it:`,
         ...shown,
         '',
-        `End This Only leaves ${count === 1 ? 'it' : 'them'} running.`,
+        `${end} This Only leaves ${count === 1 ? 'it' : 'them'} running.`,
         // End All does not ask again about what runs in them (PR #291 review 3): said here instead
-        `End All stops whatever runs in ${count === 1 ? 'it' : 'them'} too.`
+        endAllLine(all, runsOn !== null, under, count)
     ]
-    if (running) lines.push('Its running processes will be terminated.')
+    if (runsOn && (running || !ended?.remote?.tmux)) lines.push(`“${name}” leaves this list and keeps running ${runsOn}.`)
+    else if (running) lines.push('Its running processes will be terminated.')
     // last: «Its» above would be read as the hidden session's
     if (hiddenLine) lines.push(hiddenLine)
+    if (kept) lines.push('', kept)
     return {
         type: 'warning',
-        title: 'End Session',
-        message: `End “${name}”?`,
+        title: `${end} Session`,
+        message: `${end} “${name}”?`,
         detail: lines.join('\n'),
-        buttons: ['Cancel', 'End This Only', `End All ${count + 1}`],
+        buttons: ['Cancel', `${end} This Only`, `${all} ${count + 1}`],
         defaultId: 1,
         cancelId: 0
     }

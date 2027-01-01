@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Folder, Search, Server, X } from 'lucide-react'
 import type { PhoneSession, PhoneSessionsResponse } from '../../../shared/phone'
 import { PhoneMemoPanel } from './PhoneMemoPanel'
+import { useListMemoEntry } from './usePhoneMemoEntry'
 import { countStates, foldTreeLines, listedSessions, listLines, NO_FOLDER_PART, searchLines, treeLines, type ListFilter, type TreeBranch } from './sessionListLines'
 import { PhoneStatusSummary } from './PhoneStatusSummary'
 import { SessionRow } from './SessionRow'
@@ -15,6 +16,7 @@ import { PhoneBotsGroup } from './PhoneBotsGroup'
 import { botTitle } from '../../../shared/bots'
 import { PhoneBotQuestionsSheet } from './PhoneBotQuestionsSheet'
 import type { ListLayout } from './phoneListLayout'
+import { usePressGuard } from './usePressGuard'
 import type { BotItemsPart } from '../../../shared/botItems'
 
 /**
@@ -129,7 +131,7 @@ export function SessionList({
     const rowAnswersOn = usePhoneChatSettings().rowAnswers
     // the ⋯ menu that is open (f683eafe), and the memo it opened — over the drawer (written there too: the ⋯ is for drive devices)
     const [menuId, setMenuId] = useState<string | null>(null)
-    const [memoId, setMemoId] = useState<string | null>(null)
+    const { memoId, openMemo, closeMemo } = useListMemoEntry()
     // the session whose End session question is open — as it was when asked: a list read that drops it
     // meanwhile (ended elsewhere) leaves the sheet up, and End then finds it gone (404) and closes
     const [endSession, setEndSession] = useState<PhoneSession | null>(null)
@@ -203,6 +205,7 @@ export function SessionList({
     const parts = searching || treeShown ? [] : lines.flatMap((line) => (line.kind === 'folder' && line.collapsible ? [line.folderId ?? NO_FOLDER_PART] : []))
     const anyOpen = lines.some((line) => line.kind === 'folder' && line.collapsible && !line.collapsed)
     const list = useRef<HTMLElement>(null)
+    const guard = usePressGuard(list, { onlyAimed: true })
     // before paint: the drawer opens where it was left, not at the top and then jumping
     const hasRows = lines.length > 0
     useLayoutEffect(() => {
@@ -212,6 +215,7 @@ export function SessionList({
     return (
         <nav
             ref={list}
+            {...guard}
             className="phone-list"
             data-testid="phone-session-list"
             aria-label="Sessions"
@@ -351,6 +355,7 @@ export function SessionList({
                     <div
                         key={line.key}
                         className="phone-row-wrap"
+                        data-press={line.session.id}
                         data-tree-depth={line.depth}
                         data-tree-holds-active={branch?.holdsActive ? line.session.id : undefined}
                         style={line.depth ? { paddingLeft: line.depth * TREE_INDENT_PX } : undefined}
@@ -399,7 +404,7 @@ export function SessionList({
                                 }}
                                 onMemo={() => {
                                     setMenuId(null)
-                                    setMemoId(line.session.id)
+                                    openMemo(line.session.id)
                                 }}
                                 onEnd={() => {
                                     setMenuId(null)
@@ -419,7 +424,7 @@ export function SessionList({
                     sessionId={memoId}
                     name={data?.sessions.find((s) => s.id === memoId)?.name ?? ''}
                     canWrite={canRename}
-                    onClose={() => setMemoId(null)}
+                    onClose={closeMemo}
                 />
             )}
             {botItems && (
@@ -427,7 +432,7 @@ export function SessionList({
             )}
             {endSession && (
                 <PhoneEndSheet
-                    session={endSession}
+                    session={data?.sessions.find((row) => row.id === endSession.id) ?? { ...endSession, runsOn: undefined }}
                     onCancel={closeEnd}
                     onEnded={(id) => {
                         setEndSession(null)

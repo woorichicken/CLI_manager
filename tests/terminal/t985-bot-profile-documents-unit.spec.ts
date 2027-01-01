@@ -7,7 +7,7 @@ import { BOT_PICTURE_FILES, botSessionTitle, cleanBotDisplayName, readableBotPro
 import { gifShape } from '../../src/shared/gif'
 import { faceGif, noiseGif } from './fixtures/gif'
 import { createBotHome, readBotCommand } from '../../src/main/botHomes'
-import { botPictureView, readBotPicture, readBotProfile, saveBotProfile } from '../../src/main/botProfile'
+import { botPictureView, checkedBotProfile, readBotPicture, readBotProfile, saveBotProfile, type BotProfileInput, type ShrinkPng } from '../../src/main/botProfile'
 import { parseRemoteBots, RemoteBots } from '../../src/main/RemoteBots'
 import { answerDocuments, mentionedPaths } from '../../src/renderer/src/components/ChatView/chatMentions'
 import { chatPreferencesOf } from '../../src/shared/conversation'
@@ -43,9 +43,9 @@ function png(width: number, height: number): Buffer {
     return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', header), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))])
 }
 const url = (bytes: Buffer): string => `data:image/png;base64,${bytes.toString('base64')}`
-const code = (work: () => unknown): string => {
+const code = async (work: () => unknown): Promise<string> => {
     try {
-        work()
+        await work()
         return 'saved'
     } catch (error) {
         return (error as { code?: string }).code ?? String(error)
@@ -57,6 +57,7 @@ test.describe('T985 a bot\'s shown name and picture', () => {
     let home = ''
     const small = png(96, 96)
     const noShrink = (): null => null
+    const save = async (input: BotProfileInput, shrink: ShrinkPng = noShrink): Promise<void> => saveBotProfile(home, await checkedBotProfile(input, shrink))
     test.beforeEach(() => {
         root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 't985-')))
         createBotHome(root, { name: 'event', command: 'claude --model haiku' })
@@ -64,9 +65,9 @@ test.describe('T985 a bot\'s shown name and picture', () => {
     })
     test.afterEach(() => fs.rmSync(root, { recursive: true, force: true }))
 
-    test('kept in the home, the command and the real name untouched; null takes them out', () => {
+    test('kept in the home, the command and the real name untouched; null takes them out', async () => {
         expect(readBotProfile(home)).toEqual({})
-        saveBotProfile(home, { displayName: '  이벤트\n 담당  ', picture: url(small) }, noShrink)
+        await save({ displayName: '  이벤트\n 담당  ', picture: url(small) })
         expect(JSON.parse(fs.readFileSync(path.join(home, 'bot.json'), 'utf-8'))).toEqual({ command: 'claude --model haiku', displayName: '이벤트 담당' })
         expect(readBotCommand(home)).toBe('claude --model haiku')
         expect(fs.readFileSync(path.join(home, BOT_PICTURE_FILES.png)).equals(small)).toBe(true)
@@ -74,19 +75,19 @@ test.describe('T985 a bot\'s shown name and picture', () => {
         expect(first).toMatchObject({ displayName: '이벤트 담당', picture: expect.stringMatching(/^[a-z0-9-]+$/) })
         expect(readBotPicture(home)?.bytes.equals(small)).toBe(true)
 
-        saveBotProfile(home, { displayName: null }, noShrink)
+        await save({ displayName: null })
         expect(JSON.parse(fs.readFileSync(path.join(home, 'bot.json'), 'utf-8'))).toEqual({ command: 'claude --model haiku' })
         expect(readBotProfile(home).picture).toBe(first.picture)
-        saveBotProfile(home, { picture: null }, noShrink)
+        await save({ picture: null })
         expect(readBotProfile(home)).toEqual({})
         expect(fs.readdirSync(home).filter((name) => name.endsWith('.tmp'))).toEqual([])
     })
 
-    test('a picture that is not small is made so; a file of this Mac can be named', () => {
+    test('a picture that is not small is made so; a file of this Mac can be named', async () => {
         const wide = path.join(root, 'wide.png')
         fs.writeFileSync(wide, png(800, 400))
         const asked: number[] = []
-        saveBotProfile(home, { picturePath: wide }, (_png, size) => {
+        await save({ picturePath: wide }, (_png, size) => {
             asked.push(size)
             return small
         })
@@ -94,12 +95,12 @@ test.describe('T985 a bot\'s shown name and picture', () => {
         expect(readBotPicture(home)?.bytes.equals(small)).toBe(true)
     })
 
-    test('what cannot be kept writes nothing', () => {
+    test('what cannot be kept writes nothing', async () => {
         const before = fs.readFileSync(path.join(home, 'bot.json'), 'utf-8')
         const link = path.join(root, 'link.png')
         fs.writeFileSync(path.join(root, 'real.png'), small)
         fs.symlinkSync(path.join(root, 'real.png'), link)
-        const refused: Array<[Parameters<typeof saveBotProfile>[1], string]> = [
+        const refused: Array<[BotProfileInput, string]> = [
             [{}, 'bad_request'],
             [{ displayName: 7 }, 'bad_request'],
             [{ displayName: '가'.repeat(41) }, 'too_long'],
@@ -110,29 +111,29 @@ test.describe('T985 a bot\'s shown name and picture', () => {
             [{ displayName: 'New', picturePath: link }, 'bad_picture'],
             [{ picture: url(small), picturePath: link }, 'bad_request']
         ]
-        for (const [input, expected] of refused) expect(code(() => saveBotProfile(home, input, noShrink)), JSON.stringify(input).slice(0, 60)).toBe(expected)
+        for (const [input, expected] of refused) expect(await code(() => save(input)), JSON.stringify(input).slice(0, 60)).toBe(expected)
         expect(fs.readFileSync(path.join(home, 'bot.json'), 'utf-8')).toBe(before)
         expect(fs.existsSync(path.join(home, BOT_PICTURE_FILES.png))).toBe(false)
 
         fs.symlinkSync(path.join(root, 'real.png'), path.join(home, BOT_PICTURE_FILES.png))
         expect(readBotProfile(home).picture).toBeUndefined()
-        expect(code(() => saveBotProfile(home, { displayName: 'New', picture: url(small) }, noShrink))).toBe('not_plain')
+        expect(await code(() => save({ displayName: 'New', picture: url(small) }))).toBe('not_plain')
         expect(fs.readFileSync(path.join(root, 'real.png')).equals(small)).toBe(true)
         fs.writeFileSync(path.join(home, 'bot.json'), '{ broken')
-        expect(code(() => saveBotProfile(home, { displayName: 'New' }, noShrink))).toBe('not_editable')
+        expect(await code(() => save({ displayName: 'New' }))).toBe('not_editable')
         expect(readBotProfile(home)).toEqual({})
     })
 
-    test('a GIF is kept as it came, whatever its name; it and a PNG replace each other', () => {
+    test('a GIF is kept as it came, whatever its name; it and a PNG replace each other', async () => {
         const gif = faceGif({ size: 96, frames: 6 })
         expect(gifShape(gif)).toEqual({ width: 96, height: 96, frames: 6 })
         expect(gifShape(gif.subarray(0, gif.length - 1))).toEqual({ width: 96, height: 96, frames: 6 })
-        saveBotProfile(home, { picture: url(small) }, noShrink)
+        await save({ picture: url(small) })
         const still = readBotProfile(home).picture
 
         const misnamed = path.join(root, 'face.png')
         fs.writeFileSync(misnamed, gif)
-        saveBotProfile(home, { picturePath: misnamed }, () => { throw new Error('a GIF is never made small') })
+        await save({ picturePath: misnamed }, () => { throw new Error('a GIF is never made small') })
         expect(fs.readFileSync(path.join(home, BOT_PICTURE_FILES.gif)).equals(gif)).toBe(true)
         expect(fs.existsSync(path.join(home, BOT_PICTURE_FILES.png))).toBe(false)
         const { bytesOf, ...view } = botPictureView(home)!
@@ -141,31 +142,31 @@ test.describe('T985 a bot\'s shown name and picture', () => {
         expect(view.revision).not.toBe(still)
 
         // a PNG sent under a GIF's name is a PNG
-        saveBotProfile(home, { picture: url(small).replace('image/png', 'image/gif') }, noShrink)
+        await save({ picture: url(small).replace('image/png', 'image/gif') })
         expect(fs.readdirSync(home).filter((name) => name.startsWith('avatar'))).toEqual(['avatar.png'])
-        saveBotProfile(home, { picture: `data:image/png;base64,${gif.toString('base64')}` }, noShrink)
+        await save({ picture: `data:image/png;base64,${gif.toString('base64')}` })
         expect(fs.readdirSync(home).filter((name) => name.startsWith('avatar'))).toEqual(['avatar.gif'])
-        saveBotProfile(home, { picture: null }, noShrink)
+        await save({ picture: null })
         expect(readBotProfile(home)).toEqual({})
     })
 
-    test('a GIF past a limit, or cut off, is refused with why and what was there stays', () => {
-        saveBotProfile(home, { picture: url(small) }, noShrink)
-        const why = (gif: Buffer): string => {
+    test('a GIF past a limit, or cut off, is refused with why and what was there stays', async () => {
+        await save({ picture: url(small) })
+        const why = async (gif: Buffer): Promise<string> => {
             try {
-                saveBotProfile(home, { displayName: 'New', picture: `data:image/gif;base64,${gif.toString('base64')}` }, noShrink)
+                await save({ displayName: 'New', picture: `data:image/gif;base64,${gif.toString('base64')}` })
                 return 'saved'
             } catch (error) {
                 expect((error as { code?: string }).code).toBe('bad_picture')
                 return (error as Error).message
             }
         }
-        expect(why(noiseGif(600, 1, 100))).toMatch(/: 600×600px\. Use one up to 512×512px, 2 MB and 300 frames\. Nothing was changed\.$/)
-        expect(why(faceGif({ size: 16, frames: 301 }))).toContain(': 301 frames. Use one up to')
+        expect(await why(noiseGif(600, 1, 100))).toMatch(/: 600×600px\. Use one up to 512×512px, 2 MB and 300 frames\. Nothing was changed\.$/)
+        expect(await why(faceGif({ size: 16, frames: 301 }))).toContain(': 301 frames. Use one up to')
         const heavy = noiseGif(520, 9, 100, 256)
         expect(heavy.length).toBeGreaterThan(2 * 1024 * 1024)
-        expect(why(heavy)).toMatch(/: 520×520px, \d\.\d MB\. Use/)
-        expect(why(faceGif({ size: 96 }).subarray(0, 3000))).toContain('damaged or cut off')
+        expect(await why(heavy)).toMatch(/: 520×520px, \d\.\d MB\. Use/)
+        expect(await why(faceGif({ size: 96 }).subarray(0, 3000))).toContain('damaged or cut off')
         expect(readBotPicture(home)?.bytes.equals(small)).toBe(true)
         expect(readBotProfile(home).displayName).toBeUndefined()
         // one put there by hand past a limit is not drawn

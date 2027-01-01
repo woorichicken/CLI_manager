@@ -4,6 +4,7 @@ import { keptDrafts } from './keptDrafts'
 export interface BotMessage {
     text: string
     bad: boolean
+    isOld?: true
 }
 interface WakeStatus {
     waking: boolean
@@ -18,11 +19,28 @@ export interface WakeEnd {
 const drafts = keptDrafts<WakeStatus>({ waking: false, message: null }, ' ')
 
 export const useWakeDraft = drafts.use
+export const useWakeDrafts = drafts.useAll
 export const wakeText = (bot: string): string => drafts.get(bot).text
+
+const ROW_SAYS_MS = 60_000
+
+function heard(bot: string, message: BotMessage): BotMessage {
+    if (message.bad) setTimeout(() => {
+        const { status } = drafts.get(bot)
+        if (status.message === message) drafts.set(bot, { status: { ...status, message: { ...message, isOld: true } } })
+    }, ROW_SAYS_MS)
+    return message
+}
+
+export const refusedLately = (message: BotMessage | null | undefined): boolean => Boolean(message?.bad && !message.isOld)
 
 /** Said under the box. A wake on its way stays so: only its own end ends it. */
 export function sayOfBot(bot: string, message: BotMessage | null): void {
-    drafts.set(bot, { status: { ...drafts.get(bot).status, message } })
+    drafts.set(bot, { status: { ...drafts.get(bot).status, message: message && heard(bot, message) } })
+}
+
+export function forgetRefusal(bot: string): void {
+    if (drafts.get(bot).status.message?.bad) sayOfBot(bot, null)
 }
 
 export function typeWake(bot: string, text: string): void {
@@ -36,11 +54,11 @@ export async function sendWake(bot: string, wake: (prompt: string) => Promise<Wa
     if (status.waking) return null
     const why = wakePromptProblem(text)
     if (why) {
-        sayOfBot(bot, { text: why, bad: true })
+        sayOfBot(bot, { text: why, bad: false })
         return null
     }
     return drafts.send(bot, { waking: true, message: null }, (line) => wake(line.trim()).catch((): WakeEnd => ({ ok: false, message: 'No answer came — look at its session before you send it again.' })), ({ ok, message }) => ({
-        status: { waking: false, message: message === null ? null : { text: message, bad: !ok } },
+        status: { waking: false, message: message === null ? null : heard(bot, { text: message, bad: !ok }) },
         back: !ok
     }))
 }

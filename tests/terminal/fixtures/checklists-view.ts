@@ -16,11 +16,11 @@ function Checklists({ lists, index, onIndex, onBack = () => {} }: { lists: any[]
     const root = useViewRef<HTMLDivElement>(null)
     usePageTabEscape(root, true, onBack)
     const nav = {
-        checklists: lists, all: lists, current: lists[index] ?? null, macs: [], onMac: null, setOnMac: () => {}, index,
+        checklists: lists, all: lists, current: lists[index] ?? null, macs: [], onMac: null, setOnMac: () => {}, query: '', setQuery: () => {}, index,
         page: (step: number) => onIndex((index + step + lists.length) % lists.length),
         select: (key: string) => onIndex(lists.findIndex((list) => checklistKey(list) === key))
     }
-    return <div ref={root}><ChecklistsView nav={nav as any} workspaces={[]} todayKey="2026-12-24" onBack={onBack} /></div>
+    return <div ref={root}><ChecklistsView nav={nav as any} workspaces={[]} now="2026-12-24 12:00" onBack={onBack} /></div>
 }
 
 function HeaderAndTab({ workspaces = [], activeWorkspaceId, onShowSession = () => {} }: { workspaces?: any[]; activeWorkspaceId?: string; onShowSession?: (id: string) => void }) {

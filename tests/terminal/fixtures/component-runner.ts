@@ -16,7 +16,7 @@ interface Hook {
 const HOOKS = ['useState', 'useRef', 'useMemo', 'useCallback', 'useEffect', 'useLayoutEffect', 'useSyncExternalStore', 'useId']
 const STAND_INS: Record<string, string> = {
     // CommonJS: a name that no component drawn here uses may be missing
-    react: `${HOOKS.map((name) => `exports.${name} = (...given) => globalThis.__runner.${name}(...given)`).join('\n')}\nexports.forwardRef = (component) => component`,
+    react: `${HOOKS.map((name) => `exports.${name} = (...given) => globalThis.__runner.${name}(...given)`).join('\n')}\nexports.forwardRef = (component) => component\nexports.createContext = (value) => ({ value })\nexports.useContext = (context) => context.value`,
     'react/jsx-runtime': 'export const Fragment = "fragment"; export const jsx = (type, props) => ({ type, props }); export const jsxs = jsx',
     'react-dom': 'export const createPortal = (children) => children',
     'lucide-react': 'module.exports = new Proxy({}, { get: (_, name) => (name === "__esModule" ? false : String(name)) })'

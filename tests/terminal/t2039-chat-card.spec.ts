@@ -5,6 +5,7 @@ import { readPrompt, answerSteps, KEYS } from '../../src/main/promptScreen'
 import { readOpencodePrompt } from '../../src/main/opencodePrompt'
 import { screens } from './fixtures/opencode/2.5.1/permissions.json'
 import type { PromptAnswer } from '../../src/shared/conversation'
+import { ANSWER_REFUSED } from './fixtures/screen-behind-words'
 import { MAC, PHONE } from './fixtures/chat-parts-page'
 import { openComponentPage, type ComponentPage } from './fixtures/component-page'
 
@@ -46,14 +47,16 @@ const sent = []
 const change = values => { Object.assign(prompt, values); revision++; update() }
 const transport = {
     getConversation: async id => ({sessionId: id, sessionName: 'Sample', agent: prompt.agent, turns, totalTurns: turns.length,
-        working: false, queued: [], unsent: [], prompt: {...prompt}, revision, truncated: false, suggestion: null}),
+        working: false, queued: [], unsent: [], prompt: prompt.closed ? null : {...prompt}, revision, truncated: false, suggestion: null}),
     subscribe: (_, notify) => { update = notify; return () => {} },
+    send: async (_, text) => { sent.push(text); return {status:'sent'} },
     answerPrompt: async (_, answer) => { sent.push(answer)
         if (query.has('changed')) {
             change({dialog: 'updated', signature: 'updated', question: 'Which version now?'})
             await new Promise(resolve => { window.refuse = resolve })
             return {status:'rejected', reason:'prompt_changed', message:'The question on screen changed. Look at it again before answering.'}
         }
+        if (query.has('behind')) return {status:'rejected', message:${JSON.stringify(ANSWER_REFUSED)}}
         if (query.has('refuse')) return {status:'rejected', message:'The screen has changed. Answer in Terminal.'}
         change({ dialog: 'next-' + sent.length, signature: 'next-' + sent.length, question: 'Run the next command?' }); return {status:'answered'} },
     listCommands: async () => [], listBackgroundTasks: async () => ({tasks: []}), searchFiles: async () => [],
@@ -63,7 +66,7 @@ const moveHighlight = () => change({ signature: 'highlight', options: prompt.opt
 Object.assign(window, { sent, change, moveHighlight, api: new Proxy({}, { get: () => () => () => {} }) })
 const chat = <ChatView readOnly={query.has('watch')} preferences={{pinLastMessage:true}} sessionId="sample" transport={transport}
     fontSize={phone ? 15 : 14} phone={phone} touch={phone && !query.has('mouse')} onOpenThreadSession={phone ? () => {} : undefined}
-    embedded={place === 'thread'} inPanel={place === 'side'} onOpenTerminal={() => {}} />
+    embedded={place === 'thread'} inPanel={place === 'side'} onOpenTerminal={() => { window.openedTerminal = true }} />
 createRoot(document.getElementById('root')).render(phone
     ? <div className="phone-app phone-narrow" data-tabbar="shown">
         <PhoneTabBar active="list" treeOffered waiting={0} onTab={() => {}} />
@@ -72,7 +75,7 @@ createRoot(document.getElementById('root')).render(phone
     : <div style={{position:'relative', width:'100vw', height:'calc(100vh - 200px)'}}>
         {chat}<div hidden><Button data-testid="reference">Sample</Button></div></div>)
 `
-type State = Window & { sent: unknown[]; change(values: object): void; moveHighlight(): void; refuse(): void }
+type State = Window & { openedTerminal?: boolean; sent: unknown[]; change(values: object): void; moveHighlight(): void; refuse(): void }
 let view: ComponentPage
 let mobile: ComponentPage
 test.beforeAll(async () => {
@@ -396,6 +399,295 @@ for (const width of [344, 390]) for (const theme of ['light', 'dark']) {
 
 const answers = () => view.page.evaluate(() => (window as unknown as State).sent)
 const changePrompt = (values: object) => view.page.evaluate(change => (window as unknown as State).change(change), values)
+
+test('T2070 only a cut delete loses the highlight and sends the reader to Terminal', async () => {
+    const rows = readFileSync(join(__dirname, 'fixtures/prompts/claude-2.1.357-timed-rm-110.txt'), 'utf8').trimEnd().split('\n')
+    const full = readPrompt(rows, 'claude')!
+    const cut = readPrompt(rows.slice(rows.findLastIndex(row => row.startsWith(' D=$(printf'))), 'claude')!
+    for (const width of [1440, 900, 390]) {
+        const app = width === 390 ? mobile : view
+        const card = await show(app === mobile ? 'phone' : 'main', width, true)
+        const input = app.page.getByTestId('chat-composer')
+        const options = card.getByTestId('chat-prompt-option')
+        await app.page.evaluate(value => (window as unknown as State).change(value), full)
+        await expect(card.getByTestId('chat-prompt-question')).toHaveText(full.question)
+        await expect(options.first()).toBeEnabled()
+        await expect(options.first()).toHaveClass(/is-selected/)
+        await expect(input).toHaveAttribute('placeholder', app === mobile ? 'Type a number, or tap above' : 'Type a number, or click above')
+        await expect(card.locator('.chat-prompt-why')).toHaveCount(0)
+        if (app === view) await expect(card.getByTestId('chat-prompt-quick').first()).toBeEnabled()
+        await shot('answerable-' + width, app)
+
+        await app.page.evaluate(value => (window as unknown as State).change(value), cut)
+        await expect(card).toHaveAttribute('data-answerable', 'false')
+        await expect(card.getByTestId('chat-prompt-quick')).toHaveCount(0)
+        await expect(options).toHaveCount(2)
+        for (const option of await options.all()) await expect(option).toBeDisabled()
+        await expect(card.getByTestId('chat-prompt-terminal')).toBeEnabled()
+        await shot('delete-' + width, app)
+        expect.soft(await input.getAttribute('placeholder')).toBe('Answer in the terminal')
+        expect.soft(await card.locator('.chat-prompt-why').innerText()).toBe('This card cannot show the full delete command. Review it and answer in the terminal.')
+        expect.soft(await card.getByTestId('chat-prompt-context').innerText()).not.toContain('cannot show the full delete command')
+        const bodyColor = await card.getByTestId('chat-prompt-context').evaluate(el => getComputedStyle(el).color)
+        await expect(card.locator('.chat-prompt-why')).toHaveCSS('color', bodyColor)
+        await options.first().hover()
+        const styles = await options.evaluateAll(buttons => buttons.map(button => {
+            const { opacity, cursor, borderStyle, borderColor, backgroundColor } = getComputedStyle(button)
+            return { opacity, cursor, borderStyle, borderColor, backgroundColor }
+        }))
+        expect.soft(styles[0]).toMatchObject({ opacity: '0.75', cursor: 'default', borderStyle: 'dashed', backgroundColor: 'rgba(0, 0, 0, 0)' })
+        expect.soft(styles[0]).toEqual(styles[1])
+    }
+})
+
+function longDelete() {
+    const rows = readFileSync(join(__dirname, 'fixtures/prompts/claude-2.1.357-timed-rm-110.txt'), 'utf8').trimEnd().split('\n')
+    const tail = rows.slice(rows.findLastIndex(row => row.startsWith(' D=$(printf')))
+    return readPrompt([...Array.from({ length: 40 - tail.length }, (_, i) => ' echo "Review item ' + (i + 1) + '"'), ...tail], 'claude')!
+}
+
+test('T2070 the reason and terminal action come before a 40-row delete', async () => {
+    const prompt = longDelete()
+    expect(prompt.deleteCommandCut).toBe(true)
+    for (const [width, height, theme] of [[1440, 900, 'dark'], [900, 700, 'dark'], [390, 844, 'dark'], [390, 844, 'light']] as const) {
+        const app = width === 390 ? mobile : view
+        const card = await show(app === mobile ? 'phone' : 'main', width, true, 1, theme)
+        await app.page.setViewportSize({ width, height })
+        await app.page.evaluate(value => (window as unknown as State).change(value), prompt)
+        await expect(card).toHaveAttribute('data-answerable', 'false')
+        const why = card.locator('.chat-prompt-why')
+        const terminal = card.getByTestId('chat-prompt-terminal')
+        await expect(why).toContainText('cannot show the full delete command')
+        expect(await card.evaluate(el => el.scrollTop)).toBe(0)
+        await shot('long-delete-' + width + '-' + theme, app)
+        const [head, foot, body] = await Promise.all(['head', 'foot', 'body'].map(part => card.locator('.chat-prompt-' + part).boundingBox()))
+        expect(head!.y + head!.height).toBeLessThanOrEqual(foot!.y)
+        expect(foot!.y + foot!.height).toBeLessThanOrEqual(body!.y)
+        for (const target of [why, terminal]) await expect(target).toBeInViewport({ ratio: 1 })
+        await card.evaluate(el => { el.scrollTop = el.scrollHeight })
+        await expect.soft(terminal).not.toBeInViewport({ timeout: 300 })
+        await expect(card.getByTestId('chat-prompt-option').last()).toBeInViewport({ ratio: 1 })
+    }
+})
+
+test('T2070 a small window at 300% can scroll past the reason through the command and both choices', async () => {
+    const card = await show('thread', 360, true, 3)
+    await view.page.locator('#root > div').evaluate(el => { el.style.height = '100vh' })
+    await view.page.setViewportSize({ width: 360, height: 480 })
+    await changePrompt(longDelete())
+    await expect(card).toHaveAttribute('data-answerable', 'false')
+    await expect(view.page.locator('.chat-main')).toHaveCSS('zoom', '3')
+    const rows = card.getByTestId('chat-prompt-context').locator('> div')
+    const options = card.getByTestId('chat-prompt-option')
+    for (const target of [rows.first(), rows.last(), options.first(), options.last()]) {
+        await target.evaluate(el => el.scrollIntoView({ block: 'center' }))
+        expect.soft(await hit(target)).toBe(true)
+    }
+    await shot('zoom-300')
+    await expect(card.locator('.chat-prompt-why')).not.toBeInViewport()
+})
+
+test('T2070 the terminal button remains clickable when a refused approval becomes blocked', async () => {
+    const card = await show('main', 390, true, 1, 'dark', false, '&behind')
+    await card.getByTestId('chat-prompt-option').first().click()
+    await expect(card.getByRole('alert')).toBeVisible()
+    await changePrompt(longDelete())
+    await expect(card).toHaveAttribute('data-answerable', 'false')
+    await expect(card.getByRole('alert')).toBeInViewport()
+    await shot('refused-blocked')
+    const terminal = card.getByTestId('chat-prompt-terminal')
+    await expect(terminal).toBeInViewport({ ratio: 1 })
+    const bounds = (await terminal.boundingBox())!
+    await view.page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
+    expect(await view.page.evaluate(() => (window as unknown as State).openedTerminal)).toBe(true)
+})
+
+test('T2070 a blocked menu keeps both numbers and words in the composer', async () => {
+    for (const app of [view, mobile]) {
+        const card = await show(app === mobile ? 'phone' : 'main', app === mobile ? 390 : 900, false)
+        const input = app.page.getByTestId('chat-composer')
+        await app.page.evaluate(() => (window as unknown as State).change({ answerable: false }))
+        await expect(card).toHaveAttribute('data-answerable', 'false')
+        await expect(card.locator('.chat-prompt-why')).toHaveText('This menu is answered in the terminal.')
+        for (const draft of ['1', 'my answer']) {
+            await input.fill(draft)
+            if (app === mobile) await app.page.getByTestId('chat-send').click()
+            else await input.press('Enter')
+            const note = app.page.getByTestId('chat-composer-note')
+            await expect(note).toBeVisible()
+            expect.soft(await note.innerText()).toBe('Answer in the terminal.')
+            await expect(input).toHaveValue(draft)
+            await expect(card.getByTestId('chat-prompt-picked')).toHaveCount(0)
+            expect(await app.page.evaluate(() => (window as unknown as State).sent)).toEqual([])
+        }
+        await input.fill('')
+    }
+})
+
+test('T2070 a terminal warning belongs only to the blocked approval that refused the draft', async () => {
+    for (const next of ['resized', 'replaced', 'closed']) {
+        const card = await show('main', 900, true)
+        const input = view.page.getByTestId('chat-composer')
+        const note = view.page.getByTestId('chat-composer-note')
+        await changePrompt({ answerable: false })
+        await expect(card).toHaveAttribute('data-answerable', 'false')
+        await input.fill('1')
+        await input.press('Enter')
+        await expect(note).toHaveText('Answer in the terminal.')
+        await view.page.evaluate(() => (window as unknown as State).moveHighlight())
+        await expect(card.getByTestId('chat-prompt-option').first()).toBeDisabled()
+        await expect(note).toHaveText('Answer in the terminal.')
+        if (next === 'resized') {
+            await changePrompt({ answerable: true })
+            await expect(card.getByTestId('chat-prompt-option').first()).toBeEnabled()
+        } else if (next === 'replaced') {
+            await changePrompt({ dialog: 'another', signature: 'another', question: 'Run again?' })
+            await expect(card).toContainText('Run again?')
+        } else {
+            await changePrompt({ closed: true })
+            await expect(card).toHaveCount(0)
+        }
+        await expect(note).toHaveCount(0)
+        await changePrompt({ closed: false, answerable: false, dialog: 'sample', signature: 'first', question: 'Do you want to proceed?' })
+        await expect(card.getByTestId('chat-prompt-question')).toHaveText('Do you want to proceed?')
+        await expect(card).toHaveAttribute('data-answerable', 'false')
+        await expect.soft(note, next).toHaveCount(0, { timeout: 500 })
+        await expect(input).toHaveValue('1')
+        expect(await answers()).toEqual([])
+        await input.fill('')
+    }
+})
+
+function sameDelete() {
+    const rows = readFileSync(join(__dirname, 'fixtures/prompts/claude-2.1.357-timed-rm-110.txt'), 'utf8').trimEnd().split('\n')
+    const full = rows.slice(rows.findLastIndex(row => /^─{8,}/.test(row)))
+    const menu = readPrompt(full, 'claude')!
+    const blocked = readPrompt(full.slice(1), 'claude')!
+    expect(menu.answerable).toBe(true)
+    expect(blocked.answerable).toBe(false)
+    expect(blocked.signature).toBe(menu.signature)
+    return { menu, blocked }
+}
+
+test('T2070 a number waits while the same delete is blocked on Mac and phone', async () => {
+    const { menu, blocked } = sameDelete()
+    for (const app of [view, mobile]) {
+        const phone = app === mobile
+        const card = await show(phone ? 'phone' : 'main', phone ? 390 : 900, true, 1, phone ? 'light' : 'dark')
+        if (phone) await app.page.setViewportSize({ width: 390, height: 920 })
+        const set = (value: object) => app.page.evaluate(value => (window as unknown as State).change(value), value)
+        const sent = () => app.page.evaluate(() => (window as unknown as State).sent)
+        const input = app.page.getByTestId('chat-composer')
+        const send = app.page.getByTestId('chat-send')
+        const pick = card.getByTestId('chat-prompt-picked')
+        await set(menu)
+        await expect(card.getByTestId('chat-prompt-context')).toContainText('victim')
+        await input.fill('1')
+        if (phone) await send.click()
+        else await input.press('Enter')
+        await expect(pick).toContainText('Option 1 picked')
+        await set(blocked)
+        await expect(card).toHaveAttribute('data-answerable', 'false')
+        await expect(card.locator('.is-picked, .is-selected, .chat-prompt-picked')).toHaveCount(0)
+        await expect(send).toBeDisabled()
+        const option = card.getByTestId('chat-prompt-option').first()
+        await expect(option).toHaveCSS('opacity', '0.75')
+        await expect(option).toHaveCSS('border-style', 'dashed')
+        await expect(option).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+        await shot(phone ? 'blocked-390-light' : 'blocked-900-dark', app)
+        await input.press('Enter')
+        await input.fill('2')
+        await send.click()
+        await expect(app.page.getByTestId('chat-composer-note')).toHaveText('Answer in the terminal.')
+        expect(await sent()).toEqual([])
+        await input.fill('')
+        await set(menu)
+        await expect.soft(pick).toContainText('Option 1 picked', { timeout: 800 })
+        await expect.soft(card.locator('.is-picked')).toHaveCount(1, { timeout: 500 })
+        expect(await sent()).toEqual([])
+        await set({ signature: 'next' })
+        await expect(pick).toHaveCount(0)
+    }
+})
+
+test('T2070 the terminal button keeps focus across blocking, including a folded card', async () => {
+    const { menu, blocked } = sameDelete()
+    const card = await show('main', 900, true)
+    await changePrompt(menu)
+    await expect(card.getByTestId('chat-prompt-context')).toContainText('victim')
+    const fold = card.getByTestId('chat-prompt-collapse')
+    const terminal = card.getByTestId('chat-prompt-terminal')
+    for (const folded of [false, true]) {
+        if (folded) await fold.click()
+        await terminal.focus()
+        for (const prompt of [blocked, menu]) {
+            await changePrompt(prompt)
+            await expect(card).toHaveAttribute('data-answerable', String(prompt.answerable))
+            await expect(card).toHaveAttribute('data-collapsed', String(folded))
+            expect.soft(await terminal.evaluate(el => el === document.activeElement)).toBe(true)
+            if (!prompt.answerable) {
+                await fold.focus()
+                await view.page.keyboard.press('Tab')
+                await expect(terminal).toBeFocused()
+                await expect(card.locator('.chat-prompt-why')).toBeInViewport()
+            }
+        }
+    }
+    await view.page.keyboard.press('Enter')
+    expect(await view.page.evaluate(() => (window as unknown as State).openedTerminal)).toBe(true)
+})
+
+test('T2070 Tab follows the terminal button and a scrollable preview in both directions', async () => {
+    const card = await show('main', 900, false)
+    const { page } = view
+    await changePrompt({
+        answerable: false, preview: Array.from({ length: 38 }, (_, i) => 'Line ' + i)
+    })
+    const preview = card.getByTestId('chat-prompt-preview')
+    const fold = card.getByTestId('chat-prompt-collapse')
+    const terminal = card.getByTestId('chat-prompt-terminal')
+    await expect(preview).toBeVisible()
+    expect(await preview.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
+    await fold.focus()
+    await page.keyboard.press('Tab')
+    await expect(terminal).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(preview).toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await expect(terminal).toBeFocused()
+})
+
+test('T2070 a blocked plan hides the pick and OpenCode keeps its own terminal message', async () => {
+    const card = await show('main', 900, true)
+    const input = view.page.getByTestId('chat-composer')
+    await changePrompt({ kind: 'plan' })
+    await input.fill('1')
+    await input.press('Enter')
+    await expect(card.getByTestId('chat-prompt-picked')).toBeVisible()
+    await changePrompt({ answerable: false })
+    await expect(card).toHaveAttribute('data-answerable', 'false')
+    await expect(card.locator('.is-picked, .is-selected')).toHaveCount(0)
+    await expect(card.getByTestId('chat-prompt-picked')).toHaveCount(0)
+    await expect(input).toHaveAttribute('placeholder', 'Answer in the terminal')
+    expect(await answers()).toEqual([])
+
+    await changePrompt({ kind: 'question', multi: true, answerable: true })
+    await expect(input).toHaveAttribute('placeholder', 'Type a number, or click above')
+    for (const active of ['Allow once', 'Always allow']) {
+        const prompt = readOpencodePrompt(screens.always, (row, offset) => ({
+            bg: screens.always[row].startsWith(active, offset) ? 'active' : 'normal', bold: false
+        }), 'sample')!.menu
+        await changePrompt(prompt)
+        await expect(card.getByTestId('chat-prompt-question')).toHaveText(prompt.question)
+        if (active === 'Allow once') {
+            await expect(card.locator('.chat-prompt-why')).toHaveText('“Always allow” is available in Terminal.')
+        } else {
+            await expect(card.locator('.chat-prompt-why')).toHaveCount(0)
+            await expect(card.getByTestId('chat-prompt-body')).toHaveCount(0)
+            await expect(card.getByTestId('chat-prompt-terminal')).toBeEnabled()
+        }
+    }
+})
 
 test('T2039 a new dialog starts at the top but moving the highlight keeps the reading position', async () => {
     for (const [width, height] of [[1200, 800], [900, 600], [640, 500], [390, 760], [344, 640]]) {

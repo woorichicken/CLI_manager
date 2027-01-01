@@ -220,7 +220,7 @@ function app(kind: Kind, own?: string) {
         remoteStarts: Map<string, remoteResume.RemoteStart>
     }
     const service = new ControlApiService({
-        store, terminals: tm, mirror, hookStatus: () => null, relations: { forget() {}, recordOpened() {} }, broadcast() {}, remoteInputRefusal: remoteRefusal,
+        store, terminals: tm, mirror, hookStatus: () => null, relations: { forget() {}, recordOpened() {} }, checklists: { items: () => [] }, broadcast() {}, remoteInputRefusal: remoteRefusal,
         remoteConnection: (id: string) => remoteSessions.infos()[id]
     } as unknown as ControlApiDeps)
     let now = Date.now()
@@ -289,9 +289,11 @@ function app(kind: Kind, own?: string) {
             const lost = [...client.ptys.values()]
             client.daemon = null
             client.ptys.clear()
+            for (const pty of lost) pty.away = true
             client.onConnection?.(false)
             await client.recover(lost, mac.daemon)
             client.onConnection?.(true)
+            await expect.poll(() => lost.some((pty) => pty.reattaching), { intervals: [5] }).toBe(false)
         },
         /** What the terminal prints: the launcher's and the host's markers, then the agent's screen. */
         prints: async (data: string) => {
@@ -422,7 +424,9 @@ for (const way of ways) {
         await way.start(a)
         expect(await a.api(text('hello'))).toMatchObject(refused)
         a.tm.events.emit('exited', SESSION, { by: 'program', exitCode: 0 })
-        expect(await a.api(text('hello'))).toMatchObject({ status: 409, code: 'exited' })
+        expect(await a.api(text('hello'))).toMatchObject({ status: 409, code: 'exited', message: expect.stringContaining('Close it and open a new one') })
+        a.tm.hostLost.add(SESSION)
+        expect(await a.api(text('hello')), 'lost with its host: Enter brings it back').toMatchObject({ status: 409, code: 'exited', message: expect.stringContaining('press Enter in its terminal') })
         expect((a.tm.inputMark(SESSION) as string).endsWith(' 0'), 'the same pty, nothing typed').toBe(true)
     })
 

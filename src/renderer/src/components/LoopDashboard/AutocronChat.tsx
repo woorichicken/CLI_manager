@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ExternalLink, MessageSquareText } from 'lucide-react'
 import { chatPreferencesOf, type ChatPreferences } from '../../../../shared/conversation'
 import { chatInUse } from '../../../../shared/quickReplySource'
@@ -120,12 +120,25 @@ export function useOpenSessionIds(): Set<string> | null {
 export type OpenInMain = (sessionId: string, terminal?: { command?: string }) => void
 
 export function AutocronChat({ sessionId, onOpenInMain }: { sessionId: string | null; onOpenInMain: OpenInMain }) {
+    const active = useLoopPageActive()
+    const shown = useRef({ sessionId, focusOnShow: true })
+    const heldBack = useRef(false)
+    if (document.activeElement !== document.body) heldBack.current = false
+    if (shown.current.sessionId !== sessionId) {
+        const writing = document.activeElement?.closest<HTMLTextAreaElement>('[data-testid="autocron-chat"] :is(textarea, input)')?.value
+        heldBack.current ||= Boolean(writing)
+        shown.current = { sessionId, focusOnShow: !heldBack.current }
+    }
+    if (!active) {
+        heldBack.current = false
+        shown.current.focusOnShow = true
+    }
     if (!sessionId) return <Notice text="No session to talk to yet — run the job, then pick a run's «Talk here»." />
     // keyed so a different run starts a fresh lookup and a fresh Chat view
-    return <SessionChat key={sessionId} sessionId={sessionId} onOpenInMain={onOpenInMain} />
+    return <SessionChat key={sessionId} sessionId={sessionId} focusOnShow={shown.current.focusOnShow} onOpenInMain={onOpenInMain} />
 }
 
-function SessionChat({ sessionId, onOpenInMain }: { sessionId: string; onOpenInMain: OpenInMain }) {
+function SessionChat({ sessionId, focusOnShow, onOpenInMain }: { sessionId: string; focusOnShow: boolean; onOpenInMain: OpenInMain }) {
     const lookup = useSession(sessionId)
     const preferences = useChatPreferences()
     const active = useLoopPageActive()
@@ -151,6 +164,7 @@ function SessionChat({ sessionId, onOpenInMain }: { sessionId: string; onOpenInM
             <div className="relative flex-1 min-h-0 autocron-chat-box">
                 <ChatView
                     sessionId={sessionId}
+                    focusOnShow={focusOnShow}
                     transport={electronChatTransport}
                     preferences={preferences}
                     // a command only the terminal can show (/config, a bare /model): that session comes in front

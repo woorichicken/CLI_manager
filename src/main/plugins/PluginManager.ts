@@ -208,9 +208,11 @@ export class PluginManager {
     async restart(id: string): Promise<PluginActionResult> {
         const record = this.record(id)
         if (!record) return { status: 'refused', message: 'No such plugin' }
+        if (!this.stored.enabled) return { status: 'refused', message: 'Plugins are off — turn them on in Settings › Plugins first' }
+        if (!record.enabled) return { status: 'refused', message: 'This plugin is off — turn it on first' }
         this.stopPlugin(id)
         this.live.delete(id)
-        if (this.stored.enabled && record.enabled) await this.startPlugin(record)
+        await this.startPlugin(record)
         this.options.onChange()
         // a start that left it broken or incompatible is not a restart: the header button shows why (fb-1201 r3)
         const problem = this.live.get(id)?.problem

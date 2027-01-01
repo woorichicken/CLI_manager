@@ -28,11 +28,12 @@ import type {
 import { sameWords, startsWithWords, wordsOf, type ReadTurns, type StarTurnRef } from '../shared/stars'
 import { ATTACHMENT_IMAGE_REF, CHAT_TURN_LIMIT, CHAT_TURN_MAX, DRAFT_TARGET_CHANGED, chatAgentOf, drivesChat, listsCommands, MAX_CHAT_TEXT_LENGTH, SCREEN_BEHIND_CODE, SENT_WAIT_MS, terminalCommand } from '../shared/conversation'
 // the chat's own functions (pure): a phone may open what the chat shows as a link, by the same reading
-import { addLinkedText, mentionedPaths } from '../renderer/src/components/ChatView/chatMentions'
+import { AS_WRITTEN, addLinkedText, addTarget, mentionedPaths } from '../renderer/src/components/ChatView/chatMentions'
 import { opencodeAwaitsSecondEsc, rowsThroughInputBox, rowsWithoutSnow, screenAgentMode, screenBackground, screenRetry, screenShowsBusy, screenShowsCodexPrompt, screenShowsInputBox } from './screenLines'
 import { answerSteps, confirmTarget, KEYS, PromptAnswerError, readPrompt, withPlanText } from './promptScreen'
 import { isPartOf, readPlanFile } from './planFile'
-import type { TranscriptReader, WorkRead } from './TranscriptReader'
+import { displayedToolOutput, type TranscriptReader, type WorkRead } from './TranscriptReader'
+import { AGY_OUTPUT_REF, agyWholeOutput } from './transcript/agyTranscript'
 import { holdsOnly, holdsWords, showsTailOf } from './TerminalMirror'
 import { chatAttachmentRoot, readChatAttachmentImage } from './chatAttachments'
 import { BackgroundTaskReader, settleBackground } from './transcript/backgroundTasks'
@@ -249,6 +250,8 @@ export interface ConversationMirror {
     lastScreenChangeAt?(id: string): number | null
     /** TerminalMirror.outputCount — what refreshScreen compares; lastOutputAt without it */
     outputCount?(id: string): number
+    /** how often a reconnect brought another screen, which is no output */
+    snapshotVersion?(id: string): number
     /** TerminalMirror.onParsed — without it an answered question is looked for every ANSWER_WATCH_MS */
     onParsed?(listener: (id: string) => void): () => void
     hasExited(id: string): boolean
@@ -295,7 +298,7 @@ export interface ConversationServiceDeps {
      * `pty`: the terminal it is for, refused `disconnected` in any other.
      * `received`: when it was sent, before the checks made here, and the conversation open then.
      */
-    type(id: string, text: string, allowed?: () => boolean, agent?: ChatAgent, options?: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean; noticeSince?: number; noticeDraft?: NoticeDraft; received?: Received }): Promise<boolean>
+    type(id: string, text: string, allowed?: () => boolean, agent?: ChatAgent, options?: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean; noticeSince?: number; noticeDraft?: NoticeDraft; received?: Received; allowedBeforeWrite?: () => boolean }): Promise<boolean>
     /**
      * Which program the terminal's shell runs now (its child processes), null when only the shell is
      * there. A queued message goes only to the program it was queued for: once the agent exits, its
@@ -310,7 +313,7 @@ export interface ConversationServiceDeps {
     /** ConversationSnapshot.catchingUpWith */
     catchingUpWith?(id: string): string | undefined
     /** The `/` commands an agent offers in a folder (chatCommands.ts). */
-    listCommands?(agent: CommandAgent, cwd: string | undefined, claudeHome?: string): ChatCommand[]
+    listCommands?(agent: CommandAgent, cwd: string | undefined, claudeHome?: string): ChatCommand[] | Promise<ChatCommand[]>
     /**
      * A remote session's host skills and command files (RemoteCommands): read there over ssh, kept 10 minutes;
      * `unavailable` when the host did not answer. `cached` is what was read last, without asking (null: never).
@@ -347,12 +350,19 @@ export interface ConversationServiceDeps {
     threadForkedAt?(sessionId: string): number | null
 }
 
+type ShownState = Pick<Watched, 'working' | 'inputShown' | 'retry' | 'screenMode' | 'background' | 'prompt' | 'suggestion'>
+
 interface Watched {
     subscribers: number
     revision: number
     /** what was last reported, to tell a change */
     lastKey: string
     lastScreenAt: number
+    snapshotVersion?: number
+    /** what views show in place of the fields here, from a screen only a reconnect brought */
+    reshown?: ShownState
+    /** the conversation's length and last turn at the last read: a record can grow without either changing */
+    lastTurn?: string
     /** whose plan file that read could take */
     liveConversation?: string | null
     /** the last read was of a screen older than the terminal's */
@@ -446,6 +456,12 @@ const PASTE_PLACEHOLDERS = /\[Pasted text #\d+[^\]]*\]/g
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
+type ExpandedOutput = { named: Set<string>; agyDigest?: string }
+
+function outputDigest(output: string): string {
+    return createHash('sha256').update(output).digest('hex')
+}
+
 export class ConversationService {
     private readonly workMarks = new Map<string, number>()
     private readonly workResults = new Map<string, {
@@ -476,7 +492,7 @@ export class ConversationService {
      * Paths in tool outputs read whole, by session and output: links on the page that the turns do not hold. They
      * count only while that tool is in the chat — a `/resume` or a rewind takes it away, and its links with it.
      */
-    private readonly wholeOutputPaths = new Map<string, Map<string, Set<string>>>()
+    private readonly wholeOutputPaths = new Map<string, Map<string, ExpandedOutput>>()
     private readonly recentPaths = new Map<string, { at: number; paths: Promise<{ paths: ReadonlySet<string>; cwd?: string }> }>()
     /**
      * Queued messages that did not go when their turn came (019248e1), per session: kept apart from `watched`
@@ -561,6 +577,15 @@ export class ConversationService {
     /** Messages that wait for a turn to end or did not go, in all sessions. They are in memory only: a quit drops them. */
     messagesHeld(): number {
         return [...this.watched.values(), ...[...this.unsent.values()].map((queue) => ({ queue }))].reduce((sum, { queue }) => sum + queue.length, 0)
+    }
+
+    messagesLeft(sessionId: string): number {
+        return (this.watched.get(sessionId)?.queue.length ?? 0) + Number(this.isTyping(sessionId)) + (this.unsent.get(sessionId)?.length ?? 0)
+    }
+
+    /** A message, or a line of the app, is on its way into the session right now. */
+    isTyping(sessionId: string): boolean {
+        return this.watched.get(sessionId)?.sending === true || [...this.sends].some((send) => send.sessionId === sessionId)
     }
 
     /** The session closed: forget it, queued text included. */
@@ -686,7 +711,8 @@ export class ConversationService {
         const before = typeof readOptions === 'number' ? readOptions : undefined
         const options = typeof readOptions === 'object' ? readOptions : undefined
         const entry = this.entry(sessionId)
-        await this.refreshScreen(sessionId, entry)
+        const screenChanged = await this.refreshScreen(sessionId, entry)
+        const shown = entry.reshown ?? entry
         const info = this.deps.session(sessionId)
         const forWork = options?.work === true
         if (entry.sentFromQueue?.length) {
@@ -705,12 +731,12 @@ export class ConversationService {
             ...(info?.cwd ? { cwd: info.cwd } : {}),
             // `~/` in a remote session's chat is the host's home, not this Mac's
             ...(this.deps.home && !info?.remoteHost ? { home: this.deps.home } : {}),
-            working: entry.working,
-            ...(entry.inputShown ? { inputShown: true } : {}),
+            working: shown.working,
+            ...(shown.inputShown ? { inputShown: true } : {}),
             ...(entry.exited ? { exited: entry.exited } : {}),
-            ...(entry.retry ? { retry: entry.retry } : {}),
-            prompt: entry.prompt,
-            suggestion: entry.suggestion ?? null,
+            ...(shown.retry ? { retry: shown.retry } : {}),
+            prompt: shown.prompt,
+            suggestion: shown.suggestion ?? null,
             ...(info?.remoteHost && entry.sentFromQueue?.length ? { sentFromQueue: entry.sentFromQueue } : {}),
             queued: entry.queue.map(({ id, text }) => ({ id, text })),
             ...(entry.queue[0]?.paused ? { queueHeld: QUEUE_PAUSED } : entry.queueHeld && entry.queue.length > 0 ? { queueHeld: entry.queueHeld } : {}),
@@ -734,10 +760,10 @@ export class ConversationService {
                 if (!result) return { ...base, agent, conversationId: info.cliSessionId, unavailable: 'not-found', turns: [], totalTurns: 0, truncated: false }
                 return { ...base, agent, conversationId: info.cliSessionId, ...result, turns: result.turns.slice(-Math.max(1, limit)) }
             }
-            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
+            const read = this.readRecord(sessionId, agent, info.cliSessionId, info.cwd, newTurn => !screenChanged && (forWork || newTurn))
             this.dropIfIdle(sessionId, entry)
+            base.revision = entry.revision
             if (read === null) return { ...base, agent, conversationId: info.cliSessionId, unavailable: 'not-found', turns: [], totalTurns: 0, truncated: false }
-            if (forWork && read.changed) this.bump(sessionId, entry)
             const all = await this.markedTurns(sessionId, info, agent, read.turns)
             if (base.sentFromQueue) {
                 const recent = all.slice(-CHAT_TURN_LIMIT)
@@ -754,7 +780,7 @@ export class ConversationService {
             const end = before ?? all.length
             const turns = all.slice(Math.max(0, end - Math.max(1, Math.min(limit, CHAT_TURN_MAX))), end)
             // the screen follows shift+tab at once; the record only names the mode of the last prompt
-            const screenMeta = agent === 'claude' ? { ...(entry.screenMode ? { mode: entry.screenMode } : {}), ...(entry.background ? { background: entry.background } : {}) } : {}
+            const screenMeta = agent === 'claude' ? { ...(shown.screenMode ? { mode: shown.screenMode } : {}), ...(shown.background ? { background: shown.background } : {}) } : {}
             const meta = Object.keys(screenMeta).length > 0 ? { ...(read.meta ?? { model: null, effort: null }), ...screenMeta } : read.meta
             return { ...base, agent, conversationId: info.cliSessionId, turns, totalTurns: read.turns.length, truncated: read.truncated, meta }
         } catch (error) {
@@ -779,9 +805,8 @@ export class ConversationService {
         if (!info?.cliSessionId || agent === null || info.cliSessionId !== conversationId) return null
         const entry = this.entry(sessionId)
         try {
-            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
+            const read = this.readRecord(sessionId, agent, info.cliSessionId, info.cwd)
             if (!read) return null
-            if (read.changed) this.bump(sessionId, entry)
             const marked = this.deps.markApiTurns?.(sessionId, read.turns, agent) ?? read.turns
             const turns = this.turnsAsShown(sessionId, info, marked)
             return { agent, read: { turns, totalTurns: turns.length, truncated: read.truncated } }
@@ -809,10 +834,8 @@ export class ConversationService {
         if (!info?.cliSessionId || agent === null) return ''
         const entry = this.entry(sessionId)
         try {
-            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
+            const read = this.readRecord(sessionId, agent, info.cliSessionId, info.cwd)
             if (!read) return ''
-            // this read took the new records: the next poll will see nothing new, so whoever watches is told here
-            if (read.changed) this.bump(sessionId, entry)
             const reply = replyForThread({ turns: read.turns, totalTurns: read.turns.length, agent, truncated: read.truncated }, anchor)
             return reply ? replyQuote(reply) : ''
         } catch (error) {
@@ -835,10 +858,8 @@ export class ConversationService {
         if (!info?.cliSessionId || agent === null) return undefined
         const entry = this.entry(sessionId)
         try {
-            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
+            const read = this.readRecord(sessionId, agent, info.cliSessionId, info.cwd)
             if (!read) return undefined
-            // this read took the new records: an open Chat's poll will see nothing new, so it is told here
-            if (read.changed) this.bump(sessionId, entry)
             return read.turns.some((turn) => turn.role === 'user')
         } catch (error) {
             console.warn('[conversation] getting-started read failed', sessionId, error)
@@ -860,10 +881,8 @@ export class ConversationService {
         if (!info.cliSessionId) return 0
         const entry = this.entry(childId)
         try {
-            const read = this.deps.reader.read(childId, agent, info.cliSessionId, info.cwd)
+            const read = this.readRecord(childId, agent, info.cliSessionId, info.cwd)
             if (!read) return undefined
-            // this read took the new records: an open thread panel's poll will see nothing new, so it is told here
-            if (read.changed) this.bump(childId, entry)
             // what the thread panel shows: not the prompts Stop ended before an answer (609a81ef)
             // the API's messages marked as the panel's snapshot marks them (they are never a stopped prompt there)
             const marked = this.deps.markApiTurns ? this.deps.markApiTurns(childId, read.turns, agent) : read.turns
@@ -891,7 +910,7 @@ export class ConversationService {
         if (!info || !agent) return false
         if (!info.cliSessionId) return true
         try {
-            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
+            const read = this.readRecord(sessionId, agent, info.cliSessionId, info.cwd, newTurn => newTurn)
             return !read || !turnsAfterFork(read.turns, forkedAt).some(holdsOwnWords)
         } catch (error) {
             console.warn('[conversation] thread brief read failed', sessionId, error)
@@ -906,8 +925,7 @@ export class ConversationService {
         if (!info?.cliSessionId || !agent) return false
         const entry = this.entry(sessionId)
         try {
-            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
-            if (read?.changed) this.bump(sessionId, entry)
+            const read = this.readRecord(sessionId, agent, info.cliSessionId, info.cwd)
             return Boolean(read?.turns.some((turn) => holdsOwnWords(turn) && turn.ts !== null && Date.parse(turn.ts) >= since))
         } catch (error) {
             console.warn('[conversation] first prompt read failed', sessionId, error)
@@ -924,8 +942,7 @@ export class ConversationService {
         if (!info?.cliSessionId || !agent) return false
         const entry = this.entry(sessionId)
         try {
-            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
-            if (read?.changed) this.bump(sessionId, entry)
+            const read = this.readRecord(sessionId, agent, info.cliSessionId, info.cwd)
             return Boolean(read && read.turns.some(holdsOwnWords))
         } catch (error) {
             console.warn('[conversation] person words read failed', sessionId, error)
@@ -991,7 +1008,7 @@ export class ConversationService {
         let turns
         let transcriptMode: string | null = null
         try {
-            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
+            const read = this.readRecord(sessionId, agent, info.cliSessionId, info.cwd, newTurn => newTurn)
             turns = read?.turns ?? null
             const recorded = read?.meta?.mode
             transcriptMode = recorded === null ? CLAUDE_DEFAULT_MODE : recorded ?? null
@@ -1369,8 +1386,8 @@ export class ConversationService {
         return result
     }
 
-    private noteQueuedSend(sessionId: string, entry: Watched, message: QueueItem): void {
-        const command = terminalCommand(message.text, this.listCommands(sessionId))
+    private async noteQueuedSend(sessionId: string, entry: Watched, message: QueueItem): Promise<void> {
+        const command = /^\s*\//.test(message.text) ? terminalCommand(message.text, await this.listCommands(sessionId)) : null
         if (command) entry.terminalOpened = { id: message.id, command }
         else if (this.deps.session(sessionId)?.remoteHost && !/^\s*[/!]/.test(message.text)) {
             const conversation = this.deps.session(sessionId)?.cliSessionId
@@ -1525,7 +1542,7 @@ export class ConversationService {
             const result = await this.typeQueued(sessionId, entry, message, received, allowed)
             if (result.status !== 'sent') return result
             for (const waiting of entry.queue) waiting.paused = false
-            this.noteQueuedSend(sessionId, entry, message)
+            await this.noteQueuedSend(sessionId, entry, message)
             return { status: 'sent' }
         } catch (error) {
             // a remote session dropped mid-send (decision 0018): its text may already be in the host's box —
@@ -1662,9 +1679,9 @@ export class ConversationService {
         // shown whole, its paths are links too — the turns only hold the cut part
         if (output) {
             const named = new Set<string>()
-            addLinkedText(named, output, this.deps.session(sessionId)?.cwd, this.deps.home)
-            const outputs = this.wholeOutputPaths.get(sessionId) ?? new Map<string, Set<string>>()
-            outputs.set(ref, named)
+            addLinkedText(named, output, AS_WRITTEN, undefined)
+            const outputs = this.wholeOutputPaths.get(sessionId) ?? new Map<string, ExpandedOutput>()
+            outputs.set(ref, { named, agyDigest: AGY_OUTPUT_REF.test(ref) ? outputDigest(output) : undefined })
             this.wholeOutputPaths.set(sessionId, outputs)
         }
         return output
@@ -1692,6 +1709,24 @@ export class ConversationService {
         return paths
     }
 
+    private addWholeOutputPaths(paths: Set<string>, sessionId: string, turns: ConversationTurn[], cwd: string | undefined, home: string | undefined): void {
+        const outputs = this.wholeOutputPaths.get(sessionId)
+        if (!outputs) return
+        for (const turn of turns) {
+            for (const part of turn.parts) {
+                if (part.kind !== 'tool') continue
+                const ref = part.output_ref ?? part.call_id
+                const expanded = ref && outputs.get(ref)
+                if (!expanded) continue
+                if (expanded.agyDigest) {
+                    const current = agyWholeOutput(part)
+                    if (!current || outputDigest(displayedToolOutput(current)) !== expanded.agyDigest) continue
+                }
+                for (const target of expanded.named) addTarget(paths, target, cwd, home)
+            }
+        }
+    }
+
     /**
      * A remote session's linked paths (decision 0026): written against the host folder with `~` kept, as RemoteFiles
      * asks for them — never compared with this Mac's files.
@@ -1702,10 +1737,12 @@ export class ConversationService {
         if (!info?.remoteHost || !info.cliSessionId || !agent) return new Set()
         const entry = this.entry(sessionId)
         try {
-            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
+            const read = this.readRecord(sessionId, agent, info.cliSessionId, info.cwd)
             if (!read) return new Set()
-            if (read.changed) this.bump(sessionId, entry)
-            return new Set([...mentionedPaths(read.turns, remoteCwd, REMOTE_CHAT_HOME)].map(tidyHostPath))
+            const paths = mentionedPaths(read.turns, remoteCwd, REMOTE_CHAT_HOME)
+            // OpenCode rewrites a result under the same ref: what was read whole may no longer be in the chat
+            if (agent !== 'opencode') this.addWholeOutputPaths(paths, sessionId, read.turns, remoteCwd, REMOTE_CHAT_HOME)
+            return new Set([...paths].map(tidyHostPath))
         } catch {
             console.error('[conversation] remote mentions failed', sessionId)
             return new Set()
@@ -1722,21 +1759,10 @@ export class ConversationService {
         if (!info?.cliSessionId || !agent || info.remoteHost) return none
         const entry = this.entry(sessionId)
         try {
-            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
+            const read = this.readRecord(sessionId, agent, info.cliSessionId, info.cwd)
             if (!read) return none
-            // this read took the new records: the next poll will see nothing new, so whoever watches is told here
-            if (read.changed) this.bump(sessionId, entry)
             const paths = mentionedPaths(read.turns, info.cwd, this.deps.home)
-            const outputs = this.wholeOutputPaths.get(sessionId)
-            if (outputs) {
-                for (const turn of read.turns) {
-                    for (const part of turn.parts) {
-                        // the ref the chat's «Show all» asks with (WorkBlock.tsx)
-                        const ref = part.kind === 'tool' ? part.output_ref ?? part.call_id : undefined
-                        for (const path of (ref && outputs.get(ref)) || []) paths.add(path)
-                    }
-                }
-            }
+            this.addWholeOutputPaths(paths, sessionId, read.turns, info.cwd, this.deps.home)
             return { ...none, paths }
         } catch (error) {
             console.error('[conversation] mentions failed', sessionId, error)
@@ -1757,12 +1783,13 @@ export class ConversationService {
         if (!info?.cliSessionId || agentOf(info) !== 'claude') return empty
         const entry = this.entry(sessionId)
         await this.refreshScreen(sessionId, entry)
+        const shown = entry.reshown ?? entry
         const files = this.deps.reader.locate('claude', info.cliSessionId, info.cwd, sessionId)
         this.dropIfIdle(sessionId, entry)
         // the session's own file holds its subagents' folder; an older file of the thread does not
         const parentPath = files.find((file) => file.endsWith(`${info.cliSessionId}.jsonl`)) ?? files[files.length - 1]
-        if (!parentPath) return { ...empty, moreRunning: (entry.background?.shells ?? 0) + (entry.background?.agents ?? 0) }
-        const settled = settleBackground(this.backgroundReader.read(parentPath, now, info.cliSessionId), entry.background ?? null, !entry.working)
+        if (!parentPath) return { ...empty, moreRunning: (shown.background?.shells ?? 0) + (shown.background?.agents ?? 0) }
+        const settled = settleBackground(this.backgroundReader.read(parentPath, now, info.cliSessionId), shown.background ?? null, !shown.working)
         return { ...empty, ...settled }
     }
 
@@ -1770,7 +1797,7 @@ export class ConversationService {
      * The `/` commands the session's agent offers in its folder, from what is known now (no ssh): for a remote
      * session, the host list read last. The menu asks `commandsFor`, which reads the host when it must.
      */
-    listCommands(sessionId: string): ChatCommand[] {
+    async listCommands(sessionId: string): Promise<ChatCommand[]> {
         const info = this.deps.session(sessionId)
         const agent = commandAgentOf(info)
         if (!agent || !this.deps.listCommands) return []
@@ -1778,7 +1805,7 @@ export class ConversationService {
         if (info?.remoteHost && agent === 'agy') return []
         if (info?.remoteHost && agent === 'opencode') return withBuiltins(this.deps.remoteCommands?.cached(sessionId) ?? [], openCodeBuiltins())
         // this Mac's skills and command files are not the host's: the host's own, and the agent's built-ins
-        if (info?.remoteHost) return withBuiltins(this.deps.remoteCommands?.cached(sessionId) ?? [], this.deps.listCommands(agent, undefined))
+        if (info?.remoteHost) return withBuiltins(this.deps.remoteCommands?.cached(sessionId) ?? [], await this.deps.listCommands(agent, undefined))
         return this.deps.listCommands(agent, info?.cwd, info?.claudeConfigDir)
     }
 
@@ -1792,7 +1819,7 @@ export class ConversationService {
         const key = this.commandsKey(sessionId, info)
         const agent = commandAgentOf(info)
         if (!info?.remoteHost || !agent || agent === 'agy' || !this.deps.listCommands || !this.deps.remoteCommands) return this.listCommands(sessionId)
-        const all = agent === 'opencode' ? openCodeBuiltins() : this.deps.listCommands(agent, undefined)
+        const own = agent === 'opencode' ? openCodeBuiltins() : this.deps.listCommands(agent, undefined)
         const reading = this.deps.remoteCommands.read(sessionId).catch(() => ({ commands: [], unavailable: 'Host skills unavailable.' }))
         // A cold host takes seconds (macmini 5.7 s: the login shell alone 4 s): the menu does not stay blank for
         // that. Past the wait it shows the built-ins (and any list kept from before) with a line saying the host's
@@ -1805,6 +1832,7 @@ export class ConversationService {
         clearTimeout(timer)
         // the session went on to another conversation meanwhile: this answer is about the one before
         if (this.commandsKey(sessionId, this.deps.session(sessionId)) !== key) return this.commandsFor(sessionId)
+        const all = await own
         if (!host) {
             const line = `Reading skills on ${remoteHostLabel(info.remoteHost)}…`
             return [{ name: '', description: line, source: 'notice' }, ...withBuiltins(this.deps.remoteCommands.cached(sessionId), all)]
@@ -1824,7 +1852,7 @@ export class ConversationService {
         if (!info?.cliSessionId || !agent) return null
         const entry = this.entry(sessionId)
         try {
-            this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
+            this.readRecord(sessionId, agent, info.cliSessionId, info.cwd, newTurn => newTurn)
             return await find()
         } catch (error) {
             console.error('[conversation] record lookup failed', sessionId, error)
@@ -2137,7 +2165,7 @@ export class ConversationService {
      * message that does not go is never typed again). A line still in the box is `left`. If we lost sight of it
      * the outcome is `unknown`. Neither permits typing another copy.
      */
-    async deliverNotice(sessionId: string, text: string, quietMs: number, options: { appLine?: boolean } = {}): Promise<NoticeAttempt> {
+    async deliverNotice(sessionId: string, text: string, quietMs: number, options: { appLine?: boolean; allowedBeforeWrite?: () => boolean } = {}): Promise<NoticeAttempt> {
         const received = this.received(sessionId)
         const noticeSince = options.appLine ? undefined : received.at
         const wait = (reason: NoticeWaitReason): NoticeAttempt => ({ status: 'waiting', reason })
@@ -2173,6 +2201,7 @@ export class ConversationService {
                     const code = (error as { code?: string }).code
                     if (code === OUTCOME_UNKNOWN_CODE) return { status: 'unknown' } as const
                     if (wasTyped(error)) return { status: 'left' } as const
+                    if (code === 'superseded') return { status: 'gone' } as const
                     if (code === 'awaiting_input' || code === 'input_busy') return wait(code)
                     if (code === 'exited') return wait('exited')
                     if (code === SCREEN_BEHIND_CODE) return wait('screen_behind')
@@ -2260,6 +2289,7 @@ export class ConversationService {
         if (mirror.asksQuestion ? mirror.asksQuestion(sessionId) : mirror.showsAwaitingInput(sessionId)) return { status: 'empty' }
         const box = mirror.inputBox(sessionId)
         if (!box || (!box.typed.trim() && !box.clipped)) return { status: 'empty' }
+        if (box.hiddenAbove) return { status: 'left', reason: 'several_lines' }
         const allowed = sender ? () => sender.allowed() : undefined
         // Stop's prompt back in the box (f49af50a r2): a long one wraps over rows, a pasted one shows as «[Pasted text
         // #1 +N lines]» — neither is a one-row draft, so it stayed in the terminal. The chat knows the words it sent:
@@ -2267,7 +2297,8 @@ export class ConversationService {
         // a thread's first message came back with its brief (fb-1204 a71d6af7): the words alone go to the chat box
         const bot = this.deps.session(sessionId)?.bot
         const returnedWith = returned?.trim() ? [returned, withThreadBrief(returned), ...(bot ? [withBotPreamble(bot, returned)] : [])] : []
-        if (returnedWith.some((words) => holdsReturnedPrompt(box, words))) {
+        // Claude Code draws decomposed letters (a Mac file name's) composed
+        if (returnedWith.some((words) => holdsReturnedPrompt(box, words) || holdsReturnedPrompt(box, words.normalize('NFC')))) {
             if (sender && !sender.allowed()) return { status: 'left', reason: 'kept' }
             // counted before the first key: a round clears one row, and stopping short of the last one would lose words
             const rounds = Math.max(RETURNED_CLEAR_ROUNDS, box.boxRows ?? 0)
@@ -2359,6 +2390,18 @@ export class ConversationService {
         return entry.subscribers === 0 && entry.queue.length === 0 && !entry.sending
     }
 
+    /** Every read of the record goes through here: it takes the new lines, so the next poll sees nothing new and an open Chat is told now. `tells`: only for some of them. */
+    private readRecord(sessionId: string, agent: ChatAgent, id: string, cwd?: string, tells?: (newTurn: boolean) => boolean) {
+        const read = this.deps.reader.read(sessionId, agent, id, cwd)
+        const entry = this.watched.get(sessionId)
+        if (read && entry && (read.changed || tells)) {
+            const lastTurn = `${read.turns.length}:${JSON.stringify(read.turns.at(-1))}`
+            if (read.changed && (tells?.(lastTurn !== entry.lastTurn) ?? true)) this.bump(sessionId, entry)
+            entry.lastTurn = lastTurn
+        }
+        return read
+    }
+
     private bump(sessionId: string, entry: Watched): void {
         entry.revision += 1
         if (entry.subscribers > 0 && this.isCurrent(sessionId, entry)) this.deps.onChange(sessionId, entry.revision)
@@ -2375,7 +2418,7 @@ export class ConversationService {
      * output time it was flushed up to counts as read — a screen read before it is drawn would be
      * kept until the next output (a question card staying after its answer, or never showing).
      */
-    private async refreshScreen(sessionId: string, entry: Watched, force = false): Promise<void> {
+    private async refreshScreen(sessionId: string, entry: Watched, force = false): Promise<boolean> {
         // read before the flush, so a chunk that comes after counts as new. A count, not the time: the
         // agent closing a menu in two writes within one millisecond left the card up until more output came
         // (chat-gap-r3-1109, T113 — the screen was read between the two)
@@ -2383,11 +2426,19 @@ export class ConversationService {
         const outputAt = mirror.outputCount ? mirror.outputCount(sessionId) : mirror.lastOutputAt(sessionId)
         const exited = mirror.hasExited(sessionId) ? (this.deps.awaitsNewShell?.(sessionId) ? 'host' : this.deps.session(sessionId)?.cliSessionId ? 'resumable' : 'shell') : undefined
         const live = this.deps.liveConversation?.(sessionId)
-        if (!force && !entry.behind && outputAt === entry.lastScreenAt && exited === entry.exited && live === entry.liveConversation) return
+        const snapshotVersion = mirror.snapshotVersion?.(sessionId)
+        if (!force && !entry.behind && outputAt === entry.lastScreenAt && exited === entry.exited && live === entry.liveConversation) {
+            if (snapshotVersion === entry.snapshotVersion || (await mirror.flush(sessionId)) === false) return false
+            entry.snapshotVersion = snapshotVersion
+            entry.reshown = this.readShown(sessionId, exited)
+            return this.noteState(sessionId, entry)
+        }
         // an ended program prints nothing more: what is read of it is what there is
         entry.behind = (await mirror.flush(sessionId)) === false && !exited
         entry.exited = exited
         entry.lastScreenAt = outputAt
+        entry.snapshotVersion = snapshotVersion
+        entry.reshown = undefined
         entry.liveConversation = live
         // an old screen tells nothing of what the input line holds
         if (!entry.behind) this.settleUnsent(sessionId)
@@ -2397,31 +2448,40 @@ export class ConversationService {
             entry.shownKey = shownKey
             entry.shownChangedAt = mirror.lastOutputAt(sessionId)
         }
+        Object.assign(entry, this.readShown(sessionId, exited, screen))
+        // any read can be the one a view gets (getConversation reads too): a change it sees is announced
+        // here, or the next poll compares two equal states and the view keeps a card already answered
+        // (chat-gap-r3-1109, T113: main said no prompt at rev 7 while the card it had sent at rev 7 stayed)
+        return this.noteState(sessionId, entry)
+    }
+
+    private readShown(sessionId: string, exited: Watched['exited'], screen = this.deps.mirror.screen(sessionId)): ShownState {
+        const mirror = this.deps.mirror
         const reading = agentOf(this.deps.session(sessionId))
         const agent = drivesChat(reading) ? reading : null
         // readPrompt reads a turn in progress only from the dialog's own rows: a dialog drawn last is what the
         // agent waits on, whatever its words above it say (f7bff999 — «(esc to interrupt)» in them hid the card).
-        entry.prompt = exited || readsOnly(reading) ? null : this.promptOn(sessionId, screen, agent ?? 'claude')
-        const asked = entry.prompt !== null || mirror.asksQuestion?.(sessionId)
-        entry.working = !exited && asked !== true && screenShowsBusy(screen)
-        entry.inputShown = !exited && reading !== null && this.agentInputShown(sessionId)
-        entry.retry = entry.working ? screenRetry(screen) : null
-        entry.screenMode = screenAgentMode(screen)
-        entry.background = screenBackground(screen)
-        entry.suggestion = chatSuggestion(mirror.inputBox(sessionId), {
-            agent,
-            working: entry.working,
-            // a question without a card (one the Chat cannot read) still has no box to fill
-            asking: asked ?? mirror.showsAwaitingInput(sessionId)
-        })
-        // any read can be the one a view gets (getConversation reads too): a change it sees is announced
-        // here, or the next poll compares two equal states and the view keeps a card already answered
-        // (chat-gap-r3-1109, T113: main said no prompt at rev 7 while the card it had sent at rev 7 stayed)
-        this.noteState(sessionId, entry)
+        const prompt = exited || readsOnly(reading) ? null : this.promptOn(sessionId, screen, agent ?? 'claude')
+        const asked = prompt !== null || mirror.asksQuestion?.(sessionId)
+        const working = !exited && asked !== true && screenShowsBusy(screen)
+        return {
+            prompt,
+            working,
+            inputShown: !exited && reading !== null && this.agentInputShown(sessionId),
+            retry: working ? screenRetry(screen) : null,
+            screenMode: screenAgentMode(screen),
+            background: screenBackground(screen),
+            suggestion: chatSuggestion(mirror.inputBox(sessionId), {
+                agent,
+                working,
+                // a question without a card (one the Chat cannot read) still has no box to fill
+                asking: asked ?? mirror.showsAwaitingInput(sessionId)
+            })
+        }
     }
 
     /** Bumps the revision when what views show (conversation id, working, mode, menu, suggestion, queue) changed. */
-    private noteState(sessionId: string, entry: Watched): void {
+    private noteState(sessionId: string, entry: Watched): boolean {
         const unsent = (this.unsent.get(sessionId) ?? []).map((row) => `${row.id}:${row.message}`)
         const catchingUp = this.deps.catchingUpWith?.(sessionId)
         if (!catchingUp && entry.sentFromQueue?.length) {
@@ -2433,10 +2493,12 @@ export class ConversationService {
         }
         entry.catchingUpWith = catchingUp
         const info = this.deps.session(sessionId)
-        const key = JSON.stringify([entry.catchingUpWith ?? null, entry.sentFromQueue?.length ?? 0, info?.cliSessionId ?? null, this.commandsKey(sessionId, info) ?? null, entry.working, entry.inputShown === true, entry.exited ?? null, entry.retry ?? null, entry.screenMode ?? null, entry.background ?? null, entry.prompt?.signature ?? null, entry.prompt?.answerable ?? null, entry.suggestion ?? null, entry.queue.map((message) => message.id), unsent, entry.queue.length > 0 ? (entry.queueHeld?.reason ?? null) : null])
-        if (key === entry.lastKey) return
+        const shown = entry.reshown ?? entry
+        const key = JSON.stringify([entry.catchingUpWith ?? null, entry.sentFromQueue?.length ?? 0, info?.cliSessionId ?? null, this.commandsKey(sessionId, info) ?? null, shown.working, shown.inputShown === true, entry.exited ?? null, shown.retry ?? null, shown.screenMode ?? null, shown.background ?? null, shown.prompt?.signature ?? null, shown.prompt?.answerable ?? null, shown.prompt?.deleteCommandCut === true, shown.suggestion ?? null, entry.queue.map((message) => message.id), unsent, entry.queue.length > 0 ? (entry.queueHeld?.reason ?? null) : null])
+        if (key === entry.lastKey) return false
         entry.lastKey = key
         this.bump(sessionId, entry)
+        return true
     }
 
     private ensureTimer(): void {
@@ -2471,17 +2533,15 @@ export class ConversationService {
     private async pollSession(sessionId: string, entry: Watched): Promise<void> {
         await this.refreshScreen(sessionId, entry)
         if (!this.isCurrent(sessionId, entry)) return
-        let transcriptChanged = false
         const info = this.deps.session(sessionId)
         const agent = agentOf(info)
         if (entry.subscribers > 0 && info?.cliSessionId && agent) {
             try {
-                transcriptChanged = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)?.changed ?? false
+                this.readRecord(sessionId, agent, info.cliSessionId, info.cwd)
             } catch (error) {
                 console.error('[conversation] poll read failed', sessionId, error)
             }
         }
-        if (transcriptChanged) this.bump(sessionId, entry)
         this.noteState(sessionId, entry)
         await this.drainQueue(sessionId, entry)
     }
@@ -2544,7 +2604,7 @@ export class ConversationService {
             try {
                 // left in the terminal's box: not queued again (typing it twice) — a «Not sent» row says where it is
                 const result = await this.typeQueued(sessionId, entry, message, received, () => this.isCurrent(sessionId, entry) && (message.allowed?.() ?? true))
-                if (this.isCurrent(sessionId, entry) && result.status === 'sent') this.noteQueuedSend(sessionId, entry, message)
+                if (this.isCurrent(sessionId, entry) && result.status === 'sent') await this.noteQueuedSend(sessionId, entry, message)
             } catch (error) {
                 if (!this.isCurrent(sessionId, entry)) return
                 // A question or a draft appeared between the check and the typing, the agent is not up yet, or the terminal was replaced: put it back and wait.

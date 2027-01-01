@@ -96,6 +96,50 @@ test.describe('T176 agy screens', () => {
         expect((await read('answered'))?.typed).toBe('')
     })
 
+    // recorded 2026-12-31 at 104×36 (agy 1.6.5, account and folder masked): `● [15:58:33] sleep 70 running` and one more
+    // rule under the box, for as long as the command runs
+    for (const [name, typed] of [['task', ''], ['task-typed', 'half a draft']] as const) {
+        test(`${name}: the row of a running background command is not text in the input box`, async () => {
+            const events = new EventEmitter()
+            const mirror = new TerminalMirror({ events, getSize: () => ({ cols: 104, rows: ROWS }), hasTerminal: () => true } as never)
+            events.emit('created', 's1', 104, ROWS)
+            events.emit('output', 's1', readFileSync(join(__dirname, 'fixtures', 'agy', `agy-1.6.5-${name}.ansi`), 'utf8'))
+            await mirror.flush('s1')
+            expect(mirror.inputBox('s1')?.typed).toBe(typed)
+            expect(mirror.screenStatus('s1')).toEqual({ busy: false, question: null })
+        })
+    }
+
+    test('several background commands: the box is still found, and an answer above it that lists choices is no question', async () => {
+        const rule = '─'.repeat(COLS)
+        const box = [rule, '>', rule]
+        const tasks = ['  ● [15:58:33] sleep 70 running', '  ○ [15:59:43] pnpm test running', rule]
+        const answer = ['  Do you want to proceed?', '  ❯ 1. Yes', '    2. No', '']
+        const plain = await mirrorShowing([...answer, ...box, '? for shortcuts'])
+        const mirror = await mirrorShowing([...answer, ...box, ...tasks, '? for shortcuts'])
+        expect(mirror.inputBox('s1')?.typed).toBe('')
+        expect(mirror.screenStatus('s1')).toEqual(plain.screenStatus('s1'))
+        expect(mirror.showsAwaitingInput('s1')).toBe(plain.showsAwaitingInput('s1'))
+    })
+
+    test('a draft whose pasted rows look like an agy command under a rule is still a draft', async () => {
+        const rule = '─'.repeat(COLS)
+        const mirror = await mirrorShowing([rule, '>', `  ${'─'.repeat(20)}`, '  ● [12:34:56] broke', rule, '? for shortcuts'])
+        expect(mirror.inputBox('s1')?.typed).toContain('[12:34:56] broke')
+    })
+
+    test('a draft that ends in a pasted rule, over a background command, is still a draft', async () => {
+        const rule = '─'.repeat(COLS)
+        const mirror = await mirrorShowing([rule, '> notes', `  ${'─'.repeat(20)}`, rule, '  ● [15:58:33] sleep 70 running', rule, '? for shortcuts'])
+        expect(mirror.inputBox('s1')?.typed).toContain('notes')
+    })
+
+    test('rows between two rules that are not agy commands stay what the box holds', async () => {
+        const rule = '─'.repeat(COLS)
+        const mirror = await mirrorShowing([rule, '> old', rule, '> [15:58:33] is when it broke', rule, '? for shortcuts'])
+        expect(mirror.inputBox('s1')?.typed).toBe('[15:58:33] is when it broke')
+    })
+
     // herdr manifests/antigravity.toml (Apache-2.0, ee5bfb5) — its rules as cases: «some captures hold only
     // the two footer rows, so dialog rules must not require the question text», and the 1.1.28–1.2.16 hints
     for (const hint of ['↑/↓ Navigate · tab Amend · ctrl+g edit/expand command', '↑/↓ Navigate · tab Amend · f full diff', '↑/↓ Navigate · enter Select · esc Skip', '↑/↓ Navigate · enter Confirm']) {

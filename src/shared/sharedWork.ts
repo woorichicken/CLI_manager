@@ -5,6 +5,7 @@
  */
 import { MAX_TAG_LENGTH, MAX_TAGS_PER_SESSION, normalizeTags } from './sessionLabels'
 import { cutText } from './cutText'
+import { isItemDue } from './itemDue'
 
 export const SHARED_KINDS = ['cron', 'checklist', 'checklist-item', 'loop', 'inbox'] as const
 export type SharedKind = (typeof SHARED_KINDS)[number]
@@ -75,6 +76,8 @@ export interface SharedChecklistItem extends SharedBase {
     text: string
     status: string
     doneAt: number | null
+    /** Not in what another Mac sends of the item: `HostCatalog` puts it on from `SharedItemDue`, as last heard. */
+    due?: string
     assignee: { kind: 'bot' | 'session'; id: string; name: string | null } | null
     wait: string | null
     ask: { id: string | null; text: string; replies: string[]; at: number } | null
@@ -106,12 +109,27 @@ export interface SharedInbox extends SharedBase {
     readAt: number | null
 }
 
+/**
+ * The deadline of a checklist item. It is passed on beside the items, counted on its own: an app that drops a field it does
+ * not know would otherwise pass the item on without it, as held.
+ */
+export interface SharedItemDue {
+    kind: 'checklist-item-due'
+    /** The item's. */
+    id: string
+    due: string
+}
+
+export const DUE_KINDS = ['checklist-item-due'] as const
+export type StoredKind = SharedKind | SharedItemDue['kind']
+export type StoredItem = SharedItem | SharedItemDue
+
 export type SharedItem = SharedCron | SharedChecklist | SharedChecklistItem | SharedLoop | SharedInbox
 
 /** An item as Macs pass it on: keyed by (owner, kind, id), versioned by its owner — or a «gone» mark. */
 export type SharedRecord =
-    | (SharedItem & { owner: string; version: number })
-    | { owner: string; kind: SharedKind; id: string; version: number; deleted: true; at: number }
+    | (StoredItem & { owner: string; version: number })
+    | { owner: string; kind: StoredKind; id: string; version: number; deleted: true; at: number }
 
 /** Masks one text (one line). Its cost grows with the square of the length: only a cut text is given to it. */
 export type MaskText = (text: string) => string
@@ -266,12 +284,14 @@ const READERS: { [K in SharedKind]: (f: Fields) => Body<K> | null } = {
         const whoId = who?.id('id') ?? null
         const asked = f.inside('ask')
         const question = asked?.text('text') ?? null
+        const due = f.text('due', SHORT_MAX)
         const item: Body<'checklist-item'> = {
             checklistId,
             n: f.count('n'),
             text,
             status: f.text('status', SHORT_MAX) ?? 'planned',
             doneAt: f.time('doneAt'),
+            ...(isItemDue(due) ? { due } : {}),
             assignee: who && whoId ? { kind: who.text('kind', SHORT_MAX) === 'bot' ? 'bot' : 'session', id: whoId, name: who.text('name', SHARED_NAME_MAX) } : null,
             wait: f.text('wait'),
             ask: asked && question
@@ -297,6 +317,13 @@ const READERS: { [K in SharedKind]: (f: Fields) => Body<K> | null } = {
         const linkCut = !url && (f.on('linkCut') || f.given('url'))
         return { ...(linkCut ? { linkCut: true as const } : {}), sessionId, sessionName: f.text('sessionName', SHARED_NAME_MAX), wants: f.text('wants', SHORT_MAX) ?? 'other', text, url, at, readAt: f.time('readAt') }
     }
+}
+
+/** One item or deadline of one, or null when it does not read. */
+export function readStoredItem(value: unknown, mask?: MaskText): StoredItem | null {
+    const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
+    if (raw.kind !== 'checklist-item-due') return readSharedItem(value, mask)
+    return typeof raw.id === 'string' && ID.test(raw.id) && isItemDue(raw.due) ? { kind: raw.kind, id: raw.id, due: raw.due } : null
 }
 
 /** One item, read field by field — or null when it does not read (it is left out, not guessed). */

@@ -2,6 +2,7 @@ import { test, expect, type CDPSession, type ElectronApplication, type Page } fr
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { rowsStandStill } from './fixtures/phone-rows'
 import { createRequire } from 'module'
 import type { DatabaseSync as DatabaseSyncType } from 'node:sqlite'
 import { closeApp, launchAppWithWorkspaces, type LaunchResult, REPO_ROOT, resizeMainWindow, waitForBufferText } from './helpers'
@@ -286,6 +287,7 @@ test('T212 app: phone opens agy and OpenCode sessions in Chat, sends messages, a
     // --- OpenCode on the phone: opens in Chat, seeded turn shown, send works, no fork -------------
     await tap(cdp, phone, '[data-testid="phone-menu-button"]')
     await expect(phone.locator(row(OC_SESSION_ID))).toBeVisible({ timeout: 10_000 })
+    await rowsStandStill(phone)
     await tap(cdp, phone, row(OC_SESSION_ID))
     await expect(phone.getByTestId('phone-session')).toHaveAttribute('data-lens', 'chat', { timeout: 10_000 })
     await expect(phone.getByTestId('phone-lens-chat')).toBeVisible()

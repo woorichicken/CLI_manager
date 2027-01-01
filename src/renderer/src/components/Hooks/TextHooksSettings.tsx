@@ -78,10 +78,11 @@ interface TextHooksSettingsProps {
     openForm: React.MutableRefObject<OpenTextHookForm | null>
     /** A form is open: Settings keeps this tab mounted behind the others, so what is written stays. */
     onFormOpen: (open: boolean) => void
+    onFormSaving?: (saving: boolean) => void
 }
 
 /** Settings › Hooks (decision 0040): a text added to conversations when a session starts and after a compaction. Changes apply at once. */
-export function TextHooksSettings({ openForm, onFormOpen }: TextHooksSettingsProps): React.ReactElement {
+export function TextHooksSettings({ openForm, onFormOpen, onFormSaving }: TextHooksSettingsProps): React.ReactElement {
     const [read, setRead] = useState(0)
     const refresh = () => setRead((version) => version + 1)
     const { state, failed } = useTextHooks(true, read)
@@ -108,7 +109,7 @@ export function TextHooksSettings({ openForm, onFormOpen }: TextHooksSettingsPro
         const latest = hook ? state?.hooks.find((item) => item.id === hook.id && item.ownerId === hook.ownerId) : undefined
         return (
             <section className="text-ds-control text-ds-ink">
-                <TextHookForm hook={hook} latest={latest} macGroup={group} refresh={refresh} onDone={() => setEditing(null)} open={openForm} />
+                <TextHookForm hook={hook} latest={latest} macGroup={group} refresh={refresh} onDone={() => setEditing(null)} onSaving={onFormSaving} open={openForm} />
             </section>
         )
     }

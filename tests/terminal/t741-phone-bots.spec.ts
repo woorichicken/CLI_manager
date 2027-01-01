@@ -2,6 +2,7 @@ import { test, expect, type CDPSession, type ElectronApplication, type Page } fr
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { rowsStandStill } from './fixtures/phone-rows'
 import { REPO_ROOT, closeApp, expectFakeAgents, fakeAgentShell, launchAppWithWorkspaces, resizeMainWindow, setMainWindowSeen, termText, writeToTerminal, type LaunchResult } from './helpers'
 import { claudeProjectSlug } from '../../src/main/TranscriptReader'
 
@@ -328,6 +329,9 @@ test('T741 phone: the Bots group — rows, a tap talks (an asleep bot opened onc
     await watch.goto(`${base}/`)
     await expect(watch.locator(botRow('awake'))).toBeVisible({ timeout: 15_000 })
     expect((await api('POST', '/v1/bots', { name: 'later', command: agentFor('later') })).status).toBe(201)
+    await tap(watchCdp, watch, '[data-testid="phone-settings-button"]')
+    await tap(watchCdp, watch, '[data-testid="phone-setting-asleep-bots"]')
+    await tap(watchCdp, watch, '[data-testid="phone-settings-button"]')
     await expect(watch.locator(botRow('later'))).toHaveAttribute('data-asleep', 'true', { timeout: 10_000 })
     await expect(watch.locator(botRow('later')).getByTestId('phone-bot-sub')).toHaveText('Asleep')
     await tap(watchCdp, watch, botRow('later'))
@@ -370,6 +374,7 @@ test('T1789 phone: remote bots by Mac, folded questions, existing chat only and 
     const base = `http://127.0.0.1:${(await page.evaluate(() => window.api.getPhoneState())).port}/`
     const { phone, cdp } = await openPhone(app, base, 't1789')
     await phone.addInitScript(() => {
+        localStorage.setItem('phone-chat-settings', JSON.stringify({ showAsleepBots: true }))
         const read = window.fetch.bind(window)
         window.fetch = async (...args) => {
             const res = await read(...args)
@@ -441,17 +446,19 @@ test('T1789 phone: remote bots by Mac, folded questions, existing chat only and 
     await phone.reload()
     await expect(rows).toHaveCount(9)
     await expect(group.locator('.phone-bot-problem')).toHaveText(['Desk — Offline'])
-    await expect(group.locator('[data-bots-view="bots"] .phone-work-outside')).toHaveCount(0)
+    await expect(group.locator('[data-bots-view="bots"] [aria-label="3 waiting"]')).toHaveText('3')
     await tap(cdp, phone, toggle)
     await expect(group.locator('[data-bots-view="bots"] [aria-label="3 waiting"]')).toHaveText('3')
     await tap(cdp, phone, toggle)
     await capture('mixed')
+    await rowsStandStill(phone)
     await tap(cdp, phone, botRow('guide') + '[data-host-id="studio"]')
     await expect(phone).toHaveURL(base + '?session=trail-1&view=chat')
     await expect(phone.getByTestId('phone-lens-chat')).toHaveAttribute('aria-pressed', 'true')
     await expect.poll(() => phone.evaluate(() => sessionStorage.getItem('lastList'))).toBe('local')
     await tap(cdp, phone, '[data-testid="phone-menu-button"]')
     await expect(rows).toHaveCount(9)
+    await rowsStandStill(phone)
     await tap(cdp, phone, botRow('guide') + '[data-host-id="mini"]')
     await expect(phone).toHaveURL(base + '?session=trail-0&view=chat')
     expect(await phone.evaluate(() => sessionStorage.getItem('botAction'))).toBeNull()
@@ -582,12 +589,14 @@ test('T2053 phone List switches between bots and leads on a view-only device', a
                 continue
             }
             await expect(section.locator('.phone-bot-sub .phone-host-tag')).toHaveText(['Studio', 'The long name of a remote computer'])
+            await expect(section.locator(bots)).toHaveText('Bots12')
             await expect(section.locator(leads)).toContainText('1')
             expect(await section.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
             for (const target of [bots, leads, toggle]) expect((await section.locator(target).boundingBox())!.height).toBeGreaterThanOrEqual(44)
             await shot('bots')
             await tap(cdp, phone, leads)
             await expect(section.locator(lead)).toContainText('1 below')
+            await expect(section.locator(leads)).toHaveText('Leads1')
             await expect(section.locator(bots)).toContainText('12')
             await shot('leads')
             await tap(cdp, phone, toggle)

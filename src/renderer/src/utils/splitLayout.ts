@@ -15,18 +15,69 @@ export type SplitDropResult =
 export function splitAfterDrop(
     currentIds: string[] | null,
     activeSessionId: string | null,
-    droppedId: string
+    droppedId: string,
+    /** The place it takes among the panes (`splitCellAt`); absent = the last. */
+    at?: number
 ): SplitDropResult {
     if (currentIds) {
         const existing = currentIds.indexOf(droppedId)
         // Already in a pane: bring that pane forward instead of adding a second, empty copy.
         if (existing >= 0) return { kind: 'focus', index: existing }
         if (currentIds.length >= MAX_LINKED_SESSIONS) return { kind: 'ignore' }
-        return { kind: 'layout', sessionIds: [...currentIds, droppedId] }
+        return { kind: 'layout', sessionIds: withPane(currentIds, droppedId, at) }
     }
     // The session already filling the screen: there is nothing to split.
     if (activeSessionId === droppedId) return { kind: 'ignore' }
-    return { kind: 'layout', sessionIds: activeSessionId ? [activeSessionId, droppedId] : [droppedId] }
+    return { kind: 'layout', sessionIds: withPane(activeSessionId ? [activeSessionId] : [], droppedId, at) }
+}
+
+/** The panes with one more, at a place or after the others. */
+function withPane(paneIds: readonly string[], addedId: string, at = paneIds.length): string[] {
+    return [...paneIds.slice(0, at), addedId, ...paneIds.slice(at)]
+}
+
+/** Why a session cannot be put beside what is on screen — the tab menu and the drop zone say the same; null when it can. */
+export function splitBlockedReason(result: SplitDropResult, inSplit: boolean): string | null {
+    if (result.kind === 'focus') return 'Already in split view'
+    if (result.kind === 'ignore') return inSplit ? `Split view holds ${MAX_LINKED_SESSIONS} panes — close one first` : 'This is the session on screen'
+    return null
+}
+
+/** A pane's place in the split area, in fractions of it. */
+export interface SplitCell {
+    left: number
+    top: number
+    width: number
+    height: number
+}
+
+/** Where `count` panes sit, in order (App getSplitStyle): 2 side by side, 3 two on top and one below, 4 in quarters. */
+export function splitCells(count: number): SplitCell[] {
+    if (count <= 1) return [{ left: 0, top: 0, width: 1, height: 1 }]
+    const height = count === 2 ? 1 : 0.5
+    return Array.from({ length: count }, (_, index) => ({
+        left: index % 2 === 0 ? 0 : 0.5,
+        top: index < 2 ? 0 : 0.5,
+        width: count === 3 && index === 2 ? 1 : 0.5,
+        height
+    }))
+}
+
+/** A place in the split area, in fractions of it. */
+export interface SplitPoint {
+    x: number
+    y: number
+}
+
+/** Which of `count` panes is under a point. */
+export function splitCellAt(count: number, { x, y }: SplitPoint): number {
+    const index = splitCells(count).findIndex((cell) => x < cell.left + cell.width && y < cell.top + cell.height)
+    return index < 0 ? Math.max(0, count - 1) : index
+}
+
+/** Two points in the same pane, however many panes there are. */
+export function inSameSplitCell(a: SplitPoint, b: SplitPoint): boolean {
+    return Array.from({ length: MAX_LINKED_SESSIONS }, (_, index) => index + 1).every((count) => splitCellAt(count, a) === splitCellAt(count, b))
 }
 
 /** Width of the line between split panes. Panes touch it on both sides — no other gap. */

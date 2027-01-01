@@ -216,6 +216,10 @@ def frame(row, agent='-', key='-', version='-', size=0, offset=0, data=b'', code
     header = '@@ %s %s %s %d %d %d %s' % (row['sessionId'], agent, key, size, offset, len(data), version)
     if codex_home:
         header += ' ' + os.fsencode(codex_home).hex()
+    if row.get('code'):
+        status = code_exit(row['code'])
+        if status is not None:
+            header += ' exit=%d' % status
     header += '\n'
     sys.stdout.buffer.write(header.encode())
     sys.stdout.buffer.write(data)

@@ -1,14 +1,21 @@
-import { useEffect, useState, type RefObject } from 'react'
-import { CheckCheck, ChevronDown, ChevronRight, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
+import { Check, CheckCheck, ChevronDown, ChevronRight, Trash2 } from 'lucide-react'
 import clsx from 'clsx'
 import type { TerminalSession } from '../../../../shared/types'
 import { ownerMacName } from '../../../../shared/sharedCrons'
 import type { InboxRow } from '../../../../shared/sharedInbox'
 import { jobMatches } from '../LoopDashboard/jobSearch'
 import { OwnerMacMark } from '../LoopDashboard/OwnerCrons'
+import { useElementWidth } from '../SystemMonitor/useElementWidth'
 import { Button, FindField, ListRow, Select } from '../ui'
 import { formatInboxAge, INBOX_KIND_META } from './inboxFormat'
 import { InboxKeptReply, replyDrafts, replyNeedsLook } from './InboxReply'
+
+// Keep both names readable beside the time and check.
+const LOCAL_ROW_MIN_WIDTH = 180
+const REMOTE_ROW_MIN_WIDTH = 256
+const ROW_CHECK_MIN_WIDTH = 150
+const CLEAR_CONFIRM_MS = 3000
 
 interface Props {
     requests: InboxRow[]
@@ -42,30 +49,61 @@ export function InboxList({ requests, sessions, picked, pick, find, query, setQu
     const unread = visible.filter(r => !r.readAt)
     const read = visible.filter(r => r.readAt)
     const unreadCount = requests.filter(r => !r.readAt).length
+    const [pendingClear, setPendingClear] = useState<{ key: string; at: number } | null>(null)
+    const readKey = () => JSON.stringify(requests.filter(r => r.readAt).map(r => [r.owner?.id, r.id, r.at]))
+    const confirming = pendingClear !== null && pendingClear.key === readKey()
+    const confirmLabel = confirming ? 'Click again to clear' : undefined
+    useEffect(() => {
+        if (!pendingClear) return
+        if (!confirming) return setPendingClear(null)
+        const timer = setTimeout(() => setPendingClear(null), CLEAR_CONFIRM_MS)
+        return () => clearTimeout(timer)
+    }, [pendingClear, confirming])
     const drafts = replyDrafts.useAll()
     const needsLook = read.some(r => replyNeedsLook(drafts.get(r.id)) || drafts.get(r.id)?.text.trim())
     const [expanded, setExpanded] = useState(needsLook)
     useEffect(() => { if (needsLook) setExpanded(true) }, [needsLook])
     const open = expanded || !!needle
-    const rows = (items: InboxRow[]) => items.map(r => {
+    const [list, width] = useElementWidth<HTMLDivElement>()
+    const clickedCheck = useRef(false)
+    const checkedIndex = useRef(0)
+    const compact = width < REMOTE_ROW_MIN_WIDTH
+    const rows = (items: InboxRow[]) => items.map((r, index) => {
         const { icon: Icon, color, label } = INBOX_KIND_META[r.kind] ?? INBOX_KIND_META.other
         const time = new Date(r.at).toLocaleString()
+        const stacked = width < (r.owner ? REMOTE_ROW_MIN_WIDTH : LOCAL_ROW_MIN_WIDTH)
         return (
-            <li key={r.id}>
+            <li key={r.id} className="relative">
                 <ListRow data-inbox-request={r.id} data-read={!!r.readAt} selected={r.id === picked}
                     title={`${label} — ${r.text}\n${time}`} onClick={() => pick(r.id)}
-                    className={clsx('!h-auto !items-start rounded-md px-3 py-2', r.readAt && r.id !== picked && 'opacity-60')}
+                    className={clsx('!h-auto !items-start rounded-md py-2', stacked ? 'flex-col !gap-3 !px-1' : 'px-3', !stacked && !r.readAt && '!pr-10', r.readAt && r.id !== picked && 'opacity-60')}
                     leading={<Icon size={14} aria-label={label} className={clsx('mt-1 shrink-0', color)} />}>
-                    <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-1.5">
+                    <span className="min-w-0 w-full flex-1">
+                        <span className={clsx('flex items-center gap-1.5', stacked && 'flex-wrap !gap-y-0.5')}>
                             {!r.readAt && <span className="size-1.5 shrink-0 rounded-full bg-orange-400"><span className="sr-only">Unread</span></span>}
-                            <span className="truncate text-ds-label font-medium">{name(r)}</span>
-                            {r.owner && <OwnerMacMark mac={r.owner} plain />}
+                            <span className={clsx('flex min-w-0 flex-1 items-center gap-1.5 [&>[data-owner-mac]]:max-w-[45%]', stacked && 'basis-4/5')}>
+                                <span className="truncate text-ds-label font-medium">{name(r)}</span>
+                                {r.owner && <OwnerMacMark mac={r.owner} plain />}
+                            </span>
                             <span className="ml-auto shrink-0 text-ds-meta text-ds-ink-2" title={time}>{formatInboxAge(r.at)}</span>
                         </span>
                         <span data-inbox-text className="line-clamp-2 break-words text-ds-control text-ds-ink-2">{r.text}</span>
                     </span>
                 </ListRow>
+                {!r.readAt && width >= ROW_CHECK_MIN_WIDTH && (
+                    <Button iconOnly aria-label="Mark as read" title="Mark as read"
+                        className={clsx('absolute top-2', stacked ? 'right-0' : 'right-1.5')}
+                        onMouseDown={e => e.preventDefault()}
+                        onClick={e => {
+                            if (e.detail === 0) {
+                                checkedIndex.current = index
+                                list.current?.focus({ preventScroll: true })
+                            } else clickedCheck.current = true
+                            void window.api.markInboxRead(r.id)
+                        }}>
+                        <Check aria-hidden />
+                    </Button>
+                )}
                 <InboxKeptReply requestId={r.id} onOpen={() => pick(r.id, true)} />
             </li>
         )
@@ -87,14 +125,23 @@ export function InboxList({ requests, sessions, picked, pick, find, query, setQu
                 {searchable && <FindField ref={find} label="Find in inbox" shortcut value={query} onChange={setQuery}
                     matches={visible.length} total={requests.length} />}
             </div>
-            <div data-testid="inbox-body" className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-3 text-ds-control text-ds-ink-2"
+            <div ref={list} tabIndex={-1} data-testid="inbox-body" className={clsx('min-h-0 flex-1 overflow-y-auto pb-3 text-ds-control text-ds-ink-2 outline-none', !compact && 'px-1.5')}
+                onMouseDownCapture={e => {
+                    if (e.detail <= 1) clickedCheck.current = false
+                    else if (clickedCheck.current) e.preventDefault()
+                }}
+                onClickCapture={e => { if (clickedCheck.current && e.detail > 1) e.stopPropagation() }}
                 onKeyDown={e => {
-                    if (e.nativeEvent.isComposing || !['ArrowUp', 'ArrowDown'].includes(e.key)) return
+                    if (e.nativeEvent.isComposing) return
+                    if (e.key === 'Enter' && e.repeat) e.preventDefault()
+                    if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return
                     const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[data-inbox-request]'))
                     const index = buttons.indexOf(e.target as HTMLButtonElement)
-                    if (index < 0) return
+                    if (index < 0 && e.target !== e.currentTarget) return
                     e.preventDefault()
-                    const next = buttons[index + (e.key === 'ArrowDown' ? 1 : -1)]
+                    const down = e.key === 'ArrowDown'
+                    const start = down ? Math.min(checkedIndex.current, buttons.length - 1) : -1
+                    const next = index < 0 ? buttons.at(start) : buttons[index + (down ? 1 : -1)]
                     next?.focus()
                     if (!e.currentTarget.closest('[data-inbox-list-drawer]')) next?.click()
                 }}>
@@ -104,12 +151,22 @@ export function InboxList({ requests, sessions, picked, pick, find, query, setQu
                         <Button data-testid="inbox-read-toggle" aria-expanded={open} disabled={!!needle} onClick={() => setExpanded(!open)}>
                             {open ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />} Read ({read.length})
                         </Button>
-                        <Button data-testid="inbox-clear-read" variant="danger" title="Remove every read request — unread ones stay"
-                            onClick={() => void window.api.clearInboxRead()}><Trash2 aria-hidden /> Clear read</Button>
+                        <Button data-testid="inbox-clear-read" variant="danger" confirming={confirming} className="min-w-28"
+                            aria-label={confirmLabel} title={confirmLabel ?? 'Remove every read request — unread ones stay'}
+                            onBlur={() => setPendingClear(null)}
+                            onClick={e => {
+                                if (e.detail > 1) return
+                                const now = performance.now()
+                                const confirmed = confirming && now - pendingClear.at < CLEAR_CONFIRM_MS
+                                setPendingClear(confirmed ? null : { key: readKey(), at: now })
+                                if (confirmed) void window.api.clearInboxRead()
+                            }}>
+                            <Trash2 aria-hidden /> {confirming ? 'Click again' : 'Clear read'}
+                        </Button>
                     </div>
                 )}
                 {!unread.length && (!visible.length || (!needle && !filter)) && <p className="p-3">{needle || filter ? 'No matching requests.' :
-                    <>{requests.length ? 'No unread requests.' : 'No requests.'} When a session needs you — a sign-in, a review, a question — it shows up here.</>}</p>}
+                    <>{requests.length ? 'No unread requests.' : 'No requests.'} An agent that needs you — a sign-in, a review, a decision — sends its request here. A session that asks on its own screen waits under Work.</>}</p>}
                 {open && read.length > 0 && <ul data-testid="inbox-read-list">{rows(read)}</ul>}
             </div>
         </>

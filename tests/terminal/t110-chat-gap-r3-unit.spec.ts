@@ -210,6 +210,16 @@ test.describe('T110 new 2 the Chat send asks the stricter question test', () => 
             expect(typed).toEqual(expected === 'sent' ? ['next please'] : [])
         }
     })
+
+    test('an Antigravity draft taller than the screen over a background command: nothing is added to it', async () => {
+        const rule = '─'.repeat(100)
+        const draft = Array.from({ length: 26 }, (_, row) => `  draft line ${row}`)
+        const mirror = await mirrorShowing([...draft, rule, '  ● [15:58:33] sleep 70 running', rule, '? for shortcuts'].join('\n'))
+        const typed: string[] = []
+        const service = new ConversationService(deps(mirror, typed, { cwd: '/w', cliSessionId: 'c1', cliToolName: 'agy' }))
+        expect(await service.send('s1', 'next please')).toMatchObject({ status: 'rejected', reason: 'input_busy' })
+        expect(typed).toEqual([])
+    })
 })
 
 function deps(mirror: TerminalMirror, typed: string[], info: { cwd?: string; cliSessionId?: string; cliToolName?: string }): ConversationServiceDeps {

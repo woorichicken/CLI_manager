@@ -1,12 +1,6 @@
 import type { SessionPeek } from '../../../shared/types'
 import type { RelatedEntry, SessionTree } from './relatedSessions'
-
-/** What a peek says the session is doing, in the Related list's words. */
-function stateOf(peek: SessionPeek | undefined): string | null {
-    if (!peek) return null
-    if (peek.awaitingInput) return 'waiting for you'
-    return { busy: 'working', idle: 'idle', starting: 'starting', exited: 'exited' }[peek.state]
-}
+import { peekWords } from './sendToAgent'
 
 /**
  * The Related dialog as text to paste to an agent (df23dbd0), like the checklist's "Copy for agent":
@@ -23,8 +17,7 @@ export function relatedForAgent(
 ): string {
     const keep = (entry: RelatedEntry): boolean => picked.length === 0 || picked.includes(entry.session.id)
     const line = (entry: RelatedEntry): string => {
-        const state = stateOf(peeks.get(entry.session.id))
-        return [`- "${entry.session.name}"`, entry.workspace.name, `id ${entry.session.id}`, state].filter(Boolean).join(' · ')
+        return [`- "${entry.session.name}"`, entry.workspace.name, `id ${entry.session.id}`, peekWords(peeks.get(entry.session.id))].filter(Boolean).join(' · ')
     }
     const sections: Array<[string, RelatedEntry[]]> = [
         ['Below this session (it opened them, or they were put under it)', tree.descendants],

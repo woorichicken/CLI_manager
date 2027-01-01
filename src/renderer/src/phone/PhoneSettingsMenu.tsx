@@ -29,7 +29,7 @@ export function PhoneSettingsMenu({ quickReplies, quickRepliesOn, pinLastOn, dri
                 <Settings2 size={17} />
             </button>
             {open && (
-                <div className="phone-menu" role="menu" data-testid="phone-settings-menu">
+                <div className="phone-menu phone-settings-menu" role="menu" data-testid="phone-settings-menu">
                     <div className="phone-menu-title">This phone</div>
                     <div className="phone-menu-segment" role="radiogroup" aria-label="Look">
                         {(['light', 'dark'] as const).map((value) => (
@@ -102,6 +102,16 @@ export function PhoneSettingsMenu({ quickReplies, quickRepliesOn, pinLastOn, dri
                     <p className="phone-menu-note">A waiting question's choices under its row. Off: open the session to answer.</p>
                         </>
                     )}
+                    <label className="phone-menu-switch">
+                        <input
+                            type="checkbox"
+                            data-testid="phone-setting-asleep-bots"
+                            checked={settings.showAsleepBots}
+                            onChange={(event) => setPhoneChatSetting('showAsleepBots', event.target.checked)}
+                        />
+                        <span>Show bots that are asleep</span>
+                    </label>
+                    <p className="phone-menu-note">Off: List shows a bot while it is awake or something waits for you.</p>
                 </div>
             )}
         </div>

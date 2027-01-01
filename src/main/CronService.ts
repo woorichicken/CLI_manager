@@ -1,5 +1,10 @@
+import { isAbsolute } from 'path'
 import { CronInput, CronJob, CronOpenTerminal, CronRun, CronRunConversation, CronState, CronView, putsOverAChange } from '../shared/autocron'
 import type { LoopState } from '../shared/types'
+import type { ConversationTurn } from '../shared/conversation'
+import { cutText } from '../shared/cutText'
+import { maskSecretLines } from './maskSecrets'
+import { CODEX_ERROR_SOURCE } from './transcript/codexTranscript'
 import { nextRun, parseCron, planTick } from '../shared/cron'
 import { ControlApiError } from './ControlApiService'
 import { AGENT_STARTING_CODE } from './remoteResume'
@@ -66,6 +71,16 @@ export const LOOP_TYPE_NOTES: Record<Exclude<LoopTypeResult, 'submitted'>, strin
  */
 export const CRON_IDLE_CLOSE_MS = 10 * 60_000
 
+function turnFailure(turns?: ConversationTurn[]): string | undefined {
+    const part = turns?.flatMap(turn => turn.parts).findLast(part =>
+        part.kind !== 'compact' && part.kind !== 'hook' && part.kind !== 'task_result' && (part.kind !== 'notice' || part.source === CODEX_ERROR_SOURCE)
+    )
+    if (part?.kind === 'notice' || (part?.kind === 'text' && part.error)) {
+        const line = part.text.replace(/\s+/g, ' ').trim()
+        return cutText(maskSecretLines([line]).lines[0], 200) || 'The last turn failed.'
+    }
+}
+
 /** What a background session is doing, read from the screen mirror. */
 export type CronBackgroundState =
     | { kind: 'gone' }
@@ -79,6 +94,10 @@ export interface CronBackgroundDeps {
     /** Sessions carrying the hidden flag now. */
     hiddenSessionIds(): string[]
     state(sessionId: string): CronBackgroundState
+    hasDelegatedWork?(sessionId: string): boolean | Promise<boolean>
+    /** False: only its shell is in front, so no completion notice can reach it. True when that cannot be told. Reads the process list. */
+    agentStillThere?(sessionId: string): Promise<boolean>
+    recentTurns?(sessionId: string): Promise<ConversationTurn[]>
     /** Clears the hidden flag: the session joins the lists, and is never closed by Autocron again. */
     reveal(sessionId: string): void
     /**
@@ -154,6 +173,7 @@ export class CronChangedError extends Error {
 
 export interface CronServiceDeps {
     store: CronStore
+    hasFolder?(path: string): boolean
     /** Opens a session the way the Control API does (ControlApiService.openSession). */
     openSession(input: { path: string; template?: string; command?: string; name: string; prompt: string; hidden?: boolean }): Promise<OpenedSession>
     loops(): LoopState
@@ -295,8 +315,7 @@ export class CronService {
 
     private async runTick(): Promise<void> {
         const now = this.now()
-        this.sweepBackground(now)
-        const work: Promise<unknown>[] = []
+        const work: Promise<unknown>[] = [this.sweepBackground(now)]
         for (const job of this.deps.store.list()) {
             if (!job.enabled) continue
             const parsed = parseCron(job.schedule)
@@ -571,19 +590,22 @@ export class CronService {
      * run points at any more (its job deleted, its record cut at CRON_RUNS_MAX, a failed start) is shown,
      * so no session is ever left where nobody can see it. Reads the screen mirror only for hidden sessions.
      */
-    private sweepBackground(now: number): void {
+    private async sweepBackground(now: number): Promise<void> {
         const background = this.deps.background
         if (!background) return
-        const hidden = new Set(background.hiddenSessionIds())
+        let hidden = new Set(background.hiddenSessionIds())
         for (const id of this.asked.keys()) if (!hidden.has(id)) this.asked.delete(id)
         if (hidden.size === 0) return
-        const owned = new Map<string, { run: CronRun; job: CronJob }>()
-        for (const run of this.deps.store.runs()) {
-            if (!run.sessionId || !hidden.has(run.sessionId) || owned.has(run.sessionId)) continue
-            const job = this.deps.store.get(run.cronId)
-            if (run.status === 'started' && run.closedAt === undefined && job?.mode === 'new') owned.set(run.sessionId, { run, job })
-        }
-        for (const sessionId of hidden) {
+        let owned = this.ownedRuns(hidden)
+        let waited = false
+        for (const sessionId of [...hidden]) {
+            if (waited) {
+                // meanwhile a run may have finished starting, a session been opened or closed, a job removed
+                hidden = new Set(background.hiddenSessionIds())
+                owned = this.ownedRuns(hidden)
+                waited = false
+            }
+            if (!hidden.has(sessionId)) continue
             const entry = owned.get(sessionId)
             if (!entry) {
                 // a run still starting has opened its session but not recorded it: not an orphan yet
@@ -602,11 +624,34 @@ export class CronService {
             // since 0: no output yet (a restored session whose terminal has not drawn) — not idle, just not started
             if (state.kind !== 'idle' || state.since <= 0) continue
             if (now - state.since < (this.deps.timing?.idleCloseMs ?? CRON_IDLE_CLOSE_MS)) continue
+            const newest = [...owned.values()].find(({ job }) => job.id === entry.job.id)
+            waited = true
+            if (newest === entry && await background.hasDelegatedWork?.(sessionId)
+                && (await background.agentStillThere?.(sessionId).catch(() => true)) !== false) continue
+            const turns = await background.recentTurns?.(sessionId).catch(() => undefined)
+            const current = background.state(sessionId)
+            if (current.kind !== 'idle' || current.since !== state.since || !background.hiddenSessionIds().includes(sessionId)) continue
+            if (this.deps.store.get(entry.job.id)?.mode !== 'new') continue
+            if (!this.deps.store.runs(entry.job.id).some(r => r.id === entry.run.id && r.sessionId === sessionId && r.closedAt === undefined)) continue
+            const note = turnFailure(turns)
             const conversation = background.close(sessionId)
-            if (conversation) this.deps.store.updateRun(entry.run.id, { closedAt: now, conversation })
+            if (conversation) this.deps.store.updateRun(entry.run.id, {
+                closedAt: now, conversation, ...(note ? { status: 'failed', note } : {})
+            })
             // nothing to resume it from (no conversation id yet, another program), or an unsent draft: show it rather than lose it
             else background.reveal(sessionId)
         }
+    }
+
+    /** The live «new» run each hidden session belongs to, newest first. */
+    private ownedRuns(hidden: ReadonlySet<string>): Map<string, { run: CronRun; job: CronJob }> {
+        const owned = new Map<string, { run: CronRun; job: CronJob }>()
+        for (const run of this.deps.store.runs()) {
+            if (!run.sessionId || !hidden.has(run.sessionId) || owned.has(run.sessionId)) continue
+            const job = this.deps.store.get(run.cronId)
+            if (run.status === 'started' && run.closedAt === undefined && job?.mode === 'new') owned.set(run.sessionId, { run, job })
+        }
+        return owned
     }
 
     private oneAtATime<T>(terminalId: string, work: () => Promise<T>): Promise<T> {
@@ -661,7 +706,17 @@ export class CronService {
         return { crons: this.views(runs), runs: runs.slice(0, 100) }
     }
 
+    private missingFolder(input: CronInput, before?: CronJob): string | null {
+        const folder = typeof input.cwd === 'string' ? input.cwd.trim() : ''
+        const mode = input.mode ?? before?.mode ?? 'new'
+        if (!folder || mode !== 'new' || folder === before?.cwd || !this.deps.hasFolder) return null
+        if (!isAbsolute(folder)) return `cwd: ${folder} is not a whole path — give one that starts with /`
+        return this.deps.hasFolder(folder) ? null : `cwd: there is no folder ${folder} on this Mac`
+    }
+
     create(input: CronInput, createdBy: string): Checked<{ cron: CronView }> {
+        const missing = this.missingFolder(input)
+        if (missing) return { ok: false, message: missing }
         const made = this.deps.store.create(input, createdBy, this.now())
         return made.ok ? { ok: true, cron: this.view(made.job) } : made
     }
@@ -675,6 +730,8 @@ export class CronService {
         if (!job) return { ok: false, message: 'no such job' }
         const edited = seen && this.deps.store.edited(job, input, this.now())
         if (edited?.ok && putsOverAChange(seen!, job, edited.job)) return { ok: false, message: 'the job was changed meanwhile', changed: this.view(job) }
+        const missing = this.missingFolder(input, job)
+        if (missing) return { ok: false, message: missing }
         const updated = this.deps.store.update(job.id, input, this.now())
         if (updated.ok) this.cancelTidyWaits('changed', job.id)
         return updated.ok ? { ok: true, cron: this.view(updated.job) } : updated

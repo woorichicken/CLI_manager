@@ -1,0 +1,19 @@
+❯ Check the garden display in spring mode.
+
+⏺ Bash(garden preview spring)
+  ⎿  Daisy
+     Lilac
+     Tulip
+     ↑/↓ to navigate · enter to continue · ctrl+t to disable highlighting
+     … +6 lines
+     (ctrl+b to run in background)
+
+✶ Swooping… (18s · ↓ 320 tokens)
+  ⎿  Tip: Use the arrow keys to move
+
+──────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+──────────────────────────────────────────────────────────────────────────────────────────────────
+  Garden | Opus
+  session:5m | ctx:[###-------]30%
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt

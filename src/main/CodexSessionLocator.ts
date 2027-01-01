@@ -154,16 +154,22 @@ export async function readAgentProcesses(run: AgentCommandRunner = runAgentComma
     } catch { return null }
 }
 
-/** Only the executable or a known Node launcher identifies an agent; arguments do not. */
-export function classifyAgentProcess(row: AgentProcess): 'codex' | 'claude' | null {
-    return agentExecutable(row.argv.trim().split(/\s+/), row.command)?.kind ?? null
+/** Claude Code as its installer places it: a program named by its version, in the home of the person who runs the app. */
+function isInstalledClaude(command: string): boolean {
+    const versions = `${homedir()}/.local/share/claude/versions/`
+    return command.startsWith(versions) && /^\d+(?:\.\d+)+$/.test(command.slice(versions.length))
+}
+
+/** Only the executable or a known Node launcher identifies an agent; arguments do not. `versions`: also Claude Code by its installed path. */
+export function classifyAgentProcess(row: AgentProcess, versions = true): 'codex' | 'claude' | null {
+    return !versions && isInstalledClaude(row.command) ? null : agentExecutable(row.argv.trim().split(/\s+/), row.command)?.kind ?? null
 }
 
 /** Process classification and resume verification must accept the same executable spellings. */
 function agentExecutable(tokens: string[], command = tokens[0] ?? ''): { kind: 'codex' | 'claude'; index: number } | null {
     const executable = basename(command).replace(/^-/, '')
     if (/^codex(?:-(?:aarch64|x86_64|arm64)[\w-]*)?$/.test(executable)) return { kind: 'codex', index: 0 }
-    if (executable === 'claude') return { kind: 'claude', index: 0 }
+    if (executable === 'claude' || isInstalledClaude(command)) return { kind: 'claude', index: 0 }
     if (!/^(node|nodejs)$/.test(executable)) return null
     for (let index = 1; index < tokens.length; index++) {
         const script = tokens[index]
@@ -177,12 +183,12 @@ function agentExecutable(tokens: string[], command = tokens[0] ?? ''): { kind: '
 }
 
 /** The native agent child wins over its npm wrapper in the pty's foreground group. */
-export function selectForegroundAgentProcess(rows: AgentProcess[], shellPid: number): AgentProcess | null {
+export function selectForegroundAgentProcess(rows: AgentProcess[], shellPid: number, versions = true): AgentProcess | null {
     const shell = rows.find((row) => row.pid === shellPid)
     if (!shell || shell.tpgid <= 0) return null
     const group = rows.filter((row) => row.pgid === shell.tpgid)
-    return group.find((row) => classifyAgentProcess(row) && !/^(node|nodejs)$/.test(basename(row.command)))
-        ?? group.find((row) => classifyAgentProcess(row))
+    return group.find((row) => classifyAgentProcess(row, versions) && !/^(node|nodejs)$/.test(basename(row.command)))
+        ?? group.find((row) => classifyAgentProcess(row, versions))
         ?? group.find((row) => row.pid === shell.tpgid)
         ?? null
 }

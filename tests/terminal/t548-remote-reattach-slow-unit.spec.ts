@@ -413,7 +413,7 @@ test.describe('T548 a slow host does not end a remote daemon session', () => {
         }
         const service = new ControlApiService({
             store: { get: (key: string) => data[key], set: (key: string, value: unknown) => { data[key] = value } },
-            terminals: tm, mirror, hookStatus: () => null, broadcast() {}, relations: { recordOpened() {}, forget() {} },
+            terminals: tm, mirror, hookStatus: () => null, broadcast() {}, relations: { recordOpened() {}, forget() {} }, checklists: { items: () => [] },
             remoteInputRefusal: (id: string) => (where === 'remote' ? remotes.inputRefusal(id, true) : null)
         } as unknown as ControlApiDeps)
         for (const id of ['lead', 'work']) await (tm as any).attachView(id, os.tmpdir(), 90, 24)
@@ -425,7 +425,7 @@ test.describe('T548 a slow host does not end a remote daemon session', () => {
             try { return service.closeOwnedWork('work', 'lead') } catch (error) { return error }
         }
         const running = async (): Promise<number[]> => ((await host.list()) ?? []).filter((t) => t.id === 'work' && !t.exited).map((t) => t.pid)
-        const connection = (): boolean => ((tm as any).terminals.get('lead') as DaemonPty).writable
+        const connection = (): boolean => (tm as any).terminals.get('lead').client.connected
         await expect.poll(state, { timeout: 15_000 }).toBe('idle')
         const shell = await running()
         expect(shell).toHaveLength(1)

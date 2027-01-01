@@ -346,6 +346,22 @@ test.describe('T484 in-app Browser tab', () => {
         expect(fs.statSync(picture.json.path).mode & 0o777).toBe(0o600)
         expect(fs.readFileSync(picture.json.path).subarray(1, 4).toString()).toBe('PNG')
 
+        const gone = http.createServer((_request, response) => { response.writeHead(204).end() })
+        await new Promise<void>((resolve) => gone.listen(0, '127.0.0.1', resolve))
+        const closedPort = (gone.address() as { port: number }).port
+        const empty = await agent('POST', `/v1/browser/tabs/${tabId}/navigate`, { url: `http://127.0.0.1:${closedPort}/` })
+        expect(empty.status).toBe(200)
+        expect(empty.json.url).toBe(opened.json.url)
+        gone.closeAllConnections()
+        await new Promise((resolve) => gone.close(resolve))
+        const refused = await agent('POST', `/v1/browser/tabs/${tabId}/navigate`, { url: `http://127.0.0.1:${closedPort}/` })
+        expect(refused.status).toBe(409)
+        expect(JSON.stringify(refused.json)).toContain('page_not_loaded')
+        expect(JSON.stringify(refused.json)).toContain('ERR_CONNECTION_REFUSED')
+        const back = await agent('POST', `/v1/browser/tabs/${tabId}/navigate`, { url: server.url })
+        expect(back.status).toBe(200)
+        expect(back.json.url).toBe(opened.json.url)
+
         // the holder lets go → the other session may use it, and now holds it
         expect((await agent('DELETE', `/v1/browser/tabs/${tabId}/claim`)).status).toBe(200)
         await expect(chip).not.toHaveAttribute('data-in-use', /.+/)

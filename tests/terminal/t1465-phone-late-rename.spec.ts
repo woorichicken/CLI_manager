@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { openComponentPage, type ComponentPage } from './fixtures/component-page'
+import { rowsStandStill } from './fixtures/phone-rows'
 
 /**
  * T1465 — The Mac's answer to a rename belongs to the session it was asked for. When it comes after the phone has gone on to another
@@ -69,6 +70,7 @@ async function renameA(): Promise<void> {
     await expect(box()).toBeDisabled()
 }
 async function typeInRow(id: string, name: string): Promise<void> {
+    await rowsStandStill(view.page)
     await view.page.getByLabel(`More for Session ${id}`).click()
     await view.page.getByTestId('phone-row-menu-rename').click()
     await box().fill(name)

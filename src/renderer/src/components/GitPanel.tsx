@@ -9,6 +9,7 @@ interface RenamedFile {
 }
 
 interface GitStatus {
+    root?: string
     branch: string
     modified: string[]
     staged: string[]
@@ -347,7 +348,7 @@ function FolderGitPanel({ workspacePath, isOpen, onClose, panel }: GitPanelProps
     }
 
     // A merge whose conflicts were all settled for this side has nothing staged, and still has to be committed.
-    const somethingToCommit = status !== null && (status.staged.length > 0 || (status.isMerging && status.conflicted.length === 0))
+    const somethingToCommit = status !== null && status.conflicted.length === 0 && (status.staged.length > 0 || status.isMerging)
     // `loading` alone is not enough: the status read of a panel opened again ends it while the commit still runs
     const canCommit = !loading && !committing && commitMessage.trim() !== '' && somethingToCommit
 
@@ -447,7 +448,7 @@ function FolderGitPanel({ workspacePath, isOpen, onClose, panel }: GitPanelProps
     const handleOpenInEditor = async () => {
         if (!workspacePath || !fileContextMenu) return
         try {
-            await window.api.openFileInEditor(fileContextMenu.filePath, workspacePath)
+            await window.api.openFileInEditor(fileContextMenu.filePath, status?.root ?? workspacePath)
         } catch (err) {
             console.error('Failed to open file in editor:', err)
         }
@@ -457,7 +458,7 @@ function FolderGitPanel({ workspacePath, isOpen, onClose, panel }: GitPanelProps
     const handleCopyFilePath = async () => {
         if (!workspacePath || !fileContextMenu) return
         try {
-            const fullPath = `${workspacePath}/${fileContextMenu.filePath}`
+            const fullPath = `${status?.root ?? workspacePath}/${fileContextMenu.filePath}`
             await navigator.clipboard.writeText(fullPath)
         } catch (err) {
             console.error('Failed to copy path:', err)

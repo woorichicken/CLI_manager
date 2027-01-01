@@ -256,7 +256,7 @@ export class TextHookShareService {
         if (request?.ownerId !== to || !['update', 'undo', 'remove'].includes(request.change)) return null
         if (typeof request.id !== 'string' || !request.id || typeof request.rev !== 'string' || !request.rev) return null
         if (!request.input || typeof request.input !== 'object' || Array.isArray(request.input)) return null
-        const saved = this.deps.hooks.change(request, { via: who.via, by: who.by, macId: from })
+        const saved = await this.deps.hooks.changeWithFiles(request, { via: who.via, by: who.by, macId: from })
         const packet = this.deps.hooks.snapshot(from)
         if (!saved.ok) return { ...base, result: saved, packet }
         const row = saved.hook
@@ -292,7 +292,7 @@ export class TextHookShareService {
         }
         if (!ownerId || ownerId === this.deps.me() || request.change === 'mute' || request.change === 'receive') {
             const wasReceiving = hooks.receiving()
-            const saved = hooks.change({ ...request, ownerId }, who)
+            const saved = await hooks.changeWithFiles({ ...request, ownerId }, who)
             if (saved.ok && request.change === 'recover') this.mismatches.clear()
             if (saved.ok && request.change === 'receive') {
                 if (wasReceiving === hooks.receiving()) return saved

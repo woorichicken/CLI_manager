@@ -44,6 +44,7 @@
  *   --copy-transcript     a fork copies the parent's records into a unique sibling transcript, retaining their timestamps
  *                         and UUIDs, then writes its own records there. Registers the child under the explicitly supplied
  *                         CLAUDE_CONFIG_DIR; --fresh-transcript also receives new records only (T117 thread panel).
+ *                         The child has the id of `--session-id <id>` when the app gave one, as in Claude Code (T615).
  *   --fork-file-on-first  with --copy-transcript: the child's file appears with its first record, not at start. Claude
  *                         Code 2.1.353 registers a `--fork-session` child's new id at once and writes no file until the
  *                         first message (fb-1220 2025aa5c, measured 25 s with none)
@@ -109,25 +110,29 @@ const crypto = require('crypto')
 const path = require('path')
 const given = require('./given-prompt.cjs')
 
-const arg = (name, fallback) => {
-    const index = process.argv.indexOf(name)
-    return index > 0 ? process.argv[index + 1] : fallback
-}
-const MENU_WORDS = arg('--question', '어떤 색이 좋아?|빨강|빨간색을 선택합니다|파랑|파란색을 선택합니다').split('|')
 /** the mock's own options; the rest of argv is what the app typed after the saved command */
 const OWN_VALUE_FLAGS = new Set(['--transcript', '--agent', '--work-ms', '--user-delay-ms', '--name', '--spinner', '--mode-row', '--permission-mode', '--fresh-transcript', '--suggest', '--lose-enters', '--drop-enters', '--give-back', '--start-delay-ms', '--says', '--question'])
 const OWN_FLAGS = new Set(['--continue', '--show-args', '--copy-transcript', '--paste-placeholder', '--registry', '--fork-file-on-first'])
 const START_ARGS = []
-for (let i = 2; i < process.argv.length; i++) {
-    if (OWN_VALUE_FLAGS.has(process.argv[i])) i++
-    else if (!OWN_FLAGS.has(process.argv[i])) START_ARGS.push(process.argv[i])
+// what follows a `--` that is not an option's value is text, as in Claude Code
+let end = 2
+for (; end < process.argv.length && process.argv[end] !== '--'; end++) {
+    if (OWN_VALUE_FLAGS.has(process.argv[end])) end++
+    else if (!OWN_FLAGS.has(process.argv[end])) START_ARGS.push(process.argv[end])
 }
+const OPTIONS = process.argv.slice(0, end)
+const arg = (name, fallback) => {
+    const index = OPTIONS.indexOf(name)
+    return index > 0 ? OPTIONS[index + 1] : fallback
+}
+const MENU_WORDS = arg('--question', '어떤 색이 좋아?|빨강|빨간색을 선택합니다|파랑|파란색을 선택합니다').split('|')
 const FORKED = START_ARGS.includes('--fork-session') || START_ARGS[0] === 'fork'
 const PLAIN_RESUME = !FORKED && (START_ARGS.includes('--resume') || START_ARGS[0] === 'resume')
 const FRESH_TRANSCRIPT = arg('--fresh-transcript')
 const SOURCE_TRANSCRIPT = arg('--transcript')
-const COPY_CHILD = process.argv.includes('--copy-transcript') && !PLAIN_RESUME
-const SESSION_ID = COPY_CHILD ? crypto.randomUUID() : 'mock'
+const COPY_CHILD = OPTIONS.includes('--copy-transcript') && !PLAIN_RESUME
+const GIVEN_ID = START_ARGS.includes('--session-id') ? START_ARGS[START_ARGS.indexOf('--session-id') + 1] : undefined
+const SESSION_ID = COPY_CHILD ? GIVEN_ID ?? crypto.randomUUID() : 'mock'
 /** the copied records a --fork-file-on-first child writes with its first record */
 let pendingForkRecords = null
 const TRANSCRIPT = COPY_CHILD ? path.join(path.dirname(SOURCE_TRANSCRIPT), `${SESSION_ID}.jsonl`) : FRESH_TRANSCRIPT && !PLAIN_RESUME ? FRESH_TRANSCRIPT : SOURCE_TRANSCRIPT
@@ -137,7 +142,7 @@ if (COPY_CHILD) {
     const records = FORKED && fs.existsSync(SOURCE_TRANSCRIPT)
         ? fs.readFileSync(SOURCE_TRANSCRIPT, 'utf8').split('\n').filter(Boolean).map((line) => ({ ...JSON.parse(line), sessionId: SESSION_ID }))
         : []
-    if (process.argv.includes('--fork-file-on-first')) pendingForkRecords = records
+    if (OPTIONS.includes('--fork-file-on-first')) pendingForkRecords = records
     else fs.writeFileSync(TRANSCRIPT, records.map((entry) => JSON.stringify(entry) + '\n').join(''))
     const registryDir = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions')
     fs.mkdirSync(registryDir, { recursive: true })
@@ -145,7 +150,7 @@ if (COPY_CHILD) {
     fs.writeFileSync(registry, JSON.stringify({ pid: process.pid, sessionId: SESSION_ID, startedAt: Date.now(), kind: 'interactive' }))
     process.on('exit', () => { try { fs.unlinkSync(registry) } catch {} })
 }
-if (process.argv.includes('--registry') && PLAIN_RESUME && START_ARGS[0] !== 'resume') {
+if (OPTIONS.includes('--registry') && PLAIN_RESUME && START_ARGS[0] !== 'resume') {
     if (!process.env.CLAUDE_CONFIG_DIR) throw new Error('--registry requires an isolated CLAUDE_CONFIG_DIR')
     const resumed = START_ARGS[START_ARGS.indexOf('--resume') + 1]
     const registryDir = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions')
@@ -167,8 +172,8 @@ let suggestion = AGENT === 'codex' ? null : arg('--suggest') ?? null
 /** set by a SUGGEST prompt: the suggestion the turn's end puts up */
 let nextSuggestion = null
 let workStartedAt = 0
-const PASTE_PLACEHOLDER = process.argv.includes('--paste-placeholder') && AGENT !== 'codex'
-const WRAP_BOX = process.argv.includes('--wrap-box') && AGENT !== 'codex'
+const PASTE_PLACEHOLDER = OPTIONS.includes('--paste-placeholder') && AGENT !== 'codex'
+const WRAP_BOX = OPTIONS.includes('--wrap-box') && AGENT !== 'codex'
 /** Enters still to drop while the box holds a paste placeholder (--lose-enters) */
 let enterLosses = Number(arg('--lose-enters', '0'))
 /** Enters still to drop on any typed message (--drop-enters) */
@@ -208,7 +213,7 @@ let spinner = 0
 /** the open menu: { kind, options: [{label, description?, custom?}], selected, customText } */
 let menu = null
 let lastUuid = null
-if ((process.argv.includes('--continue') || COPY_CHILD || PLAIN_RESUME) && TRANSCRIPT && fs.existsSync(TRANSCRIPT)) {
+if ((OPTIONS.includes('--continue') || COPY_CHILD || PLAIN_RESUME) && TRANSCRIPT && fs.existsSync(TRANSCRIPT)) {
     const lines = fs.readFileSync(TRANSCRIPT, 'utf8').split('\n').filter(Boolean)
     if (lines.length > 0) lastUuid = JSON.parse(lines[lines.length - 1]).uuid ?? null
 }
@@ -503,11 +508,11 @@ let lastPrompt = ''
 function interrupt() {
     endWork()
     held.length = 0
-    if (AGENT !== 'codex' && process.argv.includes('--restore-on-esc') && !input) input = lastPrompt
+    if (AGENT !== 'codex' && OPTIONS.includes('--restore-on-esc') && !input) input = lastPrompt
     say('  ⎿  Interrupted · What should Claude do instead?')
     say('INTERRUPTED')
     if (AGENT === 'codex') record({ timestamp: now(), type: 'event_msg', payload: { type: 'turn_aborted', reason: 'interrupted' } })
-    else if (!process.argv.includes('--quiet-stop')) claudeEntry('user', { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] })
+    else if (!OPTIONS.includes('--quiet-stop')) claudeEntry('user', { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] })
     draw()
 }
 
@@ -1038,15 +1043,15 @@ function feed(chunk) {
 }
 
 /** --start-delay-ms N: the program is up but takes N ms before its terminal leaves line mode and its screen is drawn — an agent being restored */
-const startDelayAt = process.argv.indexOf('--start-delay-ms')
-const START_DELAY_MS = startDelayAt >= 0 ? Number(process.argv[startDelayAt + 1]) : 0
+const startDelayAt = OPTIONS.indexOf('--start-delay-ms')
+const START_DELAY_MS = startDelayAt >= 0 ? Number(OPTIONS[startDelayAt + 1]) : 0
 function start() {
     given.input.setRawMode?.(true)
     given.input.setEncoding('utf8')
     // Bracketed paste, as Claude Code and Codex ask for it.
     out('\x1b[?2004h')
     say(AGENT === 'codex' ? '>_ OpenAI Codex (mock)' : ' ▐▛███▜▌   Claude Code (mock)')
-    if (process.argv.includes('--show-args')) say(`ARGS: ${START_ARGS.join(' ') || '(none)'}`)
+    if (OPTIONS.includes('--show-args')) say(`ARGS: ${START_ARGS.join(' ') || '(none)'}`)
     say('')
     draw()
     given.input.on('data', feed)

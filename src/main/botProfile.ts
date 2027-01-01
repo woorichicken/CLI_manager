@@ -21,6 +21,7 @@ import { gifShape, isGif } from '../shared/gif'
 import { ControlApiError } from './ControlApiService'
 import { entryExists, isPlainFile, readBotConfig } from './botHomes'
 import { fileMode, homeFolder, refusedHere, stage, withTidyLock } from './botMemory'
+import { FileNotOpenedError, namedFiles, type NamedFiles } from './namedFiles'
 
 const NEW_FILE_MODE = 0o644
 /** bot.json is a few keys: a larger one is not read for a name every few seconds. */
@@ -86,7 +87,7 @@ export function readBotProfile(home: string): BotProfile {
     return readableBotProfile({ displayName: readBotDisplayName(home), picture })
 }
 
-/** `path`'s bytes when it is a plain file of at most `max`; a link is not followed. */
+/** `path`'s bytes, a file in a bot's home, when it is a plain one of at most `max`; a link is not followed. */
 function readPlain(path: string, max: number): Buffer | null {
     let fd: number
     try {
@@ -150,17 +151,24 @@ function badPicture(message: string): ControlApiError {
     return new ControlApiError(400, 'bad_picture', message)
 }
 
-/** What is kept for what was given — a data URL, or a file of this Mac: a small PNG, or the GIF as it came. */
-function pictureFrom(input: { picture?: unknown; picturePath?: unknown }, shrink: ShrinkPng): BotPictureBytes {
-    let source: Buffer | null
-    if (input.picturePath !== undefined) {
-        if (typeof input.picturePath !== 'string' || !isAbsolute(input.picturePath)) throw badPicture('picturePath must be the absolute path of a PNG or a GIF on this Mac.')
-        source = readPlain(input.picturePath, BOT_PICTURE_SOURCE_MAX_BYTES)
-        if (!source) throw badPicture(`picturePath is not a plain file of at most ${BOT_PICTURE_SOURCE_MAX_BYTES / 1024 / 1024} MB.`)
-    } else {
-        source = typeof input.picture === 'string' ? bytesOfUrl(input.picture) : null
-        if (!source) throw badPicture(`picture must be a PNG or a GIF as a data URL (data:image/png;base64,… · data:image/gif;base64,…) of at most ${BOT_PICTURE_SOURCE_MAX_BYTES / 1024 / 1024} MB, or null to take it out.`)
-    }
+async function namedPicture(path: unknown, files: NamedFiles): Promise<Buffer> {
+    if (typeof path !== 'string' || !isAbsolute(path)) throw badPicture('picturePath must be the absolute path of a PNG or a GIF on this Mac.')
+    const file = await files.read({ path, most: BOT_PICTURE_SOURCE_MAX_BYTES, links: false }).catch((error) => {
+        if (error instanceof FileNotOpenedError) throw new ControlApiError(409, error.code, `picturePath ${error.why}. Nothing was changed.`)
+        return null
+    })
+    if (file?.kind !== 'file') throw badPicture(`picturePath is not a plain file of at most ${BOT_PICTURE_SOURCE_MAX_BYTES / 1024 / 1024} MB.`)
+    return file.bytes
+}
+
+function pictureOfUrl(picture: unknown): Buffer {
+    const source = typeof picture === 'string' ? bytesOfUrl(picture) : null
+    if (!source) throw badPicture(`picture must be a PNG or a GIF as a data URL (data:image/png;base64,… · data:image/gif;base64,…) of at most ${BOT_PICTURE_SOURCE_MAX_BYTES / 1024 / 1024} MB, or null to take it out.`)
+    return source
+}
+
+/** What is kept for what was given: a small PNG, or the GIF as it came. */
+function pictureFrom(source: Buffer, shrink: ShrinkPng): BotPictureBytes {
     if (isGif(source)) {
         const problem = botGifProblem(source)
         if (problem) throw badPicture(problem)
@@ -188,11 +196,20 @@ function putInHome(home: string, file: string, body: string | Buffer): void {
     }
 }
 
-/**
- * Changes how a bot is shown: `displayName` in bot.json (its other keys kept) and its picture, under the home's lock.
- * An absent key stays as it is, null takes it out. Everything given is checked before anything is written.
- */
-export function saveBotProfile(home: string, input: { displayName?: unknown; picture?: unknown; picturePath?: unknown }, shrink: ShrinkPng): void {
+export interface BotProfileInput {
+    displayName?: unknown
+    picture?: unknown
+    picturePath?: unknown
+}
+
+/** A checked change: an absent key stays as it is, '' and null take it out. */
+export interface BotProfileChange {
+    displayName?: string
+    picture?: BotPictureBytes | null
+}
+
+/** Checks everything given, and reads the picture's file, before a home is touched or its lock taken. */
+export async function checkedBotProfile(input: BotProfileInput, shrink: ShrinkPng, files: NamedFiles = namedFiles): Promise<BotProfileChange> {
     const { displayName, picture, picturePath } = input
     if (displayName === undefined && picture === undefined && picturePath === undefined) {
         throw new ControlApiError(400, 'bad_request', 'Give displayName, picture or picturePath.')
@@ -201,14 +218,20 @@ export function saveBotProfile(home: string, input: { displayName?: unknown; pic
     if (displayName !== undefined && displayName !== null && typeof displayName !== 'string') throw new ControlApiError(400, 'bad_request', 'displayName must be a string, or null to take it out.')
     const title = cleanBotDisplayName(displayName)
     if (Array.from(title).length > BOT_DISPLAY_NAME_MAX) throw new ControlApiError(400, 'too_long', `displayName is limited to ${BOT_DISPLAY_NAME_MAX} characters.`)
-    const given = picturePath === undefined && (picture === undefined || picture === null) ? null : pictureFrom(input, shrink)
+    const change: BotProfileChange = displayName === undefined ? {} : { displayName: title }
+    if (picturePath !== undefined) change.picture = pictureFrom(await namedPicture(picturePath, files), shrink)
+    else if (picture !== undefined) change.picture = picture === null ? null : pictureFrom(pictureOfUrl(picture), shrink)
+    return change
+}
 
+/** Changes how a bot is shown: `displayName` in bot.json (its other keys kept) and its picture, under the home's lock. */
+export function saveBotProfile(home: string, { displayName: title, picture }: BotProfileChange): void {
     withTidyLock(home, () => {
         const places = KINDS.map((kind) => ({ kind, path: join(home, BOT_PICTURE_FILES[kind]) }))
-        if (given || picture === null) {
+        if (picture !== undefined) {
             for (const { path } of places) if (entryExists(path) && !isPlainFile(path)) throw refusedHere(path)
         }
-        if (displayName !== undefined) {
+        if (title !== undefined) {
             const now = readBotConfig(home)
             if ('fixed' in now) {
                 if (now.fixed === 'hidden') throw new ControlApiError(409, BOT_HIDDEN_TEXT_CODE, 'bot.json holds a hidden value — change displayName there in an editor.')
@@ -217,9 +240,9 @@ export function saveBotProfile(home: string, input: { displayName?: unknown; pic
             const { displayName: before, ...rest } = now.config
             if (title !== (before ?? '')) putInHome(home, BOT_CONFIG_FILE, `${JSON.stringify(title ? { ...now.config, displayName: title } : rest, null, 2)}\n`)
         }
-        if (given) putInHome(home, BOT_PICTURE_FILES[given.kind], given.bytes)
-        if (given || picture === null) {
-            for (const { kind, path } of places) if (kind !== given?.kind && entryExists(path)) unlinkSync(path)
+        if (picture) putInHome(home, BOT_PICTURE_FILES[picture.kind], picture.bytes)
+        if (picture !== undefined) {
+            for (const { kind, path } of places) if (kind !== picture?.kind && entryExists(path)) unlinkSync(path)
         }
     })
 }

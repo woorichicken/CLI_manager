@@ -5,6 +5,7 @@ import { getSessionCatalog, sessionMentionsFor } from './sessionMentions'
 import { isKnownRemoteBot } from '../hooks/useRemoteBots'
 import { chatStars } from './starred'
 import { openInBrowserTab } from './openInBrowserTab'
+import { openOutside } from './openOutside'
 
 /**
  * The Chat view's transport inside the Electron app: main's ConversationService
@@ -25,6 +26,8 @@ const empty = (sessionId: string): ConversationSnapshot => ({
     meta: null,
     revision: 0
 })
+
+let fileSearches = 0
 
 /** The folder each session's last snapshot named, for the file search (`searchFiles`). */
 const cwdBySession = new Map<string, string>()
@@ -78,6 +81,7 @@ export const electronChatTransport: ChatTransport = {
     sendQueuedNow: (sessionId, id) => window.api.sendQueuedChatNow(sessionId, id),
     placeDraftInTerminal: (sessionId, text) => window.api.placeChatDraftInTerminal(sessionId, text),
     fetchRemoteFile: (sessionId, path, line) => window.api.fetchRemoteChatFile(sessionId, path, undefined, line === undefined ? 'preview' : 'source'),
+    remoteAttachmentUrl: (sessionId, path) => window.api.readRemoteChatPicture(sessionId, path),
     async openDocument(sessionId, path, { answeredAt, maxBytes }, remote) {
         if (!remote) return drawable(path, maxBytes)
         const key = `${sessionId}\n${path}\n${answeredAt}`
@@ -144,10 +148,12 @@ export const electronChatTransport: ChatTransport = {
     getToolOutput: (sessionId, ref) => window.api.getChatToolOutput(sessionId, ref),
     listCommands: (sessionId) => window.api.listChatCommands(sessionId),
     listBackgroundTasks: (sessionId) => window.api.listChatBackgroundTasks(sessionId),
-    async searchFiles(sessionId, query) {
+    async searchFiles(sessionId, query, ended) {
         const cwd = cwdBySession.get(sessionId)
         if (!cwd) return []
-        const result = await window.api.searchFiles(cwd, query)
+        const name = `chat-${++fileSearches}`
+        ended?.addEventListener('abort', () => window.api.cancelFileSearch(name), { once: true })
+        const result = await window.api.searchFiles(cwd, query, name)
         return result.success ? result.files.slice(0, SEARCH_RESULTS).map((file) => file.relativePath) : []
     },
     async listSessionMentions(sessionId, query) {
@@ -163,7 +169,7 @@ export const electronChatTransport: ChatTransport = {
     onPluginTriggersChanged: (callback) => window.api.onPluginsChanged(callback),
     openFile(sessionId, path, line, mode, hostPath) {
         if (fileOpener) fileOpener(path, line, sessionId, mode, hostPath)
-        else if (mode !== 'local-preview') void window.api.openChatPath(path, sessionId)
+        else if (mode !== 'local-preview') void openOutside(path, sessionId)
     },
     openLink(url) {
         if (/^(https?:|mailto:)/i.test(url)) void window.api.openExternal(url)

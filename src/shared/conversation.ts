@@ -89,6 +89,8 @@ export interface ConversationTurn {
     /** Last recorded assistant activity, never the next user's timestamp. */
     end_ts?: string
     parts: ConversationPart[]
+    /** Hashes of the verified Claude image source paths, in recorded order. */
+    inputImageHashes?: string[]
     codexOriginalWords?: TurnWords
     /**
      * When the turn finished and how long it took. Claude: its turn-end record (`turn_duration`). Codex: a turn's
@@ -224,6 +226,7 @@ export interface PromptMenu {
      * choice): the card then only offers "Answer in Terminal".
      */
     answerable: boolean
+    deleteCommandCut?: true
     /** Main only, no view is sent it: a plan approval's rows on screen, all of them or not, and the end of its file's name. */
     plan?: { whole: boolean; rows: string[]; first: boolean; last: boolean; fileNameEnd: string | null }
     /** This dialog whichever option is highlighted — a hash, like `signature`: the words may carry a key. */
@@ -811,8 +814,8 @@ export interface ChatTransport {
     listCommands(sessionId: string): Promise<ChatCommand[]>
     /** The background commands and subagents the session runs, for the chip's list (ovis BackgroundTasks). */
     listBackgroundTasks(sessionId: string): Promise<BackgroundTaskList>
-    /** Files under the session's folder whose name or path matches, as paths relative to it. */
-    searchFiles(sessionId: string, query: string): Promise<string[]>
+    /** Files under the session's folder whose name or path matches, as paths relative to it. `ended`: nobody waits for them any more. */
+    searchFiles(sessionId: string, query: string, ended?: AbortSignal): Promise<string[]>
     /**
      * The sessions the `@` menu offers, related ones first (89755e23). The phone asks main, which builds the same
      * list from the stored values (phoneMentions.ts). Absent: the menu lists files only.
@@ -841,6 +844,7 @@ export interface ChatTransport {
      * be shown with openFile.
      */
     fetchRemoteFile?(sessionId: string, path: string, line?: number): Promise<RemoteFileResult>
+    remoteAttachmentUrl?(sessionId: string, path: string): Promise<string | null>
     openRemoteFile?(sessionId: string, path: string, line?: number): void
     /** A remote session's chat: writes an attached file on the host and answers the host's path. Absent: attaching is refused there. */
     uploadRemoteAttachment?(sessionId: string, file: File): Promise<AttachResult>

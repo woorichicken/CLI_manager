@@ -97,7 +97,7 @@ test('T839 mouse and reconnect in another Mac\'s session', async () => {
         // control: a cell of the grid
         const inside = await cell(3, 4)
         await mac.page.mouse.click(inside.x, inside.y)
-        await expect.poll(heard).toContain('[<0;3;4M')
+        await expect.poll(heard, { message: 'the press and its release' }).toMatch(/\[<0;3;4M[\s\S]*\[<0;3;4m/)
         const before = heard()
         const edge = await boxOf('.xterm-screen')
         const around = await boxOf('.xterm')

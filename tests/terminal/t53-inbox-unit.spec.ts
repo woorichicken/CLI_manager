@@ -44,6 +44,28 @@ test.describe('T53 inbox store', () => {
         expect(checkInboxInput({ text: 'x', url: `https://e.com/${'a'.repeat(2000)}` }).ok).toBe(false)
     })
 
+    test('T2206 unread requests of a session that is handed over stay, under the session that takes its place', () => {
+        const store = fakeStore()
+        const changes: number[] = []
+        const alerts: string[] = []
+        const inbox = new InboxStore(store, (all) => changes.push(all.length), (request) => alerts.push(request.id))
+        const read = inbox.add({ ...base, text: 'Seen' }, 1000).request
+        inbox.markRead(read.id, 1100)
+        const mine = inbox.add({ ...base, url: 'https://e.com/mine' }, 2000).request
+        const same = inbox.add({ ...base, sessionId: 's2', url: 'https://e.com/theirs' }, 3000).request
+        changes.length = alerts.length = 0
+        inbox.forget('s1', 's2')
+        expect(inbox.list()).toEqual([same, { ...mine, sessionId: 's2' }])
+        expect(changes).toEqual([2])
+        expect(alerts).toEqual([])
+        const restarted = new InboxStore(store, () => undefined)
+        restarted.prune(new Set(['s2']), 4000)
+        expect(restarted.markRead(mine.id, 5000)).toMatchObject({ id: mine.id, readAt: 5000 })
+        expect(restarted.list({ unreadOnly: true })).toEqual([same])
+        restarted.forget('s2')
+        expect(restarted.list()).toEqual([])
+    })
+
     test('the same unread request is kept once and moves to the top; after it is read a repeat is new', () => {
         const store = fakeStore()
         const changes: number[] = []

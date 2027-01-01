@@ -55,7 +55,7 @@ export function FolderStep({ path, onPath, onBack, onLater, onNext }: FolderStep
                 {path ? (
                     <span className="flex max-w-[90%] items-center gap-2 text-gray-100" data-wizard-folder-path>
                         <Folder size={15} className="shrink-0 text-purple-300" />
-                        <span className="truncate font-mono text-[12.5px]" title={path}>{path}</span>
+                        <span className="truncate text-left font-mono text-[12.5px] [direction:rtl]" title={path}><bdi dir="ltr">{path}</bdi></span>
                     </span>
                 ) : (
                     <span>Drop a folder here</span>

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useIm
 import { Check, ChevronLeft, ChevronRight, Copy, FilePlus, LayoutGrid, Star, StickyNote, Trash2, X } from 'lucide-react'
 import type { MemoPaper, MemoShortcutAction, TerminalSession } from '../../../shared/types'
 import { createPortal } from 'react-dom'
+import { Button } from './ui'
 import { useShortcutHint } from '../utils/shortcutHints'
 import { memoWriteOf, noteMemoWrite, subscribeMemoWrites } from '../utils/memoWrites'
 import { memoStarsOf, saveMemoEdit, starMemoPage, useMemoStarChanges } from '../utils/memoStars'
@@ -485,37 +486,41 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
 
         if (!shown) return null
 
+        const slot = host?.kind === 'peek' ? hostElement?.querySelector('[data-peek-memo]') : null
+        const toggle = (
+            <Button
+                iconOnly
+                aria-label="Session Memo"
+                onClick={handleToggle}
+                data-session-memo-toggle={sessionId}
+                data-memo-place={hostElement ? host?.kind : 'session'}
+                className={`${slot ? '' : 'absolute top-2 right-14 z-[46]'} border-transparent transition-all duration-200 ${
+                    isOpen
+                        ? 'bg-yellow-500/30 text-yellow-300'
+                        : hasAnyText
+                            ? 'bg-yellow-500/20 text-yellow-400 opacity-60 hover:opacity-100'
+                            : 'bg-white/5 text-gray-500 opacity-40 hover:opacity-100'
+                }`}
+                title={hint('Session Memo', 'toggleMemo')}
+            >
+                <StickyNote aria-hidden="true" />
+            </Button>
+        )
         const content = (
             <>
-                {/* Toggle button - always visible at top-right */}
-                <button
-                    onClick={handleToggle}
-                    data-session-memo-toggle={sessionId}
-                    data-memo-place={hostElement ? host?.kind : 'session'}
-                    className={`absolute top-2 right-14 z-[46] w-7 h-7 flex items-center justify-center rounded-md transition-all duration-200 ${
-                        isOpen
-                            ? 'bg-yellow-500/30 text-yellow-300'
-                            : hasAnyText
-                                ? 'bg-yellow-500/20 text-yellow-400 opacity-60 hover:opacity-100'
-                                : 'bg-white/5 text-gray-500 opacity-40 hover:opacity-100'
-                    }`}
-                    title={hint('Session Memo', 'toggleMemo')}
-                >
-                    <StickyNote size={14} />
-                </button>
-
+                {slot ? createPortal(toggle, slot) : toggle}
                 {/* Memo panel */}
                 {isOpen && (
                     // the `/` menu hangs below the box, so the box clips its own corners but the frame clips nothing
                     <div data-session-memo-panel={sessionId} data-memo-paper={paper} className="absolute top-1 right-1 z-[46] w-72">
                     <div className="memo-pad rounded-[3px] shadow-2xl flex flex-col overflow-hidden">
                         {/* Header */}
-                        <div className="flex items-center justify-between px-3 py-2 border-b border-[var(--memo-line)]">
+                        <div className="flex items-center justify-between pl-3 pr-1 h-8 border-b border-[var(--memo-line)]" data-testid="session-memo-head">
                             <span className="text-xs font-medium">Memo</span>
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center">
                                 {/* Header buttons keep the textarea focused (mousedown is cancelled): a blur would switch it to the reading view. */}
                                 {pages.length > 1 && (
-                                    <div className="flex items-center gap-0.5" data-testid="session-memo-pager">
+                                    <div className="flex items-center" data-testid="session-memo-pager">
                                         <button
                                             data-testid="session-memo-prev"
                                             onClick={() => turnPage(-1)}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Bell, CalendarClock, Gauge, Layers, MessageSquareWarning, MoreHorizontal, Star } from 'lucide-react'
 import type { PhoneDockItem, PhoneMac, PhoneMe, PhoneSession, PhoneSessionsResponse } from '../../../shared/phone'
 import { getMe, getSessions, PhoneApiError } from './api'
@@ -9,6 +9,9 @@ import { dropletFor, nextSeen, waitingElsewhere, type Droplet, type SeenState } 
 import { PairScreen } from './PairScreen'
 import { isOnWorkCard, PhoneWorkPanel } from './PhoneWorkPanel'
 import { PhoneMapPanel } from './PhoneMapPanel'
+import { afterHistoryBack } from './afterHistoryBack'
+import { afterMemoStep, isListMemoEntry, isMemoEntry } from './usePhoneMemoEntry'
+import { useForgetEndedAttachments } from './useForgetEndedAttachments'
 import { PhoneInboxPanel } from './PhoneInboxPanel'
 import { isJobsEntry, jobOfEntry, JOBS_ENTRY, PhoneJobsPanel } from './PhoneJobsPanel'
 import { PhoneTabBar, type PhoneTab } from './PhoneTabBar'
@@ -23,12 +26,13 @@ import { isStarsEntry, PhoneStarredPanel, starOfEntry, STARS_ENTRY } from './Pho
 import { HandoffNoticeToast } from '../components/ChatView/HandoffNoticeToast'
 import { parseSessionLink } from '../utils/sessionLink'
 import { setSessionCatalog } from '../utils/sessionMentions'
-import type { Workspace } from '../../../shared/types'
+import { drawnState, type Workspace } from '../../../shared/types'
 import { usePhoneChatSettings } from './phoneChatSettings'
+import { botsWereListed } from './usePhoneBotPress'
 import type { ChatPreferences } from '../../../shared/conversation'
 import { phoneFeedbackAvailable } from './feedbackGate'
 import { SessionList } from './SessionList'
-import { afterHistoryBack, opensAsDocument, SessionScreen, type SessionLens } from './SessionScreen'
+import { opensAsDocument, SessionScreen, type SessionLens } from './SessionScreen'
 import { reconnectDelay } from './usePhoneTerminal'
 
 /**
@@ -75,7 +79,14 @@ const isItemEntry = (state: unknown): boolean => jobOfEntry(state) !== null || s
  */
 const RELATED_ENTRY = 'phone-related'
 /** entries one of these views pushed: the next view opened takes its place instead of adding one */
-const isViewEntry = (state: unknown): boolean => state === USAGE_ENTRY || state === BOARD_ENTRY || state === MAP_ENTRY || workPanelOf(state) !== null || state === DOCK_PANEL_ENTRY || state === RELATED_ENTRY
+const isViewEntry = (state: unknown): boolean => state === USAGE_ENTRY || state === BOARD_ENTRY || state === MAP_ENTRY || workPanelOf(state) !== null || state === DOCK_PANEL_ENTRY || state === RELATED_ENTRY || isMemoEntry(state)
+
+function addressOf(sessionId: string | null, view: SessionLens | null): string {
+    const params = new URLSearchParams()
+    if (sessionId) params.set('session', sessionId)
+    if (sessionId && view) params.set('view', view)
+    return params.toString() ? `/?${params}` : '/'
+}
 
 function readRoute(): { sessionId: string | null; view: SessionLens | null; dockPanel: boolean } {
     const params = new URLSearchParams(window.location.search)
@@ -150,7 +161,8 @@ export function PhoneApp() {
         const timer = window.setTimeout(() => setConnectSlow(true), SLOW_CONNECT_MS)
         return () => window.clearTimeout(timer)
     }, [connected])
-    const [data, setData] = useState<PhoneSessionsResponse | null>(null)
+    const [list, setData] = useState<PhoneSessionsResponse | null>(null)
+    const data = useMemo(() => list && { ...list, sessions: list.sessions.map((s) => ({ ...s, state: drawnState(s.state, s.agentsRun) })) }, [list])
     // List reads can cross: a poll that left before a pin or a folder move can land after the read that followed it
     // and put the row back where it was for a poll's length. Each read takes a number as it leaves; one that comes
     // back older than the list already shown is dropped (phone-gap ②, independent review).
@@ -163,8 +175,9 @@ export function PhoneApp() {
         // mentionNameFor reads only the sessions' ids and names
         setSessionCatalog({ workspaces: [{ sessions } as unknown as Workspace], relations: [] })
     }, [data])
+    useForgetEndedAttachments(data?.sessions)
     const [route, setRoute] = useState(readRoute)
-    const [drawer, setDrawer] = useState(false)
+    const [drawer, setDrawer] = useState(() => isListMemoEntry(window.history.state))
     /** the usage view (3b4efdfc): over everything but the drawer is closed first */
     const [usageOpen, setUsageOpen] = useState(false)
     const [relatedOpen, setRelatedOpen] = useState(false)
@@ -221,13 +234,15 @@ export function PhoneApp() {
     // Another session asked or finished a long turn while this page is open. Judged once the list is drawn: a card of
     // Work that has just come up on the screen says it already, one scrolled or searched away does not.
     useLayoutEffect(() => {
-        if (!data) return
+        if (!list) return
         const now = Date.now()
-        const news = dropletFor(seen.current, data.sessions, openIdRef.current, now, isOnWorkCard)
-        seen.current = nextSeen(seen.current, data.sessions, now)
+        const news = dropletFor(seen.current, list.sessions, openIdRef.current, now, isOnWorkCard)
+        seen.current = nextSeen(seen.current, list.sessions, now)
         if (news && alertsRef.current) setDroplet(news)
         else setDroplet((shown) => (shown && isOnWorkCard(shown) ? null : shown))
-    }, [data, boardOpen])
+    }, [list, boardOpen])
+
+    useEffect(() => botsWereListed(data?.bots), [data])
 
     const [storedMacs, setStoredMacs] = useState(() => readStoredPhoneMacs(window.localStorage))
     const rememberMacs = useCallback((next: PhoneMe) => {
@@ -415,23 +430,39 @@ export function PhoneApp() {
         }
     }, [me, readList])
 
-    const navigate = useCallback((sessionId: string | null, view: SessionLens | null, replace = false) => {
-        const params = new URLSearchParams()
-        if (sessionId) params.set('session', sessionId)
-        if (sessionId && view) params.set('view', view)
-        const url = params.toString() ? `/?${params}` : '/'
-        if (replace) window.history.replaceState(null, '', url)
+    const lensUnderListMemo = useRef<{ sessionId: string; view: SessionLens } | null>(null)
+    const forgetLensUnderMemo = useCallback((sessionId: string | null) => {
+        if (lensUnderListMemo.current?.sessionId === sessionId) lensUnderListMemo.current = null
+    }, [])
+    const navigate = useCallback((sessionId: string | null, view: SessionLens | null, replace = false) => afterMemoStep(() => {
+        forgetLensUnderMemo(sessionId)
+        const url = addressOf(sessionId, view)
+        if (replace || isMemoEntry(window.history.state)) window.history.replaceState(null, '', url)
         else window.history.pushState(null, '', url)
         setRoute({ sessionId, view, dockPanel: false })
         setBoardOpen(false)
         setMapOpen(false)
         setWorkPanel(null)
         setRelatedOpen(false)
-    }, [])
+    }), [forgetLensUnderMemo])
+
+    const showLens = useCallback((sessionId: string, view: SessionLens) => {
+        if (!isListMemoEntry(window.history.state)) return navigate(sessionId, view, true)
+        lensUnderListMemo.current = { sessionId, view }
+        window.history.replaceState(window.history.state, '', addressOf(sessionId, view))
+        setRoute({ sessionId, view, dockPanel: false })
+    }, [navigate])
 
     /** A view opened over one job or one star takes the place of the panel, which is two entries deep there: the item's comes off first. */
-    const overItem = useCallback((show: () => void) => {
+    const overItem = useCallback((show: () => void) => afterMemoStep(() => {
         if (!isItemEntry(window.history.state)) return show()
+        afterHistoryBack(show)
+        window.history.back()
+    }), [])
+
+    const overMemo = useCallback((show: () => void) => {
+        if (!isMemoEntry(window.history.state)) return show()
+        window.history.replaceState(null, '', window.location.href)
         afterHistoryBack(show)
         window.history.back()
     }, [])
@@ -486,17 +517,25 @@ export function PhoneApp() {
 
     useEffect(() => {
         const pop = (): void => {
+            const switched = lensUnderListMemo.current
+            if (switched && window.history.state === null && readRoute().sessionId === switched.sessionId) {
+                lensUnderListMemo.current = null
+                window.history.replaceState(null, '', addressOf(switched.sessionId, switched.view))
+            }
             setRoute(readRoute())
             setBoardOpen(window.history.state === BOARD_ENTRY)
             setMapOpen(window.history.state === MAP_ENTRY)
             setWorkPanel(workPanelOf(window.history.state))
+            if (isListMemoEntry(window.history.state)) setDrawer(true)
         }
         window.addEventListener('popstate', pop)
         // an alert tapped while this page is open (sw.js posts where to go)
         const fromWorker = (event: MessageEvent): void => {
             const message = event.data as { type?: string; url?: string } | null
             if (message?.type === 'open' && message.url?.startsWith('/')) {
-                window.history.pushState(null, '', message.url)
+                if (isMemoEntry(window.history.state)) window.history.replaceState(null, '', message.url)
+                else window.history.pushState(null, '', message.url)
+                forgetLensUnderMemo(readRoute().sessionId)
                 setRoute(readRoute())
                 setBoardOpen(false)
         setMapOpen(false)
@@ -509,7 +548,7 @@ export function PhoneApp() {
             window.removeEventListener('popstate', pop)
             navigator.serviceWorker?.removeEventListener('message', fromWorker)
         }
-    }, [])
+    }, [forgetLensUnderMemo])
 
     const openUsage = useCallback(() => overItem(() => {
         setDrawer(false)
@@ -684,7 +723,7 @@ export function PhoneApp() {
         if (lastSessionId.current === id) lastSessionId.current = null
         if (openIdRef.current === id) {
             setDrawer(false)
-            navigate(null, null, true)
+            overMemo(() => navigate(null, null, true))
         }
         setData((current) => (current ? { ...current, sessions: current.sessions.filter((s) => s.id !== id) } : current))
     }
@@ -900,7 +939,7 @@ export function PhoneApp() {
                         onMenu={() => setDrawer(true)}
                         onLens={(next) => {
                             rememberLens(session.id, next)
-                            navigate(session.id, next, true)
+                            showLens(session.id, next)
                         }}
                     />
                 </main>

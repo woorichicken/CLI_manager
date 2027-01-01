@@ -1,10 +1,11 @@
-import { app, shell, BrowserWindow, ipcMain, dialog, nativeImage, Tray, Menu, Notification, webContents, powerMonitor } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, dialog, nativeImage, Tray, Menu, Notification, webContents, powerMonitor, systemPreferences } from 'electron'
 import path, { join } from 'path'
 import { electronApp, is } from '@electron-toolkit/utils'
 import { autoUpdater } from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
 import logoIcon from '../../resources/logo-final.png?asset'
 import Store from 'electron-store'
+import { withoutWorkspace } from '../shared/worktreeRows'
 import { validRule, validRules } from '../shared/chatVisibility'
 import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, DEFAULT_PHONE, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL, effectiveShortcuts, DEFAULT_LOOP_DETECTION, SETTINGS_CHANGED_CHANNEL, homeWorkspaceShown, sessionStatusShown, withLiveSettingsKept } from '../shared/types'
 import { CHORD_TIMEOUT_MS, chordDigit, frameShortcutFor, type KeyPress } from '../shared/shortcutKeys'
@@ -18,6 +19,7 @@ import { access, lstat, open, realpath } from 'fs/promises'
 import { exec, execFile, execFileSync } from 'child_process'
 import { createHash } from 'crypto'
 import { promisify } from 'util'
+import { setTimeout as delay } from 'node:timers/promises'
 import os from 'os'
 import { rgPath } from '@vscode/ripgrep'
 
@@ -36,6 +38,7 @@ import { cronRev, SharedWorkRows } from './sharedWorkRows'
 import { HostSessionKeeper } from './HostSessionKeeper'
 import { maskSecretLines } from './maskSecrets'
 import { createPullRequest, ripgrepJson } from './textCommands'
+import { CANCELLED_SEARCH, WindowSearches } from './contentSearch'
 import { TailscaleStatus } from './phone/tailscaleStatus'
 import { AddMac } from './group/AddMac'
 import { remoteHostLabel, setRemoteHostNames } from '../shared/remoteSession'
@@ -47,7 +50,7 @@ import { aliasMac, idNow, liveRows, readGroupShown, type GroupTold } from '../sh
 import { askOverSsh, openOverSsh, tellOverSsh } from './group/groupOverSsh'
 import { ToldFolder } from './group/toldFolder'
 import { NoticeShare } from './NoticeShare'
-import { OWNER_CALLS_CLIENT, OwnerCalls, type OwnerCallsDeps } from './OwnerCalls'
+import { ITEM_CHANGED_CODE, OWNER_CALLS_CLIENT, OwnerCalls, type OwnerCallsDeps } from './OwnerCalls'
 import { SharedChecklists } from './SharedChecklists'
 import { SharedCrons } from './SharedCrons'
 import { SharedLoops } from './SharedLoops'
@@ -131,6 +134,8 @@ import { CronStore } from './CronStore'
 import { CronService, CRON_MADE_IN_WINDOW, LOOP_TYPE_NOTES } from './CronService'
 import { BotService, botHomeWorkspaceFinder, botItemCounter, botSessionsIn, samePlace } from './BotService'
 import type { ShrinkPng } from './botProfile'
+import { namedFiles } from './namedFiles'
+import { FolderReads } from './FolderReads'
 import { botsRoot } from './botHomes'
 import { BotWebhooks } from './BotWebhooks'
 import { BOT_FILE_CHANGED_CODE, botResumeCommand, wakeUnconfirmed, type BotDetails, type BotSaveResult } from '../shared/bots'
@@ -160,7 +165,8 @@ import { phoneListed } from './phone/phoneListed'
 import type { UsageList } from '../shared/usageList'
 import { UsageListReader } from './UsageListReader'
 import { AgentSwapReader, runAgentSwapInLoginShell } from './phone/phoneUsage'
-import { PHONE_ENDED_SESSION_CHANNEL } from '../shared/phone'
+import { PHONE_ENDED_SESSION_CHANNEL, PHONE_IMAGE_PREVIEW_BYTES } from '../shared/phone'
+import { fileFormat } from './phone/phoneFiles'
 import { EndedSessions } from './EndedSessions'
 import { ENDED_SESSIONS_CHANNEL, SESSION_RESTORED_CHANNEL, UNDO_END_MS } from '../shared/endedSessions'
 import { workspacesInLoadOrder } from './workspaceLoadOrder'
@@ -174,7 +180,7 @@ import { agentOfCommand, BUILTIN_AGENT_TEMPLATES, gettingStartedVisible, isProje
 import { OnboardingStore, SkillInstaller } from './Onboarding'
 import { isAgentCli, skillInstallFailure, type OnboardingFinish } from '../shared/onboarding'
 import { dockLocation } from './phone/phoneDock'
-import { BROWSER_PAGE_EXTENSIONS, FINDER_ALIAS_HEAD_BYTES, isFinderAlias, isWhatItsNameSays, opensInOwnApp } from '../shared/fileKinds'
+import { BROWSER_PAGE_EXTENSIONS, fileExtension, FINDER_ALIAS_HEAD_BYTES, IMAGE_EXTENSIONS, isFinderAlias, isWhatItsNameSays, opensInOwnApp } from '../shared/fileKinds'
 import { guardDocPreviewFrames, registerDocPreviewScheme, setupDocPreview } from './docPreviewProtocol'
 import { setupPlugins } from './plugins/pluginsSetup'
 import { setupBrowser } from './browser/browserSetup'
@@ -187,7 +193,9 @@ import { batchRemoteConversations, RemoteTranscripts } from './RemoteTranscripts
 import { codexRolloutCwd, RemoteCommands, type RemoteCommandsOptions } from './RemoteCommands'
 import type { RemoteTmuxRef } from '../shared/remoteSession'
 import { remoteTmuxSessionFor } from '../shared/remoteSession'
-import { normalizeRemoteTarget, type RemoteTarget } from '../shared/remoteSession'
+import { RemoteCodeError, sendRemoteCode, stopCodeUploads } from './RemoteCode'
+import { remoteCodePreview } from './RemoteCodeSnapshot'
+import { normalizeRemoteTarget, validCodeId, type RemoteTarget } from '../shared/remoteSession'
 import { importableSshAliases, remoteHostDestination, resolveNewSessionHost, REMOTE_HOST_ERROR_TEXT, type RemoteHostClaudeAccount, type RemoteHostInput } from '../shared/remoteHosts'
 import { chooseRemoteClaudeAccount } from './remoteClaudeAccount'
 import { RemoteHostStore, REMOTE_HOSTS_CHANNEL } from './RemoteHostStore'
@@ -198,6 +206,9 @@ import { RemoteApiError, RemoteControlApi } from './RemoteControlApi'
 import { restoredHistoryMarker } from './restoredHistoryMarker'
 import { resumeCommandFor } from '../renderer/src/utils/resumeCommand'
 import { quitCalledOff, quitDialogFor, type NotInYet } from './quitDialog'
+
+// We restore our own sessions. AppKit's crash recovery prompt can hold up ready and the Control API indefinitely.
+if (process.platform === 'darwin') systemPreferences.registerDefaults({ ApplePersistenceIgnoreState: true })
 
 /**
  * ⌘W with the keys inside a plugin's frame (decision 0016): the renderer never sees it (the frame is another process).
@@ -1002,7 +1013,7 @@ function noticeViews(): NoticeView[] {
     const macs = noticeShare?.macs() ?? []
     return notices.list().map((notice) => viewNotice(notice, sessions, {
         folder: (id) => folders.find((f) => f.id === id)?.name,
-        session: sessionNameOf
+        session: (id) => sessions.find((s) => s.id === id)?.name
     }, new Date(), macs))
 }
 
@@ -1103,7 +1114,8 @@ terminalManager.setRemoteDaemons({
     client: (target) =>
         new PtyDaemonClient(ptyDaemonPaths(path.join(os.tmpdir(), 'climanager-remote-unused')), { execPath: process.execPath, entry: '' }, {
             transport: remoteDaemonBridge ? commandTransport('sh', ['-c', remoteDaemonBridge], target) : sshBridgeTransport(target, remoteSshBinary)
-        })
+        }),
+    unreachable: (target) => hostCatalog.inputRefusal({ host: target, via: 'daemon' }) !== null
 })
 terminalManager.onRemoteConnection = (id, connected, newShell = false) => {
     remoteSessions.noteDaemonConnection(id, connected)
@@ -1148,6 +1160,16 @@ const remoteTranscripts = new RemoteTranscripts({
                 const pid = terminalManager.remotePtyPid(s.id)
                 return pid ? [{ ...row, pid }] : []
             })
+    },
+    onExitCode: (id, exitCode) => {
+        const workspaces = storedWorkspaces()
+        for (const workspace of workspaces) {
+            const code = workspace.sessions.find(session => session.id === id)?.remote?.code
+            if (!code || code.exitCode !== undefined) continue
+            code.exitCode = exitCode
+            store.set('workspaces', workspaces)
+            return
+        }
     },
     onConversation: batchRemoteConversations({
         workspaces: storedWorkspaces,
@@ -1381,11 +1403,14 @@ const agentStarts: AgentStarts = new AgentStarts({
 })
 /** Set while a Mac is being taken out: the ends that are sent to it then. */
 let endsGoing: Array<Promise<void>> | null = null
+/** Sessions whose Chat box holds a draft, as the main window last told: a closed window keeps its saved drafts. */
+let chatDrafts = new Set<unknown>()
 const controlApiService: ControlApiService = new ControlApiService({
     browser: () => browserService,
     resources: () => resourceHistory,
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
     hostCatalogExchange: (body) => hostCatalog.answer(body),
+    agentsRun: (id) => sessionScreenStatus.agentsRun(id),
     botCopies: () => hostCatalog.bots.list(),
     pendingAgent: (id) => (codexAwaitingFirstMessage.has(id) ? 'codex' : undefined),
     aliasesReady: () => ensureShellAliases(),
@@ -1438,6 +1463,7 @@ const controlApiService: ControlApiService = new ControlApiService({
         if (!remote || (remote.via === 'daemon' && pid === undefined)) return null
         return remoteTranscripts.foregroundReader(remote.host, pid !== undefined ? { pid } : { tmux: remoteTmuxSessionFor(remote, sessionId) }, withinMs)
     },
+    sendRemoteCode: (cwd, target, signal) => sendRemoteCode(remoteSshBinary, cwd, target, undefined, { signal }),
     remoteConnection: (sessionId) => remoteSessions.infos()[sessionId],
     remoteHosts: () => remoteHostStore.list(),
     remoteHostStore,
@@ -1475,9 +1501,10 @@ const controlApiService: ControlApiService = new ControlApiService({
         entry.from !== caller && entry.client !== FINISHED_CLIENT &&
         !(caller && entry.client === 'notice' && entry.windowNotice === true && entry.from === undefined)),
     noteSessionRead: (sessionId, caller) => finishedSessions?.noteRead(sessionId, caller),
+    lastTurnError: (sessionId) => lastTurnApiError(sessionId),
     noteApiInput: (sessionId, text, origin, at) => {
-        finishedSessions?.noteInput(sessionId, origin.caller, at)
         noteApiInput(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at)
+        finishedSessions?.noteInput(sessionId, origin.caller, at)
     },
     forkConversation: async (sessionId, request, aiClient): Promise<ChatForkResult> => {
         await ensureShellAliases()
@@ -1488,7 +1515,11 @@ const controlApiService: ControlApiService = new ControlApiService({
     onWorkspaceRemoving: (id) => endedSessions.finishWhere((_session, workspaceId) => workspaceId === id),
     closedMemos,
     memoStarred: (sessionId, stars) => broadcast('memo-starred', { sessionId, stars }),
-    onSessionForgotten: (sessionId) => {
+    delegatedTo: (sessionId) => finishedSessions?.delegatedTo(sessionId) ?? [],
+    delegatedToEnded: async (sessionId) => finishedSessions?.delegatedToEnded(sessionId, onlyShellLeftThere) ?? [],
+    hasChatDraft: (sessionId) => chatDrafts.has(sessionId),
+    chatMessagesLeft: (sessionId) => conversationService.messagesLeft(sessionId),
+    onSessionForgotten: (sessionId, handTo) => {
         closedMemos.keep(sessionById(sessionId), workspaceNameOf(sessionId))
         noteStarsOfClosing(sessionId)
         approvalAlerts.forget(sessionId)
@@ -1519,7 +1550,7 @@ const controlApiService: ControlApiService = new ControlApiService({
         terminalEventLog.forget(sessionId)
         recentSessions.forget(sessionId)
         sessionTabs.forget(sessionId)
-        inbox.forget(sessionId)
+        inbox.forget(sessionId, handTo)
         notices.forget(sessionId)
         conversationService.forget(sessionId)
         apiInputs.forget(sessionId)
@@ -2001,7 +2032,7 @@ noticeShare = new NoticeShare({
     me: () => hostCatalog.me,
     macs: () => hostCatalog.listedMacs().map((mac) => ({ ...mac, outside: !hostCatalog.inRange(mac.id ?? '') })),
     apiOn: () => controlApiServer.state().running,
-    typing: () => noticeDelivery?.typing === true,
+    typing: (id, targets) => noticeDelivery?.typing(id, targets) === true,
     call: (host, path, body) => remoteControlApi.forward(host.target, host.name, { method: 'POST', path, body: Buffer.from(JSON.stringify(body)), contentType: 'application/json', client: OWNER_CALLS_CLIENT }),
     tickMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined
 })
@@ -2225,8 +2256,27 @@ const botWebhooks = new BotWebhooks({
     wake: async (bot, text, stillWanted) => (await botService.wake(bot, text, 'webhook', { client: 'webhook' }, { stillWanted })).promptSent,
     changed: () => broadcast('bot-webhooks-changed', null)
 })
+const OPENED_SHELL_LOOK_MS = 5000
+/** In a session another one gave work to. A look that fails or takes too long is «cannot tell». */
+const onlyShellLeftThere = (id: string): Promise<boolean> =>
+    Promise.race([controlApiService.onlyShellLeft(id).catch(() => false), delay(OPENED_SHELL_LOOK_MS, false, { ref: false })])
+/** A hidden Autocron session that can be closed: its conversation can be resumed, and nothing in it waits on the person. */
+const closableCronSession = (sessionId: string): { found: TerminalSession; agent: CronRunConversation['agent']; id: string } | null => {
+    const found = ((store.get('workspaces') as Workspace[] | undefined) ?? [])
+        .flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
+    const agent = found?.cliToolName
+    if (!found?.cliSessionId || (agent !== 'claude' && agent !== 'codex') || !CONVERSATION_ID.test(found.cliSessionId)) return null
+    return controlApiService.hasDraft(sessionId, agent) || controlApiService.waitsOnPerson(sessionId) ? null : { found, agent, id: found.cliSessionId }
+}
 const cronService: CronService = new CronService({
     store: cronStore,
+    hasFolder: (folder) => {
+        try {
+            return statSync(folder, { throwIfNoEntry: false })?.isDirectory() === true
+        } catch {
+            return true
+        }
+    },
     bots: {
         wake: (name, prompt) => botService.wake(name, prompt, 'autocron', { client: 'autocron' }),
         exists: (name) => botService.exists(name),
@@ -2244,6 +2294,7 @@ const cronService: CronService = new CronService({
     },
     background: {
         hiddenSessionIds: () => controlApiService.hiddenSessionIds(),
+        recentTurns: async (sessionId) => (await conversationService.getConversation(sessionId, FINISHED_ANSWER_TURNS)).turns,
         state: (sessionId) => {
             if (!terminalMirror.has(sessionId)) return { kind: 'gone' }
             if (terminalMirror.hasExited(sessionId)) return { kind: 'idle', since: terminalMirror.lastOutputAt(sessionId) }
@@ -2255,18 +2306,26 @@ const cronService: CronService = new CronService({
             if (screen.question) return { kind: 'question', question: screen.question }
             // a background shell or agent the screen counts is still work in progress
             if (screenBackground(terminalMirror.screen(sessionId))) return { kind: 'working' }
+            // a finished line being typed is half in its box: not words the person left
+            if (conversationService.isTyping(sessionId)) return { kind: 'working' }
             return { kind: 'idle', since: terminalMirror.lastScreenChangeAt(sessionId) ?? terminalMirror.lastOutputAt(sessionId) }
         },
         discard: async (sessionId) => conversationService.hasConversation(sessionId) !== true && controlApiService.closeIfUntouched(sessionId),
         reveal: (sessionId) => void controlApiService.revealSession(sessionId),
+        hasDelegatedWork: async (sessionId) => {
+            if (!finishedSessions || !closableCronSession(sessionId) || terminalMirror.hasExited(sessionId)) return false
+            const ended = await finishedSessions.delegatedToEnded(sessionId, onlyShellLeftThere)
+            const opened = sessionRelations.list().filter((r) => r.from === sessionId && r.kind === 'opened' && !r.anchor && !r.fromReplyThread && !r.standIn)
+            return finishedSessions.delegatedTo(sessionId).some((id) => !ended.includes(id))
+                || finishedSessions.openedWorkGoesOn(opened.map((r) => r.to), onlyShellLeftThere)
+        },
+        agentStillThere: async (sessionId) => (await terminalManager.foregroundKind(sessionId)).kind !== 'shell',
         close: (sessionId) => {
-            const found = ((store.get('workspaces') as Workspace[] | undefined) ?? [])
-                .flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
-            const agent = found?.cliToolName
-            if (!found?.cliSessionId || (agent !== 'claude' && agent !== 'codex') || !CONVERSATION_ID.test(found.cliSessionId)) return null
-            if (controlApiService.hasDraft(sessionId, agent)) return null
+            const closable = closableCronSession(sessionId)
+            if (!closable) return null
+            const { found, agent, id } = closable
             const conversation: CronRunConversation = {
-                agent, id: found.cliSessionId, cwd: found.cwd, name: found.name,
+                agent, id, cwd: found.cwd, name: found.name,
                 ...(found.cliCommand ? { command: savedCommandOf(found) ?? found.cliCommand } : {}),
                 ...(claudeHomeOf(found) ? { claudeConfigDir: claudeHomeOf(found) } : {})
             }
@@ -2436,7 +2495,7 @@ const conversationService: ConversationService = new ConversationService({
         return null
     },
     reader: new TranscriptReader({ claudeConfigDir: claudeConfigDirFor, codexHome, agyHome, opencodeStore, pinnedFile: (id, key) => remoteTranscripts.fileFor(id, key) }),
-    listCommands: createChatCommandLister({ home: os.homedir(), xdgConfigHome: process.env.XDG_CONFIG_HOME, claudeConfigDir, codexHome, agyHome }),
+    listCommands: createChatCommandLister({ home: os.homedir(), xdgConfigHome: process.env.XDG_CONFIG_HOME, claudeConfigDir, codexHome, agyHome }, (asked) => folderReads.commands(asked)),
     remoteCommands: {
         read: (id) => {
             const host = sessionById(id)?.remote?.host
@@ -2478,6 +2537,7 @@ const conversationService: ConversationService = new ConversationService({
         const remote = sessionById(id)?.remote
         const owed = remote?.hostOwned ? remoteBots.owedPreamble(remote.host, id) : null
         if (!owed) return controlApiService.typeForChat(id, text, allowed, agent, options)
+        if (options?.allowedBeforeWrite?.() === false) throw new ControlApiError(409, 'superseded', 'This notice no longer applies.')
         if (allowed && !allowed()) throw new ControlApiError(401, 'revoked', 'This device was disconnected from the Mac.')
         try {
             return await remoteBots.sendOwed(owed, id, text)
@@ -2512,7 +2572,8 @@ noticeDelivery = new NoticeDelivery({
     store: notices,
     sessions: noticeSessionInfos,
     macs: () => noticeShare?.macs() ?? [],
-    attempt: (sessionId, text, quietMs) => conversationService.deliverNotice(sessionId, text, quietMs),
+    attempt: (sessionId, text, quietMs, allowedBeforeWrite) => conversationService.deliverNotice(sessionId, text, quietMs, { allowedBeforeWrite }),
+    holding: () => quitPhase === 'ending' || quitPhase === 'ended',
     // the Chat shows the line as a notice, not as something the person typed there
     onTyped: (sessionId, text, at, notice) => {
         const windowNotice = !notice.origin && !notice.createdBy && notice.windowVersion === notice.updatedAt
@@ -2552,6 +2613,7 @@ finishedSessions = new FinishedSessions({
     related: (parent, child) => sessionRelations.list().some((r) => r.from === parent && r.to === child && !r.anchor && !r.fromReplyThread),
     settle: (id) => terminalMirror.flush(id),
     activity: (id) => ({ state: finishedActivity(id), changedAt: terminalMirror.lastScreenChangeAt(id) ?? terminalMirror.lastOutputAt(id) }),
+    waitsForAgents: (id) => terminalMirror.showsRunningAgents(id),
     queued: (id) => conversationService.hasQueuedWork(id),
     lastWords: async (id, since) => {
         const { turns } = await conversationService.getConversation(id, FINISHED_ANSWER_TURNS)
@@ -2559,7 +2621,7 @@ finishedSessions = new FinishedSessions({
         const said = maskSecretLines([firstAnswerLine(answer?.text ?? '')], { homeDir: os.homedir(), username: currentUsername() }).lines.join(' ')
         return { text: said, ...(answer?.error ? { error: true } : {}) }
     },
-    attempt: (sessionId, text, quietMs) => conversationService.deliverNotice(sessionId, text, quietMs, { appLine: true }),
+    attempt: (sessionId, text, quietMs, allowedBeforeWrite) => conversationService.deliverNotice(sessionId, text, quietMs, { appLine: true, allowedBeforeWrite }),
     onTyped: (parent, text, children, at) => {
         const only = children.length === 1 ? children[0] : undefined
         noteApiInput(parent, text, { ...(only ? { callerId: only, callerName: sessionNameOf(only) } : {}), client: FINISHED_CLIENT }, at)
@@ -2741,12 +2803,13 @@ function isPhoneRow(sessionId: string): boolean {
 }
 
 // Phone connection (Settings › Phone): a second server, off by default, set up once the app is ready.
+const PHONE_END_SCREEN_MS = 2500
 let phone: PhoneSetup | null = null
 
 // Sidebar status dots read from the screen mirrors (Settings > Sidebar). Off by default;
 // when off there is no timer at all.
 const apiErrorTails = new ApiErrorTails()
-const apiErrorMisses = new Map<string, number>()
+const apiErrorMisses = new Map<string, { at: number; outputCount: number }>()
 const API_ERROR_MISS_RETRY_MS = 30_000
 /** Sessions whose last turn failed: is a program (the agent) in front of the shell — and when that was read. */
 const agentInFront = new Map<string, { agent: boolean; at: number; reading: boolean }>()
@@ -2782,16 +2845,18 @@ function claudeSessionFor(id: string): { cliSessionId: string; cwd: string; clau
 const lastTurnApiError = (terminalId: string): string | null => {
     const session = claudeSessionFor(terminalId)
     if (!session) return null
-    // a transcript not on disk yet (or gone) is looked for again after a while, not every second:
-    // locate scans every project folder when the direct path misses
-    const missedAt = apiErrorMisses.get(session.cliSessionId)
-    if (missedAt !== undefined && Date.now() - missedAt < API_ERROR_MISS_RETRY_MS) return null
-    const [file] = apiErrorReader.locate('claude', session.cliSessionId, session.cwd, terminalId)
+    const miss = apiErrorMisses.get(session.cliSessionId)
+    const outputCount = terminalMirror.outputCount(terminalId)
+    const backingOff = miss !== undefined && Date.now() - miss.at < API_ERROR_MISS_RETRY_MS
+    if (backingOff && outputCount === miss.outputCount) return null
+    const file = backingOff
+        ? apiErrorReader.claudeFileAt(session.cliSessionId, session.cwd, terminalId)
+        : apiErrorReader.locate('claude', session.cliSessionId, session.cwd, terminalId)[0]
     if (!file) {
-        apiErrorMisses.set(session.cliSessionId, Date.now())
+        apiErrorMisses.set(session.cliSessionId, { at: backingOff ? miss.at : Date.now(), outputCount })
         return null
     }
-    apiErrorMisses.delete(session.cliSessionId)
+    if (!backingOff) apiErrorMisses.delete(session.cliSessionId)
     const error = apiErrorTails.read(file)
     // back at the shell (Ctrl+C, /exit): the agent is not there to be retried — no red dot. A program in front
     // (the agent, resumed after a restart too) keeps it. A synchronous look at the pty, only when there is an error.
@@ -2845,6 +2910,8 @@ if (process.env.CLIMANGER_TEST_USERDATA) (globalThis as { __yourTurn?: YourTurnS
 let phoneFollowsStatus: ((changes: SessionScreenStatusMessage['changes']) => void) | null = null
 const sessionScreenStatus = new SessionScreenStatusPoller({
     mirror: terminalMirror,
+    claudeInFront: (id) => terminalManager.claudeInFront(id),
+    agentsRunThere: (id) => hostCatalog.agentsRun(id),
     hookStatus: shownHookStatus,
     lastTurnError: lastTurnApiError,
     lastTurnDone: (id) => conversationService.lastTurnDone(id),
@@ -3008,6 +3075,7 @@ const workspaceReads = new WorkspaceReads(
     testNumber('CLIMANAGER_TEST_FOLDER_KILL_MS'),
     probeFolder
 )
+const folderReads = new FolderReads({ entry: path.join(__dirname, 'folderHelper.js') })
 
 let checkedHome: { folder: string; exists: boolean } | undefined
 
@@ -3248,7 +3316,7 @@ async function syncWorktreeWorkspaces(onlyFolder?: string, mode: 'saved' | 'relo
                 const paths = new Set(before.map(w => path.resolve(w.path).normalize()))
                 const places = new Map<string, string | null | undefined>()
                 const listed = new Set(items.map(item => item.path.normalize()))
-                const importing = reload && items.some(item => item.branchName && !paths.has(item.path.normalize()))
+                const importing = reload && !parent.branchName && items.some(item => item.branchName && !paths.has(item.path.normalize()))
                 const candidates = before.filter(w => (importing || w.parentWorkspaceId === parent.id)
                     && !listed.has(path.resolve(w.path).normalize())
                     && (w.id === parent.id || !workspaceReads.listing(w.path)))
@@ -3418,6 +3486,7 @@ function createWindow(options: { hidden?: boolean } = {}): void {
         console.error(`[renderer] gone: ${details.reason} (exit code ${details.exitCode})`)
         if (details.reason === 'clean-exit' || window.isDestroyed()) return
         terminalEventLog.recordApp('renderer-gone', `${details.reason} (exit code ${details.exitCode})`)
+        if (terminalManager.startsNoMore) return
         const now = Date.now()
         while (reloads.length > 0 && now - reloads[0] > RENDERER_RELOAD_WINDOW_MS) reloads.shift()
         if (reloads.length >= RENDERER_RELOAD_LIMIT) {
@@ -4446,7 +4515,17 @@ app.whenReady().then(async () => {
         return { success: true, data: newWorkspace }
     })
 
-    ipcMain.handle('add-session', async (_, workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remoteRequest?: unknown): Promise<IPCResult<TerminalSession> | null> => {
+    ipcMain.handle('remote-code-preview', (_, workspaceId: string) => {
+        const workspace = storedWorkspaces().find(row => row.id === workspaceId)
+        return workspace ? remoteCodePreview(workspace.path) : null
+    })
+
+    const dialogUploads = new Map<string, AbortController>()
+    ipcMain.on('remote-code-cancel', ({ sender }, id: unknown) => {
+        if (validCodeId(id)) dialogUploads.get(`${sender.id}:${id}`)?.abort()
+    })
+
+    ipcMain.handle('add-session', async ({ sender }, workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remoteRequest?: unknown): Promise<IPCResult<TerminalSession> | null> => {
         if (!(store.get('workspaces') as Workspace[]).some((w: Workspace) => w.id === workspaceId)) return null
 
         // A remote session (decision 0018): the template's command runs on the host, so it moves into the
@@ -4454,7 +4533,7 @@ app.whenReady().then(async () => {
         let remote: TerminalSession['remote']
         if (remoteRequest !== undefined && remoteRequest !== null) {
             // Settings › Remote hosts (0021): an entry id gives its destination; an entry that is off opens nothing
-            const request = remoteRequest as { hostId?: unknown; host?: unknown }
+            const request = remoteRequest as { hostId?: unknown; host?: unknown; sendCode?: unknown }
             const resolved = resolveNewSessionHost(remoteHostStore.list(), request)
             if (!resolved.ok) {
                 return { success: false, error: resolved.error === 'host_disabled' ? 'That host is turned off in Settings › Remote hosts' : 'That host is not in Settings › Remote hosts', errorType: 'UNKNOWN_ERROR' }
@@ -4466,11 +4545,31 @@ app.whenReady().then(async () => {
             if (target.tmux && remoteTmuxHeld(target.host).some((ref) => ref.socket === target.tmux!.socket && ref.name === target.tmux!.name)) {
                 return { success: false, error: 'Another session already shows that tmux session', errorType: 'UNKNOWN_ERROR' }
             }
-            if (!target.tmux) {
-                const account = await remoteClaudeAccountFor(resolved.claudeAccount)
-                if (account) target.claudeAccount = account
-            }
             remote = target
+            const id = (request.sendCode as { id?: unknown } | undefined)?.id
+            const key = validCodeId(id) ? `${sender.id}:${id}` : ''
+            const upload = request.sendCode === undefined ? undefined : new AbortController()
+            if (upload) {
+                if (!key || dialogUploads.has(key) || type !== 'regular') return null
+                dialogUploads.set(key, upload)
+            }
+            try {
+                if (!target.tmux) {
+                    const account = await remoteClaudeAccountFor(resolved.claudeAccount)
+                    if (account) target.claudeAccount = account
+                }
+                if (upload) {
+                    await ensureShellAliases()
+                    const workspace = storedWorkspaces().find(row => row.id === workspaceId)
+                    if (!workspace) return null
+                    remote = await sendRemoteCode(remoteSshBinary, workspace.path, target, request.sendCode, { signal: upload.signal })
+                }
+            } catch (error) {
+                if (!upload) throw error
+                return { success: false, error: error instanceof RemoteCodeError ? error.message : 'Could not send this commit.', errorType: 'UNKNOWN_ERROR' }
+            } finally {
+                if (upload) dialogUploads.delete(key)
+            }
         }
 
         // Worktree is now created as a separate workspace, not a session
@@ -4480,7 +4579,7 @@ app.whenReady().then(async () => {
         }
 
         // aliases decide whether a template command is an agent (cld → claude) for the open-in-Chat flag below
-        await ensureShellAliases()
+        if (!remote?.code) await ensureShellAliases()
         // Only a template that exists is remembered — the Related dialog's "plain terminal" choice
         // has an id of its own that is not a template.
         const templates = (store.get('customTemplates') as TerminalTemplate[] | undefined) ?? []
@@ -4701,6 +4800,12 @@ app.whenReady().then(async () => {
                                     ? 'Kept uncommitted changes. Couldn’t check another workspace folder.'
                                     : 'Kept uncommitted changes. Move or discard them, then delete this workspace.' }
                             }
+                            // Git drops the registration even when it cannot delete the whole folder: then it names the folder, the reason, and nothing more.
+                            const said = String((error as Error).message)
+                            const undeleted = `error: failed to delete '${listed.path}'`
+                            if (said.startsWith(undeleted) && /^: [^':]+$/.test(said.slice(undeleted.length).trimEnd())) {
+                                return { error: `Git removed the worktree’s registration but could not delete all of its folder at ${listed.path}. The branch was kept.` }
+                            }
                             return { error: 'Git could not remove the worktree. Its workspace and branch were kept.' }
                         }
                     }
@@ -4726,7 +4831,7 @@ app.whenReady().then(async () => {
                 if (!session.remote && !session.fromOtherMac) terminalManager.killTerminal(session.id)
                 controlApiService.forgetSession(session.id)
             }
-            store.set('workspaces', storedWorkspaces().filter((w) => w.id !== id))
+            store.set('workspaces', withoutWorkspace(storedWorkspaces(), id))
             checklists.forgetWorkspace(id)
             return kept ?? true
         } finally {
@@ -4796,7 +4901,8 @@ app.whenReady().then(async () => {
         const pages = [memo, ...(texts(morePages) ?? [])]
         const edit = readMemoEdit(texts(seen), pages, from)
         if (!workspace || !session) {
-            return endedSessions.saveMemo(sessionId, memo, texts(morePages), texts(seen), edit) || closedMemos.lateSave(sessionId, pages, edit)
+            return endedSessions.saveMemo(sessionId, memo, texts(morePages), texts(seen), edit) ||
+                closedMemos.lateSave(sessionId, pages, edit, Array.isArray(morePages))
         }
 
         return controlApiService.saveWindowMemo(sessionId, memo, texts(morePages), texts(seen), edit)
@@ -5062,6 +5168,9 @@ app.whenReady().then(async () => {
         unseenDone.setOnScreen(onScreen)
         sessionScreenStatus.nudge()
     })
+    ipcMain.on('chat-drafts', (event, ids: unknown) => {
+        if (mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents && Array.isArray(ids)) chatDrafts = new Set(ids)
+    })
     // The main window says which of its status-drawing page tabs are open (Board, Map) — sent on mount too, so a reload
     // with no tab turns it off. Other windows render the App as well and never count.
     ipcMain.on(APP_PAGE_TAB_OPEN_CHANNEL, (event, tab: unknown, open: unknown) => {
@@ -5260,18 +5369,25 @@ app.whenReady().then(async () => {
     })
 
     // Git handlers
+    const gitPathspec = (file: string) => `:(top,literal)${file}`
+
     ipcMain.handle('get-git-status', async (_, workspacePath: string) => {
         try {
             const git = simpleGit(workspacePath)
-            const isRepo = await git.checkIsRepo()
-            if (!isRepo) return null
+            const repo = await git.raw(['rev-parse', '--is-inside-work-tree', '--absolute-git-dir']).catch(error => {
+                if (!/not a git repository/i.test(String(error))) console.error('Git status error:', error)
+                return ''
+            })
+            const gitDir = /^true\n(.+)\n$/s.exec(repo)?.[1]
+            if (!gitDir) return null
 
             const status = await git.status()
+            const root = (await git.raw(['rev-parse', '--show-toplevel'])).replace(/\n$/, '')
 
             // Check if MERGE_HEAD exists (merge in progress)
             // This is more reliable than checking conflicted files
             // because conflicts can be resolved but merge not yet committed
-            const mergeHeadPath = path.join(workspacePath, '.git', 'MERGE_HEAD')
+            const mergeHeadPath = path.join(gitDir, 'MERGE_HEAD')
             const isMerging = existsSync(mergeHeadPath)
 
             // Combine staged files with renamed files (git mv creates renamed but not in staged array)
@@ -5279,6 +5395,7 @@ app.whenReady().then(async () => {
             const allStaged = [...new Set([...status.staged, ...renamedFiles])]
 
             return {
+                ...(root === workspacePath || root === await realpath(workspacePath) ? {} : { root }),
                 branch: status.current || 'unknown',
                 modified: status.modified,
                 staged: allStaged,  // Include renamed files in staged
@@ -5300,7 +5417,7 @@ app.whenReady().then(async () => {
     ipcMain.handle('git-stage', async (_, workspacePath: string, file: string) => {
         try {
             const git = simpleGit(workspacePath)
-            await git.add(file)
+            await git.add(gitPathspec(file))
             return true
         } catch (e) {
             console.error('Git stage error:', e)
@@ -5323,7 +5440,7 @@ app.whenReady().then(async () => {
     ipcMain.handle('git-stage-files', async (_, workspacePath: string, files: string[]) => {
         try {
             const git = simpleGit(workspacePath)
-            await git.add(files)
+            await git.add(files.map(gitPathspec))
             return true
         } catch (e) {
             console.error('Git stage files error:', e)
@@ -5334,7 +5451,7 @@ app.whenReady().then(async () => {
     ipcMain.handle('git-unstage', async (_, workspacePath: string, file: string) => {
         try {
             const git = simpleGit(workspacePath)
-            await git.reset(['HEAD', file])
+            await git.reset(['HEAD', '--', gitPathspec(file)])
             return true
         } catch (e) {
             console.error('Git unstage error:', e)
@@ -5439,6 +5556,7 @@ app.whenReady().then(async () => {
     }
     const currentBranches = new CurrentBranches({
         reads: workspaceReads,
+        fromFiles: (folder, signal) => folderReads.branch(folder, signal),
         askGit: currentGitBranch,
         onError: (e) => console.error('Git current branch error:', e)
     })
@@ -5823,78 +5941,34 @@ app.whenReady().then(async () => {
         }
     })
 
-    // Search files in workspace
-    ipcMain.handle('search-files', async (_, workspacePath: string, searchQuery: string) => {
+    // The search box has one at a time; each search of a Chat's box has a name of its own and is ended by that box.
+    const fileSearches = new WindowSearches()
+    ipcMain.on('cancel-file-search', (event, name: string) => fileSearches.cancel(event.sender, name))
+    ipcMain.handle('search-files', async (event, workspacePath: string, searchQuery: string, name?: string) => {
+        const signal = fileSearches.start(event.sender, name)
         try {
-            const maxResults = 100
-            const excludeDirs = ['.git', 'node_modules', '.next', 'dist', 'build', '.turbo', '.cache', 'coverage']
-            const files: Array<{ path: string; relativePath: string; name: string }> = []
-
-            const searchRecursive = (dir: string, basePath: string) => {
-                if (files.length >= maxResults) return
-
-                try {
-                    const items = readdirSync(dir)
-
-                    for (const item of items) {
-                        if (files.length >= maxResults) break
-
-                        const fullPath = path.join(dir, item)
-                        const relativePath = path.relative(basePath, fullPath)
-
-                        try {
-                            const stat = statSync(fullPath)
-
-                            if (stat.isDirectory()) {
-                                // Skip excluded directories
-                                if (!excludeDirs.includes(item) && !item.startsWith('.')) {
-                                    searchRecursive(fullPath, basePath)
-                                }
-                            } else if (stat.isFile()) {
-                                // Match against filename or relative path
-                                const lowerQuery = searchQuery.toLowerCase()
-                                const fileName = item.toLowerCase()
-                                const relPath = relativePath.toLowerCase()
-
-                                if (fileName.includes(lowerQuery) || relPath.includes(lowerQuery)) {
-                                    files.push({
-                                        path: fullPath,
-                                        relativePath: relativePath,
-                                        name: item
-                                    })
-                                }
-                            }
-                        } catch (e) {
-                            // Skip files we can't access
-                            continue
-                        }
-                    }
-                } catch (e) {
-                    // Skip directories we can't read
-                    return
-                }
-            }
-
-            if (searchQuery) {
-                searchRecursive(workspacePath, workspacePath)
-            }
-
-            return { success: true, files }
+            return { success: true, files: await folderReads.filesNamed(workspacePath, searchQuery, signal) }
         } catch (error: any) {
-            console.error('[searchFiles] Error:', error)
+            if (!signal.aborted) console.error('[searchFiles] Error:', error)
             return { success: false, error: error.message, files: [] }
+        } finally {
+            fileSearches.finish(event.sender, signal, name)
         }
     })
 
+    const contentSearches = new WindowSearches()
+    ipcMain.on('cancel-content-search', (event) => contentSearches.cancel(event.sender))
+
     // Search file contents in workspace (using bundled ripgrep, fallback to system ripgrep, then Node.js)
-    ipcMain.handle('search-content', async (_, workspacePath: string, searchQuery: string) => {
+    ipcMain.handle('search-content', async (event, workspacePath: string, searchQuery: string) => {
+        const signal = contentSearches.start(event.sender)
         try {
             const maxResults = 200
             const excludeDirs = ['.git', 'node_modules', '.next', 'dist', 'build', '.turbo', '.cache', 'coverage']
 
             // Try bundled ripgrep first (fastest, always available)
             const tryRipgrep = async (rgCommand: string, method: string) => {
-                const stdout = await ripgrepJson(rgCommand, workspacePath, searchQuery, excludeDirs)
+                const stdout = await ripgrepJson(rgCommand, workspacePath, searchQuery, excludeDirs, signal)
 
                 const results: Array<{
                     path: string
@@ -5946,16 +6020,18 @@ app.whenReady().then(async () => {
                 console.log('[searchContent] File exists:', existsSync(ripgrepPath))
                 return await tryRipgrep(ripgrepPath, 'ripgrep (bundled)')
             } catch (bundledError) {
+                signal.throwIfAborted()
                 console.log('[searchContent] Bundled ripgrep failed:', bundledError)
                 console.log('[searchContent] Trying system ripgrep')
 
                 // 2. Try system ripgrep (if installed via brew)
                 try {
-                    const { stdout: rgVersion } = await execAsync('which rg')
+                    const { stdout: rgVersion } = await execAsync('which rg', { signal })
                     const systemRgPath = rgVersion.trim()
                     console.log('[searchContent] Found system ripgrep:', systemRgPath)
                     return await tryRipgrep(systemRgPath, 'ripgrep (system)')
                 } catch (systemError) {
+                    signal.throwIfAborted()
                     // 3. Fallback to Node.js implementation
                     console.log('[searchContent] No ripgrep available, using Node.js fallback')
 
@@ -6055,8 +6131,11 @@ app.whenReady().then(async () => {
                 }
             }
         } catch (error: any) {
+            if (signal.aborted) return CANCELLED_SEARCH
             console.error('[searchContent] Error:', error)
             return { success: false, error: error.message, results: [] }
+        } finally {
+            contentSearches.finish(event.sender, signal)
         }
     })
 
@@ -6147,6 +6226,8 @@ app.whenReady().then(async () => {
         }
     })
 
+    const isThere = async (target: string): Promise<boolean> => (await namedFiles.kind(target)) !== 'missing'
+
     // Read file content for preview
     ipcMain.handle('read-file-content', async (
         _,
@@ -6154,19 +6235,13 @@ app.whenReady().then(async () => {
         maxSize: number = 500000  // 500KB limit
     ): Promise<{ success: boolean; content?: string; error?: string; size?: number }> => {
         try {
-            if (!existsSync(filePath)) {
-                return { success: false, error: 'File not found' }
-            }
-
-            const stats = statSync(filePath)
-            if (stats.size > maxSize) {
-                return { success: false, error: `File too large (${Math.round(stats.size / 1024)}KB)`, size: stats.size }
-            }
-
-            const content = readFileSync(filePath, 'utf-8')
-            return { success: true, content, size: stats.size }
-        } catch (e: any) {
-            return { success: false, error: e.message }
+            if (!(await isThere(filePath))) return { success: false, error: 'File not found' }
+            const file = await namedFiles.read({ path: filePath, most: maxSize, links: true })
+            if (file.kind === 'other') return { success: false, error: 'Not a file' }
+            if (file.kind === 'too_large') return { success: false, error: `File too large (${Math.round(file.size / 1024)}KB)`, size: file.size }
+            return { success: true, content: file.bytes.toString('utf-8'), size: file.size }
+        } catch (error) {
+            return { success: false, error: (error as Error).message }
         }
     })
 
@@ -6177,14 +6252,10 @@ app.whenReady().then(async () => {
         maxSize: number = 10000000  // 10MB limit for images
     ): Promise<{ success: boolean; data?: string; mimeType?: string; error?: string; size?: number }> => {
         try {
-            if (!existsSync(filePath)) {
-                return { success: false, error: 'File not found' }
-            }
-
-            const stats = statSync(filePath)
-            if (stats.size > maxSize) {
-                return { success: false, error: `Image too large (${Math.round(stats.size / 1024 / 1024)}MB)`, size: stats.size }
-            }
+            if (!(await isThere(filePath))) return { success: false, error: 'File not found' }
+            const file = await namedFiles.read({ path: filePath, most: maxSize, links: true })
+            if (file.kind === 'other') return { success: false, error: 'Not a file' }
+            if (file.kind === 'too_large') return { success: false, error: `Image too large (${Math.round(file.size / 1024 / 1024)}MB)`, size: file.size }
 
             // Determine MIME type from extension
             const ext = path.extname(filePath).toLowerCase().slice(1)
@@ -6200,41 +6271,32 @@ app.whenReady().then(async () => {
             }
             const mimeType = mimeTypes[ext] || 'image/png'
 
-            const buffer = readFileSync(filePath)
-            const base64 = buffer.toString('base64')
-
-            return { success: true, data: base64, mimeType, size: stats.size }
-        } catch (e: any) {
-            return { success: false, error: e.message }
+            return { success: true, data: file.bytes.toString('base64'), mimeType, size: file.size }
+        } catch (error) {
+            return { success: false, error: (error as Error).message }
         }
     })
 
     /** A path as a terminal or a tool prints it: `~/…`, absolute, project-root (`/src/x.ts` under the workspace) or relative. */
-    function resolveOpenTarget(filePath: string, baseCwd: string): string | null {
+    async function resolveOpenTarget(filePath: string, baseCwd: string): Promise<string | null> {
         let target = filePath
         if (target.startsWith('~/')) target = path.join(os.homedir(), target.slice(2))
         else if (target === '~') target = os.homedir()
         if (!path.isAbsolute(target)) {
             const relative = path.resolve(baseCwd, target)
-            return existsSync(relative) ? relative : null
+            return (await isThere(relative)) ? relative : null
         }
-        if (existsSync(target)) return target
+        if (await isThere(target)) return target
         const underProject = path.join(baseCwd, target)
-        return existsSync(underProject) ? underProject : null
+        return (await isThere(underProject)) ? underProject : null
     }
 
     /** The file or folder to hand to the Mac's own app, or null when it is not what its name says (a link or an alias leads anywhere). */
     async function fileItself(target: string): Promise<string | null> {
-        const real = realpathSync(target)
+        const real = await namedFiles.realpath(target)
         if (!isWhatItsNameSays(target, real)) return null
-        if (!statSync(real).isFile()) return real
-        const file = await open(real)
-        try {
-            const { buffer, bytesRead } = await file.read(Buffer.alloc(FINDER_ALIAS_HEAD_BYTES), 0, FINDER_ALIAS_HEAD_BYTES, 0)
-            return isFinderAlias(buffer.subarray(0, bytesRead)) ? null : real
-        } finally {
-            await file.close()
-        }
+        const head = await namedFiles.read({ path: real, most: FINDER_ALIAS_HEAD_BYTES, links: false, headOnly: true })
+        return head.kind === 'file' && isFinderAlias(head.bytes) ? null : real
     }
 
     /** ⌘-click on a path in the terminal: pictures and documents in the Mac's own app, everything else in the editor. */
@@ -6251,11 +6313,11 @@ app.whenReady().then(async () => {
         if (lineNumber !== undefined || !opensInOwnApp(filePath)) {
             return openFileInEditor(filePath, baseCwd, lineNumber, columnNumber)
         }
-        const target = resolveOpenTarget(filePath, baseCwd)
-        if (!target) return { success: false, error: `File not found: ${filePath}` }
         let itself: string | null
         try {
-            if (!statSync(target).isFile()) return { success: false, error: `Not a file: ${filePath}` }
+            const target = await resolveOpenTarget(filePath, baseCwd)
+            if (!target) return { success: false, error: `File not found: ${filePath}` }
+            if ((await namedFiles.kind(target)) !== 'file') return { success: false, error: `Not a file: ${filePath}` }
             itself = await fileItself(target)
         } catch (e) {
             return { success: false, error: (e as Error).message }
@@ -6279,7 +6341,7 @@ app.whenReady().then(async () => {
             const settings = store.get('settings') as UserSettings
             const editor = settings?.defaultEditor || 'vscode'
 
-            const absolutePath = resolveOpenTarget(filePath, baseCwd)
+            const absolutePath = await resolveOpenTarget(filePath, baseCwd)
             if (!absolutePath) {
                 console.log('[open-file-in-editor] ✗ File not found!')
                 return { success: false, error: `File not found: ${filePath}` }
@@ -6475,19 +6537,10 @@ app.whenReady().then(async () => {
 
             const files = parseDiffSummary(numstat, nameStatus)
 
-            for (const file of untracked) {
-                if (files.some((f) => f.path === file)) continue
-                let additions = 0
-                let binary = false
-                try {
-                    const content = readFileSync(join(workspace.path, file))
-                    binary = content.includes(0)
-                    additions = binary ? 0 : content.toString('utf-8').split('\n').length
-                } catch {
-                    // Unreadable (permissions, vanished mid-scan): still list it.
-                }
-                files.push({ path: file, status: 'added', additions, deletions: 0, binary })
-            }
+            const added = untracked.filter((file) => !files.some((f) => f.path === file))
+            // Unreadable (permissions, vanished mid-scan, not opening): still list it.
+            const lines = await folderReads.newFileLines(workspace.path, added).catch(() => [])
+            added.forEach((file, at) => files.push({ path: file, status: 'added', deletions: 0, ...(lines[at] ?? { additions: 0, binary: false }) }))
 
             files.sort((a, b) => a.path.localeCompare(b.path))
 
@@ -6647,12 +6700,12 @@ app.whenReady().then(async () => {
         return noticeViews()
     })
     ipcMain.handle('get-notice-macs', () => (noticeShare?.macs() ?? []).flatMap((mac) => (mac.id && !mac.outside ? [{ id: mac.id, name: mac.name }] : [])))
-    const noticeCall = (work: () => unknown): { ok: true } | { ok: false; message: string } => {
+    const noticeCall = (work: () => unknown): { ok: true } | { ok: false; message: string; changed?: true } => {
         try {
             work()
             return { ok: true }
         } catch (error) {
-            return { ok: false, message: error instanceof ControlApiError ? error.message : String(error) }
+            return error instanceof ControlApiError ? { ok: false, message: error.message, ...(error.code === ITEM_CHANGED_CODE ? { changed: true as const } : {}) } : { ok: false, message: String(error) }
         }
     }
     const noticeBody = (draft: unknown): Record<string, unknown> => {
@@ -6668,7 +6721,7 @@ app.whenReady().then(async () => {
     ipcMain.handle('stop-notice-here', (_e, id: unknown) => changeNotice(String(id), 'release', { here: true }))
     ipcMain.handle('remove-notice', (_e, id: unknown) => changeNotice(String(id), 'remove'))
     // Text hooks (decision 0040): Settings › Hooks edits here, the Control API the same store
-    ipcMain.handle('get-text-hooks', (): TextHooksState => textHooks.state())
+    ipcMain.handle('get-text-hooks', (): Promise<TextHooksState> => textHooks.stateWithFiles())
     ipcMain.handle('get-other-mac-text-hooks', (_e, macId: unknown): Promise<OtherMacTextHooksAnswer> => otherMacTextHooks.list(String(macId)))
     const invalidHook = (): TextHookResult => ({ ok: false, message: 'Invalid hook request.' })
     const validHookId = (value: unknown): value is string => typeof value === 'string' && !!value
@@ -6691,7 +6744,7 @@ app.whenReady().then(async () => {
         typeof receiving === 'boolean' ? hookShare.change({ change: 'receive', input: { receiving } }, { via: 'app' }) : invalidHook())
     ipcMain.handle('recover-text-hooks', (_e, token: unknown) =>
         validHookId(token) ? hookShare.change({ change: 'recover', input: { token } }, { via: 'app' }) : invalidHook())
-    ipcMain.handle('suggest-text-hook-files', (_e, typed: unknown): string[] => textHooks.suggestFiles(String(typed)))
+    ipcMain.handle('suggest-text-hook-files', (_e, typed: unknown): Promise<string[]> => textHooks.suggestFiles(String(typed)))
     ipcMain.handle('pick-text-hook-file', async (event): Promise<string | null> => {
         const window = BrowserWindow.fromWebContents(event.sender)
         const options: Electron.OpenDialogOptions = { properties: ['openFile', 'showHiddenFiles'], defaultPath: os.homedir() }
@@ -6737,8 +6790,9 @@ app.whenReady().then(async () => {
     // session that exists, limits) whether the panel or an agent sends them.
     ipcMain.handle('set-checklist-item-work', (_e, id: unknown, itemId: unknown, patch: unknown) => {
         const input = (patch && typeof patch === 'object' ? patch : {}) as Record<string, unknown>
+        const dueSeen = typeof input.dueSeen === 'string' || input.dueSeen === null ? input.dueSeen : undefined
         return noticeCall(() =>
-            controlApiService.updateChecklistItem(String(id), String(itemId), { assignee: input.assignee, status: input.status })
+            controlApiService.updateChecklistItem(String(id), String(itemId), { assignee: input.assignee, status: input.status, due: input.due }, undefined, dueSeen)
         )
     })
     ipcMain.handle('answer-checklist-item', (_e, id: unknown, itemId: unknown, text: unknown, askId: unknown, anyway: unknown) => {
@@ -7128,6 +7182,14 @@ app.whenReady().then(async () => {
                 local === 'preview' || local === 'source' ? local : undefined)
             : { status: 'refused', reason: 'bad_path', message: 'No path.' }
     )
+    ipcMain.handle('chat-read-remote-picture', async (_e, sessionId: unknown, filePath: unknown) => {
+        if (typeof sessionId !== 'string' || typeof filePath !== 'string' || !IMAGE_EXTENSIONS.includes(fileExtension(filePath))) return null
+        const file = await remoteFiles.fetchPhone(sessionId, filePath, new AbortController().signal, PHONE_IMAGE_PREVIEW_BYTES)
+        if (!file.ok || !file.bytes.length) return null
+        const format = await fileFormat(file.extension, async limit => file.bytes.subarray(0, limit))
+        if (format.kind !== 'image' || !(await remoteFiles.phoneNamed(sessionId, file.requested))) return null
+        return `data:${format.mime};base64,${file.bytes.toString('base64')}`
+    })
     // a file attached in a remote session's chat is written on the host, where its agent reads it
     ipcMain.handle('chat-upload-remote-attachment', (_e, sessionId: unknown, name: unknown, bytes: unknown) => {
         const data = bytes instanceof Uint8Array ? bytes : bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : null
@@ -7190,7 +7252,12 @@ app.whenReady().then(async () => {
     )
     // A file the chat names that the preview cannot show (a PDF, a video): the Mac's own app for it.
     ipcMain.handle('chat-open-path', async (_e, target: unknown, sessionId?: unknown): Promise<{ success: boolean; error?: string }> => {
-        if (typeof target !== 'string' || !path.isAbsolute(target) || !existsSync(target)) return { success: false, error: 'File not found' }
+        if (typeof target !== 'string' || !path.isAbsolute(target)) return { success: false, error: 'File not found' }
+        try {
+            if (!(await isThere(target))) return { success: false, error: 'File not found' }
+        } catch (error) {
+            return { success: false, error: (error as Error).message }
+        }
         // A web page goes through Artifact Dock when it is there: Chrome's new tab would be closed as a duplicate (fc98b340).
         const extension = path.extname(target).slice(1).toLowerCase()
         if (BROWSER_PAGE_EXTENSIONS.has(extension)) {
@@ -7200,8 +7267,8 @@ app.whenReady().then(async () => {
         let itself: string | null
         try {
             itself = await fileItself(target)
-        } catch (e) {
-            return { success: false, error: (e as Error).message }
+        } catch (error) {
+            return { success: false, error: (error as Error).message }
         }
         if (!itself) {
             shell.showItemInFolder(target)
@@ -7329,6 +7396,21 @@ app.whenReady().then(async () => {
         },
         // decision 0009 amendment 2026-12-02: the phone writes the memo the Mac's pad keeps
         writeMemo: (id, pages) => controlApiService.setSessionMemo(id, pages),
+        endLoss: async (id) => {
+            const session = sessionById(id)
+            if (!session || session.remote || session.fromOtherMac || session.bot || terminalMirror.hasExited(id)) return null
+            const agent = sessionAgentName(session) ?? agentOfCommand(session.initialCommand) ?? undefined
+            const readDraft = async (): Promise<boolean | 'unread'> => {
+                if (await controlApiService.onlyShellLeft(id).catch(() => false)) return false
+                const caughtUp = await terminalMirror.flush(id).catch(() => false)
+                return caughtUp ? controlApiService.hasDraft(id, agent) : 'unread'
+            }
+            const draft = agent ? await Promise.race([
+                readDraft(),
+                delay(PHONE_END_SCREEN_MS, 'unread' as const, { ref: false })
+            ]) : false
+            return { draft, queued: conversationService.hasQueuedWork(id) }
+        },
         // f683eafe r2: the phone's End session is the Control API's close — the sidebar's row, the
         // store, the relations and the inbox go the same way; nothing is handed over
         endSession: (id, by) => {
@@ -7419,6 +7501,7 @@ app.whenReady().then(async () => {
         },
         screenStatus: {
             states: () => sessionScreenStatus.snapshot().changes,
+            agentsRun: (id) => sessionScreenStatus.agentsRun(id),
             follow: (onChange) => {
                 if (sessionScreenStatus.running) onChange(sessionScreenStatus.snapshot().changes)
                 phoneFollowsStatus = onChange
@@ -7495,6 +7578,8 @@ app.whenReady().then(async () => {
 // for applications and their menu bar to stay active until the user quits
 // explicitly with Cmd + Q.
 app.on('window-all-closed', () => {
+    // On macOS a quit resumed inside before-quit can close the last window without emitting will-quit (T2119).
+    if (quitPhase === 'ended' && terminalManager.startsNoMore) return app.quit()
     // In background mode, don't quit
     if (isBackgroundMode) {
         return
@@ -7507,6 +7592,9 @@ app.on('window-all-closed', () => {
 // Remove the discovery file so tools do not try a server that is gone.
 app.on('will-quit', () => {
     workspaceReads.close()
+    // one that stands in open() does not hear that the app is gone
+    folderReads.end()
+    namedFiles.end()
     addMac.cancel()
     macGroup.closeDoors()
     approvalAlerts.stop()
@@ -7515,6 +7603,7 @@ app.on('will-quit', () => {
     foreignSessions.stop()
     hostSessions.stop()
     remoteSessions.stop()
+    stopCodeUploads()
     hostCatalog.stop()
     resourceHistory.stop()
     toldFolder.stop()
@@ -7544,6 +7633,7 @@ app.on('before-quit', (event) => {
     if (process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_QUIT_DIALOG !== '1') {
         quitPhase = 'ending'
         endedSessions.finishAll()
+        terminalManager.startsNoMore = true
         void terminalManager.killAll().finally(() => {
             quitPhase = 'ended'
             app.quit()

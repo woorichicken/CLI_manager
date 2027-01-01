@@ -3,7 +3,7 @@ import type { FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalConte
 import { PHONE_API } from '../../shared/phone'
 import { isAllowedFeedbackUrl } from '../FeedbackRelay'
 import type { PhoneAccess } from './phoneAccess'
-import { readBody, send } from './PhoneServer'
+import { readBody, send } from './phoneHttp'
 
 /**
  * The feedback widget on the phone page: two routes in front of what the desktop widget

@@ -99,7 +99,7 @@ export function readCatalogRecord(value: unknown, mask?: (line: string) => strin
 function sameRow(a: HostCatalogRow, b: HostCatalogRow): boolean {
     return a.name === b.name && a.workspaceName === b.workspaceName && a.sessionFolder === b.sessionFolder && a.role === b.role &&
         a.tags.join('\n') === b.tags.join('\n') && a.openedBy === b.openedBy && a.from === b.from && a.state === b.state &&
-        a.awaitingInput === b.awaitingInput && a.lastLine === b.lastLine && a.lastOutputAt === b.lastOutputAt && a.bot === b.bot
+        a.awaitingInput === b.awaitingInput && a.agentsRun === b.agentsRun && a.lastLine === b.lastLine && a.lastOutputAt === b.lastOutputAt && a.bot === b.bot
 }
 
 const key = (owner: string, id: string): string => `${owner}\n${id}`
@@ -368,6 +368,11 @@ export class CatalogStore {
         if (id === this.me.id || !this.macs.delete(id)) return false
         for (const [k, record] of [...this.rows]) if (record.owner === id) this.rows.delete(k)
         return true
+    }
+
+    /** An app from before that mark answers there: it keeps a row it reads back without the mark at the version it had, so no newer row takes it away. */
+    dropAgentsRun(owner: string): void {
+        for (const record of this.rows.values()) if (record.owner === owner && !('deleted' in record)) delete record.agentsRun
     }
 
     private dropPurged(): boolean {

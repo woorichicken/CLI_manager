@@ -28,12 +28,14 @@ import { useShortcutHint } from '../../utils/shortcutHints'
 import { SIDEBAR_SEARCH_REQUEST_EVENT, takeSidebarSearchRequest } from '../../utils/sidebarSearchRequest'
 import { SIDEBAR_VIEW_REQUEST_EVENT, takeSidebarViewRequest } from '../../utils/sidebarViewRequest'
 import { useBots } from '../../hooks/useBots'
+import { terminateAllPrompt } from '../../utils/endSessionPrompt'
 import { botHomePaths, botPlaceOf, inBotHome, isBotHomeWorkspace } from '../../utils/bots'
 import { sidebarLeads } from '../../utils/sidebarLeads'
 import { SidebarBots } from './SidebarBots'
 import { SidebarHostCatalog } from './SidebarHostCatalog'
 import { mergedForest } from '../../utils/otherMacs'
 import { useHostCatalogHosts } from '../../hooks/useHostCatalog'
+import type { NewRemoteSessionRequest } from '../../../../shared/remoteSession'
 import type { HostCatalogRow } from '../../../../shared/hostCatalog'
 import { isSessionWorkRole } from '../../../../shared/sessionLabels'
 import { remoteBotKey } from '../../../../shared/remoteBots'
@@ -166,7 +168,7 @@ interface SidebarProps {
     onSelect: (workspace: Workspace, session: TerminalSession) => void
     onAddWorkspace: () => void
     onRemoveWorkspace: (id: string) => void
-    onAddSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host?: string; hostId?: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }) => Promise<TerminalSession | undefined>
+    onAddSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: NewRemoteSessionRequest) => Promise<TerminalSession | undefined>
     onAddWorktreeWorkspace: (parentWorkspaceId: string, branchName: string) => void
     onRemoveSession: (workspaceId: string, sessionId: string, skipConfirm?: boolean, landing?: SessionLanding) => Promise<void>
     onCreatePlayground: () => void
@@ -208,6 +210,7 @@ interface SidebarProps {
     showPlayground?: boolean  // Show the Playground section below the workspace list
     /** The Bots section above the Playground (decision 0027). Off: no section, and a bot's home is an ordinary workspace. */
     showBots?: boolean
+    showAsleepBots?: boolean
     /** Bots taken off the section (Remove from Sidebar). */
     hiddenBots?: readonly string[]
     onHideBots?: (names: string[], hide: boolean) => Promise<string | null>
@@ -284,6 +287,7 @@ export function Sidebar({
     showWorktrees = true,
     showPlayground = SHOW_PLAYGROUND_DEFAULT,
     showBots = SHOW_BOTS_DEFAULT,
+    showAsleepBots = false,
     hiddenBots = NO_HIDDEN_BOTS,
     onHideBots,
     showSessionTree = true,
@@ -440,7 +444,7 @@ export function Sidebar({
     }), [draggingSessionId, showDropNotice])
     // A drag that ends outside every row (or is cancelled) still has to clear the dragged id. A drop on
     // a session folder moves the row to another list, so its own dragend never comes: end the split
-    // view's drag too, or its drop zone stays over the terminals until App's safety timer.
+    // view's drag too, or its drop zone stays over the terminals until the mouse moves.
     useEffect(() => {
         if (!draggingSessionId) return
         const clear = (): void => {
@@ -1255,11 +1259,11 @@ export function Sidebar({
                             )
                             const hasRunning = runningChecks.some(c => c.running)
 
-                            if (hasRunning) {
-                                const confirmed = await showConfirm(
-                                    'Terminate All Terminals',
-                                    'Some terminals have running processes. Are you sure you want to terminate all?'
-                                )
+                            const hidden = workspace.sessions.some(s => s.putAway && !s.remote?.hostOwned && !s.fromOtherMac)
+
+                            if (hasRunning || hidden) {
+                                const { title, message } = terminateAllPrompt(workspace.sessions, hasRunning)
+                                const confirmed = await showConfirm(title, message)
                                 if (!confirmed) return
                             }
 
@@ -2030,6 +2034,7 @@ export function Sidebar({
                         workspaces={listedWorkspaces}
                         allWorkspaces={workspaces}
                         hiddenBots={hiddenBots}
+                        showAsleepBots={showAsleepBots}
                         onHideBots={onHideBots}
                         openRequest={botOpenRequest}
                         onOpenRequestDone={clearBotOpenRequest}

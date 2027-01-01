@@ -1,4 +1,5 @@
 import { groupSshArgs, sshControlPath } from './group/groupFiles'
+import { endSsh } from './endSsh'
 import { spawn, type ChildProcessByStdio } from 'child_process'
 import type { Readable, Writable } from 'stream'
 import { createHash, randomBytes } from 'crypto'
@@ -79,7 +80,7 @@ export class RemoteFiles {
         return [...names].some(name => tidyHostPath(name) === requested)
     }
 
-    async fetchPhone(sessionId: string, raw: string, signal: AbortSignal): Promise<PhoneHostFile> {
+    async fetchPhone(sessionId: string, raw: string, signal: AbortSignal, maxBytes = REMOTE_FILE_MAX_BYTES): Promise<PhoneHostFile> {
         const session = this.session(sessionId)
         if (!session || !isValidRemoteHost(session.host)) return { ok: false, reason: 'unknown_session' }
         if (!raw || Buffer.byteLength(raw) > MAX_PATH_BYTES || /[\u0000-\u001f\u007f]/.test(raw)) return { ok: false, reason: 'bad_path' }
@@ -97,7 +98,7 @@ export class RemoteFiles {
         const beforeProbe = refused()
         if (beforeProbe) return { ok: false, reason: beforeProbe }
 
-        const limit = Math.min(REMOTE_FILE_MAX_BYTES, PHONE_MAX_DOWNLOAD_BYTES, PHONE_MAX_DOC_BYTES)
+        const limit = Math.min(maxBytes, REMOTE_FILE_MAX_BYTES, PHONE_MAX_DOWNLOAD_BYTES, PHONE_MAX_DOC_BYTES)
         const ask = async (size: number, timeout: number, fingerprint?: string) => {
             const marker = `CLIM-PHONE-${randomBytes(16).toString('hex')}`
             const script = phoneReadScript(requested, session.hostOwned ? undefined : session.cwd, limit, marker, fingerprint)
@@ -228,6 +229,7 @@ export class RemoteFiles {
         return new Promise((resolve) => {
             const chunks: Buffer[] = []
             let size = 0
+            let stopped = false
             const child = spawn(this.deps.sshBinary ?? 'ssh', [
                 ...groupSshArgs(host),
                 '-o', 'BatchMode=yes',
@@ -243,8 +245,9 @@ export class RemoteFiles {
                 child.stdin.end(Buffer.from(input.buffer, input.byteOffset, input.byteLength))
             }
             const stop = (): void => {
+                stopped = true
                 chunks.length = 0
-                child.kill('SIGKILL')
+                endSsh(child)
             }
             signal?.addEventListener('abort', stop, { once: true })
             const timer = setTimeout(stop, timeoutMs)
@@ -264,7 +267,7 @@ export class RemoteFiles {
             child.on('close', (code) => {
                 signal?.removeEventListener('abort', stop)
                 clearTimeout(timer)
-                resolve(code === 0 && size <= maxBytes ? Buffer.concat(chunks) : null)
+                resolve(code === 0 && !stopped ? Buffer.concat(chunks) : null)
             })
         })
     }

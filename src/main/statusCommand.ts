@@ -145,22 +145,23 @@ export function runStatusAction(
 }
 
 export interface StatusService {
-    /** The report the System Monitor tab and `GET /v1/queues` show. Concurrent callers share one run. */
+    /** The report the System Monitor tab and `GET /v1/queues` show. Concurrent callers share one run of the same command. */
     report(): Promise<StatusCommandResult>
     /** Runs one action after a fresh report confirms the row still offers it. */
     act(source: string, item: string, action: string): Promise<QueueActionResult>
 }
 
 export function createStatusService(settings: () => { command?: string; actionCommand?: string }): StatusService {
-    let inFlight: Promise<StatusCommandResult> | null = null
+    const inFlight = new Map<string, Promise<StatusCommandResult>>()
     const acting = new Set<string>()
     const read = (): { command: string; actionCommand: string } => {
         const s = settings()
         return { command: (s.command ?? '').trim(), actionCommand: (s.actionCommand ?? '').trim() }
     }
     const fresh = (command: string): Promise<StatusCommandResult> => {
-        if (!inFlight) inFlight = runStatusCommand(command).finally(() => { inFlight = null })
-        return inFlight
+        const run = inFlight.get(command) ?? runStatusCommand(command).finally(() => inFlight.delete(command))
+        inFlight.set(command, run)
+        return run
     }
     const refuse = (status: number, code: string, message: string): QueueActionResult => ({ ok: false, status, code, message })
     return {
@@ -212,7 +213,7 @@ export function createStatusService(settings: () => { command?: string; actionCo
 
 /**
  * Registers `get-status-report`. The command comes from the saved settings, never from the
- * renderer, and a second open while one run is in flight shares that run.
+ * renderer, and a second open while the same command is in flight shares that run.
  */
 export function registerStatusCommandIpc(service: StatusService): void {
     ipcMain.handle('get-status-report', (): Promise<StatusCommandResult> => service.report())

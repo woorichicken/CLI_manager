@@ -14,6 +14,7 @@ export interface BrowserTab {
     isPrivate?: boolean
     id: string
     url: string
+    failedUrl?: string
     title: string
     favicon: string | null
     loading: boolean
@@ -216,10 +217,15 @@ export function cleanBrowserName(raw: unknown): string | null {
     return name || null
 }
 
+export function browserTabAddress(tab: Pick<BrowserTab, 'url' | 'failedUrl'>): string {
+    return tab.failedUrl ?? tab.url
+}
+
 /** What the tab row calls a tab: its name, else the page title, else the address. */
-export function browserTabLabel(tab: Pick<BrowserTab, 'name' | 'title' | 'url' | 'isPrivate'>): string {
+export function browserTabLabel(tab: Pick<BrowserTab, 'name' | 'title' | 'url' | 'failedUrl' | 'isPrivate'>): string {
     if (tab.isPrivate) return 'Private tab'
     if (tab.name) return tab.name
+    if (tab.failedUrl) return tab.failedUrl
     if (!tab.url || tab.url === 'about:blank') return 'New tab'
     return tab.title || tab.url
 }

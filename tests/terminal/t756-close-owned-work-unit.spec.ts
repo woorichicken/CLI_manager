@@ -3,31 +3,35 @@ import { EventEmitter } from 'events'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { ChecklistStore } from '../../src/main/ChecklistStore'
 import { ControlApiServer } from '../../src/main/ControlApiServer'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
+import { FinishedSessions, type FinishedActivity, type FinishedSessionsDeps } from '../../src/main/FinishedSessions'
 import { DEFAULT_CONTROL_API, type TerminalSession, type Workspace } from '../../src/shared/types'
 
 function fixture(home: string) {
     const data: Record<string, unknown> = {
-        workspaces: [{ id: 'ws', name: 'test', path: home, sessions: [{ id: 'lead' }, { id: 'other' }] }]
+        workspaces: [{ id: 'ws', name: 'test', path: home, sessions: [{ id: 'lead' }, { id: 'other', name: 'Helper' }] }]
     }
     const store = { get: (key: string) => data[key], set: (key: string, value: unknown) => { data[key] = value } }
     const sessions = () => (data.workspaces as Workspace[])[0].sessions
     const killed: string[] = []
-    const live = { turns: 0, absent: '', exited: '', behind: '', refused: '', busy: false, question: false, guardOnly: false, hookQuestion: false, otherInput: false }
+    const live = { turns: 0, absent: '', exited: '', behind: '', refused: '', busy: false, question: false, guardOnly: false, hookQuestion: false, otherInput: false, typed: '', agentLeft: false, remoteFront: null as string | null, delegated: false, delegatedEnded: false, chatDraft: false }
     let onFlush = () => {}
+    let onLook = () => {}
     const start = (events = new EventEmitter()) => new ControlApiService({
         store,
         terminals: {
             events,
             hasTerminal: (id: string) => id !== live.absent, awaitsNewShell: () => false,
+            hasChildProcess: async () => (onLook(), !live.agentLeft), foregroundProgram: async () => live.agentLeft ? null : '42', personTypedSince: () => false,
             showsLiveScreen: (id: string) => id !== live.behind,
             writeInput: () => true,
             killTerminal: (id: string) => killed.push(id),
             forgetSession: () => undefined
         },
         mirror: {
-            attach() {}, detach() {}, flush: () => onFlush(), size: () => null, screen: () => ['test'], inputBox: () => null, bracketedPaste: () => false,
+            attach() {}, detach() {}, flush: () => onFlush(), size: () => null, screen: () => ['test'], inputBox: () => live.typed ? { typed: live.typed } : null, bracketedPaste: () => false,
             hasExited: (id: string) => id === live.exited,
             lastOutputAt: () => 0,
             lastScreenChangeAt: () => 0,
@@ -39,6 +43,11 @@ function fixture(home: string) {
         },
         hookStatus: () => live.hookQuestion ? { awaitingInput: true } : null,
         hasOtherApiInput: () => live.otherInput,
+        delegatedTo: () => live.delegated ? ['other'] : [],
+        delegatedToEnded: async () => live.delegatedEnded ? ['other'] : [],
+        hasChatDraft: () => live.chatDraft,
+        remoteForegroundReader: async () => live.remoteFront,
+        checklists: new ChecklistStore(store),
         conversationSnapshot: async (id: string, limit: number, before?: number) => {
             const end = before ?? live.turns
             const turns = Array.from({ length: live.turns }, (_, i) => ({ role: 'assistant', ts: null, parts: [{ kind: 'text', text: String(i) }] }))
@@ -49,7 +58,7 @@ function fixture(home: string) {
         relations: { recordOpened() {}, forget() {} },
         broadcast() {}
     } as unknown as ControlApiDeps)
-    return { start, store, sessions, killed, live, setFlush: (fn: () => void) => { onFlush = fn } }
+    return { start, store, sessions, killed, live, setFlush: (fn: () => void) => { onFlush = fn }, setLook: (fn: () => void) => { onLook = fn } }
 }
 
 test('T756 close-owned-work checks live state after GET and only closes once', async () => {
@@ -220,4 +229,187 @@ test('T1945 closing a view reports a detach only when another Mac owns the work'
         expect(service.closeSession(session.id)).toEqual(patch.fromOtherMac || patch.remote?.hostOwned
             ? { handedOver: 0, detached: true } : { handedOver: 0 })
     }
+})
+
+async function served(home: string) {
+    const f = fixture(home)
+    const service = f.start()
+    const before = process.env.CLIMANAGER_HOME
+    process.env.CLIMANAGER_HOME = home
+    const server = new ControlApiServer({ service, store: f.store, appVersion: 't756', homeDir: home })
+    const state = await server.apply({ ...DEFAULT_CONTROL_API, enabled: true, port: 0 })
+    const call = async (id: string, method: string, tail = '') => {
+        const response = await fetch(`${state.url}/v1/sessions/${id}${tail}`, { method, headers: { Authorization: `Bearer ${state.token}`, 'X-Caller-Session': 'lead' } })
+        const { error } = await response.json()
+        return response.status === 200 ? 'closed' : `${error.code} ${error.reason ?? ''}`.trim()
+    }
+    return {
+        ...f, service,
+        open: async (patch: Partial<TerminalSession> = {}) => {
+            const { id } = (await service.openSession({ workspaceId: 'ws', client: 'test', caller: 'lead', role: 'work' })).session
+            Object.assign(f.sessions().find(s => s.id === id)!, { cliToolName: 'claude', ...patch })
+            return id
+        },
+        close: (id: string) => call(id, 'POST', '/close-owned-work'),
+        unlessDraft: (id: string) => call(id, 'DELETE', '?refuseDraft=1'),
+        plain: (id: string) => call(id, 'DELETE'),
+        stop: async () => {
+            await server.stop()
+            if (before === undefined) delete process.env.CLIMANAGER_HOME
+            else process.env.CLIMANAGER_HOME = before
+        }
+    }
+}
+
+test('T2207 words left in the input box keep a work session, a frame above a bare shell does not', async ({}, info) => {
+    const it = await served(info.outputPath('home'))
+    try {
+        const id = await it.open()
+        it.live.typed = 'half a sentence'
+        expect(await it.close(id)).toBe('unsafe_close draft')
+        expect(it.killed).toEqual([])
+        it.live.typed = ''
+        expect(await it.close(id)).toBe('closed')
+
+        const ended = await it.open()
+        Object.assign(it.live, { typed: 'left on the screen', agentLeft: true })
+        expect(await it.close(ended)).toBe('closed')
+
+        const remote = await it.open({ remote: { host: 'example.invalid', via: 'daemon' } })
+        for (const front of [null, 'agent']) {
+            it.live.remoteFront = front
+            it.live.agentLeft = false
+            expect(await it.close(remote), String(front)).toBe('unsafe_close draft')
+        }
+        it.live.remoteFront = 'shell'
+        expect(await it.close(remote)).toBe('closed')
+
+        const byPerson = await it.open()
+        it.live.agentLeft = false
+        expect(await it.plain(byPerson)).toBe('closed')
+    } finally { await it.stop() }
+})
+
+test('T2208 a checklist question with no answer yet keeps the session its answer goes to', async ({}, info) => {
+    const it = await served(info.outputPath('home'))
+    try {
+        const asked = async (patch: Record<string, unknown> = {}) => {
+            const id = await it.open()
+            const list = it.service.createChecklist({ title: `for ${id}`, items: ['Pick'], client: 'test' }).checklist.id
+            it.service.updateChecklistItem(list, 1, { status: 'needs_you', ask: { text: 'Red or blue?' }, assignee: `session:${id}`, ...patch }, id)
+            return { id, list }
+        }
+        const assigned = await asked()
+        const asker = await asked({ assignee: null })
+        const elsewhere = await asked({ assignee: 'session:other' })
+        expect(await it.close(assigned.id)).toBe('unsafe_close question_open')
+        expect(await it.close(asker.id)).toBe('unsafe_close question_open')
+        expect(await it.close(elsewhere.id)).toBe('closed')
+
+        it.service.updateChecklistItem(assigned.list, 1, { status: 'canceled' })
+        expect(await it.close(assigned.id)).toBe('closed')
+        it.service.updateChecklistItem(asker.list, 1, { assignee: 'session:lead' })
+        expect(await it.close(asker.id)).toBe('closed')
+
+        const removed = await asked()
+        it.service.removeChecklist(removed.list)
+        expect(await it.close(removed.id)).toBe('closed')
+        const done = await asked()
+        it.service.updateChecklistItem(done.list, 1, { done: true })
+        expect(await it.close(done.id)).toBe('closed')
+        expect(await it.plain((await asked()).id)).toBe('closed')
+    } finally { await it.stop() }
+})
+
+test('T2209 a work session waiting for work it gave stays until the result is in', async ({}, info) => {
+    const it = await served(info.outputPath('home'))
+    try {
+        const id = await it.open()
+        it.live.delegated = true
+        expect(await it.close(id)).toBe('unsafe_close delegated_work')
+        it.live.delegated = false
+        expect(await it.close(id)).toBe('closed')
+
+        const ended = await it.open()
+        Object.assign(it.live, { delegated: true, agentLeft: true })
+        expect(await it.close(ended)).toBe('closed')
+        it.live.agentLeft = false
+        expect(await it.plain(await it.open())).toBe('closed')
+        expect(await it.unlessDraft(await it.open())).toBe('closed')
+
+        const waiting = await it.open()
+        expect(() => it.service.closeOwnedWork(waiting, 'lead')).toThrow('"Helper" (other)')
+        it.live.delegatedEnded = true
+        it.setLook(() => { it.live.delegatedEnded = false })
+        expect(await it.close(waiting), 'the other one started again while this one was looked at').toBe('unsafe_close delegated_work')
+        it.setLook(() => {})
+        it.live.delegatedEnded = true
+        expect(await it.close(waiting), 'the agent of the other session ended').toBe('closed')
+    } finally { await it.stop() }
+})
+
+test('T2209 a session it gave work to is waited for until its agent certainly ended without a word', async () => {
+    const states: Record<string, FinishedActivity> = {}
+    const gone = new Set<string>()
+    const looked: string[] = []
+    let now = 30_000
+    let changedAt = 0
+    let onLook = (): void => undefined
+    const teller = new FinishedSessions({
+        store: { get: () => undefined, set: () => undefined }, enabled: () => true, related: (parent: string, child: string) => parent === 'work' || child === 'three',
+        session: (id: string) => ({ name: id, agent: true, local: true }), settle: async () => undefined,
+        now: () => now, activity: (id: string) => ({ state: states[id], changedAt: id === 'one' ? changedAt : 0 })
+    } as unknown as FinishedSessionsDeps)
+    const ended = () => teller.delegatedToEnded('work', async (id) => { looked.push(id); onLook(); return gone.has(id) })
+    try {
+        for (const id of ['one', 'two']) teller.noteInput(id, 'work', 0)
+        Object.assign(states, { one: 'busy', two: 'busy' })
+        expect(await ended()).toEqual([])
+        gone.add('one')
+        expect(await ended()).toEqual(['one'])
+        gone.add('two')
+        expect(await ended()).toEqual(['one', 'two'])
+        onLook = () => { changedAt = 1 }
+        expect(await ended(), 'its agent was started again while the sessions were looked at').toEqual(['two'])
+        onLook = () => undefined
+
+        looked.length = 0
+        now += changedAt - 1
+        expect(await ended(), 'its screen moved less than 30 s ago').toEqual(['two'])
+        expect(looked).toEqual(['two'])
+        now += 1
+        expect(await ended()).toEqual(['one', 'two'])
+
+        looked.length = 0
+        for (const state of ['resting', 'starting', 'asking', 'exited'] as const) {
+            Object.assign(states, { one: state, two: state })
+            expect(await ended(), state).toEqual([])
+        }
+        states.one = 'resting'
+        teller.noteInput('three', 'one', now)
+        expect(await ended(), 'at rest until work of its own is done').toEqual([])
+        expect(looked).toEqual([])
+    } finally { teller.stop() }
+})
+
+test('T2210 a draft in Chat keeps the session while its Chat can be opened', async ({}, info) => {
+    const it = await served(info.outputPath('home'))
+    try {
+        const id = await it.open()
+        it.live.chatDraft = true
+        expect(await it.close(id)).toBe('unsafe_close chat_draft')
+        expect(await it.unlessDraft(id)).toBe('input_busy')
+        expect(it.killed).toEqual([])
+        it.live.chatDraft = false
+        expect(await it.close(id)).toBe('closed')
+
+        it.live.chatDraft = true
+        expect(await it.close(await it.open({ cliToolName: undefined }))).toBe('closed')
+        expect(await it.unlessDraft(await it.open({ cliToolName: undefined }))).toBe('closed')
+        const exited = await it.open()
+        it.live.exited = exited
+        expect(await it.unlessDraft(exited)).toBe('closed')
+        it.live.exited = ''
+        expect(await it.plain(await it.open())).toBe('closed')
+    } finally { await it.stop() }
 })

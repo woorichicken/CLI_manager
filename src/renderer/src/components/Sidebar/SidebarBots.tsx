@@ -11,7 +11,8 @@ import { requestShowChecklist, useChecklists } from '../../hooks/useChecklists'
 import { useRemoteBotItems } from '../../hooks/useRemoteBotItems'
 import { botItemsOf, type BotItemsPart } from '../../../../shared/botItems'
 import { setSessionViewMode } from '../../hooks/useSessionViewMode'
-import { botItems, botOwnSession, needsYouCount, openItemCount, otherHomeSessions, sidebarBots, type BotSessionEntry } from '../../utils/bots'
+import { botItems, botOwnSession, isBotListed, needsYouCount, openItemCount, otherHomeSessions, remoteBotState, sidebarBots, type BotSessionEntry } from '../../utils/bots'
+import { forgetRefusal, refusedLately, sayOfBot, useWakeDrafts } from '../../utils/wakeDrafts'
 import { SIDEBAR_BOTS_REQUEST_EVENT, takeSidebarBotsRequest } from '../../utils/sidebarViewRequest'
 import { sendChatCommand } from '../ChatView/chatContext'
 import { BOTS_TAB_ID, requestAppPageTab } from '../../hooks/usePluginTabs'
@@ -25,6 +26,7 @@ import { SidebarBotRow } from './SidebarBotRow'
 import { SidebarRemoteBotRow } from './SidebarRemoteBotRow'
 import { SidebarRemoteBotMenu } from './SidebarRemoteBotMenu'
 import { useBotsSectionHeight } from './useBotsSectionHeight'
+import { useFocusedRow } from './useFocusedRow'
 
 /** A Chat just shown mounts a moment later: its input box is asked for the keys this often, this many times. */
 const CHAT_FOCUS_RETRY_MS = 100
@@ -64,6 +66,7 @@ interface SidebarBotsProps {
     /** Every workspace with every session: a bot's own session is found here even when it is hidden or a reply thread. */
     allWorkspaces: Workspace[]
     hiddenBots: readonly string[]
+    showAsleepBots: boolean
     /** Remove from Sidebar (`hide`), or Show to put rows back — why it was refused, or null. */
     onHideBots: (names: string[], hide: boolean) => Promise<string | null>
     /** Go to Folder on a session of a bot's home: that bot's row opens. */
@@ -84,11 +87,15 @@ interface SidebarBotsProps {
  * — the row is its session (a press talks to it in Chat, opening it when asleep), its state, how many questions
  * wait on the person and how much it has to do — and «+ New bot». A bot's home workspace is drawn nowhere among the folders.
  */
-export function SidebarBots({ leads = [], onSessionContextMenu, bots, root, remoteHosts, workspaces, allWorkspaces, hiddenBots, onHideBots, openRequest, onOpenRequestDone, showWorktrees, onReload, onSelect, onRemoveSession, onScreenSessionIds, fontSize }: SidebarBotsProps): React.ReactElement {
+export function SidebarBots({ leads = [], onSessionContextMenu, bots, root, remoteHosts, workspaces, allWorkspaces, hiddenBots, showAsleepBots, onHideBots, openRequest, onOpenRequestDone, showWorktrees, onReload, onSelect, onRemoveSession, onScreenSessionIds, fontSize }: SidebarBotsProps): React.ReactElement {
     const { view, select } = useBotsView('sidebar-bots-view')
     const sectionRef = useRef<HTMLDivElement>(null)
     const contentRef = useRef<HTMLDivElement>(null)
     const sizing = useBotsSectionHeight(sectionRef, contentRef)
+    const rowsRef = useRef<HTMLDivElement>(null)
+    const { focusedRow, expectFocus } = useFocusedRow(rowsRef)
+    const [isPointerOver, setPointerOver] = useState(false)
+    const listedKeys = useRef<readonly string[]>([])
     const newButton = useRef<HTMLButtonElement>(null)
     const checklists = useChecklists()
     const items = useMemo(() => botItems(checklists), [checklists])
@@ -98,13 +105,15 @@ export function SidebarBots({ leads = [], onSessionContextMenu, bots, root, remo
     /** Another Mac's bot row's menu: its key `<host id>/<name>`. */
     const [remoteMenu, setRemoteMenu] = useState<{ key: string; x: number; y: number } | null>(null)
     const [focusName, setFocusName] = useState<string | null>(null)
-    const [problem, setProblem] = useState<{ name: string; text: string } | null>(null)
     const [opening, setOpening] = useState<string | null>(null)
     const openingRef = useRef<{ key: string; follow: boolean; choice: number } | null>(null)
     const [pending, setPending] = useState<{ sessionId: string; choice: number } | null>(null)
     const [revealed, setRevealed] = useState<string | null>(null)
     const revealTimer = useRef<number | null>(null)
     const [itemsFor, setItemsFor] = useState<ItemsTarget | null>(null)
+    const wakes = useWakeDrafts()
+    const [keptUntilAwake, setKeptUntilAwake] = useState<readonly string[]>([])
+    const keepUntilAwake = useCallback((key: string) => setKeptUntilAwake((kept) => (kept.includes(key) ? kept : [...kept, key])), [])
     const itemsClosed = useRef<{ key: string; part?: BotItemsPart; at: number; byPointer: boolean } | null>(null)
     const lastPointerDown = useRef(0)
     // registered before the list's own outside-press listener, so a close it makes can tell it came from a press
@@ -122,6 +131,39 @@ export function SidebarBots({ leads = [], onSessionContextMenu, bots, root, remo
     const hiddenHere = (bots ?? []).filter((bot) => hiddenBots.includes(bot.name)).length
         + remoteHosts.reduce((count, host) => count + host.bots.filter((bot) => hiddenBots.includes(remoteBotKey(host.hostId, bot.name))).length, 0)
 
+    const isHeld = (key: string): boolean => {
+        const wake = wakes.get(key)
+        return key === focusedRow || key === opening || key === waking || key === revealed
+            || key === menu?.name || key === remoteMenu?.key || key === itemsFor?.key || keptUntilAwake.includes(key)
+            || key === focusName || (isPointerOver && listedKeys.current.includes(key))
+            || Boolean(wake?.status.waking || refusedLately(wake?.status.message))
+    }
+    const ownRows = shown.map((bot) => ({ key: bot.name, bot, sessionId: botOwnSession(bot, allWorkspaces)?.session.id ?? null }))
+    const remoteRows = remoteHosts.flatMap((host) => host.bots.filter((bot) => !hiddenBots.includes(remoteBotKey(host.hostId, bot.name))).map((bot) => {
+        const sessionId = bot.sessionId && findSession(allWorkspaces, bot.sessionId)?.session.remote?.host === host.host ? bot.sessionId : null
+        return { key: remoteBotKey(host.hostId, bot.name), host, bot, sessionId, state: remoteBotState(bot, sessionId) }
+    }))
+    const listedOwn = ownRows.filter(({ key, sessionId }) => isBotListed({ isAsleep: sessionId === null, needsYou: needsYouCount(items, key), isHeld: isHeld(key) }, showAsleepBots))
+    const listedRemote = remoteRows.filter(({ key, bot, state }) => isBotListed({ isAsleep: state === 'asleep', needsYou: bot.needsYou, isHeld: isHeld(key) }, showAsleepBots))
+    const areAllAsleep = bots !== null && ownRows.length + remoteRows.length > 0 && listedOwn.length + listedRemote.length === 0
+    const asleepKeys = [...ownRows.filter(({ sessionId }) => sessionId === null), ...remoteRows.filter(({ state }) => state === 'asleep')].map(({ key }) => key).join('\n')
+    useEffect(() => {
+        const asleep = asleepKeys.split('\n')
+        setKeptUntilAwake((kept) => (kept.every((key) => asleep.includes(key)) ? kept : kept.filter((key) => asleep.includes(key))))
+    }, [asleepKeys, keptUntilAwake])
+    useEffect(() => { listedKeys.current = [...listedOwn, ...listedRemote].map(({ key }) => key) })
+    useEffect(() => {
+        const section = sectionRef.current!
+        const enter = (): void => setPointerOver(true)
+        const leave = (): void => setPointerOver(false)
+        section.addEventListener('mouseenter', enter)
+        section.addEventListener('mouseleave', leave)
+        return () => {
+            section.removeEventListener('mouseenter', enter)
+            section.removeEventListener('mouseleave', leave)
+        }
+    }, [])
+
     // the session on screen in Chat, the keys in its input box — even one the person last left on the terminal
     const talkIn = useCallback((entry: BotSessionEntry) => {
         setSessionViewMode(entry.session.id, 'chat')
@@ -132,6 +174,7 @@ export function SidebarBots({ leads = [], onSessionContextMenu, bots, root, remo
     // `key` is the row: a bot's name here, `<host id>/<name>` for one on another Mac (the same name can be both)
     const openRow = useCallback(async (key: string, open: () => Promise<{ ok: true; sessionId: string } | { ok: false; message: string }>) => {
         noteScreenChoice()
+        forgetRefusal(key)
         if (openingRef.current?.key === key) {
             openingRef.current.follow = true
             openingRef.current.choice = screenChoiceCount()
@@ -140,22 +183,22 @@ export function SidebarBots({ leads = [], onSessionContextMenu, bots, root, remo
         const request = { key, follow: true, choice: screenChoiceCount() }
         openingRef.current = request
         setOpening(key)
-        setProblem(null)
         const result = await open()
         if (openingRef.current !== request) return
         openingRef.current = null
         setOpening(null)
         const { choice } = request
-        if (!result.ok) setProblem({ name: key, text: result.message })
+        if (result.ok) keepUntilAwake(key)
+        if (!result.ok) sayOfBot(key, { text: result.message, bad: true })
         else if (request.follow && screenChoiceCount() === choice) setPending({ sessionId: result.sessionId, choice })
-    }, [])
+    }, [keepUntilAwake])
     const openBot = useCallback((name: string) => openRow(name, () => window.api.openBot(name)), [openRow])
     // a bot on another Mac: its session here is slice 3b's — shown already, or opened there and waited for by main
     const openRemoteBot = useCallback((host: RemoteBotHost, name: string, sessionId: string | null) => {
         const here = sessionId ? findSession(allWorkspaces, sessionId) : null
         if (here) {
             noteScreenChoice()
-            setProblem(null)
+            forgetRefusal(remoteBotKey(host.hostId, name))
             talkIn(here)
             return
         }
@@ -175,7 +218,9 @@ export function SidebarBots({ leads = [], onSessionContextMenu, bots, root, remo
         const anchor = new DOMRect(target.anchor.x, target.anchor.y, right - target.anchor.x, target.anchor.height)
         setItemsFor((current) => (current?.key === target.key && current.part === target.part ? null : { ...target, anchor }))
     }, [])
+    const itemsKey = itemsFor?.key
     const closeItems = useCallback(() => {
+        if (itemsKey) expectFocus(itemsKey)
         setItemsFor((current) => {
             if (!current) return null
             const at = Date.now()
@@ -191,7 +236,7 @@ export function SidebarBots({ leads = [], onSessionContextMenu, bots, root, remo
             })
             return null
         })
-    }, [])
+    }, [itemsKey, expectFocus])
     const answerItem: BotAnswer = useCallback(async (item, text, keepsBox) => {
         const target = itemsFor
         if (!target?.host) return window.api.answerChecklistItem(item.checklistId, item.itemId, text, item.ask?.id ?? undefined)
@@ -266,8 +311,9 @@ export function SidebarBots({ leads = [], onSessionContextMenu, bots, root, remo
         const row = sectionRef.current?.querySelector<HTMLElement>(`[data-sidebar-bot="${CSS.escape(focusName)}"] [data-sidebar-bot-row]`)
         row?.focus()
         row?.scrollIntoView({ block: 'nearest' })
+        keepUntilAwake(focusName)
         setFocusName(null)
-    }, [focusName, shown])
+    }, [focusName, shown, keepUntilAwake])
 
     const menuBot = menu ? (bots ?? []).find((bot) => bot.name === menu.name) ?? null : null
     const remoteMenuTarget = useMemo(() => {
@@ -300,9 +346,10 @@ export function SidebarBots({ leads = [], onSessionContextMenu, bots, root, remo
                 className={`absolute -top-0.5 left-0 right-0 h-1.5 cursor-row-resize z-50 outline-none transition-colors hover:bg-blue-500/50 focus-visible:bg-blue-500/50 ${sizing.dragging ? 'bg-blue-500/50' : ''}`}
                 style={{ touchAction: 'none' }}
             />
-            <div ref={contentRef} data-sidebar-bots-scroll className="flex-1 min-h-0 overflow-y-auto">
+            <div ref={contentRef} data-sidebar-bots-scroll className="flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable]">
             <div className="px-4 pt-3 pb-3 flex flex-col">
-                <div className="flex items-center justify-between mb-2 pr-1" data-sidebar-bots-heading>
+                <div className="-mx-4 [container-type:inline-size]">
+                <div className="flex flex-wrap items-center gap-1 mb-2 pl-4 pr-5 [@container(max-width:94px)]:px-0" data-sidebar-bots-heading>
                     <BotsScope view={view} leads={leads} questions={questions} select={(next, event) => {
                         if (view === next) return
                         if (openingRef.current) openingRef.current.follow = false
@@ -312,16 +359,17 @@ export function SidebarBots({ leads = [], onSessionContextMenu, bots, root, remo
                         setItemsFor(null)
                         select(next, event)
                     }} />
-                    {view === 'bots' && <button
+                    {view !== 'bots' ? <span className="ml-auto h-[13px] w-[19px] shrink-0" /> : <button
                         type="button"
                         data-sidebar-bots-settings
                         title="Bot settings"
                         aria-label="Bot settings"
                         onClick={() => requestAppPageTab(BOTS_TAB_ID, 'Bots')}
-                        className="p-[3px] -my-[3px] rounded text-gray-500 hover:text-gray-200 hover:bg-white/10"
+                        className="ml-auto shrink-0 p-[3px] -my-[3px] rounded text-gray-500 hover:text-gray-200 hover:bg-white/10"
                     >
                         <Settings2 size={13} aria-hidden="true" />
                     </button>}
+                </div>
                 </div>
                 {view === 'leads' && (
                     <SidebarLeads leads={leads} onScreen={onScreenSessionIds} onMenu={onSessionContextMenu} fontSize={fontSize}
@@ -331,19 +379,18 @@ export function SidebarBots({ leads = [], onSessionContextMenu, bots, root, remo
                             else onSelect(entry.workspace, entry.session)
                         }} />
                 )}
-                <div className="space-y-0.5 mb-1" hidden={view !== 'bots'}>
-                    {shown.map((bot) => {
-                        const ownSession = botOwnSession(bot, allWorkspaces)?.session.id ?? null
+                <div ref={rowsRef} className="space-y-0.5 mb-1" hidden={view !== 'bots'}>
+                    {listedOwn.map(({ bot, sessionId }) => {
                         return (
                             <SidebarBotRow
                                 key={bot.name}
                                 bot={bot}
-                                sessionId={ownSession}
-                                active={ownSession !== null && onScreenSessionIds.includes(ownSession)}
+                                sessionId={sessionId}
+                                active={sessionId !== null && onScreenSessionIds.includes(sessionId)}
+                                onWoken={() => keepUntilAwake(bot.name)}
                                 opening={opening === bot.name}
                                 revealed={revealed === bot.name}
                                 onOpen={() => void openBot(bot.name)}
-                                problem={problem?.name === bot.name ? problem.text : null}
                                 needsYou={needsYouCount(items, bot.name)}
                                 openItems={openItemCount(items, bot.name)}
                                 itemsOpen={itemsFor?.key === bot.name && (itemsFor.part ?? true)}
@@ -361,15 +408,15 @@ export function SidebarBots({ leads = [], onSessionContextMenu, bots, root, remo
                             />
                         )
                     })}
-                    {remoteHosts.flatMap((host) => host.bots.filter((bot) => !hiddenBots.includes(remoteBotKey(host.hostId, bot.name))).map((bot) => {
-                        const key = remoteBotKey(host.hostId, bot.name)
-                        const here = bot.sessionId && findSession(allWorkspaces, bot.sessionId)?.session.remote?.host === host.host ? bot.sessionId : null
+                    {listedRemote.map(({ key, host, bot, sessionId: here, state }) => {
                         return (
                             <SidebarRemoteBotRow
                                 key={key}
                                 host={host}
                                 bot={bot}
                                 sessionId={here}
+                                state={state}
+                                onWoken={() => keepUntilAwake(key)}
                                 active={here !== null && onScreenSessionIds.includes(here)}
                                 opening={opening === key}
                                 revealed={revealed === key}
@@ -377,7 +424,6 @@ export function SidebarBots({ leads = [], onSessionContextMenu, bots, root, remo
                                 itemsOpen={itemsFor?.key === key && (itemsFor.part ?? true)}
                                 onItems={(part, anchor, pressedAt) => toggleItems({ key, anchor, name: bot.name, host, part }, pressedAt)}
                                 onSettings={() => requestBotsPage({ name: bot.name, hostId: host.hostId })}
-                                problem={problem?.name === key ? problem.text : null}
                                 fontSize={fontSize}
                                 onContextMenu={(event) => {
                                     event.preventDefault()
@@ -389,7 +435,13 @@ export function SidebarBots({ leads = [], onSessionContextMenu, bots, root, remo
                                 onWakeDone={() => setWaking(null)}
                             />
                         )
-                    }))}
+                    })}
+                    {areAllAsleep && (
+                        <p className="px-2 py-1 text-ds-meta text-gray-500" data-sidebar-bots-all-asleep>
+                            <span className="block text-gray-400">All bots here are asleep.</span>{' '}
+                            <span className="block">Settings › Sidebar › Show bots that are asleep</span>
+                        </p>
+                    )}
                     {remoteHosts.some((host) => host.apiOff) && (
                         <p className="px-2 text-ds-meta text-gray-500" data-sidebar-remote-bots-api-off>
                             Bots on other Macs are not read while this Mac&apos;s Control API is off.
@@ -402,7 +454,7 @@ export function SidebarBots({ leads = [], onSessionContextMenu, bots, root, remo
                     ))}
                     {hiddenHere > 0 && (
                         <div className="flex items-center gap-1.5 px-2 py-1 text-ds-meta text-gray-500" data-sidebar-bots-hidden={hiddenHere}>
-                            <span>{hiddenHere} hidden —</span>
+                            <span>{hiddenHere} removed —</span>
                             <button type="button" data-sidebar-bots-show className="text-gray-300 hover:text-white underline-offset-2 hover:underline" onClick={() => void onHideBots([...hiddenBots], false)}>
                                 Show
                             </button>
@@ -461,8 +513,7 @@ export function SidebarBots({ leads = [], onSessionContextMenu, bots, root, remo
                     onReload={onReload}
                     onRemoveFromSidebar={() => {
                         const name = menuBot.name
-                        setProblem(null)
-                        void onHideBots([name], true).then((text) => setProblem(text ? { name, text } : null))
+                        void onHideBots([name], true).then((text) => text && sayOfBot(name, { text, bad: true }))
                     }}
                 />
             )}
@@ -483,8 +534,7 @@ export function SidebarBots({ leads = [], onSessionContextMenu, bots, root, remo
                     onGoToSession={() => openRemoteBot(remoteMenuTarget.host, remoteMenuTarget.bot.name, remoteMenuTarget.here)}
                     onRemoveFromSidebar={() => {
                         const key = remoteMenu.key
-                        setProblem(null)
-                        void onHideBots([key], true).then((text) => setProblem(text ? { name: key, text } : null))
+                        void onHideBots([key], true).then((text) => text && sayOfBot(key, { text, bad: true }))
                     }}
                 />
             )}

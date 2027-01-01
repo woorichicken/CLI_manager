@@ -2,7 +2,6 @@ import { createHash } from 'crypto'
 import http from 'http'
 import type { AddressInfo, Socket } from 'net'
 import { existsSync, readFileSync } from 'fs'
-import { gzipSync } from 'zlib'
 import { extname, join, normalize } from 'path'
 import { WebSocketServer, type WebSocket } from 'ws'
 import type { PhoneMac, PhoneMe, PhoneRole } from '../../shared/phone'
@@ -18,8 +17,11 @@ import { handlePhoneApi, type PhoneApiDeps } from './phoneApi'
 import { handleChatSocket, handleTerminalSocket, type PhoneSocketDeps } from './phoneSockets'
 import { handlePhoneFeedback, isPhoneFeedbackPath, type PhoneFeedbackDeps } from './phoneFeedback'
 import type { RemoteFiles } from '../RemoteFiles'
-import { isRemoteFileRoute, isRemoteFrame, PhoneRemoteFiles } from './phoneRemoteFiles'
+import { isRemoteFileRoute, PhoneRemoteFiles } from './phoneRemoteFiles'
 import { allowDocumentRequest, handlePhoneDocFile, handlePhoneDocOpen, isPhoneDocPath, PhoneDocTokens } from './phoneDoc'
+import { readJson, send } from './phoneHttp'
+
+export { readBody, readJson, send } from './phoneHttp'
 
 /**
  * The phone connection: a second HTTP server in main, apart from the Control API.
@@ -660,78 +662,10 @@ function header(req: http.IncomingMessage, name: string): string | null {
     return (Array.isArray(value) ? value[0] : value) ?? null
 }
 
-/**
- * JSON this long or longer goes gzipped to a page that takes it. A conversation is mostly text: the
- * snapshot of a 16 MB transcript was 822 KB on the wire, about 1.7 s on a phone over LTE through a
- * Tailscale relay — gzipped ~6× smaller (fb-1110 91e1b27e · 1e556f10, T118). Level 4: 1 MB in ~7 ms on the
- * main process (level 6 took 22 ms for 11% less).
- */
-const GZIP_FROM_BYTES = 8 * 1024
-const GZIP_LEVEL = 4
-
-export function send(res: http.ServerResponse, status: number, body: unknown): void {
-    res.statusCode = status
-    res.setHeader('Cache-Control', 'no-store')
-    if (status >= 400 && isRemoteFrame(res.req?.url ?? '')) {
-        res.setHeader('Content-Type', 'text/plain; charset=utf-8')
-        res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'")
-        res.end(status === 429 ? 'Another file is being displayed. Try again in a moment.' : 'This document is unavailable.')
-        return
-    }
-    res.setHeader('Content-Type', 'application/json; charset=utf-8')
-    const text = JSON.stringify(body)
-    const accepts = res.req ? /\bgzip\b/i.test(header(res.req, 'accept-encoding') ?? '') : false
-    if (accepts && Buffer.byteLength(text) >= GZIP_FROM_BYTES) {
-        res.setHeader('Content-Encoding', 'gzip')
-        res.setHeader('Vary', 'Accept-Encoding')
-        res.end(gzipSync(text, { level: GZIP_LEVEL }))
-        return
-    }
-    res.end(text)
-}
-
 export function readCookie(cookieHeader: string | undefined, name: string): string | null {
     for (const part of (cookieHeader ?? '').split(';')) {
         const [key, ...rest] = part.trim().split('=')
         if (key === name) return rest.join('=')
     }
     return null
-}
-
-const MAX_JSON_BYTES = 256 * 1024
-
-export async function readJson(req: http.IncomingMessage, limit = MAX_JSON_BYTES): Promise<Record<string, unknown> | null> {
-    const body = await readBody(req, limit)
-    if (body === null) return null
-    try {
-        const parsed = JSON.parse(body.toString('utf8'))
-        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null
-    } catch {
-        return null
-    }
-}
-
-export function readBody(req: http.IncomingMessage, limit: number): Promise<Buffer | null> {
-    return new Promise((resolve) => {
-        const chunks: Buffer[] = []
-        let size = 0
-        let done = false
-        req.on('data', (chunk: Buffer) => {
-            if (done) return
-            size += chunk.length
-            if (size > limit) {
-                done = true
-                resolve(null)
-                req.resume()
-                return
-            }
-            chunks.push(chunk)
-        })
-        req.on('end', () => {
-            if (!done) resolve(Buffer.concat(chunks))
-        })
-        req.on('error', () => {
-            if (!done) resolve(null)
-        })
-    })
 }

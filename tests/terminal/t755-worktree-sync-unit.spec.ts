@@ -5,10 +5,12 @@ import { lstat, realpath } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { runInNewContext } from 'node:vm'
+import { withoutWorkspace } from '../../src/shared/worktreeRows'
 import { simpleGit } from 'simple-git'
 import ts from 'typescript'
+import { phoneListed } from '../../src/main/phone/phoneListed'
 import { WorktreeEdits } from '../../src/main/worktreeEdits'
-import type { Workspace } from '../../src/shared/types'
+import type { UserSettings, Workspace } from '../../src/shared/types'
 
 // Run the main-process functions without starting Electron. Each store read returns a snapshot.
 const source = ts.createSourceFile('index.ts', readFileSync(require.resolve('../../src/main/index.ts'), 'utf8'), ts.ScriptTarget.Latest)
@@ -92,7 +94,7 @@ function editFixture(initial: Workspace[], during: (state: { workspaces: Workspa
         ipcMain: { handle: (channel: string, handler: (typeof calls)[string]) => { calls[channel] = handler } },
         terminalManager: { killTerminal: (id: string) => killed.push(id) },
         controlApiService: { forgetSession: (id: string) => forgotten.push(id) },
-        checklists: { forgetWorkspace: () => undefined },
+        checklists: { forgetWorkspace: () => undefined }, withoutWorkspace,
         existsSync: (file: string) => file === '/link/tree',
         workspaceReads: reads,
         realpath: async (file: string) => {
@@ -185,6 +187,22 @@ const openSession = (state: { workspaces: Workspace[] }, id = parent.id): void =
     state.workspaces.find(w => w.id === id)?.sessions.push(session)
 }
 const sessionIds = (state: { workspaces: Workspace[] }): string[] => state.workspaces.flatMap(w => w.sessions.map(s => s.id))
+
+test('deleting a project keeps its worktrees as rows of their own, an empty one too: a session of it may wait for Undo', async () => {
+    const empty = { ...child, id: 'empty', path: '/empty' }
+    const active = { ...child, sessions: [session] }
+    const { state, call, killed, forgotten } = editFixture([parent, active, empty], () => {})
+    expect(await call('remove-workspace', parent.id)).toBe(true)
+    expect(state.workspaces.map(row => [row.id, row.parentWorkspaceId])).toEqual([[child.id, undefined], [empty.id, undefined]])
+    expect(state.workspaces[0].sessions).toEqual([session])
+    const shown = (workspaces: Workspace[], showWorktrees?: boolean): string[] =>
+        phoneListed({ workspaces, settings: { showWorktrees } as UserSettings, folders: [] }, []).map(item => item.session.id)
+    expect(shown(state.workspaces)).toEqual([session.id])
+    // with Show Worktrees off they were hidden; with their project gone they show, as that setting says
+    expect([shown([parent, active, empty], false), shown(state.workspaces, false)]).toEqual([[], [session.id]])
+    expect(killed).toEqual([])
+    expect(forgotten).toEqual([])
+})
 
 test('a session opened while the folder dialog is up survives adding the workspace', async () => {
     const { state, call } = editFixture([parent], openSession)
@@ -321,7 +339,7 @@ async function realTree(root: string, change: (at: { git: (cwd: string, ...args:
         ipcMain: { handle: (channel: string, handler: (typeof calls)[string]) => { calls[channel] = handler } },
         terminalManager: { killTerminal: (id: string) => killed.push(id) },
         controlApiService: { forgetSession: (id: string) => forgotten.push(id) },
-        checklists: { forgetWorkspace: () => undefined },
+        checklists: { forgetWorkspace: () => undefined }, withoutWorkspace,
         console: { log: () => undefined, error: () => undefined }
     })
     return {

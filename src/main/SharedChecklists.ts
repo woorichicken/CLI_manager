@@ -1,6 +1,7 @@
 import type { ItemState } from '../shared/bots'
 import type { OwnerAnswer } from '../shared/sharedCrons'
-import { CHECKLIST_STAR_UNSUPPORTED, isChecklistStarOnly, type ChecklistEdit, type ChecklistSaved, type WholeChecklist } from '../shared/sharedChecklists'
+import { isItemDue } from '../shared/itemDue'
+import { carriesItemDue, CHECKLIST_ITEM_DUE_FEATURE, CHECKLIST_ITEM_DUE_UNSUPPORTED, CHECKLIST_STAR_UNSUPPORTED, hasFeature, isChecklistStarOnly, type ChecklistEdit, type ChecklistSaved, type WholeChecklist } from '../shared/sharedChecklists'
 import type { SharedItem } from '../shared/sharedWork'
 import type { Checklist, ChecklistItem } from '../shared/types'
 import { checkChecklistInput, cleanText } from './ChecklistStore'
@@ -46,7 +47,7 @@ function readItem(value: unknown): ChecklistItem | null {
         ...(status === 'working' || status === 'waiting' || status === 'needs_you' || status === 'canceled' ? { status } : {}),
         ...(who.kind === 'bot' && typeof who.name === 'string' ? { assignee: { kind: 'bot', name: who.name.slice(0, 64) } as const } : {}),
         ...(who.kind === 'session' && typeof who.id === 'string' ? { assignee: { kind: 'session', id: who.id.slice(0, 64) } as const } : {}),
-        ...(doneMeans ? { doneMeans } : {}), ...(wait ? { wait } : {}),
+        ...(doneMeans ? { doneMeans } : {}), ...(wait ? { wait } : {}), ...(isItemDue(raw.due) ? { due: raw.due } : {}),
         ...(askText ? { ask: { ...(typeof ask.id === 'string' ? { id: ask.id.slice(0, 64) } : {}), text: askText, replies: Array.isArray(ask.replies) ? ask.replies.slice(0, 5).flatMap((reply) => text(reply, 80) ?? []) : [], at: at(ask.at) ?? 0 } } : {}),
         ...(answerText ? { answer: { text: answerText, at: at(answer.at) ?? 0, client: text(answer.client, 64) ?? '',
             ...(answer.recordedInSession === true ? { recordedInSession: true as const } : {}) } } : {})
@@ -80,12 +81,14 @@ export class SharedChecklists {
         if (!answer.ok) return { ok: false, message: answer.message }
         const body = record(answer.body)
         const checklist = readOwnerChecklist(body.checklist)
-        if (!checklist || !isRev(body.rev) || !isRev(body.headRev)) return NOT_ONE
+        // the owner looks by title too: one named like a removed one's id is not that one
+        if (checklist?.id !== checklistId || !isRev(body.rev) || !isRev(body.headRev)) return NOT_ONE
         const itemRevs = Object.fromEntries(checklist.items.flatMap((item) => {
             const rev = record(body.itemRevs)[item.id]
             return isRev(rev) ? [[item.id, rev]] : []
         }))
-        return { ok: true, value: { checklist, revs: { rev: body.rev, headRev: body.headRev, itemRevs } } }
+        const duesUnknown = (record(body.checklist).items as unknown[]).some((item) => !('due' in record(item)))
+        return { ok: true, value: { checklist, ...(duesUnknown && { duesUnknown }), revs: { rev: body.rev, headRev: body.headRev, itemRevs } } }
     }
 
     async edit(macId: unknown, checklistId: unknown, edit: unknown, rev: unknown): Promise<OwnerAnswer<ChecklistSaved | null>> {
@@ -104,10 +107,15 @@ export class SharedChecklists {
             if (!whole.ok) return whole
             if (starred !== undefined && whole.value.checklist.starred === undefined) return { ok: false, message: CHECKLIST_STAR_UNSUPPORTED }
             if (tags !== undefined && !whole.value.checklist.tags) return { ok: false, message: CHECKLIST_TAGS_UNSUPPORTED }
+        } else if (carriesItemDue(request.path, patch)) {
+            const health = await this.deps.read(macId as string, '/v1/health')
+            if (!health.ok) return { ok: false, message: health.message }
+            if (!hasFeature(health.body, CHECKLIST_ITEM_DUE_FEATURE)) return { ok: false, message: CHECKLIST_ITEM_DUE_UNSUPPORTED }
         }
         const result = await this.deps.ask(macId as string, { ...request, ...(typeof rev === 'string' && rev ? { rev } : {}) })
-        const headRev = result.ok ? record(result.body).headRev : undefined
-        return result.ok ? { ok: true, value: isRev(headRev) ? { headRev } : null } : { ok: false, message: result.message, ...(result.why === 'changed' ? { changed: true as const } : {}), ...(result.why === 'unknown' ? { unknown: true as const } : {}) }
+        const body = result.ok ? record(result.body) : {}
+        const { headRev, itemRev } = body
+        return result.ok ? { ok: true, value: isRev(headRev) ? { headRev } : isRev(itemRev) ? { itemRev } : null } : { ok: false, message: result.message, ...(result.why === 'changed' ? { changed: true as const } : {}), ...(result.why === 'unknown' ? { unknown: true as const } : {}) }
     }
 
     /**
@@ -138,7 +146,7 @@ function requestOf(checklistId: string, edit: ChecklistEdit): OwnerRequest | nul
         case 'update': return { method: 'POST', path, body: { title: edit.title, due: edit.due, tags: edit.tags, starred: edit.starred } }
         case 'remove': return { method: 'DELETE', path }
         case 'add-item': return { method: 'POST', path: `${path}/items`, body: { text: edit.text } }
-        case 'item': return { method: 'POST', path: `${path}/items/${item}`, body: { text: edit.text, done: edit.done, assignee: edit.assignee } }
+        case 'item': return { method: 'POST', path: `${path}/items/${item}`, body: { text: edit.text, done: edit.done, assignee: edit.assignee, due: edit.due } }
         case 'remove-item': return { method: 'DELETE', path: `${path}/items/${item}` }
         case 'answer': return { method: 'POST', path: `${path}/items/${item}/answer`, body: { text: edit.text, itemId: item, ...(edit.askId ? { askId: edit.askId } : {}) } }
         default: return null

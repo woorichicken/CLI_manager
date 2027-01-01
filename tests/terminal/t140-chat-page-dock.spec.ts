@@ -6,6 +6,8 @@ import path from 'path'
 import { pathToFileURL } from 'url'
 import { closeApp, launchAppWithWorkspaces, type LaunchResult, REPO_ROOT, resizeMainWindow, waitForBufferText } from './helpers'
 import { dockOpenRequest, openInDock } from '../../src/main/dockOpen'
+import { execFileSync } from 'child_process'
+import { holdInHelpers } from './fixtures/held-in-app'
 
 /**
  * T140 — fc98b340: a web page named in the Chat opened in Chrome and closed again, every click.
@@ -147,6 +149,7 @@ test('T140 Mac Chat: a web page goes to Artifact Dock, not to a Chrome tab the D
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 't140-app-'))
     dock = await fakeDock(dir, () => JSON.stringify({ ok: true, reused: true }))
     const { page, report, opened } = await launch(dir)
+    await holdInHelpers(result!.app)
     const link = chat(page).getByRole('button', { name: 'report.html', exact: true }).first()
     await link.click()
     // the page is drawn in the app first (T147); nothing asked the Dock or the browser yet
@@ -159,6 +162,17 @@ test('T140 Mac Chat: a web page goes to Artifact Dock, not to a Chrome tab the D
     // pressing again asks the Dock again — never a second Chrome tab
     await browser.click()
     await expect.poll(() => dock!.lines.length).toBe(2)
+    // also a page this app may not read: it is the browser that reads it
+    fs.chmodSync(report, 0o000)
+    expect(await page.evaluate((file) => window.api.openChatPath(file, 's'), report)).toEqual({ success: true })
+    expect(dock.lines.length).toBe(3)
+    // and one whose open() does not come back
+    const held = path.join(dir, 'page.held.html')
+    execFileSync('mkfifo', [held])
+    const asked = Date.now()
+    expect(await page.evaluate((file) => window.api.openChatPath(file, 's'), held)).toEqual({ success: true })
+    expect(Date.now() - asked).toBeLessThan(3000)
+    expect(dock.lines.length).toBe(4)
     await page.waitForTimeout(500)
     expect(await opened()).toEqual([])
 })
@@ -172,4 +186,11 @@ test('T140 Mac Chat: when the Dock cannot open it, the Mac\'s own opener does (f
     await page.getByTestId('file-preview-browser').click()
     await expect.poll(opened).toEqual([report])
     expect(dock.lines.length).toBe(1)
+    // what stops it is said, over the preview
+    fs.rmSync(report)
+    await page.getByTestId('file-preview-browser').click()
+    const notice = page.getByTestId('draft-handoff-notice')
+    await expect(notice).toContainText('File not found')
+    const box = (await notice.boundingBox())!
+    expect(await page.evaluate(([x, y]) => Boolean(document.elementFromPoint(x, y)?.closest('[data-testid="draft-handoff-notice"]')), [box.x + box.width / 2, box.y + box.height / 2])).toBe(true)
 })
