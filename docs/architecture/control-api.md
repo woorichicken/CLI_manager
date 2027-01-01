@@ -961,7 +961,7 @@ Enter, and Enter with `requireAgent: true`, is `409 host_lost`; `409 restart_fai
 the new shell is `409 disconnected` and goes into no shell. `false` for a shell that ended with `exit` (still `409 exited`).
 A session in another Mac's CLI Manager (`remote.runsIn: "cli-manager"`) is `true` when that Mac's host went down or this Mac lost
 track of its shell. It takes no Enter over this API: input is `409 exited`, and the message says in which terminal to press Enter
-(`409 not_started` once an Enter there could not reconnect it).
+(`409 not_started` once an Enter there could not reconnect it). While that Enter reconnects it, it reads `exited` with `hostLost: false`.
 Do not close it: its shell may still run there. Nothing else starts a shell this way: not the Chat, a phone's Chat, a bot
 being woken, Autocron or a notice (T1552).
 
