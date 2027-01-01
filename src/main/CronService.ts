@@ -631,11 +631,13 @@ export class CronService {
             const wasNewest = isNewest()
             waited = true
             if (await background.agentsRun?.(sessionId)) continue
-            if ((wasNewest || isNewest()) && await background.hasDelegatedWork?.(sessionId)
+            const asked = wasNewest || isNewest()
+            if (asked && await background.hasDelegatedWork?.(sessionId)
                 && (await background.agentStillThere?.(sessionId).catch(() => true)) !== false) continue
             const turns = await background.recentTurns?.(sessionId).catch(() => undefined)
             const current = background.state(sessionId)
             if (current.kind !== 'idle' || current.since !== state.since || !background.hiddenSessionIds().includes(sessionId)) continue
+            if (!asked && isNewest()) continue
             if (this.deps.store.get(entry.job.id)?.mode !== 'new') continue
             if (!this.deps.store.runs(entry.job.id).some(r => r.id === entry.run.id && r.sessionId === sessionId && r.closedAt === undefined)) continue
             const note = turnFailure(turns)

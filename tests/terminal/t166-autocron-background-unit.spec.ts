@@ -401,6 +401,32 @@ test.describe('T166 autocron background sessions', () => {
         })
     }
 
+    for (const before of ['before the pass', 'during the look at another session']) {
+        test(`a hidden run stays for the work it gave when the run after it starts ${before} and is opened while its turns are read`, async () => {
+            const h = harness()
+            await h.cron.runNow(add(h, 'other').id)
+            const { id } = h.job()
+            await h.cron.runNow(id)
+            if (before === 'before the pass') await h.cron.runNow(id)
+            for (const session of ['s1', 's2']) h.states.set(session, { kind: 'idle', since: h.now() })
+            h.states.set('s3', { kind: 'working' })
+            h.advance(CRON_IDLE_CLOSE_MS)
+            let atWork = true
+            h.deps.background!.hasDelegatedWork = (session) => session === 's2' && atWork
+            h.deps.background!.agentsRun = async (session) => {
+                if (session === 's1' && before !== 'before the pass') await h.cron.runNow(id)
+                return false
+            }
+            h.deps.background!.recentTurns = async (session) => { if (session === 's2') h.hidden.delete('s3'); return [] }
+            await h.cron.tick()
+            await h.cron.tick()
+            expect(h.log).toEqual(['close s1'])
+            atWork = false
+            await h.cron.tick()
+            expect(h.log).toEqual(['close s1', 'close s2'])
+        })
+    }
+
     test('a hidden session with no run is shown after another session was closed in the same pass', async () => {
         const h = harness()
         await h.cron.runNow(h.job().id)
