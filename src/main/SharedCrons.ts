@@ -117,10 +117,12 @@ export class SharedCrons {
             method: 'POST', path: cronId === null ? '/v1/crons' : `/v1/crons/${ids.cronId}`, body: record(input), ...(cronId !== null && typeof rev === 'string' ? { rev } : {})
         })
         if (!result.ok) return refusal(result)
-        const cron = readOwnerCron(record(result.body).cron)
+        const answered = record(record(result.body).cron)
+        const cron = readOwnerCron(answered)
         if (!cron) return { ok: false, unknown: true, message: `${this.deps.nameOf(ids.macId)} took it and answered something else. Look at the list.` }
-        // its app can be replaced by an older one between the two calls
-        if (summary && !cron.summary) return { ok: false, unknown: true, message: `${this.deps.nameOf(ids.macId)} saved the job without its summary: its app is older. Update it, then save again.` }
+        // its app can be replaced by an older one between the two calls: that one gives no `about`, and back any summary it finds kept
+        const left = summary ? !answered.about : summary === null && !!cron.summary
+        if (left) return { ok: false, unknown: true, message: `${this.deps.nameOf(ids.macId)} saved the job but left its summary as it was: its app is older. Update it, then save again.` }
         return { ok: true, value: { cron, runs: cronId === null ? [] : null, rev: cronRev(cron) } }
     }
 

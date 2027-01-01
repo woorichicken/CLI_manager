@@ -75,6 +75,10 @@ test('T2253 another Mac keeps it; one whose app would drop it is not sent it', a
             const { summary, summarySeen, ...known } = JSON.parse(request.body?.toString('utf8') ?? '{}') as Record<string, unknown>
             const body = (older || justReplaced) && request.body ? { body: Buffer.from(JSON.stringify(known)) } : {}
             const answer = await api.forward(host.target, host.name, { ...request, ...body, contentType: 'application/json', client: 'shared' })
+            if ((older || justReplaced) && request.method === 'POST') {
+                const { cron, ...rest } = JSON.parse(answer.body.toString('utf8')) as { cron?: Record<string, unknown> }
+                return { ...answer, body: Buffer.from(JSON.stringify({ ...rest, ...(cron ? { cron: { ...cron, about: undefined } } : {}) })) }
+            }
             if (!older || !request.path.startsWith('/v1/health')) return answer
             const health = JSON.parse(answer.body.toString('utf8')) as { features: string[] }
             return { ...answer, body: Buffer.from(JSON.stringify({ ...health, features: health.features.filter((name) => name !== 'cron-summary') })) }
@@ -114,11 +118,19 @@ test('T2253 another Mac keeps it; one whose app would drop it is not sent it', a
         expect(await shared.save('m', id, { summary: null }, undefined)).toMatchObject({ ok: true, value: { cron: { about: 'Read the list of orders.' } } })
 
         justReplaced = true
-        const dropped = { ok: false, unknown: true, message: 'Mini saved the job without its summary: its app is older. Update it, then save again.' }
+        const dropped = { ok: false, unknown: true, message: 'Mini saved the job but left its summary as it was: its app is older. Update it, then save again.' }
         expect(await shared.save('m', id, { name: 'plan 4', summary: 'Mail the plan', summarySeen: null }, undefined), 'an older app answered the save').toEqual(dropped)
         expect(mini.crons.list()[0]).toMatchObject({ name: 'plan 4' })
         expect(await shared.save('m', null, { ...job, name: 'new one', summary: 'Mail the plan' }, undefined)).toEqual(dropped)
-        expect(await shared.save('m', id, { name: 'plan 5', summary: null, summarySeen: null }, undefined), 'none was sent').toMatchObject({ ok: true })
+        expect(await shared.save('m', id, { name: 'plan 5', summary: null, summarySeen: null }, undefined), 'none was there').toMatchObject({ ok: true })
+        justReplaced = false
+        expect(await shared.save('m', id, { summary: 'A', summarySeen: null }, undefined)).toMatchObject({ ok: true })
+        justReplaced = true
+        expect(await shared.save('m', id, { name: 'plan 6', summary: 'B', summarySeen: 'A' }, undefined), 'A is still there').toEqual(dropped)
+        expect(await shared.save('m', id, { name: 'plan 7', summary: null, summarySeen: 'A' }, undefined), 'not taken off').toEqual(dropped)
+        expect(mini.crons.list()[0]).toMatchObject({ name: 'plan 7', summary: 'A' })
+        justReplaced = false
+        expect(await shared.save('m', id, { summary: null, summarySeen: 'A' }, undefined)).toMatchObject({ ok: true })
     } finally {
         await mini.stop()
         fs.rmSync(box.root, { recursive: true, force: true })
