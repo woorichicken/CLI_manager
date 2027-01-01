@@ -134,7 +134,8 @@ export class Mac {
         }
         const handle = (m: any): void => {
             const reply = (rest: object): void => say({ t: 'reply', rid: m.rid, ok: true, ...rest })
-            if (m.t === 'hello') return say({ t: 'hello', ok: true, protocol: m.protocol, pid: 7, generation: 'g1', features: ['meta', 'foreign', 'host-sessions', 'mouse-encoding'] })
+            // ssh takes a while to connect: never within the turn that asked
+            if (m.t === 'hello') return void setImmediate(say, { t: 'hello', ok: true, protocol: m.protocol, pid: 7, generation: 'g1', features: ['meta', 'foreign', 'host-sessions', 'mouse-encoding'] })
             if (m.t === 'list') return this.answersLists ? reply({ terminals: this.gen ? [{ id: SESSION, pid: 70, cols: 90, rows: 24, exited: null, gen: this.gen }] : [] }) : undefined
             if (m.t === 'attach' && this.gen) {
                 listen()
@@ -202,6 +203,7 @@ export async function appWithRemote(options: { tmux?: boolean | 'kept'; mac?: Ma
         id: SESSION, name: 'work', type: 'regular', cwd: os.tmpdir(), cliToolName: 'claude', role: 'work',
         remote: { host: HOST, command: 'claude', ...(options.tmux ? {} : { via: 'daemon' }) }
     }] }] }
+    const stored = structuredClone(data.workspaces[0].sessions)
     const store = { get: (key: string) => structuredClone(data[key]), set: (key: string, value: unknown) => { data[key] = structuredClone(value) } }
     const sessionById = (id: string) => (data.workspaces as Workspace[])[0].sessions.find((s) => s.id === id)
     const scope: Record<string, unknown> = {
@@ -287,6 +289,13 @@ export async function appWithRemote(options: { tmux?: boolean | 'kept'; mac?: Ma
         silence: (): void => { mac.stop(); otherSsh.answers = false },
         back: (): void => { mac.resume(); otherSsh.answers = true },
         sshEnds: (): void => { mac.cut(); otherSsh.answers = true },
+        close: () => service.closeSessionUnlessDraft(SESSION).then(() => 'closed', refused),
+        /** The session is there again under its id, and its terminal opens. */
+        reopen: async (): Promise<void> => {
+            data.workspaces[0].sessions = structuredClone(stored)
+            await tm.attachView(SESSION, '~', 90, 24)
+            remoteSessions.noteDaemonConnection(SESSION, client.connected)
+        },
         person: (keys: string): boolean => tm.writeInput(SESSION, keys),
         screen: async (): Promise<string> => { await mirror.flush(SESSION); return mirror.screen(SESSION).join('\n') },
         api: (input: Record<string, unknown>) => service.sendInput(SESSION, input as never).then((r) => ({ submitted: r.submitted !== false }), refused),

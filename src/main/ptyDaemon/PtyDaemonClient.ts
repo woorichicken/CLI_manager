@@ -395,6 +395,7 @@ export class DaemonPty {
         this.killed = true
         // Fenced, and delivered once the connection is back when there is none now (Orca fenced termination).
         if (!this.client.send({ t: 'kill', id: this.id, ...this.fence() }) && this.gen) this.client.killWhenBack(this.id, this.gen)
+        else if (this.gen) this.client.killAgainIfUnheard(this.id, this.gen)
         this.client.forget(this.id, this)
     }
 
@@ -905,9 +906,17 @@ export class PtyDaemonClient {
         })
     }
 
-    /** Whether what was sent just before got there: input has no answer, a question asked behind it has one. */
+    /** Whether what was sent just before got there: input and kills have no answer, a question asked behind them has one. */
     async arrived(): Promise<boolean> {
         return (await this.request({ t: 'list', rid: 0 })).ok
+    }
+
+    /** @internal */
+    killAgainIfUnheard(id: string, gen: string): void {
+        if (!this.options.transport) return
+        void this.arrived().then((arrived) => {
+            if (!arrived && !this.closed) this.killWhenBack(id, gen)
+        })
     }
 
     private sendUnsentKills(): void {

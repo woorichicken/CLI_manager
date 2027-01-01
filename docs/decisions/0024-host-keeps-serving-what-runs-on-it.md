@@ -66,6 +66,8 @@ With CLI Manager on both Macs — the person's baseline — there is another way
 3. **The opener reconnects; nothing is killed by a dropped ssh.** Under slices 3a and 3b below, closing a view on a Mac that did not open
    the session only removes that view. The API reports `detached: true` so the caller knows the job continues.
    End the session on the Mac that opened it.
+   Ending a session on purpose while the link is silent is sent again, for that shell only, on the next connection to that
+   Mac.
 4. **Hosts without CLI Manager keep 0018** (ssh + tmux). Attaching to a person's own tmux session (0018 ④) stays tmux.
 5. **The phone tries Macs in an order set in Settings › Phone** — default: this Mac, then the others found in Tailscale (peer
    DNS names from `tailscale status --json`). The phone page keeps the list from `/me`; when its Mac does not answer, it
