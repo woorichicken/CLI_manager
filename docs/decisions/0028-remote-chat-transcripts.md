@@ -80,12 +80,14 @@ snapshot is fetched whole after a restart.
 On 2027-01-01 a host restarted, and eight copies then stood still for two hours while 12 MB a second came for them. While
 it started, its plain shell had answered instead of Python and could not tell a file's version. Python's next answers
 did tell it, were taken for another file's and dropped, and were asked for again in the same way. Four such copies used up
-every request, so the others got nothing. When either side does not know the version, the copy is now compared at its
-end, as after a restart, before anything is added; two known versions that differ are two files even if their ends are
-the same. Bytes that do not go on from a copy, or would leave a hole in the file on disk, make it start over. On a host
-that only ever answers with its shell each request brings the last 4 KiB of every log again. Measured at 200 KB/s: with
-40 sessions a new line still came with the next request; with 80 the ends alone exceed the smallest request, and the
-last sessions got nothing in six requests.
+every request, so the others got nothing. When only one of the copy and the answer has a version, that answer is now left
+unused and asked for once more with the copy's end, which is compared as after a restart. The copy then holds what the
+answer said, also «unknown», so a host that goes on answering with its shell is not asked for the end each time. Two
+known versions that differ are two files even if their ends are the same. Bytes that do not go on from a copy, or would
+leave a hole in the file on disk, make it start over. While only the shell answers, a log replaced by a longer one is not
+noticed, and old and new words stay in one copy. That was so before for a copy the shell began, and now holds for one
+Python began too, which used to stand still instead. Comparing the end at every request would show it, but was measured
+and left out: with 80 sessions at 200 KB/s the ends alone filled every request.
 
 The same restart had emptied every copy, because for a moment the host said that no conversation ran there. That answer,
 or a missing file, still empties what the Chat shows, but the bytes are set aside in a file beside the copy. When the

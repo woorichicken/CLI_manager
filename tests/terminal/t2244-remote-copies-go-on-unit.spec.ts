@@ -48,7 +48,7 @@ async function ticks(remote: RemoteTranscripts, done: () => boolean, most = 15):
     return done()
 }
 
-test('T2244 a copy the plain shell began is gone on with by python, and the other way round, every byte once', async () => {
+test('T2244 a copy the plain shell began is gone on with by python, and the other way round: one answer is left unused, the rest comes once', async () => {
     const host = setup(1, 6 * MB, false)
     const remote = host.open()
     try {
@@ -58,45 +58,82 @@ test('T2244 a copy the plain shell began is gone on with by python, and the othe
         expect(begun).toBeLessThan(host.size(0))
         host.answers(true)
         expect(await ticks(remote, () => host.same(remote, 0)), 'python after the shell').toBe(true)
-        expect(host.receivedBytes() - host.size(0)).toBeLessThan(OVERHEAD)
+        expect(host.receivedBytes() - host.size(0)).toBeLessThan(2 * MB + OVERHEAD)
+        const before = host.receivedBytes()
 
         host.answers(false)
         appendFileSync(host.transcript(0), line(0, 9_001, 300))
         expect(await ticks(remote, () => host.same(remote, 0), 2), 'the shell after python').toBe(true)
         host.answers(true)
         appendFileSync(host.transcript(0), line(0, 9_002, 300))
-        await remote.tick()
-        expect(host.same(remote, 0), 'python again').toBe(true)
-        expect(host.receivedBytes() - host.size(0)).toBeLessThan(OVERHEAD)
+        expect(await ticks(remote, () => host.same(remote, 0), 2), 'python again').toBe(true)
+        expect(host.receivedBytes() - before).toBeLessThan(OVERHEAD)
     } finally {
         await host.remove()
     }
 })
 
-for (const python of [true, false]) {
-    test(`T2244 a file replaced by a longer one under a copy the shell began: never two in one copy (then ${python ? 'python' : 'the shell again'})`, async () => {
-        const host = setup(1, 3 * MB, false)
+for (const order of [[false, true], [true, false], [true, false, true], [false, true, false, true]]) {
+    const names = order.map((python) => python ? 'python' : 'shell').join(' → ')
+    test(`T2244 a file replaced by a longer one whenever the other side answers is never mixed with the one before (${names})`, async () => {
+        const host = setup(1, 3 * MB, order[0])
         const remote = host.open()
+        const files = [readFileSync(host.transcript(0), 'utf8')]
         try {
             await remote.tick()
-            const first = readFileSync(host.transcript(0), 'utf8')
-            expect(host.text(remote, 0).length).toBeGreaterThan(0)
-            expect(host.text(remote, 0).length).toBeLessThan(first.length)
-            const second = Array.from({ length: 500 }, (_, i) => line(7, i + 3, 8192)).join('')
-            writeFileSync(`${host.transcript(0)}.next`, second)
-            renameSync(`${host.transcript(0)}.next`, host.transcript(0))
-            host.answers(python)
-            for (let n = 0; n < 12 && !host.same(remote, 0); n++) {
-                await remote.tick()
-                const text = host.text(remote, 0)
-                expect(first.startsWith(text) || second.startsWith(text), `request ${n}`).toBe(true)
+            for (const [n, python] of order.slice(1).entries()) {
+                files.push(Array.from({ length: 500 + n * 200 }, (_, i) => line(7 + n, i + 3 + n, 8192)).join(''))
+                writeFileSync(`${host.transcript(0)}.next`, files[files.length - 1])
+                renameSync(`${host.transcript(0)}.next`, host.transcript(0))
+                host.answers(python)
+                for (let request = 0; request < 3; request++) {
+                    await remote.tick()
+                    const text = host.text(remote, 0)
+                    expect(files.some((file) => file.startsWith(text)), `file ${n + 1}, request ${request}`).toBe(true)
+                }
             }
-            expect(host.same(remote, 0)).toBe(true)
+            expect(await ticks(remote, () => host.same(remote, 0))).toBe(true)
         } finally {
             await host.remove()
         }
     })
 }
+
+test('T2244 shell and python taking turns at every request: no two answers in a row are left unused', async () => {
+    const host = setup(1, 12 * MB)
+    const remote = host.open()
+    try {
+        let unused = 0
+        for (let n = 0; n < 20 && !host.same(remote, 0); n++) {
+            const before = host.copied(remote)
+            host.answers(n % 2 === 0)
+            await remote.tick()
+            unused = host.copied(remote) > before ? 0 : unused + 1
+            expect(unused, `request ${n}`).toBeLessThan(2)
+        }
+        expect(host.same(remote, 0)).toBe(true)
+    } finally {
+        await host.remove()
+    }
+})
+
+test('T2244 a host with only the shell sends nothing twice, so the last of 80 sessions is not starved on a slow line', async () => {
+    const host = setup(80, 16 * 1024, false)
+    const remote = host.open()
+    try {
+        expect(await ticks(remote, () => host.ids.every((_, n) => host.same(remote, n)))).toBe(true)
+        host.speed({ bytesPerSecond: 200 * 1024 })
+        await remote.tick()
+        await remote.tick()
+        const before = host.receivedBytes()
+        appendFileSync(host.transcript(79), line(79, 9_001, 300))
+        await remote.tick()
+        expect(host.same(remote, 79)).toBe(true)
+        expect(host.receivedBytes() - before, 'only headers and the new line').toBeLessThan(80 * 120)
+    } finally {
+        await host.remove()
+    }
+})
 
 test('T2244 another file with the same end is not taken for the one that was set aside', async () => {
     const host = setup(1, MB / 2)
@@ -211,7 +248,7 @@ test('T2244 four copies the shell began do not keep a fifth, longer one from com
         host.answers(true)
         expect(await ticks(remote, () => host.same(remote, 4))).toBe(true)
         expect(host.ids.map((_, n) => host.same(remote, n))).toEqual([true, true, true, true, true])
-        expect(host.receivedBytes() - host.ids.reduce((sum, _, n) => sum + host.size(n), 0)).toBeLessThan(OVERHEAD)
+        expect(host.receivedBytes() - host.ids.reduce((sum, _, n) => sum + host.size(n), 0), 'one answer of each at most').toBeLessThan(4 * 4 * MB + OVERHEAD)
     } finally {
         await host.remove()
     }

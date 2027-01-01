@@ -611,8 +611,9 @@ export class RemoteTranscripts {
                 if (!bytes.subarray(0, end.length).equals(end)) return this.startOver(frame)
                 offset += end.length
                 bytes = bytes.subarray(end.length)
-            } else if (!version) {
-                // the plain shell on the host cannot tell which file it read: asked once more, with the end to compare
+            } else if (!asked.version !== !version) {
+                // the host's plain shell and its Python took turns, and the shell cannot tell which file it read:
+                // asked once more, with the end to compare
                 this.copies.set(sessionId, { ...asked, ...this.endOf(sessionId), left: frame.size - offset })
                 return this.noteLeft(sessionId, frame.size - offset)
             }
@@ -624,8 +625,7 @@ export class RemoteTranscripts {
         if (bytes.length > 0 || (!offset && (changed || previous?.offset))) this.write(sessionId, offset, bytes)
         const copied = offset + bytes.length
         const left = frame.size - copied
-        const copy = { conversation, agent, version: version ?? (offset ? asked?.version : undefined), offset: copied, left, aside }
-        this.copies.set(sessionId, version || !copied ? copy : { ...copy, ...this.endOf(sessionId) })
+        this.copies.set(sessionId, { conversation, agent, version, offset: copied, left, aside })
         this.noteLeft(sessionId, left)
         const firstBytes = !previous?.offset && copied > 0
         if (changed || firstBytes) {
