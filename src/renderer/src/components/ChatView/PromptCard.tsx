@@ -84,11 +84,10 @@ export function PromptCard({
     const changed = isForAnother && toldOf === asked ? QUESTION_CHANGED : null
     const error = refused ?? (toldSincePick ? changed ?? pickProblem : pickProblem ?? changed)
     const write = (words: string): void => {
-        if (customText === '' || replacesAll.current) {
+        if (customText === '') {
             setBegunFor(asked)
             setToldOf(null)
         }
-        replacesAll.current = false
         setCustomText(words)
     }
     const mayAnswerThis = (): boolean => {
@@ -100,19 +99,6 @@ export function PromptCard({
     }
     const [collapsed, setCollapsed] = useState(false)
     const customField = useRef<HTMLInputElement>(null)
-    const replacesAll = useRef(false)
-    useEffect(() => {
-        const element = card.current
-        const noteWhatIsReplaced = (event: Event): void => {
-            const field = customField.current
-            if (!field || event.target !== field) return
-            if (event instanceof InputEvent && (event.isComposing || !event.inputType.startsWith('insert'))) return
-            replacesAll.current = field.selectionStart === 0 && field.selectionEnd === field.value.length
-        }
-        const starts = ['beforeinput', 'compositionstart']
-        for (const start of starts) element?.addEventListener(start, noteWhatIsReplaced)
-        return () => { for (const start of starts) element?.removeEventListener(start, noteWhatIsReplaced) }
-    }, [])
     useImperativeHandle(openOwnAnswer, () => () => {
         flushSync(() => setCollapsed(false))
         customField.current?.focus()

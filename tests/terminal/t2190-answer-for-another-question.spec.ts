@@ -9,8 +9,8 @@ import { SMALL_CHAT } from './fixtures/small-chat-page'
  * T2190 — Words begun for one question do not answer the next by themselves: they stay in the card's field, and the first
  * press there only says that the question changed, each time it is come to. Questions are told apart by the question, its
  * text and the options with their descriptions. Back at their own question, or when only the highlight, the ticks or the
- * line breaks of it changed, they go at once, and so do words written over all of the old ones; a plan whose table is drawn
- * in another shape may be asked about once. The card keeps them as long as it is drawn, no longer.
+ * line breaks of it changed, they go at once; a plan whose table is drawn in another shape may be asked about once. The card
+ * keeps them as long as it is drawn, no longer.
  */
 
 interface Probe { sent: unknown[]; ask: (change: object | null) => void; answerNow: (result: object) => void }
@@ -188,43 +188,6 @@ test('T2190 words written anew for the next question go at once', async () => {
     await field().fill('The board')
     await field().press('Enter')
     await expect.poll(sent).toEqual([{ signature: 's2', customText: 'The board' }])
-})
-
-test('T2190 words written over all of the old ones are for the question on the card, typed, pasted or composed', async () => {
-    const page = view.page
-    const cdp = await page.context().newCDPSession(page)
-    const writeOver: Record<string, () => Promise<unknown>> = {
-        'The board': () => page.keyboard.type('The board'),
-        'The editors': () => page.keyboard.insertText('The editors'),
-        '위원회': async () => {
-            for (const text of ['우', '위', '위우', '위원', '위원회']) await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
-            await cdp.send('Input.insertText', { text: '위원회' })
-        }
-    }
-    for (const [words, write] of Object.entries(writeOver)) {
-        await open('?place=mac&question')
-        await field().fill('Two pages')
-        await askSecond()
-        await field().press('ControlOrMeta+a')
-        await write()
-        await expect(field()).toHaveValue(words)
-        await field().press('Enter')
-        await expect.poll(sent).toEqual([{ signature: 's2', customText: words }])
-    }
-    await cdp.detach()
-})
-
-test('T2190 words only partly written over are still those of the question before', async () => {
-    await open('?place=mac&question')
-    await field().fill('Two pages')
-    await askSecond()
-    await field().press('End')
-    await field().press('Shift+Alt+ArrowLeft')
-    await view.page.keyboard.type('sheets')
-    await expect(field()).toHaveValue('Two sheets')
-    await field().press('Enter')
-    await expect(error()).toHaveText(CHANGED)
-    expect(await sent()).toEqual([])
 })
 
 test('T2190 a double click on Answer does not go past the word that the question changed', async () => {
