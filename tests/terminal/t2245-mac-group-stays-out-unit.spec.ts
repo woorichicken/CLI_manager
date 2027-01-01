@@ -82,6 +82,61 @@ async function settle(net: GroupNet, macs: readonly Mac[]): Promise<void> {
     }
 }
 
+for (const isOfficeOn of [false, true]) test(`T2245 a Mac that was taken out answers at a member's address: that member stays (${isOfficeOn ? 'on elsewhere' : 'off'})`, async () => {
+    const net = new GroupNet()
+    try {
+        for (const mac of MACS) net.add(mac)
+        net.linkAll(...MACS)
+        await net.round(2)
+        expect(await net.confirm('Desk', 'Book', 'Office', 'June')).toEqual({ ok: true })
+        await net.round(4)
+        expect(net.macs.get('Desk')!.group.remove(net.id('June'))).toEqual({ ok: true })
+        await net.round(6)
+        net.macs.get('Office')!.sim.down = !isOfficeOn
+        await net.round(3)
+        net.lead('Desk', 'Office', 'June')
+        await net.round(6)
+        const expectAll = (): void => {
+            for (const mac of ['Book', 'Desk', 'Office']) {
+                expect(net.members(mac), mac).toEqual(['Book', 'Desk', 'Office'])
+                expect(net.macs.get(mac)!.names, mac).toHaveLength(2)
+            }
+            expect(net.members('June')).toBeNull()
+        }
+        expectAll()
+        net.lead('Desk', 'Office')
+        await settle(net, MACS)
+        expectAll()
+    } finally {
+        net.close()
+    }
+})
+
+for (const isBefore of [true, false]) test(`T2245 a Mac whose id changed ${isBefore ? 'before' : 'after'} it was taken out has heard: nothing waits for it`, async () => {
+    const macs = MACS.slice(0, 3)
+    const net = new GroupNet()
+    try {
+        for (const mac of macs) net.add(mac)
+        net.linkAll(...macs)
+        await net.round(2)
+        expect(await net.confirm('Desk', 'Book', 'Office')).toEqual({ ok: true })
+        await net.round(4)
+        const id = net.id('Book')
+        net.macs.get('Book')!.sim.down = true
+        await net.round(1)
+        if (isBefore) await net.restart('Book', { lose: true })
+        expect(net.macs.get('Desk')!.group.remove(id)).toEqual({ ok: true })
+        await net.round(2)
+        if (!isBefore) await net.restart('Book', { lose: true })
+        expect(net.view('Desk').leaving.map(({ id: of }) => of)).toEqual([id])
+        await settle(net, macs)
+        expect(net.members('Book')).toBeNull()
+        expect(net.view('Desk').leaving).toEqual([])
+    } finally {
+        net.close()
+    }
+})
+
 for (const first of ['Book', 'Desk', 'Office'] as const) for (const isBackIn of [false, true]) {
     test(`T2245 a Mac whose id changed is taken out${isBackIn ? ' and added again: it is in, once' : ': it is out everywhere'} (${first} is on first)`, async () => {
         const macs = MACS.slice(0, 3)

@@ -120,6 +120,8 @@ export interface GroupInfo {
     own?: GroupOwnLogins
     /** Groups it is out of, by id, with the version of its row that did it. */
     left?: Record<string, number>
+    /** Ids it had in such groups before the one it has now. */
+    had?: string[]
 }
 
 /** What the confirming Mac writes on another one, over its own ssh. */
@@ -291,6 +293,7 @@ export function readGroupInfo(value: unknown): GroupInfo | null {
     if (raw.group && !group) return null
     const reaches = Array.isArray(raw.reaches) ? raw.reaches.filter((id): id is string => typeof id === 'string' && GROUP_MAC_ID.test(id)).slice(0, 64) : []
     const left = Object.fromEntries(Object.entries((raw.left && typeof raw.left === 'object' ? raw.left : {}) as Record<string, unknown>).filter((entry): entry is [string, number] => GROUP_ID.test(entry[0]) && isCount(entry[1], GROUP_VERSION_MAX)).slice(0, GROUP_ROWS_MAX))
+    const had = Array.isArray(raw.had) ? raw.had.filter((id): id is string => typeof id === 'string' && GROUP_MAC_ID.test(id)).slice(0, GROUP_ROWS_MAX) : []
     const own = readOwnLogins(raw.own)
     const reach = readReach(mac.reach)
     const user = (mac.reach && typeof mac.reach === 'object' ? mac.reach : {}) as Record<string, unknown>
@@ -302,7 +305,7 @@ export function readGroupInfo(value: unknown): GroupInfo | null {
             ...(problems.length ? { problems } : {}), ...(reach ? { reach } : {}), ...(userRefused ? { userRefused: true as const } : {}),
             ...(Array.isArray(mac.features) ? { features: mac.features.filter((name): name is string => typeof name === 'string' && /^[a-z0-9-]{1,40}$/.test(name)).slice(0, 20) } : {})
         },
-        group, reaches, ...(own ? { own } : {}), ...(Object.keys(left).length ? { left } : {})
+        group, reaches, ...(own ? { own } : {}), ...(Object.keys(left).length ? { left } : {}), ...(had.length ? { had } : {})
     }
 }
 
