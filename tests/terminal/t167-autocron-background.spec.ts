@@ -142,7 +142,7 @@ test.describe('T167 autocron background sessions', () => {
         expect(pending()).toBe(true)
         await expect(sidebarRow(c.page, parent)).toHaveCount(0)
         await expect.poll(() => output(parent), { timeout: 25000 }).toMatch(/ANSWER\[\d+\]: \[Session finished · Cron child/)
-        expect(pending()).toBe(false)
+        await expect.poll(pending).toBe(false)
         expect(lead()?.hidden).toBe(true)
         await expect.poll(() => run()?.closedAt, { timeout: 20000 }).toEqual(expect.any(Number))
         expect(run()?.conversation?.id).toBeTruthy()
@@ -356,8 +356,8 @@ test.describe('T167 autocron background sessions', () => {
             if (session?.cliSessionId) lastSeenId = session.cliSessionId
             return session !== undefined
         }, { timeout: 90_000 }).toBe(false)
+        await expect.poll(() => runsIn(c.userDataDir).find((r) => r.sessionId === sessionId)?.closedAt).toEqual(expect.any(Number))
         const closed = runsIn(c.userDataDir).find((r) => r.sessionId === sessionId)!
-        expect(closed.closedAt).toEqual(expect.any(Number))
         expect(closed.conversation).toMatchObject({ agent: 'claude', id: lastSeenId })
         const conversationId = closed.conversation!.id
 

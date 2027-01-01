@@ -3830,13 +3830,26 @@ export class ControlApiService {
     }
 
     async closeSessionUnlessDraft(sessionId: string, handTo?: string): Promise<{ handedOver: number; detached?: true }> {
+        const closeSince = performance.now()
+        const before = this.deps.terminals.inputMark?.(sessionId)
+        await this.refuseOverDraft(sessionId, closeSince)
+        if (this.deps.mirror.showsRunningAgents?.(sessionId) && !this.findSession(sessionId)?.session.fromOtherMac) {
+            const agentsRun = await this.agentsRun(sessionId)
+            await this.refuseOverDraft(sessionId, closeSince)
+            if (agentsRun) throw new ControlApiError(409, 'agents_running', AGENTS_KEEP_SESSION)
+        }
+        const mark = this.deps.terminals.inputMark?.(sessionId)
+        if (mark && mark !== before) throw inputBusy(JUST_TYPED_KEEPS_SESSION)
+        return this.closeSession(sessionId, handTo)
+    }
+
+    private async refuseOverDraft(sessionId: string, closeSince: number): Promise<void> {
         this.requireSession(sessionId)
         const refuseOverChat = (): void => {
             const chat = this.keptByChat(sessionId)
             if (chat) throw inputBusy(chat[1])
         }
         refuseOverChat()
-        const closeSince = performance.now()
         const caughtUp = (await this.deps.mirror.flush(sessionId)) !== false
         const agent = this.agentOf(sessionId)
         const mayHoldDraft = caughtUp ? this.hasDraft(sessionId, agent) : !!agent && !this.deps.mirror.hasExited(sessionId)
@@ -3847,7 +3860,6 @@ export class ControlApiService {
         if (draft || this.deps.terminals.personTypedSince(sessionId, closeSince)) throw inputBusy(DRAFT_KEEPS_SESSION)
         if (taskRuns && agentLeft) throw inputBusy(TASK_KEEPS_SESSION)
         refuseOverChat()
-        return this.closeSession(sessionId, handTo)
     }
 
     closeSession(sessionId: string, handTo?: string): { handedOver: number; detached?: true } {
@@ -5805,6 +5817,9 @@ const DRAFT_KEEPS_SESSION = 'The input box has text someone was typing, so the s
 const CHAT_DRAFT_KEEPS_SESSION = 'Its Chat box holds a draft that was not sent, so the session was not closed. Ask the person about it: only they can send or clear it there.'
 const TASK_KEEPS_SESSION = 'Antigravity is still running a command in the background, so the session was not closed. Wait for it to finish. '
     + 'To stop it, only if the user agreed: force: true (MCP), --force (clim), or no refuseDraft (REST).'
+const JUST_TYPED_KEEPS_SESSION = 'Something was typed into it just now, so the session was not closed. Look at it and try again.'
+const AGENTS_KEEP_SESSION = 'Subagents it started still ran a moment ago, so the session was not closed. Wait for them to finish, then close it. '
+    + 'To stop them, only if the user agreed: force: true (MCP), --force (clim), or no refuseDraft (REST).'
 
 /** A key that adds to the line in the input, or completes it. */
 const EDITS_THE_LINE = /^[\t\p{L}\p{N}\p{P}\p{S} ]$/u

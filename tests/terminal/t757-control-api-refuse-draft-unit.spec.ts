@@ -37,7 +37,7 @@ function setup(home: string) {
         forgetSession: () => undefined,
         getSize: (id: string) => id === 'claude' ? { cols: 112, rows: 40 } : { cols: 110, rows: 36 },
         hasTerminal: () => true,
-        hasChildProcess: () => true, foregroundBotProcess: async () => null,
+        hasChildProcess: () => true, foregroundBotProcess: async () => null, claudeInFront: async () => false,
         writeInput: (_id: string, data: string) => writes.push(data)
     }
     const mirror = new TerminalMirror(terminals as never)

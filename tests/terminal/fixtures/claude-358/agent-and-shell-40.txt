@@ -1,0 +1,40 @@
+
+           Claude Code v2.1.358
+ ▐▛███▛█   Opus 5.6
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ fixture-START
+
+⏺ Agent(Slow job 0)
+  ⎿  Backgrounded agent (↓ to…
+
+  Ran 1 shell command
+
+⏺ LAUNCHED
+
+✻ Waiting for 1 background agent to
+  finish
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────
+❯
+────────────────────────────────────────
+  ⏵⏵ accept edits on · 2 background
+
+  ⏺ main
+  ◯ general-purpose  Slow job 0    18s

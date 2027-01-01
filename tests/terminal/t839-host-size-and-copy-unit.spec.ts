@@ -185,6 +185,15 @@ test('T839 typed keys change the mark of a pty, a terminal\'s own answers do not
     expect(manager.inputMark('s1')).not.toBe(before)
 })
 
+test('T839 words the Control API types change the mark, also when they begin like a terminal\'s answer', () => {
+    const manager = new TerminalManager() as any
+    const pty: any = { pid: 7, gen: 'g', onData: () => undefined, onExit: () => undefined, write: () => undefined, writable: true, owner: 'daemon' }
+    manager.registerPty('s1', pty, 100, 30, false)
+    const before = manager.inputMark('s1')
+    manager.writeInput('s1', '\x1b[I and then the docs', 'control')
+    expect(manager.inputMark('s1')).not.toBe(before)
+})
+
 const ID = '83983983-0000-0000-0000-000000000001'
 
 /** A host whose shell is 20; `processes`: `pid ppid pgid tpgid args`. */
