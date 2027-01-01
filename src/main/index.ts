@@ -7520,10 +7520,10 @@ app.whenReady().then(async () => {
         // store, the relations and the inbox go the same way; nothing is handed over
         endSession: (id, by) => {
             try {
-                const name = controlApiService.getSession(id).name
-                controlApiService.closeSession(id)
+                const { name, state } = controlApiService.getSession(id)
+                const { detached } = controlApiService.closeSession(id)
                 // the Mac's trace of it: a line at the bottom of the sidebar (PHONE_ENDED_SESSION_CHANNEL)
-                broadcast(PHONE_ENDED_SESSION_CHANNEL, { sessionId: id, name, by })
+                broadcast(PHONE_ENDED_SESSION_CHANNEL, { sessionId: id, name, by, ...(detached && state !== 'exited' ? { runsOn: true } : {}) })
                 return true
             } catch (error) {
                 if (error instanceof ControlApiError && error.status === 404) return false
