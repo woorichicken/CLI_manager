@@ -2698,6 +2698,7 @@ finishedSessions = new FinishedSessions({
     activity: (id) => ({ state: finishedActivity(id), changedAt: terminalMirror.lastScreenChangeAt(id) ?? terminalMirror.lastOutputAt(id) }),
     waitsForAgents: (id) => terminalMirror.showsRunningAgents(id),
     queued: (id) => conversationService.hasQueuedWork(id),
+    hostLost: (id) => terminalManager.awaitsNewShell(id),
     agentGone: async (id, changedAt) => (await terminalManager.shellsLeft(Math.min(SHELLS_LOOK_MS, Date.now() - changedAt))).has(id),
     conversation: openConversation,
     lastWords: async (id, since, givenIn) => {
