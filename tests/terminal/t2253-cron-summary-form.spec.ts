@@ -90,6 +90,7 @@ for (const [where, search] of [['this Mac', '?here'], ['another Mac', '']]) {
             await page.getByTestId('autocron-name').fill('Mine')
             await page.getByTestId('autocron-save').click()
             await expect(page.getByTestId('autocron-error')).toContainText('name, summary were changed')
+            await expect(page.getByTestId('autocron-summary'), 'it was not changed here: theirs is shown').toHaveValue('Written there')
             await page.getByTestId('autocron-save').click()
             await expect.poll(() => page.title()).toBe('saved')
             expect(await sent(), 'their summary is not taken off').toEqual([false, false])
@@ -122,13 +123,15 @@ const STORY = { id: 'j1', name: 'Plan', mode: 'new', agent: 'claude', cwd: '/w',
 const CHANGED = { ok: false, changed: true, message: 'It was changed on Mini meanwhile.' }
 const GOT = (summary: string | undefined, name = 'Plan') => ({ ok: true, value: { cron: { ...STORY, name, summary }, rev: 'r' } })
 const TAKEN = GOT(undefined)
+const NOT_ASKED = { ok: false, message: 'Mini did not say what it can keep. Nothing was saved.' }
+const LOST = { ok: false, unknown: true, message: 'No answer came back from Mini.' }
 
 /** What each save, and each read after a refusal, is answered with on the other Mac. */
-async function answered(saves: unknown[], reads: unknown[], steps: (form: { write: (text: string, name?: string) => Promise<void>; save: () => Promise<void>; error: (text: string) => Promise<void> }) => Promise<void>): Promise<unknown[]> {
+async function answered(saves: unknown[], reads: unknown[], steps: (form: { write: (text: string, name?: string) => Promise<void>; save: () => Promise<void>; error: (text: string) => Promise<void>; shows: (text: string) => Promise<void> }) => Promise<void>, summary?: string): Promise<unknown[]> {
     const view = await openComponentPage(ENTRY)
     try {
         const { page } = view
-        await page.evaluate(() => { location.hash = '#none' })
+        if (!summary) await page.evaluate(() => { location.hash = '#none' })
         await page.reload()
         await page.evaluate(([s, r]) => {
             const world = window as unknown as { saves: unknown[]; reads: unknown[] }
@@ -141,7 +144,8 @@ async function answered(saves: unknown[], reads: unknown[], steps: (form: { writ
                 if (name) await page.getByTestId('autocron-name').fill(name)
             },
             save: () => page.getByTestId('autocron-save').click(),
-            error: (text) => expect(page.getByTestId('autocron-error')).toContainText(text)
+            error: (text) => expect(page.getByTestId('autocron-error')).toContainText(text),
+            shows: (text) => expect(page.getByTestId('autocron-summary')).toHaveValue(text)
         })
         await expect.poll(() => page.title()).toBe('saved')
         return page.evaluate(() => (window as unknown as { sent: unknown[] }).sent)
@@ -165,7 +169,7 @@ test('T2253 refused, and the job could not be read again: emptied, theirs is sti
 })
 
 test('T2253 kept there and the answer lost: emptied, it is taken off', async () => {
-    const sent = await answered([{ ok: false, unknown: true, message: 'No answer came back from Mini.' }, CHANGED, TAKEN], [GOT('My own')], async ({ write, save, error }) => {
+    const sent = await answered([LOST, CHANGED, TAKEN], [GOT('My own')], async ({ write, save, error }) => {
         await write('My own')
         await save()
         await error('No answer came back')
@@ -175,4 +179,57 @@ test('T2253 kept there and the answer lost: emptied, it is taken off', async () 
         await save()
     })
     expect(sent).toEqual([{ summary: 'My own', summarySeen: null }, { summary: null, summarySeen: null }, { summary: null, summarySeen: 'My own' }])
+})
+
+test('T2253 nothing was sent: theirs was on screen, and only taking it out of the field takes it off', async () => {
+    for (const [last, sentLast] of [['', { summary: null, summarySeen: 'Written there' }], ['Written there', {}]] as const) {
+        const sent = await answered([CHANGED, NOT_ASKED, TAKEN], [GOT('Written there', 'Theirs')], async ({ write, save, error, shows }) => {
+            await write('', 'Mine')
+            await save()
+            await error('name, summary were changed')
+            await shows('Written there')
+            await write('My own')
+            await save()
+            await error('Nothing was saved')
+            await write(last)
+            await save()
+        })
+        expect(sent).toEqual([{}, { summary: 'My own', summarySeen: 'Written there' }, sentLast])
+    }
+})
+
+test('T2253 the answer was lost: put back as it was opened, it is sent all the same', async () => {
+    const sent = await answered([LOST, TAKEN], [], async ({ write, save, error }) => {
+        await write('My own')
+        await save()
+        await error('No answer came back')
+        await write('As opened')
+        await save()
+    }, 'As opened')
+    expect(sent).toEqual([{ summary: 'My own', summarySeen: 'As opened' }, { summary: 'As opened', summarySeen: 'As opened' }])
+})
+
+test('T2253 refused, and not read again: put back as it was opened, it is sent all the same', async () => {
+    const sent = await answered([CHANGED, CHANGED, TAKEN], [{ ok: false, message: 'Mini did not answer.' }, GOT('Written there')], async ({ write, save, error, shows }) => {
+        await write('My own')
+        await save()
+        await error('It was changed on Mini meanwhile.')
+        await write('As opened')
+        await save()
+        await error('its summary was changed')
+        await shows('As opened')
+        await save()
+    }, 'As opened')
+    expect(sent).toEqual([{ summary: 'My own', summarySeen: 'As opened' }, { summary: 'As opened', summarySeen: 'As opened' }, { summary: 'As opened', summarySeen: 'Written there' }])
+})
+
+test('T2253 an app that cannot keep it: put back, the rest is saved without it', async () => {
+    const sent = await answered([{ ok: false, message: 'Mini runs an older CLI Manager.' }, TAKEN], [], async ({ write, save, error }) => {
+        await write('My own', 'Renamed')
+        await save()
+        await error('older CLI Manager')
+        await write('As opened')
+        await save()
+    }, 'As opened')
+    expect(sent).toEqual([{ summary: 'My own', summarySeen: 'As opened' }, {}])
 })

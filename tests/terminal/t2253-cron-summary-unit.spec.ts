@@ -103,12 +103,11 @@ test('T2253 another Mac keeps it; one whose app would drop it is not sent it', a
         expect(await shared.save('m', id, { summary: null }, made.value.rev), 'taking it off would be dropped too').toMatchObject({ ok: false, message: expect.stringMatching(/Nothing was saved.*without changing «Summary»/) })
         expect(posts).toEqual([])
         expect(await shared.save('m', id, { name: 'plan 2' }, made.value.rev)).toMatchObject({ ok: true })
-        for (const [name, summary] of [['plan 3', null], ['plan 4', 'Written again']] as const) {
-            expect(await shared.save('m', id, { name, summary, summarySeen: summary }, undefined), 'put back as it was: nothing to lose').toMatchObject({ ok: true })
-            expect(mini.crons.list()[0]).toMatchObject({ name, summary: 'Written again' })
-        }
-        expect(await shared.save('m', null, { ...job, name: 'new one', summary: null }, undefined)).toMatchObject({ ok: true })
-        expect(mini.crons.list().map((one) => one.name)).toEqual(['plan 4', 'new one'])
+        expect(mini.crons.list()[0]).toMatchObject({ name: 'plan 2', summary: 'Written again' })
+        posts.length = 0
+        const same = await shared.save('m', id, { name: 'plan 3', summary: 'As seen', summarySeen: 'As seen' }, undefined)
+        expect(same, 'put back to what was seen is not what it has now').toMatchObject({ ok: false, message: expect.stringMatching(/Nothing was saved/) })
+        expect(posts).toEqual([])
         expect(await shared.save('m', null, { ...job, name: 'another', summary: 'Mail' }, undefined)).toMatchObject({ ok: false, message: expect.stringMatching(/older CLI Manager/) })
         older = false
         expect(await shared.save('m', id, { summary: null }, undefined)).toMatchObject({ ok: true, value: { cron: { about: 'Read the list of orders.' } } })

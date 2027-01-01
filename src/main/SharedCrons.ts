@@ -103,8 +103,8 @@ export class SharedCrons {
     async save(macId: unknown, cronId: unknown, input: unknown, rev: unknown): Promise<OwnerAnswer<OwnerCronDetail>> {
         const ids = this.ids(macId, cronId === null ? 'new' : cronId)
         if (!ids) return NOT_A_JOB
-        const { ownerBot, summary, summarySeen = cronId === null ? null : undefined } = record(input)
-        const carried = { ownerBot: !!ownerBot, summary: summary !== undefined && summary !== summarySeen }
+        const { ownerBot, summary } = record(input)
+        const carried = { ownerBot: !!ownerBot, summary: summary !== undefined }
         const sent = CARRIED_BY_NEWER_APPS.filter(({ field }) => carried[field])
         if (sent.length) {
             const health = await this.deps.read(ids.macId, '/v1/health')
@@ -118,7 +118,7 @@ export class SharedCrons {
         })
         if (!result.ok) return refusal(result)
         const cron = readOwnerCron(record(result.body).cron)
-        return cron ? { ok: true, value: { cron, runs: cronId === null ? [] : null, rev: cronRev(cron) } } : { ok: false, message: `${this.deps.nameOf(ids.macId)} took it and answered something else. Look at the list.` }
+        return cron ? { ok: true, value: { cron, runs: cronId === null ? [] : null, rev: cronRev(cron) } } : { ok: false, unknown: true, message: `${this.deps.nameOf(ids.macId)} took it and answered something else. Look at the list.` }
     }
 
     async choices(macId: unknown): Promise<OwnerAnswer<OwnerCronChoices>> {

@@ -165,8 +165,8 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
     const loopProjects: Array<Pick<LoopProject, 'id' | 'name'>> = macId ? there?.loops ?? [] : ownLoops
     const [name, setName] = useState(initial?.name ?? defaults?.name ?? '')
     const [summary, setSummary] = useState(initial?.summary ?? '')
-    const [summaryWhenOpened] = useState(initial?.summary ?? '')
-    const [summarySent, setSummarySent] = useState(false)
+    /** A save that carried the summary may have gone through, and what the job says now was not read since. */
+    const [summaryUnread, setSummaryUnread] = useState(false)
     const [mode, setMode] = useState(initial?.mode ?? defaults?.mode ?? 'new')
     const [agentKind, setAgentKind] = useState<'command' | 'template'>(initial?.template ? 'template' : 'command')
     const [agent, setAgent] = useState(initial?.agent ?? 'claude')
@@ -233,8 +233,15 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
             ? { cwd, ...(agentKind === 'template' ? { template, agent: '' } : { agent, template: '' }) }
             : mode === 'attach' ? { loopProjectId } : { bot, task }),
         // sent only when changed here: the job's digest does not cover these, so an untouched one must not go over another's
-        ...(summarySent || summary.trim() !== summaryWhenOpened ? { summary: summary.trim() || null } : {}),
+        ...(summaryUnread || summary.trim() !== (base?.summary ?? '') ? { summary: summary.trim() || null } : {}),
         ...(mode !== 'bot' && ownerBot !== ownerBotWhenOpened ? { ownerBot: ownerBot || null } : {})
+    }
+
+    /** The job as it is by now. A summary this save did not carry was not changed here: the one there is shown. */
+    const readAgain = (now: CronView) => {
+        setBase(now)
+        setSummaryUnread(false)
+        if (!('summary' in input)) setSummary((typed) => (typed === summary ? now.summary ?? '' : typed))
     }
 
     const save = async (runNow: boolean) => {
@@ -249,7 +256,6 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
             return
         }
         setSaving(true)
-        if ('summary' in input) setSummarySent(true)
         if (mac) {
             const seen = base && 'summary' in input ? { summarySeen: base.summary ?? null } : {}
             const answer = await window.api.saveOwnerCron(mac.id, initial?.id ?? null, { ...input, ...seen }, rev)
@@ -258,9 +264,12 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
                 const now = answer.changed && initial ? await window.api.getOwnerCron(mac.id, initial.id) : null
                 if (closed.current) return
                 setSaving(false)
-                if (!now?.ok || !base) return setError(answer.message)
+                if (!now?.ok || !base) {
+                    if ('summary' in input && (answer.changed || answer.unknown)) setSummaryUnread(true)
+                    return setError(answer.message)
+                }
                 setRev(now.value.rev)
-                setBase(now.value.cron)
+                readAgain(now.value.cron)
                 return setError(`On ${pickedName}, ${changedCronWords(base, now.value.cron)} meanwhile. Save again to put yours over it, or Cancel to look at it.`)
             }
             // run as it was saved, now — not whenever its row is next looked at
@@ -273,7 +282,7 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
         const result: CronSaveResult = initial ? await window.api.updateCron(initial.id, input, base) : await window.api.createCron(input)
         setSaving(false)
         if (result.changed && base) {
-            setBase(result.changed)
+            readAgain(result.changed)
             return setError(`Meanwhile, ${changedCronWords(base, result.changed)}. Save again to put yours over it, or Cancel to look at it.`)
         }
         // nothing runs unless the save went through — a bad form keeps its error and stays open
