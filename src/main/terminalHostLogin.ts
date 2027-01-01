@@ -56,13 +56,13 @@ export class TerminalHostLogin {
         }
     }
 
-    /** Asked once more right before all is ended for it: another host may be there by now, or none that answers. */
+    /** Asked once more right before all is ended for it: another host may be there by now. No answer changes nothing that is said. */
     async stillEnded(): Promise<boolean> {
         const asked = this.asking
         const seen = await this.look()
         if (asked !== this.asking) return false
-        if (seen !== 'ended') this.set(seen)
-        return this.current === 'ended'
+        if (seen === 'ok') this.set(seen)
+        return seen === 'ended'
     }
 
     private async look(): Promise<TerminalHostLoginState> {
@@ -78,19 +78,20 @@ export class TerminalHostLogin {
 }
 
 export interface ReopenSteps {
-    stillEnded(): Promise<boolean>
     saveHistory(): Promise<void>
+    stillEnded(): Promise<boolean>
     endHost(): Promise<boolean>
-    /** The host did not go: opened again, the app would be back in it. */
-    stay(): void
+    /** The app goes on as it is, and says why. */
+    stay(why: StayDialog): void
     endRest(): Promise<void>
     open(): void
 }
 
 export async function endAllAndReopen(steps: ReopenSteps): Promise<void> {
-    if (!(await steps.stillEnded())) return
     await steps.saveHistory()
-    if (!(await steps.endHost())) return steps.stay()
+    // right before the end: while the histories were saved the app may have come to another host
+    if (!(await steps.stillEnded())) return steps.stay(NOTHING_ENDED_DIALOG)
+    if (!(await steps.endHost())) return steps.stay(HOST_STAYED_DIALOG)
     await steps.endRest()
     steps.open()
 }
@@ -99,7 +100,7 @@ const count = (n: number, one: string, more: string): string => `${n} ${n === 1 
 
 export function reopenDialogFor(ending: SessionsToEnd | null, messagesHeld: number): { message: string; detail: string; buttons: string[]; defaultId: number; cancelId: number } {
     const detail = [
-        ending ? `${count(ending.sessions, 'session ends', 'sessions end')}. ${workingNow(ending)}` : 'Every session ends. How many there are, and whether they are working, is not known: the background process that runs them did not say.',
+        ending ? `${count(ending.sessions, 'session ends', 'sessions end')}. ${workingNow(ending)}` : 'Every session that runs on this Mac ends. How many there are, and whether they are working, is not known: the background process that runs them did not say.',
         'CLI Manager then opens again by itself. Agents with a saved conversation pick it up; every other terminal starts a new shell.'
     ]
     if (ending?.fromOtherMacs) detail.push(`${count(ending.fromOtherMacs, 'of them was', 'of them were')} opened here by other Macs.`)
@@ -107,7 +108,19 @@ export function reopenDialogFor(ending: SessionsToEnd | null, messagesHeld: numb
     return { message: 'End all sessions and reopen CLI Manager?', detail: detail.join('\n\n'), buttons: ['Cancel', 'End All and Reopen'], defaultId: 0, cancelId: 0 }
 }
 
-export const HOST_STAYED_DIALOG = {
+export interface StayDialog {
+    message: string
+    detail: string
+    buttons: string[]
+}
+
+export const NOTHING_ENDED_DIALOG: StayDialog = {
+    message: 'Nothing was ended',
+    detail: 'Asked once more, the background process that runs your sessions did not confirm that its login has ended. If the notice is still there, try again in a moment.',
+    buttons: ['OK']
+}
+
+export const HOST_STAYED_DIALOG: StayDialog = {
     message: 'CLI Manager was not reopened',
     detail: 'The background process that runs your sessions did not end, and opening again would lead back to it. What still runs in it is not known. Try again, or restart this Mac.',
     buttons: ['OK']

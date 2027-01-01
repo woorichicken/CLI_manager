@@ -28,7 +28,7 @@ import { startAppLog } from './appLogSetup'
 import { tidyAtStart } from './tidyAtStart'
 import { TerminalManager, processAgeSeconds, type QuitWatch } from './TerminalManager'
 import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
-import { endAllAndReopen, HOST_STAYED_DIALOG, reopenDialogFor, TerminalHostLogin } from './terminalHostLogin'
+import { endAllAndReopen, reopenDialogFor, TerminalHostLogin } from './terminalHostLogin'
 import { StoppedMacs } from './stoppedMacs'
 import { HOST_LOGIN_CHANNEL, hostLoginEndedInbox, type HostLoginEnded } from '../shared/terminalHostLogin'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
@@ -748,7 +748,6 @@ const terminalHostLogin = new TerminalHostLogin({
         } else inbox.forget(ABOUT_THIS_MAC)
     }
 })
-ptyDaemon.onConnection = (up) => void terminalHostLogin.connected(up).catch((error) => console.warn('[terminal-host-login]', error))
 terminalManager.setPtyDaemon(ptyDaemon, { spawnNew: keepSessionsAtStart })
 
 /** What the terminal host of an ended login holds; null while it is of this login, or that is not known. */
@@ -761,7 +760,7 @@ async function hostLoginEnded(): Promise<HostLoginEnded | null> {
     const inApp = terminalManager.sessionsInApp().filter((id) => !sessionById(id)?.remote)
     const ids = new Set([...hosted.map(({ id }) => id), ...inApp].filter((id) => !endedSessions.holds(id)))
     const { working, unseen } = sessionActivityHere(terminalMirror, shownHookStatus, ids)
-    return { ending: { sessions: ids.size, working, unseen, fromOtherMacs: hosted.filter(({ from }) => from).length } }
+    return { ending: { sessions: ids.size, working, unseen, fromOtherMacs: hosted.filter(({ id, from }) => from && ids.has(id)).length } }
 }
 
 /** os.userInfo() throws when the account has no passwd entry; a report must still go out. */
@@ -860,19 +859,19 @@ async function askThenReopen(): Promise<void> {
     const dialogIcon = nativeImage.createFromPath(logoIcon)
     const look = { title: 'Reopen CLI Manager', icon: dialogIcon.isEmpty() ? undefined : dialogIcon }
     const { response } = await dialog.showMessageBox({ type: 'question', ...look, ...reopenDialogFor(ended.ending, conversationService.messagesHeld()) }).catch(() => ({ response: 0 }))
-    if (response === 1) {
+    if (response === 1 && quitPhase === 'asking') {
+        quitPhase = 'ending'
         await endAllAndReopen({
-            stillEnded: async () => (await terminalHostLogin.stillEnded()) && quitPhase === 'asking',
-            saveHistory: () => {
-                quitPhase = 'ending'
+            saveHistory: saveHistoryBeforeQuit,
+            stillEnded: () => terminalHostLogin.stillEnded(),
+            endHost: () => {
                 terminalManager.startsNoMore = true
-                return saveHistoryBeforeQuit()
+                return terminalManager.endHost()
             },
-            endHost: () => terminalManager.endHost(),
-            stay: () => {
-                quitPhase = 'asking'
+            stay: (why) => {
+                quitPhase = 'open'
                 terminalManager.startsNoMore = false
-                void dialog.showMessageBox({ type: 'warning', ...look, ...HOST_STAYED_DIALOG })
+                void dialog.showMessageBox({ type: 'warning', ...look, ...why })
             },
             endRest: () => terminalManager.killAll().catch((error) => console.error('[reopen] could not end all', error)),
             open: () => {
@@ -7427,6 +7426,9 @@ app.whenReady().then(async () => {
     tidyAtStart('checklists', () => checklists.prune(new Set(((store.get('workspaces') as Workspace[] | undefined) ?? []).map((w) => w.id))))
     // prune() only announces a change; the badge must show what survived the restart either way.
     updateInboxBadge(everyInbox().filter((r) => !r.readAt).length)
+    // After the inbox was tidied: what this finds has its line there.
+    ptyDaemon.onConnection = (up) => void terminalHostLogin.connected(up).catch((error) => console.warn('[terminal-host-login]', error))
+    if (ptyDaemon.connected) ptyDaemon.onConnection(true)
 
     applySessionStatusSetting(store.get('settings') as UserSettings | undefined)
     approvalAlerts.start()
@@ -7921,9 +7923,10 @@ autoUpdater.on('update-downloaded', (info) => {
     sendUpdateStatus('ready', { version: info.version })
 })
 
-autoUpdater.on('error', (err) => {
+autoUpdater.on('error', (err, message) => {
     console.error('Update error:', err)
-    updateReady = false
+    // electron-updater's words for a check that failed: what it downloaded before is still put in
+    if (!message?.startsWith('Cannot check for updates')) updateReady = false
     sendUpdateStatus('error', { message: err.message })
 })
 

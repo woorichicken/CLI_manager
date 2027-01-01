@@ -24,6 +24,8 @@ export function hostLoginEndedInbox(macName: string): string {
 }
 
 export function workingNow({ working, unseen, sessions }: Pick<SessionsToEnd, 'working' | 'unseen' | 'sessions'>): string {
-    if (unseen > 0) return `${working} working now, ${unseen} cannot be told.`
-    return working === 0 ? 'None is working now.' : `${working} of ${sessions} working now.`
+    const seen = `${working} of ${sessions} working now.`
+    if (unseen === 0) return working === 0 ? 'None is working now.' : seen
+    const notSeen = `Whether ${unseen} ${unseen === 1 ? 'session is' : 'sessions are'} working is not known.`
+    return working === 0 ? notSeen : `${seen} ${notSeen}`
 }

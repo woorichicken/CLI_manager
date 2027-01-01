@@ -305,7 +305,11 @@ keychain, new shells included. Only ending the host helps. `src/main/terminalHos
 - **«End all and reopen…»** first says how many sessions end, the app's own shells included, how many of them work, and of
   how many that cannot be told (no screen is read here). A host that does not list them: no number. It ends other Macs'
   sessions here too: left running they would keep the broken host.
-- **Then the host is asked once more**, and nothing ends unless it is still one of an ended login.
+- **Of words not sent yet only the messages that wait in Chat are counted**, as they stand when the dialog is drawn. An
+  answer being written in Work, and what comes in after the button, are lost unsaid. «Terminate All & Quit» counts the
+  same way; only a quit that keeps the sessions asks again when more messages wait by then.
+- **Then, with the histories saved, the host is asked once more**, and nothing ends unless it says again that its login has
+  ended. The app says that nothing was ended; no answer leaves the band and the line where they are, to try again.
 - **The app opens again only after the host's process is gone.** One that stays is said, and the app stays open: started
   again it would be back in it.
 - **An update that is ready** opens the app instead (`quitAndInstall`). Read in electron-updater and not run on an installed

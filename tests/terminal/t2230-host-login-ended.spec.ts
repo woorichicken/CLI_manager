@@ -62,7 +62,7 @@ async function startHost(userData: string, loginEnded: boolean): Promise<void> {
     client.disconnect()
 }
 
-async function launch(loginEnded: boolean, keepSessions = true): Promise<{ c: LaunchResult; home: string; daemonPid: number; othersPid: number }> {
+async function launch(loginEnded: boolean, { keepSessions = true, othersShown = false } = {}): Promise<{ c: LaunchResult; home: string; daemonPid: number; othersPid: number }> {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t2230-'))
     dirs.push(home)
     const tailscale = path.join(home, 'tailscale-status.json')
@@ -70,7 +70,8 @@ async function launch(loginEnded: boolean, keepSessions = true): Promise<{ c: La
     ctx = await launchAppWithWorkspaces(
         [{ id: 'w-t2230', name: 'Shop', path: home, sessions: [{ id: 's-t2230-build', name: 'Checkout build' }, { id: 's-t2230-plan', name: 'Plan' }] }],
         {
-            settings: { keepSessionsAcrossRestarts: keepSessions, controlApi: { enabled: true, port: 0 }, phone: { enabled: true, port: 0 }, showHomeWorkspace: false },
+            config: { sessionsFromOtherMacs: { enabled: othersShown } },
+            settings: { undoSessionEnd: othersShown, keepSessionsAcrossRestarts: keepSessions, controlApi: { enabled: true, port: 0 }, phone: { enabled: true, port: 0 }, showHomeWorkspace: false },
             env: { CLIMANAGER_HOME: path.join(home, 'clim'), CLIMANAGER_PHONE_TAILSCALE_STATUS: tailscale },
             beforeLaunch: (userData) => startHost(userData, loginEnded)
         }
@@ -121,7 +122,7 @@ test('T2230 app: a terminal host of an ended login is named, and «End all and r
         return shot(await openPhone(c), 'phone-390')
     }
     await expect(band).toBeVisible({ timeout: 30_000 })
-    await expect(c.page.getByTestId('host-login-working')).toHaveText('0 working now, 1 cannot be told.')
+    await expect(c.page.getByTestId('host-login-working')).toHaveText('Whether 1 session is working is not known.')
     expect(await hostLoginInHealth(home)).toBe('ended')
     await shot(c.page, 'mac-1200')
     expect(await told(c)).toEqual([['about-mac_this', expect.stringContaining('was logged out while its sessions kept running')]])
@@ -145,8 +146,8 @@ test('T2230 app: a terminal host of an ended login is named, and «End all and r
         g.__answer = 'Cancel'
         g.__asked = []
         dialog.showMessageBox = (async (...args: unknown[]) => {
-            const box = args[args.length - 1] as { buttons: string[]; detail: string }
-            g.__asked.push(box.detail)
+            const box = args[args.length - 1] as { buttons: string[]; message: string; detail: string }
+            g.__asked.push(`${box.message}\n${box.detail}`)
             return { response: box.buttons.indexOf(g.__answer), checkboxChecked: false }
         }) as unknown as typeof dialog.showMessageBox
         app.relaunch = () => process.getBuiltinModule('fs').writeFileSync(file, 'yes')
@@ -154,12 +155,20 @@ test('T2230 app: a terminal host of an ended login is named, and «End all and r
     await c.page.getByTestId('host-login-reopen').click()
     await expect.poll(() => c.app.evaluate(() => (globalThis as unknown as { __asked: string[] }).__asked)).toHaveLength(1)
     const [said] = await c.app.evaluate(() => (globalThis as unknown as { __asked: string[] }).__asked)
-    expect(said).toContain('3 sessions end. 0 working now, 1 cannot be told.')
+    expect(said).toContain('3 sessions end. Whether 1 session is working is not known.')
     expect(said).toContain('1 of them was opened here by other Macs.')
     expect(alive(daemonPid) && alive(othersPid), 'Cancel ends nothing').toBe(true)
 
-    const gone = new Promise((resolve) => c.app.process().once('exit', resolve))
     await c.app.evaluate(() => { (globalThis as unknown as { __answer: string }).__answer = 'End All and Reopen' })
+    process.kill(daemonPid, 'SIGSTOP')
+    await c.page.getByTestId('host-login-reopen').click()
+    await expect.poll(() => c.app.evaluate(() => (globalThis as unknown as { __asked: string[] }).__asked.at(-1)), { timeout: 40_000 }).toContain('Nothing was ended')
+    process.kill(daemonPid, 'SIGCONT')
+    expect(alive(daemonPid) && alive(othersPid), 'a host that gives no answer is left alone').toBe(true)
+    await expect(band, 'and can be tried again').toBeVisible()
+    expect(await told(c)).toHaveLength(1)
+
+    const gone = new Promise((resolve) => c.app.process().once('exit', resolve))
     await c.page.getByTestId('host-login-reopen').click()
     await gone
     expect(fs.existsSync(reopened)).toBe(true)
@@ -169,13 +178,28 @@ test('T2230 app: a terminal host of an ended login is named, and «End all and r
 test('T2230 app: with the switch off the app\'s own shells are counted too, and letting the host go takes the words back', async () => {
     test.skip(BEFORE_ONLY)
     test.setTimeout(90_000)
-    const { c, home } = await launch(true, false)
+    const { c, home } = await launch(true, { keepSessions: false })
     await expect(c.page.getByTestId('host-login-ended')).toBeVisible({ timeout: 30_000 })
     await expect.poll(() => c.page.evaluate(() => window.api.getTerminalHostLoginEnded())).toMatchObject({ ending: { sessions: 3, unseen: 1, fromOtherMacs: 1 } })
     expect((await api(home, 'DELETE', '/v1/sessions/s-t2230-build')).status).toBe(200)
     await expect(c.page.getByTestId('host-login-ended')).toHaveCount(0, { timeout: 15_000 })
     expect(await hostLoginInHealth(home)).toBe('unknown')
     expect(await told(c)).toEqual([])
+})
+
+test('T2230 app: another Mac\'s session that waits for Undo here is in neither number', async () => {
+    test.skip(BEFORE_ONLY)
+    test.setTimeout(90_000)
+    const { c } = await launch(true, { othersShown: true })
+    const counted = () => c.page.evaluate(() => window.api.getTerminalHostLoginEnded())
+    await expect(c.page.getByTestId('host-login-ended')).toBeVisible({ timeout: 30_000 })
+    await expect.poll(() => c.page.evaluate(async () => (await window.api.getWorkspaces()).flatMap((w) => w.sessions.map((s) => s.id))), { timeout: 20_000 }).toContain('s-t2230-theirs')
+    expect(await counted()).toMatchObject({ ending: { sessions: 3, fromOtherMacs: 1 } })
+    await c.page.evaluate(async () => {
+        const held = (await window.api.getWorkspaces()).find((w) => w.sessions.some((s) => s.id === 's-t2230-theirs'))!
+        await window.api.endSessionWithUndo(held.id, 's-t2230-theirs')
+    })
+    expect(await counted()).toMatchObject({ ending: { sessions: 2, fromOtherMacs: 0 } })
 })
 
 test('T2230 a host that is slow to say keeps its sessions, and one that does not go is not taken for gone', async () => {
