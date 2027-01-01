@@ -64,6 +64,7 @@ test('T2253 another Mac keeps it; one whose app would drop it is not sent it', a
     const box = sandbox({ tmux: false, apiForward: true })
     const mini = await owner(box, {})
     let older = false
+    let justReplaced = false
     const posts: string[] = []
     const api = new RemoteControlApi({ sshBinary: path.join(box.bin, 'ssh'), controlDir: path.join(box.root, 'control'), thisMac: 'Book', timeoutMs: 8_000 })
     const calls = new OwnerCalls({
@@ -72,7 +73,7 @@ test('T2253 another Mac keeps it; one whose app would drop it is not sent it', a
             if (request.method === 'POST') posts.push(request.path)
             // an app from before the field reads only the ones it knows
             const { summary, summarySeen, ...known } = JSON.parse(request.body?.toString('utf8') ?? '{}') as Record<string, unknown>
-            const body = older && request.body ? { body: Buffer.from(JSON.stringify(known)) } : {}
+            const body = (older || justReplaced) && request.body ? { body: Buffer.from(JSON.stringify(known)) } : {}
             const answer = await api.forward(host.target, host.name, { ...request, ...body, contentType: 'application/json', client: 'shared' })
             if (!older || !request.path.startsWith('/v1/health')) return answer
             const health = JSON.parse(answer.body.toString('utf8')) as { features: string[] }
@@ -111,6 +112,13 @@ test('T2253 another Mac keeps it; one whose app would drop it is not sent it', a
         expect(await shared.save('m', null, { ...job, name: 'another', summary: 'Mail' }, undefined)).toMatchObject({ ok: false, message: expect.stringMatching(/older CLI Manager/) })
         older = false
         expect(await shared.save('m', id, { summary: null }, undefined)).toMatchObject({ ok: true, value: { cron: { about: 'Read the list of orders.' } } })
+
+        justReplaced = true
+        const dropped = { ok: false, unknown: true, message: 'Mini saved the job without its summary: its app is older. Update it, then save again.' }
+        expect(await shared.save('m', id, { name: 'plan 4', summary: 'Mail the plan', summarySeen: null }, undefined), 'an older app answered the save').toEqual(dropped)
+        expect(mini.crons.list()[0]).toMatchObject({ name: 'plan 4' })
+        expect(await shared.save('m', null, { ...job, name: 'new one', summary: 'Mail the plan' }, undefined)).toEqual(dropped)
+        expect(await shared.save('m', id, { name: 'plan 5', summary: null, summarySeen: null }, undefined), 'none was sent').toMatchObject({ ok: true })
     } finally {
         await mini.stop()
         fs.rmSync(box.root, { recursive: true, force: true })

@@ -118,7 +118,10 @@ export class SharedCrons {
         })
         if (!result.ok) return refusal(result)
         const cron = readOwnerCron(record(result.body).cron)
-        return cron ? { ok: true, value: { cron, runs: cronId === null ? [] : null, rev: cronRev(cron) } } : { ok: false, unknown: true, message: `${this.deps.nameOf(ids.macId)} took it and answered something else. Look at the list.` }
+        if (!cron) return { ok: false, unknown: true, message: `${this.deps.nameOf(ids.macId)} took it and answered something else. Look at the list.` }
+        // its app can be replaced by an older one between the two calls
+        if (summary && !cron.summary) return { ok: false, unknown: true, message: `${this.deps.nameOf(ids.macId)} saved the job without its summary: its app is older. Update it, then save again.` }
+        return { ok: true, value: { cron, runs: cronId === null ? [] : null, rev: cronRev(cron) } }
     }
 
     async choices(macId: unknown): Promise<OwnerAnswer<OwnerCronChoices>> {
