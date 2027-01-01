@@ -379,9 +379,14 @@ function kindOf(dialog: { question: string; hint: string }, options: PromptOptio
  * top to bottom (TerminalMirror.screen).
  */
 export function readPrompt(screen: string[], agent: ConversationAgent): PromptMenu | null {
+    return readDialog(screen, agent)?.menu ?? null
+}
+
+/** The menu, and every row over its options as drawn: `menu.question` is one line of them. */
+export function readDialog(screen: string[], agent: ConversationAgent): { menu: PromptMenu; over: string } | null {
     if (agent === 'codex') {
         const limit = readCodexLimitMenu(screen)
-        if (limit) return limit === 'unsure' ? null : limit
+        if (limit) return limit === 'unsure' ? null : { menu: limit, over: '' }
     }
     // Codex draws no input box of rules and no preview: lines that look like either are its command's
     const below = agent === 'codex' ? screen : belowInputBox(screen)
@@ -396,7 +401,7 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
     const { rows, quoted } = agent === 'claude' ? joinWrappedAskBar(kept.map(clean), kept.map((line) => QUOTE_BAR_ROW.test(line))) : { rows: kept.map(clean), quoted: kept.map((line) => QUOTE_BAR_ROW.test(line)) }
     if (agent === 'claude') {
         const mcp = readMcpConfirm(rows)
-        if (mcp) return mcp
+        if (mcp) return { menu: mcp, over: '' }
     }
     const text = rows.join('\n')
     // the review from 2.1.335 on has no marker of the others: its heading over a «Submit answers» option (4a695796)
@@ -646,7 +651,9 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
     const dialog = hashOf([agent, kind, question, approval ? approval.words : plan ? plan.words : context, options.map((option) => approval ? [option.label, option.description ?? ''].join(' ').trim() : option.label)])
     const signature = hashOf([dialog, selected, submitRow?.selected ?? null])
     const shownPreview = preview && previewLines.length > 0 ? { preview: previewLines } : {}
-    return { agent, kind, question, context, options, multi, ...(submitRow ? { submitRow } : {}), ...(steps ? { steps } : {}), ...shownPreview, answerable, ...(cutDelete ? { deleteCommandCut: true } : {}), dialog, signature, ...(plan ? { plan: { whole: plan.whole, rows: plan.rows, first: plan.first, last: plan.last, fileNameEnd: plan.fileNameEnd } } : {}) }
+    const over = confirm ? '' : rows.slice(edgeFound ? top + 1 : Math.max(0, dialogStart), firstOptionRow).map((line) => line.trim()).join('\n')
+    const menu: PromptMenu = { agent, kind, question, context, options, multi, ...(submitRow ? { submitRow } : {}), ...(steps ? { steps } : {}), ...shownPreview, answerable, ...(cutDelete ? { deleteCommandCut: true } : {}), dialog, signature, ...(plan ? { plan: { whole: plan.whole, rows: plan.rows, first: plan.first, last: plan.last, fileNameEnd: plan.fileNameEnd } } : {}) }
+    return { menu, over }
 }
 
 /**

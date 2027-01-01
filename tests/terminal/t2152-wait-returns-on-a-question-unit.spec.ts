@@ -255,6 +255,27 @@ test('T2152 a Codex question whose choices are only described anew starts its ow
     }
 })
 
+test('T2152 a Codex question of two rows whose first row alone changes starts its own quiet interval', async () => {
+    const h = harness('codex')
+    const question = (first: string) => [
+        '  Question 1/1 (1 unanswered)', `  ${first}`, '  Which one goes first?', '',
+        '  › 1. Left                The first one.', '    2. Right               The other one.',
+        '    3. None of the above   Optionally, add details in notes (tab)', '',
+        '  tab to add notes | enter to submit answer | esc to interrupt'
+    ]
+    try {
+        h.show(question('The files are kept.'))
+        h.redraw()
+        h.schedule(1_200, () => h.show(question('The files are deleted.')))
+        const result = await h.wait()
+        expect(result).toMatchObject({ timedOut: false, session: { awaitingInput: true } })
+        expect(result.lines.join('\n')).toContain('The files are deleted.')
+        expect(result.waitedMs).toBeGreaterThanOrEqual(1_200 + QUIET_MS - 50)
+    } finally {
+        h.dispose()
+    }
+})
+
 for (const [name, separate] of [['in one call', false], ['in a call of its own', true]] as const) {
     test(`T2152 a question just answered does not end the wait ${name}, the next one does`, async () => {
         const h = harness()

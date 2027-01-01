@@ -118,7 +118,7 @@ import type { BotService } from './BotService'
 import type { BotTidyResult, BotUndoResult } from './botMemory'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { hookSaysRunning } from './hookRunning'
-import { readPrompt } from './promptScreen'
+import { readDialog } from './promptScreen'
 import { briefSkips } from './threadBrief'
 import { BrowserError, type BrowserService } from './browser/BrowserService'
 import { openerLabel, type BrowserHolder, type BrowserOpener, type BrowserTab } from '../shared/browser'
@@ -3109,8 +3109,8 @@ export class ControlApiService {
     private openDialog(sessionId: string): string | undefined {
         const agent = this.agentOf(sessionId)
         if ((agent !== 'claude' && agent !== 'codex') || this.deps.mirror.isBehind?.(sessionId)) return undefined
-        const prompt = readPrompt(this.deps.mirror.screen(sessionId), agent)
-        return prompt?.answerable ? [prompt.dialog, ...prompt.options.map((option) => option.description ?? '')].join('\n') : undefined
+        const read = readDialog(this.deps.mirror.screen(sessionId), agent)
+        return read?.menu.answerable ? [read.menu.dialog, read.over, ...read.menu.options.map((option) => option.description ?? '')].join('\n') : undefined
     }
 
     /** `asked`: internal, never from the API. */
