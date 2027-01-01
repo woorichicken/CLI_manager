@@ -7,6 +7,8 @@ function windowInFront(): boolean {
     return document.visibilityState !== 'hidden' && document.hasFocus()
 }
 
+const questionKey = ({ checklistId, itemId, ask }: BotItemView): string => `${checklistId}:${itemId}:${ask?.id ?? ask?.at}`
+
 /**
  * A bot's items on another Mac (decision 0027, 2026-12-20), read while its list is open — once as it opens, then as the
  * bots are (every 20 s, only while the window is in front, and on focus). A closed list asks nothing; main keeps the
@@ -18,6 +20,15 @@ export function useRemoteBotItems(target: { hostId: string; name: string } | nul
     const keyRef = useRef(key)
     keyRef.current = key
     const reads = useRef({ asked: 0, shown: 0 })
+    /** What that Mac took, for the lists asked for before it: one asked for later says it itself. */
+    const marks = useRef(new Map<string, { read: boolean; asked: number }>())
+    const withMarks = useCallback((answer: RemoteBotItems, turn: number): RemoteBotItems => ({
+        ...answer,
+        items: answer.items.map((item) => {
+            const mark = marks.current.get(questionKey(item))
+            return item.ask && mark && turn <= mark.asked ? { ...item, ask: { ...item.ask, readAt: mark.read ? Date.now() : null } } : item
+        })
+    }), [])
 
     const reload = useCallback((wanted?: (list: RemoteBotItems) => boolean) => {
         if (!target) return
@@ -27,23 +38,22 @@ export function useRemoteBotItems(target: { hostId: string; name: string } | nul
             .then((answer) => {
                 if (keyRef.current !== asked || turn < reads.current.shown || (wanted && !wanted(answer))) return
                 reads.current.shown = turn
-                setList(answer)
+                setList(withMarks(answer, turn))
             })
             .catch(() => {})
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [key])
 
-    /** As its Mac took it, until the list is read again. */
     const markRead = useCallback((item: BotItemView, read: boolean) => {
         if (keyRef.current !== key) return
-        setList((shown) => shown && {
-            ...shown,
-            items: shown.items.map((one) => (one.checklistId === item.checklistId && one.itemId === item.itemId && one.ask && one.ask.id === item.ask?.id ? { ...one, ask: { ...one.ask, readAt: read ? Date.now() : null } } : one))
-        })
-    }, [key])
+        const { asked, shown } = reads.current
+        marks.current.set(questionKey(item), { read, asked })
+        setList((now) => now && withMarks(now, shown))
+    }, [key, withMarks])
 
     useEffect(() => {
         setList(null)
+        marks.current.clear()
         if (!key) return
         reload()
         const timer = setInterval(() => { if (windowInFront()) reload() }, REMOTE_BOTS_REFRESH_MS)

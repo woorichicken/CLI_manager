@@ -24,7 +24,7 @@ let questions: any[] = [
     { checklistId: 'c', checklistTitle: 'Poster', itemId: 'b', n: 2, text: 'Print day', question: 'The printer is closed on Friday. Is Thursday fine?', replies: ['Thursday', 'Next week'], askedAt: 2, askId: 'q2' }
 ]
 const posts: any[] = []
-const state = { refuses: false, silent: '', holds: false, held: [] as (() => void)[] }
+const state = { refuses: false, silent: '', holds: false, fails: false, held: [] as (() => void)[] }
 // the page's own limit, forty times sooner
 const limit = AbortSignal.timeout.bind(AbortSignal)
 AbortSignal.timeout = (ms) => limit(ms / 40)
@@ -34,6 +34,7 @@ window.fetch = (async (url: string, init?: RequestInit) => {
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
     const never = () => new Promise<never>((_, no) => init?.signal?.addEventListener('abort', () => no(init.signal!.reason)))
     if (init?.method !== 'POST') {
+        if (state.fails) return json({ error: 'error', message: 'no list' }, 500)
         const answer = json({ questions, upNext: [] })
         if (state.holds) await new Promise<void>((resolve) => state.held.push(resolve))
         return state.silent === 'GET' ? never() : answer
@@ -63,7 +64,7 @@ createRoot(document.getElementById('root')!).render(<Page />)
 `
 
 const SHOTS = process.env.T2249_SHOTS
-interface Probe { posts: unknown[][]; state: { refuses: boolean; silent: string; holds: boolean; held: (() => void)[] } }
+interface Probe { posts: unknown[][]; state: { refuses: boolean; silent: string; holds: boolean; fails: boolean; held: (() => void)[] } }
 let view: ComponentPage
 test.beforeAll(async () => {
     view = await openComponentPage(ENTRY, { appStyles: true })
@@ -159,19 +160,18 @@ test('T2249 one that gets no answer says so and can be pressed again; the others
     expect((await posts()).map(([, body]) => Object.values(body as object).slice(1, 3))).toEqual([['a', true], ['b', true], ['a', true], ['a', false]])
 })
 
-test('T2249 one answered goes when the list comes, also with another marked read meanwhile', async () => {
+test('T2249 one answered goes when the list comes, also with another marked read meanwhile, which stays read', async () => {
     const held = (): Promise<number> => view.page.evaluate(() => (window as unknown as Probe).state.held.length)
-    const release = (i: number): Promise<void> => view.page.evaluate((at) => (window as unknown as Probe).state.held[at](), i)
     await needs().click()
     await expect(mark('b')).toBeVisible()
     await view.page.evaluate(() => { (window as unknown as Probe).state.holds = true })
     await card('a').getByTestId('phone-bot-reply').first().click()
     await expect.poll(held).toBe(1)
+    await view.page.evaluate(() => Object.assign((window as unknown as Probe).state, { holds: false, fails: true }))
     await mark('b').click()
     await expect(mark('b')).toHaveAccessibleName('Mark as unread')
-    await release(0)
+    await view.page.evaluate(() => (window as unknown as Probe).state.held[0]())
     await expect(card('a')).toHaveCount(0)
-    await release(1)
     await expect(mark('b')).toHaveAccessibleName('Mark as unread')
 })
 

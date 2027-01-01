@@ -77,20 +77,26 @@ export function PhoneBotQuestionsSheet({
     }, [onClose])
 
     const reads = useRef({ asked: 0, shown: 0 })
+    /** What the Mac took, for the lists asked for before it: one asked for later says it itself. */
+    const marks = useRef(new Map<string, { read: boolean; asked: number }>())
+    const withMarks = useCallback((listed: PhoneBotQuestion[], turn: number): PhoneBotQuestion[] => listed.map((question) => {
+        const mark = marks.current.get(questionKey(question))
+        return mark && turn <= mark.asked ? { ...question, read: mark.read || undefined } : question
+    }), [])
     const load = useCallback(async (): Promise<void> => {
         const turn = ++reads.current.asked
         try {
             const answer = await getJson<PhoneBotQuestionsResponse>(`${PHONE_API.bots}/${encodeURIComponent(bot)}/questions`)
             if (turn < reads.current.shown) return
             reads.current.shown = turn
-            setQuestions(answer.questions)
+            setQuestions(withMarks(answer.questions, turn))
             setUpNext(answer.upNext)
             setSent(answer.sent ?? [])
             setLoadFailed(false)
         } catch {
             setLoadFailed(true)
         }
-    }, [bot])
+    }, [bot, withMarks])
 
     useEffect(() => {
         void load()
@@ -163,7 +169,9 @@ export function PhoneBotQuestionsSheet({
                 read: !question.read,
                 ...(question.askId ? { askId: question.askId } : {})
             }, { signal: writeLimit() })
-            setQuestions((shown) => shown && shown.map((one) => (questionKey(one) === key ? { ...one, read: question.read ? undefined : true } : one)))
+            const { asked, shown } = reads.current
+            marks.current.set(key, { read: !question.read, asked })
+            setQuestions((now) => now && withMarks(now, shown))
             onAnswered()
         } catch (failure) {
             setNotice(failure instanceof PhoneApiError ? failure.message : "Couldn't mark it — the Mac did not answer.")
