@@ -100,7 +100,7 @@ import { REACHED_MAX,
 import type { TextHooks, TextHookWho } from './TextHooks'
 import type { HookRequest, TextHookResult, TextHooksState, TextHookView } from '../shared/textHooks'
 import type { NoticeSessionView, Notice, NoticeMacs, NoticeTarget, NoticeView } from '../shared/types'
-import { isApiMessage, readApiInputEntries, readSharedApiInput, type ApiInputEntry } from './ApiInputLog'
+import { isApiMessage, isInputPhotoPath, readApiInputEntries, readSharedApiInput, type ApiInputEntry } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, sameAnswer, type AnswerRef, type ItemFilter } from './ChecklistStore'
 import { checklistHeadRev, checklistItemRev, checklistRev, loopRev } from './sharedWorkRows'
 import { ITEM_CHANGED_CODE, type OwnerCallResult, type OwnerRequest } from './OwnerCalls'
@@ -647,6 +647,8 @@ export interface SendInputInput {
     requireForeground?: boolean | 'not-shell'
     /** Internal (bots): asked right before the text is typed; false → 409 superseded and nothing is typed. */
     stillWanted?: () => boolean
+    /** A notice's current target or setting, checked only before the first write. */
+    allowedBeforeWrite?: () => boolean
     /** Nothing goes into a shell the agent left. `known`: nor where the session's Mac does not say, this time, what is in front. */
     holdFromShell?: 'sure' | 'known'
     /** Internal: with `known`, when the answer is due, however long the input waited before it was asked. */
@@ -2090,14 +2092,14 @@ export class ControlApiService {
         return this.firstPrompts.has(sessionId) || this.separatePrompts.has(sessionId) || !!this.deps.starts?.awaitsFirstPrompt(sessionId, NOTICE_STARTUP_WAIT_MS)
     }
 
-    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean; noticeSince?: number; noticeDraft?: NoticeDraft; received?: Received } = {}): Promise<boolean> {
+    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean; noticeSince?: number; noticeDraft?: NoticeDraft; received?: Received; allowedBeforeWrite?: () => boolean } = {}): Promise<boolean> {
         if (options.noticeSince !== undefined && this.firstPromptUnderway(sessionId)) {
             throw inputStopped(AGENT_STARTING_CODE, 'Waiting for the first prompt.', false)
         }
         return this.typeAndSubmit(
             sessionId,
             {
-                text, submit: true, pty: options.pty, received: options.received, holdFromShell: 'sure',
+                text, submit: true, pty: options.pty, received: options.received, holdFromShell: 'sure', allowedBeforeWrite: options.allowedBeforeWrite,
                 ...(options.noticeSince !== undefined ? { noticeSince: options.noticeSince, noticeDraft: options.noticeDraft, refuseDraft: true } : {}),
                 ...(options.appLine ? { appLine: true, requireForeground: 'not-shell' as const } : { reopenWaitMs: REOPEN_REQUEST_MS }),
                 ...(options.botPreamble ? { botPreamble: true, ...(options.otherwise !== undefined ? { otherwise: options.otherwise } : {}) } : {})
@@ -2304,6 +2306,7 @@ export class ControlApiService {
 
         const write = (data: string): void => {
             stillAllowed()
+            if (!written) this.refuseUnwanted(sessionId, { stillWanted: input.allowedBeforeWrite }, agent)
             if (!this.write(sessionId, data, written)) {
                 if (input.checkCronTarget) throw new CronChangedError('refused')
                 throw inputStopped('not_started', 'The terminal for this session is not running.', written)
@@ -2821,6 +2824,7 @@ export class ControlApiService {
         const kind = agent ?? this.findSession(sessionId)?.session.cliToolName ?? this.deps.pendingAgent?.(sessionId)
         // the stored tool name outlives the agent: with only the shell left in front, a command is a shell command
         const boxRead = (kind === 'claude' || kind === 'codex') && (await this.frontIsShell(sessionId)) !== true
+        const pictureInPrompt = boxRead && kind === 'claude' && isInputPhotoPath(text.trim().split(/\r?\n/)[0].trim())
         let started = placeholdersBefore !== null
         const slashMenu = () => boxRead && started && head.startsWith('/')
         const input = async (): Promise<ReturnType<TerminalMirror['inputBox']>> => {
@@ -2862,10 +2866,12 @@ export class ControlApiService {
             workStarted = idleDraft && boxRead && !box.clipped && !box.hiddenAbove && !box.typed.trim() &&
                 this.deps.mirror.screenStatus(sessionId).busy
             const tail = showsTailOf(box, text)
+            const picture = pictureInPrompt && /\[Image #\d+\]/.test(box.typed)
+            // A photo marker can be someone else's draft and cannot justify another Enter.
             // A collapsed paste (including one with a trailing newline swallowed by Codex)
             // still occupies the box. Its character count cannot prove whose text is there.
-            retryUnsafe ||= tail || (kind === 'codex' && box.typed.includes('[Pasted Content '))
-            return tail ? 'unread' : holds(box) ? 'in' : 'gone'
+            retryUnsafe ||= picture || tail || (kind === 'codex' && box.typed.includes('[Pasted Content '))
+            return picture || tail ? 'unread' : holds(box) ? 'in' : 'gone'
         }
         const goneTwice = async (): Promise<boolean> => {
             if ((await readBox()) !== 'gone') return false
@@ -3179,9 +3185,10 @@ export class ControlApiService {
         const host = this.metadataHost(remote.host)
         const macId = this.deps.macRunning?.()
         if (!host || !macId) return
+        const { photoHash: _localPhotoHash, ...sharedEntry } = entry
         await this.forwardToHost(host.hostId, {
             method: 'POST', path: '/v1/sessions/' + encodeURIComponent(sessionId) + '/api-inputs',
-            body: Buffer.from(JSON.stringify({ macId, entry })), contentType: 'application/json',
+            body: Buffer.from(JSON.stringify({ macId, entry: sharedEntry })), contentType: 'application/json',
             client: 'host-sessions', ownApiInput: true
         }).catch(() => undefined)
     }

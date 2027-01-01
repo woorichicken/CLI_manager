@@ -236,6 +236,8 @@ interface CodexParseState {
   skillEvents?: Set<string>;
   activeTurnId?: string;
   emptyFinal?: ConversationTurn;
+  compactCandidate?: { part: ConversationPart; ts: string };
+  beforeTask?: { turns: number; tail?: ConversationTurn; parts: number; done?: ConversationTurn["done"]; end_ts?: string };
 }
 
 /** Complete records are folded once; snapshots detach mutable tools from prior HTTP answers. */
@@ -290,6 +292,31 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
     if (messages.length > 8) messages.shift();
   };
 
+  // Codex 0.178.0 records a manual /compact as an ordinary assistant message, then `compacted`, then closes the
+  // task with a null last_agent_message. A task that answered, including one woken by an earlier tool, can also compact.
+  const foldSummary = (part: ConversationPart, ts: string): void => {
+    const before = state.beforeTask;
+    const summary = messages.at(-1);
+    if (!before || summary?.part !== part || summary.part.phase === "final_answer") return;
+    // after a stopped, failed or silent turn an older answer would pass for that turn's: the summary stays there
+    const last = before.tail?.parts[before.parts - 1];
+    const compacted = last?.kind === "compact";
+    const answered = before.done && !before.done.noReply && last?.kind === "text" && last.phase !== "commentary";
+    if (!compacted && !answered) return;
+    const added = [...(before.tail?.parts.slice(before.parts) ?? []), ...turns.slice(before.turns).flatMap((turn) => turn.parts)];
+    if (!added.includes(summary.part) || !added.every((part) => part === summary.part || part.kind === "thinking")) return;
+    turns.length = before.turns;
+    if (before.tail) {
+      before.tail.parts.length = before.parts;
+      before.tail.done = before.done;
+      before.tail.end_ts = before.end_ts;
+    }
+    const row: ConversationPart = { kind: "compact", text: summary.text };
+    if (compacted) before.tail!.parts.push(row);
+    else turns.push({ role: "user", ts: ts || null, parts: [row] });
+    messages.pop();
+  };
+
   const write = (text: string): void => {
     for (const entry of entries(text)) {
       const payload = record(entry.payload);
@@ -311,16 +338,23 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
           }
         }
         if (payload.type === "task_started") {
+          state.compactCandidate = undefined;
+          const tail = turns.at(-1);
+          state.beforeTask = { turns: turns.length, tail, parts: tail?.parts.length ?? 0, done: tail?.done, end_ts: tail?.end_ts };
           state.emptyFinal = undefined;
           state.startedAt = string(payload.started_at) || ts;
           state.activeTurnId = string(payload.turn_id) || undefined;
         }
         if (payload.type === "task_complete" || payload.type === "turn_aborted") {
-          const turn = turns.at(-1);
           // the turn-end line (fb-1205 ddb24d92): a turn that ran to its end, not a stopped or failed one, nor
           // another turn's completion (a sub-agent's) — `duration_ms` since Codex 0.17x, else from its start
           const ownTurn = !state.activeTurnId || !payload.turn_id || payload.turn_id === state.activeTurnId;
           if (!ownTurn) continue;
+          const compact = state.compactCandidate;
+          if (compact && payload.type === "task_complete" && payload.error == null && payload.last_agent_message === null) foldSummary(compact.part, compact.ts);
+          state.compactCandidate = undefined;
+          state.beforeTask = undefined;
+          const turn = turns.at(-1);
           if (turn?.role === "assistant" && ts) turn.end_ts = ts;
           const silent = turn && turn === state.emptyFinal && state.startedAt &&
             (!state.activeTurnId || payload.turn_id === state.activeTurnId) &&
@@ -362,6 +396,11 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
             payload.phase === "commentary" || payload.phase === "final_answer" ? payload.phase : undefined);
         }
         continue;
+      }
+      if (entry.type === "compacted" && state.beforeTask) {
+        const summary = messages.at(-1);
+        state.compactCandidate = summary?.role === "assistant" && string(payload.message).endsWith(`\n${summary.text}`)
+          ? { part: summary.part, ts } : undefined;
       }
       if (entry.type !== "response_item") continue;
       if (payload.type === "message") {
@@ -412,6 +451,7 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
         assistant(ts).parts.push(part);
         if (typeof payload.call_id === "string") tools.set(payload.call_id, part);
       } else if (payload.type === "function_call_output" || payload.type === "custom_tool_call_output") {
+        state.beforeTask = undefined;
         const tool = tools.get(string(payload.call_id));
         if (!tool) continue;
         const output = contentText(payload.output);

@@ -25,7 +25,7 @@ export interface NoticeDeliveryDeps {
     /** The other Macs, which type into their own sessions (decision 0034). */
     macs?(): NoticeMac[]
     /** ConversationService.deliverNotice */
-    attempt(sessionId: string, text: string, quietMs: number): Promise<NoticeAttempt>
+    attempt(sessionId: string, text: string, quietMs: number, allowedBeforeWrite?: () => boolean): Promise<NoticeAttempt>
     /** A line went into a session (the Chat marks it as a notice). */
     onTyped?(sessionId: string, text: string, at: number, notice: Notice): void
     /** The app is quitting: what is being typed ends, nothing new begins. */
@@ -235,10 +235,17 @@ export class NoticeDelivery {
         if (!fresh) return false
         if (job.kind === 'notice' && !noticeActive(fresh, this.now())) return false
         const line = job.kind === 'notice' ? noticeLine(fresh) : releaseLine(fresh)
+        const version = fresh.updatedAt
+        const allowedBeforeWrite = job.kind === 'notice' ? () => {
+            const current = store.get(job.notice.id)
+            const session = this.deps.sessions().find(({ id }) => id === job.sessionId)
+            return !!current && current.updatedAt === version && noticeActive(current, this.now()) &&
+                !!session?.agent && targetMatches(current.target, session)
+        } : undefined
         const typedAt = this.now().getTime()
         let result: NoticeAttempt
         try {
-            result = await this.deps.attempt(job.sessionId, line, this.deps.quietMs ?? NOTICE_QUIET_MS)
+            result = await this.deps.attempt(job.sessionId, line, this.deps.quietMs ?? NOTICE_QUIET_MS, allowedBeforeWrite)
         } catch (error) {
             console.warn('[notices] delivery failed', job.sessionId, error)
             result = { status: 'waiting', reason: 'failed' }

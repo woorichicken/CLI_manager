@@ -39,7 +39,8 @@ async function readWords(id: string): Promise<Reading> {
     const snapshot = await window.api.getConversation(id, TURNS_READ, { work: true })
     if (!snapshot || snapshot.unavailable || snapshot.catchingUpWith) return { words: '' }
     const tail = snapshot.turns.at(-1)
-    if (tail?.role === 'user' && !tail.done?.noReply && tail.via?.client !== 'notice') return { words: '' }
+    const compacted = snapshot.agent === 'codex' && !!tail?.parts.every((part) => part.kind === 'compact')
+    if (tail?.role === 'user' && !compacted && !tail.done?.noReply && tail.via?.client !== 'notice') return { words: '' }
     return { words: lastWordsOf(snapshot), ...(snapshot.work && { work: snapshot.work }) }
 }
 

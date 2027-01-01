@@ -298,7 +298,7 @@ export interface ConversationServiceDeps {
      * `pty`: the terminal it is for, refused `disconnected` in any other.
      * `received`: when it was sent, before the checks made here, and the conversation open then.
      */
-    type(id: string, text: string, allowed?: () => boolean, agent?: ChatAgent, options?: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean; noticeSince?: number; noticeDraft?: NoticeDraft; received?: Received }): Promise<boolean>
+    type(id: string, text: string, allowed?: () => boolean, agent?: ChatAgent, options?: { botPreamble?: boolean; otherwise?: string; pty?: unknown; appLine?: boolean; noticeSince?: number; noticeDraft?: NoticeDraft; received?: Received; allowedBeforeWrite?: () => boolean }): Promise<boolean>
     /**
      * Which program the terminal's shell runs now (its child processes), null when only the shell is
      * there. A queued message goes only to the program it was queued for: once the agent exits, its
@@ -2156,7 +2156,7 @@ export class ConversationService {
      * message that does not go is never typed again). A line still in the box is `left`. If we lost sight of it
      * the outcome is `unknown`. Neither permits typing another copy.
      */
-    async deliverNotice(sessionId: string, text: string, quietMs: number, options: { appLine?: boolean } = {}): Promise<NoticeAttempt> {
+    async deliverNotice(sessionId: string, text: string, quietMs: number, options: { appLine?: boolean; allowedBeforeWrite?: () => boolean } = {}): Promise<NoticeAttempt> {
         const received = this.received(sessionId)
         const noticeSince = options.appLine ? undefined : received.at
         const wait = (reason: NoticeWaitReason): NoticeAttempt => ({ status: 'waiting', reason })
@@ -2192,6 +2192,7 @@ export class ConversationService {
                     const code = (error as { code?: string }).code
                     if (code === OUTCOME_UNKNOWN_CODE) return { status: 'unknown' } as const
                     if (wasTyped(error)) return { status: 'left' } as const
+                    if (code === 'superseded') return { status: 'gone' } as const
                     if (code === 'awaiting_input' || code === 'input_busy') return wait(code)
                     if (code === 'exited') return wait('exited')
                     if (code === SCREEN_BEHIND_CODE) return wait('screen_behind')

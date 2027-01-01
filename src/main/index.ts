@@ -19,6 +19,7 @@ import { access, lstat, open, realpath } from 'fs/promises'
 import { exec, execFile, execFileSync } from 'child_process'
 import { createHash } from 'crypto'
 import { promisify } from 'util'
+import { setTimeout as delay } from 'node:timers/promises'
 import os from 'os'
 import { rgPath } from '@vscode/ripgrep'
 
@@ -2249,6 +2250,14 @@ const botWebhooks = new BotWebhooks({
     wake: async (bot, text, stillWanted) => (await botService.wake(bot, text, 'webhook', { client: 'webhook' }, { stillWanted })).promptSent,
     changed: () => broadcast('bot-webhooks-changed', null)
 })
+/** A hidden Autocron session that can be closed: its conversation can be resumed, and its input holds no unsent words. */
+const closableCronSession = (sessionId: string): { found: TerminalSession; agent: CronRunConversation['agent']; id: string } | null => {
+    const found = ((store.get('workspaces') as Workspace[] | undefined) ?? [])
+        .flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
+    const agent = found?.cliToolName
+    if (!found?.cliSessionId || (agent !== 'claude' && agent !== 'codex') || !CONVERSATION_ID.test(found.cliSessionId)) return null
+    return controlApiService.hasDraft(sessionId, agent) ? null : { found, agent, id: found.cliSessionId }
+}
 const cronService: CronService = new CronService({
     store: cronStore,
     bots: {
@@ -2268,6 +2277,7 @@ const cronService: CronService = new CronService({
     },
     background: {
         hiddenSessionIds: () => controlApiService.hiddenSessionIds(),
+        recentTurns: async (sessionId) => (await conversationService.getConversation(sessionId, FINISHED_ANSWER_TURNS)).turns,
         state: (sessionId) => {
             if (!terminalMirror.has(sessionId)) return { kind: 'gone' }
             if (terminalMirror.hasExited(sessionId)) return { kind: 'idle', since: terminalMirror.lastOutputAt(sessionId) }
@@ -2283,14 +2293,15 @@ const cronService: CronService = new CronService({
         },
         discard: async (sessionId) => conversationService.hasConversation(sessionId) !== true && controlApiService.closeIfUntouched(sessionId),
         reveal: (sessionId) => void controlApiService.revealSession(sessionId),
+        hasDelegatedWork: (sessionId) => !!closableCronSession(sessionId) && !terminalMirror.hasExited(sessionId)
+            && finishedSessions?.hasDelegatedWork(sessionId) === true,
+        agentLeft: async (sessionId) => (await terminalManager.foregroundKind(sessionId)).kind !== 'shell',
         close: (sessionId) => {
-            const found = ((store.get('workspaces') as Workspace[] | undefined) ?? [])
-                .flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
-            const agent = found?.cliToolName
-            if (!found?.cliSessionId || (agent !== 'claude' && agent !== 'codex') || !CONVERSATION_ID.test(found.cliSessionId)) return null
-            if (controlApiService.hasDraft(sessionId, agent)) return null
+            const closable = closableCronSession(sessionId)
+            if (!closable) return null
+            const { found, agent, id } = closable
             const conversation: CronRunConversation = {
-                agent, id: found.cliSessionId, cwd: found.cwd, name: found.name,
+                agent, id, cwd: found.cwd, name: found.name,
                 ...(found.cliCommand ? { command: savedCommandOf(found) ?? found.cliCommand } : {}),
                 ...(claudeHomeOf(found) ? { claudeConfigDir: claudeHomeOf(found) } : {})
             }
@@ -2502,6 +2513,7 @@ const conversationService: ConversationService = new ConversationService({
         const remote = sessionById(id)?.remote
         const owed = remote?.hostOwned ? remoteBots.owedPreamble(remote.host, id) : null
         if (!owed) return controlApiService.typeForChat(id, text, allowed, agent, options)
+        if (options?.allowedBeforeWrite?.() === false) throw new ControlApiError(409, 'superseded', 'This notice no longer applies.')
         if (allowed && !allowed()) throw new ControlApiError(401, 'revoked', 'This device was disconnected from the Mac.')
         try {
             return await remoteBots.sendOwed(owed, id, text)
@@ -2536,7 +2548,7 @@ noticeDelivery = new NoticeDelivery({
     store: notices,
     sessions: noticeSessionInfos,
     macs: () => noticeShare?.macs() ?? [],
-    attempt: (sessionId, text, quietMs) => conversationService.deliverNotice(sessionId, text, quietMs),
+    attempt: (sessionId, text, quietMs, allowedBeforeWrite) => conversationService.deliverNotice(sessionId, text, quietMs, { allowedBeforeWrite }),
     holding: () => quitPhase === 'ending' || quitPhase === 'ended',
     // the Chat shows the line as a notice, not as something the person typed there
     onTyped: (sessionId, text, at, notice) => {
@@ -2585,7 +2597,7 @@ finishedSessions = new FinishedSessions({
         const said = maskSecretLines([firstAnswerLine(answer?.text ?? '')], { homeDir: os.homedir(), username: currentUsername() }).lines.join(' ')
         return { text: said, ...(answer?.error ? { error: true } : {}) }
     },
-    attempt: (sessionId, text, quietMs) => conversationService.deliverNotice(sessionId, text, quietMs, { appLine: true }),
+    attempt: (sessionId, text, quietMs, allowedBeforeWrite) => conversationService.deliverNotice(sessionId, text, quietMs, { appLine: true, allowedBeforeWrite }),
     onTyped: (parent, text, children, at) => {
         const only = children.length === 1 ? children[0] : undefined
         noteApiInput(parent, text, { ...(only ? { callerId: only, callerName: sessionNameOf(only) } : {}), client: FINISHED_CLIENT }, at)
@@ -2767,6 +2779,7 @@ function isPhoneRow(sessionId: string): boolean {
 }
 
 // Phone connection (Settings › Phone): a second server, off by default, set up once the app is ready.
+const PHONE_END_SCREEN_MS = 2500
 let phone: PhoneSetup | null = null
 
 // Sidebar status dots read from the screen mirrors (Settings > Sidebar). Off by default;
@@ -7356,6 +7369,21 @@ app.whenReady().then(async () => {
         },
         // decision 0009 amendment 2026-12-02: the phone writes the memo the Mac's pad keeps
         writeMemo: (id, pages) => controlApiService.setSessionMemo(id, pages),
+        endLoss: async (id) => {
+            const session = sessionById(id)
+            if (!session || session.remote || session.fromOtherMac || session.bot || terminalMirror.hasExited(id)) return null
+            const agent = sessionAgentName(session) ?? agentOfCommand(session.initialCommand) ?? undefined
+            const readDraft = async (): Promise<boolean | 'unread'> => {
+                if (await controlApiService.onlyShellLeft(id).catch(() => false)) return false
+                const caughtUp = await terminalMirror.flush(id).catch(() => false)
+                return caughtUp ? controlApiService.hasDraft(id, agent) : 'unread'
+            }
+            const draft = agent ? await Promise.race([
+                readDraft(),
+                delay(PHONE_END_SCREEN_MS, 'unread' as const, { ref: false })
+            ]) : false
+            return { draft, queued: conversationService.hasQueuedWork(id) }
+        },
         // f683eafe r2: the phone's End session is the Control API's close — the sidebar's row, the
         // store, the relations and the inbox go the same way; nothing is handed over
         endSession: (id, by) => {

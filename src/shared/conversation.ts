@@ -89,6 +89,8 @@ export interface ConversationTurn {
     /** Last recorded assistant activity, never the next user's timestamp. */
     end_ts?: string
     parts: ConversationPart[]
+    /** Hashes of the verified Claude image source paths, in recorded order. */
+    inputImageHashes?: string[]
     codexOriginalWords?: TurnWords
     /**
      * When the turn finished and how long it took. Claude: its turn-end record (`turn_duration`). Codex: a turn's
