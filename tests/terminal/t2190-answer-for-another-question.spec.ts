@@ -7,7 +7,7 @@ import { SMALL_CHAT } from './fixtures/small-chat-page'
 
 /**
  * T2190 — Words begun for one question do not answer the next by themselves: they stay in the card's field, and the first
- * press there only says that the question changed. Back at their own question, or when only the highlight, the ticks or the
+ * press there only says that the question changed, each time it is come to. Questions are told apart by what the card shows. Back at their own question, or when only the highlight, the ticks or the
  * line breaks of it changed, they go at once; a plan whose table is drawn in another shape may be asked about once. The card
  * keeps them as long as it is drawn, no longer.
  */
@@ -74,6 +74,20 @@ test('T2190 to the next question, told there, and back: the words go at once', a
     await expect.poll(sent).toEqual([{ signature: 's', customText: 'Two pages' }])
 })
 
+test('T2190 told of a question, gone to a third and back at it: told again', async () => {
+    await open('?place=mac&question')
+    await field().fill('Two pages')
+    for (const round of [1, 2]) {
+        await askSecond()
+        await expect(error()).toHaveCount(0)
+        await field().press('Enter')
+        await expect(error()).toHaveText(CHANGED)
+        await ask({ dialog: 'd3', signature: `s3-${round}`, question: 'Who signs it?' })
+        await expect(view.page.getByTestId('chat-prompt-question')).toHaveText('Who signs it?')
+    }
+    expect(await sent()).toEqual([])
+})
+
 test('T2190 the same question drawn again, its highlight or ticks moved: the words stay and go at once', async () => {
     await open('?place=mac&question&multi')
     await field().fill('Two pages')
@@ -86,7 +100,9 @@ test('T2190 the same question drawn again, its highlight or ticks moved: the wor
     await expect.poll(sent).toEqual([{ signature: 'again', optionIndices: [], customText: 'Two pages' }])
 })
 
-const planAt = (name: string): { signature: string; context: string[] } => readPrompt(fs.readFileSync(path.join(__dirname, 'fixtures', 'prompts', 'claude-2.1.358-plan', `${name}.txt`), 'utf8').replace(/\n$/, '').split('\n'), 'claude')!
+type Read = { signature: string; context: string[]; options: { label: string; description?: string }[] }
+const readAt = (file: string, redraw = (screen: string): string => screen): Read => readPrompt(redraw(fs.readFileSync(path.join(__dirname, 'fixtures', 'prompts', `${file}.txt`), 'utf8').replace(/\n$/, '')).split('\n'), 'claude')!
+const planAt = (name: string): Read => readAt(`claude-2.1.358-plan/${name}`)
 
 const askPlan = async (name: string): Promise<string> => {
     const plan = planAt(name)
@@ -145,6 +161,22 @@ test('T2190 what was last said is what shows: the change over an older refusal o
     await field().press('Enter')
     await expect.poll(sent).toHaveLength(3)
     expect((await sent()).at(-1)).toEqual({ signature: 's2', customText: 'Two pages' })
+})
+
+test('T2190 option names that wrap in a narrow terminal leave it the same question', async () => {
+    const redraw = (first: string, second: string) => (screen: string): string => screen.replace(/1\. 금요일 배포$/m, `1. ${first}`).replace(/2\. 행사 뒤로$/m, `2. ${second}`)
+    const wide = readAt('claude-2.1.351-ask-long-100', redraw('Ship on Friday evening and look again on Monday', 'Wait until the sale is over and ship then\n       The sale ends on Sunday'))
+    const narrow = readAt('claude-2.1.351-ask-long-44', redraw('Ship on Friday evening and look\n       again on Monday', 'Wait until the sale is over and\n       ship then\n       The sale ends on Sunday'))
+    expect(wide.options[0]).toMatchObject({ label: 'Ship on Friday evening and look again on Monday' })
+    expect(narrow.options[0]).toMatchObject({ label: 'Ship on Friday evening and look', description: 'again on Monday' })
+    await open('?place=mac&question')
+    await ask(wide)
+    await expect(view.page.getByText('look again on Monday', { exact: false })).toBeVisible()
+    await field().fill('Two pages')
+    await ask(narrow)
+    await expect(view.page.getByText('again on Monday', { exact: true })).toBeVisible()
+    await field().press('Enter')
+    await expect.poll(sent).toEqual([{ signature: narrow.signature, customText: 'Two pages' }])
 })
 
 test('T2190 words written anew for the next question go at once', async () => {

@@ -9,7 +9,7 @@ const APPROVAL_SETTLE_MS = 400
 const QUESTION_CHANGED = 'The question changed while you were typing — send again to answer this one.'
 
 function wordsAsked({ kind, question, context, options }: PromptMenu): string {
-    return JSON.stringify([kind, question, context.join(''), options.map(({ label, description }) => [label, description])]).replace(/\s+/g, '')
+    return JSON.stringify([kind, question, context.join(''), options.map(({ label, description = '' }) => label + description)]).replace(/\s+/g, '')
 }
 
 function onlyTheFirstClick(event: MouseEvent): void {
@@ -77,6 +77,7 @@ export function PromptCard({
     const asked = wordsAsked(prompt)
     const [begunFor, setBegunFor] = useState(asked)
     const [toldOf, setToldOf] = useState<string | null>(null)
+    useLayoutEffect(() => setToldOf(null), [asked])
     const isForAnother = customText.trim() !== '' && begunFor !== asked
     const [toldSincePick, setToldSincePick] = useState(false)
     useEffect(() => setToldSincePick(false), [pickProblem])
