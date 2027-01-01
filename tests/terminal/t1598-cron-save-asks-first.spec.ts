@@ -1,4 +1,7 @@
 import { test, expect } from '@playwright/test'
+import { CronService, type CronServiceDeps } from '../../src/main/CronService'
+import { CronStore } from '../../src/main/CronStore'
+import { OwnerCalls, type OwnerCallsDeps } from '../../src/main/OwnerCalls'
 import { openComponentPage, type ComponentPage } from './fixtures/component-page'
 
 /**
@@ -18,8 +21,11 @@ let job = opened
 const did = []
 Object.assign(window, {
     did,
+    refusal: '',
     change: (part) => { job = { ...job, ...part } },
     api: {
+        getOwnerCronChoices: async () => ({ ok: true, value: { folders: [], bots: [], loops: [] } }),
+        saveOwnerCron: async () => ({ ok: false, message: window.refusal }),
         listBots: async () => ({ bots: [], root: '' }),
         updateCron: async (id, input, seen) => {
             if (input.cwd !== job.cwd) return { success: false, error: 'cwd: there is no folder ' + input.cwd + ' on this Mac' }
@@ -34,6 +40,8 @@ function Page() {
     const [saved, setSaved] = useState('')
     const [loops, setLoops] = useState([])
     Object.assign(window, { loopsCame: () => setLoops([{ id: 'l1', name: 'Loop 1' }]) })
+    const studio = { id: 'mac-studio', name: 'studio', hostIds: ['h'], direct: true, reachable: true, older: false, asOf: null }
+    if (location.search) return <CronForm loopProjects={[]} macs={[studio]} onCancel={() => {}} onSaved={() => {}} />
     return <><p id="saved">{saved}</p><CronForm initial={opened} loopProjects={loops} onCancel={() => setSaved('cancelled')} onSaved={(cron) => setSaved(cron.id)} /></>
 }
 createRoot(document.getElementById('root')).render(<Page />)
@@ -139,4 +147,39 @@ test('a folder that is not there is named as the field is', async () => {
     await save().click()
     await expect(error()).toHaveText('Folder: there is no /no/such on this Mac')
     expect(await did()).toEqual([])
+})
+
+test("another Mac's refusal says the folder as the field does, and that Mac once", async () => {
+    const there = new CronService({
+        store: new CronStore({ get: () => undefined, set: () => {} } as never), hasFolder: () => false, apiOn: () => true, loops: () => ({ projects: [], sessions: [] })
+    } as unknown as CronServiceDeps)
+    const calls = new OwnerCalls({
+        apiOn: () => true, nameOf: () => 'studio', readAgain: async () => {},
+        hostOf: () => ({ host: { hostId: 'h', target: 'studio', name: 'studio' }, reachable: true, older: false }),
+        call: async (_: unknown, request: { body?: Buffer }) => {
+            const made = there.create(JSON.parse(request.body!.toString()), 'api')
+            return { status: 400, headers: {}, body: Buffer.from(JSON.stringify({ error: { code: 'bad_cron', message: made.ok ? '' : made.message } })) }
+        }
+    } as unknown as OwnerCallsDeps)
+    const job = { name: 'Morning plan', schedule: '0 8 * * *', agent: 'claude', prompt: 'plan' }
+    const url = view.page.url()
+    try {
+        await view.page.goto(`${url}?mac`)
+        await view.page.getByTestId('autocron-mac').selectOption('mac-studio')
+        await name().fill('Morning plan')
+        await view.page.getByTestId('autocron-prompt').fill('plan')
+        for (const [cwd, before, shown] of [
+            ['/no/such', 'studio: cwd: there is no folder /no/such on this Mac', 'Folder: there is no /no/such on studio'],
+            ['', 'studio: a "new" job needs cwd (the folder to open the session in)', 'studio: a "new" job needs a folder to open the session in']
+        ]) {
+            const answer = await calls.ask('mac-studio', { method: 'POST', path: '/v1/crons', body: { ...job, cwd } })
+            expect(answer).toMatchObject({ ok: false, message: before })
+            await view.page.evaluate((refusal) => Object.assign(window, { refusal }), before)
+            await view.page.getByTestId('autocron-cwd').fill(cwd)
+            await save().click()
+            await expect(error()).toHaveText(shown)
+        }
+    } finally {
+        await view.page.goto(url)
+    }
 })

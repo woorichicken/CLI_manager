@@ -264,6 +264,7 @@ export function PromptCard({
                                     event.preventDefault()
                                     event.stopPropagation()
                                 }
+                                if (event.key === 'Enter' && event.repeat) event.preventDefault()
                             }}
                             onSubmit={(event) => {
                                 event.preventDefault()

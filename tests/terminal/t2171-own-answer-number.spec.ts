@@ -57,7 +57,24 @@ test('T2171 while an answer is on its way its field takes no words: the number s
     await expect(view.page.getByTestId('chat-prompt-custom-input')).toBeDisabled()
     await type('3')
     await expect(box()).toHaveValue('3')
-    await expect(view.page.getByTestId('chat-composer-note')).toContainText('Answer the question above first')
+    await expect(view.page.getByTestId('chat-composer-note')).toHaveText('The card is still sending an answer. Your number is still here.')
+})
+
+test('T2171 Enter held down goes to the field and does not send the words half written there', async () => {
+    await open('?place=mac&question')
+    const field = view.page.getByTestId('chat-prompt-custom-input')
+    await field.fill('Two pa')
+    await box().fill('3')
+    await box().press('End')
+    for (let press = 0; press < 4; press++) await view.page.keyboard.down('Enter')
+    await expect(field).toBeFocused()
+    await view.page.keyboard.up('Enter')
+    await view.page.waitForTimeout(300)
+    await expect(field).toHaveValue('Two pa')
+    expect(await sent()).toEqual([])
+    await view.page.keyboard.type('ges')
+    await view.page.keyboard.press('Enter')
+    await expect.poll(sent).toEqual([{ signature: 's', customText: 'Two pages' }])
 })
 
 test('T2171 the other numbers pick their option as before, one that is not there is refused', async () => {

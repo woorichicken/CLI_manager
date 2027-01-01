@@ -25,7 +25,7 @@ import { ownerCronKey, useSharedCrons } from '../../hooks/useSharedCrons'
 
 function inFormWords(error: string, macName: string): string {
     return error
-        .replace(/^cwd: there is no folder (.*) on this Mac$/s, (_, folder: string) => `Folder: there is no ${folder} on ${macName || 'this Mac'}`)
+        .replace(/^(?:(.+?): )?cwd: there is no folder (.*) on this Mac$/s, (_, owner: string | undefined, folder: string) => `Folder: there is no ${folder} on ${macName || owner || 'this Mac'}`)
         .replace('needs cwd (the folder to open the session in)', 'needs a folder to open the session in')
 }
 
