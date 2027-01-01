@@ -76,7 +76,7 @@ import { CLISessionTracker } from './CLISessionTracker'
 import { codexResumeFromArgv, CodexSessionLocator, type CodexLink } from './CodexSessionLocator'
 import { AgentConversations, AgentConversationError } from './agentConversations'
 import { agentResumeInput, claudeCommandsOf, decideAgentCommand, inClaudeHome, newSessionOpensInChat, opencodeInitialAfterNew, preferredSessionView, savedClaudeCommand } from '../shared/agentCommand'
-import { screenBackground } from './screenLines'
+import { listsAgyTasks, screenBackground } from './screenLines'
 import type { AgentConversationConnectInput } from '../shared/conversation'
 import { LoopManager } from './LoopManager'
 import { HookInstaller, hookIntegrationAllowed } from './HookInstaller'
@@ -2588,6 +2588,9 @@ noticeDelivery = new NoticeDelivery({
 })
 
 const FINISHED_ANSWER_TURNS = 20
+/** How old a process list may be for a screen that has not changed since. */
+const SHELLS_LOOK_MS = 30_000
+const openConversation = (id: string): string | undefined => liveClaudeConversation(id) ?? sessionById(id)?.cliSessionId
 const finishedActivity = (id: string): FinishedActivity => {
     if (terminalMirror.hasExited(id)) return 'exited'
     if (!terminalManager.hasTerminal(id) || agentStarts.awaitsFirstPrompt(id)) return 'starting'
@@ -2616,11 +2619,15 @@ finishedSessions = new FinishedSessions({
     activity: (id) => ({ state: finishedActivity(id), changedAt: terminalMirror.lastScreenChangeAt(id) ?? terminalMirror.lastOutputAt(id) }),
     waitsForAgents: (id) => terminalMirror.showsRunningAgents(id),
     queued: (id) => conversationService.hasQueuedWork(id),
-    lastWords: async (id, since) => {
-        const { turns } = await conversationService.getConversation(id, FINISHED_ANSWER_TURNS)
-        const answer = finishedAnswer(turns, since)
-        const said = maskSecretLines([firstAnswerLine(answer?.text ?? '')], { homeDir: os.homedir(), username: currentUsername() }).lines.join(' ')
-        return { text: said, ...(answer?.error ? { error: true } : {}) }
+    agentGone: async (id, changedAt) => (await terminalManager.shellsLeft(Math.min(SHELLS_LOOK_MS, Date.now() - changedAt))).has(id),
+    conversation: openConversation,
+    lastWords: async (id, since, givenIn) => {
+        const { turns, conversationId, unavailable } = await conversationService.getConversation(id, FINISHED_ANSWER_TURNS)
+        const moved = !!givenIn && !!conversationId && conversationId !== givenIn && conversationId === openConversation(id) && !unavailable
+        const answer = finishedAnswer(turns, since, moved)
+        const said = maskSecretLines([answer?.byApp ? answer.text : firstAnswerLine(answer?.text ?? '')], { homeDir: os.homedir(), username: currentUsername() }).lines.join(' ')
+        const taskRuns = sessionById(id)?.cliToolName === 'agy' && listsAgyTasks(terminalMirror.screen(id))
+        return { text: said, ...(answer?.error ? { error: true } : {}), ...(answer?.byApp ? { byApp: true } : {}), ...(taskRuns ? { taskRuns } : {}) }
     },
     attempt: (sessionId, text, quietMs, allowedBeforeWrite) => conversationService.deliverNotice(sessionId, text, quietMs, { appLine: true, allowedBeforeWrite }),
     onTyped: (parent, text, children, at) => {

@@ -20,7 +20,7 @@ test('T2201 the turn is marked, keeps its two tools, and is told once as finishe
     expect(turns.map((turn) => turn.role)).toEqual(['user', 'assistant'])
     expect(turns[1].done).toMatchObject({ ms: 276, noReply: true })
     expect(turns[1].parts.map((part) => part.kind)).toEqual(['tool', 'tool'])
-    expect(finishedAnswer(turns, 0)).toEqual({ text: 'Finished with no reply.' })
+    expect(finishedAnswer(turns, 0)).toEqual({ text: 'Finished with no reply.', byApp: true })
 })
 
 test('T2201 a refusal in the hook\'s JSON, which names no command, counts too', () => {
