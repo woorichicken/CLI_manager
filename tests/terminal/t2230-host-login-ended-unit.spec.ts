@@ -84,6 +84,11 @@ test('T2230 right before all is ended the host is asked again: only one that is 
     expect(slow.told, 'no answer takes nothing back').toEqual(['ended'])
     expect(await slow.login.stillEnded(), 'and it can be tried again').toBe(true)
 
+    const notJudged = watch([null, null, null, '501'])
+    await notJudged.login.connected(true)
+    expect(await notJudged.login.stillEnded(), 'one answer is not enough for a host that was not judged yet').toBe(false)
+    expect(notJudged.told).toEqual([])
+
     const letGo = watch(['501'])
     await letGo.login.connected(true)
     const asked = letGo.login.stillEnded()
@@ -91,19 +96,27 @@ test('T2230 right before all is ended the host is asked again: only one that is 
     expect(await asked).toBe(false)
 })
 
-test('T2230 the host is asked last before it is ended, and the app opens again only after it is gone; else it says why', async () => {
-    const run = async (stillEnded: boolean, hostEnds: boolean): Promise<string[]> => {
+test('T2230 nothing is touched before the host says so again, and nothing is waited for between the save and the end', async () => {
+    const run = async ({ stillEnded = true, knownEnded = true, hostEnds = true }): Promise<string[]> => {
         const done: string[] = []
-        const step = (name: string) => async () => void done.push(name)
+        const waited = () => new Promise<void>((resolve) => setImmediate(resolve))
         await endAllAndReopen({
-            saveHistory: step('save'), stillEnded: async () => { done.push('ask'); return stillEnded }, endHost: async () => { done.push('end host'); return hostEnds },
-            stay: ({ message }) => done.push(message), endRest: step('end rest'), open: () => done.push('open')
+            stillEnded: async () => { await waited(); done.push('ask'); return stillEnded },
+            saveHistory: async () => {
+                await waited()
+                done.push('save')
+                setImmediate(() => done.push('a moment later'))
+            },
+            knownEnded: () => knownEnded,
+            endHost: async () => { done.push('end host'); await waited(); return hostEnds },
+            stay: ({ message }) => done.push(message), endRest: async () => void done.push('end rest'), open: () => done.push('open')
         })
         return done
     }
-    expect(await run(true, true)).toEqual(['save', 'ask', 'end host', 'end rest', 'open'])
-    expect(await run(true, false)).toEqual(['save', 'ask', 'end host', HOST_STAYED_DIALOG.message])
-    expect(await run(false, true)).toEqual(['save', 'ask', NOTHING_ENDED_DIALOG.message])
+    expect(await run({})).toEqual(['ask', 'save', 'end host', 'a moment later', 'end rest', 'open'])
+    expect(await run({ hostEnds: false })).toEqual(['ask', 'save', 'end host', 'a moment later', HOST_STAYED_DIALOG.message])
+    expect(await run({ stillEnded: false })).toEqual(['ask', NOTHING_ENDED_DIALOG.message])
+    expect(await run({ knownEnded: false }), 'another host came while the histories were saved').toEqual(['ask', 'save', NOTHING_ENDED_DIALOG.message])
 })
 
 test('T2230 a start tidies the Inbox before it asks the host, so the line it finds cause for stays', () => {

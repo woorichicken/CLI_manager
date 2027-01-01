@@ -758,9 +758,12 @@ async function hostLoginEnded(): Promise<HostLoginEnded | null> {
     if (!hosted) return { ending: null }
     // a remote session's tmux runs on at its host
     const inApp = terminalManager.sessionsInApp().filter((id) => !sessionById(id)?.remote)
-    const ids = new Set([...hosted.map(({ id }) => id), ...inApp].filter((id) => !endedSessions.holds(id)))
+    // another Mac's session that was ended here is only let go of: it runs on in the host until that ends
+    const others = hosted.filter(({ from }) => from).map(({ id }) => id)
+    const own = [...hosted.filter(({ from }) => !from).map(({ id }) => id), ...inApp].filter((id) => !endedSessions.holds(id))
+    const ids = new Set([...others, ...own])
     const { working, unseen } = sessionActivityHere(terminalMirror, shownHookStatus, ids)
-    return { ending: { sessions: ids.size, working, unseen, fromOtherMacs: hosted.filter(({ id, from }) => from && ids.has(id)).length } }
+    return { ending: { sessions: ids.size, working, unseen, fromOtherMacs: others.length } }
 }
 
 /** os.userInfo() throws when the account has no passwd entry; a report must still go out. */
@@ -862,8 +865,9 @@ async function askThenReopen(): Promise<void> {
     if (response === 1 && quitPhase === 'asking') {
         quitPhase = 'ending'
         await endAllAndReopen({
-            saveHistory: saveHistoryBeforeQuit,
             stillEnded: () => terminalHostLogin.stillEnded(),
+            saveHistory: saveHistoryBeforeQuit,
+            knownEnded: () => terminalHostLogin.state === 'ended',
             endHost: () => {
                 terminalManager.startsNoMore = true
                 return terminalManager.endHost()

@@ -308,8 +308,13 @@ keychain, new shells included. Only ending the host helps. `src/main/terminalHos
 - **Of words not sent yet only the messages that wait in Chat are counted**, as they stand when the dialog is drawn. An
   answer being written in Work, and what comes in after the button, are lost unsaid. «Terminate All & Quit» counts the
   same way; only a quit that keeps the sessions asks again when more messages wait by then.
-- **Then, with the histories saved, the host is asked once more**, and nothing ends unless it says again that its login has
-  ended. The app says that nothing was ended; no answer leaves the band and the line where they are, to try again.
+- **Then the host is asked once more**, before anything is touched, and nothing ends unless it says again that its login
+  has ended. The app says that nothing was ended; no answer leaves the band and the line where they are, to try again.
+- **Then the histories are saved and the host is ended at once**: what is printed after the save is in no history, so
+  nothing is waited for between the two. The app's own shells go last, once the host is gone: what they print in those
+  seconds is lost. Only what is already known is looked at: a host the app came to
+  meanwhile is not known to be of an ended login, and is left alone.
+- **Another Mac's session that waits for Undo here is counted**: this Mac only lets go of it, so it runs until the host ends.
 - **The app opens again only after the host's process is gone.** One that stays is said, and the app stays open: started
   again it would be back in it.
 - **An update that is ready** opens the app instead (`quitAndInstall`). Read in electron-updater and not run on an installed

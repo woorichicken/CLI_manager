@@ -187,7 +187,7 @@ test('T2230 app: with the switch off the app\'s own shells are counted too, and 
     expect(await told(c)).toEqual([])
 })
 
-test('T2230 app: another Mac\'s session that waits for Undo here is in neither number', async () => {
+test('T2230 app: of the sessions that wait for Undo here, only another Mac\'s is counted: it runs on', async () => {
     test.skip(BEFORE_ONLY)
     test.setTimeout(90_000)
     const { c } = await launch(true, { othersShown: true })
@@ -196,10 +196,12 @@ test('T2230 app: another Mac\'s session that waits for Undo here is in neither n
     await expect.poll(() => c.page.evaluate(async () => (await window.api.getWorkspaces()).flatMap((w) => w.sessions.map((s) => s.id))), { timeout: 20_000 }).toContain('s-t2230-theirs')
     expect(await counted()).toMatchObject({ ending: { sessions: 3, fromOtherMacs: 1 } })
     await c.page.evaluate(async () => {
-        const held = (await window.api.getWorkspaces()).find((w) => w.sessions.some((s) => s.id === 's-t2230-theirs'))!
-        await window.api.endSessionWithUndo(held.id, 's-t2230-theirs')
+        for (const id of ['s-t2230-theirs', 's-t2230-plan']) {
+            const held = (await window.api.getWorkspaces()).find((w) => w.sessions.some((s) => s.id === id))!
+            await window.api.endSessionWithUndo(held.id, id)
+        }
     })
-    expect(await counted()).toMatchObject({ ending: { sessions: 2, fromOtherMacs: 0 } })
+    expect(await counted()).toMatchObject({ ending: { sessions: 2, fromOtherMacs: 1 } })
 })
 
 test('T2230 a host that is slow to say keeps its sessions, and one that does not go is not taken for gone', async () => {

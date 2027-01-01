@@ -62,7 +62,7 @@ export class TerminalHostLogin {
         const seen = await this.look()
         if (asked !== this.asking) return false
         if (seen === 'ok') this.set(seen)
-        return seen === 'ended'
+        return seen === 'ended' && this.current === 'ended'
     }
 
     private async look(): Promise<TerminalHostLoginState> {
@@ -78,8 +78,10 @@ export class TerminalHostLogin {
 }
 
 export interface ReopenSteps {
-    saveHistory(): Promise<void>
     stillEnded(): Promise<boolean>
+    saveHistory(): Promise<void>
+    /** What is known now, without asking: a host the app came to meanwhile is not known to be of an ended login. */
+    knownEnded(): boolean
     endHost(): Promise<boolean>
     /** The app goes on as it is, and says why. */
     stay(why: StayDialog): void
@@ -88,9 +90,10 @@ export interface ReopenSteps {
 }
 
 export async function endAllAndReopen(steps: ReopenSteps): Promise<void> {
-    await steps.saveHistory()
-    // right before the end: while the histories were saved the app may have come to another host
     if (!(await steps.stillEnded())) return steps.stay(NOTHING_ENDED_DIALOG)
+    await steps.saveHistory()
+    // Nothing is waited for from here to the end: what is printed after the save is in no history.
+    if (!steps.knownEnded()) return steps.stay(NOTHING_ENDED_DIALOG)
     if (!(await steps.endHost())) return steps.stay(HOST_STAYED_DIALOG)
     await steps.endRest()
     steps.open()
