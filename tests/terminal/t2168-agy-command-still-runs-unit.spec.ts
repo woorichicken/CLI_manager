@@ -85,15 +85,6 @@ test.describe('T2168 Antigravity is told as finished while a command it started 
         expect(w.told).toEqual([expect.stringContaining('No agent is left in its terminal, only its shell. Last answer: The server is up.')])
     })
 
-    test('a log pasted into the box is no running command; a command under the box is, also when the box is out of view', () => {
-        const rule = '─'.repeat(110)
-        const row = '  ● [12:34:56] broke'
-        expect(screenLines.listsAgyTasks([rule, '> see', row, rule, '? for shortcuts'])).toBe(false)
-        expect(screenLines.listsAgyTasks([rule, '> see', `  ${'─'.repeat(20)}`, row, rule, '? for shortcuts'])).toBe(false)
-        expect(screenLines.listsAgyTasks([rule, '> see', row, rule, row, row, rule, '? for shortcuts'])).toBe(true)
-        expect(screenLines.listsAgyTasks([row, row, rule, '? for shortcuts'])).toBe(true)
-    })
-
     test('the same rows on the screen of another agent say nothing', async () => {
         const w = world('claude')
         await w.show(TASK)

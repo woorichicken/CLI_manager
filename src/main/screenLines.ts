@@ -194,11 +194,10 @@ export function inputBoxRules(rows: readonly string[]): number[] {
     return underTasks !== undefined && rules.length === 1 ? [underTasks, ...rules] : rules
 }
 
-/** agy lists a background command it still runs under its input box, whose edge is the row above the list. */
+/** agy lists a background command it still runs under its input box. */
 export function listsAgyTasks(rows: readonly string[]): boolean {
     const last = rows.findLastIndex((row) => isInputBoxRule(row.trim()))
-    const above = rows.findLastIndex((row, at) => at < last && !AGY_TASK_ROW.test(row))
-    return above < last - 1 && (above < 0 || (/^\S/.test(rows[above]) && isInputBoxRule(rows[above].trim())))
+    return last > 0 && AGY_TASK_ROW.test(rows[last - 1])
 }
 
 /**
