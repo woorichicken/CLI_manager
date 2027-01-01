@@ -23,11 +23,28 @@ import { ownerCronKey, useSharedCrons } from '../../hooks/useSharedCrons'
  * or type into a promoted /loop. Same jobs as the Control API `/v1/crons`.
  */
 
+const FORM_LABELS = new Map(Object.entries({
+    name: 'Name', prompt: 'Prompt', schedule: 'When', agent: 'Agent', template: 'Agent template', loopProjectId: 'Loop', bot: 'Bot', ownerBot: 'Belongs to'
+}))
+
+const FORM_NEEDS = new Map([
+    ['a "new" job needs agent (e.g. "claude") or template', 'A new session needs an agent, like claude, or a template'],
+    ['a "new" job needs cwd (the folder to open the session in)', 'A new session needs a folder to open in'],
+    ['an "attach" job needs loopProjectId (a project in the Loop Dashboard)', 'Pick the loop to type into'],
+    ['a "bot" job needs bot (a bot\'s name: lowercase letters, digits and dashes)', 'Pick the bot to wake']
+])
+
 function inFormWords(error: string, macName: string): string {
-    return error
-        .replace(/^(?:(.+?): )?cwd: there is no folder (.*) on this Mac$/s, (_, owner: string | undefined, folder: string) => `Folder: there is no ${folder} on ${macName || owner || 'this Mac'}`)
-        .replace(/^(?:.+?: )?cwd: (.* is not a whole path)/s, 'Folder: $1')
-        .replace('needs cwd (the folder to open the session in)', 'needs a folder to open the session in')
+    const fromMac = macName && error.startsWith(`${macName}: `) ? `${macName}: ` : ''
+    const refusal = error.slice(fromMac.length)
+    const needs = FORM_NEEDS.get(refusal)
+    if (needs) return fromMac + needs
+    const missing = /^cwd: there is no folder (.*) on this Mac$/s.exec(refusal)
+    if (missing) return `Folder: there is no ${missing[1]} on ${macName || 'this Mac'}`
+    if (refusal.startsWith('cwd: ')) return `Folder: ${refusal.slice('cwd: '.length)}`
+    const field = /^(\w+)(?=: | is required$| is limited to \d+ characters$)/.exec(refusal)?.[1] ?? ''
+    const label = FORM_LABELS.get(field)
+    return label ? fromMac + label + refusal.slice(field.length) : error
 }
 
 const PRESETS: Array<{ label: string; schedule: string }> = [
