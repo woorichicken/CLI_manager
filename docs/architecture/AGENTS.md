@@ -216,7 +216,7 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
   Related 「Opened」(부모 → 새 세션)에 검증한 답의 `anchor: { turnTs, turnIndex }`를 남긴다. REST·MCP·CLI가 턴을 생략하면 서버가 고른 마지막 답을 저장한다. **사람의 동작이라 AI 표시·오케스트레이터 표시가 없다.** 새 대화 id 는 Claude 는 `ClaudeSessionSync`(레지스트리),
   Codex `fork` 는 터미널의 시작 감지가 안 잡아서(`isInteractiveCodex` 에서 fork 는 비대화형) main 이 직접 `startCodexCapture` 를 건다. `cliSessionId` 를
   미리 넣지 않는 이유: TerminalView 는 `resumeCommand` 가 있으면 `initialCommand` 대신 그걸 친다 — 아직 없는 대화를 resume 하게 된다.
-  누른 뒤 모달은 바로 닫히고 포커스는 원래 자리로(아이콘의 mousedown 이 포커스를 안 뺏는다), 아래 알림 한 줄이 결과(첫 말 들어감·안 들어간 이유·Show)를 보인다.
+  누른 뒤 모달은 바로 닫히고 포커스는 원래 자리로(아이콘의 mousedown 이 포커스를 안 뺏는다), 아래 알림 한 줄이 결과(첫 말 들어감·안 들어간 이유·Show)를 보인다. 첫 말이 한 글자도 쓰이지 않았거나(`messageUnsent`) 스레드가 거절되거나 폰이 답을 못 받으면(`not_known` — 열렸을 수 있다고 말한다), 쓴 글은 그것을 쓴 창의 메모리에만 남아 `HandoffNoticeToast` 가 복사 단추와 함께 사람이 닫을 때까지 보인다(다른 세션으로 가도, 다른 알림이 덮었다 사라져도). 초안 저장소에는 놓지 않는다 — 다른 창이 쓰던 글을 덮는다(T2236).
   폰: `POST /api/phone/chat/:id/fork`(drive 만, 철회 확인 뒤 첫 말 직전에 다시). 대화 파일이 없는 세션은 Whole 을 끄고 이유를 보인다(main 도 거절).
   AI: Control API `POST /v1/sessions/:id/fork` · MCP `fork_session` · `clim fork`(climanager-session 스킬) — 같은 `ConversationService.fork`, 답을 안 주면 마지막 답,
   새 세션에 AI 표시. MCP 안내문(`controlApiMcp.ts` INSTRUCTIONS)이 「사람이 세션을 나눠 달라고 명시적으로 말하면 fork_session」을 기본 규칙으로 싣는다 ([`control-api.md`](control-api.md) 「Forking a conversation」).

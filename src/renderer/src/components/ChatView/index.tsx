@@ -33,7 +33,7 @@ import { chatZoom, innermostAtTop, onBeforeChatZoom, scrollToHeldLine, setChatZo
 import { clearThreadReveal, onOpenThreadChange, onThreadRevealRequest, openThreadOf, pendingThreadReveal, setOpenThread } from './threadSelection'
 import { ChatFind } from './ChatFind'
 import { useStarPick, useStars, useWantedStar, type StarPlace } from './useStars'
-import { draftBackAfterStop } from './draftHandoff'
+import { draftBackAfterStop, showHandoffNotice } from './draftHandoff'
 import { apiReplyTurns, artifactLinks, chatOpenTitle, copyableUserWords, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, onlyLeftOutTurns, replyTurnIndex, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, threadPaneWaiting, turnShown, turnsFilteredOut, userTurnWords, type ChatFilter, type FilteredOut, type ReturnedDraft, type TurnFilters } from './chatLib'
 import { moveFocusOutFromUnderCard } from '../../utils/sessionInputFocus'
 import { useShortcutHint } from '../../utils/shortcutHints'
@@ -808,6 +808,9 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
             .catch((error): { status: 'rejected'; reason: 'failed'; message: string } => ({ status: 'rejected', reason: 'failed', message: error instanceof Error ? error.message : String(error) }))
             .then((result) => {
                 setForkProgress((current) => (current?.id === id ? { id, state: 'done', result } : current))
+                if (request.message.trim() && (result.status === 'rejected' || result.messageUnsent)) {
+                    showHandoffNotice(sessionId, `${result.status === 'rejected' && result.reason === 'not_known' ? `${result.message} ` : ''}Your first message for ${result.status === 'forked' ? `«${result.name}»` : 'the thread'} is kept here until you close this.`, request.message)
+                }
                 refreshThreads.current?.()
             })
     }, [sessionId, transport])

@@ -1160,7 +1160,7 @@ input got: `false`, nothing was typed; `true`, the text is typed and Enter was n
 input box, and do not send the text again unseen. `force: true` is for the question that was up when it was sent. Words that
 only read like a menu, in the text itself or in what the agent said above its input, stop nothing. Keys sent with
 `submit: false` text go by the same rule until one of them is more than a letter or Tab; every other key is an answer.
-`409 input_busy` always has `written: false`.
+`409 input_busy` and `409 exited` always have `written: false`.
 
 With `refuseDraft: true` and no `force`, the app checks the box just before the Enter that sends the text it put in:
 its own, or an explicit `enter` after `submit: false` text, also when only keys that go on typing the same line came

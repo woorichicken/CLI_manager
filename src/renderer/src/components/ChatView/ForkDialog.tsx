@@ -127,7 +127,7 @@ export function ForkNotice({ progress, onShow, onDismiss }: { progress: ForkProg
     const text = !result
         ? 'Opening the thread…'
         : result.status === 'rejected'
-          ? `No thread started: ${result.message}`
+          ? `${result.reason === 'not_known' ? '' : 'No thread started: '}${result.message}`
           : `Thread «${result.name}» started.${result.note ? ` ${result.note}` : result.messageSent ? ' The first message went in.' : ''}`
     return (
         <div className="chat-fork-notice" role="status" data-testid="chat-fork-notice" data-state={!result ? 'opening' : result.status}>

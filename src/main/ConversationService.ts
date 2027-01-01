@@ -237,6 +237,7 @@ export interface ForkOpenResult {
     messageSent: boolean
     /** Given with the start command and not in yet: it goes in by itself. */
     messagePending?: true
+    messageUnsent?: true
     note?: string
 }
 

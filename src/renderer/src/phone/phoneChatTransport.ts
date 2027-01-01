@@ -23,10 +23,16 @@ const READ_RETRIES = 5
 
 export function createPhoneChatTransport(onViewOnly?: (message: string) => void, onOpenFile?: (sessionId: string, path: string, line?: number, remote?: boolean) => void): ChatTransport {
     // a 5xx of the Mac's own names its error; without a name (`api.ts` says «error») a gateway answered in the Mac's place
-    const refuse = (error: unknown): ChatSendResult => {
-        const message = error instanceof PhoneApiError && !(error.status >= 500 && error.code === 'error') ? error.message : MAY_HAVE_ARRIVED
-        if (/view_only|only watch/i.test(message)) onViewOnly?.(message)
-        return { status: 'rejected', reason: 'not_running', message }
+    const saidByMac = (error: unknown): string | null => {
+        const message = error instanceof PhoneApiError && !(error.status >= 500 && error.code === 'error') ? error.message : null
+        if (message && /view_only|only watch/i.test(message)) onViewOnly?.(message)
+        return message
+    }
+    const refuse = (error: unknown): ChatSendResult => ({ status: 'rejected', reason: 'not_running', message: saidByMac(error) ?? MAY_HAVE_ARRIVED })
+    const refuseFork = (error: unknown): ChatForkResult => {
+        const said = saidByMac(error)
+        if (said !== null && !(error instanceof PhoneApiError && error.status >= 500)) return { status: 'rejected', reason: 'failed', message: said }
+        return { status: 'rejected', reason: 'not_known', message: `${said?.replace(/\.$/, '') ?? 'No answer from the Mac'} — the thread may have started. Look for it before you send this again.` }
     }
     // cut short, or a gateway's JSON with a `status` of its own
     const sentOr = (result: ChatSendResult | null): ChatSendResult => (result && ['sent', 'queued', 'rejected'].includes(result.status) ? result : refuse(null))
@@ -159,11 +165,8 @@ export function createPhoneChatTransport(onViewOnly?: (message: string) => void,
             })),
         // a view-only device is refused (403 view_only): the chat says so, as for a send
         fork: (sessionId, request) =>
-            postJson<ChatForkResult>(chatPath(sessionId, 'fork'), { request }).catch((error): ChatForkResult => {
-                const message = error instanceof Error ? error.message : String(error)
-                if (/view_only|only watch/i.test(message)) onViewOnly?.(message)
-                return { status: 'rejected', reason: 'failed', message }
-            }),
+            postJson<ChatForkResult | null>(chatPath(sessionId, 'fork'), { request })
+                .then((result) => (result?.status === 'rejected' || (result?.status === 'forked' && result.sessionId) ? result : refuseFork(null)), refuseFork),
         async attachFile(sessionId, file): Promise<AttachResult> {
             if (file.size > MAX_ATTACH_BYTES) {
                 return { status: 'rejected', reason: 'too_large', message: `Files are limited to ${MAX_ATTACH_BYTES / 1024 / 1024} MB.` }
