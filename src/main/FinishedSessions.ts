@@ -316,12 +316,11 @@ export class FinishedSessions {
 export function finishedLine(sessions: { id: string; name: string; appSays?: string; words: string }[]): string {
     const tail = '(Sent by CLI Manager, not the person: you gave this work, and the session is at rest now. No reply needed.)'
     const label = (session: { id: string; name: string }): string => `${clip(inertInShell(oneLine(session.name)), MAX_NAME)} · climanager://session/${session.id.slice(0, 8)}`
-    if (sessions.length === 1) {
-        const [only] = sessions
-        return [`[Session finished · ${label(only)}]`, clip(inertInShell([only.appSays, only.words].filter(Boolean).join(' ')), MAX_WORDS_ALONE), tail].filter(Boolean).join(' ')
-    }
-    const each = sessions.map((session) => [`[${label(session)}]`, session.appSays, clip(inertInShell(session.words), MAX_WORDS_TOGETHER)].filter(Boolean).join(' '))
-    return [`[${sessions.length} sessions finished]`, each.join(' — '), tail].join(' ')
+    const alone = sessions.length === 1
+    const each = sessions.map((session) =>
+        [`[${alone ? 'Session finished · ' : ''}${label(session)}]`, session.appSays, clip(inertInShell(session.words), alone ? MAX_WORDS_ALONE : MAX_WORDS_TOGETHER)].filter(Boolean).join(' ')
+    )
+    return [alone ? '' : `[${sessions.length} sessions finished]`, each.join(' — '), tail].filter(Boolean).join(' ')
 }
 
 // Claude Code 2.1.358 drops a whole message that starts with a `/name` it does not have: this notice is all it records.

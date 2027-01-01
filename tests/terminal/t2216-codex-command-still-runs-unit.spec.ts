@@ -34,7 +34,7 @@ test.describe('T2216 Codex is told as finished while a command it started still 
         }
     })
 
-    test('told together with another, an answer of 100 characters stays whole behind what the app says of it', async () => {
+    test('an answer of 200 characters, or of 100 told together with another, stays whole behind what the app says of it', async () => {
         const says = (text: string): ConversationTurn[] => [{ ...answer[0], parts: [{ kind: 'text', text }] }]
         const ahead: Record<string, (w: ReturnType<typeof codex>) => unknown> = {
             'A command it started still runs in the background. ': () => undefined,
@@ -42,13 +42,20 @@ test.describe('T2216 Codex is told as finished while a command it started still 
             'Idle since CLI Manager restarted. ': (w) => ((w.screen = RESTS), w.restart()),
             '': (w) => (w.screen = RESTS)
         }
-        for (const [app, set] of Object.entries(ahead)) for (const [text, shown] of [['a'.repeat(100), 'a'.repeat(100)], ['a'.repeat(101), `${'a'.repeat(99)}…`]]) {
+        const told = async (text: string, set: (w: ReturnType<typeof codex>) => unknown, together: boolean): Promise<string> => {
             const w = Object.assign(codex(DRAWN), { turns: says(text) })
-            w.teller.noteInput('other', 'lead', GIVEN_AT)
+            if (together) w.teller.noteInput('other', 'lead', GIVEN_AT)
             set(w)
             expect(await w.look(61_000)).toBe(1)
-            const said = `${app}${app && 'Last answer: '}${shown}`
-            expect.soft(w.told[0], app).toContain(`[2 sessions finished] [worker · climanager://session/worker] ${said} — [other · climanager://session/other] ${said} (Sent by`)
+            return w.told[0]
+        }
+        for (const [app, set] of Object.entries(ahead)) {
+            const before = `${app}${app && 'Last answer: '}`
+            for (const room of [200, 100]) for (const [text, shown] of [['a'.repeat(room), 'a'.repeat(room)], ['a'.repeat(room + 1), `${'a'.repeat(room - 1)}…`]]) {
+                const said = (name: string): string => `${name} · climanager://session/${name}] ${before}${shown}`
+                const line = room === 200 ? `[Session finished · ${said('worker')} (Sent by` : `[2 sessions finished] [${said('worker')} — [${said('other')} (Sent by`
+                expect.soft(await told(text, set, room === 100), app).toContain(line)
+            }
         }
     })
 

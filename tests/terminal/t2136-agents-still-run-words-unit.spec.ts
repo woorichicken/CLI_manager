@@ -263,8 +263,7 @@ test('T2136 no answer yet, and a long one', async () => {
     long.says('worker', answer('word '.repeat(100)))
     await long.show('worker', WAITS_40, 3)
     const [words] = await wordsAfter(long)
-    expect(words.startsWith(`${STILL_RUN} So far: word word `)).toBe(true)
-    expect([...words]).toHaveLength(200)
+    expect(words).toBe(`${STILL_RUN} So far: ${'word '.repeat(100).slice(0, 199)}…`)
 })
 
 test('T2136 two at once: only the one that waits says so, and its link stays', async () => {
