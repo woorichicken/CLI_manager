@@ -195,6 +195,8 @@ test('T2248 refused there, it is not marked and says why; an older app there get
     await view.page.keyboard.press('Escape')
     await expect(list()).toHaveCount(0)
     await probe((page) => { page.attic.knows = false })
+    // TOGGLE_GUARD_MS (100 ms): sooner than a hand can, the press is taken for the one that closed the list
+    await view.page.waitForTimeout(200)
     await needs('h/picker').click()
     await expect(card().getByTestId('checklist-item-reply').first()).toBeVisible()
     await expect(mark()).toHaveCount(0)
