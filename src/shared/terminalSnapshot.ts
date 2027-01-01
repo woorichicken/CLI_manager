@@ -17,7 +17,7 @@ type Cell = {
     isBgRGB(): number | boolean
     getBgColor(): number
 }
-type Line = { getCell(x: number): Cell | undefined }
+type Line = { readonly length: number; getCell(x: number): Cell | undefined }
 type ActiveBuffer = { type: string; cursorX: number; cursorY: number; baseY: number; getLine(y: number): Line | undefined }
 
 export type SnapshotTerminal = {
@@ -55,6 +55,26 @@ export function readSavedCursor(terminal: SnapshotTerminal): SavedCursor | null 
     return { x, y, originMode }
 }
 
+// xterm 6 keeps the old line length when the alternate screen narrows (Buffer.resize, no reflow).
+// addon-serialize 0.14 reads line.length on all but the last row. Replaying the hidden cells wraps
+// them onto the next row. Limit only the addon's view so widening the live terminal still works.
+function visibleColumns(serializer: SnapshotSerializer, terminal: SnapshotTerminal): SnapshotSerializer {
+    const { active } = terminal.buffer
+    const serializeRange = serializer._serializeBufferByRange
+    if (active.type !== 'alternate' || !serializeRange) return serializer
+
+    const screen: ActiveBuffer = Object.create(active)
+    screen.getLine = y => {
+        const line = active.getLine(y)
+        if (!line || line.length <= terminal.cols) return line
+        return Object.create(line, { length: { value: terminal.cols } })
+    }
+    const view: SnapshotSerializer = Object.create(serializer)
+    view._serializeBufferByRange = (term, buffer, range, excludeCursor) =>
+        serializeRange.call(serializer, term, buffer === active ? screen : buffer, range, excludeCursor)
+    return view
+}
+
 /**
  * The full snapshot a view lays down before live output: the addon's history and modes, then the mouse encoding and
  * the cursor state the addon leaves out. With `excludeModes` (a disk copy, an ended pty's screen under a new shell) it
@@ -62,10 +82,11 @@ export function readSavedCursor(terminal: SnapshotTerminal): SavedCursor | null 
  * or margins.
  */
 export function serializeTerminal(serializer: SnapshotSerializer, terminal: SnapshotTerminal, opts: SnapshotSerializeOptions = {}): string {
-    const serialized = serializer.serialize(opts)
+    const view = opts.excludeAltBuffer ? serializer : visibleColumns(serializer, terminal)
+    const serialized = view.serialize(opts)
     if (serialized.length === 0 || opts.excludeModes) return serialized
     const fullSnapshot = !(opts.excludeAltBuffer && terminal.buffer.active.type === 'alternate')
-    return serialized + mouseEncodingRestore(terminal) + cursorRestore(serializer, terminal, readSavedCursor(terminal), fullSnapshot)
+    return serialized + mouseEncodingRestore(terminal) + cursorRestore(view, terminal, readSavedCursor(terminal), fullSnapshot)
 }
 
 /**
