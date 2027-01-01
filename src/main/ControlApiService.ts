@@ -4898,7 +4898,8 @@ export class ControlApiService {
             ...(workspaceId ? { workspaceId } : {}),
             items: items.items,
             client: input.client,
-            ...(input.caller && this.hasSession(input.caller) ? { createdBy: input.caller } : {})
+            ...(input.caller && this.hasSession(input.caller) ? { createdBy: input.caller } : {}),
+            isBot: !!input.caller && !!this.findSession(input.caller)?.session.bot
         })
         if (!result) throw this.tooMany()
         return { checklist: this.describeChecklist(result.checklist), created: result.created }

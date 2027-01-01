@@ -946,7 +946,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'checklist_create',
         description:
-            "Make a checklist in CLI Manager's header: a title, its items, an optional deadline and project. It belongs to no session. An open checklist with the same title is reused — the items it lacks are added — so repeating the call does not make a copy.",
+            "Make a checklist in CLI Manager's header: a title, its items, an optional deadline and project. It belongs to no session. An open checklist with the same title is reused — the items it lacks are added — so repeating the call does not make a copy. A new one made from a bot's session also gets the tag «bot», unless 8 tags were given.",
         inputSchema: {
             type: 'object',
             properties: {
