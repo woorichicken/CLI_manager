@@ -281,22 +281,29 @@ test.describe('T167 autocron background sessions', () => {
 
     test('T2209 a lead stays for the result of a session in which only the script that started the agent was killed', async () => {
         test.setTimeout(150_000)
-        const { api, sessionId: parent, ctx: c, childAgent, killAgent } = await launch(3000, true, true, true)
+        const idleMs = 8000
+        const { api, sessionId: parent, ctx: c, childAgent, killAgent } = await launch(idleMs, true, true, true)
         const { open, state, give } = workSessions(api, childAgent)
-        const [child, work] = await Promise.all([open('Cron child', parent), open('Work', SEEDED)])
-        const helper = await open('Helper', work)
+        const child = await open('Cron child', parent)
         await give(child, parent)
-        await expect.poll(() => state(work), { timeout: 15000 }).toBe('idle')
-        await give(helper, work)
         killAgent(child)
-        killAgent(helper)
         const output = async (id: string) => (await api('GET', `/v1/sessions/${id}/output?mode=tail&lines=100`)).json.lines?.join('\n') ?? ''
-        const close = () => api('POST', `/v1/sessions/${work}/close-owned-work`, undefined, SEEDED)
         const closedAt = () => runsIn(c.userDataDir).find(r => r.sessionId === parent)?.closedAt
-        await c.page.waitForTimeout(8000)
-        expect(await state(child)).toBe('busy')
-        expect((await close()).json.error).toMatchObject({ reason: 'delegated_work' })
-        expect(closedAt()).toBeUndefined()
+        const [, work] = await Promise.all([(async () => {
+            await c.page.waitForTimeout(idleMs + 3000)
+            expect(await state(child)).toBe('busy')
+            expect(closedAt()).toBeUndefined()
+        })(), (async () => {
+            const work = await open('Work', SEEDED)
+            const helper = await open('Helper', work)
+            await expect.poll(() => state(work), { timeout: 15000 }).toBe('idle')
+            await give(helper, work)
+            killAgent(helper)
+            await c.page.waitForTimeout(3000)
+            expect(await state(helper)).toBe('busy')
+            expect((await api('POST', `/v1/sessions/${work}/close-owned-work`, undefined, SEEDED)).json.error).toMatchObject({ reason: 'delegated_work' })
+            return work
+        })()])
         await expect.poll(() => output(parent), { timeout: 25_000, intervals: [200] }).toContain('[Session finished · Cron child')
         await expect.poll(() => output(work), { timeout: 25_000, intervals: [200] }).toContain('[Session finished · Helper')
         await expect.poll(closedAt, { timeout: 20_000 }).toEqual(expect.any(Number))
