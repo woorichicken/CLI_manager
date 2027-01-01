@@ -237,11 +237,16 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
         ...(mode !== 'bot' && ownerBot !== ownerBotWhenOpened ? { ownerBot: ownerBot || null } : {})
     }
 
-    /** The job as it is by now. A summary that still says what was last read was not changed here: the one there is shown. */
-    const readAgain = (now: CronView) => {
+    const summaryNow = useRef(summary)
+    summaryNow.current = summary
+    /** The job as it is by now, and words for the form. A summary that still says what was last read was not changed here: the one there is shown. */
+    const readAgain = (now: CronView): string => {
         setBase(now)
         setSummaryUnread(false)
-        if (summary.trim() === (base?.summary ?? '')) setSummary((typed) => (typed === summary ? now.summary ?? '' : typed))
+        const [seen, there] = [base?.summary ?? '', now.summary ?? '']
+        if (there === seen || summary.trim() !== seen || summaryNow.current !== summary) return ''
+        setSummary(there)
+        return ' Its summary is now the one in the form.'
     }
 
     const save = async (runNow: boolean) => {
@@ -269,8 +274,8 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
                     return setError(answer.message)
                 }
                 setRev(now.value.rev)
-                readAgain(now.value.cron)
-                return setError(`On ${pickedName}, ${changedCronWords(base, now.value.cron)} meanwhile. Save again to put yours over it, or Cancel to look at it.`)
+                const shown = readAgain(now.value.cron)
+                return setError(`On ${pickedName}, ${changedCronWords(base, now.value.cron)} meanwhile. Save again to put yours over it, or Cancel to look at it.${shown}`)
             }
             // run as it was saved, now — not whenever its row is next looked at
             const ran = runNow ? await window.api.actOnOwnerCron(mac.id, answer.value.cron.id, 'run', answer.value.rev) : null
@@ -283,8 +288,8 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
         const result: CronSaveResult = initial ? await window.api.updateCron(initial.id, input, base) : await window.api.createCron(input)
         setSaving(false)
         if (result.changed && base) {
-            readAgain(result.changed)
-            return setError(`Meanwhile, ${changedCronWords(base, result.changed)}. Save again to put yours over it, or Cancel to look at it.`)
+            const shown = readAgain(result.changed)
+            return setError(`Meanwhile, ${changedCronWords(base, result.changed)}. Save again to put yours over it, or Cancel to look at it.${shown}`)
         }
         // nothing runs unless the save went through — a bad form keeps its error and stays open
         if (result.success && result.data) onSaved(result.data, runNow)
