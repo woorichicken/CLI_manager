@@ -80,19 +80,24 @@ export function InboxList({ requests, sessions, picked, pick, find, query, setQu
             || requests.some(r => r.id === picked && r.sessionId === ABOUT_THIS_MAC)
         setIsLong(!!text && !pressOpensAnother && text.scrollHeight > (CLOSED_LINES + 0.5) * parseFloat(getComputedStyle(text).lineHeight))
     })
-    const rowThatMovedList = useRef<Element | null>(null)
+    const buttonThatMovedList = useRef<Element | null>(null)
     const isStraySecondClick = (e: MouseEvent): boolean => e.detail > 1
-        && (clickedCheck.current || (!!rowThatMovedList.current && !rowThatMovedList.current.contains(e.target as Node)))
-    const press = (e: MouseEvent<HTMLButtonElement>, id: string): void => {
-        const opens = id === picked && isLong
-        const change = (): void => opens ? setWhole(whole === id ? undefined : id) : pick(id)
-        if (!opens && !whole) return change()
-        const row = e.currentTarget
+        && (clickedCheck.current || (!!buttonThatMovedList.current && !buttonThatMovedList.current.contains(e.target as Node)))
+    const moveListAround = (button: HTMLElement, closes: boolean, change: () => void): void => {
+        const row = button.closest('li')!
         const { top } = row.getBoundingClientRect()
         flushSync(change)
         if (list.current) list.current.scrollTop += row.getBoundingClientRect().top - top
-        if (whole) row.scrollIntoView({ block: 'nearest' })
-        rowThatMovedList.current = row
+        if (closes) row.scrollIntoView({ block: 'nearest' })
+        buttonThatMovedList.current = button
+    }
+    const pickHere = (button: HTMLElement, id: string, resume?: boolean): void => {
+        if (whole && id !== picked) moveListAround(button, true, () => pick(id, resume))
+        else pick(id, resume)
+    }
+    const press = (button: HTMLElement, id: string): void => {
+        if (id === picked && isLong) moveListAround(button, !!whole, () => setWhole(whole ? undefined : id))
+        else pickHere(button, id)
     }
     const rows = (items: InboxRow[]) => items.map((r, index) => {
         const { icon: Icon, color, label } = INBOX_KIND_META[r.kind] ?? INBOX_KIND_META.other
@@ -105,7 +110,7 @@ export function InboxList({ requests, sessions, picked, pick, find, query, setQu
                 <ListRow data-inbox-request={r.id} data-read={!!r.readAt} selected={isPicked}
                     aria-pressed={isPicked} aria-expanded={isPicked && isLong ? isWhole : undefined}
                     title={`${label} — ${r.text}\n${time}`} onClick={e => {
-                        press(e, r.id)
+                        press(e.currentTarget, r.id)
                         if (r.sessionId === ABOUT_THIS_MAC) showHostLoginEnded()
                     }}
                     className={clsx('!h-auto !items-start rounded-md py-2', stacked ? 'flex-col !gap-3 !px-1' : 'px-3', !stacked && !r.readAt && '!pr-10', r.readAt && r.id !== picked && 'opacity-60')}
@@ -136,7 +141,7 @@ export function InboxList({ requests, sessions, picked, pick, find, query, setQu
                         <Check aria-hidden />
                     </Button>
                 )}
-                <InboxKeptReply requestId={r.id} onOpen={() => pick(r.id, true)} />
+                <InboxKeptReply requestId={r.id} onOpen={e => pickHere(e.currentTarget, r.id, true)} />
             </li>
         )
     })
@@ -161,7 +166,7 @@ export function InboxList({ requests, sessions, picked, pick, find, query, setQu
                 onMouseDownCapture={e => {
                     if (e.detail <= 1) {
                         clickedCheck.current = false
-                        rowThatMovedList.current = null
+                        buttonThatMovedList.current = null
                     } else if (isStraySecondClick(e)) e.preventDefault()
                 }}
                 onClickCapture={e => { if (isStraySecondClick(e)) e.stopPropagation() }}

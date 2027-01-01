@@ -11,6 +11,7 @@ const ENTRY = `
 import { useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { InboxList } from '@r/components/Inbox/InboxList'
+import { replyDrafts } from '@r/components/Inbox/InboxReply'
 import { onShowHostLoginEnded } from '@r/utils/showHostLoginEnded'
 import { ABOUT_THIS_MAC } from '../../shared/sharedInbox'
 
@@ -32,13 +33,14 @@ function Page() {
     const [drawer, setDrawer] = useState(false)
     const [query, setQuery] = useState('')
     const find = useRef(null)
-    Object.assign(window, { reads, picks, timesShown: () => shown, askLogin: () => setRequests([...few, login]), setWidth, setHeight, setDrawer, askAnew: () => setRequests(now => [row('new', 'A new one', -1), ...now]), showMany: () => { setRequests(many); setPicked('m0') }, api: {
+    Object.assign(window, { reads, picks, timesShown: () => shown,
+        writeReply: (id: string, words: number) => { replyDrafts.set(id, { text: 'Use the blue cover with the greenhouse. '.repeat(9) }); setRequests([row('a', 'garden guide draft '.repeat(words), 0), ...few.slice(1)]) }, askLogin: () => setRequests([...few, login]), setWidth, setHeight, setDrawer, askAnew: () => setRequests(now => [row('new', 'A new one', -1), ...now]), showMany: () => { setRequests(many); setPicked('m0') }, api: {
         getResourceMacs: async () => ({ here: 'Here' }),
         markInboxRead: async (id: string) => { reads.push(id) }
     } })
     return <div {...(drawer ? { 'data-inbox-list-drawer': '' } : {})} className="flex flex-col bg-ds-page text-ds-ink" style={{ width, height }}>
         <InboxList requests={requests as never} sessions={new Map([['s', { id: 's', name: 'Garden guide' }]]) as never}
-            picked={picked} pick={id => { picks.push(id); setPicked(id) }} find={find} query={query} setQuery={setQuery} />
+            picked={picked} pick={(id, resume) => { picks.push(resume ? 'reply to ' + id : id); setPicked(id) }} find={find} query={query} setQuery={setQuery} />
     </div>
 }
 createRoot(document.getElementById('root')!).render(<Page />)
@@ -54,6 +56,7 @@ interface InPage {
     showMany: () => void
     askLogin: () => void
     timesShown: () => number
+    writeReply: (id: string, words: number) => void
 }
 
 let view: ComponentPage
@@ -210,6 +213,56 @@ test('T2240 choosing a row below the open one with a double-click never lands on
     expect(await under(box.x + 60, box.y + box.height - 8)).not.toBe('b')
     expect(await inPage('picks')).toEqual(['b'])
     expect(await inPage('reads')).toEqual([])
+})
+
+test('T2240 with the open row closed again, a double-click elsewhere counts twice: it chooses a row and opens it', async () => {
+    await row('a').click()
+    await row('a').click()
+    await expectClosed('a')
+    await row('d').dblclick()
+    await expectOpen('d')
+    expect(await inPage('picks')).toEqual(['d'])
+})
+
+test('T2240 a double-click on an unsent reply below the open row opens it and reads no other request', async () => {
+    const reply = row('b').locator('..').getByTestId('inbox-reply-kept')
+    const aim = async (): Promise<{ x: number; y: number; check: string }> => {
+        for (let words = 8; words < 30; words++) {
+            await page.evaluate(n => (window as unknown as InPage).writeReply('b', n), words)
+            await expect(row('a')).toHaveAttribute('aria-expanded', 'false')
+            const checks = await Promise.all(['c', 'd', 'e'].map(async id => ({ id, ...await middleOf(checkOf(id)) })))
+            await row('a').click()
+            await expectOpen('a')
+            const box = (await reply.boundingBox())!
+            const check = checks.find(({ y }) => y > box.y + 3 && y < box.y + box.height - 3)
+            if (check) return { x: check.x, y: check.y, check: check.id }
+            await row('a').click()
+        }
+        throw new Error('no check comes up under the reply')
+    }
+    const { x, y, check } = await aim()
+    expect(await page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.getAttribute('data-testid'), [x, y])).toBe('inbox-reply-kept')
+    await page.mouse.dblclick(x, y)
+    await expectClosed('a')
+    expect(await under(x, y)).toBe(`check of ${check}`)
+    expect(await inPage('reads')).toEqual([])
+    expect(await inPage('picks')).toEqual(['reply to b'])
+})
+
+test('T2240 in a scrolled list an unsent reply that closes the row above stays where it was pressed', async () => {
+    const reply = row('m13').locator('..').getByTestId('inbox-reply-kept')
+    await page.evaluate(() => { (window as unknown as InPage).writeReply('m13', 1); (window as unknown as InPage).showMany() })
+    await row('m12').click()
+    await row('m12').click()
+    await expectOpen('m12')
+    await reply.scrollIntoViewIfNeeded()
+    await settle()
+    const { x, y } = await middleOf(reply)
+    await page.mouse.click(x, y)
+    await settle()
+    await expectClosed('m12')
+    expect(Math.abs((await middleOf(reply)).y - y)).toBeLessThan(1.01)
+    expect(await inPage('picks')).toEqual(['m12', 'reply to m13'])
 })
 
 test('T2240 a request that comes in above an open row is pressed without moving the pointer first', async () => {

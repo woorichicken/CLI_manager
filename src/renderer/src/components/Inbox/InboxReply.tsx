@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react'
+import React, { useEffect, type MouseEvent } from 'react'
 import { Send } from 'lucide-react'
 import { Button, TextArea } from '../ui'
 import clsx from 'clsx'
@@ -39,7 +39,7 @@ const SENT_MESSAGE = 'Sent'
 const QUEUED_MESSAGE = 'Queued — it goes in when the agent finishes its turn'
 
 /** Under a request whose reply box is closed: the reply still there, or that it did not go. */
-export function InboxKeptReply({ requestId, onOpen }: { requestId: string; onOpen: (() => void) | null }) {
+export function InboxKeptReply({ requestId, onOpen }: { requestId: string; onOpen: ((e: MouseEvent<HTMLButtonElement>) => void) | null }) {
     const draft = replyDrafts.use(requestId)
     const { text, status } = draft
     if (status.state === 'sending' || !(text.trim() || replyNeedsLook(draft))) return null
