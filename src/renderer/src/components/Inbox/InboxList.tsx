@@ -76,8 +76,9 @@ export function InboxList({ requests, sessions, picked, pick, find, query, setQu
     useLayoutEffect(() => setWhole(undefined), [picked])
     useLayoutEffect(() => {
         const text = list.current?.querySelector<HTMLElement>('[data-inbox-request][aria-pressed="true"] [data-inbox-text]')
-        const pressLeavesList = !!text?.closest('[data-inbox-list-drawer]')
-        setIsLong(!!text && !pressLeavesList && text.scrollHeight > (CLOSED_LINES + 0.5) * parseFloat(getComputedStyle(text).lineHeight))
+        const pressOpensAnother = !!text?.closest('[data-inbox-list-drawer]')
+            || requests.some(r => r.id === picked && r.sessionId === ABOUT_THIS_MAC)
+        setIsLong(!!text && !pressOpensAnother && text.scrollHeight > (CLOSED_LINES + 0.5) * parseFloat(getComputedStyle(text).lineHeight))
     })
     const rowThatMovedList = useRef<Element | null>(null)
     const isStraySecondClick = (e: MouseEvent): boolean => e.detail > 1
@@ -90,6 +91,7 @@ export function InboxList({ requests, sessions, picked, pick, find, query, setQu
         const { top } = row.getBoundingClientRect()
         flushSync(change)
         if (list.current) list.current.scrollTop += row.getBoundingClientRect().top - top
+        if (whole) row.scrollIntoView({ block: 'nearest' })
         rowThatMovedList.current = row
     }
     const rows = (items: InboxRow[]) => items.map((r, index) => {

@@ -11,6 +11,8 @@ const ENTRY = `
 import { useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { InboxList } from '@r/components/Inbox/InboxList'
+import { onShowHostLoginEnded } from '@r/utils/showHostLoginEnded'
+import { ABOUT_THIS_MAC } from '../../shared/sharedInbox'
 
 const LONG = ${JSON.stringify(LONG)}
 const at = Date.now()
@@ -19,6 +21,9 @@ const few = [row('a', LONG, 0), row('b', LONG, 1), row('c', 'Short one', 2), row
 const many = Array.from({ length: 40 }, (_, i) => row('m' + i, LONG, i))
 const reads: string[] = []
 const picks: string[] = []
+const login = { ...row('login', LONG, 0), sessionId: ABOUT_THIS_MAC, macName: 'This Mac' }
+let shown = 0
+onShowHostLoginEnded(() => { shown++ })
 function Page() {
     const [requests, setRequests] = useState(few)
     const [picked, setPicked] = useState('a')
@@ -27,7 +32,7 @@ function Page() {
     const [drawer, setDrawer] = useState(false)
     const [query, setQuery] = useState('')
     const find = useRef(null)
-    Object.assign(window, { reads, picks, setWidth, setHeight, setDrawer, askAnew: () => setRequests(now => [row('new', 'A new one', -1), ...now]), showMany: () => { setRequests(many); setPicked('m0') }, api: {
+    Object.assign(window, { reads, picks, timesShown: () => shown, askLogin: () => setRequests([...few, login]), setWidth, setHeight, setDrawer, askAnew: () => setRequests(now => [row('new', 'A new one', -1), ...now]), showMany: () => { setRequests(many); setPicked('m0') }, api: {
         getResourceMacs: async () => ({ here: 'Here' }),
         markInboxRead: async (id: string) => { reads.push(id) }
     } })
@@ -47,6 +52,8 @@ interface InPage {
     setDrawer: (drawer: boolean) => void
     askAnew: () => void
     showMany: () => void
+    askLogin: () => void
+    timesShown: () => number
 }
 
 let view: ComponentPage
@@ -236,7 +243,8 @@ test('T2240 in a scrolled list the pressed row stays where it is, open, closed o
         await row('m12').press('Enter')
         await settle()
         await expectClosed('m12')
-        expect(Math.abs(await topOf('m12') - top), `closed at ${offset}`).toBeLessThan(1.01)
+        const listTop = (await list().boundingBox())!.y
+        expect(Math.abs(await topOf('m12') - Math.max(top, listTop)), `closed at ${offset}`).toBeLessThan(1.01)
     }
     await row('m12').press('Enter')
     await expectOpen('m12')
@@ -245,6 +253,46 @@ test('T2240 in a scrolled list the pressed row stays where it is, open, closed o
     await settle()
     await expectClosed('m12')
     expect(Math.abs(await topOf('m13') - next)).toBeLessThan(1.01)
+})
+
+for (const how of ['mouse', 'Enter', 'the next row'] as const) {
+    test(`T2240 a row read to its end is in sight once it closes (${how})`, async () => {
+        await page.evaluate(() => (window as unknown as InPage).showMany())
+        await row('m12').click()
+        await row('m12').click()
+        await expectOpen('m12')
+        const box = (await list().boundingBox())!
+        await list().evaluate((el, top) => { el.scrollTop += document.querySelector('[data-inbox-request="m12"]')!.getBoundingClientRect().bottom - top - 24 }, box.y)
+        await settle()
+        expect(await topOf('m12')).toBeLessThan(box.y - 60)
+        if (how === 'Enter') await row('m12').evaluate(el => el.focus({ preventScroll: true }))
+        if (how === 'Enter') await page.keyboard.press('Enter')
+        else await page.mouse.click(box.x + 80, box.y + (how === 'mouse' ? 12 : 44))
+        await settle()
+        await expectClosed('m12')
+        const pressed = (await row(how === 'the next row' ? 'm13' : 'm12').boundingBox())!
+        expect(pressed.y).toBeGreaterThanOrEqual(box.y - 1)
+        expect(pressed.y + pressed.height).toBeLessThanOrEqual(box.y + box.height + 1)
+        expect(await inPage('picks')).toEqual(how === 'the next row' ? ['m12', 'm13'] : ['m12'])
+    })
+}
+
+test('T2240 the row about this Mac\'s ended login opens its band on every press and never its text', async () => {
+    const shown = () => page.evaluate(() => (window as unknown as InPage).timesShown())
+    await page.evaluate(() => (window as unknown as InPage).askLogin())
+    await row('a').click()
+    await expectOpen('a')
+    for (const times of [1, 2, 3]) {
+        await row('login').click()
+        await expect(row('login')).toHaveAttribute('aria-pressed', 'true')
+        await expect(row('login')).not.toHaveAttribute('aria-expanded')
+        expect(await isCut('login')).toBe(true)
+        expect(await shown()).toBe(times)
+    }
+    await expectClosed('a')
+    await row('login').press('Enter')
+    expect(await shown()).toBe(4)
+    expect(await isCut('login')).toBe(true)
 })
 
 test('T2240 in the narrow window\'s drawer a press still goes to the request', async () => {
