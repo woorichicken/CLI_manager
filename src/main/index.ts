@@ -2307,8 +2307,8 @@ const cronService: CronService = new CronService({
         reveal: (sessionId) => void controlApiService.revealSession(sessionId),
         hasDelegatedWork: async (sessionId) => {
             if (!finishedSessions || !closableCronSession(sessionId) || terminalMirror.hasExited(sessionId)) return false
-            const opened = sessionRelations.list().filter((r) => r.from === sessionId && r.kind === 'opened' && !r.anchor && !r.fromReplyThread && !r.standIn)
             const ended = await finishedSessions.delegatedToEnded(sessionId, onlyShellLeftThere)
+            const opened = sessionRelations.list().filter((r) => r.from === sessionId && r.kind === 'opened' && !r.anchor && !r.fromReplyThread && !r.standIn)
             return finishedSessions.delegatedTo(sessionId).some((id) => !ended.includes(id))
                 || finishedSessions.openedWorkGoesOn(opened.map((r) => r.to), onlyShellLeftThere)
         },

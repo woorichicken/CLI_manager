@@ -3725,10 +3725,9 @@ export class ControlApiService {
         this.clearAiControl(sessionId)
     }
 
-    /** Of this session and those it gave work to: the ones whose agent certainly ended, so that nothing is waited for from them. */
+    /** This session when its agent certainly ended, or else those it gave work to whose agent did: nothing is waited for from them. */
     async agentsLeft(sessionId: string): Promise<ReadonlySet<string>> {
-        const ended = await this.deps.delegatedToEnded?.(sessionId) ?? []
-        return new Set(await this.agentLeft(sessionId) ? [sessionId, ...ended] : ended)
+        return new Set(await this.agentLeft(sessionId) ? [sessionId] : await this.deps.delegatedToEnded?.(sessionId))
     }
 
     /** Certainly only a shell is in front, here or on its Mac: what the ended agent left on screen is nobody's draft, and no result reaches it. */

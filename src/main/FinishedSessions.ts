@@ -175,11 +175,12 @@ export class FinishedSessions {
      */
     async delegatedToEnded(id: string, agentLeft: (id: string) => Promise<boolean>): Promise<string[]> {
         const ended = await Promise.all(this.delegatedTo(id).map(async (child) => {
-            const { state } = this.deps.activity(child)
+            const { state, changedAt } = this.deps.activity(child)
             const stuck = state === 'busy' || state === 'asking' || (state === 'resting' && this.hasPendingWork(child))
-            return stuck && await agentLeft(child) ? [child] : []
+            return stuck && await agentLeft(child) ? [{ child, changedAt }] : []
         }))
-        return ended.flat()
+        // started again while the others were looked at
+        return ended.flat().filter(({ child, changedAt }) => this.deps.activity(child).changedAt === changedAt).map(({ child }) => child)
     }
 
     /** One of these is at work or on a question, also when it wrote to its parent midway (which ends `hasDelegatedWork`). */
