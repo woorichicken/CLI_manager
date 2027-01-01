@@ -1185,8 +1185,7 @@ terminalManager.setRemoteDaemons({
     client: (target) =>
         new PtyDaemonClient(ptyDaemonPaths(path.join(os.tmpdir(), 'climanager-remote-unused')), { execPath: process.execPath, entry: '' }, {
             transport: remoteDaemonBridge ? commandTransport('sh', ['-c', remoteDaemonBridge], target) : sshBridgeTransport(target, remoteSshBinary)
-        }),
-    unreachable: (target) => hostCatalog.inputRefusal({ host: target, via: 'daemon' }) !== null
+        })
 })
 terminalManager.onRemoteConnection = (id, connected, newShell = false) => {
     remoteSessions.noteDaemonConnection(id, connected)
@@ -1398,6 +1397,7 @@ const allSessionIds = (): Set<string> =>
 /** Why input meant for a remote session must not go now: its host does not answer (0030), its pipe is down, or its agent is still starting. */
 const remoteRefusal = (sessionId: string, remote = sessionById(sessionId)?.remote): string | null => {
     return hostCatalog.inputRefusal(remote) ?? remoteSessions.inputRefusal(sessionId, Boolean(remote))
+        ?? (terminalManager.hostAnswersNothing(sessionId) ? 'The terminal host is not answering. The session keeps running there — try again once it is back.' : null)
         ?? (awaitsRemoteAgent(sessionId, remote) ? REMOTE_AGENT_STARTING : null)
 }
 const workspaceNameOf = (sessionId: string): string =>

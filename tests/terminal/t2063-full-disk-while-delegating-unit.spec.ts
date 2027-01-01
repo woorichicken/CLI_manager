@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { EventEmitter } from 'events'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
+import { EndedSessions } from '../../src/main/EndedSessions'
 import { FINISHED_REQUESTS_KEY } from '../../src/main/FinishedSessions'
 
 const noSpace = () => Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
@@ -43,6 +44,22 @@ function sessions(store: ReturnType<typeof disk>, noteApiInput?: ControlApiDeps[
     } as unknown as ControlApiDeps)
     return { service, writes }
 }
+
+test('T2063 words sent just before their session is ended stay on record when Undo brings it back', async () => {
+    const store = disk()
+    const noted: string[] = []
+    const { service, writes } = sessions(store, (_id, text, origin) => noted.push(`${origin.caller}: ${text}`))
+    const ended = new EndedSessions({
+        store, enabled: () => true, close: (id) => service.closeSession(id), setRelationsAside() {}, bringRelationsBack() {},
+        writeMemo() {}, restored() {}, changed() {}, waitMs: 60_000
+    })
+    const sending = service.sendInput('worker', { text: 'check the report', client: 'test', caller: 'lead' }).catch(() => undefined)
+    await expect.poll(() => writes).toEqual(['check the report', '\r'])
+    expect(ended.end('ws', 'worker')).toBe(true)
+    await sending
+    expect(ended.undo('worker')).toBeTruthy()
+    expect(noted).toEqual(['lead: check the report'])
+})
 
 test('T2063 submitted input stays successful when its follow-up cannot be saved', async () => {
     const store = disk()

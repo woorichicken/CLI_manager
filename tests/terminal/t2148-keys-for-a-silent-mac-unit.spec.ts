@@ -63,7 +63,6 @@ test.afterEach(() => {
 
 async function shownFromAnotherMac(): Promise<{
     network: Network
-    verdict: { isUnreachable: boolean; asked: number }
     type: (data: string, source?: 'control' | 'startup') => boolean
     screen: () => Promise<string>
     askUnanswered: () => Promise<void>
@@ -89,7 +88,6 @@ async function shownFromAnotherMac(): Promise<{
     const transport: PtyDaemonTransport = { describe: bridge.describe, open: () => network.wrap(bridge.open()) }
     const client = new PtyDaemonClient(ptyDaemonPaths(temp()), { execPath: '/nonexistent', entry: '/nonexistent' }, { transport })
     clients.push(client)
-    const verdict = { isUnreachable: false, asked: 0 }
     const manager = new TerminalManager()
     const mirror = new TerminalMirror(manager)
     manager.setHistoryProvider({
@@ -100,8 +98,7 @@ async function shownFromAnotherMac(): Promise<{
     })
     manager.setRemoteDaemons({
         route: () => ({ target: HOST, cwd: '~', meta: { name: 'Export', from: 'This Mac' } }),
-        client: () => client,
-        unreachable: () => { verdict.asked++; return verdict.isUnreachable }
+        client: () => client
     })
     await (manager as unknown as { attachView(id: string, cwd: string, cols: number, rows: number): Promise<unknown> }).attachView('s', '~', 90, 24)
     const screen = async (): Promise<string> => { await mirror.flush('s'); return (await mirror.logicalTail('s', 200)).join('\n') }
@@ -119,14 +116,13 @@ async function shownFromAnotherMac(): Promise<{
             globalThis.setTimeout = real
         }
     }
-    return { network, verdict, type, screen, askUnanswered, client, home, manager }
+    return { network, type, screen, askUnanswered, client, home, manager }
 }
 
 test('T2148 what is typed while the Mac does not answer never runs, is said once, and typing works again at once', async () => {
-    const { network, verdict, type, screen, askUnanswered, home } = await shownFromAnotherMac()
+    const { network, type, screen, askUnanswered, home } = await shownFromAnotherMac()
     network.stop()
     await askUnanswered()
-    verdict.isUnreachable = true
     for (const key of 'touch LATE-KEYS') expect(type(key)).toBe(false)
     expect(type('\r')).toBe(false)
     expect(type('\x1b[200~touch LATE-PASTE\ntouch LATE-PASTE-2\x1b[201~\r')).toBe(false)
@@ -135,15 +131,13 @@ test('T2148 what is typed while the Mac does not answer never runs, is said once
 
     network.resume()
     await expect.poll(async () => { type('echo BACK-$((2+2))\r'); return screen() }, { timeout: 5_000, intervals: [20] }).toContain('BACK-4')
-    expect(verdict.isUnreachable, 'the last look still says it does not answer').toBe(true)
     await expect.poll(async () => (await screen()).match(NOT_SENT)).toBeNull()
     expect(fs.readdirSync(home).filter((name) => name.startsWith('LATE'))).toEqual([])
     expect(await screen()).not.toContain('한글')
 })
 
 test('T2148 a second silence is said again', async () => {
-    const { network, verdict, type, screen, askUnanswered } = await shownFromAnotherMac()
-    verdict.isUnreachable = true
+    const { network, type, screen, askUnanswered } = await shownFromAnotherMac()
     for (let round = 0; round < 2; round++) {
         network.stop()
         await askUnanswered()
@@ -154,9 +148,8 @@ test('T2148 a second silence is said again', async () => {
     }
 })
 
-test('T2148 keys are not held back from a Mac that is heard, whatever the last look said', async () => {
-    const { verdict, type, screen, client } = await shownFromAnotherMac()
-    verdict.isUnreachable = true
+test('T2148 keys are not held back from a Mac that is heard', async () => {
+    const { type, screen, client } = await shownFromAnotherMac()
     expect(type('echo HEARD-$((3+3))\r')).toBe(true)
     await expect.poll(screen).toContain('HEARD-6')
     expect(await client.list()).not.toBeNull()
@@ -165,8 +158,7 @@ test('T2148 keys are not held back from a Mac that is heard, whatever the last l
 })
 
 test('T2148 a slow list with output still coming is not silence', async () => {
-    const { verdict, type, client, screen } = await shownFromAnotherMac()
-    verdict.isUnreachable = true
+    const { type, client, screen } = await shownFromAnotherMac()
     const send = client.send.bind(client)
     client.send = (message, left) => message.t === 'list' ? true : send(message, left)
     type('for i in 1 2 3 4 5 6 7 8 9; do echo tick; sleep 0.1; done\r')
@@ -181,12 +173,11 @@ test('T2148 a slow list with output still coming is not silence', async () => {
 })
 
 test('T2148 what the terminal itself reports in the silence still gets there, in order; what is typed between does not', async () => {
-    const { network, verdict, type, screen, askUnanswered } = await shownFromAnotherMac()
+    const { network, type, screen, askUnanswered } = await shownFromAnotherMac()
     type('cat -v\r')
     await expect.poll(screen).toContain('cat -v')
     network.stop()
     await askUnanswered()
-    verdict.isUnreachable = true
     const reports = ['\x1b[I', '\x1b[24;80R', '\x1b[?62;22c', '\x1b[<35;7;9M', '\x1b[?2026;2$y', '\x1b[O']
     for (const report of reports) expect(type(report), JSON.stringify(report)).toBe(true)
     expect(await screen()).not.toMatch(NOT_SENT)
@@ -208,12 +199,11 @@ const POINTER = {
 }
 for (const [shape, { moves, presses }] of Object.entries(POINTER)) {
     test(`T2148 a pointer that only moves over a silent Mac says nothing and is reported there; a press, a drag and the wheel are not (${shape})`, async () => {
-        const { network, verdict, type, screen, askUnanswered } = await shownFromAnotherMac()
+        const { network, type, screen, askUnanswered } = await shownFromAnotherMac()
         type('cat -v\r')
         await expect.poll(screen).toContain('cat -v')
         network.stop()
         await askUnanswered()
-        verdict.isUnreachable = true
         for (const move of moves) expect(type(move), JSON.stringify(move)).toBe(true)
         expect(await screen()).not.toMatch(NOT_SENT)
         for (const press of presses) expect(type(press), JSON.stringify(press)).toBe(false)
@@ -226,10 +216,9 @@ for (const [shape, { moves, presses }] of Object.entries(POINTER)) {
 }
 
 test('T2148 its own start command still waits for a silent Mac', async () => {
-    const { network, verdict, type, screen, askUnanswered } = await shownFromAnotherMac()
+    const { network, type, screen, askUnanswered } = await shownFromAnotherMac()
     network.stop()
     await askUnanswered()
-    verdict.isUnreachable = true
     expect(type('echo STARTED-$((6+6))\r', 'startup')).toBe(true)
     network.resume()
     await expect.poll(screen).toContain('STARTED-12')
@@ -238,10 +227,8 @@ test('T2148 its own start command still waits for a silent Mac', async () => {
 test('T2148 sessions of this Mac are never asked about', async () => {
     const written: string[] = []
     const manager = new TerminalManager()
-    let asked = 0
-    manager.setRemoteDaemons({ route: () => null, client: () => { throw new Error('no other Mac') }, unreachable: () => { asked++; return true } })
+    manager.setRemoteDaemons({ route: () => null, client: () => { throw new Error('no other Mac') } })
     ;(manager as unknown as { terminals: Map<string, unknown> }).terminals.set('own', { pid: 1, write: (data: string) => written.push(data) })
     for (const key of 'ls\r') expect(manager.writeInput('own', key)).toBe(true)
     expect(written.join('')).toBe('ls\r')
-    expect(asked).toBe(0)
 })
