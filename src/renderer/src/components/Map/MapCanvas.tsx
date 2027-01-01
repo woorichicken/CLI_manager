@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useRef } from 'react'
+import React, { memo, useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 import type { SessionScreenState } from '../../../../shared/types'
 import { MAP_CLICK_DELAY_MS, MAP_PADDING, type BotGround, type MapEdge, type MapEdgeKind, type MapLayout, type MapNode } from '../../utils/sessionMap'
 import { BOARD_STATE_COLOURS, BOARD_STATE_LABELS } from '../Board/BoardCard'
@@ -7,7 +7,7 @@ import { pressAction } from '../../utils/sessionPeek'
 import type { BotFaceInfo } from '../../hooks/useBotFaces'
 import { BotFace, botFaceTitle } from '../BotFace'
 import { RemoteHostMark } from '../RemoteHostMark'
-import { remoteHostLabel, type RemoteTarget } from '../../../../shared/remoteSession'
+import { onRemoteHostNames, remoteHostLabel, remoteHostNamesRead, type RemoteTarget } from '../../../../shared/remoteSession'
 
 /** Lines by kind — the legend's: opened solid · added by hand violet dashes · a sibling dotted · set aside grey dashes. */
 export const EDGE_STYLE: Record<MapEdgeKind, { stroke: string; dash?: string; opacity?: number }> = {
@@ -326,6 +326,7 @@ const FOUND_RING: Record<MapPillProps['match'], string | undefined> = {
 
 /** One session's pill. Memoised: a hover or one session's state re-renders that pill, not all eighty (④). */
 const MapPill = memo(function MapPill({ node, nodeHeight, state, name, bot, remoteHost, remoteCwd, otherMac, center, hovered, match, onPress, onDoublePress, onHover }: MapPillProps): React.ReactElement {
+    useSyncExternalStore(onRemoteHostNames, remoteHostNamesRead)
     const colour = BOARD_STATE_COLOURS[state]
     return (
         <button

@@ -5,13 +5,15 @@ import { expect, test } from '@playwright/test'
 import { nameRemoteHosts } from '../../src/shared/remoteHosts'
 import { onRemoteHostNames, remoteHostInFull, remoteHostLabel, remoteLauncherScript } from '../../src/shared/remoteSession'
 import { sandbox } from './fixtures/fake-ssh-host'
+import { phoneWorkModel } from '../../src/renderer/src/phone/phoneWork'
+import type { PhoneSession, PhoneSessionsResponse } from '../../src/shared/phone'
 
 /**
  * T1888 (unit) — a session on another machine is called by the name given in Settings › Remote hosts (report 22c8685d), not
  * by its ssh alias; the tooltip has both. The same name is written into the script that reconnects, so no name may run there.
  */
 
-const entry = (target: string, name: string, lists = false) => ({ target, name, enabled: true, runsCliManager: lists })
+const entry = (target: string, name: string, lists = false, enabled = true) => ({ target, name, enabled, runsCliManager: lists })
 
 test.afterEach(() => nameRemoteHosts([]))
 
@@ -31,9 +33,9 @@ test('T1888 the name given in Settings, whatever the address looks like, and the
     expect(shown('climanager-1234abcd')).toEqual(['another Mac', 'another Mac'])
 })
 
-test('T1888 of two names for one Mac, the one its sessions are listed under; else the first', () => {
-    nameRemoteHosts([entry('build-box', 'For builds'), entry('build-box', 'Studio', true), entry('spark', 'One'), entry('spark', 'Two')])
-    expect(['build-box', 'spark'].map(remoteHostLabel)).toEqual(['Studio', 'One'])
+test('T1888 of two names for one Mac, the one its sessions are listed under; else the first that is on', () => {
+    nameRemoteHosts([entry('build-box', 'For builds'), entry('build-box', 'Studio', true), entry('spark', 'One'), entry('spark', 'Two'), entry('lab', 'Put away', true, false), entry('lab', 'Lab')])
+    expect(['build-box', 'spark', 'lab'].map(remoteHostLabel)).toEqual(['Studio', 'One', 'Lab'])
 })
 
 test('T1888 what is on screen hears that a name changed', () => {
@@ -43,6 +45,18 @@ test('T1888 what is on screen hears that a name changed', () => {
     stop()
     nameRemoteHosts([])
     expect(heard).toBe(1)
+})
+
+test('T1888 what the phone folded in Work stays folded under another name, and one name for two hosts is two branches', () => {
+    const sessions = (names: string[]): PhoneSession[] => names.map((host, i) => ({
+        id: `s-${i}`, name: 'ops', workspaceId: 'w', workspaceName: 'W', agent: 'claude', state: 'idle', bot: { name: 'ops' }, hostOwned: true, host, hostAlias: `box-${i}`
+    }))
+    const keys = (...names: string[]): string[] => {
+        const list = { worksHere: true, sessionFolders: [], sessions: sessions(names), work: { turns: [], finished: [], checking: 0, otherBots: names.map((_, i) => `s-${i}`) }, tree: { rows: [], unlinked: names.map((_, i) => `s-${i}`) } }
+        return phoneWorkModel(list as unknown as PhoneSessionsResponse, { view: 'tree', scope: null, query: '' }).forest.map((row) => row.key).sort()
+    }
+    expect(keys('Studio', 'Studio')).toEqual(['bot:box-0/ops', 'bot:box-1/ops'])
+    expect(keys('Render farm', 'Lab')).toEqual(keys('Studio', 'Studio'))
 })
 
 test('T1888 no name runs in the script that reconnects', () => {

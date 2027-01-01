@@ -85,10 +85,10 @@ export function remoteHostDestination(target: unknown): string | null {
     return parseSshUri(uri) ? uri : null
 }
 
-/** Each entry by the destination a session on it is stored with; of two for one Mac, the one its sessions are listed through. */
+/** Each entry by the destination a session on it is stored with; of two for one Mac, the one its sessions are listed through, else one that is on. */
 export function nameRemoteHosts(hosts: ReadonlyArray<Pick<RemoteHost, 'target' | 'name' | 'enabled' | 'runsCliManager'>>): void {
-    const lists = ({ enabled, runsCliManager }: Pick<RemoteHost, 'enabled' | 'runsCliManager'>): number => Number(enabled && runsCliManager === true)
-    setRemoteHostNames([...hosts].sort((a, b) => lists(b) - lists(a)).flatMap(({ target, name }) => {
+    const use = ({ enabled, runsCliManager }: Pick<RemoteHost, 'enabled' | 'runsCliManager'>): number => (enabled ? (runsCliManager ? 2 : 1) : 0)
+    setRemoteHostNames([...hosts].sort((a, b) => use(b) - use(a)).flatMap(({ target, name }) => {
         const destination = remoteHostDestination(target)
         return destination ? [{ target: destination, name }] : []
     }))

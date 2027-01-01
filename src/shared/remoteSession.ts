@@ -589,7 +589,11 @@ export function onRemoteHostNames(listener: () => void): () => void {
 export function remoteHostLabel(host: string): string {
     const name = hostNames.get(host)
     if (name) return name
-    if (MADE_BY_APP.test(host)) return 'another Mac'
+    return MADE_BY_APP.test(host) ? 'another Mac' : remoteHostAlias(host)
+}
+
+/** The host whatever it is called, and without the user it is signed in to as. */
+export function remoteHostAlias(host: string): string {
     const uri = parseSshUri(host)
     if (uri) return uri.host
     const at = host.lastIndexOf('@')

@@ -2526,7 +2526,7 @@ const conversationService: ConversationService = new ConversationService({
         const remote = remoteTranscripts.behind(id) ? sessionById(id)?.remote : undefined
         // a host out of reach has its own words over the Chat
         if (!remote || hostCatalog.inputRefusal(remote) || remoteSessions.inputRefusal(id)) return undefined
-        return remoteHostStore.list().find((host) => remoteHostDestination(host.target) === remote.host)?.name ?? remoteHostLabel(remote.host)
+        return remoteHostLabel(remote.host)
     },
     remoteBotName: (id) => {
         const remote = sessionById(id)?.remote
@@ -2771,10 +2771,10 @@ const starredMessages = new StarredMessages({
         if (!command || !star.cwd) throw new Error('This conversation cannot be resumed.')
         endedSessions.finishWhere((session) => session.cliSessionId === star.conversationId)
         const { cwd } = star
-        const { session, terminalStarted } = await closedMemos.openWith(star, (memo) => controlApiService.openSession({
+        const { session, terminalStarted } = await closedMemos.openWith(star, (readMemo) => controlApiService.openSession({
             path: cwd,
             command,
-            memo,
+            readMemo,
             name: star.sessionName,
             focus: true,
             aiMark: false,

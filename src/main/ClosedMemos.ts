@@ -134,11 +134,16 @@ export class ClosedMemos {
     }
 
     /** Opens a conversation again with the memo it was closed with. The closed one goes only when the session is there and holds it. */
-    async openWith<Opened extends { terminalStarted: boolean }>(place: ConversationPlace, open: (memo?: ClosedMemo) => Promise<Opened>): Promise<Opened> {
-        const memo = this.list().find(({ conversation }) => conversation && isSameConversation(conversation, place))
-        const opened = await open(memo)
+    async openWith<Opened extends { terminalStarted: boolean }>(place: ConversationPlace, open: (readMemo: () => ClosedMemo | undefined) => Promise<Opened>): Promise<Opened> {
+        let memo: ClosedMemo | undefined
+        const opened = await open(() => (memo = this.closedLast(place)))
         if (memo && opened.terminalStarted && JSON.stringify(this.of(memo.sessionId)) === JSON.stringify(memo)) this.handOver(memo)
         return opened
+    }
+
+    /** The list has the one edited last in front, which may be of a session closed before. */
+    private closedLast(place: ConversationPlace): ClosedMemo | undefined {
+        return this.list().filter(({ conversation }) => conversation && isSameConversation(conversation, place)).sort((a, b) => b.closedAt - a.closedAt)[0]
     }
 
     /** Unlike `remove`: words typed into it that are still on their way make it a closed memo again. */

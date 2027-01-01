@@ -13,7 +13,7 @@ import type { TerminalSession, Workspace } from '../../src/shared/types'
 
 const TALK = { conversationId: 'c-1' }
 
-function app(options: { terminalStarts?: boolean; whileOpening?: (closed: ClosedMemos) => void } = {}) {
+function app(options: { terminalStarts?: boolean; beforeStored?: (closed: ClosedMemos) => void; whileOpening?: (closed: ClosedMemos) => void } = {}) {
     const data: Record<string, unknown> = { workspaces: [{ id: 'ws', path: '/work', name: 'Work', sessions: [] }] }
     const store = {
         get: (key: string) => structuredClone(data[key]),
@@ -26,6 +26,7 @@ function app(options: { terminalStarts?: boolean; whileOpening?: (closed: Closed
     const api = new ControlApiService({
         store, closedMemos: closed, memoStarred: (_id: string, stars: unknown) => { starred.push(stars) },
         terminals: { events: new EventEmitter(), hasTerminal: () => false, awaitsNewShell: () => false },
+        aliasesReady: async () => options.beforeStored?.(closed),
         hookStatus: () => null, mirror: quiet, relations: quiet, broadcast() {}
     } as unknown as ControlApiDeps)
     api['waitForPty'] = async () => {
@@ -33,7 +34,7 @@ function app(options: { terminalStarts?: boolean; whileOpening?: (closed: Closed
         return options.terminalStarts !== false
     }
     const close = (session: Partial<TerminalSession>): void => closed.keep({ id: 's-old', name: 'Coupons', ...session } as TerminalSession, 'Work')
-    const openAgain = (place = TALK) => closed.openWith(place, (memo) => api.openSession({ workspaceId: 'ws', memo, name: 'Coupons', client: 'app', aiMark: false, byPerson: true }))
+    const openAgain = (place = TALK) => closed.openWith(place, (readMemo) => api.openSession({ workspaceId: 'ws', command: 'claude', readMemo, name: 'Coupons', client: 'app', aiMark: false, byPerson: true }))
     const sessions = (): TerminalSession[] => (data.workspaces as Workspace[])[0].sessions
     return { closed, close, openAgain, sessions, starred, data }
 }
@@ -90,11 +91,27 @@ test('T1879 words that reach the closed memo while it opens, or after, are kept'
         const after = app()
         after.close({ cliSessionId: 'c-1', memo: 'keep me' })
         const closed = restarted ? new ClosedMemos({ store: { get: (key) => after.data[key], set: (key, value) => { after.data[key] = value } } }) : after.closed
-        await closed.openWith(TALK, async () => ({ terminalStarted: true }))
+        await closed.openWith(TALK, async (readMemo) => ({ terminalStarted: readMemo() !== undefined }))
         expect(cards(closed)).toEqual([])
         expect(closed.lateSave('s-old', late)).toBe(true)
         expect(cards(closed), restarted ? 'closed in an earlier run' : 'closed in this run').toEqual([['s-old', late]])
     }
+})
+
+test('T1879 the memo as it stands when the session is stored, of the session closed last even if another was edited since', async () => {
+    const edited = app({ beforeStored: (closed) => closed.lateSave('s-2', ['newer, and more']) })
+    edited.close({ id: 's-1', cliSessionId: 'c-1', memo: 'older' })
+    edited.close({ id: 's-2', cliSessionId: 'c-1', memo: 'newer' })
+    edited.closed.lateSave('s-1', ['older, edited in the Memos tab'])
+    expect(edited.closed.list()[0].sessionId).toBe('s-1')
+    await edited.openAgain()
+    expect(memoPagesIn(edited.sessions()[0])).toEqual(['newer, and more'])
+    expect(cards(edited.closed)).toEqual([['s-1', ['older, edited in the Memos tab']]])
+
+    const deleted = app({ beforeStored: (closed) => closed.remove('s-old') })
+    deleted.close({ cliSessionId: 'c-1', memo: 'not wanted any more' })
+    await deleted.openAgain()
+    expect(memoPagesIn(deleted.sessions()[0]).join('')).toBe('')
 })
 
 test('T1879 a memo closed by an app that did not note the conversation stays as it is', async () => {

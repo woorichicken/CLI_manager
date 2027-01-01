@@ -594,8 +594,8 @@ export interface OpenSessionInput {
     caller?: string
     /** Internal (never from the API): the session takes this id — another Mac's pty in this Mac's daemon (decision 0024). */
     fixedId?: string
-    /** Internal: the memo its conversation was closed with. */
-    memo?: Pick<ClosedMemo, 'pages' | 'starred'>
+    /** Internal: the memo its conversation was closed with, read as the session is stored. */
+    readMemo?: () => Pick<ClosedMemo, 'pages' | 'starred'> | undefined
     pinned?: boolean
     /** Internal: false leaves off the AI mark (the app itself opened it, not an AI). */
     aiMark?: boolean
@@ -1707,7 +1707,7 @@ export class ControlApiService {
         }
         applySessionLabels(session, { role, tags: input.tags })
         const closedHere = input.fixedId ? this.deps.closedMemos?.of(input.fixedId) : null
-        const keptMemo = closedHere ?? input.memo
+        const keptMemo = closedHere ?? input.readMemo?.()
         if (keptMemo) {
             putMemoPages(session, keptMemo.pages)
             putStarredPages(session, keptMemo.starred ?? [])
