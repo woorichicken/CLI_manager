@@ -24,7 +24,7 @@ let questions: any[] = [
     { checklistId: 'c', checklistTitle: 'Poster', itemId: 'b', n: 2, text: 'Print day', question: 'The printer is closed on Friday. Is Thursday fine?', replies: ['Thursday', 'Next week'], askedAt: 2, askId: 'q2' }
 ]
 const posts: any[] = []
-const state = { refuses: false, silent: '' }
+const state = { refuses: false, silent: '', holds: false, held: [] as (() => void)[] }
 // the page's own limit, forty times sooner
 const limit = AbortSignal.timeout.bind(AbortSignal)
 AbortSignal.timeout = (ms) => limit(ms / 40)
@@ -33,7 +33,11 @@ Object.assign(window, { posts, state })
 window.fetch = (async (url: string, init?: RequestInit) => {
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
     const never = () => new Promise<never>((_, no) => init?.signal?.addEventListener('abort', () => no(init.signal!.reason)))
-    if (init?.method !== 'POST') return state.silent === 'GET' ? never() : json({ questions, upNext: [] })
+    if (init?.method !== 'POST') {
+        const answer = json({ questions, upNext: [] })
+        if (state.holds) await new Promise<void>((resolve) => state.held.push(resolve))
+        return state.silent === 'GET' ? never() : answer
+    }
     const body = JSON.parse(String(init.body))
     posts.push([new URL(url, 'http://phone').pathname, body])
     if (state.silent === body.itemId) return never()
@@ -55,7 +59,7 @@ createRoot(document.getElementById('root')!).render(<Page />)
 `
 
 const SHOTS = process.env.T2249_SHOTS
-interface Probe { posts: unknown[][]; state: { refuses: boolean; silent: string } }
+interface Probe { posts: unknown[][]; state: { refuses: boolean; silent: string; holds: boolean; held: (() => void)[] } }
 let view: ComponentPage
 test.beforeAll(async () => {
     view = await openComponentPage(ENTRY, { appStyles: true })
@@ -149,6 +153,18 @@ test('T2249 one that gets no answer says so and can be pressed again; the others
     await mark('a').click()
     await expect(mark('a')).toHaveAccessibleName('Mark as read')
     expect((await posts()).map(([, body]) => Object.values(body as object).slice(1, 3))).toEqual([['a', true], ['b', true], ['a', true], ['a', false]])
+})
+
+test('T2249 a list asked for before the second press and answered after it does not take that mark back', async () => {
+    await needs().click()
+    await expect(mark('a')).toBeVisible()
+    await view.page.evaluate(() => { (window as unknown as Probe).state.holds = true })
+    await mark('a').click()
+    await expect.poll(() => view.page.evaluate(() => (window as unknown as Probe).state.held.length)).toBe(1)
+    await mark('b').click()
+    await expect(mark('b')).toHaveAccessibleName('Mark as unread')
+    await view.page.evaluate(() => { (window as unknown as Probe).state.held[0](); return new Promise((done) => setTimeout(done, 100)) })
+    expect(await mark('b').getAttribute('aria-label')).toBe('Mark as unread')
 })
 
 test('T2249 pressed while writing, the keyboard stays in the box', async () => {

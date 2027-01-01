@@ -243,21 +243,21 @@ export function SidebarBots({ leads = [], onSessionContextMenu, bots, root, remo
         const result = await window.api.answerRemoteBotItem(target.host.hostId, target.name, item.checklistId, item.itemId, text, item.ask?.id ?? null)
         // answered there, or maybe: what that Mac now says decides — the count too
         if (result.ok || result.unknown) {
-            void remoteItems.reload()
+            remoteItems.reload()
             reloadRemoteBots()
         } else if (result.refused) {
             // the new question comes with that reason only, not with «could not reach». One answered elsewhere waits:
             // its box would go with the reason in it
-            void remoteItems.reload((list) => keepsBox(list.items))
+            remoteItems.reload((list) => keepsBox(list.items))
         }
         return result
     }, [itemsFor, remoteItems])
     const markRemoteRead = useCallback(async (hostId: string, item: BotItemView, read: boolean) => {
         const result = await window.api.markRemoteBotQuestionRead(hostId, item.checklistId, item.itemId, read, item.ask?.id ?? null)
-        reloadRemoteBots()
+        if (result.ok) remoteItems.markRead(item, read)
         // also when it was refused or no answer came: what that Mac says now is what counts
-        const shown = remoteItems.reload()
-        if (result.ok) await shown
+        remoteItems.reload()
+        reloadRemoteBots()
         return result
     }, [remoteItems])
     const rowAnchor = (selector: string): DOMRect | null => sectionRef.current?.querySelector<HTMLElement>(`${selector} [data-sidebar-bot-row]`)?.getBoundingClientRect() ?? null
