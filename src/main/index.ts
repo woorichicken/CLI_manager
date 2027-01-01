@@ -2305,7 +2305,7 @@ const cronService: CronService = new CronService({
             return finishedSessions.hasDelegatedWork(sessionId) || finishedSessions.openedWorkGoesOn(opened.map((r) => r.to), (id) =>
                 Promise.race([controlApiService.onlyShellLeft(id), delay(OPENED_SHELL_LOOK_MS, false, { ref: false })]))
         },
-        agentLeft: async (sessionId) => (await terminalManager.foregroundKind(sessionId)).kind !== 'shell',
+        agentStillThere: async (sessionId) => (await terminalManager.foregroundKind(sessionId)).kind !== 'shell',
         close: (sessionId) => {
             const closable = closableCronSession(sessionId)
             if (!closable) return null
