@@ -92,3 +92,33 @@ test('T2191 the End sheet of each of them', async () => {
         await view.close()
     }
 })
+
+const LIST = `
+import { useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { SessionList } from '@r/phone/SessionList'
+
+const row = (id) => ({ id, name: id, workspaceId: 'w', workspaceName: 'Work', agent: null, state: 'idle', ...(id === 'build' ? { runsOn: 'for Laptop' } : {}) })
+function Page() {
+    const [ids, setIds] = useState(['build', 'notes'])
+    Object.assign(window, { ids: setIds })
+    return <SessionList data={{ sessions: ids.map(row), sessionFolders: [] }} layout="list" activeId={null} canRename onOpen={() => {}} />
+}
+createRoot(document.getElementById('root')).render(<Page />)
+`
+
+test('T2191 a session that leaves the list while its sheet is open is not said to go on', async () => {
+    const view = await openComponentPage(LIST)
+    try {
+        view.page.setDefaultTimeout(5_000)
+        const note = view.page.locator('#phone-end-note')
+        await view.page.getByLabel('More for build').click()
+        await view.page.getByTestId('phone-row-menu-end').click()
+        await expect(note).toHaveText('The session leaves this Mac’s list and keeps running for Laptop.')
+        await view.page.evaluate(() => (window as unknown as { ids: (ids: string[]) => void }).ids(['notes']))
+        await expect(note).toHaveText('The terminal closes and the session leaves the list.')
+        await expect(view.page.locator('#phone-end-title')).toHaveText('End build?')
+    } finally {
+        await view.close()
+    }
+})
