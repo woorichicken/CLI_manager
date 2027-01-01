@@ -262,6 +262,7 @@ test.describe('T167 autocron background sessions', () => {
         const helper = await open('Helper', work)
         await give(child, parent)
         killAgent(child)
+        await expect.poll(() => state(work), { timeout: 15000 }).toBe('idle')
         await give(helper, work)
         const close = () => api('POST', `/v1/sessions/${work}/close-owned-work`, undefined, SEEDED)
         expect((await close()).json.error).toMatchObject({ reason: 'delegated_work', message: expect.stringContaining(`"Helper" (${helper})`) })
