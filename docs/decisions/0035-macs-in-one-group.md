@@ -132,7 +132,8 @@ A Mac whose own id changed (its list was lost or put back) is the same member. W
 on a Mac that had not heard of the new one, is done to the one it has now: taken out, it stays out, and added again since,
 it is in. Its versions count on under the new id. An id that another Mac has by now (a copied disk) is told apart (`again`).
 The same Macs confirmed on two of them become one group, also when the id of one changed since. An address never tells who
-is there: what a Mac says of itself is taken for the id it gives, or for one it had (`had`, the rows that say to which).
+is there: what a Mac says of itself is taken for the id it gives. Ids it had before (`had`) only end the waiting for it
+in My Macs of the Mac that took it out.
 An entry whose address the person changed leads to nobody known until somebody answers there: it stays when the old Mac is
 taken out, whoever answers there is first asked as a Mac never seen, and what waits for it (requests read here) is kept.
 
