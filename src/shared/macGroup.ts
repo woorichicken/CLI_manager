@@ -393,10 +393,12 @@ export function rowsMissing(rows: readonly GroupRow[], known: readonly GroupRow[
 
 /**
  * Two groups become one only when the person confirmed the pair on both sides — the two Macs each have the other in
- * theirs (the same Macs confirmed on two of them at about the same time). Anything else is another group.
+ * theirs (the same Macs confirmed on two of them at about the same time), under the id it has now or the one it says it
+ * had. Anything else is another group.
  */
 export function eachHasTheOther(mine: GroupData, me: string, theirs: GroupData, them: string): boolean {
-    return liveRows(mine).some((row) => row.id === them) && liveRows(theirs).some((row) => row.id === me)
+    const has = (group: GroupData, id: string, said: GroupData): boolean => liveRows(group).some((row) => idNow(said.rows, row.id) === id)
+    return has(mine, them, theirs) && has(theirs, me, mine)
 }
 
 /** How another Mac stands in My Macs. */
