@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from 'react'
+import { flushSync } from 'react-dom'
 import { Check, CheckCheck, ChevronDown, ChevronRight, Trash2 } from 'lucide-react'
 import clsx from 'clsx'
 import type { TerminalSession } from '../../../../shared/types'
@@ -17,6 +18,7 @@ const LOCAL_ROW_MIN_WIDTH = 180
 const REMOTE_ROW_MIN_WIDTH = 256
 const ROW_CHECK_MIN_WIDTH = 150
 const CLEAR_CONFIRM_MS = 3000
+const CLOSED_LINES = 2
 
 interface Props {
     requests: InboxRow[]
@@ -69,15 +71,46 @@ export function InboxList({ requests, sessions, picked, pick, find, query, setQu
     const clickedCheck = useRef(false)
     const checkedIndex = useRef(0)
     const compact = width < REMOTE_ROW_MIN_WIDTH
+    const [whole, setWhole] = useState<string>()
+    const [isLong, setIsLong] = useState(false)
+    useLayoutEffect(() => setWhole(undefined), [picked])
+    useLayoutEffect(() => {
+        const text = list.current?.querySelector<HTMLElement>('[data-inbox-request][aria-pressed="true"] [data-inbox-text]')
+        const pressOpensAnother = !!text?.closest('[data-inbox-list-drawer]')
+            || requests.some(r => r.id === picked && r.sessionId === ABOUT_THIS_MAC)
+        setIsLong(!!text && !pressOpensAnother && text.scrollHeight > (CLOSED_LINES + 0.5) * parseFloat(getComputedStyle(text).lineHeight))
+    })
+    const buttonThatMovedList = useRef<Element | null>(null)
+    const isStraySecondClick = (e: MouseEvent): boolean => e.detail > 1
+        && (clickedCheck.current || (!!buttonThatMovedList.current && !buttonThatMovedList.current.contains(e.target as Node)))
+    const moveListAround = (button: HTMLElement, closes: boolean, change: () => void): void => {
+        const row = button.closest('li')!
+        const { top } = row.getBoundingClientRect()
+        flushSync(change)
+        if (list.current) list.current.scrollTop += row.getBoundingClientRect().top - top
+        if (closes) row.scrollIntoView({ block: 'nearest' })
+        buttonThatMovedList.current = button
+    }
+    const pickHere = (button: HTMLElement, id: string, resume?: boolean): void => {
+        if (whole && id !== picked) moveListAround(button, true, () => pick(id, resume))
+        else pick(id, resume)
+    }
+    const press = (button: HTMLElement, id: string): void => {
+        if (id === picked && isLong) moveListAround(button, !!whole, () => setWhole(whole ? undefined : id))
+        else pickHere(button, id)
+    }
     const rows = (items: InboxRow[]) => items.map((r, index) => {
         const { icon: Icon, color, label } = INBOX_KIND_META[r.kind] ?? INBOX_KIND_META.other
         const time = new Date(r.at).toLocaleString()
         const stacked = width < (r.owner ? REMOTE_ROW_MIN_WIDTH : LOCAL_ROW_MIN_WIDTH)
+        const isPicked = r.id === picked
+        const isWhole = isPicked && whole === r.id
         return (
             <li key={r.id} className="relative">
-                <ListRow data-inbox-request={r.id} data-read={!!r.readAt} selected={r.id === picked}
-                    title={`${label} — ${r.text}\n${time}`} onClick={() => {
-                        pick(r.id)
+                <ListRow data-inbox-request={r.id} data-read={!!r.readAt} selected={isPicked}
+                    aria-pressed={isPicked} aria-expanded={isPicked && isLong ? isWhole : undefined}
+                    title={`${label} — ${r.text}\n${time}`} onClick={e => {
+                        press(e.currentTarget, r.id)
                         if (r.sessionId === ABOUT_THIS_MAC) showHostLoginEnded()
                     }}
                     className={clsx('!h-auto !items-start rounded-md py-2', stacked ? 'flex-col !gap-3 !px-1' : 'px-3', !stacked && !r.readAt && '!pr-10', r.readAt && r.id !== picked && 'opacity-60')}
@@ -91,7 +124,7 @@ export function InboxList({ requests, sessions, picked, pick, find, query, setQu
                             </span>
                             <span className="ml-auto shrink-0 text-ds-meta text-ds-ink-2" title={time}>{formatInboxAge(r.at)}</span>
                         </span>
-                        <span data-inbox-text className="line-clamp-2 break-words text-ds-control text-ds-ink-2">{r.text}</span>
+                        <span data-inbox-text className={clsx('break-words text-ds-control text-ds-ink-2', isWhole ? 'block' : 'line-clamp-2')}>{r.text}</span>
                     </span>
                 </ListRow>
                 {!r.readAt && width >= ROW_CHECK_MIN_WIDTH && (
@@ -108,7 +141,7 @@ export function InboxList({ requests, sessions, picked, pick, find, query, setQu
                         <Check aria-hidden />
                     </Button>
                 )}
-                <InboxKeptReply requestId={r.id} onOpen={() => pick(r.id, true)} />
+                <InboxKeptReply requestId={r.id} onOpen={e => pickHere(e.currentTarget, r.id, true)} />
             </li>
         )
     })
@@ -131,10 +164,12 @@ export function InboxList({ requests, sessions, picked, pick, find, query, setQu
             </div>
             <div ref={list} tabIndex={-1} data-testid="inbox-body" className={clsx('min-h-0 flex-1 overflow-y-auto pb-3 text-ds-control text-ds-ink-2 outline-none', !compact && 'px-1.5')}
                 onMouseDownCapture={e => {
-                    if (e.detail <= 1) clickedCheck.current = false
-                    else if (clickedCheck.current) e.preventDefault()
+                    if (e.detail <= 1) {
+                        clickedCheck.current = false
+                        buttonThatMovedList.current = null
+                    } else if (isStraySecondClick(e)) e.preventDefault()
                 }}
-                onClickCapture={e => { if (clickedCheck.current && e.detail > 1) e.stopPropagation() }}
+                onClickCapture={e => { if (isStraySecondClick(e)) e.stopPropagation() }}
                 onKeyDown={e => {
                     if (e.nativeEvent.isComposing) return
                     if (e.key === 'Enter' && e.repeat) e.preventDefault()
@@ -147,7 +182,7 @@ export function InboxList({ requests, sessions, picked, pick, find, query, setQu
                     const start = down ? Math.min(checkedIndex.current, buttons.length - 1) : -1
                     const next = index < 0 ? buttons.at(start) : buttons[index + (down ? 1 : -1)]
                     next?.focus()
-                    if (!e.currentTarget.closest('[data-inbox-list-drawer]')) next?.click()
+                    if (next?.ariaPressed === 'false' && !e.currentTarget.closest('[data-inbox-list-drawer]')) next.click()
                 }}>
                 {unread.length > 0 && <><h2 className="px-3 pb-1 text-ds-meta">Unread</h2><ul>{rows(unread)}</ul></>}
                 {read.length > 0 && (
