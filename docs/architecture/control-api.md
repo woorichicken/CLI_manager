@@ -958,8 +958,11 @@ A hint to read the screen by, up to 1.5s old: `state`, `/wait`, closes and event
 its program ended. Enter alone over `/input` or MCP `send_input` (`keys: ["enter"]`, or text that is only a newline) does what
 Enter in its terminal does: a new shell under the history, in the new host. The answer carries `restarted: true`. Anything but
 Enter, and Enter with `requireAgent: true`, is `409 host_lost`; `409 restart_failed` when no shell started. Input received before
-the new shell is `409 disconnected` and goes into no shell. `false` for a shell that ended with `exit` (still `409 exited`) and
-for a session of another Mac — ask that Mac's API. Nothing else starts a shell this way: not the Chat, a phone's Chat, a bot
+the new shell is `409 disconnected` and goes into no shell. `false` for a shell that ended with `exit` (still `409 exited`).
+A session in another Mac's CLI Manager (`remote.runsIn: "cli-manager"`) is `true` when that Mac's host went down or this Mac lost
+track of its shell. It takes no Enter over this API: input is `409 exited`, and the message says in which terminal to press Enter
+(`409 not_started` once an Enter there could not reconnect it). While that Enter reconnects it, it reads `exited` with `hostLost: false`.
+Do not close it: its shell may still run there. Nothing else starts a shell this way: not the Chat, a phone's Chat, a bot
 being woken, Autocron or a notice (T1552).
 
 - **An agent was there**: it is not opened again, and `note` says so. Until an agent is seen in front of the new shell, text is

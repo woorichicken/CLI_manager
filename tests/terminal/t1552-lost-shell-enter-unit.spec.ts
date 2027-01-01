@@ -56,9 +56,9 @@ function make(options: { starts?: boolean; agent?: boolean } = {}) {
     return { service, written, started, refused }
 }
 
-test('the list tells a session that lost its shell from one that ended, and leaves another Mac\'s out', () => {
+test('the list tells a session that lost its shell from one that ended, on another Mac too', () => {
     const lost = Object.fromEntries(make().service.listSessions({ scope: 'all' }).map((one) => [one.id, one.hostLost]))
-    expect(lost).toEqual({ [LOST]: true, [ENDED]: false, [REMOTE]: false, [FOREIGN]: false })
+    expect(lost).toEqual({ [LOST]: true, [ENDED]: false, [REMOTE]: true, [FOREIGN]: false })
 })
 
 test('Enter alone starts it, however it is written, and nothing is typed', async () => {

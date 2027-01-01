@@ -175,6 +175,9 @@ export interface TerminalEvents {
 /** Written into a daemon pty's screen when the daemon is lost, so the stop has a reason on screen. */
 const KEYS_REFUSED_LINE = '\r\n\x1b[2m[Not sent — the terminal host is not answering. Type again once it is back.]\x1b[0m\r\n'
 const HOST_LOST_LINE = '\r\n\x1b[2m[Terminal host stopped — this shell ended. Press Enter to start a new shell here.]\x1b[0m\r\n'
+/** The session is that Mac's own: Enter here reconnects to it and starts nothing. */
+const hostOwnShellLostLine = (host: string): string =>
+    `\r\n\x1b[2m[Terminal host on ${host.replace(/[\u0000-\u001f\u007f]/g, '')} stopped — this shell ended. Start it again there, then press Enter here to reconnect.]\x1b[0m\r\n`
 const FOREIGN_GONE_LINE = '\r\n\x1b[2m[This session is no longer running in CLI Manager here — the other Mac ended it.]\x1b[0m\r\n'
 const remoteLostTrackLine = (host: string): string =>
     `\r\n\x1b[2m[Lost track of this session on ${host.replace(/[\u0000-\u001f\u007f]/g, '')}. Press Enter to reconnect — it is not started again while it still runs there.]\x1b[0m\r\n`
@@ -2377,7 +2380,8 @@ export class TerminalManager {
                 }
                 if (hostLost || this.endedWithHost.has(ptyProcess)) {
                     // Nothing else tells the person: the screen would just stop, and what they type would go nowhere.
-                    this.deliverOutput(id, HOST_LOST_LINE)
+                    const host = this.attachOnlyPtys.has(id) ? this.remotePtys.get(id) : undefined
+                    this.deliverOutput(id, host ? hostOwnShellLostLine(host) : HOST_LOST_LINE)
                     this.hostLost.add(id)
                     this.events.emit('exited', id, { by: 'host', exitCode })
                     // Started again now (five a minute — Orca daemon-respawn-throttle.ts), so the next shell is ready.

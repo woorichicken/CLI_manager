@@ -361,7 +361,10 @@ the fix; T404 (unit) · T405 (app). Orca 04039cd (MIT) is the reference unless s
   «terminate») and waits 3 s for the socket. Not back: it is ended as Orca ends a stale daemon (launch/daemon-stale-kill.ts
   — SIGTERM, identity again before SIGKILL, one that survives keeps its name and no second starts), its terminals'
   process groups with it, and a session started on the new host says «The terminal host was not answering and was
-  restarted» (T404 «QA-02 race»).
+  restarted» (T404 «QA-02 race»). While `ps` does not answer, the daemon is neither signalled nor ended, and
+  with its socket missing no second one starts: the pid may be another program's since a restart of the Mac. One told to
+  end before `ps` fell silent still loses its shells. A daemon that noted its start up to a minute late reads as there: it
+  is waited for, without a signal, and not ended; when it is not back within the 3 s, a new one starts beside it (T2223).
 - **A dead daemon is started again** (#7 · QA-03; Orca daemon-respawn-throttle.ts, PR #40095): host loss ends each of
   its sessions with «Terminal host stopped — this shell ended. Press Enter to start a new shell here.», the daemon is
   started again at once (with the switch on), and Enter in such a session starts a shell there under its history.
