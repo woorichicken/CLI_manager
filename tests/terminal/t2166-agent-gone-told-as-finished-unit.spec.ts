@@ -3,7 +3,7 @@ import { FINISHED_REQUESTS_KEY, FinishedSessions, type FinishedActivity } from '
 import type { NoticeAttempt } from '../../src/main/ConversationService'
 
 const START = 1_000_000
-const GONE = 'Its agent is no longer running, only its shell is left.'
+const GONE = 'No agent is left in its terminal, only its shell.'
 
 /** A lead, its worker and the worker's own worker, on a hand-moved clock. */
 function world(saved = new Map<string, unknown>()) {

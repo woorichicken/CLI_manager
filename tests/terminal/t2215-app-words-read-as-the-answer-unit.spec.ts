@@ -4,7 +4,7 @@ import { parseClaudeTranscript } from '../../src/main/transcript/claudeTranscrip
 import type { ConversationTurn } from '../../src/shared/conversation'
 import { finishedWorld, GIVEN_AT, stopFinishedWorlds } from './fixtures/finished-world'
 
-const GONE = 'Its agent is no longer running, only its shell is left.'
+const GONE = 'No agent is left in its terminal, only its shell.'
 const CHANGED = 'Its conversation was changed after the work was given, and the one open now has no answer to it.'
 const at = (second: number): string => new Date(GIVEN_AT + second * 1000).toISOString()
 const dropped = (name: string): ConversationTurn[] => parseClaudeTranscript(JSON.stringify({ type: 'system', subtype: 'informational', content: `Unknown command: ${name}`, level: 'warning', timestamp: at(1) }))
@@ -41,6 +41,15 @@ test.describe('T2215 what the app says about the work reads as the agent\'s own 
         const runs = Object.assign(finishedWorld([], 'agy'), { conversation: 'two', screen: ['  ● [15:53:48] sleep 70   running', '─'.repeat(40)] })
         expect(await runs.look(5000)).toBe(1)
         expect.soft(runs.words()).toEqual([`A command it started still runs in the background. ${CHANGED}`])
+    })
+
+    test('a turn that failed is called failed after the agent or the program ended', async () => {
+        const failed = (): ConversationTurn[] => [{ role: 'assistant', ts: at(3), parts: [{ kind: 'text', text: 'API Error: 500', error: true }] }]
+        for (const [, set, lead] of ends) {
+            const w = Object.assign(finishedWorld(failed()), set)
+            expect(await w.look(60_000)).toBe(1)
+            expect.soft(w.words()).toEqual([`${lead} Its last turn failed: API Error: 500`])
+        }
     })
 
     test('the name of a dropped command is whole, and an answer still loses its marks', async () => {

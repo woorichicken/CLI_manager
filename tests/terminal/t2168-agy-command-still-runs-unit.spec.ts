@@ -82,7 +82,7 @@ test.describe('T2168 Antigravity is told as finished while a command it started 
         w.gone = true
         expect(await w.look(-60_000)).toBe(0)
         expect(await w.look(65_000)).toBe(1)
-        expect(w.told).toEqual([expect.stringContaining('Its agent is no longer running, only its shell is left. Last answer: The server is up.')])
+        expect(w.told).toEqual([expect.stringContaining('No agent is left in its terminal, only its shell. Last answer: The server is up.')])
     })
 
     test('the same rows on the screen of another agent say nothing', async () => {

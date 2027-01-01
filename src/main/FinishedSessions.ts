@@ -257,9 +257,9 @@ export class FinishedSessions {
             this.answers.set(child, last)
         }
         const said = oneLine(last?.text ?? '')
-        const then = !said ? '' : last?.byApp ? ` ${said}` : ` Last answer: ${said}`
+        const then = !said ? '' : last?.byApp ? ` ${said}` : last?.error ? ` Its last turn failed: ${said}` : ` Last answer: ${said}`
         if (state === 'exited') return `Its program ended.${then}`
-        if (!this.restored.has(child) && (await this.deps.agentGone?.(child, changedAt))) return `Its agent is no longer running, only its shell is left.${then}`
+        if (!this.restored.has(child) && (await this.deps.agentGone?.(child, changedAt))) return `No agent is left in its terminal, only its shell.${then}`
         if (state === 'busy' || state === 'asking' || this.hasPendingWork(child)) return null
         if (last?.taskRuns) return `A command it started still runs in the background.${then}`
         if (last?.error) return `Its last turn failed: ${said}`

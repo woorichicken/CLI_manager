@@ -6,7 +6,7 @@ import { FINISHED_REQUESTS_KEY, FinishedSessions, type FinishedActivity } from '
 
 const START = 1_000_000
 const FROZEN = 30_000
-const GONE = 'Its agent is no longer running, only its shell is left. Last answer: Half way.'
+const GONE = 'No agent is left in its terminal, only its shell. Last answer: Half way.'
 
 const worlds: { teller: FinishedSessions }[] = []
 function world(saved = new Map<string, unknown>(), agents = ['lead', 'worker', 'top', 'leaf']) {

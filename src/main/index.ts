@@ -2585,7 +2585,7 @@ noticeDelivery = new NoticeDelivery({
 })
 
 const FINISHED_ANSWER_TURNS = 20
-/** How often a line that waits for the one above may list the processes again. */
+/** How old a process list may be for a screen that has not changed since. */
 const SHELLS_LOOK_MS = 30_000
 const openConversation = (id: string): string | undefined => liveClaudeConversation(id) ?? sessionById(id)?.cliSessionId
 const finishedActivity = (id: string): FinishedActivity => {
