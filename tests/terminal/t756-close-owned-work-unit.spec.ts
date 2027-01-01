@@ -16,14 +16,14 @@ function fixture(home: string) {
     const store = { get: (key: string) => data[key], set: (key: string, value: unknown) => { data[key] = value } }
     const sessions = () => (data.workspaces as Workspace[])[0].sessions
     const killed: string[] = []
-    const live = { turns: 0, absent: '', exited: '', behind: '', refused: '', busy: false, question: false, guardOnly: false, hookQuestion: false, otherInput: false, typed: '', agentLeft: false, remoteFront: null as string | null, delegated: false, delegatedEnded: false, chatDraft: false }
+    const live = { turns: 0, absent: '', exited: '', hostLost: '', behind: '', refused: '', busy: false, question: false, guardOnly: false, hookQuestion: false, otherInput: false, typed: '', agentLeft: false, remoteFront: null as string | null, delegated: false, delegatedEnded: false, chatDraft: false }
     let onFlush = () => {}
     let onLook = () => {}
     const start = (events = new EventEmitter()) => new ControlApiService({
         store,
         terminals: {
             events,
-            hasTerminal: (id: string) => id !== live.absent, awaitsNewShell: () => false,
+            hasTerminal: (id: string) => id !== live.absent, awaitsNewShell: (id: string) => id === live.hostLost,
             hasChildProcess: async () => (onLook(), !live.agentLeft), foregroundProgram: async () => live.agentLeft ? null : '42', personTypedSince: () => false,
             showsLiveScreen: (id: string) => id !== live.behind,
             writeInput: () => true,
@@ -411,5 +411,18 @@ test('T2210 a draft in Chat keeps the session while its Chat can be opened', asy
         expect(await it.unlessDraft(exited)).toBe('closed')
         it.live.exited = ''
         expect(await it.plain(await it.open())).toBe('closed')
+    } finally { await it.stop() }
+})
+
+test('T2255 a draft in Chat keeps a session whose terminal host stopped: Enter brings that Chat back', async ({}, info) => {
+    const it = await served(info.outputPath('home'))
+    try {
+        const id = await it.open()
+        it.live.chatDraft = true
+        it.live.exited = it.live.hostLost = id
+        expect(await it.unlessDraft(id)).toBe('input_busy')
+        expect(it.killed).toEqual([])
+        it.live.chatDraft = false
+        expect(await it.unlessDraft(id)).toBe('closed')
     } finally { await it.stop() }
 })

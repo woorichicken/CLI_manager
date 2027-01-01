@@ -3801,7 +3801,7 @@ export class ControlApiService {
     private keptByChat(sessionId: string): [reason: string, message: string] | null {
         const session = this.findSession(sessionId)?.session
         if (!(chatAgentOf(session?.cliToolName) ?? session?.remote?.conversation ?? this.deps.pendingAgent?.(sessionId))) return null
-        if (this.deps.hasChatDraft?.(sessionId) && !this.deps.mirror.hasExited(sessionId)) return ['chat_draft', CHAT_DRAFT_KEEPS_SESSION]
+        if (this.deps.hasChatDraft?.(sessionId) && (!this.deps.mirror.hasExited(sessionId) || this.deps.terminals.awaitsNewShell(sessionId))) return ['chat_draft', CHAT_DRAFT_KEEPS_SESSION]
         const left = this.deps.chatMessagesLeft?.(sessionId)
         return left ? ['chat_unsent', `Its Chat holds messages that have not gone (${left}), so the session was not closed. Ask the person about them: only they can send or discard them there.`] : null
     }
