@@ -87,13 +87,16 @@ known versions that differ are two files even if their ends are the same. Bytes 
 leave a hole in the file on disk, make it start over.
 
 While only the shell answers, a log replaced by a longer one is not noticed, and old and new words stand in one copy. A
-copy Python had told the version of comes anew once Python answers. One the shell began, or one this app was restarted
-on, stays so, as before. Comparing the end at every request would show it, but was measured and left out: with 80
-sessions at 200 KB/s the ends alone filled every request.
+copy Python had told the version of comes anew once Python answers. One the shell began stays so, as before. In one case
+this is worse than before: a copy Python began, mixed by the shell in this way, stays so if this app is restarted before
+Python answers again, for the version is only held in memory. Before, the shell's words were not added to such a copy and
+it came anew. Claude only appends to its logs, so this is rare. Comparing the end at every request would show it, but was
+measured and left out: with 80 sessions at 200 KB/s the ends alone filled every request.
 
 The same restart had emptied every copy, because for a moment the host said that no conversation ran there. That answer,
 or a missing file, still empties what the Chat shows, but the bytes are set aside in a file beside the copy. When the
-same conversation comes back they are compared in the same way and gone on from. Another conversation or the end of the
+same conversation comes back they are compared in the same way and gone on from; an end that comes in pieces, because other
+sessions took up the request, is compared piece by piece. Another conversation or the end of the
 session removes them, and so does the next start of this app. An OpenCode snapshot comes anew, and so does a copy whose
 last bytes came from the shell: it may hold two files, which coming anew puts right.
 

@@ -287,7 +287,7 @@ interface Copy {
     agent: Agent | null
     /** The file's version as Python last told it: kept when the plain shell, which cannot tell, answers after it. */
     version?: string
-    /** Its last bytes came from the shell. */
+    /** Its last bytes came from the shell; for a copy an earlier run left, unknown until one of the two has compared it. */
     byShell?: boolean
     conversation: string | null
     offset: number
@@ -611,8 +611,13 @@ export class RemoteTranscripts {
             if (asked.conversation !== conversation || asked.agent !== agent || asked.offset !== offset || isAnother
                 || onDisk < offset + (end?.length ?? 0)) return this.startOver(frame)
             if (end) {
-                if (bytes.length < end.length && offset + bytes.length < frame.size) return this.noteLeft(sessionId, frame.size - offset - end.length)
-                if (!bytes.subarray(0, end.length).equals(end)) return this.startOver(frame)
+                const came = Math.min(bytes.length, end.length)
+                if (offset + end.length > frame.size || !bytes.subarray(0, came).equals(end.subarray(0, came))) return this.startOver(frame)
+                if (came < end.length) {
+                    // the sessions before it left no room for all of it: the rest is compared with what comes next
+                    Object.assign(asked, { version: asked.version ?? version, offset: offset + came, end: end.subarray(came) })
+                    return this.noteLeft(sessionId, frame.size - asked.offset)
+                }
                 offset += end.length
                 bytes = bytes.subarray(end.length)
             } else if (!bytes.length) {
@@ -632,8 +637,9 @@ export class RemoteTranscripts {
         if (bytes.length > 0 || (!offset && (changed || previous?.offset))) this.write(sessionId, offset, bytes)
         const copied = offset + bytes.length
         const left = frame.size - copied
-        const known = conversation && conversation === asked?.conversation && agent === asked.agent ? asked.version : undefined
-        this.copies.set(sessionId, { conversation, agent, version: version ?? known, byShell: !version, offset: copied, left, aside })
+        const same = conversation && conversation === asked?.conversation && agent === asked.agent ? asked : undefined
+        const byShell = bytes.length ? !version : same?.byShell ?? !version
+        this.copies.set(sessionId, { conversation, agent, version: version ?? same?.version, byShell, offset: copied, left, aside })
         this.noteLeft(sessionId, left)
         const firstBytes = !previous?.offset && copied > 0
         if (changed || firstBytes) {

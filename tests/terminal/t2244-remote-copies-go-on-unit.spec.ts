@@ -163,24 +163,91 @@ for (const [what, before] of [['the shell had gone on with it', true], ['the she
     })
 }
 
-test('T2244 a copy the shell mixed is not kept when its file is away for a moment', async () => {
-    const host = setup(1, MB / 2, false)
-    const away = join(host.box.root, 'away.jsonl')
+for (const [what, sameFile, restarted] of [
+    ['the same file', true, false],
+    ['another file with the same end, from the second request on', false, false],
+    ['the same file, after this app started anew', true, true],
+    ['another file, after this app started anew', false, true]
+] as const) {
+    test(`T2244 a copy's end that comes in pieces is compared piece by piece (${what})`, async () => {
+        const host = setup(1, 32 * 1024)
+        const { id } = host.conversation(0)
+        let remote = host.open()
+        /** What the sessions asked about before it leave of one request. */
+        const room = (bytes: number): void => void remote['budgets'].set('fakehost', bytes)
+        try {
+            expect(await ticks(remote, () => host.same(remote, 0))).toBe(true)
+            const first = readFileSync(host.transcript(0), 'utf8')
+            if (restarted) {
+                remote = host.open()
+                remote.remember('s0', host.conversation(0))
+            } else {
+                host.runsNothing(0)
+                await remote.tick()
+                host.runs(0, id)
+            }
+            room(1_500)
+            await remote.tick()
+            expect(remote.isCurrent('s0'), 'not compared to its end yet').toBe(false)
+            if (!sameFile) {
+                writeFileSync(`${host.transcript(0)}.next`, '#'.repeat(first.length - 8192) + first.slice(-8192) + line(0, 9_001, 300))
+                renameSync(`${host.transcript(0)}.next`, host.transcript(0))
+                await remote.tick()
+                room(MB)
+            }
+            expect(await ticks(remote, () => host.same(remote, 0) && remote.isCurrent('s0'), 4)).toBe(true)
+        } finally {
+            await host.remove()
+        }
+    })
+}
+
+test('T2244 the shell seeing a copy through with nothing new does not make it one the shell went on with', async () => {
+    const host = setup(1, MB)
+    const { id } = host.conversation(0)
     const remote = host.open()
     try {
         expect(await ticks(remote, () => host.same(remote, 0))).toBe(true)
-        writeFileSync(away, Array.from({ length: 100 }, (_, i) => line(7, i + 3, 8192)).join(''))
-        renameSync(away, host.transcript(0))
-        await remote.tick()
-        expect(host.same(remote, 0), 'not noticed while only the shell answers').toBe(false)
-        renameSync(host.transcript(0), away)
-        await remote.tick()
-        renameSync(away, host.transcript(0))
-        expect(await ticks(remote, () => host.same(remote, 0))).toBe(true)
+        const before = host.receivedBytes()
+        for (const python of [false, true]) {
+            host.runsNothing(0)
+            await remote.tick()
+            host.runs(0, id)
+            host.answers(python)
+            await remote.tick()
+            expect(host.same(remote, 0)).toBe(true)
+        }
+        expect(host.receivedBytes() - before).toBeLessThan(OVERHEAD)
     } finally {
         await host.remove()
     }
 })
+
+for (const restarted of [false, true]) {
+    test(`T2244 a copy the shell mixed is not kept when its file is away for a moment${restarted ? ', after this app started anew' : ''}`, async () => {
+        const host = setup(1, MB / 2, false)
+        const away = join(host.box.root, 'away.jsonl')
+        let remote = host.open()
+        try {
+            expect(await ticks(remote, () => host.same(remote, 0))).toBe(true)
+            writeFileSync(away, Array.from({ length: 100 }, (_, i) => line(7, i + 3, 8192)).join(''))
+            renameSync(away, host.transcript(0))
+            await remote.tick()
+            expect(host.same(remote, 0), 'not noticed while only the shell answers').toBe(false)
+            if (restarted) {
+                remote = host.open()
+                remote.remember('s0', host.conversation(0))
+                await remote.tick()
+            }
+            renameSync(host.transcript(0), away)
+            await remote.tick()
+            renameSync(away, host.transcript(0))
+            expect(await ticks(remote, () => host.same(remote, 0))).toBe(true)
+        } finally {
+            await host.remove()
+        }
+    })
+}
 
 test('T2244 a host with only the shell sends nothing twice, so the last of 80 sessions is not starved on a slow line', async () => {
     const host = setup(80, 16 * 1024, false)
