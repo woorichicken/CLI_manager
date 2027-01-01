@@ -18,6 +18,7 @@ import { PhoneBotQuestionsSheet } from './PhoneBotQuestionsSheet'
 import type { ListLayout } from './phoneListLayout'
 import { usePressGuard } from './usePressGuard'
 import type { BotItemsPart } from '../../../shared/botItems'
+import { HOST_LOGIN_ENDED_TEXT } from '../../../shared/terminalHostLogin'
 
 /**
  * The sessions on the Mac, read only, as one list in the Mac's own order: the sidebar's
@@ -285,6 +286,9 @@ export function SessionList({
                         onChange={(event) => setQuery(event.target.value)}
                     />
                 </form>
+            )}
+            {data?.hostLoginEnded && !searching && (
+                <div className="phone-offline" role="status" data-testid="phone-host-login-ended">{HOST_LOGIN_ENDED_TEXT} To fix it, press «End all and reopen» in CLI Manager on the Mac.</div>
             )}
             {data && !searching && listedSessions(data).length > 0 && <PhoneStatusSummary counts={countStates(data)} filter={filter} onFilter={setFilter} />}
             {filteredEmpty && (

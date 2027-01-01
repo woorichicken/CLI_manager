@@ -2,9 +2,6 @@ import { useEffect, useState } from 'react'
 import { Undo2 } from 'lucide-react'
 import { UNDO_END_MS, type EndedSessionRow } from '../../../shared/endedSessions'
 
-/** Over the pages and the split panes, under menus and dialogs. */
-const BAND_Z_INDEX = 70
-
 function useEndedSessions(): EndedSessionRow[] {
     const [rows, setRows] = useState<EndedSessionRow[]>([])
     useEffect(() => {
@@ -44,8 +41,7 @@ export function EndedSessionsBand() {
         <div
             role="status"
             data-testid="ended-sessions"
-            className="fixed left-1/2 -translate-x-1/2 bottom-10 w-max max-w-[min(440px,calc(100vw-32px))] max-h-[40vh] overflow-y-auto rounded-lg border border-white/15 bg-[#1e1e20] shadow-2xl divide-y divide-white/10 no-drag"
-            style={{ zIndex: BAND_Z_INDEX }}
+            className="w-max max-w-[min(440px,100%)] max-h-[40vh] overflow-y-auto rounded-lg border border-white/15 bg-[#1e1e20] shadow-2xl divide-y divide-white/10 no-drag"
         >
             {rows.map((row) => (
                 <div key={row.sessionId} data-ended-session={row.sessionId} className="flex items-center gap-2.5 pl-3 pr-1.5 py-1.5 text-xs text-gray-300">

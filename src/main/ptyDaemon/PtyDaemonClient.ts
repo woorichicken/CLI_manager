@@ -501,6 +501,13 @@ export class PtyDaemonSilentError extends Error {
     override readonly name = 'PtyDaemonSilentError'
 }
 
+/** A program run only for what it prints (`outputOf`): nobody's session, in this app's lists and in another Mac's. */
+const ASK_ID_PREFIX = 'host-ask_'
+
+function sessionsIn(terminals: PtyDaemonTerminalInfo[] = []): PtyDaemonTerminalInfo[] {
+    return terminals.filter(({ id }) => !id.startsWith(ASK_ID_PREFIX))
+}
+
 type Pending = { resolve: (m: Extract<DaemonMessage, { t: 'reply' }>) => void; timer: NodeJS.Timeout }
 
 export interface PtyDaemonLaunch {
@@ -615,6 +622,24 @@ export class PtyDaemonClient {
         return p
     }
 
+    /** What a program prints when this daemon runs it, trimmed; null when it is not connected or gives no answer in time. */
+    async outputOf(file: string, args: string[]): Promise<string | null> {
+        if (!this.connected) return null
+        const pty = await this.spawn({ id: ASK_ID_PREFIX + randomBytes(8).toString('hex'), file, args, cwd: '/', cols: 80, rows: 24, env: { PATH: '/usr/bin:/bin' } })
+        return new Promise((resolve) => {
+            let said = ''
+            const timer = setTimeout(() => {
+                pty.kill()
+                resolve(null)
+            }, REQUEST_TIMEOUT_MS)
+            pty.onData((data) => { said += data })
+            pty.onExit(({ exitCode }) => {
+                clearTimeout(timer)
+                resolve(exitCode === 0 ? said.trim() : null)
+            })
+        })
+    }
+
     /**
      * As `list`, but 'silent' when a daemon process is there and did not answer — what it holds is unknown then, not
      * nothing.
@@ -627,7 +652,7 @@ export class PtyDaemonClient {
             return this.daemonAlive() ? 'silent' : null
         }
         const reply = await this.request({ t: 'list', rid: 0 })
-        if (reply.ok) return reply.terminals ?? []
+        if (reply.ok) return sessionsIn(reply.terminals)
         return this.daemonAlive() ? 'silent' : null
     }
 
@@ -668,7 +693,7 @@ export class PtyDaemonClient {
             return null
         }
         const reply = await this.request({ t: 'list', rid: 0 })
-        return reply.ok ? reply.terminals ?? [] : null
+        return reply.ok ? sessionsIn(reply.terminals) : null
     }
 
     /** The running daemon, which outlives app updates: null when none runs. `version` is null for one that did not note it. */
@@ -705,7 +730,7 @@ export class PtyDaemonClient {
             return null
         }
         const reply = await this.request({ t: 'list', rid: 0 })
-        return reply.ok ? reply.terminals ?? [] : null
+        return reply.ok ? sessionsIn(reply.terminals) : null
     }
 
     /**

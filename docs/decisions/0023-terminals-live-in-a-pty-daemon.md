@@ -3,7 +3,7 @@ description: When changing who owns a terminal's pty (the app or the terminal da
 authority: Rationale for running ptys in a separate Node daemon the app reattaches to, the stage-1 compatibility rule (same protocol keeps the old daemon, a new protocol starts its own), and what was measured before building it
 status: proposed
 owner: maintainer
-last-reviewed: 2026-12-27
+last-reviewed: 2027-01-01
 ---
 
 # 0023. Terminals can live in a pty daemon the app reattaches to
@@ -277,6 +277,33 @@ quit paths of 1.64.0. The dialog is `src/main/quitDialog.ts`, the order of a qui
   the Mac asks in the same way.
 - **The tray's Quit** still ends everything without asking, so the rolling-back steps below hold.
 - Test mode quits without asking; `CLIMANAGER_TEST_QUIT_DIALOG=1` brings the dialog back (T1588, T1589).
+
+## A host whose login has ended (2027-01-01)
+
+When the Mac logs the user out, or its window server dies, the app goes and the terminal host stays — bound to a login that
+is over. Logged in again, the new app takes it over as always, and nothing in it can look up a name, use ssh or open the
+keychain, new shells included. Only ending the host helps. `src/main/terminalHostLogin.ts` notices it and says so.
+
+- **The signal is `id -un`, run as a child of the host and of the app.** A bare uid in the host while the app gets the name,
+  twice three seconds apart, is an ended login. Measured with a process whose bootstrap port was made dead
+  (`tests/terminal/fixtures/ended-login.py`), which fails as the real case did:
+
+  | Asked | In the ended login | Why not |
+  | --- | --- | --- |
+  | `os.userInfo()` in the host itself | **still the name**, when it was ever asked before | the process keeps the connection it made then |
+  | An address lookup | sometimes works | and fails as well for want of a network |
+  | `id -un` in a child | the bare uid, each time; 0 wrong in 200 healthy runs | chosen |
+
+- **Asked whenever the app connects to a host**, which is when it can have changed: a login never ends under a running app.
+  It goes through an ordinary `spawn`, so a host from before this release — the one that outlived the update — is asked too.
+- **Anything else says nothing**: no answer, another answer, an app that gets no name either.
+- **Said in** a band in the main window, the phone's list, `terminalHostLogin` in `GET /v1/health`, and one Inbox line that
+  the other Macs show as well, as nobody may be sitting at this one.
+- **«End all and reopen…»** asks first, with how many sessions end and how many of them work. It ends other Macs' sessions
+  here too: left running they would keep the broken host. Then the app opens by itself (`app.relaunch`). Only on the Mac:
+  the phone says where to press.
+
+T2230.
 
 ## Eighth follow-up — the open decisions made (2026-12-07)
 

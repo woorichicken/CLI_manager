@@ -2225,7 +2225,7 @@ export class TerminalManager {
      * Kill all terminal processes
      */
     /** Resolves once the daemon confirmed it ended its ptys too (bounded) — quit after it, not before. */
-    killAll(options: { keepDaemonPtys?: boolean } = {}): Promise<void> {
+    killAll(options: { keepDaemonPtys?: boolean; endForeign?: boolean } = {}): Promise<void> {
         for (const [id, ptyProcess] of this.terminals) {
             // Updating the app: the daemon's ptys are the point of it (decision 0023) — let go of them, do not end them.
             if (options.keepDaemonPtys && (ptyProcess as Partial<DaemonPty>).owner === 'daemon') continue
@@ -2240,7 +2240,7 @@ export class TerminalManager {
         }
         let daemonEnded: Promise<void> = Promise.resolve()
         if (options.keepDaemonPtys) this.daemon?.disconnect()
-        else if (this.daemon) daemonEnded = this.daemon.shutdown({ keepForeign: true })
+        else if (this.daemon) daemonEnded = this.daemon.shutdown({ keepForeign: !options.endForeign })
         for (const client of this.remoteDaemons.values()) client.disconnect()
         for (const id of [...this.holds.keys()]) {
             this.clearHolds(id)

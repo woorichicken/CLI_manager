@@ -42,7 +42,7 @@ import { startHostCatalog } from './hooks/useHostCatalog'
 import { applyOpenInChat, applyRemoteChatDefaults, syncVisibleRemoteViews, watchOpenInChatStart, getSessionViewMode, setSessionViewMode } from './hooks/useSessionViewMode'
 import { focusTerminalInput, showSessionTerminal, TERMINAL_FOCUS_TRIES } from './utils/showSessionTerminal'
 import { sendChatCommand } from './components/ChatView/chatContext'
-import { EndedSessionsBand } from './components/EndedSessionsBand'
+import { Bands } from './components/Bands'
 import { HandoffNoticeToast } from './components/ChatView/HandoffNoticeToast'
 import { showHandoffNotice } from './components/ChatView/draftHandoff'
 import { switchSessionView } from './utils/sessionViewSwitch'
@@ -3539,7 +3539,7 @@ function App() {
             />
             {/* What the Terminal ↔ Chat switch could not carry (4b9cb0c2) */}
             <HandoffNoticeToast />
-            {isMainAppWindow && <EndedSessionsBand />}
+            {isMainAppWindow && <Bands />}
 
             {/* Feedback widget — dev builds, or a machine unlocked in Settings > Feedback */}
             <FeedbackGate blockCapture={privateBrowserShown} />

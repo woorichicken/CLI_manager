@@ -336,6 +336,8 @@ export interface PhoneSessionsResponse {
     chatSettingsRev?: string
     /** Unread requests in the Mac's bell and answers that never reached their bot. Absent: this Mac has no inbox route. */
     needs?: number
+    /** The Mac's sessions belong to a login that has ended (shared/terminalHostLogin). */
+    hostLoginEnded?: true
     /** This Mac answers `?work=1`. Absent: an older one, and the Work screen draws what the list itself says. */
     worksHere?: true
     /** with `?work=1` */

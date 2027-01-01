@@ -28,7 +28,9 @@ import { startAppLog } from './appLogSetup'
 import { tidyAtStart } from './tidyAtStart'
 import { TerminalManager, processAgeSeconds, type QuitWatch } from './TerminalManager'
 import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
+import { reopenDialogFor, TerminalHostLogin } from './terminalHostLogin'
 import { StoppedMacs } from './stoppedMacs'
+import { HOST_LOGIN_CHANNEL, hostLoginEndedInbox, type HostLoginEnded } from '../shared/terminalHostLogin'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
 import { FOREIGN_SESSIONS_FOLDER, ForeignSessions, SESSIONS_FROM_OTHER_MACS_CHANNEL } from './ForeignSessions'
 import { HostSessions, hostSessionsHosts, type HostSessionsHost } from './HostSessions'
@@ -56,7 +58,7 @@ import { SharedChecklists } from './SharedChecklists'
 import { SharedCrons } from './SharedCrons'
 import { SharedLoops } from './SharedLoops'
 import { SharedInbox } from './SharedInbox'
-import { aboutMac, type InboxRow, type ReadRequest } from '../shared/sharedInbox'
+import { ABOUT_THIS_MAC, aboutMac, type InboxRow, type ReadRequest } from '../shared/sharedInbox'
 import type { OwnerAnswer } from '../shared/sharedCrons'
 import type { InboxRequest, WorktreeChanges } from '../shared/types'
 import { LoopLauncher } from './LoopLauncher'
@@ -733,7 +735,30 @@ app.on('second-instance', () => {
     mainWindow.focus()
 })
 
+const whoAmI: [string, string[]] = ['/usr/bin/id', ['-un']]
+const terminalHostLogin = new TerminalHostLogin({
+    uid: process.getuid?.() ?? -1,
+    whoInHost: () => ptyDaemon.outputOf(...whoAmI),
+    whoHere: async () => (await execFileAsync(...whoAmI, { timeout: 10_000 })).stdout.trim(),
+    onChange: (state) => {
+        if (state === 'ended') {
+            appLog.event('terminal-host-login-ended')
+            // seen on the other Macs too: nobody may be at this one
+            inbox.add({ sessionId: ABOUT_THIS_MAC, macName: thisMacName(), kind: 'other', text: hostLoginEndedInbox(thisMacName()), client: 'app' })
+        } else if (state === 'ok') inbox.forget(ABOUT_THIS_MAC)
+        void hostLoginEnded().then((ended) => broadcast(HOST_LOGIN_CHANNEL, ended))
+    }
+})
+ptyDaemon.onConnection = (up) => void terminalHostLogin.connected(up)
 terminalManager.setPtyDaemon(ptyDaemon, { spawnNew: keepSessionsAtStart })
+
+/** What the terminal host of an ended login holds; null while it is of this login, or that is not known. */
+async function hostLoginEnded(): Promise<HostLoginEnded | null> {
+    if (terminalHostLogin.state !== 'ended') return null
+    const hosted = await terminalManager.hostedShells()
+    const ids = new Set(hosted.map(({ id }) => id))
+    return { sessions: hosted.length, working: sessionActivityHere(terminalMirror, shownHookStatus, ids).working, fromOtherMacs: hosted.filter(({ from }) => from).length }
+}
 
 /** os.userInfo() throws when the account has no passwd entry; a report must still go out. */
 function currentUsername(): string | undefined {
@@ -809,19 +834,33 @@ async function quitAndKeep(watch: QuitWatch, messagesTold: number): Promise<void
     app.quit()
 }
 
-/** Runs once, however often a quit is asked meanwhile. */
-async function endAllAndQuit(): Promise<void> {
+/** Runs once, however often a quit is asked meanwhile. `reopen`: other Macs' sessions here end too, so that no terminal host is left. */
+async function endAllAndQuit({ reopen = false } = {}): Promise<void> {
     if (quitPhase === 'ending') return
     quitPhase = 'ending'
     try {
         await saveHistoryBeforeQuit()
         terminalManager.startsNoMore = true
-        await terminalManager.killAll()
+        await terminalManager.killAll({ endForeign: reopen })
     } catch (error) {
         console.error('[quit] could not finish before quitting', error)
     }
     quitPhase = 'ended'
+    if (reopen) app.relaunch()
     app.quit()
+}
+
+async function askThenReopen(): Promise<void> {
+    const ended = await hostLoginEnded()
+    if (!ended || quitPhase !== 'open') return
+    quitPhase = 'asking'
+    const dialogIcon = nativeImage.createFromPath(logoIcon)
+    const { response } = await dialog.showMessageBox({
+        type: 'question', title: 'Reopen CLI Manager', ...reopenDialogFor(ended, conversationService.messagesHeld()), icon: dialogIcon.isEmpty() ? undefined : dialogIcon
+    }).catch(() => ({ response: 0 }))
+    if (quitPhase !== 'asking') return
+    quitPhase = 'open'
+    if (response === 1) await endAllAndQuit({ reopen: true })
 }
 
 async function saveHistoryBeforeQuit(): Promise<void> {
@@ -2412,7 +2451,8 @@ const controlApiServer = new ControlApiServer({
     crons: cronService,
     queues: statusService,
     store,
-    appVersion: app.getVersion()
+    appVersion: app.getVersion(),
+    terminalHostLogin: () => terminalHostLogin.state
 })
 
 // Chat dictation (the mic button): the Swift helper built by scripts/build-dictation.cjs.
@@ -7342,7 +7382,11 @@ app.whenReady().then(async () => {
     tidyAtStart('relations', () => sessionRelations.prune(existingSessionIds))
     tidyAtStart('recent-sessions', () => recentSessions.prune(existingSessionIds))
     tidyAtStart('tabs', () => sessionTabs.prune(existingSessionIds))
-    tidyAtStart('inbox', () => inbox.prune(existingSessionIds))
+    tidyAtStart('inbox', () => {
+        // said again if it still holds
+        inbox.forget(ABOUT_THIS_MAC)
+        inbox.prune(existingSessionIds)
+    })
     tidyAtStart('notices', () => notices.prune(existingSessionIds))
     noticeDelivery?.poke()
     tidyAtStart('finished', () => finishedSessions?.prune(existingSessionIds))
@@ -7486,6 +7530,7 @@ app.whenReady().then(async () => {
             unread: () => inboxUnread,
             markSeen: (requests) => markInboxSeen(requests)
         },
+        hostLoginEnded: () => terminalHostLogin.state === 'ended',
         stars: { list: () => starredMessages.list(), text: (id) => starredMessages.text(id) },
         jobs: {
             own: () => cronService.views(),
@@ -7896,6 +7941,8 @@ ipcMain.handle('terminal-start-fresh', (_e, id: unknown) => {
 })
 
 // Settings › Terminal, with Keep Sessions Across Restarts off (QA-05).
+ipcMain.handle('get-terminal-host-login-ended', () => hostLoginEnded())
+ipcMain.handle('end-all-and-reopen', () => askThenReopen())
 ipcMain.handle('pty-daemon-running', () => ptyDaemon.running())
 ipcMain.handle('pty-daemon-kept-count', () => terminalManager.daemonTerminalCount())
 ipcMain.handle('pty-daemon-end-kept', async () => {
