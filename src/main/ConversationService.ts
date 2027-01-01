@@ -365,8 +365,6 @@ interface Watched {
     lastTurn?: string
     /** whose plan file that read could take */
     liveConversation?: string | null
-    /** the last /clear sent from this Chat, and what was open in the terminal then */
-    cleared?: { open: string; id: string }
     /** the last read was of a screen older than the terminal's */
     behind?: boolean
     shownKey?: string
@@ -419,8 +417,6 @@ interface QueueItem extends QueuedMessage {
      * can move to another one (`/resume`, `/clear`) — the message is not for that one (F03).
      */
     conversation: string | null
-    /** What the terminal's Claude had open at Send: `conversation` follows a /clear or /resume there only some seconds later. */
-    open?: string | null
     /** the terminal it was written for: in another one it waits until the agent's input line is on screen */
     pty?: unknown
     /** It waited as someone used the terminal, so another conversation may be open. First in the queue it stops the queue, until the person sends one by Send now. */
@@ -1118,7 +1114,6 @@ export class ConversationService {
         }
         const info = this.deps.session(sessionId)
         if (!info) return { status: 'rejected', reason: 'unknown_session', message: 'This session is gone.' }
-        const open = this.openInTerminal(sessionId)
         if (!this.deps.hasTerminal(sessionId)) return { status: 'rejected', reason: 'not_running', message: 'The terminal for this session is not running.' }
         if (this.deps.mirror.hasExited(sessionId)) return { status: 'rejected', reason: 'exited', message: 'The shell in this session has exited.' }
 
@@ -1188,7 +1183,6 @@ export class ConversationService {
                 text,
                 process: process === true ? null : process,
                 conversation: info.cliSessionId ?? null,
-                open,
                 pty,
                 ...(sender ? { origin: sender.origin, allowed: sender.allowed } : {})
             })
@@ -1218,7 +1212,6 @@ export class ConversationService {
                 if (now) return now
                 const different = changed()
                 if (different) return different
-                this.noteClear(sessionId, entry, id, text)
                 const submitted = await this.typeChat(sessionId, text, received, allowed)
                 this.bump(sessionId, entry)
                 return submitted ? ({ status: 'sent' } as ChatSendResult) : this.notSubmitted(sessionId)
@@ -1432,22 +1425,7 @@ export class ConversationService {
     private sameConversation(sessionId: string, message: QueueItem): boolean {
         if (message.conversation === null) return true
         const now = this.deps.session(sessionId)?.cliSessionId ?? null
-        if (now !== null && now !== message.conversation) return false
-        const open = this.openInTerminal(sessionId)
-        if (!open || !message.open || open === message.open || open === message.conversation) return true
-        // written after a /clear in this Chat: for the conversation that one opens
-        const cleared = this.watched.get(sessionId)?.cleared
-        return cleared !== undefined && cleared.open === message.open && unsentOrder(message.id) > unsentOrder(cleared.id)
-    }
-
-    private openInTerminal(sessionId: string): string | null | undefined {
-        const info = this.deps.session(sessionId)
-        return agentOf(info) === 'claude' && !info?.remoteHost ? this.deps.liveConversation?.(sessionId) : undefined
-    }
-
-    private noteClear(sessionId: string, entry: Watched, id: string, text: string): void {
-        const open = /^\s*\/(clear|new|reset)(?!\S)/.test(text) ? this.openInTerminal(sessionId) : undefined
-        if (open) entry.cleared = { open, id }
+        return now === null || now === message.conversation
     }
 
     private async typeQueued(sessionId: string, entry: Watched, message: QueueItem, received: Received, allowed: () => boolean): Promise<ChatSendResult> {
@@ -1457,7 +1435,6 @@ export class ConversationService {
             changed = !this.sameConversation(sessionId, message)
             return !changed
         }
-        this.noteClear(sessionId, entry, message.id, message.text)
         try {
             if (await this.typeChat(sessionId, message.text, received, canType)) return { status: 'sent' }
             if (this.isCurrent(sessionId, entry)) this.markUnsent(sessionId, message, 'not_submitted')
