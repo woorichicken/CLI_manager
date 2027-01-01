@@ -169,7 +169,7 @@ needs ssh access and, to survive a dropped connection, tmux.
   The folder comes from the copied log on every ask, and `CODEX_HOME` from where the open log is. The snapshot's
   `commandsKey` changes with either, and the open menu asks again. macOS answers `python3` with an install dialog when
   Apple's developer tools are missing, so neither this nor the Chat's sync calls it there.
-- **Phone (2nd stage ③):** `GET /api/phone/sessions` carries `host` (the alias without `user@`) and `hostState`; the
+- **Phone (2nd stage ③):** `GET /api/phone/sessions` carries `host` (its name in Settings › Remote hosts, or else the alias without `user@`) and `hostState`; the
   phone's row and session header show the same tag in the same colours. The phone's Chat is the same ChatView over the
   same ConversationService, so it reads and sends a remote conversation with the same things off (T238).
 - **Attach (2nd stage ④):** New session › Where › a host › Session lists the host's tmux sessions — ours no stored
