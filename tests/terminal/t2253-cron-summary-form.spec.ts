@@ -21,6 +21,7 @@ window.api = {
     listBots: async () => ({ bots: [], root: '' }),
     updateCron: async (id, input, seen) => {
         sent.push({ summary: input.summary })
+        if (saves.length) return saves.shift()
         const saved = { ...there, ...input, ...('summary' in input ? { summary: input.summary ?? undefined } : {}) }
         return putsOverAChange(seen, there, saved) ? { success: false, changed: there } : { success: true, data: saved }
     },
@@ -232,4 +233,27 @@ test('T2253 an app that cannot keep it: put back, the rest is saved without it',
         await save()
     }, 'As opened')
     expect(sent).toEqual([{ summary: 'My own', summarySeen: 'As opened' }, {}])
+})
+
+test('T2253 a job of this Mac half written: put back as it was opened, what was kept is told of and taken back', async () => {
+    const view = await openComponentPage(ENTRY)
+    try {
+        const { page } = view
+        await page.evaluate(() => location.assign(`${location.pathname}?here`))
+        await page.waitForURL((url) => url.search === '?here')
+        await page.evaluate(() => (window as unknown as { saves: unknown[] }).saves.push({ success: false, error: 'ENOSPC: no space left on device' }))
+        const [summary, save, error] = ['autocron-summary', 'autocron-save', 'autocron-error'].map((id) => page.getByTestId(id))
+        await summary.fill('My own')
+        await save.click()
+        await expect(error).toContainText('ENOSPC')
+        await summary.fill('As opened')
+        await save.click()
+        await expect(error).toContainText('summary were changed')
+        await expect(summary).toHaveValue('As opened')
+        await save.click()
+        await expect.poll(() => page.title()).toBe('saved')
+        expect(await page.evaluate(() => (window as unknown as { sent: unknown[] }).sent)).toEqual([{ summary: 'My own' }, { summary: 'As opened' }, { summary: 'As opened' }])
+    } finally {
+        await view.close()
+    }
 })

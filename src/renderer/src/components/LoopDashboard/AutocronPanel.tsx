@@ -279,6 +279,7 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
             onSaved(answer.value.cron, runNow, { macId: mac.id, detail: answer.value, ...(ran && !ran.ok ? { problem: `Saved. Run now: ${ran.message}` } : {}) })
             return
         }
+        if ('summary' in input) setSummaryUnread(true)
         const result: CronSaveResult = initial ? await window.api.updateCron(initial.id, input, base) : await window.api.createCron(input)
         setSaving(false)
         if (result.changed && base) {
