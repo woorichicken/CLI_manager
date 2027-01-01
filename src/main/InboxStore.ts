@@ -95,7 +95,7 @@ export class InboxStore {
      * repeat itself — it moves to the top with the new time and the newest link.
      */
     add(
-        input: { sessionId: string; kind: InboxKind; text: string; url?: string; client: string },
+        input: { sessionId: string; macName?: string; kind: InboxKind; text: string; url?: string; client: string },
         now = Date.now()
     ): { request: InboxRequest; created: boolean } {
         const all = this.all()
@@ -111,6 +111,7 @@ export class InboxStore {
         const request: InboxRequest = {
             id: randomUUID(),
             sessionId: input.sessionId,
+            ...(input.macName ? { macName: input.macName } : {}),
             kind: input.kind,
             text: input.text,
             ...(input.url ? { url: input.url } : {}),

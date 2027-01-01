@@ -105,6 +105,9 @@ declare global {
             /** False when there is no folder yet. */
             openAppLogFolder: () => Promise<boolean>
             undoSessionEnd: (sessionId: string) => Promise<boolean>
+            getTerminalHostLoginEnded: () => Promise<import('../shared/terminalHostLogin').HostLoginEnded | null>
+            onTerminalHostLoginEnded: (callback: (ended: import('../shared/terminalHostLogin').HostLoginEnded | null) => void) => () => void
+            endAllAndReopen: () => Promise<void>
             getEndedSessions: () => Promise<import('../shared/endedSessions').EndedSessionRow[]>
             onEndedSessionsChanged: (callback: (rows: import('../shared/endedSessions').EndedSessionRow[]) => void) => () => void
             onSessionRestored: (callback: (restored: import('../shared/endedSessions').RestoredSession) => void) => () => void

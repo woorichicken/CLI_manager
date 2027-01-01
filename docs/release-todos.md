@@ -29,6 +29,11 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **`clim doctor` and a terminal host of an ended login** (decision 0023 — the `climanager-session` skill)
+  - **Waits for**: the release that carries it: `GET /v1/health` answers with `terminalHostLogin`.
+  - **Do**: have `clim doctor` warn when it is `ended`, and say that «End all and reopen» in the app on that Mac fixes it.
+  - **Not before**: an older app leaves the field out, which says nothing either way.
+
 - **GitHub subfolders (T2057)** — Once the installed app shows a subfolder and commit in the approval dialog for a GitHub folder link, replace the root-only installer guidance in `climanager-plugin/SKILL.md` with the link format and the first supported app version. Older apps require a root manifest.
 
 - **`clim quick-replies` with another Mac's list** (decision 0042 — the `climanager-session` skill)

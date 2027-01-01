@@ -1682,10 +1682,15 @@ export class TerminalManager {
         return [...this.daemonStartInput.keys(), ...[...ids].filter((id) => this.ptyOwner(id) === 'daemon')]
     }
 
-    /** Shells the terminal host runs now, also the ones no view here took over; [] when it is not connected (it is not started for this). */
-    async hostedShells(): Promise<Array<{ id: string; pid: number; name?: string; from?: string }>> {
-        if (!this.daemon?.connected) return []
-        return ((await this.daemon.list()) ?? []).filter((t) => !t.exited).map((t) => ({ id: t.id, pid: t.pid, name: t.meta?.name, from: t.meta?.from }))
+    /** Shells the terminal host runs now, also the ones no view here took over; null when it is not connected (it is not started for this) or gives no answer. */
+    async hostedShells(): Promise<Array<{ id: string; pid: number; name?: string; from?: string }> | null> {
+        if (!this.daemon?.connected) return null
+        return (await this.daemon.list())?.filter((t) => !t.exited).map((t) => ({ id: t.id, pid: t.pid, name: t.meta?.name, from: t.meta?.from })) ?? null
+    }
+
+    /** Ends the terminal host and all it runs, other Macs' sessions too; false when it is still there after that. */
+    async endHost(): Promise<boolean> {
+        return (await this.daemon?.end()) ?? false
     }
 
     /**

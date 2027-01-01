@@ -20,6 +20,7 @@ import { ITEM_CHANGED_CODE } from './OwnerCalls'
 import { cronRev } from './sharedWorkRows'
 import { BOT_PICTURE_SOURCE_MAX_BYTES } from '../shared/bots'
 import { HOST_CATALOG_MESSAGE_BYTES } from '../shared/hostCatalog'
+import type { TerminalHostLoginState } from '../shared/terminalHostLogin'
 
 const HOST = '127.0.0.1'
 const MAX_BODY_BYTES = 1024 * 1024
@@ -187,6 +188,7 @@ export interface ControlApiServerOptions {
     store: ControlApiStore
     appVersion: string
     homeDir?: string
+    terminalHostLogin?: () => TerminalHostLoginState
 }
 
 export class ControlApiServer {
@@ -499,7 +501,7 @@ export class ControlApiServer {
         const itemNow = ({ checklist, item }: Record<string, string>): string => service.checklistItemRev(checklist, item)
         return [
             route('GET', '/v1/health', () => ({
-                ok: true, app: 'CLI Manager', version: this.options.appVersion, features: ['cron-run-expect', CHECKLIST_TAGS_FEATURE, CHECKLIST_STAR_FEATURE, CHECKLIST_ITEM_DUE_FEATURE, CRON_OWNER_BOT_FEATURE, 'input-require-agent', NOTICE_REPLY_FEATURE, ...FIRST_PROMPT_FEATURES]
+                ok: true, app: 'CLI Manager', version: this.options.appVersion, terminalHostLogin: this.options.terminalHostLogin?.() ?? 'unknown', features: ['cron-run-expect', CHECKLIST_TAGS_FEATURE, CHECKLIST_STAR_FEATURE, CHECKLIST_ITEM_DUE_FEATURE, CRON_OWNER_BOT_FEATURE, 'input-require-agent', NOTICE_REPLY_FEATURE, ...FIRST_PROMPT_FEATURES]
             })),
             route('POST', HOST_CATALOG_ROUTE, ({ body }) => service.exchangeHostCatalog(body)),
             route('GET', '/v1/workspaces', ({ query }) => service.listWorkspaces(query.get('query') ?? undefined)),

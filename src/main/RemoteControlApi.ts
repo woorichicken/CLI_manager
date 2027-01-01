@@ -112,7 +112,7 @@ export interface RemoteApiResponse {
  * could have been carried out on the host although no answer came back.
  */
 export class RemoteApiError extends Error {
-    constructor(readonly status: number, readonly code: string, message: string, readonly details?: Record<string, unknown>, readonly mayHaveReached = false) {
+    constructor(readonly status: number, readonly code: string, message: string, readonly details?: Record<string, unknown>, readonly mayHaveReached = false, readonly appStopped = false) {
         super(message)
     }
 }
@@ -280,7 +280,7 @@ export class RemoteControlApi {
         }
         if (outcome.kind === 'refused') {
             this.credentials.delete(destination)
-            throw new RemoteApiError(409, 'remote_api_off', `CLI Manager's Control API on ${label} is not answering: the app is not running there, or its Control API is off.`)
+            throw new RemoteApiError(409, 'remote_api_off', `CLI Manager's Control API on ${label} is not answering: the app is not running there, or its Control API is off.`, undefined, false, true)
         }
         if (outcome.response.status === 401) {
             this.credentials.delete(destination)

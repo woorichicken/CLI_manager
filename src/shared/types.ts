@@ -345,6 +345,8 @@ export interface UserSettings {
     showPlayground?: boolean
     /** Type one line into the session that gave the work when a session is done (decision 0037) — unset reads as off. */
     tellParentWhenDone?: boolean
+    /** Say in the Inbox when CLI Manager on another Mac stopped without being quit — unset reads as on. */
+    tellWhenMacStops?: boolean
     /** Show the sidebar's Bots section, above the Playground (decision 0027) — unset reads as on (botsShown). */
     showBots?: boolean
     showAsleepBots?: boolean
@@ -1565,8 +1567,9 @@ export const INBOX_KINDS: readonly InboxKind[] = ['login', 'review', 'question',
  */
 export interface InboxRequest {
     id: string
-    /** The session that asked. Opening the request shows this session. */
+    /** The session that asked. Opening the request shows this session. `about-mac_…`: the app says it of a Mac (`macName`). */
     sessionId: string
+    macName?: string
     kind: InboxKind
     /** One line, at most 200 characters, newlines folded into spaces. */
     text: string
@@ -1955,6 +1958,10 @@ export const TELL_PARENT_WHEN_DONE_DEFAULT = false
 
 export function tellsParentWhenDone(settings: Pick<UserSettings, 'tellParentWhenDone'> | null | undefined): boolean {
     return settings?.tellParentWhenDone ?? TELL_PARENT_WHEN_DONE_DEFAULT
+}
+
+export function tellsWhenMacStops(settings: Pick<UserSettings, 'tellWhenMacStops'> | null | undefined): boolean {
+    return settings?.tellWhenMacStops ?? true
 }
 
 export function botsShown(settings: Pick<UserSettings, 'showBots'> | null | undefined): boolean {

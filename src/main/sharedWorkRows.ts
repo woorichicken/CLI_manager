@@ -6,6 +6,7 @@ import { readSharedItem, SHARED_ITEMS_MAX, type MaskText, type SharedItem, type 
 import type { Checklist, ChecklistItem, InboxRequest, LoopProject, LoopState } from '../shared/types'
 import type { CronJob } from '../shared/autocron'
 import { normalizeTags } from '../shared/sessionLabels'
+import { isAboutMac } from '../shared/sharedInbox'
 import { isComplete } from './ChecklistStore'
 
 /** Rows are made again when their source says it changed, and at least this often (names, a job's problem, its next run). */
@@ -153,7 +154,7 @@ export class SharedWorkRows {
         switch (kind) {
             case 'cron': return this.sources.crons().map((job) => cronRow(job, this.sources.homeDir))
             case 'loop': return loopRows(this.sources.loops(), this.sources)
-            case 'inbox': return this.sources.inbox().map((request) => inboxRow(request, names))
+            case 'inbox': return this.sources.inbox().filter((request) => !isAboutMac(request)).map((request) => inboxRow(request, names))
             case 'checklist': {
                 const all = this.sources.checklists()
                 return [...all.filter((c) => !isComplete(c)), ...all.filter(isComplete)].flatMap((c) => checklistRows(c, names))

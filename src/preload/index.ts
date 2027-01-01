@@ -13,6 +13,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
 import type { NewRemoteSessionRequest, RemoteCodePreview, RemoteConnectionInfo, RemoteConversationChange } from '../shared/remoteSession'
 import type { HostCatalogState } from '../shared/hostCatalog'
+import { HOST_LOGIN_CHANNEL, type HostLoginEnded } from '../shared/terminalHostLogin'
 import type { RemoteHost, RemoteHostCheckResult, RemoteHostInput, RemoteHostSaveResult } from '../shared/remoteHosts'
 import type { GroupAddStep, GroupRemovePlan, MacGroupView, GroupShown } from '../shared/macGroup'
 import { electronAPI } from '@electron-toolkit/preload'
@@ -215,6 +216,13 @@ const api = {
     endSessionWithUndo: (workspaceId: string, sessionId: string): Promise<boolean> => ipcRenderer.invoke('end-session-with-undo', workspaceId, sessionId),
     openAppLogFolder: (): Promise<boolean> => ipcRenderer.invoke('app-log-open-folder'),
     undoSessionEnd: (sessionId: string): Promise<boolean> => ipcRenderer.invoke('undo-session-end', sessionId),
+    getTerminalHostLoginEnded: (): Promise<HostLoginEnded | null> => ipcRenderer.invoke('get-terminal-host-login-ended'),
+    onTerminalHostLoginEnded: (callback: (ended: HostLoginEnded | null) => void) => {
+        const listener = (_e: unknown, ended: HostLoginEnded | null) => callback(ended)
+        ipcRenderer.on(HOST_LOGIN_CHANNEL, listener)
+        return () => ipcRenderer.removeListener(HOST_LOGIN_CHANNEL, listener)
+    },
+    endAllAndReopen: (): Promise<void> => ipcRenderer.invoke('end-all-and-reopen'),
     getEndedSessions: (): Promise<EndedSessionRow[]> => ipcRenderer.invoke('get-ended-sessions'),
     onEndedSessionsChanged: (callback: (rows: EndedSessionRow[]) => void) => {
         const listener = (_e: unknown, rows: EndedSessionRow[]) => callback(rows)

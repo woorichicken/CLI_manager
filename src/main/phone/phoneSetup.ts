@@ -130,6 +130,7 @@ export interface PhoneSetupDeps {
     inbox?: PhoneBell
     jobs?: PhoneJobsSource
     stars?: PhoneStarsSource
+    hostLoginEnded?(): boolean
     /** The other Macs as the sidebar shows them (decision 0030); called while a phone looks. Absent: none on the phone. */
     otherMacs?(): HostReachView[]
     /** the feedback widget on the phone page: main's relay and terminal context (phoneFeedback.ts) */
@@ -370,6 +371,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
             ...(deps.moveSessionToFolder ? { allSessionFolders: sessionFolders.map((folder) => ({ id: folder.id, name: folder.name })) } : {}),
             ...(showsTree ? { tree: treeOf(forest) } : {}),
             ...(otherMacs.length > 0 ? { otherMacs } : {}),
+            ...(deps.hostLoginEnded?.() ? { hostLoginEnded: true as const } : {}),
             ...(deps.inbox ? { needs: deps.inbox.unread() + undelivered } : {})
         }
     }

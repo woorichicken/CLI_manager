@@ -97,7 +97,7 @@
     grid-column: 1 / -1;
     padding-right: 12px;
 }
-.phone-inbox-open:active,
+.phone-inbox-open:not(.phone-inbox-said):active,
 .phone-inbox-bot:active {
     background: var(--button-hover-bg);
 }

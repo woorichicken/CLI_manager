@@ -3,7 +3,7 @@ description: When changing who owns a terminal's pty (the app or the terminal da
 authority: Rationale for running ptys in a separate Node daemon the app reattaches to, the stage-1 compatibility rule (same protocol keeps the old daemon, a new protocol starts its own), and what was measured before building it
 status: proposed
 owner: maintainer
-last-reviewed: 2026-12-27
+last-reviewed: 2027-01-01
 ---
 
 # 0023. Terminals can live in a pty daemon the app reattaches to
@@ -277,6 +277,51 @@ quit paths of 1.64.0. The dialog is `src/main/quitDialog.ts`, the order of a qui
   the Mac asks in the same way.
 - **The tray's Quit** still ends everything without asking, so the rolling-back steps below hold.
 - Test mode quits without asking; `CLIMANAGER_TEST_QUIT_DIALOG=1` brings the dialog back (T1588, T1589).
+
+## A host whose login has ended (2027-01-01)
+
+When the Mac logs the user out, or its window server dies, the app goes and the terminal host stays — bound to a login that
+is over. Logged in again, the new app takes it over as always, and nothing in it can look up a name, use ssh or open the
+keychain, new shells included. Only ending the host helps. `src/main/terminalHostLogin.ts` notices it and says so.
+
+- **The signal is `id -un`, run as a child of the host and of the app.** A bare uid in the host while the app gets the name,
+  twice three seconds apart, is an ended login. Measured with a process whose bootstrap port was made dead
+  (`tests/terminal/fixtures/ended-login.py`), which fails as the real case did:
+
+  | Asked | In the ended login | Why not |
+  | --- | --- | --- |
+  | `os.userInfo()` in the host itself | **still the name**, when it was ever asked before | the process keeps the connection it made then |
+  | An address lookup | sometimes works | and fails as well for want of a network |
+  | `id -un` in a child | the bare uid, each time; 0 wrong in 200 healthy runs | chosen |
+
+- **Asked whenever the app connects to a host**, which is when it can have changed: a login never ends under a running app.
+  It goes through an ordinary `spawn`, so a host from before this release — the one that outlived the update — is asked too.
+- **Anything else says nothing**: no answer, another answer, an app that gets no name either.
+- **Asking harms no session**: the question is in no list of sessions, is not attached to again after a dropped
+  connection, and one that gets no answer does not send new sessions into the app, as a spawn that timed out does.
+- **Said in** a band in the main window, the phone's list, `terminalHostLogin` in `GET /v1/health`, and a line in this
+  Mac's Inbox, which also brings back a band that was hidden. All of it goes when the host is let go of or replaced. The
+  other Macs are not given the line: an app from before this release would offer to open a session that does not exist.
+- **«End all and reopen…»** first says how many sessions end, the app's own shells included, how many of them work, and of
+  how many that cannot be told (no screen is read here). A host that does not list them: no number. It ends other Macs'
+  sessions here too: left running they would keep the broken host.
+- **Of words not sent yet only the messages that wait in Chat are counted**, as they stand when the dialog is drawn. An
+  answer being written in Work, and what comes in after the button, are lost unsaid. «Terminate All & Quit» counts the
+  same way; only a quit that keeps the sessions asks again when more messages wait by then.
+- **Then the host is asked once more**, before anything is touched, and nothing ends unless it says again that its login
+  has ended. The app says that nothing was ended; no answer leaves the band and the line where they are, to try again.
+- **Then the histories are saved and the host is ended at once**: what is printed after the save is in no history, so
+  nothing is waited for between the two. The app's own shells go last, once the host is gone: what they print in those
+  seconds is lost. Only what is already known is looked at: a host the app came to
+  meanwhile is not known to be of an ended login, and is left alone.
+- **Another Mac's session that waits for Undo here is counted**: this Mac only lets go of it, so it runs until the host ends.
+- **The app opens again only after the host's process is gone.** One that stays is said, and the app stays open: started
+  again it would be back in it.
+- **An update that is ready** opens the app instead (`quitAndInstall`). Read in electron-updater and not run on an installed
+  app: with `autoInstallOnAppQuit` Squirrel waits for the app to go, and `app.relaunch()` would open the old one under it.
+- Only on the Mac: the phone says where to press.
+
+T2230.
 
 ## Eighth follow-up — the open decisions made (2026-12-07)
 

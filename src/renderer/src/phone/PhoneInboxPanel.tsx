@@ -3,6 +3,7 @@ import { Bot, Check, CheckCheck, ChevronDown, ChevronRight, ExternalLink, Trash2
 import { PHONE_API, type PhoneBot, type PhoneRole } from '../../../shared/phone'
 import type { PhoneInboxReadRequest, PhoneInboxRequest, PhoneInboxResponse, PhoneSentAnswer } from '../../../shared/phoneInbox'
 import { botTitle } from '../../../shared/bots'
+import { isAboutMac } from '../../../shared/sharedInbox'
 import { formatInboxAge, INBOX_KIND_META, shortLink } from '../components/Inbox/inboxFormat'
 import { AlertsMenu } from './AlertsMenu'
 import { getJson, PhoneApiError, postJson } from './api'
@@ -58,21 +59,27 @@ function RequestRow({ request, busy, isHere, onOpenSession, onRead }: {
         else setSaid(`${mac.name} does not answer this phone.`)
     }
 
+    const words = (
+        <>
+            <Icon size={16} className="phone-inbox-kind-icon" aria-hidden="true" />
+            <span className="phone-inbox-text">
+                <span className="phone-inbox-who">
+                    <span className="phone-inbox-name">{request.sessionName ?? 'A session'}</span>
+                    {mac && <span className="phone-host-tag phone-other-tag" data-testid="phone-inbox-mac">{mac.name}</span>}
+                </span>
+                <span className="phone-inbox-meta">
+                    <span className="phone-inbox-kind">{kind.label}</span> · {formatInboxAge(request.at)}
+                </span>
+                <span className="phone-inbox-words" data-testid="phone-inbox-words">{request.text}</span>
+            </span>
+        </>
+    )
+
     return (
         <article className="phone-inbox-row" data-testid="phone-inbox-row" data-request-id={request.id} data-kind={request.kind} data-read={request.readAt ? 'true' : undefined}>
-            <button type="button" className="phone-inbox-open" data-testid="phone-inbox-open" disabled={asking} {...(!isHere ? { 'aria-expanded': said !== null } : {})} onClick={() => void open()}>
-                <Icon size={16} className="phone-inbox-kind-icon" aria-hidden="true" />
-                <span className="phone-inbox-text">
-                    <span className="phone-inbox-who">
-                        <span className="phone-inbox-name">{request.sessionName ?? 'A session'}</span>
-                        {mac && <span className="phone-host-tag phone-other-tag" data-testid="phone-inbox-mac">{mac.name}</span>}
-                    </span>
-                    <span className="phone-inbox-meta">
-                        <span className="phone-inbox-kind">{kind.label}</span> · {formatInboxAge(request.at)}
-                    </span>
-                    <span className="phone-inbox-words" data-testid="phone-inbox-words">{request.text}</span>
-                </span>
-            </button>
+            {isAboutMac(request) ? <div className="phone-inbox-open phone-inbox-said" data-testid="phone-inbox-about-mac">{words}</div> : <button type="button" className="phone-inbox-open" data-testid="phone-inbox-open" disabled={asking} {...(!isHere ? { 'aria-expanded': said !== null } : {})} onClick={() => void open()}>
+                {words}
+            </button>}
             {onRead && (
                 <button type="button" className="phone-inbox-check" aria-label="Mark as read" data-testid="phone-inbox-mark-read" disabled={busy} onClick={onRead}>
                     <Check size={18} />

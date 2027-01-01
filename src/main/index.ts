@@ -28,6 +28,9 @@ import { startAppLog } from './appLogSetup'
 import { tidyAtStart } from './tidyAtStart'
 import { TerminalManager, processAgeSeconds, type QuitWatch } from './TerminalManager'
 import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
+import { endAllAndReopen, reopenDialogFor, TerminalHostLogin } from './terminalHostLogin'
+import { StoppedMacs } from './stoppedMacs'
+import { HOST_LOGIN_CHANNEL, hostLoginEndedInbox, type HostLoginEnded } from '../shared/terminalHostLogin'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
 import { FOREIGN_SESSIONS_FOLDER, ForeignSessions, SESSIONS_FROM_OTHER_MACS_CHANNEL } from './ForeignSessions'
 import { HostSessions, hostSessionsHosts, type HostSessionsHost } from './HostSessions'
@@ -55,7 +58,7 @@ import { SharedChecklists } from './SharedChecklists'
 import { SharedCrons } from './SharedCrons'
 import { SharedLoops } from './SharedLoops'
 import { SharedInbox } from './SharedInbox'
-import type { InboxRow, ReadRequest } from '../shared/sharedInbox'
+import { ABOUT_THIS_MAC, aboutMac, type InboxRow, type ReadRequest } from '../shared/sharedInbox'
 import type { OwnerAnswer } from '../shared/sharedCrons'
 import type { InboxRequest, WorktreeChanges } from '../shared/types'
 import { LoopLauncher } from './LoopLauncher'
@@ -170,7 +173,7 @@ import { fileFormat } from './phone/phoneFiles'
 import { EndedSessions } from './EndedSessions'
 import { ENDED_SESSIONS_CHANNEL, SESSION_RESTORED_CHANNEL, UNDO_END_MS } from '../shared/endedSessions'
 import { workspacesInLoadOrder } from './workspaceLoadOrder'
-import { tellsParentWhenDone, type SessionScreenStatusMessage, type ControlApiSessionEvent, type FeedbackRelayRequest, type NoticeDraft, type NoticeView } from '../shared/types'
+import { tellsParentWhenDone, tellsWhenMacStops, type SessionScreenStatusMessage, type ControlApiSessionEvent, type FeedbackRelayRequest, type NoticeDraft, type NoticeView } from '../shared/types'
 import { net } from 'electron'
 import { DictationService } from './Dictation'
 import { DictationLog } from './DictationLog'
@@ -501,7 +504,7 @@ function loopTerminalName(id: string): string | undefined {
 }
 const resourceSessions = new SessionsByPid({
     shells: () => terminalManager.listPtyPids(),
-    hosted: () => terminalManager.hostedShells(),
+    hosted: async () => (await terminalManager.hostedShells()) ?? [],
     workspaces: () => storedWorkspaces(),
     nameOf: loopTerminalName
 })
@@ -732,7 +735,36 @@ app.on('second-instance', () => {
     mainWindow.focus()
 })
 
+const whoAmI: [string, string[]] = ['/usr/bin/id', ['-un']]
+const terminalHostLogin = new TerminalHostLogin({
+    uid: process.getuid?.() ?? -1,
+    whoInHost: () => ptyDaemon.outputOf(...whoAmI),
+    whoHere: async () => (await execFileAsync(...whoAmI, { timeout: 10_000 })).stdout.trim(),
+    onChange: (state) => {
+        void hostLoginEnded().then((ended) => broadcast(HOST_LOGIN_CHANNEL, ended))
+        if (state === 'ended') {
+            appLog.event('terminal-host-login-ended')
+            inbox.add({ sessionId: ABOUT_THIS_MAC, macName: thisMacName(), kind: 'other', text: hostLoginEndedInbox(thisMacName()), client: 'app' })
+        } else inbox.forget(ABOUT_THIS_MAC)
+    }
+})
 terminalManager.setPtyDaemon(ptyDaemon, { spawnNew: keepSessionsAtStart })
+
+/** What the terminal host of an ended login holds; null while it is of this login, or that is not known. */
+async function hostLoginEnded(): Promise<HostLoginEnded | null> {
+    if (terminalHostLogin.state !== 'ended') return null
+    const hosted = await terminalManager.hostedShells()
+    if (terminalHostLogin.state !== 'ended') return null
+    if (!hosted) return { ending: null }
+    // a remote session's tmux runs on at its host
+    const inApp = terminalManager.sessionsInApp().filter((id) => !sessionById(id)?.remote)
+    // another Mac's session that was ended here is only let go of: it runs on in the host until that ends
+    const others = hosted.filter(({ from }) => from).map(({ id }) => id)
+    const own = [...hosted.filter(({ from }) => !from).map(({ id }) => id), ...inApp].filter((id) => !endedSessions.holds(id))
+    const ids = new Set([...others, ...own])
+    const { working, unseen } = sessionActivityHere(terminalMirror, shownHookStatus, ids)
+    return { ending: { sessions: ids.size, working, unseen, fromOtherMacs: others.length } }
+}
 
 /** os.userInfo() throws when the account has no passwd entry; a report must still go out. */
 function currentUsername(): string | undefined {
@@ -821,6 +853,44 @@ async function endAllAndQuit(): Promise<void> {
     }
     quitPhase = 'ended'
     app.quit()
+}
+
+async function askThenReopen(): Promise<void> {
+    const ended = await hostLoginEnded()
+    if (!ended || quitPhase !== 'open') return
+    quitPhase = 'asking'
+    const dialogIcon = nativeImage.createFromPath(logoIcon)
+    const look = { title: 'Reopen CLI Manager', icon: dialogIcon.isEmpty() ? undefined : dialogIcon }
+    const { response } = await dialog.showMessageBox({ type: 'question', ...look, ...reopenDialogFor(ended.ending, conversationService.messagesHeld()) }).catch(() => ({ response: 0 }))
+    if (response === 1 && quitPhase === 'asking') {
+        quitPhase = 'ending'
+        await endAllAndReopen({
+            stillEnded: () => terminalHostLogin.stillEnded(),
+            saveHistory: saveHistoryBeforeQuit,
+            knownEnded: () => terminalHostLogin.state === 'ended',
+            endHost: () => {
+                terminalManager.startsNoMore = true
+                return terminalManager.endHost()
+            },
+            stay: (why) => {
+                quitPhase = 'open'
+                terminalManager.startsNoMore = false
+                void dialog.showMessageBox({ type: 'warning', ...look, ...why })
+            },
+            endRest: () => terminalManager.killAll().catch((error) => console.error('[reopen] could not end all', error)),
+            open: () => {
+                quitPhase = 'ended'
+                // Squirrel puts the update in when the app goes, and opens it; relaunch() would open the old one under it.
+                if (updateReady) {
+                    sendUpdateStatus('installing')
+                    return autoUpdater.quitAndInstall()
+                }
+                app.relaunch()
+                app.quit()
+            }
+        })
+    }
+    if (quitPhase === 'asking') quitPhase = 'open'
 }
 
 async function saveHistoryBeforeQuit(): Promise<void> {
@@ -1695,6 +1765,12 @@ const sharedWorkRows = new SharedWorkRows({
 const botCopyRows = new BotCopyRows(() => localBotsRoot())
 // Decision 0030: the last session list of each of those hosts, kept when it stops answering — its sessions stay in
 // view (dimmed, «Can't reach … · as of …»), and the ones the daemon cannot give show as read-only list rows.
+const stoppedMacs = new StoppedMacs({
+    enabled: () => tellsWhenMacStops(store.get('settings') as UserSettings | undefined),
+    tell: ({ id, name }, text) => void inbox.add({ sessionId: aboutMac(id), macName: name, kind: 'other', text, client: 'app' }),
+    takeBack: (id) => inbox.forget(aboutMac(id)),
+    stoppedForMs: testNumber('CLIMANAGER_TEST_MAC_STOPPED_MS')
+})
 const hostCatalog: HostCatalog = new HostCatalog({
     dir: path.join(app.getPath('userData'), 'host-catalog'),
     hosts: () => hostSessionsHosts(remoteHostStore.list()),
@@ -1724,6 +1800,8 @@ const hostCatalog: HostCatalog = new HostCatalog({
         hookShare.seen(id, mark)
         if (quickReplySource.from?.id === id) void quickReplySource.look()
     },
+    onAppLook: (mac, look) => stoppedMacs.saw(mac, look),
+    onMacsListed: (ids) => stoppedMacs.only(ids),
     group: { shares: (macId) => macGroup.shares(macId), members: () => macGroup.members(), mark: () => macGroup.mark(), isAt: (macId, target) => macGroup.isAt(macId, target) },
     onOutside: () => dropNoticesOutside(),
     onLooked: () => {
@@ -2404,7 +2482,8 @@ const controlApiServer = new ControlApiServer({
     crons: cronService,
     queues: statusService,
     store,
-    appVersion: app.getVersion()
+    appVersion: app.getVersion(),
+    terminalHostLogin: () => terminalHostLogin.state
 })
 
 // Chat dictation (the mic button): the Swift helper built by scripts/build-dictation.cjs.
@@ -7351,6 +7430,9 @@ app.whenReady().then(async () => {
     tidyAtStart('checklists', () => checklists.prune(new Set(((store.get('workspaces') as Workspace[] | undefined) ?? []).map((w) => w.id))))
     // prune() only announces a change; the badge must show what survived the restart either way.
     updateInboxBadge(everyInbox().filter((r) => !r.readAt).length)
+    // After the inbox was tidied: what this finds has its line there.
+    ptyDaemon.onConnection = (up) => void terminalHostLogin.connected(up).catch((error) => console.warn('[terminal-host-login]', error))
+    if (ptyDaemon.connected) ptyDaemon.onConnection(true)
 
     applySessionStatusSetting(store.get('settings') as UserSettings | undefined)
     approvalAlerts.start()
@@ -7487,6 +7569,7 @@ app.whenReady().then(async () => {
             unread: () => inboxUnread,
             markSeen: (requests) => markInboxSeen(requests)
         },
+        hostLoginEnded: () => terminalHostLogin.state === 'ended',
         stars: { list: () => starredMessages.list(), text: (id) => starredMessages.text(id) },
         jobs: {
             own: () => cronService.views(),
@@ -7816,6 +7899,8 @@ function sendUpdateStatus(status: string, data?: any) {
     })
 }
 
+let updateReady = false
+
 autoUpdater.on('checking-for-update', () => {
     console.log('Checking for update...')
     sendUpdateStatus('checking')
@@ -7838,11 +7923,14 @@ autoUpdater.on('download-progress', (progress) => {
 
 autoUpdater.on('update-downloaded', (info) => {
     console.log('Update downloaded:', info.version)
+    updateReady = true
     sendUpdateStatus('ready', { version: info.version })
 })
 
-autoUpdater.on('error', (err) => {
+autoUpdater.on('error', (err, message) => {
     console.error('Update error:', err)
+    // electron-updater's words for a check that failed: what it downloaded before is still put in
+    if (!message?.startsWith('Cannot check for updates')) updateReady = false
     sendUpdateStatus('error', { message: err.message })
 })
 
@@ -7897,6 +7985,8 @@ ipcMain.handle('terminal-start-fresh', (_e, id: unknown) => {
 })
 
 // Settings › Terminal, with Keep Sessions Across Restarts off (QA-05).
+ipcMain.handle('get-terminal-host-login-ended', () => hostLoginEnded())
+ipcMain.handle('end-all-and-reopen', () => askThenReopen())
 ipcMain.handle('pty-daemon-running', () => ptyDaemon.running())
 ipcMain.handle('pty-daemon-kept-count', () => terminalManager.daemonTerminalCount())
 ipcMain.handle('pty-daemon-end-kept', async () => {
