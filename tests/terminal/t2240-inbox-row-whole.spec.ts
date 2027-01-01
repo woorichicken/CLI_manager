@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { openComponentPage, type ComponentPage } from './fixtures/component-page'
 
 /**
@@ -23,14 +23,15 @@ function Page() {
     const [requests, setRequests] = useState(few)
     const [picked, setPicked] = useState('a')
     const [width, setWidth] = useState(300)
+    const [height, setHeight] = useState(560)
     const [drawer, setDrawer] = useState(false)
     const [query, setQuery] = useState('')
     const find = useRef(null)
-    Object.assign(window, { reads, picks, setWidth, setDrawer, showMany: () => { setRequests(many); setPicked('m0') }, api: {
+    Object.assign(window, { reads, picks, setWidth, setHeight, setDrawer, askAnew: () => setRequests(now => [row('new', 'A new one', -1), ...now]), showMany: () => { setRequests(many); setPicked('m0') }, api: {
         getResourceMacs: async () => ({ here: 'Here' }),
         markInboxRead: async (id: string) => { reads.push(id) }
     } })
-    return <div {...(drawer ? { 'data-inbox-list-drawer': '' } : {})} className="flex flex-col bg-ds-page text-ds-ink" style={{ width, height: 560 }}>
+    return <div {...(drawer ? { 'data-inbox-list-drawer': '' } : {})} className="flex flex-col bg-ds-page text-ds-ink" style={{ width, height }}>
         <InboxList requests={requests as never} sessions={new Map([['s', { id: 's', name: 'Garden guide' }]]) as never}
             picked={picked} pick={id => { picks.push(id); setPicked(id) }} find={find} query={query} setQuery={setQuery} />
     </div>
@@ -42,7 +43,9 @@ interface InPage {
     reads: string[]
     picks: string[]
     setWidth: (width: number) => void
+    setHeight: (height: number) => void
     setDrawer: (drawer: boolean) => void
+    askAnew: () => void
     showMany: () => void
 }
 
@@ -146,50 +149,73 @@ test('T2240 Enter and Space do the same, and the arrows choose without opening',
     await expectClosed('b')
 })
 
-test('T2240 closing a row under a still pointer never reads or chooses the one that came up', async () => {
-    await row('a').click()
-    const check = row('c').locator('..').getByRole('button', { name: 'Mark as read' })
-    const open = (await row('a').boundingBox())!
-    const { x, width } = (await check.boundingBox())!
-    await page.mouse.move(x + width / 2, open.y + open.height - 6)
-    await press()
-    await expectClosed('a')
-    const under = await page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.closest('li')?.querySelector('[data-inbox-request]')?.getAttribute('data-inbox-request'), [x + width / 2, open.y + open.height - 6])
-    expect(under).not.toBe('a')
-    for (const wait of [0, 900]) {
-        await page.waitForTimeout(wait)
+const checkOf = (id: string) => row(id).locator('..').getByRole('button', { name: 'Mark as read' })
+/** whose row or check a press there would reach now */
+const under = (x: number, y: number) => page.evaluate(([px, py]) => {
+    const button = document.elementFromPoint(px, py)?.closest('button')
+    const id = button?.closest('li')?.querySelector('[data-inbox-request]')?.getAttribute('data-inbox-request')
+    return button?.hasAttribute('data-inbox-request') ? id : `check of ${id}`
+}, [x, y])
+const closedHeight = () => list().evaluate(el => el.lastElementChild!.getBoundingClientRect().bottom - el.getBoundingClientRect().top + parseFloat(getComputedStyle(el).paddingBottom))
+
+const middleOf = async (target: Locator) => {
+    const box = (await target.boundingBox())!
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+}
+
+for (const comesUp of ['b', 'check of b']) {
+    test(`T2240 closing a row over «${comesUp}»: the second click of a double-click is dropped, a slow one counts`, async () => {
+        const { x, y } = await middleOf(comesUp === 'b' ? row('b') : checkOf('b'))
+        await row('a').click()
+        expect(await under(x, y)).toBe('a')
+        await page.mouse.dblclick(x, y)
+        await expectClosed('a')
+        expect(await under(x, y)).toBe(comesUp)
+        expect(await inPage('reads')).toEqual([])
+        expect(await inPage('picks')).toEqual([])
+        await expect(row('a')).toBeFocused()
+        await page.waitForTimeout(900)
         await press()
-    }
+        expect(await inPage('reads')).toEqual(comesUp === 'b' ? [] : ['b'])
+        expect(await inPage('picks')).toEqual(comesUp === 'b' ? ['b'] : [])
+    })
+}
+
+test('T2240 a double-click that scrolls the row\'s own check under the pointer does not read it', async () => {
+    const { x, y } = await middleOf(checkOf('a'))
+    const fits = await closedHeight() + await list().evaluate(el => el.getBoundingClientRect().top)
+    await page.evaluate(h => (window as unknown as InPage).setHeight(h), fits)
+    await row('a').click()
+    await list().evaluate(el => { el.scrollTop = el.scrollHeight })
+    await settle()
+    expect(await under(x, y)).toBe('a')
+    await page.mouse.dblclick(x, y)
+    await expectClosed('a')
+    expect(await under(x, y)).toBe('check of a')
     expect(await inPage('reads')).toEqual([])
-    expect(await inPage('picks')).toEqual([])
-    await expect(row('a')).toHaveAttribute('aria-pressed', 'true')
-    await check.click()
-    expect(await inPage('reads')).toEqual(['c'])
 })
 
-test('T2240 choosing a row below the open one and pressing again never lands on a third', async () => {
+test('T2240 choosing a row below the open one with a double-click never lands on a third', async () => {
     await row('a').click()
     const box = (await row('b').boundingBox())!
-    await page.mouse.move(box.x + box.width - 20, box.y + box.height - 8)
-    await press()
+    await page.mouse.dblclick(box.x + 60, box.y + box.height - 8)
     await expectClosed('a')
-    await press()
-    await page.waitForTimeout(900)
-    await press()
-    expect(await inPage('reads')).toEqual([])
+    expect(await under(box.x + 60, box.y + box.height - 8)).not.toBe('b')
     expect(await inPage('picks')).toEqual(['b'])
+    expect(await inPage('reads')).toEqual([])
 })
 
-test('T2240 after the wheel or a move, the same place is a new press', async () => {
-    await row('a').click()
-    const open = (await row('a').boundingBox())!
-    const y = open.y + open.height - 6
-    await page.mouse.move(open.x + 60, y)
+test('T2240 a request that comes in above an open row is pressed without moving the pointer first', async () => {
+    const { x, y } = await middleOf(checkOf('a'))
+    await page.mouse.move(x - 120, y)
     await press()
-    await expectClosed('a')
-    await page.mouse.wheel(0, 1)
+    await expectOpen('a')
+    await page.evaluate(() => (window as unknown as InPage).askAnew())
+    await expect(row('new')).toBeVisible()
+    expect(await under(x - 120, y)).toBe('new')
+    await page.waitForTimeout(900)
     await press()
-    expect((await inPage('picks')).length).toBe(1)
+    expect(await inPage('picks')).toEqual(['new'])
 })
 
 test('T2240 in a scrolled list the pressed row stays where it is, open, closed or chosen', async () => {

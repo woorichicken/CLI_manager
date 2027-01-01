@@ -19,7 +19,6 @@ const REMOTE_ROW_MIN_WIDTH = 256
 const ROW_CHECK_MIN_WIDTH = 150
 const CLEAR_CONFIRM_MS = 3000
 const CLOSED_LINES = 2
-const STILL_POINTER_PX = 4
 
 interface Props {
     requests: InboxRow[]
@@ -80,9 +79,9 @@ export function InboxList({ requests, sessions, picked, pick, find, query, setQu
         const pressLeavesList = !!text?.closest('[data-inbox-list-drawer]')
         setIsLong(!!text && !pressLeavesList && text.scrollHeight > (CLOSED_LINES + 0.5) * parseFloat(getComputedStyle(text).lineHeight))
     })
-    const pressed = useRef<{ row: Element; x: number; y: number } | null>(null)
-    const landsOnMovedRow = (e: MouseEvent): boolean => e.detail > 0 && !!pressed.current && !pressed.current.row.contains(e.target as Node)
-    const releasePress = (): void => { pressed.current = null }
+    const rowThatMovedList = useRef<Element | null>(null)
+    const isStraySecondClick = (e: MouseEvent): boolean => e.detail > 1
+        && (clickedCheck.current || (!!rowThatMovedList.current && !rowThatMovedList.current.contains(e.target as Node)))
     const press = (e: MouseEvent<HTMLButtonElement>, id: string): void => {
         const opens = id === picked && isLong
         const change = (): void => opens ? setWhole(whole === id ? undefined : id) : pick(id)
@@ -91,7 +90,7 @@ export function InboxList({ requests, sessions, picked, pick, find, query, setQu
         const { top } = row.getBoundingClientRect()
         flushSync(change)
         if (list.current) list.current.scrollTop += row.getBoundingClientRect().top - top
-        if (e.detail > 0) pressed.current = { row: row.parentElement!, x: e.clientX, y: e.clientY }
+        rowThatMovedList.current = row
     }
     const rows = (items: InboxRow[]) => items.map((r, index) => {
         const { icon: Icon, color, label } = INBOX_KIND_META[r.kind] ?? INBOX_KIND_META.other
@@ -157,19 +156,14 @@ export function InboxList({ requests, sessions, picked, pick, find, query, setQu
                     matches={visible.length} total={requests.length} />}
             </div>
             <div ref={list} tabIndex={-1} data-testid="inbox-body" className={clsx('min-h-0 flex-1 overflow-y-auto pb-3 text-ds-control text-ds-ink-2 outline-none', !compact && 'px-1.5')}
-                onWheel={releasePress} onPointerLeave={releasePress}
-                onPointerMove={e => {
-                    const from = pressed.current
-                    if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) > STILL_POINTER_PX) releasePress()
-                }}
                 onMouseDownCapture={e => {
-                    if (landsOnMovedRow(e)) e.preventDefault()
-                    if (e.detail <= 1) clickedCheck.current = false
-                    else if (clickedCheck.current) e.preventDefault()
+                    if (e.detail <= 1) {
+                        clickedCheck.current = false
+                        rowThatMovedList.current = null
+                    } else if (isStraySecondClick(e)) e.preventDefault()
                 }}
-                onClickCapture={e => { if ((clickedCheck.current && e.detail > 1) || landsOnMovedRow(e)) e.stopPropagation() }}
+                onClickCapture={e => { if (isStraySecondClick(e)) e.stopPropagation() }}
                 onKeyDown={e => {
-                    releasePress()
                     if (e.nativeEvent.isComposing) return
                     if (e.key === 'Enter' && e.repeat) e.preventDefault()
                     if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return
