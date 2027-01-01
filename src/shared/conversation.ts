@@ -962,4 +962,4 @@ export interface AgentConversationFailure {
 
 export type RemoteFileResult =
     | { status: 'ok'; path: string; hostPath: string; host: string }
-    | { status: 'refused'; reason: 'not_remote' | 'bad_path' | 'not_mentioned' | 'protected' | 'missing' | 'not_file' | 'too_large' | 'unreadable' | 'unreachable'; message: string; localAvailable?: true }
+    | { status: 'refused'; reason: 'not_remote' | 'bad_path' | 'not_mentioned' | 'protected' | 'missing' | 'not_file' | 'too_large' | 'unreadable' | 'unreachable'; message: string; localPath?: string }

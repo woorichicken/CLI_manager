@@ -62,7 +62,7 @@ Any session may append to `## Open` without running a curation skill.
 - **앱 시험이 그 맥의 진짜 `~/.zsh_history` 에 씀** (2026-12-28 두 Mac 에서 확인) — 시험 터미널의 셸이 끝나면서 기록을 남긴다. `HISTFILE=/dev/null` 은 `/etc/zshrc` 가 덮어 소용없다. 방향: `tests/runTemp.ts` 에서 임시 `ZDOTDIR` 을 만들어 `.zshenv`·`.zprofile`·`.zlogin` 은 이어 읽고 `.zshrc` 끝에 `unset HISTFILE` 을 둔다. 먼저 볼 것: 앱이 스스로 `ZDOTDIR` 을 쓰는 곳과 부딪치는지. 트리거: 시험 도구를 다음에 고칠 때.
 - **`store.json` 을 잃으면 다른 맥에서 받은 훅이 잠깐 빔** (2026-12-28, #723 을 만들며 코드로 확인) — 파일이 없거나 깨지면 이 맥의 id 가 새로 생겨 받아 둔 훅 사본이 비고, 보낸 맥이 답할 때 다시 받는다. 그 맥이 꺼져 있으면 켜질 때까지 비어 있다. 트리거: 다시 켠 뒤 다른 맥의 훅이 사라졌다는 제보.
 
-- **원격 대화에서 폰이나 다른 Mac의 파일 열기** (2026-12-28) — `src/main/RemoteFiles.ts`는 호스트에 없는 절대 경로를 보고 있는 Mac에서만 확인한다. 폰에서 같은 안내가 필요하거나 그룹의 세 번째 Mac에서 파일을 찾아야 한다는 제보가 다시 오면 0010·0026의 기기별 접근 범위와 열기 동의를 먼저 정한다.
+- **원격 대화에서 폰이나 다른 Mac의 파일 열기** (2026-12-28) — `src/main/RemoteFiles.ts`는 호스트에 없는 절대 경로와 `~/` 경로를 보고 있는 Mac에서만 확인한다. 폰에서 같은 안내가 필요하거나 그룹의 세 번째 Mac에서 파일을 찾아야 한다는 제보가 다시 오면 0010·0026의 기기별 접근 범위와 열기 동의를 먼저 정한다.
 
 - **Stop 뒤 인용을 다시 보낸 다음 대기열에 넣기** (2026-12-28 모의 Claude로 확인) — 인용을 보낸 직후 Stop → 돌아온 인용을 다시 보냄 → 일하는 중 다음 답장 전송 순서에서 `src/main/ConversationService.ts`의 `blockedReason`이 `input_busy`를 반환했다. 기준판 `513928f1f`의 기존 답 인용에서도 같은 동작을 봤다. 다음 Chat 전송 검증이나 같은 실사용 제보에서 `scripts/mock-cli/chat-mock.cjs --restore-on-esc --wrap-box`의 입력칸을 실제 Claude 화면과 비교한다.
 

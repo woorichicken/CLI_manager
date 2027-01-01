@@ -658,7 +658,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                                 if (local) return setChatNotice(`The file is now on ${remoteHostLabel(remoteHost)}. Open the link again.`)
                                 setChatNotice(null)
                                 transport.openFile(sessionId, result.path, line ?? undefined, mode, path)
-                            } else if (!result.localAvailable) {
+                            } else if (!result.localPath) {
                                 setChatNotice(result.message)
                             } else if (local) {
                                 setChatNotice(null)
@@ -666,7 +666,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                                     const back = origin?.isConnected && origin.closest('.chat-view') ? origin : composer.current
                                     back?.focus({ preventScroll: true })
                                 }
-                                transport.openFile(sessionId, path, line ?? undefined, 'local-preview')
+                                transport.openFile(sessionId, result.localPath, line ?? undefined, 'local-preview')
                             } else {
                                 setChatNotice({ message: result.message, open: () => void read(true) })
                             }
