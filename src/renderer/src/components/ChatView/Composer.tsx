@@ -721,7 +721,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         if (result.status === 'rejected' && (gone.current || shownSession.current !== sessionId)) {
             // this box is closed or shows another session: what was written in this one since is in its saved draft
             const { words: since, ...sinceQuotes } = splitReply(readDraft(sessionId))
-            if (taken) returnToDraft(sessionId, withQuotes(takenQuotes, words), origin ?? target ?? elsewhere)
+            if (taken) returnToDraft(sessionId, withQuotes(takenQuotes, words), origin)
             else if (takenQuotes.reply || takenQuotes.comment) replaceDraft(sessionId, withQuotes(quotesUnder(sinceQuotes, takenQuotes), since))
             return
         }

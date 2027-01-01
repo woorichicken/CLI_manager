@@ -247,7 +247,7 @@ test('T2220 words written in another conversation beside files of the first one 
     expect(await run('sent[0][1]')).toBe('B')
 })
 
-test('T2220 files refused after their chat was left ask before they go to another conversation', async () => {
+test('T2220 files refused after their chat was left can be sent from its box while the conversation cannot be read', async () => {
     await attach()
     await run('holdSend(); refusing(true)')
     await field().press('Enter')
@@ -256,9 +256,8 @@ test('T2220 files refused after their chat was left ask before they go to anothe
     await expect(view.page.getByTestId('chat-of-other')).toBeVisible()
     await run('releaseSend()')
     await expect.poll(() => run(`JSON.parse(localStorage.getItem('chat-drafts') ?? '{}').s ?? ''`)).toContain('plan.txt')
-    await run(`refusing(false); become('B'); show('s')`)
-    await answer('B')
+    await run(`refusing(false); failReads(); show('s')`)
+    await expect(field()).toContainText('plan.txt')
     await field().press('Enter')
-    await expect(note()).toContainText('The conversation changed.')
-    expect(await run('sent')).toEqual([])
+    await expect.poll(() => run('sent')).toEqual([['@/w/plan.txt', null]])
 })
