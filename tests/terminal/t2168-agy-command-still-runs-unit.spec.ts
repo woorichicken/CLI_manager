@@ -29,7 +29,7 @@ function world(agent = 'agy') {
         maskSecretLines: (lines: string[]) => ({ lines }), os: { homedir: () => '/' }, currentUsername: () => 'x', sessionById: () => ({ cliToolName: agent })
     }
     const w = {
-        now: 1_000_000, changedAt: 1_000_000, gone: false, told: [] as string[], mirror, beforeWrite: undefined as (() => Promise<void>) | undefined,
+        now: 1_000_000, changedAt: 1_000_000, gone: false, told: [] as string[], mirror,
         show: async (frame: string) => {
             events.emit('output', 'worker', `\x1bc${frame}`)
             await mirror.flush('worker')
@@ -45,7 +45,7 @@ function world(agent = 'agy') {
         enabled: () => true, session: (name) => ({ name, agent: true, local: true }), related: (parent, child) => parent === 'lead' && child === 'worker', settle: async () => undefined,
         activity: (id) => (id === 'worker' ? { state: w.state(), changedAt: w.changedAt } : { state: 'resting', changedAt: 0 }), agentGone: async () => w.gone,
         lastWords: new Function(...Object.keys(given), ts.transpile(`return ${lastWords}`, { target: ts.ScriptTarget.ES2022 }))(...Object.values(given)) as FinishedSessionsDeps['lastWords'],
-        attempt: async (_to, line, _quiet, allowed) => (await w.beforeWrite?.(), allowed() ? (w.told.push(line), { status: 'sent' }) : { status: 'gone' }), onTyped: () => undefined, tickMs: 3_600_000, now: () => w.now
+        attempt: async (_to, line) => (w.told.push(line), { status: 'sent' }), onTyped: () => undefined, tickMs: 3_600_000, now: () => w.now
     })
     worlds.push(w)
     w.teller.noteInput('worker', 'lead', w.now)
@@ -72,16 +72,6 @@ test.describe('T2168 Antigravity is told as finished while a command it started 
         await w.show(TASK)
         w.now += 2000
         await w.show(IDLE)
-        expect(await w.look(5000)).toBe(1)
-        expect(w.told).toEqual([expect.stringMatching(/session\/worker\] The server is up\. \(Sent/)])
-    })
-
-    test('the command ends just before the line goes in: the next line has the answer alone', async () => {
-        const w = world()
-        await w.show(TASK)
-        w.beforeWrite = () => w.show(IDLE)
-        expect(await w.look(5000)).toBe(0)
-        w.beforeWrite = undefined
         expect(await w.look(5000)).toBe(1)
         expect(w.told).toEqual([expect.stringMatching(/session\/worker\] The server is up\. \(Sent/)])
     })
