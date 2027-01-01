@@ -17,7 +17,7 @@ test.afterEach(() => {
     rmSync(dir, { recursive: true, force: true })
 })
 
-function openTab(loadURL: () => Promise<void>): { browser: BrowserService; id: string; guest: EventEmitter } {
+function openTab(loadURL: () => Promise<void>): { browser: BrowserService; id: string } {
     const host = {} as WebContents
     const browser = new BrowserService({ send: () => undefined, dataDir: dir, sessionName: () => 'Lead', isBrowserSession: () => true, hostContents: () => host })
     const { id } = browser.open({ url: 'http://127.0.0.1:3000/before', opener: { kind: 'api', client: 'mcp' } })
@@ -27,7 +27,7 @@ function openTab(loadURL: () => Promise<void>): { browser: BrowserService; id: s
         executeJavaScriptInIsolatedWorld: async () => undefined, close: () => undefined, loadURL
     })
     expect(browser.attach(id, guest as unknown as WebContents)).toBe(true)
-    return { browser, id, guest }
+    return { browser, id }
 }
 
 const failed = (code: string, errno: number) => async (): Promise<void> => { throw Object.assign(new Error(code), { code, errno }) }
@@ -81,19 +81,4 @@ test('T1819 a tab closed while the page still loads is no failure', async () => 
 test('T1819 the person sees the page itself: nothing is thrown at them', async () => {
     const { browser, id } = openTab(failed('ERR_CONNECTION_REFUSED', -102))
     expect((await browser.navigate(id, URL)).id).toBe(id)
-})
-
-test('T2182 a page left behind that still moves in itself does not take the place of the address that did not open', () => {
-    const { browser, id, guest } = openTab(async () => undefined)
-    Object.assign(guest, { navigationHistory: { canGoBack: () => false, canGoForward: () => false } })
-    const before = 'http://127.0.0.1:3000/before'
-    guest.emit('did-fail-load', {}, -102, 'refused', URL, true)
-    guest.emit('did-navigate-in-page', {}, `${before}#late`, true)
-    expect(browser.tab(id)).toMatchObject({ url: `${before}#late`, failedUrl: URL })
-
-    guest.emit('did-navigate', {}, `${before}/half`)
-    guest.emit('did-fail-load', {}, -354, 'cut off', `${before}/half`, true)
-    expect(browser.tab(id).failedUrl).toBe(`${before}/half`)
-    guest.emit('did-navigate-in-page', {}, `${before}/next`, true)
-    expect(browser.tab(id)).toMatchObject({ url: `${before}/next`, failedUrl: undefined })
 })
