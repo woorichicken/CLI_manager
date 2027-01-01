@@ -5031,13 +5031,17 @@ export class ControlApiService {
     }
 
     /** The question of a needs_you item is read, or unread again: only what counts as waiting for a look changes. */
-    markChecklistQuestionRead(ref: string, itemRef: unknown, input: { read?: unknown; itemId?: unknown; askId?: unknown } = {}): ApiChecklist {
+    markChecklistQuestionRead(ref: string, itemRef: unknown, input: { read?: unknown; itemId?: unknown; askId?: unknown } = {}, caller?: string): ApiChecklist {
         const { read = true, itemId: expectedItem, askId } = input
         if (typeof read !== 'boolean') throw new ControlApiError(400, 'bad_request', 'read must be true or false')
         for (const [key, value] of Object.entries({ itemId: expectedItem, askId })) {
             if (value !== undefined && (typeof value !== 'string' || !value)) throw new ControlApiError(400, 'bad_request', `${key} must be a non-empty string`)
         }
         const { target, itemId } = this.expectedItem(ref, itemRef, expectedItem)
+        const waiting = target.items.find((item) => item.id === itemId && itemState(item) === 'needs_you')?.ask
+        if (read && caller && waiting?.by === caller && (askId ?? waiting.id) === waiting.id) {
+            throw new ControlApiError(409, 'own_question', 'This session asked the question, so it cannot mark it read. The user does that in the app.')
+        }
         const result = this.deps.checklists.markAskRead(target.id, itemId, read, askId as string | undefined)
         if (result === 'missing') throw new ControlApiError(404, 'item_not_found', `No item ${String(itemRef)} in "${target.title}".`)
         if (!result.ok) throw this.workError(result)
