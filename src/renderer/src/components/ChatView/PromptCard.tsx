@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type MouseEvent, type Ref } from 'react'
 import { flushSync } from 'react-dom'
 import { Check, ChevronDown, ChevronUp, ClipboardList, HelpCircle, ShieldQuestion, Terminal as TerminalIcon, X } from 'lucide-react'
 import type { ChatTransport, PromptAnswer, PromptMenu, PromptOption } from '../../../../shared/conversation'
@@ -6,6 +6,15 @@ import { Button, Input } from '../ui'
 import { quickApprovalOptions } from './quickApprovals'
 
 const APPROVAL_SETTLE_MS = 400
+const QUESTION_CHANGED = 'The question changed while you were typing — send again to answer this one.'
+
+function wordsAsked({ kind, question, context, options }: PromptMenu): string {
+    return JSON.stringify([kind, question, context.join(''), options.map((option) => option.label)]).replace(/\s+/g, '')
+}
+
+function onlyTheFirstClick(event: MouseEvent): void {
+    if (event.detail > 1) event.preventDefault()
+}
 
 /**
  * The agent's question menu as a card at the bottom of the chat (ovis puts it
@@ -64,8 +73,25 @@ export function PromptCard({
     const [sending, setBusy] = useState(false)
     const busy = sending || readOnly
     const [refused, setError] = useState<string | null>(null)
-    const error = refused ?? pickProblem
     const [customText, setCustomText] = useState('')
+    const asked = wordsAsked(prompt)
+    const [begunFor, setBegunFor] = useState(asked)
+    const [toldOf, setToldOf] = useState<string | null>(null)
+    const isForAnother = customText.trim() !== '' && begunFor !== asked
+    const error = refused ?? pickProblem ?? (isForAnother && toldOf === asked ? QUESTION_CHANGED : null)
+    const write = (words: string): void => {
+        if (customText === '') {
+            setBegunFor(asked)
+            setToldOf(null)
+        }
+        setCustomText(words)
+    }
+    const mayAnswerThis = (): boolean => {
+        if (!isForAnother || toldOf === asked) return true
+        setError(null)
+        setToldOf(asked)
+        return false
+    }
     const [collapsed, setCollapsed] = useState(false)
     const customField = useRef<HTMLInputElement>(null)
     useImperativeHandle(openOwnAnswer, () => () => {
@@ -123,7 +149,7 @@ export function PromptCard({
     const toggle = (option: PromptOption): void =>
         setTicked((now) => (now.includes(option.index) ? now.filter((index) => index !== option.index) : [...now, option.index].sort((a, b) => a - b)))
     const sendTicks = (): void => {
-        if (ticked.length === 0 && !customText.trim()) return
+        if ((ticked.length === 0 && !customText.trim()) || !mayAnswerThis()) return
         void answer({ signature: prompt.signature, optionIndices: ticked, ...(customText.trim() ? { customText } : {}) })
     }
 
@@ -269,20 +295,20 @@ export function PromptCard({
                             onSubmit={(event) => {
                                 event.preventDefault()
                                 if (multi) sendTicks()
-                                else if (customText.trim()) void answer({ signature: prompt.signature, customText })
+                                else if (customText.trim() && mayAnswerThis()) void answer({ signature: prompt.signature, customText })
                             }}
                         >
                             {custom.number && !multi && <span className="chat-prompt-number" data-testid="chat-prompt-own-number">{custom.number}</span>}
                             <Input
                                 ref={customField}
                                 value={customText}
-                                onChange={(event) => setCustomText(event.target.value)}
+                                onChange={(event) => write(event.target.value)}
                                 placeholder={prompt.kind === 'plan' ? 'Tell Claude what to change…' : multi ? 'Add your own answer (optional)…' : 'Type your own answer…'}
                                 data-testid="chat-prompt-custom-input"
                                 disabled={busy}
                             />
                             {!multi && (
-                                <Button type="submit" variant="primary" disabled={busy || !customText.trim()} data-testid="chat-prompt-custom-send">
+                                <Button type="submit" variant="primary" disabled={busy || !customText.trim()} data-testid="chat-prompt-custom-send" onClick={onlyTheFirstClick}>
                                     {prompt.kind === 'plan' ? 'Send' : 'Answer'}
                                 </Button>
                             )}
@@ -294,7 +320,7 @@ export function PromptCard({
                             className="chat-prompt-multi-submit"
                             data-testid="chat-prompt-multi-submit"
                             disabled={busy || (ticked.length === 0 && !customText.trim())}
-                            onClick={sendTicks}
+                            onClick={(event) => { if (event.detail < 2) sendTicks() }}
                         >
                             {prompt.submitRow!.label} · {ticked.length + (customText.trim() ? 1 : 0)} picked
                         </Button>

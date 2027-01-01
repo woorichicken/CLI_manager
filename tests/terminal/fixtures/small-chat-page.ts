@@ -23,13 +23,17 @@ const prompt = {
     options: labels.map((label, index) => ({ label, index, number: index + 1, selected: !index, custom: index === 2, ...(query.has('multi') ? { checked: false } : {}) }))
 }
 const sent = []
+const heard = new Set()
+let asked = query.has('question') ? prompt : null
+let revision = 1
 let answerIt = () => {}
-Object.assign(window, { sent, answerNow: (result) => answerIt(result), api: new Proxy({}, { get: () => () => () => {} }) })
+const ask = (change) => { asked = change && { ...prompt, ...change }; revision++; for (const tell of heard) tell() }
+Object.assign(window, { sent, ask, answerNow: (result) => answerIt(result), api: new Proxy({}, { get: () => () => () => {} }) })
 const transport = {
     getConversation: async (id) => ({ sessionId: id, sessionName: 'Sample', draftTarget: 'A', agent: 'claude', turns, totalTurns: 2, truncated: false, working: false, queued: [], unsent: [],
-        prompt: query.has('question') ? prompt : null, suggestion: null, revision: 1,
+        prompt: asked, suggestion: null, revision,
         meta: { model: 'claude-sonnet', effort: 'high', mode: 'plan', context: { used: 90000, limit: 200000 } } }),
-    subscribe: () => () => {},
+    subscribe: (_, tell) => { heard.add(tell); return () => heard.delete(tell) },
     send: async (_, text) => { sent.push(text); return { status: 'sent' } },
     answerPrompt: async (_, answer) => { sent.push(answer); return query.has('slow') ? new Promise((done) => { answerIt = done }) : { status: 'answered' } },
     listCommands: async () => [], listBackgroundTasks: async () => ({ tasks: [] }), searchFiles: async () => [], getThreads: async () => [], subscribeThreads: () => () => {}
