@@ -41,6 +41,7 @@ export class GroupNet {
     asks = 0
     tells: Array<{ from: string; to: string }> = []
     private made = 0
+    private led = new Map<string, string>()
     /** The next told files are lost on the way. */
     cutTells = false
     /** A told file is on its way until this is settled. */
@@ -59,6 +60,7 @@ export class GroupNet {
         }
         const exchange = this.net.exchange.bind(this.net)
         this.net.exchange = async (from, host, request) => {
+            host = { ...host, target: this.whereTo(from.name, host.target) }
             const to = this.macs.get(host.target)
             const noBots = to?.before41 || this.macs.get(from.name)?.before41
             if (noBots && request.body) {
@@ -117,10 +119,19 @@ export class GroupNet {
         for (const from of names) for (const to of names) if (from !== to) this.link(from, to)
     }
 
+    /** An address one Mac uses leads to another Mac from now on, or to its own again. */
+    lead(from: string, address: string, to: string = address): void {
+        this.led.set(`${from}>${address}`, to)
+    }
+
+    private whereTo(from: string, address: string): string {
+        return this.led.get(`${from}>${address}`) ?? address
+    }
+
     private startGroup(name: string): void {
         const mac = this.macs.get(name)!
         const up = (target: string): GroupSimMac => {
-            const there = this.macs.get(target)!
+            const there = this.macs.get(this.whereTo(name, target))!
             if (there.sim.down) throw new Error('ssh: connect to host port 22: Operation timed out')
             return there
         }
