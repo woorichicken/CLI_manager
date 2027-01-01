@@ -9,7 +9,7 @@ const APPROVAL_SETTLE_MS = 400
 const QUESTION_CHANGED = 'The question changed while you were typing — send again to answer this one.'
 
 function wordsAsked({ kind, question, context, options }: PromptMenu): string {
-    return JSON.stringify([kind, question, context.join(''), options.map((option) => option.label)]).replace(/\s+/g, '')
+    return JSON.stringify([kind, question, context.join(''), options.map(({ label, description }) => [label, description])]).replace(/\s+/g, '')
 }
 
 function onlyTheFirstClick(event: MouseEvent): void {
@@ -78,7 +78,10 @@ export function PromptCard({
     const [begunFor, setBegunFor] = useState(asked)
     const [toldOf, setToldOf] = useState<string | null>(null)
     const isForAnother = customText.trim() !== '' && begunFor !== asked
-    const error = refused ?? pickProblem ?? (isForAnother && toldOf === asked ? QUESTION_CHANGED : null)
+    const [toldSincePick, setToldSincePick] = useState(false)
+    useEffect(() => setToldSincePick(false), [pickProblem])
+    const changed = isForAnother && toldOf === asked ? QUESTION_CHANGED : null
+    const error = refused ?? (toldSincePick ? changed ?? pickProblem : pickProblem ?? changed)
     const write = (words: string): void => {
         if (customText === '') {
             setBegunFor(asked)
@@ -90,6 +93,7 @@ export function PromptCard({
         if (!isForAnother || toldOf === asked) return true
         setError(null)
         setToldOf(asked)
+        setToldSincePick(true)
         return false
     }
     const [collapsed, setCollapsed] = useState(false)

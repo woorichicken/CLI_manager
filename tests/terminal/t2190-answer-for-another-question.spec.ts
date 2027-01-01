@@ -8,7 +8,8 @@ import { SMALL_CHAT } from './fixtures/small-chat-page'
 /**
  * T2190 — Words begun for one question do not answer the next by themselves: they stay in the card's field, and the first
  * press there only says that the question changed. Back at their own question, or when only the highlight, the ticks or the
- * line breaks of it changed, they go at once. The card keeps them as long as it is drawn, no longer.
+ * line breaks of it changed, they go at once; a plan whose table is drawn in another shape may be asked about once. The card
+ * keeps them as long as it is drawn, no longer.
  */
 
 interface Probe { sent: unknown[]; ask: (change: object | null) => void; answerNow: (result: object) => void }
@@ -76,28 +77,74 @@ test('T2190 to the next question, told there, and back: the words go at once', a
 test('T2190 the same question drawn again, its highlight or ticks moved: the words stay and go at once', async () => {
     await open('?place=mac&question&multi')
     await field().fill('Two pages')
-    for (const signature of ['moved', 'again']) await ask({ ...FIRST, signature })
+    for (const [signature, question] of [['moved', 'How long  should the report be?'], ['again', 'How long should the  report be?']]) {
+        await ask({ ...FIRST, signature, question })
+        await expect.poll(() => view.page.getByTestId('chat-prompt-question').textContent()).toBe(question)
+    }
     await expect(field()).toHaveValue('Two pages')
     await field().press('Enter')
     await expect.poll(sent).toEqual([{ signature: 'again', optionIndices: [], customText: 'Two pages' }])
 })
 
-const planAt = (name: string): object => readPrompt(fs.readFileSync(path.join(__dirname, 'fixtures', 'prompts', 'claude-2.1.358-plan', `${name}.txt`), 'utf8').replace(/\n$/, '').split('\n'), 'claude')!
+const planAt = (name: string): { signature: string; context: string[] } => readPrompt(fs.readFileSync(path.join(__dirname, 'fixtures', 'prompts', 'claude-2.1.358-plan', `${name}.txt`), 'utf8').replace(/\n$/, '').split('\n'), 'claude')!
+
+const askPlan = async (name: string): Promise<string> => {
+    const plan = planAt(name)
+    await ask(plan)
+    await expect(view.page.getByTestId('chat-prompt-context').locator('> div')).toHaveText(plan.context.map((line) => line.trim().replace(/\s+/g, ' ')))
+    return plan.signature
+}
 
 test('T2190 a plan drawn in another width is the same plan, another plan is not', async () => {
     await open('?place=mac&question')
-    await ask(planAt('fullscreen-hello-100'))
+    await askPlan('fullscreen-hello-100')
     await field().fill('Two pages')
-    for (const width of [60, 44]) await ask(planAt(`fullscreen-hello-${width}`))
-    await expect(view.page.getByTestId('chat-prompt-context')).toContainText('hello.txt')
+    await askPlan('fullscreen-hello-60')
+    const signature = await askPlan('fullscreen-hello-44')
     await field().press('Enter')
-    await expect.poll(sent).toHaveLength(1)
+    await expect.poll(sent).toEqual([{ signature, customText: 'Two pages' }])
     await expect(field()).toHaveValue('')
     await field().fill('Two pages')
-    await ask(planAt('fullscreen-bye-100'))
+    await askPlan('fullscreen-bye-100')
     await field().press('Enter')
     await expect(error()).toHaveText(CHANGED)
     expect(await sent()).toHaveLength(1)
+})
+
+test('T2190 the same words with other descriptions under the options are another question', async () => {
+    const options = (...descriptions: string[]): object[] => [...descriptions.map((description, index) => ({ label: index ? 'Later' : 'Now', description, index, number: index + 1, selected: !index })), { label: 'Type something.', index: 2, number: 3, selected: false, custom: true }]
+    await open('?place=mac&question')
+    await ask({ ...FIRST, options: options('Ship the draft', 'Ship on Monday') })
+    await field().fill('Two pages')
+    await ask({ ...FIRST, dialog: 'd2', signature: 's2', options: options('Delete the draft', 'Delete on Monday') })
+    await expect(view.page.getByText('Delete the draft')).toBeVisible()
+    await field().press('Enter')
+    await expect(error()).toHaveText(CHANGED)
+    expect(await sent()).toEqual([])
+})
+
+test('T2190 what was last said is what shows: the change over an older refusal of a number, a newer refusal over the change', async () => {
+    const pick = async (why: string): Promise<void> => {
+        await view.page.getByTestId('chat-composer').fill('1')
+        const before = (await sent()).length
+        await view.page.getByTestId('chat-composer').press('Enter')
+        await expect(view.page.getByTestId('chat-prompt-picked')).toBeVisible()
+        await view.page.getByTestId('chat-prompt-confirm').click()
+        await expect.poll(async () => (await sent()).slice(before)).toEqual([{ signature: 's2', optionIndex: 0 }])
+        await view.page.evaluate((message) => (window as unknown as Probe).answerNow({ status: 'rejected', message }), why)
+        await expect(error()).toHaveText(why)
+    }
+    await open('?place=mac&question&slow')
+    await field().fill('Two pages')
+    await askSecond()
+    await pick('The first number was refused.')
+    await field().press('Enter')
+    await expect(error()).toHaveText(CHANGED)
+    expect(await sent()).toHaveLength(1)
+    await pick('The second number was refused.')
+    await field().press('Enter')
+    await expect.poll(sent).toHaveLength(3)
+    expect((await sent()).at(-1)).toEqual({ signature: 's2', customText: 'Two pages' })
 })
 
 test('T2190 words written anew for the next question go at once', async () => {
