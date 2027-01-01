@@ -97,7 +97,11 @@ test('T2253 another Mac keeps it; one whose app would drop it is not sent it', a
         posts.length = 0
         expect(await shared.save('m', made.value.cron.id, { summary: 'Other' }, made.value.rev)).toMatchObject({ ok: false, message: expect.stringMatching(/^Mini runs an older CLI Manager.*summary.*Nothing was saved/) })
         expect(posts).toEqual([])
-        expect(await shared.save('m', made.value.cron.id, { summary: null }, made.value.rev)).toMatchObject({ ok: true, value: { cron: { about: 'Read the list of orders.' } } })
+        expect(await shared.save('m', id, { summary: null }, made.value.rev), 'taking it off would be dropped too').toMatchObject({ ok: false, message: expect.stringMatching(/Nothing was saved.*without changing «Summary»/) })
+        expect(posts).toEqual([])
+        expect(await shared.save('m', id, { name: 'plan 2' }, made.value.rev)).toMatchObject({ ok: true })
+        older = false
+        expect(await shared.save('m', id, { summary: null }, undefined)).toMatchObject({ ok: true, value: { cron: { about: 'Read the list of orders.' } } })
     } finally {
         await mini.stop()
         fs.rmSync(box.root, { recursive: true, force: true })

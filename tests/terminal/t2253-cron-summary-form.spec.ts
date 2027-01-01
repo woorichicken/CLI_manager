@@ -7,7 +7,7 @@ const ENTRY = `
 import { createRoot } from 'react-dom/client'
 import { CronForm } from '@r/components/LoopDashboard/AutocronPanel'
 
-const opened = { id: 'j1', name: 'Plan', summary: 'As opened', mode: 'new', agent: 'claude', cwd: '/w', prompt: 'plan', schedule: '0 8 * * *', enabled: true, missed: { policy: 'once', withinMinutes: 360 }, createdAt: 1, updatedAt: 1 }
+const opened = { id: 'j1', name: 'Plan', ...(location.hash === '#none' ? {} : { summary: 'As opened' }), mode: 'new', agent: 'claude', cwd: '/w', prompt: 'plan', schedule: '0 8 * * *', enabled: true, missed: { policy: 'once', withinMinutes: 360 }, createdAt: 1, updatedAt: 1 }
 const there = { ...opened, summary: 'Written there' }
 const sent = window.sent = []
 window.api = {
@@ -40,6 +40,23 @@ test('T2253 another summary there by now: said, then put over by a second Save',
         await page.getByTestId('autocron-save').click()
         await expect.poll(() => page.title()).toBe('saved')
         expect(await sent(), 'an untouched summary is not sent').toEqual([{}])
+
+        await page.evaluate(() => { location.hash = '#none' })
+        await page.reload()
+        await page.getByTestId('autocron-summary').fill('Mine')
+        await page.getByTestId('autocron-save').click()
+        await expect(page.getByTestId('autocron-error')).toContainText('its summary was changed meanwhile')
+        await page.getByTestId('autocron-summary').fill('')
+        await page.getByTestId('autocron-save').click()
+        await expect.poll(() => page.title()).toBe('saved')
+        expect(await sent(), 'emptied again: theirs is taken off').toEqual([{ summary: 'Mine', summarySeen: null }, { summary: null, summarySeen: 'Written there' }])
+
+        await page.reload()
+        await page.getByTestId('autocron-summary').fill('x')
+        await page.getByTestId('autocron-summary').fill('')
+        await page.getByTestId('autocron-save').click()
+        await expect.poll(() => page.title()).toBe('saved')
+        expect(await sent(), 'typed and taken back: nothing to send').toEqual([{}])
     } finally {
         await view.close()
     }

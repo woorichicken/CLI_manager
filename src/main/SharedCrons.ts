@@ -10,7 +10,7 @@ const RUNS_MAX = 200
 const CHOICES_MAX = 500
 const CARRIED_BY_NEWER_APPS = [
     { field: 'ownerBot', feature: CRON_OWNER_BOT_FEATURE, words: 'which bot a job belongs to. Nothing was saved — update it, or set «Belongs to» to None.' },
-    { field: 'summary', feature: CRON_SUMMARY_FEATURE, words: 'a job’s summary. Nothing was saved — update it, or leave «Summary» empty.' }
+    { field: 'summary', feature: CRON_SUMMARY_FEATURE, words: 'a job’s summary. Nothing was saved — update it, or save without changing «Summary».' }
 ] as const
 const PATHS: Record<OwnerCronAction, (path: string) => Pick<OwnerRequest, 'method' | 'path' | 'body'>> = {
     // started there: how it went is its run row, not this answer — an agent can take a minute to come up
@@ -103,7 +103,7 @@ export class SharedCrons {
     async save(macId: unknown, cronId: unknown, input: unknown, rev: unknown): Promise<OwnerAnswer<OwnerCronDetail>> {
         const ids = this.ids(macId, cronId === null ? 'new' : cronId)
         if (!ids) return NOT_A_JOB
-        const sent = CARRIED_BY_NEWER_APPS.filter(({ field }) => record(input)[field])
+        const sent = CARRIED_BY_NEWER_APPS.filter(({ field }) => (field === 'summary' ? record(input).summary !== undefined : record(input)[field]))
         if (sent.length) {
             const health = await this.deps.read(ids.macId, '/v1/health')
             if (!health.ok) return { ok: false, message: health.message }
