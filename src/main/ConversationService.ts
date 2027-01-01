@@ -580,8 +580,12 @@ export class ConversationService {
     }
 
     messagesLeft(sessionId: string): number {
-        const { queue = [], sending = false } = this.watched.get(sessionId) ?? {}
-        return queue.length + Number(sending || [...this.sends].some((send) => send.sessionId === sessionId)) + (this.unsent.get(sessionId)?.length ?? 0)
+        return (this.watched.get(sessionId)?.queue.length ?? 0) + Number(this.isTyping(sessionId)) + (this.unsent.get(sessionId)?.length ?? 0)
+    }
+
+    /** A message, or a line of the app, is on its way into the session right now. */
+    isTyping(sessionId: string): boolean {
+        return this.watched.get(sessionId)?.sending === true || [...this.sends].some((send) => send.sessionId === sessionId)
     }
 
     /** The session closed: forget it, queued text included. */

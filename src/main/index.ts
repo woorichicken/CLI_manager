@@ -1515,7 +1515,8 @@ const controlApiService: ControlApiService = new ControlApiService({
     onWorkspaceRemoving: (id) => endedSessions.finishWhere((_session, workspaceId) => workspaceId === id),
     closedMemos,
     memoStarred: (sessionId, stars) => broadcast('memo-starred', { sessionId, stars }),
-    hasDelegatedWork: (sessionId) => finishedSessions?.hasDelegatedWork(sessionId) === true,
+    delegatedTo: (sessionId) => finishedSessions?.delegatedTo(sessionId) ?? [],
+    delegatedToEnded: async (sessionId) => finishedSessions?.delegatedToEnded(sessionId, onlyShellLeftThere) ?? [],
     hasChatDraft: (sessionId) => chatDrafts.has(sessionId),
     chatMessagesLeft: (sessionId) => conversationService.messagesLeft(sessionId),
     onSessionForgotten: (sessionId, handTo) => {
@@ -2255,6 +2256,10 @@ const botWebhooks = new BotWebhooks({
     wake: async (bot, text, stillWanted) => (await botService.wake(bot, text, 'webhook', { client: 'webhook' }, { stillWanted })).promptSent,
     changed: () => broadcast('bot-webhooks-changed', null)
 })
+const OPENED_SHELL_LOOK_MS = 5000
+/** In a session another one gave work to. A look that fails or takes too long is «cannot tell». */
+const onlyShellLeftThere = (id: string): Promise<boolean> =>
+    Promise.race([controlApiService.onlyShellLeft(id).catch(() => false), delay(OPENED_SHELL_LOOK_MS, false, { ref: false })])
 /** A hidden Autocron session that can be closed: its conversation can be resumed, and nothing in it waits on the person. */
 const closableCronSession = (sessionId: string): { found: TerminalSession; agent: CronRunConversation['agent']; id: string } | null => {
     const found = ((store.get('workspaces') as Workspace[] | undefined) ?? [])
@@ -2263,7 +2268,6 @@ const closableCronSession = (sessionId: string): { found: TerminalSession; agent
     if (!found?.cliSessionId || (agent !== 'claude' && agent !== 'codex') || !CONVERSATION_ID.test(found.cliSessionId)) return null
     return controlApiService.hasDraft(sessionId, agent) || controlApiService.waitsOnPerson(sessionId) ? null : { found, agent, id: found.cliSessionId }
 }
-const OPENED_SHELL_LOOK_MS = 5000
 const cronService: CronService = new CronService({
     store: cronStore,
     bots: {
@@ -2295,6 +2299,8 @@ const cronService: CronService = new CronService({
             if (screen.question) return { kind: 'question', question: screen.question }
             // a background shell or agent the screen counts is still work in progress
             if (screenBackground(terminalMirror.screen(sessionId))) return { kind: 'working' }
+            // a finished line being typed is half in its box: not words the person left
+            if (conversationService.isTyping(sessionId)) return { kind: 'working' }
             return { kind: 'idle', since: terminalMirror.lastScreenChangeAt(sessionId) ?? terminalMirror.lastOutputAt(sessionId) }
         },
         discard: async (sessionId) => conversationService.hasConversation(sessionId) !== true && controlApiService.closeIfUntouched(sessionId),
@@ -2302,8 +2308,9 @@ const cronService: CronService = new CronService({
         hasDelegatedWork: async (sessionId) => {
             if (!finishedSessions || !closableCronSession(sessionId) || terminalMirror.hasExited(sessionId)) return false
             const opened = sessionRelations.list().filter((r) => r.from === sessionId && r.kind === 'opened' && !r.anchor && !r.fromReplyThread && !r.standIn)
-            return finishedSessions.hasDelegatedWork(sessionId) || finishedSessions.openedWorkGoesOn(opened.map((r) => r.to), (id) =>
-                Promise.race([controlApiService.onlyShellLeft(id), delay(OPENED_SHELL_LOOK_MS, false, { ref: false })]))
+            const ended = await finishedSessions.delegatedToEnded(sessionId, onlyShellLeftThere)
+            return finishedSessions.delegatedTo(sessionId).some((id) => !ended.includes(id))
+                || finishedSessions.openedWorkGoesOn(opened.map((r) => r.to), onlyShellLeftThere)
         },
         agentStillThere: async (sessionId) => (await terminalManager.foregroundKind(sessionId)).kind !== 'shell',
         close: (sessionId) => {

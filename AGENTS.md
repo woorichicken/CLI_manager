@@ -953,13 +953,13 @@ main 이 로드 중 죽고 앱 구동 시험마다 `electron.launch` 가 180초�
   - T2135 자모로 풀린 글(NFD)의 Stop 유닛 — Claude 는 그것을 합쳐(NFC) 그린다: 답 전에 멈춘 글이 여러 줄이어도 보낸 글자 그대로 Chat 으로 돌아옴 · 사람이 고친 여러 줄 칸과 위가 「↑ N more」로 가려진 칸은 안 지움 · 합친 글과 Codex·OpenCode 는 전처럼. 전의 코드에서 18건 중 7건 실패
   - T2206(T53 파일) 넘긴 세션의 안 읽은 인박스 요청 — 이어받은 세션 밑에 같은 id·링크로 남고 다시 안 알림, 읽은 것은 닫힌 세션과 함께
   - T2207(T756 파일) 입력칸에 글이 남은 작업 세션은 `close-owned-work` 가 `draft` 로 거절 · 에이전트가 끝나고 셸만 남은 화면의 글은 안 셈
-  - T2208(T756 파일) 체크리스트 답을 기다리는 작업 세션은 `question_open` · 취소·완료·재배정·삭제면 닫힘
-  - T2209(T756 파일) 맡긴 일의 결과가 아직 안 온 작업 세션은 `delegated_work`
+  - T2208(T756 파일) 체크리스트 답을 기다리는 작업 세션은 `question_open` · 취소·완료·재배정·삭제면 닫힘(사람이 답한 세션은 바깥 입력이라 안 닫힘)
+  - T2209(T756 파일) 맡긴 일의 결과가 아직 안 온 작업 세션은 `delegated_work`(기다리는 세션의 이름과 id 를 말함) · 일하던 중 에이전트가 끝나 셸만 남은 것이 확실한 세션은 안 기다림 · T167 파일(앱)은 숨은 예약 팀장까지
   - T2210(T756 파일)·T2211(유닛) Chat 에 쓰던 글이 있는 세션은 `chat_draft`(`refuseDraft=1` 은 `input_busy`) · 본 창이 `reportChatDrafts` 로 세션 id 만 알림
-  - T2212(T2044 파일)·T2214(T978 파일, 앱) 파일만 붙여 둔 Chat 도 `chat_draft` · 떼거나 보내거나 창을 다시 읽으면 풀림
+  - T2212(T2044 파일)·T2214(T978 파일, 앱) 파일만 붙여 둔 Chat 도 `chat_draft` · 떼거나 보내거나 창을 다시 읽으면 초안으로 안 셈
   - T2213(T166·T976 유닛, T167 앱) 예약의 숨은 팀장은 제가 연 이 맥의 에이전트가 일하거나 질문에 멈춰 있는 동안 남음
-  - T2160 Chat 에서 차례를 기다리는 글과 「Not sent」 줄이 있는 세션은 보호 닫기가 `chat_unsent`(`refuseDraft=1` 은 `input_busy`)로 거절하고 몇 개인지만 말함 · 보내거나 지우면 풀림 · 그냥 `DELETE` 는 전처럼 닫힘
-  - T2161(T2160 파일) 쉬는 숨은 예약 세션에 Chat 초안 · 기다리거나 못 간 글 · 답 없는 체크리스트 질문이 있으면 닫지 않고 목록에 한 번 드러냄
+  - T2160 Chat 에서 차례를 기다리는 글과 「Not sent」 줄이 있는 세션은 보호 닫기가 `chat_unsent`(`refuseDraft=1` 은 `input_busy`)로 거절하고 몇 개인지만 말함 · 지우면 닫힘, 사람이 보낸 세션은 바깥 입력이라 안 닫힘 · 그냥 `DELETE` 는 전처럼 닫힘
+  - T2161(T2160 파일) 쉬는 숨은 예약 세션에 Chat 초안 · 기다리거나 못 간 글 · 답 없는 체크리스트 질문이 있으면 닫지 않고 목록에 한 번 드러냄 · 앱이 알림을 치는 중이면 그 회차는 넘김
   - T158 줄 관리 API(fb-1123, 결정 0014) — 유닛: 줄이 내건 동작만·평이한 id 만 남김(행이 줄에 없는 동작을 내걸면 버림) · 내건 동작만 한 번 실행되고 이름은 인자로(`act.cjs` 기록으로 확인) · 안 내건 것(도는 행·읽기만 줄·없는 행·`;` 든 id)은 아무것도 안 돎 · 동작 명령 없으면 `actions_off` · 실패는 종료코드·끝 줄 · `$(…)`·`;` 이름이 셸 글로 안 풀림. 앱: `GET /v1/queues` 가 리포트+`actionsEnabled`, `POST /v1/queues/jobs/q1/cancel` 200 뒤 다음 리포트에서 사라짐, 읽기만 줄 409·없는 행 404·실패 502, GET 은 동작 안 함, 패널 배지 `Manage · Cancel`/`Read only`. 동작 명령 없으면 전부 읽기만. `T158_SHOTS`. 옛 코드에서 실패(`/v1/queues` 404·모듈 함수 없음)
   - T157 fb-1121 — Chat 내 말풍선에 마우스를 올리면 복사 버튼(`chat-copy-mine`, 시스템 클립보드에 보낸 글 그대로 — 시험 뒤 복원, 16f1402e) · 입력칸 상태 줄 「Mine」(`chat-only-mine`, 켜면 내 말만 · 다시 누르면 전부, 96d478ed) · Loop Dashboard 에도 피드백 위젯(4e4103ff — fb-1204 부터 메인 창의 탭이라 창은 하나, 그 창의 위젯). 옛 코드에서 2건 실패
   - T158 설정 묶음(e3ac1981) — Settings 왼쪽 목록이 묶음 넷(`data-settings-group` App·Sessions·Connections·Editor, 칸 순서까지)이고 Hooks·Notifications 칸이 없는지, General 에 사이드바 스위치가 없고 Sidebar 에 글자 크기·세션 수·Show Worktrees·Home Workspace 스위치 여섯이 있는지, Chat 칸 = `chat-view-settings`·Terminal 에는 없고 File Links 가 App Links 바로 앞, Editor 는 Default Editor 하나, Agents 맨 끝이 Session Monitoring, Git 에 Show Worktrees 없음, 옮긴 스위치(Show Session Count)가 config.json 의 같은 키(`showSessionCount`)에 저장되는지. `T158_SHOTS`·`T158_LABEL` 이면 칸마다 캡처. 옛 코드엔 묶음 제목이 없어 실패

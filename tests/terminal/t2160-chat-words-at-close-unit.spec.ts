@@ -93,7 +93,7 @@ async function desk() {
             const { queued, unsent = [] } = await chat.getConversation(id)
             for (const row of [...queued, ...unsent]) expect(chat.discardQueued(id, row.id)).toBe(true)
         },
-        byLead: () => answer(async () => service.closeOwnedWork(id, 'lead', await service.agentLeft(id))),
+        byLead: () => answer(async () => service.closeOwnedWork(id, 'lead', await service.agentsLeft(id))),
         unlessDraft: () => answer(() => service.closeSessionUnlessDraft(id)),
         plain: () => answer(() => service.closeSession(id))
     }
@@ -218,8 +218,20 @@ function closableRule(it: Desk): Closable {
     return new Function('store', 'controlApiService', code)(it.store, it.service) as Closable
 }
 
+/** What the app's own sweep reads of a hidden session, from src/main/index.ts. */
+function sweptState(it: Desk): (id: string) => { kind: string; since?: number } {
+    const source = fs.readFileSync(path.resolve(__dirname, '../../src/main/index.ts'), 'utf8')
+    const from = source.indexOf('state: (sessionId) => {', source.indexOf('hiddenSessionIds: () =>'))
+    const code = ts.transpile(`return ${source.slice(from + 'state: '.length, source.indexOf('\n        },', from))}}`, { target: ts.ScriptTarget.ES2022 })
+    const terminalMirror = {
+        has: () => true, hasExited: () => false, behindSince: () => null, screen: () => [], lastOutputAt: () => 1, lastScreenChangeAt: () => 1,
+        screenStatus: () => ({ busy: it.live.working, question: null })
+    }
+    return new Function('terminalMirror', 'screenBackground', 'conversationService', code)(terminalMirror, () => null, it.chat)
+}
+
 /** One run of a job whose hidden session is the desk's, at rest for longer than Autocron waits. */
-async function resting(it: Desk) {
+async function resting(it: Desk, state: (id: string) => unknown = () => ({ kind: 'idle', since: 1 })) {
     const log: string[] = []
     const closable = closableRule(it)
     let now = Date.now()
@@ -232,7 +244,7 @@ async function resting(it: Desk) {
         apiOn: () => true, notify: () => undefined, focusSession: () => true,
         background: {
             hiddenSessionIds: () => it.service.hiddenSessionIds(),
-            state: () => ({ kind: 'idle', since: 1 }),
+            state,
             reveal: (id) => { if (it.service.revealSession(id)) log.push('shown') },
             close: (id) => {
                 const session = closable(id)
@@ -298,6 +310,21 @@ test.describe('T2161 a hidden Autocron session that rests', () => {
             expect(it.session()).toBeUndefined()
         })
     }
+
+    test('stays as it is while the app types a line of its own into it', async () => {
+        const it = await desk()
+        const { log, tick } = await resting(it, sweptState(it))
+        let typed = (): void => undefined
+        it.chat['deps'].type = () => new Promise<boolean>((resolve) => { typed = () => resolve(true) })
+        const notice = it.chat.deliverNotice(it.id, '[Session finished · one] done', 0, { appLine: true })
+        await expect.poll(() => it.chat.messagesLeft(it.id)).toBe(1)
+        await tick()
+        expect(log, 'neither shown nor closed').toEqual([])
+        typed()
+        expect(await notice).toEqual({ status: 'sent' })
+        await tick()
+        expect(log).toEqual(['closed'])
+    })
 
     test('is closed as before with nothing of the person in it', async () => {
         const plain = await desk()

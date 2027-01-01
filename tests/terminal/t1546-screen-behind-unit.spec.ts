@@ -382,8 +382,8 @@ test.describe('T1546 a background session, as Autocron asks of it (the lines of 
         const from = source.indexOf('state: (sessionId) => {\n            if (!terminalMirror.has(sessionId))')
         const to = source.indexOf('\n        },\n        discard:', from)
         expect(from).toBeGreaterThan(0)
-        const state = new Function('terminalMirror', 'screenBackground', 'UNREAD_SCREEN_ASK_MS', `return ({ ${source.slice(from, to)}\n} }).state`) as (...given: unknown[]) => (id: string) => State
-        return state(mirror, () => null, 10_000)(ID)
+        const state = new Function('terminalMirror', 'screenBackground', 'conversationService', 'UNREAD_SCREEN_ASK_MS', `return ({ ${source.slice(from, to)}\n} }).state`) as (...given: unknown[]) => (id: string) => State
+        return state(mirror, () => null, { isTyping: () => false }, 10_000)(ID)
     }
     /** The mirror keeps the clock it was made with. */
     const later = async <T>({ mirror }: Harness, ms: number, look: () => T | Promise<T>): Promise<T> => {

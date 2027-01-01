@@ -880,8 +880,9 @@ export interface ControlApiDeps {
     askOwner?: (macId: string, request: OwnerRequest) => Promise<OwnerCallResult>
     conversations?: () => AgentConversations
     onSessionForgotten?: (sessionId: string, handTo?: string) => void
-    /** Work it gave another session has not come back (decision 0037). */
-    hasDelegatedWork?: (sessionId: string) => boolean
+    /** The sessions whose result it waits for (decision 0037), and those of them whose agent certainly ended before it. */
+    delegatedTo?: (sessionId: string) => string[]
+    delegatedToEnded?: (sessionId: string) => Promise<string[]>
     /** Its Chat box in the main window holds something not sent. */
     hasChatDraft?: (sessionId: string) => boolean
     chatMessagesLeft?: (sessionId: string) => number
@@ -3724,9 +3725,15 @@ export class ControlApiService {
         this.clearAiControl(sessionId)
     }
 
+    /** Of this session and those it gave work to: the ones whose agent certainly ended, so that nothing is waited for from them. */
+    async agentsLeft(sessionId: string): Promise<ReadonlySet<string>> {
+        const ended = await this.deps.delegatedToEnded?.(sessionId) ?? []
+        return new Set(await this.agentLeft(sessionId) ? [sessionId, ...ended] : ended)
+    }
+
     /** Certainly only a shell is in front, here or on its Mac: what the ended agent left on screen is nobody's draft, and no result reaches it. */
-    async agentLeft(sessionId: string): Promise<boolean> {
-        if (!this.hasDraft(sessionId, this.agentOf(sessionId)) && !this.deps.hasDelegatedWork?.(sessionId)) return false
+    private async agentLeft(sessionId: string): Promise<boolean> {
+        if (!this.hasDraft(sessionId, this.agentOf(sessionId)) && !this.deps.delegatedTo?.(sessionId).length) return false
         return this.findSession(sessionId)?.session.remote
             ? (await this.deps.remoteForegroundReader?.(sessionId, FOREGROUND_READ_MS).catch(() => null)) === 'shell'
             : this.onlyShellLeft(sessionId)
@@ -3738,7 +3745,7 @@ export class ControlApiService {
         if (!(chatAgentOf(session?.cliToolName) ?? session?.remote?.conversation ?? this.deps.pendingAgent?.(sessionId))) return null
         if (this.deps.hasChatDraft?.(sessionId) && !this.deps.mirror.hasExited(sessionId)) return ['chat_draft', CHAT_DRAFT_KEEPS_SESSION]
         const left = this.deps.chatMessagesLeft?.(sessionId)
-        return left ? ['chat_unsent', `Its Chat holds messages that have not gone (${left}), so the session was not closed. Ask the person to send or discard them there.`] : null
+        return left ? ['chat_unsent', `Its Chat holds messages that have not gone (${left}), so the session was not closed. Ask the person about them: only they can send or discard them there.`] : null
     }
 
     private openQuestion(sessionId: string) {
@@ -3751,7 +3758,7 @@ export class ControlApiService {
         return !!(this.deps.hasChatDraft?.(sessionId) || this.deps.chatMessagesLeft?.(sessionId) || this.openQuestion(sessionId))
     }
 
-    closeOwnedWork(sessionId: string, caller?: string, agentLeft = false): { ok: true } {
+    closeOwnedWork(sessionId: string, caller?: string, agentsLeft: ReadonlySet<string> = new Set()): { ok: true } {
         function refuse(reason: string, message: string): never {
             throw new ControlApiError(409, 'unsafe_close', message, { reason })
         }
@@ -3781,14 +3788,16 @@ export class ControlApiService {
         if (this.deps.hasOtherApiInput?.(sessionId, caller)) refuse('other_input', 'Input came from another or unknown caller.')
         if (this.openedBy.get(sessionId)?.intervened) refuse('intervened', 'The session received outside input or was released.')
         const question = this.openQuestion(sessionId)
-        if (question) refuse('question_open', `Item #${question.n} of checklist "${question.checklist.title}" still needs an answer that goes to this session. Have it answered, assign the item to yourself, or cancel it if it is no longer needed.`)
+        if (question) refuse('question_open', `Item #${question.n} of checklist "${question.checklist.title}" still needs an answer that goes to this session. Leave it open for the person to answer. If the answer is no longer needed here, assign the item to yourself or cancel it, and the session can be closed.`)
+        const agentLeft = agentsLeft.has(sessionId)
         if (!agentLeft && this.hasDraft(sessionId, this.agentOf(sessionId))) {
             refuse('draft', 'The input box holds text, and whose it is is not known. Read the screen: send or clear it only if you typed it, otherwise leave the session open and say so.')
         }
         const chat = this.keptByChat(sessionId)
         if (chat) refuse(...chat)
-        if (!agentLeft && this.deps.hasDelegatedWork?.(sessionId)) {
-            refuse('delegated_work', 'It waits for a result of work it gave to another session. Close it once that result has reached it.')
+        const awaited = agentLeft ? undefined : this.deps.delegatedTo?.(sessionId).find((id) => !agentsLeft.has(id))
+        if (awaited) {
+            refuse('delegated_work', `It waits for the result of work it gave to session "${this.findSession(awaited)?.session.name ?? ''}" (${awaited}). Try again once that session has finished.`)
         }
         this.closeSession(sessionId)
         return { ok: true }
@@ -5747,7 +5756,7 @@ const SCREEN_BEHIND_KEEPS_SESSION = "This app's copy of the screen has not caugh
     + 'Look at the terminal itself. To close it all the same, only if the user agreed: force: true (MCP), --force (clim), or no refuseDraft (REST).'
 const DRAFT_KEEPS_SESSION = 'The input box has text someone was typing, so the session was not closed. Send or clear it first. '
     + 'To discard it, only if the user agreed: force: true (MCP), --force (clim), or no refuseDraft (REST).'
-const CHAT_DRAFT_KEEPS_SESSION = 'Its Chat box holds a draft that was not sent, so the session was not closed. Ask the person to send or clear it first.'
+const CHAT_DRAFT_KEEPS_SESSION = 'Its Chat box holds a draft that was not sent, so the session was not closed. Ask the person about it: only they can send or clear it there.'
 const TASK_KEEPS_SESSION = 'Antigravity is still running a command in the background, so the session was not closed. Wait for it to finish. '
     + 'To stop it, only if the user agreed: force: true (MCP), --force (clim), or no refuseDraft (REST).'
 

@@ -1205,7 +1205,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'close_session',
         description:
-            'Remove a session from CLI Manager. Stops the job unless another Mac opened or owns the session. In that case only this view is detached and the job keeps running. Works on any session, so only close one you did not open when the user asked for it. Pass hand_to when another session takes this one\'s place: its Related pairs are copied to that session first. Refuses to close over an unsent draft. Use force only if the user explicitly agreed to discard that draft.',
+            'Remove a session from CLI Manager. Stops the job unless another Mac opened or owns the session. In that case only this view is detached and the job keeps running. Works on any session, so only close one you did not open when the user asked for it. Pass hand_to when another session takes this one\'s place: its Related pairs are copied to that session first. Refuses to close over an unsent draft, or messages of its Chat that have not gone. Use force only if the user explicitly agreed to discard them.',
         inputSchema: {
             type: 'object',
             properties: {

@@ -160,7 +160,26 @@ export class FinishedSessions {
     }
 
     hasDelegatedWork(id: string): boolean {
-        return this.requests.some((request) => request.parent === id && this.runsAgent(request.child) && this.deps.related(id, request.child))
+        return this.delegatedTo(id).length > 0
+    }
+
+    /** The sessions whose result it waits for. */
+    delegatedTo(id: string): string[] {
+        return this.requests.filter((request) => request.parent === id && this.runsAgent(request.child) && this.deps.related(id, request.child))
+            .map((request) => request.child)
+    }
+
+    /**
+     * Those of them that will never say they finished: still shown at work, or holding work back, over an agent that ended.
+     * One at rest or exited is told of within moments, and one that is starting has no agent yet.
+     */
+    async delegatedToEnded(id: string, agentLeft: (id: string) => Promise<boolean>): Promise<string[]> {
+        const ended = await Promise.all(this.delegatedTo(id).map(async (child) => {
+            const { state } = this.deps.activity(child)
+            const stuck = state === 'busy' || state === 'asking' || (state === 'resting' && this.hasPendingWork(child))
+            return stuck && await agentLeft(child) ? [child] : []
+        }))
+        return ended.flat()
     }
 
     /** One of these is at work or on a question, also when it wrote to its parent midway (which ends `hasDelegatedWork`). */

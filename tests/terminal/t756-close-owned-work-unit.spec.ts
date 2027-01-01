@@ -6,16 +6,17 @@ import { join } from 'path'
 import { ChecklistStore } from '../../src/main/ChecklistStore'
 import { ControlApiServer } from '../../src/main/ControlApiServer'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
+import { FinishedSessions, type FinishedActivity, type FinishedSessionsDeps } from '../../src/main/FinishedSessions'
 import { DEFAULT_CONTROL_API, type TerminalSession, type Workspace } from '../../src/shared/types'
 
 function fixture(home: string) {
     const data: Record<string, unknown> = {
-        workspaces: [{ id: 'ws', name: 'test', path: home, sessions: [{ id: 'lead' }, { id: 'other' }] }]
+        workspaces: [{ id: 'ws', name: 'test', path: home, sessions: [{ id: 'lead' }, { id: 'other', name: 'Helper' }] }]
     }
     const store = { get: (key: string) => data[key], set: (key: string, value: unknown) => { data[key] = value } }
     const sessions = () => (data.workspaces as Workspace[])[0].sessions
     const killed: string[] = []
-    const live = { turns: 0, absent: '', exited: '', behind: '', refused: '', busy: false, question: false, guardOnly: false, hookQuestion: false, otherInput: false, typed: '', agentLeft: false, remoteFront: null as string | null, delegated: false, chatDraft: false }
+    const live = { turns: 0, absent: '', exited: '', behind: '', refused: '', busy: false, question: false, guardOnly: false, hookQuestion: false, otherInput: false, typed: '', agentLeft: false, remoteFront: null as string | null, delegated: false, delegatedEnded: false, chatDraft: false }
     let onFlush = () => {}
     const start = (events = new EventEmitter()) => new ControlApiService({
         store,
@@ -41,7 +42,8 @@ function fixture(home: string) {
         },
         hookStatus: () => live.hookQuestion ? { awaitingInput: true } : null,
         hasOtherApiInput: () => live.otherInput,
-        hasDelegatedWork: () => live.delegated,
+        delegatedTo: () => live.delegated ? ['other'] : [],
+        delegatedToEnded: async () => live.delegatedEnded ? ['other'] : [],
         hasChatDraft: () => live.chatDraft,
         remoteForegroundReader: async () => live.remoteFront,
         checklists: new ChecklistStore(store),
@@ -333,7 +335,43 @@ test('T2209 a work session waiting for work it gave stays until the result is in
         it.live.agentLeft = false
         expect(await it.plain(await it.open())).toBe('closed')
         expect(await it.unlessDraft(await it.open())).toBe('closed')
+
+        const waiting = await it.open()
+        expect(() => it.service.closeOwnedWork(waiting, 'lead')).toThrow('"Helper" (other)')
+        it.live.delegatedEnded = true
+        expect(await it.close(waiting), 'the agent of the other session ended').toBe('closed')
     } finally { await it.stop() }
+})
+
+test('T2209 a session it gave work to is waited for until its agent certainly ended without a word', async () => {
+    const states: Record<string, FinishedActivity> = {}
+    const gone = new Set<string>()
+    const looked: string[] = []
+    const teller = new FinishedSessions({
+        store: { get: () => undefined, set: () => undefined }, enabled: () => true, related: (parent: string, child: string) => parent === 'work' || child === 'three',
+        session: (id: string) => ({ name: id, agent: true, local: true }), settle: async () => undefined,
+        activity: (id: string) => ({ state: states[id], changedAt: 0 })
+    } as unknown as FinishedSessionsDeps)
+    const ended = () => teller.delegatedToEnded('work', async (id) => { looked.push(id); return gone.has(id) })
+    try {
+        for (const id of ['one', 'two']) teller.noteInput(id, 'work', 0)
+        Object.assign(states, { one: 'busy', two: 'asking' })
+        expect(await ended()).toEqual([])
+        gone.add('one')
+        expect(await ended()).toEqual(['one'])
+        gone.add('two')
+        expect(await ended()).toEqual(['one', 'two'])
+
+        looked.length = 0
+        Object.assign(states, { one: 'resting', two: 'starting' })
+        expect(await ended(), 'its result is about to come, and that one has no agent yet').toEqual([])
+        states.two = 'exited'
+        expect(await ended()).toEqual([])
+        expect(looked).toEqual([])
+
+        teller.noteInput('three', 'one', 0)
+        expect(await ended(), 'what it waits for itself keeps its own result back').toEqual(['one'])
+    } finally { teller.stop() }
 })
 
 test('T2210 a draft in Chat keeps the session while its Chat can be opened', async ({}, info) => {
