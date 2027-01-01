@@ -4295,6 +4295,10 @@ app.whenReady().then(async () => {
         const there = otherMac(macId)
         return there ? otherMacResources.current(there) : { ok: true, value: resourceHistory.current() }
     })
+    ipcMain.handle('resources-app-version', (_e, macId: unknown): Promise<string | null> | string => {
+        const there = otherMac(macId)
+        return there ? otherMacResources.appVersion(there) : app.getVersion()
+    })
     ipcMain.handle('resources-history', (_e, macId: unknown, raw: unknown): Promise<ResourceAnswer<ResourceHistoryView>> | ResourceAnswer<ResourceHistoryView> => {
         const asked = readHistoryRequest(raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}, Date.now())
         if (!asked.ok) return asked

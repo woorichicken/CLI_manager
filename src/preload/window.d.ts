@@ -247,6 +247,7 @@ declare global {
             // System Monitor
             getResourceMacs: () => Promise<{ here: string; others: import('../shared/sharedCrons').OwnerMac[] }>
             getResourcesNow: (macId: string | null) => Promise<ResourceAnswer<ResourcesNow>>
+            getMacAppVersion: (macId: string | null) => Promise<string | null>
             getResourceHistory: (macId: string | null, asked: { range?: ResourceRange; from?: number; to?: number; points?: number }) => Promise<ResourceAnswer<ResourceHistoryView>>
             getResourcesAt: (macId: string | null, asked: { time?: number; limit?: number }) => Promise<ResourceAnswer<ResourcesAtView>>
             getSystemInfo: () => Promise<SystemInfo>

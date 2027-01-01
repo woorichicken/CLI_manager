@@ -1,4 +1,5 @@
 import type { ResourceAnswer, ResourceHistoryView, ResourcesAtView, ResourcesNow } from '../../shared/resources'
+import { readAppVersion } from '../../shared/appVersion'
 import type { OwnerCallResult } from '../OwnerCalls'
 
 type Check = (value: unknown) => boolean
@@ -59,6 +60,12 @@ export class OtherMacResources {
 
     at(macId: string, time: number, limit: number): Promise<ResourceAnswer<ResourcesAtView>> {
         return this.ask(macId, `/v1/resources/at?time=${time}&limit=${limit}`, isAt)
+    }
+
+    /** Its health says so in every version, also one from before resources were recorded. */
+    async appVersion(macId: string): Promise<string | null> {
+        const answer = await this.deps.read(macId, '/v1/health')
+        return answer.ok && record(answer.body) ? readAppVersion(answer.body.version) : null
     }
 
     private async ask<T>(macId: string, path: string, check: Check): Promise<ResourceAnswer<T>> {

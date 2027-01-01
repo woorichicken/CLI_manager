@@ -470,6 +470,8 @@ const api = {
     getResourceMacs: (): Promise<{ here: string; others: OwnerMac[] }> => ipcRenderer.invoke('resources-macs'),
     /** `macId`: another Mac of the group, asked of that Mac; null is this one. */
     getResourcesNow: (macId: string | null): Promise<ResourceAnswer<ResourcesNow>> => ipcRenderer.invoke('resources-now', macId),
+    /** The CLI Manager that runs on that Mac; null when it did not say. */
+    getMacAppVersion: (macId: string | null): Promise<string | null> => ipcRenderer.invoke('resources-app-version', macId),
     getResourceHistory: (macId: string | null, asked: { range?: ResourceRange; from?: number; to?: number; points?: number }): Promise<ResourceAnswer<ResourceHistoryView>> =>
         ipcRenderer.invoke('resources-history', macId, asked),
     getResourcesAt: (macId: string | null, asked: { time?: number; limit?: number }): Promise<ResourceAnswer<ResourcesAtView>> => ipcRenderer.invoke('resources-at', macId, asked),
