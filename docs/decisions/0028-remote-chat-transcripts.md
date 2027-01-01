@@ -80,19 +80,22 @@ snapshot is fetched whole after a restart.
 On 2027-01-01 a host restarted, and eight copies then stood still for two hours while 12 MB a second came for them. While
 it started, its plain shell had answered instead of Python and could not tell a file's version. Python's next answers
 did tell it, were taken for another file's and dropped, and were asked for again in the same way. Four such copies used up
-every request, so the others got nothing. When only one of the copy and the answer has a version, that answer is now left
-unused and asked for once more with the copy's end, which is compared as after a restart. The copy then holds what the
-answer said, also «unknown», so a host that goes on answering with its shell is not asked for the end each time. Two
+every request, so the others got nothing. A copy now keeps the version Python last told and whether its last bytes came
+from the shell. When the shell and Python take turns, the first answer with something new is left unused and asked for
+once more with the copy's end, which is compared as after a restart. An answer with nothing new changes nothing. Two
 known versions that differ are two files even if their ends are the same. Bytes that do not go on from a copy, or would
-leave a hole in the file on disk, make it start over. While only the shell answers, a log replaced by a longer one is not
-noticed, and old and new words stay in one copy. That was so before for a copy the shell began, and now holds for one
-Python began too, which used to stand still instead. Comparing the end at every request would show it, but was measured
-and left out: with 80 sessions at 200 KB/s the ends alone filled every request.
+leave a hole in the file on disk, make it start over.
+
+While only the shell answers, a log replaced by a longer one is not noticed, and old and new words stand in one copy. A
+copy Python had told the version of comes anew once Python answers. One the shell began, or one this app was restarted
+on, stays so, as before. Comparing the end at every request would show it, but was measured and left out: with 80
+sessions at 200 KB/s the ends alone filled every request.
 
 The same restart had emptied every copy, because for a moment the host said that no conversation ran there. That answer,
 or a missing file, still empties what the Chat shows, but the bytes are set aside in a file beside the copy. When the
 same conversation comes back they are compared in the same way and gone on from. Another conversation or the end of the
-session removes them, and so does the next start of this app. An OpenCode snapshot comes anew.
+session removes them, and so does the next start of this app. An OpenCode snapshot comes anew, and so does a copy whose
+last bytes came from the shell: it may hold two files, which coming anew puts right.
 
 An OpenCode frame with zero size signals a changed snapshot. Fetch these snapshots
 in one separate SSH request per host at a time so a slow transfer or timeout

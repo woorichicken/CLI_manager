@@ -285,7 +285,10 @@ export function batchRemoteConversations(deps: {
 
 interface Copy {
     agent: Agent | null
+    /** The file's version as Python last told it: kept when the plain shell, which cannot tell, answers after it. */
     version?: string
+    /** Its last bytes came from the shell. */
+    byShell?: boolean
     conversation: string | null
     offset: number
     /** Bytes the host's file held beyond what was brought. */
@@ -591,7 +594,8 @@ export class RemoteTranscripts {
     }
 
     private apply(frame: RemoteSyncFrame): void {
-        const { sessionId, conversation, agent, version } = frame
+        const { sessionId, conversation, agent } = frame
+        const version = frame.version === '-' ? undefined : frame.version
         let { offset, bytes } = frame
         const previous = this.copies.get(sessionId)
         const empty = conversation === null || (frame.size === 0 && conversation === (previous?.conversation ?? this.held.get(sessionId)?.id))
@@ -611,7 +615,10 @@ export class RemoteTranscripts {
                 if (!bytes.subarray(0, end.length).equals(end)) return this.startOver(frame)
                 offset += end.length
                 bytes = bytes.subarray(end.length)
-            } else if (!asked.version !== !version) {
+            } else if (!bytes.length) {
+                asked.left = frame.size - offset
+                return this.noteLeft(sessionId, asked.left)
+            } else if (!asked.byShell !== !!version) {
                 // the host's plain shell and its Python took turns, and the shell cannot tell which file it read:
                 // asked once more, with the end to compare
                 this.copies.set(sessionId, { ...asked, ...this.endOf(sessionId), left: frame.size - offset })
@@ -625,7 +632,8 @@ export class RemoteTranscripts {
         if (bytes.length > 0 || (!offset && (changed || previous?.offset))) this.write(sessionId, offset, bytes)
         const copied = offset + bytes.length
         const left = frame.size - copied
-        this.copies.set(sessionId, { conversation, agent, version, offset: copied, left, aside })
+        const known = conversation && conversation === asked?.conversation && agent === asked.agent ? asked.version : undefined
+        this.copies.set(sessionId, { conversation, agent, version: version ?? known, byShell: !version, offset: copied, left, aside })
         this.noteLeft(sessionId, left)
         const firstBytes = !previous?.offset && copied > 0
         if (changed || firstBytes) {
@@ -639,16 +647,17 @@ export class RemoteTranscripts {
         const copy = this.copies.get(sessionId)
         if (!copy) return
         rmSync(this.asidePath(sessionId), { force: true })
-        this.copies.set(sessionId, { conversation: copy.conversation, agent: copy.agent, offset: 0, left: size })
+        this.copies.set(sessionId, { conversation: copy.conversation, agent: copy.agent, version: (copy.aside ?? copy).version, offset: 0, left: size })
         this.noteLeft(sessionId, size)
     }
 
     /**
      * A host that is starting up, or whose `lsof` did not answer, says for a moment that no conversation runs there. The
      * Chat shows none then, as for one that ended; the bytes wait beside it for the same conversation to come back.
+     * Not those the shell went on with: it may have read on in another file, and coming anew puts that right.
      */
     private setAside(sessionId: string, copy: Copy | undefined): Copy | undefined {
-        if (!copy?.conversation || !copy.offset || copy.agent === 'opencode') return undefined
+        if (!copy?.conversation || !copy.offset || copy.byShell || copy.agent === 'opencode') return undefined
         const end = this.endOf(sessionId)
         if (!end) return undefined
         renameSync(this.copyPath(sessionId), this.asidePath(sessionId))
