@@ -2702,12 +2702,12 @@ finishedSessions = new FinishedSessions({
     conversation: openConversation,
     lastWords: async (id, since, givenIn) => {
         const { turns, conversationId, unavailable } = await conversationService.getConversation(id, FINISHED_ANSWER_TURNS)
-        const moved = !!givenIn && !!conversationId && conversationId !== givenIn && conversationId === openConversation(id) && !unavailable
-        const answer = finishedAnswer(turns, since, moved)
+        const current = !!conversationId && conversationId === openConversation(id) && !unavailable
+        const answer = finishedAnswer(turns, since, !!givenIn && current && conversationId !== givenIn)
         const said = maskSecretLines([answer?.byApp ? answer.text : firstAnswerLine(answer?.text ?? '')], { homeDir: os.homedir(), username: currentUsername() }).lines.join(' ')
         const tool = sessionById(id)?.cliToolName
         const taskRuns = (tool === 'agy' && listsAgyTasks(terminalMirror.screen(id))) || (tool === 'codex' && listsCodexTasks(terminalMirror.screen(id)))
-        return { text: said, ...(answer?.error ? { error: true } : {}), ...(answer?.byApp ? { byApp: true } : {}), ...(taskRuns ? { taskRuns } : {}) }
+        return { text: said, ...(answer?.older && current ? { older: true } : answer?.error ? { error: true } : {}), ...(answer?.byApp ? { byApp: true } : {}), ...(taskRuns ? { taskRuns } : {}) }
     },
     attempt: (sessionId, text, quietMs, allowedBeforeWrite) => conversationService.deliverNotice(sessionId, text, quietMs, { appLine: true, allowedBeforeWrite }),
     onTyped: (parent, text, children, at) => {
