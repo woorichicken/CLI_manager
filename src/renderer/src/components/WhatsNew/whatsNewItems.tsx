@@ -61,7 +61,7 @@ export const WHATS_NEW_ITEMS: readonly WhatsNewItem[] = [
         id: 'remote-hosts',
         title: 'Remote hosts',
         tip: 'Run sessions on another machine over ssh, in the same list.',
-        body: 'Add a machine you reach over ssh, then pick it under Where in New session. Its sessions sit in the same list, keep running in tmux when the connection drops, and reconnect by themselves.',
+        body: 'Add a machine you reach over ssh, then pick it under Where in New session. Its sessions sit in the same list, keep running there when the connection drops, and reconnect by themselves.',
         Sample: RemoteHostsSample,
         place: { kind: 'settings', tab: 'remote-hosts' },
         path: 'Settings › Remote hosts',
@@ -101,10 +101,10 @@ export const WHATS_NEW_ITEMS: readonly WhatsNewItem[] = [
         id: 'bots',
         title: 'Bots',
         tip: 'Bots live in the sidebar under your folders: one row each — click to talk; an amber count means it needs you.',
-        body: 'A bot is a folder with a SOUL.md under the bots folder, and one session. Its row in the sidebar\'s Bots section is that session: click it to talk in Chat (an asleep bot wakes on its last conversation). Right-click it to give it one line of work, end its session, open its home or its MEMORY.md, or undo its last memory tidy-up. Give it work as checklist items — when it asks you something, the amber count on its row opens the checklist with the question.',
+        body: 'A bot is a folder with a SOUL.md under the bots folder, and one session. Its row in the sidebar\'s Bots section is that session: click it to talk in Chat (an asleep bot wakes on its last conversation). Right-click it to give it one line of work, end its session, open its home or its MEMORY.md, or undo its last memory tidy-up. Give it work as checklist items — when it asks you something, the amber count on its row opens its list, and you can answer there.',
         Sample: BotsSample,
         place: { kind: 'sidebar', section: 'bots' },
-        path: 'Sidebar › Folders › Bots',
+        path: 'Sidebar › Bots',
         preview: PREVIEW_SIDEBAR_SECTIONS.has('bots')
     }
 ]
