@@ -175,7 +175,7 @@ test("another Mac's refusal says the folder as the field does, and that Mac once
         await view.page.getByTestId('autocron-prompt').fill('plan')
         for (const [cwd, before, shown] of [
             ['/no/such', 'studio: cwd: there is no folder /no/such on this Mac', 'Folder: there is no /no/such on studio'],
-            ['~/src', 'studio: cwd: ~/src is not a whole path — give one that starts with /', 'Folder: ~/src is not a whole path — give one that starts with /'],
+            ['~/src', 'studio: cwd: ~/src is not a whole path — give one that starts with /', 'studio: Folder: ~/src is not a whole path — give one that starts with /'],
             ['', 'studio: a "new" job needs cwd (the folder to open the session in)', 'studio: A new session needs a folder to open in']
         ]) {
             const answer = await calls.ask('mac-studio', { method: 'POST', path: '/v1/crons', body: { ...job, cwd } })
@@ -246,7 +246,9 @@ test('what a person named stays as they wrote it, here and on another Mac', asyn
                 await view.page.evaluate(() => Object.assign(window, { refusal: '' }))
             }
             expect(await shownFor('cwd: there is no folder /tmp/draft: schedule: daily on this Mac')).toBe(`Folder: there is no /tmp/draft: schedule: daily on ${mac ? 'studio' : 'this Mac'}`)
-            expect(await shownFor('cwd: draft: prompt: x is not a whole path — give one that starts with /')).toBe('Folder: draft: prompt: x is not a whole path — give one that starts with /')
+            expect(await shownFor('cwd: draft: prompt: x is not a whole path — give one that starts with /')).toBe(`${mac}Folder: draft: prompt: x is not a whole path — give one that starts with /`)
+            const cutShort = `cwd: there is no folder /tmp/${'w'.repeat(280)}`.slice(0, 300)
+            expect(await shownFor(cutShort)).toBe(`${mac}Folder${cutShort.slice('cwd'.length)}`)
             expect(await shownFor('prompt is required')).toBe(`${mac}Prompt is required`)
         }
     } finally {

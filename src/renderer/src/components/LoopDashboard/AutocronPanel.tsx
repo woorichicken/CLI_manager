@@ -41,7 +41,6 @@ function inFormWords(error: string, macName: string): string {
     if (needs) return fromMac + needs
     const missing = /^cwd: there is no folder (.*) on this Mac$/s.exec(refusal)
     if (missing) return `Folder: there is no ${missing[1]} on ${macName || 'this Mac'}`
-    if (refusal.startsWith('cwd: ')) return `Folder: ${refusal.slice('cwd: '.length)}`
     const field = /^(\w+)(?=: | is required(?:$| \()| is limited to \d+ characters$)/.exec(refusal)?.[1] ?? ''
     const label = FORM_LABELS.get(field)
     return label ? fromMac + label + refusal.slice(field.length) : error
