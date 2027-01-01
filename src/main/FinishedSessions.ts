@@ -194,14 +194,16 @@ export class FinishedSessions {
 
     /** One of these is at work or on a question, also when it wrote to its parent midway (which ends `hasDelegatedWork`). */
     async openedWorkGoesOn(opened: string[], agentLeft: (id: string) => Promise<boolean>): Promise<boolean> {
-        const seen = opened.filter((id) => this.runsAgent(id) && this.deps.session(id)?.local).map((id) => ({ id, ...this.deps.activity(id) }))
+        const isBusy = (state: FinishedActivity): boolean => state === 'busy' || state === 'asking'
+        const look = () => opened.filter((id) => this.runsAgent(id) && this.deps.session(id)?.local).map((id) => ({ id, ...this.deps.activity(id) }))
+        const seen = look()
         for (const { id, state, changedAt } of seen) {
-            if (state === 'asking' || (state === 'busy' && !(this.now() - changedAt >= FROZEN_MS && await agentLeft(id)))) return true
+            if (isBusy(state) && !(this.now() - changedAt >= FROZEN_MS && await agentLeft(id))) return true
         }
         // started again while the others were looked at; a new turn can be known before the screen moves
-        return seen.some(({ id, state, changedAt }) => {
-            const now = this.deps.activity(id)
-            return now.changedAt !== changedAt || (now.state !== state && (now.state === 'busy' || now.state === 'asking'))
+        return look().some(({ id, state, changedAt }) => {
+            const before = seen.find((one) => one.id === id)
+            return (before && before.changedAt !== changedAt) || (before?.state !== state && isBusy(state))
         })
     }
 

@@ -464,6 +464,14 @@ test('T2213 a parent waits for an agent that was started again while the ones it
             expect(await waits(), `${state} before the screen moved`).toBe(true)
             w.rest('three')
             w.now += 30_000
+            w.sessions.three.agent = false
+            onLook = () => {
+                w.sessions.three.agent = true
+                w.states.three = { state, changedAt: w.now }
+            }
+            expect(await waits(), `${state} in what was a plain terminal before the look`).toBe(true)
+            w.rest('three')
+            w.now += 30_000
         }
     } finally {
         teller.stop()
@@ -486,9 +494,13 @@ test('T2213 a parent waits for an agent it opened that is at work or on a questi
         w.now += 30_000
         expect(await waits(), 'its agent left the terminal').toBe(false)
         w.states.child = { state: 'asking', changedAt: w.now - 30_000 }
+        expect(await waits(), 'a question its agent left behind').toBe(false)
+        w.states.child.changedAt = w.now - 29_000
+        expect(await waits(), 'a question that came up less than 30 s ago').toBe(true)
+        w.states.child.changedAt = w.now - 30_000
+        left = false
         expect(await waits(), 'a question stands still with its agent there too').toBe(true)
         w.busy('child')
-        left = false
         w.on = false
         expect(await waits(), 'notices off').toBe(true)
         w.sessions.child.local = false
