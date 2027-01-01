@@ -9,7 +9,7 @@ import { useBots } from '../../hooks/useBots'
 import { reloadRemoteBots, useRemoteBots } from '../../hooks/useRemoteBots'
 import { useRemoteBotConnection } from '../../hooks/useRemoteBotConnection'
 import { setSessionViewMode } from '../../hooks/useSessionViewMode'
-import { alsoOnWords } from '../../utils/bots'
+import { alsoOnWords, unreadOf } from '../../utils/bots'
 import { noteScreenChoice, screenChoiceCount } from '../../utils/screenChoice'
 import { BOTS_PAGE_REQUEST_EVENT, botsPageKey, takeBotsPageRequest, type BotsPageSection, type BotsPageTarget } from '../../utils/botsPageRequest'
 import { botTitle } from '../../../../shared/bots'
@@ -47,6 +47,7 @@ function RemoteBotListRow({ host, bot, alsoOn, selected, onPick }: { host: Remot
             mark={<RemoteHostMark host={host.host} label={host.hostName} connection={connection} compact />}
             awake={bot.sessionId !== null}
             needsYou={bot.needsYou}
+            unread={unreadOf(bot)}
             alsoOn={alsoOn}
             selected={selected}
             onPick={onPick}
@@ -54,7 +55,7 @@ function RemoteBotListRow({ host, bot, alsoOn, selected, onPick }: { host: Remot
     )
 }
 
-function BotListRow({ bot, sub, alsoOn, mark, awake, needsYou, selected, onPick, testKey }: { bot: BotFaceInfo; sub?: string; alsoOn?: string; mark?: React.ReactNode; awake: boolean; needsYou: number; selected: boolean; onPick: () => void; testKey: string }): React.ReactElement {
+function BotListRow({ bot, sub, alsoOn, mark, awake, needsYou, unread, selected, onPick, testKey }: { bot: BotFaceInfo; sub?: string; alsoOn?: string; mark?: React.ReactNode; awake: boolean; needsYou: number; unread: number; selected: boolean; onPick: () => void; testKey: string }): React.ReactElement {
     return (
         <ListRow
             selected={selected}
@@ -72,7 +73,8 @@ function BotListRow({ bot, sub, alsoOn, mark, awake, needsYou, selected, onPick,
             </span>
             {mark}
             {sub && <span className="shrink-0 text-ds-meta text-gray-500 truncate max-w-[90px]">{sub}</span>}
-            {needsYou > 0 && <span className="shrink-0 text-ds-meta text-amber-300 tabular-nums" title={`${needsYou} waiting for you`}>{needsYou}</span>}
+            {unread > 0 && <span className="shrink-0 text-ds-meta text-amber-300 tabular-nums" title={`${unread} waiting for you`}>{unread}</span>}
+            {unread <= 0 && needsYou > 0 && <span className="shrink-0 text-ds-meta text-ds-ink-2 tabular-nums" title={`${needsYou} read, not answered`}>{needsYou}</span>}
         </ListRow>
     )
 }
@@ -282,6 +284,7 @@ function BotsBody({ active, workspaces, onShowSession }: Omit<BotsPageProps, 'on
                                 bot={{ ...entry, hostId: null }}
                                 awake={entry.sessionId !== null}
                                 needsYou={entry.needsYou}
+                                unread={unreadOf(entry)}
                                 alsoOn={alsoOnWords(entry.name, null, bots, hosts)}
                                 selected={selectedKey === entry.name}
                                 sub={(() => {

@@ -9,9 +9,9 @@ import { isAgentSession } from '../../utils/agentSession'
 import type { LeadEntry } from '../../utils/sidebarLeads'
 import { requestShowChecklist, useChecklists } from '../../hooks/useChecklists'
 import { useRemoteBotItems } from '../../hooks/useRemoteBotItems'
-import { botItemsOf, type BotItemsPart } from '../../../../shared/botItems'
+import { botItemsOf, type BotItemsPart, type BotItemView } from '../../../../shared/botItems'
 import { setSessionViewMode } from '../../hooks/useSessionViewMode'
-import { botItems, botOwnSession, isBotListed, needsYouCount, openItemCount, otherHomeSessions, remoteBotState, sidebarBots, type BotSessionEntry } from '../../utils/bots'
+import { botItems, botOwnSession, isBotListed, needsYouCount, openItemCount, unreadCount, unreadOf, otherHomeSessions, remoteBotState, sidebarBots, type BotSessionEntry } from '../../utils/bots'
 import { forgetRefusal, refusedLately, sayOfBot, useWakeDrafts } from '../../utils/wakeDrafts'
 import { SIDEBAR_BOTS_REQUEST_EVENT, takeSidebarBotsRequest } from '../../utils/sidebarViewRequest'
 import { sendChatCommand } from '../ChatView/chatContext'
@@ -125,9 +125,9 @@ export function SidebarBots({ leads = [], onSessionContextMenu, bots, root, remo
     const remoteItems = useRemoteBotItems(itemsFor?.host ? { hostId: itemsFor.host.hostId, name: itemsFor.name } : null)
 
     const shown = useMemo(() => sidebarBots(bots ?? [], hiddenBots), [bots, hiddenBots])
-    const questions = shown.reduce((sum, bot) => sum + needsYouCount(items, bot.name), 0)
+    const questions = shown.reduce((sum, bot) => sum + unreadCount(items, bot.name), 0)
         + remoteHosts.reduce((sum, host) => sum + host.bots.reduce((n, bot) =>
-            hiddenBots.includes(remoteBotKey(host.hostId, bot.name)) ? n : n + bot.needsYou, 0), 0)
+            hiddenBots.includes(remoteBotKey(host.hostId, bot.name)) ? n : n + unreadOf(bot), 0), 0)
     const hiddenHere = (bots ?? []).filter((bot) => hiddenBots.includes(bot.name)).length
         + remoteHosts.reduce((count, host) => count + host.bots.filter((bot) => hiddenBots.includes(remoteBotKey(host.hostId, bot.name))).length, 0)
 
@@ -252,6 +252,14 @@ export function SidebarBots({ leads = [], onSessionContextMenu, bots, root, remo
         }
         return result
     }, [itemsFor, remoteItems])
+    const markRemoteRead = useCallback(async (hostId: string, item: BotItemView, read: boolean) => {
+        const result = await window.api.markRemoteBotQuestionRead(hostId, item.checklistId, item.itemId, read, item.ask?.id ?? null)
+        if (result.ok) remoteItems.markRead(item, read)
+        // also when it was refused or no answer came: what that Mac says now is what counts
+        remoteItems.reload()
+        reloadRemoteBots()
+        return result
+    }, [remoteItems])
     const rowAnchor = (selector: string): DOMRect | null => sectionRef.current?.querySelector<HTMLElement>(`${selector} [data-sidebar-bot-row]`)?.getBoundingClientRect() ?? null
 
     useEffect(() => {
@@ -392,6 +400,7 @@ export function SidebarBots({ leads = [], onSessionContextMenu, bots, root, remo
                                 revealed={revealed === bot.name}
                                 onOpen={() => void openBot(bot.name)}
                                 needsYou={needsYouCount(items, bot.name)}
+                                unread={unreadCount(items, bot.name)}
                                 openItems={openItemCount(items, bot.name)}
                                 itemsOpen={itemsFor?.key === bot.name && (itemsFor.part ?? true)}
                                 onItems={(part, anchor, pressedAt) => toggleItems({ key: bot.name, anchor, name: bot.name, part }, pressedAt)}
@@ -548,6 +557,7 @@ export function SidebarBots({ leads = [], onSessionContextMenu, bots, root, remo
                     items={itemsFor.host ? remoteItems.list?.items ?? (remoteItems.list?.problem ? [] : null) : botItemsOf(checklists, itemsFor.name)}
                     problem={itemsFor.host ? remoteItems.list?.problem ?? null : null}
                     onAnswer={answerItem}
+                    onRead={itemsFor.host ? (item, read) => markRemoteRead(itemsFor.host!.hostId, item, read) : undefined}
                     onOpenChecklist={itemsFor.host ? undefined : (checklistId) => {
                         closeItems()
                         requestShowChecklist(checklistId)

@@ -122,7 +122,7 @@ function itemOfCopy(copy: SharedChecklistItem): ChecklistItem {
         id: copy.id, text: copy.text, createdAt: 0,
         ...(copy.doneAt !== null ? { doneAt: copy.doneAt } : {}), ...(status ? { status } : {}),
         ...(copy.assignee ? { assignee: copy.assignee.kind === 'bot' ? { kind: 'bot', name: copy.assignee.id } as const : { kind: 'session', id: copy.assignee.id } as const } : {}),
-        ...(copy.wait ? { wait: copy.wait } : {}), ...(copy.due ? { due: copy.due } : {}), ...(copy.ask ? { ask: { ...(copy.ask.id ? { id: copy.ask.id } : {}), text: copy.ask.text, replies: copy.ask.replies, at: copy.ask.at } } : {}),
+        ...(copy.wait ? { wait: copy.wait } : {}), ...(copy.due ? { due: copy.due } : {}), ...(copy.ask ? { ask: { ...(copy.ask.id ? { id: copy.ask.id } : {}), text: copy.ask.text, replies: copy.ask.replies, at: copy.ask.at, ...(copy.askRead ? { readAt: copy.ask.at } : {}) } } : {}),
         ...(copy.answer ? { answer: { text: copy.answer, at: 0, client: '', recordedInSession: copy.recordedInSession } } : {})
     }
 }

@@ -11,7 +11,7 @@ import { phoneFileNames, phoneSessionMentions } from './phoneMentions'
 import type { TerminalEventLog } from '../TerminalEventLog'
 import type { TerminalManager } from '../TerminalManager'
 import type { TerminalMirror } from '../TerminalMirror'
-import type { PhoneBot, PhoneBotAnswerResponse, PhoneBotOpenResponse, PhoneBotQuestion, PhoneBotTodo, PhoneRemoteBot, PhoneSession, PhoneSessionsResponse, PhoneSessionState, PhoneUsageResponse } from '../../shared/phone'
+import type { PhoneBot, PhoneBotAnswerResponse, PhoneBotOpenResponse, PhoneBotQuestion, PhoneBotReadResponse, PhoneBotTodo, PhoneRemoteBot, PhoneSession, PhoneSessionsResponse, PhoneSessionState, PhoneUsageResponse } from '../../shared/phone'
 import type { AppConfig, Checklist, PhoneSettings, PhoneState, SessionFolder, SessionRelation, SessionScreenStatus, TerminalSession, TerminalTemplate, UserSettings, Workspace, WorkspaceFolder } from '../../shared/types'
 import { visibleAiControl, botsShown, DEFAULT_PHONE, drawnState, hiddenBotNames } from '../../shared/types'
 import { remoteBotKey, type RemoteBotHost } from '../../shared/remoteBots'
@@ -26,7 +26,7 @@ import { sidebarLeads } from '../../renderer/src/utils/sidebarLeads'
 import { mergedForest } from '../../renderer/src/utils/otherMacs'
 import type { HostReachView } from '../../shared/hostCatalog'
 import { phoneOtherMacs } from './phoneOtherMacs'
-import { botItems, botOwnSession, needsYouCount, needsYouRows, openItemCount, sidebarBots } from '../../renderer/src/utils/bots'
+import { botItems, botOwnSession, needsYouCount, needsYouRows, openItemCount, sidebarBots, unreadCount } from '../../renderer/src/utils/bots'
 import { botSessionTitle, type BotProfile, type BotView } from '../../shared/bots'
 import type { PluginMentionGroup } from '../../shared/plugins'
 import { botItemSections, botItemsOf } from '../../shared/botItems'
@@ -148,6 +148,8 @@ export interface PhoneBotsDeps {
     open(name: string): Promise<PhoneBotOpenResponse | PhoneRefusal>
     /** the Checklists tab's answer (ControlApiService.answerChecklistItem), then the bot told of it */
     answer(input: { checklistId: string; itemId: string; askId?: string; text: string }): PhoneBotAnswerResponse | PhoneRefusal
+    /** the Mac's «Mark as read» on a question (ControlApiService.markChecklistQuestionRead) */
+    markRead?(input: { checklistId: string; itemId: string; askId?: string; read: boolean }): PhoneBotReadResponse | PhoneRefusal
 }
 
 const NOT_LISTED: TurnsChecked = { status: 'refused', reason: 'not_listed', message: 'Not checked off: the session is no longer in this phone’s list.' }
@@ -178,8 +180,8 @@ function phoneRemoteBots(hosts: RemoteBotHost[], hidden: string[], ordered: Sess
         if (host.problem && !host.bots.length) remoteBotProblems.push({ hostId, hostName, reason: 'offline' })
         for (const bot of host.bots) {
             if (hidden.includes(remoteBotKey(hostId, bot.name))) continue
-            const { name, displayName, needsYou, sessionId } = bot
-            const item = { hostId, hostName, name, ...(displayName ? { displayName } : {}), needsYou, todo: Math.max(0, bot.openItems - needsYou) }
+            const { name, displayName, needsYou, needsYouRead, sessionId } = bot
+            const item = { hostId, hostName, name, ...(displayName ? { displayName } : {}), needsYou, ...(needsYouRead ? { needsYouRead } : {}), todo: Math.max(0, bot.openItems - needsYou) }
             const match = sessionId ? shown.get(sessionId) : undefined
             const row = match?.host === host.host ? match.row : undefined
             if (host.problem || row?.hostState === 'waiting' || row?.hostState === 'failing') {
@@ -349,9 +351,10 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
             const shownHere = shownBots(settings, homes)
             undelivered = sentAnswers(checklists, () => shownHere.map((bot) => bot.name)).filter((row) => row.state === 'undelivered').length
             bots = shownHere.map((bot): PhoneBot => {
-                const shown = { name: bot.name, ...(bot.displayName ? { displayName: bot.displayName } : {}), ...(bot.picture ? { picture: bot.picture } : {}) }
-                const own = botOwnSession(bot, all)
                 const needsYou = needsYouCount(items, bot.name)
+                const needsYouRead = needsYou - unreadCount(items, bot.name)
+                const shown = { name: bot.name, ...(bot.displayName ? { displayName: bot.displayName } : {}), ...(bot.picture ? { picture: bot.picture } : {}), ...(needsYouRead ? { needsYouRead } : {}) }
+                const own = botOwnSession(bot, all)
                 const todo = openItemCount(items, bot.name) - needsYou
                 if (!own) return { ...shown, sessionId: null, needsYou, todo }
                 const state = phoneSessionState(deps.terminals.hasTerminal(own.session.id), deps.mirror.hasExited(own.session.id), dots.get(own.session.id))
@@ -427,17 +430,23 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
     const sessionExists = (id: string): boolean => findSession(id) !== null
     const openBot = async (name: string): Promise<PhoneBotOpenResponse | PhoneRefusal> =>
         deps.bots && shownBotNames().includes(name) ? deps.bots.open(name) : UNKNOWN_BOT(name)
-    const answerBotItem = (input: { checklistId: string; itemId: string; askId?: string; text: string }): PhoneBotAnswered | PhoneRefusal => {
-        if (!deps.bots) return NOT_A_BOT_QUESTION
-        const checklist = deps.bots.checklists().find((entry) => entry.id === input.checklistId)
-        const index = checklist?.items.findIndex((entry) => entry.id === input.itemId) ?? -1
+    /** The item, when it is one of a bot the phone shows. */
+    const shownBotItem = ({ checklistId, itemId }: { checklistId: string; itemId: string }): { bot: string; n: number } | null => {
+        const checklist = deps.bots?.checklists().find((entry) => entry.id === checklistId)
+        const index = checklist?.items.findIndex((entry) => entry.id === itemId) ?? -1
         const assignee = index >= 0 ? checklist!.items[index].assignee : undefined
-        if (assignee?.kind !== 'bot' || !shownBotNames().includes(assignee.name)) return NOT_A_BOT_QUESTION
+        return assignee?.kind === 'bot' && shownBotNames().includes(assignee.name) ? { bot: assignee.name, n: index + 1 } : null
+    }
+    const markBotQuestionRead = (input: { checklistId: string; itemId: string; askId?: string; read: boolean }): PhoneBotReadResponse | PhoneRefusal =>
+        (shownBotItem(input) && deps.bots?.markRead?.(input)) || NOT_A_BOT_QUESTION
+    const answerBotItem = (input: { checklistId: string; itemId: string; askId?: string; text: string }): PhoneBotAnswered | PhoneRefusal => {
+        const item = shownBotItem(input)
+        if (!deps.bots || !item) return NOT_A_BOT_QUESTION
         const answered = deps.bots.answer(input)
         if ('refused' in answered) return answered
-        const own = deps.bots.homes().find((bot) => bot.name === assignee.name)
+        const own = deps.bots.homes().find((bot) => bot.name === item.bot)
         const session = own ? botOwnSession(own, workspaces()) : null
-        return { ...answered, bot: assignee.name, n: index + 1, sessionId: session?.session.id ?? null }
+        return { ...answered, ...item, sessionId: session?.session.id ?? null }
     }
     const inbox = deps.inbox && phoneInbox({
         bell: deps.inbox,
@@ -495,7 +504,8 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                 question: asks.get(row.key)?.text ?? row.question,
                 replies: row.replies,
                 askedAt: row.askedAt,
-                ...(row.askId ? { askId: row.askId } : {})
+                ...(row.askId ? { askId: row.askId } : {}),
+                ...(row.read ? { read: true as const } : {})
             }))
     }
     const botUpNext = (name: string): PhoneBotTodo[] | null => {
@@ -599,7 +609,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         ...(deps.endSession ? { endSession: deps.endSession, endLoss: deps.endLoss } : {}),
         ...(deps.pinSession ? { pinSession: deps.pinSession } : {}),
         ...(deps.moveSessionToFolder ? { moveSessionToFolder: deps.moveSessionToFolder } : {}),
-        ...(deps.bots ? { botQuestions, botUpNext, botSentAnswers, openBot, answerBotItem, botPicture } : {}),
+        ...(deps.bots ? { botQuestions, botUpNext, botSentAnswers, openBot, answerBotItem, markBotQuestionRead, botPicture } : {}),
         ...(deps.personWrites ? { personWrites: deps.personWrites } : {}),
         ...(inbox ? { inbox } : {}),
         ...(jobs ? { jobs } : {}),

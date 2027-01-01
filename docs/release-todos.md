@@ -29,6 +29,12 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **`clim checklist` and a question marked read** (decision 0027 — the `climanager-session` skill)
+  - **Waits for**: the release that carries it: an item of `GET /v1/checklist-items` that asks has `ask.readAt` (`null` while unread).
+  - **Do**: show «read» beside a question that was read, in the lists that show `needs_you`. Say in the bots' instructions that
+    asking again makes it unread, so a bot does not ask again only to be seen.
+  - **Not before**: an older app leaves the field out, which says nothing either way.
+
 - **`clim doctor` and a terminal host of an ended login** (decision 0023 — the `climanager-session` skill)
   - **Waits for**: the release that carries it: `GET /v1/health` answers with `terminalHostLogin`.
   - **Do**: have `clim doctor` warn when it is `ended`, and say that «End all and reopen» in the app on that Mac fixes it.

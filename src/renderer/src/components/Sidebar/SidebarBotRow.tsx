@@ -20,6 +20,8 @@ interface SidebarBotRowProps {
     revealed: boolean
     onOpen: () => void
     needsYou: number
+    /** Of those, the ones not marked read. */
+    unread: number
     /** Its open items, the questions among them (planned · working · waiting · needs_you). */
     openItems: number
     /** Its items list is open: opened at this part, or at none (the menu's Items…). */
@@ -84,10 +86,12 @@ export function BotSettingsButton({ onPress }: { onPress: () => void }): React.R
  * The two counts on a bot's row: amber what it asks the person, grey with a list mark what it has to do (9d5a3314: one number that was
  * either read as questions only). Questions without a to-do still show the 0; a bot with neither has no count. A press
  * opens the bot's items list beside the row, at that part (decision 0027); the row's own press still talks to the bot.
+ * The amber one counts what was not marked read; with all of them read it stays, grey, with how many there are.
  */
-export function BotItemsCount({ rowRef, needsYou, openItems, pressed, onPress, where }: {
+export function BotItemsCount({ rowRef, needsYou, unread, openItems, pressed, onPress, where }: {
     rowRef: React.RefObject<HTMLDivElement | null>
     needsYou: number
+    unread: number
     openItems: number
     pressed: BotItemsPart | boolean
     /** `pressedAt`: when the pointer went down on it (Date.now), null from the keyboard. */
@@ -125,7 +129,9 @@ export function BotItemsCount({ rowRef, needsYou, openItems, pressed, onPress, w
     )
     return (
         <span className="shrink-0 inline-flex items-center gap-1">
-            {needsYou > 0 && count('needs-you', needsYou, `${needsYou} waiting for you${at} — show items`, 'bg-amber-400/20 text-amber-300 hover:bg-amber-400/35')}
+            {needsYou > 0 && (unread > 0
+                ? count('needs-you', unread, `${unread} waiting for you${at}${needsYou > unread ? ` · ${needsYou - unread} more read` : ''} — show items`, 'bg-amber-400/20 text-amber-300 hover:bg-amber-400/35')
+                : count('needs-you', needsYou, `${needsYou} read, not answered${at} — show items`, 'bg-white/10 text-gray-300 hover:bg-white/20 hover:text-gray-100'))}
             {count('up-next', todo, `${todo} to do${at} — show items`, todo > 0 ? 'bg-white/10 text-gray-300 hover:bg-white/20 hover:text-gray-100' : 'bg-white/5 text-gray-500 hover:bg-white/15 hover:text-gray-300', <ListTodo size={10} aria-hidden="true" />)}
         </span>
     )
@@ -136,7 +142,7 @@ export function BotItemsCount({ rowRef, needsYou, openItems, pressed, onPress, w
  * that session in Chat, opening it in the bot's home when the bot is asleep. Right-click for its menu. Its counts say
  * what it asks and what it has to do; a press on one opens the bot's items list beside the row.
  */
-export function SidebarBotRow({ bot, sessionId, active, opening, revealed, onOpen, needsYou, openItems, itemsOpen, onItems, onSettings, onContextMenu, waking, onWakeDone, fontSize, onWoken }: SidebarBotRowProps): React.ReactElement {
+export function SidebarBotRow({ bot, sessionId, active, opening, revealed, onOpen, needsYou, unread, openItems, itemsOpen, onItems, onSettings, onContextMenu, waking, onWakeDone, fontSize, onWoken }: SidebarBotRowProps): React.ReactElement {
     const rowRef = useRef<HTMLDivElement>(null)
     const [note, setNote] = useState<string | null>(null)
     const { message } = useWakeDraft(bot.name).status
@@ -183,6 +189,7 @@ export function SidebarBotRow({ bot, sessionId, active, opening, revealed, onOpe
                 <BotItemsCount
                     rowRef={rowRef}
                     needsYou={needsYou}
+                    unread={unread}
                     openItems={openItems}
                     pressed={itemsOpen}
                     onPress={onItems}

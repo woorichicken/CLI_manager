@@ -5,7 +5,7 @@ import { applySessionLabels, matchesSessionLabels, normalizeTags } from '../shar
 import { cutText } from '../shared/cutText'
 import { isDueDate } from '../shared/itemDue'
 import type { RelationStore } from './SessionRelations'
-import { applyAnswer, applyItemWork, checkItemWork, setItemState, type ItemWorkPatch, type WorkCheck } from './checklistItemWork'
+import { applyAnswer, applyAskRead, applyItemWork, checkItemWork, setItemState, type ItemWorkPatch, type WorkCheck } from './checklistItemWork'
 
 export const CHECKLISTS_KEY = 'checklists'
 export const CHECKLISTS_CHANNEL = 'checklists'
@@ -346,6 +346,11 @@ export class ChecklistStore {
             }
             return result
         })
+    }
+
+    /** The person has read the item's question, or wants it counted again. */
+    markAskRead(id: string, itemId: string, read: boolean, expectedAskId?: string, now = Date.now()): WorkCheck<{ checklist: Checklist }> | 'missing' {
+        return this.editItem(id, itemId, now, (item) => applyAskRead(item, read, now, expectedAskId))
     }
 
     reopenQuestion(id: string, itemId: string, answerId: string, now = Date.now()): boolean {

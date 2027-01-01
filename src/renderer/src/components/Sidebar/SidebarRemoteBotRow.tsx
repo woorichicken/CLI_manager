@@ -9,7 +9,7 @@ import { RemoteHostMark } from '../RemoteHostMark'
 import { BotItemsCount, BotSettingsButton, BotState, keysAreHere } from './SidebarBotRow'
 import { SidebarBotWakeForm } from './SidebarBotWakeForm'
 import { forgetRefusal, refusedLately, useWakeDraft } from '../../utils/wakeDrafts'
-import type { RemoteBotState } from '../../utils/bots'
+import { unreadOf, type RemoteBotState } from '../../utils/bots'
 
 interface SidebarRemoteBotRowProps {
     host: RemoteBotHost
@@ -94,7 +94,7 @@ export function SidebarRemoteBotRow({ host, bot, sessionId, state, active, openi
                     ? <span data-sidebar-bot-elsewhere className={`w-2 h-2 rounded-full shrink-0 bg-sky-300/60 ${opening ? 'animate-pulse' : ''}`} title={opening ? 'Opening…' : `Awake on ${host.hostName}`} />
                     : (!bot.copy || opening) && <BotState sessionId={sessionId} opening={opening} />}
                 <BotSettingsButton onPress={onSettings} />
-                <BotItemsCount rowRef={rowRef} needsYou={bot.needsYou} openItems={bot.openItems} pressed={itemsOpen} onPress={onItems} where={`on ${host.hostName}`} />
+                <BotItemsCount rowRef={rowRef} needsYou={bot.needsYou} unread={unreadOf(bot)} openItems={bot.openItems} pressed={itemsOpen} onPress={onItems} where={`on ${host.hostName}`} />
             </div>
             {waking && (
                 <SidebarBotWakeForm

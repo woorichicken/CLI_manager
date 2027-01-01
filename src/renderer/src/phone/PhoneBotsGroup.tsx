@@ -10,7 +10,7 @@ import { usePressGuard } from './usePressGuard'
 import { PhoneHostTag } from './SessionRow'
 import { PhoneBotFace } from './PhoneBotFace'
 import './phone-bots.css'
-import { isBotListed } from '../utils/bots'
+import { isBotListed, unreadOf } from '../utils/bots'
 import { usePhoneBotPress } from './usePhoneBotPress'
 import { usePhoneChatSettings } from './phoneChatSettings'
 
@@ -80,6 +80,7 @@ function RemoteBotRow({ bot, activeId, onOpened, inList }: {
     onOpened: (id: string) => void
 }) {
     const { sessionId, hostId, hostName, state, unavailable, needsYou } = bot
+    const unread = unreadOf(bot)
     const host = hostName && <PhoneHostTag host={hostName} state={unavailable === 'offline' ? 'failing' : undefined} />
     const words = unavailable ? UNAVAILABLE[unavailable] : (state && STATE_WORDS[state]) || 'Idle'
     return (
@@ -104,8 +105,8 @@ function RemoteBotRow({ bot, activeId, onOpened, inList }: {
                 </span>
             </span>
             {needsYou > 0 && (
-                <span className="phone-bot-count" aria-label={`${needsYou} waiting for you`}>
-                    <MessageCircleQuestionMark size={12} aria-hidden="true" />{needsYou}
+                <span className="phone-bot-count" data-read={unread === 0 ? 'true' : undefined} aria-label={unread > 0 ? `${unread} waiting for you` : `${needsYou} read, not answered`}>
+                    <MessageCircleQuestionMark size={12} aria-hidden="true" />{unread || needsYou}
                 </span>
             )}
             {!inList && host}
@@ -155,7 +156,7 @@ export function PhoneBotsGroup({
     const showsAsleep = listsAsleep || showAsleepBots
     const shownBots = bots.filter(({ name, sessionId, needsYou }) => isBotListed({ isAsleep: sessionId === null, needsYou, isHeld: opening.has(name) || woken.has(name) || problems.has(name) }, showsAsleep))
     const shownRemoteBots = remoteBots.filter(({ unavailable, needsYou }) => isBotListed({ isAsleep: unavailable === 'asleep', needsYou, isHeld: false }, showsAsleep))
-    const waiting = [...bots, ...remoteBots].reduce((sum, bot) => sum + bot.needsYou, 0)
+    const waiting = [...bots, ...remoteBots].reduce((sum, bot) => sum + unreadOf(bot), 0)
     const badges = { bots: waiting, leads: leads.filter(row => row.session.state === 'waiting').length }
     const toggle = (): void => {
         setFolded(!folded)
@@ -207,6 +208,7 @@ export function PhoneBotsGroup({
                 const asleep = bot.sessionId === null
                 const waking = opening.has(bot.name)
                 const { state } = bot
+                const unread = unreadOf(bot)
                 const said = waking ? 'Waking…' : asleep ? (canDrive ? 'Asleep — tap to talk' : 'Asleep') : state ? STATE_WORDS[state] : undefined
                 const words = [said, bot.sessionId && belowWords?.(bot.sessionId)].filter(Boolean).join(' · ')
                 return (
@@ -244,11 +246,12 @@ export function PhoneBotsGroup({
                                 className="phone-bot-needs"
                                 data-acts="open"
                                 data-testid="phone-bot-needs"
-                                data-count={bot.needsYou}
-                                aria-label={`${bot.needsYou} waiting for you — ${canDrive ? 'answer' : 'read'}`}
+                                data-count={unread || bot.needsYou}
+                                data-read={unread === 0 ? 'true' : undefined}
+                                aria-label={unread > 0 ? `${unread} waiting for you — ${canDrive ? 'answer' : 'read'}` : `${bot.needsYou} read, not answered — show`}
                                 onClick={() => onItems(bot.name, 'needs-you')}
                             >
-                                <span className="phone-bot-count"><MessageCircleQuestionMark size={12} aria-hidden="true" />{bot.needsYou}</span>
+                                <span className="phone-bot-count"><MessageCircleQuestionMark size={12} aria-hidden="true" />{unread || bot.needsYou}</span>
                             </button>
                         )}
                         {(bot.needsYou > 0 || bot.todo > 0) && (

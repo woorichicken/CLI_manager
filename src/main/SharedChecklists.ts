@@ -1,7 +1,7 @@
 import type { ItemState } from '../shared/bots'
 import type { OwnerAnswer } from '../shared/sharedCrons'
 import { isItemDue } from '../shared/itemDue'
-import { carriesItemDue, CHECKLIST_ITEM_DUE_FEATURE, CHECKLIST_ITEM_DUE_UNSUPPORTED, CHECKLIST_STAR_UNSUPPORTED, hasFeature, isChecklistStarOnly, type ChecklistEdit, type ChecklistSaved, type WholeChecklist } from '../shared/sharedChecklists'
+import { carriesItemDue, CHECKLIST_ITEM_DUE_FEATURE, CHECKLIST_ITEM_DUE_UNSUPPORTED, CHECKLIST_READ_UNSUPPORTED, CHECKLIST_STAR_UNSUPPORTED, hasFeature, isChecklistStarOnly, isOlderForRead, type ChecklistEdit, type ChecklistSaved, type WholeChecklist } from '../shared/sharedChecklists'
 import type { SharedItem } from '../shared/sharedWork'
 import type { Checklist, ChecklistItem } from '../shared/types'
 import { checkChecklistInput, cleanText } from './ChecklistStore'
@@ -48,7 +48,7 @@ function readItem(value: unknown): ChecklistItem | null {
         ...(who.kind === 'bot' && typeof who.name === 'string' ? { assignee: { kind: 'bot', name: who.name.slice(0, 64) } as const } : {}),
         ...(who.kind === 'session' && typeof who.id === 'string' ? { assignee: { kind: 'session', id: who.id.slice(0, 64) } as const } : {}),
         ...(doneMeans ? { doneMeans } : {}), ...(wait ? { wait } : {}), ...(isItemDue(raw.due) ? { due: raw.due } : {}),
-        ...(askText ? { ask: { ...(typeof ask.id === 'string' ? { id: ask.id.slice(0, 64) } : {}), text: askText, replies: Array.isArray(ask.replies) ? ask.replies.slice(0, 5).flatMap((reply) => text(reply, 80) ?? []) : [], at: at(ask.at) ?? 0 } } : {}),
+        ...(askText ? { ask: { ...(typeof ask.id === 'string' ? { id: ask.id.slice(0, 64) } : {}), text: askText, replies: Array.isArray(ask.replies) ? ask.replies.slice(0, 5).flatMap((reply) => text(reply, 80) ?? []) : [], at: at(ask.at) ?? 0, ...('readAt' in ask ? { readAt: at(ask.readAt) ?? null } : {}) } } : {}),
         ...(answerText ? { answer: { text: answerText, at: at(answer.at) ?? 0, client: text(answer.client, 64) ?? '',
             ...(answer.recordedInSession === true ? { recordedInSession: true as const } : {}) } } : {})
     }
@@ -113,6 +113,7 @@ export class SharedChecklists {
             if (!hasFeature(health.body, CHECKLIST_ITEM_DUE_FEATURE)) return { ok: false, message: CHECKLIST_ITEM_DUE_UNSUPPORTED }
         }
         const result = await this.deps.ask(macId as string, { ...request, ...(typeof rev === 'string' && rev ? { rev } : {}) })
+        if (!result.ok && isOlderForRead(request.path, result)) return { ok: false, message: CHECKLIST_READ_UNSUPPORTED }
         const body = result.ok ? record(result.body) : {}
         const { headRev, itemRev } = body
         return result.ok ? { ok: true, value: isRev(headRev) ? { headRev } : isRev(itemRev) ? { itemRev } : null } : { ok: false, message: result.message, ...(result.why === 'changed' ? { changed: true as const } : {}), ...(result.why === 'unknown' ? { unknown: true as const } : {}) }
@@ -149,6 +150,7 @@ function requestOf(checklistId: string, edit: ChecklistEdit): OwnerRequest | nul
         case 'item': return { method: 'POST', path: `${path}/items/${item}`, body: { text: edit.text, done: edit.done, assignee: edit.assignee, due: edit.due } }
         case 'remove-item': return { method: 'DELETE', path: `${path}/items/${item}` }
         case 'answer': return { method: 'POST', path: `${path}/items/${item}/answer`, body: { text: edit.text, itemId: item, ...(edit.askId ? { askId: edit.askId } : {}) } }
+        case 'read': return { method: 'POST', path: `${path}/items/${item}/read`, body: { read: edit.read, itemId: item, ...(edit.askId ? { askId: edit.askId } : {}) } }
         default: return null
     }
 }

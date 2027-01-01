@@ -1050,6 +1050,21 @@ const TOOLS: ToolDefinition[] = [
         }
     },
     {
+        name: 'checklist_mark_read',
+        description: 'Mark the question on a needs_you checklist item as read for the user (as the user asked you to), or unread again with read: false. It stops counting as waiting for a look; the item stays needs_you, the question can still be answered, and its assignee is not told. A new checklist_ask starts unread. checklist_items says ask.readAt.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                checklist: { type: 'string', description: 'Checklist id or exact title.' },
+                item: { type: ['integer', 'string'], description: 'Item number from 1, or its id.' },
+                read: { type: 'boolean', description: 'Default true.' },
+                item_id: { type: 'string', description: 'The item id you read (checklist_items). Sent: refused (item_changed) when the number now names another item.' },
+                ask_id: { type: 'string', description: 'The question id you read (ask.id). Sent: refused (ask_changed) when the question changed since.' }
+            },
+            required: ['checklist', 'item']
+        }
+    },
+    {
         name: 'bot_webhooks',
         description: 'Read local webhooks (optional bot filter). To change, use configure with enabled and port, create with name, bot and auth, or rotate/delete with id. Secrets never appear here. Rotate in Settings > Bots to obtain a new secret.',
         inputSchema: {
@@ -1357,6 +1372,7 @@ async function onChecklistOwner(service: ControlApiService, name: string, args: 
             case 'checklist_set_item': return { method: 'POST', rest: itemPath, body: { assignee: args.assignee, status: args.status, doneMeans: args.done_means, wait: args.wait, due: args.due } }
             case 'checklist_ask': return { method: 'POST', rest: itemPath, body: { ask: { text: str(args, 'text', true), replies: args.replies }, ...service.askerHere(caller) } }
             case 'checklist_answer': return { method: 'POST', rest: `${itemPath}/answer`, body: { text: str(args, 'text', true), itemId: args.item_id, askId: args.ask_id } }
+            case 'checklist_mark_read': return { method: 'POST', rest: `${itemPath}/read`, body: { read: bool(args, 'read') ?? true, itemId: args.item_id, askId: args.ask_id } }
             case 'checklist_check': return { method: 'POST', rest: itemPath, body: { done: bool(args, 'done') ?? true } }
             case 'checklist_remove_item': return { method: 'DELETE', rest: itemPath }
             case 'checklist_remove': return { method: 'DELETE' }
@@ -1901,6 +1917,12 @@ async function callTool(
             const { wake } = service.startWakeAfterAnswer(ref, itemId ?? args.item, client, caller)
             return JSON.stringify({ checklist: service.getChecklist(ref), wake }, null, 1)
         }
+        case 'checklist_mark_read':
+            return JSON.stringify(
+                service.markChecklistQuestionRead(str(args, 'checklist', true)!, args.item, { read: bool(args, 'read'), itemId: str(args, 'item_id'), askId: str(args, 'ask_id') }),
+                null,
+                1
+            )
         case 'bot_webhooks': {
             if (args.action !== undefined) return JSON.stringify(await service.changeBotWebhooks(args), null, 1)
             const bot = str(args, 'bot')

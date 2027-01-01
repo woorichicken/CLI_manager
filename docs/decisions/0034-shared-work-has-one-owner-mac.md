@@ -3,7 +3,7 @@ description: When changing how notices, Autocron jobs, checklists, loops or the 
 authority: Rationale for one owner Mac per notice, job, checklist, loop and inbox request — copies for showing, edits asked of the owner — and for sending notices to each Mac directly
 status: proposed
 owner: maintainer
-last-reviewed: 2026-12-26
+last-reviewed: 2027-01-01
 ---
 
 # 0034. Notices, Autocron, checklists, loops and the inbox are seen on every Mac, and each has one owner Mac
@@ -134,6 +134,12 @@ versioned by the owner's counter, with its own `holds`, pages, «gone» marks an
 - What is shown is the last deadline heard of. Another Mac's item is edited only as its Mac gave it whole, never from the
   copy, so no revision is needed on the deadline.
 - On this Mac the field sends the deadline it was opened on, and main refuses when the item has another one by then.
+
+**A question marked read goes the same way** (2027-01-01): `{ kind: 'checklist-item-read', id, ask }` in `shared.dues`, for an
+item that asks. `ask` names the question, so a mark that comes with a newer one does not count for it. It is not in the
+item's revision: an answer written meanwhile is not refused for it. An app that knows deadlines and not this kind leaves it
+out and counts it as held; once updated, its file says it does not hold that kind and everything is asked for again. A Mac
+behind such a relay keeps the question unread until the next change of it.
 
 A page can bring new items before the marks of those they replaced. One owner may have twice `SHARED_ITEMS_MAX` live here
 until the next page; with the limit itself, the new ones were dropped and counted as held.

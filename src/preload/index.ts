@@ -736,6 +736,10 @@ const api = {
         ipcRenderer.invoke('set-checklist-item-work', id, itemId, patch),
     answerChecklistItem: (id: string, itemId: string, text: string, askId?: string, anyway?: boolean | 'record'): Promise<{ ok: true } | { ok: false; message: string }> =>
         ipcRenderer.invoke('answer-checklist-item', id, itemId, text, askId, anyway),
+    markChecklistQuestionRead: (id: string, itemId: string, read: boolean, askId?: string): Promise<{ ok: true } | { ok: false; message: string }> =>
+        ipcRenderer.invoke('mark-checklist-question-read', id, itemId, read, askId),
+    markRemoteBotQuestionRead: (hostId: string, checklistId: string, itemId: string, read: boolean, askId?: string | null): Promise<RemoteBotActionResult> =>
+        ipcRenderer.invoke('mark-remote-bot-question-read', hostId, checklistId, itemId, read, askId ?? null),
     reopenChecklistQuestion: (id: string, itemId: string, answerId: string): Promise<{ ok: true } | { ok: false; message: string }> =>
         ipcRenderer.invoke('reopen-checklist-question', id, itemId, answerId),
     listBots: (): Promise<{ root: string; bots: BotView[]; incomplete: Array<{ name: string; path: string }> }> => ipcRenderer.invoke('list-bots'),

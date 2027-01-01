@@ -81,6 +81,8 @@ export interface SharedChecklistItem extends SharedBase {
     assignee: { kind: 'bot' | 'session'; id: string; name: string | null } | null
     wait: string | null
     ask: { id: string | null; text: string; replies: string[]; at: number } | null
+    /** Its question is marked read. Like `due`, not in what another Mac sends of the item (`SharedItemRead`). */
+    askRead?: true
     answer: string | null
     recordedInSession?: true
 }
@@ -120,9 +122,22 @@ export interface SharedItemDue {
     due: string
 }
 
-export const DUE_KINDS = ['checklist-item-due'] as const
-export type StoredKind = SharedKind | SharedItemDue['kind']
-export type StoredItem = SharedItem | SharedItemDue
+/** The question of a checklist item is marked read. Passed on beside the items, as its deadline is. */
+export interface SharedItemRead {
+    kind: 'checklist-item-read'
+    /** The item's. */
+    id: string
+    /** Which question (`askMark`): the item can come with a newer one. */
+    ask: string
+}
+
+export const askMark = (ask: { id?: string | null; at: number }): string => ask.id ?? String(ask.at)
+
+/** What is passed on beside the items. */
+export const BESIDE_KINDS = ['checklist-item-due', 'checklist-item-read'] as const
+export type SharedBeside = SharedItemDue | SharedItemRead
+export type StoredKind = SharedKind | SharedBeside['kind']
+export type StoredItem = SharedItem | SharedBeside
 
 export type SharedItem = SharedCron | SharedChecklist | SharedChecklistItem | SharedLoop | SharedInbox
 
@@ -297,6 +312,7 @@ const READERS: { [K in SharedKind]: (f: Fields) => Body<K> | null } = {
             ask: asked && question
                 ? { id: asked.id('id'), text: question, replies: asked.list('replies').slice(0, REPLIES_MAX).map((reply) => asked.clean(reply, REPLY_MAX)).filter((reply): reply is string => !!reply), at: asked.count('at') }
                 : null,
+            ...(f.on('askRead') ? { askRead: true as const } : {}),
             answer: f.text('answer'),
             ...(f.on('recordedInSession') ? { recordedInSession: true as const } : {})
         }
@@ -319,11 +335,13 @@ const READERS: { [K in SharedKind]: (f: Fields) => Body<K> | null } = {
     }
 }
 
-/** One item or deadline of one, or null when it does not read. */
+/** One item, or what goes beside one — or null when it does not read. */
 export function readStoredItem(value: unknown, mask?: MaskText): StoredItem | null {
     const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
-    if (raw.kind !== 'checklist-item-due') return readSharedItem(value, mask)
-    return typeof raw.id === 'string' && ID.test(raw.id) && isItemDue(raw.due) ? { kind: raw.kind, id: raw.id, due: raw.due } : null
+    if (raw.kind !== 'checklist-item-due' && raw.kind !== 'checklist-item-read') return readSharedItem(value, mask)
+    if (typeof raw.id !== 'string' || !ID.test(raw.id)) return null
+    if (raw.kind === 'checklist-item-due') return isItemDue(raw.due) ? { kind: raw.kind, id: raw.id, due: raw.due } : null
+    return typeof raw.ask === 'string' && ID.test(raw.ask) ? { kind: raw.kind, id: raw.id, ask: raw.ask } : null
 }
 
 /** One item, read field by field — or null when it does not read (it is left out, not guessed). */

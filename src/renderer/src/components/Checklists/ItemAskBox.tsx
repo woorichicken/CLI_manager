@@ -1,5 +1,7 @@
-import React from 'react'
-import { Send } from 'lucide-react'
+import React, { useRef, useState } from 'react'
+import clsx from 'clsx'
+import { Check, Send } from 'lucide-react'
+import { Button } from '../ui'
 import type { ChecklistItemAsk } from '../../../../shared/types'
 import { ITEM_WORK_LIMITS } from '../../../../shared/bots'
 import { NO_ANSWER, answerDrafts, answerKey, setAnswer, useAnswerSeen, withMaybe, withoutMaybe, type Answered, type AnswerStatus, type QuestionId } from '../../utils/answerDrafts'
@@ -15,10 +17,31 @@ interface ItemAskBoxProps {
     askedBy?: string
     /** Where the answer goes; this Mac's checklist when not given (a bot on another Mac answers on that Mac). */
     onAnswer?: (text: string) => Promise<Answered>
+    /** Marks the question read, or unread again; `ask` says so by the time it answers. Not given for another Mac's: its app does not know of it, and no button is drawn. */
+    onRead?: (read: boolean) => Promise<{ ok: true } | { ok: false; message: string }>
     /** The question is not here whole yet: nobody answers one they have read half of. */
     reading?: boolean
     /** Esc in the box: it closes what the box is in — the words are kept. */
     onEscape?: () => void
+}
+
+function useAskRead(ask: ChecklistItemAsk, mark: ItemAskBoxProps['onRead']) {
+    const question: QuestionId = ask.id ?? ask.at
+    const read = !!ask.readAt
+    const [problem, setProblem] = useState<{ question: QuestionId; text: string } | null>(null)
+    const [asking, setAsking] = useState(false)
+    const isAsking = useRef(false)
+    const toggle = async (): Promise<void> => {
+        if (!mark || isAsking.current) return
+        isAsking.current = true
+        setAsking(true)
+        setProblem(null)
+        const result = await mark(!read).catch(() => ({ ok: false as const, message: 'Could not mark it.' }))
+        isAsking.current = false
+        setAsking(false)
+        if (!result.ok) setProblem({ question, text: result.message })
+    }
+    return { read, asking, toggle, problem: problem?.question === question ? problem.text : null }
 }
 
 /** One press answers once: neither the second click of a double-click nor a key held down goes on to a question that came up in between. */
@@ -35,11 +58,13 @@ const oncePerPress = (act: () => void): Pick<React.ComponentProps<'button'>, 'on
  * A needs_you item's question: the words, a button per quick reply, and a box for an answer in
  * the user's own words. Answering sends it to main, which moves the item back to working.
  */
-export function ItemAskBox({ owner, checklistId, itemId, ask, askedBy, onAnswer, reading = false, onEscape }: ItemAskBoxProps) {
+export function ItemAskBox({ owner, checklistId, itemId, ask, askedBy, onAnswer, onRead, reading = false, onEscape }: ItemAskBoxProps) {
     const key = answerKey(owner, checklistId, itemId)
     const { text, status } = answerDrafts.use(key)
     const { sending, error } = status
     const question: QuestionId = ask.id ?? ask.at
+    const markRead = onRead ?? (owner ? undefined : (read: boolean) => window.api.markChecklistQuestionRead(checklistId, itemId, read, ask.id))
+    const { read, asking, toggle, problem } = useAskRead(ask, markRead)
 
     const deliver = (words: string): Promise<Answered> =>
         (onAnswer ? onAnswer(words.trim()) : window.api.answerChecklistItem(checklistId, itemId, words.trim(), ask.id)).catch((): Answered => ({ ok: false, message: 'Could not send the answer.' }))
@@ -89,14 +114,30 @@ export function ItemAskBox({ owner, checklistId, itemId, ask, askedBy, onAnswer,
     }
 
     return (
-        <div data-testid="checklist-item-ask" className="mt-1 rounded border border-amber-500/30 bg-amber-500/5 px-2 py-1.5">
-            <p data-testid="checklist-item-ask-text" className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words text-[11px] leading-4 text-amber-100">
-                {ask.text}
-            </p>
+        <div data-testid="checklist-item-ask" data-read={read} className={clsx('mt-1 rounded border px-2 py-1.5', read ? 'border-ds-line bg-white/5' : 'border-amber-500/30 bg-amber-500/5')}>
+            <div className="flex items-start gap-2">
+                <p data-testid="checklist-item-ask-text" className={clsx('flex-1 min-w-0 max-h-32 overflow-y-auto whitespace-pre-wrap break-words text-[11px] leading-4', markRead && 'py-1.5', read ? 'text-ds-ink' : 'text-amber-100')}>
+                    {ask.text}
+                </p>
+                {markRead && (
+                    <Button
+                        iconOnly
+                        data-testid="checklist-item-ask-read"
+                        aria-label={read ? 'Mark as unread' : 'Mark as read'}
+                        title={read ? 'Read — still here to answer. Press to mark as unread' : 'Mark as read — it stays here to answer'}
+                        aria-busy={asking || undefined}
+                        className={clsx('-mr-1', read && 'bg-white/10', asking && 'opacity-60')}
+                        onMouseDown={(e) => e.preventDefault()}
+                        {...oncePerPress(() => void toggle())}
+                    >
+                        <Check aria-hidden />
+                    </Button>
+                )}
+            </div>
             {reading && <p data-testid="checklist-item-ask-reading" className="mt-0.5 text-[10px] text-gray-500">Reading the rest of the question…</p>}
             {askedBy && <p className="mt-0.5 text-[10px] text-gray-500">asked by {askedBy}</p>}
             {ask.replies.length > 0 && (
-                <div className="flex flex-wrap gap-1 mt-1.5">
+                <div className="flex flex-wrap gap-1 mt-2">
                     {ask.replies.map((reply) => (
                         <button
                             key={reply}
@@ -139,6 +180,7 @@ export function ItemAskBox({ owner, checklistId, itemId, ask, askedBy, onAnswer,
                 </button>
             )}
             {error && <p className="mt-1 text-[10px] text-red-300">{error}</p>}
+            {problem && <p role="alert" className="mt-1 text-ds-meta text-ds-danger">{problem}</p>}
             <MaybeSent keyOf={key} question={question} />
         </div>
     )

@@ -14,7 +14,8 @@ export interface BotItemView {
     text: string
     state: ItemState
     wait: string | null
-    ask: { id: string | null; text: string; replies: string[]; at: number } | null
+    /** `readAt`: when the person marked it read, null while unread. Absent: its Mac's app is from before that. */
+    ask: { id: string | null; text: string; replies: string[]; at: number; readAt?: number | null } | null
     answer: { text: string; at: number } | null
     /** When it was done or canceled (canceled: the last change), else null. */
     closedAt: number | null
@@ -73,7 +74,7 @@ export function botItemsOf(checklists: readonly Checklist[], bot: string): BotIt
                 text: item.text,
                 state,
                 wait: item.wait ?? null,
-                ask: item.ask ? { id: item.ask.id ?? null, text: item.ask.text, replies: item.ask.replies, at: item.ask.at } : null,
+                ask: item.ask ? { id: item.ask.id ?? null, text: item.ask.text, replies: item.ask.replies, at: item.ask.at, readAt: item.ask.readAt ?? null } : null,
                 answer: item.answer ? { text: item.answer.text, at: item.answer.at } : null,
                 closedAt: item.doneAt ?? (state === 'canceled' ? item.updatedAt ?? null : null)
             })
@@ -134,7 +135,7 @@ export function parseRemoteBotItems(body: unknown, bot: string): BotItemView[] {
             state,
             wait: text(item.wait, ITEM_WORK_LIMITS.wait),
             ask: ask && askText !== null
-                ? { id: typeof ask.id === 'string' && ID.test(ask.id) ? ask.id : null, text: askText, replies, at: time(ask.at) ?? 0 }
+                ? { id: typeof ask.id === 'string' && ID.test(ask.id) ? ask.id : null, text: askText, replies, at: time(ask.at) ?? 0, ...('readAt' in ask ? { readAt: time(ask.readAt) } : {}) }
                 : null,
             answer: answer && answerText !== null ? { text: answerText, at: time(answer.at) ?? 0 } : null,
             closedAt: state === 'done' ? time(item.doneAt) : state === 'canceled' ? time(item.updatedAt) : null

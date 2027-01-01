@@ -513,6 +513,8 @@ export interface BotView extends BotProfile {
     /** Checklist items assigned to it that are not done or canceled. */
     openItems: number
     needsYou: number
+    /** Of those, the questions the person marked read: answerable, but not waiting for a look. */
+    needsYouRead?: number
     /** MEMORY.md's size and its last tidy-up; null when the home's files could not be read (a link). */
     memory: BotMemoryView | null
 }

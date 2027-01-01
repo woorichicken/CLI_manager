@@ -455,6 +455,10 @@ declare global {
             updateChecklistItem: (id: string, itemId: string, patch: { text?: string; done?: boolean }) => Promise<boolean>
             removeChecklistItem: (id: string, itemId: string) => Promise<boolean>
             setChecklistItemWork: (id: string, itemId: string, patch: { assignee?: string | null; status?: string; due?: string | null; dueSeen?: string | null }) => Promise<{ ok: true } | { ok: false; message: string; changed?: true }>
+            /** A question is read (it stops counting as waiting for a look, and can still be answered), or unread again. */
+            markChecklistQuestionRead: (id: string, itemId: string, read: boolean, askId?: string) => Promise<{ ok: true } | { ok: false; message: string }>
+            /** The same on the Mac the bot is on. */
+            markRemoteBotQuestionRead: (hostId: string, checklistId: string, itemId: string, read: boolean, askId?: string | null) => Promise<RemoteBotActionResult>
             reopenChecklistQuestion: (id: string, itemId: string, answerId: string) => Promise<{ ok: true } | { ok: false; message: string }>
             answerChecklistItem: (id: string, itemId: string, text: string, askId?: string, anyway?: boolean | 'record') => Promise<{ ok: true } | { ok: false; message: string }>
             listBots: () => Promise<{ root: string; bots: BotView[] }>

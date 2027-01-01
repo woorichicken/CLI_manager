@@ -892,6 +892,10 @@ export class ControlApiServer {
                     const { wake } = service.startWakeAfterAnswer(params.checklist, typeof body.itemId === 'string' ? body.itemId : params.item, client, caller)
                     return { checklist: service.getChecklist(params.checklist), wake }
                 })),
+                route('POST', '/v1/checklists/:checklist/items/:item/read', ({ params, body }) => {
+                    const checklist = service.markChecklistQuestionRead(params.checklist, params.item, { read: body.read, itemId: body.itemId, askId: body.askId })
+                    return { checklist }
+                }),
                 route('DELETE', '/v1/checklists/:checklist/items/:item', onRev(itemNow, ({ params }) => ({
                     checklist: service.removeChecklistItem(params.checklist, params.item)
                 })))

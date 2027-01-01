@@ -114,7 +114,8 @@ test.describe('a bot', () => {
 
     test('a refresh with the same bots is the same list', () => {
         const a: BotView[] = [{ name: 'x', home: '/b/x', sessionId: null, openItems: 1, needsYou: 0, memory: null }]
-        expect(sameBots(a, [{ ...a[0], openItems: 9 }])).toBe(true)
+        expect(sameBots(a, [{ ...a[0] }])).toBe(true)
+        for (const count of ['openItems', 'needsYou', 'needsYouRead'] as const) expect(sameBots(a, [{ ...a[0], [count]: 9 }]), count).toBe(false)
         const memory = { lines: 4, tidiedAt: null, canUndo: false, changedSinceTidy: false, lastRefusal: null }
         expect(sameBots(a, [{ ...a[0], memory }])).toBe(false)
         expect(sameBots([{ ...a[0], memory }], [{ ...a[0], memory: { ...memory, tidiedAt: 5, canUndo: true } }])).toBe(false)

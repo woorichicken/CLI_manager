@@ -1834,6 +1834,11 @@ export interface ChecklistItemAsk {
     at: number
     /** The session that asked (X-Caller-Session). */
     by?: string
+    /**
+     * When the person marked it read: it no longer counts as waiting for a look, and can still be answered. A new question
+     * starts unread. Null: unread, as another Mac says it; absent there, its app does not know of it.
+     */
+    readAt?: number | null
 }
 
 // ---------------------------------------------------------------------------

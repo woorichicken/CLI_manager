@@ -272,7 +272,7 @@ test.describe('T617 bots', () => {
         }
         expect(h.sessions[1].bot).toBeUndefined()
         expect(h.bots.list().bots).toEqual([
-            { name: 'ops', home: path.join(h.root, 'ops'), homeWorkspacePaths: [], sessionId: 'a', openItems: 0, needsYou: 0, memory: { lines: 0, tidiedAt: null, canUndo: false, changedSinceTidy: false, lastRefusal: null } }
+            { name: 'ops', home: path.join(h.root, 'ops'), homeWorkspacePaths: [], sessionId: 'a', openItems: 0, needsYou: 0, needsYouRead: 0, memory: { lines: 0, tidiedAt: null, canUndo: false, changedSinceTidy: false, lastRefusal: null } }
         ])
         await expect(h.bots.setSessionBot('zz', null)).rejects.toMatchObject({ status: 404 })
         expect(await h.bots.setSessionBot('a', null)).toEqual({ sessionId: 'a', bot: null })

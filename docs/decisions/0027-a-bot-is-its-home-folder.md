@@ -3,7 +3,7 @@ description: When changing what a bot is, where bots show in the app (the sideba
 authority: Rationale for bots as home folders — the folder on the machine it lives on is the source of truth, the app keeps only which session is a bot's
 status: proposed
 owner: maintainer
-last-reviewed: 2026-12-27
+last-reviewed: 2027-01-01
 ---
 
 # 0027. A bot is its home folder; the app keeps only which session is a bot's
@@ -121,7 +121,7 @@ showed the number and nothing to answer it with.
 | Where | A list beside the bot's row (a portal, like the inbox), opened from the count on the row — amber while items wait on the person, grey with only open ones, none without; a bot with only done items from its menu's **Items…**. The row's press still talks to the bot (PR 7), and nothing opens under it: the sidebar is 256 px and the section at most 40% of it, too small for a question and five quick replies. Esc or a press outside closes it and gives the keys back to the count. At 390 px it stays in the window |
 | What | **Needs you** — each question (asked longest ago first) with its quick replies and a box for the person's own words · **Up next** — working, then waiting (with what it waits on), then planned · **Recently done** — the last three done or canceled, «and N more». Each line: its number in its checklist, its words, the checklist. The same parts from both sources (`src/shared/botItems.ts`) |
 | This Mac's bots | Read from the window's checklists — nothing new is asked of main. An answer goes the Checklists tab's way (`answerChecklistItem` with the question's id), so it moves the item back to working and tells the bot (Answers, above). A line opens its checklist in the Checklists tab |
-| A bot on another Mac | Read from that Mac: `GET /v1/checklist-items?assignee=bot:<name>` through `RemoteControlApi` (done ones too — the list keeps the last few), each item checked again here (ids, states, lengths, at most 500). Only while its list is open: once as it opens, then as the bots are (every 20 s while the window is in front, and on focus); a closed list asks nothing. One read a bot at a time; a failed read keeps the last items with why. With this Mac's Control API off nothing is asked. An answer goes to that Mac's `POST /v1/checklists/:id/items/:item/answer` with the item and question ids — that Mac moves the item and wakes its bot; a question asked again there meanwhile refuses the answer, and its words show under the box. A timeout or a lost answer is «may or may not have gone»: the list and the count are read again before anything is resent. A line there opens nothing (that Mac's checklists are not here) |
+| A bot on another Mac | Read from that Mac: `GET /v1/checklist-items?assignee=bot:<name>` through `RemoteControlApi` (done ones too — the list keeps the last few), each item checked again here (ids, states, lengths, at most 500). Only while its list is open: once as it opens, then as the bots are (every 20 s while the window is in front, and on focus); a closed list asks nothing. One read a bot at a time, except that marking a question read or unread starts a new one rather than wait for one asked before it; a failed read keeps the last items with why. With this Mac's Control API off nothing is asked. An answer goes to that Mac's `POST /v1/checklists/:id/items/:item/answer` with the item and question ids — that Mac moves the item and wakes its bot; a question asked again there meanwhile refuses the answer, and its words show under the box. A timeout or a lost answer is «may or may not have gone»: the list and the count are read again before anything is resent. A line there opens nothing (that Mac's checklists are not here) |
 | The phone | A bot row's counts open its sheet: the questions, answered there, and Up next to read (0009, 2026-12-18 and 2026-12-23) |
 
 ### Two counts, and parts that fold (2026-12-23)
@@ -290,3 +290,27 @@ other Macs' alike.
 - A sleeping bot is reached from the Bots tab (View ▾ › Bots), every Mac's. Work's find has this Mac's only.
 
 If people keep turning the switch on, make it the default again.
+
+## Amendment 2027-01-01 — a question can be marked read (19a6e1b7)
+
+The person, at the yellow count on a bot's row: 「확인했음 버튼이 있으면 좋을듯함.」 What the bot asked was something for the
+person to do within a month. It had been read, there was nothing to answer yet, and the count stayed yellow.
+
+- **A check on each question**, the inbox's, at the card's top right: read, and unread again on a second press. Only the count
+  changes. The item stays `needs_you`, the question can be answered, and the bot is told nothing.
+- **It is kept on the question** (`ask.readAt`), on the Mac the checklist is on. So every Mac shows it, and a question asked
+  again is a new one that nobody has looked at, in the same words too.
+- **Yellow is for what nobody looked at.** With some read a row's count is of the rest. With all read it stays there, grey,
+  with how many there are: they still wait for an answer. The sums and the header's dot have nothing to say then and go.
+  Words (the bot's menu, the Bots tab's line) say all of them.
+- **Which count the unread.** Rows, which turn grey: the bot's, in the sidebar, the Bots tab and on the phone, and the
+  Checklists tab's. Sums, which go: «Bots» over the section, here and on the phone, the closed sidebar, the header's dot.
+- **Which count the cards under them,** read or not: «Needs you (N)» in a bot's items list, which on the Mac is
+  yellow while one of them is unread and on the phone has one quiet colour, and Work's «Waiting for you». They are lists to
+  answer from, and a card read there stays in its place.
+- **A bot that is asleep stays listed** while a question of it is not answered, read or not. Marking one read would
+  otherwise take the row away.
+- **An older app on the bot's Mac** does not say `readAt`, and no button is drawn. Asked all the same, it has no such route,
+  and the person is told that nothing was changed. A Mac that hears of the bot's only through an older app does not get the
+  mark, nor its being taken off, and updating that app does not bring it: the next press on the bot's Mac, or the next
+  question, does.

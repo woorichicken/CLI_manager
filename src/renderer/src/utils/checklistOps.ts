@@ -24,6 +24,8 @@ export interface ChecklistOps {
     assign(itemId: string, assignee: string | null, seen?: string): Promise<ChecklistOpResult>
     setItemDue(itemId: string, due: string | null, seen?: string): Promise<ChecklistOpResult>
     answer(itemId: string, text: string, askId?: string): Promise<ChecklistOpResult>
+    /** The question is read, or unread again. It changes nothing of the item, so it is compared with the question alone. */
+    markRead(itemId: string, read: boolean, askId?: string): Promise<ChecklistOpResult>
     /** The revisions as they are on screen now; undefined on this Mac, where a change is in at once. */
     seen(): string | undefined
     headSeen(): string | undefined
@@ -77,6 +79,7 @@ function here(id: string, say: (problem: string | null) => void): ChecklistOps {
             return answer.ok ? { ok: true, rev: due ?? '' } : answer
         },
         answer: (itemId, text, askId) => window.api.answerChecklistItem(id, itemId, text, askId),
+        markRead: (itemId, read, askId) => window.api.markChecklistQuestionRead(id, itemId, read, askId),
         seen: () => undefined,
         headSeen: () => undefined,
         itemSeen: () => undefined,
@@ -98,7 +101,7 @@ interface Seen {
 const WITHOUT_DUES = Symbol('no item deadlines there')
 type Said = string | typeof WITHOUT_DUES
 
-function there(list: HeaderChecklist, seen: Seen, say: (problem: Said | null) => void, wait: (key: string, on: boolean) => void, refresh: () => void): ChecklistOps {
+function there(list: HeaderChecklist, seen: Seen, say: (problem: Said | null) => void, wait: (key: string, on: boolean) => void, refresh: () => void, marked: (itemId: string, askId: string | undefined, read: boolean) => void): ChecklistOps {
     const { mac } = list.other!
     const ask = async (edit: ChecklistEdit, rev?: string): Promise<ChecklistOpResult> => {
         say(null)
@@ -133,6 +136,12 @@ function there(list: HeaderChecklist, seen: Seen, say: (problem: Said | null) =>
         removeItem: (itemId) => guarded({ kind: 'remove-item', itemId }, seen.itemRevs[itemId]),
         assign: (itemId, assignee, from = seen.itemRevs[itemId]) => guarded({ kind: 'item', itemId, assignee }, from),
         setItemDue: (itemId, due, from = seen.itemRevs[itemId]) => guarded({ kind: 'item', itemId, due }, from),
+        markRead: async (itemId, read, askId) => {
+            const result = await window.api.editOwnerChecklist(mac.id, list.id, { kind: 'read', itemId, read, askId })
+            if (result.ok) marked(itemId, askId, read)
+            refresh()
+            return result.ok ? { ok: true } : result
+        },
         answer: (itemId, text, askId) => guarded({ kind: 'answer', itemId, text, askId }, seen.itemRevs[itemId]),
         seen: () => seen.rev,
         headSeen: () => seen.headRev,
@@ -160,8 +169,8 @@ export function useChecklistOps(list: HeaderChecklist | null): ChecklistInPanel 
     const mac = list?.other?.mac
     const askable = !!mac?.direct && mac.reachable && !mac.older
     const of = mac && list ? `${mac.id}/${list.id}` : null
-    // the copy as it is now: the whole one is read again when any part of it changed
-    const key = list?.other ? JSON.stringify([of, list.other.rev, list.other.itemRevs, again]) : null
+    // the copy as it is now: the whole one is read again when any part of it changed — a question marked read changes no revision
+    const key = list?.other ? JSON.stringify([of, list.other.rev, list.other.itemRevs, list.items.filter((item) => item.ask?.readAt).map((item) => item.id), again]) : null
     const alive = useRef(true)
     useEffect(() => {
         alive.current = true
@@ -220,7 +229,12 @@ export function useChecklistOps(list: HeaderChecklist | null): ChecklistInPanel 
         return there(
             list, view.seen, say,
             (what, on) => alive.current && setAsked((kept) => new Set(on ? [...kept, `${of} ${what}`] : [...kept].filter((entry) => entry !== `${of} ${what}`))),
-            () => alive.current && setAgain((n) => n + 1)
+            () => alive.current && setAgain((n) => n + 1),
+            // as its Mac took it, until the whole one is read again
+            (itemId, askId, read) => alive.current && setRead((kept) => kept && {
+                ...kept,
+                whole: { ...kept.whole, checklist: { ...kept.whole.checklist, items: kept.whole.checklist.items.map((item) => (item.id === itemId && item.ask && item.ask.id === askId ? { ...item, ask: { ...item.ask, readAt: read ? Date.now() : null } } : item)) } }
+            })
         )
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [id, of, view])

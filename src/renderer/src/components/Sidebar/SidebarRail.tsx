@@ -9,7 +9,7 @@ import { useChecklists } from '../../hooks/useChecklists'
 import { usePhoneState } from '../../hooks/usePhoneState'
 import { useRemoteBots } from '../../hooks/useRemoteBots'
 import { useScreenStatusCounts } from '../../hooks/useSessionScreenStatus'
-import { botItems, needsYouCount } from '../../utils/bots'
+import { botItems, unreadCount, unreadOf } from '../../utils/bots'
 import { useShortcutHint } from '../../utils/shortcutHints'
 
 /** Pages that open as a tab; the rail stays. One line per page. */
@@ -89,8 +89,8 @@ export function SidebarRail({ onOpen, onSearch, inboxSlot, activePageId, session
     const questions = useMemo(() => {
         if (!showBots) return 0
         const items = botItems(checklists)
-        const here = bots.reduce((sum, bot) => sum + needsYouCount(items, bot.name), 0)
-        return remoteHosts.reduce((sum, host) => sum + host.bots.reduce((count, bot) => count + (hiddenBots.includes(remoteBotKey(host.hostId, bot.name)) ? 0 : bot.needsYou), 0), here)
+        const here = bots.reduce((sum, bot) => sum + unreadCount(items, bot.name), 0)
+        return remoteHosts.reduce((sum, host) => sum + host.bots.reduce((count, bot) => count + (hiddenBots.includes(remoteBotKey(host.hostId, bot.name)) ? 0 : unreadOf(bot)), 0), here)
     }, [showBots, checklists, bots, remoteHosts, hiddenBots])
     return (
         <nav aria-label="Sidebar, closed" data-testid="sidebar-rail" className="glass-panel m-2 rounded-lg flex flex-col shrink-0 overflow-hidden w-[72px]">

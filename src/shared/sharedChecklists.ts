@@ -11,6 +11,12 @@ export const CHECKLIST_TAGS_FEATURE = 'checklist-tags'
 export const CHECKLIST_ITEM_DUE_FEATURE = 'checklist-item-due'
 export const CHECKLIST_ITEM_DUE_UNSUPPORTED = 'Update CLI Manager on the other Mac to give checklist items a deadline. Nothing was changed.'
 
+export const CHECKLIST_READ_UNSUPPORTED = 'Update CLI Manager on the other Mac to mark its questions as read. Nothing was changed.'
+/** That Mac's app has no such route: it is from before questions could be marked read. */
+export function isOlderForRead(path: string, answer: { code?: string }): boolean {
+    return answer.code === 'no_route' && /\/items\/[^/]+\/read$/.test(path.split('?')[0])
+}
+
 /** A POST that gives an item a deadline, or takes it off: an app that does not know the field drops it and answers OK. */
 export function carriesItemDue(path: string, body: unknown): boolean {
     const [, route, list, items, item, more] = path.split('?')[0].split('/').filter(Boolean)
@@ -63,3 +69,4 @@ export type ChecklistEdit =
     | { kind: 'item'; itemId: string; text?: string; done?: boolean; assignee?: string | null; due?: string | null }
     | { kind: 'remove-item'; itemId: string }
     | { kind: 'answer'; itemId: string; text: string; askId?: string }
+    | { kind: 'read'; itemId: string; read: boolean; askId?: string }

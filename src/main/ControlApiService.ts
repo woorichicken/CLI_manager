@@ -107,7 +107,7 @@ import { checklistHeadRev, checklistItemRev, checklistRev, loopRev } from './sha
 import { ITEM_CHANGED_CODE, type OwnerCallResult, type OwnerRequest } from './OwnerCalls'
 import { CHECKLIST_TAGS_UNSUPPORTED, readOwnerChecklist, type ChecklistElsewhere } from './SharedChecklists'
 import { isItemDuePast, localMinute } from '../shared/itemDue'
-import { carriesItemDue, CHECKLIST_ITEM_DUE_FEATURE, CHECKLIST_ITEM_DUE_UNSUPPORTED, CHECKLIST_STAR_FEATURE, CHECKLIST_STAR_UNSUPPORTED, CHECKLIST_TAGS_FEATURE, hasFeature, isChecklistStarOnly, type ChecklistRevs } from '../shared/sharedChecklists'
+import { carriesItemDue, CHECKLIST_ITEM_DUE_FEATURE, CHECKLIST_ITEM_DUE_UNSUPPORTED, CHECKLIST_STAR_FEATURE, CHECKLIST_STAR_UNSUPPORTED, CHECKLIST_TAGS_FEATURE, CHECKLIST_READ_UNSUPPORTED, hasFeature, isChecklistStarOnly, isOlderForRead, type ChecklistRevs } from '../shared/sharedChecklists'
 import { LoopLaunchError, type LoopLauncher } from './LoopLauncher'
 import type { ReadRequest } from '../shared/sharedInbox'
 import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
@@ -747,7 +747,8 @@ export interface ApiChecklistItem {
     due: string | null
     /** Open, and its deadline has passed on this Mac's clock. */
     overdue: boolean
-    ask: { id: string | null; text: string; replies: string[]; at: string; by: string | null; byName: string | null } | null
+    /** `readAt`: when the person marked it read, null while unread. An older app does not say. */
+    ask: { id: string | null; text: string; replies: string[]; at: string; by: string | null; byName: string | null; readAt: string | null } | null
     answer: { text: string; at: string; client: string; recordedInSession?: true; wake: ApiItemWake | null } | null
     updatedAt: string | null
 }
@@ -4943,16 +4944,35 @@ export class ControlApiService {
                 throw new ControlApiError(400, 'bad_request', `${key} must be a non-empty string`)
             }
         }
-        const target = this.requireChecklist(ref)
-        const itemId = this.requireItem(target, itemRef)
-        // A number names whatever item is at that place now: an item removed above moves the rest up.
-        if (expect.itemId !== undefined && expect.itemId !== itemId) {
-            throw new ControlApiError(409, 'item_changed', `Item ${String(itemRef)} of "${target.title}" is another item now — read the checklist again.`)
-        }
+        const { target, itemId } = this.expectedItem(ref, itemRef, expect.itemId)
         const result = this.deps.checklists.answerItem(target.id, itemId, answer.text, client, Date.now(), expect.askId as string | undefined, expect.anyway, expect.recordOnly)
         if (result === 'missing') throw new ControlApiError(404, 'item_not_found', `No item ${String(itemRef)} in "${target.title}".`)
         if (!result.ok) throw this.workError(result)
         return this.describeChecklist(result.checklist)
+    }
+
+    /** The question of a needs_you item is read, or unread again: only what counts as waiting for a look changes. */
+    markChecklistQuestionRead(ref: string, itemRef: unknown, input: { read?: unknown; itemId?: unknown; askId?: unknown } = {}): ApiChecklist {
+        const { read = true, itemId: expectedItem, askId } = input
+        if (typeof read !== 'boolean') throw new ControlApiError(400, 'bad_request', 'read must be true or false')
+        for (const [key, value] of Object.entries({ itemId: expectedItem, askId })) {
+            if (value !== undefined && (typeof value !== 'string' || !value)) throw new ControlApiError(400, 'bad_request', `${key} must be a non-empty string`)
+        }
+        const { target, itemId } = this.expectedItem(ref, itemRef, expectedItem)
+        const result = this.deps.checklists.markAskRead(target.id, itemId, read, askId as string | undefined)
+        if (result === 'missing') throw new ControlApiError(404, 'item_not_found', `No item ${String(itemRef)} in "${target.title}".`)
+        if (!result.ok) throw this.workError(result)
+        return this.describeChecklist(result.checklist)
+    }
+
+    /** A number names whatever item is at that place now: an item removed above moves the rest up. */
+    private expectedItem(ref: string, itemRef: unknown, expected: unknown): { target: Checklist; itemId: string } {
+        const target = this.requireChecklist(ref)
+        const itemId = this.requireItem(target, itemRef)
+        if (expected !== undefined && expected !== itemId) {
+            throw new ControlApiError(409, 'item_changed', `Item ${String(itemRef)} of "${target.title}" is another item now — read the checklist again.`)
+        }
+        return { target, itemId }
     }
 
     /**
@@ -5044,6 +5064,7 @@ export class ControlApiService {
             }
         }
         const result = request.method === 'GET' ? await this.deps.readOwner(there.macId, request.path) : await this.deps.askOwner(there.macId, request as OwnerRequest)
+        if (!result.ok && isOlderForRead(request.path, result)) throw new ControlApiError(409, 'needs_update', CHECKLIST_READ_UNSUPPORTED)
         if (!result.ok) throw new ControlApiError(result.status ?? (result.why === 'unreachable' || result.why === 'unknown' ? 502 : 409), result.code ?? `owner_${result.why}`, result.message)
         return { body: result.body }
     }
@@ -5157,7 +5178,7 @@ export class ControlApiService {
             due: item.due ?? null,
             overdue: !!item.due && !isItemClosed(item) && isItemDuePast(item.due, localMinute()),
             ask: item.ask
-                ? { id: item.ask.id ?? null, text: item.ask.text, replies: item.ask.replies, at: iso(item.ask.at), by: item.ask.by ?? null, byName: item.ask.by ? names.sessions.get(item.ask.by) ?? null : null }
+                ? { id: item.ask.id ?? null, text: item.ask.text, replies: item.ask.replies, at: iso(item.ask.at), by: item.ask.by ?? null, byName: item.ask.by ? names.sessions.get(item.ask.by) ?? null : null, readAt: item.ask.readAt ? iso(item.ask.readAt) : null }
                 : null,
             answer: item.answer
                 ? {
