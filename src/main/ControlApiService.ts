@@ -909,7 +909,7 @@ export interface ControlApiDeps {
     watchCodexStart?: (sessionId: string, baseCommand: string) => void
     forkConversation?: (sessionId: string, request: ChatForkRequest, aiClient: string) => Promise<ChatForkResult>
     noteSessionRead?: (sessionId: string, caller?: string) => void
-    lastTurnError?: (sessionId: string) => string | null
+    lastTurnError?: (sessionId: string, notBefore?: number) => string | null
     noteApiInput?: (sessionId: string, text: string, origin: { caller?: string; client?: string }, at: number) => void
     hasOtherApiInput?: (sessionId: string, caller: string) => boolean
     apiInputs?: (sessionId: string) => readonly ApiInputEntry[]
@@ -5555,6 +5555,8 @@ export class ControlApiService {
         const connectedAt = remote ? this.deps.remoteConnection?.(sessionId)?.since ?? 0 : 0
         const recentOutput = Date.now() - Math.max(lastActivity, connectedAt) < quietMs
         const hookRunning = hookSaysRunning(hook, { idleBox: this.deps.mirror.showsIdleInputBox(sessionId) }, Date.now())
+            // Claude Code 2.1.358 calls StopFailure, not Stop, for a failed turn, and its usage-limit window covers the input box
+            && !(this.deps.mirror.asksQuestion(sessionId) && this.deps.lastTurnError?.(sessionId, hook?.at))
         if (recentOutput || this.deps.mirror.showsBusy(sessionId) || hookRunning) {
             return 'busy'
         }

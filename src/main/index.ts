@@ -1573,7 +1573,7 @@ const controlApiService: ControlApiService = new ControlApiService({
         entry.from !== caller && entry.client !== FINISHED_CLIENT &&
         !(caller && entry.client === 'notice' && entry.windowNotice === true && entry.from === undefined)),
     noteSessionRead: (sessionId, caller) => finishedSessions?.noteRead(sessionId, caller),
-    lastTurnError: (sessionId) => lastTurnApiError(sessionId),
+    lastTurnError: (sessionId, notBefore) => lastTurnApiError(sessionId, notBefore),
     noteApiInput: (sessionId, text, origin, at) => {
         noteApiInput(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at)
         finishedSessions?.noteInput(sessionId, origin.caller, at)
@@ -2934,7 +2934,7 @@ function claudeSessionFor(id: string): { cliSessionId: string; cwd: string; clau
 }
 // a red dot after a turn that ended on an API error (fb-1123 3239a243): from the Claude transcript's last turn.
 // The sidebar's poller and the phone's (its list's dot and alerts) ask the same function.
-const lastTurnApiError = (terminalId: string): string | null => {
+const lastTurnApiError = (terminalId: string, notBefore = 0): string | null => {
     const session = claudeSessionFor(terminalId)
     if (!session) return null
     const miss = apiErrorMisses.get(session.cliSessionId)
@@ -2950,6 +2950,7 @@ const lastTurnApiError = (terminalId: string): string | null => {
     }
     if (!backingOff) apiErrorMisses.delete(session.cliSessionId)
     const error = apiErrorTails.read(file)
+    if (error && apiErrorTails.failedAt(file) < notBefore) return null
     // back at the shell (Ctrl+C, /exit): the agent is not there to be retried — no red dot. A program in front
     // (the agent, resumed after a restart too) keeps it. A synchronous look at the pty, only when there is an error.
     if (!error) {
