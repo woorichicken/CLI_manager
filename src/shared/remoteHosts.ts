@@ -4,7 +4,7 @@
  * check and look up entries with the same rules.
  */
 import { AGENT_CLIS, type AgentCli } from './gettingStarted'
-import { type SshFailure, isValidClaudeAccountName, isValidRemoteCwd, isValidRemoteHost, parseSshUri } from './remoteSession'
+import { type SshFailure, isValidClaudeAccountName, isValidRemoteCwd, isValidRemoteHost, parseSshUri, setRemoteHostNames } from './remoteSession'
 
 export interface RemoteHost {
     id: string
@@ -83,6 +83,15 @@ export function remoteHostDestination(target: unknown): string | null {
     if (!USER_OR_HOST.test(host)) return null
     const uri = `ssh://${user ? `${user}@` : ''}${host}:${port}`
     return parseSshUri(uri) ? uri : null
+}
+
+/** Each entry by the destination a session on it is stored with; of two for one Mac, the one its sessions are listed through. */
+export function nameRemoteHosts(hosts: ReadonlyArray<Pick<RemoteHost, 'target' | 'name' | 'enabled' | 'runsCliManager'>>): void {
+    const lists = ({ enabled, runsCliManager }: Pick<RemoteHost, 'enabled' | 'runsCliManager'>): number => Number(enabled && runsCliManager === true)
+    setRemoteHostNames([...hosts].sort((a, b) => lists(b) - lists(a)).flatMap(({ target, name }) => {
+        const destination = remoteHostDestination(target)
+        return destination ? [{ target: destination, name }] : []
+    }))
 }
 
 /** Why an entry cannot be saved, or null. */

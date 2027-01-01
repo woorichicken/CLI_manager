@@ -2,7 +2,8 @@ import React, { useLayoutEffect, useState, useEffect, useMemo, useRef, useCallba
 import { flushSync } from 'react-dom'
 import { endPickingOutside } from './utils/starred'
 import { SendCodeError } from './components/NewSessionDialog'
-import { setRemoteHostNames, type NewRemoteSessionRequest } from '../../shared/remoteSession'
+import type { NewRemoteSessionRequest } from '../../shared/remoteSession'
+import { nameRemoteHosts } from '../../shared/remoteHosts'
 import { withoutWorkspace } from '../../shared/worktreeRows'
 import { SessionLabelsHost } from './components/Sidebar/SessionLabelsDialog'
 import { StarWindow } from './components/StarWindow'
@@ -193,11 +194,11 @@ function App() {
     useEffect(() => {
         activeSessionIdRef.current = activeSession?.id ?? null
     }, [activeSession])
-    // what a Mac of the group is called, for every place that shows where a session runs
+    // what a host is called, for every place that shows where a session runs
     const [, setHostNamesRead] = useState(0)
     useEffect(() => {
-        const read = (hosts: Parameters<typeof setRemoteHostNames>[0]): void => {
-            setRemoteHostNames(hosts)
+        const read = (hosts: Parameters<typeof nameRemoteHosts>[0]): void => {
+            nameRemoteHosts(hosts)
             setHostNamesRead((times) => times + 1)
         }
         void window.api.listRemoteHosts().then(read).catch(() => undefined)

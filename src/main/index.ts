@@ -41,7 +41,7 @@ import { createPullRequest, ripgrepJson } from './textCommands'
 import { CANCELLED_SEARCH, WindowSearches } from './contentSearch'
 import { TailscaleStatus } from './phone/tailscaleStatus'
 import { AddMac } from './group/AddMac'
-import { remoteHostLabel, setRemoteHostNames } from '../shared/remoteSession'
+import { remoteHostLabel } from '../shared/remoteSession'
 import { groupDir, ownDestinations, signInControlPath, signInHostKeys, writePrivate } from './group/groupFiles'
 import { GroupLogins } from './group/GroupLogins'
 import { MacGroup, type GroupDirectMac } from './group/MacGroup'
@@ -196,7 +196,7 @@ import { remoteTmuxSessionFor } from '../shared/remoteSession'
 import { RemoteCodeError, sendRemoteCode, stopCodeUploads } from './RemoteCode'
 import { remoteCodePreview } from './RemoteCodeSnapshot'
 import { normalizeRemoteTarget, validCodeId, type RemoteTarget } from '../shared/remoteSession'
-import { importableSshAliases, remoteHostDestination, resolveNewSessionHost, REMOTE_HOST_ERROR_TEXT, type RemoteHostClaudeAccount, type RemoteHostInput } from '../shared/remoteHosts'
+import { importableSshAliases, nameRemoteHosts, remoteHostDestination, resolveNewSessionHost, REMOTE_HOST_ERROR_TEXT, type RemoteHostClaudeAccount, type RemoteHostInput } from '../shared/remoteHosts'
 import { chooseRemoteClaudeAccount } from './remoteClaudeAccount'
 import { RemoteHostStore, REMOTE_HOSTS_CHANNEL } from './RemoteHostStore'
 import { LocalClaudeAccountSetting } from './LocalClaudeAccountSetting'
@@ -1043,7 +1043,7 @@ apiInputs.prune(((store.get('workspaces') as Workspace[] | undefined) ?? []).fla
 
 // Settings › Remote hosts (decision 0021): the app's own list, saved through its own IPC (never Settings' Save).
 const remoteHostStore = new RemoteHostStore(store, (hosts) => {
-    setRemoteHostNames(hosts)
+    nameRemoteHosts(hosts)
     broadcast(REMOTE_HOSTS_CHANNEL, hosts)
     // an entry turned off, retargeted or removed: its host's token leaves memory now, not at the next call
     remoteControlApi.hostsChanged()
@@ -1052,7 +1052,7 @@ const remoteHostStore = new RemoteHostStore(store, (hosts) => {
     if (sharedInbox && !sharedInbox.idle) showInbox()
     broadcast(MAC_GROUP_CHANNEL, null)
 })
-setRemoteHostNames(remoteHostStore.list())
+nameRemoteHosts(remoteHostStore.list())
 const localClaudeAccount = new LocalClaudeAccountSetting(store, (view) => broadcast(LOCAL_CLAUDE_ACCOUNT_CHANNEL, view))
 /** ssh's kept connections: short, a unix socket path is at most 104 bytes. Tests with a real ssh have their own. */
 const remoteSshControlDir = (process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH_CONTROL_DIR) || path.join('/tmp', `climanager-ssh-${os.userInfo().uid}`)
