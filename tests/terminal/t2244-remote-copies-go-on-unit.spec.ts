@@ -33,8 +33,14 @@ function setup(count: number, bytesEach: number, python = true) {
         return remote
     }
     const entry = (n: number): string => join(host.registry, `${1000 + n}.json`)
+    let replaced = 0
     return {
         ...host, answers, seen, connected, open,
+        /** Another file in its place. The one before stays beside it: Linux gives a deleted file's inode to the next. */
+        replace: (text: string): void => {
+            renameSync(host.transcript(0), join(host.box.root, `replaced-${replaced++}`))
+            writeFileSync(host.transcript(0), text)
+        },
         runs: (n: number, id: string): void => writeFileSync(entry(n), JSON.stringify({ sessionId: id, entrypoint: 'cli' })),
         runsNothing: (n: number): void => rmSync(entry(n)),
         text: (remote: RemoteTranscripts, n: number): string => readFileSync(remote.copyPath(host.ids[n]), 'utf8'),
@@ -83,8 +89,7 @@ for (const order of [[false, true], [true, false], [true, false, true], [false, 
             await remote.tick()
             for (const [n, python] of order.slice(1).entries()) {
                 files.push(Array.from({ length: 500 + n * 200 }, (_, i) => line(7 + n, i + 3 + n, 8192)).join(''))
-                writeFileSync(`${host.transcript(0)}.next`, files[files.length - 1])
-                renameSync(`${host.transcript(0)}.next`, host.transcript(0))
+                host.replace(files[files.length - 1])
                 host.answers(python)
                 for (let request = 0; request < 3; request++) {
                     await remote.tick()
@@ -143,10 +148,7 @@ for (const [what, before] of [['the shell had gone on with it', true], ['the she
     test(`T2244 a file replaced between two answers of the shell is copied anew once python is back (${what})`, async () => {
         const host = setup(1, MB / 2)
         const remote = host.open()
-        const replace = (seed: number, lines: number): void => {
-            writeFileSync(`${host.transcript(0)}.next`, Array.from({ length: lines }, (_, i) => line(seed, i + seed, 8192)).join(''))
-            renameSync(`${host.transcript(0)}.next`, host.transcript(0))
-        }
+        const replace = (seed: number, lines: number): void => host.replace(Array.from({ length: lines }, (_, i) => line(seed, i + seed, 8192)).join(''))
         try {
             expect(await ticks(remote, () => host.same(remote, 0))).toBe(true)
             host.answers(false)
@@ -163,39 +165,30 @@ for (const [what, before] of [['the shell had gone on with it', true], ['the she
     })
 }
 
-for (const [what, sameFile, restarted] of [
-    ['the same file', true, false],
-    ['another file with the same end, from the second request on', false, false],
-    ['the same file, after this app started anew', true, true],
-    ['another file, after this app started anew', false, true]
-] as const) {
-    test(`T2244 a copy's end that comes in pieces is compared piece by piece (${what})`, async () => {
-        const host = setup(1, 32 * 1024)
-        const { id } = host.conversation(0)
-        let remote = host.open()
-        /** What the sessions asked about before it leave of one request. */
-        const room = (bytes: number): void => void remote['budgets'].set('fakehost', bytes)
+for (const python of [true, false]) for (const [what, more, requests] of [['nothing new in them', 0, 2], ['a long backlog in each, one of them watched', 300 * 1024, 21]] as const) {
+    test(`T2244 after this app started anew, all ends are compared even if one request has no room for them (${what}, ${python ? 'python' : 'no python on the host'})`, async () => {
+        test.setTimeout(60_000)
+        const count = more ? 20 : 80
+        const host = setup(count, 16 * 1024, python)
+        const first = host.open()
         try {
-            expect(await ticks(remote, () => host.same(remote, 0))).toBe(true)
-            const first = readFileSync(host.transcript(0), 'utf8')
-            if (restarted) {
-                remote = host.open()
-                remote.remember('s0', host.conversation(0))
-            } else {
-                host.runsNothing(0)
+            expect(await ticks(first, () => host.ids.every((_, n) => host.same(first, n)))).toBe(true)
+            if (more) for (const [n] of host.ids.entries()) appendFileSync(host.transcript(n), line(n, 9_001, more))
+            host.connected.now = host.sessions(more ? host.ids[count - 1] : undefined)
+            const remote = host.open()
+            for (const [n, id] of host.ids.entries()) remote.remember(id, host.conversation(n))
+            let compared = 0
+            for (let request = 1; request <= requests && compared < count; request++) {
+                // the least a request is ever given: the host's own script shares it out
+                remote['budgets'].set('fakehost', 256 * 1024)
                 await remote.tick()
-                host.runs(0, id)
+                const now = host.ids.filter((id) => !remote['copies'].get(id)?.end).length
+                expect(now, `request ${request}`).toBeGreaterThan(compared)
+                compared = now
+                if (compared < count) expect(host.ids.filter((id) => remote['copies'].get(id)?.end).some((id) => remote.isCurrent(id)), 'current only when compared').toBe(false)
             }
-            room(1_500)
-            await remote.tick()
-            expect(remote.isCurrent('s0'), 'not compared to its end yet').toBe(false)
-            if (!sameFile) {
-                writeFileSync(`${host.transcript(0)}.next`, '#'.repeat(first.length - 8192) + first.slice(-8192) + line(0, 9_001, 300))
-                renameSync(`${host.transcript(0)}.next`, host.transcript(0))
-                await remote.tick()
-                room(MB)
-            }
-            expect(await ticks(remote, () => host.same(remote, 0) && remote.isCurrent('s0'), 4)).toBe(true)
+            expect(compared).toBe(count)
+            expect(await ticks(remote, () => host.ids.every((_, n) => host.same(remote, n)), 40)).toBe(true)
         } finally {
             await host.remove()
         }

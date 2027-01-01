@@ -44,9 +44,9 @@ An answer counts only while the session is attached to the terminal it was asked
 One request brings a bounded number of log bytes for all sessions of a host together (2026-12-24). Forty-eight sessions
 asked from the start came to 186 MB; at 1.2 MB/s the ssh was ended after 20 seconds, everything it had brought was
 thrown away, and the next request asked for the same. The bound follows the measured speed of the line so that a
-transfer lasts about a second (256 KiB to 16 MiB, first 1 MiB). Sessions whose Chat is open come first, then the
-others from the shortest backlog to the longest. An ssh is given up after 20 seconds of silence, not of work, and the frames
-that arrived whole before it ended are kept.
+transfer lasts about a second (256 KiB to 16 MiB, first 1 MiB). Sessions whose Chat is open come first, then those with an
+end to compare (below), which is of use only whole, then the others, each from the shortest backlog to the longest. An ssh is given up
+after 20 seconds of silence, not of work, and the frames that arrived whole before it ended are kept.
 
 On 2026-12-25, 30 polls in 45 seconds exited with SSH status 255 and no stdout. The cause is unknown.
 After two consecutive empty failures on a host's usual connection, send the **next** request once with
@@ -83,8 +83,9 @@ did tell it, were taken for another file's and dropped, and were asked for again
 every request, so the others got nothing. A copy now keeps the version Python last told and whether its last bytes came
 from the shell. When the shell and Python take turns, the first answer with something new is left unused and asked for
 once more with the copy's end, which is compared as after a restart. An answer with nothing new changes nothing. Two
-known versions that differ are two files even if their ends are the same. Bytes that do not go on from a copy, or would
-leave a hole in the file on disk, make it start over.
+known versions that differ are two files even if their ends are the same. A file that got the inode number of one
+deleted before, as Linux gives them out again, has its version, and is told from it by the end alone, as before. Bytes
+that do not go on from a copy, or would leave a hole in the file on disk, make it start over.
 
 While only the shell answers, a log replaced by a longer one is not noticed, and old and new words stand in one copy. A
 copy Python had told the version of comes anew once Python answers. One the shell began stays so, as before. In one case
@@ -95,8 +96,7 @@ measured and left out: with 80 sessions at 200 KB/s the ends alone filled every 
 
 The same restart had emptied every copy, because for a moment the host said that no conversation ran there. That answer,
 or a missing file, still empties what the Chat shows, but the bytes are set aside in a file beside the copy. When the
-same conversation comes back they are compared in the same way and gone on from; an end that comes in pieces, because other
-sessions took up the request, is compared piece by piece. Another conversation or the end of the
+same conversation comes back they are compared in the same way and gone on from. Another conversation or the end of the
 session removes them, and so does the next start of this app. An OpenCode snapshot comes anew, and so does a copy whose
 last bytes came from the shell: it may hold two files, which coming anew puts right.
 

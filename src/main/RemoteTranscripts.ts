@@ -557,17 +557,24 @@ export class RemoteTranscripts {
 
     private async syncHost(host: string, sessions: RemoteTranscriptSession[]): Promise<void> {
         const rows: (RemoteSyncRow & { pty: unknown })[] = []
-        // the shortest backlog first: a long one would take the whole request, time after time
-        const turn = (session: RemoteTranscriptSession): number => session.watched ? -1 : this.copies.get(session.sessionId)?.left ?? 0
-        for (const session of [...sessions].sort((a, b) => turn(a) - turn(b))) {
+        const copies = new Map(sessions.map(({ sessionId }) => {
+            const current = this.copies.get(sessionId) ?? this.leftCopy(sessionId)
+            return [sessionId, current?.aside ?? current]
+        }))
+        // an end to compare is of use only whole, so those go before the rest. Then the shortest backlog first: a long
+        // one would take the whole request, time after time
+        const turn = ({ sessionId, watched }: RemoteTranscriptSession): number[] => {
+            const copy = copies.get(sessionId)
+            return [watched ? 0 : copy?.end ? 1 : 2, copy?.left ?? 0]
+        }
+        for (const session of [...sessions].sort((a, b) => turn(a)[0] - turn(b)[0] || turn(a)[1] - turn(b)[1])) {
             if (this.pendingSnapshots.get(host)?.has(session.sessionId)) continue
             const tmux = remoteTmuxSessionFor(session.target, session.sessionId)
             if (!isValidTmuxName(tmux.name) || !SESSION_ID.test(session.sessionId)) continue
             const standing: Standing = this.standings.get(session.sessionId) ?? { heardAt: Date.now() }
             standing.opencodeHome = session.title === 'OpenCode' && (session.opencodeHome || standing.opencodeHome)
             this.standings.set(session.sessionId, standing)
-            const current = this.copies.get(session.sessionId) ?? this.leftCopy(session.sessionId)
-            const copy = current?.aside ?? current
+            const copy = copies.get(session.sessionId)
             const code = session.target.code
             rows.push({
                 ...(code && session.target.command && code.exitCode === undefined ? { code: { id: code.id, owner: code.owner } } : {}),
@@ -611,13 +618,11 @@ export class RemoteTranscripts {
             if (asked.conversation !== conversation || asked.agent !== agent || asked.offset !== offset || isAnother
                 || onDisk < offset + (end?.length ?? 0)) return this.startOver(frame)
             if (end) {
-                const came = Math.min(bytes.length, end.length)
-                if (offset + end.length > frame.size || !bytes.subarray(0, came).equals(end.subarray(0, came))) return this.startOver(frame)
-                if (came < end.length) {
-                    // the sessions before it left no room for all of it: the rest is compared with what comes next
-                    Object.assign(asked, { version: asked.version ?? version, offset: offset + came, end: end.subarray(came) })
-                    return this.noteLeft(sessionId, frame.size - asked.offset)
+                if (bytes.length < end.length && offset + bytes.length < frame.size) {
+                    asked.left = frame.size - offset
+                    return this.noteLeft(sessionId, asked.left)
                 }
+                if (!bytes.subarray(0, end.length).equals(end)) return this.startOver(frame)
                 offset += end.length
                 bytes = bytes.subarray(end.length)
             } else if (!bytes.length) {
