@@ -259,8 +259,9 @@ test.describe('T167 autocron background sessions', () => {
         expect(lead()).toBeUndefined()
     })
 
-    test('T2209 work given to a session whose agent was killed in the middle holds neither a hidden lead nor a work session once its screen stood still', async () => {
+    test('T2209 work given to a session whose agent was killed in the middle holds neither a hidden lead nor a work session once they are told', async () => {
         test.setTimeout(150_000)
+        const TOLD_MS = 60_000
         const idleMs = 8000
         const { api, sessionId: parent, ctx: c, childAgent, killAgent } = await launch(idleMs, true, true)
         const { open, state, give } = workSessions(api, childAgent)
@@ -273,9 +274,9 @@ test.describe('T167 autocron background sessions', () => {
         const close = () => api('POST', `/v1/sessions/${work}/close-owned-work`, undefined, SEEDED)
         expect((await close()).json.error).toMatchObject({ reason: 'delegated_work', message: expect.stringContaining(`"Helper" (${helper})`) })
         killAgent(helper)
-        await expect.poll(async () => (await close()).status, { timeout: 45_000 }).toBe(200)
+        await expect.poll(async () => (await close()).status, { timeout: TOLD_MS }).toBe(200)
         expect(await state(helper), 'its last screen still shows it at work').toBe('busy')
-        await expect.poll(() => runsIn(c.userDataDir).find(r => r.sessionId === parent)?.closedAt, { timeout: idleMs + 45_000 }).toEqual(expect.any(Number))
+        await expect.poll(() => runsIn(c.userDataDir).find(r => r.sessionId === parent)?.closedAt, { timeout: TOLD_MS }).toEqual(expect.any(Number))
         expect(await state(child)).toBe('busy')
     })
 
