@@ -130,3 +130,33 @@ test('T2182 a closed port opened straight in a new tab is tried again by Enter; 
         fs.rmSync(folder, { recursive: true, force: true })
     }
 })
+
+test('T2182 a page cut off half way that goes on in itself takes the address and the name', async () => {
+    test.setTimeout(120_000)
+    const server = http.createServer((_, response) => {
+        response.writeHead(200, { 'Content-Type': 'text/html', 'Content-Length': '9000' })
+        response.write('<title>Half a page</title><p>half</p>')
+        setTimeout(() => response.destroy(), 300)
+    })
+    const url = `${await listen(server)}/cut`
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t2182-'))
+    let ctx: LaunchResult | undefined
+    try {
+        ctx = await launchAppWithWorkspaces([{ id: 'ws', name: 'Project', path: folder, sessions: [{ id: 's', name: 'Shell' }] }], { settings: { showHomeWorkspace: false } })
+        const { page } = ctx
+        await page.setViewportSize({ width: 1280, height: 860 })
+        await page.locator('[data-browser-button]').click()
+        const address = page.locator('[data-browser-address]')
+        const title = page.locator('[data-browser-tab][data-active] [data-browser-tab-title]')
+        await address.fill(url)
+        await address.press('Enter')
+        await expect(title).toHaveText(url, { timeout: 20_000 })
+        await page.evaluate(() => (document.querySelector('webview') as unknown as { executeJavaScript: (code: string) => Promise<unknown> }).executeJavaScript("location.hash = 'next'"))
+        await expect(address).toHaveValue(`${url}#next`)
+        await expect(title).toHaveText('Half a page')
+    } finally {
+        if (ctx) await closeApp(ctx)
+        server.close()
+        fs.rmSync(folder, { recursive: true, force: true })
+    }
+})

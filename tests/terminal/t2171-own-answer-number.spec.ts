@@ -51,14 +51,21 @@ for (const [name, query] of [['the Mac', '?place=mac&question'], ['a phone whose
     })
 }
 
-test('T2171 while an answer is on its way its field takes no words: the number stays in the box and the reason is said', async () => {
-    await open('?place=mac&question&slow')
-    await view.page.getByTestId('chat-prompt-option').first().click()
-    await expect(view.page.getByTestId('chat-prompt-custom-input')).toBeDisabled()
-    await type('3')
-    await expect(box()).toHaveValue('3')
-    await expect(view.page.getByTestId('chat-composer-note')).toHaveText('The card is still sending an answer. Your number is still here.')
-})
+for (const result of [{ status: 'answered' }, { status: 'rejected', message: 'The question on screen changed.' }]) {
+    test(`T2171 while an answer is on its way the field takes no number: what is said of it is still true once it was ${result.status}`, async () => {
+        await open('?place=mac&question&slow')
+        const field = view.page.getByTestId('chat-prompt-custom-input')
+        await view.page.getByTestId('chat-prompt-option').first().click()
+        await expect(field).toBeDisabled()
+        await type('3')
+        const said = (): Promise<void> => expect(view.page.getByTestId('chat-composer-note')).toHaveText('The card was sending an answer just then and took nothing. Your number is still here.')
+        await said()
+        await view.page.evaluate((answer) => (window as unknown as { answerNow: (one: object) => void }).answerNow(answer), result)
+        await expect(field).toBeEnabled()
+        await said()
+        await expect(box()).toHaveValue('3')
+    })
+}
 
 test('T2171 Enter held down goes to the field and does not send the words half written there', async () => {
     await open('?place=mac&question')

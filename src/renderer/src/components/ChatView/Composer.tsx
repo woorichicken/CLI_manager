@@ -983,7 +983,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 })
                 return
             }
-            setNotice({ tone: 'error', text: isOwnAnswerNumber ? 'The card is still sending an answer. Your number is still here.' : 'Answer the question above first — click an option or type its number.' })
+            setNotice({ tone: 'error', text: isOwnAnswerNumber ? 'The card was sending an answer just then and took nothing. Your number is still here.' : 'Answer the question above first — click an option or type its number.' })
             return
         }
         void send()

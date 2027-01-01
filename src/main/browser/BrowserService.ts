@@ -466,7 +466,7 @@ export class BrowserService {
             this.applyZoom(id)
             this.changed()
         })
-        contents.on('did-navigate-in-page', (_event, url, isMainFrame) => { if (isMainFrame) update({ url, ...history() }) })
+        contents.on('did-navigate-in-page', (_event, url, isMainFrame) => { if (isMainFrame) update({ url, failedUrl: undefined, ...history() }) })
         contents.on('did-fail-load', (_event, code, _description, url, isMainFrame) => {
             if (isMainFrame && code !== NAVIGATION_ABORTED && code !== NAVIGATION_STOPPED) update({ failedUrl: url })
         })
