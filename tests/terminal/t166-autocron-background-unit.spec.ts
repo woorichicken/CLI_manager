@@ -427,6 +427,46 @@ test.describe('T166 autocron background sessions', () => {
         })
     }
 
+    for (const answer of ['comes', 'does not come']) {
+        test(`a hidden run whose next run starts during the look at another session waits one pass for the work it gave: the answer ${answer}`, async () => {
+            const h = harness()
+            await h.cron.runNow(add(h, 'other').id)
+            const { id } = h.job()
+            await h.cron.runNow(id)
+            for (const session of ['s1', 's2']) h.states.set(session, { kind: 'idle', since: h.now() })
+            h.states.set('s3', { kind: 'working' })
+            h.advance(CRON_IDLE_CLOSE_MS)
+            h.deps.background!.hasDelegatedWork = (session) => session === 's2'
+            h.deps.background!.agentsRun = async (session) => { if (session === 's1') await h.cron.runNow(id); return false }
+            await h.cron.tick()
+            expect(h.log).toEqual(['close s1'])
+            expect([...h.hidden]).toEqual(['s2', 's3'])
+            if (answer === 'comes') h.states.set('s2', { kind: 'working' })
+            await h.cron.tick()
+            expect(h.log).toEqual(answer === 'comes' ? ['close s1'] : ['close s1', 'close s2'])
+        })
+    }
+
+    test('a hidden run stays for the work it gave when the run after it is opened and another starts during the look at another session', async () => {
+        const h = harness()
+        await h.cron.runNow(add(h, 'other').id)
+        const { id } = h.job()
+        await h.cron.runNow(id)
+        await h.cron.runNow(id)
+        for (const session of ['s1', 's2']) h.states.set(session, { kind: 'idle', since: h.now() })
+        for (const session of ['s3', 's4']) h.states.set(session, { kind: 'working' })
+        h.advance(CRON_IDLE_CLOSE_MS)
+        h.deps.background!.hasDelegatedWork = (session) => session === 's2'
+        h.deps.background!.agentsRun = async (session) => {
+            if (session === 's1') { h.hidden.delete('s3'); await h.cron.runNow(id) }
+            return false
+        }
+        await h.cron.tick()
+        expect(h.log).toEqual(['close s1'])
+        await h.cron.tick()
+        expect(h.log).toEqual(['close s1', 'close s2'])
+    })
+
     test('a hidden session with no run is shown after another session was closed in the same pass', async () => {
         const h = harness()
         await h.cron.runNow(h.job().id)

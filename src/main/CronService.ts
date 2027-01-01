@@ -599,6 +599,7 @@ export class CronService {
         for (const id of this.asked.keys()) if (!hidden.has(id)) this.asked.delete(id)
         if (hidden.size === 0) return
         let owned = this.ownedRuns(hidden)
+        const ownedAtStart = owned
         let waited = false
         for (const sessionId of [...hidden]) {
             if (waited) {
@@ -626,18 +627,22 @@ export class CronService {
             // since 0: no output yet (a restored session whose terminal has not drawn) — not idle, just not started
             if (state.kind !== 'idle' || state.since <= 0) continue
             if (now - state.since < (this.deps.timing?.idleCloseMs ?? CRON_IDLE_CLOSE_MS)) continue
-            const isNewest = (): boolean =>
-                [...this.ownedRuns(new Set(background.hiddenSessionIds())).values()].find(({ job }) => job.id === entry.job.id)?.run.id === entry.run.id
-            const wasNewest = isNewest()
+            const newerRunHiddenAllAlong = (): boolean => {
+                for (const [id, { run, job }] of this.ownedRuns(new Set(background.hiddenSessionIds()))) {
+                    if (run.id === entry.run.id) return false
+                    if (job.id === entry.job.id && ownedAtStart.get(id)?.run.id === run.id) return true
+                }
+                return false
+            }
             waited = true
             if (await background.agentsRun?.(sessionId)) continue
-            const asked = wasNewest || isNewest()
+            const asked = !newerRunHiddenAllAlong()
             if (asked && await background.hasDelegatedWork?.(sessionId)
                 && (await background.agentStillThere?.(sessionId).catch(() => true)) !== false) continue
             const turns = await background.recentTurns?.(sessionId).catch(() => undefined)
             const current = background.state(sessionId)
             if (current.kind !== 'idle' || current.since !== state.since || !background.hiddenSessionIds().includes(sessionId)) continue
-            if (!asked && isNewest()) continue
+            if (!asked && !newerRunHiddenAllAlong()) continue
             if (this.deps.store.get(entry.job.id)?.mode !== 'new') continue
             if (!this.deps.store.runs(entry.job.id).some(r => r.id === entry.run.id && r.sessionId === sessionId && r.closedAt === undefined)) continue
             const note = turnFailure(turns)
