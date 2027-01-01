@@ -19,6 +19,12 @@ export function lastAnswerOf(snapshot: Pick<ConversationSnapshot, 'turns'> | nul
     return ''
 }
 
+export function compactedAfterAnswer({ agent, turns }: Pick<ConversationSnapshot, 'agent' | 'turns'>): boolean {
+    const at = turns.findLastIndex(turn => turn.role === 'assistant')
+    return agent !== 'opencode' && !!turns[at]?.done && !!lastAnswerOf({ turns: [turns[at]] }) && turns[at + 1]?.parts[0]?.kind === 'compact' &&
+        turns.slice(at + 1).every(turn => turn.parts.every(part => part.kind === 'compact' || part.kind === 'hook' || (part.kind === 'notice' && part.tag === 'compacted_while_away')))
+}
+
 export function closingLine(answer: string): string {
     const paragraph = answer.split(/\n{2,}/).map(plainLine).filter(Boolean).at(-1) ?? ''
     if (paragraph.length > 80 && /[?？]$/.test(paragraph)) {

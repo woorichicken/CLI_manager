@@ -4,7 +4,7 @@ import { screenStateOf, type PhoneFinishedTurn, type PhoneWork, type PhoneWorkTu
 import type { InboxRow } from '../../shared/sharedInbox'
 import type { YourTurnMarks } from '../../shared/yourTurn'
 import { messageRows } from '../../renderer/src/components/ChatView/messageRows'
-import { closingLine, lastAnswerOf } from '../../renderer/src/utils/lastWords'
+import { closingLine, compactedAfterAnswer, lastAnswerOf } from '../../renderer/src/utils/lastWords'
 import { keepsTurn, turnSource, workTurns, type WorkTurn } from '../../renderer/src/utils/work'
 import { WORK_TURN_LIMIT } from '../workTurn'
 import { maskText } from '../maskText'
@@ -188,7 +188,7 @@ export class PhoneWorkTurns {
         if (snapshot.unavailable === 'read-failed') return undefined
         if (snapshot.unavailable) return NOTHING
         const tail = snapshot.turns.at(-1)
-        const compacted = snapshot.agent === 'codex' && !!tail?.parts.every((part) => part.kind === 'compact')
+        const compacted = compactedAfterAnswer(snapshot)
         const isBehind = tail?.role === 'user' && !compacted && !tail.done?.noReply && tail.via?.client !== 'notice'
         if (isBehind) return null
         // masked whole: the line is cut, and a key cut short reads as words

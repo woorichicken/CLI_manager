@@ -1,6 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import type { ConversationSnapshot } from '../../../shared/conversation'
-import { lastWordsOf, TURNS_READ } from '../utils/lastWords'
+import { compactedAfterAnswer, lastWordsOf, TURNS_READ } from '../utils/lastWords'
 
 export { LAST_WORDS_MAX, lastWordsOf } from '../utils/lastWords'
 
@@ -39,7 +39,7 @@ async function readWords(id: string): Promise<Reading> {
     const snapshot = await window.api.getConversation(id, TURNS_READ, { work: true })
     if (!snapshot || snapshot.unavailable || snapshot.catchingUpWith) return { words: '' }
     const tail = snapshot.turns.at(-1)
-    const compacted = snapshot.agent === 'codex' && !!tail?.parts.every((part) => part.kind === 'compact')
+    const compacted = compactedAfterAnswer(snapshot)
     if (tail?.role === 'user' && !compacted && !tail.done?.noReply && tail.via?.client !== 'notice') return { words: '' }
     return { words: lastWordsOf(snapshot), ...(snapshot.work && { work: snapshot.work }) }
 }

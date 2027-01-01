@@ -111,7 +111,7 @@ for (const { name, agent, text, shown } of [
     { name: 'a compaction that follows a request with only a progress note', agent: 'codex', text: asked + onlyProgress + manual, shown: SUMMARY },
     { name: 'two compactions that follow a stopped request', agent: 'codex', text: asked + stopped + manual + again, shown: SUMMARY },
     { name: 'a prompt whose answer is not in the record yet', agent: 'codex', text: answered + started(10, 'b') + said(11, 'user', 'Next'), shown: '' },
-    { name: 'a compact row of Claude, whose turn may go on', agent: 'claude', text: answered + manual, shown: '' }
+    { name: 'a compact row of Claude after a finished answer', agent: 'claude', text: answered + manual, shown: 'The real answer' }
 ]) {
     test(`Work after ${name} shows ${shown === SUMMARY ? 'its summary' : shown ? 'the answer before it' : 'no older answer'}`, async () => {
         const turns = parseCodexTranscript(text)
