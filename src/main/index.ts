@@ -2391,7 +2391,6 @@ const cronService: CronService = new CronService({
         },
         discard: async (sessionId) => conversationService.hasConversation(sessionId) !== true && controlApiService.closeIfUntouched(sessionId),
         reveal: (sessionId) => void controlApiService.revealSession(sessionId),
-        agentsRun: (sessionId) => controlApiService.agentsRun(sessionId),
         hasDelegatedWork: async (sessionId) => {
             if (!finishedSessions || !closableCronSession(sessionId) || terminalMirror.hasExited(sessionId)) return false
             const ended = await finishedSessions.delegatedToEnded(sessionId, onlyShellLeftThere)
