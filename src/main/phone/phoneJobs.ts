@@ -177,7 +177,7 @@ async function jobDetail(jobs: PhoneJobsDeps, macId: string | null, jobId: strin
     if (answer?.ok) return wholeJob(answer.value, known.mac, jobs, deps)
     const job = phoneJob(known.job, known.mac, reading(jobs, deps))
     const why = answer?.message ?? job.mac?.readOnly
-    return { job, prompt: maskText(known.job.prompt, deps), summarized: false, history: null, rev: known.job.rev, copyOnly: why == null ? null : deps.maskLine(why) }
+    return { job, prompt: maskText(known.job.prompt, deps), summarized: known.job.summarized === true, history: null, rev: known.job.rev, copyOnly: why == null ? null : deps.maskLine(why) }
 }
 
 function sendGone(res: http.ServerResponse, jobs: PhoneJobsDeps, macId: string | null): void {

@@ -50,6 +50,8 @@ export interface SharedCron extends SharedBase {
     prompt: string
     /** `CronView.about`; made from the prompt here when its Mac's app does not say it. */
     about?: string
+    /** `about` is a summary someone wrote. */
+    summarized?: true
     createdBy: string
     nextRunAt: number | null
     lastRun: SharedCronRun | null
@@ -276,6 +278,7 @@ const READERS: { [K in SharedKind]: (f: Fields) => Body<K> | null } = {
             tidy,
             prompt,
             ...(about ? { about } : {}),
+            ...(f.on('summarized') ? { summarized: true as const } : {}),
             createdBy: f.text('createdBy', SHORT_MAX) ?? '',
             nextRunAt: f.time('nextRunAt'),
             lastRun,

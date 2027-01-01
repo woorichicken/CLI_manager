@@ -189,6 +189,8 @@ export interface CronInput {
     name?: unknown
     /** One line, or null / '' for none. */
     summary?: unknown
+    /** Control API, on an edit: `summary` as it was read, null for none. Another one there by now refuses the edit, which `rev` does not. */
+    summarySeen?: unknown
     schedule?: unknown
     mode?: unknown
     agent?: unknown

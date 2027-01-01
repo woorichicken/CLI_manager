@@ -71,7 +71,7 @@ const folderName = (dir: string | undefined, homeDir: string): string | null => 
 
 function cronRow(job: CronView, homeDir: string): Record<string, unknown> {
     return {
-        kind: 'cron', id: job.id, rev: cronRev(job), name: job.name, about: job.about, enabled: job.enabled, schedule: job.schedule, mode: job.mode,
+        kind: 'cron', id: job.id, rev: cronRev(job), name: job.name, about: job.about, summarized: !!job.summary, enabled: job.enabled, schedule: job.schedule, mode: job.mode,
         runs: job.template ?? job.agent ?? job.bot ?? job.loopProjectId ?? '', folder: folderName(job.cwd, homeDir), tidy: job.task === 'tidy',
         prompt: job.prompt, createdBy: job.createdBy, nextRunAt: job.nextRunAt, problem: job.problem,
         lastRun: job.lastRun, ownerBot: job.mode === 'bot' ? undefined : job.ownerBot

@@ -141,7 +141,7 @@ export function OwnerCronDetailView({ cron, saved, onEdit }: { cron: OwnerCron; 
                         <h2 className="text-ds-detail-title font-semibold text-ds-ink truncate">{copy.name}</h2>
                         <OwnerMacMark mac={mac} plain />
                     </div>
-                    {(whole?.summary ?? (whole ? undefined : copy.about)) && <p className="text-ds-control text-ds-ink mt-0.5 break-words" data-testid="autocron-owner-about">{whole?.about ?? copy.about}</p>}
+                    {(whole ? whole.summary : copy.summarized) && <p className="text-ds-control text-ds-ink mt-0.5 break-words" data-testid="autocron-owner-about">{whole?.about ?? copy.about}</p>}
                     <p className="text-ds-control text-ds-ink-2 mt-0.5 truncate">{what}</p>
                 </div>
                 <div className="flex flex-wrap gap-2 max-w-full" title={readOnly ?? undefined}>

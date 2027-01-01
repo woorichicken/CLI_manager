@@ -46,6 +46,7 @@ test('T2253 a line for each job on the bot screen, in the Autocron tab and on th
             prompt: await made({ name: '주간 판매 요약', mode: 'bot', bot: 'store', schedule: '0 8 * * 1', prompt: '지난주 판매를 표 하나로 요약해 주세요. 끝나면 팀장에게 보내세요.' }),
             long: await made({ name: '출판사 주문 메일', mode: 'bot', bot: 'store', schedule: '37 10-22/2 * * *', prompt: long }),
             tidy: await made({ name: '서점 기억 정리', mode: 'bot', bot: 'store', schedule: '40 2 * * *', task: 'tidy' }),
+            toldTidy: await made({ name: '주말 기억 정리', mode: 'bot', bot: 'store', schedule: '40 2 * * 6', task: 'tidy', summary: '지난 일을 줄이고 겹친 줄을 합친다' }),
             script: await made({ name: '인박스 나누기', agent: 'sh /opt/inbox-dispatch.sh', cwd: work, ownerBot: 'store', schedule: '*/10 * * * *', prompt: 'check' })
         }
         await page.evaluate(() => window.dispatchEvent(new CustomEvent('climanager:open-app-page-tab', { detail: { id: 'app:bots', title: 'Bots' } })))
@@ -64,7 +65,7 @@ test('T2253 a line for each job on the bot screen, in the Autocron tab and on th
             const rows = await section.locator('[data-bot-cron-summary]').evaluateAll((all) => all.map((el) => ({ height: el.getBoundingClientRect().height, over: el.scrollWidth > el.clientWidth })))
             expect(new Set(rows.map(({ height }) => height)).size, `rows of one height at ${width}`).toBe(1)
             expect(rows.some(({ over }) => over)).toBe(false)
-            expect((await line(ids.written).boundingBox())!.width, `room for the line at ${width}`).toBeGreaterThan(width < 900 ? 30 : 130)
+            expect((await line(ids.written).boundingBox())!.width, `room for the line at ${width}`).toBeGreaterThan(width < 900 ? 140 : 130)
             expect((await row(ids.written).locator('[data-bot-cron-name]').boundingBox())!.width, `the name at ${width}`).toBeGreaterThan(40)
             const texts = await section.locator('[data-bot-cron-name], [data-bot-cron-about], [data-bot-cron-state], [data-bot-cron-words]').evaluateAll((all) => all.map((el) => el.getBoundingClientRect()).filter((box) => box.width).map(({ left, right, top, bottom }) => ({ left, right, top, bottom })))
             expect(texts.some((a, i) => texts.some((b, j) => i < j && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1)), `no two texts on each other at ${width}`).toBe(false)
@@ -76,6 +77,9 @@ test('T2253 a line for each job on the bot screen, in the Autocron tab and on th
             await expect(line(ids.prompt)).toHaveText('지난주 판매를 표 하나로 요약해 주세요.')
             await expect(line(ids.long)).toHaveAttribute('title', long)
             await expect(line(ids.tidy)).toHaveText("Tidies the bot's memory")
+            await expect(row(ids.tidy).locator('[data-bot-cron-tidy]'), 'its line says it').toHaveCount(0)
+            await expect(line(ids.toldTidy)).toHaveText('지난 일을 줄이고 겹친 줄을 합친다')
+            await expect(row(ids.toldTidy).locator('[data-bot-cron-tidy]')).toHaveText('tidy-up')
             await expect(line(ids.script), 'a script without a summary shows no command').toHaveCount(0)
             await row(ids.written).locator('[data-bot-cron-summary]').click()
             await expect(row(ids.written).locator('dl')).toContainText('새 주문과 재고를 보고 모자란 책을 알린다')
@@ -124,7 +128,7 @@ test('T2253 a line for each job on the bot screen, in the Autocron tab and on th
             return { width: box.width, top: box.top, dotBeside: dot.right < name.left && dot.top < name.bottom, height: box.height }
         }))
         expect(boxes.every(({ width, dotBeside, height }) => width > 380 && dotBeside && height >= 44), 'each job is a row of its own, its dot beside the name').toBe(true)
-        expect(new Set(boxes.map(({ top }) => top)).size).toBe(5)
+        expect(new Set(boxes.map(({ top }) => top)).size).toBe(6)
         await expect(job(ids.written).getByTestId('phone-job-about')).toHaveText('새 주문과 재고를 보고 모자란 책을 알린다')
         await expect(job(ids.prompt).getByTestId('phone-job-about')).toHaveText('지난주 판매를 표 하나로 요약해 주세요.')
         expect(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)

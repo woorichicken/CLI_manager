@@ -249,7 +249,8 @@ export function CronForm({ initial: asked, defaults, loopProjects: ownLoops, onC
         }
         setSaving(true)
         if (mac) {
-            const answer = await window.api.saveOwnerCron(mac.id, initial?.id ?? null, input, rev)
+            const seen = base && 'summary' in input ? { summarySeen: base.summary ?? null } : {}
+            const answer = await window.api.saveOwnerCron(mac.id, initial?.id ?? null, { ...input, ...seen }, rev)
             if (closed.current) return
             if (!answer.ok) {
                 const now = answer.changed && initial ? await window.api.getOwnerCron(mac.id, initial.id) : null

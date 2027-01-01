@@ -6,7 +6,7 @@ import { CronStore } from '../../src/main/CronStore'
 import { OwnerCalls } from '../../src/main/OwnerCalls'
 import { RemoteControlApi } from '../../src/main/RemoteControlApi'
 import { parseRemoteBotCrons } from '../../src/main/RemoteBots'
-import { SharedCrons } from '../../src/main/SharedCrons'
+import { readOwnerCron, SharedCrons } from '../../src/main/SharedCrons'
 import { cronRev } from '../../src/main/sharedWorkRows'
 import { changedCronWords, type CronJob } from '../../src/shared/autocron'
 import { CRON_SUMMARY_MAX } from '../../src/shared/cronSummary'
@@ -84,6 +84,15 @@ test('T2253 another Mac keeps it; one whose app would drop it is not sent it', a
         expect(made.value.cron).toMatchObject({ summary: 'Mail the plan', about: 'Mail the plan' })
         expect(mini.crons.list()[0]).toMatchObject({ summary: 'Mail the plan' })
         expect(mini.crons.list()[0], 'the line itself is not kept').not.toHaveProperty('about')
+        const id = made.value.cron.id
+        const first = await shared.save('m', id, { summary: 'Written first', summarySeen: 'Mail the plan' }, made.value.rev)
+        if (!first.ok) throw new Error(first.message)
+        expect(first.value.rev, 'the digest cannot tell').toBe(made.value.rev)
+        expect(await shared.save('m', id, { summary: 'Written second', summarySeen: 'Mail the plan' }, made.value.rev)).toMatchObject({ ok: false, changed: true })
+        expect(mini.crons.list()[0].summary).toBe('Written first')
+        expect(await shared.save('m', id, { summary: null, summarySeen: 'Written first' }, made.value.rev)).toMatchObject({ ok: true })
+        expect(await shared.save('m', id, { summary: 'Written again', summarySeen: null }, made.value.rev)).toMatchObject({ ok: true })
+        expect(mini.crons.list()[0]).not.toHaveProperty('summarySeen')
         older = true
         posts.length = 0
         expect(await shared.save('m', made.value.cron.id, { summary: 'Other' }, made.value.rev)).toMatchObject({ ok: false, message: expect.stringMatching(/^Mini runs an older CLI Manager.*summary.*Nothing was saved/) })
@@ -99,9 +108,21 @@ test('T2253 jobs of an older app still get a line, made here from the prompt', (
     const row = { kind: 'cron', id: 'c', rev: '0123456789abcdef', name: 'n', schedule: '0 8 * * *', mode: 'new', runs: 'claude', prompt: 'Read the list of orders. Mail it.' }
     expect(readSharedItem(row)).toMatchObject({ about: 'Read the list of orders.' })
     expect(readSharedItem({ ...row, about: 'Mail the plan' })).toMatchObject({ about: 'Mail the plan' })
+    expect(readSharedItem({ ...row, about: 'Mail the plan', summarized: true })).toMatchObject({ summarized: true })
     expect(readSharedItem({ ...row, runs: 'sh inbox.sh' })).not.toHaveProperty('about')
     const job = { id: 'c', name: 'n', enabled: true, schedule: '0 8 * * *', mode: 'bot', bot: 'event', prompt: 'Read the list of orders. Mail it.', nextRunAt: null, createdBy: 'app', lastRun: null }
     expect(parseRemoteBotCrons({ crons: [job, { ...job, id: 'd', summary: 'Mail the plan' }] }, 'event').map((cron) => [cron.summary, cron.about])).toEqual([[undefined, 'Read the list of orders.'], ['Mail the plan', 'Mail the plan']])
+})
+
+test('T2253 the line of another Mac is the one it made: that Mac knows its own folders', () => {
+    const job = {
+        id: 'c', name: 'n', enabled: true, schedule: '0 8 * * *', mode: 'bot', bot: 'event', agent: undefined, prompt: 'Post what is in /Volumes/Data/accounts/kim/shop today.',
+        about: 'Post what is in ~/shop today.', missed: { policy: 'skip', withinMinutes: 60 }, nextRunAt: null, createdBy: 'app', lastRun: null
+    }
+    expect(parseRemoteBotCrons({ crons: [job] }, 'event')[0].about).toBe('Post what is in ~/shop today.')
+    expect(readOwnerCron(job)?.about).toBe('Post what is in ~/shop today.')
+    for (const odd of [7, null, '', ' ']) expect(readOwnerCron({ ...job, about: odd })?.about).toBe(job.prompt)
+    expect(readOwnerCron({ ...job, about: `a\n${'b'.repeat(900)}` })?.about).toHaveLength(CRON_SUMMARY_MAX)
 })
 
 test('T2253 «Copy for agent» does not lose it: clim has no option for it yet', () => {

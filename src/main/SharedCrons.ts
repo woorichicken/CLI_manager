@@ -2,7 +2,7 @@ import { CRON_OWNER_BOT_FEATURE, type CronRun, type CronView } from '../shared/a
 import { CRON_SUMMARY_FEATURE } from '../shared/cronSummary'
 import type { OwnerAnswer, OwnerCronAction, OwnerCronChoices, OwnerCronDetail } from '../shared/sharedCrons'
 import type { OwnerCallResult, OwnerRequest } from './OwnerCalls'
-import { cronAbout } from './cronAbout'
+import { cronAboutThere } from './cronAbout'
 import { cronRev } from './sharedWorkRows'
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/
@@ -47,7 +47,7 @@ export function readOwnerCron(value: unknown): CronView | null {
     const prompt = text(raw.prompt, 100_000) ?? ''
     const task = raw.task === 'tidy' ? { task: 'tidy' as const } : {}
     return {
-        ...cronAbout({ ...optional, ...task, mode, prompt }),
+        ...cronAboutThere(raw.about, { ...optional, ...task, mode, prompt }),
         ...optional,
         id: raw.id, name: raw.name, schedule: raw.schedule, enabled: raw.enabled, mode, prompt,
         missed: { policy: missed.policy, withinMinutes: time(missed.withinMinutes) ?? 0 },

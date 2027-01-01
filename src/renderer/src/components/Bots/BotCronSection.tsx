@@ -125,6 +125,7 @@ export function BotCronSection({ bot, crons, problem, onAllRuns, onAction, onEdi
                                     <span className="flex min-w-0 flex-1" data-bot-cron-says>
                                         <span className="flex min-w-0 items-center gap-2">
                                             <span className={`truncate text-ds-label font-medium ${cron.enabled ? 'text-ds-ink' : 'text-ds-ink-2'}`} title={cron.name} data-bot-cron-name>{cron.name}</span>
+                                            {cron.task === 'tidy' && cron.summary && <span className="shrink-0 text-ds-ink-2" data-bot-cron-tidy>tidy-up</span>}
                                             {runs.kind !== 'bot' && (
                                                 <span className="shrink-0 text-ds-ink-2" title={`Does not wake ${bot} by itself`} data-bot-cron-kind={runs.kind}>{runs.kind}</span>
                                             )}

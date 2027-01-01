@@ -953,7 +953,13 @@ export class ControlApiServer {
                 return created({ cron: crons().get(cron.id) ?? cron, run })
             }),
             route('GET', '/v1/crons/:cron', ({ params }) => ({ cron: job(params.cron) })),
-            route('POST', '/v1/crons/:cron', onRev(jobNow, ({ params, body }) => ({ cron: checked(crons().update(job(params.cron).id, input(body))).cron }))),
+            route('POST', '/v1/crons/:cron', onRev(jobNow, ({ params, body }) => {
+                const now = job(params.cron)
+                if (body.summarySeen !== undefined && (body.summarySeen ?? '') !== (now.summary ?? '')) {
+                    throw new ControlApiError(409, ITEM_CHANGED_CODE, 'Its summary changed since you last read it. Read it again, then edit.')
+                }
+                return { cron: checked(crons().update(now.id, input(body))).cron }
+            })),
             route('DELETE', '/v1/crons/:cron', onRev(jobNow, ({ params }) => ({ removed: crons().remove(job(params.cron).id) }))),
             route('GET', '/v1/crons/:cron/runs', ({ params }) => ({ runs: crons().runs(job(params.cron).id) ?? [] })),
             route('POST', '/v1/crons/:cron/run', onRev(jobNow, async ({ params, body }) => {
