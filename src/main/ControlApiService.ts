@@ -880,8 +880,9 @@ export interface ControlApiDeps {
     askOwner?: (macId: string, request: OwnerRequest) => Promise<OwnerCallResult>
     conversations?: () => AgentConversations
     onSessionForgotten?: (sessionId: string, handTo?: string) => void
-    /** The sessions whose result it waits for (decision 0037). */
+    /** The sessions whose result it waits for (decision 0037), and those of them whose agent certainly ended before it. */
     delegatedTo?: (sessionId: string) => string[]
+    delegatedToEnded?: (sessionId: string) => Promise<string[]>
     /** Its Chat box in the main window holds something not sent. */
     hasChatDraft?: (sessionId: string) => boolean
     chatMessagesLeft?: (sessionId: string) => number
@@ -3724,8 +3725,13 @@ export class ControlApiService {
         this.clearAiControl(sessionId)
     }
 
+    /** This session when its agent certainly ended, or else those it gave work to whose agent did: nothing is waited for from them. */
+    async agentsLeft(sessionId: string): Promise<ReadonlySet<string>> {
+        return new Set(await this.agentLeft(sessionId) ? [sessionId] : await this.deps.delegatedToEnded?.(sessionId))
+    }
+
     /** Certainly only a shell is in front, here or on its Mac: what the ended agent left on screen is nobody's draft, and no result reaches it. */
-    async agentLeft(sessionId: string): Promise<boolean> {
+    private async agentLeft(sessionId: string): Promise<boolean> {
         if (!this.hasDraft(sessionId, this.agentOf(sessionId)) && !this.deps.delegatedTo?.(sessionId).length) return false
         return this.findSession(sessionId)?.session.remote
             ? (await this.deps.remoteForegroundReader?.(sessionId, FOREGROUND_READ_MS).catch(() => null)) === 'shell'
@@ -3751,7 +3757,7 @@ export class ControlApiService {
         return !!(this.deps.hasChatDraft?.(sessionId) || this.deps.chatMessagesLeft?.(sessionId) || this.openQuestion(sessionId))
     }
 
-    closeOwnedWork(sessionId: string, caller?: string, agentLeft = false): { ok: true } {
+    closeOwnedWork(sessionId: string, caller?: string, agentsLeft: ReadonlySet<string> = new Set()): { ok: true } {
         function refuse(reason: string, message: string): never {
             throw new ControlApiError(409, 'unsafe_close', message, { reason })
         }
@@ -3782,12 +3788,13 @@ export class ControlApiService {
         if (this.openedBy.get(sessionId)?.intervened) refuse('intervened', 'The session received outside input or was released.')
         const question = this.openQuestion(sessionId)
         if (question) refuse('question_open', `Item #${question.n} of checklist "${question.checklist.title}" still needs an answer that goes to this session. Leave it open for the person to answer. If the answer is no longer needed here, assign the item to yourself or cancel it, and the session can be closed.`)
+        const agentLeft = agentsLeft.has(sessionId)
         if (!agentLeft && this.hasDraft(sessionId, this.agentOf(sessionId))) {
             refuse('draft', 'The input box holds text, and whose it is is not known. Read the screen: send or clear it only if you typed it, otherwise leave the session open and say so.')
         }
         const chat = this.keptByChat(sessionId)
         if (chat) refuse(...chat)
-        const awaited = agentLeft ? undefined : this.deps.delegatedTo?.(sessionId)[0]
+        const awaited = agentLeft ? undefined : this.deps.delegatedTo?.(sessionId).find((id) => !agentsLeft.has(id))
         if (awaited) {
             refuse('delegated_work', `It waits for the result of work it gave to session "${this.findSession(awaited)?.session.name ?? ''}" (${awaited}). Try again once that session has finished.`)
         }

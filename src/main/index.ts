@@ -1517,6 +1517,7 @@ const controlApiService: ControlApiService = new ControlApiService({
     closedMemos,
     memoStarred: (sessionId, stars) => broadcast('memo-starred', { sessionId, stars }),
     delegatedTo: (sessionId) => finishedSessions?.delegatedTo(sessionId) ?? [],
+    delegatedToEnded: async (sessionId) => finishedSessions?.delegatedToEnded(sessionId, onlyShellLeftThere) ?? [],
     hasChatDraft: (sessionId) => chatDrafts.has(sessionId),
     chatMessagesLeft: (sessionId) => conversationService.messagesLeft(sessionId),
     onSessionForgotten: (sessionId, handTo) => {
@@ -2314,8 +2315,10 @@ const cronService: CronService = new CronService({
         reveal: (sessionId) => void controlApiService.revealSession(sessionId),
         hasDelegatedWork: async (sessionId) => {
             if (!finishedSessions || !closableCronSession(sessionId) || terminalMirror.hasExited(sessionId)) return false
+            const ended = await finishedSessions.delegatedToEnded(sessionId, onlyShellLeftThere)
             const opened = sessionRelations.list().filter((r) => r.from === sessionId && r.kind === 'opened' && !r.anchor && !r.fromReplyThread && !r.standIn)
-            return finishedSessions.hasDelegatedWork(sessionId) || finishedSessions.openedWorkGoesOn(opened.map((r) => r.to), onlyShellLeftThere)
+            return finishedSessions.delegatedTo(sessionId).some((id) => !ended.includes(id))
+                || finishedSessions.openedWorkGoesOn(opened.map((r) => r.to), onlyShellLeftThere)
         },
         agentStillThere: async (sessionId) => (await terminalManager.foregroundKind(sessionId)).kind !== 'shell',
         close: (sessionId) => {

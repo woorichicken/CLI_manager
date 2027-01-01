@@ -1,4 +1,7 @@
 import { expect, test } from '@playwright/test'
+import fs from 'node:fs'
+import path from 'node:path'
+import ts from 'typescript'
 import { FINISHED_REQUESTS_KEY, FinishedSessions, type FinishedActivity } from '../../src/main/FinishedSessions'
 import type { NoticeAttempt } from '../../src/main/ConversationService'
 
@@ -104,5 +107,18 @@ test.describe('T2166 an agent that ended is told as finished work', () => {
         expect(await back.look(3_605_000)).toBe(1)
         expect(await back.look(3_600_000)).toBe(0)
         expect(back.told).toEqual([expect.stringContaining(GONE)])
+    })
+
+    test('the app looks at the processes no earlier than the last change of the screen, and at most every 30 seconds', async () => {
+        const index = fs.readFileSync(path.resolve(__dirname, '../../src/main/index.ts'), 'utf8')
+        const wired = /agentGone: (async \(id, changedAt\) => .*),\n/.exec(index)?.[1]
+        const every = /const SHELLS_LOOK_MS = [\d_]+/.exec(index)?.[0]
+        expect(wired && every).toBeTruthy()
+        const ages: number[] = []
+        const look = new Function('terminalManager', 'Date', ts.transpile(`${every}\nreturn ${wired}`, { target: ts.ScriptTarget.ES2022 }))(
+            { shellsLeft: async (age: number) => (ages.push(age), new Set(['worker'])) }, { now: () => START }) as (id: string, changedAt: number) => Promise<boolean>
+        expect(await look('worker', START - 5000)).toBe(true)
+        expect(await look('other', START - 3_600_000)).toBe(false)
+        expect(ages).toEqual([5000, 30_000])
     })
 })

@@ -93,7 +93,7 @@ async function desk() {
             const { queued, unsent = [] } = await chat.getConversation(id)
             for (const row of [...queued, ...unsent]) expect(chat.discardQueued(id, row.id)).toBe(true)
         },
-        byLead: () => answer(async () => service.closeOwnedWork(id, 'lead', await service.agentLeft(id))),
+        byLead: () => answer(async () => service.closeOwnedWork(id, 'lead', await service.agentsLeft(id))),
         unlessDraft: () => answer(() => service.closeSessionUnlessDraft(id)),
         plain: () => answer(() => service.closeSession(id))
     }

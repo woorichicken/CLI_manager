@@ -695,7 +695,7 @@ export class ControlApiServer {
                 service.releaseSession(params.id)
                 return { ok: true }
             }),
-            route('POST', '/v1/sessions/:id/close-owned-work', async ({ params, caller }) => service.closeOwnedWork(params.id, caller, await service.agentLeft(params.id))),
+            route('POST', '/v1/sessions/:id/close-owned-work', async ({ params, caller }) => service.closeOwnedWork(params.id, caller, await service.agentsLeft(params.id))),
             route('DELETE', '/v1/sessions/:id', async ({ params, query }) => {
                 const handTo = query.get('handTo') ?? undefined
                 const result = query.get('refuseDraft') === '1'

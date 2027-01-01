@@ -174,11 +174,10 @@ export class FinishedSessions {
             if (state === 'busy') this.restored.delete(child)
             if (this.restored.has(child) && now - this.startedAt < (this.deps.restoreGraceMs ?? FINISHED_RESTORE_GRACE_MS)) continue
             const quietMs = this.deps.quietMs ?? FINISHED_QUIET_MS
-            const frozen = state === 'busy' && now - changedAt >= FROZEN_MS && this.runsAgent(child) && !!(await this.deps.agentGone?.(child, changedAt))
-            if (state !== 'exited' && !frozen && (state !== 'resting' || now - changedAt < quietMs || !this.runsAgent(child))) continue
+            if (state !== 'exited' && (state !== 'resting' || now - changedAt < quietMs || !this.runsAgent(child))) continue
             const settled = this.requests.filter((request) => request.child === child && now - request.at >= quietMs)
             this.drop((request) => settled.includes(request) && !this.deps.related(request.parent, child))
-            if (state !== 'exited' && !frozen && this.hasPendingWork(child)) continue
+            if (state !== 'exited' && this.hasPendingWork(child)) continue
             finished.push(...settled.filter((request) => this.requests.includes(request)))
         }
         return finished
@@ -197,6 +196,19 @@ export class FinishedSessions {
     delegatedTo(id: string): string[] {
         return this.requests.filter((request) => request.parent === id && this.runsAgent(request.child) && this.deps.related(id, request.child))
             .map((request) => request.child)
+    }
+
+    /**
+     * Those of them that will never say they finished: a working screen that stands still over an agent that ended.
+     * One at rest or on a question stands still with its agent there too, so it is waited for.
+     */
+    async delegatedToEnded(id: string, agentLeft: (id: string) => Promise<boolean>): Promise<string[]> {
+        const ended = await Promise.all(this.delegatedTo(id).map(async (child) => {
+            const { state, changedAt } = this.deps.activity(child)
+            return state === 'busy' && this.now() - changedAt >= FROZEN_MS && await agentLeft(child) ? [{ child, changedAt }] : []
+        }))
+        // started again while the others were looked at
+        return ended.flat().filter(({ child, changedAt }) => this.deps.activity(child).changedAt === changedAt).map(({ child }) => child)
     }
 
     /** One of these is at work or on a question, also when it wrote to its parent midway (which ends `hasDelegatedWork`). */
@@ -223,8 +235,7 @@ export class FinishedSessions {
         const told = requests.slice(0, MAX_TOGETHER)
         const finished: Finished[] = []
         for (const request of told) {
-            const words = await this.wordsOf(request.child, request.at, this.givenIn.get(request))
-            if (words !== null) finished.push({ request, name: this.deps.session(request.child)?.name ?? '', words })
+            finished.push({ request, name: this.deps.session(request.child)?.name ?? '', words: await this.wordsOf(request.child, request.at, this.givenIn.get(request)) })
         }
         const still = finished.filter(({ request }) => this.requests.includes(request))
         if (still.length === 0) return false
@@ -243,8 +254,7 @@ export class FinishedSessions {
         return true
     }
 
-    /** Null: it is at work after all. */
-    private async wordsOf(child: string, since: number, givenIn?: string): Promise<string | null> {
+    private async wordsOf(child: string, since: number, givenIn?: string): Promise<string> {
         const { state, changedAt } = this.deps.activity(child)
         let last = this.answers.get(child)
         if (last?.changedAt !== changedAt || last.since !== since) {
@@ -260,7 +270,6 @@ export class FinishedSessions {
         const then = !said ? '' : last?.byApp ? ` ${said}` : last?.error ? ` Its last turn failed: ${said}` : ` Last answer: ${said}`
         if (state === 'exited') return `Its program ended.${then}`
         if (!this.restored.has(child) && (await this.deps.agentGone?.(child, changedAt))) return `No agent is left in its terminal, only its shell.${then}`
-        if (state === 'busy' || state === 'asking' || this.hasPendingWork(child)) return null
         if (last?.taskRuns) return `A command it started still runs in the background.${then}`
         if (last?.error) return `Its last turn failed: ${said}`
         if (this.deps.waitsForAgents?.(child)) return `Its subagents may still run: wait or read it again for the final answer.${said ? ` So far: ${said}` : ''}`
