@@ -94,9 +94,9 @@ export interface CronBackgroundDeps {
     /** Sessions carrying the hidden flag now. */
     hiddenSessionIds(): string[]
     state(sessionId: string): CronBackgroundState
-    hasDelegatedWork?(sessionId: string): boolean
+    hasDelegatedWork?(sessionId: string): boolean | Promise<boolean>
     /** False: only its shell is in front, so no completion notice can reach it. True when that cannot be told. Reads the process list. */
-    agentLeft?(sessionId: string): Promise<boolean>
+    agentStillThere?(sessionId: string): Promise<boolean>
     recentTurns?(sessionId: string): Promise<ConversationTurn[]>
     /** Clears the hidden flag: the session joins the lists, and is never closed by Autocron again. */
     reveal(sessionId: string): void
@@ -626,8 +626,8 @@ export class CronService {
             if (now - state.since < (this.deps.timing?.idleCloseMs ?? CRON_IDLE_CLOSE_MS)) continue
             const newest = [...owned.values()].find(({ job }) => job.id === entry.job.id)
             waited = true
-            if (newest === entry && background.hasDelegatedWork?.(sessionId)
-                && (await background.agentLeft?.(sessionId).catch(() => true)) !== false) continue
+            if (newest === entry && await background.hasDelegatedWork?.(sessionId)
+                && (await background.agentStillThere?.(sessionId).catch(() => true)) !== false) continue
             const turns = await background.recentTurns?.(sessionId).catch(() => undefined)
             const current = background.state(sessionId)
             if (current.kind !== 'idle' || current.since !== state.since || !background.hiddenSessionIds().includes(sessionId)) continue

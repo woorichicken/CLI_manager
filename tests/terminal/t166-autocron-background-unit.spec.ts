@@ -164,7 +164,7 @@ test.describe('T166 autocron background sessions', () => {
         const h = harness()
         h.deps.background!.hasDelegatedWork = () => true
         let answer: () => Promise<boolean> = async () => true
-        h.deps.background!.agentLeft = () => answer()
+        h.deps.background!.agentStillThere = () => answer()
         const run = await h.cron.runNow(h.job().id)
         h.states.set('s1', { kind: 'idle', since: h.now() })
         h.advance(CRON_IDLE_CLOSE_MS)
@@ -183,7 +183,7 @@ test.describe('T166 autocron background sessions', () => {
         const asked: string[] = []
         let delegated = false
         h.deps.background!.hasDelegatedWork = () => delegated
-        h.deps.background!.agentLeft = async (id) => { asked.push(id); return true }
+        h.deps.background!.agentStillThere = async (id) => { asked.push(id); return true }
         const job = h.job()
         await h.cron.runNow(job.id)
         await h.cron.runNow(job.id)
@@ -218,7 +218,7 @@ test.describe('T166 autocron background sessions', () => {
             const h = harness()
             h.deps.background!.hasDelegatedWork = () => true
             let looks = 0
-            h.deps.background!.agentLeft = async () => { looks++; change(h); return false }
+            h.deps.background!.agentStillThere = async () => { looks++; change(h); return false }
             await h.cron.runNow(h.job().id)
             h.states.set('s1', { kind: 'idle', since: h.now() })
             h.advance(CRON_IDLE_CLOSE_MS)
@@ -227,6 +227,20 @@ test.describe('T166 autocron background sessions', () => {
             expect(h.log).toEqual([])
         })
     }
+
+    test('T2213 a hidden lead stays while the look at its workers says one is at work', async () => {
+        const h = harness()
+        let atWork = true
+        h.deps.background!.hasDelegatedWork = async () => atWork
+        await h.cron.runNow(h.job().id)
+        h.states.set('s1', { kind: 'idle', since: h.now() })
+        h.advance(CRON_IDLE_CLOSE_MS)
+        await h.cron.tick()
+        expect(h.log).toEqual([])
+        atWork = false
+        await h.cron.tick()
+        expect(h.log).toEqual(['close s1'])
+    })
 
     test('a question: the inbox once per question, never closed', async () => {
         const h = harness()
@@ -290,7 +304,7 @@ test.describe('T166 autocron background sessions', () => {
             if (wait === 'the last turn is read') h.deps.background!.recentTurns = async () => { await pause(); return [] }
             else {
                 h.deps.background!.hasDelegatedWork = (id) => id === 's1'
-                h.deps.background!.agentLeft = async () => { await pause(); return false }
+                h.deps.background!.agentStillThere = async () => { await pause(); return false }
             }
             await h.cron.tick()
             expect(first).toBe(false)

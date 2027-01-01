@@ -36,7 +36,7 @@ import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION
 import { AgentConversations, AgentConversationError } from './agentConversations'
 import { CronChangedError, LOOP_TYPE_NOTES, type CronRunExpectation, type LoopTypeResult } from './CronService'
 import type { AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationList, ChatForkRequest, ChatForkResult, ConversationAgent, ConversationSnapshot, ConversationTurn } from '../shared/conversation'
-import { SCREEN_BEHIND_CODE, SUBMISSION_COVERED } from '../shared/conversation'
+import { chatAgentOf, SCREEN_BEHIND_CODE, SUBMISSION_COVERED } from '../shared/conversation'
 import { appUsageForPhone } from './phone/phoneUsage'
 import { firstPromptAgent, type AgentStarts, type FirstPromptOutcome } from './firstPrompt'
 import { AGENT_STARTING_CODE, REMOTE_AGENT_STARTING } from './remoteResume'
@@ -879,7 +879,13 @@ export interface ControlApiDeps {
     /** Asks the Mac that owns something to change it, once. */
     askOwner?: (macId: string, request: OwnerRequest) => Promise<OwnerCallResult>
     conversations?: () => AgentConversations
-    onSessionForgotten?: (sessionId: string) => void
+    onSessionForgotten?: (sessionId: string, handTo?: string) => void
+    /** The sessions whose result it waits for (decision 0037), and those of them whose agent certainly ended before it. */
+    delegatedTo?: (sessionId: string) => string[]
+    delegatedToEnded?: (sessionId: string) => Promise<string[]>
+    /** Its Chat box in the main window holds something not sent. */
+    hasChatDraft?: (sessionId: string) => boolean
+    chatMessagesLeft?: (sessionId: string) => number
     /** A session of the workspace was ended and still waits for Undo (decision 0036): its ephemeral workspace stays. */
     holdsWorkspace?: (workspaceId: string) => boolean
     checkingHome?: () => boolean
@@ -3719,7 +3725,39 @@ export class ControlApiService {
         this.clearAiControl(sessionId)
     }
 
-    closeOwnedWork(sessionId: string, caller?: string): { ok: true } {
+    /** This session when its agent certainly ended, or else those it gave work to whose agent did: nothing is waited for from them. */
+    async agentsLeft(sessionId: string): Promise<ReadonlySet<string>> {
+        return new Set(await this.agentLeft(sessionId) ? [sessionId] : await this.deps.delegatedToEnded?.(sessionId))
+    }
+
+    /** Certainly only a shell is in front, here or on its Mac: what the ended agent left on screen is nobody's draft, and no result reaches it. */
+    private async agentLeft(sessionId: string): Promise<boolean> {
+        if (!this.hasDraft(sessionId, this.agentOf(sessionId)) && !this.deps.delegatedTo?.(sessionId).length) return false
+        return this.findSession(sessionId)?.session.remote
+            ? (await this.deps.remoteForegroundReader?.(sessionId, FOREGROUND_READ_MS).catch(() => null)) === 'shell'
+            : this.onlyShellLeft(sessionId)
+    }
+
+    /** Only where the person can still open that Chat to send or clear it. */
+    private keptByChat(sessionId: string): [reason: string, message: string] | null {
+        const session = this.findSession(sessionId)?.session
+        if (!(chatAgentOf(session?.cliToolName) ?? session?.remote?.conversation ?? this.deps.pendingAgent?.(sessionId))) return null
+        if (this.deps.hasChatDraft?.(sessionId) && !this.deps.mirror.hasExited(sessionId)) return ['chat_draft', CHAT_DRAFT_KEEPS_SESSION]
+        const left = this.deps.chatMessagesLeft?.(sessionId)
+        return left ? ['chat_unsent', `Its Chat holds messages that have not gone (${left}), so the session was not closed. Ask the person about them: only they can send or discard them there.`] : null
+    }
+
+    private openQuestion(sessionId: string) {
+        return this.deps.checklists.items({ states: ['needs_you'] }).find(({ item }) =>
+            sameAssignee(answerGoesTo(item) ?? undefined, { kind: 'session', id: sessionId }))
+    }
+
+    /** A close by the app would lose words in its Chat, or the session an answer goes to. */
+    waitsOnPerson(sessionId: string): boolean {
+        return !!(this.deps.hasChatDraft?.(sessionId) || this.deps.chatMessagesLeft?.(sessionId) || this.openQuestion(sessionId))
+    }
+
+    closeOwnedWork(sessionId: string, caller?: string, agentsLeft: ReadonlySet<string> = new Set()): { ok: true } {
         function refuse(reason: string, message: string): never {
             throw new ControlApiError(409, 'unsafe_close', message, { reason })
         }
@@ -3748,12 +3786,29 @@ export class ControlApiService {
         if (this.typingLanes.has(sessionId)) refuse('typing', 'Only idle work can be closed. Input is still pending.')
         if (this.deps.hasOtherApiInput?.(sessionId, caller)) refuse('other_input', 'Input came from another or unknown caller.')
         if (this.openedBy.get(sessionId)?.intervened) refuse('intervened', 'The session received outside input or was released.')
+        const question = this.openQuestion(sessionId)
+        if (question) refuse('question_open', `Item #${question.n} of checklist "${question.checklist.title}" still needs an answer that goes to this session. Leave it open for the person to answer. If the answer is no longer needed here, assign the item to yourself or cancel it, and the session can be closed.`)
+        const agentLeft = agentsLeft.has(sessionId)
+        if (!agentLeft && this.hasDraft(sessionId, this.agentOf(sessionId))) {
+            refuse('draft', 'The input box holds text, and whose it is is not known. Read the screen: send or clear it only if you typed it, otherwise leave the session open and say so.')
+        }
+        const chat = this.keptByChat(sessionId)
+        if (chat) refuse(...chat)
+        const awaited = agentLeft ? undefined : this.deps.delegatedTo?.(sessionId).find((id) => !agentsLeft.has(id))
+        if (awaited) {
+            refuse('delegated_work', `It waits for the result of work it gave to session "${this.findSession(awaited)?.session.name ?? ''}" (${awaited}). Try again once that session has finished.`)
+        }
         this.closeSession(sessionId)
         return { ok: true }
     }
 
     async closeSessionUnlessDraft(sessionId: string, handTo?: string): Promise<{ handedOver: number; detached?: true }> {
         this.requireSession(sessionId)
+        const refuseOverChat = (): void => {
+            const chat = this.keptByChat(sessionId)
+            if (chat) throw inputBusy(chat[1])
+        }
+        refuseOverChat()
         const closeSince = performance.now()
         const caughtUp = (await this.deps.mirror.flush(sessionId)) !== false
         const agent = this.agentOf(sessionId)
@@ -3764,6 +3819,7 @@ export class ControlApiService {
         if (draft && !caughtUp) throw new ControlApiError(409, SCREEN_BEHIND_CODE, SCREEN_BEHIND_KEEPS_SESSION)
         if (draft || this.deps.terminals.personTypedSince(sessionId, closeSince)) throw inputBusy(DRAFT_KEEPS_SESSION)
         if (taskRuns && agentLeft) throw inputBusy(TASK_KEEPS_SESSION)
+        refuseOverChat()
         return this.closeSession(sessionId, handTo)
     }
 
@@ -3779,7 +3835,7 @@ export class ControlApiService {
         this.deps.terminals.killTerminal(sessionId)
         this.deps.mirror.detach(sessionId)
         this.hostFileFolders.delete(sessionId)
-        this.deps.onSessionForgotten?.(sessionId)
+        this.deps.onSessionForgotten?.(sessionId, handTo)
         this.deps.terminals.forgetSession(sessionId)
         this.lastEscapeAt.delete(sessionId)
         this.commandAt.delete(sessionId)
@@ -5699,6 +5755,7 @@ const SCREEN_BEHIND_KEEPS_SESSION = "This app's copy of the screen has not caugh
     + 'Look at the terminal itself. To close it all the same, only if the user agreed: force: true (MCP), --force (clim), or no refuseDraft (REST).'
 const DRAFT_KEEPS_SESSION = 'The input box has text someone was typing, so the session was not closed. Send or clear it first. '
     + 'To discard it, only if the user agreed: force: true (MCP), --force (clim), or no refuseDraft (REST).'
+const CHAT_DRAFT_KEEPS_SESSION = 'Its Chat box holds a draft that was not sent, so the session was not closed. Ask the person about it: only they can send or clear it there.'
 const TASK_KEEPS_SESSION = 'Antigravity is still running a command in the background, so the session was not closed. Wait for it to finish. '
     + 'To stop it, only if the user agreed: force: true (MCP), --force (clim), or no refuseDraft (REST).'
 

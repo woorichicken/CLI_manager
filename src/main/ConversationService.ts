@@ -579,6 +579,15 @@ export class ConversationService {
         return [...this.watched.values(), ...[...this.unsent.values()].map((queue) => ({ queue }))].reduce((sum, { queue }) => sum + queue.length, 0)
     }
 
+    messagesLeft(sessionId: string): number {
+        return (this.watched.get(sessionId)?.queue.length ?? 0) + Number(this.isTyping(sessionId)) + (this.unsent.get(sessionId)?.length ?? 0)
+    }
+
+    /** A message, or a line of the app, is on its way into the session right now. */
+    isTyping(sessionId: string): boolean {
+        return this.watched.get(sessionId)?.sending === true || [...this.sends].some((send) => send.sessionId === sessionId)
+    }
+
     /** The session closed: forget it, queued text included. */
     forget(sessionId: string): void {
         this.workMarks.delete(sessionId)

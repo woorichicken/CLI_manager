@@ -430,3 +430,34 @@ test('T2200 only outstanding work for a related agent keeps a hidden parent wait
         teller.stop()
     }
 })
+
+test('T2213 a parent waits for an agent it opened that is at work or on a question, whatever was reported midway', async () => {
+    const w = world(['lead', 'child'], [['lead', 'child']])
+    const teller = w.make()
+    let left = false
+    const waits = () => teller.openedWorkGoesOn(['child'], async () => left)
+    try {
+        w.busy('child')
+        teller.noteInput('child', 'lead', w.now)
+        teller.noteInput('lead', 'child', w.now)
+        expect(teller.hasDelegatedWork('lead')).toBe(false)
+        expect(await waits()).toBe(true)
+        left = true
+        expect(await waits(), 'its agent left the terminal').toBe(false)
+        left = false
+        w.on = false
+        expect(await waits(), 'notices off').toBe(true)
+        w.sessions.child.local = false
+        expect(await waits(), 'on another Mac').toBe(false)
+        w.sessions.child.local = true
+        w.sessions.child.agent = false
+        expect(await waits(), 'a plain terminal').toBe(false)
+        w.sessions.child.agent = true
+        w.rest('child')
+        expect(await waits(), 'at rest').toBe(false)
+        delete w.sessions.child
+        expect(await waits(), 'closed').toBe(false)
+    } finally {
+        teller.stop()
+    }
+})

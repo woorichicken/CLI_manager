@@ -1403,6 +1403,8 @@ const agentStarts: AgentStarts = new AgentStarts({
 })
 /** Set while a Mac is being taken out: the ends that are sent to it then. */
 let endsGoing: Array<Promise<void>> | null = null
+/** Sessions whose Chat box holds a draft, as the main window last told: a closed window keeps its saved drafts. */
+let chatDrafts = new Set<unknown>()
 const controlApiService: ControlApiService = new ControlApiService({
     browser: () => browserService,
     resources: () => resourceHistory,
@@ -1513,7 +1515,11 @@ const controlApiService: ControlApiService = new ControlApiService({
     onWorkspaceRemoving: (id) => endedSessions.finishWhere((_session, workspaceId) => workspaceId === id),
     closedMemos,
     memoStarred: (sessionId, stars) => broadcast('memo-starred', { sessionId, stars }),
-    onSessionForgotten: (sessionId) => {
+    delegatedTo: (sessionId) => finishedSessions?.delegatedTo(sessionId) ?? [],
+    delegatedToEnded: async (sessionId) => finishedSessions?.delegatedToEnded(sessionId, onlyShellLeftThere) ?? [],
+    hasChatDraft: (sessionId) => chatDrafts.has(sessionId),
+    chatMessagesLeft: (sessionId) => conversationService.messagesLeft(sessionId),
+    onSessionForgotten: (sessionId, handTo) => {
         closedMemos.keep(sessionById(sessionId), workspaceNameOf(sessionId))
         noteStarsOfClosing(sessionId)
         approvalAlerts.forget(sessionId)
@@ -1544,7 +1550,7 @@ const controlApiService: ControlApiService = new ControlApiService({
         terminalEventLog.forget(sessionId)
         recentSessions.forget(sessionId)
         sessionTabs.forget(sessionId)
-        inbox.forget(sessionId)
+        inbox.forget(sessionId, handTo)
         notices.forget(sessionId)
         conversationService.forget(sessionId)
         apiInputs.forget(sessionId)
@@ -2250,13 +2256,17 @@ const botWebhooks = new BotWebhooks({
     wake: async (bot, text, stillWanted) => (await botService.wake(bot, text, 'webhook', { client: 'webhook' }, { stillWanted })).promptSent,
     changed: () => broadcast('bot-webhooks-changed', null)
 })
-/** A hidden Autocron session that can be closed: its conversation can be resumed, and its input holds no unsent words. */
+const OPENED_SHELL_LOOK_MS = 5000
+/** In a session another one gave work to. A look that fails or takes too long is «cannot tell». */
+const onlyShellLeftThere = (id: string): Promise<boolean> =>
+    Promise.race([controlApiService.onlyShellLeft(id).catch(() => false), delay(OPENED_SHELL_LOOK_MS, false, { ref: false })])
+/** A hidden Autocron session that can be closed: its conversation can be resumed, and nothing in it waits on the person. */
 const closableCronSession = (sessionId: string): { found: TerminalSession; agent: CronRunConversation['agent']; id: string } | null => {
     const found = ((store.get('workspaces') as Workspace[] | undefined) ?? [])
         .flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
     const agent = found?.cliToolName
     if (!found?.cliSessionId || (agent !== 'claude' && agent !== 'codex') || !CONVERSATION_ID.test(found.cliSessionId)) return null
-    return controlApiService.hasDraft(sessionId, agent) ? null : { found, agent, id: found.cliSessionId }
+    return controlApiService.hasDraft(sessionId, agent) || controlApiService.waitsOnPerson(sessionId) ? null : { found, agent, id: found.cliSessionId }
 }
 const cronService: CronService = new CronService({
     store: cronStore,
@@ -2296,13 +2306,20 @@ const cronService: CronService = new CronService({
             if (screen.question) return { kind: 'question', question: screen.question }
             // a background shell or agent the screen counts is still work in progress
             if (screenBackground(terminalMirror.screen(sessionId))) return { kind: 'working' }
+            // a finished line being typed is half in its box: not words the person left
+            if (conversationService.isTyping(sessionId)) return { kind: 'working' }
             return { kind: 'idle', since: terminalMirror.lastScreenChangeAt(sessionId) ?? terminalMirror.lastOutputAt(sessionId) }
         },
         discard: async (sessionId) => conversationService.hasConversation(sessionId) !== true && controlApiService.closeIfUntouched(sessionId),
         reveal: (sessionId) => void controlApiService.revealSession(sessionId),
-        hasDelegatedWork: (sessionId) => !!closableCronSession(sessionId) && !terminalMirror.hasExited(sessionId)
-            && finishedSessions?.hasDelegatedWork(sessionId) === true,
-        agentLeft: async (sessionId) => (await terminalManager.foregroundKind(sessionId)).kind !== 'shell',
+        hasDelegatedWork: async (sessionId) => {
+            if (!finishedSessions || !closableCronSession(sessionId) || terminalMirror.hasExited(sessionId)) return false
+            const ended = await finishedSessions.delegatedToEnded(sessionId, onlyShellLeftThere)
+            const opened = sessionRelations.list().filter((r) => r.from === sessionId && r.kind === 'opened' && !r.anchor && !r.fromReplyThread && !r.standIn)
+            return finishedSessions.delegatedTo(sessionId).some((id) => !ended.includes(id))
+                || finishedSessions.openedWorkGoesOn(opened.map((r) => r.to), onlyShellLeftThere)
+        },
+        agentStillThere: async (sessionId) => (await terminalManager.foregroundKind(sessionId)).kind !== 'shell',
         close: (sessionId) => {
             const closable = closableCronSession(sessionId)
             if (!closable) return null
@@ -5150,6 +5167,9 @@ app.whenReady().then(async () => {
         const onScreen = Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []
         unseenDone.setOnScreen(onScreen)
         sessionScreenStatus.nudge()
+    })
+    ipcMain.on('chat-drafts', (event, ids: unknown) => {
+        if (mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents && Array.isArray(ids)) chatDrafts = new Set(ids)
     })
     // The main window says which of its status-drawing page tabs are open (Board, Map) — sent on mount too, so a reload
     // with no tab turns it off. Other windows render the App as well and never count.

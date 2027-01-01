@@ -63,7 +63,10 @@ const makeFile = (name: string, kind: 'image' | 'text' = 'image'): File =>
 const root = createRoot(document.getElementById('root')!)
 root.render(<i />)
 
+const reports: string[][] = []
 Object.assign(window, {
+    reports,
+    api: { reportChatDrafts: (ids: string[]) => void reports.push(ids) },
     draw: (session: string) => {
         pendingSends.length = 0
         pendingUploads.clear()
@@ -101,6 +104,7 @@ Object.assign(window, {
 `
 
 interface PageApi {
+    reports: string[][]
     draw(session: string): void
     switchSession(session: string): void
     setSendMode(mode: 'queue' | 'instant-reject'): void
@@ -275,4 +279,25 @@ test('T2044 switching sessions before refusal keeps the files in the original se
     await expect(view.page.getByTestId('host')).toHaveAttribute('data-session', session)
     await expect(composer()).toHaveValue('@/tmp/secret.png for session A')
     await expect(attachments()).toHaveCount(0)
+})
+
+test('T2212 the app hears of a session whose Chat box holds only a file, also from another session, until it is taken off or sent', async () => {
+    const held = () => view.page.evaluate((id) => (window as unknown as PageApi).reports.at(-1)?.includes(id), session)
+    await attachReady('only.png')
+    await expect.poll(held).toBe(true)
+    await attachments().getByRole('button').click()
+    await expect.poll(held).toBe(false)
+
+    await attachReady('sent.png')
+    await expect.poll(held).toBe(true)
+    await composer().press('Enter')
+    await expect.poll(held).toBe(false)
+    await view.page.evaluate(() => (window as unknown as PageApi).refuseInOrder([0]))
+    await expect.poll(held).toBe(true)
+    await view.page.evaluate((id) => (window as unknown as PageApi).switchSession(id), `${session}-other`)
+    await expect(attachments()).toHaveCount(0)
+    expect(await held(), 'another session is on screen').toBe(true)
+    await view.page.evaluate((id) => (window as unknown as PageApi).switchSession(id), session)
+    await attachments().getByRole('button').click()
+    await expect.poll(held).toBe(false)
 })
