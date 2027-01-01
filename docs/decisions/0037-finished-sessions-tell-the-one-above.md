@@ -43,7 +43,7 @@ that finished. The line says no reply is needed; a lead that sends new work each
   uses `wait` gets lines it did not need.
 - A worker that sends progress mid-turn counts as having reported; its end is then not told.
 - A pair dropped from the Tree before the end is not told.
-- Autocron keeps a quiet parent hidden and open while its terminal can still receive a completion notice from a related agent, and while an agent it opened on this Mac is at work or on a question, whatever that one already told it and with notices off too. Among a job's runs that are still hidden, only the newest waits this way. With the parent's agent or terminal ended, or a session Autocron would show instead of closing, the usual idle rules apply.
+- Autocron keeps a quiet parent hidden and open while its terminal can still receive a completion notice from a related agent, and while an agent it opened on this Mac is at work or on a question, whatever that one already told it and with notices off too. One shown at work or on a question whose screen stood still for 30 seconds with only its shell left is not waited for. While a completion notice of its work is still due, one left on a question is waited for all the same. Among a job's runs that are still hidden, only the newest waits this way. With the parent's agent or terminal ended, or a session Autocron would show instead of closing, the usual idle rules apply.
 - While a session above is busy for hours the line waits, and arrives late. After seven days it is dropped.
 - `ControlApiService.readOutput` tells the app who read a screen (`noteSessionRead`). Reading `turns` does not count.
 
