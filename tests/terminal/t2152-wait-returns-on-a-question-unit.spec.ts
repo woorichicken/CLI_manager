@@ -255,6 +255,29 @@ test('T2152 a Codex question whose choices are only described anew starts its ow
     }
 })
 
+for (const [name, separate] of [['in one call', false], ['in a call of its own', true]] as const) {
+    test(`T2152 a question just answered does not end the wait ${name}, the next one does`, async () => {
+        const h = harness()
+        try {
+            h.show(permission('first fixture action'))
+            h.redraw()
+            h.controls.onWrite = () => {
+                h.schedule(2_400, () => h.show(permission('second fixture action')))
+            }
+            const input = { keys: ['enter'] }
+            const output = separate
+                ? (await h.api.sendInput(ID, input), await h.api.waitForIdle(ID, { quietMs: QUIET_MS, timeoutMs: DEADLINE_MS }))
+                : (await h.api.sendInputAndWait(ID, input, DEADLINE_MS, new AbortController().signal)).output
+            expect(h.writes).toEqual(['\r'])
+            expect(output).toMatchObject({ timedOut: false, session: { awaitingInput: true } })
+            expect(output.lines).toContain(' second fixture action')
+            expect(output.waitedMs).toBeGreaterThanOrEqual(2_400 + QUIET_MS - 50)
+        } finally {
+            h.dispose()
+        }
+    })
+}
+
 test('T2152 a question gone at the last look leaves the wait following the work', async () => {
     const h = harness()
     try {

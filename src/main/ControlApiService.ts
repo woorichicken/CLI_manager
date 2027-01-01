@@ -1022,6 +1022,8 @@ export class ControlApiService {
     private readonly commandAt = new Map<string, number>()
     private readonly typingLanes = new Map<string, Promise<void>>()
     private readonly firstPrompts = new Set<string>()
+    /** The questions that were open when the last input was typed: until it is redrawn, the screen still shows them. */
+    private readonly answered = new Map<string, Set<string>>()
     private readonly separatePrompts = new Map<string, { client: string; caller?: string; until: number }>()
     /** Read with controlGeneration, raised with endControlGeneration; never lowered or dropped, since an id can come back. */
     private readonly controlGenerations = new Map<string, number>()
@@ -1040,6 +1042,7 @@ export class ControlApiService {
     /** A release, a close, a removal and another terminal in the session's place: input received before it is not typed any more. */
     endControlGeneration(sessionId: string): void {
         this.separatePrompts.delete(sessionId)
+        this.answered.delete(sessionId)
         this.controlGenerations.set(sessionId, this.controlGeneration(sessionId) + 1)
     }
 
@@ -2314,6 +2317,9 @@ export class ControlApiService {
         const write = (data: string): void => {
             stillAllowed()
             if (!written) this.refuseUnwanted(sessionId, { stillWanted: input.allowedBeforeWrite }, agent)
+            if (!written) this.answered.delete(sessionId)
+            const answering = hadQuestion ? this.openDialog(sessionId) : undefined
+            if (answering) this.answered.set(sessionId, new Set([...this.answered.get(sessionId) ?? [], answering]))
             if (!this.write(sessionId, data, written)) {
                 if (input.checkCronTarget) throw new CronChangedError('refused')
                 throw inputStopped('not_started', 'The terminal for this session is not running.', written)
@@ -3078,7 +3084,8 @@ export class ControlApiService {
                 break
             }
             // the row over a question can go on blinking, which reads as work
-            const dialog = state === 'busy' && caughtUp ? this.openDialog(sessionId) : undefined
+            const shown = state === 'busy' && caughtUp ? this.openDialog(sessionId) : undefined
+            const dialog = shown && !this.answered.get(sessionId)?.has(shown) ? shown : undefined
             if (dialog !== open?.dialog) open = dialog ? { dialog, since: performance.now() } : undefined
             else if (open && performance.now() - open.since >= quietMs) {
                 const output = await read()
