@@ -74,6 +74,31 @@ test('T2246 what else happens to the item leaves the mark; a question that is an
     expect(store.markAskRead(id, 'gone', true)).toBe('missing')
 })
 
+test('T2258 a question reopened after «answered in session» is unread again; no other way back takes the mark off', () => {
+    const { store, id, item } = asked()
+    const [itemId, question] = [item().id, item().ask!]
+    store.markAskRead(id, itemId, true, question.id, 100)
+    expect(unreadCount(botItems(store.list()), 'scout')).toBe(0)
+
+    store.setItemWork(id, itemId, { assignee: { kind: 'bot', name: 'guide' } })
+    store.setItemWork(id, itemId, { assignee: BOT })
+    expect(item().ask!.readAt, 'another assignee').toBe(100)
+
+    expect(store.answerItem(id, itemId, 'In session', 'app', 200, question.id, false, true)).toMatchObject({ ok: true })
+    expect(store.reopenQuestion(id, itemId, item().answer!.id!, 300)).toBe(true)
+    expect(item()).toMatchObject({ status: 'needs_you', ask: question })
+    expect(item().ask).not.toHaveProperty('readAt')
+    expect(unreadCount(botItems(store.list()), 'scout')).toBe(1)
+
+    store.markAskRead(id, itemId, true, question.id, 400)
+    store.updateItem(id, itemId, { done: true })
+    store.updateItem(id, itemId, { done: false })
+    expect(item().ask!.readAt, 'checked and unchecked').toBe(400)
+    store.setItemWork(id, itemId, { status: 'canceled' })
+    store.setItemWork(id, itemId, { status: 'planned' })
+    expect(item().ask!.readAt, 'canceled and taken up again').toBe(400)
+})
+
 test('T2246 the counts: all questions as before, and how many of them nobody looked at', () => {
     const store = new ChecklistStore(memory())
     const { id, items } = store.create({ title: 'Trip', items: ['a', 'b', 'c', 'd'].map((text) => ({ text, assignee: BOT })), client: 'test' })!.checklist

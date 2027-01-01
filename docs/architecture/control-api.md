@@ -598,7 +598,7 @@ against Orca's bot items, MIT @04039cd). Every field is optional; an item saved 
 
 An answer applies only to the selected item, even when another item has the same name, question and reply options. If the other question was already answered in the session, mark it separately.
 
-On the owning Mac, “Already answered in session” sets `answer.recordedInSession` to true and leaves `answer.wake` null. The text describes the mark. It contains no user reply. “Reopen question” on that row restores the same question, id and reply options without sending anything. An actual reply has no such action.
+On the owning Mac, “Already answered in session” sets `answer.recordedInSession` to true and leaves `answer.wake` null. The text describes the mark. It contains no user reply. “Reopen question” on that row restores the same question, id and reply options without sending anything. The question is unread again, also when it had been marked read. An actual reply has no such action.
 
 Error codes of the item calls: `400 bad_request` (a field or a limit), `400 ask_required`, `404 checklist_not_found`,
 `404 item_not_found`, `404 session_not_found` (assignee), `409 ambiguous_checklist`, `409 not_needs_you`, `409 ask_changed`, `409 item_changed`, `409 own_question`, `409 answer_pending`, `409 too_many`.

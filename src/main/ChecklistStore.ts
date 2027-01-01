@@ -364,6 +364,7 @@ export class ChecklistStore {
                 !item.ask?.id || itemState(item) !== 'working') return false
             delete item.answer
             item.status = 'needs_you'
+            applyAskRead(item, false, now)
             item.updatedAt = now
             reopened = true
             return true
