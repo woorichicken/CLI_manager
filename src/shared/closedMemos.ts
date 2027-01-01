@@ -1,3 +1,5 @@
+import type { ConversationPlace } from './stars'
+
 /** The memo of a session that was closed: kept until the person deletes it. */
 export interface ClosedMemo {
     sessionId: string
@@ -7,6 +9,8 @@ export interface ClosedMemo {
     /** its pages that held something, first page first */
     pages: string[]
     closedAt: number
+    /** what the session was on when it was closed */
+    conversation?: ConversationPlace
     starred?: number[]
     /** the memo as the Mac the session runs on last had it (HostMemo) */
     base?: string[]

@@ -7,7 +7,7 @@ import { constants, chmodSync, mkdirSync, rmSync, writeFileSync } from 'fs'
 import { open, realpath } from 'fs/promises'
 import { homedir } from 'os'
 import { basename, dirname, join } from 'path'
-import { isValidRemoteHost, shQuote } from '../shared/remoteSession'
+import { isValidRemoteHost, remoteHostLabel, shQuote } from '../shared/remoteSession'
 import type { AttachResult, LocalPreview, RemoteFileResult } from '../shared/conversation'
 import { MAX_ATTACH_BYTES } from '../shared/conversation'
 import { BROWSER_PAGE_EXTENSIONS, fileExtension, IMAGE_EXTENSIONS, isFinderAlias, SYSTEM_TYPES } from '../shared/fileKinds'
@@ -135,30 +135,30 @@ export class RemoteFiles {
         const sentinel = `CLIM-RF-${randomBytes(6).toString('hex')}`
         const probe = await this.ssh(session.host, probeScript(path, sentinel), 64 * 1024, PROBE_TIMEOUT_MS)
         if (!stillCurrent()) return changed()
-        if (!probe) return refuse('unreachable', `Could not reach ${session.host}.`)
+        if (!probe) return refuse('unreachable', `Could not reach ${remoteHostLabel(session.host)}.`)
         const lines = afterSentinel(probe, sentinel)?.toString('utf-8').split('\n') ?? []
         if (lines.length === 2 && lines[0] === 'missing' && lines[1] === '') {
             if (preview && raw === path && usablePath(raw) === raw && await this.canPreviewHere(sessionId, raw, preview)) {
                 if (!stillCurrent()) return changed()
-                return { status: 'refused', reason: 'missing', localAvailable: true, message: `${basename(raw)} is not on ${session.host}. It is on this Mac.` }
+                return { status: 'refused', reason: 'missing', localAvailable: true, message: `${basename(raw)} is not on ${remoteHostLabel(session.host)}. It is on this Mac.` }
             }
-            return refuse('missing', `${raw} is not on ${session.host}.`)
+            return refuse('missing', `${raw} is not on ${remoteHostLabel(session.host)}.`)
         }
-        if (lines[0] === 'unreadable') return refuse('unreadable', `${session.host} could not open ${raw}.`)
+        if (lines[0] === 'unreadable') return refuse('unreadable', `${remoteHostLabel(session.host)} could not open ${raw}.`)
         if (lines[0] === 'notfile') return refuse('not_file', `${raw} is not a file.`)
-        if (lines[0] === 'noresolve') return refuse('unreachable', `${session.host} cannot tell where ${raw} really points (no realpath or readlink -f), so it stays there.`)
-        if (lines[0] !== 'ok' || lines.length !== 6 || lines[5] !== '' || !lines[3].startsWith('/')) return refuse('unreachable', `${session.host} gave no answer about ${raw}.`)
+        if (lines[0] === 'noresolve') return refuse('unreachable', `${remoteHostLabel(session.host)} cannot tell where ${raw} really points (no realpath or readlink -f), so it stays there.`)
+        if (lines[0] !== 'ok' || lines.length !== 6 || lines[5] !== '' || !lines[3].startsWith('/')) return refuse('unreachable', `${remoteHostLabel(session.host)} gave no answer about ${raw}.`)
         const [, home, realHome, real, sizeText] = lines
         const size = Number(sizeText)
         const homes = [home, realHome].filter(Boolean)
         if (isProtectedPath(real, homes) || isProtectedPath(path.replace(/^~(?=\/)/, home || '~'), homes)) {
-            return refuse('protected', `${raw} is on the protected list (keys, credentials, the shell's secrets) and stays on ${session.host}.`)
+            return refuse('protected', `${raw} is on the protected list (keys, credentials, the shell's secrets) and stays on ${remoteHostLabel(session.host)}.`)
         }
         if (!Number.isFinite(size) || size > limit) return refuse('too_large', `${raw} is larger than ${Math.round(limit / 1024 / 1024)} MB.`)
 
         const copy = await this.ssh(session.host, copyScript(path, real, sentinel), REMOTE_FILE_MAX_BYTES + 64 * 1024, COPY_TIMEOUT_MS)
         const bytes = copy && afterSentinel(copy, sentinel)
-        if (!bytes) return refuse('unreachable', `The copy from ${session.host} did not finish.`)
+        if (!bytes) return refuse('unreachable', `The copy from ${remoteHostLabel(session.host)} did not finish.`)
         if (bytes.length > REMOTE_FILE_MAX_BYTES) return refuse('too_large', `${raw} is larger than 64 MB.`)
         if (!stillCurrent()) return changed()
 
@@ -213,7 +213,7 @@ export class RemoteFiles {
         const answer = await this.ssh(session.host, uploadScript(attachmentFileName(name), sentinel, bytes.byteLength), 64 * 1024, COPY_TIMEOUT_MS, bytes)
         const lines = answer && afterSentinel(answer, sentinel)?.toString('utf-8').split('\n')
         if (!lines || lines[0] !== 'ok' || !lines[1]?.startsWith('/')) {
-            return { status: 'rejected', reason: 'unreadable', message: `Could not copy the file to ${session.host}.` }
+            return { status: 'rejected', reason: 'unreadable', message: `Could not copy the file to ${remoteHostLabel(session.host)}.` }
         }
         return { status: 'attached', path: lines[1] }
     }

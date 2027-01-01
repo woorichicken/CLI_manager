@@ -176,9 +176,9 @@ test('T2057 Check again compares the installed folder even after the job is gone
     const dialog = await preview()
     mode.lose = true
     expect(await dialog.approve()).toMatchObject({ results: [{ check: true }] })
-    await expect.poll(() => second.settings.list.length).toBe(1)
-    second.settings.list[0].source = record('another').source
     mode.lose = false
+    await expect.poll(async () => (await dialog.check()).message).toBe('Installed · Plugins are off there')
+    second.settings.list[0].source = record('another').source
     expect((await dialog.check()).message).toBe('The plugin changed — check that Mac')
     second.service.rangeChanged()
     expect((await dialog.check()).message).toBe(different)

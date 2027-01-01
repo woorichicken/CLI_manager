@@ -209,7 +209,7 @@ test.describe('T277 remote hosts', () => {
         expect(onPort.json.session.remote).toMatchObject({ host: 'ssh://bob@fakehost:2200', cwd: null, hostId: portId, claudeAccount: null, runsIn: 'tmux' })
         const portSession = onPort.json.session.id as string
         await expect.poll(() => fs.readFileSync(box!.log, 'utf8'), { timeout: 15_000 }).toContain('ssh-t ssh://bob@fakehost:2200')
-        await expect(page.locator(`[data-session-item="${portSession}"] [data-session-host="ssh://bob@fakehost:2200"]`)).toContainText('fakehost')
+        await expect(page.locator(`[data-session-item="${portSession}"] [data-session-host="ssh://bob@fakehost:2200"]`)).toHaveText('Port host')
 
         await row(portId).getByTestId('remote-host-enabled').click()
         await expect(row(portId)).toHaveAttribute('data-enabled', 'false')

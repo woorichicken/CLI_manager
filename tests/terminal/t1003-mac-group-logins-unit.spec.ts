@@ -669,7 +669,7 @@ test.describe('T1003 the files', () => {
     test('a member is called by its entry\'s name wherever a session on it is shown', () => {
         try {
             setRemoteHostNames([{ target: 'climanager-1234abcd', name: 'Studio' }, { target: 'june@mini.local', name: 'Mini' }])
-            expect(['climanager-1234abcd', 'climanager-99999999', 'june@mini.local', 'climanager-x'].map(remoteHostLabel)).toEqual(['Studio', 'another Mac', 'mini.local', 'climanager-x'])
+            expect(['climanager-1234abcd', 'climanager-99999999', 'june@mini.local', 'climanager-x'].map(remoteHostLabel)).toEqual(['Studio', 'another Mac', 'Mini', 'climanager-x'])
         } finally {
             setRemoteHostNames([])
         }

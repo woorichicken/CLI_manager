@@ -7,7 +7,7 @@ import { join } from 'path'
 import type { RemoteConnectionInfo, RemoteConnectionState, RemoteTarget, RemoteTmuxRef, SshFailure } from '../shared/remoteSession'
 import { remoteSyncCommand } from './RemoteTranscripts'
 import type { PtyDaemonRemoteState } from './ptyDaemon/protocol'
-import { REMOTE_KEEPALIVE_COUNT, REMOTE_KEEPALIVE_SECONDS, REMOTE_TMUX_SOCKET, RemoteStateScanner, SSH_FAILURE_MESSAGE, isValidRemoteHost, isValidRemoteSessionId, isValidTmuxName, nextRemoteState, remoteKillCommand, remoteLauncherScript, shQuote, sshConfigHosts } from '../shared/remoteSession'
+import { REMOTE_KEEPALIVE_COUNT, REMOTE_KEEPALIVE_SECONDS, REMOTE_TMUX_SOCKET, RemoteStateScanner, SSH_FAILURE_MESSAGE, isValidRemoteHost, isValidRemoteSessionId, isValidTmuxName, nextRemoteState, remoteHostLabel, remoteKillCommand, remoteLauncherScript, shQuote, sshConfigHosts } from '../shared/remoteSession'
 
 /** One tmux session running on a host, offered to attach to (New session › Where › a host, ④). */
 export interface RemoteTmuxSession extends RemoteTmuxRef {
@@ -493,13 +493,13 @@ export class RemoteSessions {
             child.stdout.on('data', (chunk: Buffer) => { if (out.length < 256 * 1024) out += chunk.toString('utf8') })
             child.on('error', () => {
                 clearTimeout(timer)
-                resolve({ sessions: [], error: `Could not run ssh to ${host}` })
+                resolve({ sessions: [], error: `Could not run ssh to ${remoteHostLabel(host)}` })
             })
             child.on('close', (code) => {
                 clearTimeout(timer)
                 const at = out.indexOf(`${sentinel}\n`)
                 if (code !== 0 || at < 0) {
-                    resolve({ sessions: [], error: `Could not reach ${host} (ssh ended with ${code ?? 'a signal'})` })
+                    resolve({ sessions: [], error: `Could not reach ${remoteHostLabel(host)} (ssh ended with ${code ?? 'a signal'})` })
                     return
                 }
                 const sessions: RemoteTmuxSession[] = []
