@@ -28,7 +28,7 @@ function probeOut(version: string, mainPid: number): string {
 const STAGED = `${S}\nspctl=accepted source=Notarized Developer ID\n`
 const RESTARTED = `${S}\nkilled=53465\nrollback=/h/old/CLI Manager.app\n`
 
-async function run(answers: Record<string, Answer[]>, { argv = [] as string[], sessionsAfter = 3 } = {}) {
+async function run(answers: Record<string, Answer[]>, { argv = [] as string[], sessions = [3, 3] as (number | null)[] } = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 't2279-'))
     const log = path.join(dir, 'ssh.log')
     const scenario = path.join(dir, 'scenario.json')
@@ -43,7 +43,9 @@ async function run(answers: Record<string, Answer[]>, { argv = [] as string[], s
             if (p === '/v1/hosts') return { hosts: [{ name: 'Mac mini', destination: 'mini-a', enabled: true, runsCliManager: true }] }
             if (p.endsWith('/health')) return { version: '1.54.0' }
             if (p.endsWith('/check')) return { check: { cliManager: '1.54.0', cliManagerSessions: 'ok' } }
-            return Array.from({ length: reads++ ? sessionsAfter : 3 }, () => ({}))
+            const count = sessions[Math.min(reads++, 1)]
+            if (count === null) throw new Error('not reached')
+            return Array.from({ length: count }, () => ({}))
         },
         protocolAt: () => 3,
         localUuid: () => 'LOCAL',
@@ -70,7 +72,7 @@ test('T2279 a verified update tidies last, and says in one line what went and wh
 })
 
 test('T2279 nothing is tidied before the update is verified, nor by --check', async () => {
-    expect((await run({}, { sessionsAfter: 1 })).steps).toEqual(['probe', 'stage', 'restart', 'probe'])
+    expect((await run({}, { sessions: [3, 1] })).steps).toEqual(['probe', 'stage', 'restart', 'probe'])
     expect((await run({ restart: [{ stdout: `${S}\nerror=pid_changed\n` }] })).steps).toEqual(['probe', 'stage', 'restart'])
     expect((await run({ stage: [{ stdout: `${S}\nerror=download\n` }] })).steps).toEqual(['probe', 'stage'])
     expect((await run({ probe: [{ stdout: probeOut('1.54.0', 60001) }] })).steps).toEqual(['probe'])
@@ -79,19 +81,46 @@ test('T2279 nothing is tidied before the update is verified, nor by --check', as
     expect(check.output).not.toContain('past update folders')
 })
 
-for (const [name, answer, said] of [
-    ['ssh is lost', { status: 255 }, 'no answer'],
-    ['lsof fails', { stdout: `${S}\nerror=lsof\nend=1\n` }, 'nothing removed: lsof'],
-    ['the connection drops half way', { stdout: `${S}\nremoved=1.52.0-20261201T000000\n`, status: 255 }, 'removed 1 (1.52.0-20261201T000000) · the step was cut off']
-] as const) {
-    test(`T2279 the update stays a success when ${name}`, async () => {
-        const r = await run({ tidy: [answer as Answer] })
+test('T2279 the update stays a success when lsof fails on the host', async () => {
+    const r = await run({ tidy: [{ stdout: `${S}\nerror=lsof\nend=1\n` }] })
+    expect(r.code, r.output).toBe(0)
+    expect(r.output).toMatch(/3 → 3\s+updated/)
+    expect(r.output).toContain('past update folders — nothing removed: lsof')
+})
+
+const GONE = 'removed=1.52.0-20261201T000000'
+const WHOLE = `${S}\n${GONE}\nkept=${DIR} current\nend=1\n`
+for (const [name, answer] of [
+    ['ssh is lost', { status: 255 }],
+    ['only the first line came', { stdout: `${S}\n`, status: 255 }],
+    ['the connection drops half way', { stdout: `${S}\n${GONE}\n`, status: 255 }],
+    ['every line came and ssh still failed', { stdout: WHOLE, status: 255 }],
+    ['the last line says another thing', { stdout: WHOLE.replace('end=1', 'end=0') }],
+    ['an error comes with removed folders', { stdout: WHOLE.replace('end=1', 'error=lsof\nend=1') }],
+    ['an error is not one of ours', { stdout: `${S}\nerror=ls\nend=1\n` }],
+    ['a removed name is cut', { stdout: WHOLE.replace(GONE, 'removed=1.5') }],
+    ['a kept line is cut', { stdout: WHOLE.replace('end=1', 'kept=1.51.0-20261120T000000 op\nend=1') }],
+    ['the copy to go back to is not named', { stdout: `${S}\n${GONE}\nend=1\n` }]
+] as [string, Answer][]) {
+    test(`T2279 an answer that is not whole claims nothing: ${name}`, async () => {
+        const r = await run({ tidy: [answer] })
         expect(r.code, r.output).toBe(0)
         expect(r.output).toMatch(/3 → 3\s+updated/)
         expect(r.output).toContain('DONE — v1.54.0.')
-        expect(r.output).toContain(said)
+        expect(r.output.split('\n').filter((l) => l.includes('past update folders'))).toEqual([
+            'Mac mini: past update folders — the step was cut off, so what it removed is not known — look in ~/.climanager/app-updates there'
+        ])
     })
 }
+
+test('T2279 with a session count that could not be read the update is not fully verified, so nothing is tidied', async () => {
+    const r = await run({}, { sessions: [null, 3] })
+    expect(r.code, r.output).toBe(0)
+    expect(r.steps).toEqual(['probe', 'stage', 'restart', 'probe'])
+    expect(r.output).toMatch(/\? → 3\s+updated/)
+    expect(r.output).toContain('past update folders — not touched: the session count could not be read')
+    expect((await run({}, { sessions: [null, null] })).steps).not.toContain('tidy')
+})
 
 // --- the tidy script itself, in a temporary home ------------------------------------------------
 
@@ -115,7 +144,7 @@ function world() {
         return path.join(bin, name)
     }
     // the daemon this Mac really runs is not part of the test
-    tool('ps', `/bin/ps "$@" | grep -F "${home}"; exit 0`)
+    tool('ps', `/bin/ps "$@" | grep -E "${home}|/bin/sh -s$"; exit 0`)
     const left = () => fs.readdirSync(root).sort()
     const tidy = (lsof = '/usr/sbin/lsof') => {
         const script = (hosts.tidyScript({ dir: DIR }) as string).replace('/usr/sbin/lsof', `'${lsof}'`)
@@ -123,14 +152,14 @@ function world() {
         return { report: hosts.parseReport(result.stdout), stderr: result.stderr }
     }
     /** Answers like lsof: the caller's own descriptor on the folder first, then `rows`. */
-    const fakeLsof = (rows: string[], { exit = 0, control = true } = {}) => {
+    const fakeLsof = (rows: string[], { exit = 0, control = true, onLook = '' } = {}) => {
         fs.writeFileSync(path.join(home, 'rows'), rows.map((r) => `${r}\n`).join(''))
         const own = `p=$PPID; for i in 1 2 3 4; do printf 'p%s\\nf9\\ni1\\nn%s\\n' "$p" '${root}'; p=$(/bin/ps -o ppid= -p "$p" | tr -d ' '); done`
-        return tool('lsof', `${control ? own : ''}\ncat '${home}/rows'\nexit ${exit}`)
+        return tool('lsof', `${control ? own : ''}\necho >> '${home}/looks'\n${onLook}\ncat '${home}/rows'\nexit ${exit}`)
     }
     /** A running daemon: its `ps` line says /Applications whatever it runs; returns what lsof says of it. */
     const daemon = (exe: string): string[] => {
-        tool('ps', `echo " 4487 ${APP}/Contents/MacOS/CLI Manager ${APP}/Contents/Resources/app.asar/out/main/ptyDaemon.js"`)
+        tool('ps', `echo " 4487 ${APP}/Contents/MacOS/CLI Manager ${APP}/Contents/Resources/app.asar/out/main/ptyDaemon.js"; /bin/ps "$@" | grep "/bin/sh -s$"; exit 0`)
         return ['p4487', 'ftxt', `i${fs.statSync(SYSTEM_BUNDLE).ino}`, `n${SYSTEM_BUNDLE}`, 'ftxt', `i${fs.statSync(exe).ino}`, `n${exe}`]
     }
     return { home, root, exeOf, left, tidy, tool, fakeLsof, daemon }
@@ -147,7 +176,10 @@ test('T2279 (real sh) the script parses and only past update folders nobody has 
     fs.writeFileSync(path.join(w.root, '1.41.0-20260902T000000'), 'a file')
     fs.mkdirSync(path.join(w.root, '1.55.0-20261219T010204', 'new'), { recursive: true })
     fs.mkdirSync(path.join(w.root, '1.42.0-20260903T000000', 'keep-me'), { recursive: true })
-    fs.mkdirSync(path.join(w.root, '1.43.0-20260904T000000', 'mnt', 'CLI Manager.app'), { recursive: true })
+    fs.mkdirSync(path.join(w.root, '1.43.0-20260904T000000', 'old', '.DS_Store', 'mine'), { recursive: true })
+    fs.writeFileSync(path.join(w.root, PAST[0], 'old', '.DS_Store'), 'x')
+    fs.mkdirSync(path.join(w.root, PAST[0], 'new'))
+    fs.mkdirSync(path.join(w.root, PAST[0], 'mnt'))
     fs.mkdirSync(path.join(w.root, '1.44.0-20260905T000000', 'rejected-CLI Manager.app', 'Contents'), { recursive: true })
     const before = w.left()
 
@@ -170,6 +202,50 @@ test('T2279 (real sh) a daemon seen running somewhere else holds nothing back', 
     expect(w.left()).toEqual([DIR])
 })
 
+test('T2279 (real sh) an update another Mac may still be preparing stays', () => {
+    const w = world()
+    fs.mkdirSync(path.join(w.root, PAST[0], 'new', 'CLI Manager.app'), { recursive: true })
+    fs.writeFileSync(path.join(w.root, PAST[1], 'app.dmg'), 'x')
+    fs.mkdirSync(path.join(w.root, PAST[2], 'mnt', 'CLI Manager.app'), { recursive: true })
+    const { report } = w.tidy(w.fakeLsof([]))
+    expect(report.removed).toBeUndefined()
+    expect(report.kept).toEqual([...PAST.map((n) => `${n} staged`), `${DIR} current`])
+    expect(w.left()).toEqual([...PAST, DIR])
+})
+
+test('T2279 (real sh) a folder opened after the first look stays', () => {
+    const w = world()
+    const late = path.join(w.home, 'late')
+    fs.writeFileSync(late, `p999\nfcwd\ni5\nn${path.join(w.root, PAST[2], 'old')}\n`)
+    const { report } = w.tidy(w.fakeLsof([], { onLook: `[ "$(wc -l < '${w.home}/looks')" -lt 2 ] || cat '${late}'` }))
+    expect(report.removed).toEqual(PAST.slice(0, 2))
+    expect(report.kept).toContain(`${PAST[2]} open 999`)
+})
+
+test('T2279 (real sh) nothing outside is reached when the folder is swapped for a link half way', () => {
+    const w = world()
+    const outside = path.join(w.home, 'outside')
+    for (const name of [...PAST, DIR]) fs.mkdirSync(path.join(outside, name, 'old', 'CLI Manager.app'), { recursive: true })
+    w.tidy(w.fakeLsof([], { onLook: `[ -L '${w.root}' ] || { mv '${w.root}' '${w.home}/moved'; ln -s '${outside}' '${w.root}'; }` }))
+    expect(fs.readdirSync(outside).sort()).toEqual([...PAST, DIR])
+    expect(fs.readdirSync(path.join(w.home, 'moved'))).toContain(DIR)
+})
+
+for (const tool of ['awk', 'ps', 'find', 'ls', 'grep']) {
+    test(`T2279 (real sh) ${tool} failing at any one call never removes a folder in use`, () => {
+        for (let call = 1; call <= 6; call++) {
+            const w = world()
+            const lsof = w.fakeLsof(w.daemon(w.exeOf(PAST[1])))
+            const real = fs.existsSync(path.join(w.home, 'bin', tool)) ? path.join(w.home, 'bin', `real-${tool}`) : spawnSync('/usr/bin/which', [tool], { encoding: 'utf-8', env: { PATH: '/usr/bin:/bin' } }).stdout.trim()
+            if (real.startsWith(w.home)) fs.renameSync(path.join(w.home, 'bin', tool), real)
+            w.tool(tool, `echo >> '${w.home}/calls'; [ "$(wc -l < '${w.home}/calls')" -ne ${call} ] || exit 2; exec '${real}' "$@"`)
+            const { report } = w.tidy(lsof)
+            expect(w.left(), `call ${call}: ${JSON.stringify(report)}`).toEqual(expect.arrayContaining([PAST[1], DIR]))
+            expect(report.end).toBe('1')
+        }
+    })
+}
+
 type World = ReturnType<typeof world>
 const untrusted: [string, string, (w: World) => string][] = [
     ['lsof fails', 'lsof', (w) => w.fakeLsof([], { exit: 1 })],
@@ -178,6 +254,24 @@ const untrusted: [string, string, (w: World) => string][] = [
     ['lsof does not show the folder this step holds open', 'lsof', (w) => w.fakeLsof(['p1', 'fcwd', 'i2', 'n/'], { control: false })],
     ['the daemon is alive and lsof does not show what it runs', 'daemon', (w) => (w.daemon(w.exeOf(PAST[1])), w.fakeLsof([]))],
     ['the file the daemon runs is no longer at the path lsof gives', 'daemon', (w) => w.fakeLsof(w.daemon(w.exeOf(PAST[1])).map((l, i) => (i === 5 ? 'i1' : l)))],
+    ['lsof does not show what the daemon runs and ps stops answering', 'daemon', (w) => {
+        w.daemon(w.exeOf(PAST[1]))
+        fs.renameSync(path.join(w.home, 'bin', 'ps'), path.join(w.home, 'bin', 'real-ps'))
+        w.tool('ps', `echo >> '${w.home}/calls'; [ "$(wc -l < '${w.home}/calls')" -eq 1 ] || exit 1; exec '${w.home}/bin/real-ps' "$@"`)
+        return w.fakeLsof([])
+    }],
+    ['ps leaves out the step itself', 'ps', (w) => (w.tool('ps', 'exit 0'), w.fakeLsof([]))],
+    ['the copy to go back to is a link to an older one', 'rollback', (w) => {
+        const copy = path.join(w.root, DIR, 'old', 'CLI Manager.app')
+        fs.rmSync(copy, { recursive: true })
+        fs.symlinkSync(path.join(w.root, PAST[0], 'old', 'CLI Manager.app'), copy)
+        return w.fakeLsof([])
+    }],
+    ['the folder of the copy to go back to is a link', 'rollback', (w) => {
+        fs.rmSync(path.join(w.root, DIR, 'old'), { recursive: true })
+        fs.symlinkSync(path.join(w.root, PAST[0], 'old'), path.join(w.root, DIR, 'old'))
+        return w.fakeLsof([])
+    }],
     ['ps fails', 'ps', (w) => (w.tool('ps', 'exit 1'), w.fakeLsof([]))],
     ['the copy to go back to is not there', 'rollback', (w) => (fs.rmSync(path.join(w.root, DIR, 'old'), { recursive: true }), w.fakeLsof([]))]
 ]
