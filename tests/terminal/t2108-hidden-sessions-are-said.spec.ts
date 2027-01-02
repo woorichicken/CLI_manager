@@ -1,6 +1,7 @@
 import { test, expect, type Locator } from '@playwright/test'
 import fs from 'fs'
 import path from 'path'
+import { withHostAway } from '../../src/renderer/src/hooks/useRemoteSessionStates'
 import { terminateAllPrompt } from '../../src/renderer/src/utils/endSessionPrompt'
 import { openComponentPage, type ComponentPage } from './fixtures/component-page'
 
@@ -140,6 +141,7 @@ test('T2108 Terminate All excludes hidden sessions that only detach from this wi
     const questions: string[] = []
     const given = {
         terminateAllPrompt,
+        withHostAway,
         workspace: { sessions },
         window: { api: { hasRunningProcess: async () => false } },
         showConfirm: async (_title: string, message: string) => { questions.push(message); return false },

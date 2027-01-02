@@ -137,6 +137,8 @@ export interface PhoneEndedSession {
     name: string
     /** the paired device's name, else the Tailscale login it came in with */
     by: string
+    /** it only left this Mac's list */
+    runsOn?: true
 }
 
 /**

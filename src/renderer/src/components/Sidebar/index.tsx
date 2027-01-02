@@ -28,6 +28,7 @@ import { useShortcutHint } from '../../utils/shortcutHints'
 import { SIDEBAR_SEARCH_REQUEST_EVENT, takeSidebarSearchRequest } from '../../utils/sidebarSearchRequest'
 import { SIDEBAR_VIEW_REQUEST_EVENT, takeSidebarViewRequest } from '../../utils/sidebarViewRequest'
 import { useBots } from '../../hooks/useBots'
+import { withHostAway } from '../../hooks/useRemoteSessionStates'
 import { terminateAllPrompt } from '../../utils/endSessionPrompt'
 import { botHomePaths, botPlaceOf, inBotHome, isBotHomeWorkspace } from '../../utils/bots'
 import { sidebarLeads } from '../../utils/sidebarLeads'
@@ -389,7 +390,7 @@ export function Sidebar({
     const { text: dropNotice, show: showDropNotice } = useDropNotice()
     // A phone ended a session (f683eafe r2): its row just goes, so the sidebar says who did it — the same
     // line at the bottom a drop uses
-    useEffect(() => window.api.onPhoneEndedSession(({ name, by }) => showDropNotice(`Ended from phone (${by}): ${name}`)), [showDropNotice])
+    useEffect(() => window.api.onPhoneEndedSession(({ name, by, runsOn }) => showDropNotice(`${runsOn ? 'Closed' : 'Ended'} from phone (${by}): ${name}`)), [showDropNotice])
     // The list a dragged row scrolls when held near its top or bottom (0edb46cc): whichever view is shown.
     const sessionListScrollRef = useRef<HTMLDivElement | null>(null)
     useDragAutoScroll(draggingSessionId !== null, sessionListScrollRef)
@@ -1262,7 +1263,7 @@ export function Sidebar({
                             const hidden = workspace.sessions.some(s => s.putAway && !s.remote?.hostOwned && !s.fromOtherMac)
 
                             if (hasRunning || hidden) {
-                                const { title, message } = terminateAllPrompt(workspace.sessions, hasRunning)
+                                const { title, message } = terminateAllPrompt(workspace.sessions.map(withHostAway), hasRunning)
                                 const confirmed = await showConfirm(title, message)
                                 if (!confirmed) return
                             }

@@ -519,7 +519,7 @@ for (const force of [false, true]) {
         api.relations.recordOpened('codex', 'child')
         api.show('codex', fixture('prompts/codex-0.166-table-idle.ans'))
         expect(await api.mcp({ session_id: 'codex', hand_to: 'heir', force })).toMatchObject({
-            result: { content: [{ text: expect.stringMatching(/^Detached.*still running.*Mac that opened it.*1 Related pair/) }] }
+            result: { content: [{ text: expect.stringMatching(/^Detached.*may still be running.*Mac that opened it.*1 Related pair/) }] }
         })
     })
 }

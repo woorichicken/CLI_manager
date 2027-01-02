@@ -723,8 +723,8 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
       const said = loneNotice(before);
       if (before && said?.source === "informational" && writtenTogether(before.ts, ts)) {
         const alreadyCut = said.text.length === LOCAL_COMMAND_MAX_CHARS && said.text.endsWith("\u2026");
-        turns[at - 1] = { ...before, parts: [{ ...said, text: alreadyCut ? said.text : capNotice(`${said.text}\n${text}`) }] };
-      } else turns.splice(at, 0, { role: "user", ts, parts: [{ kind: "notice", text, source: "informational" }] });
+        turns[at - 1] = { ...before, parts: [{ kind: "notice", source: said.source, text: alreadyCut ? said.text : capNotice(`${said.text}\n${text}`) }] };
+      } else turns.splice(at, 0, { role: "user", ts, parts: [{ kind: "notice", text, source: "informational", ...("tag" in entry && entry.tag === "compacted_while_away" ? { tag: entry.tag } : {}) }] });
       return;
     }
 

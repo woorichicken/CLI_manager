@@ -2,7 +2,7 @@ import type { ConversationTurn, WorkTurnInfo } from '../shared/conversation'
 import { INTERRUPTED_TEXT, userTurnWords } from '../renderer/src/components/ChatView/chatLib'
 import { lastAnswerOf, TURNS_READ } from '../renderer/src/utils/lastWords'
 
-export const WORK_TURN_LIMIT = 40
+export { WORK_TURN_LIMIT } from '../renderer/src/utils/lastWords'
 const DAY_MS = 24 * 60 * 60 * 1000
 const REQUEST = /[?？](?=[\s*_)\]]|$)|정해\s*주|골라\s*주|알려\s*주세요|말씀해\s*주|답을\s*주|확인\s*부탁|승인/u
 

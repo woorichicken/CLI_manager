@@ -1220,7 +1220,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'close_session',
         description:
-            'Remove a session from CLI Manager. Stops the job unless another Mac opened or owns the session. In that case only this view is detached and the job keeps running. Works on any session, so only close one you did not open when the user asked for it. Pass hand_to when another session takes this one\'s place: its Related pairs are copied to that session first. Refuses to close over an unsent draft, over messages of its Chat that have not gone, while the screen shows that subagents of a Claude Code of this Mac still run (not in tmux, and when the process list is read in time), or while it shows that Antigravity runs a background command. A background shell or a monitor does not stop it. Use force only if the user explicitly agreed to lose what it refused over.',
+            'Remove a session from CLI Manager. Stops the job unless another Mac opened or owns the session, or it is attached to the user\'s own tmux on a host. In that case only this view is detached and the job may keep running; for such a tmux the answer says so only while its host is connected. Works on any session, so only close one you did not open when the user asked for it. Pass hand_to when another session takes this one\'s place: its Related pairs are copied to that session first. Refuses to close over an unsent draft, over messages of its Chat that have not gone, while the screen shows that subagents of a Claude Code of this Mac still run (not in tmux, and when the process list is read in time), or while it shows that Antigravity runs a background command. A background shell or a monitor does not stop it. Use force only if the user explicitly agreed to lose what it refused over.',
         inputSchema: {
             type: 'object',
             properties: {
@@ -1659,7 +1659,7 @@ async function callTool(
             const { handedOver, detached } = bool(args, 'force') === true
                 ? service.closeSession(id, handTo)
                 : await service.closeSessionUnlessDraft(id, handTo)
-            const result = detached ? 'Detached from this Mac. The job is still running. Close it on the Mac that opened it.' : 'Closed.'
+            const result = detached ? 'Detached from this Mac. The job may still be running. Close it on the Mac that opened it, or in the tmux it was attached to.' : 'Closed.'
             return handedOver > 0 ? `${result} ${handedOver} Related pair(s) went to the other session.` : result
         }
         case 'list_session_folders':

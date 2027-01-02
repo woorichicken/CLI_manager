@@ -9,6 +9,7 @@ import type { RemoteConnectionInfo, RemoteConnectionState } from '../../../share
 const infos = new Map<string, RemoteConnectionInfo>()
 const listeners = new Set<() => void>()
 let started = false
+export const withHostAway = <T extends { id: string }>(session: T): T & { hostAway: boolean } => ({ ...session, hostAway: (infos.get(session.id)?.state ?? 'connected') !== 'connected' })
 
 function emit(): void {
     for (const listener of listeners) listener()

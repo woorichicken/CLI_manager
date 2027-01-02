@@ -3910,7 +3910,8 @@ export class ControlApiService {
 
     closeSession(sessionId: string, handTo?: string): { handedOver: number; detached?: true } {
         const { workspace, session } = this.requireSession(sessionId)
-        const detached = session.fromOtherMac || session.remote?.hostOwned
+        const detached = session.fromOtherMac || session.remote?.hostOwned ||
+            (session.remote?.tmux?.socket === 'default' && this.deps.remoteConnection?.(sessionId)?.state === 'connected')
         if (handTo !== undefined) {
             if (handTo === sessionId) throw new ControlApiError(400, 'bad_request', 'handTo must be a different session.')
             this.requireSession(handTo)
