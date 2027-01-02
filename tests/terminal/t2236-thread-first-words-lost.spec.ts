@@ -147,6 +147,36 @@ for (const place of ['mac', 'phone']) {
     })
 }
 
+test('T2236 a second message kept while × is held down on the first is not closed by letting go', async () => {
+    await start('mac', 'the first words')
+    await opened({ ...UNSENT, name: 'one' })
+    await write('mac', 'the second words')
+    const close = (await notice().getByRole('button', { name: 'Dismiss' }).boundingBox())!
+    await view.page.mouse.move(close.x + close.width / 2, close.y + close.height / 2)
+    await view.page.mouse.down()
+    await opened({ ...UNSENT, name: 'two' })
+    await expect(words()).toHaveText('the second words')
+    await view.page.mouse.up()
+    await expect(words()).toHaveText('the second words')
+    await notice().getByRole('button', { name: 'Dismiss' }).click()
+    await expect(words()).toHaveText('the first words')
+})
+
+test('T2236 phone: a long session name leaves both buttons on the screen', async () => {
+    await start('phone', WORDS, 320, 568)
+    await opened({ ...UNSENT, name: '세션이름' + 'averylongsessionname'.repeat(5) })
+    await expect(words()).toBeVisible()
+    await shot('phone-long-name-320')
+    const box = (await notice().boundingBox())!
+    for (const name of ['Copy message', 'Dismiss']) {
+        const button = (await notice().getByRole('button', { name }).boundingBox())!
+        expect(button.x, name).toBeGreaterThanOrEqual(box.x)
+        expect(button.x + button.width, name).toBeLessThanOrEqual(box.x + box.width)
+        await notice().getByRole('button', { name }).click()
+    }
+    await expect(notice()).toHaveCount(0)
+})
+
 const MAY_HAVE_STARTED = ' — the thread may have started. Look for it before you send this again.'
 for (const [name, status, body, said = 'No answer from the Mac'] of [
     ['a gateway answers for the Mac', 502, '<html>Bad gateway</html>'],

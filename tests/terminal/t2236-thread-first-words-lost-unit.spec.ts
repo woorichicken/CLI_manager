@@ -13,7 +13,8 @@ const NOWHERE: [string, Opening, RegExp][] = [
     ['a question was on its screen', { asks: true }, /asking a question/],
     ['its terminal refused the first write', { refusesFrom: 1 }, /was not sent/],
     ['its terminal went away before the first write', { thenIs: 'gone' }, /is not running/],
-    ['its shell ended before the first write', { thenIs: 'exited' }, /has exited/]
+    ['its shell ended before the first write', { thenIs: 'exited' }, /has exited/],
+    ['it was closed right before the first write', { closes: 'looking' }, /No session with id/]
 ]
 for (const [name, how, note] of NOWHERE) {
     test(`T2236 ${name}: the message is nowhere`, async () => {

@@ -705,6 +705,7 @@ button.chat-attachment-chip:hover { background: rgba(255, 255, 255, 0.16); }
 .draft-handoff-notice button { margin-left: 4px; color: #94a3b8; flex-shrink: 0; }
 .draft-handoff-notice:where(:has(.draft-handoff-words)) { top: 96px; bottom: auto; width: max-content; }
 .draft-handoff-notice:has(.draft-handoff-words) button { display: grid; place-items: center; min-width: 40px; height: 44px; margin: -13px -4px -13px 0; }
+.draft-handoff-notice:has(.draft-handoff-words) > span { min-width: 0; overflow-wrap: anywhere; }
 .draft-handoff-words { display: block; max-height: 20vh; margin-top: 6px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 
 /* Dictation (the mic beside ＋, macOS): red while it listens, with a word so it is not only a color. */

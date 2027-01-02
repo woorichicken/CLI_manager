@@ -1920,16 +1920,17 @@ export class ControlApiService {
             result.note = 'The new session is asking a question, so the first message was not sent. Answer it there, then send the message.'
             return result
         }
+        let reached = false
         try {
             const typedAt = Date.now()
-            result.messageSent = await this.typeAndSubmit(session.id, { text: input.prompt, submit: true, generation, holdFromShell: 'sure' }, input.allowed, (id) => this.deps.mirror.asksQuestion(id))
+            result.messageSent = await this.typeAndSubmit(session.id, { text: input.prompt, submit: true, generation, holdFromShell: 'sure', allowedBeforeWrite: () => (reached = true) }, input.allowed, (id) => this.deps.mirror.asksQuestion(id))
             delete result.messageUnsent
             if (input.aiClient && result.messageSent) result.note = this.noteSubmittedInput(session.id, input.prompt, { client: input.aiClient }, typedAt)
             if (!result.messageSent) result.note = 'The first message is in the new session\'s input box but was not submitted. Look there: answer a question first if one is open, then press Enter.'
         } catch (error) {
             if (error instanceof ControlApiError && error.code === 'revoked') throw error
             const written = error instanceof ControlApiError && error.details?.written === true
-            if (!(error instanceof ControlApiError && error.details?.written === false)) delete result.messageUnsent
+            if (reached && !(error instanceof ControlApiError && error.details?.written === false)) delete result.messageUnsent
             const said = error instanceof ControlApiError && error.code === OUTCOME_UNKNOWN_CODE ? ''
                 : written ? 'The first message did not go in whole: ' : 'The first message was not sent: '
             result.note = `${said}${error instanceof Error ? error.message : String(error)}`

@@ -22,6 +22,8 @@ export interface Opening {
     given?: string
     /** instead of `given`: the app's own hand-over */
     agentStarts?: ControlApiDeps['starts']
+    /** the person closes the thread while the app looks at what reads its terminal, or once the words are typed */
+    closes?: 'looking' | 'typed'
     /** runs while the agent is starting */
     meanwhile?: (service: ControlApiService, id: string) => void
     screenStopsAfterEnter?: boolean
@@ -38,6 +40,10 @@ export async function openThread(how: Opening = {}): Promise<{ result: ForkOpenR
     let child = ''
     let ready = false
     let reader: ForegroundReader | null | 'fails' = null
+    const close = (): void => {
+        for (const workspace of state.workspaces as { sessions: { id: string }[] }[]) workspace.sessions = workspace.sessions.filter((one) => one.id !== child)
+        service.endControlGeneration(child)
+    }
     const service = new ControlApiService({
         store: { get: (key: string) => structuredClone(state[key]), set: (key: string, value: unknown) => { state[key] = structuredClone(value) } },
         broadcast() {}, hookStatus: () => null, relations: { recordOpened() {} },
@@ -45,6 +51,7 @@ export async function openThread(how: Opening = {}): Promise<{ result: ForkOpenR
         terminals: {
             events: new EventEmitter(), hasTerminal: () => true, awaitsNewShell: () => false, attachedPty: () => 'pty', hasChildProcess: async () => true, foregroundProgram: async () => '42', foregroundBotProcess: async () => (reader === 'shell' ? { shellSince: how.shellSince ?? 1 } : '42:10'),
             foregroundReader: async () => {
+                if (how.closes === 'looking') close()
                 reader = (how.readers?.length ?? 0) > 1 ? how.readers!.shift()! : how.readers?.[0] ?? null
                 if (reader === 'fails') throw new Error('ps failed')
                 return reader
@@ -52,6 +59,7 @@ export async function openThread(how: Opening = {}): Promise<{ result: ForkOpenR
             writeInput(_id: string, value: string) {
                 if (writes.length + 1 >= (how.refusesFrom ?? Infinity)) return false
                 writes.push(value)
+                if (how.closes === 'typed') close()
                 return true
             }
         },
@@ -83,5 +91,6 @@ export const MAY_HAVE_THEM: [string, Opening, string][] = [
     ['several lines were typed and the last Enter was refused', { refusesFrom: 2, prompt: 'first line\nsecond line' }, 'did not go in whole'],
     ['Enter was pressed and the screen stopped', { screenStopsAfterEnter: true }, 'not known'],
     ['the words stay in the input box', { stuck: true }, "in the new session's input box"],
+    ['the thread was closed over the typed words', { closes: 'typed' }, 'No session with id'],
     ['the agent asks before it takes the words given with its command', { given: 'question' }, 'goes in by itself']
 ]
