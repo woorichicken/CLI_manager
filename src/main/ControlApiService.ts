@@ -46,7 +46,7 @@ import { maskSecretLines } from './maskSecrets'
 import type { HostCatalogRow } from '../shared/hostCatalog'
 import { PLUGIN_LOG_LINES, type PluginActionResult, type PluginFeedbackItem, type PluginInstallRequestResult, type PluginFeedbackList, type PluginFeedbackStatus, type PluginSource, type PluginState, type PluginsOverview, type PluginStatus } from '../shared/plugins'
 import { PluginFeedbackError } from './plugins/PluginFeedbackStore'
-import type { ForkOpenInput, ForkOpenResult, NoticeDraft, NoticeRetry } from './ConversationService'
+import type { ForkOpenInput, ForkOpenResult, NoticeDraft, NoticeRetry, WordsGoingIn } from './ConversationService'
 import { existsSync, realpathSync, statSync } from 'fs'
 import path from 'path'
 import { v4 as uuidv4 } from 'uuid'
@@ -1037,7 +1037,7 @@ export class ControlApiService {
      * What is going into a session right now: a Chat card's answer or keys sent here, where each refuses the other, or
      * words until they are known to be submitted, which are no draft for the Chat to take.
      */
-    readonly typing = new Map<string, 'card' | 'keys' | 'words'>()
+    readonly typing = new Map<string, 'card' | 'keys' | WordsGoingIn>()
     private readonly firstPrompts = new Set<string>()
     private readonly separatePrompts = new Map<string, { client: string; caller?: string; until: number }>()
     /** Read with controlGeneration, raised with endControlGeneration; never lowered or dropped, since an id can come back. */
@@ -2479,7 +2479,7 @@ export class ControlApiService {
                     if (mention && this.deps.mirror.bracketedPaste(sessionId)) recordedText += ' '
                     const encoded = this.encodeText(sessionId, recordedText, !!input.checkCronTarget, kind, shell)
                     typedSince = performance.now()
-                    if (submit) this.typing.set(sessionId, 'words')
+                    if (submit) this.typing.set(sessionId, { words: recordedText, over: this.promptBox(sessionId, kind)?.typed ?? '' })
                     write(encoded)
                     typed = true
                     if (!submit) unsent = text

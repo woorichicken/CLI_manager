@@ -34,7 +34,7 @@ import { answerSteps, confirmTarget, KEYS, PromptAnswerError, readPrompt, withPl
 import { isPartOf, readPlanFile } from './planFile'
 import { displayedToolOutput, type TranscriptReader, type WorkRead } from './TranscriptReader'
 import { AGY_OUTPUT_REF, agyWholeOutput } from './transcript/agyTranscript'
-import { holdsOnly, holdsWords, showsTailOf } from './TerminalMirror'
+import { holdsOnly, holdsWords, showsTailOf, type InputBox } from './TerminalMirror'
 import { chatAttachmentRoot, readChatAttachmentImage } from './chatAttachments'
 import { BackgroundTaskReader, settleBackground } from './transcript/backgroundTasks'
 import type { AliasResolver } from '../shared/agentCommand'
@@ -269,6 +269,9 @@ export interface ConversationMirror {
 
 export type TurnEnd = NonNullable<ConversationTurn['done']> & { client?: string }
 
+/** Words the Control API is typing, and what the input box held before them. */
+export interface WordsGoingIn { words: string; over: string }
+
 export interface ConversationServiceDeps {
     session(id: string): ConversationSessionInfo | null
     /** The bot of another Mac whose session this is (shown here by 0024 slice 3b): its Chat shows the words without the preamble. */
@@ -285,7 +288,7 @@ export interface ConversationServiceDeps {
     /** false: the terminal did not take it */
     writeInput(id: string, data: string): boolean | void
     /** ControlApiService.typing */
-    typing?: Map<string, string>
+    typing?: Map<string, 'card' | 'keys' | WordsGoingIn>
     /** TerminalManager.attachedPty: the terminal the session has now, compared with the one a request came for. */
     attachedPty?(id: string): unknown
     /**
@@ -2290,11 +2293,13 @@ export class ConversationService {
         if (agentOf(info) !== 'claude' || !this.deps.hasTerminal(sessionId) || this.deps.mirror.hasExited(sessionId)) return { status: 'empty' }
         if (!sameStoredConversation(conversation, info?.cliSessionId ?? null) || (await this.agentInFront(sessionId)) === null) return { status: 'left', reason: 'kept' }
         if ((await this.deps.mirror.flush(sessionId)) === false) return { status: 'left', reason: 'screen_behind' }
-        if (this.deps.typing?.get(sessionId) === 'words') return { status: 'empty' }
         const mirror = this.deps.mirror
         if (mirror.asksQuestion ? mirror.asksQuestion(sessionId) : mirror.showsAwaitingInput(sessionId)) return { status: 'empty' }
         const box = mirror.inputBox(sessionId)
         if (!box || (!box.typed.trim() && !box.clipped)) return { status: 'empty' }
+        const going = this.deps.typing?.get(sessionId)
+        const held = typeof going === 'object' ? heldOf(box, going) : 'none'
+        if (held !== 'none') return held === 'alone' ? { status: 'empty' } : { status: 'left', reason: 'kept' }
         if (box.hiddenAbove) return { status: 'left', reason: 'several_lines' }
         const allowed = sender ? () => sender.allowed() : undefined
         // Stop's prompt back in the box (f49af50a r2): a long one wraps over rows, a pasted one shows as «[Pasted text
@@ -2676,6 +2681,7 @@ export function chatSuggestion(
 const DRAFT_PLACEHOLDER = /\[(?:Pasted text #\d+|Image #\d+)/
 /** Only Claude Code's paste placeholders («[Pasted text #1 +12 lines]»), nothing typed around them */
 const DRAFT_PLACEHOLDER_ONLY = /^(?:\[Pasted text #\d+(?: \+\d+ lines?)?\]\s*)+$/
+const ONE_PLACEHOLDER = /^\[(?:Pasted text|Image) #\d+[^\]]*\]$/
 
 /**
  * The typed text the chat may offer to clear (ovis claudeClearableDraft, MIT): one row of a `❯`
@@ -2695,6 +2701,15 @@ function holdsReturnedPrompt(box: { typed: string; typedWithCuts?: string; clipp
     if (!typed) return false
     if (holdsOnly(box, returned)) return true
     return DRAFT_PLACEHOLDER_ONLY.test(typed)
+}
+
+/** How the box holds words that are going in: alone (also half drawn, or folded into a placeholder), mixed with other text, or not at all. */
+function heldOf(box: Omit<InputBox, 'suggestion'>, { words, over }: WordsGoingIn): 'alone' | 'mixed' | 'none' {
+    if (box.clipped) return 'none'
+    const [shown, going, before] = [box.typed, words, over].map((text) => text.normalize('NFD').replace(/\s/g, ''))
+    if (before && (box.hiddenAbove || shown.startsWith(before))) return 'mixed'
+    if (going.startsWith(shown) || showsTailOf(box, words) || ONE_PLACEHOLDER.test(box.typed.trim())) return 'alone'
+    return shown.includes(going) ? 'mixed' : 'none'
 }
 
 /** The conversation a draft was meant for is still the session's: an id found meanwhile (none stored yet) is the same one. */
