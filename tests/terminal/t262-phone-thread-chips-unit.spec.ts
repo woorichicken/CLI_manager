@@ -177,12 +177,12 @@ test.describe('T262 phone server: GET /api/phone/chat/<id>/threads and the chat 
         await expect.poll(() => subscribed.length).toBe(before + 1)
         expect(subscribed.at(-1)).toBe(PARENT)
         expect(listeners.get(PARENT)?.size).toBe(1)
-        // one at once: the page read its chips before this socket subscribed, a change in between is read again
-        await expect.poll(() => messages.length).toBe(1)
-        expect(messages).toEqual([{ type: 'threads' }])
-        for (const listener of listeners.get(PARENT)!) listener()
+        // one of each at once: the page read its chat and chips before this socket subscribed, a change in between is read again
         await expect.poll(() => messages.length).toBe(2)
-        expect(messages[1]).toEqual({ type: 'threads' })
+        expect(messages).toEqual([{ type: 'changed', revision: 0 }, { type: 'threads' }])
+        for (const listener of listeners.get(PARENT)!) listener()
+        await expect.poll(() => messages.length).toBe(3)
+        expect(messages[2]).toEqual({ type: 'threads' })
         ws.close()
         await expect.poll(() => listeners.get(PARENT)?.size).toBe(0)
 
