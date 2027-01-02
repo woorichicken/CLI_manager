@@ -3,6 +3,7 @@ import type { MemoCardItem } from '../../utils/memoCards'
 import { orderMemos, storedMemoOrder, storeMemoOrder, type MemoOrder } from '../../utils/memoOrder'
 
 const LOOK_AGAIN_MS = 250
+const TOUCHES = ['pointermove', 'pointerdown', 'wheel', 'keydown'] as const
 
 interface Lists {
     open: MemoCardItem[]
@@ -32,14 +33,13 @@ export function useMemoOrder(list: React.RefObject<HTMLElement | null>, { open, 
     const touched = useRef(false)
     useEffect(() => {
         const box = list.current
-        const touch = (event: PointerEvent): void => {
-            if (event.type === 'pointerdown' || event.movementX !== 0 || event.movementY !== 0) touched.current = true
+        const touch = (event: Event): void => {
+            const { type, movementX, movementY } = event as PointerEvent
+            if (type !== 'pointermove' || movementX !== 0 || movementY !== 0) touched.current = true
         }
-        box?.addEventListener('pointermove', touch)
-        box?.addEventListener('pointerdown', touch)
+        for (const type of TOUCHES) box?.addEventListener(type, touch, { passive: true })
         return () => {
-            box?.removeEventListener('pointermove', touch)
-            box?.removeEventListener('pointerdown', touch)
+            for (const type of TOUCHES) box?.removeEventListener(type, touch)
         }
     }, [list])
 
@@ -71,6 +71,7 @@ export function useMemoOrder(list: React.RefObject<HTMLElement | null>, { open, 
         ...drawn,
         order,
         read,
+        isTouched: (): boolean => touched.current,
         pick: (next: MemoOrder): void => {
             picks.current++
             touched.current = false

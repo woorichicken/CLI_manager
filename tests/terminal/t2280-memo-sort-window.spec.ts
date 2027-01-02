@@ -76,6 +76,7 @@ const reopen = async (): Promise<void> => {
     await tell('show', true)
     await expect(view.page.locator('[data-memo-card]')).toHaveCount(14)
 }
+const scrolled = (): Promise<number> => view.page.locator('[data-memos-list]').evaluate((box) => Math.round(box.scrollTop))
 const leave = (): Promise<void> => view.page.mouse.move(5, 5)
 
 test.beforeAll(async () => {
@@ -287,6 +288,43 @@ test('T2280 picked while the place the page was left at is not back yet: it stay
     await sort().selectOption('edited')
     await view.page.waitForTimeout(900)
     expect(await view.page.locator('[data-memos-list]').evaluate((box) => box.scrollTop)).toBe(0)
+})
+
+test('T2280 read with the wheel alone, the pointer lying still: no card moves until it left', async () => {
+    test.skip(BEFORE)
+    await size(400, 500)
+    await sort().selectOption('edited')
+    await expect.poll(live).toBe(EDITED)
+    await view.page.mouse.move(200, 300)
+    await reopen()
+    await expect.poll(live).toBe(EDITED)
+    await view.page.mouse.wheel(0, 120)
+    await expect.poll(scrolled).toBe(120)
+    await tell('phoneWrites', 's11', ['from the phone'])
+    await view.page.waitForTimeout(700)
+    expect(await live()).toBe(EDITED)
+    await leave()
+    await expect.poll(live).toBe('s11 s5 s9 s2 s7 s0 s1 s3 s4 s6 s8 s10')
+})
+
+test('T2280 scrolled before the sessions viewed are told: the page does not go back to where it was left', async () => {
+    test.skip(BEFORE)
+    await size(400, 500)
+    await sort().selectOption('viewed')
+    await expect.poll(live).toMatch(/^s6 s1 /)
+    await view.page.mouse.move(200, 300)
+    await view.page.locator('[data-memos-list]').evaluate((box) => { box.scrollTop = 100 })
+    await view.page.waitForTimeout(100)
+    await view.page.evaluate(() => localStorage.setItem('recent-wait', '700'))
+    await reopen()
+    expect(await scrolled(), 'first back where it was left').toBe(100)
+    await view.page.mouse.wheel(0, 150)
+    await expect.poll(scrolled).toBe(250)
+    await view.page.waitForTimeout(900)
+    expect(await scrolled()).toBe(250)
+    await leave()
+    await expect.poll(live).toMatch(/^s6 s1 /)
+    expect(await scrolled(), 'the browser may follow the card that was in view, not go back').toBeGreaterThan(200)
 })
 
 test('T2280 a page 120 wide (the sidebar open in a 400 window): Sort stays on it', async () => {

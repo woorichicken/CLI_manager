@@ -49,7 +49,8 @@ ssh + tmux, and terminals opened here on another Mac (slice 3a) on their existin
   after its update the two are joined the same way. Words typed as the session is ended here stay with this Mac's copy as not
   sent, also while the end waits (0036): Undo sends them, and else they go when the session shows here again. `HostMemos`
   holds these rules. When the words last changed goes along both ways (2027-01-02, for the Memos tab's Sort): the host's time
-  counts, words written while it was away keep the time they were written, and a host that does not say leaves it unknown.
+  counts, words written while it was away keep the time they were written, and words that changed on a host that does not
+  say when have no known time. Words written here keep the time they were written, also when such a host sends them back.
   Three times are not the time of the typing: two memos joined into one get the time they were joined; an edit sent by an
   older app, which does not say when, gets the time the host received it; and between two Macs whose clocks differ, a time
   still to come counts as the time of receipt, while one that is behind is taken as it is. A memo so long that its time

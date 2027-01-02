@@ -189,8 +189,10 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
     const closedShown = closedOpen || finding || importantOnly || open.length === 0
 
     // Until everything is read the page can be too short for the place it was left at, and `scrollTop` takes the shorter one.
+    // Once the person scrolled or touched the cards, it is theirs.
     const leftAt = useRef<number | null>(scrollTop.current)
     useLayoutEffect(() => {
+        if (sorted.isTouched()) leftAt.current = null
         if (leftAt.current === null || !list.current) return
         list.current.scrollTop = leftAt.current
         if (sorted.read) leftAt.current = null
