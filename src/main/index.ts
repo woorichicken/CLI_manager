@@ -3109,6 +3109,7 @@ function applySessionStatusSetting(settings: UserSettings | undefined): void {
 /** What Settings › Save does with the settings it is given — also the Control API's `PATCH /v1/settings`. */
 function commitSettings(settings: UserSettings): void {
     store.set('settings', settings)
+    setOptionalUpdates(settings.optionalUpdates === true)
     appLog.setEnabled(settings.appLog !== false)
     applySessionStatusSetting(settings)
     terminalManager.setDaemonSpawnsNew(Boolean(settings.keepSessionsAcrossRestarts))
@@ -3953,7 +3954,8 @@ app.whenReady().then(async () => {
 
     // 자동 업데이트 체크 (프로덕션 환경에서만)
     if (!is.dev) {
-        autoUpdater.checkForUpdatesAndNotify()
+        if (includeOptional) void checkForUpdate()
+        else autoUpdater.checkForUpdatesAndNotify()
     }
 
     // Custom shortcut handling instead of optimizer.watchWindowShortcuts
@@ -7936,18 +7938,75 @@ function sendUpdateStatus(status: string, data?: any) {
 }
 
 let updateReady = false
+let includeOptional = (store.get('settings') as UserSettings | undefined)?.optionalUpdates === true
+let optionalOffer: string | undefined
+let optionalDownloadVersion: string | undefined
+let optionalCheck: { discarded: boolean } | undefined
+
+function setOptionalUpdates(enabled: boolean): void {
+    if (enabled === includeOptional) return
+    includeOptional = enabled
+    if (!enabled) {
+        if (optionalCheck) optionalCheck.discarded = true
+        if (optionalOffer) sendUpdateStatus('idle')
+        return
+    }
+    void checkForUpdate().then(result => {
+        if (includeOptional && result.hasUpdate) sendUpdateStatus('available', { ...result, announce: true })
+    })
+}
+
+// electron-updater shares a pending check. Share the whole pair too, so a concurrent
+// caller never mistakes the Atom lookup for its required /latest check.
+let pendingCheck: ReturnType<typeof findUpdate> | undefined
+
+async function findUpdate() {
+    const required = await autoUpdater.checkForUpdates()
+    if (!includeOptional || !required || required.isUpdateAvailable) return required
+
+    // GitHubProvider returns the selected tag alongside the manifest. Validate it
+    // before the updater emits update-available or replaces its download target.
+    const supported = autoUpdater.isUpdateSupported
+    const prerelease = autoUpdater.allowPrerelease
+    const check = { discarded: false }
+    optionalCheck = check
+    try {
+        autoUpdater.allowPrerelease = true
+        autoUpdater.isUpdateSupported = info => !check.discarded && 'tag' in info &&
+            info.tag === 'v' + info.version && supported(info)
+        const candidate = await autoUpdater.checkForUpdates()
+        if (!check.discarded && candidate?.isUpdateAvailable) return candidate
+    } catch {
+        // An optional feed failure leaves the successful required answer intact.
+    } finally {
+        autoUpdater.allowPrerelease = prerelease
+        autoUpdater.isUpdateSupported = supported
+        optionalCheck = undefined
+    }
+    if (check.discarded) {
+        sendUpdateStatus('not-available')
+        return required
+    }
+    if (optionalOffer) sendUpdateStatus('idle')
+    sendUpdateStatus('not-available')
+    return required
+}
 
 autoUpdater.on('checking-for-update', () => {
+    if (optionalCheck) return
     console.log('Checking for update...')
     sendUpdateStatus('checking')
 })
 
 autoUpdater.on('update-available', (info) => {
     console.log('Update available:', info.version)
-    sendUpdateStatus('available', { version: info.version })
+    optionalOffer = optionalCheck ? info.version : undefined
+    if (includeOptional) sendUpdateStatus('available', { version: info.version, optional: !!optionalCheck })
+    else sendUpdateStatus('available', { version: info.version })
 })
 
 autoUpdater.on('update-not-available', () => {
+    if (includeOptional || optionalCheck) return
     console.log('Already up to date.')
     sendUpdateStatus('not-available')
 })
@@ -7960,10 +8019,12 @@ autoUpdater.on('download-progress', (progress) => {
 autoUpdater.on('update-downloaded', (info) => {
     console.log('Update downloaded:', info.version)
     updateReady = true
-    sendUpdateStatus('ready', { version: info.version })
+    if (info.version === optionalDownloadVersion) sendUpdateStatus('ready', { version: info.version, optional: true })
+    else sendUpdateStatus('ready', { version: info.version })
 })
 
 autoUpdater.on('error', (err, message) => {
+    if (optionalCheck && message?.startsWith('Cannot check for updates')) return
     console.error('Update error:', err)
     // electron-updater's words for a check that failed: what it downloaded before is still put in
     if (!message?.startsWith('Cannot check for updates')) updateReady = false
@@ -7971,7 +8032,8 @@ autoUpdater.on('error', (err, message) => {
 })
 
 // IPC handlers for manual update control
-ipcMain.handle('check-for-update', async () => {
+ipcMain.handle('check-for-update', checkForUpdate)
+async function checkForUpdate() {
     // In dev mode, auto-updater doesn't work properly
     if (is.dev) {
         return { success: false, error: 'dev-mode', isDev: true }
@@ -7981,7 +8043,12 @@ ipcMain.handle('check-for-update', async () => {
         console.log('Checking for updates...')
         console.log('Current version:', app.getVersion())
 
-        const result = await autoUpdater.checkForUpdates()
+        // The updater shares a single request. Let the discarded lookup restore the
+        // required feed first, then start a fresh check instead of returning its old answer.
+        if (optionalCheck?.discarded) await pendingCheck
+        const result = includeOptional || pendingCheck
+            ? await (pendingCheck ??= findUpdate().finally(() => { pendingCheck = undefined }))
+            : await autoUpdater.checkForUpdates()
         const currentVersion = app.getVersion()
         const latestVersion = result?.updateInfo?.version
 
@@ -7989,6 +8056,7 @@ ipcMain.handle('check-for-update', async () => {
         console.log('Update info:', JSON.stringify(result?.updateInfo, null, 2))
 
         if (latestVersion && result?.isUpdateAvailable) {
+            if (includeOptional) return { success: true, version: latestVersion, hasUpdate: true, optional: latestVersion === optionalOffer }
             return { success: true, version: latestVersion, hasUpdate: true }
         } else {
             return { success: true, version: currentVersion, hasUpdate: false }
@@ -7998,10 +8066,11 @@ ipcMain.handle('check-for-update', async () => {
         console.error('Error stack:', error.stack)
         return { success: false, error: error.message }
     }
-})
+}
 
 // Download update manually (user clicks "Download" button)
 ipcMain.handle('download-update', async () => {
+    optionalDownloadVersion = optionalOffer
     try {
         await autoUpdater.downloadUpdate()
         return { success: true }

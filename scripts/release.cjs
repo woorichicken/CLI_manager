@@ -16,6 +16,7 @@
  *   node scripts/release.cjs --version 1.7.0            # full release
  *   node scripts/release.cjs --version 1.7.0 --build    # preflight + build + verify, stop
  *   node scripts/release.cjs --version 1.7.0 --publish  # verify existing build, publish
+ *   node scripts/release.cjs --version 1.7.0 --publish --optional  # GitHub prerelease
  *
  * The build takes ~12 minutes and the publish steps take seconds. Splitting them
  * means a build interrupted by a session timeout, a laptop lid, or a killed
@@ -149,6 +150,9 @@ function checkToolchain() {
     if (auth.ok) {
         const account = /Logged in to \S+ account (\S+)/.exec(auth.out)?.[1]
         pass('gh authenticated', account ?? '')
+        const previous = require('./github-release.cjs').readRelease()
+        if (previous) log(`Previous required tag for release notes — v${previous.version}`)
+        else warn('previous required tag unknown', 'check GitHub Releases before writing release notes')
     } else {
         fail('gh not authenticated', '', 'gh auth login')
     }
@@ -515,7 +519,25 @@ function verifyArtifacts(version) {
 // Publish
 // ---------------------------------------------------------------------------
 
-function publish(version, assets, notesPath) {
+function createArgs({ version, optional, notesPath }, assets) {
+    const args = ['release', 'create', `v${version}`, ...assets, '--title', `v${version}`]
+    if (notesPath) args.push('--notes-file', notesPath)
+    else args.push('--generate-notes')
+    if (optional) args.push('--prerelease', '--latest=false')
+    return args
+}
+
+function publishAndVerify(options, assets) {
+    const { readRelease } = require('./github-release.cjs')
+    const { version, optional } = options
+    const previous = optional ? readRelease()?.version : undefined
+    if (optional && !previous) {
+        fail('could not identify the latest required release', 'nothing published')
+        return 1
+    }
+    const notesPath = options.notesPath && existsSync(options.notesPath) ? options.notesPath : null
+    const args = createArgs({ ...options, notesPath }, assets)
+    if (options.publishOnly) setVersion(version)
     section('Publish')
 
     run('git', ['add', 'package.json'])
@@ -525,33 +547,55 @@ function publish(version, assets, notesPath) {
     run('git', ['push', 'origin', `v${version}`])
     pass('pushed', `main + v${version}`)
 
-    const args = ['release', 'create', `v${version}`, ...assets, '--title', `v${version}`]
-    if (notesPath && existsSync(notesPath)) args.push('--notes-file', notesPath)
-    else args.push('--generate-notes')
-
     run('gh', args, { stdio: 'inherit' })
 
     const url = run('gh', ['release', 'view', `v${version}`, '--json', 'url', '--jq', '.url']).trim()
     pass('release created', url)
-    return url
+    verifyPublished(version, previous)
+    log(`\n${failed ? 'PUBLISHED WITH WARNINGS' : 'DONE'} — ${url}`)
+    if (optional) log('Optional release — leave the website and changelog on the required version.')
+    else if (!options.publishOnly) log('Remaining manual steps: /solhun:changelog, /upload-to-r2, website download links.')
+    return failed ? 1 : 0
 }
 
-/** The updater's real entry point, checked end to end after publishing. */
-function verifyPublished(version) {
-    section('Post-publish verification')
+function manifestChecks(version, previous) {
+    const latest = { path: 'latest/download/latest-mac.yml', version: previous ?? version }
+    return previous ? [{ path: `download/v${version}/latest-mac.yml`, version }, latest] : [latest]
+}
 
-    const result = tryRun('curl', [
-        '-sL',
-        `https://github.com/woorichicken/CLI_manager/releases/latest/download/latest-mac.yml`
-    ])
-    if (!result.ok) {
-        warn('could not fetch published manifest', 'check manually')
-        return
+function matchesManifest(text, version) {
+    return /^version: (.+)$/m.exec(text)?.[1] === version
+}
+
+function optionalPublished(version, previous, tag, latest) {
+    return tag?.version === version && tag.optional === true &&
+        latest?.version === previous && latest.optional === false
+}
+
+const CURL_HTTP_ERROR = 22
+
+/** The updater's real entry points, checked end to end after publishing. */
+function verifyPublished(version, previous) {
+    section('Post-publish verification')
+    const { RELEASE_REPO, readRelease } = require('./github-release.cjs')
+    if (previous) {
+        if (optionalPublished(version, previous, readRelease(version), readRelease())) {
+            pass('optional release', `v${version}, latest still v${previous}`)
+        } else {
+            fail('could not confirm optional release and unchanged latest', `expected optional v${version} and latest v${previous}`)
+        }
     }
-    if (new RegExp(`^version: ${version.replace(/\./g, '\\.')}$`, 'm').test(result.out)) {
-        pass('updater manifest live', `version ${version}`)
-    } else {
-        fail('published manifest does not advertise this version', result.out.split('\n')[0])
+
+    for (const check of manifestChecks(version, previous)) {
+        const result = tryRun('curl', ['-fsSL', `https://github.com/${RELEASE_REPO}/releases/${check.path}`])
+        if (!result.ok) {
+            if (previous || result.status === CURL_HTTP_ERROR) fail('could not fetch published manifest', check.path)
+            else warn('could not fetch published manifest', 'check manually')
+        } else if (matchesManifest(result.out, check.version)) {
+            pass('updater manifest live', `${check.path} — version ${check.version}`)
+        } else {
+            fail('published manifest does not advertise this version', `${check.path} — expected ${check.version}`)
+        }
     }
 }
 
@@ -559,25 +603,43 @@ function verifyPublished(version) {
 // Main
 // ---------------------------------------------------------------------------
 
+function parseArgs(args) {
+    const { values } = require('node:util').parseArgs({
+        args: args[0] === '--' ? args.slice(1) : args,
+        options: {
+            version: { type: 'string' }, notes: { type: 'string' },
+            check: { type: 'boolean' }, build: { type: 'boolean' }, publish: { type: 'boolean' },
+            optional: { type: 'boolean' }, 'skip-tests': { type: 'boolean' }
+        }
+    })
+    if ([values.check, values.build, values.publish].filter(Boolean).length > 1) {
+        throw new Error('choose only one of --check, --build and --publish')
+    }
+    if (values.version && !/^\d+\.\d+\.\d+$/.test(values.version)) throw new Error('use --version X.Y.Z')
+    return {
+        version: values.version, notesPath: values.notes, optional: values.optional ?? false,
+        checkOnly: values.check, buildOnly: values.build, publishOnly: values.publish, skipTests: values['skip-tests']
+    }
+}
+
 function main() {
-    const args = process.argv.slice(2)
-    const checkOnly = args.includes('--check')
-    const buildOnly = args.includes('--build')
-    const publishOnly = args.includes('--publish')
-    const skipTests = args.includes('--skip-tests')
-    // indexOf returns -1 when absent, which would read args[0] as the version.
-    const versionIndex = args.indexOf('--version')
-    const version = versionIndex === -1 ? null : args[versionIndex + 1]
-    const notesPath = args.includes('--notes') ? args[args.indexOf('--notes') + 1] : null
+    let options
+    try {
+        options = parseArgs(process.argv.slice(2))
+    } catch (error) {
+        console.error(error.message)
+        return 1
+    }
+    const { checkOnly, buildOnly, publishOnly, skipTests, version, notesPath, optional } = options
 
     if (!checkOnly && !version) {
-        console.error('Usage: node scripts/release.cjs --version X.Y.Z [--notes file] [--skip-tests]')
+        console.error('Usage: node scripts/release.cjs --version X.Y.Z [--notes file] [--skip-tests] [--optional]')
         console.error('       node scripts/release.cjs --check')
         return 1
     }
 
     const phase = checkOnly ? 'preflight' : buildOnly ? 'build' : publishOnly ? 'publish' : 'full'
-    log(`CLI Manager release — ${phase}${version ? ` v${version}` : ''}`)
+    log(`CLI Manager release — ${phase}${optional ? ' (optional)' : ''}${version ? ` v${version}` : ''}`)
 
     // Publishing an already-built tree re-runs only the checks that can still
     // change between build and publish, then verifies the artifacts on disk.
@@ -589,11 +651,7 @@ function main() {
             log('\nARTIFACT VERIFICATION FAILED — nothing published.')
             return 1
         }
-        setVersion(version)
-        const url = publish(version, assets, notesPath)
-        verifyPublished(version)
-        log(`\n${failed ? 'PUBLISHED WITH WARNINGS' : 'DONE'} — ${url}`)
-        return failed ? 1 : 0
+        return publishAndVerify(options, assets)
     }
 
     checkToolchain()
@@ -633,18 +691,16 @@ function main() {
         // Leave package.json bumped: --publish reads the same version and the
         // artifacts on disk already carry it.
         log(`\nBUILD OK — artifacts verified in release/.`)
-        log(`Next: node scripts/release.cjs --version ${version} --publish${notesPath ? ` --notes ${notesPath}` : ''}`)
+        log(`Next: node scripts/release.cjs --version ${version} --publish${optional ? ' --optional' : ''}${notesPath ? ` --notes ${notesPath}` : ''}`)
         return 0
     }
 
-    const url = publish(version, assets, notesPath)
-    verifyPublished(version)
-
-    log(`\n${failed ? 'PUBLISHED WITH WARNINGS' : 'DONE'} — ${url}`)
-    log('Remaining manual steps: /solhun:changelog, /upload-to-r2, website download links.')
-    return failed ? 1 : 0
+    return publishAndVerify(options, assets)
 }
 
 if (require.main === module) process.exit(main())
 
-module.exports = { checkInstalledDependencies, checkRepoHygiene, verifyArtifacts, hasFailed: () => failed }
+module.exports = {
+    checkInstalledDependencies, checkRepoHygiene, verifyArtifacts, hasFailed: () => failed,
+    parseArgs, createArgs, manifestChecks, matchesManifest, optionalPublished
+}

@@ -25,6 +25,7 @@
 const { spawnSync } = require('child_process')
 const { existsSync, readFileSync, writeFileSync, statSync } = require('fs')
 const { join } = require('path')
+const { readRelease } = require('./github-release.cjs')
 
 const ROOT = join(__dirname, '..')
 const RELEASE_DIR = join(ROOT, 'release')
@@ -429,6 +430,11 @@ function insertChangelog(version, notesPath) {
 
 // ---------------------------------------------------------------------------
 
+function distribution(release) {
+    if (!release) return 'stop'
+    return release.optional ? 'skip' : 'distribute'
+}
+
 function main() {
     const args = process.argv.slice(2)
     const checkOnly = args.includes('--check')
@@ -444,6 +450,17 @@ function main() {
     }
 
     log(`CLI Manager post-release${checkOnly ? ' preflight' : ''} — v${version}`)
+    if (/^\d+\.\d+\.\d+$/.test(version)) {
+        const action = distribution(readRelease(version))
+        if (!checkOnly && action === 'stop') {
+            fail('could not confirm the published release on GitHub', `v${version} — nothing distributed`)
+            return 1
+        }
+        if (action === 'skip') {
+            log(`Optional release v${version} — skipping R2, website links and changelog.`)
+            return 0
+        }
+    }
     loadReleaseEnv()
     preflight(version, { skipChangelog })
 
@@ -482,4 +499,4 @@ function main() {
 
 if (require.main === module) process.exit(main())
 
-module.exports = { checkWebsiteUpToDate, hasFailed: () => failed }
+module.exports = { distribution, checkWebsiteUpToDate, hasFailed: () => failed }

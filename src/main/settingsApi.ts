@@ -278,6 +278,7 @@ export const SETTING_RULES: { [K in keyof Required<UserSettings>]: SettingRule }
     customEditorPath: { access: 'open', check: text(1000) },
     terminalFileLinks: { access: 'open', check: boolean },
     terminalLinkSchemes: { access: 'open', check: linkSchemes },
+    optionalUpdates: { access: 'open', check: boolean },
     keepSessionsAcrossRestarts: { access: 'open', check: boolean },
     newSessionView: { access: 'open', check: oneOf(['chat', 'terminal'] as const) },
     memoPaper: { access: 'open', check: oneOf(MEMO_PAPERS) },

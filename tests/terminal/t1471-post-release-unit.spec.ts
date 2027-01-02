@@ -58,7 +58,9 @@ function makeWorld(root: string): World {
     const upload = path.join(root, '.claude', 'skills', 'upload-to-r2', 'scripts')
     for (const dir of [bin, site, upload, path.join(root, 'scripts'), path.join(root, 'release')]) fs.mkdirSync(dir, { recursive: true })
 
-    fs.copyFileSync(path.join(REPO_ROOT, 'scripts', 'post-release.cjs'), path.join(root, 'scripts', 'post-release.cjs'))
+    for (const file of ['post-release.cjs', 'github-release.cjs']) {
+        fs.copyFileSync(path.join(REPO_ROOT, 'scripts', file), path.join(root, 'scripts', file))
+    }
     fs.writeFileSync(path.join(upload, 'upload-to-r2.js'), [
         `require('fs').writeFileSync(${JSON.stringify(flag('uploaded'))}, '')`,
         `if (require('fs').existsSync(${JSON.stringify(flag('during-upload'))})) require('child_process').execFileSync('/bin/sh', [${JSON.stringify(flag('during-upload'))}])`
@@ -67,6 +69,7 @@ function makeWorld(root: string): World {
     fs.writeFileSync(path.join(root, 'notes.json'), JSON.stringify({ title: 'Title', description: 'Words', improvements: [], fixes: [] }))
 
     command(path.join(bin, 'node'), `exec "${process.execPath}" "$@"`)
+    command(path.join(bin, 'gh'), `echo '{"tag_name":"v${NEW}","draft":false,"prerelease":false}'`)
     command(path.join(bin, 'grep'), 'exec /usr/bin/grep "$@"')
     command(path.join(bin, 'curl'), `case "$*" in *http_code*) printf '200 0';; *) printf 'HTTP/2 200\\r\\ncontent-length: ${DMG.length}\\r\\n';; esac`)
     command(path.join(bin, 'git'), `if [ "$1" = push ] && [ -e "${flag('during-push')}" ]; then /bin/mv "${flag('during-push')}" "${flag('during-push')}-over"; /bin/sh "${flag('during-push')}-over" >/dev/null; fi\nif [ "$1" = push ] && [ -e "${flag('push-fails')}" ]; then echo 'fatal: unable to access: timed out' >&2; exit 128; fi\nif [ "$1" = push ] && [ -e "${flag('push-does-nothing')}" ]; then exit 0; fi\nif [ "$1" = fetch ] && [ -e "${flag('fetch-fails')}" ]; then echo 'fatal: unable to access: timed out' >&2; exit 128; fi\nexec "${REAL_GIT}" "$@"`)

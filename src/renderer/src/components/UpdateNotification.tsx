@@ -13,6 +13,7 @@ const TITLES: Record<UpdateStatus, string> = {
 interface UpdateNotificationProps {
     status: UpdateStatus
     version?: string
+    optional?: boolean
     percent?: number
     error?: string
     onDownload?: () => void
@@ -23,6 +24,7 @@ interface UpdateNotificationProps {
 export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
     status,
     version,
+    optional,
     percent = 0,
     error,
     onDownload = () => {},
@@ -36,7 +38,7 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
                     <h3 className="text-sm font-medium text-white">
                         {TITLES[status]}
                     </h3>
-                    {version && <span className="text-xs text-gray-400">v{version}</span>}
+                    {version && <span className="text-xs text-gray-400">v{version}{optional && ' · Optional'}</span>}
                 </div>
 
                 {/* Download Progress */}
