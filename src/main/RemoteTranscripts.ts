@@ -3,7 +3,7 @@ import { groupSshArgs, sshControlPath } from './group/groupFiles'
 import { endSsh } from './endSsh'
 import { type AskedTerminal, type ForegroundReader, readerScript, readForeground } from './shellPrompt'
 import { spawn } from 'child_process'
-import { accessSync, constants, statSync, chmodSync, closeSync, existsSync, fstatSync, ftruncateSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync, writeSync } from 'fs'
+import { accessSync, constants, statSync, chmodSync, closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync, writeSync } from 'fs'
 import { join } from 'path'
 import type { TerminalSession, Workspace, NewSessionView } from '../shared/types'
 import type { RemoteConversationChange, RemoteConversation, RemoteTarget, RemoteTmuxRef } from '../shared/remoteSession'
@@ -41,6 +41,8 @@ const LAG_TO_LOG_MS = 60_000
 /** How much of a copy's end is asked for again after a restart, to see that the host's file still goes on from it. */
 const RESUME_OVERLAP_BYTES = 4 * 1024
 const ASIDE = '.aside'
+/** A shorter copy that is being written, before it takes the place of the longer one. */
+const CUT = '.cut'
 /** What a copy keeps of a longer conversation, from its end: all that a Chat opened now reads. */
 const KEPT_BYTES = MAX_FIRST_READ_BYTES
 /** APFS frees the disk under a hole from this size on; a shorter one is written out as zeros (macOS 15.6 · 26.2, 2027-01-02). */
@@ -95,8 +97,8 @@ export interface RemoteSyncFrame {
     front?: string[]
 }
 
-export function remoteSyncScript(rows: RemoteSyncRow[], sentinel: string, chunk = REMOTE_SYNC_CHUNK_BYTES, budget = REMOTE_SYNC_BUDGET.max): string {
-    const request = shQuote(JSON.stringify([rows, chunk, budget, KEPT_BYTES]))
+export function remoteSyncScript(rows: RemoteSyncRow[], sentinel: string, chunk = REMOTE_SYNC_CHUNK_BYTES, budget = REMOTE_SYNC_BUDGET.max, kept = KEPT_BYTES): string {
+    const request = shQuote(JSON.stringify([rows, chunk, budget, kept]))
     const probe = rows.some(row => row.code) ? remoteCodeResultProbe + remoteTranscriptProbe : remoteTranscriptProbe
     const lines = [
         `printf '%s\\n' ${shQuote(sentinel)}`,
@@ -133,7 +135,7 @@ export function remoteSyncScript(rows: RemoteSyncRow[], sentinel: string, chunk 
         '  [ "$conv" = "$known" ] || off=0',
         '  size=$(wc -c < "$file" | tr -d \' \')',
         '  [ "$size" -lt "$off" ] && off=0',
-        `  from=; [ "$off" -eq 0 ] && [ "$size" -gt ${KEPT_BYTES} ] && { off=$((size - ${KEPT_BYTES})); from=' tail'; }`,
+        `  from=; [ "$off" -eq 0 ] && [ "$size" -gt ${kept} ] && { off=$((size - ${kept})); from=' tail'; }`,
         `  n=$((size - off)); [ "$n" -gt ${chunk} ] && n=${chunk}`,
         '  [ "$n" -gt "$left" ] && n=$left',
         '  left=$((left - n))',
@@ -229,8 +231,8 @@ export interface RemoteTranscriptsDeps {
     onAgent?: (sessionId: string, front?: string[]) => void
     /** The saved conversation is being opened again in this session: «none runs there», or its file missing, is not believed yet. */
     keeps?: (sessionId: string) => boolean
-    /** The first byte of its copy that an open Chat may read again. */
-    readsFrom?: (sessionId: string) => number | undefined
+    /** A Chat holds what it read of the session's copy, and may read there again. */
+    isHeld?: (sessionId: string) => boolean
     /** Folder for the copies. */
     dir: string
     /** ssh program (tests: a fake one). */
@@ -364,8 +366,26 @@ function fileSize(path: string): number {
     return statSync(path, { throwIfNoEntry: false })?.size ?? 0
 }
 
-function bytesOnDisk(stat: { blocks: number }): number {
-    return stat.blocks * 512
+function readBytes(path: string, from: number): Buffer {
+    const fd = openSync(path, 'r')
+    try {
+        const bytes = Buffer.alloc(fstatSync(fd).size - from)
+        if (readSync(fd, bytes, 0, bytes.length, from) !== bytes.length) throw new Error('read short')
+        return bytes
+    } finally {
+        closeSync(fd)
+    }
+}
+
+/** A new file (0600) that holds `bytes` at `offset` and nothing before them. */
+function writeBytes(path: string, bytes: Buffer, offset: number): void {
+    const fd = openSync(path, 'w', 0o600)
+    try {
+        for (let done = 0; done < bytes.length; ) done += writeSync(fd, bytes, done, bytes.length - done, offset + done)
+        fsyncSync(fd)
+    } finally {
+        closeSync(fd)
+    }
 }
 
 /** Copies remote transcripts to this Mac, one tick at a time (decision 0028). */
@@ -376,8 +396,7 @@ export class RemoteTranscripts {
     private readonly codexCwds = new Map<string, string>()
     /** Sessions whose copy may take more of the disk than it needs: after the app starts all, then those that grew. */
     private toCut: Set<string> | null = null
-    /** False on a disk that keeps no holes: each cut would only write the same again. */
-    private canCut = true
+    private keepsHoles: boolean | undefined
     private readonly budgets = new Map<string, number>()
     private readonly pendingProbes = new Map<string, Set<string>>()
     private readonly pendingSnapshots = new Map<string, Set<string>>()
@@ -417,7 +436,7 @@ export class RemoteTranscripts {
     start(): void {
         if (this.timer) return
         const { dir } = this.deps
-        for (const name of existsSync(dir) ? readdirSync(dir) : []) if (name.endsWith(ASIDE)) rmSync(join(dir, name), { force: true })
+        for (const name of existsSync(dir) ? readdirSync(dir) : []) if (name.endsWith(ASIDE) || name.endsWith(CUT)) rmSync(join(dir, name), { force: true })
         this.timer = setInterval(() => void this.tick(), this.deps.tickMs ?? REMOTE_SYNC_TICK_MS)
         this.timer.unref?.()
     }
@@ -560,7 +579,7 @@ export class RemoteTranscripts {
             const budget = this.budgets.get(host) ?? REMOTE_SYNC_BUDGET.first
             let whole = false
             let ended: SshEnd = { why: 'no-ssh', bytes: 0, reason: 'other' }
-            const script = remoteSyncScript(rows, sentinel, REMOTE_SYNC_CHUNK_BYTES, budget)
+            const script = remoteSyncScript(rows, sentinel, REMOTE_SYNC_CHUNK_BYTES, budget, this.canCut() ? KEPT_BYTES : Number.MAX_SAFE_INTEGER)
             const onEnd = (complete: boolean, bytesPerMs: number | undefined, how: SshEnd) => {
                 whole = complete
                 ended = how
@@ -679,7 +698,10 @@ export class RemoteTranscripts {
                 this.copies.set(sessionId, { ...asked, ...this.endOf(sessionId), left: frame.size - offset })
                 return this.noteLeft(sessionId, frame.size - offset)
             }
-            if (previous?.aside) renameSync(this.asidePath(sessionId), this.copyPath(sessionId))
+            if (previous?.aside) {
+                renameSync(this.asidePath(sessionId), this.copyPath(sessionId))
+                this.toCut?.add(sessionId)
+            }
         }
         const isGone = frame.size === 0 && (conversation === null || (conversation === asked?.conversation && agent === asked.agent))
         const aside = isGone ? previous?.aside ?? this.setAside(sessionId, previous) : undefined
@@ -750,49 +772,56 @@ export class RemoteTranscripts {
     }
 
     /**
-     * Cuts one copy that takes more of the disk than it needs to its last KEPT_BYTES. Not past what an open Chat holds:
-     * that one waits until it is closed. Not an OpenCode snapshot, which is one value.
+     * Cuts one copy that takes more of the disk than it needs to its last KEPT_BYTES. Not one that a Chat holds: it waits
+     * until that is let go. Not an OpenCode snapshot, which is one value.
      */
     private cutOne(): void {
         this.toCut ??= new Set(this.held.keys())
         for (const sessionId of this.toCut) {
-            if (!this.canCut) return
             const agent = this.copies.get(sessionId)?.agent ?? this.held.get(sessionId)?.agent
             const path = this.copyPath(sessionId)
             const stat = statSync(path, { throwIfNoEntry: false })
-            const freedFrom = (from: number): number => stat && from >= MIN_HOLE_BYTES ? bytesOnDisk(stat) - (stat.size - from) : 0
-            const wanted = (stat?.size ?? 0) - KEPT_BYTES
-            if (!stat || !agent || agent === 'opencode' || freedFrom(wanted) < MIN_FREED_BYTES) {
+            const from = (stat?.size ?? 0) - KEPT_BYTES
+            if (!stat || !agent || agent === 'opencode' || from < MIN_HOLE_BYTES || stat.blocks * 512 - KEPT_BYTES < MIN_FREED_BYTES || !this.canCut()) {
                 this.toCut.delete(sessionId)
                 continue
             }
-            const from = Math.min(wanted, this.deps.readsFrom?.(sessionId) ?? wanted)
-            if (freedFrom(from) < MIN_FREED_BYTES || stat.size - from > 2 * KEPT_BYTES) continue
+            if (this.deps.isHeld?.(sessionId)) continue
             this.toCut.delete(sessionId)
-            try {
-                this.cut(path, from)
-                this.canCut = bytesOnDisk(statSync(path)) < bytesOnDisk(stat)
-            } catch {
-                this.copies.delete(sessionId)
-            }
+            this.cut(path, from)
             return
         }
     }
 
     /**
-     * Frees the disk under the bytes before `from` and leaves the rest where it stands: an offset in the copy is one in
-     * the host's file, and the file stays the same one for a Chat that reads it. Killed in between, the copy is shorter.
+     * Puts a file in the copy's place that holds the bytes from `from` on where they stood, after a hole: an offset in the
+     * copy stays one in the host's file. When it cannot be written whole (a full disk) the copy stays as it is.
      */
     private cut(path: string, from: number): void {
-        const fd = openSync(path, 'r+')
+        const shorter = path + CUT
         try {
-            const kept = Buffer.alloc(fstatSync(fd).size - from)
-            if (readSync(fd, kept, 0, kept.length, from) !== kept.length) return
-            ftruncateSync(fd, 0)
-            for (let at = 0; at < kept.length; ) at += writeSync(fd, kept, at, kept.length - at, from + at)
-        } finally {
-            closeSync(fd)
+            const kept = readBytes(path, from)
+            writeBytes(shorter, kept, from)
+            renameSync(shorter, path)
+        } catch {
+            rmSync(shorter, { force: true })
         }
+    }
+
+    /** Whether this disk frees what is under a hole. HFS+ writes it out as zeros: there, copies come and stay whole. */
+    private canCut(): boolean {
+        if (this.keepsHoles !== undefined) return this.keepsHoles
+        const probe = join(this.deps.dir, `hole${CUT}`)
+        try {
+            mkdirSync(this.deps.dir, { recursive: true, mode: 0o700 })
+            writeBytes(probe, Buffer.alloc(1), MIN_HOLE_BYTES)
+            this.keepsHoles = statSync(probe).blocks * 512 < MIN_FREED_BYTES
+        } catch {
+            return true
+        } finally {
+            rmSync(probe, { force: true })
+        }
+        return this.keepsHoles
     }
 
     /**

@@ -1,15 +1,16 @@
 import { test, expect } from '@playwright/test'
-import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync, truncateSync, writeFileSync } from 'fs'
+import fs, { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, truncateSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { parseRemoteSync, RemoteTranscripts, type RemoteTranscriptsDeps } from '../../src/main/RemoteTranscripts'
 import { MAX_FIRST_READ_BYTES, TranscriptReader } from '../../src/main/TranscriptReader'
+import { BackgroundTaskReader } from '../../src/main/transcript/backgroundTasks'
 import { sandbox } from './fixtures/fake-ssh-host'
 import { removeFolder } from './fixtures/remove-folder'
 import { slowHost } from './fixtures/slow-host'
 
 /**
  * T2278 — the copies of other Macs' conversations were whole and only grew (11 GB on one Mac, the largest 1 GB).
- * Now a copy takes at most 32 MB of the disk and the Chat shows what it showed. Real RemoteTranscripts, the scripts it
+ * Now a copy takes about 32 MB of the disk at most and the Chat shows what it showed. Real RemoteTranscripts, the scripts it
  * sends and the Chat's reader, a fake ssh. Electron-less.
  */
 
@@ -65,7 +66,7 @@ function setup(python = true, text = '') {
         const deps: RemoteTranscriptsDeps = {
             sessions: () => host.sessions(),
             onConversation: (sessionId, found) => remote.remember(sessionId, found),
-            readsFrom: (sessionId) => reader.readsFrom(sessionId),
+            isHeld: (sessionId) => reader.holds(sessionId),
             dir: copies, controlDir: join(host.box.root, 'cm'), sshBinary: join(host.box.bin, 'slow-ssh')
         }
         remote = new RemoteTranscripts(deps)
@@ -120,7 +121,6 @@ test('T2278 a copy an earlier version left whole shrinks, shows the same and is 
         mkdirSync(host.copies, { recursive: true })
         writeFileSync(host.copy, readFileSync(host.source))
         const before = host.shownOf(host.copy)
-        const inode = statSync(host.copy).ino
         appendFileSync(host.source, exchange(5_000, 600))
         for (const start of ['first', 'second']) {
             host.open()
@@ -130,7 +130,6 @@ test('T2278 a copy an earlier version left whole shrinks, shows the same and is 
             expect(statSync(host.copy).size).toBe(statSync(host.source).size)
             expect(host.shownOf(host.copy)).toEqual(host.shownOf(host.source))
         }
-        expect(statSync(host.copy).ino, 'the same file: a Chat reading it goes on').toBe(inode)
         expect(host.shownOf(host.copy)!.turns).toEqual(expect.arrayContaining(before!.turns.slice(-20)))
     } finally {
         await host.remove()
@@ -152,6 +151,7 @@ test('T2278 a copy of a session whose Mac is not connected shrinks too', async (
         for (let n = 0; n < 4; n++) await remote.tick()
         for (const sessionId of ['a', 'b', 'c']) {
             expect(onDisk(remote.copyPath(sessionId)), sessionId).toBeLessThan(COPY_LIMIT + BLOCKS)
+            expect(statSync(remote.copyPath(sessionId)).mode & 0o777).toBe(0o600)
             expect(statSync(remote.copyPath(sessionId)).size).toBe(Buffer.byteLength(text))
         }
     } finally {
@@ -278,7 +278,7 @@ test('T2278 another long conversation in the same session: nothing of the one be
     }
 })
 
-test('T2278 a shrink that was cut short (the app was killed) ends with the right words', async () => {
+test('T2278 an end that was still coming when the app was killed is right in the end', async () => {
     const host = setup(true, conversation(0, exchangesOf(60 * MB)))
     try {
         mkdirSync(host.copies, { recursive: true })
@@ -294,6 +294,152 @@ test('T2278 a shrink that was cut short (the app was killed) ends with the right
             await host.follow()
             expect(host.shownOf(host.copy), `${written} bytes written`).toEqual(host.shownOf(host.source))
         }
+    } finally {
+        await host.remove()
+    }
+})
+
+for (const [what, written] of [['at once', 0], ['after 5 MB', 5 * MB]] as const) {
+    test(`T2278 a disk that is full while a copy shrinks (${what}): the copy stays as it was, and shrinks later`, async () => {
+        const host = setup(true, conversation(0, exchangesOf(60 * MB)))
+        const real = fs.writeSync
+        try {
+            mkdirSync(host.copies, { recursive: true })
+            const whole = readFileSync(host.source)
+            writeFileSync(host.copy, whole)
+            const remote = host.open()
+            host.speed({ bytesPerSecond: 1, silent: true })
+            let left: number = written
+            const full = (fd: number, bytes: Buffer, from = 0, count = bytes.length, position?: number): number => {
+                if (count < MB) return real(fd, bytes, from, count, position)
+                if (!left) throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' })
+                const some = Math.min(left, count)
+                left -= some
+                return real(fd, bytes, from, some, position)
+            }
+            fs.writeSync = full as typeof fs.writeSync
+            void remote.tick()
+            fs.writeSync = real
+            expect(readFileSync(host.copy).equals(whole)).toBe(true)
+            expect(readdirSync(host.copies), 'nothing half written stays').toEqual([`${host.sid}.jsonl`])
+
+            void host.open().tick()
+            expect(onDisk(host.copy)).toBeLessThan(COPY_LIMIT + BLOCKS)
+            expect(host.shownOf(host.copy)).toEqual(host.shownOf(host.source))
+        } finally {
+            fs.writeSync = real
+            await host.remove()
+        }
+    })
+}
+
+test('T2278 what a killed app left of a shrink goes at the next start, and the copy is still whole', async () => {
+    const host = setup(true, conversation(0, exchangesOf(20 * MB)))
+    try {
+        mkdirSync(host.copies, { recursive: true })
+        writeFileSync(host.copy, readFileSync(host.source))
+        writeFileSync(`${host.copy}.cut`, 'half')
+        const remote = host.open()
+        remote.start()
+        remote.stop()
+        expect(readdirSync(host.copies)).toEqual([`${host.sid}.jsonl`])
+        expect(readFileSync(host.copy).equals(readFileSync(host.source))).toBe(true)
+    } finally {
+        await host.remove()
+    }
+})
+
+test('T2278 «Show all» of the first record after the hole, and of one that is not there: the hole is not read', async () => {
+    const host = setup()
+    const file = join(host.box.root, 'hole.jsonl')
+    const hole = 400 * MB
+    const reader = new TranscriptReader({ claudeConfigDir: () => '', codexHome: () => '', pinnedFile: () => file })
+    const rows = conversation(1, 20).split('\n')
+    // the first record of the file is the tool's output
+    const text = rows.slice(2).join('\n')
+    writeFileSync(file, '')
+    const fd = openSync(file, 'r+')
+    fs.writeSync(fd, text, hole)
+    closeSync(fd)
+    const concat = Buffer.concat
+    let joined = 0
+    try {
+        expect(reader.read('k', 'claude', id(0))).not.toBeNull()
+        Buffer.concat = ((list: readonly Uint8Array[], length?: number) => {
+            const all = concat(list, length)
+            joined = Math.max(joined, all.length)
+            return all
+        }) as typeof Buffer.concat
+        expect(await reader.toolOutput('k', 'toolu_1')).toMatch(/^1:대화.*:1$/)
+        expect(await reader.toolOutput('k', 'toolu_19')).toMatch(/^19:/)
+        expect(await reader.toolOutput('k', 'toolu_404')).toBeNull()
+        expect(joined, 'bytes put together at once').toBeLessThan(9 * MB)
+    } finally {
+        Buffer.concat = concat
+        await host.remove()
+    }
+})
+
+test('T2278 zeros in the middle of a log (the power went) do not hide what is before them', async () => {
+    const host = setup()
+    const file = join(host.box.root, 'zeros.jsonl')
+    const reader = new TranscriptReader({ claudeConfigDir: () => '', codexHome: () => '', pinnedFile: () => file })
+    try {
+        writeFileSync(file, Buffer.concat([Buffer.from(conversation(0, 10)), Buffer.alloc(4096), Buffer.from(`\n${conversation(10, 20)}`)]))
+        expect(reader.read('k', 'claude', id(0))).toMatchObject({ truncated: false })
+        expect(await reader.toolOutput('k', 'toolu_2')).toMatch(/^2:/)
+    } finally {
+        await host.remove()
+    }
+})
+
+test('T2278 Work reading in pieces while the copy grows and shrinks gives the turns of one file, each once', async () => {
+    const all = exchangesOf(40 * MB)
+    const host = setup(true, conversation(0, all))
+    try {
+        mkdirSync(host.copies, { recursive: true })
+        writeFileSync(host.copy, readFileSync(host.source))
+        const remote = host.open()
+        const { id: key } = host.conversation(0)
+        const reads = host.reader.workReads(host.sid, 'claude', key)
+        const last = (async () => {
+            let read
+            for (let next = await reads.next(); !next.done; next = await reads.next('full')) read = next.value
+            return read!
+        })()
+        for (let n = 0; n < 6; n++) await new Promise((done) => setImmediate(done))
+        appendFileSync(host.copy, conversation(all, all + 15))
+        remote.remember(host.sid, host.conversation(0))
+        void remote.tick()
+        expect(onDisk(host.copy), 'cut while Work reads').toBeLessThan(COPY_LIMIT)
+        const asks = (await last).turns.filter((turn) => turn.role === 'user').map((turn) => turn.parts.map((part) => part.kind === 'text' ? part.text : '').join(''))
+        const real = host.shownOf(host.copy)!.turns.filter((turn) => turn.role === 'user').map((turn) => turn.parts.map((part) => part.kind === 'text' ? part.text : '').join(''))
+        expect(asks).toEqual(real)
+    } finally {
+        await host.remove()
+    }
+})
+
+test('T2278 the background list is the same after the copy shrank, each task once', async () => {
+    const task = (n: number): string => [
+        { type: 'assistant', uuid: id(90_000 + n * 2), timestamp: at(n), message: { role: 'assistant', content: [{ type: 'tool_use', id: `bg_${n}`, name: 'Bash', input: { command: 'serve', description: `server ${n}`, run_in_background: true } }] } },
+        { type: 'user', uuid: id(90_001 + n * 2), timestamp: at(n), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `bg_${n}`, content: 'started' }] }, toolUseResult: { backgroundTaskId: `bash_${n}` } }
+    ].map((row) => JSON.stringify(row) + '\n').join('')
+    const host = setup(true, '')
+    try {
+        mkdirSync(host.copies, { recursive: true })
+        const begun = conversation(0, exchangesOf(30 * MB)) + task(1)
+        writeFileSync(host.copy, begun)
+        const remote = host.open()
+        const list = new BackgroundTaskReader()
+        const titles = () => list.read(host.copy, Date.parse(at(100)), host.conversation(0).id).map(({ title }) => title)
+        expect(titles()).toEqual(['server 1'])
+        appendFileSync(host.copy, conversation(1_000, 1_000 + exchangesOf(14 * MB)) + task(2))
+        expect(titles()).toEqual(['server 1', 'server 2'])
+        appendFileSync(host.copy, conversation(2_000, 2_000 + exchangesOf(6 * MB)) + task(3))
+        void remote.tick()
+        expect(onDisk(host.copy)).toBeLessThan(COPY_LIMIT)
+        expect(titles()).toEqual(['server 1', 'server 2', 'server 3'])
     } finally {
         await host.remove()
     }

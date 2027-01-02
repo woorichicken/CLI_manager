@@ -55,12 +55,11 @@ function remember<T>(map: Map<string, T>, key: string, value: T, cap: number): v
 
 /** What the transcript said so far; read on from `offset` as it grows. */
 interface Parent {
-    id: string
     conversation: string
     offset: number
     /** the part of a line written after the last read */
     carry: Buffer
-    /** the bytes just before `offset`: tells an append from a file rewritten in place (another Mac's copy keeps its inode) */
+    /** the bytes just before `offset`: tells an append from another text; not the inode, for another Mac's copy is rewritten in place and replaced by a shorter one */
     mark: Buffer
     /** the title of each `Bash` call not answered yet: its description, else its command */
     calls: Map<string, string>
@@ -183,8 +182,7 @@ export function scanParentLine(parent: Parent, line: string): void {
     if (parent.agentCalls.size > MAX_NAMES) parent.agentCalls.clear()
 }
 
-const newParent = (id: string, conversation: string): Parent => ({
-    id,
+const newParent = (conversation: string): Parent => ({
     conversation,
     offset: 0,
     carry: Buffer.alloc(0),
@@ -198,9 +196,6 @@ const newParent = (id: string, conversation: string): Parent => ({
     stopCalls: new Map(),
     stops: new Map()
 })
-
-/** `id` that changes when the file is replaced, not when it grows */
-const fileId = (stat: { dev: number; ino: number }): string => `${stat.dev}:${stat.ino}`
 
 interface Meta {
     title: string | null
@@ -284,8 +279,8 @@ export class BackgroundTaskReader {
             const stat = fstatSync(fd)
             if (!stat.isFile()) return null
             let parent = this.parents.get(path)
-            if (!parent || parent.id !== fileId(stat) || parent.conversation !== conversation || stat.size < parent.offset || !this.markMatches(fd, parent)) {
-                parent = newParent(fileId(stat), conversation)
+            if (!parent || parent.conversation !== conversation || stat.size < parent.offset || !this.markMatches(fd, parent)) {
+                parent = newParent(conversation)
                 const start = Math.max(0, stat.size - (this.options.window ?? BACKGROUND_WINDOW))
                 parent.offset = start
                 // started inside a line: that line is not whole

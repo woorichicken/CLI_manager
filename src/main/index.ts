@@ -1257,7 +1257,7 @@ const remoteTranscripts = new RemoteTranscripts({
         if (!front || showsTyped(remoteStarts.get(sessionId)?.shell, front, (name) => cliSessionTracker.resolveAlias(name))) endAgentWait(sessionId)
     },
     keeps: (sessionId) => keepsRemoteConversation(sessionId),
-    readsFrom: (sessionId) => chatReader.readsFrom(sessionId),
+    isHeld: (sessionId) => chatReader.holds(sessionId),
     dir: path.join(app.getPath('userData'), 'remote-transcripts'),
     // a unix socket path is at most 104 bytes: the temp folder of a Mac is too long for it
     controlDir: remoteSshControlDir,
