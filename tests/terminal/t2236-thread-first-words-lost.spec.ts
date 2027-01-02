@@ -43,12 +43,12 @@ function Page() {
         <HandoffNoticeToast />
     </div>
 }
-Object.assign(window, { copied, answers, show: (id) => show(id), later: () => showHandoffNotice('', 'Something else.'),
+Object.assign(window, { copied, answers, show: (id) => show(id), later: (text) => showHandoffNotice('', text ?? 'Something else.'),
     opened: (result) => answer.resolve({ status: 'forked', sessionId: 'child', name: 'parent · thread', messageSent: false, ...result }), failed: () => answer.reject(new Error('no answer')),
     api: new Proxy({}, { get: () => () => () => {} }) })
 createRoot(document.getElementById('root')).render(<Page />)
 `
-type Shown = Window & { answers(status: number, body: string): void; copied: string[]; show(id: string): void; later(): void; opened(result: object): void; failed(): void }
+type Shown = Window & { answers(status: number, body: string): void; copied: string[]; show(id: string): void; later(text?: string): void; opened(result: object): void; failed(): void }
 
 const WORDS = 'look at the queue\n  then @src/a.ts'
 const NOTE = 'The agent did not finish starting within a minute, so the first message was not sent.'
@@ -162,19 +162,36 @@ test('T2236 a second message kept while × is held down on the first is not clos
     await expect(words()).toHaveText('the first words')
 })
 
-test('T2236 phone: a long session name leaves both buttons on the screen', async () => {
+test('T2236 × keeps the keyboard through short notices, and held down on one does not close words that come', async () => {
+    await start('mac')
+    const later = (text: string) => view.page.evaluate((one) => (window as unknown as Shown).later(one), text)
+    const close = notice().getByRole('button', { name: 'Dismiss' })
+    await later('One.')
+    await close.focus()
+    await later('Two.')
+    await expect(notice()).toContainText('Two.')
+    await expect(close).toBeFocused()
+    await view.page.keyboard.down('Space')
+    await opened(UNSENT)
+    await expect(words()).toBeVisible()
+    await view.page.keyboard.up('Space')
+    await expect(words()).toBeVisible()
+})
+
+test('T2236 phone: a long session name leaves every button on the screen', async () => {
     await start('phone', WORDS, 320, 568)
     await opened({ ...UNSENT, name: '세션이름' + 'averylongsessionname'.repeat(5) })
     await expect(words()).toBeVisible()
     await shot('phone-long-name-320')
-    const box = (await notice().boundingBox())!
-    for (const name of ['Copy message', 'Dismiss']) {
-        const button = (await notice().getByRole('button', { name }).boundingBox())!
+    for (const [of, name] of [[notice(), 'Copy message'], [notice(), 'Dismiss'], [thread(), 'Dismiss']] as const) {
+        const box = (await of.boundingBox())!
+        const button = (await of.getByRole('button', { name }).boundingBox())!
         expect(button.x, name).toBeGreaterThanOrEqual(box.x)
         expect(button.x + button.width, name).toBeLessThanOrEqual(box.x + box.width)
-        await notice().getByRole('button', { name }).click()
+        await of.getByRole('button', { name }).click()
     }
     await expect(notice()).toHaveCount(0)
+    await expect(thread()).toHaveCount(0)
 })
 
 const MAY_HAVE_STARTED = ' — the thread may have started. Look for it before you send this again.'

@@ -15,7 +15,7 @@ export function HandoffNoticeToast() {
     }, [notice])
     if (!notice) return null
     return (
-        <div key={notice.id} className="draft-handoff-notice" role="status" data-testid="draft-handoff-notice" data-session-id={notice.sessionId}>
+        <div key={notice.words ? notice.id : 'short'} className="draft-handoff-notice" role="status" data-testid="draft-handoff-notice" data-session-id={notice.sessionId}>
             <Info size={14} aria-hidden="true" />
             <span>{notice.text}{notice.words && <span className="draft-handoff-words" tabIndex={0}>{notice.words}</span>}</span>
             {notice.words && <CopyButton label="message" value={notice.words} keepWidth />}
