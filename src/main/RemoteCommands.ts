@@ -59,6 +59,12 @@ export interface RemoteCommandsOptions {
     codexHome?: string
 }
 
+/** A folder as a host's own log names it; anything else is not passed on to a shell there. */
+export function hostFolder(cwd: unknown): string | undefined {
+    if (typeof cwd !== 'string' || cwd.includes('\0')) return undefined
+    return cwd.startsWith('/') || cwd === '~' || cwd.startsWith('~/') ? cwd : undefined
+}
+
 export function codexRolloutCwd(file: string): string | undefined {
     let fd: number | null = null
     try {
@@ -86,8 +92,7 @@ export function codexRolloutCwd(file: string): string | undefined {
             if (!match) return undefined
             cwd = JSON.parse(`"${match[1]}"`)
         }
-        if (typeof cwd !== 'string' || cwd.includes('\0')) return undefined
-        return cwd.startsWith('/') || cwd === '~' || cwd.startsWith('~/') ? cwd : undefined
+        return hostFolder(cwd)
     } catch {
         return undefined
     } finally {

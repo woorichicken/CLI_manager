@@ -37,6 +37,8 @@ const CHUNK_BYTES = 1024 * 1024
 const STATUS_TAIL_BYTES = 256 * 1024
 const WORK_TAIL_BYTES = 256 * 1024
 const WORK_GROWTH = 4
+/** How often one Work read starts over because another file took the place of the one it was reading. */
+const WORK_REREADS = 2
 /** Codex can start a new rollout segment mid-thread: look for new files this often. */
 const RELOCATE_MS = 10_000
 
@@ -216,10 +218,16 @@ export class TranscriptReader {
         if (!segments.length) return
         const ancestors = segments.slice(0, -1).map(segment => segment.path)
         const max = this.deps.firstReadBytes ?? MAX_FIRST_READ_BYTES
-        for (let budget = Math.min(WORK_TAIL_BYTES, max); ; budget = Math.min(budget * WORK_GROWTH, max)) {
+        let rereads = 0
+        for (let budget = Math.min(WORK_TAIL_BYTES, max); ; ) {
             const state = this.freshState(agent, id, segments)
             const chunks = this.feed(state, budget)
             while (!chunks.next().done) await new Promise<void>(resolve => setImmediate(resolve))
+            if (rereads < WORK_REREADS && state.files.some(wasReplaced)) {
+                rereads++
+                await new Promise<void>(resolve => setImmediate(resolve))
+                continue
+            }
             const complete = !state.truncated || budget === max
             if (complete || !state.missingParent) {
                 const tail = state.files.map(cursor => cursor.carry.toString('utf8')).join('')
@@ -227,6 +235,7 @@ export class TranscriptReader {
                 if (next === 'full') budget = max
             }
             if (complete) return
+            budget = Math.min(budget * WORK_GROWTH, max)
             await new Promise<void>(resolve => setImmediate(resolve))
         }
     }
@@ -442,16 +451,19 @@ export class TranscriptReader {
             }
             try {
                 let position = (await handle.stat()).size
+                const isCut = startsInHole(files[fileIndex])
                 // bytes of a line that started before the chunk now read
                 let tail = Buffer.alloc(0)
                 while (position > 0) {
                     const start = Math.max(0, position - (this.deps.findChunkBytes ?? FIND_CHUNK_BYTES))
-                    const chunk = Buffer.alloc(position - start)
+                    let chunk = Buffer.alloc(position - start)
                     await handle.read(chunk, 0, chunk.length, start)
-                    position = start
+                    const hole = isCut ? chunk.lastIndexOf(0) : -1
+                    if (hole >= 0) chunk = chunk.subarray(hole + 1)
+                    position = hole >= 0 ? 0 : start
                     const data = tail.length > 0 ? Buffer.concat([chunk, tail]) : chunk
                     let complete = data
-                    if (start > 0) {
+                    if (position > 0) {
                         const newline = data.indexOf(0x0a)
                         if (newline < 0) {
                             if (data.length > MAX_RECORD_BYTES) return null
@@ -483,6 +495,11 @@ export class TranscriptReader {
             }
         }
         return null
+    }
+
+    /** Whether a conversation is held for `key`, with a place in its file that is read on from. */
+    holds(key: string): boolean {
+        return this.states.has(key)
     }
 
     forget(key: string): void {
@@ -533,11 +550,12 @@ export class TranscriptReader {
                 budget = 0
                 break
             }
+            if (state.files.length === 1 && !skipTo.size && startsInHole(state.files[0].path)) skipTo.set(0, 0)
             for (const [index, start] of skipTo) {
                 state.files[index].offset = start
                 // Mid-line start: the bytes up to the next newline are a cut record.
                 state.files[index].carry = Buffer.alloc(0)
-                if (start > 0 && start < sizes[index]) this.skipToNextLine(state.files[index])
+                if (start < sizes[index]) this.skipToNextLine(state.files[index])
                 state.truncated = true
             }
             state.floor = state.files[0]?.offset ?? 0
@@ -853,6 +871,23 @@ export class TranscriptReader {
         }
         // `rollout-<time>-…`: the name sorts by start time; segments of one thread follow it.
         return found.sort((a, b) => a.split('/').pop()!.localeCompare(b.split('/').pop()!))
+    }
+}
+
+/** Read in pieces, a file may get another in its place in between. */
+function wasReplaced({ path, ino }: FileCursor): boolean {
+    const now = statSync(path, { throwIfNoEntry: false })
+    return ino !== undefined && now !== undefined && now.ino !== ino
+}
+
+/** Another Mac's conversation is copied from its end when it is long (RemoteTranscripts): no byte of a log is 0. */
+function startsInHole(path: string): boolean {
+    const first = Buffer.alloc(1)
+    const fd = openSync(path, 'r')
+    try {
+        return readSync(fd, first, 0, 1, 0) === 1 && first[0] === 0
+    } finally {
+        closeSync(fd)
     }
 }
 
