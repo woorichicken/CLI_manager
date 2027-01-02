@@ -22,7 +22,22 @@
     opacity: 0.6;
 }
 .phone-job-row {
+    width: 100%;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    min-height: 44px;
     padding: 10px 12px;
+    text-align: left;
+    color: var(--text-primary);
+}
+.phone-job-row:active {
+    background: var(--button-hover-bg);
+}
+.phone-job-empty {
+    padding: 24px 16px;
+    font-size: 13px;
+    color: var(--text-tertiary);
 }
 .phone-job-name {
     font-size: 14px;
@@ -32,6 +47,18 @@
     -webkit-line-clamp: 2;
     overflow: hidden;
     overflow-wrap: anywhere;
+}
+.phone-job-about {
+    font-size: 13px;
+    line-height: 18px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.phone-job-summary {
+    margin-top: 4px;
+    font-size: 14px;
+    line-height: 1.45;
 }
 .phone-job-row[data-enabled='false'] .phone-job-name {
     color: var(--text-secondary);

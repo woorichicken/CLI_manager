@@ -163,11 +163,12 @@ export function PhoneJobDetailView({ jobKey, listed, canAct, onBack, onChanged, 
                 <span className="phone-dock-order phone-job-mac">{job?.mac?.name ?? ''}</span>
             </header>
             {failed !== null && !gone && <div className="phone-offline" role="status">{detail ? 'Reconnecting to the Mac…' : 'Could not read the job. Trying again…'}</div>}
-            {gone && <p className="phone-board-note" data-testid="phone-job-gone">{failed.message}</p>}
-            {!gone && !job && failed === null && <p className="phone-board-note">Reading…</p>}
+            {gone && <p className="phone-job-empty" data-testid="phone-job-gone">{failed.message}</p>}
+            {!gone && !job && failed === null && <p className="phone-job-empty">Reading…</p>}
             {!gone && job && (
                 <div className="phone-dock-list phone-job-body">
                     <h2 className="phone-job-title">{job.name}</h2>
+                    {detail?.summarized && <p className="phone-job-summary" data-testid="phone-job-summary">{job.about}</p>}
                     <p className="phone-job-what">{whatStarts(job)}</p>
                     {readOnly && <p className="phone-job-note" data-tone="warn" data-testid="phone-job-readonly">{readOnly}</p>}
                     {job.problem && <p className="phone-job-note" data-tone="error" data-testid="phone-job-problem">{capital(job.problem)}</p>}

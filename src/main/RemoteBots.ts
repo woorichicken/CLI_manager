@@ -1,5 +1,7 @@
 import { BOT_FILE_CHANGED_CODE, BOT_TEXT_SHOWN_MAX, ITEM_WORK_LIMITS, isBotName, readableBotProfile, wakeUnconfirmed, type BotCommandFixed, type BotDetails, type BotSaveResult, type BotTextFile, type BotTextFixed } from '../shared/bots'
+import { CRON_SUMMARY_MAX } from '../shared/cronSummary'
 import { checkedPictureUrl } from './botProfile'
+import { cronAboutThere } from './cronAbout'
 import type { KeptBotCopy } from './botCopyApi'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { parseRemoteBotItems, type RemoteBotAnswerResult, type RemoteBotItems } from '../shared/botItems'
@@ -162,16 +164,15 @@ export function parseRemoteBotCrons(body: unknown, name: string): BotCronView[] 
         const stoppedReason = shortText(job.stoppedReason)
         const agent = job.mode === 'new' ? shortText(job.agent, 200) : undefined
         const template = job.mode === 'new' ? shortText(job.template, 200) : undefined
+        const summary = shortText(job.summary, CRON_SUMMARY_MAX)
+        const work = { mode: job.mode, prompt: shortText(job.prompt) ?? '', ...(summary ? { summary } : {}), ...(agent ? { agent } : {}), ...(template ? { template } : {}), ...(job.task === 'tidy' ? { task: 'tidy' as const } : {}) } as const
         out.push({
             id: job.id,
             name: shortText(job.name, 200) || job.id,
+            ...work,
+            ...cronAboutThere(job.about, work),
             enabled: job.enabled === true,
             schedule: job.schedule.slice(0, 200),
-            mode: job.mode,
-            ...(agent ? { agent } : {}),
-            ...(template ? { template } : {}),
-            ...(job.task === 'tidy' ? { task: 'tidy' as const } : {}),
-            prompt: shortText(job.prompt) ?? '',
             nextRunAt: time(job.nextRunAt),
             createdBy: shortText(job.createdBy, 200) ?? '',
             ...(problem ? { problem } : {}),

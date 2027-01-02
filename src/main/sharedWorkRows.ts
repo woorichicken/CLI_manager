@@ -17,7 +17,7 @@ function revOf(editable: unknown[]): string {
     return createHash('sha256').update(JSON.stringify(editable.map((value) => value ?? null))).digest('hex').slice(0, 16)
 }
 
-/** Not `ownerBot`: a Mac whose app does not know the field makes the digest from what it read, and every press from it would be refused. */
+/** Not `ownerBot` or `summary`: a Mac whose app does not know the field makes the digest from what it read, and every press from it would be refused. */
 export function cronRev(job: CronJob): string {
     return revOf([job.name, job.enabled, job.schedule, job.mode, job.agent, job.template, job.cwd, job.loopProjectId, job.bot, job.task, job.prompt, job.missed.policy, job.missed.withinMinutes])
 }
@@ -71,7 +71,7 @@ const folderName = (dir: string | undefined, homeDir: string): string | null => 
 
 function cronRow(job: CronView, homeDir: string): Record<string, unknown> {
     return {
-        kind: 'cron', id: job.id, rev: cronRev(job), name: job.name, enabled: job.enabled, schedule: job.schedule, mode: job.mode,
+        kind: 'cron', id: job.id, rev: cronRev(job), name: job.name, about: job.about, summarized: !!job.summary, enabled: job.enabled, schedule: job.schedule, mode: job.mode,
         runs: job.template ?? job.agent ?? job.bot ?? job.loopProjectId ?? '', folder: folderName(job.cwd, homeDir), tidy: job.task === 'tidy',
         prompt: job.prompt, createdBy: job.createdBy, nextRunAt: job.nextRunAt, problem: job.problem,
         lastRun: job.lastRun, ownerBot: job.mode === 'bot' ? undefined : job.ownerBot

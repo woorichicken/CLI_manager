@@ -23,6 +23,8 @@ export interface CronMissed {
 export interface CronJob {
     id: string
     name: string
+    /** What the job does, in one line. Absent: the screens show the start of its prompt (`CronView.about`). */
+    summary?: string
     enabled: boolean
     /** Five-field cron expression, Mac local time (see shared/cron.ts). */
     schedule: string
@@ -111,6 +113,8 @@ export interface CronRunConversation {
 export interface CronView extends CronJob {
     nextRunAt: number | null
     lastRun: CronRun | null
+    /** The line the screens show: `summary`, else the first sentence of the prompt with secrets masked. Absent for a script without one. */
+    about?: string
     /** Why the schedule cannot run, when it cannot (bad expression, missing loop project, Control API off). */
     problem?: string
     /** Made over the Control API while the API is off: it waits until the API is on again. */
@@ -127,6 +131,7 @@ export interface CronState {
 
 const CRON_PARTS: ReadonlyArray<[string, (job: CronJob) => unknown[]]> = [
     ['name', (job) => [job.name]],
+    ['summary', (job) => [job.summary]],
     ['schedule', (job) => [job.schedule]],
     ['prompt', (job) => [job.prompt]],
     ['«paused»', (job) => [job.enabled]],
@@ -182,6 +187,10 @@ export function cronRuns(job: Pick<CronJob, 'mode' | 'agent' | 'template'>): { k
 /** Fields a person or a client sends to make or edit a job. Absent = unchanged (edit) / default (create). */
 export interface CronInput {
     name?: unknown
+    /** One line, or null / '' for none. */
+    summary?: unknown
+    /** Control API, on an edit: `summary` as it was read, null for none. Another one there by now refuses the edit, which `rev` does not. */
+    summarySeen?: unknown
     schedule?: unknown
     mode?: unknown
     agent?: unknown

@@ -121,22 +121,29 @@ export function BotCronSection({ bot, crons, problem, onAllRuns, onAction, onEdi
                             <div key={cron.id} className="text-ds-control" data-bot-cron={cron.id} data-enabled={cron.enabled ? 'true' : 'false'}>
                                 <ListRow selected={expanded} data-bot-cron-summary aria-expanded={expanded}
                                     onClick={() => setOpened(expanded ? null : cron.id)}
-                                    className="-mx-2 !w-[calc(100%+16px)] rounded-sm px-2">
-                                    <span className={`truncate text-ds-label font-medium ${cron.enabled ? 'text-ds-ink' : 'text-ds-ink-2'}`} title={cron.name} data-bot-cron-name>{cron.name}</span>
-                                    {cron.task === 'tidy' && <span className="shrink-0 text-ds-ink-2">tidy-up</span>}
-                                    {runs.kind !== 'bot' && (
-                                        <span className="shrink-0 text-ds-ink-2" title={`Does not wake ${bot} by itself`} data-bot-cron-kind={runs.kind}>{runs.kind}</span>
-                                    )}
-                                    <span className="flex-1" />
-                                    {cron.stoppedReason ? <span className="shrink-0 text-ds-danger" title={cron.stoppedReason}>stopped</span>
-                                        : !cron.enabled ? <span className="shrink-0 text-ds-ink-2">paused</span>
-                                        : cron.apiOff && <span className="shrink-0 text-ds-warning">waiting for API</span>}
-                                    {cron.lastRun && cron.lastRun.status !== 'started' && <span className={`shrink-0 ${runColor(cron.lastRun.status)}`}>{cron.lastRun.status}</span>}
+                                    className="-mx-2 !w-[calc(100%+16px)] rounded-sm px-2" data-bot-cron-row>
+                                    <span className="flex min-w-0 flex-1" data-bot-cron-says>
+                                        <span className="flex min-w-0 items-center gap-2">
+                                            <span className={`truncate text-ds-label font-medium ${cron.enabled ? 'text-ds-ink' : 'text-ds-ink-2'}`} title={cron.name} data-bot-cron-name>{cron.name}</span>
+                                            {cron.task === 'tidy' && cron.summary && <span className="shrink-0 text-ds-ink-2" data-bot-cron-tidy>tidy-up</span>}
+                                            {runs.kind !== 'bot' && (
+                                                <span className="shrink-0 text-ds-ink-2" title={`Does not wake ${bot} by itself`} data-bot-cron-kind={runs.kind}>{runs.kind}</span>
+                                            )}
+                                        </span>
+                                        {cron.about && <span className="min-w-0 truncate text-ds-ink-2" title={cron.about} data-bot-cron-about>{cron.about}</span>}
+                                    </span>
+                                    <span className="flex shrink-0 gap-2 empty:hidden" data-bot-cron-state>
+                                        {cron.stoppedReason ? <span className="shrink-0 text-ds-danger" title={cron.stoppedReason}>stopped</span>
+                                            : !cron.enabled ? <span className="shrink-0 text-ds-ink-2">paused</span>
+                                            : cron.apiOff && <span className="shrink-0 text-ds-warning">waiting for API</span>}
+                                        {cron.lastRun && cron.lastRun.status !== 'started' && <span className={`shrink-0 ${runColor(cron.lastRun.status)}`}>{cron.lastRun.status}</span>}
+                                    </span>
                                     <span className="w-[max(34%,10rem)] max-w-[49%] shrink-0 truncate text-right text-ds-ink-2" title={schedule} data-bot-cron-words>{schedule}</span>
-                                    <Chevron size={14} className="shrink-0 text-ds-ink-2" />
+                                    <Chevron size={14} className="shrink-0 text-ds-ink-2" data-bot-cron-chevron />
                                 </ListRow>
                                 {expanded && <div className="py-3 space-y-2 text-ds-ink">
                                     <dl className="grid grid-cols-[66px_minmax(0,1fr)] gap-x-3 gap-y-2 break-words">
+                                        {cron.summary && <><dt className="text-ds-ink-2">Summary</dt><dd>{cron.about}</dd></>}
                                         <dt className="text-ds-ink-2">Next</dt>
                                         <dd className={cron.enabled && cron.apiOff ? 'text-ds-warning' : undefined} title={cron.schedule} data-bot-cron-next>{nextWords(cron)}</dd>
                                         <dt className="text-ds-ink-2">Last</dt><dd><LastRun cron={cron} /></dd>

@@ -81,7 +81,7 @@ test('T1806 an indirect Mac keeps its own name and groups stay separate even wit
     expect(catalog('Here').hostsOf(id('Studio'))).toEqual([])
     expect(catalog('Here').nameOf(id('Studio'))).toBe('Studio')
     const jobs = ['West', 'East', 'Studio'].map((name): PhoneJob => ({
-        id: 'daily', name: 'Daily', mac: { ...phone(name), readOnly: null },
+        id: 'daily', name: 'Daily', about: null, mac: { ...phone(name), readOnly: null },
         enabled: false, schedule: '0 8 * * *', mode: 'new', runs: 'agent', tidy: false, nextRunAt: null, lastRun: null, problem: null
     }))
     expect(jobGroups(jobs, 'Here').map(({ key, title }) => [key, title])).toEqual([

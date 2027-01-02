@@ -30,7 +30,7 @@ const own = (extra: Partial<CronView> = {}): CronView => ({
     lastRun: RUN('r2', { status: 'failed', note: 'no SECRET-note', sessionId: 'live' }), ...extra
 })
 const shared = (extra: Partial<SharedCron> = {}): SharedCron => ({
-    kind: 'cron', id: 'far-1', rev: 'a'.repeat(16), name: 'Far job', enabled: true, schedule: '0 9 * * *', mode: 'new', runs: 'claude', folder: 'work-folder', tidy: false,
+    kind: 'cron', id: 'far-1', rev: 'a'.repeat(16), name: 'Far job', about: 'Hands out the far work', summarized: true, enabled: true, schedule: '0 9 * * *', mode: 'new', runs: 'claude', folder: 'work-folder', tidy: false,
     prompt: 'a cut prompt', createdBy: 'app', nextRunAt: 5_000, lastRun: { at: 2_000, status: 'started', trigger: 'manual', note: null, sessionId: 'far-session' }, problem: null, ...extra
 })
 const mac = (extra: Partial<OwnerMac> = {}): OwnerMac => ({ id: 'mini', name: 'Mini', hostIds: ['h-mini'], direct: true, reachable: true, older: false, asOf: null, ...extra })
@@ -133,7 +133,7 @@ test.describe('T1040 phone server: Autocron', () => {
         const { jobs: rows } = JSON.parse(text) as PhoneJobsResponse
         expect(rows.map((job) => [job.mac?.name ?? null, job.id])).toEqual([[null, 'own-1'], ['Mini', 'far-1'], ['Mini', 'far-odd']])
         expect(rows[0]).toEqual({
-            id: 'own-1', mac: null, name: 'Morning [REDACTED]', enabled: true, schedule: '0 8 * * *', mode: 'new', runs: 'claude --x [REDACTED]', tidy: false, nextRunAt: 9_000, problem: null,
+            id: 'own-1', mac: null, name: 'Morning [REDACTED]', about: null, enabled: true, schedule: '0 8 * * *', mode: 'new', runs: 'claude --x [REDACTED]', tidy: false, nextRunAt: 9_000, problem: null,
             lastRun: { id: 'r2', at: 1_000, status: 'failed', trigger: 'scheduled', note: 'no [REDACTED]', session: { id: 'live', where: 'here' } }
         })
         expect(rows[1].mac).toEqual({ id: 'mini', name: 'Mini', reachable: true, url: 'https://mini.tail1.ts.net/', readOnly: null })
@@ -224,6 +224,7 @@ test.describe('T1040 phone server: Autocron', () => {
         const off = (await (await get('/api/phone/jobs/mini/far-1', drive.cookie)).json()) as PhoneJobDetail
         expect(off.copyOnly).toContain('Can\'t reach Mini · as of ')
         expect(off.job.mac).toMatchObject({ name: 'Mini', reachable: false, readOnly: off.copyOnly })
+        expect([off.job.about, off.summarized], 'a written summary is shown as one').toEqual(['Hands out the far work', true])
         expect([off.prompt, off.history, off.job.lastRun?.at, asked]).toEqual(['a cut prompt', null, 2_000, 0])
         macs = [mac()]
         jobs.detail = async () => ({ ok: false, message: 'Mini did not answer.' })

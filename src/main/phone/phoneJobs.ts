@@ -118,6 +118,7 @@ function phoneJob(job: CronView | SharedCron, mac: OwnerMac | null, read: Readin
         id: job.id,
         mac: mac && phoneMac(mac, read),
         name: maskLine(job.name),
+        about: job.about ? maskLine(job.about) : null,
         enabled: job.enabled,
         schedule: job.schedule,
         mode,
@@ -161,7 +162,7 @@ function maskText(text: string, deps: PhoneApiDeps): string {
 function wholeJob({ cron, runs, rev }: OwnerCronDetail, mac: OwnerMac | null, jobs: PhoneJobsDeps, deps: PhoneApiDeps): PhoneJobDetail {
     const read = reading(jobs, deps)
     const history = runs && runs.slice(0, PHONE_JOB_RUNS_MAX).flatMap((run) => phoneRun(run, cron.mode, mac, read) ?? [])
-    return { job: phoneJob(cron, mac, read), prompt: maskText(cron.prompt, deps), history, rev, copyOnly: null }
+    return { job: phoneJob(cron, mac, read), prompt: maskText(cron.prompt, deps), summarized: !!cron.summary, history, rev, copyOnly: null }
 }
 
 /** The whole job from the Mac that has it; while that Mac does not give it, the copy kept here and why. Null: gone. */
@@ -176,7 +177,7 @@ async function jobDetail(jobs: PhoneJobsDeps, macId: string | null, jobId: strin
     if (answer?.ok) return wholeJob(answer.value, known.mac, jobs, deps)
     const job = phoneJob(known.job, known.mac, reading(jobs, deps))
     const why = answer?.message ?? job.mac?.readOnly
-    return { job, prompt: maskText(known.job.prompt, deps), history: null, rev: known.job.rev, copyOnly: why == null ? null : deps.maskLine(why) }
+    return { job, prompt: maskText(known.job.prompt, deps), summarized: known.job.summarized === true, history: null, rev: known.job.rev, copyOnly: why == null ? null : deps.maskLine(why) }
 }
 
 function sendGone(res: http.ServerResponse, jobs: PhoneJobsDeps, macId: string | null): void {

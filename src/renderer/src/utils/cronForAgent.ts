@@ -10,17 +10,17 @@ export function shellWord(value: string): string {
 
 /** `POST /v1/crons`' body for a new job: the form's values without the fields its mode does not use. */
 export function cronApiBody(input: CronInput): Record<string, unknown> {
-    return Object.fromEntries(Object.entries(input).filter(([key, value]) => value !== undefined && value !== '' && !(key === 'task' && value === 'prompt')))
+    return Object.fromEntries(Object.entries(input).filter(([key, value]) => value !== undefined && value !== null && value !== '' && !(key === 'task' && value === 'prompt')))
 }
 
 /**
  * The `clim cron new` line that makes the same job (climanager-session's CLI), or null when its CLI could not say it: it
- * reads a name that starts with `--` as an option.
+ * reads a name that starts with `--` as an option, and has no option for a summary.
  */
 export function climCronNew(input: CronInput): string | null {
     const body = cronApiBody(input)
     const text = (key: string): string => String(body[key] ?? '')
-    if (text('name').startsWith('--')) return null
+    if (text('name').startsWith('--') || body.summary !== undefined) return null
     const words = ['clim', 'cron', 'new', shellWord(text('name')), '--schedule', shellWord(text('schedule'))]
     const option = (flag: string, key: string): void => {
         if (body[key] !== undefined) words.push(flag, shellWord(text(key)))
