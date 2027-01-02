@@ -145,7 +145,7 @@ OpenCode 2.5.1에서 T1830의 세 줄을 직접 치면 28자, 한 번에 붙여�
 ### 🐛 Claude Code 를 멈춘 바로 뒤에 들어간 글이 첫 글자를 잃을 때가 있다
 - Date: 2027-01-02
 - Where: `src/main/ControlApiService.ts` `CHANGED_BY_A_PASTE`·`encodeText` · `ConversationService.placeDraftInTerminal`.
-- What: Stop 이나 Esc 바로 뒤의 한 줄은 붙여넣기로 넣어 온전하다. `/` `!` `#` 로 시작하거나 편집 키 · 그림 확장자가 든 글과 Chat 에서 터미널로 옮기는 초안은 전처럼 쳐서, 첫 글자를 잃을 수 있다.
+- What: Stop 이나 Esc 바로 뒤의 한 줄은 붙여넣기로 넣어 온전하다. `/` `!` `#` 로 시작하거나 편집 키 · 그림 확장자가 든 글과 Chat 에서 터미널로 옮기는 한 줄 초안(200자까지)은 전처럼 쳐서, 첫 글자를 잃을 수 있다.
 - Surfaced by: T2274 검수.
 - Fix direction: 그런 글은 Esc 뒤 잠깐 기다렸다 친다(2.1.358 로 재면 0.1초부터 온전했다).
 
