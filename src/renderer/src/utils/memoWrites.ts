@@ -10,6 +10,8 @@ export interface MemoWrite {
     seq: number
     pages: string[]
     by: MemoWriter
+    /** null: not known */
+    editedAt: number | null
 }
 
 const writes = new Map<string, MemoWrite>()
@@ -17,8 +19,8 @@ const listeners = new Set<() => void>()
 let seq = 0
 let heardOutside = false
 
-export function noteMemoWrite(sessionId: string, pages: string[], by: MemoWriter): void {
-    writes.set(sessionId, { seq: ++seq, pages, by })
+export function noteMemoWrite(sessionId: string, pages: string[], by: MemoWriter, editedAt: number | null = Date.now()): void {
+    writes.set(sessionId, { seq: ++seq, pages, by, editedAt })
     for (const listener of listeners) listener()
 }
 
@@ -27,7 +29,7 @@ export function subscribeMemoWrites(listener: () => void): () => void {
         heardOutside = true
         window.api.onControlApiSession((event) => {
             if (event.type !== 'updated' || !event.memoWritten || !event.session) return
-            noteMemoWrite(event.sessionId, [event.session.memo ?? '', ...(event.session.memoPages ?? [])], 'outside')
+            noteMemoWrite(event.sessionId, [event.session.memo ?? '', ...(event.session.memoPages ?? [])], 'outside', event.session.memoEditedAt ?? null)
         })
     }
     listeners.add(listener)

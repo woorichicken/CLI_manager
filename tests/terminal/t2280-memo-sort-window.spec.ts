@@ -1,0 +1,213 @@
+import fs from 'fs'
+import path from 'path'
+import { test, expect } from '@playwright/test'
+import { openComponentPage, type ComponentPage } from './fixtures/component-page'
+
+/**
+ * T2280 — Sort on the Memos page: picked with the keyboard too and kept after a restart, together with Find, Important
+ * and the closed ones; no card moves under the pointer or while a memo is written. `T2280_SHOTS=<folder>` saves
+ * pictures (`T2280_LABEL`, and `T2280_BEFORE=1` for pictures of an older checkout only).
+ */
+
+const ENTRY = `
+import { useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import '@r/design/tokens.css'
+import { MemosPage } from '@r/components/Memos/MemosPage'
+import { HostMemos } from '../../main/HostMemos'
+import { readMemoEdit } from '../../shared/memoStars'
+
+const WORDS = ['Check the cart on a small screen.\\nThen the card box.', 'Ask about refunds', 'Photos are 4:3\\n-> crop them\\n-> or leave room\\n\\nDecide on Monday.', 'Second colour for the sale badge?', 'Too many emails.\\nOne a day is enough.', 'The help page needs a picture.', 'Compare three delivery firms:\\n- price\\n- weekend\\n- returns', 'Old links still work?', 'Names for the spring set', 'Ship on Thursdays', 'Shorter checkout', 'Write to the printer about the blue.']
+const NAMES = ['Cart', 'Refunds', 'Photos', 'Badge', 'Mail', 'Help page', 'Delivery', 'Links', 'Spring 10', 'Spring 2', 'Checkout', 'Printer']
+const EDITED: Record<number, number> = { 2: 300, 5: 500, 7: 100, 9: 400 }
+const workspaces = [0, 1, 2].map((w) => ({ id: 'w' + w, name: ['Shop', 'Studio', 'Office'][w], path: '/' + w, sessions: NAMES.slice(w * 4, w * 4 + 4).map((name, i) => {
+    const n = w * 4 + i
+    return { id: 's' + n, name, memo: WORDS[n], isAlive: true, ...(EDITED[n] ? { memoEditedAt: EDITED[n] } : {}), ...(n === 2 || n === 7 ? { memoStars: { pages: [WORDS[n]], at: [0] } } : {}) }
+}) }))
+const closed = [{ sessionId: 'c1', name: 'Winter', folder: 'Shop', pages: ['coats first'], closedAt: Date.now() - 2 * 86_400_000 }, { sessionId: 'c2', name: 'Autumn', folder: 'Shop', pages: ['leaves on the boxes'], closedAt: Date.now() - 5 * 86_400_000, editedAt: 7 }]
+let tellSession = (_event: unknown) => {}
+const memos = new HostMemos({
+    workspaces: () => workspaces as never, save: () => {}, sending: () => {}, send: async () => { throw new Error('no') },
+    changed: (_w, session, memoWritten) => tellSession({ type: 'updated', sessionId: session.id, memoWritten, session: structuredClone(session) })
+})
+const drawn = structuredClone(workspaces)
+Object.assign(window, {
+    phoneWrites: (id: string, pages: string[]) => memos.write(id, pages, { tell: true }),
+    api: {
+        updateSessionMemo: async (_w: string, id: string, memo: string, more: string[], seen: string[], from: number[]) => memos.write(id, [memo, ...more], { seen, edit: readMemoEdit(seen, [memo, ...more], from) }),
+        getRecentSessions: async () => { await new Promise((resolve) => setTimeout(resolve, 60)); return ['gone', 's6', 's1'] },
+        onMemoStarred: () => () => {}, onControlApiSession: (listener: typeof tellSession) => { tellSession = listener; return () => {} },
+        onSessionScreenStatus: () => () => {}, onYourTurn: () => () => {}, getYourTurn: async () => ({}), getSessionScreenStatuses: async () => ({ enabled: false, running: true, statuses: [] }),
+        getWorkspaces: async () => structuredClone(workspaces), onClosedMemosChanged: () => () => {}, listClosedMemos: async () => structuredClone(closed)
+    }
+})
+function Page() {
+    const [active, setActive] = useState(true)
+    Object.assign(window, { show: setActive })
+    return <div style={{ position: 'absolute', inset: '60px 0 0 0' }}>
+        <MemosPage active={active} workspaces={drawn as never} folders={[]} paper={'dark' as never} onShowSession={() => {}} onBack={() => {}} />
+    </div>
+}
+createRoot(document.getElementById('root')!).render(<Page />)
+`
+
+const SHOTS = process.env.T2280_SHOTS
+const LABEL = process.env.T2280_LABEL ?? 'after'
+const BEFORE = process.env.T2280_BEFORE === '1'
+const SIDEBAR = 's0 s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11'
+const EDITED = 's5 s9 s2 s7 s0 s1 s3 s4 s6 s8 s10 s11'
+
+let view: ComponentPage
+const sort = () => view.page.locator('[data-memos-order]')
+const live = (): Promise<string> => view.page.locator('[data-memo-live] > [data-memo-card]').evaluateAll((cards) => cards.map((card) => (card as HTMLElement).dataset.memoCard).join(' '))
+const closedOnes = (): Promise<string> => view.page.locator('[data-memos-closed] [data-memo-card]').evaluateAll((cards) => cards.map((card) => (card as HTMLElement).dataset.memoCard).join(' '))
+const card = (id: string) => view.page.locator(`[data-memo-card="${id}"]`)
+const size = (width: number, height: number): Promise<void> => view.app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setContentSize(w, h), [width, height])
+const leave = (): Promise<void> => view.page.mouse.move(5, 5)
+
+test.beforeAll(async () => {
+    view = await openComponentPage(ENTRY, { appStyles: true })
+    view.page.setDefaultTimeout(4_000)
+    if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true })
+})
+test.beforeEach(async () => {
+    await size(1200, 800)
+    await view.page.evaluate(() => { localStorage.clear(); localStorage.setItem('memos-closed-open', 'true') })
+    await view.page.reload()
+    await leave()
+    await expect(view.page.locator('[data-memo-card]')).toHaveCount(14)
+})
+test.afterAll(async () => view?.close())
+
+test('T2280 pictures', async () => {
+    test.skip(!SHOTS, 'T2280_SHOTS is not set')
+    for (const [width, height] of [[1200, 800], [640, 800], [400, 800]]) {
+        await size(width, height)
+        if (!BEFORE) await sort().selectOption('edited')
+        await view.page.waitForTimeout(200)
+        await view.page.screenshot({ path: path.join(SHOTS!, `memos-${width}-${LABEL}.png`) })
+    }
+})
+
+test('T2280 each order, the closed ones in the same one, and the choice kept', async () => {
+    test.skip(BEFORE)
+    await expect(sort()).toHaveValue('sidebar')
+    expect([await live(), await closedOnes()]).toEqual([SIDEBAR, 'c1 c2'])
+    await sort().selectOption('edited')
+    await expect.poll(live).toBe(EDITED)
+    expect(await closedOnes(), 'the undated one last').toBe('c2 c1')
+    await sort().selectOption('name')
+    await expect.poll(live).toBe('s3 s0 s10 s6 s5 s7 s4 s2 s11 s1 s9 s8')
+    expect(await closedOnes()).toBe('c2 c1')
+    await sort().selectOption('viewed')
+    await expect.poll(live).toBe('s6 s1 s0 s2 s3 s4 s5 s7 s8 s9 s10 s11')
+    expect(await closedOnes()).toBe('c1 c2')
+    await view.page.reload()
+    await expect(sort()).toHaveValue('viewed')
+    await expect.poll(live).toBe('s6 s1 s0 s2 s3 s4 s5 s7 s8 s9 s10 s11')
+    await view.page.evaluate(() => localStorage.setItem('memos-order', 'by mood'))
+    await view.page.reload()
+    await expect(sort()).toHaveValue('sidebar')
+})
+
+test('T2280 reached and picked with the keyboard, named for a screen reader', async () => {
+    test.skip(BEFORE)
+    await expect(view.page.getByRole('combobox', { name: 'Sort' })).toHaveCount(1)
+    await view.page.locator('[data-memos-important]').focus()
+    await view.page.keyboard.press('Tab')
+    await expect(sort()).toBeFocused()
+    await view.page.keyboard.type('Recently e')
+    await expect(sort()).toHaveValue('edited')
+    await expect.poll(live).toBe(EDITED)
+})
+
+test('T2280 with Find and Important: what they leave is in the order picked', async () => {
+    test.skip(BEFORE)
+    await sort().selectOption('edited')
+    await view.page.locator('[data-memos-important]').click()
+    await expect.poll(live).toBe('s2 s7')
+    await view.page.locator('[data-memos-important]').click()
+    await view.page.locator('[data-memos-find]').fill('the')
+    await expect.poll(live).toBe('s5 s2 s0 s3 s8 s11')
+    await sort().selectOption('name')
+    await expect.poll(live).toBe('s3 s0 s5 s2 s11 s8')
+    expect(await closedOnes()).toBe('c2')
+})
+
+test('T2280 a memo that is written stays where it is until the person left the cards', async () => {
+    test.skip(BEFORE)
+    await sort().selectOption('edited')
+    await expect.poll(live).toBe(EDITED)
+    await card('s6').hover()
+    await card('s6').locator('[data-memo-edit]').click()
+    const box = card('s6').locator('[data-memo-box]')
+    await box.pressSequentially(' and more')
+    const at = await box.boundingBox()
+    await leave()
+    await view.page.waitForTimeout(1_000)
+    expect(await live(), 'saved, the pointer gone, still in the box').toBe(EDITED)
+    expect(await box.boundingBox()).toEqual(at)
+    await card('s1').hover()
+    await box.press('Escape')
+    await view.page.waitForTimeout(600)
+    expect(await live(), 'the pointer is on a card').toBe(EDITED)
+    await view.page.locator('[data-memos-find]').click()
+    await expect.poll(live, 'left').toBe('s6 s5 s9 s2 s7 s0 s1 s3 s4 s8 s10 s11')
+})
+
+test('T2280 written on the phone: not from under the pointer, and at once when an order is picked', async () => {
+    test.skip(BEFORE)
+    await sort().selectOption('edited')
+    await card('s9').hover()
+    const write = (id: string) => view.page.evaluate((of) => (window as unknown as { phoneWrites: (id: string, pages: string[]) => void }).phoneWrites(of, ['from the phone']), id)
+    await write('s11')
+    await expect(card('s11')).toContainText('from the phone')
+    await view.page.waitForTimeout(600)
+    expect(await live()).toBe(EDITED)
+    await leave()
+    await expect.poll(live).toBe('s11 s5 s9 s2 s7 s0 s1 s3 s4 s6 s8 s10')
+    await card('s9').hover()
+    await write('s0')
+    await sort().selectOption('sidebar')
+    await expect.poll(live).toBe(SIDEBAR)
+    await sort().selectOption('edited')
+    await expect.poll(live).toBe('s0 s11 s5 s9 s2 s7 s1 s3 s4 s6 s8 s10')
+})
+
+test('T2280 an order picked while a memo is written: its words are saved, and the page starts at the top', async () => {
+    test.skip(BEFORE)
+    await size(640, 400)
+    await card('s8').scrollIntoViewIfNeeded()
+    await card('s8').hover()
+    await card('s8').locator('[data-memo-edit]').click()
+    await card('s8').locator('[data-memo-box]').pressSequentially('!')
+    await sort().selectOption('edited')
+    await expect(view.page.locator('[data-memo-box]')).toHaveCount(0)
+    expect(await view.page.locator('[data-memos-list]').evaluate((box) => box.scrollTop)).toBe(0)
+    await leave()
+    await expect.poll(live).toBe('s8 s5 s9 s2 s7 s0 s1 s3 s4 s6 s10 s11')
+    await view.page.evaluate(() => (window as unknown as { show: (on: boolean) => void }).show(false))
+    await view.page.evaluate(() => (window as unknown as { show: (on: boolean) => void }).show(true))
+    await expect.poll(live, 'the tab opened again').toBe('s8 s5 s9 s2 s7 s0 s1 s3 s4 s6 s10 s11')
+})
+
+for (const width of [1200, 640, 520, 400]) {
+    test(`T2280 the bar above the cards at ${width}`, async () => {
+        test.skip(BEFORE)
+        await size(width, 800)
+        await expect.poll(() => view.page.evaluate(() => innerWidth)).toBe(width)
+        const boxes = await view.page.evaluate(() => {
+            const bar = document.querySelector('[data-memos-total]')!.parentElement!
+            const of = (el: Element) => { const { left, right, top, bottom } = el.getBoundingClientRect(); return { left, right, top, bottom } }
+            return { bar: of(bar), parts: Array.from(bar.children, of), cut: Array.from(bar.querySelectorAll('button, select, span')).filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== 'inline').length }
+        })
+        expect(boxes.cut).toBe(0)
+        expect(boxes.parts).toHaveLength(4)
+        for (const [i, part] of boxes.parts.entries()) {
+            expect(part.left).toBeGreaterThanOrEqual(boxes.bar.left)
+            expect(part.right).toBeLessThanOrEqual(boxes.bar.right)
+            for (const other of boxes.parts.slice(i + 1)) expect(part.right <= other.left || part.bottom <= other.top, 'no two lie over one another').toBe(true)
+        }
+        if (width >= 640) expect(new Set(boxes.parts.map(({ top, bottom }) => Math.round((top + bottom) / 2))).size, 'one line').toBe(1)
+    })
+}
