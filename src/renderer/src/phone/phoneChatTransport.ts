@@ -42,13 +42,13 @@ export function createPhoneChatTransport(onViewOnly?: (message: string) => void,
     const threadsChanged = (sessionId: string): void => {
         for (const listener of [...(threadListeners.get(sessionId) ?? [])]) listener()
     }
-    const retriesBySession = new Map<string, { cancel: () => void; schedule: () => void; answered: () => void }>()
+    const retriesBySession = new Map<string, { cancel: () => void; schedule: () => void; answered: () => void; signal: () => AbortSignal }>()
     return {
         async getConversation(sessionId, limit) {
             const retry = retriesBySession.get(sessionId)
             retry?.cancel()
             try {
-                const snapshot = await getJson<ConversationSnapshot | null>(`${chatPath(sessionId, 'conversation')}${limit ? `?limit=${limit}` : ''}`)
+                const snapshot = await getJson<ConversationSnapshot | null>(`${chatPath(sessionId, 'conversation')}${limit ? `?limit=${limit}` : ''}`, { signal: retry?.signal() })
                 if (!snapshot) throw new TypeError('The conversation was cut off on its way.')
                 retry?.answered()
                 return snapshot
@@ -60,11 +60,12 @@ export function createPhoneChatTransport(onViewOnly?: (message: string) => void,
         subscribe(sessionId, onChange) {
             let readTimer: number | undefined
             let retriesLeft = READ_RETRIES
+            let reading = new AbortController()
             const cancel = (): void => window.clearTimeout(readTimer)
             const schedule = (): void => {
                 if (!stopped && retriesLeft-- > 0) readTimer = window.setTimeout(() => onChange(-1), READ_RETRY_MS)
             }
-            retriesBySession.set(sessionId, { cancel, schedule, answered: () => { retriesLeft = READ_RETRIES } })
+            retriesBySession.set(sessionId, { cancel, schedule, answered: () => { retriesLeft = READ_RETRIES }, signal: () => reading.signal })
             let socket: WebSocket | null = null
             let stopped = false
             let retry: number | null = null
@@ -108,6 +109,11 @@ export function createPhoneChatTransport(onViewOnly?: (message: string) => void,
                 const away = (hiddenAt !== null && Date.now() - hiddenAt >= STALE_AFTER_MS) || (event as PageTransitionEvent | undefined)?.persisted === true
                 hiddenAt = null
                 if (stopped) return
+                if (away) {
+                    // an answer cut off while the phone slept may never end, and the chat reads one at a time
+                    reading.abort()
+                    reading = new AbortController()
+                }
                 if (retry !== null) {
                     window.clearTimeout(retry)
                     reopen()
