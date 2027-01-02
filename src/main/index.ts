@@ -799,9 +799,9 @@ const GO_IN_BEFORE_QUIT_MS = 15_000
  * What would be lost if the app went now. Everything that is on its way into a terminal is counted here and nowhere
  * else: no entrance has to know of a quit.
  */
-function notInYet(watch: QuitWatch): NotInYet[] {
+function notInYet(watch: QuitWatch, installing: boolean): NotInYet[] {
     const rows: Array<[NotInYet['what'], string[]]> = [
-        ['message', [...conversationService.sendsUnderway(), ...controlApiService.inputUnderway()]],
+        ['message', [...conversationService.sendsUnderway(), ...controlApiService.inputUnderway(installing)]],
         ['typed', [...terminalManager.typedNotIn(watch), ...phoneLinesUnderway()]],
         ['start', terminalManager.startsNotIn(awaitingStartCommand)],
         ['host', terminalManager.lostHostSince(watch) ? [''] : []]
@@ -819,22 +819,26 @@ function notInYet(watch: QuitWatch): NotInYet[] {
 async function quitAndKeep(watch: QuitWatch, messagesTold: number): Promise<void> {
     if (quitPhase === 'ending' || quitPhase === 'ended') return
     quitPhase = 'ending'
-    const until = performance.now() + GO_IN_BEFORE_QUIT_MS
+    return keepAfterInput(watch, performance.now() + GO_IN_BEFORE_QUIT_MS, messagesTold)
+}
+
+async function keepAfterInput(watch: QuitWatch, until: number, messagesTold: number | 'install'): Promise<void> {
     await saveHistoryBeforeQuit()
     for (;;) {
-        const left = notInYet(watch)
-        const moreMessages = conversationService.messagesHeld() > messagesTold
-        if (left.length === 0 && !moreMessages) break
+        if (messagesTold === 'install' && !terminalManager.keepsDaemonPtys) break
+        const left = notInYet(watch, messagesTold === 'install')
         if (left.length > 0 && performance.now() < until) {
             await new Promise((resolve) => setTimeout(resolve, 20))
             continue
         }
+        if (messagesTold === 'install' || (left.length === 0 && conversationService.messagesHeld() <= messagesTold)) break
         quitPhase = 'open'
         if (left.length === 0) return app.quit()
         await dialog.showMessageBox({ type: 'info', title: 'Quit CLI Manager', ...quitCalledOff(left, installAsked) })
         installAsked = false
         return
     }
+    if (messagesTold === 'install') return void terminalManager.killAll({ keepDaemonPtys: terminalManager.keepsDaemonPtys })
     terminalManager.startsNoMore = true
     void terminalManager.killAll({ keepDaemonPtys: true })
     quitPhase = 'ended'
@@ -8030,22 +8034,24 @@ ipcMain.handle('pty-daemon-end-legacy', async () => {
 
 /** Install was pressed while a quit waited: when that quit is called off, the person is told nothing was installed. */
 let installAsked = false
+let installWaits = false
 ipcMain.on('install-update-later', () => { installAsked = false })
 ipcMain.handle('install-update', () => {
     installAsked = quitPhase === 'ending'
-    if (installAsked) return
+    if (installAsked || installWaits) return
     // Skips the before-quit dialog
     quitPhase = 'ended'
     // Killing every pty and handing over to the installer blocks this process
     // for seconds; tell the windows first so they show why instead of freezing.
     sendUpdateStatus('installing')
+    const watch = terminalManager.keepsDaemonPtys ? terminalManager.hostLink() : null
+    installWaits = true
     setTimeout(() => {
-        void saveHistoryBeforeQuit().then(() => {
-            // Clean up all terminals before installing update — except the terminal daemon's (decision 0023):
-            // they keep running through the update and the new version takes them over.
-            // With the switch off they end like at a quit: an update may be the way back to a release without the daemon (QA-05).
-            terminalManager.killAll({ keepDaemonPtys: terminalManager.keepsDaemonPtys })
-            // Install and restart with update
+        const wait = watch ? keepAfterInput(watch, watch.since + GO_IN_BEFORE_QUIT_MS, 'install') : saveHistoryBeforeQuit()
+        void wait.catch(() => {
+            if (watch) void terminalManager.killAll({ keepDaemonPtys: terminalManager.keepsDaemonPtys })
+        }).finally(() => { installWaits = false }).then(() => {
+            if (!watch) void terminalManager.killAll({ keepDaemonPtys: terminalManager.keepsDaemonPtys })
             autoUpdater.quitAndInstall()
         })
     }, INSTALL_PAINT_DELAY_MS)

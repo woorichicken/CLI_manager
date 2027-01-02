@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import type { PhoneRole, PhoneTerminalClientMessage, PhoneTerminalServerMessage } from '../../../shared/phone'
-import { PHONE_API, PHONE_ENTER_GAP_MS, PHONE_MAX_INPUT_LENGTH } from '../../../shared/phone'
+import { PHONE_API, PHONE_ENTER_GAP_MS, PHONE_INPUT_ACK_MS, PHONE_MAX_INPUT_LENGTH } from '../../../shared/phone'
 import { socketUrl } from './api'
 import { keepDrawing } from '../../../shared/terminalCopy'
 import { keepViewportInSync } from './xtermViewportSync'
@@ -28,7 +28,6 @@ export const TERMINAL_THEME = { background: '#0f0f12', foreground: '#e0e0e0', cu
 const RECONNECT_BASE_MS = 250
 const RECONNECT_MAX_MS = 5000
 const STABLE_MS = 10_000
-const INPUT_ACK_MS = 10_000
 const NO_CONFIRMATION = 'No confirmation. Check the terminal before sending again.'
 /** Away from the page this long, the socket is not trusted on return — the chat's rule (phoneChatTransport.ts). */
 const STALE_AFTER_MS = 5_000
@@ -90,6 +89,7 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
     /** Lines whose Enter is still to go on this connection. */
     const entersDue = useRef(0)
     const lineAck = useRef(false)
+    const elapsedMs = useRef<() => number>(() => 0)
     const [linePending, setLinePending] = useState(false)
     const nextLine = useRef(0)
     const pending = useRef<{ id: number; finish: (accepted: boolean, uncertain?: boolean) => void } | null>(null)
@@ -177,6 +177,15 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
             setStatus(current => number > 1 && current === 'exited' ? current : 'connecting')
             markDrawn(0)
             const known = ended ? '&ended=' + encodeURIComponent(ended) : ''
+            let last = { clock: performance.now(), date: Date.now() }
+            let elapsed = 0
+            // step by step: a phone's clock that was set and set back must not count as time that went by later
+            elapsedMs.current = () => {
+                const now = { clock: performance.now(), date: Date.now() }
+                elapsed += Math.max(now.clock - last.clock, now.date - last.date)
+                last = now
+                return elapsed
+            }
             const socket = new WebSocket(socketUrl(`${PHONE_API.terminal}?session=${encodeURIComponent(sessionId)}${known}`))
             lineAck.current = false
             socketRef.current = socket
@@ -313,7 +322,7 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
     const send = useCallback((data: string): boolean => {
         const socket = socketRef.current
         if (!socket || socket.readyState !== WebSocket.OPEN || !data) return false
-        const message: PhoneTerminalClientMessage = { type: 'input', data }
+        const message: PhoneTerminalClientMessage = { type: 'input', data, elapsedMs: lineAck.current ? elapsedMs.current() : undefined }
         socket.send(JSON.stringify(message))
         return true
     }, [])
@@ -347,7 +356,7 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
         }
         const id = ++nextLine.current
         setLinePending(true)
-        const timer = window.setTimeout(() => pending.current?.finish(false, true), INPUT_ACK_MS)
+        const timer = window.setTimeout(() => pending.current?.finish(false, true), PHONE_INPUT_ACK_MS)
         pending.current = {
             id,
             finish: (ok, uncertain) => {
@@ -361,7 +370,7 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
                 done()
             }
         }
-        const message: PhoneTerminalClientMessage = { type: 'line', data: text, lineId: id }
+        const message: PhoneTerminalClientMessage = { type: 'line', data: text, lineId: id, elapsedMs: elapsedMs.current() }
         socket.send(JSON.stringify(message))
         return true
     }, [showNotice, send])

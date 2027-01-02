@@ -69,10 +69,12 @@ test('a first prompt is on its way from the opening until the agent runs with it
     expect(api.inputUnderway()).toHaveLength(1)
     withAgent = true
     expect(api.inputUnderway(), 'the agent reads it by itself').toEqual([])
+    expect(api.inputUnderway(true), 'the update still waits for the completion request').toHaveLength(1)
     withAgent = false
     taken()
     const { session } = await opened
     await nextTurn()
     expect(session.id).toBeTruthy()
     expect(api.inputUnderway()).toEqual([])
+    expect(api.inputUnderway(true)).toEqual([])
 })
