@@ -284,6 +284,8 @@ export interface ConversationServiceDeps {
     awaitsNewShell?(id: string): boolean
     /** false: the terminal did not take it */
     writeInput(id: string, data: string): boolean | void
+    /** ControlApiService.typing */
+    typing?: Map<string, string>
     /** TerminalManager.attachedPty: the terminal the session has now, compared with the one a request came for. */
     attachedPty?(id: string): unknown
     /**
@@ -1869,7 +1871,8 @@ export class ConversationService {
      * person may have answered in the terminal already, or the agent moved on.
      */
     async answerPrompt(sessionId: string, answer: PromptAnswer, from?: From): Promise<PromptAnswerResult> {
-        return this.inLane(sessionId, () => this.answerPromptInLane(sessionId, answer, senderOf(from)))
+        return this.inLane(sessionId, () => this.answerPromptInLane(sessionId, answer, senderOf(from))
+            .finally(() => this.deps.typing?.get(sessionId) === 'card' && this.deps.typing.delete(sessionId)))
     }
 
     private async answerPromptInLane(sessionId: string, answer: PromptAnswer, sender: ChatSender | null): Promise<PromptAnswerResult> {
@@ -1881,7 +1884,7 @@ export class ConversationService {
         const driven = drivenAgentOf(this.deps.session(sessionId))
         const current = readsOnly(agentOf(this.deps.session(sessionId))) ? null : this.promptOn(sessionId, this.deps.mirror.screen(sessionId), driven ?? 'claude')
         const alreadyAnswered = current !== null && this.stillAnswered(sessionId, current)
-        if (!current || current.signature !== answer.signature || alreadyAnswered) {
+        if (!current || current.signature !== answer.signature || alreadyAnswered || this.deps.typing?.get(sessionId) === 'keys') {
             const entry = this.entry(sessionId)
             await this.refreshScreen(sessionId, entry, true)
             this.bump(sessionId, entry)
@@ -1889,6 +1892,7 @@ export class ConversationService {
             return { status: 'rejected', reason: 'prompt_changed', message: 'The question on screen changed. Look at it again before answering.' }
         }
         if (!current.answerable) return { status: 'rejected', reason: 'not_answerable', message: 'Answer this question in the terminal.' }
+        this.deps.typing?.set(sessionId, 'card')
         if (current.agent === 'opencode') return this.answerOpenCode(sessionId, current, answer, sender)
         let steps
         try {

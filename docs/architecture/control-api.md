@@ -1202,6 +1202,8 @@ asks who is in front (`TerminalManager.foregroundBotProcess`) before the text, b
   - A Mac without tmux cannot say it for a session opened over ssh: typed, and the answer has `agentConfirmed: false` and a `note`.
   - Limit: keys sent while a question is up are taken as its answer. If another question replaces it before they are
     typed, they go to that one; read the screen again after answering.
+  - Keys that come while someone answers the question on its Chat card: `409 awaiting_input`. The ones left are not
+    pressed, and `written` says whether anything of the same request went in before. An answer on the card is refused while keys go in.
 
 After this app has restarted, it types the resume (or start) command of each agent session into a new shell. Until that
 agent has drawn its input, whatever goes in through the app — `/input` (also with `force`, also `keys`), a bot's wake,
