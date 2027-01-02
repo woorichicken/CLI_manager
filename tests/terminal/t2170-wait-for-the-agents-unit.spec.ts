@@ -36,7 +36,7 @@ const index = readFileSync(join(__dirname, '../../src/main/index.ts'), 'utf8')
 const code = /^const apiErrorMisses = [\s\S]*?(?=^const apiErrorReader =)/m.exec(index)?.[0]
 const reader = /^const lastTurnApiError = [\s\S]*?(?=^const sizeHandover =)/m.exec(index)?.[0]
 if (!code || !reader) throw new Error('index.ts no longer reads a failed turn this way')
-const failedTurn = ts.transpileModule(`${code}${reader}\nreturn { lastTurnError: ${/^ {4}lastTurnError: (\(sessionId\) => .*),$/m.exec(index)?.[1] ?? 'undefined'} }`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+const failedTurn = ts.transpileModule(`${code}${reader}\nreturn { lastTurnError: ${/^ {4}lastTurnError: (\(.*\) => .*),$/m.exec(index)?.[1] ?? 'undefined'} }`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
 
 const recorded = (name: string): string[] => readFileSync(join(__dirname, `fixtures/claude-358/${name}.txt`), 'utf8').trimEnd().split('\n')
 const FINISHED = recorded('finished-40')

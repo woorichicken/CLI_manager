@@ -909,7 +909,7 @@ export interface ControlApiDeps {
     watchCodexStart?: (sessionId: string, baseCommand: string) => void
     forkConversation?: (sessionId: string, request: ChatForkRequest, aiClient: string) => Promise<ChatForkResult>
     noteSessionRead?: (sessionId: string, caller?: string) => void
-    lastTurnError?: (sessionId: string) => string | null
+    lastTurnError?: (sessionId: string, notBefore?: number) => string | null
     noteApiInput?: (sessionId: string, text: string, origin: { caller?: string; client?: string }, at: number) => void
     hasOtherApiInput?: (sessionId: string, caller: string) => boolean
     apiInputs?: (sessionId: string) => readonly ApiInputEntry[]
@@ -3801,7 +3801,7 @@ export class ControlApiService {
     private keptByChat(sessionId: string): [reason: string, message: string] | null {
         const session = this.findSession(sessionId)?.session
         if (!(chatAgentOf(session?.cliToolName) ?? session?.remote?.conversation ?? this.deps.pendingAgent?.(sessionId))) return null
-        if (this.deps.hasChatDraft?.(sessionId) && !this.deps.mirror.hasExited(sessionId)) return ['chat_draft', CHAT_DRAFT_KEEPS_SESSION]
+        if (this.deps.hasChatDraft?.(sessionId) && (!this.deps.mirror.hasExited(sessionId) || this.deps.terminals.awaitsNewShell(sessionId))) return ['chat_draft', CHAT_DRAFT_KEEPS_SESSION]
         const left = this.deps.chatMessagesLeft?.(sessionId)
         return left ? ['chat_unsent', `Its Chat holds messages that have not gone (${left}), so the session was not closed. Ask the person about them: only they can send or discard them there.`] : null
     }
@@ -4898,7 +4898,8 @@ export class ControlApiService {
             ...(workspaceId ? { workspaceId } : {}),
             items: items.items,
             client: input.client,
-            ...(input.caller && this.hasSession(input.caller) ? { createdBy: input.caller } : {})
+            ...(input.caller && this.hasSession(input.caller) ? { createdBy: input.caller } : {}),
+            isBot: !!input.caller && !!this.findSession(input.caller)?.session.bot
         })
         if (!result) throw this.tooMany()
         return { checklist: this.describeChecklist(result.checklist), created: result.created }
@@ -5030,13 +5031,17 @@ export class ControlApiService {
     }
 
     /** The question of a needs_you item is read, or unread again: only what counts as waiting for a look changes. */
-    markChecklistQuestionRead(ref: string, itemRef: unknown, input: { read?: unknown; itemId?: unknown; askId?: unknown } = {}): ApiChecklist {
+    markChecklistQuestionRead(ref: string, itemRef: unknown, input: { read?: unknown; itemId?: unknown; askId?: unknown } = {}, caller?: string): ApiChecklist {
         const { read = true, itemId: expectedItem, askId } = input
         if (typeof read !== 'boolean') throw new ControlApiError(400, 'bad_request', 'read must be true or false')
         for (const [key, value] of Object.entries({ itemId: expectedItem, askId })) {
             if (value !== undefined && (typeof value !== 'string' || !value)) throw new ControlApiError(400, 'bad_request', `${key} must be a non-empty string`)
         }
         const { target, itemId } = this.expectedItem(ref, itemRef, expectedItem)
+        const waiting = target.items.find((item) => item.id === itemId && itemState(item) === 'needs_you')?.ask
+        if (read && caller && waiting?.by === caller && (askId ?? waiting.id) === waiting.id) {
+            throw new ControlApiError(409, 'own_question', 'This session asked the question, so it cannot mark it read. The user does that in the app.')
+        }
         const result = this.deps.checklists.markAskRead(target.id, itemId, read, askId as string | undefined)
         if (result === 'missing') throw new ControlApiError(404, 'item_not_found', `No item ${String(itemRef)} in "${target.title}".`)
         if (!result.ok) throw this.workError(result)
@@ -5555,6 +5560,8 @@ export class ControlApiService {
         const connectedAt = remote ? this.deps.remoteConnection?.(sessionId)?.since ?? 0 : 0
         const recentOutput = Date.now() - Math.max(lastActivity, connectedAt) < quietMs
         const hookRunning = hookSaysRunning(hook, { idleBox: this.deps.mirror.showsIdleInputBox(sessionId) }, Date.now())
+            // Claude Code 2.1.358 calls StopFailure, not Stop, for a failed turn, and its usage-limit window covers the input box
+            && !(this.deps.mirror.asksQuestion(sessionId) && this.deps.lastTurnError?.(sessionId, hook?.at))
         if (recentOutput || this.deps.mirror.showsBusy(sessionId) || hookRunning) {
             return 'busy'
         }

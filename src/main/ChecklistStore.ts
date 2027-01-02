@@ -16,6 +16,7 @@ export const CHECKLIST_TEXT_MAX = 200
 export const CHECKLIST_ITEMS_MAX = 100
 /** Checklists kept at once. Finished ones are only removed by hand, so this is the guard against a runaway caller. */
 export const CHECKLISTS_MAX = 100
+const BOT_TAG = 'bot'
 
 /** "open": not every item is checked yet (an empty checklist is open). "done": every item is checked. */
 export type ChecklistStatus = 'open' | 'done' | 'all'
@@ -217,11 +218,13 @@ export class ChecklistStore {
      * full or the items do not fit.
      */
     create(
-        input: { title: string; tags?: string[]; starred?: boolean; due?: string; workspaceId?: string; items?: Array<string | NewChecklistItem>; client: string; createdBy?: string },
+        input: { title: string; tags?: string[]; starred?: boolean; due?: string; workspaceId?: string; items?: Array<string | NewChecklistItem>; client: string; createdBy?: string; isBot?: boolean },
         now = Date.now()
     ): { checklist: Checklist; created: boolean } | null {
         const all = this.all()
         const repeat = all.find((c) => !isComplete(c) && c.title.toLowerCase() === input.title.toLowerCase())
+        const getsBotTag = input.isBot && (!repeat || (input.tags?.length && matchesSessionLabels(repeat, { tag: BOT_TAG })))
+        const tags = getsBotTag ? [...(input.tags ?? []), BOT_TAG] : input.tags
         if (repeat) {
             const items = appendItems(repeat.items, input.items ?? [], now)
             if (!items) return null
@@ -232,7 +235,7 @@ export class ChecklistStore {
                 ...(input.workspaceId ? { workspaceId: input.workspaceId } : {})
             }
             if (input.starred !== undefined && input.starred !== !!repeat.starred) updated.starred = input.starred
-            applySessionLabels(updated, { tags: input.tags })
+            applySessionLabels(updated, { tags })
             if (JSON.stringify(updated) === JSON.stringify(repeat)) return { checklist: repeat, created: false }
             updated.updatedAt = now
             this.save(all.map((c) => (c.id === repeat.id ? updated : c)))
@@ -254,7 +257,7 @@ export class ChecklistStore {
             client: input.client,
             ...(input.createdBy ? { createdBy: input.createdBy } : {})
         }
-        applySessionLabels(checklist, { tags: input.tags })
+        applySessionLabels(checklist, { tags })
         this.save([...all, checklist])
         return { checklist, created: true }
     }
@@ -361,6 +364,7 @@ export class ChecklistStore {
                 !item.ask?.id || itemState(item) !== 'working') return false
             delete item.answer
             item.status = 'needs_you'
+            applyAskRead(item, false, now)
             item.updatedAt = now
             reopened = true
             return true

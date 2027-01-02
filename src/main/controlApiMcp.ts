@@ -946,7 +946,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'checklist_create',
         description:
-            "Make a checklist in CLI Manager's header: a title, its items, an optional deadline and project. It belongs to no session. An open checklist with the same title is reused — the items it lacks are added — so repeating the call does not make a copy.",
+            "Make a checklist in CLI Manager's header: a title, its items, an optional deadline and project. It belongs to no session. An open checklist with the same title is reused — the items it lacks are added — so repeating the call does not make a copy. A new one made from a bot's session also gets the tag «bot», unless 8 tags were given.",
         inputSchema: {
             type: 'object',
             properties: {
@@ -1051,7 +1051,7 @@ const TOOLS: ToolDefinition[] = [
     },
     {
         name: 'checklist_mark_read',
-        description: 'Mark the question on a needs_you checklist item as read for the user (as the user asked you to), or unread again with read: false. It stops counting as waiting for a look; the item stays needs_you, the question can still be answered, and its assignee is not told. A new checklist_ask starts unread. checklist_items says ask.readAt.',
+        description: 'Mark the question on a needs_you checklist item as read for the user (as the user asked you to), or unread again with read: false. It stops counting as waiting for a look; the item stays needs_you, the question can still be answered, and its assignee is not told. A new checklist_ask starts unread. Marking a question that your own session asked as read is refused (own_question) in a checklist of this Mac. checklist_items says ask.readAt.',
         inputSchema: {
             type: 'object',
             properties: {
@@ -1919,7 +1919,7 @@ async function callTool(
         }
         case 'checklist_mark_read':
             return JSON.stringify(
-                service.markChecklistQuestionRead(str(args, 'checklist', true)!, args.item, { read: bool(args, 'read'), itemId: str(args, 'item_id'), askId: str(args, 'ask_id') }),
+                service.markChecklistQuestionRead(str(args, 'checklist', true)!, args.item, { read: bool(args, 'read'), itemId: str(args, 'item_id'), askId: str(args, 'ask_id') }, caller),
                 null,
                 1
             )

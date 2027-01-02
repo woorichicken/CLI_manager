@@ -19,11 +19,15 @@ const MESSAGE_MAX = 300
 
 /** The error the last turn ended on, from the tail of a transcript, or null when its last turn did not fail. */
 export function lastTurnApiError(tail: string): string | null {
+    return lastTurnFailure(tail)?.words ?? null
+}
+
+function lastTurnFailure(tail: string): { words: string; at: number } | null {
     const lines = tail.split('\n')
     for (let index = lines.length - 1; index >= 0; index--) {
         const line = lines[index].trim()
         if (!line.startsWith('{')) continue
-        let record: { type?: unknown; isApiErrorMessage?: unknown; isSidechain?: unknown; message?: { content?: unknown } }
+        let record: { type?: unknown; timestamp?: unknown; isApiErrorMessage?: unknown; isSidechain?: unknown; message?: { content?: unknown } }
         try {
             record = JSON.parse(line)
         } catch {
@@ -41,7 +45,7 @@ export function lastTurnApiError(tail: string): string | null {
               ? content
               : ''
         const words = text.replace(/\s+/g, ' ').trim() || 'API Error'
-        return words.length > MESSAGE_MAX ? `${cutText(words, MESSAGE_MAX - 1)}…` : words
+        return { words: words.length > MESSAGE_MAX ? `${cutText(words, MESSAGE_MAX - 1)}…` : words, at: Date.parse(String(record.timestamp)) || 0 }
     }
     return null
 }
@@ -51,7 +55,7 @@ export function lastTurnApiError(tail: string): string | null {
  * second for every idle Claude session, and a stat is all an unchanged one costs.
  */
 export class ApiErrorTails {
-    private readonly known = new Map<string, { size: number; mtimeMs: number; error: string | null }>()
+    private readonly known = new Map<string, { size: number; mtimeMs: number; error: string | null; at: number }>()
 
     read(file: string): string | null {
         let fd: number | null = null
@@ -64,8 +68,9 @@ export class ApiErrorTails {
             const length = Math.min(size, TAIL_BYTES)
             const buffer = Buffer.alloc(length)
             readSync(fd, buffer, 0, length, size - length)
-            const error = lastTurnApiError(buffer.toString('utf8'))
-            this.known.set(file, { size, mtimeMs, error })
+            const failure = lastTurnFailure(buffer.toString('utf8'))
+            const error = failure?.words ?? null
+            this.known.set(file, { size, mtimeMs, error, at: failure?.at ?? 0 })
             return error
         } catch {
             this.known.delete(file)
@@ -73,6 +78,11 @@ export class ApiErrorTails {
         } finally {
             if (fd !== null) closeSync(fd)
         }
+    }
+
+    /** When the failure that `read` last gave for this file was recorded; 0 when unknown. */
+    failedAt(file: string): number {
+        return this.known.get(file)?.at ?? 0
     }
 
     forget(file: string): void {

@@ -74,6 +74,31 @@ test('T2246 what else happens to the item leaves the mark; a question that is an
     expect(store.markAskRead(id, 'gone', true)).toBe('missing')
 })
 
+test('T2258 a question reopened after «answered in session» is unread again; no other way back takes the mark off', () => {
+    const { store, id, item } = asked()
+    const [itemId, question] = [item().id, item().ask!]
+    store.markAskRead(id, itemId, true, question.id, 100)
+    expect(unreadCount(botItems(store.list()), 'scout')).toBe(0)
+
+    store.setItemWork(id, itemId, { assignee: { kind: 'bot', name: 'guide' } })
+    store.setItemWork(id, itemId, { assignee: BOT })
+    expect(item().ask!.readAt, 'another assignee').toBe(100)
+
+    expect(store.answerItem(id, itemId, 'In session', 'app', 200, question.id, false, true)).toMatchObject({ ok: true })
+    expect(store.reopenQuestion(id, itemId, item().answer!.id!, 300)).toBe(true)
+    expect(item()).toMatchObject({ status: 'needs_you', ask: question })
+    expect(item().ask).not.toHaveProperty('readAt')
+    expect(unreadCount(botItems(store.list()), 'scout')).toBe(1)
+
+    store.markAskRead(id, itemId, true, question.id, 400)
+    store.updateItem(id, itemId, { done: true })
+    store.updateItem(id, itemId, { done: false })
+    expect(item().ask!.readAt, 'checked and unchecked').toBe(400)
+    store.setItemWork(id, itemId, { status: 'canceled' })
+    store.setItemWork(id, itemId, { status: 'planned' })
+    expect(item().ask!.readAt, 'canceled and taken up again').toBe(400)
+})
+
 test('T2246 the counts: all questions as before, and how many of them nobody looked at', () => {
     const store = new ChecklistStore(memory())
     const { id, items } = store.create({ title: 'Trip', items: ['a', 'b', 'c', 'd'].map((text) => ({ text, assignee: BOT })), client: 'test' })!.checklist
@@ -149,6 +174,55 @@ test.describe('T2246 over the Control API', () => {
         expect(JSON.parse((await mcp('checklist_mark_read', { checklist: 'Trip', item: 1, read: false })).text).items[0].ask.readAt).toBeNull()
         expect(await mcp('checklist_mark_read', { checklist: 'Trip', item: 2 })).toMatchObject({ isError: true })
     })
+})
+
+for (const over of ['REST', 'MCP'] as const) test(`T2257 over ${over} the session that asked cannot mark its question read; anyone else can, as before`, async () => {
+    const box = sandbox()
+    const sessions = ['asker', 'lead'].map((id) => ({ id, name: id, cwd: box.home }))
+    const mac = await owner(box, { store: memory({ workspaces: [{ id: 'w', name: 'Work', path: box.home, sessions }] }) as never })
+    try {
+        const as = (headers: Record<string, string>): Promise<Api> => controlApi(join(box.home, '.climanager'), headers)
+        const asker = await as({ 'X-Caller-Session': 'asker' })
+        const nobody = await as({})
+        const mark = async (api: Api, item: number, more: { read?: boolean; askId?: string } = {}): Promise<string> => {
+            if (over === 'REST') {
+                const { status, json } = await api('POST', `/v1/checklists/Trip/items/${item}/read`, more)
+                return status === 200 ? 'ok' : `${status} ${json.error.code}`
+            }
+            const args = { checklist: 'Trip', item, read: more.read, ask_id: more.askId }
+            const { result } = (await api('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'checklist_mark_read', arguments: args } })).json
+            return result.isError ? `409 ${/own_question|ask_changed|not_needs_you/.exec(result.content[0].text)?.[0]}` : 'ok'
+        }
+        await asker('POST', '/v1/checklists', { title: 'Trip', items: ['Seats', 'Bags', 'Food'] })
+        await asker('POST', '/v1/checklists/Trip/items/1', { ask: { text: 'Which seats?' } })
+        await nobody('POST', '/v1/checklists/Trip/items/2', { ask: { text: 'How many bags?' } })
+        const list = () => mac.checklists.list()[0]
+        const [seats, bags] = list().items
+        expect([seats.ask!.by, bags.ask!.by]).toEqual(['asker', undefined])
+
+        const before = list()
+        expect(await mark(asker, 1)).toBe('409 own_question')
+        expect(await mark(asker, 1, { askId: seats.ask!.id })).toBe('409 own_question')
+        expect(list()).toEqual(before)
+        expect(await mark(asker, 1, { askId: 'another' })).toBe('409 ask_changed')
+
+        const others: Array<[string, Record<string, string>]> = [
+            ['another session', { 'X-Caller-Session': 'lead' }], ['a caller that does not say', {}],
+            ['a session not here', { 'X-Caller-Session': 'gone' }], ['a call another Mac passes on', { 'X-Climanager-Forwarded': '1' }]
+        ]
+        for (const [who, headers] of others) {
+            expect(await mark(await as(headers), 1), who).toBe('ok')
+            expect(list().items[0].ask!.readAt, who).toBeGreaterThan(0)
+            expect(await mark(asker, 1, { read: false }), 'the asker may put it back').toBe('ok')
+            expect(list().items[0].ask!.readAt, who).toBeUndefined()
+        }
+        expect(await mark(asker, 2), 'a question that does not say who asked').toBe('ok')
+        mac.checklists.answerItem(before.id, seats.id, 'Aisle', 'app')
+        expect(await mark(asker, 1), 'nothing waits there any more').toBe('409 not_needs_you')
+    } finally {
+        await mac.stop()
+        rmSync(box.root, { recursive: true, force: true })
+    }
 })
 
 for (const older of [false, true]) test(`T2246 a checklist on another Mac is marked there${older ? '; its older app says nothing was changed' : ''}`, async () => {
