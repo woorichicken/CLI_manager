@@ -191,6 +191,8 @@ const CODEX_PASTE_MIN = 200
  * deciding a lone ESC is a key press; waiting a little longer is on the safe side.
  */
 const ESCAPE_SETTLE_MS = 600
+/** Claude Code 2.1.358 reads these otherwise when pasted: a command sign, an editing key such as Ctrl+U, an image's path (it attaches the image). */
+const CHANGED_BY_A_PASTE = /^[/!#]|[\x00-\x1f\x7f]|\.(png|jpe?g|gif|webp)\b/i
 /** What a click or a key in the terminal changed is on the screen after this long. */
 const HANDS_SETTLE_MS = 700
 /** A window that is still on the screen after a key may be one the key closed. */
@@ -5704,7 +5706,8 @@ export class ControlApiService {
     private encodeText(sessionId: string, text: string, requireBracketedPaste: boolean, agent?: string, shell = false): string {
         // Codex may absorb Enter into a rapid burst of ordinary characters, even on one line.
         const multiline = /[\r\n]/.test(text)
-        if (!multiline && agent !== 'opencode' && (text.length < CODEX_PASTE_MIN || agent !== 'codex')) return text
+        const afterEscape = agent === 'claude' && !CHANGED_BY_A_PASTE.test(text) && this.deps.terminals.escapedWithin?.(sessionId, ESCAPE_SETTLE_MS)
+        if (!multiline && !afterEscape && agent !== 'opencode' && (text.length < CODEX_PASTE_MIN || agent !== 'codex')) return text
         // Multi-line text: a program that asked for bracketed paste receives it
         // as one paste (Claude Code keeps it as a single prompt). A carriage
         // return would instead press Enter per line.
