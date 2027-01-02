@@ -279,15 +279,15 @@ test('T2280 a pointer that only lies where the tab opens does not keep the cards
 test('T2280 picked while the place the page was left at is not back yet: it stays at the top', async () => {
     test.skip(BEFORE)
     await size(640, 400)
-    await sort().selectOption('viewed')
-    await expect.poll(live).toMatch(/^s6 s1 /)
     await view.page.locator('[data-memos-list]').evaluate((box) => { box.scrollTop = 150 })
     await view.page.waitForTimeout(100)
-    await view.page.evaluate(() => localStorage.setItem('recent-wait', '500'))
-    await reopen()
+    await view.page.evaluate(() => localStorage.setItem('closed-wait', '500'))
+    await tell('show', false)
+    await tell('show', true)
     await sort().selectOption('edited')
-    await view.page.waitForTimeout(900)
-    expect(await view.page.locator('[data-memos-list]').evaluate((box) => box.scrollTop)).toBe(0)
+    await expect(view.page.locator('[data-memo-card]')).toHaveCount(14)
+    await view.page.waitForTimeout(200)
+    expect(await scrolled()).toBe(0)
 })
 
 test('T2280 read with the wheel alone, the pointer lying still: no card moves until it left', async () => {
@@ -377,6 +377,51 @@ test('T2280 tabbed from Sort to the first card before the sessions viewed are to
     await view.page.waitForTimeout(900)
     expect(await scrolled()).toBe(at)
 })
+
+// App's copy of a memo does not follow the pad's saves: the cards are first drawn with the old words, then grow, and the
+// browser moves the list by itself meanwhile.
+for (const [wait, place] of [[0, 150], [0, 300], [300, 150], [300, 300]]) {
+    test(`T2280 back at ${place} though the cards above grow as the memos are read, the closed ones ${wait}ms later`, async () => {
+        await size(400, 500)
+        await tell('show', false)
+        await view.page.evaluate(async () => {
+            const { api } = window as unknown as { api: { updateSessionMemo: (...args: unknown[]) => Promise<unknown>; getWorkspaces: () => Promise<Array<{ sessions: Array<{ id: string; memo: string }> }>> } }
+            const sessions = (await api.getWorkspaces()).flatMap((w) => w.sessions)
+            for (const id of ['s0', 's1']) {
+                const old = sessions.find((s) => s.id === id)!.memo
+                await api.updateSessionMemo('w0', id, old + '\nmore\nmore\nmore\nmore', [], [old], [0])
+            }
+        })
+        await tell('show', true)
+        await expect(card('s0')).toContainText('more')
+        await view.page.locator('[data-memos-list]').evaluate((box, to) => { box.scrollTop = to }, place)
+        await view.page.waitForTimeout(150)
+        const left = await scrolled()
+        await view.page.evaluate((ms) => localStorage.setItem('closed-wait', String(ms)), wait)
+        await reopen()
+        await expect(card('s0')).toContainText('more')
+        expect(await scrolled()).toBe(left)
+    })
+}
+
+for (const place of [100, 200, 300]) {
+    test(`T2280 opened again under Recently viewed at ${place}: the page does not jump as the order arrives`, async () => {
+        test.skip(BEFORE)
+        await size(400, 500)
+        await sort().selectOption('viewed')
+        await expect.poll(live).toMatch(/^s6 s1 /)
+        await view.page.locator('[data-memos-list]').evaluate((box, to) => { box.scrollTop = to }, place)
+        await view.page.waitForTimeout(150)
+        const left = await scrolled()
+        await view.page.evaluate(() => localStorage.setItem('recent-wait', '300'))
+        await reopen()
+        expect(await live(), 'not told yet').toBe(SIDEBAR)
+        expect(await scrolled()).toBe(left)
+        await expect.poll(live).toMatch(/^s6 s1 /)
+        await view.page.waitForTimeout(200)
+        expect(await scrolled()).toBe(left)
+    })
+}
 
 test('T2280 a page 120 wide (the sidebar open in a 400 window): Sort stays on it', async () => {
     test.skip(BEFORE)

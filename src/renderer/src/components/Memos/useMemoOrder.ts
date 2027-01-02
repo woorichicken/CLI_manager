@@ -16,7 +16,7 @@ interface Lists {
  * about to press. Picking an order applies at once. A pointer that has only lain there since the page was drawn, or the
  * order picked, is not in use.
  */
-export function useMemoOrder(list: React.RefObject<HTMLElement | null>, { open, closed }: Lists, editing: boolean, storedRead: boolean) {
+export function useMemoOrder(list: React.RefObject<HTMLElement | null>, { open, closed }: Lists, editing: boolean) {
     const [order, setOrder] = useState(storedMemoOrder)
     const [viewedIds, setViewedIds] = useState<string[] | null>(null)
     useEffect(() => {
@@ -27,7 +27,6 @@ export function useMemoOrder(list: React.RefObject<HTMLElement | null>, { open, 
             live = false
         }
     }, [order])
-    const read = storedRead && (order !== 'viewed' || viewedIds !== null)
 
     const picks = useRef(0)
     const touched = useRef(false)
@@ -50,6 +49,9 @@ export function useMemoOrder(list: React.RefObject<HTMLElement | null>, { open, 
         return editing || (!!box && ((touched.current && box.matches(':hover')) || (focused !== box && box.contains(focused) && focused!.matches(':focus-visible, textarea'))))
     }
     const isAwaited = order === 'viewed' && viewedIds === null
+    // one draw behind: still true as the cards take the order that came
+    const [wasAwaited, setWasAwaited] = useState(isAwaited)
+    useEffect(() => setWasAwaited(isAwaited), [isAwaited])
     const holds = isAwaited || (order !== 'sidebar' && shown.current.pick === picks.current && inUse())
     // which closed sessions were viewed is not kept: those stay in the order of the list they are in
     const wanted: Lists = { open: orderMemos(open, order, viewedIds ?? []), closed: orderMemos(closed, order === 'viewed' ? 'sidebar' : order, []) }
@@ -70,7 +72,7 @@ export function useMemoOrder(list: React.RefObject<HTMLElement | null>, { open, 
     return {
         ...drawn,
         order,
-        read,
+        wasAwaited,
         pick: (next: MemoOrder): void => {
             picks.current++
             touched.current = false

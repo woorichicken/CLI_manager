@@ -178,7 +178,7 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
         return memoMatches(importantOnly ? { ...item, pages: important.map((at) => item.pages[at]) } : item, query)
     }
     const list = useRef<HTMLDivElement>(null)
-    const sorted = useMemoOrder(list, { open, closed }, editing !== null, stored !== null && closedRead)
+    const sorted = useMemoOrder(list, { open, closed }, editing !== null)
     const shownLive = sorted.open.filter((item) => item.sessionId === editing?.id || isShown(item))
     const shownClosed = sorted.closed.filter(isShown)
     const importantCount = [...open, ...closed].reduce((count, item) => count + importantPages(item).length, 0)
@@ -189,16 +189,13 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
     const closedShown = closedOpen || finding || importantOnly || open.length === 0
 
     // Until everything is read the page can be too short for the place it was left at, and `scrollTop` takes the shorter one.
-    // No longer where it was put then: the person moved it, and it stays there.
     const leftAt = useRef<number | null>(scrollTop.current)
-    const putAt = useRef<number | null>(null)
+    const allRead = stored !== null && closedRead
     useLayoutEffect(() => {
-        const box = list.current
-        if (leftAt.current === null || !box) return
-        if (putAt.current === null || box.scrollTop === putAt.current) box.scrollTop = leftAt.current
-        putAt.current = box.scrollTop
-        if (sorted.read) leftAt.current = null
-    }, [sorted.read])
+        if (leftAt.current === null || !list.current) return
+        list.current.scrollTop = leftAt.current
+        if (allRead) leftAt.current = null
+    }, [allRead])
     const pickOrder = (order: MemoOrder): void => {
         leftAt.current = null
         setEditing(null)
@@ -332,7 +329,8 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
                     </label>
                 )}
             </div>
-            <div ref={list} data-memos-list className="flex-1 min-h-0 overflow-y-auto px-3.5 pt-2.5 pb-1" onScroll={(event) => { scrollTop.current = event.currentTarget.scrollTop }}>
+            {/* Chromium would scroll along with a card that is moved by the order as it comes. */}
+            <div ref={list} data-memos-list style={{ overflowAnchor: sorted.wasAwaited ? 'none' : undefined }} className="flex-1 min-h-0 overflow-y-auto px-3.5 pt-2.5 pb-1" onScroll={(event) => { scrollTop.current = event.currentTarget.scrollTop }}>
                 {total === 0 ? (
                     <div className="h-full flex flex-col items-center justify-center gap-1.5 text-[13px] text-gray-400 text-center" data-memos-empty>
                         <strong className="text-sm font-medium text-gray-200">No memos yet</strong>
