@@ -141,6 +141,12 @@ function world() {
         fs.mkdirSync(path.dirname(exeOf(name)), { recursive: true })
         fs.writeFileSync(exeOf(name), name)
     }
+    /** When the replaced app was moved into `old`, as the folder itself tells. */
+    const age = (name: string, minutes: number) => {
+        const at = new Date(Date.now() - minutes * 60_000)
+        fs.utimesSync(path.join(root, name, 'old'), at, at)
+    }
+    PAST.forEach((name) => age(name, 120))
     const bin = path.join(home, 'bin')
     fs.mkdirSync(bin)
     const tool = (name: string, body: string) => {
@@ -166,7 +172,7 @@ function world() {
         tool('ps', `echo " 4487 ${APP}/Contents/MacOS/CLI Manager ${APP}/Contents/Resources/app.asar/out/main/ptyDaemon.js"; /bin/ps "$@" | grep "/bin/sh -s$"; exit 0`)
         return ['p4487', 'ftxt', `i${fs.statSync(SYSTEM_BUNDLE).ino}`, `n${SYSTEM_BUNDLE}`, 'ftxt', `i${fs.statSync(exe).ino}`, `n${exe}`]
     }
-    return { home, root, exeOf, left, tidy, tool, fakeLsof, daemon }
+    return { home, root, exeOf, age, left, tidy, tool, fakeLsof, daemon }
 }
 
 test('T2279 (real sh) the script parses and only past update folders nobody has open go', () => {
@@ -183,6 +189,7 @@ test('T2279 (real sh) the script parses and only past update folders nobody has 
     for (const n of ['1.42.0-20260903T000000', '1.43.0-20260904T000000']) fs.mkdirSync(path.join(w.root, n, 'old', 'CLI Manager.app'), { recursive: true })
     fs.mkdirSync(path.join(w.root, '1.43.0-20260904T000000', 'old', '.DS_Store', 'mine'), { recursive: true })
     fs.writeFileSync(path.join(w.root, PAST[0], 'old', '.DS_Store'), 'x')
+    w.age(PAST[0], 120)
     fs.mkdirSync(path.join(w.root, PAST[0], 'new'))
     fs.mkdirSync(path.join(w.root, PAST[0], 'mnt'))
     // such a name must not be read as the start of the answer
@@ -233,6 +240,30 @@ test('T2279 (real sh) only the folder of a finished update goes: without the app
     expect(report.removed).toEqual(PAST)
     expect(report.kept).toEqual([...unfinished.map((n) => `${n} staged`), `${DIR} current`])
 })
+
+test('T2279 (real sh) a folder whose app was moved there within the hour stays: that update may still put it back', () => {
+    const w = world()
+    w.age(PAST[0], 55)
+    w.age(PAST[1], 65)
+    // what the restart step does: the move itself is what makes the folder new
+    const app = path.join(w.root, PAST[2], 'old', 'CLI Manager.app')
+    fs.renameSync(app, path.join(w.home, 'installed.app'))
+    w.age(PAST[2], 120)
+    expect(spawnSync('/bin/mv', [path.join(w.home, 'installed.app'), app]).status).toBe(0)
+    const { report } = w.tidy(w.fakeLsof([]))
+    expect(report.removed).toEqual([PAST[1]])
+    expect(report.kept).toEqual([`${PAST[0]} recent`, `${PAST[2]} recent`, `${DIR} current`])
+})
+
+for (const [name, answer] of [['says nothing', 'exit 1'], ['gives the name and fails', '/usr/bin/find "$@"; exit 1']]) {
+    test(`T2279 (real sh) when the move cannot be dated the folder stays: find ${name}`, () => {
+        const w = world()
+        w.tool('find', `case "$*" in *-mmin*) ${answer} ;; esac; exec /usr/bin/find "$@"`)
+        const { report } = w.tidy(w.fakeLsof([]))
+        expect(report.removed).toBeUndefined()
+        expect(report.kept).toEqual([...PAST.map((n) => `${n} recent`), `${DIR} current`])
+    })
+}
 
 test('T2279 (real sh) a daemon missing from a later look keeps every folder that look was for', () => {
     const w = world()
@@ -386,6 +417,7 @@ test('T2279 the real lsof shows an open file, a working folder and a daemon whos
         await new Promise((resolve) => daemon.stdout!.once('data', resolve))
         fs.rmSync(path.join(w.root, PAST[0], 'old', 'CLI Manager.app'), { recursive: true })
         fs.renameSync(installed, path.join(w.root, PAST[0], 'old', 'CLI Manager.app'))
+        for (const name of [PAST[0], folders[3]]) w.age(name, 120)
         const file = fs.openSync(w.exeOf(PAST[1]), 'r')
         running.push(spawn('/bin/sleep', ['60'], { stdio: [file, 'ignore', 'ignore'] }))
         fs.closeSync(file)
