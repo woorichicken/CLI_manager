@@ -811,9 +811,8 @@ export class RemoteTranscripts {
     /** Whether this disk frees what is under a hole. HFS+ writes it out as zeros: there, copies come and stay whole. */
     private canCut(): boolean {
         if (this.keepsHoles !== undefined) return this.keepsHoles
-        const probe = join(this.deps.dir, `hole${CUT}`)
+        const probe = this.deps.dir + CUT
         try {
-            mkdirSync(this.deps.dir, { recursive: true, mode: 0o700 })
             writeBytes(probe, Buffer.alloc(1), MIN_HOLE_BYTES)
             this.keepsHoles = statSync(probe).blocks * 512 < MIN_FREED_BYTES
         } catch {
