@@ -1,4 +1,4 @@
-import type { TerminalSession, Workspace } from '../../../shared/types'
+import type { ClosedHereResult, SessionLinkTargets, TerminalSession, Workspace } from '../../../shared/types'
 
 /**
  * Session links: `climanager://session/<ref>[,<ref>…]`
@@ -92,36 +92,44 @@ export function resolveSessionLink(refs: string[], workspaces: Workspace[]): Ses
         (workspace.sessions ?? []).map(session => ({ workspace, session }))
     )
 
-    const found: LinkedSession[] = []
+    const byId = new Map(all.map(entry => [entry.session.id, entry]))
+    const { ids, ...issues } = resolveSessionIds(refs, [...byId.keys()])
+    return { sessions: ids.map(id => byId.get(id)!), ...issues }
+}
+
+export function resolveSessionIds(refs: string[], candidates: string[], limit = MAX_LINKED_SESSIONS) {
+    const all = [...new Set(candidates)]
+    const found: string[] = []
     const missing: string[] = []
     const ambiguous: string[] = []
 
     for (const ref of refs) {
-        const exact = all.find(entry => entry.session.id.toLowerCase() === ref)
-        const matches = exact ? [exact] : all.filter(entry => entry.session.id.toLowerCase().startsWith(ref))
+        const prefix = ref.toLowerCase()
+        const exact = all.find(id => id.toLowerCase() === prefix)
+        const matches = exact ? [exact] : all.filter(id => id.toLowerCase().startsWith(prefix))
 
         if (matches.length === 0) {
             missing.push(ref)
         } else if (matches.length > 1) {
             ambiguous.push(ref)
-        } else if (!found.some(entry => entry.session.id === matches[0].session.id)) {
+        } else if (!found.includes(matches[0])) {
             found.push(matches[0])
         }
     }
 
     return {
-        sessions: found.slice(0, MAX_LINKED_SESSIONS),
+        ids: found.slice(0, limit),
         missing,
         ambiguous,
-        overflow: Math.max(0, found.length - MAX_LINKED_SESSIONS)
+        overflow: Math.max(0, found.length - limit)
     }
 }
 
 /** What went wrong with a link, for a short on-screen notice; null if nothing did. */
-export function describeSessionLinkProblems(resolution: SessionLinkResolution): string | null {
+export function describeSessionLinkProblems(resolution: Omit<SessionLinkResolution, 'sessions'>): string | null {
     const problems: string[] = []
     if (resolution.missing.length > 0) {
-        problems.push(`Session not found: ${resolution.missing.join(', ')} (it may have been closed)`)
+        problems.push(`Session not found: ${resolution.missing.join(', ')} (it may have ended or its Mac is offline)`)
     }
     if (resolution.ambiguous.length > 0) {
         problems.push(`Matches more than one session: ${resolution.ambiguous.join(', ')} — use a longer id`)
@@ -130,4 +138,24 @@ export function describeSessionLinkProblems(resolution: SessionLinkResolution): 
         problems.push(`Showing the first ${MAX_LINKED_SESSIONS} sessions — split view holds ${MAX_LINKED_SESSIONS}`)
     }
     return problems.length > 0 ? problems.join(' · ') : null
+}
+
+export async function followSessionLink(refs: string[], targets: SessionLinkTargets, restore: (id: string) => Promise<ClosedHereResult>) {
+    const plan = resolveSessionIds(refs, targets.ids, Infinity)
+    const issues = new Set<string>()
+    const ids: string[] = []
+    for (const id of plan.ids) {
+        if (ids.length >= MAX_LINKED_SESSIONS) {
+            if (!targets.waiting.includes(id)) plan.overflow++
+            continue
+        }
+        const result = targets.waiting.includes(id) ? 'waiting' : await restore(id).catch(() => false)
+        if (result === true) ids.push(id)
+        else if (result === 'duplicate') issues.add('More than one Mac has this session id')
+        else if (result === 'waiting') issues.add('Choose Undo to bring this session back.')
+        else if (result === 'unavailable') issues.add('This session is no longer available here. It may have ended or its Mac is offline.')
+        else issues.add('Could not restore the session. Try again.')
+    }
+    if (!ids.length && targets.incomplete && plan.missing.length) issues.add('Some Macs did not answer.')
+    return { ids, notice: [describeSessionLinkProblems(plan), ...issues].filter(Boolean).join(' · ') || null }
 }

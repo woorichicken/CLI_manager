@@ -56,8 +56,13 @@ export function EndedSessionsBand() {
                     ) : (
                         <>
                             <TimeLeft endsAt={row.endsAt} />
-                            <span className="min-w-0 truncate" title={row.runsOn ? `${row.name} — it keeps running on its own Mac` : row.name}>
-                                {row.runsOn ? 'Closed here' : 'Ended'} <span className="text-white">{row.name}</span>
+                            <span className="min-w-0" title={row.name}>
+                                <span className="block truncate">{row.runsOn ? 'Closed here' : 'Ended'} <span className="text-white">{row.name}</span></span>
+                                {row.runsOn && (
+                                    <span className="block text-ds-meta text-gray-400">
+                                        It keeps running on its Mac. After Undo expires, choose Show next to “removed here” in the sidebar.
+                                    </span>
+                                )}
                             </span>
                         </>
                     )}

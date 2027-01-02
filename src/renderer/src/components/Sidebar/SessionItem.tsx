@@ -19,6 +19,7 @@ import type { TreeGuide } from '../../utils/relatedSessions'
 import { splitGraphemes, splitMiddleName } from '../../utils/middleTruncate'
 import type { SessionSelection } from './SessionSelectionBar'
 import { returnFocusToSession } from '../../utils/sessionInputFocus'
+import { runsOnAfterEnd, SHOW_CLOSED_HERE } from '../../utils/endSessionPrompt'
 import { botSessionTitle } from '../../../../shared/bots'
 import { useBotFaceOf } from '../../hooks/useBotFaces'
 import { BotFace } from '../BotFace'
@@ -721,7 +722,9 @@ export function SessionItem({
                             onRemove(workspace.id, session.id)
                         }}
                         className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-400 p-1 hover:bg-red-500/20 rounded transition-all shrink-0"
-                        title="Delete session"
+                        title={session.remote?.hostOwned || session.fromOtherMac
+                            ? `Delete session from this list only. It keeps running ${runsOnAfterEnd(session)}. ${SHOW_CLOSED_HERE}`
+                            : 'Delete session'}
                     >
                         <Trash2 size={12} className="text-gray-500 hover:text-red-400" />
                     </button>

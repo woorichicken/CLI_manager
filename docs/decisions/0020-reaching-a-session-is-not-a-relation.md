@@ -123,8 +123,9 @@ back when the same session was listed again seconds later (15 pairs were put bac
   hung under for good, also when that one is itself still away.
 - When both sessions of a pair are here again it returns as it was — kind, time, who made it — and the stand-in goes. A
   pair a person or the API makes meanwhile is no stand-in and stays, and no loop is closed.
-- Only the two readers of other Macs' lists do this. A session a person or the API closes here is closed as before, and
-  the pairs that waited for it go too.
+- Since 2027-01-03, removing another Mac’s session from this list also sets its pairs aside. The same session can
+  return through a link or the sidebar while its terminal keeps running. An explicit hand-over still transfers
+  its pairs to the chosen session. Ending a local session still drops its pairs.
 - A session kept for a sleeping bot (decision 0027) waits the same 14 days: it is not «closed» for being missing, the
   bot's next session gets the pair even while it is away — waiting in `awaySessionRelations` — and after 14 days the
   kept pair goes (2026-12-24, T1131).

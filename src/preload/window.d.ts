@@ -42,6 +42,10 @@ declare global {
             getRemoteLaunchCommand: (sessionId: string) => Promise<string | undefined>
             listSshHosts: () => Promise<string[]>
             listRemoteHosts: () => Promise<import('../shared/remoteHosts').RemoteHost[]>
+            getClosedHereSessions: () => Promise<import('../shared/types').ClosedHereSession[]>
+            restoreClosedHere: (id: string) => Promise<import('../shared/types').ClosedHereResult>
+            getSessionLinkTargets: () => Promise<import('../shared/types').SessionLinkTargets>
+            onClosedHereChanged: (callback: () => void) => () => void
             getSessionsFromOtherMacs: () => Promise<{ enabled: boolean; dismissed: string[] }>
             setSessionsFromOtherMacs: (enabled: boolean) => Promise<{ enabled: boolean; dismissed: string[] }>
             onSessionsFromOtherMacsChanged: (callback: (enabled: boolean) => void) => () => void

@@ -72,14 +72,14 @@ import { resumeCommandFor } from './utils/resumeCommand'
 import { isMac, TRAFFIC_LIGHTS_CLEAR_X } from './utils/platform'
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
 import { mostRecentOtherSession, neighborSession, orderForAllSessions, sessionsInSidebarOrder, sidebarWorkspaceOrder, type SessionLanding } from './utils/sessionNavigation'
-import { describeSessionLinkProblems, MAX_LINKED_SESSIONS, parseSessionLink, resolveSessionLink } from './utils/sessionLink'
+import { describeSessionLinkProblems, followSessionLink, MAX_LINKED_SESSIONS, parseSessionLink, resolveSessionLink } from './utils/sessionLink'
 import { useTemplates } from './hooks/useTemplates'
 import { useSessionRelations } from './hooks/useSessionRelations'
 import { useSessionFolders } from './hooks/useSessionFolders'
 import { InboxPage, useInboxOpening } from './components/Inbox/InboxPage'
 import { InboxButton } from './components/Inbox/InboxButton'
 import { parentSessionsOf, sessionsBelow, threadOriginsOf, threadSessionIds, unlistedSessionIds, withoutThreadSessions } from './utils/relatedSessions'
-import { countHiddenBelow, endChoice, endSessionPrompt } from './utils/endSessionPrompt'
+import { countHiddenBelow, endChoice, endSessionPrompt, withClosedHereHint } from './utils/endSessionPrompt'
 import { setSessionCatalog } from './utils/sessionMentions'
 import { setScreenStatusOptions } from './hooks/useSessionScreenStatus'
 import { setActiveShortcuts, useShortcutHint, useShortcutKeys } from './utils/shortcutHints'
@@ -141,6 +141,7 @@ const UPDATE_CHECK_FOCUS_THROTTLE_MS = 30 * 60 * 1000
 
 /** How long a session link problem (closed or ambiguous session) stays on screen. */
 const SESSION_NOTICE_MS = 4000
+const LOOKING_FOR_SESSION = 'Looking for this session…'
 const VIEW_PAGES = {
     board: { id: BOARD_TAB_ID, title: 'Work' },
     map: { id: MAP_TAB_ID, title: 'Map' },
@@ -1094,9 +1095,9 @@ function App() {
 
     // Sessions picked by id — from a session link or the Related list (Map tab).
     // One is shown the way a sidebar click shows it; several open side by side in split view.
-    const showSessions = (refs: string[]) => {
+    const showSessions = (refs: string[], notice?: string | null) => {
         const resolution = resolveSessionLink(refs.map(ref => ref.toLowerCase()), workspaces)
-        setSessionNotice(describeSessionLinkProblems(resolution))
+        setSessionNotice([notice, describeSessionLinkProblems(resolution)].filter(Boolean).join(' · ') || null)
 
         const linked = resolution.sessions
         if (linked.length === 1) {
@@ -1104,6 +1105,7 @@ function App() {
         } else if (linked.length > 1) {
             // a new split replaces the one on screen, document panes with it (ec4c1682)
             const openSplit = (): void => {
+                pluginTabs.hide()
                 setSplitLayout({ sessionIds: linked.map(entry => entry.session.id) })
                 setActiveSplitIndex(0)
                 setActiveSession(null)
@@ -1277,10 +1279,57 @@ function App() {
         requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(`[data-session-id="${CSS.escape(sessionId)}"] .xterm-helper-textarea`)?.focus())
     }
 
-    // A `climanager://session/…` link clicked in a terminal.
+    const linkActivity = useRef(0)
+    useLayoutEffect(() => {
+        linkActivity.current++
+    }, [onScreenKey, activeSplitIndex, pluginTabs.activeId, sessionTabs.ids.join(','), mapScope])
+    useEffect(() => {
+        const movedOn = () => { linkActivity.current++ }
+        const events = ['pointerdown', 'keydown', 'beforeinput', 'compositionstart', 'blur']
+        for (const event of events) window.addEventListener(event, movedOn, event !== 'blur')
+        return () => {
+            for (const event of events) window.removeEventListener(event, movedOn, event !== 'blur')
+        }
+    }, [])
+
+    const latestLink = useRef(0)
+    const [pendingLink, setPendingLink] = useState<{
+        ids: string[]; notice: string | null; choice: number | null; activity: number; request: number
+    } | null>(null)
+    useEffect(() => {
+        if (!pendingLink) return
+        setPendingLink(null)
+        const { ids, notice, choice, activity, request } = pendingLink
+        if (request !== latestLink.current) return
+        if (choice === screenChoiceCount() && activity === linkActivity.current) return showSessions(ids, notice)
+        const name = ids.length === 1 && sessionOwnerById.get(ids[0])?.session.name
+        const back = name ? `${name} is back in the sidebar.` : ids.length ? `${ids.length} sessions are back in the sidebar.` : null
+        setSessionNotice([back, notice].filter(Boolean).join(' · ') || null)
+    }, [pendingLink])
+
+    const openLinkedSessions = async (refs: string[], fromSidebar = false): Promise<void> => {
+        const request = ++latestLink.current
+        noteScreenChoice()
+        const local = fromSidebar ? null : resolveSessionLink(refs, workspaces)
+        if (local && !local.missing.length) return showSessions(refs)
+        if (local?.sessions.length) showSessions(local.sessions.map(({ session }) => session.id))
+        const choice = local?.sessions.length ? null : screenChoiceCount()
+        const activity = linkActivity.current
+        setSessionNotice(LOOKING_FOR_SESSION)
+        try {
+            const targets = fromSidebar ? { ids: refs, waiting: [] } : await window.api.getSessionLinkTargets()
+            const result = await followSessionLink(local?.missing ?? refs, targets, window.api.restoreClosedHere)
+            const unclear = local && describeSessionLinkProblems({ ...local, missing: [] })
+            const notice = [unclear, result.notice].filter(Boolean).join(' · ') || null
+            if (request === latestLink.current) setPendingLink({ ids: result.ids, notice, choice, activity, request })
+        } catch {
+            if (request === latestLink.current) setSessionNotice('Could not check the session list. Try again.')
+        }
+    }
+
     const handleSessionLink = (uri: string) => {
         const refs = parseSessionLink(uri)
-        if (refs) showSessions(refs)
+        if (refs) void openLinkedSessions(refs)
     }
 
     // Map › Around <session> › List: where the Related dialog was. Brings the tab to the front, or opens it.
@@ -1314,7 +1363,7 @@ function App() {
     }
 
     useEffect(() => {
-        if (!sessionNotice) return
+        if (!sessionNotice || sessionNotice === LOOKING_FOR_SESSION) return
         const timer = setTimeout(() => setSessionNotice(null), SESSION_NOTICE_MS)
         return () => clearTimeout(timer)
     }, [sessionNotice])
@@ -2210,7 +2259,7 @@ function App() {
         const prompt = endSessionPrompt(current?.name ?? 'this session', sessions.map(session => session.name), running, hiddenBelow, (current ? [current, ...sessions] : sessions).map(withHostAway))
         let ids = [sessionId]
         if (prompt) {
-            const { response } = await window.api.showMessageBox(prompt)
+            const { response } = await window.api.showMessageBox(withClosedHereHint(prompt, current ? [current, ...sessions] : sessions))
             const choice = endChoice(prompt, response)
             if (choice === 'cancel') return
             if (choice === 'all') ids = [sessionId, ...below.map(entry => entry.session.id)]
@@ -2609,6 +2658,7 @@ function App() {
             />
             {isSidebarOpen && (
                 <Sidebar
+                    onShowClosedHere={id => void openLinkedSessions([id], true)}
                     workspaces={sortedWorkspaces}
                     onSelect={handleSelect}
                     onAddWorkspace={handleAddWorkspace}
@@ -3459,15 +3509,6 @@ function App() {
                                 )}
                             </div>
                         )}
-                        {sessionNotice && (
-                            <div
-                                role="alert"
-                                data-testid="session-link-notice"
-                                className="absolute left-1/2 -translate-x-1/2 bottom-4 z-50 max-w-[80%] px-3 py-1.5 rounded border border-white/10 bg-[#1e1e20] shadow-xl text-xs text-amber-200 pointer-events-none"
-                            >
-                                {sessionNotice}
-                            </div>
-                        )}
                     </div>
                 </div>
                 <StatusBar 
@@ -3578,7 +3619,17 @@ function App() {
             />
             {/* What the Terminal ↔ Chat switch could not carry (4b9cb0c2) */}
             <HandoffNoticeToast />
-            {isMainAppWindow && <Bands />}
+            <Bands mainWindow={isMainAppWindow}>
+                {sessionNotice && (
+                    <div
+                        role="alert"
+                        data-testid="session-link-notice"
+                        className="max-w-full break-words px-3 py-1.5 rounded border border-white/10 bg-[#1e1e20] shadow-xl text-xs text-amber-200 !pointer-events-none"
+                    >
+                        {sessionNotice}
+                    </div>
+                )}
+            </Bands>
 
             {/* Feedback widget — dev builds, or a machine unlocked in Settings > Feedback */}
             <FeedbackGate blockCapture={privateBrowserShown} />

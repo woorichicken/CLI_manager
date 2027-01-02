@@ -1,12 +1,62 @@
-import { useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { ChevronDown, ChevronRight, Eye, EyeOff } from 'lucide-react'
-import type { TerminalSession, Workspace } from '../../../../shared/types'
+import type { ClosedHereSession, TerminalSession, Workspace } from '../../../../shared/types'
 import { useScreenStatusCounts, useSessionScreenStatus } from '../../hooks/useSessionScreenStatus'
 import type { SessionEntry } from '../../utils/sessionNavigation'
 import type { HiddenSessionGroup } from '../../utils/hiddenSessions'
 import { SCREEN_STATUS_COLORS } from './SessionItem'
+import { FindField, ListRow } from '../ui'
 
 const EXPANDED_STORAGE_KEY = 'sidebar-hidden-expanded'
+const FIND_THRESHOLD = 9
+
+export function SidebarClosedHere({ onShow }: { onShow: (id: string) => void }) {
+    const [sessions, setSessions] = useState<ClosedHereSession[]>([])
+    const [expanded, setExpanded] = useState(false)
+    const [query, setQuery] = useState('')
+    const [searchFocused, setSearchFocused] = useState(false)
+    useEffect(() => {
+        let revision = 0
+        const refresh = async () => {
+            const requested = ++revision
+            const rows = await window.api.getClosedHereSessions().catch(() => [])
+            if (revision === requested) setSessions(rows)
+        }
+        const stop = window.api.onClosedHereChanged(refresh)
+        void refresh()
+        return stop
+    }, [])
+
+    if (!sessions.length && !searchFocused) return null
+    const term = query.trim().toLowerCase()
+    const found = term ? sessions.filter(({ name, host }) => `${name} ${host}`.toLowerCase().includes(term)) : sessions
+    return (
+        <div data-testid="sidebar-closed-here">
+            <div className="flex items-center gap-1.5 px-2 py-1 text-ds-meta text-gray-500">
+                <span>{sessions.length} removed here —</span>
+                <button type="button" data-testid="sidebar-closed-here-toggle" aria-expanded={expanded}
+                    title="Sessions removed from this list that are still running"
+                    className="text-gray-300 hover:text-white underline-offset-2 hover:underline"
+                    onClick={() => { setExpanded(!expanded); setQuery('') }}>
+                    {expanded ? 'Hide' : 'Show'}
+                </button>
+            </div>
+            {expanded && (sessions.length >= FIND_THRESHOLD || query || searchFocused) && (
+                <FindField label="Find session or Mac" value={query} onChange={setQuery} matches={found.length} total={sessions.length}
+                    onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)} />
+            )}
+            {expanded && found.map(({ id, name, host }) => (
+                <div key={id} data-closed-here={id}>
+                    <ListRow selected={false} aria-pressed={undefined} aria-label={`Show ${name} on ${host} again`}
+                        title={`${name} — ${host}`} data-testid="sidebar-closed-here-show" onClick={() => onShow(id)}
+                        secondary={<><span className="truncate">{host}</span><span className="shrink-0 text-gray-300">Show</span></>}>
+                        {name}
+                    </ListRow>
+                </div>
+            ))}
+        </div>
+    )
+}
 
 function readSavedExpanded(): boolean {
     try {

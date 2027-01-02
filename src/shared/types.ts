@@ -36,6 +36,21 @@ export interface IPCResult<T> {
     errorType?: ErrorType
 }
 
+export type ClosedHereResult = boolean | 'waiting' | 'unavailable' | 'duplicate'
+
+export interface SessionLinkTargets {
+    ids: string[]
+    waiting: string[]
+    incomplete?: boolean
+}
+
+export interface ClosedHereSession {
+    mac: string
+    id: string
+    name: string
+    host: string
+}
+
 export interface TerminalSession {
     id: string
     createdAt?: number

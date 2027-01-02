@@ -42,6 +42,9 @@ recognise a conversation. The person chose on 2026-12-24: a log on this Mac, on 
   classify at most the first 4 KiB of stderr in memory and discard the text. Only a fixed `reason` can reach
   the log (`mux`, `dns`, `host-key`, `denied`, `refused`, `timeout`, `unreachable`, `reset`, `closed`, or `other`
   for unknown or absent text). The label describes a diagnostic and cannot establish the underlying cause.
+- `remote-session-removed` records a session leaving this Mac's list. It holds the first eight characters of the
+  session id and a fixed source (`window`, `api`, `phone` or `cleanup`). A removal that waits for Undo is logged
+  only when it takes effect.
 - **Other changes** include `remote-chat-behind` after a minute behind and `remote-chat-caught-up` once, `input-refused`, `input-not-submitted` and
   `input-into-shell` — input that went in is not logged. `not-tidied-at-start` names what could
   not be saved before the first window (`step`), once a start. `notice-poll-late` carries only `lateMs`, how late a look

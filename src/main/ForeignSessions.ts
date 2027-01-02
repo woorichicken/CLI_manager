@@ -1,5 +1,5 @@
 import type { PtyDaemonTerminalInfo } from './ptyDaemon/protocol'
-import type { TerminalSession, Workspace } from '../shared/types'
+import type { ClosedHereSession, TerminalSession, Workspace } from '../shared/types'
 import { openersToRelate } from './SessionRelations'
 import { AwaySessionPins } from './AwaySessionPins'
 
@@ -47,6 +47,7 @@ export function planForeignSessions(input: {
 export interface ForeignSessionsDeps {
     store: { get(key: string): unknown; set(key: string, value: unknown): void }
     /** This Mac's daemon's ptys, or null when it does not answer (then nothing is closed). */
+    me?(): { id: string; name: string }
     list(): Promise<PtyDaemonTerminalInfo[] | null>
     open(info: PtyDaemonTerminalInfo, pinned: boolean): Promise<void>
     close(sessionId: string): void
@@ -58,6 +59,7 @@ export interface ForeignSessionsDeps {
     bringRelationsBack?(): void
     /** The switch changed: the daemon is kept up while it is on. */
     onEnabled?(enabled: boolean): void
+    onLooked?(): void
     pollMs?: number
 }
 
@@ -67,7 +69,8 @@ export interface ForeignSessionsDeps {
  */
 export class ForeignSessions {
     private timer: ReturnType<typeof setInterval> | null = null
-    private ticking = false
+    private polling?: Promise<void>
+    private live: PtyDaemonTerminalInfo[] | null = null
     private readonly dropping = new Set<string>()
     private readonly related = new Set<string>()
 
@@ -91,6 +94,10 @@ export class ForeignSessions {
     /** Starts or stops the look-around to match the stored switch (at startup and after a change). */
     apply(): void {
         const { enabled } = this.settings()
+        if (!enabled) {
+            this.live = null
+            this.deps.onLooked?.()
+        }
         this.deps.onEnabled?.(enabled)
         if (enabled && !this.timer) {
             this.timer = setInterval(() => void this.tick(), this.deps.pollMs ?? FOREIGN_SESSIONS_POLL_MS)
@@ -114,19 +121,37 @@ export class ForeignSessions {
         this.deps.store.set('sessionsFromOtherMacs', { ...current, dismissed: [...current.dismissed, session.id].slice(-MAX_DISMISSED) })
     }
 
-    async tick(): Promise<void> {
-        if (this.ticking || !this.settings().enabled) return
-        this.ticking = true
+    get incomplete(): boolean { return this.live === null }
+
+    runningClosed(): ClosedHereSession[] {
+        const { enabled, dismissed } = this.settings()
+        if (!enabled || !this.live || !dismissed.length) return []
+        const me = this.deps.me?.() ?? { id: 'local', name: 'Local host' }
+        return this.live.flatMap(({ id, meta, exited }) => meta?.from && !exited && dismissed.includes(id)
+            ? [{ id, mac: me.id, name: meta.name || 'From another Mac', host: `${me.name} · from ${meta.from}` }] : [])
+    }
+
+    async restore(id: string): Promise<boolean> {
+        await this.poll(id)
+        return this.sessions().some(s => s.id === id)
+    }
+
+    tick(): Promise<void> {
+        return this.polling ??= this.poll().finally(() => { this.polling = undefined })
+    }
+
+    private async poll(restore?: string): Promise<void> {
+        if (!this.settings().enabled) return
         try {
-            const live = await this.deps.list()
-            if (live === null) return
+            const live = this.live = await this.deps.list().catch(() => null)
             const settings = this.settings()
+            if (!live || !settings.enabled || (restore && !settings.dismissed.includes(restore))) return
             const sessions = this.sessions()
-            const plan = planForeignSessions({ live, sessions, dismissed: settings.dismissed })
+            const plan = planForeignSessions({ live, sessions, dismissed: settings.dismissed.filter(id => id !== restore) })
             if (plan.forget.length) {
                 this.deps.store.set('sessionsFromOtherMacs', { ...settings, dismissed: settings.dismissed.filter((id) => !plan.forget.includes(id)) })
             }
-            for (const id of plan.drop) {
+            for (const id of restore ? [] : plan.drop) {
                 this.dropping.add(id)
                 try {
                     const session = sessions.find(s => s.id === id)
@@ -143,15 +168,19 @@ export class ForeignSessions {
             for (const info of plan.adopt) {
                 if (!this.settings().enabled) break
                 // closed while the one before it opened
-                if (this.settings().dismissed.includes(info.id)) continue
+                if (restore ? restore !== info.id : this.settings().dismissed.includes(info.id)) continue
                 await this.pins.restore(info.id, info.meta!.from!, pinned => this.deps.open(info, pinned)).catch((error) => console.warn('[foreign-sessions] could not show', info.id, error))
+            }
+            if (restore && this.sessions().some(s => s.id === restore)) {
+                const current = this.settings()
+                this.deps.store.set('sessionsFromOtherMacs', { ...current, dismissed: current.dismissed.filter(id => id !== restore) })
             }
             this.deps.bringRelationsBack?.()
             this.relateOpeners(live.filter((t) => t.meta?.from))
         } catch (error) {
             console.warn('[foreign-sessions] look-around failed:', error)
         } finally {
-            this.ticking = false
+            this.deps.onLooked?.()
         }
     }
 
