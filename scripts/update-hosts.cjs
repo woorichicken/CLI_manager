@@ -14,13 +14,23 @@
  *                `spctl -a -vv` to say "source=Notarized Developer ID" and Info.plist to carry the
  *                version, copy the app out with ditto.
  *   3. swap    — move the installed app into ~/.climanager/app-updates/<version>-<stamp>/old
- *                (the rollback copy — never deleted by this script) and the new app into place.
+ *                (the copy to go back to) and the new app into place.
  *   4. restart — kill -9 the app's main process only, then `open -a`. Not Quit: Quit (menu or
  *                tray) ends the daemon's terminals too. A SIGKILLed app leaves the daemon and its
  *                shells running and the next app adopts them (test T409). `launchctl asuser` is
  *                "Operation not permitted" over ssh, so the app is opened with `open -a`.
  *   5. verify  — after 20 s: version on disk, a new main process, the same daemon pid, the host
  *                Check says the CLI Manager bridge is ready, and the session count did not drop.
+ *   6. tidy    — only after every check of step 5 passed: remove the folders of past updates in
+ *                ~/.climanager/app-updates (270 MB each). Two kinds stay: this update's folder, and any
+ *                folder a running program has a file open in. The terminal daemon outlives updates, so
+ *                it usually runs from an old folder while `ps` still prints /Applications — that is
+ *                why lsof is asked, not the path names. Only real folders named <x.y.z>-<stamp>, older
+ *                than this update and holding nothing but an update's own files are candidates.
+ *                Nothing is removed when lsof fails, when it does not list the folder this step itself
+ *                holds open, or when a daemon is alive and lsof does not show the file it runs (by
+ *                inode: lsof keeps printing the old path of a deleted file). A daemon seen running
+ *                somewhere else holds nothing back. Whatever this step does, the update stays a success.
  *
  * Sessions survive only when the host keeps them in the daemon and the new app speaks the daemon's
  * protocol. So the script stops — and asks a person — when keepSessionsAcrossRestarts is off, when
@@ -51,6 +61,7 @@ const NOTARIZED = 'source=Notarized Developer ID'
 const RESTART_SETTLE_MS = 20_000
 const SSH_TIMEOUT_MS = 60_000
 const STAGE_TIMEOUT_MS = 15 * 60_000
+const TIDY_TIMEOUT_MS = 5 * 60_000
 const VERSION_RE = /^\d+\.\d+\.\d+$/
 
 /** Refusals where going on would end the host's sessions — the row says to ask a person. */
@@ -83,6 +94,23 @@ const REASONS = {
     verify: 'the restarted host did not pass the checks'
 }
 
+const TIDY_ERRORS = {
+    folder: 'the app-updates folder is missing or is a link',
+    rollback: "this update's own copy to go back to is not there",
+    ps: 'ps failed, so a running terminal daemon could be missed',
+    lsof: 'lsof failed or its list cannot be trusted, so a folder in use could be missed',
+    daemon: 'a terminal daemon is running and lsof does not show which app folder it runs from'
+}
+
+const TIDY_KEPT = {
+    current: 'the copy to go back to',
+    open: 'open in pid',
+    newer: 'not older than this update',
+    extra: 'holds something an update does not put there',
+    other: 'not an update folder',
+    failed: 'could not be removed completely'
+}
+
 // --- pure helpers (unit-tested) -----------------------------------------------------------------
 
 function shellQuote(value) {
@@ -94,7 +122,9 @@ function isSafeDestination(destination) {
     return typeof destination === 'string' && /^(ssh:\/\/)?[A-Za-z0-9_.@:\[\]-]+$/.test(destination) && !destination.startsWith('-')
 }
 
-/** `key=value` lines after the sentinel; repeated keys collect into arrays under `<key>[]`. */
+const REPEATED_KEYS = new Set(['ps', 'removed', 'kept'])
+
+/** `key=value` lines after the sentinel; the repeated keys collect into arrays. */
 function parseReport(stdout) {
     const text = String(stdout ?? '')
     const at = text.lastIndexOf(SENTINEL)
@@ -106,7 +136,7 @@ function parseReport(stdout) {
         if (eq <= 0) continue
         const key = line.slice(0, eq)
         const value = line.slice(eq + 1)
-        if (key === 'ps') (values.ps ??= []).push(value)
+        if (REPEATED_KEYS.has(key)) (values[key] ??= []).push(value)
         else values[key] = value
     }
     return values
@@ -260,6 +290,73 @@ function restartScript({ app, dir, mainPid }) {
     ].join('\n') + '\n'
 }
 
+/** One process per line: what lsof says about the folder, the daemons' own executables, and lsof's exit status. */
+const LSOF_READER = [
+    '/^p/ { pid = substr($0, 2); next }',
+    '/^f/ { fd = substr($0, 2); ino = ""; next }',
+    '/^i/ { ino = substr($0, 2); next }',
+    '/^status / { print; next }',
+    '/^n/ {',
+    '  name = substr($0, 2)',
+    '  sub("^/System/Volumes/Data/", "/", name)',
+    '  if (pid == ENVIRON["SELF"] && fd == "9" && name == root) print "control"',
+    '  if (fd == "txt" && index(ENVIRON["DAEMONS"], " " pid " ") && substr(name, length(name) - length(bin) + 1) == bin) print "exe " pid " " ino " " name',
+    '  if (index(name, root "/") == 1) { split(substr(name, length(root) + 2), part, "/"); if (!(part[1] in seen)) { seen[part[1]] = 1; print "open " part[1] " " pid } }',
+    '}'
+].join('\n')
+
+/**
+ * Step 6. Descriptor 9 is this step's own hold on the folder: an lsof list without it is not believed.
+ * lsof sees the processes of the ssh user, the one the app and its daemon run as; a daemon of another
+ * user is in `ps` but not in lsof, and so stops the step too.
+ */
+function tidyScript({ dir }) {
+    return [
+        '# step: tidy',
+        `DIR=${shellQuote(dir)}`,
+        `APP=${shellQuote(`${PRODUCT_NAME}.app`)}`,
+        `BIN=${shellQuote(`/Contents/MacOS/${PRODUCT_NAME}`)}`,
+        'R="$HOME/.climanager/app-updates"',
+        `I="$HOME/Library/Application Support/"${shellQuote(PRODUCT_NAME)}"/pty-daemon/daemon.identity"`,
+        'say() { printf "%s\\n" "$1"; }',
+        'fail() { say "error=$1"; say end=1; exit 0; }',
+        `say ${SENTINEL}`,
+        '[ -d "$R" ] && [ ! -L "$R" ] || fail folder',
+        'R=$(cd "$R" && pwd -P) || fail folder',
+        'case "$R" in */app-updates) ;; *) fail folder ;; esac',
+        '[ -d "$R/$DIR/old/$APP" ] && [ ! -L "$R/$DIR" ] || fail rollback',
+        'P=$(plutil -extract pid raw -o - "$I" 2>/dev/null) || P=',
+        'case "$P" in ""|*[!0-9]*) P= ;; *) ps -p "$P" >/dev/null 2>&1 && kill -0 "$P" 2>/dev/null || P= ;; esac',
+        'L=$(ps -axww -o pid=,args=) || fail ps',
+        'DAEMONS=" $P $(printf "%s\\n" "$L" | BIN="$BIN" awk \'index($0, ENVIRON["BIN"] " ") && index($0, "/ptyDaemon.js") { print $1 }\' | tr "\\n" " ") "',
+        'exec 9<"$R" || fail lsof',
+        // the UTF-8 locale keeps lsof from escaping the letters of a home such as /Users/정
+        `Q=$({ LC_ALL=en_US.UTF-8 /usr/sbin/lsof -nP -w -u "$(id -u)" -F pfin 2>/dev/null; echo "status $?"; } | SELF=$$ DAEMONS="$DAEMONS" ROOT="$R" BIN="$BIN" LC_ALL=C awk 'BEGIN { root = ENVIRON["ROOT"]; bin = ENVIRON["BIN"] }`,
+        `${LSOF_READER}')`,
+        'has() { printf "%s\\n" "$Q" | grep -Fqx -- "$1"; }',
+        'has "status 0" && has control || fail lsof',
+        'for d in $DAEMONS; do',
+        '  ps -p "$d" >/dev/null 2>&1 || continue',
+        '  printf "%s\\n" "$Q" | grep "^exe $d " | { while read -r _ _ ino exe; do [ "$(/usr/bin/stat -f %i "$exe" 2>/dev/null)" = "$ino" ] && exit 0; done; exit 1; } || fail daemon',
+        'done',
+        'keep() { say "kept=$1 $2"; }',
+        'for f in "$R"/*; do',
+        '  n=${f##*/}',
+        '  if [ -L "$f" ] || [ ! -d "$f" ]; then ours=; else case "$n" in *[!0-9T.-]*) ours= ;; *) ours=$(say "$n" | grep -E "^[0-9]+\\.[0-9]+\\.[0-9]+-[0-9]{8}T[0-9]{6}$") ;; esac; fi',
+        '  [ -n "$ours" ] || { keep "$(printf %s "$n" | LC_ALL=C tr -c "A-Za-z0-9._-" "?")" other; continue; }',
+        '  [ "$n" != "$DIR" ] || { keep "$n" current; continue; }',
+        '  pid=$(printf "%s\\n" "$Q" | awk -v n="$n" \'$1 == "open" && $2 == n { print $3; exit }\')',
+        '  [ -z "$pid" ] || { keep "$n" "open $pid"; continue; }',
+        '  [ "${n##*-}" \\< "${DIR##*-}" ] || { keep "$n" newer; continue; }',
+        '  extra=$(cd "$f" && find . -mindepth 1 -maxdepth 2 ! -name .DS_Store ! -path ./old ! -path ./new ! -path ./mnt ! -path ./app.dmg ! -path "./old/$APP" ! -path "./new/$APP" ! -path "./rejected-$APP" ! -path "./rejected-$APP/*") || extra=?',
+        '  [ -z "$extra" ] || { keep "$n" extra; continue; }',
+        '  rm -rf "$R/$n" 2>/dev/null',
+        '  if [ -e "$R/$n" ]; then keep "$n" failed; else say "removed=$n"; fi',
+        'done',
+        'say end=1'
+    ].join('\n') + '\n'
+}
+
 // --- side effects (injectable for tests) --------------------------------------------------------
 
 function sshRun(destination, script, timeoutMs, env = process.env) {
@@ -352,6 +449,28 @@ async function probe(deps, destination) {
     return result.status === 0 ? parseReport(result.stdout) : null
 }
 
+/** What the tidy step did, in one line for the result. Never throws: the update is already done. */
+function tidyHost(deps, destination, dir) {
+    let report = null
+    try {
+        report = parseReport(deps.ssh(destination, tidyScript({ dir }), TIDY_TIMEOUT_MS).stdout)
+    } catch {
+        report = null
+    }
+    if (!report) return 'no answer from the host — look in ~/.climanager/app-updates there'
+    if (report.error) return `nothing removed: ${TIDY_ERRORS[report.error] ?? report.error}`
+    const removed = report.removed ?? []
+    const kept = (report.kept ?? []).map((line) => {
+        const [name, why, pid] = line.split(' ')
+        return `${name} (${TIDY_KEPT[why] ?? why}${pid ? ` ${pid}` : ''})`
+    })
+    return [
+        removed.length ? `removed ${removed.length} (${removed.join(', ')})` : 'none to remove',
+        ...(kept.length ? [`kept ${kept.join(', ')}`] : []),
+        ...(report.end ? [] : ['the step was cut off'])
+    ].join(' · ')
+}
+
 async function updateHost(deps, target, plan, opts) {
     const { version } = opts
     const row = plan.row
@@ -387,7 +506,9 @@ async function updateHost(deps, target, plan, opts) {
     if (check?.check?.cliManagerSessions !== 'ok') problems.push('bridge not ready')
     if (row.sessionsBefore != null && (row.sessionsAfter == null || row.sessionsAfter < row.sessionsBefore)) problems.push('sessions dropped')
     row.result = problems.length ? `check by hand: ${problems.join(' · ')}` : 'updated'
-    return problems.length === 0
+    if (problems.length > 0) return false
+    row.tidy = tidyHost(deps, target.destination, dir)
+    return true
 }
 
 function parseArgs(argv) {
@@ -474,6 +595,7 @@ async function main(argv = process.argv.slice(2), deps = DEFAULT_DEPS) {
 
     log('')
     log(table(rows))
+    for (const row of rows) if (row.tidy) log(`${row.host}: past update folders — ${row.tidy}`)
     log(opts.check ? '\n--check: nothing was changed on any host.' : `\n${failed ? 'NOT ALL HOSTS UPDATED' : 'DONE'} — v${opts.version}.`)
     return failed ? 1 : 0
 }
@@ -503,6 +625,7 @@ module.exports = {
     probeScript,
     stageScript,
     restartScript,
+    tidyScript,
     sshRun,
     main
 }

@@ -80,7 +80,8 @@ const happy: Answers = {
     'mini-a': {
         probe: [{ stdout: probeOut() }, { stdout: probeOut({ version: '1.54.0' }, AFTER_PS) }],
         stage: [{ stdout: STAGED }],
-        restart: [{ stdout: RESTARTED }]
+        restart: [{ stdout: RESTARTED }],
+        tidy: [{ stdout: `${S}\nend=1\n` }]
     }
 }
 
@@ -182,7 +183,7 @@ test('update: probe → stage → restart → probe, once per machine, killing o
     const code = await hosts.main(['--version', '1.54.0'], h.deps)
     const calls = h.calls()
     expect(code, h.output()).toBe(0)
-    expect(calls.map((c: { step: string }) => c.step)).toEqual(['probe', 'stage', 'restart', 'probe'])
+    expect(calls.map((c: { step: string }) => c.step)).toEqual(['probe', 'stage', 'restart', 'probe', 'tidy'])
     expect(new Set(calls.map((c: { destination: string }) => c.destination))).toEqual(new Set(['mini-a']))
     expect(calls[0].argv.slice(0, 2)).toEqual(['-o', 'IdentitiesOnly=yes'])
     expect(calls[0].argv).toContain('BatchMode=yes')
