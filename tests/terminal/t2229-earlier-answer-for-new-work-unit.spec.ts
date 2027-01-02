@@ -6,7 +6,7 @@ import { opencodeTurns } from '../../src/main/transcript/opencodeTranscript'
 import type { ConversationTurn } from '../../src/shared/conversation'
 import { finishedWorld, GIVEN_AT, stopFinishedWorlds } from './fixtures/finished-world'
 
-const UNANSWERED = 'It has not answered since it was given this work.'
+const UNANSWERED = 'No answer to this work is in its conversation.'
 const BEFORE = `${UNANSWERED} Its answer before that: Menu fixed.`
 const at = (second: number): string => new Date(GIVEN_AT + second * 1000).toISOString()
 const lines = (rows: object[]): string => rows.map((row) => JSON.stringify(row)).join('\n') + '\n'

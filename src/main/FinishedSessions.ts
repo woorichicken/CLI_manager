@@ -272,9 +272,9 @@ export class FinishedSessions {
             this.answers.set(child, last)
         }
         const said = oneLine(last?.text ?? '')
-        const older = last?.older ? `It has not answered since it was given this work.${said && ' Its answer before that:'}` : ''
+        const older = last?.older ? `No answer to this work is in its conversation.${said && ' Its answer before that:'}` : ''
         const after = (app: string) => ({ appSays: older ? `${app} ${older}` : !said || last?.byApp ? app : `${app} ${last?.error ? 'Its last turn failed' : 'Last answer'}:`, words: said })
-        if (state === 'exited') return after(this.deps.hostLost?.(child) ? 'Its terminal host stopped and cut it off.' : 'Its program ended.')
+        if (state === 'exited') return after(this.deps.hostLost?.(child) ? 'Its terminal was cut off. Its program did not end by itself.' : 'Its program ended.')
         if (!this.restored.has(child) && (await this.deps.agentGone?.(child, changedAt))) return after('No agent is left in its terminal, only its shell.')
         if (last?.taskRuns) return after('A command it started still runs in the background.')
         if (last?.error) return { appSays: 'Its last turn failed:', words: said }
