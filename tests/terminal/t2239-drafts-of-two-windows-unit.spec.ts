@@ -80,6 +80,20 @@ test('T2239 a conversation left over from an emptied draft does not replace the 
     expect(openWindow().readDraftTarget('child')).toBe('conversation 2')
 })
 
+test('T2239 words added to a draft of another window know its conversation at once', () => {
+    const [a, b] = [openWindow(), openWindow()]
+    b.saveDraft('child', 'written in B', undefined, 'conversation 1')
+    a.addToDraft('child', 'from the terminal of A')
+    expect(a.readDraftTarget('child')).toBe('conversation 1')
+})
+
+test('T2239 words that come back after a reload keep the conversation still in storage', () => {
+    localStorage.setItem(KEYS[1], '{"child":"conversation 1"}')
+    const window = openWindow()
+    window.addToDraft('child', 'from the terminal')
+    expect([window.readDraftTarget('child'), openWindow().readDraftTarget('child')]).toEqual(['conversation 1', 'conversation 1'])
+})
+
 test('T2239 storage that is blocked, or holds something else: the draft is kept in the window and nothing throws', () => {
     for (const broken of ['{', '[1]', 'null', '"text"']) {
         KEYS.forEach((key) => localStorage.setItem(key, broken))
