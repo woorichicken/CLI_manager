@@ -6,8 +6,9 @@ import ts from 'typescript'
 import { ChecklistStore } from '../../src/main/ChecklistStore'
 import { ControlApiError, ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { ConversationService } from '../../src/main/ConversationService'
-import { CRON_IDLE_CLOSE_MS, CronService, type CronServiceDeps } from '../../src/main/CronService'
+import { CRON_IDLE_CLOSE_MS, CronService, type CronBackgroundDeps, type CronServiceDeps } from '../../src/main/CronService'
 import { CronStore } from '../../src/main/CronStore'
+import { InboxStore } from '../../src/main/InboxStore'
 import { TranscriptReader } from '../../src/main/TranscriptReader'
 import type { CronRunConversation } from '../../src/shared/autocron'
 import type { TerminalSession, Workspace } from '../../src/shared/types'
@@ -46,11 +47,12 @@ async function desk() {
             return true
         }
     }
+    const inbox = new InboxStore(store)
     const service: ControlApiService = new ControlApiService({
-        store, terminals, mirror, broadcast: () => undefined, hookStatus: () => null,
+        store, inbox, terminals, mirror, broadcast: () => undefined, hookStatus: () => null,
         hasOtherApiInput: () => false, hasChatDraft: () => live.chatDraft,
         chatMessagesLeft: (id: string) => chat.messagesLeft(id),
-        onSessionForgotten: (id: string) => chat.forget(id),
+        onSessionForgotten: (id: string) => { chat.forget(id); inbox.forget(id) },
         checklists: new ChecklistStore(store),
         relations: { recordOpened() {}, forget() {} }
     } as unknown as ControlApiDeps)
@@ -76,7 +78,7 @@ async function desk() {
         }
     }
     return {
-        data, store, live, writes, service, chat, id, session,
+        data, store, live, writes, service, chat, inbox, id, session,
         patch: (patch: Partial<TerminalSession>) => Object.assign(session()!, patch),
         duringFlush: (work: () => void) => { onFlush = () => { onFlush = () => undefined; work() } },
         /** Written while the agent works; the turn has then ended, and the next look at the queue has not come. */
@@ -230,10 +232,18 @@ function sweptState(it: Desk): (id: string) => { kind: string; since?: number } 
     return new Function('terminalMirror', 'screenBackground', 'conversationService', code)(terminalMirror, () => null, it.chat)
 }
 
+/** The app's own close of a hidden session at rest, from src/main/index.ts. */
+function restingClose(it: Desk, closable: Closable): (id: string) => CronRunConversation | null {
+    const source = fs.readFileSync(path.resolve(__dirname, '../../src/main/index.ts'), 'utf8')
+    const from = source.indexOf('close: (sessionId) => {', source.indexOf('hiddenSessionIds: () =>'))
+    const code = ts.transpile(`return ${source.slice(from + 'close: '.length, source.indexOf('\n        },', from))}}`, { target: ts.ScriptTarget.ES2022 })
+    return new Function('closableCronSession', 'inbox', 'controlApiService', 'savedCommandOf', 'claudeHomeOf', code)(closable, it.inbox, it.service, () => undefined, () => undefined)
+}
+
 /** One run of a job whose hidden session is the desk's, at rest for longer than Autocron waits. */
-async function resting(it: Desk, state: (id: string) => unknown = () => ({ kind: 'idle', since: 1 })) {
+async function resting(it: Desk, state: (id: string) => unknown = () => ({ kind: 'idle', since: 1 }), more: Partial<CronBackgroundDeps> = {}) {
     const log: string[] = []
-    const closable = closableRule(it)
+    const close = restingClose(it, closableRule(it))
     let now = Date.now()
     it.patch({ hidden: true })
     const cron = new CronService({
@@ -247,13 +257,11 @@ async function resting(it: Desk, state: (id: string) => unknown = () => ({ kind:
             state,
             reveal: (id) => { if (it.service.revealSession(id)) log.push('shown') },
             close: (id) => {
-                const session = closable(id)
-                if (!session) return null
-                it.service.closeSession(id)
-                log.push('closed')
-                return { agent: session.agent, id: session.id, cwd: session.found.cwd, name: session.found.name }
+                const kept = close(id)
+                if (kept) log.push('closed')
+                return kept
             },
-            discard: async () => false, resume: async () => 'resumed', askPerson: () => undefined
+            discard: async () => false, resume: async () => 'resumed', askPerson: () => undefined, ...more
         },
         now: () => now
     } as CronServiceDeps)
@@ -336,5 +344,59 @@ test.describe('T2161 a hidden Autocron session that rests', () => {
         const second = await resting(elsewhere)
         await second.tick()
         expect(second.log).toEqual(['closed'])
+    })
+})
+
+test.describe('T2271 a hidden Autocron session that asked for the person in the inbox', () => {
+    const request = (it: Desk, client = 'claude-code') => it.inbox.add({ sessionId: it.id, kind: 'login', text: 'Sign in to the bank', client }).request
+
+    test('is shown once instead of closed while that is unread, and the request stays', async () => {
+        const it = await desk()
+        request(it)
+        const { log, tick } = await resting(it)
+        await tick()
+        await tick()
+        expect(log).toEqual(['shown'])
+        expect(it.session()).toBeTruthy()
+        expect(it.inbox.unreadCount()).toBe(1)
+    })
+
+    test('is closed as before once it is read, for another session\'s request, and for Autocron\'s own line', async () => {
+        const read = await desk()
+        read.inbox.markRead(request(read).id)
+        const others = await desk()
+        others.inbox.add({ sessionId: 'lead', kind: 'login', text: 'Sign in', client: 'claude-code' })
+        const own = await desk()
+        request(own, 'autocron')
+        for (const it of [read, others, own]) {
+            const { log, tick } = await resting(it)
+            await tick()
+            expect(log).toEqual(['closed'])
+        }
+    })
+
+    test('goes on waiting for the work it gave, also when that is read meanwhile', async () => {
+        const it = await desk()
+        const { id } = request(it)
+        const closable = closableRule(it)
+        let working = true
+        const { log, tick } = await resting(it, undefined, {
+            hasDelegatedWork: async (session) => !!closable(session) && working,
+            recentTurns: async () => { it.inbox.markRead(id); return [] }
+        })
+        await tick()
+        expect(log).toEqual([])
+        it.inbox.markRead(id)
+        working = false
+        await tick()
+        expect(log).toEqual(['closed'])
+    })
+
+    test('a lead\'s own close is as before', async () => {
+        for (const how of ['byLead', 'unlessDraft', 'plain'] as const) {
+            const it = await desk()
+            request(it)
+            expect(await it[how]()).toBe('closed')
+        }
     })
 })
