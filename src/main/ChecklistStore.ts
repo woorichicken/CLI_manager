@@ -223,7 +223,7 @@ export class ChecklistStore {
     ): { checklist: Checklist; created: boolean } | null {
         const all = this.all()
         const repeat = all.find((c) => !isComplete(c) && c.title.toLowerCase() === input.title.toLowerCase())
-        const getsBotTag = input.isBot && (!repeat || (input.tags && matchesSessionLabels(repeat, { tag: BOT_TAG })))
+        const getsBotTag = input.isBot && (!repeat || (input.tags?.length && matchesSessionLabels(repeat, { tag: BOT_TAG })))
         const tags = getsBotTag ? [...(input.tags ?? []), BOT_TAG] : input.tags
         if (repeat) {
             const items = appendItems(repeat.items, input.items ?? [], now)

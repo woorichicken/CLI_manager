@@ -46,10 +46,11 @@ for (const [way, create] of Object.entries(WAYS)) {
     test(`T2260 ${way}: a bot's new checklist has the tag once, after the given ones, and none of those is lost`, async () => {
         expect(await tagsOf({ title: 'plain', items: ['one'] }, BOT)).toEqual(['bot'])
         expect(await tagsOf({ title: 'given', tags: ['launch'] }, BOT)).toEqual(['launch', 'bot'])
+        expect(await tagsOf({ title: 'none given', tags: [] }, BOT)).toEqual(['bot'])
         expect(await tagsOf({ title: 'already', tags: ['#Bot', 'launch'] }, BOT)).toEqual(['Bot', 'launch'])
         expect(await tagsOf({ title: 'seven', tags: EIGHT.slice(1) }, BOT)).toEqual([...EIGHT.slice(1), 'bot'])
         expect(await tagsOf({ title: 'full', tags: EIGHT }, BOT)).toEqual(EIGHT)
-        expect(host.checklists.list({ tag: 'bot' }).map((one) => one.title).sort()).toEqual(['already', 'given', 'plain', 'seven'])
+        expect(host.checklists.list({ tag: 'bot' }).map((one) => one.title).sort()).toEqual(['already', 'given', 'none given', 'plain', 'seven'])
     })
 
     test(`T2260 ${way}: a session that the bot opened, a closed one and no session at all get nothing added`, async () => {
@@ -64,6 +65,8 @@ for (const [way, create] of Object.entries(WAYS)) {
         const { checklist } = await create(input, BOT)
         expect(await create(input, BOT)).toMatchObject({ created: false, checklist: { tags: ['launch', 'bot'] } })
         expect(await tagsOf({ title: 'Launch', items: ['two'] }, BOT)).toEqual(['launch', 'bot'])
+        expect(await tagsOf({ title: 'Launch', tags: [] }, BOT), 'an empty list clears them all').toEqual([])
+        expect(await tagsOf(input, BOT)).toEqual(['launch'])
         host.checklists.update(checklist.id, { tags: ['launch'] })
         expect(await tagsOf({ title: 'Launch', items: ['three'] }, BOT)).toEqual(['launch'])
         expect(await tagsOf(input, BOT)).toEqual(['launch'])
