@@ -50,6 +50,7 @@ type UpdateStatus = 'idle' | 'checking' | 'available' | 'not-available' | 'downl
 
 interface UpdateState {
     status: UpdateStatus
+    optional?: boolean
     version?: string
     percent?: number
     message?: string
@@ -252,10 +253,15 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
     isOpenRef.current = isOpen
     useEffect(() => window.api.onUpdateStatus((data) => {
         const followedWhileClosed = data.status === 'downloading' || data.status === 'ready' || data.downloadFailed
+        if (data.status === 'idle') {
+            setUpdateState(prev => prev.status === 'ready' || prev.status === 'downloading' ? prev : { status: 'idle' })
+            return
+        }
         if (!isOpenRef.current && !followedWhileClosed) return
         setUpdateState({
             status: data.status as UpdateStatus,
             version: data.version,
+            optional: data.optional,
             percent: data.percent,
             message: data.message
         })
@@ -264,7 +270,7 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
     const handleCheckForUpdate = async () => {
         setUpdateState({ status: 'checking' })
         try {
-            const result = await window.api.checkForUpdate() as any
+            const result = await window.api.checkForUpdate()
 
             if (result.isDev) {
                 // Dev mode - can't check updates
@@ -279,7 +285,7 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
 
             if (result.hasUpdate) {
                 // Update available - autoUpdater events will handle the rest
-                setUpdateState({ status: 'available', version: result.version })
+                setUpdateState({ status: 'available', version: result.version, optional: result.optional })
             } else {
                 // Already up to date
                 setUpdateState({ status: 'not-available' })
@@ -561,6 +567,16 @@ export function Settings({ homeWorkspace, isOpen, onClose, onSave, initialCatego
                                     </div>
                                 )}
 
+                                <div className="flex items-center justify-between gap-2 text-ds-control text-ds-ink">
+                                    <span>Optional updates</span>
+                                    <SwitchControl aria-label="Optional updates"
+                                        title="Include early releases after saving. Turning this off won’t cancel downloads or installation on quit."
+                                        checked={settings.optionalUpdates === true}
+                                        disabled={!settingsLoaded}
+                                        onClick={() => setSettings(prev => ({ ...prev, optionalUpdates: !prev.optionalUpdates }))}
+                                    />
+                                </div>
+                                {updateState.optional && <div className="text-center text-ds-meta text-ds-ink-2">Optional update</div>}
                                 {/* Update Status */}
                                 {updateState.status === 'checking' && (
                                     <div className="flex items-center justify-center gap-1 text-ds-meta text-blue-400">

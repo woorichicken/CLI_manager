@@ -153,11 +153,11 @@ declare global {
             validateEditorPath: (editorPath: string, testDir?: string) => Promise<{ valid: boolean; resolvedPath?: string; error?: string }>
 
             // Updates
-            checkForUpdate: () => Promise<{ success: boolean; version?: string; hasUpdate?: boolean; error?: string }>
+            checkForUpdate: () => Promise<{ success: boolean; version?: string; hasUpdate?: boolean; optional?: boolean; error?: string; isDev?: boolean }>
             downloadUpdate: () => Promise<{ success: boolean; error?: string }>
             installUpdate: () => Promise<void>
             installUpdateLater: () => void
-            onUpdateStatus: (callback: (status: { status: string; version?: string; percent?: number; message?: string; downloadFailed?: boolean }) => void) => () => void
+            onUpdateStatus: (callback: (status: { status: string; version?: string; percent?: number; message?: string; downloadFailed?: boolean; optional?: boolean; announce?: boolean }) => void) => () => void
 
             // Agent hook integration
             getHookState: () => Promise<HookInstallState>

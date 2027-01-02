@@ -517,14 +517,14 @@ const api = {
         ipcRenderer.invoke('validate-editor-path', editorPath, testDir),
 
     // Updates
-    checkForUpdate: (): Promise<{ success: boolean; version?: string; hasUpdate?: boolean; error?: string }> =>
+    checkForUpdate: (): Promise<{ success: boolean; version?: string; hasUpdate?: boolean; optional?: boolean; error?: string; isDev?: boolean }> =>
         ipcRenderer.invoke('check-for-update'),
     downloadUpdate: (): Promise<{ success: boolean; error?: string }> =>
         ipcRenderer.invoke('download-update'),
     installUpdate: (): Promise<void> =>
         ipcRenderer.invoke('install-update'),
     installUpdateLater: (): void => ipcRenderer.send('install-update-later'),
-    onUpdateStatus: (callback: (status: { status: string; version?: string; percent?: number; message?: string; downloadFailed?: boolean }) => void): () => void => {
+    onUpdateStatus: (callback: (status: { status: string; version?: string; percent?: number; message?: string; downloadFailed?: boolean; optional?: boolean; announce?: boolean }) => void): () => void => {
         const listener = (_: any, data: any) => callback(data)
         ipcRenderer.on('update-status', listener)
         return () => ipcRenderer.removeListener('update-status', listener)

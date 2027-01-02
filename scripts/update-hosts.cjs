@@ -63,7 +63,7 @@ const { join } = require('path')
 
 const ROOT = join(__dirname, '..')
 const PRODUCT_NAME = 'CLI Manager'
-const RELEASE_REPO = 'woorichicken/CLI_manager'
+const { RELEASE_REPO, readRelease } = require('./github-release.cjs')
 const PROTOCOL_FILE = 'src/main/ptyDaemon/protocol.ts'
 const SENTINEL = '__CLIMANAGER_UPDATE_HOSTS__'
 const NOTARIZED = 'source=Notarized Developer ID'
@@ -439,12 +439,18 @@ function localUuid() {
     return result.status === 0 ? result.stdout.trim() || null : null
 }
 
-async function releaseExists(version) {
+function releaseNotice(release) {
+    return release.optional ? `Optional release v${release.version} — using the requested version.` : ''
+}
+
+async function availableRelease(version) {
+    const release = readRelease(version)
+    if (!release) throw new Error(`could not confirm the published release v${version} on GitHub`)
     try {
         const response = await fetch(dmgUrl(version, 'arm64'), { method: 'HEAD', redirect: 'follow', signal: AbortSignal.timeout(20_000) })
-        return response.ok
+        return response.ok ? release : null
     } catch {
-        return false
+        return null
     }
 }
 
@@ -453,7 +459,7 @@ const DEFAULT_DEPS = {
     api: controlApi,
     protocolAt,
     localUuid,
-    releaseExists,
+    releaseExists: availableRelease,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     now: () => new Date(),
     log: (line) => process.stdout.write(`${line}\n`)
@@ -585,10 +591,14 @@ async function main(argv = process.argv.slice(2), deps = DEFAULT_DEPS) {
     const opts = parseArgs(argv)
     const { log } = deps
 
-    if (!(await deps.releaseExists(opts.version))) {
+    const release = await deps.releaseExists(opts.version)
+    if (!release) {
         log(`No arm64 DMG for v${opts.version} on github.com/${RELEASE_REPO} — publish the release first.`)
         return 1
     }
+
+    const notice = releaseNotice(release)
+    if (notice) log(notice)
 
     const hosts = (await deps.api('GET', '/v1/hosts'))?.hosts ?? []
     const targets = pickTargets(hosts, opts.host)
@@ -664,6 +674,7 @@ module.exports = {
     pickTargets,
     decide,
     dmgUrl,
+    releaseNotice,
     probeScript,
     stageScript,
     restartScript,

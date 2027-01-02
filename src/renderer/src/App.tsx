@@ -499,6 +499,7 @@ function App() {
 
     // Update notification state
     const [showUpdateNotification, setShowUpdateNotification] = useState(false)
+    const [optionalUpdate, setOptionalUpdate] = useState(false)
     const [updateVersion, setUpdateVersion] = useState<string>('')
     const [updateStatus, setUpdateStatusState] = useState<UpdateStatus>('available')
     const updateStatusRef = useRef<UpdateStatus>('available')
@@ -881,6 +882,20 @@ function App() {
         }
     }, [])
 
+    const readyUpdate = useRef<{ version: string; optional: boolean } | undefined>(undefined)
+    // found while another one was downloading: Try Again takes this one
+    const nextUpdate = useRef<{ version: string; optional: boolean } | undefined>(undefined)
+    const offerUpdate = useCallback((version: string, optional?: boolean, announce?: boolean) => {
+        if (updateStatusRef.current === 'downloading') {
+            nextUpdate.current = { version, optional: !!optional }
+            return
+        }
+        if (updateStatusRef.current === 'ready' && version !== readyUpdate.current?.version) setUpdateStatus('available')
+        setOptionalUpdate(!!optional)
+        setUpdateVersion(version)
+        if (announce) setShowUpdateNotification(true)
+    }, [setUpdateStatus])
+
     // Check for updates on start, then keep checking.
     //
     // A startup-only check effectively means "never" for this app: it exists to
@@ -892,11 +907,10 @@ function App() {
 
         const checkUpdate = async () => {
             try {
-                const result = await window.api.checkForUpdate() as any
+                const result = await window.api.checkForUpdate()
                 if (cancelled) return
                 if (result.success && result.hasUpdate && result.version) {
-                    setUpdateVersion(result.version)
-                    setShowUpdateNotification(true)
+                    offerUpdate(result.version, result.optional, true)
                 }
             } catch (error) {
                 console.log('Update check failed:', error)
@@ -925,20 +939,43 @@ function App() {
             clearInterval(periodicTimer)
             window.removeEventListener('focus', onFocus)
         }
-    }, [])
+    }, [offerUpdate])
 
     // Listen for update status changes (downloading, ready, etc.)
     useEffect(() => {
         const cleanup = window.api.onUpdateStatus((data) => {
-            if (data.status === 'downloading') {
+            if (data.status === 'idle') {
+                if (updateStatusRef.current !== 'available') return
+                if (readyUpdate.current) {
+                    setUpdateVersion(readyUpdate.current.version)
+                    setOptionalUpdate(readyUpdate.current.optional)
+                    setUpdateStatus('ready')
+                    return
+                }
+                setShowUpdateNotification(false)
+                setOptionalUpdate(false)
+                setUpdateVersion('')
+            } else if (data.status === 'available' && data.version) {
+                if (data.optional !== undefined || updateStatusRef.current === 'ready') {
+                    offerUpdate(data.version, data.optional, data.announce)
+                }
+            } else if (data.status === 'downloading') {
                 setUpdateStatus('downloading')
                 setUpdatePercent(data.percent || 0)
             } else if (data.status === 'ready' && data.version) {
+                readyUpdate.current = { version: data.version, optional: !!data.optional }
+                nextUpdate.current = undefined
                 setUpdateVersion(data.version)
+                setOptionalUpdate(!!data.optional)
                 setUpdateStatus('ready')
                 setShowUpdateNotification(true)
             } else if (data.downloadFailed && updateStatusRef.current !== 'ready') {
                 setUpdateError(data.message || '')
+                if (nextUpdate.current) {
+                    setUpdateVersion(nextUpdate.current.version)
+                    setOptionalUpdate(nextUpdate.current.optional)
+                    nextUpdate.current = undefined
+                }
                 setUpdateStatus('failed')
                 setShowUpdateNotification(true)
             } else if (data.status === 'installing') {
@@ -946,7 +983,7 @@ function App() {
             }
         })
         return cleanup
-    }, [setUpdateStatus])
+    }, [offerUpdate, setUpdateStatus])
 
     // Cmd+/- 터미널 폰트 크기 조정 (Main process에서 IPC로 전달받음)
     // settings.fontSize는 UI용이므로 별도의 terminalFontSize 상태를 조절
@@ -3506,6 +3543,7 @@ function App() {
             {showUpdateNotification && (
                 <UpdateNotification
                     status={updateStatus}
+                    optional={optionalUpdate}
                     version={updateVersion}
                     percent={updatePercent}
                     error={updateError}

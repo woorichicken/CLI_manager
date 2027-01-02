@@ -3,7 +3,7 @@ description: Before building, publishing, or distributing a release — anything
 authority: Release and distribution procedures, including their side effects and prerequisites
 status: active
 owner: maintainer
-last-reviewed: 2026-08-18
+last-reviewed: 2027-01-03
 ---
 
 # Operations
@@ -29,7 +29,7 @@ There is no dry-run flag. To rehearse, use the matching `build:*` command and in
 
 ## Release sequence
 
-Two scripts cover the whole flow; do not perform these steps by hand.
+Run the three scripts in order. These commands publish a required release by default.
 
 ```bash
 node scripts/release.cjs --version X.Y.Z --build      # ~10 min, run detached
@@ -53,6 +53,47 @@ Before any publish:
 1. Working tree clean and the release commit **pushed**. An unpushed release is unreproducible.
 2. `pnpm typecheck` and `pnpm build` pass.
 3. `pnpm test:term` green — the terminal pipeline has no runtime guard, so a regression here ships.
+
+### Optional releases
+
+Never publish a required release with a lower version number than an earlier optional release.
+Write the post-release changelog and the nightly notes starting from the previous required tag.
+
+Ship the app's opt-in switch in a required release first. Keep a plain `X.Y.Z` version for every
+release. A required release is offered to everyone. The person still chooses whether to download it.
+
+- Add `--optional` to the **publishing** invocation of `release.cjs` (full run or `--publish`).
+  For a split run, `--build --optional` includes it in the suggested next command. The binary
+  carries no flag. Omitting it at publish time creates a required release.
+- Before committing, the script reads GitHub's `/releases/latest`. After creating the prerelease it
+  checks the requested tag and `download/vX.Y.Z/latest-mac.yml`, then checks that both the latest
+  tag and `latest/download/latest-mac.yml` still name the previous required release. If these checks
+  fail after publication, inspect the live release before doing anything else. Do not republish.
+- `post-release.cjs` and `update-hosts.cjs` use `gh api` to check the requested tag. If the tag cannot
+  be confirmed, distribution stops. The post-release preflight (`--check`) can still check prerequisites
+  before a tag exists. For an optional release the distribution run skips R2, website links and the
+  featured changelog entry. If the same tag later becomes required, rerun distribution with its original
+  DMGs and notes only after verifying that it is the latest required release.
+- `update-hosts.cjs` still installs the requested version, including optional versions. Pass
+  `--version X.Y.Z` explicitly and look for the optional release line in `--check`. Without a version,
+  the script uses the local package version. It does not consult the other Macs' app preferences.
+
+**Notes for the next required release.** Before writing the GitHub notes and website changelog,
+look for `Previous required tag for release notes` in the `release.cjs` toolchain checks (including `--check`, `--build` and `--publish`).
+Review `git log <previous-required-tag>..HEAD`, including work from intervening optional releases
+that is still in this build. Those releases skipped the website changelog. If the tag lookup failed,
+confirm the previous required tag on GitHub before writing either text.
+
+**Urgent required fix while an optional release is out.** The supported path is one fix on
+`main`, then a required release numbered above **all** published versions. This also ships the
+optional work to everyone. The 03:05 nightly release has the same effect when it publishes from
+`main`. Coordinate that run before merging work that must stay optional.
+
+There is no supported way to ship only a patch from the last required tag while keeping other
+changes on `main` out. Both `--build` and `--publish` require a synchronized `main` and the publisher
+pushes that branch. A lower patch version would also miss people already on the higher optional
+version. If the optional changes cannot ship, first agree on a safe revert or disable them on
+`main`, check compatibility with saved data from the optional version, and release a higher version.
 
 ## Release hazards (measured 2026-09-23, v1.9.0)
 

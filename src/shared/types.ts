@@ -241,6 +241,7 @@ export type NewSessionView = 'terminal' | 'chat'
 export const DEFAULT_NEW_SESSION_VIEW: NewSessionView = 'chat'
 
 export interface UserSettings {
+    optionalUpdates?: boolean
     theme: 'dark' | 'light'
     fontSize: number  // UI 요소(사이드바 파일/폴더명 등)에만 적용
     fontFamily?: string  // deprecated - 사용 안 함
