@@ -289,6 +289,8 @@ export interface ConversationServiceDeps {
     writeInput(id: string, data: string): boolean | void
     /** ControlApiService.typing */
     typing?: Map<string, 'card' | 'keys' | WordsGoingIn>
+    /** ControlApiService.cardAnsweredAt */
+    cardAnsweredAt?: Map<string, number>
     /** TerminalManager.attachedPty: the terminal the session has now, compared with the one a request came for. */
     attachedPty?(id: string): unknown
     /**
@@ -1875,6 +1877,10 @@ export class ConversationService {
      */
     async answerPrompt(sessionId: string, answer: PromptAnswer, from?: From): Promise<PromptAnswerResult> {
         return this.inLane(sessionId, () => this.answerPromptInLane(sessionId, answer, senderOf(from))
+            .then((result) => {
+                if (result.status === 'answered') this.deps.cardAnsweredAt?.set(sessionId, performance.now())
+                return result
+            })
             .finally(() => this.deps.typing?.get(sessionId) === 'card' && this.deps.typing.delete(sessionId)))
     }
 

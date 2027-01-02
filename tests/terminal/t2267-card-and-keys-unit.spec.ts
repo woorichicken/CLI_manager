@@ -35,6 +35,41 @@ test('T2267 keys that come while a card is being answered type nothing, and the 
     expect(it.chosen).toEqual(['Black'])
 })
 
+test('T2267 keys sent before a card was answered do not go to the question that comes up after it', async () => {
+    await Promise.all([0, 10, 20, 30, 40].map(async (gap) => {
+        const it = await twoSenders({ questions: [COLOUR, NEXT] })
+        const press = await it.card()
+        const keys = it.lead({ keys: BLUE })
+        await sleep(gap)
+        expect(await press(0), `${gap} ms`).toBe('answered')
+        expect([await keys, it.chosen], `${gap} ms`).toEqual([REFUSED, ['Red']])
+        expect([await it.lead({ keys: BLUE }), it.chosen], `${gap} ms`).toEqual(['sent', ['Red', 'Large']])
+    }))
+})
+
+test('T2267 keys that came with words do not go to the question after the one a card answered meanwhile', async () => {
+    const it = await twoSenders()
+    const beforeKey = it.api as unknown as { settleAfterEscape(): Promise<void> }
+    let answered = (): void => {}
+    const card = new Promise<void>((done) => { answered = done })
+    const atKeys = new Promise<void>((reached) => { beforeKey.settleAfterEscape = async () => { if (it.prompts.length) { reached(); await card } } })
+    const sent = it.lead({ text: 'go on', keys: BLUE })
+    await atKeys
+    it.pane.questions.push(COLOUR, NEXT)
+    it.draw()
+    expect(await (await it.card())(0)).toBe('answered')
+    answered()
+    expect([await sent, it.chosen]).toEqual([{ code: 'awaiting_input', written: true }, ['Red']])
+})
+
+test('T2267 keys sent before a card whose answer was refused answer the question', async () => {
+    const it = await twoSenders({ questions: [COLOUR, NEXT] })
+    const press = await it.card()
+    const keys = it.lead({ keys: BLUE })
+    expect(await press(9)).toBe('bad_answer')
+    expect([await keys, it.chosen]).toEqual(['sent', ['Blue']])
+})
+
 test('T2267 words on their way in do not hold a card back', async () => {
     const it = await twoSenders()
     const words = it.lead({ text: 'please go on' })
@@ -74,6 +109,7 @@ test('T2267 the app has the Chat look at the record the API keeps', () => {
     const main = readFileSync(path.join(__dirname, '../../src/main/index.ts'), 'utf8')
     const chat = main.slice(main.indexOf('new ConversationService({')).split('\n    openFork:')[0]
     expect(chat).toMatch(/get typing\(\) \{ return controlApiService\.typing \}/)
+    expect(chat).toMatch(/get cardAnsweredAt\(\) \{ return controlApiService\.cardAnsweredAt \}/)
 })
 
 test.describe('T2267 the next answer is taken after one that did not end well:', () => {

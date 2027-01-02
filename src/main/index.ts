@@ -2602,6 +2602,7 @@ const conversationService: ConversationService = new ConversationService({
     // words for the agent wait for no shell that is still starting
     writeInput: (id, data) => terminalManager.hasTerminal(id) && terminalManager.writeInput(id, data),
     get typing() { return controlApiService.typing },
+    get cardAnsweredAt() { return controlApiService.cardAnsweredAt },
     attachedPty: (id) => terminalManager.attachedPty(id),
     inputRefusal: (id) => remoteRefusal(id),
     catchingUpWith: (id) => {

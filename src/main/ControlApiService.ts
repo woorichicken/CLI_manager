@@ -1038,6 +1038,8 @@ export class ControlApiService {
      * words until they are known to be submitted, which are no draft for the Chat to take.
      */
     readonly typing = new Map<string, 'card' | 'keys' | WordsGoingIn>()
+    /** When the last answer on a Chat card had gone in: keys received before that were not meant for what came up after it. */
+    readonly cardAnsweredAt = new Map<string, number>()
     private readonly firstPrompts = new Set<string>()
     private readonly separatePrompts = new Map<string, { client: string; caller?: string; until: number }>()
     /** Read with controlGeneration, raised with endControlGeneration; never lowered or dropped, since an id can come back. */
@@ -2590,8 +2592,9 @@ export class ControlApiService {
             // the first keys after text that was not submitted are for that text; what a key opened, the next ones answer
             if (unsent) refuseNewQuestion(unsent)
             if (key === '\r' && unsent && mixed(unsent)) return false
-            if (this.typing.get(sessionId) === 'card') {
-                throw inputStopped('awaiting_input', `The question on the screen is being answered on its Chat card${written ? ', so the keys after what was already typed were not pressed' : '. Nothing was typed'}. Read the screen before you send keys again.`, written)
+            const isLate = received.at <= (this.cardAnsweredAt.get(sessionId) ?? 0)
+            if (isLate || this.typing.get(sessionId) === 'card') {
+                throw inputStopped('awaiting_input', `The question on the screen ${isLate ? 'was' : 'is being'} answered on its Chat card${written ? ', so the keys after what was already typed were not pressed' : '. Nothing was typed'}. Read the screen before you send keys again.`, written)
             }
             this.typing.set(sessionId, 'keys')
             write(key)

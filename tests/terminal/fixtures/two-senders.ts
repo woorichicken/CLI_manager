@@ -73,6 +73,7 @@ export async function twoSenders({ questions = [], working = false, draft = '', 
         reader: new TranscriptReader({ claudeConfigDir: () => '/nonexistent', codexHome: () => '/nonexistent' }),
         mirror, hasTerminal: alive, attachedPty: () => 'pty', agentProcess: async () => '42', agentAgeSeconds: async () => null, onChange: () => {},
         typing: api.typing,
+        cardAnsweredAt: api.cardAnsweredAt,
         writeInput: (_id: string, data: string) => take('chat', data),
         type: (id: string, text: string, allowed: undefined, agent: string | undefined, options: object) => api.typeForChat(id, text, allowed, agent, options)
     } as unknown as ConstructorParameters<typeof ConversationService>[0])
