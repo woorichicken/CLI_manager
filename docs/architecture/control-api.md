@@ -136,9 +136,9 @@ the `climanager-session` skill (`clim fork`) say so; an agent does not split on 
 - `excerpt`: the plain start command; the first message is the last ≤6 turns up to the reply (the
   person's words and the final answer text, capped and masked with `maskSecrets`), then `message`.
 - `message` is typed once the agent is up (the same path as `POST /v1/sessions` `prompt`), never on
-  the command line. `messageSent: false` with a `note` when it could not go in. The app looks once, right before
-  it types: when only a shell is in front then — the agent ended, or never started — nothing is typed there, and the
-  answer is that one (T2251).
+  the command line. `messageSent: false` with a `note` when it could not go in. A first message the app
+  types itself is checked right before that: when only a shell is in front then — the agent ended, or never started —
+  nothing is typed there, and the answer is that one (T2251).
 - A thread is a **work session** (fb-1204 a71d6af7): the new session has role `work` (decision 0015 — set
   once, a role changed later stays; `GET /v1/sessions?role=work` lists threads too), and its first message
   (`message`, the excerpt, the quote) has one sentence in front, on the same line — `[Thread] You are a work session for this one
