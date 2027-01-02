@@ -11,7 +11,7 @@ import { CronStore } from '../../src/main/CronStore'
 import { InboxStore } from '../../src/main/InboxStore'
 import { TranscriptReader } from '../../src/main/TranscriptReader'
 import type { CronRunConversation } from '../../src/shared/autocron'
-import type { TerminalSession, Workspace } from '../../src/shared/types'
+import type { InboxKind, TerminalSession, Workspace } from '../../src/shared/types'
 
 /** What a person wrote in a session's Chat, when something other than the person closes that session. */
 
@@ -348,17 +348,26 @@ test.describe('T2161 a hidden Autocron session that rests', () => {
 })
 
 test.describe('T2271 a hidden Autocron session that asked for the person in the inbox', () => {
-    const request = (it: Desk, client = 'claude-code') => it.inbox.add({ sessionId: it.id, kind: 'login', text: 'Sign in to the bank', client }).request
+    const request = (it: Desk, client = 'claude-code', kind: InboxKind = 'login') => it.inbox.add({ sessionId: it.id, kind, text: 'Sign in to the bank', client }).request
 
-    test('is shown once instead of closed while that is unread, and the request stays', async () => {
+    for (const kind of ['login', 'question'] as const) test(`is shown once instead of closed while that is unread, and the request stays: ${kind}`, async () => {
         const it = await desk()
-        request(it)
+        request(it, undefined, kind)
         const { log, tick } = await resting(it)
         await tick()
         await tick()
         expect(log).toEqual(['shown'])
         expect(it.session()).toBeTruthy()
         expect(it.inbox.unreadCount()).toBe(1)
+    })
+
+    for (const kind of ['review', 'other'] as const) test(`is closed as before when it only told them something: ${kind}`, async () => {
+        const it = await desk()
+        request(it, undefined, kind)
+        const { log, tick } = await resting(it)
+        await tick()
+        expect(log).toEqual(['closed'])
+        expect(it.session()).toBeUndefined()
     })
 
     test('is closed as before once it is read, for another session\'s request, and for Autocron\'s own line', async () => {

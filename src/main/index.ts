@@ -2402,7 +2402,7 @@ const cronService: CronService = new CronService({
         agentStillThere: async (sessionId) => (await terminalManager.foregroundKind(sessionId)).kind !== 'shell',
         close: (sessionId) => {
             const closable = closableCronSession(sessionId)
-            const asked = inbox.list({ unreadOnly: true }).some((r) => r.sessionId === sessionId && r.client !== 'autocron')
+            const asked = inbox.list({ unreadOnly: true }).some((r) => r.sessionId === sessionId && r.client !== 'autocron' && (r.kind === 'login' || r.kind === 'question'))
             if (!closable || asked) return null
             const { found, agent, id } = closable
             const conversation: CronRunConversation = {
