@@ -357,6 +357,7 @@ export class TerminalManager {
     private personTypedAt = new Map<string, number>()
     private noticeInputAt = new Map<string, number>()
     private mouseButtonAt = new Map<string, number>()
+    private escapeAt = new Map<string, number>()
     /** Sessions told that their keys were refused during this disconnection — told once, until it is back. */
     private keysRefusedTold = new Set<string>()
     /** The host's terminals were ended on purpose (Settings, switch off — QA-05): each exit reads as a host loss. */
@@ -1130,6 +1131,7 @@ export class TerminalManager {
             }
         }
         this.wipeGuards.get(id)?.guard.input(data)
+        if (data === '\x1b') this.escapeAt.set(id, performance.now())
         if (source === 'control' || !TERMINAL_ANSWER.test(data)) this.typed.set(id, (this.typed.get(id) ?? 0) + 1)
         if (isTyped) {
             if (ENDS_THE_LINE.test(data)) this.lineOpen.delete(id)
@@ -1374,6 +1376,7 @@ export class TerminalManager {
         this.directInput.delete(id)
         this.noticeInputAt.delete(id)
         this.mouseButtonAt.delete(id)
+        this.escapeAt.delete(id)
         this.startedFresh.delete(id)
         this.remoteRechecked.delete(id)
         this.clearBuffer(id)
@@ -1403,6 +1406,11 @@ export class TerminalManager {
     /** Compared, never read: the same value as long as no other pty attached under `id`. */
     attachedPty(id: string): unknown {
         return this.attachedPtys.get(id)
+    }
+
+    /** Whether Escape went in this recently, whoever pressed it: a plain letter right after it reads as Alt+letter. */
+    escapedWithin(id: string, ms: number): boolean {
+        return performance.now() - (this.escapeAt.get(id) ?? -Infinity) < ms
     }
 
     /** The session is over: what attaches under its id later is the first terminal of another session. */
