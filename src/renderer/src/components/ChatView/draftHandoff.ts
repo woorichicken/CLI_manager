@@ -100,7 +100,8 @@ function isBackInChat(sessionId: string, line: string): boolean {
     if (!message || shown(message.line) !== shown(line)) return false
     const attached = readAttachments(sessionId).map(({ path }) => path)
     const back = message.paths.every((path) => attached.includes(path)) ? message.words : message.line
-    return !back.trim() || shown(splitReply(readDraft(sessionId)).words.trimStart().split('\n')[0]) === shown(back.trimStart())
+    const withoutBlankLines = (text: string): string => text.replace(/^(?:\s*\n)+/, '')
+    return !back.trim() || shown(withoutBlankLines(splitReply(readDraft(sessionId)).words).split('\n')[0]) === shown(withoutBlankLines(back))
 }
 
 /** Leaving the terminal for Chat. */

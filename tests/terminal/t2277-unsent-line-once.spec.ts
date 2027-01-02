@@ -222,6 +222,17 @@ for (const place of ['mac', 'phone']) test.describe(`T2277 ${place}`, () => {
         await expect(box()).toHaveValue('yes\nyes')
     })
 
+    test('spaces put before it in the Chat since: both stay', async () => {
+        for (const now of ['  return a', '\n  return a', '\treturn a']) {
+            await refused('return a')
+            await box().fill(now)
+            await toTerminal()
+            await toChat()
+            await expect(box()).toHaveValue(`${now}\nreturn a`)
+            await view.page.evaluate(() => { (window as never as { calls: string[] }).calls.length = 0 })
+        }
+    })
+
     test('taken out of the Chat since: it comes over from the terminal', async () => {
         for (const now of ['', 'something else']) {
             await refused('yes')
