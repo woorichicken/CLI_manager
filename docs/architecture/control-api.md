@@ -136,7 +136,9 @@ the `climanager-session` skill (`clim fork`) say so; an agent does not split on 
 - `excerpt`: the plain start command; the first message is the last ≤6 turns up to the reply (the
   person's words and the final answer text, capped and masked with `maskSecrets`), then `message`.
 - `message` is typed once the agent is up (the same path as `POST /v1/sessions` `prompt`), never on
-  the command line. `messageSent: false` with a `note` when it could not go in.
+  the command line. `messageSent: false` with a `note` when it could not go in. A first message the app
+  types itself is checked right before that: when only a shell is in front then — the agent ended, or never started —
+  nothing is typed there, and the answer is that one (T2251).
 - A thread is a **work session** (fb-1204 a71d6af7): the new session has role `work` (decision 0015 — set
   once, a role changed later stays; `GET /v1/sessions?role=work` lists threads too), and its first message
   (`message`, the excerpt, the quote) has one sentence in front, on the same line — `[Thread] You are a work session for this one
@@ -1160,7 +1162,7 @@ input got: `false`, nothing was typed; `true`, the text is typed and Enter was n
 input box, and do not send the text again unseen. `force: true` is for the question that was up when it was sent. Words that
 only read like a menu, in the text itself or in what the agent said above its input, stop nothing. Keys sent with
 `submit: false` text go by the same rule until one of them is more than a letter or Tab; every other key is an answer.
-`409 input_busy` always has `written: false`.
+`409 input_busy` and `409 exited` always have `written: false`.
 
 With `refuseDraft: true` and no `force`, the app checks the box just before the Enter that sends the text it put in:
 its own, or an explicit `enter` after `submit: false` text, also when only keys that go on typing the same line came

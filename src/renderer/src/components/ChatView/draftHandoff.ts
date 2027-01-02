@@ -15,20 +15,21 @@ export interface HandoffNotice {
     id: number
     sessionId: string
     text: string
+    /** What the person wrote and no session got: the notice stays until it is dismissed, and comes back after a later one. */
+    words?: string
 }
 
-let current: HandoffNotice | null = null
+let notices: HandoffNotice[] = []
 let sequence = 0
 const listeners = new Set<() => void>()
 
-export function showHandoffNotice(sessionId: string, text: string): void {
-    current = { id: ++sequence, sessionId, text }
+export function showHandoffNotice(sessionId: string, text: string, words?: string): void {
+    notices = [...notices.filter((notice) => notice.words), { id: ++sequence, sessionId, text, words }]
     for (const listener of listeners) listener()
 }
 
 export function dismissHandoffNotice(id: number): void {
-    if (current?.id !== id) return
-    current = null
+    notices = notices.filter((notice) => notice.id !== id)
     for (const listener of listeners) listener()
 }
 
@@ -38,7 +39,7 @@ export function useHandoffNotice(): HandoffNotice | null {
             listeners.add(listener)
             return () => listeners.delete(listener)
         },
-        () => current
+        () => notices.at(-1) ?? null
     )
 }
 

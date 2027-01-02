@@ -555,11 +555,14 @@ export type ChatForkResult =
           /** the first message went in (false: there was none, or it could not be typed — `note` says why) */
           messageSent: boolean
           messagePending?: true
+          /** there was one, and no part of it was typed or given to the agent */
+          messageUnsent?: true
           note?: string
       }
     | {
           status: 'rejected'
-          reason: 'no_conversation' | 'turn_changed' | 'unknown_session' | 'too_large' | 'revoked' | 'failed'
+          /** `not_known`: no answer came, so the thread may have started */
+          reason: 'no_conversation' | 'turn_changed' | 'unknown_session' | 'too_large' | 'revoked' | 'failed' | 'not_known'
           message: string
       }
 

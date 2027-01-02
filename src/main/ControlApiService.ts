@@ -1900,6 +1900,7 @@ export class ControlApiService {
             if (note) result.note = note
             return result
         }
+        if (hasPrompt) result.messageUnsent = true
         const ready = terminalStarted && hasPrompt && await this.waitForStartup(session.id, true)
         const released = hasPrompt ? this.releasedSince(session.id, generation) : null
         if (released) {
@@ -1919,14 +1920,17 @@ export class ControlApiService {
             result.note = 'The new session is asking a question, so the first message was not sent. Answer it there, then send the message.'
             return result
         }
+        let reached = false
         try {
             const typedAt = Date.now()
-            result.messageSent = await this.typeAndSubmit(session.id, { text: input.prompt, submit: true, generation }, input.allowed, (id) => this.deps.mirror.asksQuestion(id))
+            result.messageSent = await this.typeAndSubmit(session.id, { text: input.prompt, submit: true, generation, holdFromShell: 'sure', allowedBeforeWrite: () => (reached = true) }, input.allowed, (id) => this.deps.mirror.asksQuestion(id))
+            delete result.messageUnsent
             if (input.aiClient && result.messageSent) result.note = this.noteSubmittedInput(session.id, input.prompt, { client: input.aiClient }, typedAt)
             if (!result.messageSent) result.note = 'The first message is in the new session\'s input box but was not submitted. Look there: answer a question first if one is open, then press Enter.'
         } catch (error) {
             if (error instanceof ControlApiError && error.code === 'revoked') throw error
             const written = error instanceof ControlApiError && error.details?.written === true
+            if (reached && !(error instanceof ControlApiError && error.details?.written === false)) delete result.messageUnsent
             const said = error instanceof ControlApiError && error.code === OUTCOME_UNKNOWN_CODE ? ''
                 : written ? 'The first message did not go in whole: ' : 'The first message was not sent: '
             result.note = `${said}${error instanceof Error ? error.message : String(error)}`
@@ -2287,7 +2291,7 @@ export class ControlApiService {
         const ready = opening ? this.received(sessionId) : received
         refuseRevoked()
         if (!started) {
-            throw new ControlApiError(409, 'not_started', 'The terminal for this session is not running.')
+            throw new ControlApiError(409, 'not_started', 'The terminal for this session is not running.', { written: false })
         }
         if (this.deps.mirror.hasExited(sessionId)) {
             const { remote } = this.requireSession(sessionId).session
@@ -2295,7 +2299,7 @@ export class ControlApiService {
                 ? remote?.hostOwned
                     ? `This session belongs to ${remoteHostLabel(remote.host)}, and this Mac lost its shell there. Do not close it: press Enter in its terminal here to reconnect. If its shell ended, start it again on that Mac first.`
                     : 'This session lost its shell, or its connection to the Mac it runs on. Do not close it: press Enter in its terminal to bring it back.'
-                : 'The shell in this session has exited. Close it and open a new one.')
+                : 'The shell in this session has exited. Close it and open a new one.', { written: false })
         }
         this.refuseRemote(sessionId, written)
         const refuseQuestion = (): void => {
