@@ -1051,7 +1051,7 @@ const TOOLS: ToolDefinition[] = [
     },
     {
         name: 'checklist_mark_read',
-        description: 'Mark the question on a needs_you checklist item as read for the user (as the user asked you to), or unread again with read: false. It stops counting as waiting for a look; the item stays needs_you, the question can still be answered, and its assignee is not told. A new checklist_ask starts unread. Marking a question that your own session asked as read is refused (own_question). checklist_items says ask.readAt.',
+        description: 'Mark the question on a needs_you checklist item as read for the user (as the user asked you to), or unread again with read: false. It stops counting as waiting for a look; the item stays needs_you, the question can still be answered, and its assignee is not told. A new checklist_ask starts unread. Marking a question that your own session asked as read is refused (own_question) in a checklist of this Mac. checklist_items says ask.readAt.',
         inputSchema: {
             type: 'object',
             properties: {
