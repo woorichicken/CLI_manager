@@ -90,6 +90,12 @@ for (const { name, text, shown, human } of [
     })
 }
 
+test('T2235 a prompt that ended without an answer after a compaction does not show the answer before it', async () => {
+    const turns = parseClaudeTranscript(done + compaction(10, 'auto') + whileAway(12) + person(13, 'Next') + answer(14, '') + ended(15))
+    expect(turns.slice(-3).map((turn) => [turn.role, turn.done?.noReply])).toEqual([['user', undefined], ['user', undefined], ['user', true]])
+    expect((await work('t2235 no answer', 'claude', turns)).mac).toBe('')
+})
+
 test('T2235 OpenCode, which goes on by itself after a compaction, shows no older answer', async () => {
     const step = (n: number, role: string, text: string, data = {}): object => ({ id: `m${n}`, data: { role, time: { created: Date.parse(at(n)), completed: Date.parse(at(n)) }, ...data }, parts: [{ type: 'text', text }] })
     const turns = opencodeTurns([step(1, 'user', 'Make the page'), step(2, 'assistant', ANSWER, { finish: 'stop' }), step(5, 'assistant', 'We made the page.', { summary: true })] as unknown as Parameters<typeof opencodeTurns>[0])

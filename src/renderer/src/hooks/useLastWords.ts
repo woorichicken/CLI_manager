@@ -38,7 +38,10 @@ type Reading = Omit<LastWords, 'turn'>
 async function readWords(id: string): Promise<Reading> {
     const read = (limit: number): Promise<ConversationSnapshot | null> => window.api.getConversation(id, limit, { work: true })
     let snapshot = await read(TURNS_READ)
-    if (snapshot?.turns.every(turn => turn.role === 'user') && snapshot.turns.some(turn => turn.parts[0]?.kind === 'compact')) snapshot = await read(WORK_TURN_LIMIT)
+    if (snapshot?.turns.every(turn => turn.role === 'user') && snapshot.turns.some(turn => turn.parts[0]?.kind === 'compact')) {
+        const further = await read(WORK_TURN_LIMIT)
+        if (further && compactedAfterAnswer(further)) snapshot = further
+    }
     if (!snapshot || snapshot.unavailable || snapshot.catchingUpWith) return { words: '' }
     const tail = snapshot.turns.at(-1)
     const compacted = compactedAfterAnswer(snapshot)
