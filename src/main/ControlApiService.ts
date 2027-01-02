@@ -1035,7 +1035,7 @@ export class ControlApiService {
     private readonly typingLanes = new Map<string, Promise<void>>()
     /**
      * What is going into a session right now: a Chat card's answer or keys sent here, where each refuses the other, or
-     * words until they are known to be submitted, which are no draft for the Chat to take.
+     * words typed into an empty input until they are known to be submitted, which are no draft for the Chat to take.
      */
     readonly typing = new Map<string, 'card' | 'keys' | WordsGoingIn>()
     /** When the last answer on a Chat card had gone in: keys received before that were not meant for what came up after it. */
@@ -2481,7 +2481,11 @@ export class ControlApiService {
                     if (mention && this.deps.mirror.bracketedPaste(sessionId)) recordedText += ' '
                     const encoded = this.encodeText(sessionId, recordedText, !!input.checkCronTarget, kind, shell)
                     typedSince = performance.now()
-                    if (submit) this.typing.set(sessionId, { words: recordedText, over: this.promptBox(sessionId, kind)?.typed ?? '' })
+                    const since = typedSince
+                    const box = this.promptBox(sessionId, kind)
+                    if (submit && !box?.typed.trim() && !box?.hiddenAbove) {
+                        this.typing.set(sessionId, { words: recordedText, isUntouched: () => !this.deps.terminals.personTypedSince?.(sessionId, since) })
+                    }
                     write(encoded)
                     typed = true
                     if (!submit) unsent = text

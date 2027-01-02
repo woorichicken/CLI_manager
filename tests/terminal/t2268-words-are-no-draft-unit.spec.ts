@@ -28,37 +28,54 @@ test('T2268 the person clears words on their way in and writes their own: those 
     const it = await twoSenders()
     const sent = it.lead({ text: WORDS })
     await it.wrote('api')
-    it.pane.draft = 'my own words'
-    it.draw()
+    it.personWrites('my own words')
     expect(await it.chat.takeTerminalDraft(ID)).toEqual({ status: 'moved', text: 'my own words' })
     await sent
     expect(it.prompts).toEqual([])
 })
 
-for (const echoMs of [0, 30]) test(`T2268 words typed over a draft of the person, the screen ${echoMs} ms behind: nothing is taken out, and the Chat says so`, async () => {
-    const it = await twoSenders({ draft: 'half a thought ', echoMs })
+test('T2268 words typed over a draft of the person go to the Chat with it, and the agent gets neither', async () => {
+    const it = await twoSenders({ draft: 'half a thought ' })
     const sent = it.api.sendInput(ID, { client: 'lead', text: WORDS })
     await it.wrote('api')
-    for (const gap of [0, 60]) {
-        await sleep(gap)
-        expect(await it.chat.takeTerminalDraft(ID), `${gap} ms`).toEqual({ status: 'left', reason: 'kept' })
-    }
+    expect(await it.chat.takeTerminalDraft(ID)).toEqual({ status: 'moved', text: `half a thought ${WORDS}` })
     await sent
-    expect(it.prompts).toEqual([`half a thought ${WORDS}`])
+    expect(it.prompts).toEqual([])
 })
 
-test('T2268 what the person adds to words on their way in stays with them, and the Chat says so', async () => {
+test('T2268 what the person adds to words on their way in goes to the Chat with them, and the agent gets neither', async () => {
     const it = await twoSenders()
     const sent = it.lead({ text: WORDS })
     await it.wrote('api')
-    it.pane.draft += ' and the lint'
-    it.draw()
-    expect(await it.chat.takeTerminalDraft(ID)).toEqual({ status: 'left', reason: 'kept' })
+    it.personWrites(`${WORDS} and the lint`)
+    expect(await it.chat.takeTerminalDraft(ID)).toEqual({ status: 'moved', text: `${WORDS} and the lint` })
     await sent
-    expect(it.keys.filter((key) => key.from === 'chat')).toEqual([])
+    expect(it.prompts).toEqual([])
 })
 
-for (const [shown, text] of [[WORDS.slice(0, 12), WORDS], ['[Pasted text #1 +3 lines]', WORDS], ['하', '한글로 답해 줘']]) test(`T2268 words on their way in that the box shows as «${shown}» are no draft`, async () => {
+for (const [text, own] of [['한글로 답해 줘', '하'], [WORDS, 'please']]) test(`T2268 the person clears words on their way in and writes «${own}», which those began with too: it goes to the Chat`, async () => {
+    const it = await twoSenders()
+    const sent = it.lead({ text })
+    await it.wrote('api')
+    it.personWrites(own)
+    expect(await it.chat.takeTerminalDraft(ID)).toEqual({ status: 'moved', text: own })
+    await sent
+    expect(it.prompts).toEqual([])
+})
+
+test('T2268 a pasted prompt that Stop brings back is not taken for one short line on its way in', async () => {
+    const asked = 'first line of what I asked\nsecond line'
+    const it = await twoSenders({ working: true, echoMs: 30 })
+    const sent = it.lead({ text: WORDS })
+    while (!it.prompts.length) await sleep(1)
+    it.pane.draft = '[Pasted text #1 +1 lines]'
+    it.draw()
+    expect(await it.chat.takeTerminalDraft(ID, undefined, asked)).toEqual({ status: 'moved', text: asked })
+    await sent
+    expect(it.prompts).toEqual([WORDS])
+})
+
+for (const [shown, text] of [[WORDS.slice(0, 12), WORDS], ['[Pasted text #1 +3 lines]', 'one\ntwo\nthree\nfour'], ['[Pasted text #1]', 'x'.repeat(801)], ['하', '한글로 답해 줘']]) test(`T2268 words on their way in that the box shows as «${shown}» are no draft`, async () => {
     const it = await twoSenders()
     const sent = it.lead({ text })
     await it.wrote('api')

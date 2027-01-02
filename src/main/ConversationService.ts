@@ -270,8 +270,8 @@ export interface ConversationMirror {
 
 export type TurnEnd = NonNullable<ConversationTurn['done']> & { client?: string }
 
-/** Words the Control API is typing, and what the input box held before them. */
-export interface WordsGoingIn { words: string; over: string }
+/** Words the Control API is typing into an empty input, and whether the person has typed nothing since. */
+export interface WordsGoingIn { words: string; isUntouched(): boolean }
 
 export interface ConversationServiceDeps {
     session(id: string): ConversationSessionInfo | null
@@ -2307,8 +2307,7 @@ export class ConversationService {
         const box = mirror.inputBox(sessionId)
         if (!box || (!box.typed.trim() && !box.clipped)) return { status: 'empty' }
         const going = this.deps.typing?.get(sessionId)
-        const held = typeof going === 'object' ? heldOf(box, going) : 'none'
-        if (held !== 'none') return held === 'alone' ? { status: 'empty' } : { status: 'left', reason: 'kept' }
+        if (typeof going === 'object' && holdsOnlyGoingIn(box, going)) return { status: 'empty' }
         if (box.hiddenAbove) return { status: 'left', reason: 'several_lines' }
         const allowed = sender ? () => sender.allowed() : undefined
         // Stop's prompt back in the box (f49af50a r2): a long one wraps over rows, a pasted one shows as «[Pasted text
@@ -2690,7 +2689,9 @@ export function chatSuggestion(
 const DRAFT_PLACEHOLDER = /\[(?:Pasted text #\d+|Image #\d+)/
 /** Only Claude Code's paste placeholders («[Pasted text #1 +12 lines]»), nothing typed around them */
 const DRAFT_PLACEHOLDER_ONLY = /^(?:\[Pasted text #\d+(?: \+\d+ lines?)?\]\s*)+$/
-const ONE_PLACEHOLDER = /^\[(?:Pasted text|Image) #\d+[^\]]*\]$/
+const ONE_PASTE_PLACEHOLDER = /^\[Pasted text #\d+[^\]]*\]$/
+/** Claude Code 2.1.358 draws more than 800 characters, or several lines, as a paste placeholder. */
+const LONGEST_UNFOLDED = 800
 
 /**
  * The typed text the chat may offer to clear (ovis claudeClearableDraft, MIT): one row of a `❯`
@@ -2712,13 +2713,13 @@ function holdsReturnedPrompt(box: { typed: string; typedWithCuts?: string; clipp
     return DRAFT_PLACEHOLDER_ONLY.test(typed)
 }
 
-/** How the box holds words that are going in: alone (also half drawn, or folded into a placeholder), mixed with other text, or not at all. */
-function heldOf(box: Omit<InputBox, 'suggestion'>, { words, over }: WordsGoingIn): 'alone' | 'mixed' | 'none' {
-    if (box.clipped) return 'none'
-    const [shown, going, before] = [box.typed, words, over].map((text) => text.normalize('NFD').replace(/\s/g, ''))
-    if (before && (box.hiddenAbove || shown.startsWith(before))) return 'mixed'
-    if (going.startsWith(shown) || showsTailOf(box, words) || ONE_PLACEHOLDER.test(box.typed.trim())) return 'alone'
-    return shown.includes(going) ? 'mixed' : 'none'
+/** The box holds nothing but words that are going in: all of them or, while the person types nothing, half drawn or folded. */
+function holdsOnlyGoingIn(box: Omit<InputBox, 'suggestion'>, { words, isUntouched }: WordsGoingIn): boolean {
+    if (box.clipped) return false
+    const [shown, going] = [box.typed, words].map((text) => text.normalize('NFD').replace(/\s/g, ''))
+    if (shown === going && !box.hiddenAbove) return true
+    const isFoldable = words.includes('\n') || words.length > LONGEST_UNFOLDED
+    return isUntouched() && (going.startsWith(shown) || showsTailOf(box, words) || (isFoldable && ONE_PASTE_PLACEHOLDER.test(box.typed.trim())))
 }
 
 /** The conversation a draft was meant for is still the session's: an id found meanwhile (none stored yet) is the same one. */

@@ -18,7 +18,7 @@ export async function twoSenders({ questions = [], working = false, draft = '', 
     const mirror = new TerminalMirror({ events, getSize: () => ({ cols: 120, rows: 40 }), hasTerminal: () => true } as never)
     events.emit('created', ID, 120, 40)
     const pane = { draft, working, questions: [...questions], at: 0, closed: false }
-    const keys: Array<{ at: number; from: 'chat' | 'api'; data: string }> = []
+    const keys: Array<{ at: number; from: 'chat' | 'api' | 'person'; data: string }> = []
     const prompts: string[] = []
     const chosen: string[] = []
     const draw = (): void => {
@@ -56,7 +56,7 @@ export async function twoSenders({ questions = [], working = false, draft = '', 
     await mirror.flush(ID)
     const quiet = new Proxy({}, { get: () => () => false })
     const alive = (): boolean => !pane.closed
-    const typedByPerson = (_id: string, at: number): boolean => keys.some((key) => key.from === 'chat' && key.at >= at)
+    const typedByPerson = (_id: string, at: number): boolean => keys.some((key) => key.from !== 'api' && key.at >= at)
     const workspaces = [{ id: 'w', name: 'W', path: '/tmp/w', sessions: [{ id: ID, name: 'S', cliToolName: 'claude' }] }]
     const api = new ControlApiService({
         store: { get: (key: string) => (key === 'workspaces' ? workspaces : undefined), set: () => {} },
@@ -79,6 +79,12 @@ export async function twoSenders({ questions = [], working = false, draft = '', 
     } as unknown as ConstructorParameters<typeof ConversationService>[0])
     return {
         pane, api, chat, draw, keys, prompts, chosen,
+        /** The person edits the input in the terminal until it holds `draft`. */
+        personWrites: (draft: string): void => {
+            keys.push({ at: performance.now(), from: 'person', data: draft })
+            pane.draft = draft
+            draw()
+        },
         /** Another terminal took this one's place under the same session. */
         replaced: () => terminalEvents.emit('replaced', ID),
         /** As an agent that leads others sends: only to an agent, never over a draft. */
