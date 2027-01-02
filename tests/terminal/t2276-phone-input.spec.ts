@@ -75,3 +75,53 @@ test('T2276 terminal input counts time asleep and a delayed line stays editable'
         await view.close()
     }
 })
+
+type Step = { passes: number } | { asleep: number } | { clockSet: number }
+const MINUTE = 60_000
+for (const [name, steps] of Object.entries({
+    'set ahead and back': [{ clockSet: MINUTE }, { clockSet: -MINUTE }],
+    'set back': [{ clockSet: -MINUTE }],
+    'set back and ahead': [{ clockSet: -MINUTE }, { clockSet: MINUTE }],
+    'asleep': [{ asleep: 4_000 }, { passes: 3_000 }, { asleep: 30_000 }],
+    'set ahead, then asleep, then set back': [{ clockSet: MINUTE }, { asleep: 30_000 }, { clockSet: -MINUTE }]
+} satisfies Record<string, Step[]>)) test(`T2276 no key that arrives at once counts as late when the phone was ${name}`, async () => {
+    const view = await openComponentPage(`
+        import { createRoot } from 'react-dom/client'
+        import { PhoneTerminal } from '@r/phone/PhoneTerminal'
+        const phone = window.phone = { frames: [], ahead: 0 }
+        const now = Date.now
+        Date.now = () => now() + phone.ahead
+        window.WebSocket = class {
+            static OPEN = 1
+            readyState = 1
+            constructor() { setTimeout(() => this.onmessage?.({ data: JSON.stringify({ type: 'snapshot', data: '$ ', cols: 80, rows: 24, role: 'drive', lineAck: true }) }), 0) }
+            send(frame) { phone.frames.push(JSON.parse(frame)) }
+            close() { this.readyState = 3 }
+        }
+        createRoot(document.getElementById('root')).render(<PhoneTerminal sessionId="s" deviceRole="drive" />)
+    `)
+    try {
+        const { page } = view
+        await page.clock.install()
+        await page.reload()
+        await page.getByTestId('phone-terminal-type').click()
+        const enter = page.getByTestId('phone-key-bar').getByRole('button', { name: '⏎', exact: true })
+        let onTheMac = 0
+        const starts: number[] = []
+        const press = async (): Promise<void> => {
+            await enter.click()
+            starts.push(onTheMac - (await page.evaluate(() => (window as any).phone.frames.at(-1).elapsedMs)))
+        }
+        await press()
+        for (const step of [...steps, { passes: 1_000 }] as Step[]) {
+            const [[kind, ms]] = Object.entries(step) as [string, number][]
+            if (kind === 'passes') await page.clock.runFor(ms)
+            else await page.evaluate((by) => { (window as any).phone.ahead += by }, ms)
+            if (kind !== 'clockSet') onTheMac += ms
+            await press()
+        }
+        starts.forEach((start, i) => expect(start - Math.min(...starts.slice(0, i + 1)), `key ${i + 1}`).toBeLessThan(PHONE_INPUT_ACK_MS / 2))
+    } finally {
+        await view.close()
+    }
+})

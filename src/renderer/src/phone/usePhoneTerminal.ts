@@ -177,9 +177,15 @@ export function usePhoneTerminal(sessionId: string, host: React.RefObject<HTMLDi
             setStatus(current => number > 1 && current === 'exited' ? current : 'connecting')
             markDrawn(0)
             const known = ended ? '&ended=' + encodeURIComponent(ended) : ''
-            const started = performance.now()
-            const wallStart = Date.now()
-            elapsedMs.current = () => Math.max(performance.now() - started, Date.now() - wallStart)
+            let last = { clock: performance.now(), date: Date.now() }
+            let elapsed = 0
+            // step by step: a phone's clock that was set and set back must not count as time that went by later
+            elapsedMs.current = () => {
+                const now = { clock: performance.now(), date: Date.now() }
+                elapsed += Math.max(now.clock - last.clock, now.date - last.date)
+                last = now
+                return elapsed
+            }
             const socket = new WebSocket(socketUrl(`${PHONE_API.terminal}?session=${encodeURIComponent(sessionId)}${known}`))
             lineAck.current = false
             socketRef.current = socket
