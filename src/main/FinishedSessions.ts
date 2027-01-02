@@ -45,6 +45,8 @@ export interface FinishedSessionsDeps {
     /** Its screen shows Claude Code waiting for its subagents; a dead one leaves the same screen. */
     waitsForAgents?(id: string): boolean
     queued?(id: string): boolean
+    /** Its shell went with the terminal host: what ran there did not end by itself. */
+    hostLost?(id: string): boolean
     /** Certainly only its shell is left, by a look taken after `changedAt`. */
     agentGone?(id: string, changedAt: number): Promise<boolean>
     /** The one its agent is on now. */
@@ -64,6 +66,8 @@ interface LastWords {
     error?: boolean
     /** The app's words about the work, not the agent's answer. */
     byApp?: boolean
+    /** The agent's answer, but from before the work was given. */
+    older?: boolean
     /** A command it started in the background has not ended. */
     taskRuns?: boolean
 }
@@ -268,14 +272,15 @@ export class FinishedSessions {
             this.answers.set(child, last)
         }
         const said = oneLine(last?.text ?? '')
-        const after = (app: string) => ({ appSays: !said || last?.byApp ? app : `${app} ${last?.error ? 'Its last turn failed' : 'Last answer'}:`, words: said })
-        if (state === 'exited') return after('Its program ended.')
+        const older = last?.older ? `No answer to this work is in its conversation.${said && ' Its answer before that:'}` : ''
+        const after = (app: string) => ({ appSays: older ? `${app} ${older}` : !said || last?.byApp ? app : `${app} ${last?.error ? 'Its last turn failed' : 'Last answer'}:`, words: said })
+        if (state === 'exited') return after(this.deps.hostLost?.(child) ? 'Its terminal was cut off. Its program did not end by itself.' : 'Its program ended.')
         if (!this.restored.has(child) && (await this.deps.agentGone?.(child, changedAt))) return after('No agent is left in its terminal, only its shell.')
         if (last?.taskRuns) return after('A command it started still runs in the background.')
         if (last?.error) return { appSays: 'Its last turn failed:', words: said }
-        if (this.deps.waitsForAgents?.(child)) return { appSays: `Its subagents may still run: wait or read it again for the final answer.${said ? ' So far:' : ''}`, words: said }
+        if (this.deps.waitsForAgents?.(child)) return { appSays: `Its subagents may still run: wait or read it again for the final answer.${older ? ` ${older}` : said ? ' So far:' : ''}`, words: said }
         if (this.restored.has(child)) return after('Idle since CLI Manager restarted.')
-        return { words: said }
+        return { appSays: older, words: said }
     }
 
     private drop(matches: (request: FinishedRequest) => boolean): void {
@@ -352,7 +357,11 @@ export function finishedAnswer(turns: ConversationTurn[], since: number, moved =
     }
     for (; index >= 0; index--) {
         const turn = turns[index]
-        if (turn.role === 'assistant') return turn.parts.filter(part => part.kind === 'text').at(-1)
+        if (turn.role !== 'assistant') continue
+        const time = (one: ConversationTurn): number => Date.parse(one.end_ts ?? one.ts ?? '')
+        const answer = turn.parts.filter(part => part.kind === 'text').at(-1)
+        // turns out of order: the clock was set back, and dates do not tell which came first
+        return time(turn) < since - 1000 && !turns.slice(0, index).some((one) => time(one) > time(turn)) ? { text: '', ...answer, older: true } : answer
     }
     return undefined
 }

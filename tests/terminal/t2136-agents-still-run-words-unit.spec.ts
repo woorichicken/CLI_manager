@@ -54,7 +54,7 @@ async function world(relations: [string, string][], panes: Record<string, [numbe
     const turns = new Map<string, ConversationTurn[]>()
     const names = {
         FinishedSessions: finished.FinishedSessions, finishedAnswer: finished.finishedAnswer, firstAnswerLine: finished.firstAnswerLine, FINISHED_CLIENT: finished.FINISHED_CLIENT,
-        terminalMirror: mirror, terminalManager: { hasTerminal: (id: string) => live.has(id), shellsLeft: async () => new Set<string>() },
+        terminalMirror: mirror, terminalManager: { hasTerminal: (id: string) => live.has(id), awaitsNewShell: () => false, shellsLeft: async () => new Set<string>() },
         agentStarts: { awaitsFirstPrompt: () => false }, shownHookStatus: () => null, hookSaysRunning, screenBackground, tellsParentWhenDone, chatAgentOf, maskSecretLines, os,
         store: { get: (key: string) => (key === 'settings' ? { tellParentWhenDone: true } : saved.get(key)), set: (key: string, value: unknown) => void saved.set(key, structuredClone(value)) },
         sessionById: (id: string) => ({ name: id }), liveClaudeConversation: () => null, sessionAgentName: () => 'claude', sessionNameOf: (id: string) => id, currentUsername: () => 'someone', noteApiInput() {},

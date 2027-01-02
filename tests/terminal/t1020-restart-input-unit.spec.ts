@@ -31,7 +31,7 @@ function restarted(session: Record<string, unknown> = { cliSessionId: 'c', cliTo
             events, hasTerminal: () => at.terminal, attachedPty: () => 1, hasChildProcess: async () => at.agent,
             foregroundProgram: async () => (at.agent ? '42' : null),
             foregroundBotProcess: async () => (at.agent ? '42:1' : { shellSince: Date.now() }),
-            writeInput: (_id: string, text: string) => void writes.push(text)
+            writeInput: (_id: string, text: string) => void writes.push(text), noticeInterruptedSince: () => false
         },
         mirror: {
             attach() {}, flush: async () => {}, hasExited: () => false, has: () => true, isPartial: () => false, bracketedPaste: () => false, showsBusy: () => false,
