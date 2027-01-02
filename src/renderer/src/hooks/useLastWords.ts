@@ -1,6 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import type { ConversationSnapshot } from '../../../shared/conversation'
-import { compactedAfterAnswer, lastWordsOf, TURNS_READ } from '../utils/lastWords'
+import { compactedAfterAnswer, lastWordsOf, TURNS_READ, WORK_TURN_LIMIT } from '../utils/lastWords'
 
 export { LAST_WORDS_MAX, lastWordsOf } from '../utils/lastWords'
 
@@ -36,7 +36,9 @@ let scheduled = false
 type Reading = Omit<LastWords, 'turn'>
 
 async function readWords(id: string): Promise<Reading> {
-    const snapshot = await window.api.getConversation(id, TURNS_READ, { work: true })
+    const read = (limit: number): Promise<ConversationSnapshot | null> => window.api.getConversation(id, limit, { work: true })
+    let snapshot = await read(TURNS_READ)
+    if (snapshot?.turns.every(turn => turn.role === 'user') && snapshot.turns.some(turn => turn.parts[0]?.kind === 'compact')) snapshot = await read(WORK_TURN_LIMIT)
     if (!snapshot || snapshot.unavailable || snapshot.catchingUpWith) return { words: '' }
     const tail = snapshot.turns.at(-1)
     const compacted = compactedAfterAnswer(snapshot)

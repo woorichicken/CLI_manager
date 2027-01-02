@@ -2,6 +2,8 @@ import type { ConversationSnapshot } from '../../../shared/conversation'
 
 /** The turns read for one line: an answer can be followed by a notice turn with no words of the agent's. */
 export const TURNS_READ = 3
+/** Read instead when compactions fill those: the answer is above them. */
+export const WORK_TURN_LIMIT = 40
 export const LAST_WORDS_MAX = 240
 
 /** The agent's last words as one line: the last paragraph of its last answer, where a question in plain words is. */
