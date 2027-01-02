@@ -73,7 +73,7 @@ export function saveDraft(sessionId: string, text: string, from?: Listener, targ
     if (!text || !from || dialog === null) answerDialogs.delete(sessionId)
     else if (!drafts[sessionId] && dialog) answerDialogs.set(sessionId, dialog)
     if (text) {
-        if (!drafts[sessionId]) {
+        if (!drafts[sessionId] && targets[sessionId]) {
             const inStorage = readStrings(TARGETS_KEY, targets)[sessionId]
             if (inStorage) targets[sessionId] = inStorage
             else delete targets[sessionId]

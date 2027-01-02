@@ -80,11 +80,14 @@ test('T2239 a conversation left over from an emptied draft does not replace the 
     expect(openWindow().readDraftTarget('child')).toBe('conversation 2')
 })
 
-test('T2239 words added to a draft of another window know its conversation at once', () => {
+test('T2239 a draft begun without a conversation takes the one of the words typed next, not that of the other window', () => {
     const [a, b] = [openWindow(), openWindow()]
-    b.saveDraft('child', 'written in B', undefined, 'conversation 1')
+    b.saveDraft('child', 'written in B', undefined, 'conversation X')
     a.addToDraft('child', 'from the terminal of A')
-    expect(a.readDraftTarget('child')).toBe('conversation 1')
+    expect(openWindow().readDraftTarget('child')).toBe('conversation X')
+    a.saveDraft('child', 'from the terminal of A, more', undefined, 'conversation Y')
+    expect(a.readDraftTarget('child')).toBe('conversation Y')
+    expect(openWindow().readDraftTarget('child')).toBe('conversation Y')
 })
 
 test('T2239 words that come back after a reload keep the conversation still in storage', () => {
