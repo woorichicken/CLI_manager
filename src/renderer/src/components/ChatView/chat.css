@@ -248,7 +248,7 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
 .chat-tool-note { color: var(--chat-faint); font-size: 0.8em; }
 
 /* Question card */
-.chat-prompt { border: 1px solid rgba(251, 191, 36, 0.45); background: rgba(251, 191, 36, 0.06); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.chat-prompt { --tint: rgba(251, 191, 36, 0.06); border: 1px solid rgba(251, 191, 36, 0.45); background: var(--tint); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 .chat-prompt-head { display: flex; align-items: flex-start; gap: 8px; font-weight: 500; }
 .chat-prompt-question { flex: 1; min-width: 0; }
 .chat-prompt-fold { flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 6px; color: var(--chat-dim); }
@@ -290,7 +290,14 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
     .chat-prompt[data-answerable='false']:has(.chat-prompt-why) > .chat-prompt-head { order: -2; }
     .chat-prompt[data-answerable='false'] > .chat-prompt-foot:has(.chat-prompt-why) { order: -1; }
 }
-.chat-prompt[data-answerable='false'] .chat-prompt-why { color: var(--chat-dim); }
+.chat-prompt[data-answerable='false'] .chat-prompt-why { color: var(--chat-dim); border-radius: 4px; transition: background-color 1.2s ease-in; }
+.chat-prompt[data-answerable='false']:has(.chat-prompt-option:active) .chat-prompt-why { color: var(--chat-fg); background-color: rgba(251, 191, 36, 0.45); transition-duration: 0s; }
+.chat-prompt[data-answerable='false'] > .chat-prompt-foot:has(.chat-prompt-why) {
+    --stuck-unless-low: min(-12px, calc((100% - 120px) * 100));
+    position: sticky; top: var(--stuck-unless-low); bottom: var(--stuck-unless-low); z-index: 1; margin: -6px 0; padding: 6px 0;
+    background: linear-gradient(var(--tint) 0 0), var(--chat-bg);
+}
+.chat-prompt[data-answerable='false'] > .chat-prompt-foot:has(+ .chat-prompt-error) { bottom: auto; }
 
 /* Composer */
 .chat-composer { position: relative; display: flex; flex-direction: column; gap: 6px; }

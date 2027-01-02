@@ -1942,7 +1942,7 @@ html[data-phone-theme='light'] .chat-view[data-touch] .chat-composer-card {
 html[data-phone-theme='light'] .chat-view[data-touch] .chat-prompt {
     border: none;
     border-radius: 22px 22px 22px 6px;
-    background: #e9eaeb;
+    --tint: #e9eaeb;
     padding: 12px 14px;
 }
 html[data-phone-theme='light'] .chat-view[data-touch] .chat-prompt-option {

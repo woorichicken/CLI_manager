@@ -465,9 +465,99 @@ test('T2070 the reason and terminal action come before a 40-row delete', async (
         expect(foot!.y + foot!.height).toBeLessThanOrEqual(body!.y)
         for (const target of [why, terminal]) await expect(target).toBeInViewport({ ratio: 1 })
         await card.evaluate(el => { el.scrollTop = el.scrollHeight })
-        await expect.soft(terminal).not.toBeInViewport({ timeout: 300 })
+        for (const target of [why, terminal]) await expect(target).toBeInViewport({ ratio: 1 })
         await expect(card.getByTestId('chat-prompt-option').last()).toBeInViewport({ ratio: 1 })
     }
+})
+
+async function blocked(place: string, width: number, height: number, zoom = 1, theme = 'dark') {
+    const app = place === 'phone' ? mobile : view
+    const { page } = app
+    const card = await show(place, width, true, zoom, theme)
+    await page.evaluate(up => document.documentElement.toggleAttribute('data-keyboard', up), height === 416)
+    await page.setViewportSize({ width, height })
+    await page.evaluate(value => (window as unknown as State).change(value), longDelete())
+    await expect(card).toHaveAttribute('data-answerable', 'false')
+    return { app, page, card, why: card.locator('.chat-prompt-why'), terminal: card.getByTestId('chat-prompt-terminal'), options: card.getByTestId('chat-prompt-option') }
+}
+const scrollCard = (card: Locator, part: number) => card.evaluate((el, at) => { el.scrollTop = at * (el.scrollHeight - el.clientHeight) }, part)
+const onTop = (target: Locator) => target.evaluate(el => {
+    const r = el.getBoundingClientRect()
+    return [r.top + 3, r.bottom - 3].every(y => el.contains(document.elementFromPoint(r.x + 8, y)))
+})
+
+test('T2254 the reason and Answer in Terminal stay in sight wherever a blocked card is scrolled', async () => {
+    for (const [place, width, height, zoom, theme] of [['main', 1200, 1000, 1, 'dark'], ['main', 1200, 800, 1, 'dark'], ['main', 1200, 600, 1, 'dark'], ['main', 1200, 800, 1.5, 'dark'], ['side', 400, 800, 1, 'dark'],
+        ['phone', 390, 844, 1, 'dark'], ['phone', 344, 746, 1, 'light'], ['phone', 390, 844, 1.5, 'light']] as const) {
+        const { app, card, why, terminal, options } = await blocked(place, width, height, zoom, theme)
+        for (const part of [0, 0.3, 1]) {
+            await scrollCard(card, part)
+            for (const target of [why, terminal]) expect.soft(await onTop(target), [place, width, height, zoom, part].join(' ')).toBe(true)
+        }
+        for (const option of await options.all()) expect(await onTop(option)).toBe(true)
+        await shot(['blocked-end', place, width, height, zoom, theme].join('-'), app)
+        await terminal.click()
+        expect(await app.page.evaluate(() => (window as unknown as State).openedTerminal)).toBe(true)
+    }
+})
+
+test('T2254 where the reason is drawn last, as in Safari, it stays in sight too', async () => {
+    const { page, card, why, terminal, options } = await blocked('phone', 390, 844)
+    await page.addStyleTag({ content: '.chat-prompt { reading-flow: normal !important } .chat-prompt > * { order: 0 !important }' })
+    for (const part of [0, 0.3, 1]) {
+        await scrollCard(card, part)
+        for (const target of [why, terminal]) expect.soft(await onTop(target)).toBe(true)
+    }
+    expect((await options.last().boundingBox())!.y).toBeLessThan((await why.boundingBox())!.y)
+    expect(await onTop(options.last())).toBe(true)
+})
+
+test('T2254 a card too low for both leaves its room to the command', async () => {
+    for (const width of [390, 344]) {
+        const { card, why, options } = await blocked('phone', width, 416)
+        expect(await onTop(why)).toBe(true)
+        for (const target of [card.getByTestId('chat-prompt-context').locator('> div').last(), ...await options.all()]) expect(await hit(target)).toBe(true)
+        await expect(why).not.toBeInViewport()
+    }
+})
+
+test('T2254 pressing a blocked choice lights the reason and sends nothing', async () => {
+    const clear = 'rgba(0, 0, 0, 0)'
+    for (const place of ['main', 'phone']) {
+        const { page, card, why, options } = await blocked(place, place === 'phone' ? 390 : 1200, 844)
+        await scrollCard(card, 1)
+        await expect(why).toHaveCSS('background-color', clear)
+        const { x, y } = (await options.first().boundingBox())!
+        const colour = () => why.evaluate(el => getComputedStyle(el).backgroundColor)
+        if (place === 'phone') {
+            const cdp = await page.context().newCDPSession(page)
+            await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true })
+            await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x + 30, y: y + 15 }] })
+            await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+            await expect.poll(colour, { intervals: [30] }).not.toBe(clear)
+            await cdp.detach()
+        } else {
+            await page.mouse.move(x + 30, y + 15)
+            await page.mouse.down()
+            await expect.poll(colour).not.toBe(clear)
+            await shot('blocked-pressed')
+            await page.mouse.up()
+            expect(await colour(), 'a short press is still seen').not.toBe(clear)
+        }
+        await expect(why).toHaveCSS('background-color', clear)
+        expect(await page.evaluate(() => (window as unknown as State).sent)).toEqual([])
+    }
+})
+
+test('T2254 cards that can be answered, and OpenCode ones, are as before', async () => {
+    const card = await show('main', 1200, true)
+    const foot = card.locator('.chat-prompt-foot')
+    for (const values of [{}, { multi: true, submitRow: 2 }, { multi: false, agent: 'opencode' }, { answerable: false }]) {
+        await changePrompt(values)
+        await expect(foot).toHaveCSS('position', 'static')
+        await expect(foot).toHaveCSS('margin', '0px')
+    }
+    await expect(card).toHaveAttribute('data-answerable', 'false')
 })
 
 test('T2070 a small window at 300% can scroll past the reason through the command and both choices', async () => {
